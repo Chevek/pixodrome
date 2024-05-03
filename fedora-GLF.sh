@@ -445,11 +445,11 @@ wayland_utilities
 }
 
 gaming_tools() {
-		log_msg "Installing gaming tools (goverlay, mangohud, vkBasalt, libcec, input-remapper, protonup-qt, Discover Overlay for Discord):"
+		log_msg "Installing gaming tools (goverlay, mangohud, vkBasalt, libcec, input-remapper, protonup-qt):"
 		exec_command "sudo dnf install -y goverlay mangohud vkBasalt libcec input-remapper"
 		exec_command "sudo systemctl enable --now input-remapper"
 		exec_command "flatpak install -y flathub net.davidotek.pupgui2"
-		exec_command "flatpak install -y flathub io.github.trigg.discover_overlay"
+		#exec_command "flatpak install -y flathub io.github.trigg.discover_overlay"
 }
 
 # Configure GNOME desktop
