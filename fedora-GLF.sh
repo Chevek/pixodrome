@@ -87,17 +87,22 @@ VERBOSE=false
 LOG_FILE="$(dirname "$(realpath "$0")")/logfile_Fedora_GLF_$(date "+%Y%m%d-%H%M%S").log"
 
 progress_dots() {
-		local -r comment="$1"
-    local dots="....."
-
+    local comment="$1"
+    waiting_animation=( '[    ]' '[=   ]' '[==  ]' '[=== ]' '[ ===]' '[  ==]' '[   =]' '[    ]' '[   =]' '[  ==]'  '[ ===]' '[=== ]' '[==  ]' '[=   ]' )
+    local i=0
+    echo -n "${comment} "
+    tput civis # Hide the terminal cursor
     while kill -0 $job_pid 2> /dev/null; do
-        printf "%b [     ]%b\n" "\033[1A${comment}" "\033[6D${BOLD}${GREEN}${dots}${RESET}"
-        sleep 0.5
-        dots+="."
-        if [[ ${dots} == "......" ]]; then
-            dots=""
-        fi   
-    done  
+    	echo -n "${GREEN}${waiting_animation[$i]}${RESET}"
+    	tput cub 6
+    	sleep 0.2
+    	i=$((i+1))
+      if [[ ${i} == ${#waiting_animation[@]} ]]; then
+        	i=0
+			fi
+    done
+    printf "${GREEN}[====]${RESET}\b\n"
+    tput cnorm # Restore the terminal cursor
 }
 
 exit_status() {
@@ -124,7 +129,7 @@ log() {
 # Function to display and log messages
 log_msg() {
     local message=$1
-    echo "$message"
+    echo "${GREEN}$message${RESET}"
     log INFO "$message"
 }
 
@@ -135,14 +140,14 @@ exec_command() {
     if [ "$VERBOSE" = true ]; then
         log_command+=" (Verbose)"
     fi
-    log INFO "$log_command" 
+    log INFO "$log_command"
     if [ "$VERBOSE" = true ]; then
 #FIXME: add LC_ALL=C at the beginning of each command, as we want to be able to understand the logs, no matter the lang configuration
         eval "LC_ALL=C $command" 2>&1 | tee -a "$LOG_FILE" || { log ERROR "Failed command: $command"; return 1; }
     else
         eval "LC_ALL=C $command" >> "$LOG_FILE" 2>&1 &
         job_pid=$!
-        progress_dots "${log_command}"
+        progress_dots "${YELLOW}Executing:${RESET} ${command}"
         wait -n
         exit_status "${log_command}"
         #|| { log ERROR "Failed command: $command"; return 1; }
