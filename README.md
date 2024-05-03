@@ -30,7 +30,7 @@ Pour démarrer avec le script :
 - Autodétection des cartes graphiques NVIDIA récentes (2014+) et installation des pilotes propriétaires avec [CUDA](https://fr.wikipedia.org/wiki/Compute_Unified_Device_Architecture)
 - Installation de l'accélération graphique pour des codecs multimédias avec des brevets pour les cartes AMD et Intel
 - Support de [ROCm](https://fr.wikipedia.org/wiki/Compute_Unified_Device_Architecture) pour les cartes graphiques AMD pour les calculs haute performance et l'IA
-- Overclocking : GreenWithEnvy pour NVIDIA ou LACT pour AMD.
+- Overclocking : [GreenWithEnvy](https://gitlab.com/leinardi/gwe) pour NVIDIA ou [LACT](https://github.com/ilya-zlobintsev/LACT) pour AMD.
 ### Gaming
 - Installation de [Imput Remapper](https://github.com/sezanzeb/input-remapper) pour gérer ses périphériques d'entrées.
 - Installation de [ProtonUp-QT](https://davidotek.github.io/protonup-qt/) pour gérer la couche de compatibilité des jeux windows (proton/wine/GE)
