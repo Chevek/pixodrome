@@ -47,6 +47,10 @@
 #FIXME: remove this set -e and manage error for each cammand call
 #set -e
 
+# LACT URLs
+LACT_F39="https://github.com/ilya-zlobintsev/LACT/releases/download/v0.5.4/lact-0.5.4-0.x86_64.fedora-39.rpm"
+LACT_F40="https://github.com/ilya-zlobintsev/LACT/releases/download/v0.5.4/lact-0.5.4-0.x86_64.fedora-40.rpm"
+
 # Color and Formatting Definitions
 export RESET=$(tput sgr0)
 export RED=$(tput setaf 1)
@@ -283,7 +287,7 @@ nvidia_detect() {
         exec_command "sudo dnf install -y akmod-nvidia xorg-x11-drv-nvidia-cuda"
         exec_command "sudo dnf install -y xorg-x11-drv-nvidia-cuda-libs nvidia-vaapi-driver libva-utils vdpauinfo"
         log_msg "Overclocking tool GreenWithEnvy (GWE):"
-        exec_command "flatpak install flathub com.leinardi.gwe"
+        exec_command "flatpak install -y flathub com.leinardi.gwe"
 				exec_command "flatpak update" # needed to be sure to have the latest org.freedesktop.Platform.GL.nvidia
 
     else
@@ -317,8 +321,16 @@ hardware_acceleration() {
         # RocM
         log_msg "Install ROCm:"
         exec_command "sudo dnf -y install rocm-opencl rocminfo rocm-clinfo rocm-hip rocm-runtime rocm-smi"
-        log_msg "Overclocking tool LACT:"
-        exec_command "sudo dnf -y install lact"
+        fedora_version=$(cat /etc/fedora-release)
+        if [[ $fedora_version =~ "39" ]]; then
+        	log_msg "Overclocking tool LACT for Fedora 39:"
+        	exec_command "sudo rpm -i $LACT_F39"
+        elif [[ $fedora_version =~ "40" ]]; then
+        	log_msg "Overclocking tool LACT for Fedora 40:"
+        	exec_command "sudo rpm -i $LACT_F40"
+        else
+        	log_msg "Could not install overclocking tool LACT."
+        fi
     else
     		log_msg "No AMD GPU detected."
     fi
@@ -392,7 +404,7 @@ various_softwares() {
     exec_command "sudo dnf install -y openrgb fastfetch mozilla-ublock-origin"
     #FIXME: actualy broken, does not install anything. cf. comments lines 208 & 217. Beside there is a rpm.
     log_msg "Tools to manage flatpaks (Flatseal, Warehouse):"
-    exec_command "flatpak install -y flatseal"
+    exec_command "flatpak install -y flathub com.github.tchx84.Flatseal"  
     exec_command "flatpak install -y flathub io.github.flattool.Warehouse"
 }
 
@@ -431,8 +443,8 @@ gaming_tools() {
 		log_msg "Installing gaming tools (goverlay, mangohud, vkBasalt, libcec, input-remapper, protonup-qt, Discover Overlay for Discord):"
 		exec_command "sudo dnf install -y goverlay mangohud vkBasalt libcec input-remapper"
 		exec_command "sudo systemctl enable --now input-remapper"
-		exec_command "flatpak install flathub net.davidotek.pupgui2"
-		exec_command "flatpak install io.github.trigg.discover_overlay"
+		exec_command "flatpak install -y flathub net.davidotek.pupgui2"
+		exec_command "flatpak install -y flathub io.github.trigg.discover_overlay"
 }
 
 # Configure GNOME desktop
@@ -441,7 +453,7 @@ gnome_setup() {
         log_msg "Installing GNOME Tweaks and essential GNOME Shell extensions:"
         exec_command "sudo dnf install -y gnome-tweaks gnome-extensions-app gnome-shell-extension-appindicator gnome-shell-extension-caffeine gnome-shell-extension-gamemode gnome-shell-extension-gsconnect nautilus-gsconnect webextension-gsconnect"
         # replace gnome-extensions-app? Does it update extensions as gnome-extensions-app does?
-        exec_command "flatpak install flathub com.mattjakeman.ExtensionManager"
+        exec_command "flatpak install -y flathub com.mattjakeman.ExtensionManager"
 
         if [[ ! -f /etc/dconf/db/local.d/00-extensions ]]; then
             log_msg "Setting up system-wide GNOME extensions:"
