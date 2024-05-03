@@ -23,17 +23,22 @@ Pour démarrer avec le script :
 ### Gestion des applications
 - Optimisation de la vitesse du gestionnaire de paquets [DNF](https://doc.fedora-fr.org/wiki/DNF,_le_gestionnaire_de_paquets_de_Fedora)
 - Installation du dépôt [Flathub](https://flathub.org/fr) si nécessaire afin d'accéder à de nombreux [flatpaks](https://flatpak.org/).
-  - :warning: actuellement cassé, veuillez activer les "dépôts tiers" lors de l'installation ou lors du premier usage de Logiciels.
+- Installation de dépôts tiers : Google Chrome, PyCharm, les pilotes NVIDIA et Steam.
 - Installation des dépôts [RPM Fusion](https://rpmfusion.org/) pour ouvrir l'accès à des logiciels propriétaires
-- Installation de [Flatseal](https://github.com/tchx84/flatseal) pour gérer les droits des flatpaks
+- Installation de [Flatseal](https://github.com/tchx84/flatseal) pour gérer les droits des flatpaks et de [Warehouse](https://github.com/flattool/warehouse) pour gérer les flatpaks.
 ### Cartes graphiques
 - Autodétection des cartes graphiques NVIDIA récentes (2014+) et installation des pilotes propriétaires avec [CUDA](https://fr.wikipedia.org/wiki/Compute_Unified_Device_Architecture)
 - Installation de l'accélération graphique pour des codecs multimédias avec des brevets pour les cartes AMD et Intel
 - Support de [ROCm](https://fr.wikipedia.org/wiki/Compute_Unified_Device_Architecture) pour les cartes graphiques AMD pour les calculs haute performance et l'IA
+- Overclocking : GreenWithEnvy pour NVIDIA ou LACT pour AMD.
+### Gaming
+- Installation de [Imput Remapper](https://github.com/sezanzeb/input-remapper) pour gérer ses périphériques d'entrées.
+- Installation de [ProtonUp-QT](https://davidotek.github.io/protonup-qt/) pour gérer la couche de compatibilité des jeux windows (proton/wine/GE)
 ### Multimédia
 - Installation de codecs multimédias propriétaires ou brevetés
 - Installation des polices de Microsoft (Andale, Arial, Calibri, Cambria, Candara, Comic Sans MS, Consolas, Constantia, Corbel, Courier New, Georgia, Impact, Tahoma, Times New Roman, Trebuchet MS, Verdana, Webdings)
 - Installation de polices (Google Roboto, Mozilla Fira, dejavu, liberation, Google Noto Emoji-sans-serif, Adobe Source, Awesome, Google Droid)
+- Installation de [XWayland Video Bridge](https://invent.kde.org/system/xwaylandvideobridge) pour le partage d'écrans sous wayland 
 ### Support matériel
 - Mise à jour des [firmwares supportés par Linux](https://fwupd.org/)
 - Installation de firmwares propriétaires (b43, broadcom-bt, dvb, nouveau)
@@ -50,6 +55,8 @@ Pour démarrer avec le script :
 - Installation de [fastfetch](https://github.com/fastfetch-cli/fastfetch) pour obtenir des informations système en ligne de commande
 - Installation d'un bloqueur de pubs et de malwares pour le navigateur Firefox ([uBlock Origin](https://ublockorigin.com/fr))
 - Si le système de fichier [btrfs](https://fr.wikipedia.org/wiki/Btrfs) est utilisé -par défaut sur les installations automatisées de Fedora-, installation de [Btrfs Assistant](https://gitlab.com/btrfs-assistant/btrfs-assistant) pour aider à sa gestion
+### Code
+- Installation de polices pour le code : Microsoft Cascadia fonts, Adobe Source Pro, Intel One Mono.
 ### Statistiques
 - Maintient la participation à l'[initiative de Fedora](https://fedoraproject.org/wiki/Changes/DNF_Better_Counting) [countme](https://dnf.readthedocs.io/en/latest/conf_ref.html#countme-label) pour obtenir des statistiques anonymes plus précises d'usage de Fedora.
   - [Accès à la base de donnée](https://data-analysis.fedoraproject.org/csv-reports/countme/) (voir le fichier "totals-countme.db.gz", lisible, par exemple, avec `sudo dnf install sqlitebrowser`)
