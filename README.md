@@ -32,8 +32,11 @@ Pour démarrer avec le script :
 - Support de [ROCm](https://fr.wikipedia.org/wiki/Compute_Unified_Device_Architecture) pour les cartes graphiques AMD pour les calculs haute performance et l'IA
 - Overclocking : [GreenWithEnvy](https://gitlab.com/leinardi/gwe) pour NVIDIA ou [LACT](https://github.com/ilya-zlobintsev/LACT) pour AMD.
 ### Gaming
-- Installation de [Input Remapper](https://github.com/sezanzeb/input-remapper) pour gérer ses périphériques d'entrées.
+- Installation de [MangoHUD](https://github.com/flightlessmango/MangoHud) pour suivre les FPS en jeu. Configurable facilement avec [Goverlay](https://github.com/benjamimgois/goverlay).
 - Installation de [ProtonUp-QT](https://davidotek.github.io/protonup-qt/) pour gérer la couche de compatibilité des jeux windows (proton/wine/GE)
+- Installation de [Input Remapper](https://github.com/sezanzeb/input-remapper) pour gérer ses périphériques d'entrées.
+- Installation de [vkBasalt](https://github.com/DadSchoorse/vkBasalt), une couche de postprocessing pour modifier l'aspect visuel des jeux. Configurable avec [Goverlay](https://github.com/benjamimgois/goverlay).
+- Support du standard [HDMI CEC](https://fr.wikipedia.org/wiki/Consumer_Electronics_Control).
 ### Multimédia
 - Installation de codecs multimédias propriétaires ou brevetés
 - Installation des polices de Microsoft (Andale, Arial, Calibri, Cambria, Candara, Comic Sans MS, Consolas, Constantia, Corbel, Courier New, Georgia, Impact, Tahoma, Times New Roman, Trebuchet MS, Verdana, Webdings)
