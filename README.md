@@ -32,7 +32,7 @@ Pour démarrer avec le script :
 - Support de [ROCm](https://fr.wikipedia.org/wiki/Compute_Unified_Device_Architecture) pour les cartes graphiques AMD pour les calculs haute performance et l'IA
 - Overclocking : [GreenWithEnvy](https://gitlab.com/leinardi/gwe) pour NVIDIA ou [LACT](https://github.com/ilya-zlobintsev/LACT) pour AMD.
 ### Gaming
-- Installation de [Imput Remapper](https://github.com/sezanzeb/input-remapper) pour gérer ses périphériques d'entrées.
+- Installation de [Input Remapper](https://github.com/sezanzeb/input-remapper) pour gérer ses périphériques d'entrées.
 - Installation de [ProtonUp-QT](https://davidotek.github.io/protonup-qt/) pour gérer la couche de compatibilité des jeux windows (proton/wine/GE)
 ### Multimédia
 - Installation de codecs multimédias propriétaires ou brevetés
