@@ -285,7 +285,8 @@ add_third_party
 #===================================================================================
 nvidia_detect() {
     GPU_TYPE=$(lspci | grep -E "VGA|3D" | cut -d ":" -f3)
-    if [[ $GPU_TYPE =~ "NVIDIA" ]]; then
+    # use the ${var,,} syntax to convert to lowercase
+    if [[ ${GPU_TYPE,,} =~ "nvidia" ]]; then
     		log_msg "NVIDIA GPU detected:"
     		log_msg "$GPU_TYPE"
         log_msg "Configuring for NVIDIA GPUs (2014+):"
@@ -314,7 +315,8 @@ hardware_acceleration() {
     #    log_msg "Déjà configuré pour les GPU NVIDIA."
         # Note: NVIDIA driver configuration is already handled in the NVIDIA GPU configuration function.
         # sudo dnf install nvidia-vaapi-driver
-    if [[ $GPU_TYPE =~ "AMD" ]]; then
+    # use the ${var,,} syntax to convert to lowercase
+    if [[ ${GPU_TYPE,,} =~ "amd" ]]; then
         log_msg "AMD GPU detected:"
         log_msg "$GPU_TYPE"
         log_msg "Codecs for Mesa3D :"
@@ -339,7 +341,8 @@ hardware_acceleration() {
     else
     		log_msg "No AMD GPU detected."
     fi
-    if [[ $GPU_TYPE =~ "INTEL" ]]; then
+    # use the ${var,,} syntax to convert to lowercase
+    if [[ ${GPU_TYPE,,} =~ "intel" ]]; then
         log_msg "INTEL GPU detected :"
         log_msg "$GPU_TYPE"
         log_msg "Codecs for Mesa3D :"
