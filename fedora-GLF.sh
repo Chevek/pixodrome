@@ -34,7 +34,8 @@
 
 #===================================================================================
 # TODO:
-# - add LC_ALL=C to all commands as we need to understand the logs
+# - auto-update
+# - helper with log file on the cloud
 # - split the script into installation logic and functions to handle those datas. 
 # - Add secure boot support for NVIDIA ( https://rpmfusion.org/Howto/Secure%20Boot )
 # - Add Xbox Gamepad support (xpadneo ?)
@@ -44,7 +45,7 @@
 # - Add ZLUDA support ( https://github.com/vosen/ZLUDA ), if still relevant...
 
 # Set shell options
-#FIXME: remove this set -e and manage error for each cammand call
+#FIXME: WIP remove this set -e and manage error for each cammand call
 #set -e
 
 # LACT URLs
@@ -66,12 +67,11 @@ color_text() {
 }
 
 check_network_connection() {
-#FIXME: nolog, and add log if success
     if ! ping -c 1 google.com &> /dev/null; then
         log_msg "No network connection. Please check your internet connection and try again."
         exit 1
     else
-    		log_msg "There is a working network connection."
+        log_msg "There is a working network connection."
     fi
 }
 
@@ -93,16 +93,21 @@ progress_dots() {
     echo -n "${comment} "
     tput civis # Hide the terminal cursor
     while kill -0 $job_pid 2> /dev/null; do
-    	echo -n "${GREEN}${waiting_animation[$i]}${RESET}"
-    	tput cub 6
-    	sleep 0.2
-    	i=$((i+1))
-      if [[ ${i} == ${#waiting_animation[@]} ]]; then
-        	i=0
-			fi
+    	if sudo -n true 2>/dev/null; then 
+     		#echo "I got sudo"
+      #else
+        #echo "I don't have sudo"
+      	echo -n "${GREEN}${waiting_animation[$i]}${RESET}"
+      	tput cub 6 # move cursor 6 steps left
+      	sleep 0.2
+      	i=$((i+1))
+      	if [[ ${i} == ${#waiting_animation[@]} ]]; then
+	  			i=0
+        fi
+      fi
     done
-    printf "${GREEN}[====]${RESET}\b\n"
     tput cnorm # Restore the terminal cursor
+    echo "${GREEN}[====]${RESET}"
 }
 
 exit_status() {
@@ -138,12 +143,11 @@ exec_command() {
     local command="$1"
     local log_command="Executing: $command"
     if [ "$VERBOSE" = true ]; then
-        log_command+=" (Verbose)"
+    	log_command+=" (Verbose)"
     fi
     log INFO "$log_command"
     if [ "$VERBOSE" = true ]; then
-#FIXME: add LC_ALL=C at the beginning of each command, as we want to be able to understand the logs, no matter the lang configuration
-        eval "LC_ALL=C $command" 2>&1 | tee -a "$LOG_FILE" || { log ERROR "Failed command: $command"; return 1; }
+    	eval "LC_ALL=C $command" 2>&1 | tee -a "$LOG_FILE" || { log ERROR "Failed command: $command"; return 1; }
     else
         eval "LC_ALL=C $command" >> "$LOG_FILE" 2>&1 &
         job_pid=$!
@@ -188,18 +192,8 @@ updates_rpm() {
 # DNF configuration
 # Source : https://linuxtricks.fr/wiki/fedora-script-post-installation
 #===================================================================================
-#FIXME: do not use instruction from the command line as name for function. -> rename function "dnf" to e.g. "config_dnf"
-#line 121: "if dnf check-update --refresh; then"
-#will trigger the function "dnf" and not the command
-#log exemple: There is 2 times "Optimizing DNF:"
-#[2024-04-28 09:14:44] INFO: Checking for system updates:
-#[2024-04-28 09:14:44] INFO: Optimizing DNF:
-#[2024-04-28 09:14:44] INFO: System is up to date.
-#[2024-04-28 09:14:44] INFO: Optimizing DNF:
-#[2024-04-28 09:14:44] INFO: Firmwares update:
 configure_dnf() {
     log_msg "Optimizing DNF:"
-    #FIXME: no log from the instructions below -> log the msg from the echos
     grep -Fq "fastestmirror=" /etc/dnf/dnf.conf || exec_command "echo 'fastestmirror=true' | sudo tee -a /etc/dnf/dnf.conf"
     grep -Fq "max_parallel_downloads=" /etc/dnf/dnf.conf || exec_command "echo 'max_parallel_downloads=10' | sudo tee -a /etc/dnf/dnf.conf"
     grep -Fq "countme=" /etc/dnf/dnf.conf || exec_command "echo 'countme=true' | sudo tee -a /etc/dnf/dnf.conf"
@@ -253,24 +247,13 @@ add_rpmfusion() {
 # Flathub configuration
 # Source : https://flatpak.org/setup/Fedora
 #===================================================================================
-#FIXME: do not use instruction from the command line as name for function. -> rename function "flatpak" to e.g. "flatpak_install"
-#line 333: exec_command "flatpak install -y flatseal"
-#will trigger the function "flatpak" and not the command
-#log exemple: 
-#[2024-04-28 09:15:21] INFO: Executing: flatpak install -y flatseal
-#Adding Flathub repository:
-#[2024-04-28 09:15:21] INFO: Adding Flathub repository:
-#[2024-04-28 09:15:21] INFO: Executing: sudo flatpak remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
 add_third_party() {
-#FIXME: rename this function to fedora_third_party
-# this is broken, for some reason it does not activate Flathub
 # change the command to "sudo fedora-third-party enable"
 # this will enable flathub and also some dnf repositories, namely: "copr for pycharm", "google-chrome", "RPM fusion NVIDIA driver" and "RPM Fusion Steam". The last 2 are unecessary if RPM fusion is fully enabled...
 # Source: https://fedoraproject.org/wiki/Changes/Third_Party_Software_Mechanism
 # /var/lib/fedora-third-party/state gives the current state for each third party
 # We could enable custom repositories using /usr/lib/fedora-third-party/conf.d (with either dnf or flatpak)
     log_msg "Adding Flathub repository, copr for pycharm, google-chrome, RPM fusion NVIDIA driver and RPM Fusion Steam:"
-    #exec_command "sudo flatpak remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo"
     exec_command "sudo fedora-third-party enable"
 }
 
@@ -285,7 +268,8 @@ add_third_party
 #===================================================================================
 nvidia_detect() {
     GPU_TYPE=$(lspci | grep -E "VGA|3D" | cut -d ":" -f3)
-    if [[ $GPU_TYPE =~ "NVIDIA" ]]; then
+    # use the ${var,,} syntax to convert to lowercase
+    if [[ ${GPU_TYPE,,} =~ "nvidia" ]]; then
     		log_msg "NVIDIA GPU detected:"
     		log_msg "$GPU_TYPE"
         log_msg "Configuring for NVIDIA GPUs (2014+):"
@@ -305,16 +289,8 @@ nvidia_detect() {
 #===================================================================================
 hardware_acceleration() {
     log_msg "GPU hardware acceleration :"
-#FIXME: one can have an integrated Intel GPU and a discret AMD GPU.
-# thus we need to test all cases here separatly, as we want all GPU, discret and integrated, to have good support.
-# "If test-commands returns a non-zero status, each elif list is executed in turn, and if its exit status is zero, the corresponding more-consequents is executed *and the command completes*."
-#Source: https://www.gnu.org/software/bash/manual/bash.html#Conditional-Constructs
-# -> replace all elif with several if...fi 
-    #if [[ $GPU_TYPE =~ "NVIDIA" ]]; then
-    #    log_msg "Déjà configuré pour les GPU NVIDIA."
-        # Note: NVIDIA driver configuration is already handled in the NVIDIA GPU configuration function.
-        # sudo dnf install nvidia-vaapi-driver
-    if [[ $GPU_TYPE =~ "AMD" ]]; then
+    # use the ${var,,} syntax to convert to lowercase
+    if [[ ${GPU_TYPE,,} =~ "amd" ]]; then
         log_msg "AMD GPU detected:"
         log_msg "$GPU_TYPE"
         log_msg "Codecs for Mesa3D :"
@@ -339,7 +315,8 @@ hardware_acceleration() {
     else
     		log_msg "No AMD GPU detected."
     fi
-    if [[ $GPU_TYPE =~ "INTEL" ]]; then
+    # use the ${var,,} syntax to convert to lowercase
+    if [[ ${GPU_TYPE,,} =~ "intel" ]]; then
         log_msg "INTEL GPU detected :"
         log_msg "$GPU_TYPE"
         log_msg "Codecs for Mesa3D :"
@@ -366,9 +343,7 @@ hardware_acceleration
 #===================================================================================
 microsoft_fonts() {
     log_msg "Install Microsoft fonts:"
-    # added mkfontscale mkfontdir xset, as there is errors in the install script
     exec_command "sudo dnf install -y curl cabextract xorg-x11-font-utils fontconfig mkfontscale mkfontdir xset"
-#FIXME: we should log this and manage error outputs
 # "rpm" command exit code: "the exit code equals the number of failed packages, capped at 255"
     #RC=0
     exec_command "sudo rpm -i https://downloads.sourceforge.net/project/mscorefonts2/rpms/msttcore-fonts-installer-2.6-1.noarch.rpm" #|| RC=$?
@@ -407,7 +382,6 @@ various_softwares() {
     log_msg "Installing OpenRGB, Fastfetch, flatseal and uBlock Origin for Firefox:"
     # gamemode is installed by default
     exec_command "sudo dnf install -y openrgb fastfetch mozilla-ublock-origin"
-    #FIXME: actualy broken, does not install anything. cf. comments lines 208 & 217. Beside there is a rpm.
     log_msg "Tools to manage flatpaks (Flatseal, Warehouse):"
     exec_command "flatpak install -y flathub com.github.tchx84.Flatseal"  
     exec_command "flatpak install -y flathub io.github.flattool.Warehouse"
@@ -437,7 +411,6 @@ wayland_utilities() {
 
 utilities() {
 compression_tools
-#FIXME: use underscore
 various_softwares
 setup_multimedia
 nonfree_firmware
@@ -448,6 +421,16 @@ gaming_tools() {
 		log_msg "Installing gaming tools (goverlay, mangohud, vkBasalt, libcec, input-remapper, protonup-qt):"
 		exec_command "sudo dnf install -y goverlay mangohud vkBasalt libcec input-remapper"
 		exec_command "sudo systemctl enable --now input-remapper"
+		#FIXME: setup QT theme to breeze by default (otherwise it kinda breaks Goverlay)
+		exec_command "sudo dnf install -y plasma-breeze-qt6 qt6ct"
+		# setup a file in /etc/profile.d/ for all users
+		# setup the current user in ~/.bash_profile
+# Set default QT theme to Breeze instead of fusion
+# Otherwise it breaks some UI like Goverlay
+
+#export QT_QPA_PLATFORM=wayland
+#export QT_QPA_PLATFORMTHEME=qt6ct
+#export QT_STYLE_OVERRIDE=breeze
 		exec_command "flatpak install -y flathub net.davidotek.pupgui2"
 		#exec_command "flatpak install -y flathub io.github.trigg.discover_overlay"
 }
@@ -462,7 +445,6 @@ gnome_setup() {
 
         if [[ ! -f /etc/dconf/db/local.d/00-extensions ]]; then
             log_msg "Setting up system-wide GNOME extensions:"
-            #FIXME: log all this
             exec_command "sudo tee /etc/dconf/db/local.d/00-extensions > /dev/null <<EOF
 [org/gnome/shell]
 enabled-extensions=['gsconnect@andyholmes.github.io', 'appindicatorsupport@rgcjonas.gmail.com', 'gamemode@christian.kellner.me', 'caffeine@patapon.info']
