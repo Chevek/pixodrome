@@ -161,6 +161,7 @@ exec_command() {
 # Function to initialize log file
 init_log() {
     touch "$LOG_FILE" || { log ERROR "Failed to create log file"; exit 1; }
+    exec_command "git pull"
     local git_hash=$(git rev-parse HEAD 2>/dev/null || echo "Git not available")
     echo -e "Commit hash: $git_hash" >> "$LOG_FILE"
     echo -e "Log file: $LOG_FILE\n" >> "$LOG_FILE"
