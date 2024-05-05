@@ -13,7 +13,7 @@
 # NOTES: ---
 # CONTRUBUTORS: Chevek, Cardiac
 # CREATED: april 2024
-# REVISION: april 13th 2024
+# REVISION: may 6th 2024
 #
 # LICENCE:
 # Copyright (C) 2024 Yannick Defais aka Chevek, Cardiac
@@ -34,8 +34,6 @@
 
 #===================================================================================
 # TODO:
-# - auto-update
-# - helper with log file on the cloud
 # - split the script into installation logic and functions to handle those datas. 
 # - Add secure boot support for NVIDIA ( https://rpmfusion.org/Howto/Secure%20Boot )
 # - Add Xbox Gamepad support (xpadneo ?)
@@ -43,6 +41,11 @@
 # - Add options to the script (VERBOSE...)
 # - add GUI
 # - Add ZLUDA support ( https://github.com/vosen/ZLUDA ), if still relevant...
+
+#===================================================================================
+# CHANGELOG:
+# - auto-update
+# - helper with log file on the cloud
 
 # Set shell options
 #FIXME: WIP remove this set -e and manage error for each cammand call
@@ -486,6 +489,25 @@ btrfs_management() {
 tools_to_manage_btrfs
 }
 
+ask_question() {
+    yes="y"
+    no="n"
+    read -rp "$1 ($yes/${no^^}) : " choice
+    if [ "${choice,,}" == "$yes" ]; then
+        return 0
+    else
+        return 1
+    fi
+}
+
+upload_logfile() {
+		if ask_question "Do you want to upload the log file to a pastebin?"; then
+    	log_msg "Uploading log file to pastebin..."
+    	local -r url="$(curl -s -F 'file=@'"${LOG_FILE}" https://0x0.st)"
+    	log_msg "Log file uploaded to ${url}"
+    fi
+}
+
 # Main function to run all tasks
 main() {
     log_setup
@@ -498,6 +520,7 @@ main() {
     gaming_tools
     desktop_environment
     btrfs_management
+    upload_logfile
     log_msg "$(color_text 2 "[X] Script completed. Please reboot.")"
 }
 
