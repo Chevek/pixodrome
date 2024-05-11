@@ -4,6 +4,8 @@
 [![lang-en](https://img.shields.io/badge/lang-en-blue.svg)]() Fedora Linux setup for gaming and content creation
 
 ## Script
+[![lang-fr](https://img.shields.io/badge/License-AGPL_V3+-blue.svg)]()
+
 Pour démarrer avec le script :
 
 1. Mettre à jour son système avec Logiciels (ou Discover). Un reboot est nécessaire et fait normalement parti du processus de mise à jour.
