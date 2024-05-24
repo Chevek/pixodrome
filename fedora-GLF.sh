@@ -305,7 +305,7 @@ hardware_acceleration() {
         exec_command "sudo dnf swap -y mesa-vdpau-drivers.i686 mesa-vdpau-drivers-freeworld.i686"
         # RocM
         log_msg "Install ROCm:"
-        exec_command "sudo dnf -y install rocm-opencl rocminfo rocm-clinfo rocm-hip rocm-runtime rocm-smi"
+        exec_command "sudo dnf -y install rocm-opencl rocminfo rocm-clinfo rocm-hip rocm-runtime rocm-smi rocm-hip-devel"
         fedora_version=$(cat /etc/fedora-release)
         if [[ $fedora_version =~ "39" ]]; then
         	log_msg "Overclocking tool LACT for Fedora 39:"
