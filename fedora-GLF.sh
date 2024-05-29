@@ -34,8 +34,7 @@
 
 #===================================================================================
 # TODO:
-# - split the script into installation logic and functions to handle those datas. 
-# - Add secure boot support for NVIDIA ( https://rpmfusion.org/Howto/Secure%20Boot )
+# - split the script into installation logic and functions to handle those datas.
 # - Add Xbox Gamepad support (xpadneo ?)
 # - Add translation support (gettext)
 # - Add options to the script (VERBOSE...)
@@ -286,6 +285,37 @@ nvidia_detect() {
     else
         log_msg "No NVIDIA GPU detected, skipping NVIDIA driver installation."
     fi
+}
+
+#===================================================================================
+# Secure Boot configuration for NVIDIA
+# Source : https://rpmfusion.org/Howto/Secure Boot
+#===================================================================================
+configure_secure_boot() {
+    log_msg "Configuring Secure Boot for NVIDIA drivers..."
+
+    # Install necessary packages
+    exec_command "sudo dnf install -y kmodtool akmods mokutil openssl"
+
+    # Generate a key with default values
+    log_msg "Generating Secure Boot key..."
+    sudo kmodgenca -a
+    if [[ $? -ne 0 ]]; then
+        log_msg "${RED}Error generating Secure Boot key.${RESET}"
+        exit 1
+    fi
+
+    # Import the public key into MOK
+    log_msg "Importing the public key into MOK..."
+    log_msg "You will now be prompted to create a password for the MOK key enrollment. Please note this password to use it during the reboot."
+    sudo mokutil --import /etc/pki/akmods/certs/public_key.der
+    if [[ $? -ne 0 ]]; then
+        log_msg "${RED}Error importing the public key into MOK.${RESET}"
+        exit 1
+    fi
+
+    log_msg "On the next boot, MOK Management will be launched. Choose 'Enroll MOK', then 'Continue', confirm with 'Yes' and enter the password created earlier."
+    log_msg "WARNING: The keyboard is mapped to QWERTY!"
 }
 #===================================================================================
 # Hardware acceleration
