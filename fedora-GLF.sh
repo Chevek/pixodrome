@@ -202,6 +202,13 @@ configure_dnf() {
     grep -Fq "countme=" /etc/dnf/dnf.conf || exec_command "echo 'countme=true' | sudo tee -a /etc/dnf/dnf.conf"
 }
 
+#===================================================================================
+# Check if Secure Boot is enabled
+#===================================================================================
+is_secure_boot_enabled() {
+    mokutil --sb-state | grep -q "SecureBoot enabled"
+    return $?
+}
 
 #===================================================================================
 # Firmwares configuration
@@ -273,17 +280,17 @@ nvidia_detect() {
     GPU_TYPE=$(lspci | grep -E "VGA|3D" | cut -d ":" -f3)
     # use the ${var,,} syntax to convert to lowercase
     if [[ ${GPU_TYPE,,} =~ "nvidia" ]]; then
-    		log_msg "NVIDIA GPU detected:"
-    		log_msg "$GPU_TYPE"
+        log_msg "NVIDIA GPU detected:"
+        log_msg "$GPU_TYPE"
         log_msg "Configuring for NVIDIA GPUs (2014+):"
         exec_command "sudo dnf install -y akmod-nvidia xorg-x11-drv-nvidia-cuda"
         exec_command "sudo dnf install -y xorg-x11-drv-nvidia-cuda-libs nvidia-vaapi-driver libva-utils vdpauinfo"
-        log_msg "Overclocking tool GreenWithEnvy (GWE):"
-        exec_command "flatpak install -y flathub com.leinardi.gwe"
-		exec_command "flatpak update" # needed to be sure to have the latest org.freedesktop.Platform.GL.nvidia
         
-        configure_secure_boot
-
+        if is_secure_boot_enabled; then
+            configure_secure_boot
+        else
+            log_msg "Secure Boot is not enabled, skipping Secure Boot configuration."
+        fi
     else
         log_msg "No NVIDIA GPU detected, skipping NVIDIA driver installation."
     fi
