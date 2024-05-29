@@ -46,10 +46,11 @@ Pour démarrer avec le script :
 - Installation de polices (Google Roboto, Mozilla Fira, dejavu, liberation, Google Noto Emoji-sans-serif, Adobe Source, Awesome, Google Droid)
 - Installation de [XWayland Video Bridge](https://invent.kde.org/system/xwaylandvideobridge) pour le partage d'écrans sous wayland 
 ### Support matériel
+- Gestion du [Secure Boot](https://fr.wikipedia.org/wiki/UEFI#Lancement_s%C3%A9curis%C3%A9_(Secure_Boot)) pour les cartes NVIDIA avec l'ajout d'une clé personnelle s'il est actif
 - Mise à jour des [firmwares supportés par Linux](https://fwupd.org/)
 - Installation de firmwares propriétaires (b43, broadcom-bt, dvb, nouveau)
 - Installation d'[OpenRGB](https://openrgb.org/) pour gérer les lumières des périphériques
-- Support du standard [HDMI CEC](https://fr.wikipedia.org/wiki/Consumer_Electronics_Control).
+- Support du standard [HDMI CEC](https://fr.wikipedia.org/wiki/Consumer_Electronics_Control)
 ### Améliorations du bureau
 - Installation d'outils et d'extensions pour le [bureau GNOME](https://www.gnome.org/) :
   - GNOME Tweaks pour modifier GNOME,
