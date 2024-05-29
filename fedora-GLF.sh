@@ -280,7 +280,9 @@ nvidia_detect() {
         exec_command "sudo dnf install -y xorg-x11-drv-nvidia-cuda-libs nvidia-vaapi-driver libva-utils vdpauinfo"
         log_msg "Overclocking tool GreenWithEnvy (GWE):"
         exec_command "flatpak install -y flathub com.leinardi.gwe"
-				exec_command "flatpak update" # needed to be sure to have the latest org.freedesktop.Platform.GL.nvidia
+		exec_command "flatpak update" # needed to be sure to have the latest org.freedesktop.Platform.GL.nvidia
+        
+        configure_secure_boot
 
     else
         log_msg "No NVIDIA GPU detected, skipping NVIDIA driver installation."
