@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+
 #===================================================================================
 #
 # FILE : fedora-GLF.sh
@@ -11,11 +12,11 @@
 # GameMode Gnome Shell Extension is broken on Fedora 39 https://bugzilla.redhat.com/show_bug.cgi?id=2259979
 # gamemode-1.8.1 is available https://bugzilla.redhat.com/show_bug.cgi?id=2253403
 # NOTES: ---
-# CONTRUBUTORS: Chevek, Cardiac
-# CREATED: april 2024
-# REVISION: may 6th 2024
+# CONTRIBUTORS: Chevek, Cardiac
+# CREATED: April 2024
+# REVISION: May 6th 2024
 #
-# LICENCE:
+# LICENSE:
 # Copyright (C) 2024 Yannick Defais aka Chevek, Cardiac
 #
 # This program is free software: you can redistribute it and/or modify
@@ -34,12 +35,13 @@
 
 #===================================================================================
 # TODO:
-# - split the script into installation logic and functions to handle those datas.
+# - Split the script into installation logic and functions to handle those data.
 # - Add Xbox Gamepad support (xpadneo ?)
 # - Add translation support (gettext)
 # - Add options to the script (VERBOSE...)
-# - add GUI
+# - Add GUI
 # - Add ZLUDA support ( https://github.com/vosen/ZLUDA ), if still relevant...
+#===================================================================================
 
 #===================================================================================
 # CHANGELOG:
@@ -420,7 +422,9 @@ compression_tools() {
     exec_command "sudo dnf install -y p7zip p7zip-plugins unrar unace lha"
 }
 
+#===================================================================================
 # Desktop Tools
+#===================================================================================
 various_softwares() {
     log_msg "Installing OpenRGB, Fastfetch, flatseal and uBlock Origin for Firefox:"
     # gamemode is installed by default
@@ -441,17 +445,25 @@ setup_multimedia() {
     exec_command "sudo dnf groupupdate -y sound-and-video"
 }
 
-# Various firmware. Tainted nonfree is dedicated to non-FLOSS packages without a clear redistribution status by the copyright holder. But is allowed as part of hardware inter-operability between operating systems in some countries :
+
+#===================================================================================
+# Various firmware
+#===================================================================================
+
+# Tainted nonfree is dedicated to non-FLOSS packages without a clear redistribution status by the copyright holder. But is allowed as part of hardware inter-operability between operating systems in some countries :
 nonfree_firmware() {
     log_msg "Installing various non-free firmware packages (b43, broadcom-bt, dvb, nouveau):"
     exec_command "sudo dnf --repo=rpmfusion-nonfree-tainted install -y '*-firmware'"
 }
 
+#===================================================================================
+# Wayland utilities
+#===================================================================================
+
 wayland_utilities() {
     log_msg "Utility to allow streaming Wayland windows to X applications:"
     exec_command "sudo dnf install -y xwaylandvideobridge"
 }
-
 utilities() {
 compression_tools
 various_softwares
@@ -460,13 +472,17 @@ nonfree_firmware
 wayland_utilities
 }
 
+#===================================================================================
+# Gaming tools
+#===================================================================================
 gaming_tools() {
-		log_msg "Installing gaming tools (goverlay, mangohud, vkBasalt, libcec, input-remapper, protonup-qt):"
-		exec_command "sudo dnf install -y goverlay mangohud vkBasalt libcec input-remapper"
-		exec_command "sudo systemctl enable --now input-remapper"
-		#FIXME: setup QT theme to breeze by default (otherwise it kinda breaks Goverlay)
-		exec_command "sudo dnf install -y plasma-breeze-qt6 qt6ct"
-		# setup a file in /etc/profile.d/ for all users
+    if ask_question "Do you want to install gaming tools (goverlay, mangohud, vkBasalt, libcec, input-remapper, protonup-qt)?"; then
+        log_msg "${GREEN}Installing gaming tools (goverlay, mangohud, vkBasalt, libcec, input-remapper, protonup-qt):${RESET}"
+        exec_command "sudo dnf install -y goverlay mangohud vkBasalt libcec input-remapper"
+        #FIXME: setup QT theme to breeze by default (otherwise it kinda breaks Goverlay)
+        exec_command "sudo systemctl enable --now input-remapper"
+        exec_command "sudo dnf install -y plasma-breeze-qt6 qt6ct"
+        # setup a file in /etc/profile.d/ for all users
 		# setup the current user in ~/.bash_profile
 # Set default QT theme to Breeze instead of fusion
 # Otherwise it breaks some UI like Goverlay
@@ -474,11 +490,14 @@ gaming_tools() {
 #export QT_QPA_PLATFORM=wayland
 #export QT_QPA_PLATFORMTHEME=qt6ct
 #export QT_STYLE_OVERRIDE=breeze
-		exec_command "flatpak install -y flathub net.davidotek.pupgui2"
-		#exec_command "flatpak install -y flathub io.github.trigg.discover_overlay"
+        exec_command "flatpak install -y flathub net.davidotek.pupgui2"
+        #exec_command "flatpak install -y flathub io.github.trigg.discover_overlay"
+    fi
 }
 
+#===================================================================================
 # Configure GNOME desktop
+#===================================================================================
 gnome_setup() {
     if [[ $(pgrep -c gnome-shell) -gt 0 ]]; then
         log_msg "Installing GNOME Tweaks and essential GNOME Shell extensions:"
@@ -511,28 +530,31 @@ desktop_environment() {
 gnome_setup
 }
 
-tools_to_manage_btrfs() {
-# Check if the system is using btrfs for the root partition
-lsblk -f |
-while IFS= read -r line; do
-	if [[ "$line" == */ && "$line" =~ "btrfs" ]]; then #root filesystem && it's using btrfs?
-		log_msg "Btrfs format detected for root partition."
-		# btrfs-assistant run its GUI in root, this is really bad. Any replacement?
-		log_msg "Installing btrfs-assistant :"
-		exec_command "sudo dnf install -y btrfs-assistant"
-	fi
-done
-}
-
+#===================================================================================
+# Btrfs management tools
+#===================================================================================
 btrfs_management() {
-tools_to_manage_btrfs
+    if lsblk -f | grep -q 'btrfs'; then
+        log_msg "${GREEN}Btrfs format detected.${RESET}"
+        if ! command_exists btrfs-assistant; then
+            log_msg "${GREEN}Installing btrfs-assistant...${RESET}"
+            exec_command "sudo dnf install -y btrfs-assistant"
+        else
+            log_msg "${GREEN}btrfs-assistant is already installed.${RESET}"
+        fi
+    else
+        log_msg "${YELLOW}No Btrfs format detected.${RESET}"
+    fi
 }
 
+command_exists() {
+    command -v "$1" &> /dev/null
+}
+
+# Ask questions to the user
 ask_question() {
-    yes="y"
-    no="n"
-    read -rp "$1 ($yes/${no^^}) : " choice
-    if [ "${choice,,}" == "$yes" ]; then
+    read -rp "$1 (y/N) : " choice
+    if [[ "${choice,,}" == "y" ]]; then
         return 0
     else
         return 1
