@@ -14,7 +14,7 @@
 # NOTES: ---
 # CONTRIBUTORS: Chevek, Cardiac
 # CREATED: April 2024
-# REVISION: May 6th 2024
+# REVISION: Jun 2nd 2024
 #
 # LICENSE:
 # Copyright (C) 2024 Yannick Defais aka Chevek, Cardiac
@@ -88,7 +88,47 @@ check_network_connection() {
 # Set default configuration
 #use verbose=true as default as long as this script is not stabilised
 VERBOSE=false
+NO_GAMING_TOOLS=false
 LOG_FILE="$(dirname "$(realpath "$0")")/logfile_Fedora_GLF_$(date "+%Y%m%d-%H%M%S").log"
+
+function script_help() {
+    echo "Fedora Linux setup for gaming and content creation"
+    echo "More informations: https://codeberg.org/Gaming-Linux-FR/Fedora-GLF"
+    echo
+    echo "Syntax: $(basename "$0") [-h|--help|-v|--verbose|--no-gaming-tools]"
+    echo "Options:"
+    echo "-h, --help            Print this help."
+    echo "-v, --verbose         Verbose mode."
+    echo "--no-gaming-tools     Do not install those packages: goverlay, mangohud, vkBasalt, libcec, input-remapper, net.davidotek.pupgui2 (ProtonUp-Qt from flathub)"
+}
+
+function args() {
+    options=$( getopt -o hv --long help,verbose,no-gaming-tools -- "$@" )
+    if [ $? -ne 0 ]; then
+        echo "Incorrect option provided. Exiting!"
+        exit 1
+    fi
+    eval set -- "$options"
+    while true; do
+        case "$1" in
+        -h | --help)
+            script_help
+            exit 0
+            ;;
+        -v | --verbose)
+            VERBOSE=true
+            ;;
+        --no-gaming-tools)
+            NO_GAMING_TOOLS=true
+            ;;
+        --)
+            shift
+            break
+            ;;
+        esac
+        shift
+    done
+}
 
 progress_dots() {
     local comment="$1"
@@ -476,8 +516,8 @@ wayland_utilities
 # Gaming tools
 #===================================================================================
 gaming_tools() {
-    if ask_question "Do you want to install gaming tools (goverlay, mangohud, vkBasalt, libcec, input-remapper, protonup-qt)?"; then
-        log_msg "${GREEN}Installing gaming tools (goverlay, mangohud, vkBasalt, libcec, input-remapper, protonup-qt):${RESET}"
+    if [[ "$NO_GAMING_TOOLS" = false ]]; then
+        log_msg "Installing gaming tools (goverlay, mangohud, vkBasalt, libcec, input-remapper, protonup-qt):"
         exec_command "sudo dnf install -y goverlay mangohud vkBasalt libcec input-remapper"
         #FIXME: setup QT theme to breeze by default (otherwise it kinda breaks Goverlay)
         exec_command "sudo systemctl enable --now input-remapper"
@@ -492,6 +532,8 @@ gaming_tools() {
 #export QT_STYLE_OVERRIDE=breeze
         exec_command "flatpak install -y flathub net.davidotek.pupgui2"
         #exec_command "flatpak install -y flathub io.github.trigg.discover_overlay"
+    else
+        log_msg "*Not* installing gaming tools as requested by user (goverlay, mangohud, vkBasalt, libcec, input-remapper, protonup-qt)."
     fi
 }
 
@@ -586,4 +628,6 @@ main() {
 }
 
 # Run the script
+# Deal with script options if any:
+args $0 "$@"
 main
