@@ -23,6 +23,13 @@ Pour démarrer avec le script :
 ```
 - Le script s'auto-update à chaque lancement. Il est pévu pour être relancé autant que nécessaire.
 - À la fin du script, il est proposé d'envoyer le journal du script sur un service dans le nuage afin de pouvoir le partager facilement. :warning: Le journal contient des informations personnelles : votre nom d'utilisateur et une description assez détaillée de votre matériel.
+## Options
+```Syntax: fedora-GLF.sh [-h|--help|-v|--verbose|--no-gaming-tools]
+Options:
+-h, --help            Print this help.
+-v, --verbose         Verbose mode.
+--no-gaming-tools     Do not install those packages: goverlay, mangohud, vkBasalt, libcec, input-remapper, net.davidotek.pupgui2 (ProtonUp-Qt from flathub)
+```
 ## Fonctionnalités
 ### Gestion des applications
 - Optimisation de la vitesse du gestionnaire de paquets [DNF](https://doc.fedora-fr.org/wiki/DNF,_le_gestionnaire_de_paquets_de_Fedora)
