@@ -71,7 +71,7 @@ color_text() {
 }
 
 check_network_connection() {
-    if ! ping -c 1 google.com &> /dev/null; then
+    if ! ping -c 1 fedoraproject.org &> /dev/null; then
         log_msg "No network connection. Please check your internet connection and try again."
         exit 1
     else
