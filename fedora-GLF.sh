@@ -292,7 +292,7 @@ add_rpmfusion() {
     exec_command "sudo dnf install -y https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-$(rpm -E %fedora).noarch.rpm https://mirrors.rpmfusion.org/nonfree/fedora/rpmfusion-nonfree-release-$(rpm -E %fedora).noarch.rpm"
     exec_command "sudo dnf config-manager -y --enable fedora-cisco-openh264"
     exec_command "sudo dnf install -y rpmfusion-nonfree-release-tainted"
-
+    exec_command "sudo dnf update @core"
 }
 
 #===================================================================================
