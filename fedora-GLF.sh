@@ -327,7 +327,8 @@ nvidia_detect() {
         log_msg "Configuring for NVIDIA GPUs (2014+):"
         exec_command "sudo dnf install -y akmod-nvidia xorg-x11-drv-nvidia-cuda"
         exec_command "sudo dnf install -y xorg-x11-drv-nvidia-cuda-libs nvidia-vaapi-driver libva-utils vdpauinfo"
-        
+        # https://rpmfusion.org/Howto/Multimedia#Hardware_Accelerated_Codec
+        exec_command "sudo dnf install -y libva-nvidia-driver.{i686,x86_64}"
         if is_secure_boot_enabled; then
             configure_secure_boot
         else
