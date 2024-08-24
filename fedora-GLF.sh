@@ -55,7 +55,7 @@
 # LACT URLs
 LACT_F39="https://github.com/ilya-zlobintsev/LACT/releases/download/v0.5.5/lact-libadwaita-0.5.5-0.x86_64.fedora-39.rpm"
 LACT_F40="https://github.com/ilya-zlobintsev/LACT/releases/download/v0.5.5/lact-libadwaita-0.5.5-0.x86_64.fedora-40.rpm"
-# FIWME: if not GNOME, then headless : https://github.com/ilya-zlobintsev/LACT/releases/download/v0.5.5/lact-headless-0.5.5-0.x86_64.fedora-40.rpm
+# FIXME: if not GNOME, then headless : https://github.com/ilya-zlobintsev/LACT/releases/download/v0.5.5/lact-headless-0.5.5-0.x86_64.fedora-40.rpm
 # https://github.com/ilya-zlobintsev/LACT/releases/download/v0.5.5/lact-headless-0.5.5-0.x86_64.fedora-39.rpm
 
 # Color and Formatting Definitions
