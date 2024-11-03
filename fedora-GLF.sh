@@ -295,6 +295,7 @@ add_rpmfusion() {
     exec_command "sudo dnf config-manager -y --enable fedora-cisco-openh264"
     exec_command "sudo dnf install -y rpmfusion-nonfree-release-tainted"
     exec_command "sudo dnf update -y @core"
+    exec_command "sudo dnf install -y rpmfusion-free-appstream-data rpmfusion-nonfree-appstream-data"
 }
 
 #===================================================================================
