@@ -55,6 +55,7 @@
 # LACT URLs
 LACT_F39="https://github.com/ilya-zlobintsev/LACT/releases/download/v0.5.6/lact-libadwaita-0.5.6-0.x86_64.fedora-39.rpm"
 LACT_F40="https://github.com/ilya-zlobintsev/LACT/releases/download/v0.5.6/lact-libadwaita-0.5.6-0.x86_64.fedora-40.rpm"
+LACT_F41="https://github.com/ilya-zlobintsev/LACT/releases/download/test-build/lact-libadwaita-0.5.7-0.x86_64.fedora-41.rpm"
 # FIXME: if not GNOME, then headless : https://github.com/ilya-zlobintsev/LACT/releases/download/v0.5.5/lact-headless-0.5.5-0.x86_64.fedora-40.rpm
 # https://github.com/ilya-zlobintsev/LACT/releases/download/v0.5.5/lact-headless-0.5.5-0.x86_64.fedora-39.rpm
 
@@ -400,6 +401,9 @@ hardware_acceleration() {
         elif [[ $fedora_version =~ "40" ]]; then
         	log_msg "Overclocking tool LACT for Fedora 40:"
         	exec_command "sudo rpm -i $LACT_F40"
+        elif [[ $fedora_version =~ "41" ]]; then
+        	log_msg "Overclocking tool LACT for Fedora 41:"
+        	exec_command "sudo rpm -i $LACT_F41"
         else
         	log_msg "Could not install overclocking tool LACT."
         fi
