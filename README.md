@@ -42,7 +42,7 @@ Options:
 - Autodétection des cartes graphiques NVIDIA récentes (2014+) et installation des pilotes propriétaires avec [CUDA](https://fr.wikipedia.org/wiki/Compute_Unified_Device_Architecture)
 - Installation de l'accélération graphique pour des codecs multimédias avec des brevets pour les cartes AMD et Intel
 - Support de [ROCm](https://www.amd.com/fr/products/software/rocm.html) pour les cartes graphiques AMD pour les calculs haute performance et l'IA
-- Overclocking : [LACT](https://github.com/ilya-zlobintsev/LACT) pour AMD.
+- Overclocking : [LACT](https://github.com/ilya-zlobintsev/LACT) pour AMD & NVIDIA.
 ### Gaming
 - Installation de [MangoHUD](https://github.com/flightlessmango/MangoHud) pour suivre les FPS en jeu. Configurable facilement avec [Goverlay](https://github.com/benjamimgois/goverlay).
 - Installation de [ProtonUp-QT](https://davidotek.github.io/protonup-qt/) pour gérer la couche de compatibilité des jeux windows (proton/wine/GE)
