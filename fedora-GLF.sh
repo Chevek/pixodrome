@@ -319,6 +319,27 @@ add_third_party
 }
 
 #===================================================================================
+# LACT Overclocking tool for AMD & NVIDIA GPUs
+# Source : https://github.com/ilya-zlobintsev/LACT
+#===================================================================================
+
+install_lact() {
+        fedora_version=$(cat /etc/fedora-release)
+        if [[ $fedora_version =~ "39" ]]; then
+        	log_msg "Overclocking tool LACT for Fedora 39:"
+        	exec_command "sudo rpm -i $LACT_F39"
+        elif [[ $fedora_version =~ "40" ]]; then
+        	log_msg "Overclocking tool LACT for Fedora 40:"
+        	exec_command "sudo rpm -i $LACT_F40"
+        elif [[ $fedora_version =~ "41" ]]; then
+        	log_msg "Overclocking tool LACT for Fedora 41:"
+        	exec_command "sudo rpm -i $LACT_F41"
+        else
+        	log_msg "Could not install overclocking tool LACT."
+        fi
+}
+
+#===================================================================================
 # NVIDIA GPU configuration
 # Source : https://rpmfusion.org/Howto/NVIDIA
 #===================================================================================
@@ -338,6 +359,7 @@ nvidia_detect() {
         else
             log_msg "Secure Boot is not enabled, skipping Secure Boot configuration."
         fi
+        install_lact
     else
         log_msg "No NVIDIA GPU detected, skipping NVIDIA driver installation."
     fi
@@ -394,6 +416,7 @@ hardware_acceleration() {
         log_msg "Install ROCm:"
         exec_command "sudo usermod -a -G render,video $LOGNAME"
         exec_command "sudo dnf -y install rocm-opencl rocminfo rocm-clinfo rocm-hip rocm-runtime rocm-smi rocm-hip-devel"
+        install_lact
     else
     		log_msg "No AMD GPU detected."
     fi
@@ -415,19 +438,6 @@ hardware_acceleration() {
 }
 
 gpu() {
-        fedora_version=$(cat /etc/fedora-release)
-        if [[ $fedora_version =~ "39" ]]; then
-        	log_msg "Overclocking tool LACT for Fedora 39:"
-        	exec_command "sudo rpm -i $LACT_F39"
-        elif [[ $fedora_version =~ "40" ]]; then
-        	log_msg "Overclocking tool LACT for Fedora 40:"
-        	exec_command "sudo rpm -i $LACT_F40"
-        elif [[ $fedora_version =~ "41" ]]; then
-        	log_msg "Overclocking tool LACT for Fedora 41:"
-        	exec_command "sudo rpm -i $LACT_F41"
-        else
-        	log_msg "Could not install overclocking tool LACT."
-        fi
 nvidia_detect
 hardware_acceleration
 }
