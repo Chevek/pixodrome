@@ -344,7 +344,7 @@ install_lact() {
 # Source : https://rpmfusion.org/Howto/NVIDIA
 #===================================================================================
 nvidia_detect() {
-    GPU_TYPE=$(lspci | grep -E "VGA|3D" | cut -d ":" -f3)
+    GPU_TYPE=$(lspci | grep -E "VGA|3D|Display" | cut -d ":" -f3)
     # use the ${var,,} syntax to convert to lowercase
     if [[ ${GPU_TYPE,,} =~ "nvidia" ]]; then
         log_msg "NVIDIA GPU detected:"
