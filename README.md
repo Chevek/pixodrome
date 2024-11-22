@@ -51,7 +51,7 @@ Options:
 ### Multimédia
 - Installation de codecs multimédias propriétaires ou brevetés
 - Installation des polices de Microsoft (Andale, Arial, Calibri, Cambria, Candara, Comic Sans MS, Consolas, Constantia, Corbel, Courier New, Georgia, Impact, Tahoma, Times New Roman, Trebuchet MS, Verdana, Webdings)
-- Installation de polices (Google Roboto, Mozilla Fira, dejavu, liberation, Google Noto Emoji-sans-serif, Adobe Source, Awesome, Google Droid)
+- Installation de polices (Google Roboto, Mozilla Fira, dejavu, liberation, Google Noto Emoji-sans-serif, Adobe Source, Awesome, Google Droid, Red Hat Display/Text/Mono, Overpass, Overpass Mono)
 - Installation de [XWayland Video Bridge](https://invent.kde.org/system/xwaylandvideobridge) pour le partage d'écrans sous wayland 
 ### Support matériel
 - Gestion du [Secure Boot](https://fr.wikipedia.org/wiki/UEFI#Lancement_s%C3%A9curis%C3%A9_(Secure_Boot)) pour les cartes NVIDIA avec l'ajout d'une clé personnelle s'il est actif
@@ -72,7 +72,7 @@ Options:
 - Installation d'un bloqueur de pubs et de malwares pour le navigateur Firefox ([uBlock Origin](https://ublockorigin.com/fr))
 - Si le système de fichier [btrfs](https://fr.wikipedia.org/wiki/Btrfs) est utilisé -par défaut sur les installations automatisées de Fedora-, installation de [Btrfs Assistant](https://gitlab.com/btrfs-assistant/btrfs-assistant) pour aider à sa gestion
 ### Code
-- Installation de polices pour le code : Microsoft Cascadia fonts, Adobe Source Pro, Intel One Mono.
+- Installation de polices pour le code : Microsoft Cascadia fonts, Adobe Source Pro, Intel One Mono, Red Hat Mono.
 ### Statistiques
 - Maintient la participation à l'[initiative de Fedora](https://fedoraproject.org/wiki/Changes/DNF_Better_Counting) [countme](https://dnf.readthedocs.io/en/latest/conf_ref.html#countme-label) pour obtenir des statistiques anonymes plus précises d'usage de Fedora.
   - [Accès à la base de donnée](https://data-analysis.fedoraproject.org/csv-reports/countme/) (voir le fichier "totals-countme.db.gz", lisible, par exemple, avec `sudo dnf install sqlitebrowser`)
