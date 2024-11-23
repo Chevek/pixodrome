@@ -41,6 +41,8 @@
 # - Add options to the script (VERBOSE...)
 # - Add GUI
 # - Add ZLUDA support ( https://github.com/vosen/ZLUDA ), if still relevant...
+# - Add support for NVIDIA DynamicBoost cf. https://download.nvidia.com/XFree86/Linux-x86_64/565.57.01/README/dynamicboost.html
+#   as of now, this is broken because 'nvidia-settings -q DynamicBoostSupport' return an error under Wayland
 #===================================================================================
 
 #===================================================================================
