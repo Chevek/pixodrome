@@ -12,14 +12,14 @@ Pour démarrer avec le script :
 
 2. Copier-coller ce qui suit dans un terminal :
 ```bash
-  rm -rf ~/tmp-Fedora-GLF \
-  && git clone https://codeberg.org/Chevek/Fedora-GLF ~/tmp-Fedora-GLF \
-  && mkdir -p ~/Fedora-GLF \
-  && mv ~/tmp-Fedora-GLF/{*,.[^.]*} ~/Fedora-GLF \
-  && rm -rf ~/tmp-Fedora-GLF \
-  && cd ~/Fedora-GLF \
-  && chmod +x ./fedora-GLF.sh \
-  && ./fedora-GLF.sh
+  rm -rf ~/tmp-Fedora-CCG \
+  && git clone https://codeberg.org/Chevek/Fedora-CCG ~/tmp-Fedora-CCG \
+  && mkdir -p ~/Fedora-CCG \
+  && mv ~/tmp-Fedora-CCG/{*,.[^.]*} ~/Fedora-CCG \
+  && rm -rf ~/tmp-Fedora-CCG \
+  && cd ~/Fedora-CCG \
+  && chmod +x ./fedora-CCG.sh \
+  && ./fedora-CCG.sh
 ```
 - Le script s'auto-update à chaque lancement. Il est pévu pour être relancé autant que nécessaire.
 - À la fin du script, il est proposé d'envoyer le journal du script sur un service dans le nuage afin de pouvoir le partager facilement. :warning: Le journal contient des informations personnelles : votre nom d'utilisateur et une description assez détaillée de votre matériel.
