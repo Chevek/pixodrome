@@ -25,7 +25,7 @@ Pour démarrer avec le script :
 - À la fin du script, il est proposé d'envoyer le journal du script sur un service dans le nuage afin de pouvoir le partager facilement. :warning: Le journal contient des informations personnelles : votre nom d'utilisateur et une description assez détaillée de votre matériel.
 ## Options
 ```
-Syntax: fedora-GLF.sh [-h|--help|-v|--verbose|--no-gaming-tools]
+Syntax: fedora-CCG.sh [-h|--help|-v|--verbose|--no-gaming-tools]
 Options:
 -h, --help            Print this help.
 -v, --verbose         Verbose mode.
