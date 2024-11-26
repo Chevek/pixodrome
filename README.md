@@ -44,7 +44,7 @@ Options:
 - Support de [ROCm](https://www.amd.com/fr/products/software/rocm.html) pour les cartes graphiques AMD pour les calculs haute performance et l'IA
 - Overclocking : [LACT](https://github.com/ilya-zlobintsev/LACT) pour AMD & NVIDIA.
 ### Création de contenus
-- Installation de [DaVinci Helper](https://github.com/H3rz3n/davinci-helper) pour installer facilement [Davinci Resolve](https://www.blackmagicdesign.com/fr/products/davinciresolve) et convertir les fichiers dans un format approprié à la version gratuite.
+- Installation de [DaVinci Helper](https://github.com/H3rz3n/davinci-helper) pour installer facilement [DaVinci Resolve](https://www.blackmagicdesign.com/fr/products/davinciresolve) et convertir les fichiers dans un format approprié à la version gratuite.
 ### Gaming
 - Installation de [MangoHUD](https://github.com/flightlessmango/MangoHud) pour suivre les FPS en jeu. Configurable facilement avec [Goverlay](https://github.com/benjamimgois/goverlay).
 - Installation de [ProtonUp-QT](https://davidotek.github.io/protonup-qt/) pour gérer la couche de compatibilité des jeux windows (proton/wine/GE)
