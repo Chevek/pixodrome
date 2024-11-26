@@ -535,6 +535,16 @@ wayland_utilities
 }
 
 #===================================================================================
+# Content creation tools
+#===================================================================================
+
+content_creation() {
+log_msg "Installing DaVinci Helper:"
+exec_command "sudo dnf copr enable -y herzen/davinci-helper"
+exec_command "sudo dnf install -y davinci-helper"
+}
+
+#===================================================================================
 # Gaming tools
 #===================================================================================
 gaming_tools() {
@@ -642,6 +652,7 @@ main() {
     gpu
     install_fonts
     utilities
+    content_creation
     gaming_tools
     desktop_environment
     btrfs_management
