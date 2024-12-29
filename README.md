@@ -54,6 +54,7 @@ Options:
 - Installation de codecs multimédias propriétaires ou brevetés
 - Installation des polices de Microsoft (Andale, Arial, Calibri, Cambria, Candara, Comic Sans MS, Consolas, Constantia, Corbel, Courier New, Georgia, Impact, Tahoma, Times New Roman, Trebuchet MS, Verdana, Webdings)
 - Installation de polices (Google Roboto, Mozilla Fira, dejavu, liberation, Google Noto Emoji-sans-serif, Adobe Source, Awesome, Google Droid, Red Hat Display/Text/Mono, Overpass, Overpass Mono)
+- Installation d'un outil pour ajouter des polices de charactères [Font Downloader](https://github.com/GustavoPeredo/font-downloader)
 - Installation de [XWayland Video Bridge](https://invent.kde.org/system/xwaylandvideobridge) pour le partage d'écrans sous wayland 
 ### Support matériel
 - Gestion du [Secure Boot](https://fr.wikipedia.org/wiki/UEFI#Lancement_s%C3%A9curis%C3%A9_(Secure_Boot)) pour les cartes NVIDIA avec l'ajout d'une clé personnelle s'il est actif
