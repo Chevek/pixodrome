@@ -433,7 +433,7 @@ hardware_acceleration() {
         exec_command "sudo dnf swap -y mesa-va-drivers.i686 mesa-va-drivers-freeworld.i686"
         exec_command "sudo dnf swap -y mesa-vdpau-drivers.i686 mesa-vdpau-drivers-freeworld.i686"
         log_msg "Multimedia:"
-        exec_command "sudo dnf install -y intel-media-driver"
+        exec_command "sudo dnf install -y intel-media-driver intel-opencl"
     else
     		log_msg "No INTEL GPU detected."
     fi
