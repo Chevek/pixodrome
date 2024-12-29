@@ -472,6 +472,11 @@ coding_fonts() {
 		exec_command "sudo dnf install -y cascadia-fonts-all adobe-source-code-pro-fonts adobe-source-sans-pro-fonts adobe-source-serif-pro-fonts intel-one-mono-fonts"
 }
 
+fonts_downloader() {
+    log_msg "A tool to download fonts from the web:"
+    exec_command "flatpak install -y flathub org.gustavoperedo.FontDownloader"
+}
+
 install_fonts() {
 microsoft_fonts
 various_fonts
