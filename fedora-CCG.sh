@@ -285,10 +285,16 @@ update_firmwares() {
     #fi
 }
 
+firmware_management() {
+    log_msg "Install GNOME Firmware."
+    exec_command "sudo dnf install -y gnome-firmware"
+}
+
 system_setup() {
 updates_rpm
 configure_dnf
-update_firmwares
+# update_firmwares # Replaced with gnome-firmware
+firmware_management
 }
 
 #===================================================================================
