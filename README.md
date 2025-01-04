@@ -38,7 +38,6 @@ Options:
 - Installation de dépôts tiers : Google Chrome, PyCharm, les pilotes NVIDIA et Steam.
 - Installation des dépôts [RPM Fusion](https://rpmfusion.org/) pour ouvrir l'accès à des logiciels propriétaires
 - Installation de [Flatseal](https://github.com/tchx84/flatseal) pour gérer les droits des flatpaks et de [Warehouse](https://github.com/flattool/warehouse) pour gérer les flatpaks.
-- Installation de [Micrologiciel (GNOME Firmware)](https://gitlab.gnome.org/World/gnome-firmware) pour gérer les mises à jour de Micrologiciels.
 ### Cartes graphiques
 - Autodétection des cartes graphiques NVIDIA récentes (2014+) et installation des pilotes propriétaires avec [CUDA](https://fr.wikipedia.org/wiki/Compute_Unified_Device_Architecture)
 - Installation de l'accélération graphique pour des codecs multimédias avec des brevets pour les cartes AMD et Intel
@@ -60,7 +59,7 @@ Options:
 - Installation de [XWayland Video Bridge](https://invent.kde.org/system/xwaylandvideobridge) pour le partage d'écrans sous wayland 
 ### Support matériel
 - Gestion du [Secure Boot](https://fr.wikipedia.org/wiki/UEFI#Lancement_s%C3%A9curis%C3%A9_(Secure_Boot)) pour les cartes NVIDIA avec l'ajout d'une clé personnelle s'il est actif
-- Mise à jour des [firmwares supportés par Linux](https://fwupd.org/)
+- Installation de [Micrologiciel (GNOME Firmware)](https://gitlab.gnome.org/World/gnome-firmware) pour gérer les mises à jour de micrologiciels.
 - Installation de firmwares propriétaires (b43, broadcom-bt, dvb, nouveau)
 - Installation d'[OpenRGB](https://openrgb.org/) pour gérer les lumières des périphériques
 - Support du standard [HDMI CEC](https://fr.wikipedia.org/wiki/Consumer_Electronics_Control)
