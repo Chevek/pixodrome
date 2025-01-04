@@ -104,7 +104,7 @@ function script_help() {
     echo "Options:"
     echo "-h, --help            Print this help."
     echo "-v, --verbose         Verbose mode."
-    echo "--no-gaming-tools     Do not install those packages: goverlay, mangohud, vkBasalt, libcec, input-remapper, net.davidotek.pupgui2 (ProtonUp-Qt from flathub)"
+    echo "--no-gaming-tools     Do not install those packages: goverlay, mangohud, vkBasalt, libcec, input-remapper, com.vysp3r.ProtonPlus (Proton Plus from flathub)"
 }
 
 function args() {
@@ -554,7 +554,7 @@ exec_command "sudo dnf install -y davinci-helper"
 #===================================================================================
 gaming_tools() {
     if [[ "$NO_GAMING_TOOLS" = false ]]; then
-        log_msg "Installing gaming tools (goverlay, mangohud, vkBasalt, libcec, input-remapper, protonup-qt):"
+        log_msg "Installing gaming tools (goverlay, mangohud, vkBasalt, libcec, input-remapper, Proton Plus):"
         exec_command "sudo dnf install -y goverlay mangohud vkBasalt libcec input-remapper"
         #FIXME: setup QT theme to breeze by default (otherwise it kinda breaks Goverlay)
         exec_command "sudo systemctl enable --now input-remapper"
@@ -567,10 +567,10 @@ gaming_tools() {
 #export QT_QPA_PLATFORM=wayland
 #export QT_QPA_PLATFORMTHEME=qt6ct
 #export QT_STYLE_OVERRIDE=breeze
-        exec_command "flatpak install -y flathub net.davidotek.pupgui2"
+        exec_command "flatpak install -y flathub com.vysp3r.ProtonPlus"
         #exec_command "flatpak install -y flathub io.github.trigg.discover_overlay"
     else
-        log_msg "*Not* installing gaming tools as requested by user (goverlay, mangohud, vkBasalt, libcec, input-remapper, protonup-qt)."
+        log_msg "*Not* installing gaming tools as requested by user (goverlay, mangohud, vkBasalt, libcec, input-remapper, Proton Plus)."
     fi
 }
 
