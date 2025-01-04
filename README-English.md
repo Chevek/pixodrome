@@ -35,6 +35,7 @@ Options:
 - Install third-party repositories: Google Chrome, PyCharm, NVIDIA drivers and Steam.
 - Install [RPM Fusion](https://rpmfusion.org/) repositories to open access to proprietary software
 - Install [Flatseal](https://github.com/tchx84/flatseal) to manage flatpak rights and [Warehouse](https://github.com/flattool/warehouse) to manage flatpaks.
+- Install [GNOME Firmware](https://gitlab.gnome.org/World/gnome-firmware) to manage firmware updates.
 ### GPU
 - Autodetect recent NVIDIA graphics cards (2014+) and install proprietary drivers with [CUDA](https://fr.wikipedia.org/wiki/Compute_Unified_Device_Architecture)
 - Install graphics acceleration for multimedia codecs with patents for AMD and Intel cards
