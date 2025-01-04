@@ -38,6 +38,7 @@ Options:
 - Installation de dépôts tiers : Google Chrome, PyCharm, les pilotes NVIDIA et Steam.
 - Installation des dépôts [RPM Fusion](https://rpmfusion.org/) pour ouvrir l'accès à des logiciels propriétaires
 - Installation de [Flatseal](https://github.com/tchx84/flatseal) pour gérer les droits des flatpaks et de [Warehouse](https://github.com/flattool/warehouse) pour gérer les flatpaks.
+- Installation de [Micrologiciel (GNOME Firmware)](https://gitlab.gnome.org/World/gnome-firmware) pour gérer les mises à jour de Micrologiciels.
 ### Cartes graphiques
 - Autodétection des cartes graphiques NVIDIA récentes (2014+) et installation des pilotes propriétaires avec [CUDA](https://fr.wikipedia.org/wiki/Compute_Unified_Device_Architecture)
 - Installation de l'accélération graphique pour des codecs multimédias avec des brevets pour les cartes AMD et Intel
