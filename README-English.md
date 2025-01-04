@@ -35,7 +35,6 @@ Options:
 - Install third-party repositories: Google Chrome, PyCharm, NVIDIA drivers and Steam.
 - Install [RPM Fusion](https://rpmfusion.org/) repositories to open access to proprietary software
 - Install [Flatseal](https://github.com/tchx84/flatseal) to manage flatpak rights and [Warehouse](https://github.com/flattool/warehouse) to manage flatpaks.
-- Install [GNOME Firmware](https://gitlab.gnome.org/World/gnome-firmware) to manage firmware updates.
 ### GPU
 - Autodetect recent NVIDIA graphics cards (2014+) and install proprietary drivers with [CUDA](https://fr.wikipedia.org/wiki/Compute_Unified_Device_Architecture)
 - Install graphics acceleration for multimedia codecs with patents for AMD and Intel cards
@@ -57,7 +56,7 @@ Options:
 - Installation of [XWayland Video Bridge](https://invent.kde.org/system/xwaylandvideobridge) for screen sharing under wayland
 ### Support hardware
 - Management of [Secure Boot](https://en.wikipedia.org/wiki/UEFI#Secure_Boot) for NVIDIA cards with the addition of a personal key if it is active
-- Update of [firmwares supported by Linux](https://fwupd.org/)
+- Install [GNOME Firmware](https://gitlab.gnome.org/World/gnome-firmware) to manage firmware updates.
 - Installation of proprietary firmwares (b43, broadcom-bt, dvb, nouveau)
 - Installation of [OpenRGB](https://openrgb.org/) to manage peripheral lights
 - Support for the [HDMI CEC](https://fr.wikipedia.org/wiki/Consumer_Electronics_Control) standard
