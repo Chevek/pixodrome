@@ -29,7 +29,7 @@ Syntax: fedora-CCG.sh [-h|--help|-v|--verbose|--no-gaming-tools]
 Options:
 -h, --help            Print this help.
 -v, --verbose         Verbose mode.
---no-gaming-tools     Do not install those packages: goverlay, mangohud, vkBasalt, libcec, input-remapper, net.davidotek.pupgui2 (ProtonUp-Qt from flathub)
+--no-gaming-tools     Do not install those packages: goverlay, mangohud, vkBasalt, libcec, input-remapper, com.vysp3r.ProtonPlus (Proton Plus from flathub)
 ```
 ## Fonctionnalités
 ### Gestion des applications
