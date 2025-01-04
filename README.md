@@ -48,7 +48,7 @@ Options:
 - Installation de [DaVinci Helper](https://github.com/H3rz3n/davinci-helper) pour installer facilement [DaVinci Resolve](https://www.blackmagicdesign.com/fr/products/davinciresolve) et convertir les fichiers dans un format approprié à la version gratuite.
 ### Gaming
 - Installation de [MangoHUD](https://github.com/flightlessmango/MangoHud) pour suivre les FPS en jeu. Configurable facilement avec [Goverlay](https://github.com/benjamimgois/goverlay).
-- Installation de [ProtonUp-QT](https://davidotek.github.io/protonup-qt/) pour gérer la couche de compatibilité des jeux windows (proton/wine/GE)
+- Installation de [Proton Plus](https://github.com/Vysp3r/ProtonPlus) pour gérer la couche de compatibilité des jeux windows (proton/wine/GE)
 - Installation de [Input Remapper](https://github.com/sezanzeb/input-remapper) pour gérer ses périphériques d'entrées.
 - Installation de [vkBasalt](https://github.com/DadSchoorse/vkBasalt), une couche de postprocessing pour modifier l'aspect visuel des jeux.
 ### Multimédia
@@ -66,6 +66,7 @@ Options:
 ### Améliorations du bureau
 - Installation d'outils et d'extensions pour le [bureau GNOME](https://www.gnome.org/) :
   - GNOME Tweaks pour modifier GNOME,
+  - GNOME Refine pour modifier GNOME (dont les fonctionnalités expérimentales : taux de rafraichissement variable, mise à l'échelle fractionnée du bureau),
   - GNOME Extension Application pour gérer les extensions de GNOME,
   - Extension App Indicator pour le systray,
   - Extension GSConnect pour l'accès aux téléphones portables,
