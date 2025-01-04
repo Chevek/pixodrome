@@ -1,5 +1,5 @@
 # Fedora-CCG
-[![lang-fr](https://img.shields.io/badge/lang-fr-blue.svg)]() Un script qui modifie Fedora Linux  pour le gaming et la création de contenus.
+[![lang-fr](https://img.shields.io/badge/lang-fr-blue.svg)]() Un script qui modifie Fedora Linux pour la Création de Contenus et le Gaming.
 
 [![lang-en](https://img.shields.io/badge/lang-en-blue.svg)]() [English Version](./README-English.md): Fedora Linux setup for Content Creation and Gaming.
 
