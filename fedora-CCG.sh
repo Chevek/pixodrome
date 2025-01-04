@@ -582,7 +582,7 @@ gnome_setup() {
         log_msg "Installing GNOME Tweaks and essential GNOME Shell extensions:"
         exec_command "sudo dnf install -y gnome-tweaks gnome-extensions-app gnome-shell-extension-appindicator gnome-shell-extension-caffeine gnome-shell-extension-gamemode gnome-shell-extension-gsconnect nautilus-gsconnect webextension-gsconnect"
         # replace gnome-extensions-app? Does it update extensions as gnome-extensions-app does?
-        exec_command "flatpak install -y flathub com.mattjakeman.ExtensionManager"
+        exec_command "flatpak install -y flathub com.mattjakeman.ExtensionManager page.tesk.Refine"
 
         if [[ ! -f /etc/dconf/db/local.d/00-extensions ]]; then
             log_msg "Setting up system-wide GNOME extensions:"
