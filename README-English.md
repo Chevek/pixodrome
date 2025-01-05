@@ -10,12 +10,12 @@ To get started with the script:
 2. Copy and paste the following into a terminal:
 ```bash
   rm -rf ~/tmp-Fedora-CCG \
-  && git clone https://codeberg.org/Chevek/Fedora-CCG ~/tmp-Fedora-CCG \  
+  && git clone https://codeberg.org/Chevek/Fedora-CCG ~/tmp-Fedora-CCG \
   && mkdir -p ~/Fedora-CCG \
-  && mv ~/tmp-Fedora-CCG/{*,.[^.]*} ~/Fedora-CCG \  
-  && rm -rf ~/tmp-Fedora-CCG \  
+  && cp -rf ~/tmp-Fedora-CCG/. ~/Fedora-CCG \
+  && rm -rf ~/tmp-Fedora-CCG \
   && cd ~/Fedora-CCG \
-  && chmod +x ./fedora-CCG.sh \  
+  && chmod +x ./fedora-CCG.sh \
   && ./fedora-CCG.sh
 ```
 - The script auto-updates every time it is launched. It is designed to be rerun as needed.  
