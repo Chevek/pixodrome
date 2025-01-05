@@ -15,7 +15,7 @@ Pour démarrer avec le script :
   rm -rf ~/tmp-Fedora-CCG \
   && git clone https://codeberg.org/Chevek/Fedora-CCG ~/tmp-Fedora-CCG \
   && mkdir -p ~/Fedora-CCG \
-  && mv ~/tmp-Fedora-CCG/{*,.[^.]*} ~/Fedora-CCG \
+  && cp -rf ~/tmp-Fedora-CCG/. ~/Fedora-CCG \
   && rm -rf ~/tmp-Fedora-CCG \
   && cd ~/Fedora-CCG \
   && chmod +x ./fedora-CCG.sh \
