@@ -482,7 +482,7 @@ coding_fonts() {
 }
 
 fonts_downloader() {
-    log_msg "A tool to download fonts from the web:"
+    log_msg "A tool to download fonts from the web FontDownloader:"
     exec_command "flatpak install -y flathub org.gustavoperedo.FontDownloader"
 }
 
@@ -490,6 +490,7 @@ install_fonts() {
 microsoft_fonts
 various_fonts
 coding_fonts
+fonts_downloader
 }
 
 # Install compression tools
