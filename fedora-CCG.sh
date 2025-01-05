@@ -247,8 +247,14 @@ updates_rpm() {
 #===================================================================================
 configure_dnf() {
     log_msg "Optimizing DNF:"
-    grep -Fq "fastestmirror=" /etc/dnf/dnf.conf || exec_command "echo 'fastestmirror=true' | sudo tee -a /etc/dnf/dnf.conf"
-    grep -Fq "max_parallel_downloads=" /etc/dnf/dnf.conf || exec_command "echo 'max_parallel_downloads=10' | sudo tee -a /etc/dnf/dnf.conf"
+    # https://github.com/fedora-infra/mirrormanager2
+    # It automatically selects the "best" mirror for a given user based on a set of fallback heuristics.
+    # https://dnf5.readthedocs.io/en/latest/dnf5.conf.5.html
+    # fastestmirror
+    # If enabled, TCP socket latency is used to find the closest available mirror. A mirror is then selected at random with less than twice the lowest latency for load balancing purposes. This overrides the order provided by the mirrorlist/metalink file itself, and does not take into consideration mirrorlist parameters such as mirror bandwidth nor preferred mirrors for client IP addresses.
+    # Thus removing this option!
+    #grep -Fq "fastestmirror=" /etc/dnf/dnf.conf || exec_command "echo 'fastestmirror=true' | sudo tee -a /etc/dnf/dnf.conf"
+    grep -Fq "max_parallel_downloads=" /etc/dnf/dnf.conf || exec_command "echo 'max_parallel_downloads=20' | sudo tee -a /etc/dnf/dnf.conf"
     grep -Fq "countme=" /etc/dnf/dnf.conf || exec_command "echo 'countme=true' | sudo tee -a /etc/dnf/dnf.conf"
 }
 
