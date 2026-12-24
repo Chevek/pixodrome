@@ -71,7 +71,7 @@ NV Guardian (GPL-3.0, KDE, Fedora 45) fait un travail proche. Aucun code n'en a 
 
 ### Garder la clé MOK en passant à « Performance »
 
-Avec Secure Boot actif, une clé MOK inconnue et le pilote de RPM Fusion, le plan retient la clé MOK au lieu de la clé personnelle, qui demande le Setup Mode. Les deux pilotes signent avec la même clé, `/etc/pki/akmods/certs/public_key.der` : vérifié en conteneur le 24/12/2026, sur Fedora 44 et 45, pour les remplacements réussis (voir `fedora.md`). Les commandes n'enrôlent la clé que si `mokutil --test-key` ne la dit pas « already enrolled » : essayé avec un faux `mokutil` seulement. Non vérifié sur une vraie carte ni avec Secure Boot actif.
+Avec Secure Boot actif, une clé MOK inconnue et le pilote de RPM Fusion, le plan retient la clé MOK au lieu de la clé personnelle, qui demande le Setup Mode, sauf si cette clé est déjà dans le firmware. Les deux pilotes signent avec la même clé, `/etc/pki/akmods/certs/public_key.der` : vérifié en conteneur le 24/12/2026, sur Fedora 44 et 45, pour les remplacements réussis (voir `fedora.md`). Les commandes n'enrôlent la clé que si `mokutil --test-key` ne la dit pas « already enrolled » : essayé avec un faux `mokutil` seulement. Non vérifié sur une vraie carte ni avec Secure Boot actif.
 
 Le plan la retient encore quand le pilote de Terra est déjà appliqué et que celui de RPM Fusion n'est plus là (testé sur machine simulée seulement).
 

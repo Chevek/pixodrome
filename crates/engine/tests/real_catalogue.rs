@@ -537,6 +537,41 @@ fn performance_keeps_the_enrolled_key_once_applied() {
 }
 
 #[test]
+fn performance_keeps_the_personal_key_already_in_the_firmware() {
+    let catalogue = catalogue();
+    let list = unknown_mok();
+    let (key, mok) = ("secure-boot-key", "secure-boot-mok");
+    for (card, suffix) in [(RTX_5090, ""), (GTX_1070, "-580xx")] {
+        let driver = format!("nvidia-driver{suffix}");
+        let driver = driver.as_str();
+        let driver_check = format!("rpm -q akmod-nvidia{suffix} nvidia-driver{suffix}");
+        let with_key = || {
+            machine(card, V3_FLAGS, true)
+                .secure_boot(true, Some(&list))
+                .command("mokutil --db | grep -q 'Database Key'", 0, "")
+        };
+        // While switching from RPM Fusion, then once it is done.
+        let before = with_rpm_fusion(&catalogue, with_key());
+        let after = with_rpm_fusion_answer(&catalogue, with_key(), 1);
+        let after = after.command(&driver_check, 0, "");
+        for machine in [before, after] {
+            for (added, refused, expected) in [
+                (&[driver][..], &[][..], key),
+                // An explicit choice still wins.
+                (&[driver, mok], &[], mok),
+                (&[driver], &[key], mok),
+            ] {
+                let plan = plan_with(&catalogue, &machine, added, refused);
+                let mut ids = delicate(&plan);
+                assert!(ids.contains(&driver.to_owned()));
+                ids.retain(|id| id.starts_with("secure-boot"));
+                assert_eq!(ids, [expected], "{driver}, {added:?}, {refused:?}");
+            }
+        }
+    }
+}
+
+#[test]
 fn warns_that_protected_games_cannot_replace_the_driver_of_rpm_fusion_yet() {
     let catalogue = catalogue();
     for (card, signed) in [
@@ -1391,11 +1426,13 @@ fn violations(
     }
 
     // The enrolled key is kept for a driver that replaces this one or that is
-    // already applied, and only then, unless the user decides otherwise.
+    // already applied, and only then, unless the user decides otherwise or the
+    // other key is already in the firmware.
     let [key, mok] = ["secure-boot-key", "secure-boot-mok"];
     let applied = simulated.keeps_the_enrolled_key(plan);
     let replaced = simulated.is_certain(RPM_FUSION) && simulated.facts["unknown-mok"] == Some(true);
-    let is_kept = applied || replaced;
+    let has_other_key = simulated.applied.contains(key) && !refused(key);
+    let is_kept = (applied || replaced) && !has_other_key;
     if is_retained(mok) && !added(mok) {
         check(
             is_kept || refused(key),

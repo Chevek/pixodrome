@@ -414,7 +414,7 @@ impl<'a, 'i> Resolution<'a, 'i> {
             leftover.prefers.contains(&modification.id)
                 && self.is_found(leftover)
                 && self.are_detected(&leftover.prefers_when)
-        })
+        }) && !self.has_applied_alternative(&modification.id)
     }
 
     /// Whether a modification that is applied takes this one first among its
@@ -423,6 +423,22 @@ impl<'a, 'i> Resolution<'a, 'i> {
         dependent.prefers.contains(id)
             && is_applied(&self.analysis.state(dependent))
             && self.are_detected(&dependent.prefers_when)
+            && !self.has_applied_alternative(id)
+    }
+
+    /// Whether another prerequisite that would do as well is already applied: a
+    /// preference does not replace it, unless the user refuses it.
+    fn has_applied_alternative(&self, id: &String) -> bool {
+        let mut modifications = self.catalogue.modifications.iter();
+        modifications.any(|other| {
+            other.id != *id
+                && is_applied(&self.analysis.state(other))
+                && !self.choices.refused.contains(&other.id)
+                && self.catalogue.modifications.iter().any(|dependent| {
+                    alternatives(dependent, self.analysis)
+                        .any(|group| group.contains(id) && group.contains(&other.id))
+                })
+        })
     }
 
     fn are_detected(&self, detections: &[Detection]) -> bool {

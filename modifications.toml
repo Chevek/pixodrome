@@ -11,7 +11,8 @@
 # requires_if_secure_boot  si Secure Boot est actif, au moins une de celles-ci
 # prefers      une fois cette modification appliquée, celles à retenir d'abord
 #              parmi requires_any et requires_if_secure_boot, même si elles ne
-#              viennent que sur demande ; un choix explicite l'emporte
+#              viennent que sur demande ; un choix explicite l'emporte, et une
+#              autre déjà appliquée reste
 # prefers_when détections toutes nécessaires à cette préférence
 # conflicts    modifications incompatibles
 # choice       groupe dont une seule modification peut être retenue
@@ -51,7 +52,7 @@
 #              et le plan avertit si l'utilisateur en ajoute une
 # prefers      s'il est présent, modifications à retenir d'abord là où une seule
 #              de plusieurs suffit (requires_any, requires_if_secure_boot) ; un
-#              choix explicite l'emporte
+#              choix explicite l'emporte, et une autre déjà appliquée reste
 # prefers_when détections toutes nécessaires à cette préférence
 # keeps_whole  nom du dépôt qui met ce reste à jour : Pixodrome ne le filtre pas
 #              tant que le reste est là, et le plan le dit
