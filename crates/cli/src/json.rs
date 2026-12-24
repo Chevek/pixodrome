@@ -9,7 +9,7 @@ use std::io::{self, ErrorKind, Write};
 use crate::Failure;
 
 use pixodrome_engine::{
-    Analysis, Answer, CatalogueError, ChoiceError, Detection, Excluded, ExcludedReason,
+    ActionKind, Analysis, Answer, CatalogueError, ChoiceError, Detection, Excluded, ExcludedReason,
     LeftInPlaceReason, Leftover, LeftoverOutcome, Modification, Place, Plan, PlannedLeftover,
     Refusal, Retained, RetainedReason, Rule, SUPPORTED_FEDORA, State, UndeterminedReason,
     Violation, Warning,
@@ -174,6 +174,7 @@ fn violation(violation: &Violation) -> Value {
         Rule::MissingDefault => json!({ "code": "missing-default" }),
         Rule::MisplacedDefault => json!({ "code": "misplaced-default" }),
         Rule::DefaultWhenWithoutChoice => json!({ "code": "default-when-without-choice" }),
+        Rule::CommandsAndReplacement => json!({ "code": "commands-and-replacement" }),
     };
     error["modification"] = match place {
         Place::Modification(id) => json!(id),
@@ -300,6 +301,7 @@ fn leftover(planned: &PlannedLeftover) -> Value {
         check,
         // The outcome and its reason name it.
         replaced_by: _,
+        own_action,
         // The reasons and the warnings name the modifications concerned.
         choice: _,
         conflicts: _,
@@ -308,6 +310,13 @@ fn leftover(planned: &PlannedLeftover) -> Value {
         LeftoverOutcome::Replaced { by } => (
             json!({ "code": "replaced", "by": by }),
             json!({ "code": "replacement-to-run" }),
+        ),
+        LeftoverOutcome::OwnAction { kind, absent } => (
+            match kind {
+                ActionKind::Replace => json!({ "code": "replaced", "by": null }),
+                ActionKind::Remove => json!({ "code": "removed" }),
+            },
+            json!({ "code": "own-commands-to-run", "absent": absent }),
         ),
         LeftoverOutcome::LeftInPlace(reason) => (
             json!({ "code": "left-in-place" }),
@@ -320,6 +329,8 @@ fn leftover(planned: &PlannedLeftover) -> Value {
         "explanation": explanation,
         "outcome": outcome,
         "reason": reason,
+        "commands": own_action.as_ref().map(|action| &action.commands),
+        "to_run": planned.to_run(),
     })
 }
 
@@ -341,6 +352,13 @@ fn left_in_place_reason(reason: &LeftInPlaceReason, check: &str) -> Value {
             "code": "undetermined",
             "reason": undetermined_reason(reason, Some(check)),
         }),
+        LeftInPlaceReason::Refused => json!({ "code": "refused" }),
+        LeftInPlaceReason::RuledOut { detections } => {
+            json!({ "code": "ruled-out", "detections": detections })
+        }
+        LeftInPlaceReason::UndeterminedDetections { detections } => {
+            json!({ "code": "undetermined-detections", "detections": detections })
+        }
     }
 }
 

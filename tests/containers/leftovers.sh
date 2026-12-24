@@ -11,11 +11,13 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")/../.." && pwd)"
 image=registry.fedoraproject.org/fedora
 all_versions=(44 45)
-all_cases=(lact mesa_freeworld)
+all_cases=(lact mesa_freeworld kernel_headers intel_drivers)
 
 # ───────────────────────────── The cases ─────────────────────────────
 
 AMD="0x1002 0x744c"
+# Haswell, too old for the recent driver.
+OLD_INTEL="0x8086 0x0412"
 # The package of the former script. No repository has it.
 LACT_LIBADWAITA=https://github.com/ilya-zlobintsev/LACT/releases/download/v0.6.0/lact-libadwaita-0.6.0-0.x86_64.fedora-41.rpm
 
@@ -51,6 +53,66 @@ case_mesa_freeworld() {
     expect_plan "state amd-codecs" "done"
 }
 
+# No repository has the real package any more: this one has its name, its version
+# and what it provides, but none of its files.
+case_kernel_headers() {
+    local leftover=kernel-cachyos-headers
+    start "$AMD"
+    make_package companion 1 1 ""
+    make_package $leftover 6.12.9 "cb1.0.fc$version" "Provides: kernel-headers = 6.12.9"
+    prepare "dnf install -y /root/rpms/$leftover-*.rpm"
+    expect_plan "leftover $leftover" absent
+    make_package $leftover 6.12.9 cb1.0.fc41 "Provides: kernel-headers = 6.12.9
+Requires: companion"
+    make_package needs-the-leftover 1 1 "Requires: $leftover"
+    prepare "rpm -e $leftover
+        dnf install -y /root/rpms/$leftover-*.fc41.*.rpm /root/rpms/companion-*.rpm
+        dnf mark dependency -y companion
+        dnf install -y glibc-devel /root/rpms/needs-the-leftover-*.rpm"
+    expect_plan "leftover $leftover" replaced
+    expect "a plain dnf swap would take what nothing needs any more" \
+        "rpm -e needs-the-leftover; dnf swap --assumeno $leftover kernel-headers 2>&1 | grep -A 1 'Removing unused dependencies' | grep companion
+        dnf install -y /root/rpms/needs-the-leftover-*.rpm"
+    expect_refused $leftover
+    prepare "rpm -e needs-the-leftover"
+    apply_leftover $leftover
+    expect_installed kernel-headers
+    expect "kernel-headers comes from Fedora" "[[ \$(rpm -q --qf '%{vendor}' kernel-headers) == 'Fedora Project' ]]"
+    expect_removed $leftover.x86_64
+    expect_plan "leftover $leftover" absent
+}
+
+case_intel_drivers() {
+    local driver
+    start "$OLD_INTEL"
+    make_package needs-the-leftover 1 1 "Requires: intel-media-driver"
+    make_package needs-the-old-one 1 1 "Requires: libva-intel-driver(x86-32)"
+    prepare "for part in free nonfree; do
+            dnf install -y https://mirrors.rpmfusion.org/\$part/fedora/rpmfusion-\$part-release-$version.noarch.rpm
+        done
+        dnf install -y {intel-media,libva-intel}-driver.{x86_64,i686} /root/rpms/needs-*.rpm"
+    for driver in intel-media-driver libva-intel-driver; do
+        expect_plan "leftover $driver" left-in-place
+        show_card "$AMD"
+        expect_plan "leftover $driver" removed
+        # What dnf would do instead, as the libraries came with the drivers.
+        expect "dnf remove $driver would take what needs it" \
+            "dnf remove --assumeno $driver 2>&1 | grep -q 'Removing dependent packages'"
+        expect "dnf remove $driver would take what nothing needs any more" \
+            "dnf remove --assumeno {intel-media,libva-intel}-driver 2>&1 | grep -q 'Removing unused dependencies'"
+        expect_refused "$driver"
+        show_card "$OLD_INTEL"
+    done
+    show_card "$AMD"
+    prepare "rpm -e needs-the-leftover needs-the-old-one"
+    for driver in intel-media-driver libva-intel-driver; do
+        apply_leftover "$driver"
+        expect_removed "$driver".{x86_64,i686}
+        expect_plan "leftover $driver" absent
+        packages > "$work/before"
+    done
+}
+
 # ───────────────────────────── The tools ─────────────────────────────
 
 ok() { echo "ok   Fedora $version, $name: $1"; }
@@ -63,17 +125,12 @@ fail() {
 
 # A new container whose only graphics card is this one: "VENDOR DEVICE".
 start() {
-    local vendor device
-    read -r vendor device <<< "$1"
     podman run --detach --rm --name "$container" \
         --tmpfs /sys/bus/pci/devices:rw,notmpcopyup "$image:$version" sleep infinity > "$work/log"
     podman cp "$cli" "$container:/usr/local/bin/pixodrome-cli"
     podman cp "$here/modifications.toml" "$container:/root/modifications.toml"
     # shellcheck disable=SC2016
-    inside 'card=/sys/bus/pci/devices/0000:00:00.0
-        mkdir "$card"
-        echo "$1" > "$card/vendor"; echo "$2" > "$card/device"; echo 0x030000 > "$card/class"
-        cat > /usr/local/bin/systemctl <<"END"
+    inside 'cat > /usr/local/bin/systemctl <<"END"
 #!/usr/bin/bash
 # Nothing runs the services here. The rest works without them.
 if [[ $1 == @(start|stop|restart) ]]; then echo "$*" >> /var/log/services-not-run; exit; fi
@@ -82,13 +139,38 @@ END
         chmod +x /usr/local/bin/systemctl
         # The image lacks this group, which every real machine has and which the
         # commands of the catalogue upgrade.
-        dnf install -y --setopt=install_weak_deps=False @core' "$vendor" "$device" || fail "the container is not ready"
+        dnf install -y --setopt=install_weak_deps=False @core' || fail "the container is not ready"
+    show_card "$1"
+}
+
+# Replaces the graphics card of the container.
+show_card() {
+    local vendor device
+    read -r vendor device <<< "$1"
+    # shellcheck disable=SC2016
+    inside 'card=/sys/bus/pci/devices/0000:00:00.0
+        mkdir -p "$card"
+        echo "$1" > "$card/vendor"; echo "$2" > "$card/device"; echo 0x030000 > "$card/class"' \
+        "$vendor" "$device" || fail "the card cannot be shown"
+}
+
+# An empty package: NAME VERSION RELEASE and lines for its description.
+make_package() {
+    # shellcheck disable=SC2016
+    inside 'rpm -q rpm-build || dnf install -y rpm-build
+        printf "%s\n" "Name: $1" "Version: $2" "Release: $3" "$4" "Summary: Test" "License: MIT" \
+            "%description" "Test" "%files" > "/root/$1.spec"
+        rpmbuild -bb --define "_rpmdir /root/rpms" --define "_build_name_fmt %%{NAME}-%%{VERSION}-%%{RELEASE}.%%{ARCH}.rpm" \
+            "/root/$1.spec"' "$@" || fail "the package $1 cannot be made"
 }
 
 # Runs a script as root in the container, as the commands of the catalogue.
 inside() { podman exec --env TARGET_USER=root "$container" bash -e -c "$1" bash "${@:2}" >> "$work/log" 2>&1; }
 
 packages() { podman exec "$container" rpm -qa --qf '%{name}.%{arch}\n' | sort -u; }
+
+# With the versions and the dates of installation.
+everything() { podman exec "$container" rpm -qa --qf '%{nevra} %{installtime}\n' | sort; }
 
 prepare() {
     inside "set -o pipefail; $1" || fail "the leftover cannot be installed"
@@ -107,7 +189,9 @@ retained = {entry["id"]: entry for entry in plan["retained"]}
 if kind == "leftover":
     outcomes = {entry["id"]: entry["outcome"] for entry in plan["leftovers"]}
     outcome = outcomes.get(wanted, {"code": "absent"})
-    print(outcome["code"], *(["by", outcome["by"]] if "by" in outcome else []))
+    print(outcome["code"], *(["by", outcome["by"]] if outcome.get("by") else []))
+elif kind == "leftover-commands":
+    print(next(entry["commands"] for entry in plan["leftovers"] if entry["id"] == wanted and entry["to_run"]))
 elif kind == "state":
     print(retained[wanted]["state"]["code"])
 elif kind == "to-run":
@@ -140,8 +224,27 @@ apply() {
         inside "$commands" || fail "the commands of $id failed"
         ok "the commands of $id succeed"
     done
-    inside "dnf check" || fail "dnf check finds a problem"
-    ok "dnf check finds no problem"
+    expect "dnf check finds no problem" "dnf check"
+}
+
+# Runs the own commands of a leftover.
+apply_leftover() {
+    local commands
+    commands="$(ask leftover-commands "$1")" || fail "$1 is not to run"
+    inside "$commands" || fail "the commands of $1 failed"
+    ok "the commands of $1 succeed"
+    expect "dnf check finds no problem" "dnf check"
+}
+
+# The own commands of a leftover fail, and not one package changes.
+expect_refused() {
+    local commands
+    commands="$(ask leftover-commands "$1")" || fail "$1 is not to run"
+    everything > "$work/everything"
+    if inside "$commands"; then fail "the commands of $1 take another package with it"; fi
+    tail -n 5 "$work/log" | grep -q "needs-the-" || fail "the commands of $1 failed for another reason"
+    everything | cmp -s "$work/everything" - || fail "the failed commands of $1 changed the packages"
+    ok "the commands of $1 fail and change nothing when another package needs it"
 }
 
 expect() { if inside "$2"; then ok "$1"; else fail "not true: $1"; fi; }

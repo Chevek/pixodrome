@@ -36,6 +36,27 @@ pub struct Leftover {
     pub check: String,
     /// The modification whose commands replace it, if it is retained and to run.
     pub replaced_by: Option<String>,
+    /// What the catalogue does with it by itself. Never with `replaced_by`.
+    pub own_action: Option<OwnAction>,
+}
+
+/// Planned by itself; the user can refuse it by the identifier of the leftover.
+#[derive(Debug)]
+pub struct OwnAction {
+    pub kind: ActionKind,
+    /// Detections that must all be absent.
+    pub when_none: Vec<Detection>,
+    /// Run as root. Those that remove a leftover fail if that would take
+    /// another package with it.
+    pub commands: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ActionKind {
+    /// Its commands install something in its place.
+    Replace,
+    Remove,
 }
 
 #[derive(Debug)]
@@ -173,6 +194,9 @@ pub enum Rule {
     /// Only an optional modification can be selected at first.
     MisplacedDefault,
     DefaultWhenWithoutChoice,
+    /// A leftover has its own commands or a modification that replaces it, never
+    /// both.
+    CommandsAndReplacement,
 }
 
 impl fmt::Display for CatalogueError {
@@ -242,6 +266,10 @@ impl fmt::Display for Rule {
             Self::DefaultWhenWithoutChoice => {
                 write!(f, "`default_when` is only for a `choice` group")
             }
+            Self::CommandsAndReplacement => write!(
+                f,
+                "a leftover cannot have both its own `commands` and a `replaced_by`"
+            ),
         }
     }
 }
@@ -352,6 +380,11 @@ fn read_leftover(index: usize, table: Table, violations: &mut Vec<Violation>) ->
     let name = name(index, &table);
     let mut fields = Fields::new(Place::Leftover(name.clone()), table, violations);
     fields.required::<String>("id");
+    if fields.table.contains_key("commands") && fields.table.contains_key("replaced_by") {
+        fields.refuse(Rule::CommandsAndReplacement);
+    }
+    let own_fields = ["action", "commands", "when_none"];
+    let has_own_action = own_fields.iter().any(|f| fields.table.contains_key(*f));
     let leftover = Leftover {
         id: name,
         title: fields.required("title").unwrap_or_default(),
@@ -360,6 +393,11 @@ fn read_leftover(index: usize, table: Table, violations: &mut Vec<Violation>) ->
         conflicts: fields.list("conflicts"),
         check: fields.required("check").unwrap_or_default(),
         replaced_by: fields.optional("replaced_by"),
+        own_action: has_own_action.then(|| OwnAction {
+            kind: fields.required("action").unwrap_or(ActionKind::Replace),
+            commands: fields.required("commands").unwrap_or_default(),
+            when_none: fields.list("when_none"),
+        }),
     };
     fields.finish();
     leftover

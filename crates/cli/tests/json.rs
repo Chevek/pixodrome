@@ -291,8 +291,9 @@ modification = [
     { id = "base", mode = "essential", title = "", windows = "", commands = "", requires = ["last"] },
 ]
 leftover = [
-    { id = "low", title = "", explanation = "", check = "", commands = "" },
+    { id = "low", title = "", explanation = "", check = "", windows = "" },
     { title = "", explanation = "" },
+    { id = "both", title = "", explanation = "", check = "", action = "remove", commands = "", replaced_by = "low" },
 ]
 "#;
     let fedora = || FakeMachine::fedora("45", "GNOME");
@@ -328,10 +329,11 @@ leftover = [
                 { "modification": "low", "code": "one-sided-conflict", "id": "high" },
                 { "modification": "high", "code": "unknown-reference", "field": "requires", "id": "none" },
                 { "modification": "high", "code": "duplicate-id" },
-                { "modification": null, "leftover": "low", "code": "unknown-field", "field": "commands" },
+                { "modification": null, "leftover": "low", "code": "unknown-field", "field": "windows" },
                 { "modification": null, "leftover": "low", "code": "duplicate-id" },
                 { "modification": null, "leftover": "#2", "code": "missing-field", "field": "id" },
                 { "modification": null, "leftover": "#2", "code": "missing-field", "field": "check" },
+                { "modification": null, "leftover": "both", "code": "commands-and-replacement" },
             ]),
         ),
     ] {
@@ -581,6 +583,8 @@ fn gives_the_leftovers_with_their_outcome_and_its_reason() {
                 "explanation": "Downloads fonts from the web.",
                 "outcome": { "code": "left-in-place" },
                 "reason": { "code": "undetermined", "reason": { "code": "timed-out" } },
+                "commands": null,
+                "to_run": false,
             },
             {
                 "id": "unace",
@@ -588,6 +592,8 @@ fn gives_the_leftovers_with_their_outcome_and_its_reason() {
                 "explanation": "Extracts ACE archives.",
                 "outcome": { "code": "left-in-place" },
                 "reason": { "code": "only-reported" },
+                "commands": null,
+                "to_run": false,
             },
         ])
     );
@@ -645,6 +651,8 @@ check = "rpm -q foreign"
             "explanation": "A driver from elsewhere.",
             "outcome": { "code": "left-in-place" },
             "reason": { "code": "only-on-request", "candidates": ["driver"] },
+            "commands": null,
+            "to_run": false,
         }])
     );
 }
@@ -895,4 +903,87 @@ fn text_and_json_show_the_same_plan() {
         position += found.unwrap_or_else(|| panic!("{id} is not in the same place"));
     }
     assert_eq!(text.matches("\n   Outcome: ").count(), count("leftovers"));
+}
+
+#[test]
+fn gives_the_own_commands_of_a_leftover_and_whether_they_would_run() {
+    let catalogue = r#"
+format = 1
+modification = []
+
+[[leftover]]
+id = "old-headers"
+title = "Old Headers"
+explanation = "Headers of an older version."
+check = "rpm -q old-headers"
+action = "replace"
+commands = "dnf swap -y old-headers headers"
+
+[[leftover]]
+id = "intel-driver"
+title = "Intel Driver"
+explanation = "A driver for Intel cards."
+check = "rpm -q intel-driver"
+action = "remove"
+when_none = ["gpu-intel"]
+commands = "rpm -e intel-driver"
+"#;
+    let machine = |vendor| {
+        FakeMachine::fedora("45", "GNOME")
+            .file(INSTALLED, catalogue)
+            .pci(&[(vendor, "0x0412", "0x030000")])
+            .command("rpm -q old-headers", 0, "")
+            .command("rpm -q intel-driver", 0, "")
+    };
+    let plan = plan_json(&[], &machine("0x1002")).1;
+    assert_eq!(plan["format"], 1);
+    assert_eq!(
+        plan["leftovers"],
+        json!([
+            {
+                "id": "old-headers",
+                "title": "Old Headers",
+                "explanation": "Headers of an older version.",
+                "outcome": { "code": "replaced", "by": null },
+                "reason": { "code": "own-commands-to-run", "absent": [] },
+                "commands": "dnf swap -y old-headers headers",
+                "to_run": true,
+            },
+            {
+                "id": "intel-driver",
+                "title": "Intel Driver",
+                "explanation": "A driver for Intel cards.",
+                "outcome": { "code": "removed" },
+                "reason": { "code": "own-commands-to-run", "absent": ["gpu-intel"] },
+                "commands": "rpm -e intel-driver",
+                "to_run": true,
+            },
+        ])
+    );
+
+    let unread =
+        machine("0x1002").unreadable_dir("/sys/bus/pci/devices", ErrorKind::PermissionDenied);
+    for (arguments, machine, reason) in [
+        (
+            &[][..],
+            machine("0x8086"),
+            json!({ "code": "ruled-out", "detections": ["gpu-intel"] }),
+        ),
+        (
+            &[],
+            unread,
+            json!({ "code": "undetermined-detections", "detections": ["gpu-intel"] }),
+        ),
+        (
+            &["--refuse", "intel-driver"],
+            machine("0x1002"),
+            json!({ "code": "refused" }),
+        ),
+    ] {
+        let leftover = &plan_json(arguments, &machine).1["leftovers"][1];
+        assert_eq!(leftover["outcome"], json!({ "code": "left-in-place" }));
+        assert_eq!(leftover["reason"], reason);
+        assert_eq!(leftover["commands"], "rpm -e intel-driver");
+        assert_eq!(leftover["to_run"], false);
+    }
 }

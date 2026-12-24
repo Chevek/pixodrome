@@ -125,6 +125,42 @@ expect "no Mesa freeworld" mesa-freeworld no
 query_all "dvb-firmware linux-firmware"
 expect "firmware of Fedora only" extra-firmware no
 
+# The headers of another version of Fedora: the installed release, then the
+# version of this machine.
+headers=kernel-cachyos-headers
+# shellcheck disable=SC2016
+releases() {
+    fake rpm 'case "$1" in -qa) printf "%s\n" '"$1"' ;; -E) echo '"$2"' ;; *) exit 2 ;; esac'
+}
+unanswered() {
+    local code=0
+    PATH="$root/bin:/usr/bin" bash -c "$(check "$2")" >/dev/null 2>&1 || code=$?
+    if [[ $code == 126 ]]; then echo "ok   $1"; else echo "FAIL $1: expected 126, got $code"; exit 1; fi
+}
+releases cb1.0.fc41 45
+expect "headers for Fedora 41 on Fedora 45" $headers yes
+releases cb1.0.fc44 45
+expect "headers for Fedora 44 on Fedora 45" $headers yes
+releases cb1.0.fc44 44
+expect "headers for this version of Fedora" $headers no
+releases cb1.0.fc45 44
+expect "headers for a newer version of Fedora" $headers no
+releases '""' 45
+expect "no CachyOS headers" $headers no
+releases cachyos1 45
+unanswered "headers that do not name a version of Fedora" $headers
+releases cb1.0.fc41 '"%fedora"'
+unanswered "unknown version of Fedora" $headers
+fake rpm 'exit 1'
+unanswered "headers in a package database that cannot be read" $headers
+
+for driver in intel-media-driver libva-intel-driver; do
+    packages "$driver"
+    expect "$driver installed" "$driver" yes
+    packages libva-intel-media-driver
+    expect "only the Intel driver of Fedora, not $driver" "$driver" no
+done
+
 # The driver of RPM Fusion, never the ones of Terra and Universal Blue, whose
 # packages partly have the same names.
 nvidia="nvidia-rpmfusion"

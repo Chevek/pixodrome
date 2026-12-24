@@ -819,3 +819,83 @@ Add --commands to see the exact commands.
     let done = "Why: only phone replaces it, which is already done: its commands would not run\n";
     assert!(leftovers(&[], 0).contains(done));
 }
+
+/// Old headers and a driver for Intel cards, both present, next to this card.
+fn with_own_commands(vendor: &str) -> FakeMachine {
+    const OWN_COMMANDS: &str = r#"
+[[leftover]]
+id = "old-headers"
+title = "Old Headers"
+explanation = "Headers of an older version."
+check = "rpm -q old-headers"
+action = "replace"
+commands = "dnf swap -y old-headers headers"
+
+[[leftover]]
+id = "intel-driver"
+title = "Intel Driver"
+explanation = "A driver for Intel cards."
+check = "rpm -q intel-driver"
+action = "remove"
+when_none = ["gpu-intel"]
+commands = """
+rpm -e intel-driver
+rpm -e intel-tools"""
+"#;
+    FakeMachine::fedora("45", "GNOME")
+        .file(INSTALLED, &format!("{SMALL_CATALOGUE}{OWN_COMMANDS}"))
+        .pci(&[(vendor, "0x0412", "0x030000")])
+        .command("rpm -q old-headers", 0, "")
+        .command("rpm -q intel-driver", 0, "")
+}
+
+#[test]
+fn shows_the_commands_of_a_leftover_like_those_of_a_modification() {
+    let leftovers = |arguments: &[&str], vendor| {
+        let machine = with_own_commands(vendor);
+        let (exit, output, _) = command(&[&["plan"], arguments].concat(), &machine);
+        assert_eq!(exit, Exit::Success);
+        output.split_once("\nLeftovers, ").unwrap().1.to_owned()
+    };
+    assert_eq!(
+        leftovers(&["--commands"], "0x1002"),
+        "\
+found or undetermined (2):
+
+- Old Headers
+   old-headers
+   Headers of an older version.
+   Outcome: replaced
+   Why: its own commands would replace it
+   Commands run as root:
+       dnf swap -y old-headers headers
+
+- Intel Driver
+   intel-driver
+   A driver for Intel cards.
+   Outcome: removed
+   Why: not found on this machine: Intel graphics card; its own commands would remove it
+   Commands run as root:
+       rpm -e intel-driver
+       rpm -e intel-tools
+"
+    );
+    assert!(!leftovers(&[], "0x1002").contains("rpm -e"));
+
+    let stays =
+        "Outcome: left in place\n   Why: this machine may use it, with: Intel graphics card";
+    assert!(leftovers(&[], "0x8086").contains(stays));
+    let refused = "Outcome: left in place\n   Why: you refused its own commands\n";
+    let text = leftovers(&["--refuse", "intel-driver"], "0x1002");
+    assert!(text.contains(refused), "{text}");
+    assert!(text.contains("Outcome: replaced\n"), "{text}");
+}
+
+#[test]
+fn says_that_an_unread_card_keeps_a_leftover_in_place() {
+    let machine = with_own_commands("0x1002")
+        .unreadable_dir("/sys/bus/pci/devices", ErrorKind::PermissionDenied);
+    let (_, output, _) = command(&["plan"], &machine);
+    let why = "Why: this machine may use it, Pixodrome could not determine: Intel graphics card\n";
+    assert!(output.contains(why), "{output}");
+}
