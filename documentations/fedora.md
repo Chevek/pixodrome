@@ -17,6 +17,15 @@
 - **Séries NVIDIA** : `580xx` pour Maxwell et Pascal. Le guide RPM Fusion est ambigu sur Pascal : trancher avec la liste officielle des puces, par identifiant PCI.
 - **LACT** : COPR `ilyaz/LACT`, puis activer `lactd`.
 
+## Vérifications sans root
+
+Constaté le 24 décembre 2026 sur Fedora 45 (GNOME, AMD).
+
+- `dnf`, même pour lire, écrit un journal dans `~/.local/state` : préférer `rpm` dans une vérification.
+- `rpm -q --qf '%{vendor}'` distingue le Mesa de Terra (`Terra`) de celui de Fedora (`Fedora Project`).
+- Illisibles sans root : `/boot/loader/entries`, `/etc/pki/akmods/certs` (d'après le paquet `akmods`), les clés de `sbctl` (mode 0400, d'après sa source 0.18). `/boot`, `mokutil --db` et `mokutil --sb-state` sont lisibles.
+- `skopeo inspect` liste toutes les étiquettes de l'image, 6 à 11 s ; avec `--no-tags`, 1 s.
+
 ## À tester
 
 - Machine qui utilise déjà RPM Fusion : le filtre `includepkgs` bloque les mises à jour de ses autres paquets.

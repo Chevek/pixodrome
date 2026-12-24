@@ -1,14 +1,30 @@
+use std::os::unix::process::ExitStatusExt;
+use std::process::{Command, Stdio};
+use std::time::Duration;
 use std::{env, fs, io};
 
 /// What the engine may ask of the machine. The answers are raw data: their
-/// interpretation belongs to the engine.
-pub trait Machine {
+/// interpretation belongs to the engine. Commands run in parallel, hence `Sync`.
+pub trait Machine: Sync {
     fn read_file(&self, path: &str) -> io::Result<String>;
     /// For the files of the kernel and of the firmware that are not text.
     fn read_bytes(&self, path: &str) -> io::Result<Vec<u8>>;
     /// The names found in a directory, sorted.
     fn list_dir(&self, path: &str) -> io::Result<Vec<String>>;
     fn env_var(&self, name: &str) -> Option<String>;
+    /// Runs a bash script that only reads the system, with untranslated
+    /// messages. Past the limit, the script and everything it started are
+    /// killed and the error is [`io::ErrorKind::TimedOut`].
+    fn run(&self, script: &str, limit: Duration) -> io::Result<CommandOutput>;
+}
+
+/// How a command ended and what it printed.
+#[derive(Debug, Clone, Default)]
+pub struct CommandOutput {
+    /// Absent if a signal ended the command.
+    pub code: Option<i32>,
+    pub stdout: String,
+    pub stderr: String,
 }
 
 /// The real system, read without root.
@@ -33,5 +49,29 @@ impl Machine for System {
 
     fn env_var(&self, name: &str) -> Option<String> {
         env::var(name).ok()
+    }
+
+    /// `timeout` puts the script in its own process group and kills the whole
+    /// group, itself included, even if Pixodrome has been stopped meanwhile.
+    fn run(&self, script: &str, limit: Duration) -> io::Result<CommandOutput> {
+        const SIGKILL: i32 = 9;
+        let output = Command::new("/usr/bin/timeout")
+            .arg("--signal=KILL")
+            .arg(limit.as_secs_f64().to_string())
+            // -p: ignore the functions and the startup file of the environment.
+            .args(["/usr/bin/bash", "-p", "-c", script])
+            .env("PATH", "/usr/bin:/usr/sbin")
+            .env("LC_ALL", "C")
+            .stdin(Stdio::null())
+            .output()?;
+        if output.status.signal() == Some(SIGKILL) {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        let text = |bytes: Vec<u8>| String::from_utf8_lossy(&bytes).into_owned();
+        Ok(CommandOutput {
+            code: output.status.code(),
+            stdout: text(output.stdout),
+            stderr: text(output.stderr),
+        })
     }
 }

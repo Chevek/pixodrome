@@ -1,4 +1,4 @@
-use crate::{Analysis, Answer, Catalogue, Desktop, Detection, Mode, Modification};
+use crate::{Analysis, Answer, Catalogue, Desktop, Detection, Mode, Modification, State};
 
 /// What would be done, in the order of application.
 #[derive(Debug)]
@@ -11,6 +11,7 @@ pub struct Plan<'a> {
 pub struct Retained<'a> {
     pub modification: &'a Modification,
     pub reason: RetainedReason,
+    pub state: State,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -29,6 +30,8 @@ pub enum RetainedReason {
 pub struct Excluded<'a> {
     pub modification: &'a Modification,
     pub reason: ExcludedReason,
+    /// Absent if the modification does not suit the machine: it is not checked.
+    pub state: Option<State>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -82,6 +85,7 @@ pub fn compute_plan<'a>(catalogue: &'a Catalogue, analysis: &Analysis) -> Plan<'
         retained.push(Retained {
             modification,
             reason: retained_reason(modification, analysis),
+            state: analysis.state(modification),
         });
     }
     let excluded = modifications
@@ -92,6 +96,9 @@ pub fn compute_plan<'a>(catalogue: &'a Catalogue, analysis: &Analysis) -> Plan<'
             Some(Excluded {
                 modification,
                 reason,
+                state: irrelevance(modification, analysis)
+                    .is_none()
+                    .then(|| analysis.state(modification)),
             })
         })
         .collect();
@@ -130,19 +137,24 @@ fn unmet_prerequisite(
 
 /// Why the modification is excluded whatever the others are, if it is.
 fn excluded_reason(modification: &Modification, analysis: &Analysis) -> Option<ExcludedReason> {
+    irrelevance(modification, analysis).or_else(|| {
+        let not_selected = modification.mode == Mode::Optional && !modification.default;
+        not_selected.then_some(ExcludedReason::NotSelected)
+    })
+}
+
+/// Why the modification does not suit the machine, if it does not.
+pub(crate) fn irrelevance(
+    modification: &Modification,
+    analysis: &Analysis,
+) -> Option<ExcludedReason> {
     let desktops = &modification.desktops;
     if !desktops.is_empty() && !desktops.contains(&analysis.desktop) {
         return Some(ExcludedReason::OtherDesktop {
             desktops: desktops.clone(),
         });
     }
-    if let Some(reason) = unmet_detections(modification, analysis) {
-        return Some(reason);
-    }
-    if modification.mode == Mode::Optional && !modification.default {
-        return Some(ExcludedReason::NotSelected);
-    }
-    None
+    unmet_detections(modification, analysis)
 }
 
 /// What is certain comes first: an undetermined detection only matters when

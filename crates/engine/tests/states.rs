@@ -1,0 +1,207 @@
+//! Which state each modification gets from its check, on simulated machines.
+
+mod fake_machine;
+
+use std::io::ErrorKind;
+
+use fake_machine::FakeMachine;
+use pixodrome_engine::{State, UndeterminedReason, analyse, compute_plan, load_catalogue};
+
+/// An automatic modification: its identifier and the fields that matter.
+fn modification(id: &str, fields: &str) -> String {
+    format!(
+        "[[modification]]\nid = \"{id}\"\nmode = \"auto\"\ntitle = \"\"\nwindows = \"\"\ncommands = \"\"\n{fields}\n"
+    )
+}
+
+/// The state of every modification of the plan, retained ones first.
+fn states(source: &str, machine: &FakeMachine) -> Vec<(String, Option<State>)> {
+    let catalogue = load_catalogue(&format!("format = 1\n{source}")).unwrap();
+    let mut analysis = analyse(machine).unwrap();
+    analysis.check_states(machine, &catalogue);
+    let plan = compute_plan(&catalogue, &analysis);
+    let retained = plan.retained.iter();
+    let retained = retained.map(|r| (r.modification.id.clone(), Some(r.state.clone())));
+    let excluded = plan.excluded.iter();
+    let excluded = excluded.map(|e| (e.modification.id.clone(), e.state.clone()));
+    retained.chain(excluded).collect()
+}
+
+/// The state of a single modification with these fields.
+fn state(fields: &str, machine: &FakeMachine) -> State {
+    let states = states(&modification("some", fields), machine);
+    states[0].1.clone().unwrap()
+}
+
+fn fedora() -> FakeMachine {
+    FakeMachine::fedora("45", "GNOME")
+}
+
+fn undetermined(reason: UndeterminedReason) -> State {
+    State::Undetermined { reason }
+}
+
+const CHECK: &str = "check = '''\nrpm -q steam\n'''";
+
+#[test]
+fn a_successful_check_means_already_done_and_a_failed_one_to_do() {
+    let installed = fedora().command("rpm -q steam", 0, "");
+    assert_eq!(state(CHECK, &installed), State::Done);
+    let absent = fedora().command("rpm -q steam", 1, "");
+    assert_eq!(state(CHECK, &absent), State::ToDo);
+}
+
+#[test]
+fn a_modification_without_check_is_to_do() {
+    assert_eq!(state("", &fedora()), State::ToDo);
+}
+
+#[test]
+fn a_state_that_was_not_checked_is_undetermined() {
+    let catalogue = format!("format = 1\n{}", modification("some", CHECK));
+    let catalogue = load_catalogue(&catalogue).unwrap();
+    let plan = compute_plan(&catalogue, &analyse(&fedora()).unwrap());
+    assert_eq!(
+        plan.retained[0].state,
+        undetermined(UndeterminedReason::NotChecked)
+    );
+}
+
+#[test]
+fn a_check_that_needs_root_is_not_run() {
+    // The fake machine would panic if the check were run.
+    assert_eq!(
+        state(&format!("{CHECK}\ncheck_needs_root = true"), &fedora()),
+        undetermined(UndeterminedReason::NeedsRoot)
+    );
+}
+
+#[test]
+fn a_missing_tool_is_not_a_no() {
+    let missing = |tool: Option<&str>| {
+        let tool = tool.map(str::to_owned);
+        undetermined(UndeterminedReason::MissingTool { tool })
+    };
+    for (code, stderr, tool) in [
+        (
+            127,
+            "/usr/bin/bash: line 2: rpm: command not found\n",
+            Some("rpm"),
+        ),
+        // In a pipeline, only the exit code of the last command remains.
+        (
+            1,
+            "/usr/bin/bash: line 2: flatpak: command not found\n",
+            Some("flatpak"),
+        ),
+        (
+            127,
+            "/usr/bin/bash: line 2: /usr/libexec/pixodrome/some: No such file or directory\n",
+            None,
+        ),
+    ] {
+        let machine = fedora().command("rpm -q steam", code, stderr);
+        assert_eq!(state(CHECK, &machine), missing(tool), "{stderr}");
+    }
+}
+
+#[test]
+fn a_check_that_does_not_finish_is_undetermined() {
+    for (error, reason) in [
+        (ErrorKind::TimedOut, UndeterminedReason::TimedOut),
+        (ErrorKind::PermissionDenied, UndeterminedReason::CheckFailed),
+    ] {
+        let machine = fedora().failing_command("rpm -q steam", error);
+        assert_eq!(state(CHECK, &machine), undetermined(reason));
+    }
+    // 126: cannot be executed; 139: killed by a segmentation fault.
+    for code in [126, 139] {
+        let machine = fedora().command("rpm -q steam", code, "");
+        assert_eq!(
+            state(CHECK, &machine),
+            undetermined(UndeterminedReason::CheckFailed)
+        );
+    }
+}
+
+#[test]
+fn only_a_check_that_reports_updates_gives_a_meaning_to_its_codes() {
+    let reports_updates = format!("{CHECK}\ncheck_reports_updates = true");
+    for (code, state_with_updates) in [
+        (0, State::Done),
+        (1, State::ToDo),
+        (10, State::UpdateAvailable),
+        (11, undetermined(UndeterminedReason::NetworkUnavailable)),
+    ] {
+        let machine = fedora().command("rpm -q steam", code, "");
+        assert_eq!(state(&reports_updates, &machine), state_with_updates);
+    }
+    // `rpm -q` returns the number of missing packages.
+    for code in [10, 11] {
+        let machine = fedora().command("rpm -q steam", code, "");
+        assert_eq!(state(CHECK, &machine), State::ToDo);
+    }
+}
+
+#[test]
+fn checks_every_relevant_modification_and_no_other() {
+    let source = [
+        modification("overlay", "check = 'rpm -q overlay'"),
+        modification("firmware", "when = [\"uefi\"]\ncheck = 'rpm -q firmware'"),
+        // Not retained, but a later choice must not need a new analysis.
+        modification("steam", "check = 'rpm -q steam'")
+            .replace("\"auto\"", "\"optional\"\ndefault = false"),
+        modification("orphan", "requires = [\"steam\"]\ncheck = 'rpm -q orphan'"),
+        // The fake machine would panic if one of these were checked.
+        modification("kde", "desktops = [\"kde\"]\ncheck = 'rpm -q kde'"),
+        modification("legacy", "when_none = [\"uefi\"]\ncheck = 'rpm -q legacy'"),
+        modification("unknown", "when = [\"btrfs\"]\ncheck = 'rpm -q unknown'"),
+    ]
+    .concat();
+    let machine = fedora()
+        .command("rpm -q overlay", 0, "")
+        .command("rpm -q firmware", 1, "")
+        .command("rpm -q steam", 0, "")
+        .command("rpm -q orphan", 1, "");
+    let expected = [
+        ("overlay", Some(State::Done)),
+        ("firmware", Some(State::ToDo)),
+        ("steam", Some(State::Done)),
+        ("orphan", Some(State::ToDo)),
+        ("kde", None),
+        ("legacy", None),
+        ("unknown", None),
+    ];
+    assert_eq!(
+        states(&source, &machine),
+        expected.map(|(id, state)| (id.to_owned(), state))
+    );
+}
+
+#[test]
+#[should_panic(expected = "unexpected command rpm -q steam")]
+fn the_fake_machine_fails_on_an_undescribed_command() {
+    state(CHECK, &fedora());
+}
+
+#[test]
+fn the_real_catalogue_declares_what_its_checks_need() {
+    let catalogue = load_catalogue(include_str!("../../../modifications.toml")).unwrap();
+    let having = |declared: fn(&pixodrome_engine::Modification) -> bool| -> Vec<&str> {
+        let modifications = catalogue.modifications.iter();
+        let modifications = modifications.filter(|m| declared(m));
+        modifications.map(|m| m.id.as_str()).collect()
+    };
+    assert_eq!(
+        having(|m| m.check_needs_root),
+        [
+            "secure-boot-mok",
+            "kernel-cachyos-signing",
+            "eac-boot-entry"
+        ]
+    );
+    assert_eq!(
+        having(|m| m.check_reports_updates),
+        ["nvidia-signed", "nvidia-signed-580xx"]
+    );
+}

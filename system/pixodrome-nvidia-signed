@@ -4,11 +4,12 @@
 #
 #   pixodrome-nvidia-signed install open|lts   open: GTX 16 and newer, lts: GTX 900 and 10
 #   pixodrome-nvidia-signed check              exit 0: up to date, 10: update available
+#                                              11: network missing, 1: not installed
 #   pixodrome-nvidia-signed update
 set -euo pipefail
 
 share="${PIXODROME_SHARE:-/usr/share/pixodrome}"
-state=/var/lib/pixodrome/nvidia-signed
+state="${PIXODROME_ROOT:-}/var/lib/pixodrome/nvidia-signed"
 kernel_packages=(kernel kernel-core kernel-modules kernel-modules-core kernel-modules-extra)
 registry=ghcr.io/ublue-os
 work=""
@@ -24,7 +25,14 @@ image() {
     esac
 }
 
-remote_digest() { skopeo inspect --format '{{.Digest}}' "docker://$(image "$1")"; }
+# Exit 11 when the registry cannot be reached. --no-tags: listing every tag takes
+# several seconds and is not needed.
+remote_digest() {
+    local reference status=0
+    reference="$(image "$1")" || return 1
+    skopeo inspect --no-tags --format '{{.Digest}}' "docker://$reference" || status=$?
+    case $status in 0 | 127) return "$status" ;; *) return 11 ;; esac
+}
 
 # Refuse any image that is not signed with the Universal Blue key.
 download() {

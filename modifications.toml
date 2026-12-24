@@ -14,7 +14,12 @@
 # on_demand    appliquée seulement si une modification retenue la requiert
 # notice       avertissement affiché avant le choix
 # windows      équivalent dans l'univers Windows
-# check        réussit si la modification est déjà faite
+# check        bash, exécuté dans la session, sans root, en 15 s au plus ; ne
+#              modifie rien ; réussit si la modification est déjà faite
+# check_needs_root  check lit ce que seul root peut lire : l'état est
+#              indéterminé sans root, et check n'est pas lancé
+# check_reports_updates  check rend aussi 10 si une mise à jour est disponible
+#              et 11 si le réseau manque ; ailleurs, ce sont de simples échecs
 # commands     bash -e, exécuté en root : s'arrête à la première erreur ;
 #              TARGET_USER est l'utilisateur de la session
 # user_commands  bash, exécuté dans la session, sans root
@@ -153,9 +158,11 @@ title = "Secure Boot Key for NVIDIA without Setup Mode (MOK)"
 notice = "Games that use Easy Anti-Cheat v2 refuse to start while this key is enrolled."
 windows = "Driver signature enforcement"
 source = "https://rpmfusion.org/Howto/Secure%20Boot"
+# Le dossier des certificats d'akmods est réservé à root et au groupe akmods.
 check = '''
 mokutil --test-key /etc/pki/akmods/certs/public_key.der | grep -q 'already enrolled'
 '''
+check_needs_root = true
 commands = '''
 dnf install -y kmodtool akmods mokutil openssl
 test -f /etc/pki/akmods/certs/public_key.der || kmodgenca -a
@@ -233,6 +240,7 @@ source = "https://github.com/ublue-os/akmods"
 check = '''
 /usr/libexec/pixodrome/pixodrome-nvidia-signed check
 '''
+check_reports_updates = true
 # Le mot de passe choisi pour la clé est redemandé au redémarrage (écran MOK).
 commands = '''
 dnf install -y skopeo mokutil terra-release-nvidia
@@ -260,6 +268,7 @@ source = "https://github.com/ublue-os/akmods"
 check = '''
 /usr/libexec/pixodrome/pixodrome-nvidia-signed check
 '''
+check_reports_updates = true
 # Le mot de passe choisi pour la clé est redemandé au redémarrage (écran MOK).
 commands = '''
 dnf install -y skopeo mokutil terra-release-nvidia
@@ -308,8 +317,9 @@ requires = ["terra"]
 title = "Video Acceleration for AMD (Mesa VA-API, Vulkan)"
 windows = "AMD Adrenalin driver (video part)"
 source = "https://docs.terrapkg.com/usage/installing"
+# rpm et non dnf, qui écrit un journal à chaque lancement.
 check = '''
-rpm -q terra-release-mesa && dnf -q repoquery --installed --qf '%{from_repo}\n' mesa-dri-drivers | grep -q terra-mesa
+rpm -q terra-release-mesa && rpm -q --qf '%{vendor}\n' mesa-dri-drivers | grep -qx Terra
 '''
 commands = '''
 dnf install -y terra-release-mesa
@@ -457,9 +467,11 @@ requires = ["secure-boot-key"]
 requires_any = ["kernel-cachyos-lto", "kernel-cachyos-lts"]
 title = "Sign the CachyOS Kernel for Secure Boot"
 windows = "Signed system files"
+# sbctl réserve son certificat à root (mode 0400).
 check = '''
 test -x /etc/kernel/install.d/96-pixodrome-sign.install && for k in /boot/vmlinuz-*cachyos*; do sbverify --cert /var/lib/sbctl/keys/db/db.pem "$k" || exit 1; done
 '''
+check_needs_root = true
 commands = '''
 dnf install -y sbsigntools
 install -m 755 /usr/libexec/pixodrome/96-pixodrome-sign.install /etc/kernel/install.d/
@@ -575,9 +587,11 @@ title = "Boot Entry for Easy Anti-Cheat v2"
 notice = "Choose this entry at startup to play. Secure Boot must be enabled in the firmware."
 windows = "Secure Boot and TPM 2.0 requirement of protected games"
 source = "https://onlineservices.epicgames.com/news/introducing-easy-anti-cheat-linux-v2"
+# Le dossier des entrées de démarrage est réservé à root.
 check = '''
 test -x /etc/kernel/install.d/97-pixodrome-eac.install && test -f /boot/loader/entries/00000000000000000000000000000000-pixodrome-eac.conf
 '''
+check_needs_root = true
 commands = '''
 install -m 755 /usr/libexec/pixodrome/97-pixodrome-eac.install /etc/kernel/install.d/
 /etc/kernel/install.d/97-pixodrome-eac.install refresh

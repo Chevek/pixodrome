@@ -1,0 +1,140 @@
+//! Whether each modification is already applied, according to its check. The
+//! checks only read the system: they never change it and never run as root.
+
+use std::collections::BTreeMap;
+use std::io::{self, ErrorKind};
+use std::panic::resume_unwind;
+use std::sync::Mutex;
+use std::thread;
+use std::time::Duration;
+
+use crate::plan::irrelevance;
+use crate::{Analysis, Catalogue, CommandOutput, Machine, Modification};
+
+/// Enough for a check that asks a registry over a slow network.
+const LIMIT: Duration = Duration::from_secs(15);
+
+/// How many checks run at the same time.
+const WORKERS: usize = 8;
+
+/// The exit codes of a check that declares `check_reports_updates`. For any
+/// other check they are ordinary failures: `rpm -q` returns the number of
+/// missing packages.
+const UPDATE_AVAILABLE: i32 = 10;
+const NETWORK_UNAVAILABLE: i32 = 11;
+
+/// The situation of a modification on the machine.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum State {
+    ToDo,
+    /// Nothing to run.
+    Done,
+    /// Applied, and its commands would bring a newer version.
+    UpdateAvailable,
+    /// The check gave no answer: this is neither a yes nor a no.
+    Undetermined {
+        reason: UndeterminedReason,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UndeterminedReason {
+    /// The states of the machine were not checked.
+    NotChecked,
+    NeedsRoot,
+    /// The check uses a tool that is not installed.
+    MissingTool {
+        tool: Option<String>,
+    },
+    TimedOut,
+    NetworkUnavailable,
+    /// The check could not start, or crashed.
+    CheckFailed,
+}
+
+/// The states of the modifications, by identifier.
+#[derive(Debug, Default)]
+pub(crate) struct States(BTreeMap<String, State>);
+
+impl States {
+    pub(crate) fn get(&self, modification: &Modification) -> State {
+        let state = self.0.get(&modification.id).cloned();
+        state.unwrap_or(State::Undetermined {
+            reason: UndeterminedReason::NotChecked,
+        })
+    }
+}
+
+/// Checks every modification that suits the machine, retained or not, so that
+/// a later choice needs no new analysis.
+pub(crate) fn check_states(
+    machine: &dyn Machine,
+    catalogue: &Catalogue,
+    analysis: &Analysis,
+) -> States {
+    let relevant = catalogue
+        .modifications
+        .iter()
+        .filter(|modification| irrelevance(modification, analysis).is_none());
+    let queue = Mutex::new(relevant);
+    let next = || queue.lock().ok()?.next();
+    let work = || -> Vec<_> {
+        std::iter::from_fn(next)
+            .map(|modification| (modification.id.clone(), check(machine, modification)))
+            .collect()
+    };
+    let states = thread::scope(|scope| {
+        let workers: Vec<_> = (0..WORKERS).map(|_| scope.spawn(work)).collect();
+        workers
+            .into_iter()
+            .flat_map(|worker| worker.join().unwrap_or_else(|panic| resume_unwind(panic)))
+            .collect()
+    });
+    States(states)
+}
+
+fn check(machine: &dyn Machine, modification: &Modification) -> State {
+    let Some(script) = &modification.check else {
+        return State::ToDo;
+    };
+    if modification.check_needs_root {
+        return State::Undetermined {
+            reason: UndeterminedReason::NeedsRoot,
+        };
+    }
+    interpret(
+        machine.run(script, LIMIT),
+        modification.check_reports_updates,
+    )
+}
+
+fn interpret(result: io::Result<CommandOutput>, reports_updates: bool) -> State {
+    let undetermined = |reason| State::Undetermined { reason };
+    let output = match result {
+        Ok(output) => output,
+        Err(error) if error.kind() == ErrorKind::TimedOut => {
+            return undetermined(UndeterminedReason::TimedOut);
+        }
+        Err(_) => return undetermined(UndeterminedReason::CheckFailed),
+    };
+    match output.code {
+        Some(0) => return State::Done,
+        Some(UPDATE_AVAILABLE) if reports_updates => return State::UpdateAvailable,
+        Some(NETWORK_UNAVAILABLE) if reports_updates => {
+            return undetermined(UndeterminedReason::NetworkUnavailable);
+        }
+        _ => {}
+    }
+    // A pipeline hides the exit code 127, but not the message of the shell.
+    let tool = output.stderr.lines().find_map(|line| {
+        let tool = line.strip_suffix(": command not found")?;
+        tool.rsplit(": ").next().map(str::to_owned)
+    });
+    match output.code {
+        _ if tool.is_some() => undetermined(UndeterminedReason::MissingTool { tool }),
+        Some(127) => undetermined(UndeterminedReason::MissingTool { tool: None }),
+        // From 125: could not be executed, or killed by a signal.
+        Some(code) if code < 125 => State::ToDo,
+        _ => undetermined(UndeterminedReason::CheckFailed),
+    }
+}

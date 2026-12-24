@@ -47,6 +47,14 @@ pub struct Modification {
     /// Whether a part of it needs an action from the user.
     #[serde(default)]
     pub guided: bool,
+    /// Succeeds if the modification is already applied; changes nothing.
+    pub check: Option<String>,
+    /// The check reads what only root can read.
+    #[serde(default)]
+    pub check_needs_root: bool,
+    /// The check can also report an available update or a missing network.
+    #[serde(default)]
+    pub check_reports_updates: bool,
     /// Run as root.
     pub commands: String,
     /// Run in the session of the user, without root.

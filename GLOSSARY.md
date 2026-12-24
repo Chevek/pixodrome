@@ -49,5 +49,25 @@ Partie d'une modification que seul l'utilisateur peut accomplir, comme l'enrôle
 _Avoid_: étape manuelle
 
 **État**:
-Situation d'une modification sur la machine : à faire, déjà faite ou en échec.
+Situation d'une modification sur la machine : à faire, déjà faite, mise à jour disponible, indéterminée ou en échec.
 _Avoid_: statut, résultat
+
+**À faire**:
+État d'une modification dont la vérification a échoué, ou qui n'en a pas.
+_Avoid_: absente, manquante
+
+**Déjà faite**:
+État d'une modification dont la vérification a réussi : elle reste visible, mais ses commandes ne sont pas à exécuter.
+_Avoid_: installée, appliquée
+
+**Mise à jour disponible**:
+État d'une modification déjà appliquée, dont une version plus récente existe. Seule une vérification qui le déclare dans le catalogue peut l'annoncer.
+_Avoid_: obsolète, périmée
+
+**Indéterminée**:
+État d'une modification dont la vérification n'a pas pu répondre : root nécessaire, outil absent, durée dépassée, réseau absent. Ce n'est ni « à faire » ni « déjà faite ». Se dit aussi d'une détection sans réponse.
+_Avoid_: inconnue, erreur
+
+**Vérification**:
+Commande du catalogue qui établit l'état d'une modification sans rien changer au système et sans root.
+_Avoid_: test, contrôle, scan

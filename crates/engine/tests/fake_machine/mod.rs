@@ -2,8 +2,9 @@
 
 use std::collections::HashMap;
 use std::io;
+use std::time::Duration;
 
-use pixodrome_engine::Machine;
+use pixodrome_engine::{CommandOutput, Machine};
 
 /// A simulated machine. Any access that the test did not describe panics, so a
 /// forgotten one is noticed at once.
@@ -12,6 +13,8 @@ pub struct FakeMachine {
     files: HashMap<String, Result<Vec<u8>, io::ErrorKind>>,
     directories: HashMap<String, Result<Vec<String>, io::ErrorKind>>,
     environment: HashMap<String, Option<String>>,
+    commands: HashMap<String, Result<CommandOutput, io::ErrorKind>>,
+    other_commands: Option<i32>,
 }
 
 // Each test file uses only a part of it.
@@ -60,6 +63,29 @@ impl FakeMachine {
             .insert(name.into(), value.map(str::to_owned));
         self
     }
+
+    /// A command that ends with this exit code and these error messages.
+    pub fn command(mut self, script: &str, code: i32, stderr: &str) -> Self {
+        let output = CommandOutput {
+            code: Some(code),
+            stdout: String::new(),
+            stderr: stderr.into(),
+        };
+        self.commands.insert(script.into(), Ok(output));
+        self
+    }
+
+    pub fn failing_command(mut self, script: &str, error: io::ErrorKind) -> Self {
+        self.commands.insert(script.into(), Err(error));
+        self
+    }
+
+    /// Accepts any other command, for the tests of the real catalogue that are
+    /// not about its checks.
+    pub fn other_commands(mut self, code: i32) -> Self {
+        self.other_commands = Some(code);
+        self
+    }
 }
 
 impl Machine for FakeMachine {
@@ -87,6 +113,19 @@ impl Machine for FakeMachine {
         match self.environment.get(name) {
             Some(value) => value.clone(),
             None => panic!("unexpected access to the variable {name}"),
+        }
+    }
+
+    fn run(&self, script: &str, _limit: Duration) -> io::Result<CommandOutput> {
+        let script = script.trim();
+        match (self.commands.get(script), self.other_commands) {
+            (Some(Ok(output)), _) => Ok(output.clone()),
+            (Some(Err(kind)), _) => Err((*kind).into()),
+            (None, Some(code)) => Ok(CommandOutput {
+                code: Some(code),
+                ..CommandOutput::default()
+            }),
+            (None, None) => panic!("unexpected command {script}"),
         }
     }
 }

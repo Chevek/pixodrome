@@ -50,7 +50,7 @@ pub fn run(
             return Ok(Exit::WrongUsage);
         }
     };
-    let analysis = match analyse(machine) {
+    let mut analysis = match analyse(machine) {
         Ok(analysis) => analysis,
         Err(refusal) => {
             writeln!(
@@ -76,6 +76,7 @@ pub fn run(
             return Ok(Exit::InvalidCatalogue);
         }
     };
+    analysis.check_states(machine, &catalogue);
     let plan = compute_plan(&catalogue, &analysis);
     text::write_plan(output, &analysis, &plan, options.commands)?;
     Ok(Exit::Success)

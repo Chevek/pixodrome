@@ -4,7 +4,7 @@ use std::io::{self, Write};
 
 use pixodrome_engine::{
     Analysis, Desktop, Detection, ExcludedReason, Mode, Modification, Plan, Refusal,
-    RetainedReason, SUPPORTED_FEDORA,
+    RetainedReason, SUPPORTED_FEDORA, State, UndeterminedReason,
 };
 
 pub fn write_plan(
@@ -24,18 +24,40 @@ pub fn write_plan(
         "This only shows what would be done: nothing is changed on the system."
     )?;
 
-    let count = plan.retained.len();
+    let (done, to_apply): (Vec<_>, Vec<_>) = plan
+        .retained
+        .iter()
+        .partition(|retained| retained.state == State::Done);
+    let why = |reason| format!("Why: {}", retained_reason(reason));
+    if !done.is_empty() {
+        let count = done.len();
+        writeln!(output, "\nAlready done, nothing to run ({count}):")?;
+    }
+    for retained in done {
+        let (why, state) = (why(&retained.reason), Some(&retained.state));
+        write_modification(output, "- ", retained.modification, &why, state, commands)?;
+    }
+
+    let count = to_apply.len();
     writeln!(output, "\nWould be applied, in this order ({count}):")?;
-    for (index, retained) in plan.retained.iter().enumerate() {
-        let why = format!("Why: {}", retained_reason(&retained.reason));
+    for (index, retained) in to_apply.into_iter().enumerate() {
+        let (why, state) = (why(&retained.reason), Some(&retained.state));
         let bullet = format!("{}.", index + 1);
-        write_modification(output, &bullet, retained.modification, &why, commands)?;
+        write_modification(
+            output,
+            &bullet,
+            retained.modification,
+            &why,
+            state,
+            commands,
+        )?;
     }
 
     writeln!(output, "\nWould not be applied ({}):", plan.excluded.len())?;
     for excluded in &plan.excluded {
         let why = format!("Why not: {}", excluded_reason(&excluded.reason));
-        write_modification(output, "- ", excluded.modification, &why, commands)?;
+        let state = excluded.state.as_ref();
+        write_modification(output, "- ", excluded.modification, &why, state, commands)?;
     }
 
     if !commands {
@@ -49,6 +71,7 @@ fn write_modification(
     bullet: &str,
     modification: &Modification,
     why: &str,
+    state: Option<&State>,
     commands: bool,
 ) -> io::Result<()> {
     writeln!(output, "\n{bullet} {}", modification.title)?;
@@ -60,6 +83,9 @@ fn write_modification(
     )?;
     writeln!(output, "   On Windows: {}", modification.windows)?;
     writeln!(output, "   {why}")?;
+    if let Some(state) = state {
+        writeln!(output, "   State: {}", state_text(state))?;
+    }
     if !modification.requires.is_empty() {
         writeln!(output, "   After: {}", modification.requires.join(", "))?;
     }
@@ -80,7 +106,7 @@ fn write_modification(
             "   Guided step: this one will need an action from you"
         )?;
     }
-    if commands {
+    if commands && state != Some(&State::Done) {
         write_commands(output, "as root", &modification.commands)?;
         if let Some(user_commands) = &modification.user_commands {
             write_commands(output, "in your session", user_commands)?;
@@ -187,6 +213,35 @@ fn excluded_reason(reason: &ExcludedReason) -> String {
         ExcludedReason::NoAlternativePrerequisite { candidates } => {
             format!("it needs one of {}, none applied", candidates.join(", "))
         }
+    }
+}
+
+fn state_text(state: &State) -> String {
+    match state {
+        State::ToDo => "to do".into(),
+        State::Done => "already done".into(),
+        State::UpdateAvailable => "applied, an update is available".into(),
+        State::Undetermined { reason } => {
+            format!("undetermined, {}", undetermined_reason(reason))
+        }
+    }
+}
+
+fn undetermined_reason(reason: &UndeterminedReason) -> String {
+    match reason {
+        UndeterminedReason::NotChecked => "it was not checked".into(),
+        UndeterminedReason::NeedsRoot => "only root can check it".into(),
+        UndeterminedReason::MissingTool { tool: Some(tool) } => {
+            format!("checking it needs {tool}, not installed")
+        }
+        UndeterminedReason::MissingTool { tool: None } => {
+            "checking it needs a tool that is not installed".into()
+        }
+        UndeterminedReason::TimedOut => "its check took too long".into(),
+        UndeterminedReason::NetworkUnavailable => {
+            "the network or the update server cannot be reached".into()
+        }
+        UndeterminedReason::CheckFailed => "its check could not run".into(),
     }
 }
 

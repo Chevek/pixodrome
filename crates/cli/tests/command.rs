@@ -83,6 +83,7 @@ Would be applied, in this order (2):
    key, essential
    On Windows: Driver signature enforcement
    Why: essential, Pixodrome cannot work without it
+   State: to do
    Warning: Have your recovery keys at hand.
    Guided step: this one will need an action from you
 
@@ -90,6 +91,7 @@ Would be applied, in this order (2):
    phone, automatic
    On Windows: Phone Link
    Why: made for your desktop, GNOME
+   State: to do
    After: key
 
 Would not be applied (1):
@@ -128,6 +130,82 @@ fn separates_the_commands_of_root_from_those_of_the_session() {
     assert!(output.contains(
         "   Commands run as root:\n       dnf install -y sbctl\n       sbctl create-keys\n"
     ));
+}
+
+#[test]
+fn shows_what_is_already_done_without_commands_to_run() {
+    let modification = |id: &str, fields: &str| {
+        format!(
+            "[[modification]]\nid = \"{id}\"\ntitle = \"The {id}\"\nwindows = \"None\"\ncommands = \"install {id}\"\ncheck = \"check {id}\"\n{fields}\n"
+        )
+    };
+    let auto = "mode = \"auto\"";
+    let catalogue = [
+        "format = 1\n".to_owned(),
+        modification("overlay", auto),
+        modification("fonts", auto),
+        modification("driver", &format!("{auto}\ncheck_reports_updates = true")),
+        modification("entry", &format!("{auto}\ncheck_needs_root = true")),
+        modification("steam", "mode = \"optional\""),
+    ]
+    .concat();
+    let machine = FakeMachine::fedora("45", "GNOME")
+        .file(INSTALLED, &catalogue)
+        .command("check overlay", 0, "")
+        .command("check fonts", 1, "")
+        .command("check driver", 11, "")
+        .command("check steam", 0, "");
+
+    let (exit, output, _) = command(&["plan", "--commands"], &machine);
+
+    assert_eq!(exit, Exit::Success);
+    let (_, plan) = output.split_once("\n\n").unwrap();
+    assert_eq!(
+        plan,
+        "\
+Already done, nothing to run (1):
+
+-  The overlay
+   overlay, automatic
+   On Windows: None
+   Why: useful on every machine
+   State: already done
+
+Would be applied, in this order (3):
+
+1. The fonts
+   fonts, automatic
+   On Windows: None
+   Why: useful on every machine
+   State: to do
+   Commands run as root:
+       install fonts
+
+2. The driver
+   driver, automatic
+   On Windows: None
+   Why: useful on every machine
+   State: undetermined, the network or the update server cannot be reached
+   Commands run as root:
+       install driver
+
+3. The entry
+   entry, automatic
+   On Windows: None
+   Why: useful on every machine
+   State: undetermined, only root can check it
+   Commands run as root:
+       install entry
+
+Would not be applied (1):
+
+-  The steam
+   steam, optional
+   On Windows: None
+   Why not: optional, not selected at first
+   State: already done
+"
+    );
 }
 
 #[test]
@@ -214,7 +292,9 @@ fn shows_the_real_catalogue_without_mixing_the_desktops() {
         ("GNOME", &gnome_only[..], &kde_only[..]),
         ("KDE", &kde_only[..], &gnome_only[..]),
     ] {
-        let machine = FakeMachine::fedora("45", desktop).file(INSTALLED, REAL_CATALOGUE);
+        let machine = FakeMachine::fedora("45", desktop)
+            .file(INSTALLED, REAL_CATALOGUE)
+            .other_commands(1);
         let (exit, output, _) = command(&["plan", "--commands"], &machine);
         assert_eq!(exit, Exit::Success);
         let (applied, not_applied) = output.split_once("Would not be applied").unwrap();
