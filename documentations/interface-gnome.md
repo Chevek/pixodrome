@@ -21,6 +21,14 @@ La synthèse est dans `AGENTS.md`. Ici : quelle page lire, et ce que la pratique
 - Fedora 44 fournit libadwaita 1.9.4 et GTK 4.22 ; Fedora 45, 1.10.0 et 4.24. N'utiliser que l'API 1.9.
 - La HIG demande des mots familiers plutôt que ceux du système : titre par l'usage, terme Linux et équivalent Windows en sous-titre.
 
+## Parcours validé
+
+1. **Analyse** : matériel, bureau, Btrfs, Secure Boot.
+2. **Automatique** : chaque modification et sa raison.
+3. **Vos choix** : modifications optionnelles, classées par usage, avec leur équivalent Windows.
+4. **Résumé** : commandes exactes consultables, puis « Appliquer ».
+5. **Progression**, puis bilan avec les échecs et le redémarrage éventuel.
+
 ## Expérience
 
 Rien pour l'instant.

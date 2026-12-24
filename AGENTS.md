@@ -12,12 +12,18 @@ Application qui prépare Fedora pour le jeu, le multimédia et la création de c
 
 ## Documentation, à lire selon la tâche
 
+- Avant toute spec ou toute nouvelle étape : `docs/feuille-de-route.md` (décisions déjà validées)
 - Paquets, dépôts, pilotes, codecs : `documentations/fedora.md`
 - Noyau, signature, Secure Boot, anti-triche : `documentations/secure-boot-eac.md`
 - Écran ou texte de l'interface GNOME : `documentations/interface-gnome.md`
 - Écran ou texte de l'interface KDE : `documentations/interface-kde.md`
 
 Quand un essai apprend quelque chose que la documentation officielle ne dit pas, ajoute-le au fichier concerné.
+
+## Dépôt
+
+- `origin` est GitHub (`Chevek/pixodrome`), où se fait le travail. `codeberg` est l'ancien dépôt : ne rien y pousser, il n'accepte pas le code écrit avec une IA.
+- `Chevek/Fedora-GLF` est un autre projet : ne pas y toucher.
 
 ## Interfaces
 
