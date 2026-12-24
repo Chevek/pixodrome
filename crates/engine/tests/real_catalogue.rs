@@ -1438,7 +1438,12 @@ fn respects_every_rule_on_many_machines() {
                         LeftInPlaceReason::OnlyReported => {
                             replacement.is_none()
                                 && on_request.is_none()
+                                && entry.text("keeps_whole").is_none()
                                 && (id != RPM_FUSION || suited.is_empty())
+                        }
+                        LeftInPlaceReason::KeepsRepositoryWhole { repository } => {
+                            replacement.is_none()
+                                && entry.text("keeps_whole") == Some(repository.as_str())
                         }
                         LeftInPlaceReason::OnlyOnRequest { candidates } => {
                             id == RPM_FUSION
@@ -1497,6 +1502,9 @@ fn reports_the_leftovers_and_nothing_on_a_new_machine() {
         .collect();
     let replaced = |by: &str| LeftoverOutcome::Replaced { by: by.into() };
     let reported = LeftoverOutcome::LeftInPlace(LeftInPlaceReason::OnlyReported);
+    let repository = "RPM Fusion free".into();
+    let whole = LeftInPlaceReason::KeepsRepositoryWhole { repository };
+    let whole = LeftoverOutcome::LeftInPlace(whole);
     let own = |kind, absent: &[Detection]| {
         let absent = absent.to_vec();
         LeftoverOutcome::OwnAction { kind, absent }
@@ -1511,6 +1519,7 @@ fn reports_the_leftovers_and_nothing_on_a_new_machine() {
             ("intel-media-driver", &without_intel),
             ("libva-intel-driver", &without_intel),
             (RPM_FUSION, &reported),
+            ("rpmfusion-free-packages", &whole),
             ("system-wide-extensions", &reported),
             ("font-downloader", &reported),
             ("davinci-helper", &reported),

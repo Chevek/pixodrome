@@ -1,7 +1,8 @@
 #!/usr/bin/bash
-# Really replaces leftovers in rootless containers of Fedora 44 and 45: installs
-# them, runs the commands that the plan gives, then looks at the packages. Slow
-# and needs the network, hence apart from the other tests.
+# Really replaces leftovers, or leaves them in place, in rootless containers of
+# Fedora 44 and 45: installs them, runs the commands that the plan gives, then
+# looks at the packages. Slow and needs the network, hence apart from the other
+# tests.
 #
 #   tests/containers/leftovers.sh [44|45]... [CASE]...     default: everything
 #
@@ -12,7 +13,8 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")/../.." && pwd)"
 image=registry.fedoraproject.org/fedora
 all_versions=(44 45)
-all_cases=(lact mesa_freeworld kernel_headers intel_drivers nvidia_rpmfusion nvidia_rpmfusion_580xx)
+all_cases=(lact mesa_freeworld kernel_headers intel_drivers codecs_new codecs_rpmfusion codecs_mesa
+    nvidia_rpmfusion nvidia_rpmfusion_580xx)
 
 # ───────────────────────────── The cases ─────────────────────────────
 
@@ -173,6 +175,88 @@ same_version_in_terra() {
     inside "[[ \$(wc -l < /tmp/versions) == 1 ]]"
 }
 
+rpmfusion() { echo "dnf install -y https://mirrors.rpmfusion.org/$1/fedora/rpmfusion-$1-release-$version.noarch.rpm"; }
+# A package outside the filter, not in the group of the codecs either, in its first
+# version: an update exists in both versions of Fedora. Only files, without the
+# repository: dnf does not know where it comes from.
+OTHER=compat-ffmpeg4
+old_other() {
+    echo "rpm -q rpmfusion-free-release && known=1 || { known=; $(rpmfusion free); }
+        dnf download --resolve --arch=x86_64 --arch=noarch --destdir=/root/other --disablerepo=rpmfusion-free-updates \\
+            --setopt=rpmfusion-free.includepkgs= $OTHER
+        [[ \$known ]] || dnf remove -y rpmfusion-free-release
+        dnf install -y /root/other/*.rpm
+        dnf repoquery --installed --qf '%{from_repo}' $OTHER | grep -x @commandline"
+}
+update_of_other="dnf repoquery --upgrades --refresh $OTHER | grep ."
+filter_set="[[ \$(grep -c '^includepkgs=rpmfusion-free-release,ffmpeg,' /etc/dnf/repos.override.d/99-config_manager.repo) == 2 ]]"
+no_filter="! grep '^includepkgs=.*ffmpeg' /etc/dnf/repos.override.d/99-config_manager.repo"
+
+# A new machine, then the same with a package of RPM Fusion added in between.
+case_codecs_new() {
+    start "$AMD"
+    prepare "dnf install -y ffmpeg-free"
+    expect_plan "leftover rpmfusion-free-packages" absent
+    apply multimedia-codecs
+    expect "RPM Fusion free is filtered" "$filter_set"
+    expect_plan "leftover rpmfusion-free-packages" absent
+    expect_plan "state multimedia-codecs" "done"
+    # From nonfree only, known to dnf or not.
+    inside "$(rpmfusion nonfree); dnf install -y intel-media-driver" || fail "no package from nonfree"
+    expect_plan "leftover rpmfusion-free-packages" absent
+    run_again multimedia-codecs
+    expect "RPM Fusion free is still filtered" "$filter_set"
+    expect_plan "state multimedia-codecs" "done"
+
+    inside "$(old_other)" || fail "$OTHER cannot be installed"
+    expect "the filter hides the update of $OTHER" "! { $update_of_other; }"
+    expect_whole
+    expect_plan "state multimedia-codecs" to-do
+    apply multimedia-codecs
+    expect_updates
+}
+
+# A package installed before dnf knows the repository.
+case_codecs_rpmfusion() {
+    start "$AMD"
+    prepare "$(old_other)"
+    expect "dnf does not know RPM Fusion" "! dnf repo list --all | grep rpmfusion-free"
+    expect_whole
+    expect_plan "state multimedia-codecs" to-do
+    apply multimedia-codecs
+    expect_updates
+    run_again multimedia-codecs
+    expect_updates
+}
+
+# Mesa counts, although it is replaced. The codecs stay done afterwards.
+case_codecs_mesa() {
+    start "$AMD"
+    prepare "$(rpmfusion free)
+        dnf install -y mesa-dri-drivers
+        dnf install -y --allowerasing mesa-{va,vulkan}-drivers-freeworld"
+    expect_whole
+    apply multimedia-codecs
+    expect "RPM Fusion free is whole" "$no_filter"
+    apply amd-codecs
+    expect_plan "leftover mesa-freeworld" absent
+    expect_plan "state multimedia-codecs" "done"
+}
+
+expect_whole() {
+    expect_plan "leftover rpmfusion-free-packages" left-in-place
+    expect_plan "reason rpmfusion-free-packages" "repository-kept-whole RPM Fusion free"
+}
+
+# The updates of the other package can be seen and installed.
+expect_updates() {
+    expect "RPM Fusion free is whole" "$no_filter"
+    expect "the update of $OTHER is visible" "$update_of_other"
+    expect "it can be installed" "dnf upgrade --assumeno $OTHER 2>&1 | grep -A3 '^Upgrading' | grep $OTHER"
+    expect_whole
+    expect_plan "state multimedia-codecs" "done"
+}
+
 # ───────────────────────────── The tools ─────────────────────────────
 
 ok() { echo "ok   Fedora $version, $name: $1"; }
@@ -264,6 +348,9 @@ if kind == "leftover":
     outcomes = {entry["id"]: entry["outcome"] for entry in plan["leftovers"]}
     outcome = outcomes.get(wanted, {"code": "absent"})
     print(outcome["code"], *(["by", outcome["by"]] if outcome.get("by") else []))
+elif kind == "reason":
+    reason = next(entry["reason"] for entry in plan["leftovers"] if entry["id"] == wanted)
+    print(*(reason[k] for k in sorted(reason)))
 elif kind == "leftover-commands":
     print(next(entry["commands"] for entry in plan["leftovers"] if entry["id"] == wanted and entry["to_run"]))
 elif kind == "state":
@@ -338,6 +425,14 @@ expect_refused() {
     tail -n 5 "$work/log" | grep -q "needs-the-" || fail "the commands of $1 failed for another reason"
     everything | cmp -s "$work/everything" - || fail "the failed commands of $1 changed the packages"
     ok "the commands of $1 fail and change nothing when another package needs it"
+}
+
+# Runs the commands of a modification that is already done.
+run_again() {
+    local commands
+    commands="$(ask commands "$1")" || fail "no plan"
+    inside "$commands" || fail "the commands of $1 failed the second time"
+    ok "the commands of $1 succeed again"
 }
 
 expect() { if inside "$2"; then ok "$1"; else fail "not true: $1"; fi; }

@@ -48,6 +48,8 @@
 #              de plusieurs suffit (requires_any, requires_if_secure_boot) ; un
 #              choix explicite l'emporte
 # prefers_when détections toutes nécessaires à cette préférence
+# keeps_whole  nom du dépôt qui met ce reste à jour : le plan dit qu'il reste
+#              entier, sans filtre. Sans effet avec replaced_by ou commands
 # commands     ses propres commandes, à la place de replaced_by : bash -e, en
 #              root. Prévues d'office ; l'utilisateur les refuse par l'id du reste
 # action       ce qu'elles font, obligatoire avec commands : "replace" ou
@@ -132,13 +134,33 @@ requires = ["terra"]
 title = "Audio and Video Codecs (FFmpeg, GStreamer)"
 windows = "K-Lite Codec Pack"
 source = "https://rpmfusion.org/Howto/Multimedia"
+# RPM Fusion est limité à FFmpeg (voir docs/adr/0004), sauf si un autre paquet
+# installé vient de son dépôt free : le filtre bloquerait ses mises à jour.
+# La clé 6a2af96194843c65 est celle de nonfree : la signature distingue les deux
+# dépôts, même pour un paquet installé avant que dnf connaisse le dépôt. Une clé
+# nouvelle compte comme celle de free, par prudence. Sans sa base, rpm ne dit
+# rien et réussit, d'où le code 126. Les quatre lignes de « filter » à « others »
+# sont les mêmes ici, dans les commandes et dans le reste rpmfusion-free-packages.
+# Un dépôt entier est toujours accepté ; seul un filtre qui bloque est à corriger.
 check = '''
-rpm -q ffmpeg ffmpeg-libs gstreamer1-plugin-libav gstreamer1-plugin-openh264
+rpm -q ffmpeg ffmpeg-libs gstreamer1-plugin-libav gstreamer1-plugin-openh264 || exit 1
+filter=rpmfusion-free-release,ffmpeg,ffmpeg-libs,libavdevice,x264-libs,x265-libs,vvenc-libs
+packages="$(rpm -qa --qf '%{vendor}|%{name}|%{RSAHEADER:pgpsig}\n')"
+[[ -n $packages ]] || exit 126
+others="$(awk -F'|' -v listed=",$filter," '$1 == "RPM Fusion" && $3 !~ /Key ID 6a2af96194843c65$/ && !index(listed, "," $2 ",")' <<< "$packages")"
+[[ -z $others ]] || ! grep -qsx "includepkgs=$filter" /etc/dnf/repos.override.d/99-config_manager.repo
 '''
-# Seul usage de RPM Fusion, limité à FFmpeg : voir docs/adr/0004.
 commands = '''
 dnf install -y "https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-$(rpm -E %fedora).noarch.rpm"
-for repo in rpmfusion-free rpmfusion-free-updates; do dnf config-manager setopt "$repo.includepkgs=rpmfusion-free-release,ffmpeg,ffmpeg-libs,libavdevice,x264-libs,x265-libs,vvenc-libs"; done
+filter=rpmfusion-free-release,ffmpeg,ffmpeg-libs,libavdevice,x264-libs,x265-libs,vvenc-libs
+packages="$(rpm -qa --qf '%{vendor}|%{name}|%{RSAHEADER:pgpsig}\n')"
+[[ -n $packages ]] || exit 126
+others="$(awk -F'|' -v listed=",$filter," '$1 == "RPM Fusion" && $3 !~ /Key ID 6a2af96194843c65$/ && !index(listed, "," $2 ",")' <<< "$packages")"
+if [[ -z $others ]]; then
+    dnf config-manager setopt "rpmfusion-free.includepkgs=$filter" "rpmfusion-free-updates.includepkgs=$filter"
+elif grep -qsx "includepkgs=$filter" /etc/dnf/repos.override.d/99-config_manager.repo; then
+    dnf config-manager unsetopt rpmfusion-free.includepkgs rpmfusion-free-updates.includepkgs
+fi
 if rpm -q ffmpeg-free; then dnf swap -y ffmpeg-free ffmpeg --allowerasing; else dnf install -y ffmpeg --allowerasing; fi
 dnf install -y @multimedia --setopt=install_weak_deps=False --exclude=PackageKit-gstreamer-plugin
 dnf install -y gstreamer1-plugin-libav gstreamer1-plugin-openh264
@@ -1173,6 +1195,21 @@ explanation = "The NVIDIA driver as the RPM Fusion repository packages it. Pixod
 check = '''
 packages="$(rpm -qa xorg-x11-drv-nvidia xorg-x11-drv-nvidia-{580xx,470xx,390xx})" || exit 126
 [[ -n $packages ]]
+'''
+
+# Laissés en place : Terra n'a presque aucun de ces paquets. Voir la vérification
+# de multimedia-codecs, dont les quatre premières lignes viennent.
+[[leftover]]
+id = "rpmfusion-free-packages"
+keeps_whole = "RPM Fusion free"
+title = "Other Packages from RPM Fusion Free"
+explanation = "Packages of the RPM Fusion free repository, besides FFmpeg and what it needs. On a new machine, Pixodrome limits this repository to FFmpeg."
+check = '''
+filter=rpmfusion-free-release,ffmpeg,ffmpeg-libs,libavdevice,x264-libs,x265-libs,vvenc-libs
+packages="$(rpm -qa --qf '%{vendor}|%{name}|%{RSAHEADER:pgpsig}\n')"
+[[ -n $packages ]] || exit 126
+others="$(awk -F'|' -v listed=",$filter," '$1 == "RPM Fusion" && $3 !~ /Key ID 6a2af96194843c65$/ && !index(listed, "," $2 ",")' <<< "$packages")"
+[[ -n $others ]]
 '''
 
 # Seulement signalés : laissés en place, sans commande.

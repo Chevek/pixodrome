@@ -44,6 +44,9 @@ pub struct Leftover {
     pub prefers: Vec<String>,
     /// Detections that are all necessary for this preference.
     pub prefers_when: Vec<Detection>,
+    /// The repository that updates it, and that Pixodrome does not filter as
+    /// long as it is there.
+    pub keeps_whole: Option<String>,
     /// What the catalogue does with it by itself. Never with `replaced_by`.
     pub own_action: Option<OwnAction>,
 }
@@ -404,6 +407,7 @@ fn read_leftover(index: usize, table: Table, violations: &mut Vec<Violation>) ->
         replaced_on_request_by: fields.list("replaced_on_request_by"),
         prefers: fields.list("prefers"),
         prefers_when: fields.list("prefers_when"),
+        keeps_whole: fields.optional("keeps_whole"),
         own_action: has_own_action.then(|| OwnAction {
             kind: fields.required("action").unwrap_or(ActionKind::Replace),
             commands: fields.required("commands").unwrap_or_default(),

@@ -302,6 +302,7 @@ fn leftover(planned: &PlannedLeftover) -> Value {
         // The outcome and its reason name it.
         replaced_by: _,
         replaced_on_request_by: _,
+        keeps_whole: _,
         own_action,
         // The reasons and the warnings name the modifications concerned.
         choice: _,
@@ -351,6 +352,9 @@ fn left_in_place_reason(reason: &LeftInPlaceReason, check: &str) -> Value {
         }
         LeftInPlaceReason::OnlyOnRequest { candidates } => {
             json!({ "code": "only-on-request", "candidates": candidates })
+        }
+        LeftInPlaceReason::KeepsRepositoryWhole { repository } => {
+            json!({ "code": "repository-kept-whole", "repository": repository })
         }
         LeftInPlaceReason::Undetermined(reason) => json!({
             "code": "undetermined",
