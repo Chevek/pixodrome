@@ -362,6 +362,57 @@ fn follows_the_choices_and_explains_their_consequences() {
 }
 
 #[test]
+fn explains_exclusive_choices_and_what_cannot_be_undone() {
+    let modification = |id: &str, fields: &str| {
+        format!(
+            "[[modification]]\nid = \"{id}\"\ntitle = \"\"\nwindows = \"\"\ncommands = \"\"\n{fields}\n"
+        )
+    };
+    let member = "mode = \"optional\"\ndefault = false\nchoice = \"driver\"";
+    let catalogue = [
+        "format = 1\n".to_owned(),
+        modification("key", "mode = \"auto\"\non_demand = true"),
+        modification("fast", &format!("{member}\ncheck = \"check fast\"")),
+        modification("signed", &format!("{member}\ndefault_when = [\"uefi\"]")),
+        modification("signing", "mode = \"auto\"\nrequires = [\"key\"]"),
+        modification("fonts", "mode = \"auto\"\ncheck = \"check fonts\""),
+    ]
+    .concat();
+    let output = |arguments: &[&str]| {
+        let machine = FakeMachine::fedora("45", "GNOME")
+            .file(INSTALLED, &catalogue)
+            .command("check fast", 0, "")
+            .command("check fonts", 0, "");
+        let (exit, output, _) = command(&[&["plan"], arguments].concat(), &machine);
+        assert_eq!(exit, Exit::Success);
+        output
+    };
+
+    let kept = output(&[]);
+    for line in [
+        "Why: already applied, so it stays the one retained of its group",
+        "Why: needed by signing",
+        "Why not: only one of its group can be retained, and fast is",
+    ] {
+        assert!(kept.contains(&format!("   {line}\n")), "{line}\n{kept}");
+    }
+    assert!(!kept.contains("Warning"), "{kept}");
+
+    let changed = output(&["--add", "signed", "--refuse", "fonts"]);
+    let (before, _) = changed
+        .split_once("Already done")
+        .unwrap_or_else(|| changed.split_once("Would be applied").unwrap());
+    for warning in [
+        "Warning: fast is already applied and incompatible with signed, retained below. \
+         Pixodrome cannot undo a modification yet: it stays on the system.",
+        "Warning: you refused fonts, which is already applied. \
+         Pixodrome cannot undo a modification yet: it stays on the system.",
+    ] {
+        assert!(before.contains(warning), "{changed}");
+    }
+}
+
+#[test]
 fn explains_the_choices_that_it_cannot_follow() {
     for (choices, code, explanation) in [
         (

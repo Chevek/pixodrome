@@ -62,6 +62,29 @@ impl FakeMachine {
         self.dir("/sys/bus/pci/devices", &names)
     }
 
+    /// Secure Boot on or off, and the list of the enrolled MOK keys as shim
+    /// writes it, if there is one.
+    pub fn secure_boot(self, on: bool, mok_list: Option<&[u8]>) -> Self {
+        const EFIVARS: &str = "/sys/firmware/efi/efivars";
+        const SECURE_BOOT: &str = "SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c";
+        const SETUP_MODE: &str = "SetupMode-8be4df61-93ca-11d2-aa0d-00e098032b8c";
+        const MOK_LIST: &str = "MokListRT-605dab50-e046-4300-abb6-3dd810dd8b23";
+        let mut names = vec![SECURE_BOOT, SETUP_MODE];
+        let mut machine = self
+            .bytes(
+                &format!("{EFIVARS}/{SECURE_BOOT}"),
+                &[6, 0, 0, 0, on.into()],
+            )
+            .bytes(&format!("{EFIVARS}/{SETUP_MODE}"), &[6, 0, 0, 0, 0])
+            .unreadable_dir("/sys/firmware/efi/mok-variables", io::ErrorKind::NotFound);
+        if let Some(list) = mok_list {
+            names.push(MOK_LIST);
+            let content = [&[6, 0, 0, 0], list].concat();
+            machine = machine.bytes(&format!("{EFIVARS}/{MOK_LIST}"), &content);
+        }
+        machine.dir(EFIVARS, &names)
+    }
+
     pub fn file(self, path: &str, content: &str) -> Self {
         self.bytes(path, content.as_bytes())
     }

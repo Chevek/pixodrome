@@ -1,0 +1,384 @@
+//! How the plan settles the groups of exclusive choices and brings what is
+//! applied on demand, on simulated machines and with small catalogues.
+
+mod fake_machine;
+
+use fake_machine::FakeMachine;
+use pixodrome_engine::{
+    Analysis, Catalogue, ChoiceError, Choices, Detection, ExcludedReason, Plan, RetainedReason,
+    Warning, analyse, compute_plan, load_catalogue,
+};
+
+/// A small catalogue: each modification is its identifier, its mode and the
+/// fields that matter to the test. An optional one is not selected at first,
+/// unless the fields say so.
+fn catalogue(modifications: &[(&str, &str, &str)]) -> Catalogue {
+    let mut source = String::from("format = 1\n");
+    for (id, mode, fields) in modifications {
+        let default = match *mode {
+            "optional" if !fields.contains("default =") => "default = false",
+            _ => "",
+        };
+        source.push_str(&format!(
+            "[[modification]]\nid = \"{id}\"\nmode = \"{mode}\"\ntitle = \"\"\nwindows = \"\"\ncommands = \"\"\n{default}\n{fields}\n"
+        ));
+    }
+    load_catalogue(&source).unwrap()
+}
+
+/// A Fedora 45 machine with GNOME and UEFI.
+fn fedora() -> FakeMachine {
+    FakeMachine::fedora("45", "GNOME")
+}
+
+fn analysis(machine: &FakeMachine, catalogue: &Catalogue) -> Analysis {
+    let mut analysis = analyse(machine).unwrap();
+    analysis.check_states(machine, catalogue);
+    analysis
+}
+
+fn choices(added: &[&str], refused: &[&str]) -> Choices {
+    let owned = |ids: &[&str]| ids.iter().map(|id| id.to_string()).collect();
+    Choices {
+        added: owned(added),
+        refused: owned(refused),
+    }
+}
+
+fn plan_on<'a>(
+    machine: &FakeMachine,
+    catalogue: &'a Catalogue,
+    added: &[&str],
+    refused: &[&str],
+) -> Plan<'a> {
+    let analysis = analysis(machine, catalogue);
+    compute_plan(catalogue, &analysis, &choices(added, refused)).unwrap()
+}
+
+fn plan<'a>(catalogue: &'a Catalogue, added: &[&str], refused: &[&str]) -> Plan<'a> {
+    plan_on(&fedora(), catalogue, added, refused)
+}
+
+fn retained<'a>(plan: &Plan<'a>) -> Vec<(&'a str, RetainedReason)> {
+    let retained = plan.retained.iter();
+    retained
+        .map(|r| (r.modification.id.as_str(), r.reason.clone()))
+        .collect()
+}
+
+fn retained_ids<'a>(plan: &Plan<'a>) -> Vec<&'a str> {
+    let retained = plan.retained.iter();
+    retained.map(|r| r.modification.id.as_str()).collect()
+}
+
+fn excluded<'a>(plan: &Plan<'a>) -> Vec<(&'a str, ExcludedReason)> {
+    let excluded = plan.excluded.iter();
+    excluded
+        .map(|e| (e.modification.id.as_str(), e.reason.clone()))
+        .collect()
+}
+
+fn other_choice(retained: &str) -> ExcludedReason {
+    ExcludedReason::OtherChoice {
+        retained: retained.into(),
+    }
+}
+
+/// From the last to the first by priority: each one beats those above it.
+const GROUP: [(&str, &str, &str); 4] = [
+    ("first", "optional", "choice = \"g\""),
+    ("selected", "optional", "choice = \"g\"\ndefault = true"),
+    (
+        "preferred",
+        "optional",
+        "choice = \"g\"\ndefault_when = [\"uefi\"]",
+    ),
+    (
+        "applied",
+        "optional",
+        "choice = \"g\"\ncheck = \"check applied\"",
+    ),
+];
+
+#[test]
+fn a_group_retains_one_modification_by_priority() {
+    let source = catalogue(&GROUP);
+    let done = fedora().command("check applied", 0, "");
+    let detections = vec![Detection::Uefi];
+    for (added, refused, expected, reason) in [
+        (&["first"][..], &[][..], "first", RetainedReason::Chosen),
+        (&[], &[], "applied", RetainedReason::AlreadyApplied),
+        (
+            &[],
+            &["applied"],
+            "preferred",
+            RetainedReason::PreferredWith { detections },
+        ),
+        (
+            &[],
+            &["applied", "preferred"],
+            "selected",
+            RetainedReason::SelectedByDefault,
+        ),
+        (
+            &[],
+            &["applied", "preferred", "selected"],
+            "first",
+            RetainedReason::FirstOfGroup,
+        ),
+    ] {
+        let plan = plan_on(&done, &source, added, refused);
+        assert_eq!(retained(&plan), [(expected, reason)]);
+        for (id, reason) in excluded(&plan) {
+            let refused = refused.contains(&id);
+            let expected = if refused {
+                ExcludedReason::Refused
+            } else {
+                other_choice(expected)
+            };
+            assert_eq!(reason, expected, "{id}");
+        }
+    }
+}
+
+#[test]
+fn a_whole_group_can_be_refused() {
+    let source = catalogue(&GROUP);
+    let machine = fedora().command("check applied", 1, "");
+    let all = GROUP.map(|(id, ..)| id);
+    assert!(plan_on(&machine, &source, &[], &all).retained.is_empty());
+}
+
+#[test]
+fn only_a_certain_application_counts_as_already_done() {
+    let source = catalogue(&[
+        ("driver", "optional", "choice = \"g\"\ndefault = true"),
+        (
+            "signed",
+            "optional",
+            "choice = \"g\"\ncheck = \"check\"\ncheck_reports_updates = true",
+        ),
+    ]);
+    // Done, to do, update available, network unavailable.
+    for (code, expected) in [(0, "signed"), (1, "driver"), (10, "signed"), (11, "driver")] {
+        let machine = fedora().command("check", code, "");
+        let plan = plan_on(&machine, &source, &[], &[]);
+        assert_eq!(retained_ids(&plan), [expected], "{code}");
+    }
+}
+
+#[test]
+fn a_group_is_settled_before_the_other_preselections() {
+    let source = catalogue(&[
+        ("base", "auto", ""),
+        ("kernel", "auto", "conflicts = [\"signed\"]"),
+        ("driver", "optional", "choice = \"g\"\ndefault = true"),
+        ("cuda", "auto", "requires = [\"driver\"]"),
+        (
+            "signed",
+            "optional",
+            "choice = \"g\"\ndefault_when = [\"uefi\"]\nrequires = [\"base\"]\nconflicts = [\"kernel\"]",
+        ),
+    ]);
+    let first = plan(&source, &[], &[]);
+    assert_eq!(retained_ids(&first), ["base", "signed"]);
+    let with = vec!["signed".into()];
+    let missing = vec!["driver".into()];
+    assert_eq!(
+        excluded(&first),
+        [
+            ("kernel", ExcludedReason::Incompatible { with }),
+            ("driver", other_choice("signed")),
+            ("cuda", ExcludedReason::MissingPrerequisites { missing }),
+        ]
+    );
+
+    // An explicit choice wins over the whole group.
+    let kernel = plan(&source, &["kernel"], &[]);
+    assert_eq!(retained_ids(&kernel), ["base", "kernel", "driver", "cuda"]);
+    // So does the one that a choice needs.
+    let cuda = plan(&source, &["cuda"], &[]);
+    assert_eq!(retained_ids(&cuda), ["base", "kernel", "driver", "cuda"]);
+}
+
+#[test]
+fn a_group_never_brings_an_optional_modification() {
+    let source = catalogue(&[
+        ("extra", "optional", ""),
+        (
+            "driver",
+            "optional",
+            "choice = \"g\"\ndefault = true\nrequires = [\"extra\"]",
+        ),
+        ("signed", "optional", "choice = \"g\""),
+    ]);
+    assert_eq!(retained_ids(&plan(&source, &[], &[])), ["signed"]);
+    let chosen = plan(&source, &["driver"], &[]);
+    assert_eq!(retained_ids(&chosen), ["extra", "driver"]);
+}
+
+#[test]
+fn two_choices_of_the_same_group_are_incompatible() {
+    let source = catalogue(&[
+        ("driver", "optional", "choice = \"g\""),
+        ("signed", "optional", "choice = \"g\""),
+    ]);
+    let analysis = analysis(&fedora(), &source);
+    let error = compute_plan(&source, &analysis, &choices(&["driver", "signed"], &[]));
+    let both = ["driver".to_owned(), "signed".to_owned()];
+    assert_eq!(
+        error.unwrap_err(),
+        ChoiceError::Incompatible {
+            choices: both.clone(),
+            conflict: both,
+        }
+    );
+}
+
+fn needed_by(modifications: &[&str]) -> RetainedReason {
+    let modifications = modifications.iter().map(|id| id.to_string()).collect();
+    RetainedReason::NeededBy { modifications }
+}
+
+fn required_by(choice: &str) -> RetainedReason {
+    let choice = choice.into();
+    RetainedReason::RequiredBy { choice }
+}
+
+const KEY: (&str, &str, &str) = ("key", "auto", "on_demand = true");
+
+#[test]
+fn an_on_demand_modification_only_appears_when_it_is_required() {
+    let alone = catalogue(&[KEY, ("signing", "optional", "requires = [\"key\"]")]);
+    let nothing = plan(&alone, &[], &[]);
+    assert!(nothing.retained.is_empty());
+    assert_eq!(
+        excluded(&nothing),
+        [("signing", ExcludedReason::NotSelected)]
+    );
+    assert_eq!(
+        retained(&plan(&alone, &["signing"], &[])),
+        [
+            ("key", required_by("signing")),
+            ("signing", RetainedReason::Chosen),
+        ]
+    );
+
+    // An automatic modification brings it too, but only if it is retained.
+    let source = catalogue(&[
+        KEY,
+        ("kernel", "optional", ""),
+        (
+            "signing",
+            "auto",
+            "requires = [\"key\"]\nrequires_any = [\"kernel\"]",
+        ),
+    ]);
+    assert!(plan(&source, &[], &[]).retained.is_empty());
+    assert_eq!(
+        retained(&plan(&source, &["kernel"], &[])),
+        [
+            ("key", needed_by(&["signing"])),
+            ("kernel", RetainedReason::Chosen),
+            ("signing", RetainedReason::UsefulToEveryone),
+        ]
+    );
+}
+
+#[test]
+fn the_user_cannot_add_an_on_demand_modification_that_nothing_requires() {
+    let source = catalogue(&[KEY, ("signing", "optional", "requires = [\"key\"]")]);
+    let alone = plan(&source, &["key"], &[]);
+    assert!(alone.retained.is_empty());
+    assert_eq!(excluded(&alone)[0], ("key", ExcludedReason::NotRequired));
+    let both = plan(&source, &["key", "signing"], &[]);
+    assert_eq!(retained_ids(&both), ["key", "signing"]);
+}
+
+#[test]
+fn a_refused_on_demand_modification_keeps_out_what_needs_it() {
+    let source = catalogue(&[KEY, ("signing", "auto", "requires = [\"key\"]")]);
+    let plan = plan(&source, &[], &["key"]);
+    assert!(plan.retained.is_empty());
+    let missing = vec!["key".into()];
+    assert_eq!(
+        excluded(&plan),
+        [
+            ("key", ExcludedReason::Refused),
+            ("signing", ExcludedReason::MissingPrerequisites { missing }),
+        ]
+    );
+}
+
+#[test]
+fn secure_boot_decides_whether_a_prerequisite_is_needed() {
+    let fields = "requires_if_secure_boot = [\"mok\", \"key\"]";
+    for (mode, default) in [("auto", ""), ("optional", "default = true\n")] {
+        let source = catalogue(&[
+            ("mok", "optional", ""),
+            KEY,
+            ("kernel", mode, &format!("{default}{fields}")),
+        ]);
+        let with = |on, added: &[&str], refused: &[&str]| {
+            let machine = fedora().secure_boot(on, None);
+            retained_ids(&plan_on(&machine, &source, added, refused))
+        };
+        assert_eq!(with(false, &[], &[]), ["kernel"]);
+        // The optional alternative is never brought, even as the only one left.
+        assert_eq!(with(true, &[], &[]), ["key", "kernel"]);
+        assert!(with(true, &[], &["key"]).is_empty());
+        // Already retained, it is enough.
+        assert_eq!(with(true, &["mok"], &[]), ["mok", "kernel"]);
+        // An explicit choice brings what would come anyway, or the other one.
+        assert_eq!(with(false, &["kernel"], &[]), ["kernel"]);
+        assert_eq!(with(true, &["kernel"], &["key"]), ["mok", "kernel"]);
+    }
+}
+
+#[test]
+fn warns_about_an_applied_modification_that_the_plan_leaves_out() {
+    let source = catalogue(&[
+        (
+            "driver",
+            "optional",
+            "choice = \"g\"\ndefault = true\ncheck = \"check driver\"",
+        ),
+        (
+            "signed",
+            "optional",
+            "choice = \"g\"\nconflicts = [\"kernel\"]",
+        ),
+        (
+            "kernel",
+            "auto",
+            "conflicts = [\"signed\"]\ncheck = \"check kernel\"",
+        ),
+        ("steam", "optional", "check = \"check steam\""),
+    ]);
+    let id = |id: &str| id.to_owned();
+    let with = |code, added: &[&str], refused: &[&str]| {
+        let machine = fedora()
+            .command("check driver", code, "")
+            .command("check kernel", code, "")
+            .command("check steam", code, "");
+        plan_on(&machine, &source, added, refused).warnings
+    };
+
+    // Applied but not retained is no conflict by itself.
+    assert_eq!(with(0, &[], &[]), []);
+    let incompatible = |applied: &str| Warning::AppliedIncompatible {
+        applied: id(applied),
+        with: vec![id("signed")],
+    };
+    assert_eq!(
+        with(0, &["signed"], &[]),
+        [incompatible("driver"), incompatible("kernel")]
+    );
+    assert_eq!(
+        with(0, &[], &["kernel"]),
+        [Warning::AppliedRefused { id: id("kernel") }]
+    );
+    // What is not applied leaves nothing behind.
+    assert_eq!(with(1, &["signed"], &[]), []);
+    assert_eq!(with(1, &[], &["kernel"]), []);
+}

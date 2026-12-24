@@ -30,7 +30,7 @@ pub fn write_plan(
         writeln!(output, "   {}: {answer}", detection(found))?;
     }
     for warning in &plan.warnings {
-        writeln!(output, "\nWarning: {}.", self::warning(*warning))?;
+        writeln!(output, "\nWarning: {}.", self::warning(warning))?;
     }
 
     let (done, to_apply): (Vec<_>, Vec<_>) = plan
@@ -201,11 +201,20 @@ fn quoted_or(found: &Option<String>, unknown: &str) -> String {
     }
 }
 
-fn warning(warning: Warning) -> &'static str {
+fn warning(warning: &Warning) -> String {
+    const NO_UNDO: &str = "Pixodrome cannot undo a modification yet: it stays on the system";
     match warning {
         Warning::NvidiaTooOld => {
             "the NVIDIA graphics card of this machine is too old for every driver that \
              Pixodrome can install. It keeps its present driver"
+                .into()
+        }
+        Warning::AppliedIncompatible { applied, with } => format!(
+            "{applied} is already applied and incompatible with {}, retained below. {NO_UNDO}",
+            with.join(", ")
+        ),
+        Warning::AppliedRefused { id } => {
+            format!("you refused {id}, which is already applied. {NO_UNDO}")
         }
     }
 }
@@ -219,7 +228,20 @@ fn retained_reason(reason: &RetainedReason) -> String {
             format!("found on this machine: {}", detection_names(detections))
         }
         RetainedReason::SelectedByDefault => "optional, selected at first".into(),
+        RetainedReason::AlreadyApplied => {
+            "already applied, so it stays the one retained of its group".into()
+        }
+        RetainedReason::PreferredWith { detections } => {
+            format!(
+                "the preferred choice on a machine with: {}",
+                detection_names(detections)
+            )
+        }
+        RetainedReason::FirstOfGroup => "the first possible one of its group".into(),
         RetainedReason::Chosen => "you added it".into(),
+        RetainedReason::NeededBy { modifications } => {
+            format!("needed by {}", modifications.join(", "))
+        }
         RetainedReason::RequiredBy { choice } => format!("needed by {choice}, which you added"),
     }
 }
@@ -252,7 +274,11 @@ fn excluded_reason(reason: &ExcludedReason) -> String {
             )
         }
         ExcludedReason::NotSelected => "optional, not selected at first".into(),
+        ExcludedReason::NotRequired => "nothing in this plan needs it".into(),
         ExcludedReason::Refused => "you refused it".into(),
+        ExcludedReason::OtherChoice { retained } => {
+            format!("only one of its group can be retained, and {retained} is")
+        }
         ExcludedReason::Incompatible { with } => {
             format!("incompatible with {}, retained above", with.join(", "))
         }

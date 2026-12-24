@@ -43,11 +43,16 @@ pub struct Plan<'a> {
     pub excluded: Vec<Excluded<'a>>,
 }
 
-/// What the user must know about the machine before reading the plan.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// What the user must know before reading the plan.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Warning {
     /// No driver of the catalogue suits an NVIDIA card of this machine.
     NvidiaTooOld,
+    /// It is applied and cannot be with these retained modifications. It stays
+    /// on the system: nothing can be undone yet.
+    AppliedIncompatible { applied: String, with: Vec<String> },
+    /// The user refused it, but it is applied. It stays on the system too.
+    AppliedRefused { id: String },
 }
 
 #[derive(Debug)]
@@ -62,11 +67,23 @@ pub enum RetainedReason {
     Essential,
     UsefulToEveryone,
     SelectedByDefault,
+    /// Already applied, it stays the first of its group of exclusive choices.
+    AlreadyApplied,
+    /// These detections make it the first of its group.
+    PreferredWith {
+        detections: Vec<Detection>,
+    },
+    /// Nothing else decides: it is the first of its group that is possible.
+    FirstOfGroup,
     /// The user added it.
     Chosen,
     /// The user added a modification that needs it.
     RequiredBy {
         choice: String,
+    },
+    /// Applied on demand, for these retained modifications.
+    NeededBy {
+        modifications: Vec<String>,
     },
     MadeForDesktop(Desktop),
     /// These detections make it useful.
@@ -106,8 +123,14 @@ pub enum ExcludedReason {
     },
     /// Optional, and not selected at first.
     NotSelected,
+    /// Applied on demand, and nothing retained needs it.
+    NotRequired,
     /// The user refused it.
     Refused,
+    /// Only one modification of its group can be retained: this one.
+    OtherChoice {
+        retained: String,
+    },
     /// These retained modifications cannot be with it.
     Incompatible {
         with: Vec<String>,
@@ -148,6 +171,9 @@ pub fn compute_plan<'a>(
                         choice: choice.into(),
                     }
                 }
+                _ if modification.on_demand => RetainedReason::NeededBy {
+                    modifications: resolution.dependents(modification, &selection),
+                },
                 _ => preselection_reason(modification, analysis),
             },
             state: analysis.state(modification),
@@ -168,18 +194,10 @@ pub fn compute_plan<'a>(
         })
         .collect();
     Ok(Plan {
-        warnings: warnings(analysis),
+        warnings: resolution.warnings(&selection),
         retained,
         excluded,
     })
-}
-
-fn warnings(analysis: &Analysis) -> Vec<Warning> {
-    let too_old = analysis.detection(Detection::GpuNvidiaTooOld) == Answer::Yes;
-    too_old
-        .then_some(Warning::NvidiaTooOld)
-        .into_iter()
-        .collect()
 }
 
 /// What is wrong with the choices on every machine.
@@ -227,6 +245,11 @@ impl<'a> Selection<'a> {
         self.rivals(modification).next().is_some()
     }
 
+    fn rival_ids(&self, modification: &Modification) -> Vec<String> {
+        let rivals = self.rivals(modification);
+        rivals.map(|rival| rival.modification.id.clone()).collect()
+    }
+
     /// Those that cannot be with this modification.
     fn rivals<'s>(
         &'s self,
@@ -234,7 +257,10 @@ impl<'a> Selection<'a> {
     ) -> impl Iterator<Item = &'s Selected<'a>> {
         // A loaded catalogue declares each conflict on both sides.
         let selected = self.0.iter();
-        selected.filter(|s| modification.conflicts.contains(&s.modification.id))
+        selected.filter(|s| {
+            modification.conflicts.contains(&s.modification.id)
+                || same_group(modification, s.modification)
+        })
     }
 }
 
@@ -289,10 +315,11 @@ impl<'a, 'i> Resolution<'a, 'i> {
     }
 
     /// The essentials, the possible additions of the user and all they need.
+    /// What is applied on demand only comes with what needs it.
     fn follow_choices(&self) -> Result<Selection<'a>, ChoiceError> {
         let mut selection = self.essentials.clone();
         for id in &self.choices.added {
-            if let Some(modification) = self.possible(id) {
+            if let Some(modification) = self.possible(id).filter(|m| !m.on_demand) {
                 self.pull(&mut selection, modification, &modification.id)?;
             }
         }
@@ -387,46 +414,182 @@ impl<'a, 'i> Resolution<'a, 'i> {
         possible.find(|modification| modification.id == id)
     }
 
-    /// Adds what is retained without being asked for, in the order of the file.
-    /// It never brings a prerequisite: a modification that lacks one is left
-    /// out. The groups of exclusive choices are to be settled here first (#8).
-    fn preselect(&self, selection: Selection<'a>) -> Selection<'a> {
-        self.grow(selection, |modification, selection| {
-            is_preselected(modification)
-                && unsuited_reason(modification, self.analysis).is_none()
-                && !self.choices.refused.contains(&modification.id)
-                && !selection.has_rival_of(modification)
-        })
+    /// Adds what is retained without being asked for: first one modification of
+    /// each group of exclusive choices, then the others in the order of the
+    /// file. Those that conflict with what is already there are left out.
+    fn preselect(&self, mut selection: Selection<'a>) -> Selection<'a> {
+        let modifications = &self.catalogue.modifications;
+        let on_their_own = || modifications.iter().filter(|m| !m.on_demand);
+        let mut settled = Vec::new();
+        for group in on_their_own().filter_map(|m| m.choice.as_ref()) {
+            if settled.contains(&group) {
+                continue;
+            }
+            settled.push(group);
+            let mut members: Vec<_> = on_their_own()
+                .filter(|m| m.choice.as_ref() == Some(group))
+                .collect();
+            // The sort is stable: the order of the file settles the rest.
+            members.sort_by_key(|m| {
+                let applied = is_applied(&self.analysis.state(m));
+                let preferred = is_preferred(m, self.analysis);
+                (!applied, !preferred, !m.default)
+            });
+            // Fails for all if a choice already brought one of them.
+            let mut settlements = members
+                .into_iter()
+                .filter_map(|m| self.bring(&selection, m));
+            if let Some(settlement) = settlements.next() {
+                selection = settlement;
+            }
+        }
+        for modification in on_their_own() {
+            if modification.choice.is_none()
+                && is_preselected(modification)
+                && let Some(extended) = self.bring(&selection, modification)
+            {
+                selection = extended;
+            }
+        }
+        selection
     }
 
-    /// Why a modification is not in the final selection.
+    /// The selection with this modification and what it needs, unless that
+    /// takes something refused, incompatible, or that only the user can add.
+    fn bring(
+        &self,
+        selection: &Selection<'a>,
+        modification: &'a Modification,
+    ) -> Option<Selection<'a>> {
+        if unsuited_reason(modification, self.analysis).is_some()
+            || self.choices.refused.contains(&modification.id)
+        {
+            return None;
+        }
+        let bring_prerequisite = |selection: &Selection<'a>, id: &String| {
+            if selection.contains(id) {
+                return Some(selection.clone());
+            }
+            let mut modifications = self.catalogue.modifications.iter();
+            let prerequisite = modifications.find(|m| m.id == *id)?;
+            let automatic = is_preselected(prerequisite) && prerequisite.choice.is_none();
+            automatic
+                .then(|| self.bring(selection, prerequisite))
+                .flatten()
+        };
+        let mut extended = selection.clone();
+        for id in &modification.requires {
+            extended = bring_prerequisite(&extended, id)?;
+        }
+        while let Some(candidates) = unmet_alternatives(modification, self.analysis, &extended) {
+            extended = candidates.iter().find_map(|id| {
+                bring_prerequisite(&extended, id).filter(|s| !s.has_rival_of(modification))
+            })?;
+        }
+        if extended.has_rival_of(modification) {
+            return None;
+        }
+        if !extended.contains(&modification.id) {
+            extended.0.push(Selected {
+                modification,
+                choice: None,
+            });
+        }
+        Some(extended)
+    }
+
+    fn warnings(&self, selection: &Selection<'a>) -> Vec<Warning> {
+        let too_old = self.analysis.detection(Detection::GpuNvidiaTooOld) == Answer::Yes;
+        let mut warnings = Vec::from_iter(too_old.then_some(Warning::NvidiaTooOld));
+        let modifications = self.catalogue.modifications.iter();
+        for left_out in modifications
+            .filter(|m| !selection.contains(&m.id) && is_applied(&self.analysis.state(m)))
+        {
+            let id = &left_out.id;
+            let with = selection.rival_ids(left_out);
+            if !with.is_empty() {
+                let applied = id.clone();
+                warnings.push(Warning::AppliedIncompatible { applied, with });
+            }
+            if self.choices.refused.contains(id) {
+                warnings.push(Warning::AppliedRefused { id: id.clone() });
+            }
+        }
+        warnings
+    }
+
+    /// The selected modifications that need this one.
+    fn dependents(&self, modification: &Modification, selection: &Selection<'a>) -> Vec<String> {
+        let selected = selection.0.iter().map(|selected| selected.modification);
+        selected
+            .filter(|dependent| {
+                let alternatives = alternatives(dependent, self.analysis);
+                let mut needed = alternatives.chain([dependent.requires.as_slice()]);
+                needed.any(|ids| ids.contains(&modification.id))
+            })
+            .map(|dependent| dependent.id.clone())
+            .collect()
+    }
+
+    /// Why a modification is not in the final selection. Nothing for one that
+    /// is applied on demand, unless the user spoke of it.
     fn excluded_reason(
         &self,
         modification: &Modification,
         selection: &Selection<'a>,
     ) -> Option<ExcludedReason> {
+        let id = &modification.id;
+        let mentioned = self.choices.added.contains(id) || self.choices.refused.contains(id);
+        if modification.on_demand && !mentioned {
+            return None;
+        }
         if let Some(reason) = unsuited_reason(modification, self.analysis) {
             return Some(reason);
         }
         if self.choices.refused.contains(&modification.id) {
             return Some(ExcludedReason::Refused);
         }
-        if !is_preselected(modification) && !self.choices.added.contains(&modification.id) {
+        let mut rivals = selection.rivals(modification).map(|s| s.modification);
+        if let Some(retained) = rivals.find(|rival| same_group(modification, rival)) {
+            return Some(ExcludedReason::OtherChoice {
+                retained: retained.id.clone(),
+            });
+        }
+        if !is_preselected(modification)
+            && modification.choice.is_none()
+            && !self.choices.added.contains(&modification.id)
+        {
             return Some(ExcludedReason::NotSelected);
         }
-        let with: Vec<_> = selection
-            .rivals(modification)
-            .map(|rival| rival.modification.id.clone())
-            .collect();
+        let with = selection.rival_ids(modification);
         if !with.is_empty() {
             return Some(ExcludedReason::Incompatible { with });
         }
-        unmet_prerequisite(modification, self.analysis, selection)
+        unmet_prerequisite(modification, self.analysis, selection).or(modification
+            .on_demand
+            .then_some(ExcludedReason::NotRequired))
     }
 }
 
 fn is_preselected(modification: &Modification) -> bool {
     modification.mode != Mode::Optional || modification.default
+}
+
+/// Whether the machine has it, even in an older version.
+fn is_applied(state: &State) -> bool {
+    matches!(state, State::Done | State::UpdateAvailable)
+}
+
+/// Whether the detections make it the first choice of its group.
+fn is_preferred(modification: &Modification, analysis: &Analysis) -> bool {
+    let mut detections = modification.default_when.iter();
+    !modification.default_when.is_empty()
+        && detections.all(|detection| analysis.detection(*detection) == Answer::Yes)
+}
+
+/// Whether they are two exclusive choices.
+fn same_group(one: &Modification, other: &Modification) -> bool {
+    one.choice.is_some() && one.choice == other.choice && one.id != other.id
 }
 
 /// What prevents the modification from coming after those already retained.
@@ -451,19 +614,26 @@ fn unmet_prerequisite(
     })
 }
 
+/// The groups of prerequisites of which one is enough on this machine.
+fn alternatives<'a>(
+    modification: &'a Modification,
+    analysis: &Analysis,
+) -> impl Iterator<Item = &'a [String]> + use<'a> {
+    let secure_boot = analysis.detection(Detection::SecureBoot) == Answer::Yes;
+    let alternatives = [
+        Some(&modification.requires_any),
+        secure_boot.then_some(&modification.requires_if_secure_boot),
+    ];
+    alternatives.into_iter().flatten().map(Vec::as_slice)
+}
+
 /// Alternative prerequisites of which one is needed and none is selected.
 fn unmet_alternatives<'a>(
     modification: &'a Modification,
     analysis: &Analysis,
     selection: &Selection<'_>,
 ) -> Option<&'a [String]> {
-    let secure_boot = analysis.detection(Detection::SecureBoot) == Answer::Yes;
-    let alternatives = [
-        Some(&modification.requires_any),
-        secure_boot.then_some(&modification.requires_if_secure_boot),
-    ];
-    let mut alternatives = alternatives.into_iter().flatten().map(Vec::as_slice);
-    alternatives.find(|candidates| {
+    alternatives(modification, analysis).find(|candidates| {
         !candidates.is_empty() && !candidates.iter().any(|id| selection.contains(id))
     })
 }
@@ -525,6 +695,19 @@ fn unmet_detections(modification: &Modification, analysis: &Analysis) -> Option<
 
 /// Why it is retained without being asked for.
 fn preselection_reason(modification: &Modification, analysis: &Analysis) -> RetainedReason {
+    if modification.choice.is_some() {
+        if is_applied(&analysis.state(modification)) {
+            return RetainedReason::AlreadyApplied;
+        }
+        if is_preferred(modification, analysis) {
+            return RetainedReason::PreferredWith {
+                detections: modification.default_when.clone(),
+            };
+        }
+        if modification.mode == Mode::Optional && !modification.default {
+            return RetainedReason::FirstOfGroup;
+        }
+    }
     let detections: Vec<_> = [&modification.when, &modification.when_any]
         .into_iter()
         .flatten()
