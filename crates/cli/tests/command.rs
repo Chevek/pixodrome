@@ -192,6 +192,7 @@ commands = ""
 [[modification]]
 id = "driver"
 mode = "optional"
+default = false
 conflicts = ["entry"]
 title = "Driver"
 windows = "Driver"
@@ -200,6 +201,7 @@ commands = ""
 [[modification]]
 id = "cuda"
 mode = "optional"
+default = false
 requires = ["driver"]
 title = "Compute"
 windows = "CUDA"
@@ -285,6 +287,27 @@ fn explains_the_choices_that_it_cannot_follow() {
             format!("No plan for these choices: {explanation}.\n")
         );
     }
+}
+
+#[test]
+fn shows_all_the_errors_of_an_inconsistent_catalogue_and_no_plan() {
+    let source = SMALL_CATALOGUE
+        .replace("default = true\n", "")
+        .replace("desktops =", "desktop =");
+    let machine = FakeMachine::fedora("45", "GNOME").file(INSTALLED, &source);
+
+    let (exit, output, errors) = command(&["plan"], &machine);
+
+    assert_eq!(exit, Exit::InvalidCatalogue);
+    assert_eq!(output, "");
+    assert_eq!(
+        errors,
+        "\
+The catalogue /usr/share/pixodrome/modifications.toml is invalid: 2 errors
+- phone: unknown field `desktop`
+- snapshots: missing `default`: an optional modification must have one
+"
+    );
 }
 
 #[test]

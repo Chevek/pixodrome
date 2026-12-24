@@ -9,12 +9,17 @@ use pixodrome_engine::{
 };
 
 /// A small catalogue: each modification is its identifier, its mode and the
-/// fields that matter to the test.
+/// fields that matter to the test. An optional one is not selected at first,
+/// unless the fields say so.
 fn catalogue(modifications: &[(&str, &str, &str)]) -> Catalogue {
     let mut source = String::from("format = 1\n");
     for (id, mode, fields) in modifications {
+        let default = match *mode {
+            "optional" if !fields.contains("default") => "default = false",
+            _ => "",
+        };
         source.push_str(&format!(
-            "[[modification]]\nid = \"{id}\"\nmode = \"{mode}\"\ntitle = \"\"\nwindows = \"\"\ncommands = \"\"\n{fields}\n"
+            "[[modification]]\nid = \"{id}\"\nmode = \"{mode}\"\ntitle = \"\"\nwindows = \"\"\ncommands = \"\"\n{default}\n{fields}\n"
         ));
     }
     load_catalogue(&source).unwrap()
@@ -62,14 +67,12 @@ fn required_by(choice: &str) -> RetainedReason {
     }
 }
 
-const OFF: &str = "default = false";
-
 #[test]
 fn an_added_modification_brings_its_prerequisites() {
     let catalogue = catalogue(&[
         ("update", "essential", ""),
         ("flathub", "auto", "requires = [\"update\"]"),
-        ("terra", "optional", OFF),
+        ("terra", "optional", ""),
         ("wine", "optional", "requires = [\"terra\"]"),
         (
             "steam",
@@ -97,7 +100,7 @@ fn an_added_modification_brings_its_prerequisites() {
 #[test]
 fn an_alternative_prerequisite_already_retained_is_enough() {
     let tool = ("tool", "optional", "requires_any = [\"lto\", \"gcc\"]");
-    let lto = ("lto", "optional", OFF);
+    let lto = ("lto", "optional", "");
 
     // Retained on its own.
     let source = catalogue(&[lto, ("gcc", "auto", ""), tool]);
@@ -110,7 +113,7 @@ fn an_alternative_prerequisite_already_retained_is_enough() {
     );
 
     // Added by the user, even after the tool.
-    let source = catalogue(&[lto, ("gcc", "optional", OFF), tool]);
+    let source = catalogue(&[lto, ("gcc", "optional", ""), tool]);
     assert_eq!(
         retained(&plan(&source, &["tool", "gcc"], &[])),
         [
@@ -123,11 +126,11 @@ fn an_alternative_prerequisite_already_retained_is_enough() {
 #[test]
 fn without_any_the_first_possible_alternative_is_added() {
     let source = catalogue(&[
-        ("base", "optional", OFF),
+        ("base", "optional", ""),
         ("absent", "optional", "when_none = [\"uefi\"]"),
         ("orphan", "optional", "requires = [\"absent\"]"),
         ("gcc", "optional", "requires = [\"base\"]"),
-        ("lts", "optional", OFF),
+        ("lts", "optional", ""),
         (
             "tool",
             "optional",
@@ -148,7 +151,7 @@ fn without_any_the_first_possible_alternative_is_added() {
 #[test]
 fn an_addition_that_the_machine_cannot_receive_stays_excluded() {
     let source = catalogue(&[
-        ("base", "optional", OFF),
+        ("base", "optional", ""),
         ("absent", "optional", "when_none = [\"uefi\"]"),
         ("tool", "optional", "requires = [\"base\", \"absent\"]"),
     ]);
@@ -168,13 +171,14 @@ fn an_addition_that_the_machine_cannot_receive_stays_excluded() {
 fn a_preselection_never_brings_an_optional_modification() {
     for mode in ["auto", "optional"] {
         for link in ["requires", "requires_any"] {
+            let default = if mode == "optional" {
+                "default = true"
+            } else {
+                ""
+            };
             let source = catalogue(&[
-                ("driver", "optional", OFF),
-                (
-                    "cuda",
-                    mode,
-                    &format!("default = true\n{link} = [\"driver\"]"),
-                ),
+                ("driver", "optional", ""),
+                ("cuda", mode, &format!("{default}\n{link} = [\"driver\"]")),
             ]);
             assert!(plan(&source, &[], &[]).retained.is_empty(), "{mode} {link}");
             // It follows once the user adds the driver.
@@ -192,13 +196,13 @@ fn incompatible(with: &str) -> ExcludedReason {
 
 #[test]
 fn between_incompatible_preselections_the_first_wins() {
-    // Declared on one side only: the plan does not depend on which.
-    for (first, second) in [("conflicts = [\"b\"]", ""), ("", "conflicts = [\"a\"]")] {
-        let source = catalogue(&[("a", "auto", first), ("b", "auto", second)]);
-        let plan = plan(&source, &[], &[]);
-        assert_eq!(retained_ids(&plan), ["a"]);
-        assert_eq!(excluded(&plan), [("b", incompatible("a"))]);
-    }
+    let source = catalogue(&[
+        ("a", "auto", "conflicts = [\"b\"]"),
+        ("b", "auto", "conflicts = [\"a\"]"),
+    ]);
+    let plan = plan(&source, &[], &[]);
+    assert_eq!(retained_ids(&plan), ["a"]);
+    assert_eq!(excluded(&plan), [("b", incompatible("a"))]);
 }
 
 #[test]
@@ -240,7 +244,7 @@ fn a_choice_wins_over_incompatible_preselections() {
 #[test]
 fn nothing_wins_over_an_essential_modification() {
     let source = catalogue(&[
-        ("update", "essential", ""),
+        ("update", "essential", "conflicts = [\"freeze\"]"),
         ("freeze", "optional", "conflicts = [\"update\"]"),
     ]);
     let plan = plan(&source, &["freeze"], &[]);
@@ -283,10 +287,10 @@ fn a_refused_modification_is_excluded_with_those_that_depend_on_it() {
 #[test]
 fn another_alternative_replaces_one_that_the_choices_forbid() {
     let source = catalogue(&[
-        ("lto", "auto", ""),
-        ("base", "optional", OFF),
+        ("lto", "auto", "conflicts = [\"signed\"]"),
+        ("base", "optional", "conflicts = [\"signed\"]"),
         ("gcc", "optional", "requires = [\"base\"]"),
-        ("lts", "optional", OFF),
+        ("lts", "optional", ""),
         (
             "tool",
             "optional",

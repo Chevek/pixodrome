@@ -155,10 +155,14 @@ fn excludes_what_depends_on_an_undetermined_detection() {
             vec![Detection::SecureBoot],
         ),
     ] {
-        with_plan(&catalogue(&[("some", "auto", fields)]), "KDE", |plan| {
+        let source = catalogue(&[
+            ("key", "optional", "default = false"),
+            ("some", "auto", fields),
+        ]);
+        with_plan(&source, "KDE", |plan| {
             assert!(plan.retained.is_empty(), "{fields}");
             assert_eq!(
-                excluded(plan),
+                excluded(plan)[1..],
                 [("some", ExcludedReason::Undetermined { detections })]
             );
         });
@@ -224,12 +228,12 @@ fn follows_what_the_machine_has_and_lacks() {
 }
 
 #[test]
-fn orders_by_prerequisites_then_by_file() {
+fn keeps_the_order_of_the_file_where_prerequisites_come_first() {
     let source = catalogue(&[
-        ("app", "auto", "requires = [\"flathub\"]"),
         ("fonts", "auto", ""),
-        ("flathub", "auto", "requires = [\"update\"]"),
         ("update", "essential", ""),
+        ("flathub", "auto", "requires = [\"update\"]"),
+        ("app", "auto", "requires = [\"flathub\"]"),
         ("overlay", "auto", ""),
     ]);
     with_plan(&source, "GNOME", |plan| {
@@ -268,17 +272,17 @@ fn needs_only_one_of_the_alternative_prerequisites() {
     let settings = ("settings", "auto", "requires_any = [\"lto\", \"gcc\"]");
     let lto = ("lto", "auto", "when = [\"gpu-amd\"]");
 
-    let source = catalogue(&[settings, lto, ("gcc", "auto", "")]);
+    let source = catalogue(&[lto, ("gcc", "auto", ""), settings]);
     with_plan(&source, "GNOME", |plan| {
         assert_eq!(retained(plan), ["gcc", "settings"]);
     });
 
-    let source = catalogue(&[settings, lto, ("gcc", "optional", "default = false")]);
+    let source = catalogue(&[lto, ("gcc", "optional", "default = false"), settings]);
     with_plan(&source, "GNOME", |plan| {
         assert!(plan.retained.is_empty());
         let candidates = vec!["lto".into(), "gcc".into()];
         assert_eq!(
-            excluded(plan)[0],
+            excluded(plan)[2],
             (
                 "settings",
                 ExcludedReason::NoAlternativePrerequisite { candidates }

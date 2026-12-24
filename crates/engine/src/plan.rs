@@ -205,10 +205,9 @@ impl<'a> Selection<'a> {
         &'s self,
         modification: &'s Modification,
     ) -> impl Iterator<Item = &'s Selected<'a>> {
-        self.0.iter().filter(|selected| {
-            let other = selected.modification;
-            modification.conflicts.contains(&other.id) || other.conflicts.contains(&modification.id)
-        })
+        // A loaded catalogue declares each conflict on both sides.
+        let selected = self.0.iter();
+        selected.filter(|s| modification.conflicts.contains(&s.modification.id))
     }
 }
 

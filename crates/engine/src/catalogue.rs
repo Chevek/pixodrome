@@ -1,55 +1,60 @@
 use std::fmt;
 
 use serde::Deserialize;
+use serde::de::DeserializeOwned;
+use toml::{Table, Value};
 
 use crate::{Desktop, Detection};
 
+/// The only version of the file format that is understood.
+const FORMAT: i64 = 1;
+
 /// The modifications Pixodrome knows how to apply, in the order of the file.
-#[derive(Debug, Deserialize)]
+#[derive(Debug)]
 pub struct Catalogue {
-    #[serde(rename = "modification")]
     pub modifications: Vec<Modification>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug)]
 pub struct Modification {
     pub id: String,
     pub mode: Mode,
+    pub category: Option<String>,
     /// Whether an optional modification is selected at first.
-    #[serde(default)]
     pub default: bool,
+    /// The group of which only one modification can be retained.
+    pub choice: Option<String>,
+    /// Detections that make it the first choice of its group.
+    pub default_when: Vec<Detection>,
+    /// Applied only if a retained modification requires it.
+    pub on_demand: bool,
     /// The desktops concerned; empty means all of them.
-    #[serde(default)]
     pub desktops: Vec<Desktop>,
     /// Detections that are all necessary.
-    #[serde(default)]
     pub when: Vec<Detection>,
     /// Detections of which one is enough.
-    #[serde(default)]
     pub when_any: Vec<Detection>,
     /// Detections that must all be absent.
-    #[serde(default)]
     pub when_none: Vec<Detection>,
     /// Modifications to apply before.
-    #[serde(default)]
     pub requires: Vec<String>,
     /// At least one of these must be applied before.
-    #[serde(default)]
     pub requires_any: Vec<String>,
     /// With Secure Boot, at least one of these must be applied before.
-    #[serde(default)]
     pub requires_if_secure_boot: Vec<String>,
     /// Modifications that cannot be applied with it.
-    #[serde(default)]
     pub conflicts: Vec<String>,
     pub title: String,
     /// What a Windows user knows it as.
     pub windows: String,
     /// Warning to read before choosing.
     pub notice: Option<String>,
+    /// The page that documents it.
+    pub source: Option<String>,
     /// Whether a part of it needs an action from the user.
-    #[serde(default)]
     pub guided: bool,
+    /// Succeeds if it is already done.
+    pub check: Option<String>,
     /// Run as root.
     pub commands: String,
     /// Run in the session of the user, without root.
@@ -67,18 +72,310 @@ pub enum Mode {
     Optional,
 }
 
-/// The catalogue cannot be read; the message says where and why.
+/// Why a catalogue is refused.
 #[derive(Debug)]
-pub struct CatalogueError(toml::de::Error);
+pub enum CatalogueError {
+    /// It is not TOML; the message says where and why.
+    Syntax(toml::de::Error),
+    /// It breaks these rules: all of them, never empty.
+    Invalid(Vec<Violation>),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Violation {
+    /// The identifier, or `#` and its place in the file if it has none.
+    /// Nothing when the file as a whole is concerned.
+    pub modification: Option<String>,
+    pub rule: Rule,
+}
+
+/// The rule that is broken.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Rule {
+    UnknownFormat {
+        found: i64,
+    },
+    UnknownField {
+        field: String,
+    },
+    MissingField {
+        field: String,
+    },
+    /// A value of the wrong type, or an unknown mode, desktop or detection.
+    InvalidValue {
+        field: String,
+        message: String,
+    },
+    /// Another modification, higher in the file, has the same identifier.
+    DuplicateId,
+    UnknownReference {
+        field: String,
+        id: String,
+    },
+    /// A prerequisite is not higher in the file.
+    PrerequisiteBelow {
+        field: String,
+        id: String,
+    },
+    /// The other modification does not declare the conflict.
+    OneSidedConflict {
+        id: String,
+    },
+    /// An optional modification must say whether it is selected at first.
+    MissingDefault,
+    /// Only an optional modification can be selected at first.
+    MisplacedDefault,
+    DefaultWhenWithoutChoice,
+}
 
 impl fmt::Display for CatalogueError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.0.fmt(f)
+        match self {
+            Self::Syntax(error) => error.fmt(f),
+            Self::Invalid(violations) => {
+                let plural = if violations.len() == 1 { "" } else { "s" };
+                write!(f, "{} error{plural}", violations.len())?;
+                violations
+                    .iter()
+                    .try_for_each(|violation| write!(f, "\n- {violation}"))
+            }
+        }
     }
 }
 
 impl std::error::Error for CatalogueError {}
 
+impl fmt::Display for Violation {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if let Some(modification) = &self.modification {
+            write!(f, "{modification}: ")?;
+        }
+        self.rule.fmt(f)
+    }
+}
+
+impl fmt::Display for Rule {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::UnknownFormat { found } => {
+                write!(f, "unknown format {found}, expected {FORMAT}")
+            }
+            Self::UnknownField { field } => write!(f, "unknown field `{field}`"),
+            Self::MissingField { field } => write!(f, "missing field `{field}`"),
+            Self::InvalidValue { field, message } => write!(f, "invalid `{field}`: {message}"),
+            Self::DuplicateId => write!(f, "this identifier is already used higher in the file"),
+            Self::UnknownReference { field, id } => {
+                write!(f, "`{field}` names `{id}`, which does not exist")
+            }
+            Self::PrerequisiteBelow { field, id } => write!(
+                f,
+                "`{field}` names `{id}`, which must be placed higher in the file"
+            ),
+            Self::OneSidedConflict { id } => {
+                write!(
+                    f,
+                    "conflicts with `{id}`, which does not declare it in return"
+                )
+            }
+            Self::MissingDefault => {
+                write!(
+                    f,
+                    "missing `default`: an optional modification must have one"
+                )
+            }
+            Self::MisplacedDefault => {
+                write!(f, "`default` is only for optional modifications")
+            }
+            Self::DefaultWhenWithoutChoice => {
+                write!(f, "`default_when` is only for a `choice` group")
+            }
+        }
+    }
+}
+
+/// Reads a catalogue and refuses an inconsistent one, with all its errors.
 pub fn load_catalogue(source: &str) -> Result<Catalogue, CatalogueError> {
-    toml::from_str(source).map_err(CatalogueError)
+    let table = toml::from_str(source).map_err(CatalogueError::Syntax)?;
+    let mut violations = Vec::new();
+    let mut file = Fields::new(None, table, &mut violations);
+    let format = file.required("format");
+    if let Some(found) = format.filter(|format| *format != FORMAT) {
+        file.refuse(Rule::UnknownFormat { found });
+    }
+    let tables: Vec<Table> = file.required("modification").unwrap_or_default();
+    file.finish();
+
+    let modifications: Vec<_> = tables
+        .into_iter()
+        .enumerate()
+        .map(|(index, table)| read_modification(index, table, &mut violations))
+        .collect();
+    check_references(&modifications, &mut violations);
+    if violations.is_empty() {
+        Ok(Catalogue { modifications })
+    } else {
+        Err(CatalogueError::Invalid(violations))
+    }
+}
+
+/// Always returns a modification, so that one error does not hide the others.
+/// Its unreadable fields hold a placeholder, and the catalogue is refused.
+fn read_modification(index: usize, table: Table, violations: &mut Vec<Violation>) -> Modification {
+    let name = match table.get("id") {
+        Some(Value::String(id)) => id.clone(),
+        _ => format!("#{}", index + 1),
+    };
+    let mut fields = Fields::new(Some(name.clone()), table, violations);
+    fields.required::<String>("id");
+    let mode = fields.required("mode");
+    let has_default = fields.table.contains_key("default");
+    match mode {
+        Some(Mode::Optional) if !has_default => fields.refuse(Rule::MissingDefault),
+        Some(Mode::Essential | Mode::Auto) if has_default => fields.refuse(Rule::MisplacedDefault),
+        _ => {}
+    }
+    if fields.table.contains_key("default_when") && !fields.table.contains_key("choice") {
+        fields.refuse(Rule::DefaultWhenWithoutChoice);
+    }
+    let modification = Modification {
+        id: name,
+        mode: mode.unwrap_or(Mode::Auto),
+        category: fields.optional("category"),
+        default: fields.optional("default").unwrap_or_default(),
+        choice: fields.optional("choice"),
+        default_when: fields.list("default_when"),
+        on_demand: fields.optional("on_demand").unwrap_or_default(),
+        desktops: fields.list("desktops"),
+        when: fields.list("when"),
+        when_any: fields.list("when_any"),
+        when_none: fields.list("when_none"),
+        requires: fields.list("requires"),
+        requires_any: fields.list("requires_any"),
+        requires_if_secure_boot: fields.list("requires_if_secure_boot"),
+        conflicts: fields.list("conflicts"),
+        title: fields.required("title").unwrap_or_default(),
+        windows: fields.required("windows").unwrap_or_default(),
+        notice: fields.optional("notice"),
+        source: fields.optional("source"),
+        guided: fields.optional("guided").unwrap_or_default(),
+        check: fields.optional("check"),
+        commands: fields.required("commands").unwrap_or_default(),
+        user_commands: fields.optional("user_commands"),
+    };
+    fields.finish();
+    modification
+}
+
+/// Checks what the modifications say of each other.
+fn check_references(modifications: &[Modification], violations: &mut Vec<Violation>) {
+    for (index, modification) in modifications.iter().enumerate() {
+        let mut refuse = |rule| {
+            violations.push(Violation {
+                modification: Some(modification.id.clone()),
+                rule,
+            });
+        };
+        let above = &modifications[..index];
+        let exists_in = |among: &[Modification], id: &str| among.iter().any(|other| other.id == id);
+        if exists_in(above, &modification.id) {
+            refuse(Rule::DuplicateId);
+        }
+        for (field, ids) in [
+            ("requires", &modification.requires),
+            ("requires_any", &modification.requires_any),
+            (
+                "requires_if_secure_boot",
+                &modification.requires_if_secure_boot,
+            ),
+        ] {
+            for id in ids.iter().filter(|id| !exists_in(above, id)) {
+                let (field, id) = (field.into(), id.clone());
+                refuse(if exists_in(modifications, &id) {
+                    Rule::PrerequisiteBelow { field, id }
+                } else {
+                    Rule::UnknownReference { field, id }
+                });
+            }
+        }
+        for id in &modification.conflicts {
+            let id = id.clone();
+            match modifications.iter().find(|other| other.id == id) {
+                None => refuse(Rule::UnknownReference {
+                    field: "conflicts".into(),
+                    id,
+                }),
+                Some(other) if !other.conflicts.contains(&modification.id) => {
+                    refuse(Rule::OneSidedConflict { id });
+                }
+                Some(_) => {}
+            }
+        }
+    }
+}
+
+/// Takes the fields of a table one by one and records what is wrong. Those
+/// that nobody took are unknown.
+struct Fields<'a> {
+    modification: Option<String>,
+    table: Table,
+    violations: &'a mut Vec<Violation>,
+}
+
+impl<'a> Fields<'a> {
+    fn new(modification: Option<String>, table: Table, violations: &'a mut Vec<Violation>) -> Self {
+        Self {
+            modification,
+            table,
+            violations,
+        }
+    }
+
+    fn refuse(&mut self, rule: Rule) {
+        self.violations.push(Violation {
+            modification: self.modification.clone(),
+            rule,
+        });
+    }
+
+    fn convert<T: DeserializeOwned>(&mut self, field: &str, value: Value) -> Option<T> {
+        match value.try_into() {
+            Ok(value) => Some(value),
+            Err(error) => {
+                self.refuse(Rule::InvalidValue {
+                    field: field.into(),
+                    message: error.message().into(),
+                });
+                None
+            }
+        }
+    }
+
+    fn optional<T: DeserializeOwned>(&mut self, field: &str) -> Option<T> {
+        let value = self.table.remove(field)?;
+        self.convert(field, value)
+    }
+
+    fn required<T: DeserializeOwned>(&mut self, field: &str) -> Option<T> {
+        if !self.table.contains_key(field) {
+            self.refuse(Rule::MissingField {
+                field: field.into(),
+            });
+        }
+        self.optional(field)
+    }
+
+    /// Empty if absent. Each wrong element is recorded.
+    fn list<T: DeserializeOwned>(&mut self, field: &str) -> Vec<T> {
+        let values: Vec<Value> = self.optional(field).unwrap_or_default();
+        values
+            .into_iter()
+            .filter_map(|value| self.convert(field, value))
+            .collect()
+    }
+
+    fn finish(mut self) {
+        for (field, _) in std::mem::take(&mut self.table) {
+            self.refuse(Rule::UnknownField { field });
+        }
+    }
 }
