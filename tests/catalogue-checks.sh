@@ -29,6 +29,13 @@ expect() {
     if [[ $result == "$3" ]]; then echo "ok   $1"; else echo "FAIL $1: expected $3, got $result"; exit 1; fi
 }
 
+# The check says that it cannot answer. The third argument replaces the real tools.
+unanswered() {
+    local code=0
+    PATH="$root/bin:${3:-/usr/bin}" /usr/bin/bash -c "$(check "$2")" >/dev/null 2>&1 || code=$?
+    if [[ $code == 126 ]]; then echo "ok   $1"; else echo "FAIL $1: expected 126, got $code"; exit 1; fi
+}
+
 configuration() { printf '[main]\n%s\n' "$1" > "$root/etc/dnf/dnf.conf"; }
 
 configuration 'max_parallel_downloads=20'
@@ -47,18 +54,29 @@ expect "usage count turned on with a number" countme yes
 configuration 'countme=false'
 expect "usage count turned off" countme no
 
-# The arguments that name a package, as rpm would answer.
+# These installed packages, and what they provide. As the real one, rpm -q counts the
+# missing packages, and rpm -qa only names the installed ones and always succeeds.
+# rpm itself is always there.
 # shellcheck disable=SC2016
 packages() {
-    fake rpm "installed=' $1 '"'
+    fake rpm "installed=' rpm $1 '"'
 provides=" '"${2:-}"' "
-missing=0
-for argument in "$@"; do
-    case $argument in
+missing=0 format="%{name}-1.0\n" all=
+while [[ $# -gt 0 ]]; do
+    case $1 in
+        -qa) all=1 ;;
+        --qf) format="$2"; shift ;;
         --whatprovides) installed="$installed$provides" ;;
         -*|%*) ;;
-        *) [[ $installed == *" $argument "* ]] || { echo "package $argument is not installed"; missing=$((missing + 1)); } ;;
+        *)
+            if [[ $installed == *" $1 "* ]]; then
+                format_of="${format//"%{name}"/$1}"
+                [[ -z $all ]] || printf "${format_of//"%{release}"/$RELEASE}"
+            elif [[ -z $all ]]; then
+                echo "package $1 is not installed"; missing=$((missing + 1))
+            fi ;;
     esac
+    shift
 done
 exit $missing'
 }
@@ -159,9 +177,7 @@ if grep -qx 'includepkgs=ffmpeg\*,vlc\*' "$override"; then echo "ok   filter wri
 : > "$root/sources"
 rm "$override"
 for script in rpmfusion-free-packages multimedia-codecs; do
-    code=0
-    PATH="$root/bin:/usr/bin" bash -c "$(check "$script")" > /dev/null 2>&1 || code=$?
-    if [[ $code == 126 ]]; then echo "ok   $script without a package database"; else echo "FAIL $script without a package database: expected 126, got $code"; exit 1; fi
+    unanswered "$script without a package database" "$script"
 done
 if run_codecs || [[ -e $override ]]; then echo "FAIL codecs applied without a package database"; exit 1; else echo "ok   nothing is filtered without a package database"; fi
 
@@ -193,33 +209,25 @@ touch "$copr"
 expect "the COPR of DaVinci Helper alone" davinci-helper yes
 rm "$copr"
 
-# rpm -qa prints the installed packages among its arguments, and always succeeds.
-# shellcheck disable=SC2016
-query_all() { fake rpm 'for argument in "$@"; do case " '"$1"' " in *" $argument "*) echo "$argument-1.0" ;; esac; done'; }
 for firmware in b43-firmware broadcom-bt-firmware dvb-firmware-nonfree nouveau-firmware p54pci-firmware; do
-    query_all "$firmware"
+    packages "$firmware"
     expect "$firmware alone" extra-firmware yes
 done
 for driver in mesa-va-drivers-freeworld mesa-vulkan-drivers-freeworld; do
-    query_all "$driver"
+    packages "$driver"
     expect "$driver alone" mesa-freeworld yes
 done
-query_all "mesa-va-drivers mesa-vulkan-drivers"
+packages "mesa-va-drivers mesa-vulkan-drivers"
 expect "no Mesa freeworld" mesa-freeworld no
-query_all "dvb-firmware linux-firmware"
+packages "dvb-firmware linux-firmware"
 expect "firmware of Fedora only" extra-firmware no
 
 # The headers of another version of Fedora: the installed release, then the
 # version of this machine.
 headers=kernel-cachyos-headers
-# shellcheck disable=SC2016
 releases() {
-    fake rpm 'case "$1" in -qa) printf "%s\n" '"$1"' ;; -E) echo '"$2"' ;; *) exit 2 ;; esac'
-}
-unanswered() {
-    local code=0
-    PATH="$root/bin:/usr/bin" bash -c "$(check "$2")" >/dev/null 2>&1 || code=$?
-    if [[ $code == 126 ]]; then echo "ok   $1"; else echo "FAIL $1: expected 126, got $code"; exit 1; fi
+    packages "$headers"
+    sed -i "2i RELEASE='$1'; [[ \$1 != -E ]] || { echo '$2'; exit; }" "$root/bin/rpm"
 }
 releases cb1.0.fc41 45
 expect "headers for Fedora 41 on Fedora 45" $headers yes
@@ -229,14 +237,12 @@ releases cb1.0.fc44 44
 expect "headers for this version of Fedora" $headers no
 releases cb1.0.fc45 44
 expect "headers for a newer version of Fedora" $headers no
-releases '""' 45
+packages other
 expect "no CachyOS headers" $headers no
 releases cachyos1 45
 unanswered "headers that do not name a version of Fedora" $headers
-releases cb1.0.fc41 '"%fedora"'
+releases cb1.0.fc41 %fedora
 unanswered "unknown version of Fedora" $headers
-fake rpm 'exit 1'
-unanswered "headers in a package database that cannot be read" $headers
 
 for driver in intel-media-driver libva-intel-driver; do
     packages "$driver"
@@ -249,24 +255,41 @@ done
 # packages partly have the same names.
 nvidia="nvidia-rpmfusion"
 for series in "" -580xx -470xx -390xx; do
-    query_all "akmod-nvidia$series xorg-x11-drv-nvidia$series xorg-x11-drv-nvidia$series-libs"
+    packages "akmod-nvidia$series xorg-x11-drv-nvidia$series xorg-x11-drv-nvidia$series-libs"
     expect "NVIDIA driver$series of RPM Fusion" $nvidia yes
 done
 for series in "" -580xx; do
-    query_all "akmod-nvidia$series nvidia-driver$series nvidia-driver$series-cuda xorg-x11-nvidia$series"
+    packages "akmod-nvidia$series nvidia-driver$series nvidia-driver$series-cuda xorg-x11-nvidia$series"
     expect "NVIDIA driver$series of Terra" $nvidia no
 done
-query_all "kmod-nvidia nvidia-driver nvidia-driver-cuda nvidia-kmod-common xorg-x11-nvidia"
+packages "kmod-nvidia nvidia-driver nvidia-driver-cuda nvidia-kmod-common xorg-x11-nvidia"
 expect "NVIDIA driver signed by Universal Blue" $nvidia no
-fake rpm 'exit 1'
-code=0
-PATH="$root/bin:/usr/bin" bash -c "$(check $nvidia)" >/dev/null 2>&1 || code=$?
-if [[ $code == 126 ]]; then echo "ok   package database that cannot be read"; else echo "FAIL package database that cannot be read: expected 126, got $code"; exit 1; fi
 
-fake flatpak '[[ $* == "info org.gustavoperedo.FontDownloader" ]]'
+# Without an answer of rpm, a leftover is not absent. No real rpm among the tools.
+by_package=(lact-libadwaita mesa-freeworld kernel-cachyos-headers intel-media-driver libva-intel-driver
+    nvidia-rpmfusion rpmfusion-free-packages davinci-helper unace lha extra-firmware)
+for leftover in "${by_package[@]}"; do
+    fake rpm 'exit 1'
+    unanswered "$leftover when rpm fails" "$leftover" "$root/tools"
+    # shellcheck disable=SC2016
+    fake rpm '[[ $1 == -qa ]]'
+    unanswered "$leftover without a package database" "$leftover" "$root/tools"
+    rm "$root/bin/rpm"
+    unanswered "$leftover without rpm" "$leftover" "$root/tools"
+done
+touch "$copr"
+expect "the COPR of DaVinci Helper, whatever rpm answers" davinci-helper yes
+rm "$copr"
+
+flatpaks() { fake flatpak "[[ \$1 == list ]] || exit 1; printf '%s\n' $1"; }
+flatpaks "com.example.App org.gustavoperedo.FontDownloader"
 expect "Font Downloader installed" font-downloader yes
-fake flatpak 'exit 1'
+flatpaks "com.example.App org.gustavoperedo.FontDownloader.Other"
 expect "no Font Downloader" font-downloader no
+flatpaks ""
+expect "no Flatpak application" font-downloader no
+fake flatpak 'exit 1'
+unanswered "Font Downloader when flatpak fails" font-downloader
 
 extensions=system-wide-extensions
 expect "no dconf directory" $extensions no
@@ -282,9 +305,10 @@ expect "extensions in a comment" $extensions no
 # Root reads everything.
 if [[ $EUID -ne 0 ]]; then
     chmod 000 "$setting"
-    code=0
-    PATH="$root/bin:/usr/bin" bash -c "$(check $extensions)" >/dev/null 2>&1 || code=$?
-    if [[ $code == 126 ]]; then echo "ok   unreadable dconf setting"; else echo "FAIL unreadable dconf setting: expected 126, got $code"; exit 1; fi
+    unanswered "unreadable dconf setting" $extensions
+    chmod 000 "${setting%/*}"
+    unanswered "unreadable dconf directory" $extensions
+    chmod 755 "${setting%/*}"
 fi
 
 # dnf returns 100 when updates are available, which is no failure, and 1 on an error.

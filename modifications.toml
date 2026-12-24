@@ -1106,6 +1106,10 @@ dnf config-manager setopt countme=true
 
 # ───────────────────────────── Restes ────────────────────────────
 
+# Sans sa base, rpm répond « absent » à tout. Les vérifications demandent donc
+# d'abord « rpm », toujours installé, et rendent 126 s'il n'y est pas. De même,
+# flatpak info échoue autant pour une erreur que pour une absence.
+
 # Remplacés par une modification : laissés en place si elle n'est pas retenue.
 
 [[leftover]]
@@ -1113,6 +1117,7 @@ id = "lact-libadwaita"
 title = "LACT without Updates (lact-libadwaita)"
 explanation = "An older package of LACT, the graphics card tuning tool. No repository updates it, and it prevents the current package from being installed."
 check = '''
+rpm -q rpm || exit 126
 rpm -q lact-libadwaita
 '''
 replaced_by = "lact"
@@ -1122,6 +1127,7 @@ id = "mesa-freeworld"
 title = "Mesa Drivers with All Codecs (freeworld)"
 explanation = "Graphics drivers that add video codecs to those of Fedora. Those of Terra include the same codecs."
 check = '''
+rpm -q rpm || exit 126
 rpm -qa mesa-va-drivers-freeworld mesa-vulkan-drivers-freeworld | grep -q .
 '''
 replaced_by = "amd-codecs"
@@ -1137,6 +1143,7 @@ id = "kernel-cachyos-headers"
 title = "CachyOS Kernel Headers for an Older Fedora"
 explanation = "Files needed to compile programs, made for a version of Fedora older than this one. They take the place of those of Fedora, and no repository updates them."
 check = '''
+rpm -q rpm || exit 126
 releases="$(rpm -qa --qf '%{release}\n' kernel-cachyos-headers)" || exit 126
 [[ -n $releases ]] || exit 1
 fedora="$(rpm -E %fedora)"
@@ -1156,6 +1163,7 @@ id = "intel-media-driver"
 title = "Intel Video Driver (intel-media-driver)"
 explanation = "Speeds up video playback and recording on Intel graphics cards since Broadwell (2014). Without an Intel card, it is useless."
 check = '''
+rpm -q rpm || exit 126
 rpm -q intel-media-driver
 '''
 action = "remove"
@@ -1169,6 +1177,7 @@ id = "libva-intel-driver"
 title = "Video Driver for Older Intel Cards (libva-intel-driver)"
 explanation = "Speeds up video playback on older Intel graphics cards. Without an Intel card, it is useless."
 check = '''
+rpm -q rpm || exit 126
 rpm -q libva-intel-driver
 '''
 action = "remove"
@@ -1193,8 +1202,8 @@ prefers_when = ["unknown-mok"]
 title = "NVIDIA Driver from RPM Fusion"
 explanation = "The NVIDIA driver as the RPM Fusion repository packages it. Pixodrome installs other packages."
 check = '''
-packages="$(rpm -qa xorg-x11-drv-nvidia xorg-x11-drv-nvidia-{580xx,470xx,390xx})" || exit 126
-[[ -n $packages ]]
+rpm -q rpm || exit 126
+rpm -qa xorg-x11-drv-nvidia xorg-x11-drv-nvidia-{580xx,470xx,390xx} | grep -q .
 '''
 
 # Laissés en place : Terra n'a presque aucun de ces paquets. Voir la vérification
@@ -1222,7 +1231,8 @@ explanation = "A dconf setting of the whole system lists GNOME Shell extensions.
 check = '''
 shopt -s nullglob
 answer=1
-for file in /etc/dconf/db/{local,site}.d/*; do
+for file in /etc/dconf/db/{local,site}.d{,/*}; do
+    if [[ -d $file && ! ( -r $file && -x $file ) ]]; then answer=126; fi
     [[ -f $file ]] || continue
     if [[ ! -r $file ]]; then answer=126; continue; fi
     awk '/^\[/ { shell = /^\[org\/gnome\/shell\]/ } shell && /^enabled-extensions *=/ { found = 1 } END { exit !found }' "$file" && exit 0
@@ -1235,7 +1245,8 @@ id = "font-downloader"
 title = "Font Downloader"
 explanation = "A Flatpak application that downloads fonts from the web. Pixodrome does not need it."
 check = '''
-flatpak info org.gustavoperedo.FontDownloader
+applications="$(flatpak list --app --columns=application)" || exit 126
+grep -qxF org.gustavoperedo.FontDownloader <<< "$applications"
 '''
 
 [[leftover]]
@@ -1243,7 +1254,9 @@ id = "davinci-helper"
 title = "DaVinci Helper or Its COPR Repository"
 explanation = "A tool that helps to install DaVinci Resolve, and the repository that updates it. Pixodrome needs neither."
 check = '''
-rpm -q davinci-helper || [[ -e /etc/yum.repos.d/_copr:copr.fedorainfracloud.org:herzen:davinci-helper.repo ]]
+[[ ! -e /etc/yum.repos.d/_copr:copr.fedorainfracloud.org:herzen:davinci-helper.repo ]] || exit 0
+rpm -q rpm || exit 126
+rpm -q davinci-helper
 '''
 
 [[leftover]]
@@ -1251,6 +1264,7 @@ id = "unace"
 title = "ACE Archives (unace)"
 explanation = "A command that extracts ACE archives. Pixodrome does not need it."
 check = '''
+rpm -q rpm || exit 126
 rpm -q unace
 '''
 
@@ -1259,6 +1273,7 @@ id = "lha"
 title = "LHA Archives (lha)"
 explanation = "A command that creates and extracts LHA archives. Pixodrome does not need it."
 check = '''
+rpm -q rpm || exit 126
 rpm -q lha
 '''
 
@@ -1269,5 +1284,6 @@ id = "extra-firmware"
 title = "Extra Firmware (b43, Broadcom Bluetooth, DVB, nouveau, p54)"
 explanation = "Files that some Wi-Fi cards, Bluetooth adapters, TV tuners and NVIDIA cards need to work. Without such a device, they are useless and harmless."
 check = '''
+rpm -q rpm || exit 126
 rpm -qa b43-firmware broadcom-bt-firmware dvb-firmware-nonfree nouveau-firmware p54pci-firmware | grep -q .
 '''
