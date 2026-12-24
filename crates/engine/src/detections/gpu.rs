@@ -1,7 +1,7 @@
 //! The graphics cards, by the PCI identifiers that the kernel exposes.
 
-use crate::detections::Detections;
-use crate::gpu_ids::{
+use super::Detections;
+use super::gpu_ids::{
     INTEL_MEDIA_DRIVER, INTEL_OPENCL, NVIDIA_580XX, NVIDIA_CURRENT, NVIDIA_OLDER,
 };
 use crate::{Answer, Detection, Machine};
@@ -26,7 +26,7 @@ const DETECTIONS: [Detection; 6] = [
 ];
 
 /// All the cards count: a laptop often has two.
-pub(crate) fn detect_graphics_cards(machine: &dyn Machine, detections: &mut Detections) {
+pub(crate) fn detect(machine: &dyn Machine, detections: &mut Detections) {
     let Ok(devices) = machine.list_dir(PCI_DEVICES) else {
         return;
     };

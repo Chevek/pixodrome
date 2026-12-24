@@ -2,6 +2,8 @@
 //! records its answers; a detection without a recorded answer is undetermined.
 
 mod firmware;
+mod gpu;
+mod gpu_ids;
 mod mok;
 mod processor;
 mod security;
@@ -13,7 +15,6 @@ use std::io::ErrorKind;
 use serde::{Deserialize, Serialize};
 
 use crate::Machine;
-use crate::gpu::{deduce_nvidia_with_secure_boot, detect_graphics_cards};
 
 /// A finding about the machine that makes a modification relevant.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
@@ -111,9 +112,9 @@ pub(crate) fn detect(machine: &dyn Machine) -> Detections {
     processor::detect(machine, &mut detections);
     security::detect(machine, &mut detections);
     storage::detect(machine, &mut detections);
-    detect_graphics_cards(machine, &mut detections);
+    gpu::detect(machine, &mut detections);
     // Last: it needs the answers of the others.
-    deduce_nvidia_with_secure_boot(&mut detections);
+    gpu::deduce_nvidia_with_secure_boot(&mut detections);
     detections
 }
 

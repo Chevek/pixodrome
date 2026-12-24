@@ -8,7 +8,7 @@ use std::sync::Mutex;
 use std::thread;
 use std::time::Duration;
 
-use crate::plan::unsuited_reason;
+use crate::suitability::unsuited_reason;
 use crate::{Analysis, Catalogue, CommandOutput, Machine, Modification};
 
 /// Enough for a check that asks a registry over a slow network.

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Writes crates/engine/src/gpu_ids.rs from the lists of the manufacturers.
+"""Writes crates/engine/src/detections/gpu_ids.rs from the lists of the manufacturers.
 
 Usage: generate-gpu-ids.py supportedchips.html INTEL_MEDIA_DRIVER_SOURCES \
            INTEL_COMPUTE_RUNTIME_SOURCES
@@ -12,7 +12,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-OUTPUT = Path(__file__).resolve().parent.parent / "crates/engine/src/gpu_ids.rs"
+OUTPUT = Path(__file__).resolve().parent.parent / "crates/engine/src/detections/gpu_ids.rs"
 OLDER_SERIES = {"470", "390", "367", "340", "304", "173.14", "96.43", "71.86"}
 
 

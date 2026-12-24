@@ -29,7 +29,7 @@ Constaté le 24 décembre 2026 sur Fedora 45 (GNOME, AMD).
 
 ## Listes des cartes graphiques
 
-`crates/engine/src/gpu_ids.rs` contient les identifiants PCI, tirés le 24/12/2026 de :
+`crates/engine/src/detections/gpu_ids.rs` contient les identifiants PCI, tirés le 24/12/2026 de :
 
 | Liste | Source | Version |
 |---|---|---|

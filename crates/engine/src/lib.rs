@@ -1,17 +1,26 @@
 //! The Pixodrome engine: it reads the catalogue, analyses the machine and
 //! computes the plan. It never changes the system and never needs root.
 //!
-//! Its public interface is three operations: [`load_catalogue`], [`analyse`],
-//! completed by [`Analysis::check_states`], and [`compute_plan`].
+//! Its public interface is four operations, in this order:
+//!
+//! 1. [`analyse`] establishes the detections, or refuses the machine;
+//! 2. [`load_catalogue`] reads the catalogue, or refuses it;
+//! 3. [`Analysis::check_states`] completes the analysis with the state of the
+//!    modifications of this catalogue. Without it, every state is undetermined;
+//! 4. [`compute_plan`] follows the choices of the user. It is pure: to call
+//!    again at each choice, with the same analysis.
+//!
+//! The first and the third read the machine through [`Machine`]: [`System`] is
+//! the real one.
 
 mod analysis;
 mod catalogue;
 mod detections;
-mod gpu;
-mod gpu_ids;
 mod machine;
 mod plan;
+mod resolution;
 mod states;
+mod suitability;
 
 pub use analysis::{Analysis, Desktop, Refusal, SUPPORTED_FEDORA, analyse};
 pub use catalogue::{
