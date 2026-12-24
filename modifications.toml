@@ -32,6 +32,9 @@
 # [[leftover]] décrit un reste (voir GLOSSARY.md), sans affirmer son origine :
 # id           jamais celui d'une modification ni d'un autre reste
 # explanation  ce que c'est ; lue aussi quand sa présence est indéterminée
+# choice       groupe de choix exclusifs dont ce reste tient la place : aucune
+#              modification du groupe n'est retenue sans que l'utilisateur
+#              l'ajoute, même si la présence du reste est indéterminée
 # check        mêmes règles que pour une modification, mais réussit si le reste
 #              est présent ; 126 si elle ne peut pas répondre
 #
@@ -1047,6 +1050,20 @@ dnf config-manager setopt countme=true
 '''
 
 # ───────────────────────────── Restes ────────────────────────────
+
+# Compte comme un pilote appliqué hors du catalogue : voir docs/adr/0006.
+# Seuls les paquets de RPM Fusion portent ces noms. Ne pas chercher akmod-nvidia,
+# que Terra fournit aussi, ni avec --whatprovides : xorg-x11-drv-nvidia-cuda
+# fournit « nvidia-driver ». Les séries 470 et 390 gèrent des cartes plus anciennes.
+[[leftover]]
+id = "nvidia-rpmfusion"
+choice = "nvidia"
+title = "NVIDIA Driver from RPM Fusion"
+explanation = "The NVIDIA driver as the RPM Fusion repository packages it. Pixodrome installs other packages."
+check = '''
+packages="$(rpm -qa xorg-x11-drv-nvidia xorg-x11-drv-nvidia-{580xx,470xx,390xx})" || exit 126
+[[ -n $packages ]]
+'''
 
 # Seulement signalés : laissés en place, sans commande.
 

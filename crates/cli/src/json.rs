@@ -298,6 +298,8 @@ fn leftover(planned: &PlannedLeftover) -> Value {
         title,
         explanation,
         check,
+        // The reason names the modifications of the group.
+        choice: _,
     } = leftover;
     let (outcome, reason) = match outcome {
         LeftoverOutcome::LeftInPlace(reason) => (
@@ -317,6 +319,9 @@ fn leftover(planned: &PlannedLeftover) -> Value {
 fn left_in_place_reason(reason: &LeftInPlaceReason, check: &str) -> Value {
     match reason {
         LeftInPlaceReason::OnlyReported => json!({ "code": "only-reported" }),
+        LeftInPlaceReason::OnlyOnRequest { candidates } => {
+            json!({ "code": "only-on-request", "candidates": candidates })
+        }
         LeftInPlaceReason::Undetermined(reason) => json!({
             "code": "undetermined",
             "reason": undetermined_reason(reason, Some(check)),
@@ -391,6 +396,9 @@ fn excluded_reason(reason: &ExcludedReason) -> Value {
         }
         ExcludedReason::OtherApplied { applied } => {
             json!({ "code": "other-applied", "applied": applied })
+        }
+        ExcludedReason::LeftoverInPlace { leftover } => {
+            json!({ "code": "leftover-in-place", "leftover": leftover })
         }
         ExcludedReason::Incompatible { with } => json!({ "code": "incompatible", "with": with }),
         ExcludedReason::MissingPrerequisites { missing } => {

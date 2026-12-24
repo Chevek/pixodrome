@@ -117,6 +117,24 @@ done
 query_all "dvb-firmware linux-firmware"
 expect "firmware of Fedora only" extra-firmware no
 
+# The driver of RPM Fusion, never the ones of Terra and Universal Blue, whose
+# packages partly have the same names.
+nvidia="nvidia-rpmfusion"
+for series in "" -580xx -470xx -390xx; do
+    query_all "akmod-nvidia$series xorg-x11-drv-nvidia$series xorg-x11-drv-nvidia$series-libs"
+    expect "NVIDIA driver$series of RPM Fusion" $nvidia yes
+done
+for series in "" -580xx; do
+    query_all "akmod-nvidia$series nvidia-driver$series nvidia-driver$series-cuda xorg-x11-nvidia$series"
+    expect "NVIDIA driver$series of Terra" $nvidia no
+done
+query_all "kmod-nvidia nvidia-driver nvidia-driver-cuda nvidia-kmod-common xorg-x11-nvidia"
+expect "NVIDIA driver signed by Universal Blue" $nvidia no
+fake rpm 'exit 1'
+code=0
+PATH="$root/bin:/usr/bin" bash -c "$(check $nvidia)" >/dev/null 2>&1 || code=$?
+if [[ $code == 126 ]]; then echo "ok   package database that cannot be read"; else echo "FAIL package database that cannot be read: expected 126, got $code"; exit 1; fi
+
 fake flatpak '[[ $* == "info org.gustavoperedo.FontDownloader" ]]'
 expect "Font Downloader installed" font-downloader yes
 fake flatpak 'exit 1'

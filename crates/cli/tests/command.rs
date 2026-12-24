@@ -658,3 +658,49 @@ fn a_machine_without_leftovers_keeps_the_same_text() {
     let with_leftovers = plan(&format!("{SMALL_CATALOGUE}{LEFTOVERS}"));
     assert_eq!(with_leftovers, plan(SMALL_CATALOGUE));
 }
+
+/// An RTX 5090 without Secure Boot, and this answer about the driver of RPM Fusion.
+fn with_rpm_fusion_driver(code: i32) -> FakeMachine {
+    let catalogue = include_str!("../../../modifications.toml");
+    let loaded = pixodrome_engine::load_catalogue(catalogue).unwrap();
+    let mut leftovers = loaded.leftovers.iter();
+    let leftover = leftovers.find(|l| l.id == "nvidia-rpmfusion").unwrap();
+    FakeMachine::fedora("45", "GNOME")
+        .file(INSTALLED, catalogue)
+        .pci(&[("0x10de", "0x2b85", "0x030000")])
+        .secure_boot(false, None)
+        .command(leftover.check.trim(), code, "")
+        .other_commands(1)
+}
+
+#[test]
+fn says_that_the_driver_of_rpm_fusion_stays_and_can_be_changed() {
+    let (exit, output, _) = command(&["plan"], &with_rpm_fusion_driver(0));
+
+    assert_eq!(exit, Exit::Success);
+    let (plan, leftovers) = output.split_once("\nLeftovers, ").unwrap();
+    assert_eq!(
+        leftovers,
+        "\
+found or undetermined (1):
+
+- NVIDIA Driver from RPM Fusion
+   nvidia-rpmfusion
+   The NVIDIA driver as the RPM Fusion repository packages it. Pixodrome installs other packages.
+   Outcome: left in place
+   Why: nothing replaces it unless you choose another one yourself, by adding: nvidia-driver or \
+nvidia-signed
+
+Add --commands to see the exact commands.
+"
+    );
+    assert!(!output.contains("nouveau"), "{output}");
+    let (_, excluded) = plan.split_once("\nWould not be applied").unwrap();
+    for line in [
+        "Why not: it could replace the leftover nvidia-rpmfusion, left in place, but only if you \
+         add it",
+        "Why not: it needs nvidia-driver, not retained",
+    ] {
+        assert!(excluded.contains(&format!("   {line}\n")), "{line}\n{plan}");
+    }
+}

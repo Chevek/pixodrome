@@ -1,11 +1,12 @@
 //! Which modifications are retained together: the choices of the user, what they
 //! need, then what comes by itself.
 
+use crate::states::Presence;
 use crate::suitability::{
     exclude_each_other, may_have_its_hardware, same_group, suits, unsuited_reasons,
 };
 use crate::{
-    Analysis, Answer, Catalogue, ChoiceError, Choices, Detection, ExcludedReason, Mode,
+    Analysis, Answer, Catalogue, ChoiceError, Choices, Detection, ExcludedReason, Leftover, Mode,
     Modification, State, UndeterminedReason, Warning,
 };
 
@@ -248,6 +249,8 @@ impl<'a, 'i> Resolution<'a, 'i> {
             // cannot be retained: no other member is then considered.
             if members.iter().any(|m| self.is_in_place(m)) {
                 members.retain(|m| self.is_in_place(m));
+            } else if self.leftover_in(group).is_some() {
+                continue;
             }
             // The refusals come second: they never bring another member.
             let first = members
@@ -322,6 +325,27 @@ impl<'a, 'i> Resolution<'a, 'i> {
             && may_have_its_hardware(modification, self.analysis)
     }
 
+    /// The leftover that takes the place of a group of exclusive choices. One
+    /// whose presence is undetermined does too: nothing is replaced on a guess.
+    fn leftover_in(&self, group: &str) -> Option<&'a Leftover> {
+        let mut leftovers = self.catalogue.leftovers.iter();
+        leftovers.find(|leftover| {
+            leftover.choice.as_deref() == Some(group)
+                && !matches!(self.analysis.presence(leftover), Presence::Absent)
+        })
+    }
+
+    /// The modifications that the user could add in place of a leftover, in the
+    /// order of the catalogue.
+    pub(crate) fn replacements(&self, leftover: &Leftover) -> Vec<String> {
+        let modifications = self.catalogue.modifications.iter();
+        modifications
+            .filter(|m| m.choice.is_some() && m.choice == leftover.choice)
+            .filter(|m| self.possible(&m.id).is_some())
+            .map(|m| m.id.clone())
+            .collect()
+    }
+
     pub(crate) fn warnings(&self, selection: &Selection<'a>) -> Vec<Warning> {
         let detected = |detection| self.analysis.detection(detection) == Answer::Yes;
         let mut warnings = Vec::new();
@@ -358,6 +382,10 @@ impl<'a, 'i> Resolution<'a, 'i> {
         let modifications = self.catalogue.modifications.iter();
         let drivers = modifications.filter(|m| m.choice.as_deref() == Some(NVIDIA_DRIVERS));
         let drivers = Vec::from_iter(drivers);
+        let leftover = self.leftover_in(NVIDIA_DRIVERS);
+        if leftover.is_some_and(|l| matches!(self.analysis.presence(l), Presence::Found)) {
+            return false;
+        }
         drivers.iter().any(|m| suits(m, self.analysis))
             && !drivers
                 .iter()
@@ -450,10 +478,19 @@ impl<'a, 'i> Resolution<'a, 'i> {
             });
         }
         let mut others = self.catalogue.modifications.iter();
-        let applied = others.find(|m| same_group(m, modification) && self.is_in_place(m))?;
-        // Two applied members keep each other out for their own reasons.
-        (!self.is_in_place(modification)).then(|| ExcludedReason::OtherApplied {
-            applied: applied.id.clone(),
+        let applied = others.find(|m| same_group(m, modification) && self.is_in_place(m));
+        // What is applied has its own reasons to be left out.
+        if self.is_in_place(modification) {
+            return None;
+        }
+        if let Some(applied) = applied {
+            return Some(ExcludedReason::OtherApplied {
+                applied: applied.id.clone(),
+            });
+        }
+        let leftover = self.leftover_in(modification.choice.as_ref()?)?;
+        Some(ExcludedReason::LeftoverInPlace {
+            leftover: leftover.id.clone(),
         })
     }
 

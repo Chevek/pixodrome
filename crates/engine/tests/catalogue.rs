@@ -322,6 +322,22 @@ fn refuses_leftovers_with_unknown_missing_or_wrong_fields() {
 }
 
 #[test]
+fn refuses_a_leftover_in_a_group_that_does_not_exist() {
+    let fields = "id = \"foreign\"\ntitle = \"\"\nexplanation = \"\"\ncheck = \"\"";
+    let source = |group: &str| {
+        let mut source = catalogue(&[("driver", "auto", "choice = \"nvidia\"")]);
+        source.push_str(&format!("[[leftover]]\n{fields}\nchoice = \"{group}\"\n"));
+        source
+    };
+    assert_eq!(violations(&source("nvidia")), []);
+    let rule = Rule::UnknownReference {
+        field: "choice".into(),
+        id: "nvdia".into(),
+    };
+    assert_eq!(violations(&source("nvdia")), [leftover("foreign", rule)]);
+}
+
+#[test]
 fn an_entry_without_identifier_is_not_a_duplicate() {
     let source = with_leftovers(&["title = \"\"\nexplanation = \"\"\ncheck = \"\""])
         .replace("id = \"steam\"\n", "");

@@ -170,6 +170,12 @@ pub enum ExcludedReason {
     OtherApplied {
         applied: String,
     },
+    /// This leftover takes the place of its group, or perhaps does: its check
+    /// may have given no answer. It is never replaced unless the user adds a
+    /// modification of the group.
+    LeftoverInPlace {
+        leftover: String,
+    },
     /// These retained modifications cannot be with it.
     Incompatible {
         with: Vec<String>,
@@ -201,6 +207,9 @@ pub enum LeftoverOutcome {
 pub enum LeftInPlaceReason {
     /// It was found, and the catalogue has no action for it.
     OnlyReported,
+    /// It was found, and only the user can replace it, by adding one of these
+    /// modifications. Never empty.
+    OnlyOnRequest { candidates: Vec<String> },
     /// Its check gave no answer: nothing is done on a guess.
     Undetermined(UndeterminedReason),
 }
@@ -257,7 +266,7 @@ pub fn compute_plan<'a>(
         warnings: resolution.warnings(&selection),
         retained,
         excluded,
-        leftovers: planned_leftovers(catalogue, analysis),
+        leftovers: planned_leftovers(catalogue, analysis, &resolution),
     })
 }
 
@@ -265,10 +274,19 @@ pub fn compute_plan<'a>(
 fn planned_leftovers<'a>(
     catalogue: &'a Catalogue,
     analysis: &Analysis,
+    resolution: &Resolution,
 ) -> Vec<PlannedLeftover<'a>> {
+    let found = |leftover| {
+        let candidates = resolution.replacements(leftover);
+        if candidates.is_empty() {
+            LeftInPlaceReason::OnlyReported
+        } else {
+            LeftInPlaceReason::OnlyOnRequest { candidates }
+        }
+    };
     let outcome = |leftover| match analysis.presence(leftover) {
         Presence::Absent => None,
-        Presence::Found => Some(LeftInPlaceReason::OnlyReported),
+        Presence::Found => Some(found(leftover)),
         Presence::Undetermined(reason) => Some(LeftInPlaceReason::Undetermined(reason)),
     };
     let leftovers = catalogue.leftovers.iter();

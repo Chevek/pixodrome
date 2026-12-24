@@ -26,6 +26,9 @@ pub struct Leftover {
     pub title: String,
     /// What it is, whether it was found or not.
     pub explanation: String,
+    /// The group of exclusive choices whose place it takes: as long as it is
+    /// there, none of the group is retained unless the user adds it.
+    pub choice: Option<String>,
     /// Succeeds if it is present; changes nothing.
     pub check: String,
 }
@@ -348,19 +351,35 @@ fn read_leftover(index: usize, table: Table, violations: &mut Vec<Violation>) ->
         id: name,
         title: fields.required("title").unwrap_or_default(),
         explanation: fields.required("explanation").unwrap_or_default(),
+        choice: fields.optional("choice"),
         check: fields.required("check").unwrap_or_default(),
     };
     fields.finish();
     leftover
 }
 
-/// Checks that no identifier of a leftover is already used.
+/// Checks that no identifier of a leftover is already used, and that its group
+/// exists.
 fn check_leftovers(
     leftovers: &[Leftover],
     modifications: &[Modification],
     violations: &mut Vec<Violation>,
 ) {
-    for (index, Leftover { id, .. }) in leftovers.iter().enumerate() {
+    for (index, Leftover { id, choice, .. }) in leftovers.iter().enumerate() {
+        let is_group = |choice| {
+            modifications
+                .iter()
+                .any(|m| m.choice.as_ref() == Some(choice))
+        };
+        if let Some(choice) = choice.as_ref().filter(|choice| !is_group(*choice)) {
+            violations.push(Violation {
+                place: Place::Leftover(id.clone()),
+                rule: Rule::UnknownReference {
+                    field: "choice".into(),
+                    id: choice.clone(),
+                },
+            });
+        }
         let used = modifications.iter().any(|other| other.id == *id)
             || leftovers[..index].iter().any(|other| other.id == *id);
         // Without identifiers, both are named by their place.

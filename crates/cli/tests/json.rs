@@ -604,6 +604,51 @@ fn gives_the_leftovers_with_their_outcome_and_its_reason() {
 }
 
 #[test]
+fn gives_what_can_replace_a_leftover_driver() {
+    let catalogue = r#"
+format = 1
+
+[[modification]]
+id = "driver"
+mode = "optional"
+default = true
+choice = "nvidia"
+title = ""
+windows = ""
+check = "rpm -q driver"
+commands = ""
+
+[[leftover]]
+id = "foreign"
+choice = "nvidia"
+title = "Foreign Driver"
+explanation = "A driver from elsewhere."
+check = "rpm -q foreign"
+"#;
+    let machine = FakeMachine::fedora("45", "GNOME")
+        .file(INSTALLED, catalogue)
+        .command("rpm -q driver", 1, "")
+        .command("rpm -q foreign", 0, "");
+    let plan = plan_json(&[], &machine).1;
+    assert_eq!(plan["warnings"], json!([]));
+    assert_eq!(plan["retained"], json!([]));
+    assert_eq!(
+        plan["excluded"][0]["reason"],
+        json!({ "code": "leftover-in-place", "leftover": "foreign" })
+    );
+    assert_eq!(
+        plan["leftovers"],
+        json!([{
+            "id": "foreign",
+            "title": "Foreign Driver",
+            "explanation": "A driver from elsewhere.",
+            "outcome": { "code": "left-in-place" },
+            "reason": { "code": "only-on-request", "candidates": ["driver"] },
+        }])
+    );
+}
+
+#[test]
 fn never_gives_what_identifies_a_person_or_a_machine() {
     const PERSONAL: [&str; 3] = ["alice", "alice-laptop", "SN-12345"];
     const PATH: &str = "/home/alice/alice-laptop/SN-12345.toml";

@@ -359,6 +359,9 @@ fn excluded_reason(reason: &ExcludedReason) -> String {
         ExcludedReason::OtherApplied { applied } => {
             format!("it could replace {applied}, which is already applied, but only if you add it")
         }
+        ExcludedReason::LeftoverInPlace { leftover } => format!(
+            "it could replace the leftover {leftover}, left in place, but only if you add it"
+        ),
         ExcludedReason::Incompatible { with } => {
             format!("incompatible with {}, retained above", with.join(", "))
         }
@@ -374,6 +377,10 @@ fn excluded_reason(reason: &ExcludedReason) -> String {
 fn left_in_place_reason(reason: &LeftInPlaceReason) -> String {
     match reason {
         LeftInPlaceReason::OnlyReported => "found, and Pixodrome only reports it".into(),
+        LeftInPlaceReason::OnlyOnRequest { candidates } => format!(
+            "nothing replaces it unless you choose another one yourself, by adding: {}",
+            candidates.join(" or ")
+        ),
         LeftInPlaceReason::Undetermined(reason) => {
             format!("undetermined, {}", undetermined_reason(reason))
         }
