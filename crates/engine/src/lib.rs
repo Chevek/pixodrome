@@ -18,4 +18,7 @@ pub use catalogue::{
 };
 pub use detections::{Answer, Detection};
 pub use machine::{Machine, System};
-pub use plan::{Excluded, ExcludedReason, Plan, Retained, RetainedReason, Warning, compute_plan};
+pub use plan::{
+    ChoiceError, Choices, Excluded, ExcludedReason, Plan, Retained, RetainedReason, Warning,
+    compute_plan,
+};

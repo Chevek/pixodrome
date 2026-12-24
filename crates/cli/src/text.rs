@@ -3,8 +3,8 @@
 use std::io::{self, Write};
 
 use pixodrome_engine::{
-    Analysis, Answer, Desktop, Detection, ExcludedReason, Mode, Modification, Plan, Refusal,
-    RetainedReason, SUPPORTED_FEDORA, Warning,
+    Analysis, Answer, ChoiceError, Desktop, Detection, ExcludedReason, Mode, Modification, Plan,
+    Refusal, RetainedReason, SUPPORTED_FEDORA, Warning,
 };
 
 pub fn write_plan(
@@ -137,6 +137,31 @@ pub fn refusal(refusal: &Refusal) -> String {
     }
 }
 
+pub fn choice_error(error: &ChoiceError) -> String {
+    match error {
+        ChoiceError::Unknown { id } => format!("the catalogue has no modification {id:?}"),
+        ChoiceError::EssentialRefused { id } => {
+            format!("{id} cannot be refused: it is essential, the other modifications depend on it")
+        }
+        ChoiceError::AddedAndRefused { id } => format!("{id} is both added and refused"),
+        ChoiceError::PrerequisiteRefused {
+            choice,
+            prerequisite,
+        } => format!("{choice} needs {prerequisite}, which you refused"),
+        ChoiceError::Incompatible { choices, conflict } => {
+            let side = |index: usize| {
+                let (choice, id) = (&choices[index], &conflict[index]);
+                if choice == id {
+                    id.clone()
+                } else {
+                    format!("{id} (needed by {choice})")
+                }
+            };
+            format!("{} and {} are incompatible", side(0), side(1))
+        }
+    }
+}
+
 fn supported_fedora() -> String {
     SUPPORTED_FEDORA
         .map(|version| version.to_string())
@@ -168,6 +193,8 @@ fn retained_reason(reason: &RetainedReason) -> String {
             format!("found on this machine: {}", detection_names(detections))
         }
         RetainedReason::SelectedByDefault => "optional, selected at first".into(),
+        RetainedReason::Chosen => "you added it".into(),
+        RetainedReason::RequiredBy { choice } => format!("needed by {choice}, which you added"),
     }
 }
 
@@ -199,6 +226,10 @@ fn excluded_reason(reason: &ExcludedReason) -> String {
             )
         }
         ExcludedReason::NotSelected => "optional, not selected at first".into(),
+        ExcludedReason::Refused => "you refused it".into(),
+        ExcludedReason::Incompatible { with } => {
+            format!("incompatible with {}, retained above", with.join(", "))
+        }
         ExcludedReason::MissingPrerequisites { missing } => {
             format!("it needs {}, not applied", missing.join(", "))
         }

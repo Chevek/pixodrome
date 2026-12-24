@@ -217,6 +217,117 @@ fn explains_a_missing_or_broken_catalogue() {
     assert!(errors.contains("line 1"), "{errors}");
 }
 
+/// Modifications that depend on each other or exclude each other.
+const CHOICES_CATALOGUE: &str = r#"
+format = 1
+
+[[modification]]
+id = "update"
+mode = "essential"
+title = "Updates"
+windows = "Windows Update"
+commands = ""
+
+[[modification]]
+id = "driver"
+mode = "optional"
+default = false
+conflicts = ["entry"]
+title = "Driver"
+windows = "Driver"
+commands = ""
+
+[[modification]]
+id = "cuda"
+mode = "optional"
+default = false
+requires = ["driver"]
+title = "Compute"
+windows = "CUDA"
+commands = ""
+
+[[modification]]
+id = "entry"
+mode = "auto"
+conflicts = ["driver"]
+title = "Boot Entry"
+windows = "Boot menu"
+commands = ""
+
+[[modification]]
+id = "fonts"
+mode = "auto"
+title = "Fonts"
+windows = "Fonts"
+commands = ""
+"#;
+
+#[test]
+fn follows_the_choices_and_explains_their_consequences() {
+    let machine = FakeMachine::fedora("45", "GNOME").file(INSTALLED, CHOICES_CATALOGUE);
+
+    let (exit, output, errors) = command(&["plan", "--add", "cuda", "--refuse", "fonts"], &machine);
+
+    assert_eq!(exit, Exit::Success);
+    assert_eq!(errors, "");
+    let whys: Vec<_> = output.lines().filter(|l| l.contains("Why")).collect();
+    assert_eq!(
+        whys,
+        [
+            "   Why: essential, Pixodrome cannot work without it",
+            "   Why: needed by cuda, which you added",
+            "   Why: you added it",
+            "   Why not: incompatible with driver, retained above",
+            "   Why not: you refused it",
+        ]
+    );
+}
+
+#[test]
+fn explains_the_choices_that_it_cannot_follow() {
+    for (choices, code, explanation) in [
+        (
+            &["--add", "driver", "--add", "entry"][..],
+            Exit::IncompatibleChoices,
+            "driver and entry are incompatible",
+        ),
+        (
+            &["--add", "cuda", "--add", "entry"],
+            Exit::IncompatibleChoices,
+            "entry and driver (needed by cuda) are incompatible",
+        ),
+        (
+            &["--add", "cuda", "--refuse", "driver"],
+            Exit::IncompatibleChoices,
+            "cuda needs driver, which you refused",
+        ),
+        (
+            &["--add", "cuda", "--refuse", "cuda"],
+            Exit::IncompatibleChoices,
+            "cuda is both added and refused",
+        ),
+        (
+            &["--refuse", "update"],
+            Exit::WrongUsage,
+            "update cannot be refused: it is essential, the other modifications depend on it",
+        ),
+        (
+            &["--add", "typo"],
+            Exit::WrongUsage,
+            "the catalogue has no modification \"typo\"",
+        ),
+    ] {
+        let machine = FakeMachine::fedora("45", "GNOME").file(INSTALLED, CHOICES_CATALOGUE);
+        let (exit, output, errors) = command(&[&["plan"], choices].concat(), &machine);
+        assert_eq!(exit, code, "{choices:?}");
+        assert_eq!(output, "");
+        assert_eq!(
+            errors,
+            format!("No plan for these choices: {explanation}.\n")
+        );
+    }
+}
+
 #[test]
 fn shows_all_the_errors_of_an_inconsistent_catalogue_and_no_plan() {
     let source = SMALL_CATALOGUE
@@ -245,6 +356,8 @@ fn explains_its_usage() {
         &["apply"],
         &["plan", "--wrong"],
         &["plan", "--catalogue"],
+        &["plan", "--add"],
+        &["plan", "--refuse"],
     ] {
         let (exit, _, errors) = command(arguments, &FakeMachine::default());
         assert_eq!(exit, Exit::WrongUsage);
@@ -261,9 +374,10 @@ fn exit_codes_are_stable() {
         Exit::Success,
         Exit::WrongUsage,
         Exit::UnsupportedMachine,
+        Exit::IncompatibleChoices,
         Exit::InvalidCatalogue,
     ];
-    assert_eq!(codes.map(|exit| exit as u8), [0, 2, 3, 5]);
+    assert_eq!(codes.map(|exit| exit as u8), [0, 2, 3, 4, 5]);
 }
 
 #[test]

@@ -5,7 +5,9 @@ mod fake_machine;
 use std::io::ErrorKind;
 
 use fake_machine::FakeMachine;
-use pixodrome_engine::{Answer, Detection, Warning, analyse, compute_plan, load_catalogue};
+use pixodrome_engine::{
+    Answer, Choices, Detection, Warning, analyse, compute_plan, load_catalogue,
+};
 
 type Pci = (&'static str, &'static str, &'static str);
 
@@ -152,7 +154,7 @@ fn warns_about_an_nvidia_card_too_old_for_every_driver() {
         (&[RADEON_RX_7900], &[]),
     ] {
         let analysis = analyse(&machine(cards)).unwrap();
-        let plan = compute_plan(&catalogue, &analysis);
+        let plan = compute_plan(&catalogue, &analysis, &Choices::default()).unwrap();
         assert_eq!(plan.warnings, expected, "{cards:?}");
         if cards.contains(&GTX_780) {
             let mut ids = plan.retained.iter().map(|r| r.modification.id.as_str());

@@ -5,7 +5,9 @@ mod fake_machine;
 use std::io::ErrorKind;
 
 use fake_machine::FakeMachine;
-use pixodrome_engine::{Answer, Detection, ExcludedReason, analyse, compute_plan, load_catalogue};
+use pixodrome_engine::{
+    Answer, Choices, Detection, ExcludedReason, analyse, compute_plan, load_catalogue,
+};
 
 fn answer(machine: &FakeMachine, detection: Detection) -> Answer {
     analyse(machine).unwrap().detection(detection)
@@ -342,7 +344,7 @@ const CATALOGUE: &str = include_str!("../../../modifications.toml");
 /// retained.
 fn why_not(machine: &FakeMachine, id: &str) -> Option<ExcludedReason> {
     let catalogue = load_catalogue(CATALOGUE).unwrap();
-    let plan = compute_plan(&catalogue, &analyse(machine).unwrap());
+    let plan = compute_plan(&catalogue, &analyse(machine).unwrap(), &Choices::default()).unwrap();
     let excluded = plan.excluded.iter().find(|e| e.modification.id == id);
     let retained = plan.retained.iter().any(|r| r.modification.id == id);
     assert!(retained != excluded.is_some(), "{id}");
