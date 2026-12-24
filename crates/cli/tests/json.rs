@@ -288,7 +288,7 @@ modification = [
     { id = "high", mode = "optional", title = "", windows = "", commands = "", requires = ["none"], typo = 1 },
     { id = "high", mode = "wrong", windows = "", commands = "", default = true, default_when = [] },
     { id = "last", mode = "auto", title = "", windows = "", commands = "", default = true },
-    { id = "base", mode = "essential", title = "", windows = "", commands = "", requires = ["last"] },
+    { id = "base", mode = "essential", title = "", windows = "", commands = "", requires = ["last"], prefers = ["last"] },
 ]
 leftover = [
     { id = "low", title = "", explanation = "", check = "", windows = "" },
@@ -326,6 +326,7 @@ leftover = [
                 { "modification": "high", "code": "missing-field", "field": "title" },
                 { "modification": "last", "code": "misplaced-default" },
                 { "modification": "base", "code": "essential-needs-refusable", "field": "requires", "id": "last" },
+                { "modification": "base", "code": "not-an-alternative", "id": "last" },
                 { "modification": "low", "code": "prerequisite-below", "field": "requires", "id": "high" },
                 { "modification": "low", "code": "one-sided-conflict", "id": "high" },
                 { "modification": "high", "code": "unknown-reference", "field": "requires", "id": "none" },

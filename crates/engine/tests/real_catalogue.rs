@@ -465,6 +465,78 @@ fn performance_replaces_the_driver_of_rpm_fusion_and_keeps_its_enrolled_key() {
 }
 
 #[test]
+fn performance_keeps_the_enrolled_key_once_applied() {
+    let catalogue = catalogue();
+    let list = unknown_mok();
+    let (key, mok) = ("secure-boot-key", "secure-boot-mok");
+    for (card, suffix) in [(RTX_5090, ""), (GTX_1070, "-580xx")] {
+        let driver = format!("nvidia-driver{suffix}");
+        let driver = driver.as_str();
+        let check = format!("rpm -q akmod-nvidia{suffix} nvidia-driver{suffix}");
+        let enrolled = || {
+            let machine = machine(card, V3_FLAGS, true).secure_boot(true, Some(&list));
+            with_rpm_fusion_answer(&catalogue, machine, 1)
+        };
+        let keys = |plan: &Plan| -> Vec<String> {
+            let ids = delicate(plan).into_iter();
+            ids.filter(|id| id.starts_with("secure-boot")).collect()
+        };
+
+        // The user switches, then comes back once it is done.
+        let before = with_rpm_fusion(&catalogue, enrolled());
+        let first = plan_with(&catalogue, &before, &[driver], &[]);
+        assert_eq!(keys(&first), [mok]);
+        let after = enrolled().command(&check, 0, "");
+        let next = plan_with(&catalogue, &after, &[], &[]);
+        assert_eq!(keys(&next), [mok]);
+        assert_eq!(
+            *retained_reason(&next, driver),
+            RetainedReason::AlreadyApplied
+        );
+        // Not a word of RPM Fusion.
+        let modifications = vec![driver.to_owned()];
+        assert_eq!(
+            *retained_reason(&next, mok),
+            RetainedReason::NeededBy { modifications }
+        );
+        assert!(next.leftovers.is_empty());
+        assert_eq!(next.warnings, []);
+        // These remain impossible with this key.
+        for id in ["eac-boot-entry", &format!("nvidia-signed{suffix}")] {
+            let detections = vec![Detection::UnknownMok];
+            assert_eq!(*reason(&next, id), ExcludedReason::RuledOut { detections });
+        }
+
+        for (added, refused, expected) in [
+            (&[driver][..], &[][..], mok),
+            (&[key], &[], key),
+            (&[driver, key], &[], key),
+            (&[], &[mok], key),
+            (&[], &[key], mok),
+        ] {
+            let plan = plan_with(&catalogue, &after, added, refused);
+            assert_eq!(keys(&plan), [expected], "{added:?}, {refused:?}");
+            assert!(delicate(&plan).contains(&driver.to_owned()));
+        }
+
+        // In every other case, the choice of the key does not change.
+        let unanswered = enrolled().failing_command(&check, ErrorKind::TimedOut);
+        for machine in [enrolled(), unanswered] {
+            assert_eq!(keys(&plan_with(&catalogue, &machine, &[], &[])), [key]);
+            assert_eq!(
+                keys(&plan_with(&catalogue, &machine, &[driver], &[])),
+                [key]
+            );
+        }
+        let without_mok = after.secure_boot(true, None);
+        assert_eq!(keys(&plan_with(&catalogue, &without_mok, &[], &[])), [key]);
+        let without_secure_boot = without_mok.secure_boot(false, Some(&list));
+        let plan = plan_with(&catalogue, &without_secure_boot, &[], &[]);
+        assert_eq!(keys(&plan), [""; 0]);
+    }
+}
+
+#[test]
 fn warns_that_protected_games_cannot_replace_the_driver_of_rpm_fusion_yet() {
     let catalogue = catalogue();
     for (card, signed) in [
@@ -735,6 +807,16 @@ impl Simulated {
             .filter(|(leftover, _)| !self.is_replaced_on_request(plan, leftover))
             .map(|(leftover, _)| leftover.clone())
             .collect()
+    }
+
+    /// Whether the plan retains a driver for which the unknown key already signs.
+    fn keeps_the_enrolled_key(&self, plan: &Plan) -> bool {
+        let mut retained = plan.retained.iter().map(|r| r.modification.id.as_str());
+        self.facts["unknown-mok"] == Some(true)
+            && self.facts["secure-boot"] == Some(true)
+            && retained.any(|id| {
+                ["nvidia-driver", "nvidia-driver-580xx"].contains(&id) && self.applied.contains(id)
+            })
     }
 
     fn is_certain(&self, leftover: &str) -> bool {
@@ -1044,7 +1126,9 @@ fn violations(
             fields.iter().any(|field| other.list(field).contains(&id))
         };
         if one.only_on_request() {
-            let asked = added(id) || !choices.added.is_empty() && retained.iter().any(|o| needs(o));
+            let kept = id == "secure-boot-mok" && simulated.keeps_the_enrolled_key(plan);
+            let asked =
+                kept || added(id) || !choices.added.is_empty() && retained.iter().any(|o| needs(o));
             check(asked, id, "retained although nobody asked for it");
         }
         if one.flag("on_demand") {
@@ -1306,10 +1390,12 @@ fn violations(
         check(!told, RPM_FUSION, "the free driver is announced");
     }
 
-    // The enrolled key is kept for a driver that replaces this one, and only
-    // then, unless the user decides otherwise.
+    // The enrolled key is kept for a driver that replaces this one or that is
+    // already applied, and only then, unless the user decides otherwise.
     let [key, mok] = ["secure-boot-key", "secure-boot-mok"];
-    let is_kept = simulated.is_certain(RPM_FUSION) && simulated.facts["unknown-mok"] == Some(true);
+    let applied = simulated.keeps_the_enrolled_key(plan);
+    let replaced = simulated.is_certain(RPM_FUSION) && simulated.facts["unknown-mok"] == Some(true);
+    let is_kept = applied || replaced;
     if is_retained(mok) && !added(mok) {
         check(
             is_kept || refused(key),
@@ -1325,7 +1411,7 @@ fn violations(
         let needed = refused(mok) || retained.iter().any(|one| only_this_key(one));
         let driver = retained
             .iter()
-            .any(|one| takes(one, mok) && !is_applied(one));
+            .any(|one| takes(one, mok) && (applied || !is_applied(one)));
         check(
             needed || !driver,
             key,

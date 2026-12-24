@@ -131,6 +131,11 @@ pub struct Modification {
     pub requires_any: Vec<String>,
     /// With Secure Boot, at least one of these must be applied before.
     pub requires_if_secure_boot: Vec<String>,
+    /// Those of its alternative prerequisites to take first once it is applied,
+    /// even if they are only retained on request. The user can add another one.
+    pub prefers: Vec<String>,
+    /// Detections that are all necessary for this preference.
+    pub prefers_when: Vec<Detection>,
     /// Modifications that cannot be applied with it.
     pub conflicts: Vec<String>,
     pub title: String,
@@ -230,6 +235,10 @@ pub enum Rule {
         field: String,
         id: String,
     },
+    /// A modification prefers what is not one of its alternative prerequisites.
+    NotAnAlternative {
+        id: String,
+    },
     /// The other modification does not declare the conflict.
     OneSidedConflict {
         id: String,
@@ -298,6 +307,11 @@ impl fmt::Display for Rule {
             Self::EssentialNeedsRefusable { field, id } => write!(
                 f,
                 "`{field}` names `{id}`, which is not essential: refusing it would drop this one"
+            ),
+            Self::NotAnAlternative { id } => write!(
+                f,
+                "`prefers` names `{id}`, which is neither in `requires_any` nor in \
+                 `requires_if_secure_boot`"
             ),
             Self::OneSidedConflict { id } => {
                 write!(
@@ -415,6 +429,8 @@ fn read_modification(index: usize, table: Table, violations: &mut Vec<Violation>
         requires: fields.list("requires"),
         requires_any: fields.list("requires_any"),
         requires_if_secure_boot: fields.list("requires_if_secure_boot"),
+        prefers: fields.list("prefers"),
+        prefers_when: fields.list("prefers_when"),
         conflicts: fields.list("conflicts"),
         title: fields.required("title").unwrap_or_default(),
         windows: fields.required("windows").unwrap_or_default(),
@@ -603,6 +619,13 @@ fn check_references(modifications: &[Modification], violations: &mut Vec<Violati
                 } else {
                     Rule::UnknownReference { field, id }
                 });
+            }
+        }
+        let mut alternatives = modification.requires_any.clone();
+        alternatives.extend(modification.requires_if_secure_boot.clone());
+        for id in &modification.prefers {
+            if !alternatives.contains(id) {
+                refuse(Rule::NotAnAlternative { id: id.clone() });
             }
         }
         for id in &modification.conflicts {

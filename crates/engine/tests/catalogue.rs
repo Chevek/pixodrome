@@ -264,6 +264,31 @@ fn an_essential_modification_only_requires_essential_ones() {
     }
 }
 
+#[test]
+fn a_modification_only_prefers_one_of_its_alternative_prerequisites() {
+    let source = |fields: &str| {
+        catalogue(&[
+            ("key", "auto", ""),
+            ("mok", "auto", ""),
+            ("other", "auto", ""),
+            ("driver", "auto", fields),
+        ])
+    };
+    for field in ["requires_any", "requires_if_secure_boot"] {
+        let prefers = |id: &str| {
+            let when = "prefers_when = [\"unknown-mok\"]";
+            source(&format!(
+                "{field} = [\"key\", \"mok\"]\nprefers = [\"{id}\"]\n{when}"
+            ))
+        };
+        assert_eq!(violations(&prefers("mok")), []);
+        for id in ["other", "nothing"] {
+            let rule = Rule::NotAnAlternative { id: id.into() };
+            assert_eq!(violations(&prefers(id)), [of("driver", rule)]);
+        }
+    }
+}
+
 /// A leftover with these fields, after a modification named `steam`.
 fn with_leftovers(leftovers: &[&str]) -> String {
     let mut source = catalogue(&[("steam", "auto", "")]);

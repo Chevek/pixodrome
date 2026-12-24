@@ -1,4 +1,6 @@
-use crate::resolution::{Resolution, Selection, Takeover, is_applied, is_preferred};
+use crate::resolution::{
+    Resolution, Selection, Takeover, is_applied, is_preferred, is_preselected,
+};
 use crate::states::Presence;
 use crate::suitability::is_relevant;
 use crate::{
@@ -121,7 +123,7 @@ pub enum RetainedReason {
     RequiredBy {
         choice: String,
     },
-    /// Applied on demand, for these retained modifications.
+    /// Applied for these retained modifications, and not by itself.
     NeededBy {
         modifications: Vec<String>,
     },
@@ -310,9 +312,11 @@ pub fn compute_plan<'a>(
                         choice: choice.into(),
                     }
                 }
-                _ if modification.on_demand => RetainedReason::NeededBy {
-                    modifications: resolution.dependents(modification, &selection),
-                },
+                _ if modification.on_demand || only_as_a_prerequisite(modification) => {
+                    RetainedReason::NeededBy {
+                        modifications: resolution.dependents(modification, &selection),
+                    }
+                }
                 _ => preselection_reason(modification, analysis),
             },
             state: analysis.state(modification),
@@ -514,6 +518,12 @@ fn check_choices(catalogue: &Catalogue, choices: &Choices) -> Result<(), ChoiceE
         }
     }
     Ok(())
+}
+
+/// Whether nothing but a modification that prefers it retains it without being
+/// asked.
+fn only_as_a_prerequisite(modification: &Modification) -> bool {
+    !is_preselected(modification) && modification.choice.is_none()
 }
 
 /// Why it is retained without being asked for.

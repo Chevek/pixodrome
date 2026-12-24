@@ -313,7 +313,7 @@ impl<'a, 'i> Resolution<'a, 'i> {
             let mut modifications = self.catalogue.modifications.iter();
             let prerequisite = modifications.find(|m| m.id == *id)?;
             let automatic = is_preselected(prerequisite) && prerequisite.choice.is_none();
-            automatic
+            (automatic || self.is_preferred_by(modification, id))
                 .then(|| self.select_by_itself(selection, prerequisite, refused))
                 .flatten()
         };
@@ -322,7 +322,13 @@ impl<'a, 'i> Resolution<'a, 'i> {
             extended = select_prerequisite(&extended, id)?;
         }
         while let Some(candidates) = unmet_alternatives(modification, self.analysis, &extended) {
-            extended = candidates.iter().find_map(|id| {
+            let mut candidates = Vec::from_iter(candidates);
+            // What is on demand is not selected yet, even if the user added it.
+            candidates.sort_by_key(|id| {
+                let added = self.choices.added.contains(id);
+                (!added, !self.is_preferred_by(modification, id))
+            });
+            extended = candidates.into_iter().find_map(|id| {
                 select_prerequisite(&extended, id).filter(|s| !s.has_rival_of(modification))
             })?;
         }
@@ -404,12 +410,24 @@ impl<'a, 'i> Resolution<'a, 'i> {
     /// Whether a leftover makes it the first of alternative prerequisites. As
     /// above, never on a guess.
     fn is_preferred_by_a_leftover(&self, modification: &Modification) -> bool {
-        let detected = |detection: &Detection| self.analysis.detection(*detection) == Answer::Yes;
         self.catalogue.leftovers.iter().any(|leftover| {
             leftover.prefers.contains(&modification.id)
                 && self.is_found(leftover)
-                && leftover.prefers_when.iter().all(detected)
+                && self.are_detected(&leftover.prefers_when)
         })
+    }
+
+    /// Whether a modification that is applied takes this one first among its
+    /// alternative prerequisites. Never on a guess either.
+    fn is_preferred_by(&self, dependent: &Modification, id: &String) -> bool {
+        dependent.prefers.contains(id)
+            && is_applied(&self.analysis.state(dependent))
+            && self.are_detected(&dependent.prefers_when)
+    }
+
+    fn are_detected(&self, detections: &[Detection]) -> bool {
+        let mut detections = detections.iter();
+        detections.all(|detection| self.analysis.detection(*detection) == Answer::Yes)
     }
 
     fn is_found(&self, leftover: &Leftover) -> bool {
@@ -649,7 +667,7 @@ impl<'a, 'i> Resolution<'a, 'i> {
     }
 }
 
-fn is_preselected(modification: &Modification) -> bool {
+pub(crate) fn is_preselected(modification: &Modification) -> bool {
     modification.mode != Mode::Optional || modification.default
 }
 

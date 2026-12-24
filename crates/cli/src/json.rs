@@ -170,6 +170,7 @@ fn violation(violation: &Violation) -> Value {
         Rule::EssentialNeedsRefusable { field, id } => {
             json!({ "code": "essential-needs-refusable", "field": field, "id": id })
         }
+        Rule::NotAnAlternative { id } => json!({ "code": "not-an-alternative", "id": id }),
         Rule::OneSidedConflict { id } => json!({ "code": "one-sided-conflict", "id": id }),
         Rule::MissingDefault => json!({ "code": "missing-default" }),
         Rule::MisplacedDefault => json!({ "code": "misplaced-default" }),
@@ -270,6 +271,8 @@ fn modification(modification: &Modification, reason: Value, state: Value, to_run
         when: _,
         when_any: _,
         when_none: _,
+        prefers: _,
+        prefers_when: _,
         check: _,
         check_needs_root: _,
         check_reports_updates: _,

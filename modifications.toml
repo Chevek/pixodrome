@@ -9,6 +9,10 @@
 # requires     modifications à appliquer avant ; requires_any : au moins une ;
 #              une indispensable ne peut dépendre que d'indispensables
 # requires_if_secure_boot  si Secure Boot est actif, au moins une de celles-ci
+# prefers      une fois cette modification appliquée, celles à retenir d'abord
+#              parmi requires_any et requires_if_secure_boot, même si elles ne
+#              viennent que sur demande ; un choix explicite l'emporte
+# prefers_when détections toutes nécessaires à cette préférence
 # conflicts    modifications incompatibles
 # choice       groupe dont une seule modification peut être retenue
 # default_when détections qui rendent ce choix prioritaire dans son groupe
@@ -237,6 +241,8 @@ mokutil --test-key /etc/pki/akmods/certs/public_key.der | grep -q 'already enrol
 # est refermé pour ne pas mélanger les deux pilotes à la mise à jour suivante.
 # Le module doit avoir la version du pilote : l'ancien répond aussi à modinfo. Le
 # nouveau répond avant la fin de sa propre installation : akmods doit avoir fini.
+# prefers : une fois ce pilote en place, la clé inconnue est sans doute celle
+# d'akmods, qui signe déjà le module. La garder évite le Setup Mode (docs/adr/0006).
 [[modification]]
 id = "nvidia-driver"
 mode = "optional"
@@ -246,6 +252,8 @@ category = "graphics"
 when = ["gpu-nvidia-current"]
 requires = ["terra"]
 requires_if_secure_boot = ["secure-boot-key", "secure-boot-mok"]
+prefers = ["secure-boot-mok"]
+prefers_when = ["unknown-mok"]
 conflicts = ["eac-boot-entry"]
 title = "NVIDIA Driver: Performance"
 notice = "Works with the CachyOS kernel. Games that use Easy Anti-Cheat v2 refuse to start."
@@ -273,6 +281,8 @@ category = "graphics"
 when = ["gpu-nvidia-580xx"]
 requires = ["terra"]
 requires_if_secure_boot = ["secure-boot-key", "secure-boot-mok"]
+prefers = ["secure-boot-mok"]
+prefers_when = ["unknown-mok"]
 conflicts = ["eac-boot-entry"]
 title = "NVIDIA Driver for GTX 800, 900 and 10 Series: Performance"
 notice = "Works with the CachyOS kernel. Games that use Easy Anti-Cheat v2 refuse to start."
