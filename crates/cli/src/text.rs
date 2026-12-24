@@ -1,0 +1,187 @@
+//! Puts the plan and its reason codes into English sentences.
+
+use std::io::{self, Write};
+
+use pixodrome_engine::{
+    Analysis, Desktop, Detection, ExcludedReason, Mode, Modification, Plan, Refusal, RetainedReason,
+};
+
+pub fn write_plan(
+    output: &mut dyn Write,
+    analysis: &Analysis,
+    plan: &Plan,
+    commands: bool,
+) -> io::Result<()> {
+    writeln!(
+        output,
+        "Pixodrome plan for Fedora {} with {}",
+        analysis.fedora,
+        desktop(analysis.desktop)
+    )?;
+    writeln!(
+        output,
+        "This only shows what would be done: nothing is changed on the system."
+    )?;
+
+    let count = plan.retained.len();
+    writeln!(output, "\nWould be applied, in this order ({count}):")?;
+    for (index, retained) in plan.retained.iter().enumerate() {
+        let why = format!("Why: {}", retained_reason(retained.reason));
+        let bullet = format!("{}.", index + 1);
+        write_modification(output, &bullet, retained.modification, &why, commands)?;
+    }
+
+    writeln!(output, "\nWould not be applied ({}):", plan.excluded.len())?;
+    for excluded in &plan.excluded {
+        let why = format!("Why not: {}", excluded_reason(&excluded.reason));
+        write_modification(output, "- ", excluded.modification, &why, commands)?;
+    }
+
+    if !commands {
+        writeln!(output, "\nAdd --commands to see the exact commands.")?;
+    }
+    Ok(())
+}
+
+fn write_modification(
+    output: &mut dyn Write,
+    bullet: &str,
+    modification: &Modification,
+    why: &str,
+    commands: bool,
+) -> io::Result<()> {
+    writeln!(output, "\n{bullet} {}", modification.title)?;
+    writeln!(
+        output,
+        "   {}, {}",
+        modification.id,
+        mode(modification.mode)
+    )?;
+    writeln!(output, "   On Windows: {}", modification.windows)?;
+    writeln!(output, "   {why}")?;
+    if !modification.requires.is_empty() {
+        writeln!(output, "   After: {}", modification.requires.join(", "))?;
+    }
+    if !modification.requires_any.is_empty() {
+        let candidates = modification.requires_any.join(", ");
+        writeln!(output, "   After one of: {candidates}")?;
+    }
+    if let Some(notice) = &modification.notice {
+        writeln!(output, "   Warning: {notice}")?;
+    }
+    if modification.guided {
+        writeln!(
+            output,
+            "   Guided step: this one will need an action from you"
+        )?;
+    }
+    if commands {
+        write_commands(output, "as root", &modification.commands)?;
+        if let Some(user_commands) = &modification.user_commands {
+            write_commands(output, "in your session", user_commands)?;
+        }
+    }
+    Ok(())
+}
+
+fn write_commands(output: &mut dyn Write, place: &str, commands: &str) -> io::Result<()> {
+    writeln!(output, "   Commands run {place}:")?;
+    for line in commands.lines() {
+        writeln!(output, "       {line}")?;
+    }
+    Ok(())
+}
+
+pub fn refusal(refusal: &Refusal) -> String {
+    match refusal {
+        Refusal::NotFedora { found } => {
+            let found = quoted_or(found, "this system");
+            format!("{found} is not supported: Pixodrome needs Fedora 44 or 45")
+        }
+        Refusal::FedoraAtomic => {
+            "Fedora Atomic is not supported: its system files cannot be changed with DNF".into()
+        }
+        Refusal::UnsupportedVersion { found } => {
+            let found = quoted_or(found, "of an unknown version");
+            format!("Fedora {found} is not supported: Pixodrome needs Fedora 44 or 45")
+        }
+        Refusal::UnsupportedDesktop { found: Some(found) } => {
+            format!("the {found:?} desktop is not supported: Pixodrome needs GNOME or KDE Plasma")
+        }
+        Refusal::UnsupportedDesktop { found: None } => {
+            "no desktop was found: run this command in a GNOME or KDE Plasma session".into()
+        }
+        Refusal::Unreadable { path } => {
+            format!("{path} cannot be read, so the system cannot be identified")
+        }
+    }
+}
+
+fn quoted_or(found: &Option<String>, unknown: &str) -> String {
+    match found {
+        Some(found) => format!("{found:?}"),
+        None => unknown.into(),
+    }
+}
+
+fn retained_reason(reason: RetainedReason) -> String {
+    match reason {
+        RetainedReason::Essential => "other modifications depend on it".into(),
+        RetainedReason::UsefulToEveryone => "useful on every machine".into(),
+        RetainedReason::MadeForDesktop(d) => format!("made for your desktop, {}", desktop(d)),
+        RetainedReason::SelectedByDefault => "optional, selected at first".into(),
+    }
+}
+
+fn excluded_reason(reason: &ExcludedReason) -> String {
+    match reason {
+        ExcludedReason::OtherDesktop { desktops } => {
+            let names: Vec<_> = desktops.iter().copied().map(desktop).collect();
+            format!("made for another desktop: {}", names.join(", "))
+        }
+        ExcludedReason::Undetermined { detections } => {
+            let names: Vec<_> = detections.iter().copied().map(detection).collect();
+            format!("Pixodrome could not determine: {}", names.join(", "))
+        }
+        ExcludedReason::NotSelected => "optional, not selected at first".into(),
+        ExcludedReason::MissingPrerequisites { missing } => {
+            format!("it needs {}, not applied", missing.join(", "))
+        }
+        ExcludedReason::NoAlternativePrerequisite { candidates } => {
+            format!("it needs one of {}, none applied", candidates.join(", "))
+        }
+    }
+}
+
+fn mode(mode: Mode) -> &'static str {
+    match mode {
+        Mode::Essential => "essential",
+        Mode::Auto => "automatic",
+        Mode::Optional => "optional",
+    }
+}
+
+fn desktop(desktop: Desktop) -> &'static str {
+    match desktop {
+        Desktop::Gnome => "GNOME",
+        Desktop::Kde => "KDE Plasma",
+    }
+}
+
+fn detection(detection: Detection) -> &'static str {
+    match detection {
+        Detection::GpuAmd => "AMD graphics card",
+        Detection::GpuIntelRecent => "recent Intel graphics card",
+        Detection::GpuNvidiaCurrent => "NVIDIA graphics card of the current driver series",
+        Detection::GpuNvidia580xx => "NVIDIA graphics card of the 580 driver series",
+        Detection::CpuV3 => "x86-64-v3 processor",
+        Detection::CpuV2Only => "x86-64-v2 processor without v3",
+        Detection::Uefi => "UEFI firmware",
+        Detection::SecureBoot => "Secure Boot",
+        Detection::Tpm2 => "TPM 2.0",
+        Detection::Iommu => "IOMMU",
+        Detection::Btrfs => "Btrfs root file system",
+        Detection::UnknownMok => "unknown MOK key",
+        Detection::NvidiaWithSecureBoot => "NVIDIA graphics card with Secure Boot",
+    }
+}

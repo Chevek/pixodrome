@@ -1,0 +1,221 @@
+//! What the plan retains, excludes and in which order, on simulated machines.
+
+mod fake_machine;
+
+use fake_machine::FakeMachine;
+use pixodrome_engine::{
+    Desktop, Detection, ExcludedReason, Mode, Plan, RetainedReason, analyse, compute_plan,
+    load_catalogue,
+};
+
+/// A small catalogue: each modification is its identifier, its mode and the
+/// fields that matter to the test.
+fn catalogue(modifications: &[(&str, &str, &str)]) -> String {
+    let mut source = String::from("format = 1\n");
+    for (id, mode, fields) in modifications {
+        source.push_str(&format!(
+            "[[modification]]\nid = \"{id}\"\nmode = \"{mode}\"\ntitle = \"\"\nwindows = \"\"\ncommands = \"\"\n{fields}\n"
+        ));
+    }
+    source
+}
+
+/// Computes the plan of a Fedora 45 machine with this desktop.
+fn with_plan(source: &str, desktop: &str, check: impl FnOnce(&Plan)) {
+    let analysis = analyse(&FakeMachine::fedora("45", desktop)).unwrap();
+    check(&compute_plan(&load_catalogue(source).unwrap(), &analysis));
+}
+
+fn retained<'a>(plan: &Plan<'a>) -> Vec<&'a str> {
+    let ids = plan.retained.iter().map(|r| r.modification.id.as_str());
+    ids.collect()
+}
+
+fn excluded<'a>(plan: &Plan<'a>) -> Vec<(&'a str, ExcludedReason)> {
+    let reasons = plan.excluded.iter();
+    reasons
+        .map(|e| (e.modification.id.as_str(), e.reason.clone()))
+        .collect()
+}
+
+#[test]
+fn retains_each_mode_with_its_reason() {
+    let catalogue = load_catalogue(
+        r#"
+        format = 1
+
+        [[modification]]
+        id = "repository"
+        mode = "essential"
+        title = "Repository"
+        windows = "Software sources"
+        commands = "dnf install repository"
+
+        [[modification]]
+        id = "overlay"
+        mode = "auto"
+        title = "Overlay"
+        windows = "RivaTuner"
+        commands = "dnf install overlay"
+
+        [[modification]]
+        id = "archives"
+        mode = "optional"
+        default = true
+        title = "Archives"
+        windows = "7-Zip"
+        commands = "dnf install 7zip"
+        "#,
+    )
+    .unwrap();
+    let analysis = analyse(&FakeMachine::fedora("45", "GNOME")).unwrap();
+
+    let plan = compute_plan(&catalogue, &analysis);
+
+    let retained: Vec<_> = plan
+        .retained
+        .iter()
+        .map(|r| (r.modification.id.as_str(), r.modification.mode, r.reason))
+        .collect();
+    assert_eq!(
+        retained,
+        [
+            ("repository", Mode::Essential, RetainedReason::Essential),
+            ("overlay", Mode::Auto, RetainedReason::UsefulToEveryone),
+            (
+                "archives",
+                Mode::Optional,
+                RetainedReason::SelectedByDefault
+            ),
+        ]
+    );
+}
+
+#[test]
+fn keeps_only_the_modifications_of_the_desktop() {
+    let source = catalogue(&[
+        ("gsconnect", "auto", "desktops = [\"gnome\"]"),
+        ("kde-connect", "auto", "desktops = [\"kde\"]"),
+    ]);
+    with_plan(&source, "GNOME", |plan| {
+        assert_eq!(retained(plan), ["gsconnect"]);
+        assert_eq!(
+            plan.retained[0].reason,
+            RetainedReason::MadeForDesktop(Desktop::Gnome)
+        );
+        let desktops = vec![Desktop::Kde];
+        assert_eq!(
+            excluded(plan),
+            [("kde-connect", ExcludedReason::OtherDesktop { desktops })]
+        );
+    });
+    with_plan(&source, "KDE", |plan| {
+        assert_eq!(retained(plan), ["kde-connect"]);
+        let desktops = vec![Desktop::Gnome];
+        assert_eq!(
+            excluded(plan),
+            [("gsconnect", ExcludedReason::OtherDesktop { desktops })]
+        );
+    });
+}
+
+#[test]
+fn excludes_an_optional_modification_that_is_not_selected_at_first() {
+    let source = catalogue(&[("steam", "optional", "default = false")]);
+    with_plan(&source, "GNOME", |plan| {
+        assert!(plan.retained.is_empty());
+        assert_eq!(excluded(plan), [("steam", ExcludedReason::NotSelected)]);
+    });
+}
+
+#[test]
+fn excludes_what_depends_on_an_undetermined_detection() {
+    for (fields, detections) in [
+        ("when = [\"btrfs\"]", vec![Detection::Btrfs]),
+        (
+            "when_any = [\"gpu-amd\", \"gpu-nvidia-current\"]",
+            vec![Detection::GpuAmd, Detection::GpuNvidiaCurrent],
+        ),
+        ("when_none = [\"unknown-mok\"]", vec![Detection::UnknownMok]),
+        (
+            "requires_if_secure_boot = [\"key\"]",
+            vec![Detection::SecureBoot],
+        ),
+        (
+            "when = [\"secure-boot\"]\nrequires_if_secure_boot = [\"key\"]",
+            vec![Detection::SecureBoot],
+        ),
+    ] {
+        with_plan(&catalogue(&[("some", "auto", fields)]), "KDE", |plan| {
+            assert!(plan.retained.is_empty(), "{fields}");
+            assert_eq!(
+                excluded(plan),
+                [("some", ExcludedReason::Undetermined { detections })]
+            );
+        });
+    }
+}
+
+#[test]
+fn orders_by_prerequisites_then_by_file() {
+    let source = catalogue(&[
+        ("app", "auto", "requires = [\"flathub\"]"),
+        ("fonts", "auto", ""),
+        ("flathub", "auto", "requires = [\"update\"]"),
+        ("update", "essential", ""),
+        ("overlay", "auto", ""),
+    ]);
+    with_plan(&source, "GNOME", |plan| {
+        assert_eq!(
+            retained(plan),
+            ["fonts", "update", "flathub", "app", "overlay"]
+        );
+    });
+}
+
+#[test]
+fn excludes_what_lacks_a_prerequisite() {
+    let source = catalogue(&[
+        ("driver", "auto", "when = [\"gpu-amd\"]"),
+        ("update", "essential", ""),
+        ("compute", "auto", "requires = [\"update\", \"driver\"]"),
+        ("tuning", "auto", "requires = [\"compute\"]"),
+    ]);
+    with_plan(&source, "GNOME", |plan| {
+        assert_eq!(retained(plan), ["update"]);
+        let missing = |id: &str| ExcludedReason::MissingPrerequisites {
+            missing: vec![id.into()],
+        };
+        assert_eq!(
+            excluded(plan)[1..],
+            [
+                ("compute", missing("driver")),
+                ("tuning", missing("compute"))
+            ]
+        );
+    });
+}
+
+#[test]
+fn needs_only_one_of_the_alternative_prerequisites() {
+    let settings = ("settings", "auto", "requires_any = [\"lto\", \"gcc\"]");
+    let lto = ("lto", "auto", "when = [\"gpu-amd\"]");
+
+    let source = catalogue(&[settings, lto, ("gcc", "auto", "")]);
+    with_plan(&source, "GNOME", |plan| {
+        assert_eq!(retained(plan), ["gcc", "settings"]);
+    });
+
+    let source = catalogue(&[settings, lto, ("gcc", "optional", "default = false")]);
+    with_plan(&source, "GNOME", |plan| {
+        assert!(plan.retained.is_empty());
+        let candidates = vec!["lto".into(), "gcc".into()];
+        assert_eq!(
+            excluded(plan)[0],
+            (
+                "settings",
+                ExcludedReason::NoAlternativePrerequisite { candidates }
+            )
+        );
+    });
+}

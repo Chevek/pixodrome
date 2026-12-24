@@ -1,0 +1,232 @@
+//! What the command prints and returns, on simulated machines.
+
+#[path = "../../engine/tests/fake_machine/mod.rs"]
+mod fake_machine;
+
+use std::io::ErrorKind;
+
+use fake_machine::FakeMachine;
+use pixodrome_cli::{Exit, run};
+
+const INSTALLED: &str = "/usr/share/pixodrome/modifications.toml";
+const REAL_CATALOGUE: &str = include_str!("../../../modifications.toml");
+
+/// The exit code, the standard output and the error output.
+fn command(arguments: &[&str], machine: &FakeMachine) -> (Exit, String, String) {
+    let arguments: Vec<_> = arguments.iter().map(|a| a.to_string()).collect();
+    let (mut output, mut errors) = (Vec::new(), Vec::new());
+    let exit = run(&arguments, machine, &mut output, &mut errors).unwrap();
+    let text = |bytes| String::from_utf8(bytes).unwrap();
+    (exit, text(output), text(errors))
+}
+
+const SMALL_CATALOGUE: &str = r#"
+format = 1
+
+[[modification]]
+id = "key"
+mode = "essential"
+guided = true
+title = "Personal Key"
+notice = "Have your recovery keys at hand."
+windows = "Driver signature enforcement"
+commands = '''
+dnf install -y sbctl
+sbctl create-keys
+'''
+
+[[modification]]
+id = "phone"
+mode = "auto"
+desktops = ["gnome"]
+requires = ["key"]
+title = "Phone Integration"
+windows = "Phone Link"
+commands = '''
+dnf install -y gsconnect
+'''
+user_commands = '''
+gnome-extensions enable gsconnect
+'''
+
+[[modification]]
+id = "snapshots"
+mode = "optional"
+default = true
+when = ["btrfs"]
+title = "Snapshots"
+notice = "Needs free space."
+windows = "System Restore"
+commands = '''
+dnf install -y btrfs-assistant
+'''
+"#;
+
+#[test]
+fn shows_everything_needed_to_understand_the_plan() {
+    let machine = FakeMachine::fedora("45", "GNOME").file(INSTALLED, SMALL_CATALOGUE);
+
+    let (exit, output, errors) = command(&["plan"], &machine);
+
+    assert_eq!(exit, Exit::PlanShown);
+    assert_eq!(errors, "");
+    assert_eq!(
+        output,
+        "\
+Pixodrome plan for Fedora 45 with GNOME
+This only shows what would be done: nothing is changed on the system.
+
+Would be applied, in this order (2):
+
+1. Personal Key
+   key, essential
+   On Windows: Driver signature enforcement
+   Why: other modifications depend on it
+   Warning: Have your recovery keys at hand.
+   Guided step: this one will need an action from you
+
+2. Phone Integration
+   phone, automatic
+   On Windows: Phone Link
+   Why: made for your desktop, GNOME
+   After: key
+
+Would not be applied (1):
+
+-  Snapshots
+   snapshots, optional
+   On Windows: System Restore
+   Why not: Pixodrome could not determine: Btrfs root file system
+   Warning: Needs free space.
+
+Add --commands to see the exact commands.
+"
+    );
+}
+
+#[test]
+fn separates_the_commands_of_root_from_those_of_the_session() {
+    let machine = FakeMachine::fedora("45", "GNOME").file(INSTALLED, SMALL_CATALOGUE);
+
+    let (exit, output, _) = command(&["plan", "--commands"], &machine);
+
+    assert_eq!(exit, Exit::PlanShown);
+    assert!(
+        output.contains(
+            "\
+   After: key
+   Commands run as root:
+       dnf install -y gsconnect
+   Commands run in your session:
+       gnome-extensions enable gsconnect
+"
+        ),
+        "{output}"
+    );
+    assert!(output.contains(
+        "   Commands run as root:\n       dnf install -y sbctl\n       sbctl create-keys\n"
+    ));
+}
+
+#[test]
+fn reads_another_catalogue_on_request() {
+    let machine = FakeMachine::fedora("44", "KDE").file("mine.toml", SMALL_CATALOGUE);
+
+    let (exit, output, _) = command(&["plan", "--catalogue", "mine.toml"], &machine);
+
+    assert_eq!(exit, Exit::PlanShown);
+    assert!(output.contains("Why not: made for another desktop: GNOME\n"));
+}
+
+#[test]
+fn explains_each_refusal_with_the_exit_code_of_unsupported_machines() {
+    let fedora = || FakeMachine::fedora("45", "GNOME");
+    for (machine, explanation) in [
+        (
+            fedora().file("/run/ostree-booted", ""),
+            "Fedora Atomic is not supported",
+        ),
+        (
+            FakeMachine::fedora("43", "GNOME"),
+            "Fedora \"43\" is not supported: Pixodrome needs Fedora 44 or 45",
+        ),
+        (
+            FakeMachine::fedora("45", "XFCE"),
+            "the \"XFCE\" desktop is not supported: Pixodrome needs GNOME or KDE Plasma",
+        ),
+    ] {
+        let machine = machine.file(INSTALLED, SMALL_CATALOGUE);
+        let (exit, output, errors) = command(&["plan"], &machine);
+        assert_eq!(exit, Exit::UnsupportedMachine);
+        assert_eq!(output, "");
+        assert!(errors.contains(explanation), "{errors}");
+    }
+}
+
+#[test]
+fn explains_a_missing_or_broken_catalogue() {
+    let machine = FakeMachine::fedora("45", "GNOME").unreadable(INSTALLED, ErrorKind::NotFound);
+    let (exit, _, errors) = command(&["plan"], &machine);
+    assert_eq!(exit, Exit::InvalidCatalogue);
+    assert!(errors.contains(INSTALLED), "{errors}");
+
+    let machine = FakeMachine::fedora("45", "GNOME").file(INSTALLED, "format = ");
+    let (exit, _, errors) = command(&["plan"], &machine);
+    assert_eq!(exit, Exit::InvalidCatalogue);
+    assert!(errors.contains("line 1"), "{errors}");
+}
+
+#[test]
+fn explains_its_usage() {
+    for arguments in [
+        &[][..],
+        &["apply"],
+        &["plan", "--wrong"],
+        &["plan", "--catalogue"],
+    ] {
+        let (exit, _, errors) = command(arguments, &FakeMachine::default());
+        assert_eq!(exit, Exit::WrongUsage);
+        assert!(errors.contains("Usage:"), "{errors}");
+    }
+    let (exit, output, _) = command(&["--help"], &FakeMachine::default());
+    assert_eq!(exit, Exit::PlanShown);
+    assert!(output.contains("Usage:"));
+}
+
+#[test]
+fn exit_codes_are_stable() {
+    let codes = [
+        Exit::PlanShown,
+        Exit::WrongUsage,
+        Exit::UnsupportedMachine,
+        Exit::InvalidCatalogue,
+    ];
+    assert_eq!(codes.map(|exit| exit as u8), [0, 2, 3, 5]);
+}
+
+#[test]
+fn shows_the_real_catalogue_without_mixing_the_desktops() {
+    let gnome_only = ["gsconnect", "goverlay-theme", "gnome-tweaks"];
+    let kde_only = ["kde-connect"];
+    for (desktop, present, absent) in [
+        ("GNOME", &gnome_only[..], &kde_only[..]),
+        ("KDE", &kde_only[..], &gnome_only[..]),
+    ] {
+        let machine = FakeMachine::fedora("45", desktop).file(INSTALLED, REAL_CATALOGUE);
+        let (exit, output, _) = command(&["plan", "--commands"], &machine);
+        assert_eq!(exit, Exit::PlanShown);
+        let (applied, not_applied) = output.split_once("Would not be applied").unwrap();
+        let line = |id: &str| format!("\n   {id}, ");
+        for id in present {
+            assert!(applied.contains(&line(id)), "{id} with {desktop}");
+        }
+        for id in absent {
+            assert!(!applied.contains(&line(id)), "{id} with {desktop}");
+            assert!(not_applied.contains(&line(id)), "{id} with {desktop}");
+        }
+        // No detection is programmed yet: no driver and no kernel.
+        for id in ["amd-codecs", "nvidia-driver", "kernel-cachyos-default"] {
+            assert!(not_applied.contains(&line(id)), "{id}");
+        }
+    }
+}

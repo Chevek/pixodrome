@@ -1,0 +1,106 @@
+//! The Pixodrome command: it only displays the plan of the engine, in English.
+//! Every rule belongs to the engine.
+
+mod text;
+
+use std::io::{self, Write};
+
+use pixodrome_engine::{Machine, analyse, compute_plan, load_catalogue};
+
+const INSTALLED_CATALOGUE: &str = "/usr/share/pixodrome/modifications.toml";
+
+const USAGE: &str = "\
+Usage: pixodrome-cli plan [--commands] [--catalogue FILE]
+
+Shows what Pixodrome would do on this machine, and why. Changes nothing.
+
+  --commands        also show the exact commands
+  --catalogue FILE  read this catalogue instead of the installed one
+";
+
+/// The exit codes of the command. 1 is left to unexpected failures.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Exit {
+    PlanShown = 0,
+    WrongUsage = 2,
+    UnsupportedMachine = 3,
+    InvalidCatalogue = 5,
+}
+
+struct Options {
+    commands: bool,
+    catalogue: String,
+}
+
+/// Runs the command. Fails only if the output cannot be written.
+pub fn run(
+    arguments: &[String],
+    machine: &dyn Machine,
+    output: &mut dyn Write,
+    errors: &mut dyn Write,
+) -> io::Result<Exit> {
+    if arguments.iter().any(|a| a == "--help" || a == "-h") {
+        write!(output, "{USAGE}")?;
+        return Ok(Exit::PlanShown);
+    }
+    let options = match parse(arguments) {
+        Ok(options) => options,
+        Err(message) => {
+            write!(errors, "pixodrome-cli: {message}\n\n{USAGE}")?;
+            return Ok(Exit::WrongUsage);
+        }
+    };
+    let path = &options.catalogue;
+    let source = match machine.read_file(path) {
+        Ok(source) => source,
+        Err(error) => {
+            writeln!(errors, "Cannot read the catalogue {path}: {error}")?;
+            return Ok(Exit::InvalidCatalogue);
+        }
+    };
+    let catalogue = match load_catalogue(&source) {
+        Ok(catalogue) => catalogue,
+        Err(error) => {
+            writeln!(errors, "The catalogue {path} is invalid: {error}")?;
+            return Ok(Exit::InvalidCatalogue);
+        }
+    };
+    let analysis = match analyse(machine) {
+        Ok(analysis) => analysis,
+        Err(refusal) => {
+            writeln!(
+                errors,
+                "No plan for this machine: {}.",
+                text::refusal(&refusal)
+            )?;
+            return Ok(Exit::UnsupportedMachine);
+        }
+    };
+    let plan = compute_plan(&catalogue, &analysis);
+    text::write_plan(output, &analysis, &plan, options.commands)?;
+    Ok(Exit::PlanShown)
+}
+
+fn parse(arguments: &[String]) -> Result<Options, String> {
+    let mut arguments = arguments.iter();
+    match arguments.next().map(String::as_str) {
+        Some("plan") => {}
+        Some(other) => return Err(format!("unknown command {other:?}")),
+        None => return Err("a command is needed".into()),
+    }
+    let mut options = Options {
+        commands: false,
+        catalogue: INSTALLED_CATALOGUE.into(),
+    };
+    while let Some(argument) = arguments.next() {
+        match argument.as_str() {
+            "--commands" => options.commands = true,
+            "--catalogue" => {
+                let path = arguments.next().ok_or("--catalogue needs a file")?;
+                options.catalogue = path.clone();
+            }
+            other => return Err(format!("unknown option {other:?}")),
+        }
+    }
+    Ok(options)
+}
