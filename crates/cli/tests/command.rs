@@ -85,6 +85,7 @@ This only shows what would be done: nothing is changed on the system.
 Detected on this machine:
    AMD graphics card: undetermined
    recent Intel graphics card: undetermined
+   Intel graphics card with OpenCL support: undetermined
    NVIDIA graphics card of the current driver series: undetermined
    NVIDIA graphics card of the 580 driver series: undetermined
    NVIDIA graphics card too old for the drivers: undetermined

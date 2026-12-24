@@ -2,10 +2,13 @@
 
 mod fake_machine;
 
+use std::collections::{BTreeMap, BTreeSet};
+use std::io::ErrorKind;
+
 use fake_machine::FakeMachine;
 use pixodrome_engine::{
-    Analysis, Catalogue, Choices, ExcludedReason, Plan, RetainedReason, State, Warning, analyse,
-    compute_plan, load_catalogue,
+    Analysis, Answer, Catalogue, ChoiceError, Choices, Detection, ExcludedReason, Plan,
+    RetainedReason, State, Warning, analyse, compute_plan, load_catalogue,
 };
 
 const V2_FLAGS: &str = "cx16 lahf_lm pni popcnt sse4_1 sse4_2 ssse3";
@@ -264,7 +267,7 @@ fn never_changes_an_applied_driver_by_itself() {
         (delicate(&plan), applied, plan.warnings)
     };
     let driver = "rpm -q akmod-nvidia nvidia-driver";
-    let signed = "/usr/libexec/pixodrome/pixodrome-nvidia-signed check";
+    let signed = "/usr/libexec/pixodrome/pixodrome-nvidia-signed check open";
 
     let performance = ["secure-boot-key", "nvidia-driver", "cuda"];
     let (ids, applied, warnings) = with(driver, 0, true, &[], &[]);
@@ -298,4 +301,476 @@ fn never_changes_an_applied_driver_by_itself() {
             Warning::AppliedRefused { id: applied() },
         ]
     );
+}
+
+// ─────────────────────── On many simulated machines ───────────────────────
+//
+// The rules are written again here from the comments of the catalogue, on its
+// raw text: nothing comes from the reading or from the helpers of the engine.
+
+/// Repeatable: the same machines and the same choices at every run.
+struct Random(u64);
+
+impl Random {
+    fn below(&mut self, limit: usize) -> usize {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        (self.0 >> 32) as usize % limit
+    }
+
+    fn pick<'t, T>(&mut self, from: &'t [T]) -> &'t T {
+        &from[self.below(from.len())]
+    }
+
+    fn one_in(&mut self, times: usize) -> bool {
+        self.below(times) == 0
+    }
+}
+
+struct Entry {
+    fields: toml::Table,
+    id: String,
+}
+
+impl Entry {
+    fn text(&self, field: &str) -> Option<&str> {
+        self.fields.get(field)?.as_str()
+    }
+
+    fn list(&self, field: &str) -> Vec<&str> {
+        let values = self.fields.get(field).and_then(|value| value.as_array());
+        let values = values.into_iter().flatten();
+        values.map(|value| value.as_str().unwrap()).collect()
+    }
+
+    fn flag(&self, field: &str) -> bool {
+        let value = self.fields.get(field).and_then(|value| value.as_bool());
+        value.unwrap_or(false)
+    }
+
+    /// Optional, and not to retain unless the user asks for it.
+    fn only_on_request(&self) -> bool {
+        self.text("mode") == Some("optional")
+            && !self.flag("default")
+            && self.text("choice").is_none()
+    }
+}
+
+fn raw_catalogue() -> Vec<Entry> {
+    let mut document: toml::Table = include_str!("../../../modifications.toml").parse().unwrap();
+    let Some(toml::Value::Array(entries)) = document.remove("modification") else {
+        panic!("no modification");
+    };
+    let entry = |value| match value {
+        toml::Value::Table(fields) => Entry {
+            id: fields["id"].as_str().unwrap().to_owned(),
+            fields,
+        },
+        _ => panic!("not a table"),
+    };
+    entries.into_iter().map(entry).collect()
+}
+
+/// What is true of a simulated machine: `None` is undetermined.
+type Facts = BTreeMap<&'static str, Option<bool>>;
+
+struct Simulated {
+    machine: FakeMachine,
+    desktop: &'static str,
+    facts: Facts,
+    /// The modifications whose check succeeds.
+    done: BTreeSet<String>,
+    /// Those, and the ones that are there in a version perhaps outdated.
+    applied: BTreeSet<String>,
+}
+
+const CARDS: [&str; 6] = [
+    "gpu-amd",
+    "gpu-intel-recent",
+    "gpu-intel-opencl",
+    "gpu-nvidia-current",
+    "gpu-nvidia-580xx",
+    "gpu-nvidia-too-old",
+];
+
+type Card = (&'static str, &'static str, &'static [&'static str]);
+
+const SOME_CARDS: [Card; 7] = [
+    ("0x1002", RADEON_RX_7900, &["gpu-amd"]),
+    // Tiger Lake, Coffee Lake, Haswell.
+    (
+        "0x8086",
+        "0x9a49",
+        &["gpu-intel-recent", "gpu-intel-opencl"],
+    ),
+    ("0x8086", "0x3e92", &["gpu-intel-recent"]),
+    ("0x8086", "0x0412", &[]),
+    ("0x10de", RTX_5090, &["gpu-nvidia-current"]),
+    ("0x10de", GTX_1070, &["gpu-nvidia-580xx"]),
+    // GTX 780
+    ("0x10de", "0x1004", &["gpu-nvidia-too-old"]),
+];
+
+fn simulate(random: &mut Random, catalogue: &[Entry]) -> Simulated {
+    let mut facts = Facts::new();
+    let desktop = *random.pick(&["gnome", "kde"]);
+    let mut machine = FakeMachine::fedora(random.pick(&["44", "45"]), &desktop.to_uppercase());
+
+    // Up to three cards; sometimes the kernel does not let them be read.
+    if random.one_in(12) {
+        facts.extend(CARDS.map(|name| (name, None)));
+    } else {
+        let cards: Vec<_> = (0..random.below(4))
+            .map(|_| *random.pick(&SOME_CARDS))
+            .collect();
+        let devices: Vec<_> = cards
+            .iter()
+            .map(|(vendor, device, _)| (*vendor, *device, "0x030000"))
+            .collect();
+        machine = machine.pci(&devices);
+        let shown = |name| cards.iter().any(|(_, _, names)| names.contains(&name));
+        facts.extend(CARDS.map(|name| (name, Some(shown(name)))));
+    }
+
+    let (flags, v3, v2_only) = *random.pick(&[
+        (Some(V3_FLAGS), Some(true), Some(false)),
+        (Some(V2_FLAGS), Some(false), Some(true)),
+        (Some("pni ssse3"), Some(false), Some(false)),
+        (None, None, None),
+    ]);
+    if let Some(flags) = flags {
+        machine = machine.file("/proc/cpuinfo", &format!("flags : {flags}\n"));
+    }
+    facts.extend([("cpu-x86-64-v3", v3), ("cpu-x86-64-v2-only", v2_only)]);
+
+    let (uefi, secure_boot, unknown) = match random.below(8) {
+        // A BIOS machine, then one whose firmware variables are hidden.
+        0 => (false, Some(false), Some(false)),
+        1 => (true, None, None),
+        number => (true, Some(number % 2 == 0), Some(number > 5)),
+    };
+    if !uefi {
+        machine = machine.unreadable_dir("/sys/firmware/efi", ErrorKind::NotFound);
+    } else if let Some(on) = secure_boot {
+        let list = unknown_mok();
+        let enrolled = (unknown == Some(true)).then_some(&list[..]);
+        machine = machine.secure_boot(on, enrolled);
+    }
+    facts.extend([
+        ("uefi", Some(uefi)),
+        ("secure-boot", secure_boot),
+        ("unknown-mok", unknown),
+    ]);
+    let nvidia = [facts["gpu-nvidia-current"], facts["gpu-nvidia-580xx"]];
+    let both = if secure_boot.is_none() || nvidia.contains(&None) {
+        None
+    } else {
+        Some(secure_boot == Some(true) && nvidia.contains(&Some(true)))
+    };
+    facts.insert("nvidia-with-secure-boot", both);
+
+    let tpm2 = *random.pick(&[Some(true), Some(true), Some(false), None]);
+    if let Some(present) = tpm2 {
+        let version = if present { "2\n" } else { "1\n" };
+        machine = machine
+            .dir("/sys/class/tpm", &["tpm0"])
+            .file("/sys/class/tpm/tpm0/tpm_version_major", version);
+    }
+    let iommu = *random.pick(&[Some(true), Some(true), Some(false), None]);
+    if let Some(present) = iommu {
+        let units: &[&str] = if present { &["ivhd0"] } else { &[] };
+        machine = machine
+            .dir("/sys/class/iommu", units)
+            .dir("/sys/firmware/acpi/tables", &["FACP"]);
+    }
+    let btrfs = *random.pick(&[Some(true), Some(false), None]);
+    if let Some(present) = btrfs {
+        let kind = if present { "btrfs" } else { "ext4" };
+        machine = machine.file("/proc/self/mounts", &format!("/dev/sda3 / {kind} rw 0 0\n"));
+    }
+    facts.extend([("tpm2", tpm2), ("iommu", iommu), ("btrfs", btrfs)]);
+
+    let mut done = BTreeSet::new();
+    let mut outdated = BTreeSet::new();
+    let mostly_done = random.one_in(4);
+    for entry in catalogue {
+        let Some(check) = entry.text("check") else {
+            continue;
+        };
+        let succeeds = random.one_in(if mostly_done { 2 } else { 8 });
+        if succeeds && !entry.flag("check_needs_root") {
+            done.insert(entry.id.clone());
+        }
+        let code = random.below(8);
+        if !succeeds && [1, 2].contains(&code) && entry.flag("check_reports_updates") {
+            outdated.insert(entry.id.clone());
+        }
+        machine = match code {
+            _ if succeeds => machine.command(check.trim(), 0, ""),
+            0 => machine.failing_command(check.trim(), ErrorKind::TimedOut),
+            1 => machine.command(check.trim(), 10, ""),
+            2 => machine.command(check.trim(), 11, ""),
+            3 => machine.command(check.trim(), 127, ""),
+            _ => machine.command(check.trim(), 1, ""),
+        };
+    }
+    Simulated {
+        machine,
+        desktop,
+        facts,
+        applied: &done | &outdated,
+        done,
+    }
+}
+
+/// Mostly the modifications that have rules, which are the interesting ones.
+fn choose(random: &mut Random, catalogue: &[Entry]) -> Choices {
+    let mut some = |limit| -> Vec<String> {
+        let number = random.below(limit);
+        let one = |random: &mut Random| {
+            if random.one_in(2) {
+                random.pick(&DELICATE).to_string()
+            } else {
+                random.pick(catalogue).id.clone()
+            }
+        };
+        (0..number).map(|_| one(random)).collect()
+    };
+    Choices {
+        added: some(4),
+        refused: some(4),
+    }
+}
+
+/// Whether the desktop and the facts allow it.
+fn suits(entry: &Entry, simulated: &Simulated) -> bool {
+    let desktops = entry.list("desktops");
+    let is = |name: &&str, value| simulated.facts[name] == Some(value);
+    let when_any = entry.list("when_any");
+    let depends_on_secure_boot = !entry.list("requires_if_secure_boot").is_empty();
+    (desktops.is_empty() || desktops.contains(&simulated.desktop))
+        && entry.list("when").iter().all(|name| is(name, true))
+        && entry.list("when_none").iter().all(|name| is(name, false))
+        && (when_any.is_empty() || when_any.iter().any(|name| is(name, true)))
+        && !(depends_on_secure_boot && simulated.facts["secure-boot"].is_none())
+}
+
+fn in_conflict(one: &Entry, other: &Entry) -> bool {
+    let declares = |a: &Entry, b: &Entry| a.list("conflicts").contains(&b.id.as_str());
+    let same_choice = one.text("choice").is_some() && one.text("choice") == other.text("choice");
+    declares(one, other) || declares(other, one) || same_choice
+}
+
+/// What is wrong with a plan. An empty list is the only good answer.
+fn violations(
+    plan: &Plan,
+    catalogue: &[Entry],
+    simulated: &Simulated,
+    choices: &Choices,
+) -> Vec<String> {
+    let entry = |id: &str| catalogue.iter().find(|entry| entry.id == id).unwrap();
+    let retained: Vec<_> = plan
+        .retained
+        .iter()
+        .map(|r| entry(&r.modification.id))
+        .collect();
+    let place = |id: &str| retained.iter().position(|entry| entry.id == id);
+    let is_retained = |id: &str| place(id).is_some();
+    let added = |id: &str| choices.added.iter().any(|added| added == id);
+    let refused = |id: &str| choices.refused.iter().any(|refused| refused == id);
+    let secure_boot = simulated.facts["secure-boot"] == Some(true);
+    let mut wrong = Vec::new();
+    let mut check = |right: bool, id: &str, rule: &str| {
+        if !right {
+            wrong.push(format!("{id}: {rule}"));
+        }
+    };
+
+    for (index, one) in retained.iter().enumerate() {
+        let id = one.id.as_str();
+        for other in &retained[index + 1..] {
+            check(id != other.id, id, "retained twice");
+            let names = format!("{id} and {}", other.id);
+            check(!in_conflict(one, other), &names, "incompatible");
+        }
+        let before = |id: &&str| place(id).is_some_and(|place| place < index);
+        for needed in one.list("requires") {
+            let names = format!("{id} without {needed}");
+            check(before(&needed), &names, "prerequisite missing or later");
+        }
+        let mut alternatives = vec![one.list("requires_any")];
+        if secure_boot {
+            alternatives.push(one.list("requires_if_secure_boot"));
+        }
+        for candidates in alternatives {
+            let satisfied = candidates.is_empty() || candidates.iter().any(before);
+            check(satisfied, id, "no alternative prerequisite before it");
+        }
+        check(suits(one, simulated), id, "does not suit the machine");
+        check(!refused(id), id, "retained although refused");
+
+        // What the user must ask for, directly or not, never comes by itself.
+        let needs = |other: &Entry| {
+            let fields = ["requires", "requires_any", "requires_if_secure_boot"];
+            fields.iter().any(|field| other.list(field).contains(&id))
+        };
+        if one.only_on_request() {
+            let asked = added(id) || !choices.added.is_empty() && retained.iter().any(|o| needs(o));
+            check(asked, id, "retained although nobody asked for it");
+        }
+        if one.flag("on_demand") {
+            check(retained.iter().any(|o| needs(o)), id, "useless on demand");
+        }
+        let to_run = plan.retained[index].to_run();
+        check(to_run != simulated.done.contains(id), id, "wrong state");
+    }
+
+    for one in catalogue {
+        let id = one.id.as_str();
+        if one.text("mode") == Some("essential") {
+            check(is_retained(id), id, "essential but not retained");
+        }
+        let shown = plan.excluded.iter().filter(|e| e.modification.id == id);
+        let shown = shown.count() + usize::from(is_retained(id));
+        let silent = one.flag("on_demand") && !added(id) && !refused(id);
+        check(shown == 1 || silent && shown == 0, id, "not shown once");
+    }
+
+    // An empty plan would break none of the rules above: every exclusion must
+    // be justified.
+    for excluded in &plan.excluded {
+        let one = entry(&excluded.modification.id);
+        let id = one.id.as_str();
+        let rival = |other: &String| is_retained(other) && in_conflict(one, entry(other));
+        let justified = match &excluded.reason {
+            ExcludedReason::OtherDesktop { .. }
+            | ExcludedReason::NotDetected { .. }
+            | ExcludedReason::NoneDetected { .. }
+            | ExcludedReason::RuledOut { .. }
+            | ExcludedReason::Undetermined { .. } => !suits(one, simulated),
+            ExcludedReason::Refused => refused(id),
+            ExcludedReason::NotSelected => one.only_on_request() && !added(id),
+            ExcludedReason::NotRequired => one.flag("on_demand"),
+            ExcludedReason::OtherChoice { retained } => {
+                rival(retained) && one.text("choice") == entry(retained).text("choice")
+            }
+            ExcludedReason::Incompatible { with } => !with.is_empty() && with.iter().all(rival),
+            ExcludedReason::MissingPrerequisites { missing } => {
+                let requires = one.list("requires");
+                let absent = |id: &String| requires.contains(&id.as_str()) && !is_retained(id);
+                !missing.is_empty() && missing.iter().all(absent)
+            }
+            ExcludedReason::NoAlternativePrerequisite { candidates } => {
+                !candidates.is_empty() && !candidates.iter().any(|id| is_retained(id))
+            }
+        };
+        check(justified, id, "excluded for a wrong reason");
+        // Not following a choice without an error needs a reason of the machine.
+        if added(id) && suits(one, simulated) {
+            let needs_the_unsuited = [
+                one.list("requires"),
+                one.list("requires_any"),
+                one.list("requires_if_secure_boot"),
+            ]
+            .concat()
+            .iter()
+            .any(|id| !suits(entry(id), simulated));
+            let excused = one.flag("on_demand") || needs_the_unsuited;
+            check(excused, id, "added by the user, but left out");
+        }
+    }
+
+    // A driver that is applied is never replaced without being asked.
+    if choices.added.is_empty() && choices.refused.is_empty() {
+        let mut drivers = catalogue
+            .iter()
+            .filter(|one| one.text("choice").is_some() && suits(one, simulated))
+            .filter(|one| simulated.applied.contains(&one.id))
+            .peekable();
+        let kept = drivers.peek().is_none() || drivers.any(|one| is_retained(&one.id));
+        check(kept, "choice", "an applied modification was replaced");
+    }
+    wrong
+}
+
+/// Whether the choices really contradict each other as the error says.
+fn is_justified(error: &ChoiceError, choices: &Choices, catalogue: &[Entry]) -> bool {
+    let entry = |id: &str| catalogue.iter().find(|entry| entry.id == id).unwrap();
+    let (added, refused) = (&choices.added, &choices.refused);
+    match error {
+        ChoiceError::Unknown { .. } => false,
+        ChoiceError::EssentialRefused { id } => {
+            refused.contains(id) && entry(id).text("mode") == Some("essential")
+        }
+        ChoiceError::AddedAndRefused { id } => added.contains(id) && refused.contains(id),
+        ChoiceError::PrerequisiteRefused {
+            choice,
+            prerequisite,
+        } => added.contains(choice) && refused.contains(prerequisite),
+        ChoiceError::Incompatible {
+            choices: [one, other],
+            conflict: [left, right],
+        } => added.contains(one) && added.contains(other) && in_conflict(entry(left), entry(right)),
+    }
+}
+
+#[test]
+fn respects_every_rule_on_many_machines() {
+    const MACHINES: usize = 1_500;
+    const CHOICES: usize = 12;
+    let (catalogue, raw) = (catalogue(), raw_catalogue());
+    let mut random = Random(0x5049_584f_4452_4f4d);
+    let mut retained = BTreeSet::new();
+    let mut excluded = BTreeSet::new();
+    let (mut plans, mut errors) = (0, BTreeMap::new());
+
+    for number in 0..MACHINES {
+        let simulated = simulate(&mut random, &raw);
+        let analysis = analysis(&simulated.machine, &catalogue);
+        for detection in Detection::ALL {
+            let name = toml::Value::try_from(detection).unwrap();
+            let expected = match simulated.facts[name.as_str().unwrap()] {
+                Some(true) => Answer::Yes,
+                Some(false) => Answer::No,
+                None => Answer::Undetermined,
+            };
+            assert_eq!(analysis.detection(detection), expected, "{name:?}");
+        }
+        for turn in 0..CHOICES {
+            let choices = match turn {
+                0 => Choices::default(),
+                _ => choose(&mut random, &raw),
+            };
+            let case = || format!("machine {number}: {:?}\n{choices:?}", simulated.facts);
+            let plan = match compute_plan(&catalogue, &analysis, &choices) {
+                Ok(plan) => plan,
+                Err(error) => {
+                    assert!(
+                        is_justified(&error, &choices, &raw),
+                        "{error:?}\n{}",
+                        case()
+                    );
+                    let kind = format!("{error:?}");
+                    let kind = kind.split(' ').next().unwrap().to_owned();
+                    *errors.entry(kind).or_insert(0) += 1;
+                    continue;
+                }
+            };
+            let wrong = violations(&plan, &raw, &simulated, &choices);
+            assert!(wrong.is_empty(), "{wrong:#?}\n{}", case());
+            plans += 1;
+            retained.extend(plan.retained.iter().map(|r| r.modification.id.clone()));
+            excluded.extend(plan.excluded.iter().map(|e| e.modification.id.clone()));
+        }
+    }
+
+    // The machines and the choices are varied enough to mean something.
+    let all: BTreeSet<_> = raw.iter().map(|entry| entry.id.clone()).collect();
+    assert_eq!(retained, all, "never retained");
+    let refusable = raw.iter().filter(|e| e.text("mode") != Some("essential"));
+    let refusable: BTreeSet<_> = refusable.map(|entry| entry.id.clone()).collect();
+    assert_eq!(excluded, refusable, "never excluded");
+    assert!(plans > MACHINES * CHOICES / 2, "only {plans} plans");
+    assert_eq!(errors.len(), 4, "{errors:?}");
 }

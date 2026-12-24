@@ -1,7 +1,9 @@
 //! The graphics cards, by the PCI identifiers that the kernel exposes.
 
 use crate::detections::Detections;
-use crate::gpu_ids::{INTEL_MEDIA_DRIVER, NVIDIA_580XX, NVIDIA_CURRENT, NVIDIA_OLDER};
+use crate::gpu_ids::{
+    INTEL_MEDIA_DRIVER, INTEL_OPENCL, NVIDIA_580XX, NVIDIA_CURRENT, NVIDIA_OLDER,
+};
 use crate::{Answer, Detection, Machine};
 
 const PCI_DEVICES: &str = "/sys/bus/pci/devices";
@@ -14,9 +16,10 @@ const INTEL: u32 = 0x8086;
 const NVIDIA: u32 = 0x10DE;
 
 /// Every detection about graphics cards.
-const DETECTIONS: [Detection; 5] = [
+const DETECTIONS: [Detection; 6] = [
     Detection::GpuAmd,
     Detection::GpuIntelRecent,
+    Detection::GpuIntelOpencl,
     Detection::GpuNvidiaCurrent,
     Detection::GpuNvidia580xx,
     Detection::GpuNvidiaTooOld,
@@ -72,7 +75,7 @@ fn findings(machine: &dyn Machine, path: &str) -> Vec<(Detection, Answer)> {
     match read_number(machine, &format!("{path}/vendor")) {
         Some(AMD) => vec![(Detection::GpuAmd, Answer::Yes)],
         Some(NVIDIA) => nvidia_findings(device()),
-        Some(INTEL) => vec![(Detection::GpuIntelRecent, intel_answer(device()))],
+        Some(INTEL) => intel_findings(device()),
         Some(_) => Vec::new(),
         None => DETECTIONS.map(|d| (d, Answer::Undetermined)).into(),
     }
@@ -97,13 +100,17 @@ fn nvidia_findings(device: Option<u32>) -> Vec<(Detection, Answer)> {
     }
 }
 
-/// The driver refuses the cards absent from its own list, older or newer.
-fn intel_answer(device: Option<u32>) -> Answer {
-    match device {
-        Some(device) if INTEL_MEDIA_DRIVER.contains(&device) => Answer::Yes,
-        Some(_) => Answer::No,
+/// The video driver and the OpenCL runtime refuse the cards absent from their
+/// own list, older or newer.
+fn intel_findings(device: Option<u32>) -> Vec<(Detection, Answer)> {
+    let listed = |list: &[u32]| match device {
+        Some(device) => Answer::from(list.contains(&device)),
         None => Answer::Undetermined,
-    }
+    };
+    vec![
+        (Detection::GpuIntelRecent, listed(INTEL_MEDIA_DRIVER)),
+        (Detection::GpuIntelOpencl, listed(INTEL_OPENCL)),
+    ]
 }
 
 /// The kernel writes these numbers as `0x030000`.

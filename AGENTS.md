@@ -7,6 +7,7 @@ Application qui prépare Fedora pour le jeu, le multimédia et la création de c
 - Pour Rust, lis la source dans `~/.cargo/registry/src` ou lance `cargo doc` ; vérifie la version dans `Cargo.lock`.
 - Versions épinglées : `Cargo.lock` est versionné, et les commandes cargo utilisent `--locked`.
 - Oracles avant de conclure : `cargo fmt --check`, `cargo check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`.
+- Voir le plan de cette machine, sans root et sans rien modifier : `cargo run --locked -q -p pixodrome-cli -- plan --catalogue modifications.toml` (`--json`, `--commands`, `--add ID`, `--refuse ID`). Sans `--catalogue`, la commande lit le catalogue installé, absent en développement.
 - `modifications.toml` est la seule source des commandes système ; les scripts trop longs pour lui sont dans `system/`, testés par `tests/*.sh` et `shellcheck`. Vérifie chaque paquet avec `dnf repoquery` sur Fedora 44 et 45 avant de l'ajouter.
 - Une commande n'est notée « vérifiée » dans `documentations/` qu'après exécution réelle, avec sa date et sa version de Fedora.
 
@@ -16,6 +17,7 @@ Application qui prépare Fedora pour le jeu, le multimédia et la création de c
 - Paquets, dépôts, pilotes, codecs : `documentations/fedora.md`
 - Noyau, signature, Secure Boot, anti-triche : `documentations/secure-boot-eac.md`
 - Interface ou programme qui lit le plan en JSON : `docs/plan-json.md`
+- Détections, vérifications (`check`), ce qui reste à essayer : `documentations/essai-moteur.md`
 - Écran ou texte de l'interface GNOME : `documentations/interface-gnome.md`
 - Écran ou texte de l'interface KDE : `documentations/interface-kde.md`
 

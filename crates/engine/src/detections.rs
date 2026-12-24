@@ -22,6 +22,9 @@ pub enum Detection {
     GpuAmd,
     #[serde(rename = "gpu-intel-recent")]
     GpuIntelRecent,
+    /// Supported by the OpenCL runtime, which starts later than the video driver.
+    #[serde(rename = "gpu-intel-opencl")]
+    GpuIntelOpencl,
     #[serde(rename = "gpu-nvidia-current")]
     GpuNvidiaCurrent,
     #[serde(rename = "gpu-nvidia-580xx")]
@@ -57,6 +60,7 @@ impl Detection {
     pub const ALL: [Self; Self::NvidiaWithSecureBoot as usize + 1] = [
         Self::GpuAmd,
         Self::GpuIntelRecent,
+        Self::GpuIntelOpencl,
         Self::GpuNvidiaCurrent,
         Self::GpuNvidia580xx,
         Self::GpuNvidiaTooOld,

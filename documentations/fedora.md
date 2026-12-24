@@ -15,7 +15,7 @@
 
 - **NVIDIA** : attendre la compilation du module (jusqu'à 5 min) avant de redémarrer ; `modinfo -F version nvidia` doit répondre.
 - **Séries NVIDIA** : `580xx` pour Maxwell, Pascal et Volta. La liste officielle des puces tranche pour Pascal, sur lequel le guide RPM Fusion est ambigu : ses cartes (GTX 10, GT 1030, MX150…) n'y figurent que sous « The 580.xx driver ».
-- **OpenCL pour Intel** : depuis Tiger Lake seulement, selon Intel (version 26.40, celle de Fedora 44) ; les plus anciennes demandent un paquet « legacy1 ». Or `gpu-intel-recent` suit le pilote vidéo, qui commence à Broadwell.
+- **OpenCL pour Intel** : depuis Tiger Lake seulement, selon Intel (version 26.40, celle de Fedora 44) ; les plus anciennes demandent un paquet « legacy1 », absent de Fedora. Le pilote vidéo commence à Broadwell : d'où deux détections, `gpu-intel-opencl` et `gpu-intel-recent`.
 - **LACT** : COPR `ilyaz/LACT`, puis activer `lactd`.
 
 ## Vérifications sans root
@@ -35,17 +35,20 @@ Constaté le 24 décembre 2026 sur Fedora 45 (GNOME, AMD).
 |---|---|---|
 | NVIDIA : série actuelle, 580, plus anciennes (470 à 71.86) | [Appendix A du README du pilote](https://download.nvidia.com/XFree86/Linux-x86_64/620.85.02/README/supportedchips.html) | 620.85.02, celle de Terra |
 | Intel : pilote vidéo | [Code du pilote](https://github.com/intel/media-driver/archive/refs/tags/intel-media-26.3.5.tar.gz), appels `RegisterDevice` | 26.3.5, celle des mises à jour de Fedora 44 et 45 |
+| Intel : OpenCL | [Code du moteur OpenCL](https://github.com/intel/compute-runtime/blob/26.40.40196.17/shared/source/dll/devices/devices_base.inl), table `DEVICE` | 26.40.40196.17, celle des mises à jour de Fedora 44 |
 
 - La [documentation d'Intel](https://github.com/intel/media-driver/blob/intel-media-26.3.5/README.md#supported-platforms) nomme les plateformes, de Broadwell à Crescent Island, mais pas leurs identifiants : ils viennent du code de la même version. Le code livré par Fedora 45, sans les parties non libres, a les mêmes.
-- Une carte Intel absente de la liste n'est pas prise en charge par ce pilote : la réponse est non. Une carte NVIDIA absente peut être plus récente que la liste : la réponse est indéterminée.
+- OpenCL : Fedora 45 livre la version 26.44.40734.11, dont la liste a deux cartes de plus (`6751`, `B0A1`). La plus ancienne des deux versions est retenue, valable partout. Constaté le 24/12/2026 : la bibliothèque `libigdrcl.so` des deux paquets contient toutes les cartes de sa liste.
+- Une carte Intel absente d'une liste n'est pas prise en charge par ce pilote : la réponse est non. Une carte NVIDIA absente peut être plus récente que la liste : la réponse est indéterminée.
 - Certaines lignes de NVIDIA précisent le fabricant du PC (`1FF0 1028 1612`). Seul le premier nombre compte : aucune puce n'est dans deux séries, et le script s'arrête si cela change.
 
-Pour les régénérer, à chaque nouvelle version livrée par Terra ou Fedora (remplacer les deux numéros), dans un dossier vide :
+Pour les régénérer, à chaque nouvelle version livrée par Terra ou Fedora (remplacer les trois numéros), dans un dossier vide :
 
 ```bash
 curl -fLO https://download.nvidia.com/XFree86/Linux-x86_64/620.85.02/README/supportedchips.html
 curl -fL https://github.com/intel/media-driver/archive/refs/tags/intel-media-26.3.5.tar.gz | tar xz
-CHEMIN_DU_DÉPÔT/tools/generate-gpu-ids.py supportedchips.html media-driver-intel-media-26.3.5
+curl -fL https://github.com/intel/compute-runtime/archive/refs/tags/26.40.40196.17.tar.gz | tar xz
+CHEMIN_DU_DÉPÔT/tools/generate-gpu-ids.py supportedchips.html media-driver-intel-media-26.3.5 compute-runtime-26.40.40196.17
 ```
 
 Puis mettre à jour le tableau ci-dessus. Si les séries de NVIDIA changent, le script s'arrête : le catalogue doit alors changer aussi.
@@ -55,7 +58,7 @@ Puis mettre à jour le tableau ci-dessus. Si les séries de NVIDIA changent, le 
 - Machine qui utilise déjà RPM Fusion : le filtre `includepkgs` bloque les mises à jour de ses autres paquets.
 - Installateur des polices Microsoft.
 - Activation d'une extension GNOME juste après son installation : échec signalé par l'ancien script.
-- Fichier modifié par `dnf config-manager setopt` pour `max_parallel_downloads` et `countme`, dont dépend `check`.
+- `dnf config-manager setopt` pour `max_parallel_downloads` et `countme`, dont dépend `check` : documenté dans `/etc/dnf/dnf.conf` (page de manuel de DNF 5.4.10), jamais exécuté.
 - `mokutil --import` sans terminal.
 
 ## Sources

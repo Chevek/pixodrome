@@ -3,8 +3,9 @@
 # exact Fedora kernel they were built for.
 #
 #   pixodrome-nvidia-signed install open|lts   open: GTX 16 and newer, lts: GTX 900 and 10
-#   pixodrome-nvidia-signed check              exit 0: up to date, 10: update available
-#                                              11: network missing, 1: not installed
+#   pixodrome-nvidia-signed check [open|lts]   exit 0: up to date, 10: update available
+#                                              11: network missing, 1: not installed,
+#                                              or not for this series
 #   pixodrome-nvidia-signed update
 set -euo pipefail
 
@@ -102,6 +103,7 @@ case "${1:-}" in
         [[ -f $state ]] || die "the signed driver is not installed"
         # shellcheck disable=SC1090
         . "$state"
+        [[ $1 == update || ${2:-$series} == "$series" ]] || die "the signed driver is installed for the series $series"
         current="$digest" latest="$(remote_digest "$series")"
         if [[ $current == "$latest" ]]; then echo "up to date"; exit 0; fi
         [[ $1 == update ]] || { echo "update available"; exit 10; }

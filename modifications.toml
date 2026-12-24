@@ -70,8 +70,9 @@ mode = "auto"
 category = "base"
 title = "Faster Package Downloads (DNF)"
 windows = "Microsoft Store download settings"
+# Au-dessus de 3, la valeur par défaut de DNF : un choix de l'utilisateur est gardé.
 check = '''
-grep -q '^max_parallel_downloads=' /etc/dnf/dnf.conf
+grep -qE '^max_parallel_downloads *= *([4-9]|[1-9][0-9])' /etc/dnf/dnf.conf
 '''
 commands = '''
 dnf config-manager setopt max_parallel_downloads=20
@@ -101,7 +102,7 @@ title = "Audio and Video Codecs (FFmpeg, GStreamer)"
 windows = "K-Lite Codec Pack"
 source = "https://rpmfusion.org/Howto/Multimedia"
 check = '''
-rpm -q ffmpeg ffmpeg-libs
+rpm -q ffmpeg ffmpeg-libs gstreamer1-plugin-libav gstreamer1-plugin-openh264
 '''
 # Seul usage de RPM Fusion, limité à FFmpeg : voir docs/adr/0004.
 commands = '''
@@ -239,7 +240,7 @@ notice = "Works with Easy Anti-Cheat v2. Keeps the Fedora kernel; kernel and dri
 windows = "GeForce driver"
 source = "https://github.com/ublue-os/akmods"
 check = '''
-/usr/libexec/pixodrome/pixodrome-nvidia-signed check
+/usr/libexec/pixodrome/pixodrome-nvidia-signed check open
 '''
 check_reports_updates = true
 # Le mot de passe choisi pour la clé est redemandé au redémarrage (écran MOK).
@@ -267,7 +268,7 @@ notice = "Works with Easy Anti-Cheat v2. Keeps the Fedora kernel; kernel and dri
 windows = "GeForce driver (legacy)"
 source = "https://github.com/ublue-os/akmods"
 check = '''
-/usr/libexec/pixodrome/pixodrome-nvidia-signed check
+/usr/libexec/pixodrome/pixodrome-nvidia-signed check lts
 '''
 check_reports_updates = true
 # Le mot de passe choisi pour la clé est redemandé au redémarrage (écran MOK).
@@ -320,7 +321,7 @@ windows = "AMD Adrenalin driver (video part)"
 source = "https://docs.terrapkg.com/usage/installing"
 # rpm et non dnf, qui écrit un journal à chaque lancement.
 check = '''
-rpm -q terra-release-mesa && rpm -q --qf '%{vendor}\n' mesa-dri-drivers | grep -qx Terra
+rpm -q terra-release-mesa && ! rpm -q --qf '%{vendor}\n' mesa-dri-drivers mesa-vulkan-drivers | grep -qvx Terra
 '''
 commands = '''
 dnf install -y terra-release-mesa
@@ -335,7 +336,7 @@ when = ["gpu-amd"]
 title = "GPU Computing for AMD (ROCm, HIP, OpenCL)"
 windows = "AMD HIP SDK"
 check = '''
-rpm -q rocm-opencl rocminfo rocm-clinfo rocm-hip rocm-runtime rocm-smi rocm-hip-devel
+rpm -q rocm-opencl rocminfo rocm-clinfo rocm-hip rocm-runtime rocm-smi rocm-hip-devel && id -nG "$(id -un)" | grep -w render | grep -qw video
 '''
 commands = '''
 dnf install -y rocm-opencl rocminfo rocm-clinfo rocm-hip rocm-runtime rocm-smi rocm-hip-devel
@@ -362,7 +363,7 @@ dnf install -y libva-intel-media-driver
 id = "intel-opencl"
 mode = "auto"
 category = "graphics"
-when = ["gpu-intel-recent"]
+when = ["gpu-intel-opencl"]
 title = "GPU Computing for Intel (OpenCL)"
 windows = "Intel OpenCL runtime"
 check = '''
@@ -380,8 +381,9 @@ when_any = ["gpu-amd", "gpu-nvidia-current", "gpu-nvidia-580xx"]
 title = "Graphics Card Tuning (LACT)"
 windows = "MSI Afterburner"
 source = "https://copr.fedorainfracloud.org/coprs/ilyaz/LACT/"
+# L'ancien script installait lact-libadwaita, qui fournit « lact » et l'exclut.
 check = '''
-rpm -q lact && systemctl is-enabled lactd
+rpm -q --whatprovides lact && systemctl is-enabled lactd
 '''
 commands = '''
 dnf copr enable -y ilyaz/LACT
@@ -912,7 +914,7 @@ desktops = ["gnome"]
 title = "Phone Integration (GSConnect)"
 windows = "Phone Link"
 check = '''
-rpm -q gnome-shell-extension-gsconnect
+rpm -q gnome-shell-extension-gsconnect nautilus-gsconnect webextension-gsconnect && gnome-extensions list --enabled | grep -qx gsconnect@andyholmes.github.io
 '''
 commands = '''
 dnf install -y gnome-shell-extension-gsconnect nautilus-gsconnect webextension-gsconnect
@@ -975,7 +977,7 @@ desktops = ["gnome"]
 title = "Status Icons in the Top Bar (AppIndicator)"
 windows = "Notification area"
 check = '''
-rpm -q gnome-shell-extension-appindicator
+rpm -q gnome-shell-extension-appindicator && gnome-extensions list --enabled | grep -qx appindicatorsupport@rgcjonas.gmail.com
 '''
 commands = '''
 dnf install -y gnome-shell-extension-appindicator
@@ -1009,7 +1011,7 @@ desktops = ["gnome"]
 title = "Keep the Screen Awake (Caffeine)"
 windows = "PowerToys Awake"
 check = '''
-rpm -q gnome-shell-extension-caffeine
+rpm -q gnome-shell-extension-caffeine && gnome-extensions list --enabled | grep -qx caffeine@patapon.info
 '''
 commands = '''
 dnf install -y gnome-shell-extension-caffeine
@@ -1028,7 +1030,7 @@ category = "privacy"
 title = "Anonymous Fedora Usage Count (countme)"
 windows = "Diagnostic data"
 check = '''
-grep -q '^countme=' /etc/dnf/dnf.conf
+grep -qiE '^countme *= *(1|true|yes|on) *$' /etc/dnf/dnf.conf
 '''
 commands = '''
 dnf config-manager setopt countme=true

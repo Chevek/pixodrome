@@ -1,0 +1,49 @@
+# Essai du moteur sur un vrai PC
+
+Un seul essai à ce jour, le 24/12/2026 : Fedora 45 Workstation (noyau 7.3.9-300.fc45), GNOME, carte AMD, processeur x86-64-v3, Secure Boot inactif, sans root.
+
+```bash
+cargo run --locked -q -p pixodrome-cli -- plan --catalogue modifications.toml
+```
+
+Aucune commande `commands` du catalogue n'a été exécutée.
+
+## Détections
+
+Le mainteneur a confirmé les 14 détections affichées ce jour-là. `gpu-intel-opencl`, ajoutée ensuite, répond non : il n'y a pas de carte Intel.
+
+## États
+
+43 états, comparés à d'autres sources que les vérifications : fichiers installés, `flatpak list`, `fc-list`, services actifs, extensions actives, propriétaire des paquets. Le mainteneur ne les a pas confirmés.
+
+| État annoncé | Nombre | Réalité |
+|---|---|---|
+| Déjà faite | 29 | D'accord, avec les réserves ci-dessous |
+| À faire | 13 | D'accord. `system-up-to-date` n'a pas de vérification ; à `extra-fonts` et `coding-fonts` ne manquent qu'Overpass et Red Hat Mono |
+| Indéterminée | 1 | `eac-boot-entry` : root nécessaire, non contrôlé |
+
+Un état était faux avant correction : **LACT**, annoncé « à faire » alors qu'il est installé et actif. L'ancien script installe `lact-libadwaita`, qui fournit `lact` mais entre en conflit avec le paquet du même nom : la commande du catalogue échouerait sans doute (déduit des métadonnées du paquet, non exécuté).
+
+Autres vérifications corrigées, justes sur ce PC mais trop laxistes ailleurs :
+
+- `countme=false` et `max_parallel_downloads=1` passaient pour « déjà faite » ;
+- une extension GNOME installée mais inactive, ROCm sans les groupes `render` et `video`, FFmpeg sans les modules GStreamer, un pilote Vulkan d'une autre source que Terra : de même ;
+- le pilote signé de l'autre série (`open` ou `lts`) passait pour le bon après un changement de carte.
+
+Réserves, non corrigées : « déjà faite » ne contrôle pas les réglages des dépôts. Sur ce PC, RPM Fusion n'a pas le filtre `includepkgs`, et `max_parallel_downloads` vaut 10 au lieu de 20, ce qui est accepté comme un choix de l'utilisateur. De même, `terra` ne contrôle pas `excludepkgs`.
+
+## Rien n'a été modifié
+
+Relevé juste avant et juste après deux lancements (texte et JSON) : identique.
+
+- Paquets RPM (version et date d'installation), applications et dépôts Flatpak.
+- `/etc` : contenu de 2 560 fichiers ; droits, propriétaire, taille et dates des 4 241 entrées visibles, dont `/etc/yum.repos.d`.
+- Non lisible sans root, donc non comparé : le contenu de 52 fichiers de `/etc` (mots de passe, clés, connexions réseau, CUPS…), dont les dates et la taille n'ont pas changé, et 24 dossiers (`sudoers.d`, `polkit-1/rules.d`, `firewalld`, `grub.d`, `audit`…).
+
+## Reste à vérifier
+
+- **Fedora 44** : tout, dont la lecture des clés MOK sans root.
+- **NVIDIA** : séries, pilotes installés, `pixodrome-nvidia-signed check` avec un pilote en place, ordinateur portable à deux cartes.
+- **Intel** : `gpu-intel-recent`, `gpu-intel-opencl`, IOMMU inactive.
+- **KDE** : bureau reconnu, `kde-connect`.
+- **Secure Boot actif**, clé MOK inconnue, processeur x86-64-v2, système sans Btrfs : simulés seulement.

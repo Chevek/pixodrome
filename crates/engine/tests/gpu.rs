@@ -113,6 +113,33 @@ fn keeps_only_the_intel_cards_of_the_media_driver() {
 }
 
 #[test]
+fn offers_opencl_only_to_the_intel_cards_of_its_runtime() {
+    let catalogue = load_catalogue(include_str!("../../../modifications.toml")).unwrap();
+    // The first two come from the list of supported platforms of Intel, the
+    // others from its list of legacy platforms.
+    for (name, card, expected) in [
+        ("Arc A770", "0x56a0", Yes),
+        ("Iris Xe of Tiger Lake", "0x9a49", Yes),
+        ("Iris Plus Graphics G7 of Ice Lake", "0x8a52", No),
+        ("UHD Graphics 630 of Coffee Lake", "0x3e92", No),
+        ("HD Graphics 5500 of Broadwell", "0x1616", No),
+    ] {
+        let analysis = analyse(&machine(&[("0x8086", card, "0x030000")])).unwrap();
+        assert_eq!(
+            analysis.detection(Detection::GpuIntelOpencl),
+            expected,
+            "{name}"
+        );
+        // The video driver suits them all.
+        assert_eq!(analysis.detection(Detection::GpuIntelRecent), Yes, "{name}");
+        let plan = compute_plan(&catalogue, &analysis, &Choices::default()).unwrap();
+        let retained = |id| plan.retained.iter().any(|r| r.modification.id == id);
+        assert!(retained("intel-codecs"), "{name}");
+        assert_eq!(retained("intel-opencl"), expected == Yes, "{name}");
+    }
+}
+
+#[test]
 fn finds_both_cards_of_a_laptop() {
     let machine = machine(&[
         ("0x8086", "0x9a49", "0x030000"),
@@ -135,6 +162,9 @@ fn never_answers_no_for_what_it_cannot_read() {
     assert_eq!(cards(&hide(GTX_1070, "device")), nvidia);
     let intel = [No, Undetermined, No, No];
     assert_eq!(cards(&hide(uhd_630, "device")), intel);
+    let analysis = analyse(&hide(uhd_630, "device")).unwrap();
+    let opencl = analysis.detection(Detection::GpuIntelOpencl);
+    assert_eq!(opencl, Undetermined);
 
     let hidden = FakeMachine::fedora("45", "GNOME")
         .unreadable_dir("/sys/bus/pci/devices", ErrorKind::PermissionDenied);

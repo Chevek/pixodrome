@@ -369,6 +369,7 @@ fn detection(detection: Detection) -> &'static str {
     match detection {
         Detection::GpuAmd => "AMD graphics card",
         Detection::GpuIntelRecent => "recent Intel graphics card",
+        Detection::GpuIntelOpencl => "Intel graphics card with OpenCL support",
         Detection::GpuNvidiaCurrent => "NVIDIA graphics card of the current driver series",
         Detection::GpuNvidia580xx => "NVIDIA graphics card of the 580 driver series",
         Detection::GpuNvidiaTooOld => "NVIDIA graphics card too old for the drivers",

@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Writes crates/engine/src/gpu_ids.rs from the lists of the manufacturers.
 
-Usage: generate-gpu-ids.py supportedchips.html INTEL_MEDIA_DRIVER_SOURCES
+Usage: generate-gpu-ids.py supportedchips.html INTEL_MEDIA_DRIVER_SOURCES \
+           INTEL_COMPUTE_RUNTIME_SOURCES
 
-documentations/fedora.md says where to download both.
+documentations/fedora.md says where to download them.
 """
 
 import re
@@ -52,6 +53,16 @@ def intel_devices(sources: Path) -> set[str]:
     }
 
 
+def opencl_devices(sources: Path) -> set[str]:
+    """The devices of the table of the compute runtime.
+
+    The library that Fedora packages contains all of it.
+    """
+    table = sources / "shared/source/dll/devices/devices_base.inl"
+    entry = re.compile(r"^\s*(?:NAMED)?DEVICE\(\s*0x([0-9A-F]{4})\b", re.I | re.M)
+    return {device.upper() for device in entry.findall(table.read_text(encoding="utf-8"))}
+
+
 def constant(name: str, comment: str, devices: set[str]) -> str:
     if not devices:
         sys.exit(f"{name} is empty")
@@ -60,7 +71,7 @@ def constant(name: str, comment: str, devices: set[str]) -> str:
 
 
 def main() -> None:
-    if len(sys.argv) != 3:
+    if len(sys.argv) != 4:
         sys.exit(__doc__)
     page = Path(sys.argv[1]).read_text(encoding="ascii")
     series = nvidia_series(page)
@@ -82,6 +93,11 @@ def main() -> None:
             "INTEL_MEDIA_DRIVER",
             "Supported by the Intel media driver.",
             intel_devices(Path(sys.argv[2])),
+        )
+        + constant(
+            "INTEL_OPENCL",
+            "Supported by the OpenCL runtime of Intel.",
+            opencl_devices(Path(sys.argv[3])),
         ),
         encoding="utf-8",
     )

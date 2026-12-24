@@ -83,6 +83,7 @@ fn gives_the_whole_plan() {
             "detections": {
                 "gpu-amd": "undetermined",
                 "gpu-intel-recent": "undetermined",
+                "gpu-intel-opencl": "undetermined",
                 "gpu-nvidia-current": "undetermined",
                 "gpu-nvidia-580xx": "undetermined",
                 "gpu-nvidia-too-old": "undetermined",
