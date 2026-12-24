@@ -74,6 +74,21 @@ Constaté dans ces conteneurs (DNF 5.4.10) :
 
 Simulé seulement, sur Fedora 45 : le passage de la série actuelle ou 470 de RPM Fusion à la série 580 de Terra, et de la série 470 à l'actuelle, retire aussi l'`akmod` et les réglages de l'ancienne série.
 
+### Tout pilote NVIDIA vers le pilote signé (« Protected Games »)
+
+Vérifié le 24 décembre 2026 en conteneur, avec les commandes du catalogue et le même script (cas `signed_*`), les vraies images d'Universal Blue et leur signature. `mokutil`, `grubby` et les variables du firmware sont simulés. **Non vérifié sur une vraie carte** : ni affichage, ni chargement du module, ni redémarrage, ni Secure Boot.
+
+| Pilote remplacé, compilé par `akmods` | Fedora 44 | Fedora 45 |
+|---|---|---|
+| RPM Fusion, série actuelle | Remplacé | Remplacé |
+| RPM Fusion, série 580 | Remplacé | Remplacé |
+| Terra, série actuelle | Remplacé | Remplacé |
+| Terra, série 580 | Remplacé | Remplacé |
+
+- Une seule transaction retire l'ancien pilote, son `akmod` et ses modules, et installe pilote (32 bits compris), module signé et noyau. Aucun autre retrait ; `dnf check` ne signale rien. Pour la série 580, les paquets au nom suffixé, dont `nvidia-settings-580xx`, sont remplacés par ceux de l'image, sans suffixe.
+- Si un autre paquet exige l'ancien pilote, DNF refuse la transaction : rien n'est retiré, l'ancien module reste, rien n'est verrouillé et aucune clé n'est demandée. La suppression de la clé d'`akmods` refuse alors aussi.
+- Les cas de Terra partent du noyau de la sortie de Fedora, plus ancien que celui de l'image. Pour la série 580 sur Fedora 44, l'ancien pilote est installé sans ses paquets 32 bits, en retard dans Terra.
+
 ### Retirer un paquet sans en emporter d'autre
 
 Constaté le même jour, dans les mêmes conteneurs (DNF 5.4.10) :
@@ -83,7 +98,7 @@ Constaté le même jour, dans les mêmes conteneurs (DNF 5.4.10) :
 - Conséquences de `rpm -e` : le retrait n'est pas dans `dnf history`, et les bibliothèques devenues inutiles restent, jusqu'à un `dnf autoremove`.
 - `dnf swap` échoue de lui-même si un paquet exige celui qu'on remplace, mais retire aussi ce dont plus rien n'a besoin, sauf avec `--setopt=clean_requirements_on_remove=0`.
 
-Le script demande podman, sans root, et le réseau : 400 Mo d'images et quelques minutes, plus longtemps pour NVIDIA (centaines de Mo de paquets et compilation du module). Les images sont supprimées à la fin s'il les a téléchargées. Il accepte une version et un cas, par exemple `tests/containers/leftovers.sh 45 lact`. L'image de Fedora n'a pas le groupe `core`, que les commandes de Terra mettent à jour : le script l'installe d'abord.
+Le script demande podman, sans root, et le réseau : 400 Mo d'images et quelques minutes, plus longtemps pour NVIDIA (centaines de Mo de paquets et compilation du module). Les cas `signed_*` téléchargent en plus les images d'Universal Blue, environ 800 Mo chacune : `PIXODROME_IMAGES` donne un dossier où les garder. Les images sont supprimées à la fin s'il les a téléchargées. Il accepte une version et un cas, par exemple `tests/containers/leftovers.sh 45 lact`. L'image de Fedora n'a pas le groupe `core`, que les commandes de Terra mettent à jour : le script l'installe d'abord.
 
 Simulé seulement, avec `dnf --assumeno`, le même jour :
 

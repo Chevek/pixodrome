@@ -69,9 +69,9 @@ Relevé juste avant et juste après deux lancements (texte et JSON) : identique.
 
 ## Reste à vérifier
 
-- **Restes** : DaVinci Helper présent, pilote signé choisi à côté de celui de RPM Fusion : simulés seulement.
+- **Restes** : DaVinci Helper présent : simulé seulement.
 - **Fedora 44** : tout, dont la lecture des clés MOK sans root.
 - **NVIDIA** : séries, pilotes installés, dont celui de RPM Fusion, `pixodrome-nvidia-signed check` avec un pilote en place, ordinateur portable à deux cartes, deux cartes NVIDIA de séries différentes.
 - **Intel** : `gpu-intel`, `gpu-intel-recent`, `gpu-intel-opencl`, IOMMU inactive.
 - **KDE** : bureau reconnu, `kde-connect`.
-- **Secure Boot actif**, clé MOK inconnue, processeur x86-64-v2, système sans Btrfs : simulés seulement.
+- **Secure Boot actif**, clé MOK inconnue (dont le choix de « Protected Games » avec elle), processeur x86-64-v2, système sans Btrfs : simulés seulement.
