@@ -197,6 +197,27 @@ fn explains_a_missing_or_broken_catalogue() {
 }
 
 #[test]
+fn shows_all_the_errors_of_an_inconsistent_catalogue_and_no_plan() {
+    let source = SMALL_CATALOGUE
+        .replace("default = true\n", "")
+        .replace("desktops =", "desktop =");
+    let machine = FakeMachine::fedora("45", "GNOME").file(INSTALLED, &source);
+
+    let (exit, output, errors) = command(&["plan"], &machine);
+
+    assert_eq!(exit, Exit::InvalidCatalogue);
+    assert_eq!(output, "");
+    assert_eq!(
+        errors,
+        "\
+The catalogue /usr/share/pixodrome/modifications.toml is invalid: 2 errors
+- phone: unknown field `desktop`
+- snapshots: missing `default`: an optional modification must have one
+"
+    );
+}
+
+#[test]
 fn explains_its_usage() {
     for arguments in [
         &[][..],
