@@ -127,6 +127,12 @@ pub enum Rule {
         field: String,
         id: String,
     },
+    /// An essential modification needs one that the user can refuse: refusing
+    /// it would drop the essential one.
+    EssentialNeedsRefusable {
+        field: String,
+        id: String,
+    },
     /// The other modification does not declare the conflict.
     OneSidedConflict {
         id: String,
@@ -180,6 +186,10 @@ impl fmt::Display for Rule {
             Self::PrerequisiteBelow { field, id } => write!(
                 f,
                 "`{field}` names `{id}`, which must be placed higher in the file"
+            ),
+            Self::EssentialNeedsRefusable { field, id } => write!(
+                f,
+                "`{field}` names `{id}`, which is not essential: refusing it would drop this one"
             ),
             Self::OneSidedConflict { id } => {
                 write!(
@@ -311,6 +321,16 @@ fn check_references(modifications: &[Modification], violations: &mut Vec<Violati
                 &modification.requires_if_secure_boot,
             ),
         ] {
+            if modification.mode == Mode::Essential {
+                let refusable = |id: &String| {
+                    let mut named = modifications.iter().filter(|other| other.id == *id);
+                    named.any(|other| other.mode != Mode::Essential)
+                };
+                for id in ids.iter().filter(|id| refusable(id)) {
+                    let (field, id) = (field.into(), id.clone());
+                    refuse(Rule::EssentialNeedsRefusable { field, id });
+                }
+            }
             for id in ids.iter().filter(|id| !exists_in(above, id)) {
                 let (field, id) = (field.into(), id.clone());
                 refuse(if exists_in(modifications, &id) {

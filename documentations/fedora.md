@@ -4,6 +4,7 @@
 
 ## Constaté (DNF 5.4.10)
 
+- `dnf check-upgrade` rend 100 si des mises à jour existent, 0 sinon et 1 en cas d'erreur (pages de manuel `dnf5-check-upgrade` et `dnf5`) : sous `bash -e`, le 100 doit être accepté.
 - `dnf groupupdate` et `dnf config-manager --enable` n'existent plus.
 - **Mesa de Terra** : `dnf install` garde celui de Fedora ; il faut `--from-repo=terra-mesa --allowerasing`, qui retire aussi les paquets `-freeworld`.
 - **NVIDIA de Terra** : `akmod-nvidia` et `nvidia-driver`, ou `akmod-nvidia-580xx` et `nvidia-driver-580xx`. La transaction se résout sans RPM Fusion.

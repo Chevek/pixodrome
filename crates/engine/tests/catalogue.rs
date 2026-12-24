@@ -240,3 +240,23 @@ fn accepts_the_real_catalogue() {
         panic!("{error}");
     }
 }
+
+#[test]
+fn an_essential_modification_only_requires_essential_ones() {
+    for field in ["requires", "requires_any", "requires_if_secure_boot"] {
+        let requires = format!("{field} = [\"update\", \"key\"]");
+        let source = |mode| {
+            catalogue(&[
+                ("update", "essential", ""),
+                ("key", "auto", ""),
+                ("terra", mode, &requires),
+            ])
+        };
+        let rule = Rule::EssentialNeedsRefusable {
+            field: field.into(),
+            id: "key".into(),
+        };
+        assert_eq!(violations(&source("essential")), [of("terra", rule)]);
+        assert_eq!(violations(&source("auto")), []);
+    }
+}

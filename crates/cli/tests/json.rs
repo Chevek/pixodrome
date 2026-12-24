@@ -285,6 +285,7 @@ modification = [
     { id = "high", mode = "optional", title = "", windows = "", commands = "", requires = ["none"], typo = 1 },
     { id = "high", mode = "wrong", windows = "", commands = "", default = true, default_when = [] },
     { id = "last", mode = "auto", title = "", windows = "", commands = "", default = true },
+    { id = "base", mode = "essential", title = "", windows = "", commands = "", requires = ["last"] },
 ]
 "#;
     let fedora = || FakeMachine::fedora("45", "GNOME");
@@ -315,6 +316,7 @@ modification = [
                 { "modification": "high", "code": "invalid-value", "field": "mode" },
                 { "modification": "high", "code": "missing-field", "field": "title" },
                 { "modification": "last", "code": "misplaced-default" },
+                { "modification": "base", "code": "essential-needs-refusable", "field": "requires", "id": "last" },
                 { "modification": "low", "code": "prerequisite-below", "field": "requires", "id": "high" },
                 { "modification": "low", "code": "one-sided-conflict", "id": "high" },
                 { "modification": "high", "code": "unknown-reference", "field": "requires", "id": "none" },

@@ -6,7 +6,8 @@
 # when         détections toutes nécessaires     when_any  une seule suffit
 # when_none    aucune ne doit être présente
 # desktops     bureaux concernés (absent = tous)
-# requires     modifications à appliquer avant ; requires_any : au moins une
+# requires     modifications à appliquer avant ; requires_any : au moins une ;
+#              une indispensable ne peut dépendre que d'indispensables
 # requires_if_secure_boot  si Secure Boot est actif, au moins une de celles-ci
 # conflicts    modifications incompatibles
 # choice       groupe dont une seule modification peut être retenue
@@ -43,8 +44,9 @@ mode = "essential"
 category = "base"
 title = "Check for System Updates"
 windows = "Windows Update"
+# DNF rend 100 si des mises à jour existent : ce n'est pas une erreur.
 commands = '''
-dnf check-upgrade --refresh
+dnf check-upgrade --refresh || [[ $? -eq 100 ]]
 '''
 
 [[modification]]

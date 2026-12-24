@@ -1,6 +1,7 @@
 #!/usr/bin/bash
 # Tests the checks of the catalogue that do more than ask for packages: neither
-# too lax nor too strict. Uses a fake root and fake tools.
+# too lax nor too strict, and the exit codes of one of its commands. Uses a fake
+# root and fake tools.
 set -eu
 here="$(cd "$(dirname "$0")/.." && pwd)"
 root="$(mktemp -d)"
@@ -8,14 +9,17 @@ trap 'rm -rf "$root"' EXIT
 mkdir -p "$root"/{bin,etc/dnf}
 fake() { printf '#!/usr/bin/bash\n%s\n' "$2" > "$root/bin/$1"; chmod +x "$root/bin/$1"; }
 
-# The check of a modification, which reads the fake /etc.
-check() {
+# A script of a modification.
+field() {
     python3 -I -c '
 import sys, tomllib
 catalogue = tomllib.load(open(sys.argv[1], "rb"))
-print(next(m["check"] for m in catalogue["modification"] if m["id"] == sys.argv[2]))
-' "$here/modifications.toml" "$1" | sed "s|/etc/|$root/etc/|g"
+print(next(m[sys.argv[3]] for m in catalogue["modification"] if m["id"] == sys.argv[2]))
+' "$here/modifications.toml" "$1" "$2"
 }
+
+# The check of a modification, which reads the fake /etc.
+check() { field "$1" check | sed "s|/etc/|$root/etc/|g"; }
 
 expect() {
     local script result=no
@@ -90,3 +94,14 @@ fake rpm 'case "$*" in *--qf*) echo Terra; echo Terra ;; esac'
 expect "Mesa from Terra" amd-codecs yes
 fake rpm 'case "$*" in *--qf*) echo Terra; echo "RPM Fusion" ;; esac'
 expect "Vulkan driver from elsewhere" amd-codecs no
+
+# dnf returns 100 when updates are available, which is no failure, and 1 on an error.
+# Only the fake dnf can be found: nothing real can run.
+update="$(field system-up-to-date commands)"
+for code in 0 100 1; do
+    fake dnf "exit $code"
+    result=yes
+    PATH="$root/bin" /usr/bin/bash -e -c "$update" >/dev/null 2>&1 || result=no
+    expected=$([[ $code == 1 ]] && echo no || echo yes)
+    if [[ $result == "$expected" ]]; then echo "ok   dnf check-upgrade returns $code"; else echo "FAIL dnf check-upgrade returns $code: expected $expected, got $result"; exit 1; fi
+done

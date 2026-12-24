@@ -164,6 +164,9 @@ fn violation(violation: &Violation) -> Value {
         Rule::PrerequisiteBelow { field, id } => {
             json!({ "code": "prerequisite-below", "field": field, "id": id })
         }
+        Rule::EssentialNeedsRefusable { field, id } => {
+            json!({ "code": "essential-needs-refusable", "field": field, "id": id })
+        }
         Rule::OneSidedConflict { id } => json!({ "code": "one-sided-conflict", "id": id }),
         Rule::MissingDefault => json!({ "code": "missing-default" }),
         Rule::MisplacedDefault => json!({ "code": "misplaced-default" }),
