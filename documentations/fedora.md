@@ -32,10 +32,16 @@ Constaté le 24 décembre 2026 sur Fedora 45 (GNOME, AMD).
 
 ## Restes d'une ancienne installation
 
-Transactions simulées avec `dnf --assumeno` le 24 décembre 2026 sur Fedora 45, jamais exécutées.
+Vérifié le 24 décembre 2026 sur Fedora 45 (GNOME, AMD), sur le PC du mainteneur :
 
-- `dnf remove kernel-cachyos-headers` retirerait 188 paquets (8 Gio), dont ceux de compilation et de ROCm : ce paquet fournit `kernel-headers`, requis par `glibc-devel`. `dnf swap kernel-cachyos-headers kernel-headers` ne change que ces deux paquets.
-- `dnf install lact` échoue si `lact-libadwaita` est présent. `dnf swap lact-libadwaita lact` ne remplace que lui et ajoute `clinfo` (0.5.7 vers 0.10.2, avec le COPR `ilyaz/LACT`).
+- `dnf swap kernel-cachyos-headers kernel-headers` : les paquets de compilation et ROCm restent en place.
+- `dnf copr enable ilyaz/LACT`, `dnf swap lact-libadwaita lact`, puis `systemctl enable lactd` et `systemctl restart lactd` : LACT passe de 0.5.7 à 0.10.2, le service est actif et convertit l'ancienne configuration.
+- Ensuite, `dnf check` ne signale aucun problème.
+
+Simulé seulement, avec `dnf --assumeno`, le même jour :
+
+- `dnf remove kernel-cachyos-headers` retirerait 188 paquets (8 Gio), dont ceux de compilation et de ROCm : ce paquet fournit `kernel-headers`, requis par `glibc-devel`.
+- `dnf install lact` échoue si `lact-libadwaita` est présent.
 
 ## Listes des cartes graphiques
 
