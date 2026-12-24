@@ -7,6 +7,8 @@
 mod analysis;
 mod catalogue;
 mod detections;
+mod gpu;
+mod gpu_ids;
 mod machine;
 mod plan;
 
@@ -14,4 +16,4 @@ pub use analysis::{Analysis, Desktop, Refusal, SUPPORTED_FEDORA, analyse};
 pub use catalogue::{Catalogue, CatalogueError, Mode, Modification, load_catalogue};
 pub use detections::{Answer, Detection};
 pub use machine::{Machine, System};
-pub use plan::{Excluded, ExcludedReason, Plan, Retained, RetainedReason, compute_plan};
+pub use plan::{Excluded, ExcludedReason, Plan, Retained, RetainedReason, Warning, compute_plan};

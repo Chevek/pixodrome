@@ -7,6 +7,7 @@ use std::io::ErrorKind;
 use serde::Deserialize;
 
 use crate::Machine;
+use crate::gpu::{deduce_nvidia_with_secure_boot, detect_graphics_cards};
 
 /// Exists only when the firmware started the system in UEFI mode.
 const EFI: &str = "/sys/firmware/efi";
@@ -22,6 +23,9 @@ pub enum Detection {
     GpuNvidiaCurrent,
     #[serde(rename = "gpu-nvidia-580xx")]
     GpuNvidia580xx,
+    /// Too old for every driver of the catalogue.
+    #[serde(rename = "gpu-nvidia-too-old")]
+    GpuNvidiaTooOld,
     #[serde(rename = "cpu-x86-64-v3")]
     CpuV3,
     /// Level v2 of x86-64 without v3.
@@ -62,7 +66,7 @@ impl Detections {
         *self.0.get(&detection).unwrap_or(&Answer::Undetermined)
     }
 
-    fn record(&mut self, detection: Detection, answer: Answer) {
+    pub(crate) fn record(&mut self, detection: Detection, answer: Answer) {
         self.0.insert(detection, answer);
     }
 }
@@ -70,6 +74,9 @@ impl Detections {
 pub(crate) fn detect(machine: &dyn Machine) -> Detections {
     let mut detections = Detections::default();
     detect_firmware(machine, &mut detections);
+    detect_graphics_cards(machine, &mut detections);
+    // Last: it needs the answers of the others.
+    deduce_nvidia_with_secure_boot(&mut detections);
     detections
 }
 

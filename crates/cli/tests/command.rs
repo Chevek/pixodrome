@@ -107,6 +107,24 @@ Add --commands to see the exact commands.
 }
 
 #[test]
+fn warns_about_an_nvidia_card_too_old_before_the_plan() {
+    let with_card = |device| {
+        let machine = FakeMachine::fedora("45", "GNOME")
+            .file(INSTALLED, SMALL_CATALOGUE)
+            .pci(&[("0x10de", device, "0x030000")]);
+        command(&["plan"], &machine).1
+    };
+    // A GTX 780, then a GTX 1070.
+    let output = with_card("0x1004");
+    let (before, _) = output.split_once("Would be applied").unwrap();
+    assert!(
+        before.contains("\nWarning: the NVIDIA graphics card of this machine is too old"),
+        "{output}"
+    );
+    assert!(!with_card("0x1b81").contains("too old"));
+}
+
+#[test]
 fn separates_the_commands_of_root_from_those_of_the_session() {
     let machine = FakeMachine::fedora("45", "GNOME").file(INSTALLED, SMALL_CATALOGUE);
 

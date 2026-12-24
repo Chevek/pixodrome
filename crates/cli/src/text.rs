@@ -4,7 +4,7 @@ use std::io::{self, Write};
 
 use pixodrome_engine::{
     Analysis, Desktop, Detection, ExcludedReason, Mode, Modification, Plan, Refusal,
-    RetainedReason, SUPPORTED_FEDORA,
+    RetainedReason, SUPPORTED_FEDORA, Warning,
 };
 
 pub fn write_plan(
@@ -23,6 +23,10 @@ pub fn write_plan(
         output,
         "This only shows what would be done: nothing is changed on the system."
     )?;
+
+    for warning in &plan.warnings {
+        writeln!(output, "\nWarning: {}.", self::warning(*warning))?;
+    }
 
     let count = plan.retained.len();
     writeln!(output, "\nWould be applied, in this order ({count}):")?;
@@ -141,6 +145,15 @@ fn quoted_or(found: &Option<String>, unknown: &str) -> String {
     }
 }
 
+fn warning(warning: Warning) -> &'static str {
+    match warning {
+        Warning::NvidiaTooOld => {
+            "the NVIDIA graphics card of this machine is too old for every driver that \
+             Pixodrome can install. It keeps its present driver"
+        }
+    }
+}
+
 fn retained_reason(reason: &RetainedReason) -> String {
     match reason {
         RetainedReason::Essential => "essential, Pixodrome cannot work without it".into(),
@@ -216,6 +229,7 @@ fn detection(detection: Detection) -> &'static str {
         Detection::GpuIntelRecent => "recent Intel graphics card",
         Detection::GpuNvidiaCurrent => "NVIDIA graphics card of the current driver series",
         Detection::GpuNvidia580xx => "NVIDIA graphics card of the 580 driver series",
+        Detection::GpuNvidiaTooOld => "NVIDIA graphics card too old for the drivers",
         Detection::CpuV3 => "x86-64-v3 processor",
         Detection::CpuV2Only => "x86-64-v2 processor without v3",
         Detection::Uefi => "UEFI firmware",
