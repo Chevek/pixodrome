@@ -36,6 +36,9 @@ pub struct Leftover {
     pub check: String,
     /// The modification whose commands replace it, if it is retained and to run.
     pub replaced_by: Option<String>,
+    /// The repository that updates it, and that Pixodrome does not filter as
+    /// long as it is there.
+    pub keeps_whole: Option<String>,
 }
 
 #[derive(Debug)]
@@ -360,6 +363,7 @@ fn read_leftover(index: usize, table: Table, violations: &mut Vec<Violation>) ->
         conflicts: fields.list("conflicts"),
         check: fields.required("check").unwrap_or_default(),
         replaced_by: fields.optional("replaced_by"),
+        keeps_whole: fields.optional("keeps_whole"),
     };
     fields.finish();
     leftover

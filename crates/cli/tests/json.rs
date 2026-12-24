@@ -895,3 +895,32 @@ fn text_and_json_show_the_same_plan() {
     }
     assert_eq!(text.matches("\n   Outcome: ").count(), count("leftovers"));
 }
+
+#[test]
+fn gives_the_repository_that_stays_whole_for_a_leftover() {
+    let machine = FakeMachine::fedora("45", "GNOME")
+        .file(INSTALLED, FOREIGN_PACKAGES)
+        .command("check foreign-packages", 0, "");
+    assert_eq!(
+        plan_json(&[], &machine).1["leftovers"],
+        json!([{
+            "id": "foreign-packages",
+            "title": "Packages from Elsewhere",
+            "explanation": "Packages of another repository.",
+            "outcome": { "code": "left-in-place" },
+            "reason": { "code": "repository-kept-whole", "repository": "Elsewhere" },
+        }])
+    );
+}
+
+const FOREIGN_PACKAGES: &str = r#"
+format = 1
+modification = []
+
+[[leftover]]
+id = "foreign-packages"
+title = "Packages from Elsewhere"
+explanation = "Packages of another repository."
+check = "check foreign-packages"
+keeps_whole = "Elsewhere"
+"#;

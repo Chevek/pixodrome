@@ -30,7 +30,7 @@ Autres vérifications corrigées, justes sur ce PC mais trop laxistes ailleurs :
 - une extension GNOME installée mais inactive, ROCm sans les groupes `render` et `video`, FFmpeg sans les modules GStreamer, un pilote Vulkan d'une autre source que Terra : de même ;
 - le pilote signé de l'autre série (`open` ou `lts`) passait pour le bon après un changement de carte.
 
-Réserves, non corrigées : « déjà faite » ne contrôle pas les réglages des dépôts. Sur ce PC, RPM Fusion n'a pas le filtre `includepkgs`, et `max_parallel_downloads` vaut 10 au lieu de 20, ce qui est accepté comme un choix de l'utilisateur. De même, `terra` ne contrôle pas `excludepkgs`.
+Réserves, non corrigées : « déjà faite » ne contrôle pas les réglages des dépôts. Sur ce PC, `max_parallel_downloads` vaut 10 au lieu de 20, ce qui est accepté comme un choix de l'utilisateur. De même, `terra` ne contrôle pas `excludepkgs`. RPM Fusion n'y a pas le filtre `includepkgs` : c'est voulu depuis le ticket 15, car d'autres paquets viennent de ce dépôt. `multimedia-codecs` ne redevient « à faire » que si ce filtre bloque leurs mises à jour.
 
 Second lancement le même jour, après la revue finale : mêmes détections, mêmes modifications retenues, dans le même ordre. Aucun des 43 états n'a changé. Trois s'y ajoutent, car une modification qui ne convient pas à la machine est désormais vérifiée si elle en exclut une qui convient, ici l'entrée EAC : `nvidia-driver` et `nvidia-driver-580xx` à faire, `secure-boot-mok` indéterminée (root nécessaire).
 
@@ -39,6 +39,8 @@ Second lancement le même jour, après la revue finale : mêmes détections, mê
 Lancement du 24/12/2026 sur le même PC, sans root. Cinq des six restes seulement signalés sont annoncés, ce que confirment `rpm -qa`, `flatpak list` et le contenu de `/etc/dconf/db/local.d` : extensions GNOME activées pour tous, Font Downloader, `unace`, `lha` et firmwares. DaVinci Helper n'apparaît pas : ni son paquet ni son COPR ne sont là.
 
 Troisième lancement le même jour, avec les restes remplacés par une modification : Mesa « freeworld », présent en 64 et 32 bits, est annoncé comme remplacé par `amd-codecs`. `lact-libadwaita` n'apparaît pas : `lact` l'a déjà remplacé. Les deux remplacements sont essayés en conteneur, avec une carte AMD simulée : voir `fedora.md`.
+
+Quatrième lancement le même jour, avec le reste `rpmfusion-free-packages` : annoncé, dépôt entier, et `multimedia-codecs` reste déjà faite. La base RPM de ce PC contient bien d'autres paquets de RPM Fusion *free*, dont `HandBrake-gui` et `vlc-plugins-freeworld`.
 
 Le paquet `dvb-firmware` de Fedora n'est pas un reste : celui du dépôt *tainted* de RPM Fusion s'appelle `dvb-firmware-nonfree` (`dnf repoquery` sur Fedora 44 et 45, le même jour).
 

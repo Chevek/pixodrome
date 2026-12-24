@@ -407,6 +407,10 @@ fn left_in_place_reason(reason: &LeftInPlaceReason) -> String {
             "nothing replaces it unless you choose another one yourself, by adding: {}",
             candidates.join(" or ")
         ),
+        LeftInPlaceReason::KeepsRepositoryWhole { repository } => format!(
+            "found, so the whole {repository} repository stays available: a filter would block \
+             their updates"
+        ),
         LeftInPlaceReason::Undetermined(reason) => {
             format!("undetermined, {}", undetermined_reason(reason))
         }

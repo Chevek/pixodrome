@@ -56,6 +56,24 @@ Simulé seulement, avec `dnf --assumeno`, le même jour :
 - `dnf install lact` échoue si `lact-libadwaita` est présent.
 - `dnf remove intel-media-driver` et `dnf remove libva-intel-driver` ne retirent que le paquet nommé. `intel-media-driver` cohabite avec `libva-intel-media-driver` : le premier est dans `dri-nonfree`, le second dans `dri`.
 
+## Paquets installés depuis RPM Fusion
+
+Constaté le 24 décembre 2026 sur de vrais paquets, en conteneur, sur Fedora 44 (rpm 6.0.2) et Fedora 45 (rpm 6.1.0) :
+
+- *free* et *nonfree* ont le même vendeur, `RPM Fusion`, mais chacun sa clé de signature, la même sur les deux versions de Fedora : `e06f8ecdd651ff2e` pour *free*, `6a2af96194843c65` pour *nonfree*. `rpm -qa --qf '%{vendor}|%{name}|%{RSAHEADER:pgpsig}\n'` les distingue sans root, en moins d'une seconde.
+- La signature reste dans la base RPM, même pour un paquet installé depuis un fichier, sans que `dnf` connaisse le dépôt. Le `from_repo` de `dnf` vaut alors `@commandline` : il ne suffit pas.
+- *free-tainted* (`libdvdcss`) a la clé de *free* : un tel paquet laisse aussi le dépôt entier.
+- `rpm -qa` réussit sans rien dire si sa base est absente : une liste vide n'est pas une réponse.
+- `dnf config-manager setopt` écrit dans `/etc/dnf/repos.override.d/99-config_manager.repo`, lisible sans root ; `unsetopt` n'y retire que l'option nommée, et réussit même si elle n'y est pas.
+
+Vérifié le même jour en conteneur, sur Fedora 44 et sur Fedora 45, avec les commandes du catalogue (`tests/containers/leftovers.sh`, cas `codecs_new`, `codecs_rpmfusion` et `codecs_mesa`) :
+
+- **Machine neuve** : *free* est limité à FFmpeg, et un second passage n'y change rien, même avec des paquets de *nonfree*.
+- **Autre paquet de *free*** (`compat-ffmpeg4`), installé depuis un fichier, avant ou après la pose du filtre : le filtre cachait sa mise à jour, `multimedia-codecs` redevient « à faire », et ses commandes laissent ou rendent le dépôt entier. La mise à jour est alors visible, et `dnf upgrade --assumeno` la propose ; elle n'a pas été installée.
+- **Mesa « freeworld »** : le dépôt reste entier. Une fois Mesa remplacé par celui de Terra, `multimedia-codecs` reste « déjà faite ».
+
+Simulé seulement, avec `dnf --assumeno` : avec le dépôt entier, le groupe `multimedia` ajoute des paquets de *free*, comme `gstreamer1-plugins-bad-freeworld`, `gstreamer1-plugins-ugly` et `libheif-freeworld`.
+
 ## Terra ne remplace pas RPM Fusion *free*
 
 Mesuré le 24 décembre 2026 avec `dnf repoquery` : paquets de RPM Fusion *free* présents sous le même nom dans Terra, sans `-devel`, `-debug` ni `-doc`.
@@ -93,7 +111,6 @@ Puis mettre à jour le tableau ci-dessus. Si les séries de NVIDIA changent, le 
 
 ## À tester
 
-- Machine qui utilise déjà RPM Fusion : le filtre `includepkgs` bloque les mises à jour de ses autres paquets.
 - Installateur des polices Microsoft.
 - Activation d'une extension GNOME juste après son installation : échec signalé par l'ancien script.
 - `dnf config-manager setopt` pour `max_parallel_downloads` et `countme`, dont dépend `check` : documenté dans `/etc/dnf/dnf.conf` (page de manuel de DNF 5.4.10), jamais exécuté.

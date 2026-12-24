@@ -233,6 +233,9 @@ pub enum LeftInPlaceReason {
     /// It was found, and only the user can replace it, by adding one of these
     /// modifications. Never empty.
     OnlyOnRequest { candidates: Vec<String> },
+    /// It was found, and this repository updates it: the plan does not filter
+    /// the repository.
+    KeepsRepositoryWhole { repository: String },
     /// Its check gave no answer: nothing is done on a guess.
     Undetermined(UndeterminedReason),
 }
@@ -305,6 +308,11 @@ fn planned_leftovers<'a>(
     let found = |leftover: &Leftover| {
         if let Some(by) = &leftover.replaced_by {
             return replacement_outcome(by, retained, excluded);
+        }
+        if let Some(repository) = leftover.keeps_whole.clone() {
+            return LeftoverOutcome::LeftInPlace(LeftInPlaceReason::KeepsRepositoryWhole {
+                repository,
+            });
         }
         let candidates = resolution.replacements(leftover);
         LeftoverOutcome::LeftInPlace(if candidates.is_empty() {

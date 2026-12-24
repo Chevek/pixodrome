@@ -76,10 +76,94 @@ expect "LACT from the COPR is no leftover" lact-libadwaita no
 fake systemctl 'exit 1'
 expect "LACT without its service" lact no
 
-packages "ffmpeg ffmpeg-libs gstreamer1-plugin-libav gstreamer1-plugin-openh264"
-expect "all the codecs" multimedia-codecs yes
 packages "ffmpeg ffmpeg-libs"
 expect "codecs without GStreamer" multimedia-codecs no
+
+# The packages of RPM Fusion free, and the filter that would block their updates.
+# The leftover, the check and the commands of the codecs must agree.
+free=e06f8ecdd651ff2e nonfree=6a2af96194843c65
+codecs="ffmpeg ffmpeg-libs gstreamer1-plugin-libav gstreamer1-plugin-openh264"
+override="$root/etc/dnf/repos.override.d/99-config_manager.repo"
+mkdir -p "${override%/*}"
+# Each argument: VENDOR|NAME|KEY. The codecs are always there.
+sources() {
+    printf '%s\n' "Fedora Project|bash|RSA/SHA256, Fri Jul 17 00:05:36 2026, Key ID 655a4b02f577861e" > "$root/sources"
+    local line
+    for line in "$@"; do echo "${line%|*}|RSA/SHA256, Thu Sep 17 16:44:47 2026, Key ID ${line##*|}" >> "$root/sources"; done
+    packages "$codecs"
+    # shellcheck disable=SC2016
+    sed -i "2i case \"\$*\" in '-E %fedora') echo 45; exit ;; -qa*) cat '$root/sources'; exit ;; esac" "$root/bin/rpm"
+}
+# Only writes what config-manager would, one option by line.
+# shellcheck disable=SC2016
+fake dnf '[[ $1 == config-manager ]] || exit 0
+for option in "${@:3}"; do
+    repo="${option%%.*}"
+    touch "'"$override"'"
+    sed -i "/^\[$repo\]$/,+1d" "'"$override"'"
+    [[ $2 == unsetopt ]] || printf "[%s]\n%s\n" "$repo" "${option#*.}" >> "'"$override"'"
+done'
+# Only these real tools can be found: nothing can change this machine.
+mkdir "$root/tools"
+for tool in awk cat grep sed touch; do ln -s "/usr/bin/$tool" "$root/tools/$tool"; done
+run_codecs() {
+    PATH="$root/bin:$root/tools" /usr/bin/bash -e -c \
+        "$(field multimedia-codecs commands | sed "s|/etc/|$root/etc/|g")" > /dev/null 2>&1
+}
+filtered() { grep -c '^includepkgs=rpmfusion-free-release,ffmpeg,' "$override" 2> /dev/null || true; }
+# After the commands, once then twice: filtered or whole, as the plan says.
+expect_repository() {
+    local situation="$1" whole="$2" repositories=2 turn
+    [[ $whole == no ]] || repositories=0
+    expect "$situation: reported" rpmfusion-free-packages "$whole"
+    for turn in first second; do
+        run_codecs || { echo "FAIL $situation: the commands failed"; exit 1; }
+        [[ $(filtered) == "$repositories" ]] || { echo "FAIL $situation, $turn run: $(filtered) filtered repositories, expected $repositories"; exit 1; }
+        echo "ok   $situation, $turn run: $repositories filtered repositories"
+        expect "$situation, $turn run: codecs done" multimedia-codecs yes
+    done
+}
+query() { field "$1" "$2" | grep -A3 '^filter='; }
+for place in "multimedia-codecs commands" "rpmfusion-free-packages check"; do
+    # shellcheck disable=SC2086
+    if [[ $(query $place) == "$(query multimedia-codecs check)" ]]; then echo "ok   same question in $place"; else echo "FAIL the question differs in $place"; exit 1; fi
+done
+listed=()
+for name in rpmfusion-free-release ffmpeg ffmpeg-libs libavdevice x264-libs x265-libs vvenc-libs; do listed+=("RPM Fusion|$name|$free"); done
+sources
+expect_repository "nothing from RPM Fusion" no
+sources "${listed[@]}"
+expect_repository "only what the filter lets through" no
+sources "${listed[@]}" "RPM Fusion|rpmfusion-nonfree-release|$nonfree" "RPM Fusion|steam|$nonfree"
+expect_repository "other packages from nonfree only" no
+# The repository is filtered from here on: a package came in between.
+sources "${listed[@]}" "RPM Fusion|vlc-plugins-freeworld|$free"
+expect "filter that blocks updates" multimedia-codecs no
+expect_repository "another package from free" yes
+sources "RPM Fusion|mesa-va-drivers-freeworld|$free"
+expect_repository "Mesa freeworld, to be replaced" yes
+# Part of the name of a listed package, then a key that is not known yet.
+sources "RPM Fusion|x264|$free"
+expect_repository "name close to a listed one" yes
+sources "RPM Fusion|vlc-plugins-freeworld|0123456789abcdef"
+expect_repository "unknown key of RPM Fusion" yes
+# Once this package is gone, a whole repository is no reason to start again.
+sources "${listed[@]}"
+expect "whole repository that could be filtered" multimedia-codecs yes
+# The choice of the user, which lets this package through.
+printf '[rpmfusion-free]\nincludepkgs=ffmpeg*,vlc*\n' > "$override"
+sources "RPM Fusion|vlc-plugins-freeworld|$free"
+expect_repository "filter written by the user" yes
+if grep -qx 'includepkgs=ffmpeg\*,vlc\*' "$override"; then echo "ok   filter written by the user, kept"; else echo "FAIL filter written by the user, lost"; exit 1; fi
+# rpm -qa says nothing and succeeds without its database.
+: > "$root/sources"
+rm "$override"
+for script in rpmfusion-free-packages multimedia-codecs; do
+    code=0
+    PATH="$root/bin:/usr/bin" bash -c "$(check "$script")" > /dev/null 2>&1 || code=$?
+    if [[ $code == 126 ]]; then echo "ok   $script without a package database"; else echo "FAIL $script without a package database: expected 126, got $code"; exit 1; fi
+done
+if run_codecs || [[ -e $override ]]; then echo "FAIL codecs applied without a package database"; exit 1; else echo "ok   nothing is filtered without a package database"; fi
 
 packages "rocm-opencl rocminfo rocm-clinfo rocm-hip rocm-runtime rocm-smi rocm-hip-devel"
 fake id 'echo someone wheel video render'

@@ -509,3 +509,39 @@ fn an_undetermined_leftover_is_not_announced_as_replaced() {
         [undetermined("old-tuning", UndeterminedReason::TimedOut)]
     );
 }
+
+/// A leftover whose updates a filter on its repository would block.
+const FOREIGN_PACKAGES: &str = r#"
+format = 1
+modification = []
+
+[[leftover]]
+id = "foreign-packages"
+title = "Packages from Elsewhere"
+explanation = "Packages of another repository."
+check = "check foreign-packages"
+keeps_whole = "Elsewhere"
+"#;
+
+#[test]
+fn a_leftover_that_needs_its_whole_repository_says_so_when_it_is_found() {
+    let machine =
+        |code| FakeMachine::fedora("45", "GNOME").command("check foreign-packages", code, "");
+    let repository = "Elsewhere".into();
+    assert_eq!(
+        leftovers(FOREIGN_PACKAGES, &machine(0)),
+        [left_in_place(
+            "foreign-packages",
+            LeftInPlaceReason::KeepsRepositoryWhole { repository }
+        )]
+    );
+    assert_eq!(leftovers(FOREIGN_PACKAGES, &machine(1)), []);
+    // Nothing is said of the repository on a guess.
+    assert_eq!(
+        leftovers(FOREIGN_PACKAGES, &machine(126)),
+        [undetermined(
+            "foreign-packages",
+            UndeterminedReason::CheckNotRun
+        )]
+    );
+}

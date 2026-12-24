@@ -818,3 +818,38 @@ Add --commands to see the exact commands.
     let done = "Why: only phone replaces it, which is already done: its commands would not run\n";
     assert!(leftovers(&[], 0).contains(done));
 }
+
+const FOREIGN_PACKAGES: &str = r#"
+format = 1
+modification = []
+
+[[leftover]]
+id = "foreign-packages"
+title = "Packages from Elsewhere"
+explanation = "Packages of another repository."
+check = "check foreign-packages"
+keeps_whole = "Elsewhere"
+"#;
+
+#[test]
+fn shows_that_a_repository_stays_whole_for_a_leftover() {
+    let machine = FakeMachine::fedora("45", "GNOME")
+        .file(INSTALLED, FOREIGN_PACKAGES)
+        .command("check foreign-packages", 0, "");
+    let output = command(&["plan"], &machine).1;
+    let (_, leftovers) = output.split_once("\nLeftovers, ").unwrap();
+    assert_eq!(
+        leftovers,
+        "\
+found or undetermined (1):
+
+- Packages from Elsewhere
+   foreign-packages
+   Packages of another repository.
+   Outcome: left in place
+   Why: found, so the whole Elsewhere repository stays available: a filter would block their updates
+
+Add --commands to see the exact commands.
+"
+    );
+}
