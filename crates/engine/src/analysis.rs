@@ -2,7 +2,8 @@ use std::io::ErrorKind;
 
 use serde::Deserialize;
 
-use crate::Machine;
+use crate::detections::{Detections, detect};
+use crate::{Answer, Detection, Machine};
 
 const OS_RELEASE: &str = "/etc/os-release";
 /// Present only on Fedora Atomic, whose system files `dnf` cannot change.
@@ -17,6 +18,7 @@ pub struct Analysis {
     /// Version of Fedora.
     pub fedora: u32,
     pub desktop: Desktop,
+    detections: Detections,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -26,50 +28,9 @@ pub enum Desktop {
     Kde,
 }
 
-/// A finding about the machine that makes a modification relevant.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
-pub enum Detection {
-    #[serde(rename = "gpu-amd")]
-    GpuAmd,
-    #[serde(rename = "gpu-intel-recent")]
-    GpuIntelRecent,
-    #[serde(rename = "gpu-nvidia-current")]
-    GpuNvidiaCurrent,
-    #[serde(rename = "gpu-nvidia-580xx")]
-    GpuNvidia580xx,
-    #[serde(rename = "cpu-x86-64-v3")]
-    CpuV3,
-    /// Level v2 of x86-64 without v3.
-    #[serde(rename = "cpu-x86-64-v2-only")]
-    CpuV2Only,
-    #[serde(rename = "uefi")]
-    Uefi,
-    #[serde(rename = "secure-boot")]
-    SecureBoot,
-    #[serde(rename = "tpm2")]
-    Tpm2,
-    #[serde(rename = "iommu")]
-    Iommu,
-    #[serde(rename = "btrfs")]
-    Btrfs,
-    /// At least one enrolled MOK is not a recognised key.
-    #[serde(rename = "unknown-mok")]
-    UnknownMok,
-    #[serde(rename = "nvidia-with-secure-boot")]
-    NvidiaWithSecureBoot,
-}
-
-/// The result of a detection. Yes and no will come with the first detection
-/// that is programmed: every `match` is exhaustive, so that the compiler then
-/// points at the rules to write.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Answer {
-    Undetermined,
-}
-
 impl Analysis {
-    pub fn detection(&self, _detection: Detection) -> Answer {
-        Answer::Undetermined
+    pub fn detection(&self, detection: Detection) -> Answer {
+        self.detections.get(detection)
     }
 }
 
@@ -109,7 +70,11 @@ pub fn analyse(machine: &dyn Machine) -> Result<Analysis, Refusal> {
     let Some(desktop) = announced.as_deref().and_then(recognise_desktop) else {
         return Err(Refusal::UnsupportedDesktop { found: announced });
     };
-    Ok(Analysis { fedora, desktop })
+    Ok(Analysis {
+        fedora,
+        desktop,
+        detections: detect(machine),
+    })
 }
 
 fn os_release_field(os_release: &str, name: &str) -> Option<String> {

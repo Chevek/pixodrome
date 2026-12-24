@@ -9,10 +9,13 @@ use pixodrome_engine::Machine;
 /// forgotten one is noticed at once.
 #[derive(Default)]
 pub struct FakeMachine {
-    files: HashMap<String, Result<String, io::ErrorKind>>,
+    files: HashMap<String, Result<Vec<u8>, io::ErrorKind>>,
+    directories: HashMap<String, Result<Vec<String>, io::ErrorKind>>,
     environment: HashMap<String, Option<String>>,
 }
 
+// Each test file uses only a part of it.
+#[allow(dead_code)]
 impl FakeMachine {
     /// Fedora Workstation or Fedora KDE, installed from the regular image.
     pub fn fedora(version: &str, desktop: &str) -> Self {
@@ -23,15 +26,32 @@ impl FakeMachine {
             )
             .unreadable("/run/ostree-booted", io::ErrorKind::NotFound)
             .env("XDG_CURRENT_DESKTOP", Some(desktop))
+            .dir("/sys/firmware/efi", &["efivars"])
     }
 
-    pub fn file(mut self, path: &str, content: &str) -> Self {
+    pub fn file(self, path: &str, content: &str) -> Self {
+        self.bytes(path, content.as_bytes())
+    }
+
+    pub fn bytes(mut self, path: &str, content: &[u8]) -> Self {
         self.files.insert(path.into(), Ok(content.into()));
         self
     }
 
     pub fn unreadable(mut self, path: &str, error: io::ErrorKind) -> Self {
         self.files.insert(path.into(), Err(error));
+        self
+    }
+
+    pub fn dir(mut self, path: &str, names: &[&str]) -> Self {
+        let mut names: Vec<_> = names.iter().map(|name| name.to_string()).collect();
+        names.sort();
+        self.directories.insert(path.into(), Ok(names));
+        self
+    }
+
+    pub fn unreadable_dir(mut self, path: &str, error: io::ErrorKind) -> Self {
+        self.directories.insert(path.into(), Err(error));
         self
     }
 
@@ -44,6 +64,18 @@ impl FakeMachine {
 
 impl Machine for FakeMachine {
     fn read_file(&self, path: &str) -> io::Result<String> {
+        String::from_utf8(self.read_bytes(path)?).map_err(|_| io::ErrorKind::InvalidData.into())
+    }
+
+    fn list_dir(&self, path: &str) -> io::Result<Vec<String>> {
+        match self.directories.get(path) {
+            Some(Ok(names)) => Ok(names.clone()),
+            Some(Err(kind)) => Err((*kind).into()),
+            None => panic!("unexpected access to the directory {path}"),
+        }
+    }
+
+    fn read_bytes(&self, path: &str) -> io::Result<Vec<u8>> {
         match self.files.get(path) {
             Some(Ok(content)) => Ok(content.clone()),
             Some(Err(kind)) => Err((*kind).into()),

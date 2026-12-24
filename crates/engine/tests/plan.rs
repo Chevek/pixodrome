@@ -2,6 +2,8 @@
 
 mod fake_machine;
 
+use std::io::ErrorKind;
+
 use fake_machine::FakeMachine;
 use pixodrome_engine::{
     Desktop, Detection, ExcludedReason, Mode, Plan, RetainedReason, analyse, compute_plan,
@@ -75,7 +77,13 @@ fn retains_each_mode_with_its_reason() {
     let retained: Vec<_> = plan
         .retained
         .iter()
-        .map(|r| (r.modification.id.as_str(), r.modification.mode, r.reason))
+        .map(|r| {
+            (
+                r.modification.id.as_str(),
+                r.modification.mode,
+                r.reason.clone(),
+            )
+        })
         .collect();
     assert_eq!(
         retained,
@@ -154,6 +162,63 @@ fn excludes_what_depends_on_an_undetermined_detection() {
             );
         });
     }
+}
+
+#[test]
+fn follows_what_the_machine_has_and_lacks() {
+    let source = catalogue(&[
+        ("all", "auto", "when = [\"uefi\"]"),
+        ("any", "auto", "when_any = [\"gpu-amd\", \"uefi\"]"),
+        ("none", "auto", "when_none = [\"uefi\"]"),
+        ("open", "auto", "when = [\"uefi\", \"gpu-amd\"]"),
+    ]);
+    let plan_of = |machine: FakeMachine, check: &dyn Fn(&Plan)| {
+        let analysis = analyse(&machine).unwrap();
+        check(&compute_plan(&load_catalogue(&source).unwrap(), &analysis));
+    };
+    let uefi = || vec![Detection::Uefi];
+    let undetermined = |detections: &[Detection]| ExcludedReason::Undetermined {
+        detections: detections.into(),
+    };
+    const EFI: &str = "/sys/firmware/efi";
+
+    plan_of(FakeMachine::fedora("45", "GNOME"), &|plan| {
+        assert_eq!(retained(plan), ["all", "any"]);
+        let detections = uefi();
+        assert_eq!(
+            plan.retained[0].reason,
+            RetainedReason::Detected { detections }
+        );
+        let detections = uefi();
+        assert_eq!(
+            excluded(plan),
+            [
+                ("none", ExcludedReason::RuledOut { detections }),
+                ("open", undetermined(&[Detection::GpuAmd])),
+            ]
+        );
+    });
+
+    let legacy = FakeMachine::fedora("45", "GNOME").unreadable_dir(EFI, ErrorKind::NotFound);
+    plan_of(legacy, &|plan| {
+        assert_eq!(retained(plan), ["none"]);
+        let absent = || ExcludedReason::NotDetected { detections: uefi() };
+        assert_eq!(
+            excluded(plan),
+            [
+                ("all", absent()),
+                ("any", undetermined(&[Detection::GpuAmd])),
+                ("open", absent()),
+            ]
+        );
+    });
+
+    let hidden =
+        FakeMachine::fedora("45", "GNOME").unreadable_dir(EFI, ErrorKind::PermissionDenied);
+    plan_of(hidden, &|plan| {
+        assert!(plan.retained.is_empty());
+        assert_eq!(excluded(plan)[0], ("all", undetermined(&uefi())));
+    });
 }
 
 #[test]

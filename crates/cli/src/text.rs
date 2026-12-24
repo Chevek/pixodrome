@@ -27,7 +27,7 @@ pub fn write_plan(
     let count = plan.retained.len();
     writeln!(output, "\nWould be applied, in this order ({count}):")?;
     for (index, retained) in plan.retained.iter().enumerate() {
-        let why = format!("Why: {}", retained_reason(retained.reason));
+        let why = format!("Why: {}", retained_reason(&retained.reason));
         let bullet = format!("{}.", index + 1);
         write_modification(output, &bullet, retained.modification, &why, commands)?;
     }
@@ -141,11 +141,14 @@ fn quoted_or(found: &Option<String>, unknown: &str) -> String {
     }
 }
 
-fn retained_reason(reason: RetainedReason) -> String {
+fn retained_reason(reason: &RetainedReason) -> String {
     match reason {
         RetainedReason::Essential => "essential, Pixodrome cannot work without it".into(),
         RetainedReason::UsefulToEveryone => "useful on every machine".into(),
-        RetainedReason::MadeForDesktop(d) => format!("made for your desktop, {}", desktop(d)),
+        RetainedReason::MadeForDesktop(d) => format!("made for your desktop, {}", desktop(*d)),
+        RetainedReason::Detected { detections } => {
+            format!("found on this machine: {}", detection_names(detections))
+        }
         RetainedReason::SelectedByDefault => "optional, selected at first".into(),
     }
 }
@@ -156,9 +159,26 @@ fn excluded_reason(reason: &ExcludedReason) -> String {
             let names: Vec<_> = desktops.iter().copied().map(desktop).collect();
             format!("made for another desktop: {}", names.join(", "))
         }
+        ExcludedReason::NotDetected { detections } => {
+            format!("not found on this machine: {}", detection_names(detections))
+        }
+        ExcludedReason::NoneDetected { detections } => {
+            format!(
+                "needs one of these, none found: {}",
+                detection_names(detections)
+            )
+        }
+        ExcludedReason::RuledOut { detections } => {
+            format!(
+                "not suited to a machine with: {}",
+                detection_names(detections)
+            )
+        }
         ExcludedReason::Undetermined { detections } => {
-            let names: Vec<_> = detections.iter().copied().map(detection).collect();
-            format!("Pixodrome could not determine: {}", names.join(", "))
+            format!(
+                "Pixodrome could not determine: {}",
+                detection_names(detections)
+            )
         }
         ExcludedReason::NotSelected => "optional, not selected at first".into(),
         ExcludedReason::MissingPrerequisites { missing } => {
@@ -183,6 +203,11 @@ fn desktop(desktop: Desktop) -> &'static str {
         Desktop::Gnome => "GNOME",
         Desktop::Kde => "KDE Plasma",
     }
+}
+
+fn detection_names(detections: &[Detection]) -> String {
+    let names: Vec<_> = detections.iter().copied().map(detection).collect();
+    names.join(", ")
 }
 
 fn detection(detection: Detection) -> &'static str {
