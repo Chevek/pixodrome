@@ -14,7 +14,7 @@ Le mainteneur a confirmé les 14 détections affichées ce jour-là. `gpu-intel-
 
 ## États
 
-43 états, comparés à d'autres sources que les vérifications : fichiers installés, `flatpak list`, `fc-list`, services actifs, extensions actives, propriétaire des paquets. Le mainteneur ne les a pas confirmés.
+43 états, comparés à d'autres sources que les vérifications : fichiers installés, `flatpak list`, `fc-list`, services actifs, extensions actives, propriétaire des paquets. Le mainteneur les a confirmés le 24/12/2026, sauf `eac-boot-entry`, que seul root peut vérifier.
 
 | État annoncé | Nombre | Réalité |
 |---|---|---|
