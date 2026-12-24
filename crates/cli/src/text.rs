@@ -158,7 +158,13 @@ impl<'a> Entry<'a> {
 fn write_leftover(output: &mut dyn Write, planned: &PlannedLeftover) -> io::Result<()> {
     let PlannedLeftover { leftover, outcome } = planned;
     let (outcome, why) = match outcome {
-        LeftoverOutcome::LeftInPlace(reason) => ("left in place", left_in_place_reason(reason)),
+        LeftoverOutcome::Replaced { by } => (
+            format!("replaced by {by}"),
+            format!("{by} would be applied, and its commands replace it"),
+        ),
+        LeftoverOutcome::LeftInPlace(reason) => {
+            ("left in place".into(), left_in_place_reason(reason))
+        }
     };
     writeln!(output, "\n- {}", leftover.title)?;
     writeln!(output, "   {}", leftover.id)?;
@@ -374,6 +380,13 @@ fn excluded_reason(reason: &ExcludedReason) -> String {
 fn left_in_place_reason(reason: &LeftInPlaceReason) -> String {
     match reason {
         LeftInPlaceReason::OnlyReported => "found, and Pixodrome only reports it".into(),
+        LeftInPlaceReason::ReplacementExcluded { by, reason } => format!(
+            "only {by} replaces it, which is left out: {}",
+            excluded_reason(reason)
+        ),
+        LeftInPlaceReason::ReplacementDone { by } => {
+            format!("only {by} replaces it, which is already done: its commands would not run")
+        }
         LeftInPlaceReason::Undetermined(reason) => {
             format!("undetermined, {}", undetermined_reason(reason))
         }

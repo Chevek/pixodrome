@@ -194,6 +194,10 @@ pub struct PlannedLeftover<'a> {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LeftoverOutcome {
+    /// The commands of this retained modification replace it.
+    Replaced {
+        by: String,
+    },
     LeftInPlace(LeftInPlaceReason),
 }
 
@@ -201,6 +205,11 @@ pub enum LeftoverOutcome {
 pub enum LeftInPlaceReason {
     /// It was found, and the catalogue has no action for it.
     OnlyReported,
+    /// The modification that replaces it is not retained, for this main reason.
+    ReplacementExcluded { by: String, reason: ExcludedReason },
+    /// The modification that replaces it is already done: its commands are not
+    /// to run.
+    ReplacementDone { by: String },
     /// Its check gave no answer: nothing is done on a guess.
     Undetermined(UndeterminedReason),
 }
@@ -218,7 +227,7 @@ pub fn compute_plan<'a>(
     let (selection, given_up) = resolution.preselect(resolution.follow_choices()?);
 
     let is_retained = |m: &Modification| selection.contains(&m.id);
-    let retained = resolution
+    let retained: Vec<_> = resolution
         .in_order(&selection)
         .map(|modification| Retained {
             modification,
@@ -237,7 +246,7 @@ pub fn compute_plan<'a>(
             state: analysis.state(modification),
         })
         .collect();
-    let excluded = catalogue
+    let excluded: Vec<_> = catalogue
         .modifications
         .iter()
         .filter(|modification| !is_retained(modification))
@@ -253,11 +262,12 @@ pub fn compute_plan<'a>(
             })
         })
         .collect();
+    let leftovers = planned_leftovers(catalogue, analysis, &retained, &excluded);
     Ok(Plan {
         warnings: resolution.warnings(&selection),
         retained,
         excluded,
-        leftovers: planned_leftovers(catalogue, analysis),
+        leftovers,
     })
 }
 
@@ -265,21 +275,44 @@ pub fn compute_plan<'a>(
 fn planned_leftovers<'a>(
     catalogue: &'a Catalogue,
     analysis: &Analysis,
+    retained: &[Retained],
+    excluded: &[Excluded],
 ) -> Vec<PlannedLeftover<'a>> {
-    let outcome = |leftover| match analysis.presence(leftover) {
+    let outcome = |leftover: &Leftover| match analysis.presence(leftover) {
         Presence::Absent => None,
-        Presence::Found => Some(LeftInPlaceReason::OnlyReported),
-        Presence::Undetermined(reason) => Some(LeftInPlaceReason::Undetermined(reason)),
+        Presence::Undetermined(reason) => Some(LeftoverOutcome::LeftInPlace(
+            LeftInPlaceReason::Undetermined(reason),
+        )),
+        Presence::Found => Some(match &leftover.replaced_by {
+            None => LeftoverOutcome::LeftInPlace(LeftInPlaceReason::OnlyReported),
+            Some(by) => replacement_outcome(by, retained, excluded),
+        }),
     };
     let leftovers = catalogue.leftovers.iter();
     leftovers
         .filter_map(|leftover| {
             Some(PlannedLeftover {
                 leftover,
-                outcome: LeftoverOutcome::LeftInPlace(outcome(leftover)?),
+                outcome: outcome(leftover)?,
             })
         })
         .collect()
+}
+
+/// What becomes of a leftover that this modification replaces.
+fn replacement_outcome(by: &str, retained: &[Retained], excluded: &[Excluded]) -> LeftoverOutcome {
+    let by = by.to_owned();
+    if let Some(replacement) = retained.iter().find(|r| r.modification.id == by) {
+        return if replacement.to_run() {
+            LeftoverOutcome::Replaced { by }
+        } else {
+            LeftoverOutcome::LeftInPlace(LeftInPlaceReason::ReplacementDone { by })
+        };
+    }
+    let excluded = excluded.iter().find(|e| e.modification.id == by);
+    // The plan does not name what is applied on demand and that nothing needs.
+    let reason = excluded.map_or(ExcludedReason::NotRequired, |e| e.reason.clone());
+    LeftoverOutcome::LeftInPlace(LeftInPlaceReason::ReplacementExcluded { by, reason })
 }
 
 /// What is wrong with the choices on every machine.

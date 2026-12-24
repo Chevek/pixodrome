@@ -28,6 +28,9 @@ pub struct Leftover {
     pub explanation: String,
     /// Succeeds if it is present; changes nothing.
     pub check: String,
+    /// The modification whose commands replace it. Without one, it is only
+    /// reported.
+    pub replaced_by: Option<String>,
 }
 
 #[derive(Debug)]
@@ -349,25 +352,40 @@ fn read_leftover(index: usize, table: Table, violations: &mut Vec<Violation>) ->
         title: fields.required("title").unwrap_or_default(),
         explanation: fields.required("explanation").unwrap_or_default(),
         check: fields.required("check").unwrap_or_default(),
+        replaced_by: fields.optional("replaced_by"),
     };
     fields.finish();
     leftover
 }
 
-/// Checks that no identifier of a leftover is already used.
+/// Checks the identifiers of the leftovers, and the modifications they name.
 fn check_leftovers(
     leftovers: &[Leftover],
     modifications: &[Modification],
     violations: &mut Vec<Violation>,
 ) {
-    for (index, Leftover { id, .. }) in leftovers.iter().enumerate() {
-        let used = modifications.iter().any(|other| other.id == *id)
-            || leftovers[..index].iter().any(|other| other.id == *id);
-        // Without identifiers, both are named by their place.
-        if used && !id.starts_with('#') {
+    let is_modification = |id: &str| modifications.iter().any(|other| other.id == id);
+    for (index, leftover) in leftovers.iter().enumerate() {
+        let id = &leftover.id;
+        let mut refuse = |rule| {
             violations.push(Violation {
                 place: Place::Leftover(id.clone()),
-                rule: Rule::DuplicateId,
+                rule,
+            });
+        };
+        let used = is_modification(id) || leftovers[..index].iter().any(|other| other.id == *id);
+        // Without identifiers, both are named by their place.
+        if used && !id.starts_with('#') {
+            refuse(Rule::DuplicateId);
+        }
+        if let Some(id) = leftover
+            .replaced_by
+            .as_ref()
+            .filter(|id| !is_modification(id))
+        {
+            refuse(Rule::UnknownReference {
+                field: "replaced_by".into(),
+                id: id.clone(),
             });
         }
     }

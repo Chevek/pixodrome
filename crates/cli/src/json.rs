@@ -298,8 +298,14 @@ fn leftover(planned: &PlannedLeftover) -> Value {
         title,
         explanation,
         check,
+        // The outcome and its reason name it.
+        replaced_by: _,
     } = leftover;
     let (outcome, reason) = match outcome {
+        LeftoverOutcome::Replaced { by } => (
+            json!({ "code": "replaced", "by": by }),
+            json!({ "code": "replacement-to-run" }),
+        ),
         LeftoverOutcome::LeftInPlace(reason) => (
             json!({ "code": "left-in-place" }),
             left_in_place_reason(reason, check),
@@ -317,6 +323,14 @@ fn leftover(planned: &PlannedLeftover) -> Value {
 fn left_in_place_reason(reason: &LeftInPlaceReason, check: &str) -> Value {
     match reason {
         LeftInPlaceReason::OnlyReported => json!({ "code": "only-reported" }),
+        LeftInPlaceReason::ReplacementExcluded { by, reason } => json!({
+            "code": "replacement-excluded",
+            "by": by,
+            "reason": excluded_reason(reason),
+        }),
+        LeftInPlaceReason::ReplacementDone { by } => {
+            json!({ "code": "replacement-done", "by": by })
+        }
         LeftInPlaceReason::Undetermined(reason) => json!({
             "code": "undetermined",
             "reason": undetermined_reason(reason, Some(check)),

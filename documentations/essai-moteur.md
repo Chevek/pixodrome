@@ -22,7 +22,7 @@ Le mainteneur a confirmé les 14 détections affichées ce jour-là. `gpu-intel-
 | À faire | 13 | D'accord. `system-up-to-date` n'a pas de vérification ; à `extra-fonts` et `coding-fonts` ne manquent qu'Overpass et Red Hat Mono |
 | Indéterminée | 1 | `eac-boot-entry` : root nécessaire. À faire en réalité : le mainteneur a constaté en root que le fichier de l'entrée n'existe pas |
 
-Un état était faux avant correction : **LACT**, annoncé « à faire » alors qu'il est installé et actif. L'ancien script installe `lact-libadwaita`, qui fournit `lact` mais entre en conflit avec le paquet du même nom : la commande du catalogue échouerait sans doute (déduit des métadonnées du paquet, non exécuté).
+Un état était faux avant correction : **LACT**, annoncé « à faire » alors qu'il est installé et actif. L'ancien script installe `lact-libadwaita`, qui fournit `lact` mais entre en conflit avec le paquet du même nom : la commande du catalogue échouerait sans doute (déduit des métadonnées du paquet, non exécuté). Depuis le ticket 13, ce paquet ne compte plus comme « déjà faite » : c'est un reste, que LACT remplace. L'échec de l'ancienne commande est confirmé en conteneur (Fedora 45, 24/12/2026).
 
 Autres vérifications corrigées, justes sur ce PC mais trop laxistes ailleurs :
 
@@ -37,6 +37,8 @@ Second lancement le même jour, après la revue finale : mêmes détections, mê
 ## Restes
 
 Lancement du 24/12/2026 sur le même PC, sans root. Cinq des six restes seulement signalés sont annoncés, ce que confirment `rpm -qa`, `flatpak list` et le contenu de `/etc/dconf/db/local.d` : extensions GNOME activées pour tous, Font Downloader, `unace`, `lha` et firmwares. DaVinci Helper n'apparaît pas : ni son paquet ni son COPR ne sont là.
+
+Troisième lancement le même jour, avec les restes remplacés par une modification : Mesa « freeworld », présent en 64 et 32 bits, est annoncé comme remplacé par `amd-codecs`. `lact-libadwaita` n'apparaît pas : `lact` l'a déjà remplacé. Les deux remplacements sont essayés en conteneur, avec une carte AMD simulée : voir `fedora.md`.
 
 Le paquet `dvb-firmware` de Fedora n'est pas un reste : celui du dépôt *tainted* de RPM Fusion s'appelle `dvb-firmware-nonfree` (`dnf repoquery` sur Fedora 44 et 45, le même jour).
 

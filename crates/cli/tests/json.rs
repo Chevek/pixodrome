@@ -604,6 +604,87 @@ fn gives_the_leftovers_with_their_outcome_and_its_reason() {
 }
 
 #[test]
+fn gives_the_modification_that_replaces_a_leftover_or_why_none_does() {
+    let leftover = |id: &str, by: &str| {
+        format!(
+            "[[leftover]]\nid = \"{id}\"\ntitle = \"\"\nexplanation = \"\"\n\
+             check = \"check {id}\"\nreplaced_by = \"{by}\"\n"
+        )
+    };
+    let modification = |id: &str, fields: &str| {
+        format!(
+            "[[modification]]\nid = \"{id}\"\nmode = \"auto\"\ntitle = \"\"\nwindows = \"\"\n\
+             commands = \"\"\ncheck = \"check {id}\"\n{fields}\n"
+        )
+    };
+    let catalogue = [
+        "format = 1\n".into(),
+        modification("codecs", "when = [\"gpu-amd\"]"),
+        modification("phone", ""),
+        modification("tuning", ""),
+        modification("fonts", ""),
+        leftover("old-codecs", "codecs"),
+        leftover("old-phone", "phone"),
+        leftover("old-tuning", "tuning"),
+        leftover("old-fonts", "fonts"),
+    ]
+    .concat();
+    let old = ["old-codecs", "old-phone", "old-tuning", "old-fonts"];
+    let machine = FakeMachine::fedora("45", "GNOME")
+        .file(INSTALLED, &catalogue)
+        .pci(&[("0x8086", "0x9a49", "0x030000")]);
+    let machine = [&old[..], &["fonts"]]
+        .concat()
+        .iter()
+        .fold(machine, |machine, id| {
+            machine.command(&format!("check {id}"), 0, "")
+        })
+        .other_commands(1);
+
+    let (exit, plan) = plan_json(&["--refuse", "tuning"], &machine);
+
+    assert_eq!(exit, Exit::Success);
+    let shown = plan["leftovers"].as_array().unwrap().iter();
+    let shown: Vec<_> = shown
+        .map(|l| (l["id"].as_str().unwrap(), &l["outcome"], &l["reason"]))
+        .collect();
+    let left = json!({ "code": "left-in-place" });
+    assert_eq!(
+        shown,
+        [
+            (
+                "old-codecs",
+                &left,
+                &json!({
+                    "code": "replacement-excluded",
+                    "by": "codecs",
+                    "reason": { "code": "not-detected", "detections": ["gpu-amd"] },
+                })
+            ),
+            (
+                "old-phone",
+                &json!({ "code": "replaced", "by": "phone" }),
+                &json!({ "code": "replacement-to-run" })
+            ),
+            (
+                "old-tuning",
+                &left,
+                &json!({
+                    "code": "replacement-excluded",
+                    "by": "tuning",
+                    "reason": { "code": "refused" },
+                })
+            ),
+            (
+                "old-fonts",
+                &left,
+                &json!({ "code": "replacement-done", "by": "fonts" })
+            ),
+        ]
+    );
+}
+
+#[test]
 fn never_gives_what_identifies_a_person_or_a_machine() {
     const PERSONAL: [&str; 3] = ["alice", "alice-laptop", "SN-12345"];
     const PATH: &str = "/home/alice/alice-laptop/SN-12345.toml";

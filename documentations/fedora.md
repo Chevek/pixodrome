@@ -1,6 +1,6 @@
 # Fedora, dépôts et pilotes
 
-État au 24/12/2026. « Constaté » : observé sur Fedora 45, ou par simulation DNF. « Documenté » : tiré de la source officielle. Aucune installation n'a encore été exécutée par le projet.
+État au 24/12/2026. « Constaté » : observé sur Fedora 45, ou par simulation DNF. « Documenté » : tiré de la source officielle. « Vérifié » : réellement exécuté, sur le PC ou dans le conteneur indiqué.
 
 ## Constaté (DNF 5.4.10)
 
@@ -38,11 +38,22 @@ Vérifié le 24 décembre 2026 sur Fedora 45 (GNOME, AMD), sur le PC du maintene
 - `dnf copr enable ilyaz/LACT`, `dnf swap lact-libadwaita lact`, puis `systemctl enable lactd` et `systemctl restart lactd` : LACT passe de 0.5.7 à 0.10.2, le service est actif et convertit l'ancienne configuration.
 - Ensuite, `dnf check` ne signale aucun problème.
 
+Vérifié le 24 décembre 2026 en conteneur, sur Fedora 44 et sur Fedora 45, avec les commandes du catalogue (`tests/containers/leftovers.sh`) :
+
+- **LACT** : `lact` remplace `lact-libadwaita` 0.6.0, sans autre retrait, et `lactd` est activé.
+- **Mesa « freeworld »** : les quatre paquets `mesa-va-drivers-freeworld` et `mesa-vulkan-drivers-freeworld` (64 et 32 bits) sont retirés, sans autre retrait. `mesa-dri-drivers` et `mesa-vulkan-drivers` viennent ensuite de Terra, en 64 et 32 bits.
+- Dans les deux cas, `dnf check` ne signale rien, et une nouvelle analyse donne le reste absent et la modification déjà faite.
+
+Non vérifié par ces conteneurs, qui n'ont ni systemd actif ni carte graphique : le redémarrage de `lactd`, l'accélération vidéo, Steam.
+
+Constaté au même endroit, sur Fedora 45 : `dnf install mesa-va-drivers-freeworld` après le Mesa de Terra remet celui de Fedora. Les deux ne cohabitent donc pas.
+
+Le script demande podman, sans root, et le réseau : environ 2 minutes et 400 Mo d'images, supprimées à la fin s'il les a téléchargées. Il accepte une version et un cas, par exemple `tests/containers/leftovers.sh 45 lact`. L'image de Fedora n'a pas le groupe `core`, que les commandes de Terra mettent à jour : le script l'installe d'abord.
+
 Simulé seulement, avec `dnf --assumeno`, le même jour :
 
 - `dnf remove kernel-cachyos-headers` retirerait 188 paquets (8 Gio), dont ceux de compilation et de ROCm : ce paquet fournit `kernel-headers`, requis par `glibc-devel`.
 - `dnf install lact` échoue si `lact-libadwaita` est présent.
-- La commande Mesa du catalogue remplace les quatre paquets `mesa-va-drivers-freeworld` et `mesa-vulkan-drivers-freeworld` (64 et 32 bits) par le Mesa de Terra, sans autre retrait.
 - `dnf remove intel-media-driver` et `dnf remove libva-intel-driver` ne retirent que le paquet nommé. `intel-media-driver` cohabite avec `libva-intel-media-driver` : le premier est dans `dri-nonfree`, le second dans `dri`.
 
 ## Terra ne remplace pas RPM Fusion *free*

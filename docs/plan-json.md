@@ -33,7 +33,7 @@ Une modification reprend les champs du catalogue (`id`, `mode`, `title`, `window
 
 Un reste reprend `id`, `title` et `explanation` du catalogue, sans dire d'où il vient, avec en plus :
 
-- `outcome` : ce qu'il devient ;
+- `outcome` : ce qu'il devient. `replaced` ne vaut que si la modification nommée est retenue et à exécuter ;
 - `reason` : pourquoi. Un reste indéterminé est toujours laissé en place, et `reason.reason` dit pourquoi sa vérification n'a pas répondu, avec les codes de `state.reason`.
 
 ## Codes
@@ -47,8 +47,8 @@ Chaque code est dans `code`, avec ses paramètres à côté.
 | `reason` et `other_reasons`, écartée | `other-desktop` (`desktops`) ; `not-detected`, `none-detected`, `ruled-out`, `undetermined` (`detections`) ; `not-selected` ; `not-required` ; `refused` ; `other-choice` (`retained`) ; `no-substitute` (`preselected`) ; `other-applied` (`applied`) : une autre du groupe est en place, seul l'utilisateur peut la remplacer ; `incompatible` (`with`) ; `missing-prerequisites` (`missing`) ; `no-alternative-prerequisite` (`candidates`) |
 | `state` | `to-do` ; `done` ; `update-available` ; `undetermined` (`reason`) |
 | `state.reason` | `not-checked` ; `needs-root` ; `missing-tool` (`tool`) ; `timed-out` ; `network-unavailable`, `update-unknown` : appliquée, mais sans savoir si une mise à jour existe ; `check-not-run` : la vérification n'a pas pu s'exécuter |
-| `outcome` d'un reste | `left-in-place` |
-| `reason` d'un reste | `only-reported` : trouvé, et seulement signalé ; `undetermined` (`reason`) |
+| `outcome` d'un reste | `replaced` (`by`) : les commandes de cette modification le remplacent ; `left-in-place` |
+| `reason` d'un reste | `replacement-to-run`, pour `replaced` ; `only-reported` : trouvé, et seulement signalé ; `replacement-excluded` (`by`, `reason`) : la modification qui le remplacerait n'est pas retenue, et `reason` est sa raison principale, avec les codes d'une modification écartée ; `replacement-done` (`by`) : cette modification est déjà faite, ses commandes ne sont pas à exécuter ; `undetermined` (`reason`) |
 | `errors`, machine | `not-fedora`, `unsupported-version` (`found`, `supported`) ; `fedora-atomic` ; `unsupported-desktop` (`found`) ; `no-desktop` ; `unreadable` (`path`) |
 | `errors`, choix | `unknown`, `essential-refused`, `added-and-refused` (`id`) ; `prerequisite-refused` (`choice`, `prerequisite`) ; `incompatible` (`choices`, et `conflict` : les modifications en conflit, dans le même ordre) |
 | `errors`, catalogue | `unreadable` (`cause` : `not-found`, `permission-denied`, `other`) ; `syntax` (`line`, `column`) ; et, avec `modification` (`null` pour le fichier entier ou un reste) et, pour un reste seulement, `leftover` : `unknown-format` (`found`), `unknown-field`, `missing-field`, `invalid-value` (`field`), `duplicate-id`, `unknown-reference`, `prerequisite-below`, `essential-needs-refusable` (`field`, `id`), `one-sided-conflict` (`id`), `missing-default`, `misplaced-default`, `default-when-without-choice` |

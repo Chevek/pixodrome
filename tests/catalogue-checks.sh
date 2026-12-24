@@ -67,10 +67,12 @@ fake systemctl 'exit 0'
 packages lact
 expect "LACT from the COPR" lact yes
 packages lact-libadwaita lact
-expect "LACT from the former script" lact yes
+expect "LACT from an older package that provides it" lact no
+expect "this older package" lact-libadwaita yes
 packages other
 expect "no LACT" lact no
 packages lact
+expect "LACT from the COPR is no leftover" lact-libadwaita no
 fake systemctl 'exit 1'
 expect "LACT without its service" lact no
 
@@ -114,6 +116,12 @@ for firmware in b43-firmware broadcom-bt-firmware dvb-firmware-nonfree nouveau-f
     query_all "$firmware"
     expect "$firmware alone" extra-firmware yes
 done
+for driver in mesa-va-drivers-freeworld mesa-vulkan-drivers-freeworld; do
+    query_all "$driver"
+    expect "$driver alone" mesa-freeworld yes
+done
+query_all "mesa-va-drivers mesa-vulkan-drivers"
+expect "no Mesa freeworld" mesa-freeworld no
 query_all "dvb-firmware linux-firmware"
 expect "firmware of Fedora only" extra-firmware no
 

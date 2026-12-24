@@ -658,3 +658,62 @@ fn a_machine_without_leftovers_keeps_the_same_text() {
     let with_leftovers = plan(&format!("{SMALL_CATALOGUE}{LEFTOVERS}"));
     assert_eq!(with_leftovers, plan(SMALL_CATALOGUE));
 }
+
+#[test]
+fn says_which_modification_replaces_a_leftover_or_why_none_does() {
+    const REPLACED: &str = r#"
+[[leftover]]
+id = "old-phone"
+title = "Old Phone Integration"
+explanation = "An older package."
+check = "rpm -q old-phone"
+replaced_by = "phone"
+
+[[leftover]]
+id = "old-snapshots"
+title = "Old Snapshots"
+explanation = "Another tool."
+check = "rpm -q old-snapshots"
+replaced_by = "snapshots"
+"#;
+    let catalogue = SMALL_CATALOGUE.replace(
+        "title = \"Phone Integration\"",
+        "title = \"Phone Integration\"\ncheck = \"rpm -q phone\"",
+    );
+    let leftovers = |arguments: &[&str], phone| {
+        let machine = FakeMachine::fedora("45", "GNOME")
+            .file(INSTALLED, &format!("{catalogue}{REPLACED}"))
+            .file("/proc/self/mounts", "/dev/sda3 / ext4 rw 0 0\n")
+            .secure_boot(false, None)
+            .command("rpm -q phone", phone, "")
+            .command("rpm -q old-phone", 0, "")
+            .command("rpm -q old-snapshots", 0, "");
+        let (exit, output, _) = command(&[&["plan"], arguments].concat(), &machine);
+        assert_eq!(exit, Exit::Success);
+        output.split_once("\nLeftovers, ").unwrap().1.to_owned()
+    };
+    assert_eq!(
+        leftovers(&[], 1),
+        "\
+found or undetermined (2):
+
+- Old Phone Integration
+   old-phone
+   An older package.
+   Outcome: replaced by phone
+   Why: phone would be applied, and its commands replace it
+
+- Old Snapshots
+   old-snapshots
+   Another tool.
+   Outcome: left in place
+   Why: only snapshots replaces it, which is left out: not found on this machine: Btrfs root file system
+
+Add --commands to see the exact commands.
+"
+    );
+    let refused = "Why: only phone replaces it, which is left out: you refused it\n";
+    assert!(leftovers(&["--refuse", "phone"], 1).contains(refused));
+    let done = "Why: only phone replaces it, which is already done: its commands would not run\n";
+    assert!(leftovers(&[], 0).contains(done));
+}

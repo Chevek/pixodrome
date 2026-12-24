@@ -34,6 +34,8 @@
 # explanation  ce que c'est ; lue aussi quand sa présence est indéterminée
 # check        mêmes règles que pour une modification, mais réussit si le reste
 #              est présent ; 126 si elle ne peut pas répondre
+# replaced_by  la modification dont les commandes le remplacent ; sans elle, le
+#              reste est seulement signalé
 #
 # Les textes affichés sont en anglais, langue source des traductions gettext.
 # L'envoi du journal (0x0.st) est une fonction de l'application, pas une modification.
@@ -391,14 +393,17 @@ when_any = ["gpu-amd", "gpu-nvidia-current", "gpu-nvidia-580xx"]
 title = "Graphics Card Tuning (LACT)"
 windows = "MSI Afterburner"
 source = "https://copr.fedorainfracloud.org/coprs/ilyaz/LACT/"
-# L'ancien script installait lact-libadwaita, qui fournit « lact » et l'exclut.
+# lact-libadwaita fournit « lact » et l'exclut, mais aucun dépôt ne le met à
+# jour : il ne compte pas, et les commandes le remplacent.
 check = '''
-rpm -q --whatprovides lact && systemctl is-enabled lactd
+rpm -q lact && systemctl is-enabled lactd
 '''
+# restart et non enable --now, qui laisserait tourner l'ancien programme.
 commands = '''
 dnf copr enable -y ilyaz/LACT
-dnf install -y lact
-systemctl enable --now lactd
+if rpm -q lact-libadwaita; then dnf swap -y lact-libadwaita lact; else dnf install -y lact; fi
+systemctl enable lactd
+systemctl restart lactd
 '''
 
 # ───────────────────────── Noyau CachyOS ──────────────────────────
@@ -1047,6 +1052,26 @@ dnf config-manager setopt countme=true
 '''
 
 # ───────────────────────────── Restes ────────────────────────────
+
+# Remplacés par une modification : laissés en place si elle n'est pas retenue.
+
+[[leftover]]
+id = "lact-libadwaita"
+title = "LACT without Updates (lact-libadwaita)"
+explanation = "An older package of LACT, the graphics card tuning tool. No repository updates it, and it prevents the current package from being installed."
+check = '''
+rpm -q lact-libadwaita
+'''
+replaced_by = "lact"
+
+[[leftover]]
+id = "mesa-freeworld"
+title = "Mesa Drivers with All Codecs (freeworld)"
+explanation = "Graphics drivers that add video codecs to those of Fedora. Those of Terra include the same codecs."
+check = '''
+rpm -qa mesa-va-drivers-freeworld mesa-vulkan-drivers-freeworld | grep -q .
+'''
+replaced_by = "amd-codecs"
 
 # Seulement signalés : laissés en place, sans commande.
 

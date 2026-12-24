@@ -8,8 +8,8 @@ use std::io::ErrorKind;
 use fake_machine::FakeMachine;
 use pixodrome_engine::{
     Analysis, Answer, Catalogue, ChoiceError, Choices, Detection, ExcludedReason,
-    LeftInPlaceReason, LeftoverOutcome, Plan, RetainedReason, State, UndeterminedReason, Warning,
-    analyse, compute_plan, load_catalogue,
+    LeftInPlaceReason, LeftoverOutcome, Plan, RetainedReason, State, Warning, analyse,
+    compute_plan, load_catalogue,
 };
 
 const V2_FLAGS: &str = "cx16 lahf_lm pni popcnt sse4_1 sse4_2 ssse3";
@@ -505,8 +505,10 @@ struct Simulated {
     done: BTreeSet<String>,
     /// Those, and the ones that are there in a version perhaps outdated.
     applied: BTreeSet<String>,
-    /// The leftovers that are there, and those whose check gives no answer.
-    leftovers: Vec<(String, LeftoverOutcome)>,
+    /// The leftovers that are there, in the order of the catalogue.
+    found_leftovers: Vec<String>,
+    /// Those whose check gives no answer.
+    unknown_leftovers: Vec<String>,
 }
 
 const CARDS: [&str; 6] = [
@@ -640,31 +642,28 @@ fn simulate(random: &mut Random, catalogue: &[Entry], leftovers: &[Entry]) -> Si
             _ => machine.command(check.trim(), 1, ""),
         };
     }
-    let mut shown_leftovers = Vec::new();
+    let (mut found_leftovers, mut unknown_leftovers) = (Vec::new(), Vec::new());
     for leftover in leftovers {
         let check = leftover.text("check").unwrap().trim();
-        let reason = match random.below(6) {
+        machine = match random.below(6) {
             0 => {
-                machine = machine.command(check, 0, "");
-                LeftInPlaceReason::OnlyReported
+                found_leftovers.push(leftover.id.clone());
+                machine.command(check, 0, "")
             }
             1 => {
-                machine = machine.failing_command(check, ErrorKind::TimedOut);
-                LeftInPlaceReason::Undetermined(UndeterminedReason::TimedOut)
+                unknown_leftovers.push(leftover.id.clone());
+                machine.failing_command(check, ErrorKind::TimedOut)
             }
-            _ => {
-                machine = machine.command(check, 1, "");
-                continue;
-            }
+            _ => machine.command(check, 1, ""),
         };
-        shown_leftovers.push((leftover.id.clone(), LeftoverOutcome::LeftInPlace(reason)));
     }
     Simulated {
         machine,
         desktop,
         facts,
         applied: &done | &outdated,
-        leftovers: shown_leftovers,
+        found_leftovers,
+        unknown_leftovers,
         done,
     }
 }
@@ -1026,6 +1025,39 @@ fn is_justified(error: &ChoiceError, choices: &Choices, catalogue: &[Entry]) -> 
     }
 }
 
+/// The leftovers that the plan forgets, invents or misjudges: one is replaced
+/// if and only if it was found and its replacement is retained and to run.
+fn wrong_leftovers(plan: &Plan, leftovers: &[Entry], simulated: &Simulated) -> Vec<String> {
+    let shown: Vec<_> = plan.leftovers.iter().map(|l| &l.leftover.id).collect();
+    let (found, unknown) = (&simulated.found_leftovers, &simulated.unknown_leftovers);
+    let expected = leftovers.iter().map(|leftover| &leftover.id);
+    let expected: Vec<_> = expected
+        .filter(|id| found.contains(id) || unknown.contains(id))
+        .collect();
+    if shown != expected {
+        return vec![format!("{shown:?} instead of {expected:?}")];
+    }
+    let mut wrong = Vec::new();
+    for planned in &plan.leftovers {
+        let id = &planned.leftover.id;
+        let entry = leftovers.iter().find(|entry| entry.id == *id).unwrap();
+        let replacement = entry.text("replaced_by").filter(|_| found.contains(id));
+        let applied = |id: &str| {
+            let mut retained = plan.retained.iter();
+            retained.any(|r| r.modification.id == id) && !simulated.done.contains(id)
+        };
+        let expected = replacement.filter(|by| applied(by));
+        let announced = match &planned.outcome {
+            LeftoverOutcome::Replaced { by } => Some(by.as_str()),
+            LeftoverOutcome::LeftInPlace(_) => None,
+        };
+        if announced != expected {
+            wrong.push(format!("{id}: {:?}", planned.outcome));
+        }
+    }
+    wrong
+}
+
 #[test]
 fn respects_every_rule_on_many_machines() {
     const MACHINES: usize = 1_500;
@@ -1035,6 +1067,7 @@ fn respects_every_rule_on_many_machines() {
     let mut random = Random(0x5049_584f_4452_4f4d);
     let mut retained = BTreeSet::new();
     let mut excluded = BTreeSet::new();
+    let mut replaced = BTreeSet::new();
     let (mut plans, mut errors) = (0, BTreeMap::new());
 
     for number in 0..MACHINES {
@@ -1086,11 +1119,12 @@ fn respects_every_rule_on_many_machines() {
             }
             let wrong = violations(&plan, &raw, &simulated, &choices);
             assert!(wrong.is_empty(), "{wrong:#?}\n{}", case());
-            let leftovers = plan.leftovers.iter();
-            let leftovers: Vec<_> = leftovers
-                .map(|l| (l.leftover.id.clone(), l.outcome.clone()))
-                .collect();
-            assert_eq!(leftovers, simulated.leftovers, "{}", case());
+            let wrong = wrong_leftovers(&plan, &raw_leftovers, &simulated);
+            assert!(wrong.is_empty(), "{wrong:#?}\n{}", case());
+            replaced.extend(plan.leftovers.iter().filter_map(|l| match &l.outcome {
+                LeftoverOutcome::Replaced { .. } => Some(l.leftover.id.clone()),
+                LeftoverOutcome::LeftInPlace(_) => None,
+            }));
             plans += 1;
             retained.extend(plan.retained.iter().map(|r| r.modification.id.clone()));
             excluded.extend(plan.excluded.iter().map(|e| e.modification.id.clone()));
@@ -1103,6 +1137,11 @@ fn respects_every_rule_on_many_machines() {
     let refusable = raw.iter().filter(|e| e.text("mode") != Some("essential"));
     let refusable: BTreeSet<_> = refusable.map(|entry| entry.id.clone()).collect();
     assert_eq!(excluded, refusable, "never excluded");
+    let replaceable = raw_leftovers
+        .iter()
+        .filter(|l| l.text("replaced_by").is_some());
+    let replaceable: BTreeSet<_> = replaceable.map(|entry| entry.id.clone()).collect();
+    assert_eq!(replaced, replaceable, "never replaced");
     assert!(plans > MACHINES * CHOICES / 2, "only {plans} plans");
     assert_eq!(errors.len(), 4, "{errors:?}");
 }
@@ -1113,28 +1152,27 @@ fn reports_the_leftovers_and_nothing_on_a_new_machine() {
     let new = machine(RADEON_RX_7900, V3_FLAGS, false);
     assert!(plan_with(&catalogue, &new, &[], &[]).leftovers.is_empty());
 
-    let mut prepared = machine(RADEON_RX_7900, V3_FLAGS, false);
-    for leftover in &catalogue.leftovers {
-        prepared = prepared.command(leftover.check.trim(), 0, "");
-    }
+    let prepared = with_leftovers(new, &catalogue);
     let plan = plan_with(&catalogue, &prepared, &[], &[]);
     let found: Vec<_> = plan
         .leftovers
         .iter()
         .map(|planned| (planned.leftover.id.as_str(), &planned.outcome))
         .collect();
+    let replaced = |by: &str| LeftoverOutcome::Replaced { by: by.into() };
     let reported = LeftoverOutcome::LeftInPlace(LeftInPlaceReason::OnlyReported);
     assert_eq!(
         found,
         [
-            "system-wide-extensions",
-            "font-downloader",
-            "davinci-helper",
-            "unace",
-            "lha",
-            "extra-firmware",
+            ("lact-libadwaita", &replaced("lact")),
+            ("mesa-freeworld", &replaced("amd-codecs")),
+            ("system-wide-extensions", &reported),
+            ("font-downloader", &reported),
+            ("davinci-helper", &reported),
+            ("unace", &reported),
+            ("lha", &reported),
+            ("extra-firmware", &reported),
         ]
-        .map(|id| (id, &reported))
     );
     // The leftovers change nothing else.
     let ids = |plan: &Plan| -> Vec<String> {
@@ -1142,5 +1180,49 @@ fn reports_the_leftovers_and_nothing_on_a_new_machine() {
         let excluded = plan.excluded.iter().map(|e| e.modification.id.clone());
         retained.chain(excluded).collect()
     };
+    let new = machine(RADEON_RX_7900, V3_FLAGS, false);
     assert_eq!(ids(&plan), ids(&plan_with(&catalogue, &new, &[], &[])));
+}
+
+/// This machine with every leftover of the catalogue.
+fn with_leftovers(machine: FakeMachine, catalogue: &Catalogue) -> FakeMachine {
+    let leftovers = catalogue.leftovers.iter();
+    leftovers.fold(machine, |machine, leftover| {
+        machine.command(leftover.check.trim(), 0, "")
+    })
+}
+
+fn outcome<'p>(plan: &'p Plan, id: &str) -> &'p LeftoverOutcome {
+    let mut leftovers = plan.leftovers.iter();
+    &leftovers.find(|l| l.leftover.id == id).unwrap().outcome
+}
+
+#[test]
+fn replaces_lact_and_mesa_unless_their_replacement_is_left_out() {
+    let catalogue = catalogue();
+    let left = |by: &str, reason| {
+        let by = by.into();
+        LeftoverOutcome::LeftInPlace(LeftInPlaceReason::ReplacementExcluded { by, reason })
+    };
+
+    let amd = with_leftovers(machine(RADEON_RX_7900, V3_FLAGS, false), &catalogue);
+    let plan = plan_with(&catalogue, &amd, &[], &["lact"]);
+    assert_eq!(
+        *outcome(&plan, "lact-libadwaita"),
+        left("lact", ExcludedReason::Refused)
+    );
+    let replaced = LeftoverOutcome::Replaced {
+        by: "amd-codecs".into(),
+    };
+    assert_eq!(*outcome(&plan, "mesa-freeworld"), replaced);
+
+    let nvidia = with_leftovers(machine(RTX_5090, V3_FLAGS, false), &catalogue);
+    let plan = plan_with(&catalogue, &nvidia, &[], &[]);
+    let detections = vec![Detection::GpuAmd];
+    assert_eq!(
+        *outcome(&plan, "mesa-freeworld"),
+        left("amd-codecs", ExcludedReason::NotDetected { detections })
+    );
+    let replaced = LeftoverOutcome::Replaced { by: "lact".into() };
+    assert_eq!(*outcome(&plan, "lact-libadwaita"), replaced);
 }

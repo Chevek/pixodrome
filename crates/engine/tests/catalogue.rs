@@ -331,3 +331,25 @@ fn an_entry_without_identifier_is_not_a_duplicate() {
         [of("#1", missing()), leftover("#1", missing())]
     );
 }
+
+#[test]
+fn a_leftover_is_only_replaced_by_a_modification_that_exists() {
+    let fields = |id: &str, by: &str| {
+        format!(
+            "id = \"{id}\"\ntitle = \"\"\nexplanation = \"\"\ncheck = \"\"\nreplaced_by = \"{by}\""
+        )
+    };
+    assert_eq!(
+        violations(&with_leftovers(&[&fields("old-steam", "steam")])),
+        []
+    );
+    // Another leftover replaces nothing.
+    for by in ["steam-flatpak", "old-steam"] {
+        let source = with_leftovers(&[&fields("old-steam", "steam"), &fields("lha", by)]);
+        let (field, id) = ("replaced_by".into(), by.into());
+        assert_eq!(
+            violations(&source),
+            [leftover("lha", Rule::UnknownReference { field, id })]
+        );
+    }
+}
