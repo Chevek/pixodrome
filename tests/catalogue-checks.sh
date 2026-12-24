@@ -339,3 +339,44 @@ for answer in "is already enrolled" "is not enrolled"; do
     expected=$([[ $answer == *not* ]] && echo imported || echo kept)
     if [[ $result == "$expected" ]]; then echo "ok   MOK that $answer: $result"; else echo "FAIL MOK that $answer: expected $expected, got $result"; exit 1; fi
 done
+
+# The removal of the key of akmods. The fake mokutil answers as the real one 0.7.2,
+# whose --delete succeeds without a request for a key that is not enrolled.
+removal="$(field akmods-key-removal commands | sed "s|/etc/|$root/etc/|g; s|/usr/libexec/pixodrome/||; s|/usr/share/pixodrome/|$root/share/|g")"
+akmods="$root/etc/pki/akmods/certs/public_key.der"
+ublue="$root/share/keys/ublue-secure-boot.der"
+mkdir -p "$root/share/keys"
+touch "$ublue"
+# shellcheck disable=SC2016
+fake mokutil 'requests="'"$root"'/requests" enrolled="'"$root"'/enrolled"
+case $1 in
+    --test-key)
+        if grep -qxF "$2" "$enrolled"; then echo "$2 is already enrolled"; exit 1
+        elif grep -qxF -- "--import $2" "$requests"; then echo "$2 is already in the enrollment request"; exit 1
+        else echo "$2 is not enrolled"; fi ;;
+    --import) [[ ! -e "'"$root"'/cancelled" ]] || exit 255; echo "$*" >> "$requests" ;;
+    --delete) if grep -qxF "$2" "$enrolled"; then echo "$*" >> "$requests"; else echo "SKIP: $2 is not in MokList"; fi ;;
+esac'
+# The exit code of the check of the signed driver, the enrolled keys, then what is
+# requested, or nothing if the commands must fail.
+remove_key() {
+    local result=0 requests
+    fake pixodrome-nvidia-signed "exit $2"
+    printf '%s\n' "${@:4}" > "$root/enrolled"
+    : > "$root/requests"
+    PATH="$root/bin" /usr/bin/bash -e -c "$removal" > "$root/removal.log" 2>&1 || result=$?
+    requests="$(sed "s|$root.*/||" "$root/requests" | xargs)"
+    if [[ $requests != "$3" || ( -z $3 && $result == 0 ) || ( -n $3 && $result != 0 ) ]]; then
+        echo "FAIL removal, $1: code $result, requested: ${requests:-nothing}"; cat "$root/removal.log"; exit 1
+    fi
+    echo "ok   removal, $1: ${requests:-$(tail -n 1 "$root/removal.log" | sed "s|$root||")}"
+}
+both="--import ublue-secure-boot.der --delete public_key.der"
+for code in 0 10 11 12; do remove_key "signed driver whose check returns $code" $code "$both" "$akmods"; done
+remove_key "key of Universal Blue already enrolled" 0 "--delete public_key.der" "$akmods" "$ublue"
+for code in 1 126 127; do remove_key "check of the signed driver returns $code" $code "" "$akmods"; done
+remove_key "another unknown key" 0 "" /another/key
+touch "$root/cancelled"
+remove_key "no password for the new key" 0 "" "$akmods"
+rm "$root/cancelled" "$akmods"
+remove_key "no key of akmods" 0 "" /another/key

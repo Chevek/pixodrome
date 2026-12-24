@@ -224,7 +224,7 @@ when_any = ["gpu-nvidia-current", "gpu-nvidia-580xx"]
 conflicts = ["secure-boot-key", "nvidia-signed", "nvidia-signed-580xx", "akmods-key-removal", "eac-boot-entry"]
 guided = true
 title = "Secure Boot Key for NVIDIA without Setup Mode (MOK)"
-notice = "Games that use Easy Anti-Cheat v2 refuse to start while this key is enrolled."
+notice = "Games that use Easy Anti-Cheat v2 refuse to start while this key is enrolled. You choose a password, asked at the next start on the MOK screen: use only the letters b c d e f g h j k l n o p r s t u v x, as this screen usually reads a US keyboard. Nothing appears while you type."
 windows = "Driver signature enforcement"
 source = "https://rpmfusion.org/Howto/Secure%20Boot"
 # Le dossier des certificats d'akmods est réservé à root et au groupe akmods.
@@ -322,7 +322,7 @@ requires = ["terra"]
 conflicts = ["secure-boot-mok", "kernel-cachyos-gcc", "kernel-cachyos-lts"]
 guided = true
 title = "NVIDIA Driver: Protected Games"
-notice = "Works with Easy Anti-Cheat v2. Keeps the Fedora kernel; kernel and driver updates arrive together, a little later. Downloads about 800 MB."
+notice = "Works with Easy Anti-Cheat v2. Keeps the Fedora kernel; kernel and driver updates arrive together, a little later. Downloads about 800 MB. You choose a password, asked at the next start on the MOK screen: use only the letters b c d e f g h j k l n o p r s t u v x, as this screen usually reads a US keyboard. Nothing appears while you type."
 windows = "GeForce driver"
 source = "https://github.com/ublue-os/akmods"
 check = '''
@@ -351,7 +351,7 @@ requires = ["terra"]
 conflicts = ["secure-boot-mok", "kernel-cachyos-gcc", "kernel-cachyos-lts"]
 guided = true
 title = "NVIDIA Driver for GTX 900 and 10 Series: Protected Games"
-notice = "Works with Easy Anti-Cheat v2. Keeps the Fedora kernel; kernel and driver updates arrive together, a little later. Downloads about 800 MB."
+notice = "Works with Easy Anti-Cheat v2. Keeps the Fedora kernel; kernel and driver updates arrive together, a little later. Downloads about 800 MB. You choose a password, asked at the next start on the MOK screen: use only the letters b c d e f g h j k l n o p r s t u v x, as this screen usually reads a US keyboard. Nothing appears while you type."
 windows = "GeForce driver (legacy)"
 source = "https://github.com/ublue-os/akmods"
 check = '''
@@ -386,11 +386,12 @@ conflicts = ["secure-boot-mok"]
 guided = true
 title = "Remove the Secure Boot Key of akmods (MOK)"
 notice = """
-You choose one password for each of two requests. At the next start, press a key within 10 seconds, \
-then confirm both in this order: "Enroll MOK" first, then "Delete MOK" ("Reboot" is selected in between: \
-do not press Enter on it), and only then "Reboot". An unconfirmed request is lost. If only the deletion is \
-confirmed, the NVIDIA driver cannot start with Secure Boot. Other modules built on this machine stop \
-loading with Secure Boot."""
+You choose a password for each of two requests: use only the letters b c d e f g h j k l n o p r s t u v x, as \
+the MOK screen usually reads a US keyboard. Nothing appears while you type. At the next start, press a key within \
+10 seconds, then confirm both in this order: "Enroll MOK" first, then "Delete MOK" ("Reboot" is selected in \
+between: do not press Enter on it), and only then "Reboot". An unconfirmed request is lost. If only the deletion \
+is confirmed, the NVIDIA driver cannot load with Secure Boot. Other modules built on this machine stop loading \
+with Secure Boot."""
 windows = "Driver signature enforcement"
 source = "https://onlineservices.epicgames.com/news/introducing-easy-anti-cheat-linux-v2"
 commands = '''

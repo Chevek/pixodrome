@@ -709,6 +709,35 @@ fn protected_games_removes_the_akmods_key_when_an_unknown_one_is_enrolled() {
 }
 
 #[test]
+fn every_request_for_the_mok_screen_says_which_password_can_be_typed_there() {
+    let catalogue = catalogue();
+    let requests = ["mokutil --import", "mokutil --delete"];
+    let mut concerned = catalogue
+        .modifications
+        .iter()
+        .filter(|m| requests.iter().any(|request| m.commands.contains(request)));
+    let ids = Vec::from_iter(concerned.by_ref().map(|m| {
+        let notice = m.notice.as_deref().unwrap();
+        for advice in [
+            "b c d e f g h j k l n o p r s t u v x",
+            "Nothing appears while you type",
+        ] {
+            assert!(notice.contains(advice), "{}: {notice}", m.id);
+        }
+        m.id.as_str()
+    }));
+    assert_eq!(
+        ids,
+        [
+            "secure-boot-mok",
+            "nvidia-signed",
+            "nvidia-signed-580xx",
+            REMOVAL
+        ]
+    );
+}
+
+#[test]
 fn the_akmods_key_is_never_removed_on_a_guess() {
     let catalogue = catalogue();
     let hidden = machine(RTX_5090, V3_FLAGS, true)

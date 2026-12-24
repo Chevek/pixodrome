@@ -13,10 +13,12 @@ set -euo pipefail
 
 share="${PIXODROME_SHARE:-/usr/share/pixodrome}"
 state="${PIXODROME_ROOT:-}/var/lib/pixodrome/nvidia-signed"
+locks="${PIXODROME_ROOT:-}/etc/dnf/versionlock.toml"
 kernel_packages=(kernel kernel-core kernel-modules kernel-modules-core kernel-modules-extra)
 registry=ghcr.io/ublue-os
 work=""
-locked=()
+# Whether the locks of dnf are lifted, to put back if anything fails.
+unlocked=""
 
 die() { echo "pixodrome-nvidia-signed: $*" >&2; exit 1; }
 
@@ -69,17 +71,44 @@ EOF
     done < <(python3 -I -c 'import json,sys; [print(l["digest"]) for l in json.load(open(sys.argv[1]))["layers"]]' "$work/image/manifest.json")
 }
 
-unlock() { dnf versionlock delete "${kernel_packages[@]}" 'nvidia-*' 'kmod-nvidia*' >/dev/null 2>&1 || true; }
+unlock() {
+    [[ ! -e $locks ]] || cp -p "$locks" "$work/locks"
+    unlocked=1
+    dnf versionlock delete "${kernel_packages[@]}" 'nvidia-*' 'kmod-nvidia*' >/dev/null 2>&1 || true
+}
 
-lock() { [[ ${#locked[@]} -eq 0 ]] || dnf versionlock add "${locked[@]}"; }
+# As before, with the locks of the user, or none.
+restore_locks() { if [[ -e $work/locks ]]; then cp -p "$work/locks" "$locks"; else rm -f "$locks"; fi; }
 
 cleanup() {
-    lock || echo "pixodrome-nvidia-signed: could not lock the kernel version" >&2
+    [[ -z $unlocked ]] || restore_locks || echo "pixodrome-nvidia-signed: could not restore the locks of dnf" >&2
     [[ -z $work ]] || rm -rf "$work"
 }
 
+# The packages of another NVIDIA driver that the image does not replace by itself:
+# all those of RPM Fusion, those of Terra that name their series, and the modules
+# built on this machine, which would take the place of the signed one.
+other_driver() {
+    local package kernel
+    rpm -qa 'xorg-x11-drv-nvidia*' 'akmod-nvidia*'
+    rpm -qa 'nvidia-*' 'libnvidia-*' | grep -E -- '-[0-9]+xx-' || true
+    while read -r package; do
+        kernel="${package%-*-*}"
+        kernel="${kernel#kmod-nvidia}"
+        [[ $kernel =~ ^-[0-9]+xx(-.*)?$ ]] && kernel="${BASH_REMATCH[1]}"
+        has_signed_module "${kernel#-}" 2>/dev/null || echo "$package"
+    done < <(rpm -qa 'kmod-nvidia*')
+}
+
+# In one transaction, so that the machine always has a driver: if it fails, the
+# old one stays. Nothing else may be removed.
+replace_driver() {
+    dnf "do" -y --setopt=clean_requirements_on_remove=False "${removal[@]}" --action=install "$@" \
+        "$work"/rpms/rpms/kmods/kmod-nvidia-*.rpm "$work"/rpms/rpms/nvidia/*.rpm
+}
+
 deploy() {
-    local series="$1" digest="$2" kernel name
+    local series="$1" digest="$2" kernel name old removal=() kernels=() locked
     work="$(mktemp -d /var/tmp/pixodrome-nvidia.XXXXXX)"
     trap cleanup EXIT
     download "$series" "$digest"
@@ -87,24 +116,23 @@ deploy() {
     kernel="$(. "$work/rpms/rpms/kmods/nvidia-vars" && echo "$KERNEL_VERSION")"
     [[ -n $kernel ]] || die "the image does not name its kernel"
 
-    mapfile -t locked < <(rpm -q "${kernel_packages[@]}" 2>/dev/null | grep -v ' ' || true)
+    # A module that akmods is still building would be installed afterwards.
+    timeout 600 bash -c 'while pgrep -x akmods >/dev/null; do sleep 5; done' || die "akmods is still building a module"
+    mapfile -t old < <(other_driver)
+    [[ ${#old[@]} -eq 0 ]] || removal=(--action=remove "${old[@]}")
     unlock
     # Prefer the kernel from the Fedora repositories, use the one in the image
     # when Fedora has already replaced it.
-    local kernels=()
     for name in "${kernel_packages[@]}"; do kernels+=("$name-$kernel"); done
-    dnf install -y "${kernels[@]}" || {
+    replace_driver "${kernels[@]}" || {
         kernels=("${kernels[@]/#/$work/rpms/kernel-rpms/}")
-        dnf install -y "${kernels[@]/%/.rpm}"
+        replace_driver "${kernels[@]/%/.rpm}"
     }
-    # A locally built module would take the place of the signed one.
-    for name in akmod-nvidia akmod-nvidia-580xx; do
-        if rpm -q "$name" >/dev/null; then dnf remove -y --no-autoremove "$name"; fi
-    done
-    dnf install -y --allowerasing "$work"/rpms/rpms/kmods/kmod-nvidia-*.rpm "$work"/rpms/rpms/nvidia/*.rpm
 
     has_signed_module "$kernel" || die "the installed module is not signed by Universal Blue"
     mapfile -t locked < <(rpm -q "${kernel_packages[@]}" | grep -F "$kernel"; rpm -qa 'nvidia-*' 'kmod-nvidia*')
+    dnf versionlock add "${locked[@]}"
+    unlocked=""
     mkdir -p "$(dirname "$state")"
     printf 'series=%s\ndigest=%s\nkernel=%s\n' "$series" "$digest" "$kernel" > "$state"
     grubby --set-default="/boot/vmlinuz-$kernel"
