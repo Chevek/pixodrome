@@ -168,7 +168,11 @@ impl<'a, 'i> Resolution<'a, 'i> {
             .collect();
         // One that would be retained anyway spares the user an addition.
         let (anyway, _) = self.preselect(selection.clone());
-        candidates.sort_by_key(|candidate| !anyway.contains(&candidate.id));
+        candidates.sort_by_key(|candidate| {
+            let added = self.choices.added.contains(&candidate.id);
+            let preferred = self.is_preferred_by_a_leftover(candidate);
+            (!added, !preferred, !anyway.contains(&candidate.id))
+        });
         Some((candidates, choice))
     }
 
@@ -286,7 +290,10 @@ impl<'a, 'i> Resolution<'a, 'i> {
     ) -> Option<Selection<'a>> {
         if !suits(modification, self.analysis)
             || refused.contains(&modification.id)
-            || self.leftovers_against(modification).next().is_some()
+            || self
+                .leftovers_against(modification, selection)
+                .next()
+                .is_some()
         {
             return None;
         }
@@ -339,12 +346,38 @@ impl<'a, 'i> Resolution<'a, 'i> {
     }
 
     /// The leftovers that cannot be with this modification. As above, one whose
-    /// presence is undetermined counts.
-    fn leftovers_against(&self, modification: &Modification) -> impl Iterator<Item = &'a Leftover> {
+    /// presence is undetermined counts. One that the selection replaces does not.
+    fn leftovers_against(
+        &self,
+        modification: &Modification,
+        selection: &Selection<'a>,
+    ) -> impl Iterator<Item = &'a Leftover> {
         let leftovers = self.catalogue.leftovers.iter();
         leftovers.filter(|leftover| {
             leftover.conflicts.contains(&modification.id)
                 && !matches!(self.analysis.presence(leftover), Presence::Absent)
+                && !self.is_replaced_on_request(leftover, selection)
+        })
+    }
+
+    /// Whether the commands of a selected modification of its group replace this
+    /// leftover. Never on a guess: it must have been found.
+    fn is_replaced_on_request(&self, leftover: &Leftover, selection: &Selection<'a>) -> bool {
+        let mut selected = selection.0.iter().map(|selected| selected.modification);
+        self.is_found(leftover)
+            && selected.any(|m| {
+                leftover.replaced_on_request_by.contains(&m.id) && self.analysis.state(m).to_run()
+            })
+    }
+
+    /// Whether a leftover makes it the first of alternative prerequisites. As
+    /// above, never on a guess.
+    fn is_preferred_by_a_leftover(&self, modification: &Modification) -> bool {
+        let detected = |detection: &Detection| self.analysis.detection(*detection) == Answer::Yes;
+        self.catalogue.leftovers.iter().any(|leftover| {
+            leftover.prefers.contains(&modification.id)
+                && self.is_found(leftover)
+                && leftover.prefers_when.iter().all(detected)
         })
     }
 
@@ -378,7 +411,10 @@ impl<'a, 'i> Resolution<'a, 'i> {
         for leftover in &self.catalogue.leftovers {
             let mut with = leftover.conflicts.clone();
             with.retain(|id| selection.contains(id));
-            if !with.is_empty() && self.is_found(leftover) {
+            if !with.is_empty()
+                && self.is_found(leftover)
+                && !self.is_replaced_on_request(leftover, selection)
+            {
                 let leftover = leftover.id.clone();
                 warnings.push(Warning::LeftoverIncompatible { leftover, with });
             }
@@ -396,7 +432,7 @@ impl<'a, 'i> Resolution<'a, 'i> {
             } else if !refused && left_out.choice.is_some() && self.is_in_place(left_out) {
                 warnings.push(Warning::AppliedKept { id: id.clone() });
             }
-            let leftovers = self.leftovers_against(left_out);
+            let leftovers = self.leftovers_against(left_out, selection);
             let leftovers = leftovers.filter(|leftover| self.is_found(leftover));
             let leftovers: Vec<_> = leftovers.map(|leftover| leftover.id.clone()).collect();
             if !leftovers.is_empty() {
@@ -481,7 +517,8 @@ impl<'a, 'i> Resolution<'a, 'i> {
             });
         }
         // An addition is not kept out by a leftover.
-        let leftovers = self.leftovers_against(modification).filter(|_| !added);
+        let leftovers = self.leftovers_against(modification, selection);
+        let leftovers = leftovers.filter(|_| !added);
         let leftovers: Vec<_> = leftovers.map(|leftover| leftover.id.clone()).collect();
         if !leftovers.is_empty() {
             reasons.push(ExcludedReason::LeftoverIncompatible { leftovers });
@@ -567,7 +604,11 @@ impl<'a, 'i> Resolution<'a, 'i> {
             (automatic || on_request)
                 && !self.choices.refused.contains(&prerequisite.id)
                 && !selection.has_rival_of(prerequisite)
-                && (on_request || self.leftovers_against(prerequisite).next().is_none())
+                && (on_request
+                    || self
+                        .leftovers_against(prerequisite, selection)
+                        .next()
+                        .is_none())
                 && self
                     .unmet_prerequisites(prerequisite, &|id| {
                         self.is_available(id, selection, on_request)

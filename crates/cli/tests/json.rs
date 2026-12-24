@@ -624,6 +624,7 @@ choice = "nvidia"
 title = "Foreign Driver"
 explanation = "A driver from elsewhere."
 check = "rpm -q foreign"
+replaced_on_request_by = ["driver"]
 "#;
     let machine = FakeMachine::fedora("45", "GNOME")
         .file(INSTALLED, catalogue)
@@ -646,6 +647,13 @@ check = "rpm -q foreign"
             "reason": { "code": "only-on-request", "candidates": ["driver"] },
         }])
     );
+    let plan = plan_json(&["--add", "driver"], &machine).1;
+    let leftover = &plan["leftovers"][0];
+    assert_eq!(
+        leftover["outcome"],
+        json!({ "code": "replaced", "by": "driver" })
+    );
+    assert_eq!(leftover["reason"], json!({ "code": "replacement-to-run" }));
 }
 
 #[test]

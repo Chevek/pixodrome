@@ -306,6 +306,13 @@ fn planned_leftovers<'a>(
         if let Some(by) = &leftover.replaced_by {
             return replacement_outcome(by, retained, excluded);
         }
+        let on_request = &leftover.replaced_on_request_by;
+        if let Some(replacement) = retained
+            .iter()
+            .find(|r| on_request.contains(&r.modification.id))
+        {
+            return retained_outcome(replacement);
+        }
         let candidates = resolution.replacements(leftover);
         LeftoverOutcome::LeftInPlace(if candidates.is_empty() {
             LeftInPlaceReason::OnlyReported
@@ -333,18 +340,24 @@ fn planned_leftovers<'a>(
 
 /// What becomes of a leftover that this modification replaces.
 fn replacement_outcome(by: &str, retained: &[Retained], excluded: &[Excluded]) -> LeftoverOutcome {
-    let by = by.to_owned();
     if let Some(replacement) = retained.iter().find(|r| r.modification.id == by) {
-        return if replacement.to_run() {
-            LeftoverOutcome::Replaced { by }
-        } else {
-            LeftoverOutcome::LeftInPlace(LeftInPlaceReason::ReplacementDone { by })
-        };
+        return retained_outcome(replacement);
     }
+    let by = by.to_owned();
     let excluded = excluded.iter().find(|e| e.modification.id == by);
     // The plan does not name what is applied on demand and that nothing needs.
     let reason = excluded.map_or(ExcludedReason::NotRequired, |e| e.reason.clone());
     LeftoverOutcome::LeftInPlace(LeftInPlaceReason::ReplacementExcluded { by, reason })
+}
+
+/// What becomes of a leftover whose replacement is retained.
+fn retained_outcome(replacement: &Retained) -> LeftoverOutcome {
+    let by = replacement.modification.id.clone();
+    if replacement.to_run() {
+        LeftoverOutcome::Replaced { by }
+    } else {
+        LeftoverOutcome::LeftInPlace(LeftInPlaceReason::ReplacementDone { by })
+    }
 }
 
 /// What is wrong with the choices on every machine.

@@ -177,3 +177,21 @@ for code in 0 100 1; do
     expected=$([[ $code == 1 ]] && echo no || echo yes)
     if [[ $result == "$expected" ]]; then echo "ok   dnf check-upgrade returns $code"; else echo "FAIL dnf check-upgrade returns $code: expected $expected, got $result"; exit 1; fi
 done
+
+# The MOK is only imported if it is not enrolled yet: the driver of RPM Fusion
+# may have enrolled it. The answers are those of mokutil. No real tool can run.
+import="$(field secure-boot-mok commands | sed "s|/etc/|$root/etc/|g")"
+mkdir -p "$root/etc/pki/akmods/certs"
+touch "$root/etc/pki/akmods/certs/public_key.der"
+fake dnf 'exit 0'
+ln -s /usr/bin/grep "$root/bin/grep"
+for answer in "is already enrolled" "is not enrolled"; do
+    rm -f "$root/imported"
+    # shellcheck disable=SC2016
+    fake mokutil 'if [[ $1 == --test-key ]]; then echo "$2 '"$answer"'"; [[ "'"$answer"'" == *not* ]]; else : > "'"$root"'/imported"; fi'
+    result=imported
+    PATH="$root/bin" /usr/bin/bash -e -c "$import" >/dev/null 2>&1 || result=failed
+    [[ $result == failed || -e "$root/imported" ]] || result=kept
+    expected=$([[ $answer == *not* ]] && echo imported || echo kept)
+    if [[ $result == "$expected" ]]; then echo "ok   MOK that $answer: $result"; else echo "FAIL MOK that $answer: expected $expected, got $result"; exit 1; fi
+done

@@ -401,6 +401,58 @@ fn never_replaces_the_driver_of_rpm_fusion_by_itself() {
 }
 
 #[test]
+fn performance_replaces_the_driver_of_rpm_fusion_and_keeps_its_enrolled_key() {
+    let catalogue = catalogue();
+    let list = unknown_mok();
+    for (card, suffix) in [(RTX_5090, ""), (GTX_1070, "-580xx")] {
+        let [driver, cuda] = ["nvidia-driver", "cuda"].map(|id| format!("{id}{suffix}"));
+        // The answer about the driver, Secure Boot, an unknown key, what the user
+        // decides besides the driver, and the key that is retained.
+        type Case<'c> = (
+            i32,
+            bool,
+            bool,
+            &'c [&'c str],
+            &'c [&'c str],
+            Option<&'c str>,
+        );
+        let (key, mok) = ("secure-boot-key", "secure-boot-mok");
+        let cases: [Case; 9] = [
+            (0, false, false, &[], &[], None),
+            (0, false, true, &[], &[], None),
+            (0, true, true, &[], &[], Some(mok)),
+            // No key is enrolled yet, or the user prefers the other one.
+            (0, true, false, &[], &[], Some(key)),
+            (0, true, true, &[key], &[], Some(key)),
+            (0, true, true, &[], &[mok], Some(key)),
+            (0, true, false, &[mok], &[], Some(mok)),
+            // The driver is not there, or perhaps not.
+            (1, true, true, &[], &[], Some(key)),
+            (126, true, true, &[], &[], Some(key)),
+        ];
+        for (code, secure_boot, enrolled, added, refused, expected) in cases {
+            let case = format!("{driver}, {code}, {enrolled}, {added:?}, {refused:?}");
+            let bare = machine(card, V3_FLAGS, secure_boot)
+                .secure_boot(secure_boot, enrolled.then_some(&list[..]));
+            let machine = with_rpm_fusion_answer(&catalogue, bare, code);
+            let added = [&[driver.as_str()], added].concat();
+            let plan = plan_with(&catalogue, &machine, &added, refused);
+            let mut ids = Vec::from_iter(expected);
+            ids.extend([driver.as_str(), cuda.as_str()]);
+            let ids_of_plan = delicate(&plan);
+            let without_kernel = ids_of_plan.iter().filter(|id| !id.starts_with("kernel"));
+            assert_eq!(Vec::from_iter(without_kernel), ids, "{case}");
+            assert_eq!(plan.warnings, [], "{case}");
+            if code == 0 {
+                let by = driver.clone();
+                let replaced = LeftoverOutcome::Replaced { by };
+                assert_eq!(*outcome(&plan, RPM_FUSION), replaced, "{case}");
+            }
+        }
+    }
+}
+
+#[test]
 fn reports_an_applied_kernel_that_secure_boot_rules_out() {
     let catalogue = catalogue();
     let machine = machine(RTX_5090, V3_FLAGS, true).command("rpm -q kernel-cachyos", 0, "");
@@ -584,6 +636,8 @@ struct Simulated {
     leftovers: Vec<(String, Option<UndeterminedReason>)>,
     /// What each of those cannot be with.
     leftover_conflicts: Vec<(String, Vec<String>)>,
+    /// The modifications that replace each of those if the user adds them.
+    replaced_on_request_by: BTreeMap<String, Vec<String>>,
 }
 
 impl Simulated {
@@ -592,11 +646,27 @@ impl Simulated {
         self.leftovers.iter().any(|(id, _)| id == leftover)
     }
 
-    /// The leftovers, there or perhaps there, that cannot be with it.
-    fn leftovers_against(&self, id: &str) -> Vec<String> {
+    /// The retained modification that replaces this leftover on request, whether
+    /// its commands are to run or not.
+    fn replacement_on_request<'p>(&self, plan: &'p Plan, leftover: &str) -> Option<&'p str> {
+        let mut retained = plan.retained.iter().map(|r| r.modification.id.as_str());
+        let replacements = &self.replaced_on_request_by[leftover];
+        retained.find(|id| replacements.iter().any(|replacement| replacement == id))
+    }
+
+    /// Whether the plan takes this leftover away, on the request of the user.
+    fn is_replaced_on_request(&self, plan: &Plan, leftover: &str) -> bool {
+        let replacement = self.replacement_on_request(plan, leftover);
+        self.is_certain(leftover) && replacement.is_some_and(|id| !self.done.contains(id))
+    }
+
+    /// The leftovers, there or perhaps there, that cannot be with it. What the
+    /// plan replaces does not count.
+    fn leftovers_against(&self, plan: &Plan, id: &str) -> Vec<String> {
         let conflicts = self.leftover_conflicts.iter();
         conflicts
             .filter(|(_, with)| with.iter().any(|with| with == id))
+            .filter(|(leftover, _)| !self.is_replaced_on_request(plan, leftover))
             .map(|(leftover, _)| leftover.clone())
             .collect()
     }
@@ -740,6 +810,7 @@ fn simulate(random: &mut Random, catalogue: &[Entry], leftovers: &[Entry]) -> Si
     }
     let mut shown_leftovers = Vec::new();
     let mut leftover_conflicts = Vec::new();
+    let mut replaced_on_request_by = BTreeMap::new();
     for leftover in leftovers {
         let check = leftover.text("check").unwrap().trim();
         let reason = match random.below(6) {
@@ -756,9 +827,16 @@ fn simulate(random: &mut Random, catalogue: &[Entry], leftovers: &[Entry]) -> Si
                 continue;
             }
         };
-        let conflicts = leftover.list("conflicts").into_iter();
-        let conflicts = conflicts.map(str::to_owned).collect();
-        leftover_conflicts.push((leftover.id.clone(), conflicts));
+        let owned = |field| {
+            leftover
+                .list(field)
+                .into_iter()
+                .map(str::to_owned)
+                .collect()
+        };
+        leftover_conflicts.push((leftover.id.clone(), owned("conflicts")));
+        let replacements = owned("replaced_on_request_by");
+        replaced_on_request_by.insert(leftover.id.clone(), replacements);
         shown_leftovers.push((leftover.id.clone(), reason));
     }
     Simulated {
@@ -768,6 +846,7 @@ fn simulate(random: &mut Random, catalogue: &[Entry], leftovers: &[Entry]) -> Si
         applied: &done | &outdated,
         leftovers: shown_leftovers,
         leftover_conflicts,
+        replaced_on_request_by,
         done,
     }
 }
@@ -969,7 +1048,7 @@ fn violations(
                     && one.text("choice") == Some("nvidia")
             }
             ExcludedReason::LeftoverIncompatible { leftovers } => {
-                !added(id) && *leftovers == simulated.leftovers_against(id)
+                !added(id) && *leftovers == simulated.leftovers_against(plan, id)
             }
             ExcludedReason::NotRequired => one.flag("on_demand"),
             ExcludedReason::OtherChoice { retained } => {
@@ -1025,7 +1104,7 @@ fn violations(
         let when_none = when_none.filter(|name| fact(name) != Some(false));
         let rivals = retained.iter().filter(|other| in_conflict(one, other));
         let causes = when.chain(when_none).chain(rivals.map(|r| r.id.as_str()));
-        let leftovers = simulated.leftovers_against(id).into_iter();
+        let leftovers = simulated.leftovers_against(plan, id).into_iter();
         for leftover in leftovers.filter(|_| !added(id)) {
             let rule = format!("{leftover} is not named");
             check(named.contains(&leftover), id, &rule);
@@ -1112,12 +1191,13 @@ fn violations(
     // Nothing comes by itself next to a leftover that it cannot be with, and
     // the plan tells the conflicts of those that are there.
     for one in &retained {
-        let free = simulated.leftovers_against(&one.id).is_empty();
+        let free = simulated.leftovers_against(plan, &one.id).is_empty();
         let asked = is_asked(one, &retained, choices);
         check(free || asked, &one.id, "retained despite a leftover");
     }
     for (leftover, conflicts) in &simulated.leftover_conflicts {
-        let certain = simulated.is_certain(leftover);
+        let certain =
+            simulated.is_certain(leftover) && !simulated.is_replaced_on_request(plan, leftover);
         for id in conflicts {
             let told = plan.warnings.iter().any(|warning| match warning {
                 Warning::LeftoverIncompatible { leftover: l, with } => {
@@ -1145,6 +1225,33 @@ fn violations(
         let free_driver = plan.warnings.contains(&Warning::NvidiaFreeDriver);
         let told = free_driver && simulated.leftovers.contains(&found);
         check(!told, RPM_FUSION, "the free driver is announced");
+    }
+
+    // The enrolled key is kept for a driver that replaces this one, and only
+    // then, unless the user decides otherwise.
+    let [key, mok] = ["secure-boot-key", "secure-boot-mok"];
+    let is_kept = simulated.is_certain(RPM_FUSION) && simulated.facts["unknown-mok"] == Some(true);
+    if is_retained(mok) && !added(mok) {
+        check(
+            is_kept || refused(key),
+            mok,
+            "takes the place of the other key",
+        );
+    }
+    if is_kept && is_retained(key) && !added(key) {
+        let takes = |one: &Entry, id| one.list("requires_if_secure_boot").contains(&id);
+        let only_this_key = |one: &Entry| {
+            one.list("requires").contains(&key) || takes(one, key) && !takes(one, mok)
+        };
+        let needed = refused(mok) || retained.iter().any(|one| only_this_key(one));
+        let driver = retained
+            .iter()
+            .any(|one| takes(one, mok) && !is_applied(one));
+        check(
+            needed || !driver,
+            key,
+            "takes the place of the enrolled key",
+        );
     }
 
     // One that still suits the machine is even retained.
@@ -1250,6 +1357,7 @@ fn respects_every_rule_on_many_machines() {
                 let suited: Vec<_> = suited.map(|driver| driver.id.clone()).collect();
                 let entry = raw_leftovers.iter().find(|entry| entry.id == *id).unwrap();
                 let replacement = entry.text("replaced_by");
+                let on_request = simulated.replacement_on_request(&plan, id);
                 let is_retained = |by: &str| plan.retained.iter().any(|r| r.modification.id == by);
                 let right = match &planned.outcome {
                     LeftoverOutcome::LeftInPlace(LeftInPlaceReason::Undetermined(reason)) => {
@@ -1258,14 +1366,14 @@ fn respects_every_rule_on_many_machines() {
                     _ if undetermined.is_some() => false,
                     LeftoverOutcome::Replaced { by } => {
                         replaced.insert(id.clone());
-                        replacement == Some(by.as_str())
+                        (replacement == Some(by.as_str()) || on_request == Some(by.as_str()))
                             && is_retained(by)
                             && !simulated.done.contains(by)
                     }
                     LeftoverOutcome::LeftInPlace(reason) => match reason {
                         LeftInPlaceReason::Undetermined(_) => false,
                         LeftInPlaceReason::ReplacementDone { by } => {
-                            replacement == Some(by.as_str())
+                            (replacement == Some(by.as_str()) || on_request == Some(by.as_str()))
                                 && is_retained(by)
                                 && simulated.done.contains(by)
                         }
@@ -1276,10 +1384,15 @@ fn respects_every_rule_on_many_machines() {
                                 && excluded.is_some_and(|e| e.reason == *reason)
                         }
                         LeftInPlaceReason::OnlyReported => {
-                            replacement.is_none() && (id != RPM_FUSION || suited.is_empty())
+                            replacement.is_none()
+                                && on_request.is_none()
+                                && (id != RPM_FUSION || suited.is_empty())
                         }
                         LeftInPlaceReason::OnlyOnRequest { candidates } => {
-                            id == RPM_FUSION && !candidates.is_empty() && *candidates == suited
+                            id == RPM_FUSION
+                                && !candidates.is_empty()
+                                && *candidates == suited
+                                && on_request.is_none()
                         }
                     },
                 };
@@ -1297,9 +1410,9 @@ fn respects_every_rule_on_many_machines() {
     let refusable = raw.iter().filter(|e| e.text("mode") != Some("essential"));
     let refusable: BTreeSet<_> = refusable.map(|entry| entry.id.clone()).collect();
     assert_eq!(excluded, refusable, "never excluded");
-    let replaceable = raw_leftovers
-        .iter()
-        .filter(|l| l.text("replaced_by").is_some());
+    let replaceable = raw_leftovers.iter().filter(|l| {
+        l.text("replaced_by").is_some() || !l.list("replaced_on_request_by").is_empty()
+    });
     let replaceable: BTreeSet<_> = replaceable.map(|entry| entry.id.clone()).collect();
     assert_eq!(replaced, replaceable, "never replaced");
     assert!(plans > MACHINES * CHOICES / 2, "only {plans} plans");

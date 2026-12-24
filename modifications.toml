@@ -41,6 +41,13 @@
 #              est présent ; 126 si elle ne peut pas répondre
 # replaced_by  la modification dont les commandes le remplacent, si elle est
 #              retenue et à exécuter
+# replaced_on_request_by  modifications de son groupe dont les commandes le
+#              remplacent, une fois ajoutées par l'utilisateur ; ses « conflicts »
+#              ne comptent alors plus
+# prefers      s'il est présent, modifications à retenir d'abord là où une seule
+#              de plusieurs suffit (requires_any, requires_if_secure_boot) ; un
+#              choix explicite l'emporte
+# prefers_when détections toutes nécessaires à cette préférence
 #
 # Les textes affichés sont en anglais, langue source des traductions gettext.
 # L'envoi du journal (0x0.st) est une fonction de l'application, pas une modification.
@@ -185,9 +192,16 @@ check_needs_root = true
 commands = '''
 dnf install -y kmodtool akmods mokutil openssl
 test -f /etc/pki/akmods/certs/public_key.der || kmodgenca -a
-mokutil --import /etc/pki/akmods/certs/public_key.der
+mokutil --test-key /etc/pki/akmods/certs/public_key.der | grep -q 'already enrolled' || mokutil --import /etc/pki/akmods/certs/public_key.der
 '''
 
+# Le pilote de RPM Fusion (paquets xorg-x11-drv-nvidia*) est remplacé en une
+# seule transaction. --from-repo : à version égale, DNF garderait l'akmod-nvidia
+# de RPM Fusion. Les modules et réglages d'une autre série partent aussi, sinon les
+# deux pilotes seraient installés ; le module déjà compilé reste jusqu'au nouveau.
+# clean_requirements_on_remove : ne retirer rien d'autre. En cas d'échec, le dépôt
+# est refermé pour ne pas mélanger les deux pilotes à la mise à jour suivante.
+# Le module doit avoir la version du pilote : l'ancien répond aussi à modinfo.
 [[modification]]
 id = "nvidia-driver"
 mode = "optional"
@@ -208,9 +222,11 @@ rpm -q akmod-nvidia nvidia-driver
 commands = '''
 dnf install -y terra-release-nvidia
 dnf config-manager setopt terra-nvidia.includepkgs=
-dnf install -y akmod-nvidia nvidia-driver nvidia-driver-libs.i686 nvidia-driver-cuda-libs.{x86_64,i686} libva-nvidia-driver libva-utils
+old="$(rpm -qa 'xorg-x11-drv-nvidia*')"
+if [[ -n $old ]]; then old+=" $(rpm -qa 'akmod-nvidia*' 'kmod-nvidia*' 'nvidia-settings*' | grep -E -- '-[0-9]+xx-' || true)"; fi
+dnf do -y --setopt=clean_requirements_on_remove=False ${old:+--action=remove $old} --action=install libva-nvidia-driver libva-utils --from-repo=terra-nvidia akmod-nvidia nvidia-driver nvidia-driver-libs.i686 nvidia-driver-cuda-libs.{x86_64,i686} || { dnf config-manager setopt terra-nvidia.includepkgs=nvidia-driver-selinux; exit 1; }
 dnf mark user -y akmod-nvidia
-timeout 600 bash -c 'until modinfo -F version nvidia; do sleep 5; done'
+timeout 600 bash -c 'until [[ "$(modinfo -F version nvidia)" == "$(rpm -q --qf "%{version}" nvidia-driver)" ]]; do sleep 5; done'
 '''
 
 [[modification]]
@@ -233,9 +249,11 @@ rpm -q akmod-nvidia-580xx nvidia-driver-580xx
 commands = '''
 dnf install -y terra-release-nvidia
 dnf config-manager setopt terra-nvidia.includepkgs=
-dnf install -y akmod-nvidia-580xx nvidia-driver-580xx nvidia-driver-580xx-libs.i686 nvidia-driver-580xx-cuda-libs.{x86_64,i686} libva-nvidia-driver libva-utils
+old="$(rpm -qa 'xorg-x11-drv-nvidia*')"
+if [[ -n $old ]]; then old+=" $(rpm -qa 'akmod-nvidia*' 'kmod-nvidia*' 'nvidia-settings*' 'nvidia-modprobe*' | grep -v -- -580xx || true)"; fi
+dnf do -y --setopt=clean_requirements_on_remove=False ${old:+--action=remove $old} --action=install libva-nvidia-driver libva-utils --from-repo=terra-nvidia akmod-nvidia-580xx nvidia-driver-580xx nvidia-driver-580xx-libs.i686 nvidia-driver-580xx-cuda-libs.{x86_64,i686} || { dnf config-manager setopt terra-nvidia.includepkgs=nvidia-driver-selinux; exit 1; }
 dnf mark user -y akmod-nvidia-580xx
-timeout 600 bash -c 'until modinfo -F version nvidia; do sleep 5; done'
+timeout 600 bash -c 'until [[ "$(modinfo -F version nvidia)" == "$(rpm -q --qf "%{version}" nvidia-driver-580xx)" ]]; do sleep 5; done'
 '''
 
 # Deux choix pour NVIDIA : voir docs/adr/0006. Le pilote signé vient d'Universal
@@ -1087,6 +1105,10 @@ id = "nvidia-rpmfusion"
 choice = "nvidia"
 # Comme pour nvidia-driver : l'entrée refuse un module signé sur la machine.
 conflicts = ["eac-boot-entry"]
+replaced_on_request_by = ["nvidia-driver", "nvidia-driver-580xx"]
+# Sa clé d'akmods est sans doute la clé inconnue : la garder évite le Setup Mode.
+prefers = ["secure-boot-mok"]
+prefers_when = ["unknown-mok"]
 title = "NVIDIA Driver from RPM Fusion"
 explanation = "The NVIDIA driver as the RPM Fusion repository packages it. Pixodrome installs other packages."
 check = '''

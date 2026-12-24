@@ -6,12 +6,13 @@
 #   tests/containers/leftovers.sh [44|45]... [CASE]...     default: everything
 #
 # A container has neither systemd nor a graphics card: a restarted service is
-# only noted, and the card is a fake one, shown through /sys.
+# only noted, and the card is a fake one, shown through /sys. The modules of the
+# NVIDIA driver are really built, for the kernel of the container.
 set -euo pipefail
 here="$(cd "$(dirname "$0")/../.." && pwd)"
 image=registry.fedoraproject.org/fedora
 all_versions=(44 45)
-all_cases=(lact mesa_freeworld)
+all_cases=(lact mesa_freeworld nvidia_rpmfusion nvidia_rpmfusion_580xx)
 
 # ───────────────────────────── The cases ─────────────────────────────
 
@@ -51,6 +52,65 @@ case_mesa_freeworld() {
     expect_plan "state amd-codecs" "done"
 }
 
+case_nvidia_rpmfusion() { replace_nvidia "0x10de 0x2b85" ""; }
+case_nvidia_rpmfusion_580xx() { replace_nvidia "0x10de 0x1b81" -580xx nvidia-modprobe.x86_64; }
+
+# The card, the end of the names of its series, and what goes away besides the
+# packages named xorg-x11-drv-nvidia.
+replace_nvidia() {
+    local card="$1" series="$2" other_removed=("${@:3}") old new driver="nvidia-driver$2" signer
+    old=("xorg-x11-drv-nvidia$series"{,-cuda,-kmodsrc,-power}.x86_64
+        "xorg-x11-drv-nvidia$series"{,-cuda}-libs.{x86_64,i686})
+    new=("akmod-nvidia$series.x86_64" "$driver.x86_64" "$driver"{,-cuda}-libs.{x86_64,i686})
+    start "$card"
+    use_installed_kernel
+    prepare "dnf install -y https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-$version.noarch.rpm
+        dnf install -y https://mirrors.rpmfusion.org/nonfree/fedora/rpmfusion-nonfree-release-$version.noarch.rpm
+        dnf install -y akmods
+        kmodgenca --auto
+        dnf install -y akmod-nvidia$series ${old[*]}
+        timeout 900 bash -c 'until modinfo -F version nvidia; do sleep 5; done'"
+    signer="$(podman exec "$container" modinfo -F signer nvidia)"
+    [[ -n $signer ]] || fail "the first module is not signed"
+
+    expect_plan "leftover nvidia-rpmfusion" left-in-place
+    choices=(--add "$driver")
+    expect_plan "leftover nvidia-rpmfusion" "replaced by $driver"
+    if ! same_version_in_terra "$driver-libs"; then
+        # DNF refuses to install both. The machine must then keep its driver.
+        apply_in_vain "$driver"
+        for package in "${old[@]}"; do expect_installed "$package"; done
+        expect_removed
+        expect "the old module is there" "modinfo nvidia"
+        expect "no other package of Terra can replace it later" \
+            "grep -qx 'includepkgs=nvidia-driver-selinux' /etc/dnf/repos.override.d/99-config_manager.repo"
+        not_tried+=("Fedora $version, $name: Terra has different versions of $driver-libs for x86_64 and i686")
+        return
+    fi
+    apply "$driver"
+    for package in "${new[@]}"; do
+        expect_installed "$package"
+        expect "$package comes from Terra" "[[ \$(rpm -q --qf '%{vendor}' $package) == Terra ]]"
+    done
+    expect_removed "${old[@]}" "${other_removed[@]}"
+    expect "one transaction replaces the driver" \
+        "id=\$(dnf history list --contains-pkgs=$driver | awk 'END { print \$1 }')
+        dnf history info \$id | grep -E ' Remove +xorg-x11-drv-nvidia$series-[0-9]'"
+    expect "the module has the version of the driver" \
+        "[[ \$(modinfo -F version nvidia) == \$(rpm -q --qf '%{version}' $driver) ]]"
+    expect "the same key signs the module" "[[ \$(modinfo -F signer nvidia) == '$signer' ]]"
+    expect_plan "leftover nvidia-rpmfusion" absent
+    expect_plan "state $driver" "done"
+}
+
+# Whether Terra has this package in the same version for both architectures.
+same_version_in_terra() {
+    inside "dnf repoquery --repofrompath=wanted,https://repos.fyralabs.com/terra$version-nvidia --repo=wanted \
+        --latest-limit=1 --qf '%{version}\n' $1.{x86_64,i686} | sort -u > /tmp/versions
+        cat /tmp/versions; [[ -s /tmp/versions ]]" || fail "Terra cannot be read"
+    inside "[[ \$(wc -l < /tmp/versions) == 1 ]]"
+}
+
 # ───────────────────────────── The tools ─────────────────────────────
 
 ok() { echo "ok   Fedora $version, $name: $1"; }
@@ -85,6 +145,20 @@ END
         dnf install -y --setopt=install_weak_deps=False @core' "$vendor" "$device" || fail "the container is not ready"
 }
 
+# Installs a kernel, and shows it as the running one instead of the one of the
+# host: akmods builds the modules for it, and modinfo looks for them there.
+use_installed_kernel() {
+    # shellcheck disable=SC2016
+    inside 'dnf install -y --setopt=install_weak_deps=False kernel-core kernel-devel
+        kernel="$(ls /usr/src/kernels)"
+        test -d "/lib/modules/$kernel"
+        cp /usr/bin/uname /usr/bin/uname.real
+        printf "#!/usr/bin/bash\nif [[ \$* == -r ]]; then echo %s; else exec /usr/bin/uname.real \"\$@\"; fi\n" "$kernel" > /tmp/uname
+        printf "#!/usr/bin/bash\nexec /usr/sbin/modinfo -k %s \"\$@\"\n" "$kernel" > /tmp/modinfo
+        install -m 755 /tmp/uname /usr/bin/uname
+        install -m 755 /tmp/modinfo /usr/local/bin/modinfo' || fail "the kernel cannot be installed"
+}
+
 # Runs a script as root in the container, as the commands of the catalogue.
 inside() { podman exec --env TARGET_USER=root "$container" bash -e -c "$1" bash "${@:2}" >> "$work/log" 2>&1; }
 
@@ -98,7 +172,7 @@ prepare() {
 # Asks the plan, through the command, for one fact.
 ask() {
     podman exec --env XDG_CURRENT_DESKTOP=GNOME "$container" \
-        pixodrome-cli plan --json --catalogue /root/modifications.toml > "$work/plan.json"
+        pixodrome-cli plan --json --catalogue /root/modifications.toml "${choices[@]}" > "$work/plan.json"
     python3 -I - "$work/plan.json" "$@" <<'END'
 import json, sys
 plan = json.load(open(sys.argv[1]))
@@ -132,16 +206,33 @@ expect_plan() {
 
 # Runs the commands of a modification, after those of what it needs.
 apply() {
-    local ids id commands
+    apply_needs "$1"
+    commands="$(ask commands "$1")" || fail "no plan"
+    inside "$commands" || fail "the commands of $1 failed"
+    ok "the commands of $1 succeed"
+    inside "dnf check" || fail "dnf check finds a problem"
+    ok "dnf check finds no problem"
+}
+
+# The same, when the commands of the modification itself must fail.
+apply_in_vain() {
+    apply_needs "$1"
+    commands="$(ask commands "$1")" || fail "no plan"
+    if inside "$commands"; then fail "the commands of $1 succeeded"; fi
+    ok "the commands of $1 fail"
+}
+
+# Runs the commands of what a modification needs.
+apply_needs() {
+    local ids id
     ids="$(ask to-run "$1")" || fail "no plan"
     [[ " $ids " == *" $1 "* ]] || fail "$1 is not to run"
     for id in $ids; do
+        [[ $id != "$1" ]] || continue
         commands="$(ask commands "$id")" || fail "no plan"
         inside "$commands" || fail "the commands of $id failed"
         ok "the commands of $id succeed"
     done
-    inside "dnf check" || fail "dnf check finds a problem"
-    ok "dnf check finds no problem"
 }
 
 expect() { if inside "$2"; then ok "$1"; else fail "not true: $1"; fi; }
@@ -153,7 +244,7 @@ expect_removed() {
     gone="$(packages | comm -23 "$work/before" - | xargs)"
     expected="$(printf '%s\n' "$@" | sort | xargs)"
     [[ $gone == "$expected" ]] || fail "expected to remove only $expected, removed $gone"
-    ok "only removes $expected"
+    ok "only removes ${expected:-nothing}"
 }
 
 versions=() cases=()
@@ -168,7 +259,7 @@ done
 [[ $EUID -ne 0 ]] || { echo "Not as root: the containers must be rootless." >&2; exit 2; }
 work="$(mktemp -d)"
 container="pixodrome-leftovers-$$"
-pulled=()
+pulled=() choices=() not_tried=()
 # Only what this script created.
 clean() {
     podman rm --force --ignore --time 0 "$container" > /dev/null
@@ -186,8 +277,13 @@ for version in "${versions[@]}"; do
         pulled+=("$image:$version")
     fi
     for name in "${cases[@]}"; do
+        choices=()
         "case_$name"
         podman rm --force --time 0 "$container" > /dev/null
     done
 done
+if [[ ${#not_tried[@]} -gt 0 ]]; then
+    printf 'NOT TRIED %s\n' "${not_tried[@]}"
+    exit 1
+fi
 echo "ok   everything, $(date +%F)"

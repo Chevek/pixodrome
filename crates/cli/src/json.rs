@@ -300,9 +300,13 @@ fn leftover(planned: &PlannedLeftover) -> Value {
         check,
         // The outcome and its reason name it.
         replaced_by: _,
+        replaced_on_request_by: _,
         // The reasons and the warnings name the modifications concerned.
         choice: _,
         conflicts: _,
+        // The retained modifications show it.
+        prefers: _,
+        prefers_when: _,
     } = leftover;
     let (outcome, reason) = match outcome {
         LeftoverOutcome::Replaced { by } => (

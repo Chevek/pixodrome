@@ -384,3 +384,25 @@ fn a_leftover_is_only_replaced_by_a_modification_that_exists() {
         );
     }
 }
+
+#[test]
+fn a_leftover_only_names_modifications_and_detections_that_exist() {
+    let fields = |extra: &str| {
+        let common = "id = \"foreign\"\ntitle = \"\"\nexplanation = \"\"\ncheck = \"\"";
+        with_leftovers(&[&format!("{common}\n{extra}")])
+    };
+    for field in ["replaced_on_request_by", "prefers"] {
+        assert_eq!(violations(&fields(&format!("{field} = [\"steam\"]"))), []);
+        let (field, id) = (field.to_owned(), "driver".to_owned());
+        assert_eq!(
+            violations(&fields(&format!("{field} = [\"{id}\"]"))),
+            [leftover("foreign", Rule::UnknownReference { field, id })]
+        );
+    }
+    let preference = "prefers = [\"steam\"]\nprefers_when = ";
+    assert_eq!(violations(&fields(&format!("{preference}[\"uefi\"]"))), []);
+    let message = load_catalogue(&fields(&format!("{preference}[\"moon\"]")));
+    let message = message.unwrap_err().to_string();
+    let start = "1 error\n- leftover foreign: invalid `prefers_when`: ";
+    assert!(message.starts_with(start), "{message}");
+}

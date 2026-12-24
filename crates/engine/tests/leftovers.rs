@@ -164,6 +164,17 @@ windows = "Tuning"
 check = "rpm -q tuning"
 commands = "dnf install -y tuning"
 
+[[modification]]
+id = "free"
+mode = "optional"
+default = false
+choice = "nvidia"
+when = ["gpu-nvidia-580xx"]
+title = "Free"
+windows = "Driver"
+check = "rpm -q free"
+commands = "dnf install -y free"
+
 [[leftover]]
 id = "foreign"
 title = "Foreign Driver"
@@ -171,6 +182,7 @@ explanation = "A driver from elsewhere."
 choice = "nvidia"
 conflicts = ["entry"]
 check = "rpm -q foreign"
+replaced_on_request_by = ["fast", "free"]
 "#;
 
 /// An RTX 5090 without Secure Boot, and no driver.
@@ -250,6 +262,12 @@ fn a_leftover_driver_is_never_replaced_without_being_asked() {
                     missing: vec!["entry".into()]
                 }]
             ),
+            (
+                "free".into(),
+                vec![ExcludedReason::NotDetected {
+                    detections: vec![Detection::GpuNvidia580xx]
+                }]
+            ),
         ]
     );
     assert_eq!(
@@ -274,7 +292,72 @@ fn a_driver_that_the_user_adds_is_retained_despite_the_leftover() {
         added: vec!["fast".into()],
         refused: Vec::new(),
     };
-    assert_eq!(drivers(&machine, &choices).0, ["fast", "cuda"]);
+    let (retained, _, leftovers, _) = drivers(&machine, &choices);
+    assert_eq!(retained, ["fast", "cuda"]);
+    assert_eq!(leftovers, [replaced("foreign", "fast")]);
+}
+
+#[test]
+fn a_leftover_that_a_chosen_driver_replaces_no_longer_excludes_anything() {
+    // Unlike the first driver, this one can be with the entry.
+    let machine =
+        nvidia()
+            .pci(&[("0x10de", "0x1b81", "0x030000")])
+            .command("rpm -q foreign", 0, "");
+    let add = |ids: &[&str]| Choices {
+        added: ids.iter().map(|id| id.to_string()).collect(),
+        refused: Vec::new(),
+    };
+    for added in [&["free"][..], &["free", "entry"]] {
+        let (retained, _, leftovers, warnings) = drivers(&machine, &add(added));
+        assert_eq!(retained, ["entry", "tuning", "free"]);
+        assert_eq!(leftovers, [replaced("foreign", "free")]);
+        assert_eq!(warnings, []);
+    }
+    // The conflicts of the chosen driver remain.
+    let machine = nvidia().command("rpm -q foreign", 0, "");
+    let (_, excluded, _, _) = drivers(&machine, &add(&["fast"]));
+    let with = vec!["fast".into()];
+    let entry = excluded.iter().find(|(id, _)| id == "entry").unwrap();
+    assert_eq!(entry.1, [ExcludedReason::Incompatible { with }]);
+}
+
+#[test]
+fn a_leftover_stays_next_to_a_chosen_driver_that_does_not_replace_it() {
+    let choices = |id: &str| Choices {
+        added: vec![id.into()],
+        refused: Vec::new(),
+    };
+    let found = nvidia().command("rpm -q foreign", 0, "");
+    // Its commands are not known to replace it.
+    let (retained, excluded, leftovers, _) = drivers(&found, &choices("signed"));
+    assert_eq!(retained, ["signed"]);
+    assert_eq!(
+        leftovers,
+        [left_in_place("foreign", on_request(&["fast", "signed"]))]
+    );
+    let entry = excluded.iter().find(|(id, _)| id == "entry").unwrap();
+    assert_eq!(entry.1, [against_the_leftover()]);
+    // They are not to run.
+    let done = found.command("rpm -q fast", 0, "");
+    let by = "fast".into();
+    assert_eq!(
+        drivers(&done, &choices("fast")).2,
+        [left_in_place(
+            "foreign",
+            LeftInPlaceReason::ReplacementDone { by }
+        )]
+    );
+    // Perhaps there is nothing to replace.
+    let unknown = nvidia()
+        .pci(&[("0x10de", "0x1b81", "0x030000")])
+        .failing_command("rpm -q foreign", ErrorKind::TimedOut);
+    let (retained, _, leftovers, _) = drivers(&unknown, &choices("free"));
+    assert_eq!(retained, ["free"]);
+    assert_eq!(
+        leftovers,
+        [undetermined("foreign", UndeterminedReason::TimedOut)]
+    );
 }
 
 #[test]

@@ -36,6 +36,14 @@ pub struct Leftover {
     pub check: String,
     /// The modification whose commands replace it, if it is retained and to run.
     pub replaced_by: Option<String>,
+    /// Modifications of its group whose commands replace it, once the user has
+    /// added one of them and if it is to run.
+    pub replaced_on_request_by: Vec<String>,
+    /// Modifications to take first where one of several is needed, if it is on
+    /// the machine. An addition of the user still comes before them.
+    pub prefers: Vec<String>,
+    /// Detections that are all necessary for this preference.
+    pub prefers_when: Vec<Detection>,
 }
 
 #[derive(Debug)]
@@ -360,6 +368,9 @@ fn read_leftover(index: usize, table: Table, violations: &mut Vec<Violation>) ->
         conflicts: fields.list("conflicts"),
         check: fields.required("check").unwrap_or_default(),
         replaced_by: fields.optional("replaced_by"),
+        replaced_on_request_by: fields.list("replaced_on_request_by"),
+        prefers: fields.list("prefers"),
+        prefers_when: fields.list("prefers_when"),
     };
     fields.finish();
     leftover
@@ -391,8 +402,14 @@ fn check_leftovers(
                 refuse(unknown("choice", choice));
             }
         }
-        for id in leftover.conflicts.iter().filter(|id| !is_modification(id)) {
-            refuse(unknown("conflicts", id));
+        for (field, ids) in [
+            ("conflicts", &leftover.conflicts),
+            ("replaced_on_request_by", &leftover.replaced_on_request_by),
+            ("prefers", &leftover.prefers),
+        ] {
+            for id in ids.iter().filter(|id| !is_modification(id)) {
+                refuse(unknown(field, id));
+            }
         }
         let used = is_modification(id) || leftovers[..index].iter().any(|other| other.id == *id);
         // Without identifiers, both are named by their place.

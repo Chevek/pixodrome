@@ -711,6 +711,28 @@ Add --commands to see the exact commands.
     assert!(entry.contains(line), "{entry}");
 }
 
+#[test]
+fn says_that_performance_replaces_the_driver_of_rpm_fusion() {
+    let arguments = ["plan", "--add", "nvidia-driver", "--commands"];
+    let (exit, output, _) = command(&arguments, &with_rpm_fusion_driver(0));
+
+    assert_eq!(exit, Exit::Success);
+    let (plan, leftovers) = output.split_once("\nLeftovers, ").unwrap();
+    assert!(
+        leftovers.contains(
+            "   Outcome: replaced by nvidia-driver\n   \
+             Why: nvidia-driver would be applied, and its commands replace it\n"
+        ),
+        "{leftovers}"
+    );
+    assert!(plan.contains("--action=remove"), "{plan}");
+    // The entry is left out because of the new driver only.
+    let (_, entry) = plan.split_once("   eac-boot-entry, ").unwrap();
+    let (entry, _) = entry.split_once("\n\n").unwrap();
+    assert!(!entry.contains("nvidia-rpmfusion"), "{entry}");
+    assert!(entry.contains("incompatible with nvidia-driver"), "{entry}");
+}
+
 /// An entry that cannot be with a leftover, and the answers of their checks.
 fn entry_next_to_a_leftover(entry: i32) -> FakeMachine {
     let catalogue = r#"
