@@ -293,6 +293,15 @@ fn warning(warning: &Warning) -> String {
             "{id} is already applied, but this plan cannot retain it: see why below. It stays on \
              the system, and nothing replaces it unless you add another one of its group"
         ),
+        Warning::LeftoverIncompatible { leftover, with } => format!(
+            "the leftover {leftover} is on this machine and incompatible with {}, retained below. \
+             It stays on the system",
+            with.join(", ")
+        ),
+        Warning::AppliedIncompatibleLeftover { applied, leftovers } => format!(
+            "{applied} is already applied and incompatible with what is left in place: {}. {NO_UNDO}",
+            leftovers.join(", ")
+        ),
         Warning::AppliedRefused { id } => {
             format!("you refused {id}, which is already applied. {NO_UNDO}")
         }
@@ -365,9 +374,16 @@ fn excluded_reason(reason: &ExcludedReason) -> String {
         ExcludedReason::OtherApplied { applied } => {
             format!("it could replace {applied}, which is already applied, but only if you add it")
         }
+        ExcludedReason::LeftoverInPlace { leftover } => format!(
+            "it could replace the leftover {leftover}, left in place, but only if you add it"
+        ),
         ExcludedReason::Incompatible { with } => {
             format!("incompatible with {}, retained above", with.join(", "))
         }
+        ExcludedReason::LeftoverIncompatible { leftovers } => format!(
+            "incompatible with what is left in place, found or undetermined: {}",
+            leftovers.join(", ")
+        ),
         ExcludedReason::MissingPrerequisites { missing } => {
             format!("it needs {}, not retained", missing.join(", "))
         }
@@ -387,6 +403,10 @@ fn left_in_place_reason(reason: &LeftInPlaceReason) -> String {
         LeftInPlaceReason::ReplacementDone { by } => {
             format!("only {by} replaces it, which is already done: its commands would not run")
         }
+        LeftInPlaceReason::OnlyOnRequest { candidates } => format!(
+            "nothing replaces it unless you choose another one yourself, by adding: {}",
+            candidates.join(" or ")
+        ),
         LeftInPlaceReason::Undetermined(reason) => {
             format!("undetermined, {}", undetermined_reason(reason))
         }

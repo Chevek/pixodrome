@@ -6,7 +6,7 @@ Refuser le pilote présélectionné, ou la clé dont il a besoin, n'en retient a
 
 Un pilote déjà appliqué n'est jamais remplacé sans demande, même s'il ne convient plus : clé MOK inconnue apparue depuis, détection sans réponse, incompatibilité avec un choix. Le plan n'en retient alors aucun, dit que ce pilote reste en place, et l'utilisateur peut ajouter l'autre. Seule exception : un pilote prévu pour une carte absente n'empêche pas de retenir le bon, et le plan signale l'incompatibilité.
 
-Le pilote de RPM Fusion compte aussi comme un pilote appliqué, bien qu'il soit hors du catalogue. Vers « Performance », sa clé MOK est gardée. Vers « Protected Games », la clé d'`akmods` est supprimée au même redémarrage que l'enrôlement de celle d'Universal Blue : la supprimer avant laisserait la machine sans pilote NVIDIA. À vérifier : que les deux demandes se confirment en une fois.
+Le pilote de RPM Fusion compte aussi comme un pilote appliqué, bien qu'il soit hors du catalogue. Tant qu'il est là, l'entrée EAC est écartée, comme avec celui de Terra : elle refuse un module signé sur la machine. Vers « Performance », sa clé MOK est gardée. Vers « Protected Games », la clé d'`akmods` est supprimée au même redémarrage que l'enrôlement de celle d'Universal Blue : la supprimer avant laisserait la machine sans pilote NVIDIA. À vérifier : que les deux demandes se confirment en une fois.
 
 Avec deux cartes de séries différentes (actuelle et 580), un seul pilote est possible : le plan avertit que l'autre carte n'en reçoit pas.
 

@@ -32,10 +32,15 @@
 # [[leftover]] décrit un reste (voir GLOSSARY.md), sans affirmer son origine :
 # id           jamais celui d'une modification ni d'un autre reste
 # explanation  ce que c'est ; lue aussi quand sa présence est indéterminée
+# choice       groupe de choix exclusifs dont ce reste tient la place : aucune
+#              modification du groupe n'est retenue sans que l'utilisateur
+#              l'ajoute, même si la présence du reste est indéterminée
+# conflicts    modifications incompatibles avec ce reste : écartées de même, sauf
+#              si l'utilisateur les demande ; déclaré ici seulement
 # check        mêmes règles que pour une modification, mais réussit si le reste
 #              est présent ; 126 si elle ne peut pas répondre
-# replaced_by  la modification dont les commandes le remplacent ; sans elle, le
-#              reste est seulement signalé
+# replaced_by  la modification dont les commandes le remplacent, si elle est
+#              retenue et à exécuter
 #
 # Les textes affichés sont en anglais, langue source des traductions gettext.
 # L'envoi du journal (0x0.st) est une fonction de l'application, pas une modification.
@@ -1072,6 +1077,22 @@ check = '''
 rpm -qa mesa-va-drivers-freeworld mesa-vulkan-drivers-freeworld | grep -q .
 '''
 replaced_by = "amd-codecs"
+
+# Compte comme un pilote appliqué hors du catalogue : voir docs/adr/0006.
+# Seuls les paquets de RPM Fusion portent ces noms. Ne pas chercher akmod-nvidia,
+# que Terra fournit aussi, ni avec --whatprovides : xorg-x11-drv-nvidia-cuda
+# fournit « nvidia-driver ». Les séries 470 et 390 gèrent des cartes plus anciennes.
+[[leftover]]
+id = "nvidia-rpmfusion"
+choice = "nvidia"
+# Comme pour nvidia-driver : l'entrée refuse un module signé sur la machine.
+conflicts = ["eac-boot-entry"]
+title = "NVIDIA Driver from RPM Fusion"
+explanation = "The NVIDIA driver as the RPM Fusion repository packages it. Pixodrome installs other packages."
+check = '''
+packages="$(rpm -qa xorg-x11-drv-nvidia xorg-x11-drv-nvidia-{580xx,470xx,390xx})" || exit 126
+[[ -n $packages ]]
+'''
 
 # Seulement signalés : laissés en place, sans commande.
 

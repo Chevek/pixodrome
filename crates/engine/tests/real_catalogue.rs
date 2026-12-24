@@ -8,8 +8,8 @@ use std::io::ErrorKind;
 use fake_machine::FakeMachine;
 use pixodrome_engine::{
     Analysis, Answer, Catalogue, ChoiceError, Choices, Detection, ExcludedReason,
-    LeftInPlaceReason, LeftoverOutcome, Plan, RetainedReason, State, Warning, analyse,
-    compute_plan, load_catalogue,
+    LeftInPlaceReason, LeftoverOutcome, Plan, RetainedReason, State, UndeterminedReason, Warning,
+    analyse, compute_plan, load_catalogue,
 };
 
 const V2_FLAGS: &str = "cx16 lahf_lm pni popcnt sse4_1 sse4_2 ssse3";
@@ -325,6 +325,81 @@ fn never_changes_an_applied_driver_by_itself() {
     );
 }
 
+const RPM_FUSION: &str = "nvidia-rpmfusion";
+
+/// The driver of RPM Fusion is on this machine.
+fn with_rpm_fusion(catalogue: &Catalogue, machine: FakeMachine) -> FakeMachine {
+    with_rpm_fusion_answer(catalogue, machine, 0)
+}
+
+/// The check of this driver ends with this code.
+fn with_rpm_fusion_answer(catalogue: &Catalogue, machine: FakeMachine, code: i32) -> FakeMachine {
+    let mut leftovers = catalogue.leftovers.iter();
+    let leftover = leftovers.find(|l| l.id == RPM_FUSION).unwrap();
+    machine.command(leftover.check.trim(), code, "")
+}
+
+#[test]
+fn never_replaces_the_driver_of_rpm_fusion_by_itself() {
+    let catalogue = catalogue();
+    for (card, suffix) in [(RTX_5090, ""), (GTX_1070, "-580xx")] {
+        let [driver, signed, cuda] =
+            ["nvidia-driver", "nvidia-signed", "cuda"].map(|id| format!("{id}{suffix}"));
+        for (secure_boot, unknown_key) in [(false, false), (true, false), (true, true)] {
+            let list = unknown_mok();
+            let bare = || {
+                machine(card, V3_FLAGS, secure_boot)
+                    .secure_boot(secure_boot, unknown_key.then_some(&list[..]))
+            };
+            let case = format!("{card}, {secure_boot}, {unknown_key}");
+            let plan = plan_with(&catalogue, &with_rpm_fusion(&catalogue, bare()), &[], &[]);
+            let mut retained = plan.retained.iter();
+            assert!(!retained.any(|r| r.modification.choice.is_some()), "{case}");
+            // In particular, no word of the free driver.
+            assert_eq!(plan.warnings, [], "{case}");
+            let leftover = RPM_FUSION.to_owned();
+            assert_eq!(
+                *reason(&plan, &driver),
+                ExcludedReason::LeftoverInPlace { leftover },
+                "{case}"
+            );
+            // Its module, signed on the machine, could not be loaded there.
+            let mut excluded = plan.excluded.iter();
+            let entry = excluded.find(|e| e.modification.id == "eac-boot-entry");
+            let entry = entry.unwrap();
+            let leftovers = vec![RPM_FUSION.to_owned()];
+            let incompatible = ExcludedReason::LeftoverIncompatible { leftovers };
+            if unknown_key {
+                assert_eq!(entry.other_reasons, [incompatible], "{case}");
+            } else {
+                assert_eq!(entry.reason, incompatible, "{case}");
+            }
+            let missing = vec![driver.clone()];
+            assert_eq!(
+                *reason(&plan, &cuda),
+                ExcludedReason::MissingPrerequisites { missing },
+                "{case}"
+            );
+            // An unknown key still rules out Protected Games.
+            let mut candidates = vec![driver.clone()];
+            candidates.extend((!unknown_key).then(|| signed.clone()));
+            let [planned] = &plan.leftovers[..] else {
+                panic!("{case}: {:?}", plan.leftovers);
+            };
+            assert_eq!(planned.leftover.id, RPM_FUSION);
+            assert_eq!(
+                planned.outcome,
+                LeftoverOutcome::LeftInPlace(LeftInPlaceReason::OnlyOnRequest { candidates }),
+                "{case}"
+            );
+            // Without it, a driver is retained as before.
+            let plan = plan_with(&catalogue, &bare(), &[], &[]);
+            let mut retained = plan.retained.iter();
+            assert!(retained.any(|r| r.modification.choice.is_some()), "{case}");
+        }
+    }
+}
+
 #[test]
 fn reports_an_applied_kernel_that_secure_boot_rules_out() {
     let catalogue = catalogue();
@@ -505,10 +580,31 @@ struct Simulated {
     done: BTreeSet<String>,
     /// Those, and the ones that are there in a version perhaps outdated.
     applied: BTreeSet<String>,
-    /// The leftovers that are there, in the order of the catalogue.
-    found_leftovers: Vec<String>,
-    /// Those whose check gives no answer.
-    unknown_leftovers: Vec<String>,
+    /// The leftovers that are there, and those whose check gives no answer.
+    leftovers: Vec<(String, Option<UndeterminedReason>)>,
+    /// What each of those cannot be with.
+    leftover_conflicts: Vec<(String, Vec<String>)>,
+}
+
+impl Simulated {
+    /// Whether this leftover is there, or perhaps there.
+    fn shows(&self, leftover: &str) -> bool {
+        self.leftovers.iter().any(|(id, _)| id == leftover)
+    }
+
+    /// The leftovers, there or perhaps there, that cannot be with it.
+    fn leftovers_against(&self, id: &str) -> Vec<String> {
+        let conflicts = self.leftover_conflicts.iter();
+        conflicts
+            .filter(|(_, with)| with.iter().any(|with| with == id))
+            .map(|(leftover, _)| leftover.clone())
+            .collect()
+    }
+
+    fn is_certain(&self, leftover: &str) -> bool {
+        let mut leftovers = self.leftovers.iter();
+        leftovers.any(|(id, undetermined)| id == leftover && undetermined.is_none())
+    }
 }
 
 const CARDS: [&str; 6] = [
@@ -642,28 +738,36 @@ fn simulate(random: &mut Random, catalogue: &[Entry], leftovers: &[Entry]) -> Si
             _ => machine.command(check.trim(), 1, ""),
         };
     }
-    let (mut found_leftovers, mut unknown_leftovers) = (Vec::new(), Vec::new());
+    let mut shown_leftovers = Vec::new();
+    let mut leftover_conflicts = Vec::new();
     for leftover in leftovers {
         let check = leftover.text("check").unwrap().trim();
-        machine = match random.below(6) {
+        let reason = match random.below(6) {
             0 => {
-                found_leftovers.push(leftover.id.clone());
-                machine.command(check, 0, "")
+                machine = machine.command(check, 0, "");
+                None
             }
             1 => {
-                unknown_leftovers.push(leftover.id.clone());
-                machine.failing_command(check, ErrorKind::TimedOut)
+                machine = machine.failing_command(check, ErrorKind::TimedOut);
+                Some(UndeterminedReason::TimedOut)
             }
-            _ => machine.command(check, 1, ""),
+            _ => {
+                machine = machine.command(check, 1, "");
+                continue;
+            }
         };
+        let conflicts = leftover.list("conflicts").into_iter();
+        let conflicts = conflicts.map(str::to_owned).collect();
+        leftover_conflicts.push((leftover.id.clone(), conflicts));
+        shown_leftovers.push((leftover.id.clone(), reason));
     }
     Simulated {
         machine,
         desktop,
         facts,
         applied: &done | &outdated,
-        found_leftovers,
-        unknown_leftovers,
+        leftovers: shown_leftovers,
+        leftover_conflicts,
         done,
     }
 }
@@ -859,6 +963,14 @@ fn violations(
                     && other.id != one.id
                     && !is_retained(applied)
             }
+            ExcludedReason::LeftoverInPlace { leftover } => {
+                leftover == RPM_FUSION
+                    && simulated.shows(leftover)
+                    && one.text("choice") == Some("nvidia")
+            }
+            ExcludedReason::LeftoverIncompatible { leftovers } => {
+                !added(id) && *leftovers == simulated.leftovers_against(id)
+            }
             ExcludedReason::NotRequired => one.flag("on_demand"),
             ExcludedReason::OtherChoice { retained } => {
                 rival(retained) && one.text("choice") == entry(retained).text("choice")
@@ -898,6 +1010,7 @@ fn violations(
                 }
                 ExcludedReason::OtherChoice { retained } => vec![retained.clone()],
                 ExcludedReason::Incompatible { with } => of(with),
+                ExcludedReason::LeftoverIncompatible { leftovers } => of(leftovers),
                 ExcludedReason::Refused => vec!["refused".into()],
                 _ => Vec::new(),
             };
@@ -912,6 +1025,11 @@ fn violations(
         let when_none = when_none.filter(|name| fact(name) != Some(false));
         let rivals = retained.iter().filter(|other| in_conflict(one, other));
         let causes = when.chain(when_none).chain(rivals.map(|r| r.id.as_str()));
+        let leftovers = simulated.leftovers_against(id).into_iter();
+        for leftover in leftovers.filter(|_| !added(id)) {
+            let rule = format!("{leftover} is not named");
+            check(named.contains(&leftover), id, &rule);
+        }
         for cause in causes.chain(refused(id).then_some("refused")) {
             check(named.contains(cause), id, &format!("{cause} is not named"));
         }
@@ -991,6 +1109,44 @@ fn violations(
         }
     }
 
+    // Nothing comes by itself next to a leftover that it cannot be with, and
+    // the plan tells the conflicts of those that are there.
+    for one in &retained {
+        let free = simulated.leftovers_against(&one.id).is_empty();
+        let asked = is_asked(one, &retained, choices);
+        check(free || asked, &one.id, "retained despite a leftover");
+    }
+    for (leftover, conflicts) in &simulated.leftover_conflicts {
+        let certain = simulated.is_certain(leftover);
+        for id in conflicts {
+            let told = plan.warnings.iter().any(|warning| match warning {
+                Warning::LeftoverIncompatible { leftover: l, with } => {
+                    l == leftover && with.contains(id)
+                }
+                _ => false,
+            });
+            let expected = certain && is_retained(id);
+            check(
+                told == expected,
+                id,
+                "conflict with a leftover not reported",
+            );
+        }
+    }
+
+    // The driver of RPM Fusion is not either, nor what is perhaps this driver.
+    let found = (RPM_FUSION.to_owned(), None);
+    if simulated.shows(RPM_FUSION) {
+        for one in &retained {
+            let driver = one.text("choice") == Some("nvidia");
+            let free = !driver || is_applied(one) || is_asked(one, &retained, choices);
+            check(free, &one.id, "replaces the driver of RPM Fusion");
+        }
+        let free_driver = plan.warnings.contains(&Warning::NvidiaFreeDriver);
+        let told = free_driver && simulated.leftovers.contains(&found);
+        check(!told, RPM_FUSION, "the free driver is announced");
+    }
+
     // One that still suits the machine is even retained.
     if choices.added.is_empty() && choices.refused.is_empty() {
         let mut drivers = catalogue
@@ -1023,39 +1179,6 @@ fn is_justified(error: &ChoiceError, choices: &Choices, catalogue: &[Entry]) -> 
             conflict: [left, right],
         } => added.contains(one) && added.contains(other) && in_conflict(entry(left), entry(right)),
     }
-}
-
-/// The leftovers that the plan forgets, invents or misjudges: one is replaced
-/// if and only if it was found and its replacement is retained and to run.
-fn wrong_leftovers(plan: &Plan, leftovers: &[Entry], simulated: &Simulated) -> Vec<String> {
-    let shown: Vec<_> = plan.leftovers.iter().map(|l| &l.leftover.id).collect();
-    let (found, unknown) = (&simulated.found_leftovers, &simulated.unknown_leftovers);
-    let expected = leftovers.iter().map(|leftover| &leftover.id);
-    let expected: Vec<_> = expected
-        .filter(|id| found.contains(id) || unknown.contains(id))
-        .collect();
-    if shown != expected {
-        return vec![format!("{shown:?} instead of {expected:?}")];
-    }
-    let mut wrong = Vec::new();
-    for planned in &plan.leftovers {
-        let id = &planned.leftover.id;
-        let entry = leftovers.iter().find(|entry| entry.id == *id).unwrap();
-        let replacement = entry.text("replaced_by").filter(|_| found.contains(id));
-        let applied = |id: &str| {
-            let mut retained = plan.retained.iter();
-            retained.any(|r| r.modification.id == id) && !simulated.done.contains(id)
-        };
-        let expected = replacement.filter(|by| applied(by));
-        let announced = match &planned.outcome {
-            LeftoverOutcome::Replaced { by } => Some(by.as_str()),
-            LeftoverOutcome::LeftInPlace(_) => None,
-        };
-        if announced != expected {
-            wrong.push(format!("{id}: {:?}", planned.outcome));
-        }
-    }
-    wrong
 }
 
 #[test]
@@ -1119,12 +1242,49 @@ fn respects_every_rule_on_many_machines() {
             }
             let wrong = violations(&plan, &raw, &simulated, &choices);
             assert!(wrong.is_empty(), "{wrong:#?}\n{}", case());
-            let wrong = wrong_leftovers(&plan, &raw_leftovers, &simulated);
-            assert!(wrong.is_empty(), "{wrong:#?}\n{}", case());
-            replaced.extend(plan.leftovers.iter().filter_map(|l| match &l.outcome {
-                LeftoverOutcome::Replaced { .. } => Some(l.leftover.id.clone()),
-                LeftoverOutcome::LeftInPlace(_) => None,
-            }));
+            assert_eq!(plan.leftovers.len(), simulated.leftovers.len());
+            for (planned, (id, undetermined)) in plan.leftovers.iter().zip(&simulated.leftovers) {
+                assert_eq!(planned.leftover.id, *id, "{}", case());
+                let drivers = raw.iter().filter(|e| e.text("choice") == Some("nvidia"));
+                let suited = drivers.filter(|driver| suits(driver, &simulated));
+                let suited: Vec<_> = suited.map(|driver| driver.id.clone()).collect();
+                let entry = raw_leftovers.iter().find(|entry| entry.id == *id).unwrap();
+                let replacement = entry.text("replaced_by");
+                let is_retained = |by: &str| plan.retained.iter().any(|r| r.modification.id == by);
+                let right = match &planned.outcome {
+                    LeftoverOutcome::LeftInPlace(LeftInPlaceReason::Undetermined(reason)) => {
+                        Some(reason) == undetermined.as_ref()
+                    }
+                    _ if undetermined.is_some() => false,
+                    LeftoverOutcome::Replaced { by } => {
+                        replaced.insert(id.clone());
+                        replacement == Some(by.as_str())
+                            && is_retained(by)
+                            && !simulated.done.contains(by)
+                    }
+                    LeftoverOutcome::LeftInPlace(reason) => match reason {
+                        LeftInPlaceReason::Undetermined(_) => false,
+                        LeftInPlaceReason::ReplacementDone { by } => {
+                            replacement == Some(by.as_str())
+                                && is_retained(by)
+                                && simulated.done.contains(by)
+                        }
+                        LeftInPlaceReason::ReplacementExcluded { by, reason } => {
+                            let mut excluded = plan.excluded.iter();
+                            let excluded = excluded.find(|e| e.modification.id == *by);
+                            replacement == Some(by.as_str())
+                                && excluded.is_some_and(|e| e.reason == *reason)
+                        }
+                        LeftInPlaceReason::OnlyReported => {
+                            replacement.is_none() && (id != RPM_FUSION || suited.is_empty())
+                        }
+                        LeftInPlaceReason::OnlyOnRequest { candidates } => {
+                            id == RPM_FUSION && !candidates.is_empty() && *candidates == suited
+                        }
+                    },
+                };
+                assert!(right, "{id}: {:?}\n{}", planned.outcome, case());
+            }
             plans += 1;
             retained.extend(plan.retained.iter().map(|r| r.modification.id.clone()));
             excluded.extend(plan.excluded.iter().map(|e| e.modification.id.clone()));
@@ -1166,6 +1326,7 @@ fn reports_the_leftovers_and_nothing_on_a_new_machine() {
         [
             ("lact-libadwaita", &replaced("lact")),
             ("mesa-freeworld", &replaced("amd-codecs")),
+            (RPM_FUSION, &reported),
             ("system-wide-extensions", &reported),
             ("font-downloader", &reported),
             ("davinci-helper", &reported),
@@ -1174,7 +1335,10 @@ fn reports_the_leftovers_and_nothing_on_a_new_machine() {
             ("extra-firmware", &reported),
         ]
     );
-    // The leftovers change nothing else.
+    // The leftovers change nothing else, except the driver of RPM Fusion.
+    let without_driver = with_rpm_fusion_answer(&catalogue, prepared, 1);
+    let plan = plan_with(&catalogue, &without_driver, &[], &[]);
+    assert_eq!(plan.leftovers.len(), found.len() - 1);
     let ids = |plan: &Plan| -> Vec<String> {
         let retained = plan.retained.iter().map(|r| r.modification.id.clone());
         let excluded = plan.excluded.iter().map(|e| e.modification.id.clone());

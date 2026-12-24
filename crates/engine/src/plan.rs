@@ -69,6 +69,15 @@ pub enum Warning {
     /// It is applied, in a group of exclusive choices, but the plan cannot
     /// retain it. It stays on the system, and only the user can replace it.
     AppliedKept { id: String },
+    /// This leftover is there and cannot be with these modifications, retained
+    /// because the user asked for them. It stays on the system.
+    LeftoverIncompatible { leftover: String, with: Vec<String> },
+    /// It is applied and cannot be with these leftovers, so the plan does not
+    /// retain it. All of them stay on the system.
+    AppliedIncompatibleLeftover {
+        applied: String,
+        leftovers: Vec<String>,
+    },
     /// The user refused it, but it is applied. It stays on the system too.
     AppliedRefused { id: String },
 }
@@ -170,9 +179,20 @@ pub enum ExcludedReason {
     OtherApplied {
         applied: String,
     },
+    /// This leftover takes the place of its group, or perhaps does: its check
+    /// may have given no answer. It is never replaced unless the user adds a
+    /// modification of the group.
+    LeftoverInPlace {
+        leftover: String,
+    },
     /// These retained modifications cannot be with it.
     Incompatible {
         with: Vec<String>,
+    },
+    /// These leftovers cannot be with it, and are there, or perhaps there if
+    /// their check gave no answer. It is only retained if the user asks for it.
+    LeftoverIncompatible {
+        leftovers: Vec<String>,
     },
     /// These prerequisites are not retained, and would not come with it.
     MissingPrerequisites {
@@ -210,6 +230,9 @@ pub enum LeftInPlaceReason {
     /// The modification that replaces it is already done: its commands are not
     /// to run.
     ReplacementDone { by: String },
+    /// It was found, and only the user can replace it, by adding one of these
+    /// modifications. Never empty.
+    OnlyOnRequest { candidates: Vec<String> },
     /// Its check gave no answer: nothing is done on a guess.
     Undetermined(UndeterminedReason),
 }
@@ -262,7 +285,7 @@ pub fn compute_plan<'a>(
             })
         })
         .collect();
-    let leftovers = planned_leftovers(catalogue, analysis, &retained, &excluded);
+    let leftovers = planned_leftovers(catalogue, analysis, &resolution, &retained, &excluded);
     Ok(Plan {
         warnings: resolution.warnings(&selection),
         retained,
@@ -275,18 +298,27 @@ pub fn compute_plan<'a>(
 fn planned_leftovers<'a>(
     catalogue: &'a Catalogue,
     analysis: &Analysis,
+    resolution: &Resolution,
     retained: &[Retained],
     excluded: &[Excluded],
 ) -> Vec<PlannedLeftover<'a>> {
+    let found = |leftover: &Leftover| {
+        if let Some(by) = &leftover.replaced_by {
+            return replacement_outcome(by, retained, excluded);
+        }
+        let candidates = resolution.replacements(leftover);
+        LeftoverOutcome::LeftInPlace(if candidates.is_empty() {
+            LeftInPlaceReason::OnlyReported
+        } else {
+            LeftInPlaceReason::OnlyOnRequest { candidates }
+        })
+    };
     let outcome = |leftover: &Leftover| match analysis.presence(leftover) {
         Presence::Absent => None,
+        Presence::Found => Some(found(leftover)),
         Presence::Undetermined(reason) => Some(LeftoverOutcome::LeftInPlace(
             LeftInPlaceReason::Undetermined(reason),
         )),
-        Presence::Found => Some(match &leftover.replaced_by {
-            None => LeftoverOutcome::LeftInPlace(LeftInPlaceReason::OnlyReported),
-            Some(by) => replacement_outcome(by, retained, excluded),
-        }),
     };
     let leftovers = catalogue.leftovers.iter();
     leftovers

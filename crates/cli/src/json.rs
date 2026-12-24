@@ -300,6 +300,9 @@ fn leftover(planned: &PlannedLeftover) -> Value {
         check,
         // The outcome and its reason name it.
         replaced_by: _,
+        // The reasons and the warnings name the modifications concerned.
+        choice: _,
+        conflicts: _,
     } = leftover;
     let (outcome, reason) = match outcome {
         LeftoverOutcome::Replaced { by } => (
@@ -331,6 +334,9 @@ fn left_in_place_reason(reason: &LeftInPlaceReason, check: &str) -> Value {
         LeftInPlaceReason::ReplacementDone { by } => {
             json!({ "code": "replacement-done", "by": by })
         }
+        LeftInPlaceReason::OnlyOnRequest { candidates } => {
+            json!({ "code": "only-on-request", "candidates": candidates })
+        }
         LeftInPlaceReason::Undetermined(reason) => json!({
             "code": "undetermined",
             "reason": undetermined_reason(reason, Some(check)),
@@ -347,6 +353,14 @@ fn warning(warning: &Warning) -> Value {
             json!({ "code": "applied-incompatible", "applied": applied, "with": with })
         }
         Warning::AppliedKept { id } => json!({ "code": "applied-kept", "id": id }),
+        Warning::LeftoverIncompatible { leftover, with } => {
+            json!({ "code": "leftover-incompatible", "leftover": leftover, "with": with })
+        }
+        Warning::AppliedIncompatibleLeftover { applied, leftovers } => json!({
+            "code": "applied-incompatible-leftover",
+            "applied": applied,
+            "leftovers": leftovers,
+        }),
         Warning::AppliedRefused { id } => json!({ "code": "applied-refused", "id": id }),
     }
 }
@@ -406,7 +420,13 @@ fn excluded_reason(reason: &ExcludedReason) -> Value {
         ExcludedReason::OtherApplied { applied } => {
             json!({ "code": "other-applied", "applied": applied })
         }
+        ExcludedReason::LeftoverInPlace { leftover } => {
+            json!({ "code": "leftover-in-place", "leftover": leftover })
+        }
         ExcludedReason::Incompatible { with } => json!({ "code": "incompatible", "with": with }),
+        ExcludedReason::LeftoverIncompatible { leftovers } => {
+            json!({ "code": "leftover-incompatible", "leftovers": leftovers })
+        }
         ExcludedReason::MissingPrerequisites { missing } => {
             json!({ "code": "missing-prerequisites", "missing": missing })
         }

@@ -42,6 +42,15 @@ Troisième lancement le même jour, avec les restes remplacés par une modificat
 
 Le paquet `dvb-firmware` de Fedora n'est pas un reste : celui du dépôt *tainted* de RPM Fusion s'appelle `dvb-firmware-nonfree` (`dnf repoquery` sur Fedora 44 et 45, le même jour).
 
+### Pilote NVIDIA de RPM Fusion
+
+Noms contrôlés le 24/12/2026 avec `dnf repoquery` pour Fedora 44 et 45. Les paquets `xorg-x11-drv-nvidia`, `-580xx`, `-470xx` et `-390xx` n'existent que dans RPM Fusion *nonfree* : ni dans Fedora, ni dans le dépôt NVIDIA de Terra, ni dans les quatre images d'Universal Blue (`open` et `lts`, `main-44` et `main-45`). En revanche :
+
+- `akmod-nvidia` et `akmod-nvidia-580xx` portent le même nom chez Terra ;
+- `xorg-x11-drv-nvidia-cuda`, de RPM Fusion, fournit `nvidia-driver`, le nom du pilote de Terra : une recherche par `--whatprovides` les confondrait.
+
+Vérifié le même jour dans des conteneurs Fedora 44 et 45, avec la vraie base RPM : la vérification `nvidia-rpmfusion` répond oui avec les paquets de RPM Fusion des quatre séries, non avec ceux de Terra des deux séries et non sans pilote. Les paquets étaient seulement inscrits dans la base (`rpm --justdb`), et le plan n'a pas été lancé avec eux. Non vérifié sur une vraie carte.
+
 ## Rien n'a été modifié
 
 Relevé juste avant et juste après deux lancements (texte et JSON) : identique.
@@ -54,7 +63,7 @@ Relevé juste avant et juste après deux lancements (texte et JSON) : identique.
 
 - **Restes** : DaVinci Helper présent, reste indéterminé et Fedora 44 : simulés seulement.
 - **Fedora 44** : tout, dont la lecture des clés MOK sans root.
-- **NVIDIA** : séries, pilotes installés, `pixodrome-nvidia-signed check` avec un pilote en place, ordinateur portable à deux cartes, deux cartes NVIDIA de séries différentes.
+- **NVIDIA** : séries, pilotes installés, dont celui de RPM Fusion, `pixodrome-nvidia-signed check` avec un pilote en place, ordinateur portable à deux cartes, deux cartes NVIDIA de séries différentes.
 - **Intel** : `gpu-intel-recent`, `gpu-intel-opencl`, IOMMU inactive.
 - **KDE** : bureau reconnu, `kde-connect`.
 - **Secure Boot actif**, clé MOK inconnue, processeur x86-64-v2, système sans Btrfs : simulés seulement.

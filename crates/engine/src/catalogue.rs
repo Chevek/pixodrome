@@ -26,10 +26,15 @@ pub struct Leftover {
     pub title: String,
     /// What it is, whether it was found or not.
     pub explanation: String,
+    /// The group of exclusive choices whose place it takes: as long as it is
+    /// there, none of the group is retained unless the user adds it.
+    pub choice: Option<String>,
+    /// Modifications that cannot be applied with it: as long as it is there,
+    /// they are only retained if the user asks for them.
+    pub conflicts: Vec<String>,
     /// Succeeds if it is present; changes nothing.
     pub check: String,
-    /// The modification whose commands replace it. Without one, it is only
-    /// reported.
+    /// The modification whose commands replace it, if it is retained and to run.
     pub replaced_by: Option<String>,
 }
 
@@ -351,6 +356,8 @@ fn read_leftover(index: usize, table: Table, violations: &mut Vec<Violation>) ->
         id: name,
         title: fields.required("title").unwrap_or_default(),
         explanation: fields.required("explanation").unwrap_or_default(),
+        choice: fields.optional("choice"),
+        conflicts: fields.list("conflicts"),
         check: fields.required("check").unwrap_or_default(),
         replaced_by: fields.optional("replaced_by"),
     };
@@ -358,13 +365,18 @@ fn read_leftover(index: usize, table: Table, violations: &mut Vec<Violation>) ->
     leftover
 }
 
-/// Checks the identifiers of the leftovers, and the modifications they name.
+/// Checks that no identifier of a leftover is already used, and that its group
+/// and the modifications it names exist.
 fn check_leftovers(
     leftovers: &[Leftover],
     modifications: &[Modification],
     violations: &mut Vec<Violation>,
 ) {
     let is_modification = |id: &str| modifications.iter().any(|other| other.id == id);
+    let unknown = |field: &str, id: &String| Rule::UnknownReference {
+        field: field.into(),
+        id: id.clone(),
+    };
     for (index, leftover) in leftovers.iter().enumerate() {
         let id = &leftover.id;
         let mut refuse = |rule| {
@@ -373,20 +385,26 @@ fn check_leftovers(
                 rule,
             });
         };
+        if let Some(choice) = &leftover.choice {
+            let mut groups = modifications.iter().filter_map(|m| m.choice.as_ref());
+            if !groups.any(|group| group == choice) {
+                refuse(unknown("choice", choice));
+            }
+        }
+        for id in leftover.conflicts.iter().filter(|id| !is_modification(id)) {
+            refuse(unknown("conflicts", id));
+        }
         let used = is_modification(id) || leftovers[..index].iter().any(|other| other.id == *id);
         // Without identifiers, both are named by their place.
         if used && !id.starts_with('#') {
             refuse(Rule::DuplicateId);
         }
-        if let Some(id) = leftover
+        for id in leftover
             .replaced_by
-            .as_ref()
+            .iter()
             .filter(|id| !is_modification(id))
         {
-            refuse(Rule::UnknownReference {
-                field: "replaced_by".into(),
-                id: id.clone(),
-            });
+            refuse(unknown("replaced_by", id));
         }
     }
 }

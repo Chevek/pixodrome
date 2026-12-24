@@ -604,6 +604,99 @@ fn gives_the_leftovers_with_their_outcome_and_its_reason() {
 }
 
 #[test]
+fn gives_what_can_replace_a_leftover_driver() {
+    let catalogue = r#"
+format = 1
+
+[[modification]]
+id = "driver"
+mode = "optional"
+default = true
+choice = "nvidia"
+title = ""
+windows = ""
+check = "rpm -q driver"
+commands = ""
+
+[[leftover]]
+id = "foreign"
+choice = "nvidia"
+title = "Foreign Driver"
+explanation = "A driver from elsewhere."
+check = "rpm -q foreign"
+"#;
+    let machine = FakeMachine::fedora("45", "GNOME")
+        .file(INSTALLED, catalogue)
+        .command("rpm -q driver", 1, "")
+        .command("rpm -q foreign", 0, "");
+    let plan = plan_json(&[], &machine).1;
+    assert_eq!(plan["warnings"], json!([]));
+    assert_eq!(plan["retained"], json!([]));
+    assert_eq!(
+        plan["excluded"][0]["reason"],
+        json!({ "code": "leftover-in-place", "leftover": "foreign" })
+    );
+    assert_eq!(
+        plan["leftovers"],
+        json!([{
+            "id": "foreign",
+            "title": "Foreign Driver",
+            "explanation": "A driver from elsewhere.",
+            "outcome": { "code": "left-in-place" },
+            "reason": { "code": "only-on-request", "candidates": ["driver"] },
+        }])
+    );
+}
+
+#[test]
+fn gives_what_is_incompatible_with_a_leftover() {
+    let catalogue = r#"
+format = 1
+
+[[modification]]
+id = "entry"
+mode = "auto"
+title = ""
+windows = ""
+check = "test -e entry"
+commands = ""
+
+[[leftover]]
+id = "foreign"
+title = ""
+explanation = ""
+conflicts = ["entry"]
+check = "rpm -q foreign"
+"#;
+    let plan = |arguments: &[&str], entry| {
+        let machine = FakeMachine::fedora("45", "GNOME")
+            .file(INSTALLED, catalogue)
+            .command("test -e entry", entry, "")
+            .command("rpm -q foreign", 0, "");
+        plan_json(arguments, &machine).1
+    };
+    let applied = plan(&[], 0);
+    assert_eq!(
+        applied["excluded"][0]["reason"],
+        json!({ "code": "leftover-incompatible", "leftovers": ["foreign"] })
+    );
+    assert_eq!(
+        applied["warnings"],
+        json!([{
+            "code": "applied-incompatible-leftover",
+            "applied": "entry",
+            "leftovers": ["foreign"],
+        }])
+    );
+    let added = plan(&["--add", "entry"], 1);
+    assert_eq!(added["retained"][0]["reason"], json!({ "code": "chosen" }));
+    assert_eq!(
+        added["warnings"],
+        json!([{ "code": "leftover-incompatible", "leftover": "foreign", "with": ["entry"] }])
+    );
+}
+
+#[test]
 fn gives_the_modification_that_replaces_a_leftover_or_why_none_does() {
     let leftover = |id: &str, by: &str| {
         format!(

@@ -1,11 +1,12 @@
 //! Which modifications are retained together: the choices of the user, what they
 //! need, then what comes by itself.
 
+use crate::states::Presence;
 use crate::suitability::{
     exclude_each_other, may_have_its_hardware, same_group, suits, unsuited_reasons,
 };
 use crate::{
-    Analysis, Answer, Catalogue, ChoiceError, Choices, Detection, ExcludedReason, Mode,
+    Analysis, Answer, Catalogue, ChoiceError, Choices, Detection, ExcludedReason, Leftover, Mode,
     Modification, State, UndeterminedReason, Warning,
 };
 
@@ -248,6 +249,8 @@ impl<'a, 'i> Resolution<'a, 'i> {
             // cannot be retained: no other member is then considered.
             if members.iter().any(|m| self.is_in_place(m)) {
                 members.retain(|m| self.is_in_place(m));
+            } else if self.leftover_in(group).is_some() {
+                continue;
             }
             // The refusals come second: they never bring another member.
             let first = members
@@ -281,7 +284,10 @@ impl<'a, 'i> Resolution<'a, 'i> {
         modification: &'a Modification,
         refused: &[String],
     ) -> Option<Selection<'a>> {
-        if !suits(modification, self.analysis) || refused.contains(&modification.id) {
+        if !suits(modification, self.analysis)
+            || refused.contains(&modification.id)
+            || self.leftovers_against(modification).next().is_some()
+        {
             return None;
         }
         let select_prerequisite = |selection: &Selection<'a>, id: &String| {
@@ -322,6 +328,41 @@ impl<'a, 'i> Resolution<'a, 'i> {
             && may_have_its_hardware(modification, self.analysis)
     }
 
+    /// The leftover that takes the place of a group of exclusive choices. One
+    /// whose presence is undetermined does too: nothing is replaced on a guess.
+    fn leftover_in(&self, group: &str) -> Option<&'a Leftover> {
+        let mut leftovers = self.catalogue.leftovers.iter();
+        leftovers.find(|leftover| {
+            leftover.choice.as_deref() == Some(group)
+                && !matches!(self.analysis.presence(leftover), Presence::Absent)
+        })
+    }
+
+    /// The leftovers that cannot be with this modification. As above, one whose
+    /// presence is undetermined counts.
+    fn leftovers_against(&self, modification: &Modification) -> impl Iterator<Item = &'a Leftover> {
+        let leftovers = self.catalogue.leftovers.iter();
+        leftovers.filter(|leftover| {
+            leftover.conflicts.contains(&modification.id)
+                && !matches!(self.analysis.presence(leftover), Presence::Absent)
+        })
+    }
+
+    fn is_found(&self, leftover: &Leftover) -> bool {
+        matches!(self.analysis.presence(leftover), Presence::Found)
+    }
+
+    /// The modifications that the user could add in place of a leftover, in the
+    /// order of the catalogue.
+    pub(crate) fn replacements(&self, leftover: &Leftover) -> Vec<String> {
+        let modifications = self.catalogue.modifications.iter();
+        modifications
+            .filter(|m| m.choice.is_some() && m.choice == leftover.choice)
+            .filter(|m| self.possible(&m.id).is_some())
+            .map(|m| m.id.clone())
+            .collect()
+    }
+
     pub(crate) fn warnings(&self, selection: &Selection<'a>) -> Vec<Warning> {
         let detected = |detection| self.analysis.detection(detection) == Answer::Yes;
         let mut warnings = Vec::new();
@@ -333,6 +374,14 @@ impl<'a, 'i> Resolution<'a, 'i> {
         }
         if self.leaves_nvidia_free(selection) {
             warnings.push(Warning::NvidiaFreeDriver);
+        }
+        for leftover in &self.catalogue.leftovers {
+            let mut with = leftover.conflicts.clone();
+            with.retain(|id| selection.contains(id));
+            if !with.is_empty() && self.is_found(leftover) {
+                let leftover = leftover.id.clone();
+                warnings.push(Warning::LeftoverIncompatible { leftover, with });
+            }
         }
         let modifications = self.catalogue.modifications.iter();
         for left_out in modifications
@@ -347,6 +396,13 @@ impl<'a, 'i> Resolution<'a, 'i> {
             } else if !refused && left_out.choice.is_some() && self.is_in_place(left_out) {
                 warnings.push(Warning::AppliedKept { id: id.clone() });
             }
+            let leftovers = self.leftovers_against(left_out);
+            let leftovers = leftovers.filter(|leftover| self.is_found(leftover));
+            let leftovers: Vec<_> = leftovers.map(|leftover| leftover.id.clone()).collect();
+            if !leftovers.is_empty() {
+                let applied = id.clone();
+                warnings.push(Warning::AppliedIncompatibleLeftover { applied, leftovers });
+            }
             if refused {
                 warnings.push(Warning::AppliedRefused { id: id.clone() });
             }
@@ -358,6 +414,10 @@ impl<'a, 'i> Resolution<'a, 'i> {
         let modifications = self.catalogue.modifications.iter();
         let drivers = modifications.filter(|m| m.choice.as_deref() == Some(NVIDIA_DRIVERS));
         let drivers = Vec::from_iter(drivers);
+        let leftover = self.leftover_in(NVIDIA_DRIVERS);
+        if leftover.is_some_and(|leftover| self.is_found(leftover)) {
+            return false;
+        }
         drivers.iter().any(|m| suits(m, self.analysis))
             && !drivers
                 .iter()
@@ -420,6 +480,12 @@ impl<'a, 'i> Resolution<'a, 'i> {
                 with: incompatible.iter().map(|m| m.id.clone()).collect(),
             });
         }
+        // An addition is not kept out by a leftover.
+        let leftovers = self.leftovers_against(modification).filter(|_| !added);
+        let leftovers: Vec<_> = leftovers.map(|leftover| leftover.id.clone()).collect();
+        if !leftovers.is_empty() {
+            reasons.push(ExcludedReason::LeftoverIncompatible { leftovers });
+        }
         let available = |id: &str| self.is_available(id, selection, on_request);
         reasons.extend(self.unmet_prerequisites(modification, &available));
         if reasons.is_empty() && modification.on_demand {
@@ -450,10 +516,19 @@ impl<'a, 'i> Resolution<'a, 'i> {
             });
         }
         let mut others = self.catalogue.modifications.iter();
-        let applied = others.find(|m| same_group(m, modification) && self.is_in_place(m))?;
-        // Two applied members keep each other out for their own reasons.
-        (!self.is_in_place(modification)).then(|| ExcludedReason::OtherApplied {
-            applied: applied.id.clone(),
+        let applied = others.find(|m| same_group(m, modification) && self.is_in_place(m));
+        // What is applied has its own reasons to be left out.
+        if self.is_in_place(modification) {
+            return None;
+        }
+        if let Some(applied) = applied {
+            return Some(ExcludedReason::OtherApplied {
+                applied: applied.id.clone(),
+            });
+        }
+        let leftover = self.leftover_in(modification.choice.as_ref()?)?;
+        Some(ExcludedReason::LeftoverInPlace {
+            leftover: leftover.id.clone(),
         })
     }
 
@@ -492,6 +567,7 @@ impl<'a, 'i> Resolution<'a, 'i> {
             (automatic || on_request)
                 && !self.choices.refused.contains(&prerequisite.id)
                 && !selection.has_rival_of(prerequisite)
+                && (on_request || self.leftovers_against(prerequisite).next().is_none())
                 && self
                     .unmet_prerequisites(prerequisite, &|id| {
                         self.is_available(id, selection, on_request)

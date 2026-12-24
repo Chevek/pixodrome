@@ -659,6 +659,107 @@ fn a_machine_without_leftovers_keeps_the_same_text() {
     assert_eq!(with_leftovers, plan(SMALL_CATALOGUE));
 }
 
+/// An RTX 5090 without Secure Boot, and this answer about the driver of RPM Fusion.
+fn with_rpm_fusion_driver(code: i32) -> FakeMachine {
+    let catalogue = include_str!("../../../modifications.toml");
+    let loaded = pixodrome_engine::load_catalogue(catalogue).unwrap();
+    let mut leftovers = loaded.leftovers.iter();
+    let leftover = leftovers.find(|l| l.id == "nvidia-rpmfusion").unwrap();
+    FakeMachine::fedora("45", "GNOME")
+        .file(INSTALLED, catalogue)
+        .pci(&[("0x10de", "0x2b85", "0x030000")])
+        .secure_boot(false, None)
+        .command(leftover.check.trim(), code, "")
+        .other_commands(1)
+}
+
+#[test]
+fn says_that_the_driver_of_rpm_fusion_stays_and_can_be_changed() {
+    let (exit, output, _) = command(&["plan"], &with_rpm_fusion_driver(0));
+
+    assert_eq!(exit, Exit::Success);
+    let (plan, leftovers) = output.split_once("\nLeftovers, ").unwrap();
+    assert_eq!(
+        leftovers,
+        "\
+found or undetermined (1):
+
+- NVIDIA Driver from RPM Fusion
+   nvidia-rpmfusion
+   The NVIDIA driver as the RPM Fusion repository packages it. Pixodrome installs other packages.
+   Outcome: left in place
+   Why: nothing replaces it unless you choose another one yourself, by adding: nvidia-driver or \
+nvidia-signed
+
+Add --commands to see the exact commands.
+"
+    );
+    assert!(!output.contains("nouveau"), "{output}");
+    let (_, excluded) = plan.split_once("\nWould not be applied").unwrap();
+    for line in [
+        "Why not: it could replace the leftover nvidia-rpmfusion, left in place, but only if you \
+         add it",
+        "Why not: it needs nvidia-driver, not retained",
+    ] {
+        assert!(excluded.contains(&format!("   {line}\n")), "{line}\n{plan}");
+    }
+    // This machine has neither TPM 2.0 nor IOMMU: the leftover comes second.
+    let (_, entry) = excluded.split_once("   eac-boot-entry, ").unwrap();
+    let (entry, _) = entry.split_once("\n\n").unwrap();
+    let line = "Also: incompatible with what is left in place, found or undetermined: \
+                nvidia-rpmfusion";
+    assert!(entry.contains(line), "{entry}");
+}
+
+/// An entry that cannot be with a leftover, and the answers of their checks.
+fn entry_next_to_a_leftover(entry: i32) -> FakeMachine {
+    let catalogue = r#"
+format = 1
+
+[[modification]]
+id = "entry"
+mode = "auto"
+title = ""
+windows = ""
+check = "test -e entry"
+commands = ""
+
+[[leftover]]
+id = "foreign"
+title = ""
+explanation = ""
+conflicts = ["entry"]
+check = "rpm -q foreign"
+"#;
+    FakeMachine::fedora("45", "GNOME")
+        .file(INSTALLED, catalogue)
+        .command("test -e entry", entry, "")
+        .command("rpm -q foreign", 0, "")
+}
+
+#[test]
+fn warns_of_what_is_incompatible_with_a_leftover() {
+    for (arguments, entry, warning) in [
+        (
+            &["plan", "--add", "entry"][..],
+            1,
+            "Warning: the leftover foreign is on this machine and incompatible with entry, \
+             retained below. It stays on the system.",
+        ),
+        (
+            &["plan"],
+            0,
+            "Warning: entry is already applied and incompatible with what is left in place: \
+             foreign. Pixodrome cannot undo a modification yet: it stays on the system.",
+        ),
+    ] {
+        let (exit, output, _) = command(arguments, &entry_next_to_a_leftover(entry));
+        assert_eq!(exit, Exit::Success);
+        assert!(output.contains(warning), "{output}");
+        assert_eq!(output.matches("Warning").count(), 1, "{output}");
+    }
+}
+
 #[test]
 fn says_which_modification_replaces_a_leftover_or_why_none_does() {
     const REPLACED: &str = r#"
