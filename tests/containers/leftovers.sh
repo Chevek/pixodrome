@@ -269,7 +269,8 @@ fail() {
 
 # A new container whose only graphics card is this one: "VENDOR DEVICE".
 start() {
-    podman run --detach --rm --name "$container" \
+    # --init: something must reap akmods, or it would seem to run for ever.
+    podman run --detach --rm --init --name "$container" \
         --tmpfs /sys/bus/pci/devices:rw,notmpcopyup "$image:$version" sleep infinity > "$work/log"
     podman cp "$cli" "$container:/usr/local/bin/pixodrome-cli"
     podman cp "$here/modifications.toml" "$container:/root/modifications.toml"
