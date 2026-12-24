@@ -6,7 +6,7 @@ use std::io::ErrorKind;
 
 use fake_machine::FakeMachine;
 use pixodrome_engine::{
-    Desktop, Detection, ExcludedReason, Mode, Plan, RetainedReason, analyse, compute_plan,
+    Choices, Desktop, Detection, ExcludedReason, Mode, Plan, RetainedReason, analyse, compute_plan,
     load_catalogue,
 };
 
@@ -25,7 +25,8 @@ fn catalogue(modifications: &[(&str, &str, &str)]) -> String {
 /// Computes the plan of a Fedora 45 machine with this desktop.
 fn with_plan(source: &str, desktop: &str, check: impl FnOnce(&Plan)) {
     let analysis = analyse(&FakeMachine::fedora("45", desktop)).unwrap();
-    check(&compute_plan(&load_catalogue(source).unwrap(), &analysis));
+    let catalogue = load_catalogue(source).unwrap();
+    check(&compute_plan(&catalogue, &analysis, &Choices::default()).unwrap());
 }
 
 fn retained<'a>(plan: &Plan<'a>) -> Vec<&'a str> {
@@ -72,7 +73,7 @@ fn retains_each_mode_with_its_reason() {
     .unwrap();
     let analysis = analyse(&FakeMachine::fedora("45", "GNOME")).unwrap();
 
-    let plan = compute_plan(&catalogue, &analysis);
+    let plan = compute_plan(&catalogue, &analysis, &Choices::default()).unwrap();
 
     let retained: Vec<_> = plan
         .retained
@@ -174,7 +175,8 @@ fn follows_what_the_machine_has_and_lacks() {
     ]);
     let plan_of = |machine: FakeMachine, check: &dyn Fn(&Plan)| {
         let analysis = analyse(&machine).unwrap();
-        check(&compute_plan(&load_catalogue(&source).unwrap(), &analysis));
+        let catalogue = load_catalogue(&source).unwrap();
+        check(&compute_plan(&catalogue, &analysis, &Choices::default()).unwrap());
     };
     let uefi = || vec![Detection::Uefi];
     let undetermined = |detections: &[Detection]| ExcludedReason::Undetermined {

@@ -39,6 +39,9 @@ pub struct Modification {
     /// With Secure Boot, at least one of these must be applied before.
     #[serde(default)]
     pub requires_if_secure_boot: Vec<String>,
+    /// Modifications that cannot be applied with it.
+    #[serde(default)]
+    pub conflicts: Vec<String>,
     pub title: String,
     /// What a Windows user knows it as.
     pub windows: String,
