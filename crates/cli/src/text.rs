@@ -3,7 +3,7 @@
 use std::io::{self, Write};
 
 use pixodrome_engine::{
-    Analysis, Desktop, Detection, ExcludedReason, Mode, Modification, Plan, Refusal,
+    Analysis, Answer, Desktop, Detection, ExcludedReason, Mode, Modification, Plan, Refusal,
     RetainedReason, SUPPORTED_FEDORA,
 };
 
@@ -23,6 +23,12 @@ pub fn write_plan(
         output,
         "This only shows what would be done: nothing is changed on the system."
     )?;
+
+    writeln!(output, "\nDetected on this machine:")?;
+    for found in Detection::ALL {
+        let answer = answer(analysis.detection(found));
+        writeln!(output, "   {}: {answer}", detection(found))?;
+    }
 
     let count = plan.retained.len();
     writeln!(output, "\nWould be applied, in this order ({count}):")?;
@@ -202,6 +208,14 @@ fn desktop(desktop: Desktop) -> &'static str {
     match desktop {
         Desktop::Gnome => "GNOME",
         Desktop::Kde => "KDE Plasma",
+    }
+}
+
+fn answer(answer: Answer) -> &'static str {
+    match answer {
+        Answer::Yes => "yes",
+        Answer::No => "no",
+        Answer::Undetermined => "undetermined",
     }
 }
 

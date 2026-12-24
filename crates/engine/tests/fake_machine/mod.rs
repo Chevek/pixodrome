@@ -17,7 +17,8 @@ pub struct FakeMachine {
 // Each test file uses only a part of it.
 #[allow(dead_code)]
 impl FakeMachine {
-    /// Fedora Workstation or Fedora KDE, installed from the regular image.
+    /// Fedora Workstation or Fedora KDE, installed from the regular image on a
+    /// UEFI machine. The rest of the hardware is hidden until a test shows it.
     pub fn fedora(version: &str, desktop: &str) -> Self {
         Self::default()
             .file(
@@ -27,6 +28,16 @@ impl FakeMachine {
             .unreadable("/run/ostree-booted", io::ErrorKind::NotFound)
             .env("XDG_CURRENT_DESKTOP", Some(desktop))
             .dir("/sys/firmware/efi", &["efivars"])
+            .unreadable_dir("/sys/firmware/efi/efivars", io::ErrorKind::PermissionDenied)
+            .unreadable_dir(
+                "/sys/firmware/efi/mok-variables",
+                io::ErrorKind::PermissionDenied,
+            )
+            .unreadable("/proc/cpuinfo", io::ErrorKind::PermissionDenied)
+            .unreadable("/proc/self/mounts", io::ErrorKind::PermissionDenied)
+            .unreadable_dir("/sys/class/tpm", io::ErrorKind::PermissionDenied)
+            .unreadable_dir("/sys/class/iommu", io::ErrorKind::PermissionDenied)
+            .unreadable_dir("/sys/firmware/acpi/tables", io::ErrorKind::PermissionDenied)
     }
 
     pub fn file(self, path: &str, content: &str) -> Self {

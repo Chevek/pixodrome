@@ -20,6 +20,9 @@ fn command(arguments: &[&str], machine: &FakeMachine) -> (Exit, String, String) 
     (exit, text(output), text(errors))
 }
 
+const RECENT_PROCESSOR: &str = "flags : cx16 lahf_lm pni popcnt sse4_1 sse4_2 ssse3 \
+    abm avx avx2 bmi1 bmi2 f16c fma movbe xsave";
+
 const SMALL_CATALOGUE: &str = r#"
 format = 1
 
@@ -65,7 +68,9 @@ dnf install -y btrfs-assistant
 
 #[test]
 fn shows_everything_needed_to_understand_the_plan() {
-    let machine = FakeMachine::fedora("45", "GNOME").file(INSTALLED, SMALL_CATALOGUE);
+    let machine = FakeMachine::fedora("45", "GNOME")
+        .file(INSTALLED, SMALL_CATALOGUE)
+        .file("/proc/cpuinfo", RECENT_PROCESSOR);
 
     let (exit, output, errors) = command(&["plan"], &machine);
 
@@ -76,6 +81,21 @@ fn shows_everything_needed_to_understand_the_plan() {
         "\
 Pixodrome plan for Fedora 45 with GNOME
 This only shows what would be done: nothing is changed on the system.
+
+Detected on this machine:
+   AMD graphics card: undetermined
+   recent Intel graphics card: undetermined
+   NVIDIA graphics card of the current driver series: undetermined
+   NVIDIA graphics card of the 580 driver series: undetermined
+   x86-64-v3 processor: yes
+   x86-64-v2 processor without v3: no
+   UEFI firmware: yes
+   Secure Boot: undetermined
+   TPM 2.0: undetermined
+   IOMMU: undetermined
+   Btrfs root file system: undetermined
+   unknown MOK key: undetermined
+   NVIDIA graphics card with Secure Boot: undetermined
 
 Would be applied, in this order (2):
 
@@ -226,7 +246,7 @@ fn shows_the_real_catalogue_without_mixing_the_desktops() {
             assert!(!applied.contains(&line(id)), "{id} with {desktop}");
             assert!(not_applied.contains(&line(id)), "{id} with {desktop}");
         }
-        // No detection is programmed yet: no driver and no kernel.
+        // The hardware is hidden: no driver and no kernel.
         for id in ["amd-codecs", "nvidia-driver", "kernel-cachyos-default"] {
             assert!(not_applied.contains(&line(id)), "{id}");
         }

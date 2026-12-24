@@ -1,0 +1,51 @@
+//! The TPM and the IOMMU, which Easy Anti-Cheat v2 needs.
+
+use super::{Answer, Detection, Detections, names_in};
+use crate::Machine;
+
+const TPM: &str = "/sys/class/tpm";
+const ACTIVE_IOMMU: &str = "/sys/class/iommu";
+const ACPI_TABLES: &str = "/sys/firmware/acpi/tables";
+/// The table by which the firmware announces the IOMMU of Intel.
+const INTEL_IOMMU_TABLE: &str = "DMAR";
+
+pub(super) fn detect(machine: &dyn Machine, detections: &mut Detections) {
+    detections.record(Detection::Tpm2, tpm2(machine));
+    detections.record(Detection::Iommu, iommu(machine));
+}
+
+fn tpm2(machine: &dyn Machine) -> Answer {
+    let Some(chips) = names_in(machine, TPM) else {
+        return Answer::Undetermined;
+    };
+    let versions: Vec<_> = chips
+        .iter()
+        .map(|chip| machine.read_file(&format!("{TPM}/{chip}/tpm_version_major")))
+        .collect();
+    if versions
+        .iter()
+        .any(|version| matches!(version, Ok(major) if major.trim() == "2"))
+    {
+        Answer::Yes
+    } else if versions.iter().any(Result::is_err) {
+        Answer::Undetermined
+    } else {
+        Answer::No
+    }
+}
+
+/// Fedora leaves the IOMMU of Intel off, and the EAC entry turns it on: what
+/// matters is that the machine has one.
+fn iommu(machine: &dyn Machine) -> Answer {
+    let active = names_in(machine, ACTIVE_IOMMU).map(|units| !units.is_empty());
+    if active == Some(true) {
+        return Answer::Yes;
+    }
+    let announced = names_in(machine, ACPI_TABLES)
+        .map(|tables| tables.iter().any(|table| table == INTEL_IOMMU_TABLE));
+    match (active, announced) {
+        (_, Some(true)) => Answer::Yes,
+        (Some(_), Some(false)) => Answer::No,
+        _ => Answer::Undetermined,
+    }
+}

@@ -1,0 +1,405 @@
+//! What the engine finds out about the machine, on simulated machines.
+
+mod fake_machine;
+
+use std::io::ErrorKind;
+
+use fake_machine::FakeMachine;
+use pixodrome_engine::{Answer, Detection, ExcludedReason, analyse, compute_plan, load_catalogue};
+
+fn answer(machine: &FakeMachine, detection: Detection) -> Answer {
+    analyse(machine).unwrap().detection(detection)
+}
+
+fn fedora() -> FakeMachine {
+    FakeMachine::fedora("45", "GNOME")
+}
+
+/// Core 2 Duo of 2006: x86-64 without any later level.
+const V1_FLAGS: &str = "fpu vme de pse tsc msr pae mce cx8 apic sep mtrr pge mca cmov pat pse36 \
+    clflush dts acpi mmx fxsr sse sse2 ss ht tm pbe syscall nx lm constant_tsc pni dtes64 monitor \
+    ds_cpl vmx est tm2 ssse3 cx16 xtpr pdcm lahf_lm";
+
+/// Ivy Bridge of 2012: v2, with a part of v3.
+const V2_FLAGS: &str = "fpu vme de pse tsc msr pae mce cx8 apic sep mtrr pge mca cmov pat pse36 \
+    clflush mmx fxsr sse sse2 ht syscall nx rdtscp lm constant_tsc pni pclmulqdq ssse3 cx16 \
+    sse4_1 sse4_2 popcnt aes xsave avx f16c rdrand lahf_lm fsgsbase smep erms xsaveopt";
+
+/// Ryzen 9 9950X, read on Fedora 45 and shortened: v4.
+const V4_FLAGS: &str = "fpu vme de pse tsc msr pae mce cx8 apic sep mtrr pge mca cmov pat pse36 \
+    clflush mmx fxsr sse sse2 ht syscall nx rdtscp lm constant_tsc pni pclmulqdq monitor ssse3 \
+    fma cx16 sse4_1 sse4_2 movbe popcnt aes xsave avx f16c rdrand lahf_lm abm sse4a fsgsbase bmi1 \
+    avx2 smep bmi2 erms avx512f avx512dq avx512cd avx512bw avx512vl";
+
+fn with_processor(flags: &str) -> FakeMachine {
+    let core = |number: u32| format!("processor\t: {number}\nflags\t\t: {flags}\nbugs\t\t:\n\n");
+    fedora().file("/proc/cpuinfo", &(core(0) + &core(1)))
+}
+
+fn processor_levels(flags: &str) -> [Answer; 2] {
+    let machine = with_processor(flags);
+    [Detection::CpuV3, Detection::CpuV2Only].map(|level| answer(&machine, level))
+}
+
+#[test]
+fn finds_the_level_of_the_processor() {
+    assert_eq!(processor_levels(V4_FLAGS), [Answer::Yes, Answer::No]);
+    assert_eq!(processor_levels(V2_FLAGS), [Answer::No, Answer::Yes]);
+    assert_eq!(processor_levels(V1_FLAGS), [Answer::No, Answer::No]);
+}
+
+#[test]
+fn a_level_needs_all_its_instructions() {
+    let without = |removed: &str| {
+        let flags = V4_FLAGS.split_whitespace().filter(|flag| *flag != removed);
+        processor_levels(&flags.collect::<Vec<_>>().join(" "))
+    };
+    // The x86-64 psABI, with the names of the kernel: `abm` is LZCNT.
+    for removed in [
+        "avx", "avx2", "bmi1", "bmi2", "f16c", "fma", "abm", "movbe", "xsave",
+    ] {
+        assert_eq!(without(removed), [Answer::No, Answer::Yes], "{removed}");
+    }
+    for removed in [
+        "cx16", "lahf_lm", "popcnt", "pni", "sse4_1", "sse4_2", "ssse3",
+    ] {
+        assert_eq!(without(removed), [Answer::No, Answer::No], "{removed}");
+    }
+}
+
+#[test]
+fn an_unreadable_processor_is_undetermined() {
+    let unknown = [Answer::Undetermined, Answer::Undetermined];
+    let levels = |machine: &FakeMachine| {
+        [Detection::CpuV3, Detection::CpuV2Only].map(|level| answer(machine, level))
+    };
+    assert_eq!(levels(&fedora()), unknown);
+    let silent = fedora().file("/proc/cpuinfo", "processor\t: 0\n");
+    assert_eq!(levels(&silent), unknown);
+}
+
+#[test]
+fn finds_btrfs_only_on_the_root() {
+    let btrfs = |mounts: &str| {
+        let machine = fedora().file("/proc/self/mounts", mounts);
+        answer(&machine, Detection::Btrfs)
+    };
+    let installed = "/dev/mapper/luks / btrfs rw,seclabel,compress=zstd:1,subvol=/root 0 0\n\
+        devtmpfs /dev devtmpfs rw,nosuid 0 0\n\
+        /dev/nvme0n1p2 /boot ext4 rw,seclabel 0 0\n\
+        /dev/mapper/luks /home btrfs rw,seclabel,subvol=/home 0 0\n";
+    assert_eq!(btrfs(installed), Answer::Yes);
+    let ext4 = "/dev/sda3 / ext4 rw,seclabel 0 0\n/dev/sdb1 /games btrfs rw 0 0\n";
+    assert_eq!(btrfs(ext4), Answer::No);
+    // The last one mounted covers the others.
+    let covered = "rootfs / rootfs rw 0 0\n/dev/sda3 / btrfs rw 0 0\n";
+    assert_eq!(btrfs(covered), Answer::Yes);
+}
+
+#[test]
+fn an_unreadable_root_file_system_is_undetermined() {
+    assert_eq!(answer(&fedora(), Detection::Btrfs), Answer::Undetermined);
+    let empty = fedora().file("/proc/self/mounts", "");
+    assert_eq!(answer(&empty, Detection::Btrfs), Answer::Undetermined);
+}
+
+#[test]
+fn finds_a_tpm_of_version_2() {
+    const TPM: &str = "/sys/class/tpm";
+    const VERSION: &str = "/sys/class/tpm/tpm0/tpm_version_major";
+    let tpm = || fedora().dir(TPM, &["tpm0"]);
+    for (machine, expected) in [
+        (tpm().file(VERSION, "2\n"), Answer::Yes),
+        (tpm().file(VERSION, "1\n"), Answer::No),
+        (fedora().dir(TPM, &[]), Answer::No),
+        (
+            fedora().unreadable_dir(TPM, ErrorKind::NotFound),
+            Answer::No,
+        ),
+        (fedora(), Answer::Undetermined),
+        (
+            tpm().unreadable(VERSION, ErrorKind::PermissionDenied),
+            Answer::Undetermined,
+        ),
+    ] {
+        assert_eq!(answer(&machine, Detection::Tpm2), expected);
+    }
+}
+
+#[test]
+fn finds_an_iommu_even_when_fedora_leaves_it_off() {
+    const ACTIVE: &str = "/sys/class/iommu";
+    const TABLES: &str = "/sys/firmware/acpi/tables";
+    let idle = || fedora().dir(ACTIVE, &[]);
+    for (machine, expected) in [
+        // AMD, always active.
+        (fedora().dir(ACTIVE, &["ivhd0"]), Answer::Yes),
+        // Intel: the EAC entry turns on the one that the firmware announces.
+        (idle().dir(TABLES, &["APIC", "DMAR", "DSDT"]), Answer::Yes),
+        (idle().dir(TABLES, &["APIC", "DSDT"]), Answer::No),
+        (
+            fedora()
+                .unreadable_dir(ACTIVE, ErrorKind::NotFound)
+                .unreadable_dir(TABLES, ErrorKind::NotFound),
+            Answer::No,
+        ),
+        (idle(), Answer::Undetermined),
+        (
+            fedora().dir(TABLES, &["APIC", "DSDT"]),
+            Answer::Undetermined,
+        ),
+    ] {
+        assert_eq!(answer(&machine, Detection::Iommu), expected);
+    }
+}
+
+const EFIVARS: &str = "/sys/firmware/efi/efivars";
+const GLOBAL: &str = "8be4df61-93ca-11d2-aa0d-00e098032b8c";
+const SHIM: &str = "605dab50-e046-4300-abb6-3dd810dd8b23";
+
+/// A machine with these variables of the firmware, each with its attributes.
+fn with_variables(variables: &[(&str, &str, u8, &[u8])]) -> FakeMachine {
+    let names: Vec<_> = variables
+        .iter()
+        .map(|(name, vendor, ..)| format!("{name}-{vendor}"))
+        .collect();
+    let machine = fedora().dir(
+        EFIVARS,
+        &names.iter().map(String::as_str).collect::<Vec<_>>(),
+    );
+    variables
+        .iter()
+        .zip(&names)
+        .fold(machine, |machine, ((_, _, attributes, value), name)| {
+            let content = [&[*attributes, 0, 0, 0], *value].concat();
+            machine.bytes(&format!("{EFIVARS}/{name}"), &content)
+        })
+}
+
+#[test]
+fn finds_whether_secure_boot_is_on() {
+    let on = ("SecureBoot", GLOBAL, 6, &[1][..]);
+    let set_up = ("SetupMode", GLOBAL, 6, &[0][..]);
+    for (variables, expected) in [
+        (vec![on, set_up], Answer::Yes),
+        // Read on a Ryzen 9 9950X whose keys were erased.
+        (
+            vec![
+                ("SecureBoot", GLOBAL, 6, &[0]),
+                ("SetupMode", GLOBAL, 6, &[1]),
+            ],
+            Answer::No,
+        ),
+        (vec![on, ("SetupMode", GLOBAL, 6, &[1])], Answer::No),
+        // The user turned off the validation in shim: the kernel follows it,
+        // unless the variable outlives a reboot, as only a forgery does.
+        (
+            vec![on, set_up, ("MokSBStateRT", SHIM, 6, &[1])],
+            Answer::No,
+        ),
+        (
+            vec![on, set_up, ("MokSBStateRT", SHIM, 7, &[1])],
+            Answer::Yes,
+        ),
+        // A firmware that does not know Secure Boot.
+        (vec![("BootOrder", GLOBAL, 7, &[0, 0])], Answer::No),
+        // The variables are not mounted.
+        (vec![], Answer::Undetermined),
+        (vec![on], Answer::Undetermined),
+        (
+            vec![("SecureBoot", GLOBAL, 6, &[]), set_up],
+            Answer::Undetermined,
+        ),
+    ] {
+        let machine = with_variables(&variables);
+        assert_eq!(
+            answer(&machine, Detection::SecureBoot),
+            expected,
+            "{variables:?}"
+        );
+    }
+    assert_eq!(
+        answer(&fedora(), Detection::SecureBoot),
+        Answer::Undetermined
+    );
+}
+
+/// The certificate inside the shim of Fedora 44 and 45, version 16.1-7.
+const FEDORA_KEY: &[u8] = include_bytes!("fixtures/fedora-secure-boot-ca.der");
+const UBLUE_KEY: &[u8] = include_bytes!("../../../system/keys/ublue-secure-boot.der");
+
+const X509: [u8; 16] = [
+    0xa1, 0x59, 0xc0, 0xa5, 0xe4, 0x94, 0xa7, 0x4a, 0x87, 0xb5, 0xab, 0x15, 0x5c, 0x2b, 0xf0, 0x72,
+];
+const SHA256: [u8; 16] = [
+    0x26, 0x16, 0xc4, 0xc1, 0x4c, 0x50, 0x92, 0x40, 0xac, 0xa9, 0x41, 0xf9, 0x36, 0x93, 0x43, 0x28,
+];
+
+/// A key that bears the name of Fedora without being the one of Fedora, as a
+/// local akmods key could.
+fn local_key() -> Vec<u8> {
+    let mut key = FEDORA_KEY.to_vec();
+    *key.last_mut().unwrap() ^= 1;
+    key
+}
+
+/// An `EFI_SIGNATURE_LIST` with one signature, as shim writes them.
+fn enrolled(kind: [u8; 16], signature: &[u8]) -> Vec<u8> {
+    let signature_size = 16 + signature.len() as u32;
+    let mut list = kind.to_vec();
+    for size in [28 + signature_size, 0, signature_size] {
+        list.extend(size.to_le_bytes());
+    }
+    list.extend([0; 16]); // the owner
+    list.extend(signature);
+    list
+}
+
+fn unknown_mok(list: &[u8]) -> Answer {
+    let machine = with_variables(&[("MokListRT", SHIM, 6, list)]);
+    answer(&machine, Detection::UnknownMok)
+}
+
+#[test]
+fn recognises_keys_by_their_fingerprint() {
+    let fedora = enrolled(X509, FEDORA_KEY);
+    let ublue = enrolled(X509, UBLUE_KEY);
+    let local = enrolled(X509, &local_key());
+    assert_eq!(unknown_mok(&fedora), Answer::No);
+    assert_eq!(unknown_mok(&[&fedora[..], &ublue].concat()), Answer::No);
+    assert_eq!(unknown_mok(&local), Answer::Yes);
+    assert_eq!(
+        unknown_mok(&[&fedora[..], &local, &ublue].concat()),
+        Answer::Yes
+    );
+}
+
+#[test]
+fn an_enrolled_program_is_not_a_recognised_key() {
+    assert_eq!(unknown_mok(&enrolled(SHA256, &[7; 32])), Answer::Yes);
+    // What shim writes to say that nothing is enrolled.
+    assert_eq!(unknown_mok(&enrolled(SHA256, &[0; 32])), Answer::No);
+}
+
+#[test]
+fn reads_all_the_parts_of_a_long_list_of_keys() {
+    let fedora = enrolled(X509, FEDORA_KEY);
+    let local = enrolled(X509, &local_key());
+    let machine = with_variables(&[
+        ("MokListRT", SHIM, 6, &fedora),
+        ("MokListRT1", SHIM, 6, &local),
+    ]);
+    assert_eq!(answer(&machine, Detection::UnknownMok), Answer::Yes);
+}
+
+#[test]
+fn keys_that_cannot_be_read_are_undetermined() {
+    assert_eq!(
+        answer(&fedora(), Detection::UnknownMok),
+        Answer::Undetermined
+    );
+    let fedora_key = enrolled(X509, FEDORA_KEY);
+    let truncated = &fedora_key[..fedora_key.len() - 1];
+    assert_eq!(unknown_mok(truncated), Answer::Undetermined);
+    let mut no_size = fedora_key.clone();
+    no_size[24..28].fill(0);
+    assert_eq!(unknown_mok(&no_size), Answer::Undetermined);
+    let hidden = with_variables(&[("MokListRT", SHIM, 6, &fedora_key)]).unreadable(
+        &format!("{EFIVARS}/MokListRT-{SHIM}"),
+        ErrorKind::PermissionDenied,
+    );
+    assert_eq!(answer(&hidden, Detection::UnknownMok), Answer::Undetermined);
+}
+
+#[test]
+fn without_shim_no_key_is_enrolled() {
+    const COPIES: &str = "/sys/firmware/efi/mok-variables";
+    let no_list = || with_variables(&[("BootOrder", GLOBAL, 7, &[0, 0])]);
+    let direct = no_list().unreadable_dir(COPIES, ErrorKind::NotFound);
+    assert_eq!(answer(&direct, Detection::UnknownMok), Answer::No);
+    // The firmware had no room for the variable; root alone reads the copy.
+    let full = no_list().dir(COPIES, &["MokListRT", "SbatLevelRT"]);
+    assert_eq!(answer(&full, Detection::UnknownMok), Answer::Undetermined);
+}
+
+#[test]
+fn a_machine_without_uefi_has_neither_secure_boot_nor_enrolled_keys() {
+    // The fake machine panics if the variables of the firmware are read.
+    let machine =
+        FakeMachine::fedora("44", "KDE").unreadable_dir("/sys/firmware/efi", ErrorKind::NotFound);
+    for detection in [
+        Detection::Uefi,
+        Detection::SecureBoot,
+        Detection::UnknownMok,
+    ] {
+        assert_eq!(answer(&machine, detection), Answer::No, "{detection:?}");
+    }
+}
+
+const CATALOGUE: &str = include_str!("../../../modifications.toml");
+
+/// Why the real catalogue excludes the modification, or `None` if it is
+/// retained.
+fn why_not(machine: &FakeMachine, id: &str) -> Option<ExcludedReason> {
+    let catalogue = load_catalogue(CATALOGUE).unwrap();
+    let plan = compute_plan(&catalogue, &analyse(machine).unwrap());
+    let excluded = plan.excluded.iter().find(|e| e.modification.id == id);
+    let retained = plan.retained.iter().any(|r| r.modification.id == id);
+    assert!(retained != excluded.is_some(), "{id}");
+    excluded.map(|e| e.reason.clone())
+}
+
+#[test]
+fn says_what_the_eac_entry_lacks() {
+    let with_key = |key: &[u8]| with_variables(&[("MokListRT", SHIM, 6, &enrolled(X509, key))]);
+    let ready = |key: &[u8]| {
+        with_key(key)
+            .dir("/sys/class/tpm", &["tpm0"])
+            .file("/sys/class/tpm/tpm0/tpm_version_major", "2\n")
+            .dir("/sys/class/iommu", &["ivhd0"])
+    };
+    let why_not = |machine: FakeMachine| why_not(&machine, "eac-boot-entry");
+    let lacking = |detections: &[Detection]| {
+        let detections = detections.into();
+        Some(ExcludedReason::NotDetected { detections })
+    };
+
+    assert_eq!(why_not(ready(FEDORA_KEY)), None);
+    let no_tpm = || ready(FEDORA_KEY).dir("/sys/class/tpm", &[]);
+    assert_eq!(why_not(no_tpm()), lacking(&[Detection::Tpm2]));
+    let no_iommu = |machine: FakeMachine| {
+        machine
+            .dir("/sys/class/iommu", &[])
+            .dir("/sys/firmware/acpi/tables", &["DSDT"])
+    };
+    assert_eq!(
+        why_not(no_iommu(ready(FEDORA_KEY))),
+        lacking(&[Detection::Iommu])
+    );
+    assert_eq!(
+        why_not(no_iommu(no_tpm())),
+        lacking(&[Detection::Tpm2, Detection::Iommu])
+    );
+    assert_eq!(
+        why_not(ready(&local_key())),
+        Some(ExcludedReason::RuledOut {
+            detections: vec![Detection::UnknownMok]
+        })
+    );
+}
+
+#[test]
+fn an_old_processor_receives_no_cachyos_kernel() {
+    let machine = with_processor(V1_FLAGS);
+    for (id, level) in [
+        ("kernel-cachyos-lto", Detection::CpuV3),
+        ("kernel-cachyos-gcc", Detection::CpuV3),
+        ("kernel-cachyos-lts", Detection::CpuV2Only),
+    ] {
+        let detections = vec![level];
+        assert_eq!(
+            why_not(&machine, id),
+            Some(ExcludedReason::NotDetected { detections })
+        );
+    }
+}

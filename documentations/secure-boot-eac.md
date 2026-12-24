@@ -20,6 +20,35 @@ Noyau et modules signés par une clé reconnue, TPM 2.0, Secure Boot, démarrage
 - Ne pas copier le `lsm=` du wiki CachyOS : sa liste omet SELinux.
 - Ne jamais ajouter de signature au noyau Fedora. Le paquet `sbctl` de Terra le ferait (crochet `91-sbctl.install` et déclencheur RPM) : il est retiré après l'enrôlement.
 
+## Ce que le moteur lit sans root
+
+Vérifié le 24/12/2026 sur Fedora 45 (noyau 7.3.9-300.fc45, AMD, UEFI, Secure Boot inactif), avec `pixodrome-cli plan` lancé sans root. À confirmer sur Fedora 44, sur Intel et avec Secure Boot actif.
+
+| Détection | Source |
+|---|---|
+| UEFI | `/sys/firmware/efi` |
+| Secure Boot | `SecureBoot`, `SetupMode` et `MokSBStateRT` dans `/sys/firmware/efi/efivars`, avec la même règle que le noyau (`efi_get_secureboot`) |
+| Clés MOK | `MokListRT`, `MokListRT1`… dans le même dossier ; la copie de `/sys/firmware/efi/mok-variables` n'est lisible que par root |
+| TPM 2.0 | `/sys/class/tpm/tpm*/tpm_version_major` |
+| IOMMU | `/sys/class/iommu`, sinon la table `DMAR` dans `/sys/firmware/acpi/tables` (son nom suffit) |
+| Niveau x86-64 | `flags` de `/proc/cpuinfo` ; LZCNT y est nommé `abm` et SSE3 `pni` |
+| Btrfs | `/proc/self/mounts` |
+
+- Le noyau Fedora 45 laisse l'IOMMU d'Intel inactive (`CONFIG_INTEL_IOMMU_DEFAULT_ON` absent). L'entrée EAC l'active avec `intel_iommu=on` : la détection répond donc oui dès que le firmware l'annonce.
+- Shim découpe une liste de clés trop longue en plusieurs variables : toutes sont lues.
+- Une empreinte de programme enrôlée (sans certificat) compte comme une clé inconnue, par prudence.
+
+### Empreintes des clés reconnues
+
+SHA-256 du certificat DER, comparées par le moteur :
+
+| Clé | Empreinte | Source |
+|---|---|---|
+| Fedora Secure Boot CA 20200709 | `a3b384810d48f1666d5df01c0684c5f5325b57ef5dee5223d9bf66aeefef332e` | Extraite le 24/12/2026 de `shimx64.efi`, paquets signés `shim-x64` 16.1-5 (Fedora 44) et 16.1-7 (Fedora 44 et 45). `openssl verify` confirme qu'elle a émis le certificat qui signe le noyau 7.3.9-300.fc45. |
+| Universal Blue, `KSIGN_20240711` | `4e5c68474cb133fd8984d9599762cece9100c3e6cd8a9709aeaabd85dd9e70d1` | `system/keys/ublue-secure-boot.der` |
+
+Shim ajoute lui-même la clé de Fedora à `MokListRT` : elle y figure même si l'utilisateur n'a rien enrôlé.
+
 ## Correctif des modules signés (ticket 101)
 
 Le noyau CachyOS du COPR refuse un module signé par une clé de la base « db », ce que Fedora accepte grâce à un correctif maison. Deux utilisateurs ont confirmé que ce correctif règle le problème (19 et 20/12/2026). Il n'est pas encore dans le COPR officiel : CachyOS avec NVIDIA et Secure Boot reste donc exclu du catalogue. Quand il arrive, retirer `when_none = ["secure-boot"]` de `kernel-cachyos-gcc` et `nvidia-with-secure-boot` de `kernel-cachyos-lts`, et ajouter ces noyaux à `kernel-cachyos-signing`.
@@ -60,6 +89,9 @@ Les deux recettes du COPR ne diffèrent que par l'option LTO. Phoronix (Linux 6.
 
 ## Sources
 
+- Variables de shim : https://github.com/rhboot/shim/blob/main/mok.c
+- Secure Boot vu par le noyau : `drivers/firmware/efi/libstub/secureboot.c`
+- Niveaux x86-64 : https://gitlab.com/x86-psABIs/x86-64-ABI
 - https://onlineservices.epicgames.com/news/introducing-easy-anti-cheat-linux-v2
 - https://github.com/CachyOS/copr-linux-cachyos et son ticket 101
 - https://wiki.cachyos.org/configuration/easy_anti_cheat/
