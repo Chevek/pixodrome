@@ -105,6 +105,7 @@ Vérifié le même jour en conteneur, sur Fedora 44 et sur Fedora 45, avec les c
 
 - **Machine neuve** : *free* est limité à FFmpeg, et un second passage n'y change rien, même avec des paquets de *nonfree*.
 - **Autre paquet de *free*** (`compat-ffmpeg4`), installé depuis un fichier, avant ou après la pose du filtre : le filtre cachait sa mise à jour, `multimedia-codecs` redevient « à faire », et ses commandes laissent ou rendent le dépôt entier. La mise à jour est alors visible, et `dnf upgrade --assumeno` la propose ; elle n'a pas été installée.
+- **Codecs refusés alors que le filtre est déjà posé** : le plan ne dit plus que le dépôt reste entier, mais qu'un filtre peut encore bloquer les mises à jour (cas `codecs_new`).
 - **Mesa « freeworld »** : le dépôt reste entier. Une fois Mesa remplacé par celui de Terra, `multimedia-codecs` reste « déjà faite ».
 
 Simulé seulement, avec `dnf --assumeno` : avec le dépôt entier, le groupe `multimedia` ajoute des paquets de *free*, comme `gstreamer1-plugins-bad-freeworld`, `gstreamer1-plugins-ugly` et `libheif-freeworld`.

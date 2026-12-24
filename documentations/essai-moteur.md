@@ -46,6 +46,10 @@ Cinquième lancement le même jour, avec le reste `rpmfusion-free-packages` : an
 
 Le paquet `dvb-firmware` de Fedora n'est pas un reste : celui du dépôt *tainted* de RPM Fusion s'appelle `dvb-firmware-nonfree` (`dnf repoquery` sur Fedora 44 et 45, le même jour).
 
+Sixième lancement le même jour, avec des vérifications qui distinguent « absent » de « sans réponse » : les neuf mêmes restes sont annoncés. DaVinci Helper et `lact-libadwaita` restent absents.
+
+Une vérification ne doit pas dire « absent » quand elle n'a pas pu répondre. Sans sa base, `rpm -q` échoue comme pour un paquet absent et `rpm -qa` réussit sans rien dire ; `flatpak info` échoue de même si le dépôt Flatpak est illisible. Chaque vérification demande donc d'abord `rpm -q rpm`, toujours installé. Vérifié le 24/12/2026 dans des conteneurs Fedora 44 et 45 (`tests/containers/leftovers.sh`, cas `no_answer`) : base RPM déplacée, puis commande `rpm` absente, les onze restes qui en dépendent sont indéterminés, aucune commande propre n'est prévue, et LACT et Mesa sont annoncés comme remplacés s'ils sont là. L'erreur de `flatpak list` n'est constatée que sur le PC, avec un dépôt factice illisible.
+
 ### Pilote NVIDIA de RPM Fusion
 
 Noms contrôlés le 24/12/2026 avec `dnf repoquery` pour Fedora 44 et 45. Les paquets `xorg-x11-drv-nvidia`, `-580xx`, `-470xx` et `-390xx` n'existent que dans RPM Fusion *nonfree* : ni dans Fedora, ni dans le dépôt NVIDIA de Terra, ni dans les quatre images d'Universal Blue (`open` et `lts`, `main-44` et `main-45`). En revanche :
@@ -65,7 +69,7 @@ Relevé juste avant et juste après deux lancements (texte et JSON) : identique.
 
 ## Reste à vérifier
 
-- **Restes** : DaVinci Helper présent, reste indéterminé et Fedora 44 : simulés seulement.
+- **Restes** : DaVinci Helper présent, pilote signé choisi à côté de celui de RPM Fusion : simulés seulement.
 - **Fedora 44** : tout, dont la lecture des clés MOK sans root.
 - **NVIDIA** : séries, pilotes installés, dont celui de RPM Fusion, `pixodrome-nvidia-signed check` avec un pilote en place, ordinateur portable à deux cartes, deux cartes NVIDIA de séries différentes.
 - **Intel** : `gpu-intel`, `gpu-intel-recent`, `gpu-intel-opencl`, IOMMU inactive.
