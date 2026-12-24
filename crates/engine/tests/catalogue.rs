@@ -406,3 +406,62 @@ fn a_leftover_only_names_modifications_and_detections_that_exist() {
     let start = "1 error\n- leftover foreign: invalid `prefers_when`: ";
     assert!(message.starts_with(start), "{message}");
 }
+
+/// A leftover named `lha` with these additional fields.
+fn lha(fields: &str) -> String {
+    with_leftovers(&[&format!(
+        "id = \"lha\"\ntitle = \"\"\nexplanation = \"\"\ncheck = \"\"\n{fields}"
+    )])
+}
+
+#[test]
+fn a_leftover_has_its_own_commands_or_a_modification_that_replaces_it() {
+    for action in ["remove", "replace"] {
+        let own = format!("action = \"{action}\"\ncommands = \"\"");
+        assert_eq!(violations(&lha(&own)), []);
+        assert_eq!(
+            violations(&lha(&format!("{own}\nwhen_none = [\"gpu-intel\"]"))),
+            []
+        );
+        assert_eq!(
+            violations(&lha(&format!("{own}\nreplaced_by = \"steam\""))),
+            [leftover("lha", Rule::CommandsAndReplacement)]
+        );
+    }
+}
+
+#[test]
+fn the_commands_of_a_leftover_come_with_what_they_do() {
+    for (fields, missing) in [
+        ("commands = \"\"", &["action"][..]),
+        ("action = \"remove\"", &["commands"]),
+        // A condition of nothing.
+        ("when_none = []", &["action", "commands"]),
+    ] {
+        let missing = missing.iter().map(|field| {
+            let field = field.to_string();
+            leftover("lha", Rule::MissingField { field })
+        });
+        assert_eq!(
+            violations(&lha(fields)),
+            Vec::from_iter(missing),
+            "{fields}"
+        );
+    }
+}
+
+#[test]
+fn refuses_an_unknown_action_or_detection_of_a_leftover() {
+    for (fields, field) in [
+        ("action = \"erase\"\nwhen_none = []", "action"),
+        (
+            "action = \"remove\"\nwhen_none = [\"gpu-intl\"]",
+            "when_none",
+        ),
+    ] {
+        let source = lha(&format!("commands = \"\"\n{fields}"));
+        let message = load_catalogue(&source).unwrap_err().to_string();
+        let expected = format!("1 error\n- leftover lha: invalid `{field}`: unknown variant");
+        assert!(message.starts_with(&expected), "{message}");
+    }
+}

@@ -2,8 +2,8 @@ use crate::resolution::{Resolution, is_applied, is_preferred};
 use crate::states::Presence;
 use crate::suitability::is_relevant;
 use crate::{
-    Analysis, Answer, Catalogue, Desktop, Detection, Leftover, Mode, Modification, State,
-    UndeterminedReason,
+    ActionKind, Analysis, Answer, Catalogue, Desktop, Detection, Leftover, Mode, Modification,
+    OwnAction, State, UndeterminedReason,
 };
 
 /// What the user decided, by identifier.
@@ -11,13 +11,15 @@ use crate::{
 pub struct Choices {
     /// Modifications to add; their prerequisites follow.
     pub added: Vec<String>,
+    /// Modifications, or leftovers that have their own commands.
     pub refused: Vec<String>,
 }
 
 /// The choices cannot be followed: no plan can be computed for them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ChoiceError {
-    /// The catalogue has no such modification.
+    /// The catalogue has no such modification, and no such leftover whose
+    /// commands can be refused.
     Unknown {
         id: String,
     },
@@ -212,11 +214,24 @@ pub struct PlannedLeftover<'a> {
     pub outcome: LeftoverOutcome,
 }
 
+impl PlannedLeftover<'_> {
+    /// Whether its own commands are to run.
+    pub fn to_run(&self) -> bool {
+        matches!(self.outcome, LeftoverOutcome::OwnAction { .. })
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LeftoverOutcome {
     /// The commands of this retained modification replace it.
     Replaced {
         by: String,
+    },
+    /// Its own commands replace or remove it.
+    OwnAction {
+        kind: ActionKind,
+        /// The detections whose absence allows it.
+        absent: Vec<Detection>,
     },
     LeftInPlace(LeftInPlaceReason),
 }
@@ -235,6 +250,12 @@ pub enum LeftInPlaceReason {
     OnlyOnRequest { candidates: Vec<String> },
     /// Its check gave no answer: nothing is done on a guess.
     Undetermined(UndeterminedReason),
+    /// The user refused its own commands.
+    Refused,
+    /// These detections are present: the machine may use it.
+    RuledOut { detections: Vec<Detection> },
+    /// These detections gave no answer: the machine may use it.
+    UndeterminedDetections { detections: Vec<Detection> },
 }
 
 /// Pure: the same inputs always give the same plan, without any access to the
@@ -285,7 +306,14 @@ pub fn compute_plan<'a>(
             })
         })
         .collect();
-    let leftovers = planned_leftovers(catalogue, analysis, &resolution, &retained, &excluded);
+    let leftovers = planned_leftovers(
+        catalogue,
+        analysis,
+        choices,
+        &resolution,
+        &retained,
+        &excluded,
+    );
     Ok(Plan {
         warnings: resolution.warnings(&selection),
         retained,
@@ -298,6 +326,7 @@ pub fn compute_plan<'a>(
 fn planned_leftovers<'a>(
     catalogue: &'a Catalogue,
     analysis: &Analysis,
+    choices: &Choices,
     resolution: &Resolution,
     retained: &[Retained],
     excluded: &[Excluded],
@@ -312,6 +341,10 @@ fn planned_leftovers<'a>(
             .find(|r| on_request.contains(&r.modification.id))
         {
             return retained_outcome(replacement);
+        }
+        if let Some(action) = &leftover.own_action {
+            let refused = choices.refused.contains(&leftover.id);
+            return own_outcome(action, refused, analysis);
         }
         let candidates = resolution.replacements(leftover);
         LeftoverOutcome::LeftInPlace(if candidates.is_empty() {
@@ -360,9 +393,40 @@ fn retained_outcome(replacement: &Retained) -> LeftoverOutcome {
     }
 }
 
+/// What becomes of a leftover that has its own commands. The refusal comes
+/// first, so that the plan always says that it was heard.
+fn own_outcome(action: &OwnAction, refused: bool, analysis: &Analysis) -> LeftoverOutcome {
+    let having = |answer| -> Vec<Detection> {
+        let detections = action.when_none.iter().copied();
+        detections
+            .filter(|detection| analysis.detection(*detection) == answer)
+            .collect()
+    };
+    let (present, open) = (having(Answer::Yes), having(Answer::Undetermined));
+    LeftoverOutcome::LeftInPlace(if refused {
+        LeftInPlaceReason::Refused
+    } else if !present.is_empty() {
+        LeftInPlaceReason::RuledOut {
+            detections: present,
+        }
+    } else if !open.is_empty() {
+        LeftInPlaceReason::UndeterminedDetections { detections: open }
+    } else {
+        return LeftoverOutcome::OwnAction {
+            kind: action.kind,
+            absent: action.when_none.clone(),
+        };
+    })
+}
+
 /// What is wrong with the choices on every machine.
 fn check_choices(catalogue: &Catalogue, choices: &Choices) -> Result<(), ChoiceError> {
-    for id in choices.added.iter().chain(&choices.refused) {
+    let has_own_action = |id: &str| {
+        let mut leftovers = catalogue.leftovers.iter();
+        leftovers.any(|leftover| leftover.id == id && leftover.own_action.is_some())
+    };
+    let mut refused = choices.refused.iter().filter(|id| !has_own_action(id));
+    for id in choices.added.iter().chain(&mut refused) {
         let mut modifications = catalogue.modifications.iter();
         let Some(modification) = modifications.find(|m| m.id == *id) else {
             return Err(ChoiceError::Unknown { id: id.clone() });

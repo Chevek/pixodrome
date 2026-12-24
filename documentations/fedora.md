@@ -42,13 +42,48 @@ Vérifié le 24 décembre 2026 en conteneur, sur Fedora 44 et sur Fedora 45, ave
 
 - **LACT** : `lact` remplace `lact-libadwaita` 0.6.0, sans autre retrait, et `lactd` est activé.
 - **Mesa « freeworld »** : les quatre paquets `mesa-va-drivers-freeworld` et `mesa-vulkan-drivers-freeworld` (64 et 32 bits) sont retirés, sans autre retrait. `mesa-dri-drivers` et `mesa-vulkan-drivers` viennent ensuite de Terra, en 64 et 32 bits.
-- Dans les deux cas, `dnf check` ne signale rien, et une nouvelle analyse donne le reste absent et la modification déjà faite.
+- **`kernel-cachyos-headers`** : `kernel-headers` de Fedora le remplace, sans autre retrait. Aucun dépôt ne fournit plus ce paquet (COPR `bieszczaders` compris) : le script en fabrique un vide, avec le même nom, la même version (`6.12.9-cb1.0.fc41`) et `Provides: kernel-headers`. Le vrai a été remplacé sur le PC, voir plus haut. Le même paquet, fait pour la version de Fedora en place, n'est pas un reste.
+- **Pilotes vidéo Intel** : `intel-media-driver` et `libva-intel-driver` (64 et 32 bits) sont retirés l'un après l'autre, sans autre retrait. Avec une carte Intel Haswell simulée, le plan les laisse en place.
+- **Refus** : si un autre paquet exige l'un de ces trois restes, les commandes échouent, et la liste des paquets, avec leurs versions et dates d'installation, ne change pas.
+- Dans tous les cas, `dnf check` ne signale rien, et une nouvelle analyse donne le reste absent et, s'il y en a une, la modification déjà faite.
 
 Non vérifié par ces conteneurs, qui n'ont ni systemd actif ni carte graphique : le redémarrage de `lactd`, l'accélération vidéo, Steam.
 
 Constaté au même endroit, sur Fedora 45 : `dnf install mesa-va-drivers-freeworld` après le Mesa de Terra remet celui de Fedora. Les deux ne cohabitent donc pas.
 
-Le script demande podman, sans root, et le réseau : environ 2 minutes et 400 Mo d'images, supprimées à la fin s'il les a téléchargées. Il accepte une version et un cas, par exemple `tests/containers/leftovers.sh 45 lact`. L'image de Fedora n'a pas le groupe `core`, que les commandes de Terra mettent à jour : le script l'installe d'abord.
+### Pilote NVIDIA de RPM Fusion vers celui de Terra
+
+Vérifié le 24 décembre 2026 en conteneur, avec les commandes de « Performance » et le même script (cas `nvidia_rpmfusion` et `nvidia_rpmfusion_580xx`). **Non vérifié sur une vraie carte** : ni affichage, ni chargement du module, ni redémarrage, ni Secure Boot.
+
+| Série | Fedora 44 | Fedora 45 |
+|---|---|---|
+| Actuelle | Remplacé, 32 bits compris (620.85.02 vers 620.85.02) | Remplacé, 32 bits compris (620.85.02 vers 620.85.02) |
+| 580 | **Échec** : 32 bits en retard dans Terra, voir plus bas. Rien n'est retiré | Remplacé, 32 bits compris (580.196.07 vers 580.196.11) |
+
+- Une seule transaction retire les paquets `xorg-x11-drv-nvidia*` et installe le pilote de Terra ; le dernier module compilé reste en place jusqu'au nouveau. Aucun autre retrait, sauf `nvidia-modprobe` pour la série 580, que `nvidia-modprobe-580xx` remplace. `dnf check` ne signale rien.
+- Le module est vraiment compilé, pour le noyau du conteneur : il a la version du pilote de Terra et la signature de la même clé d'`akmods` qu'avant.
+- **580 sur Fedora 44** : dans Terra, `nvidia-driver-580xx-libs` est en 580.196.07 pour x86_64 et en 580.178.04 pour i686. DNF refuse les deux ensemble, même sur une machine neuve. Les commandes échouent donc avant la transaction, et le pilote de RPM Fusion reste. Le script le dit (`NOT TRIED`, code 1) et fera l'essai complet dès que les versions concorderont. Sans les paquets 32 bits, le remplacement a réussi, essayé à la main le même jour.
+
+Constaté dans ces conteneurs (DNF 5.4.10) :
+
+- À version égale, `dnf install --allowerasing` garde l'`akmod-nvidia` de RPM Fusion avec le pilote de Terra. `dnf do --action=remove … --action=install --from-repo=terra-nvidia …` change les deux.
+- `dnf do` retire aussi ce dont plus rien n'a besoin, ici plus de 180 paquets, sauf avec `--setopt=clean_requirements_on_remove=False`.
+- `nvidia-driver-580xx` ne déclare pas de conflit avec `xorg-x11-drv-nvidia-580xx` : DNF installerait les deux. Celui de `nvidia-modprobe` avec `nvidia-modprobe-580xx` porte sur un fichier et n'apparaît qu'à l'exécution, pas avec `--assumeno`.
+- `modinfo -F version nvidia` répond dès le début avec l'ancien module : il faut attendre la version du nouveau pilote. Le nouveau module répond aussi avant la fin de l'installation de son paquet : `dnf check` a trouvé une fois les deux versions, d'où l'attente de la fin d'`akmods`.
+- Le dépôt NVIDIA de Terra (priorité 80) passe avant RPM Fusion (99) pour les paquets de même nom. Après un échec, les commandes le limitent donc à `nvidia-driver-selinux`.
+
+Simulé seulement, sur Fedora 45 : le passage de la série actuelle ou 470 de RPM Fusion à la série 580 de Terra, et de la série 470 à l'actuelle, retire aussi l'`akmod` et les réglages de l'ancienne série.
+
+### Retirer un paquet sans en emporter d'autre
+
+Constaté le même jour, dans les mêmes conteneurs (DNF 5.4.10) :
+
+- `dnf remove` ne refuse pas un retrait qui en entraîne d'autres : il retire aussi les paquets qui exigent celui qu'on nomme, puis ceux dont plus rien n'a besoin (`clean_requirements_on_remove=1` par défaut). `--no-autoremove` n'évite que les seconds, et aucune option n'a été trouvée pour refuser les premiers.
+- `rpm -e` échoue si un paquet installé exige celui qu'on nomme, sans rien changer, et ne retire jamais rien d'autre. D'où son emploi pour les retraits du catalogue. Il lui faut `--allmatches` quand le paquet est là en 64 et 32 bits.
+- Conséquences de `rpm -e` : le retrait n'est pas dans `dnf history`, et les bibliothèques devenues inutiles restent, jusqu'à un `dnf autoremove`.
+- `dnf swap` échoue de lui-même si un paquet exige celui qu'on remplace, mais retire aussi ce dont plus rien n'a besoin, sauf avec `--setopt=clean_requirements_on_remove=0`.
+
+Le script demande podman, sans root, et le réseau : 400 Mo d'images et quelques minutes, plus longtemps pour NVIDIA (centaines de Mo de paquets et compilation du module). Les images sont supprimées à la fin s'il les a téléchargées. Il accepte une version et un cas, par exemple `tests/containers/leftovers.sh 45 lact`. L'image de Fedora n'a pas le groupe `core`, que les commandes de Terra mettent à jour : le script l'installe d'abord.
 
 Simulé seulement, avec `dnf --assumeno`, le même jour :
 

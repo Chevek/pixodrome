@@ -48,6 +48,13 @@
 #              de plusieurs suffit (requires_any, requires_if_secure_boot) ; un
 #              choix explicite l'emporte
 # prefers_when détections toutes nécessaires à cette préférence
+# commands     ses propres commandes, à la place de replaced_by : bash -e, en
+#              root. Prévues d'office ; l'utilisateur les refuse par l'id du reste
+# action       ce qu'elles font, obligatoire avec commands : "replace" ou
+#              "remove". Un retrait doit échouer de lui-même s'il emporte un
+#              autre paquet : rpm -e, jamais dnf remove
+# when_none    avec commands : aucune de ces détections ne doit être présente ;
+#              indéterminée, elle laisse aussi le reste en place
 #
 # Les textes affichés sont en anglais, langue source des traductions gettext.
 # L'envoi du journal (0x0.st) est une fonction de l'application, pas une modification.
@@ -201,7 +208,8 @@ mokutil --test-key /etc/pki/akmods/certs/public_key.der | grep -q 'already enrol
 # deux pilotes seraient installés ; le module déjà compilé reste jusqu'au nouveau.
 # clean_requirements_on_remove : ne retirer rien d'autre. En cas d'échec, le dépôt
 # est refermé pour ne pas mélanger les deux pilotes à la mise à jour suivante.
-# Le module doit avoir la version du pilote : l'ancien répond aussi à modinfo.
+# Le module doit avoir la version du pilote : l'ancien répond aussi à modinfo. Le
+# nouveau répond avant la fin de sa propre installation : akmods doit avoir fini.
 [[modification]]
 id = "nvidia-driver"
 mode = "optional"
@@ -226,7 +234,7 @@ old="$(rpm -qa 'xorg-x11-drv-nvidia*')"
 if [[ -n $old ]]; then old+=" $(rpm -qa 'akmod-nvidia*' 'kmod-nvidia*' 'nvidia-settings*' | grep -E -- '-[0-9]+xx-' || true)"; fi
 dnf do -y --setopt=clean_requirements_on_remove=False ${old:+--action=remove $old} --action=install libva-nvidia-driver libva-utils --from-repo=terra-nvidia akmod-nvidia nvidia-driver nvidia-driver-libs.i686 nvidia-driver-cuda-libs.{x86_64,i686} || { dnf config-manager setopt terra-nvidia.includepkgs=nvidia-driver-selinux; exit 1; }
 dnf mark user -y akmod-nvidia
-timeout 600 bash -c 'until [[ "$(modinfo -F version nvidia)" == "$(rpm -q --qf "%{version}" nvidia-driver)" ]]; do sleep 5; done'
+timeout 600 bash -c 'until [[ "$(modinfo -F version nvidia)" == "$(rpm -q --qf "%{version}" nvidia-driver)" ]] && ! pgrep -x akmods; do sleep 5; done'
 '''
 
 [[modification]]
@@ -253,7 +261,7 @@ old="$(rpm -qa 'xorg-x11-drv-nvidia*')"
 if [[ -n $old ]]; then old+=" $(rpm -qa 'akmod-nvidia*' 'kmod-nvidia*' 'nvidia-settings*' 'nvidia-modprobe*' | grep -v -- -580xx || true)"; fi
 dnf do -y --setopt=clean_requirements_on_remove=False ${old:+--action=remove $old} --action=install libva-nvidia-driver libva-utils --from-repo=terra-nvidia akmod-nvidia-580xx nvidia-driver-580xx nvidia-driver-580xx-libs.i686 nvidia-driver-580xx-cuda-libs.{x86_64,i686} || { dnf config-manager setopt terra-nvidia.includepkgs=nvidia-driver-selinux; exit 1; }
 dnf mark user -y akmod-nvidia-580xx
-timeout 600 bash -c 'until [[ "$(modinfo -F version nvidia)" == "$(rpm -q --qf "%{version}" nvidia-driver-580xx)" ]]; do sleep 5; done'
+timeout 600 bash -c 'until [[ "$(modinfo -F version nvidia)" == "$(rpm -q --qf "%{version}" nvidia-driver-580xx)" ]] && ! pgrep -x akmods; do sleep 5; done'
 '''
 
 # Deux choix pour NVIDIA : voir docs/adr/0006. Le pilote signé vient d'Universal
@@ -1095,6 +1103,57 @@ check = '''
 rpm -qa mesa-va-drivers-freeworld mesa-vulkan-drivers-freeworld | grep -q .
 '''
 replaced_by = "amd-codecs"
+
+# Remplacés ou retirés par leurs propres commandes.
+
+# Fournit « kernel-headers », donc bloque celui de Fedora. Aucun dépôt actuel ne
+# l'a plus : la version de Fedora se lit dans celle du paquet (« cb1.0.fc41 »).
+# swap échoue si un paquet exige celui-ci ; le réglage évite qu'il retire aussi
+# ce dont plus rien n'a besoin.
+[[leftover]]
+id = "kernel-cachyos-headers"
+title = "CachyOS Kernel Headers for an Older Fedora"
+explanation = "Files needed to compile programs, made for a version of Fedora older than this one. They take the place of those of Fedora, and no repository updates them."
+check = '''
+releases="$(rpm -qa --qf '%{release}\n' kernel-cachyos-headers)" || exit 126
+[[ -n $releases ]] || exit 1
+fedora="$(rpm -E %fedora)"
+[[ $fedora =~ ^[0-9]+$ && $releases =~ \.fc([0-9]+) ]] || exit 126
+((BASH_REMATCH[1] < fedora))
+'''
+action = "replace"
+commands = '''
+dnf swap -y --setopt=clean_requirements_on_remove=0 kernel-cachyos-headers kernel-headers
+'''
+
+# rpm -e échoue si un paquet installé a besoin du pilote. dnf remove retirerait
+# ce paquet aussi, et ce dont plus rien n'a besoin. Voir documentations/fedora.md.
+# Le pilote de Fedora, libva-intel-media-driver, n'est pas concerné.
+[[leftover]]
+id = "intel-media-driver"
+title = "Intel Video Driver (intel-media-driver)"
+explanation = "Speeds up video playback and recording on Intel graphics cards since Broadwell (2014). Without an Intel card, it is useless."
+check = '''
+rpm -q intel-media-driver
+'''
+action = "remove"
+when_none = ["gpu-intel"]
+commands = '''
+rpm -e --allmatches intel-media-driver
+'''
+
+[[leftover]]
+id = "libva-intel-driver"
+title = "Video Driver for Older Intel Cards (libva-intel-driver)"
+explanation = "Speeds up video playback on older Intel graphics cards. Without an Intel card, it is useless."
+check = '''
+rpm -q libva-intel-driver
+'''
+action = "remove"
+when_none = ["gpu-intel"]
+commands = '''
+rpm -e --allmatches libva-intel-driver
+'''
 
 # Compte comme un pilote appliqué hors du catalogue : voir docs/adr/0006.
 # Seuls les paquets de RPM Fusion portent ces noms. Ne pas chercher akmod-nvidia,

@@ -69,6 +69,12 @@ Module, pilote et noyau doivent correspondre : `system/pixodrome-nvidia-signed` 
 
 NV Guardian (GPL-3.0, KDE, Fedora 45) fait un travail proche. Aucun code n'en a été repris.
 
+### Garder la clé MOK en passant à « Performance »
+
+Avec Secure Boot actif, une clé MOK inconnue et le pilote de RPM Fusion, le plan retient la clé MOK au lieu de la clé personnelle, qui demande le Setup Mode. Les deux pilotes signent avec la même clé, `/etc/pki/akmods/certs/public_key.der` : vérifié en conteneur le 24/12/2026, sur Fedora 44 et 45, pour les remplacements réussis (voir `fedora.md`). Les commandes n'enrôlent la clé que si `mokutil --test-key` ne la dit pas « already enrolled » : essayé avec un faux `mokutil` seulement. Non vérifié sur une vraie carte ni avec Secure Boot actif.
+
+La clé inconnue peut être une autre que celle d'`akmods` : la commande demande alors d'enrôler celle-ci, à confirmer au redémarrage.
+
 ## L'entrée EAC suit le noyau
 
 `system/97-pixodrome-eac.install` s'exécute à chaque ajout ou retrait de noyau et fait pointer l'entrée vers le noyau Fedora le plus récent. Avec le pilote signé, il n'accepte qu'un noyau qui possède le module d'Universal Blue. `tests/eac-entry.sh` le vérifie dans une fausse racine. Le nom de fichier commence par des zéros pour que GRUB place l'entrée en dernier et ne la choisisse pas par défaut.

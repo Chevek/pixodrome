@@ -40,6 +40,8 @@ Lancement du 24/12/2026 sur le même PC, sans root. Cinq des six restes seulemen
 
 Troisième lancement le même jour, avec les restes remplacés par une modification : Mesa « freeworld », présent en 64 et 32 bits, est annoncé comme remplacé par `amd-codecs`. `lact-libadwaita` n'apparaît pas : `lact` l'a déjà remplacé. Les deux remplacements sont essayés en conteneur, avec une carte AMD simulée : voir `fedora.md`.
 
+Quatrième lancement le même jour, avec les restes qui ont leurs propres commandes : `gpu-intel` répond non, et `intel-media-driver` et `libva-intel-driver`, présents en 64 bits d'après `rpm -qa`, sont annoncés comme retirés. `libva-intel-media-driver`, de Fedora, n'est pas cité. `kernel-cachyos-headers` n'apparaît pas : il a déjà été remplacé. Aucune de ces commandes n'a été exécutée sur le PC ; leurs essais en conteneur sont dans `fedora.md`.
+
 Le paquet `dvb-firmware` de Fedora n'est pas un reste : celui du dépôt *tainted* de RPM Fusion s'appelle `dvb-firmware-nonfree` (`dnf repoquery` sur Fedora 44 et 45, le même jour).
 
 ### Pilote NVIDIA de RPM Fusion
@@ -49,7 +51,7 @@ Noms contrôlés le 24/12/2026 avec `dnf repoquery` pour Fedora 44 et 45. Les pa
 - `akmod-nvidia` et `akmod-nvidia-580xx` portent le même nom chez Terra ;
 - `xorg-x11-drv-nvidia-cuda`, de RPM Fusion, fournit `nvidia-driver`, le nom du pilote de Terra : une recherche par `--whatprovides` les confondrait.
 
-Vérifié le même jour dans des conteneurs Fedora 44 et 45, avec la vraie base RPM : la vérification `nvidia-rpmfusion` répond oui avec les paquets de RPM Fusion des quatre séries, non avec ceux de Terra des deux séries et non sans pilote. Les paquets étaient seulement inscrits dans la base (`rpm --justdb`), et le plan n'a pas été lancé avec eux. Non vérifié sur une vraie carte.
+Vérifié le même jour dans des conteneurs Fedora 44 et 45, avec la vraie base RPM : la vérification `nvidia-rpmfusion` répond oui avec les paquets de RPM Fusion des quatre séries, non avec ceux de Terra des deux séries et non sans pilote. Les paquets étaient seulement inscrits dans la base (`rpm --justdb`), et le plan n'a pas été lancé avec eux. Non vérifié sur une vraie carte. Depuis, le plan a été lancé dans ces conteneurs avec les vrais paquets, séries actuelle et 580, avant et après leur remplacement : voir `fedora.md`.
 
 ## Rien n'a été modifié
 
@@ -64,6 +66,6 @@ Relevé juste avant et juste après deux lancements (texte et JSON) : identique.
 - **Restes** : DaVinci Helper présent, reste indéterminé et Fedora 44 : simulés seulement.
 - **Fedora 44** : tout, dont la lecture des clés MOK sans root.
 - **NVIDIA** : séries, pilotes installés, dont celui de RPM Fusion, `pixodrome-nvidia-signed check` avec un pilote en place, ordinateur portable à deux cartes, deux cartes NVIDIA de séries différentes.
-- **Intel** : `gpu-intel-recent`, `gpu-intel-opencl`, IOMMU inactive.
+- **Intel** : `gpu-intel`, `gpu-intel-recent`, `gpu-intel-opencl`, IOMMU inactive.
 - **KDE** : bureau reconnu, `kde-connect`.
 - **Secure Boot actif**, clé MOK inconnue, processeur x86-64-v2, système sans Btrfs : simulés seulement.
