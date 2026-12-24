@@ -77,6 +77,33 @@ Le plan la retient encore quand le pilote de Terra est déjà appliqué et que c
 
 La clé inconnue peut être une autre que celle d'`akmods` : la commande demande alors d'enrôler celle-ci, à confirmer au redémarrage.
 
+### Supprimer une clé MOK et en enrôler une autre
+
+Vérifié le 24/12/2026 en machine virtuelle : Fedora 45 (Cloud), noyau 7.2.11-300.fc45, `shim-x64` 16.1-7, `mokutil` 0.7.2-7, firmware OVMF avec Secure Boot actif, sans carte NVIDIA. Fedora 44 et un vrai firmware ne sont pas essayés.
+
+**Un seul redémarrage suffit.** `mokutil --delete` (clé d'`akmods`) et `mokutil --import` (clé d'Universal Blue) enregistrent deux demandes indépendantes, chacune avec son mot de passe. Étapes de l'écran MOK, dont le texte est en anglais :
+
+1. « Press any key to perform MOK management » : appuyer sur une touche dans les 10 secondes.
+2. « Enroll MOK », « Continue », « Yes », mot de passe de l'enrôlement.
+3. Le menu revient, avec « Reboot » présélectionné : **ne pas valider**, descendre sur « Delete MOK ».
+4. « Continue », « Yes », mot de passe de la suppression.
+5. « Reboot ».
+
+| Confirmé | Clés enrôlées ensuite, en plus de celle de Fedora | Clé inconnue détectée |
+|---|---|---|
+| Rien (avant l'essai) | `akmods` | Oui |
+| Les deux | Universal Blue | Non |
+| L'enrôlement seul | `akmods` et Universal Blue | Oui |
+| La suppression seule | Aucune | Non |
+| Rien, compte à rebours écoulé | `akmods` | Oui |
+
+- **Une demande non confirmée est perdue** : après le redémarrage, `mokutil --list-new` et `--list-delete` sont vides. Il faut la refaire.
+- La suppression seule est le cas à craindre : aucune clé n'accepte plus le module d'Universal Blue, donc pas de pilote NVIDIA sous Secure Boot (déduit, non essayé). D'où l'enrôlement en premier.
+- `mokutil --delete` d'une clé non enrôlée affiche « SKIP » mais **réussit** (code 0) : vérifier avant avec `--test-key`. Un fichier introuvable donne le code 255.
+- `mokutil --test-key` rend 1 si la clé est enrôlée et 0 sinon : lire son texte, pas son code.
+- `--revoke-delete` et `--revoke-import` annulent une demande avant le redémarrage.
+- Disposition du clavier à l'écran MOK : non essayée. Le firmware propose en général du QWERTY ; par prudence, conseiller un mot de passe qui se tape pareil en AZERTY (sans `a`, `q`, `z`, `w`, `m`, chiffre ni symbole).
+
 ## L'entrée EAC suit le noyau
 
 `system/97-pixodrome-eac.install` s'exécute à chaque ajout ou retrait de noyau et fait pointer l'entrée vers le noyau Fedora le plus récent. Avec le pilote signé, il n'accepte qu'un noyau qui possède le module d'Universal Blue. `tests/eac-entry.sh` le vérifie dans une fausse racine. Le nom de fichier commence par des zéros pour que GRUB place l'entrée en dernier et ne la choisisse pas par défaut.
