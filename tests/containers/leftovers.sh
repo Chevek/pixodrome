@@ -13,7 +13,7 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")/../.." && pwd)"
 image=registry.fedoraproject.org/fedora
 all_versions=(44 45)
-all_cases=(lact mesa_freeworld kernel_headers intel_drivers codecs_new codecs_rpmfusion codecs_mesa
+all_cases=(no_answer lact mesa_freeworld kernel_headers intel_drivers codecs_new codecs_rpmfusion codecs_mesa
     nvidia_rpmfusion nvidia_rpmfusion_580xx)
 
 # ───────────────────────────── The cases ─────────────────────────────
@@ -23,6 +23,32 @@ AMD="0x1002 0x744c"
 OLD_INTEL="0x8086 0x0412"
 # The package of the former script. No repository has it.
 LACT_LIBADWAITA=https://github.com/ilya-zlobintsev/LACT/releases/download/v0.6.0/lact-libadwaita-0.6.0-0.x86_64.fedora-41.rpm
+
+# Without its database, then without rpm itself, nothing is said to be absent.
+case_no_answer() {
+    local by_package=(davinci-helper extra-firmware intel-media-driver kernel-cachyos-headers lact-libadwaita lha
+        libva-intel-driver mesa-freeworld nvidia-rpmfusion rpmfusion-free-packages unace)
+    start "$AMD"
+    # The image has no flatpak.
+    expect_plan undetermined font-downloader
+    # shellcheck disable=SC2016
+    inside 'mv "$(rpm -E %_dbpath)" /root/database' || fail "the database cannot be moved"
+    expect "rpm -qa succeeds without its database" "[[ -z \$(rpm -qa) ]]"
+    expect_unanswered
+    # shellcheck disable=SC2016
+    inside 'database="$(rpm -E %_dbpath)"; rm -rf "$database"; mv /root/database "$database"; rpm -q rpm
+        mv /usr/bin/rpm /root/rpm' || fail "rpm cannot be moved"
+    expect_unanswered
+    inside 'mv /root/rpm /usr/bin/rpm' || fail "rpm cannot be moved back"
+    expect_plan undetermined font-downloader
+}
+
+expect_unanswered() {
+    expect_plan undetermined "$(printf '%s\n' "${by_package[@]}" font-downloader | LC_ALL=C sort | xargs)"
+    expect_plan "leftover lact-libadwaita" "replaced-if-present by lact"
+    expect_plan "leftover mesa-freeworld" "replaced-if-present by amd-codecs"
+    expect_plan "leftover intel-media-driver" left-in-place
+}
 
 case_lact() {
     start "$AMD"
@@ -212,6 +238,10 @@ case_codecs_new() {
     expect "the filter hides the update of $OTHER" "! { $update_of_other; }"
     expect_whole
     expect_plan "state multimedia-codecs" to-do
+    # The filter stays if the user refuses what lifts it.
+    choices=(--refuse multimedia-codecs)
+    expect_plan "reason rpmfusion-free-packages" "multimedia-codecs repository-perhaps-filtered RPM Fusion free"
+    choices=()
     apply multimedia-codecs
     expect_updates
 }
@@ -343,7 +373,7 @@ ask() {
     python3 -I - "$work/plan.json" "$@" <<'END'
 import json, sys
 plan = json.load(open(sys.argv[1]))
-kind, wanted = sys.argv[2:]
+kind, wanted = sys.argv[2], (sys.argv[3:] or [None])[0]
 retained = {entry["id"]: entry for entry in plan["retained"]}
 if kind == "leftover":
     outcomes = {entry["id"]: entry["outcome"] for entry in plan["leftovers"]}
@@ -352,6 +382,8 @@ if kind == "leftover":
 elif kind == "reason":
     reason = next(entry["reason"] for entry in plan["leftovers"] if entry["id"] == wanted)
     print(*(reason[k] for k in sorted(reason)))
+elif kind == "undetermined":
+    print(*sorted(entry["id"] for entry in plan["leftovers"] if entry["reason"]["code"] == "undetermined"))
 elif kind == "leftover-commands":
     print(next(entry["commands"] for entry in plan["leftovers"] if entry["id"] == wanted and entry["to_run"]))
 elif kind == "state":
