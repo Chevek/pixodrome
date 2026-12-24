@@ -1,5 +1,5 @@
 use crate::resolution::{Resolution, is_applied, is_preferred};
-use crate::suitability::unsuited_reason;
+use crate::suitability::is_relevant;
 use crate::{Analysis, Answer, Catalogue, Desktop, Detection, Mode, Modification, State};
 
 /// What the user decided, by identifier.
@@ -50,13 +50,19 @@ pub struct Plan<'a> {
 pub enum Warning {
     /// No driver of the catalogue suits an NVIDIA card of this machine.
     NvidiaTooOld,
-    /// The plan retains none of the drivers that suit an NVIDIA card, and none
-    /// is known to be applied: unless another source brought one, the card uses
+    /// The machine has NVIDIA cards of the current series and of the series 580.
+    /// Only one driver can be installed: the other card gets none.
+    NvidiaTwoSeries,
+    /// The plan retains none of the drivers that suit an NVIDIA card, and no
+    /// driver is known to be applied, suited or not: unless another source brought one, the card uses
     /// nouveau, the free driver of Fedora.
     NvidiaFreeDriver,
     /// It is applied and cannot be with these retained modifications. It stays
     /// on the system: nothing can be undone yet.
     AppliedIncompatible { applied: String, with: Vec<String> },
+    /// It is applied, in a group of exclusive choices, but the plan cannot
+    /// retain it. It stays on the system, and only the user can replace it.
+    AppliedKept { id: String },
     /// The user refused it, but it is applied. It stays on the system too.
     AppliedRefused { id: String },
 }
@@ -71,7 +77,7 @@ pub struct Retained<'a> {
 impl Retained<'_> {
     /// Whether its commands are to run.
     pub fn to_run(&self) -> bool {
-        self.state != State::Done
+        self.state.to_run()
     }
 }
 
@@ -108,8 +114,12 @@ pub enum RetainedReason {
 #[derive(Debug)]
 pub struct Excluded<'a> {
     pub modification: &'a Modification,
+    /// The main reason.
     pub reason: ExcludedReason,
-    /// Absent if the modification does not suit the machine: it is not checked.
+    /// All the others: removing the main one would not be enough.
+    pub other_reasons: Vec<ExcludedReason>,
+    /// Absent if the modification neither suits the machine nor excludes one
+    /// that does: it is not checked.
     pub state: Option<State>,
 }
 
@@ -149,15 +159,21 @@ pub enum ExcludedReason {
     NoSubstitute {
         preselected: String,
     },
+    /// This one of its group is applied, although the plan cannot retain it. It
+    /// is never replaced unless the user adds another one.
+    OtherApplied {
+        applied: String,
+    },
     /// These retained modifications cannot be with it.
     Incompatible {
         with: Vec<String>,
     },
-    /// These prerequisites are not retained.
+    /// These prerequisites are not retained, and would not come with it.
     MissingPrerequisites {
         missing: Vec<String>,
     },
-    /// None of these prerequisites is retained, and one is needed.
+    /// One of these prerequisites is needed: none is retained, and none would
+    /// come with it.
     NoAlternativePrerequisite {
         candidates: Vec<String>,
     },
@@ -200,11 +216,13 @@ pub fn compute_plan<'a>(
         .iter()
         .filter(|modification| !is_retained(modification))
         .filter_map(|modification| {
+            let reasons = resolution.excluded_reasons(modification, &selection, &given_up);
+            let mut reasons = reasons.into_iter();
             Some(Excluded {
                 modification,
-                reason: resolution.excluded_reason(modification, &selection, &given_up)?,
-                state: unsuited_reason(modification, analysis)
-                    .is_none()
+                reason: reasons.next()?,
+                other_reasons: reasons.collect(),
+                state: is_relevant(modification, catalogue, analysis)
                     .then(|| analysis.state(modification)),
             })
         })

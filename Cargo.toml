@@ -11,3 +11,7 @@ publish = false
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
+
+# The property test of the engine computes tens of thousands of plans.
+[profile.test]
+opt-level = 1

@@ -32,6 +32,8 @@ Autres vérifications corrigées, justes sur ce PC mais trop laxistes ailleurs :
 
 Réserves, non corrigées : « déjà faite » ne contrôle pas les réglages des dépôts. Sur ce PC, RPM Fusion n'a pas le filtre `includepkgs`, et `max_parallel_downloads` vaut 10 au lieu de 20, ce qui est accepté comme un choix de l'utilisateur. De même, `terra` ne contrôle pas `excludepkgs`.
 
+Second lancement le même jour, après la revue finale : mêmes détections, mêmes modifications retenues, dans le même ordre. Aucun des 43 états n'a changé. Trois s'y ajoutent, car une modification qui ne convient pas à la machine est désormais vérifiée si elle en exclut une qui convient, ici l'entrée EAC : `nvidia-driver` et `nvidia-driver-580xx` à faire, `secure-boot-mok` indéterminée (root nécessaire).
+
 ## Rien n'a été modifié
 
 Relevé juste avant et juste après deux lancements (texte et JSON) : identique.
@@ -43,7 +45,7 @@ Relevé juste avant et juste après deux lancements (texte et JSON) : identique.
 ## Reste à vérifier
 
 - **Fedora 44** : tout, dont la lecture des clés MOK sans root.
-- **NVIDIA** : séries, pilotes installés, `pixodrome-nvidia-signed check` avec un pilote en place, ordinateur portable à deux cartes.
+- **NVIDIA** : séries, pilotes installés, `pixodrome-nvidia-signed check` avec un pilote en place, ordinateur portable à deux cartes, deux cartes NVIDIA de séries différentes.
 - **Intel** : `gpu-intel-recent`, `gpu-intel-opencl`, IOMMU inactive.
 - **KDE** : bureau reconnu, `kde-connect`.
 - **Secure Boot actif**, clé MOK inconnue, processeur x86-64-v2, système sans Btrfs : simulés seulement.

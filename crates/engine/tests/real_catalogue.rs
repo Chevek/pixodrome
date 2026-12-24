@@ -324,6 +324,105 @@ fn never_changes_an_applied_driver_by_itself() {
     );
 }
 
+#[test]
+fn reports_an_applied_kernel_that_secure_boot_rules_out() {
+    let catalogue = catalogue();
+    let machine = machine(RTX_5090, V3_FLAGS, true).command("rpm -q kernel-cachyos", 0, "");
+    let plan = plan_with(&catalogue, &machine, &[], &[]);
+    assert_eq!(delicate(&plan), ["nvidia-signed", "eac-boot-entry"]);
+    let warning = Warning::AppliedIncompatible {
+        applied: "kernel-cachyos-gcc".into(),
+        with: vec!["nvidia-signed".into()],
+    };
+    assert_eq!(plan.warnings, [warning]);
+}
+
+#[test]
+fn keeps_the_signed_driver_when_an_unknown_key_appears() {
+    let catalogue = catalogue();
+    let signed = "/usr/libexec/pixodrome/pixodrome-nvidia-signed check open";
+    for code in [0, 10, 11, 12] {
+        let machine = machine(RTX_5090, V3_FLAGS, true)
+            .secure_boot(true, Some(&unknown_mok()))
+            .command(signed, code, "");
+        let plan = plan_with(&catalogue, &machine, &[], &[]);
+        assert!(delicate(&plan).is_empty(), "{:?}", delicate(&plan));
+        // In particular, no word of the free driver.
+        let id = "nvidia-signed".into();
+        assert_eq!(plan.warnings, [Warning::AppliedKept { id }]);
+        let applied = "nvidia-signed".into();
+        assert_eq!(
+            *reason(&plan, "nvidia-driver"),
+            ExcludedReason::OtherApplied { applied }
+        );
+    }
+}
+
+#[test]
+fn replaces_the_driver_of_a_card_that_is_gone() {
+    let catalogue = catalogue();
+    let machine = machine(RTX_5090, V3_FLAGS, false).command(
+        "rpm -q akmod-nvidia-580xx nvidia-driver-580xx",
+        0,
+        "",
+    );
+    let first = plan_with(&catalogue, &machine, &[], &[]);
+    assert_eq!(
+        delicate(&first),
+        ["nvidia-driver", "cuda", "kernel-cachyos-gcc"]
+    );
+    let applied = || "nvidia-driver-580xx".to_owned();
+    let with = vec!["nvidia-driver".into()];
+    assert_eq!(
+        first.warnings,
+        [Warning::AppliedIncompatible {
+            applied: applied(),
+            with
+        }]
+    );
+    // The card does not use the free driver as long as this one is there.
+    let none = plan_with(&catalogue, &machine, &[], &["nvidia-driver"]);
+    assert!(!none.warnings.contains(&Warning::NvidiaFreeDriver));
+}
+
+#[test]
+fn warns_that_one_of_two_nvidia_series_gets_no_driver() {
+    let catalogue = catalogue();
+    let cards = |cards: &[&'static str]| {
+        let devices: Vec<_> = cards.iter().map(|c| ("0x10de", *c, "0x030000")).collect();
+        let machine = machine(RTX_5090, V3_FLAGS, false).pci(&devices);
+        plan_with(&catalogue, &machine, &[], &[]).warnings
+    };
+    assert_eq!(cards(&[RTX_5090, GTX_1070]), [Warning::NvidiaTwoSeries]);
+    assert_eq!(cards(&[RTX_5090, RTX_5090]), []);
+    assert_eq!(cards(&[GTX_1070]), []);
+}
+
+#[test]
+fn names_everything_that_keeps_the_eac_entry_out() {
+    let catalogue = catalogue();
+    let machine = machine(RTX_5090, V3_FLAGS, false)
+        .secure_boot(false, Some(&unknown_mok()))
+        .dir("/sys/class/tpm", &[])
+        .dir("/sys/class/iommu", &[])
+        .dir("/sys/firmware/acpi/tables", &["FACP"]);
+    let plan = plan_with(&catalogue, &machine, &[], &[]);
+    let mut excluded = plan.excluded.iter();
+    let entry = excluded.find(|e| e.modification.id == "eac-boot-entry");
+    let entry = entry.unwrap();
+    let detections = vec![Detection::Tpm2, Detection::Iommu];
+    assert_eq!(entry.reason, ExcludedReason::NotDetected { detections });
+    let detections = vec![Detection::UnknownMok];
+    let with = vec!["nvidia-driver".into()];
+    assert_eq!(
+        entry.other_reasons,
+        [
+            ExcludedReason::RuledOut { detections },
+            ExcludedReason::Incompatible { with },
+        ]
+    );
+}
+
 // ─────────────────────── On many simulated machines ───────────────────────
 //
 // The rules are written again here from the comments of the catalogue, on its
@@ -524,7 +623,7 @@ fn simulate(random: &mut Random, catalogue: &[Entry]) -> Simulated {
             done.insert(entry.id.clone());
         }
         let code = random.below(8);
-        if !succeeds && [1, 2].contains(&code) && entry.flag("check_reports_updates") {
+        if !succeeds && [1, 2, 4].contains(&code) && entry.flag("check_reports_updates") {
             outdated.insert(entry.id.clone());
         }
         machine = match code {
@@ -533,6 +632,7 @@ fn simulate(random: &mut Random, catalogue: &[Entry]) -> Simulated {
             1 => machine.command(check.trim(), 10, ""),
             2 => machine.command(check.trim(), 11, ""),
             3 => machine.command(check.trim(), 127, ""),
+            4 => machine.command(check.trim(), 12, ""),
             _ => machine.command(check.trim(), 1, ""),
         };
     }
@@ -577,10 +677,40 @@ fn suits(entry: &Entry, simulated: &Simulated) -> bool {
         && !(depends_on_secure_boot && simulated.facts["secure-boot"].is_none())
 }
 
+/// Whether nothing says that its desktop or its hardware is absent.
+fn may_have_its_hardware(entry: &Entry, simulated: &Simulated) -> bool {
+    let desktops = entry.list("desktops");
+    let absent = |name: &&str| simulated.facts[name] == Some(false);
+    let when_any = entry.list("when_any");
+    (desktops.is_empty() || desktops.contains(&simulated.desktop))
+        && !entry.list("when").iter().any(absent)
+        && (when_any.is_empty() || !when_any.iter().all(absent))
+}
+
 fn in_conflict(one: &Entry, other: &Entry) -> bool {
     let declares = |a: &Entry, b: &Entry| a.list("conflicts").contains(&b.id.as_str());
     let same_choice = one.text("choice").is_some() && one.text("choice") == other.text("choice");
     declares(one, other) || declares(other, one) || same_choice
+}
+
+/// The name of a detection in the catalogue.
+fn name_of(detection: Detection) -> String {
+    let name = toml::Value::try_from(detection).unwrap();
+    name.as_str().unwrap().to_owned()
+}
+
+/// Whether the user added it, or something retained that needs it.
+fn is_asked(one: &Entry, retained: &[&Entry], choices: &Choices) -> bool {
+    let needs = |other: &Entry| {
+        let fields = ["requires", "requires_any", "requires_if_secure_boot"];
+        fields
+            .iter()
+            .any(|field| other.list(field).contains(&one.id.as_str()))
+    };
+    choices.added.contains(&one.id)
+        || retained
+            .iter()
+            .any(|other| needs(other) && is_asked(other, retained, choices))
 }
 
 /// What is wrong with a plan. An empty list is the only good answer.
@@ -664,14 +794,48 @@ fn violations(
         let one = entry(&excluded.modification.id);
         let id = one.id.as_str();
         let rival = |other: &String| is_retained(other) && in_conflict(one, entry(other));
-        let justified = match &excluded.reason {
-            ExcludedReason::OtherDesktop { .. }
-            | ExcludedReason::NotDetected { .. }
-            | ExcludedReason::NoneDetected { .. }
-            | ExcludedReason::RuledOut { .. }
-            | ExcludedReason::Undetermined { .. } => !suits(one, simulated),
+        // These detections, named by one of these fields, all have this answer.
+        let answered = |detections: &[Detection], fields: &[&str], answer| {
+            let listed: Vec<_> = fields.iter().flat_map(|field| one.list(field)).collect();
+            !detections.is_empty()
+                && detections.iter().all(|detection| {
+                    let name = name_of(*detection);
+                    listed.contains(&name.as_str()) && simulated.facts[name.as_str()] == answer
+                })
+        };
+        let reasons = || std::iter::once(&excluded.reason).chain(&excluded.other_reasons);
+        let is_justified = |reason: &ExcludedReason| match reason {
+            ExcludedReason::OtherDesktop { .. } => {
+                !one.list("desktops").contains(&simulated.desktop)
+            }
+            ExcludedReason::NotDetected { detections } => {
+                answered(detections, &["when"], Some(false))
+            }
+            ExcludedReason::NoneDetected { detections } => {
+                answered(detections, &["when_any"], Some(false))
+                    && detections.len() == one.list("when_any").len()
+            }
+            ExcludedReason::RuledOut { detections } => {
+                answered(detections, &["when_none"], Some(true))
+            }
+            ExcludedReason::Undetermined { detections } => {
+                let on_secure_boot = !one.list("requires_if_secure_boot").is_empty();
+                detections.iter().all(|detection| {
+                    answered(&[*detection], &["when", "when_any", "when_none"], None)
+                        || on_secure_boot
+                            && *detection == Detection::SecureBoot
+                            && simulated.facts["secure-boot"].is_none()
+                })
+            }
             ExcludedReason::Refused => refused(id),
-            ExcludedReason::NotSelected => one.only_on_request() && !added(id),
+            ExcludedReason::NotSelected => one.only_on_request() && !added(id) && !refused(id),
+            ExcludedReason::OtherApplied { applied } => {
+                let other = entry(applied);
+                simulated.applied.contains(applied)
+                    && other.text("choice") == one.text("choice")
+                    && other.id != one.id
+                    && !is_retained(applied)
+            }
             ExcludedReason::NotRequired => one.flag("on_demand"),
             ExcludedReason::OtherChoice { retained } => {
                 rival(retained) && one.text("choice") == entry(retained).text("choice")
@@ -693,7 +857,51 @@ fn violations(
                 !candidates.is_empty() && !candidates.iter().any(|id| is_retained(id))
             }
         };
-        check(justified, id, "excluded for a wrong reason");
+        check(
+            reasons().all(is_justified),
+            id,
+            "excluded for a wrong reason",
+        );
+        // No cause may be left out, nor told twice.
+        let mut named = BTreeSet::new();
+        for reason in reasons() {
+            let of = |ids: &[String]| ids.to_vec();
+            let names = match reason {
+                ExcludedReason::NotDetected { detections }
+                | ExcludedReason::RuledOut { detections }
+                | ExcludedReason::NoneDetected { detections }
+                | ExcludedReason::Undetermined { detections } => {
+                    detections.iter().map(|d| name_of(*d)).collect()
+                }
+                ExcludedReason::OtherChoice { retained } => vec![retained.clone()],
+                ExcludedReason::Incompatible { with } => of(with),
+                ExcludedReason::Refused => vec!["refused".into()],
+                _ => Vec::new(),
+            };
+            for name in names {
+                check(named.insert(name.clone()), id, "a cause named twice");
+            }
+        }
+        let fact = |name: &str| simulated.facts[name];
+        let when = one.list("when").into_iter();
+        let when = when.filter(|name| fact(name) != Some(true));
+        let when_none = one.list("when_none").into_iter();
+        let when_none = when_none.filter(|name| fact(name) != Some(false));
+        let rivals = retained.iter().filter(|other| in_conflict(one, other));
+        let causes = when.chain(when_none).chain(rivals.map(|r| r.id.as_str()));
+        for cause in causes.chain(refused(id).then_some("refused")) {
+            check(named.contains(cause), id, &format!("{cause} is not named"));
+        }
+        // What excludes a modification that suits the machine is checked too.
+        let relevant = suits(one, simulated)
+            || catalogue.iter().any(|other| {
+                other.id != one.id && in_conflict(one, other) && suits(other, simulated)
+            });
+        check(
+            excluded.state.is_some() == relevant,
+            id,
+            "wrongly checked or not",
+        );
         // Not following a choice without an error needs a reason of the machine.
         if added(id) && suits(one, simulated) {
             let needs_the_unsuited = [
@@ -709,7 +917,58 @@ fn violations(
         }
     }
 
-    // A driver that is applied is never replaced without being asked.
+    // What is applied is never replaced without being asked, even if it no
+    // longer suits the machine, unless its hardware is gone.
+    let is_applied = |one: &Entry| simulated.applied.contains(&one.id);
+    for one in catalogue.iter().filter(|one| is_applied(one)) {
+        let id = one.id.as_str();
+        let rivals: Vec<_> = retained
+            .iter()
+            .filter(|other| !is_retained(id) && in_conflict(one, other))
+            .collect();
+        for other in &rivals {
+            let same_choice =
+                one.text("choice").is_some() && one.text("choice") == other.text("choice");
+            let free = !same_choice || is_applied(other) || !may_have_its_hardware(one, simulated);
+            let names = format!("{id} by {}", other.id);
+            let asked = is_asked(other, &retained, choices);
+            check(free || asked, &names, "replaced without being asked");
+        }
+        // Whatever suits the machine or not, the conflict is reported.
+        let reported: Vec<_> = plan
+            .warnings
+            .iter()
+            .filter_map(|warning| match warning {
+                Warning::AppliedIncompatible { applied, with } if applied == id => Some(with),
+                _ => None,
+            })
+            .flatten()
+            .collect();
+        let as_expected =
+            reported.len() == rivals.len() && rivals.iter().all(|r| reported.contains(&&r.id));
+        check(as_expected, id, "conflict of what is applied not reported");
+    }
+    for warning in &plan.warnings {
+        match warning {
+            Warning::AppliedIncompatible { applied, .. } => {
+                check(is_applied(entry(applied)), applied, "not applied");
+            }
+            Warning::AppliedKept { id } => {
+                let kept = is_applied(entry(id)) && !is_retained(id) && !refused(id);
+                check(kept, id, "wrongly said to be kept");
+            }
+            Warning::NvidiaFreeDriver => {
+                let mut drivers = catalogue
+                    .iter()
+                    .filter(|one| one.text("choice") == Some("nvidia"));
+                let free = !drivers.any(|one| is_applied(one) || is_retained(&one.id));
+                check(free, "nvidia", "a driver is there");
+            }
+            _ => {}
+        }
+    }
+
+    // One that still suits the machine is even retained.
     if choices.added.is_empty() && choices.refused.is_empty() {
         let mut drivers = catalogue
             .iter()
@@ -757,8 +1016,8 @@ fn respects_every_rule_on_many_machines() {
         let simulated = simulate(&mut random, &raw);
         let analysis = analysis(&simulated.machine, &catalogue);
         for detection in Detection::ALL {
-            let name = toml::Value::try_from(detection).unwrap();
-            let expected = match simulated.facts[name.as_str().unwrap()] {
+            let name = name_of(detection);
+            let expected = match simulated.facts[name.as_str()] {
                 Some(true) => Answer::Yes,
                 Some(false) => Answer::No,
                 None => Answer::Undetermined,

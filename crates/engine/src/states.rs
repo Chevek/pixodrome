@@ -8,7 +8,7 @@ use std::sync::Mutex;
 use std::thread;
 use std::time::Duration;
 
-use crate::suitability::unsuited_reason;
+use crate::suitability::is_relevant;
 use crate::{Analysis, Catalogue, CommandOutput, Machine, Modification};
 
 /// Enough for a check that asks a registry over a slow network.
@@ -62,6 +62,13 @@ pub enum UndeterminedReason {
 #[derive(Debug, Default)]
 pub(crate) struct States(BTreeMap<String, State>);
 
+impl State {
+    /// Whether the commands of a modification in this state are to run.
+    pub fn to_run(&self) -> bool {
+        *self != Self::Done
+    }
+}
+
 impl States {
     pub(crate) fn get(&self, modification: &Modification) -> State {
         let state = self.0.get(&modification.id).cloned();
@@ -71,8 +78,8 @@ impl States {
     }
 }
 
-/// Checks every modification that suits the machine, retained or not, so that
-/// a later choice needs no new analysis.
+/// Checks every modification that suits the machine or excludes one that does,
+/// retained or not, so that a later choice needs no new analysis.
 pub(crate) fn check_states(
     machine: &dyn Machine,
     catalogue: &Catalogue,
@@ -81,7 +88,7 @@ pub(crate) fn check_states(
     let relevant = catalogue
         .modifications
         .iter()
-        .filter(|modification| unsuited_reason(modification, analysis).is_none());
+        .filter(|modification| is_relevant(modification, catalogue, analysis));
     let queue = Mutex::new(relevant);
     let next = || queue.lock().ok()?.next();
     let work = || -> Vec<_> {

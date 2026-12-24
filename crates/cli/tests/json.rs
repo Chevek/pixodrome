@@ -164,7 +164,8 @@ fn gives_the_whole_plan() {
                         "code": "undetermined",
                         "detections": ["btrfs", "cpu-x86-64-v3"],
                     },
-                    "state": null,
+                    "other_reasons": [{ "code": "incompatible", "with": ["phone"] }],
+                    "state": { "code": "to-do" },
                     "to_run": false,
                 },
             ],
@@ -467,6 +468,62 @@ fn gives_each_reason_and_state_with_its_parameters() {
             ["lonely",
                 { "code": "no-alternative-prerequisite", "candidates": ["unselected"] }, to_do],
         ])
+    );
+}
+
+#[test]
+fn names_what_is_applied_and_every_reason() {
+    let modification = |id: &str, fields: &str| {
+        format!(
+            "[[modification]]\nid = \"{id}\"\nmode = \"optional\"\ndefault = false\ntitle = \"\"\n\
+             windows = \"\"\ncommands = \"\"\ncheck = \"check {id}\"\ncheck_reports_updates = true\n{fields}\n"
+        )
+    };
+    let catalogue = [
+        "format = 1\n".to_owned(),
+        modification("driver", "choice = \"g\""),
+        modification(
+            "signed",
+            "choice = \"g\"\nwhen = [\"gpu-amd\", \"btrfs\"]\nwhen_none = [\"uefi\"]",
+        ),
+        modification("other", "choice = \"g\"\nwhen_none = [\"uefi\"]"),
+    ]
+    .concat();
+    let with_card = |vendor, device| {
+        let machine = FakeMachine::fedora("45", "GNOME")
+            .pci(&[
+                (vendor, device, "0x030000"),
+                ("0x10de", "0x2b85", "0x030000"),
+            ])
+            .file(INSTALLED, &catalogue)
+            .command("check signed", 12, "")
+            .other_commands(1);
+        plan_json(&[], &machine).1
+    };
+    let plan = with_card("0x1002", "0x744c");
+    assert_eq!(plan["retained"], json!([]));
+    assert_eq!(
+        plan["warnings"],
+        json!([{ "code": "applied-kept", "id": "signed" }])
+    );
+    let excluded = &plan["excluded"];
+    assert_eq!(
+        excluded[0]["reason"],
+        json!({ "code": "other-applied", "applied": "signed" })
+    );
+    assert_eq!(excluded[0]["other_reasons"], json!([]));
+    assert_eq!(
+        excluded[1]["other_reasons"],
+        json!([{ "code": "undetermined", "detections": ["btrfs"] }])
+    );
+    assert_eq!(
+        excluded[1]["state"],
+        json!({ "code": "undetermined", "reason": { "code": "update-unknown" } })
+    );
+    // A GTX 1070 next to the RTX 5090.
+    assert_eq!(
+        with_card("0x10de", "0x1b81")["warnings"][0],
+        json!({ "code": "nvidia-two-series" })
     );
 }
 

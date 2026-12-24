@@ -421,3 +421,212 @@ fn warns_about_an_applied_modification_that_the_plan_leaves_out() {
     assert_eq!(with(1, &["signed"], &[]), []);
     assert_eq!(with(1, &[], &["kernel"]), []);
 }
+
+/// A signed driver that `uefi` rules out, or that depends on Btrfs, which is
+/// undetermined on this machine, or whose hardware is absent.
+fn signed_with(condition: &str) -> Catalogue {
+    catalogue(&[
+        ("driver", "optional", "choice = \"g\"\ndefault = true"),
+        (
+            "signed",
+            "optional",
+            &format!("choice = \"g\"\n{condition}\ncheck = \"check signed\""),
+        ),
+    ])
+}
+
+#[test]
+fn an_applied_member_that_no_longer_suits_the_machine_is_not_replaced() {
+    for (condition, unsuited) in [
+        (
+            "when_none = [\"uefi\"]",
+            ExcludedReason::RuledOut {
+                detections: vec![Detection::Uefi],
+            },
+        ),
+        (
+            "when = [\"btrfs\"]",
+            ExcludedReason::Undetermined {
+                detections: vec![Detection::Btrfs],
+            },
+        ),
+    ] {
+        let source = signed_with(condition);
+        let absent = fedora().command("check signed", 1, "");
+        assert_eq!(
+            retained_ids(&plan_on(&absent, &source, &[], &[])),
+            ["driver"]
+        );
+
+        let applied = fedora().command("check signed", 0, "");
+        let kept = plan_on(&applied, &source, &[], &[]);
+        assert!(kept.retained.is_empty(), "{condition}");
+        let signed = || "signed".to_owned();
+        assert_eq!(
+            excluded(&kept),
+            [
+                ("driver", ExcludedReason::OtherApplied { applied: signed() }),
+                ("signed", unsuited),
+            ]
+        );
+        assert_eq!(kept.warnings, [Warning::AppliedKept { id: signed() }]);
+
+        // The user can still ask for the other one.
+        let changed = plan_on(&applied, &source, &["driver"], &[]);
+        assert_eq!(retained_ids(&changed), ["driver"]);
+        let incompatible = Warning::AppliedIncompatible {
+            applied: signed(),
+            with: vec!["driver".into()],
+        };
+        assert_eq!(changed.warnings, [incompatible]);
+        // Refusing the applied one does not replace it either.
+        let refused = plan_on(&applied, &source, &[], &["signed"]);
+        assert!(refused.retained.is_empty());
+        assert_eq!(refused.warnings, [Warning::AppliedRefused { id: signed() }]);
+    }
+}
+
+#[test]
+fn an_applied_member_made_for_absent_hardware_is_replaced_and_reported() {
+    for condition in [
+        "when = [\"gpu-amd\"]",
+        "when_any = [\"gpu-amd\", \"gpu-intel-recent\"]\nwhen_none = [\"uefi\"]",
+    ] {
+        let source = signed_with(condition);
+        let machine = fedora().pci(&[]).command("check signed", 0, "");
+        let plan = plan_on(&machine, &source, &[], &[]);
+        assert_eq!(retained_ids(&plan), ["driver"]);
+        let incompatible = Warning::AppliedIncompatible {
+            applied: "signed".into(),
+            with: vec!["driver".into()],
+        };
+        assert_eq!(plan.warnings, [incompatible]);
+    }
+}
+
+#[test]
+fn an_applied_member_that_a_choice_excludes_is_not_replaced() {
+    let source = catalogue(&[
+        (
+            "driver",
+            "optional",
+            "choice = \"g\"\nconflicts = [\"entry\"]\ncheck = \"check driver\"",
+        ),
+        ("signed", "optional", "choice = \"g\"\ndefault = true"),
+        ("entry", "optional", "conflicts = [\"driver\"]"),
+    ]);
+    let machine = fedora().command("check driver", 0, "");
+    let plan = plan_on(&machine, &source, &["entry"], &[]);
+    assert_eq!(retained_ids(&plan), ["entry"]);
+    let applied = || "driver".to_owned();
+    let with = vec!["entry".to_owned()];
+    assert_eq!(
+        excluded(&plan),
+        [
+            (
+                "driver",
+                ExcludedReason::Incompatible { with: with.clone() }
+            ),
+            (
+                "signed",
+                ExcludedReason::OtherApplied { applied: applied() }
+            ),
+        ]
+    );
+    let applied = applied();
+    assert_eq!(
+        plan.warnings,
+        [Warning::AppliedIncompatible { applied, with }]
+    );
+}
+
+/// All the reasons of an exclusion, the main one first.
+fn all_reasons(plan: &Plan, id: &str) -> Vec<ExcludedReason> {
+    let mut excluded = plan.excluded.iter();
+    let excluded = excluded.find(|e| e.modification.id == id).unwrap();
+    let mut reasons = vec![excluded.reason.clone()];
+    reasons.extend(excluded.other_reasons.clone());
+    reasons
+}
+
+#[test]
+fn names_every_reason_of_an_exclusion() {
+    let source = catalogue(&[
+        ("key", "auto", "on_demand = true"),
+        ("extra", "optional", ""),
+        ("driver", "auto", "conflicts = [\"entry\"]"),
+        (
+            "entry",
+            "optional",
+            "default = true\nwhen = [\"gpu-amd\", \"btrfs\"]\nwhen_none = [\"uefi\"]\nrequires = [\"extra\", \"key\"]\nrequires_any = [\"extra\"]\nconflicts = [\"driver\"]",
+        ),
+    ]);
+    let machine = fedora().pci(&[]);
+    let expected = |refused: bool| {
+        let detected = vec![
+            ExcludedReason::NotDetected {
+                detections: vec![Detection::GpuAmd],
+            },
+            ExcludedReason::RuledOut {
+                detections: vec![Detection::Uefi],
+            },
+            ExcludedReason::Undetermined {
+                detections: vec![Detection::Btrfs],
+            },
+        ];
+        let settled = vec![
+            ExcludedReason::Incompatible {
+                with: vec!["driver".into()],
+            },
+            // The key would come with it: it does not keep it out.
+            ExcludedReason::MissingPrerequisites {
+                missing: vec!["extra".into()],
+            },
+            ExcludedReason::NoAlternativePrerequisite {
+                candidates: vec!["extra".into()],
+            },
+        ];
+        let refusal = Vec::from_iter(refused.then_some(ExcludedReason::Refused));
+        [detected, refusal, settled].concat()
+    };
+    let plan = plan_on(&machine, &source, &[], &[]);
+    assert_eq!(all_reasons(&plan, "entry"), expected(false));
+    let plan = plan_on(&machine, &source, &[], &["entry"]);
+    assert_eq!(all_reasons(&plan, "entry"), expected(true));
+}
+
+#[test]
+fn names_a_prerequisite_only_if_it_would_not_come() {
+    let source = catalogue(&[
+        KEY,
+        ("base", "optional", ""),
+        ("extra", "optional", "requires = [\"key\", \"base\"]"),
+    ]);
+    // Adding it would bring all it needs, unless the user refused a part of it.
+    let first = plan(&source, &[], &[]);
+    assert_eq!(all_reasons(&first, "extra"), [ExcludedReason::NotSelected]);
+    let refused = plan(&source, &[], &["key"]);
+    let missing = vec!["key".into()];
+    assert_eq!(
+        all_reasons(&refused, "extra"),
+        [
+            ExcludedReason::NotSelected,
+            ExcludedReason::MissingPrerequisites { missing },
+        ]
+    );
+}
+
+#[test]
+fn an_exclusion_always_has_a_reason() {
+    // Each prerequisite could come, but not both.
+    let source = catalogue(&[
+        ("key", "auto", "on_demand = true\nconflicts = [\"mok\"]"),
+        ("mok", "auto", "on_demand = true\nconflicts = [\"key\"]"),
+        ("signing", "auto", "requires = [\"key\", \"mok\"]"),
+    ]);
+    let missing = vec!["key".into(), "mok".into()];
+    assert_eq!(
+        excluded(&plan(&source, &[], &[])),
+        [("signing", ExcludedReason::MissingPrerequisites { missing })]
+    );
+}

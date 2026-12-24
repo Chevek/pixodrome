@@ -195,6 +195,49 @@ fn checks_every_relevant_modification_and_no_other() {
 }
 
 #[test]
+fn checks_an_unsuited_modification_that_excludes_a_suited_one() {
+    // The kernel was applied before `uefi` ruled it out, as after a change of
+    // the firmware settings. The machine has no AMD card.
+    let source = [
+        modification("signed", "choice = \"g\"\nconflicts = [\"kernel\"]"),
+        modification(
+            "kernel",
+            "when_none = [\"uefi\"]\nconflicts = [\"signed\"]\ncheck = 'rpm -q kernel'",
+        ),
+        modification(
+            "other-card",
+            "choice = \"g\"\nwhen = [\"gpu-amd\"]\ncheck = 'rpm -q other-card'",
+        ),
+        // They exclude nothing that suits the machine: not checked.
+        modification(
+            "far",
+            "when_none = [\"uefi\"]\nconflicts = [\"farther\"]\ncheck = 'rpm -q far'",
+        ),
+        modification(
+            "farther",
+            "when_none = [\"uefi\"]\nconflicts = [\"far\"]\ncheck = 'rpm -q farther'",
+        ),
+    ]
+    .concat();
+    let machine =
+        fedora()
+            .pci(&[])
+            .command("rpm -q kernel", 0, "")
+            .command("rpm -q other-card", 1, "");
+    let expected = [
+        ("signed", Some(State::ToDo)),
+        ("kernel", Some(State::Done)),
+        ("other-card", Some(State::ToDo)),
+        ("far", None),
+        ("farther", None),
+    ];
+    assert_eq!(
+        states(&source, &machine),
+        expected.map(|(id, state)| (id.to_owned(), state))
+    );
+}
+
+#[test]
 #[should_panic(expected = "unexpected command rpm -q steam")]
 fn the_fake_machine_fails_on_an_undescribed_command() {
     state(CHECK, &fedora());

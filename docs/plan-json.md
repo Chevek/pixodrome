@@ -25,8 +25,9 @@ Une ligne de commande mal écrite reste en texte sur la sortie d'erreur, avec le
 
 Une modification reprend les champs du catalogue (`id`, `mode`, `title`, `windows`, `notice`, `guided`, `requires`, `commands` en root, `user_commands` dans la session…), avec en plus :
 
-- `reason` : pourquoi elle est retenue ou écartée ;
-- `state` : son état, `null` si elle ne convient pas à la machine ;
+- `reason` : pourquoi elle est retenue ou écartée ; pour une modification écartée, la raison principale ;
+- `other_reasons`, écartée seulement : toutes les autres raisons, avec les mêmes codes. Liste souvent vide. À montrer aussi : corriger la première ne suffirait pas ;
+- `state` : son état. `null` si elle ne convient pas à la machine et n'exclut aucune modification qui lui convient : elle n'est alors pas vérifiée ;
 - `to_run` : si ses commandes seraient exécutées. Une modification déjà faite garde ses commandes, mais `to_run` vaut `false`.
 
 ## Codes
@@ -35,9 +36,9 @@ Chaque code est dans `code`, avec ses paramètres à côté.
 
 | Où | Codes |
 |---|---|
-| `warnings` | `nvidia-too-old` ; `nvidia-free-driver` ; `applied-incompatible` (`applied`, `with`) ; `applied-refused` (`id`) |
+| `warnings` | `nvidia-too-old` ; `nvidia-two-series` : deux cartes de séries différentes, un seul pilote possible ; `nvidia-free-driver` ; `applied-incompatible` (`applied`, `with`) ; `applied-kept` (`id`) : appliquée, impossible à retenir, et laissée en place ; `applied-refused` (`id`) |
 | `reason`, retenue | `essential` ; `useful-to-everyone` ; `selected-by-default` ; `already-applied` ; `preferred-with` (`detections`) ; `first-of-group` ; `chosen` ; `required-by` (`choice`) ; `needed-by` (`modifications`) ; `made-for-desktop` (`desktop`) ; `detected` (`detections`) |
-| `reason`, écartée | `other-desktop` (`desktops`) ; `not-detected`, `none-detected`, `ruled-out`, `undetermined` (`detections`) ; `not-selected` ; `not-required` ; `refused` ; `other-choice` (`retained`) ; `no-substitute` (`preselected`) ; `incompatible` (`with`) ; `missing-prerequisites` (`missing`) ; `no-alternative-prerequisite` (`candidates`) |
+| `reason` et `other_reasons`, écartée | `other-desktop` (`desktops`) ; `not-detected`, `none-detected`, `ruled-out`, `undetermined` (`detections`) ; `not-selected` ; `not-required` ; `refused` ; `other-choice` (`retained`) ; `no-substitute` (`preselected`) ; `other-applied` (`applied`) : une autre du groupe est en place, seul l'utilisateur peut la remplacer ; `incompatible` (`with`) ; `missing-prerequisites` (`missing`) ; `no-alternative-prerequisite` (`candidates`) |
 | `state` | `to-do` ; `done` ; `update-available` ; `undetermined` (`reason`) |
 | `state.reason` | `not-checked` ; `needs-root` ; `missing-tool` (`tool`) ; `timed-out` ; `network-unavailable`, `update-unknown` : appliquée, mais sans savoir si une mise à jour existe ; `check-not-run` : la vérification n'a pas pu s'exécuter |
 | `errors`, machine | `not-fedora`, `unsupported-version` (`found`, `supported`) ; `fedora-atomic` ; `unsupported-desktop` (`found`) ; `no-desktop` ; `unreadable` (`path`) |

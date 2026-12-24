@@ -160,7 +160,8 @@ fn an_addition_that_the_machine_cannot_receive_stays_excluded() {
     assert!(plan.retained.is_empty());
     let reasons = excluded(&plan);
     assert!(matches!(reasons[1].1, ExcludedReason::RuledOut { .. }));
-    let missing = vec!["base".into(), "absent".into()];
+    // The other prerequisite would come: it does not keep it out.
+    let missing = vec!["absent".into()];
     assert_eq!(
         reasons[2].1,
         ExcludedReason::MissingPrerequisites { missing }

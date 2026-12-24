@@ -1,7 +1,9 @@
 //! Which modifications are retained together: the choices of the user, what they
 //! need, then what comes by itself.
 
-use crate::suitability::unsuited_reason;
+use crate::suitability::{
+    exclude_each_other, may_have_its_hardware, same_group, suits, unsuited_reasons,
+};
 use crate::{
     Analysis, Answer, Catalogue, ChoiceError, Choices, Detection, ExcludedReason, Mode,
     Modification, State, UndeterminedReason, Warning,
@@ -45,12 +47,8 @@ impl<'a> Selection<'a> {
         &'s self,
         modification: &'s Modification,
     ) -> impl Iterator<Item = &'s Selected<'a>> {
-        // A loaded catalogue declares each conflict on both sides.
         let selected = self.0.iter();
-        selected.filter(|s| {
-            modification.conflicts.contains(&s.modification.id)
-                || same_group(modification, s.modification)
-        })
+        selected.filter(|selected| exclude_each_other(modification, selected.modification))
     }
 }
 
@@ -77,7 +75,7 @@ impl<'a, 'i> Resolution<'a, 'i> {
             essentials: Selection::default(),
             possible: Selection::default(),
         };
-        let suits = |m: &Modification| unsuited_reason(m, analysis).is_none();
+        let suits = |m: &Modification| suits(m, analysis);
         resolution.essentials = resolution.grow(Selection::default(), |m, selection| {
             m.mode == Mode::Essential && suits(m) && !selection.has_rival_of(m)
         });
@@ -98,7 +96,8 @@ impl<'a, 'i> Resolution<'a, 'i> {
         while let Some(modification) = self.catalogue.modifications.iter().find(|m| {
             !selection.contains(&m.id)
                 && eligible(m, &selection)
-                && unmet_prerequisite(m, self.analysis, &selection).is_none()
+                && m.requires.iter().all(|id| selection.contains(id))
+                && unmet_alternatives(m, self.analysis, &selection).is_none()
         }) {
             selection.0.push(Selected {
                 modification,
@@ -245,6 +244,11 @@ impl<'a, 'i> Resolution<'a, 'i> {
                 let preferred = is_preferred(m, self.analysis);
                 (!applied, !preferred, !m.default)
             });
+            // What is applied is never replaced without being asked, even if it
+            // cannot be retained: no other member is then considered.
+            if members.iter().any(|m| self.is_in_place(m)) {
+                members.retain(|m| self.is_in_place(m));
+            }
             // The refusals come second: they never bring another member.
             let first = members
                 .into_iter()
@@ -277,9 +281,7 @@ impl<'a, 'i> Resolution<'a, 'i> {
         modification: &'a Modification,
         refused: &[String],
     ) -> Option<Selection<'a>> {
-        if unsuited_reason(modification, self.analysis).is_some()
-            || refused.contains(&modification.id)
-        {
+        if !suits(modification, self.analysis) || refused.contains(&modification.id) {
             return None;
         }
         let select_prerequisite = |selection: &Selection<'a>, id: &String| {
@@ -314,9 +316,21 @@ impl<'a, 'i> Resolution<'a, 'i> {
         Some(extended)
     }
 
+    /// Whether it is applied, and not for hardware that is gone.
+    fn is_in_place(&self, modification: &Modification) -> bool {
+        is_applied(&self.analysis.state(modification))
+            && may_have_its_hardware(modification, self.analysis)
+    }
+
     pub(crate) fn warnings(&self, selection: &Selection<'a>) -> Vec<Warning> {
-        let too_old = self.analysis.detection(Detection::GpuNvidiaTooOld) == Answer::Yes;
-        let mut warnings = Vec::from_iter(too_old.then_some(Warning::NvidiaTooOld));
+        let detected = |detection| self.analysis.detection(detection) == Answer::Yes;
+        let mut warnings = Vec::new();
+        if detected(Detection::GpuNvidiaTooOld) {
+            warnings.push(Warning::NvidiaTooOld);
+        }
+        if detected(Detection::GpuNvidiaCurrent) && detected(Detection::GpuNvidia580xx) {
+            warnings.push(Warning::NvidiaTwoSeries);
+        }
         if self.leaves_nvidia_free(selection) {
             warnings.push(Warning::NvidiaFreeDriver);
         }
@@ -325,12 +339,15 @@ impl<'a, 'i> Resolution<'a, 'i> {
             .filter(|m| !selection.contains(&m.id) && is_applied(&self.analysis.state(m)))
         {
             let id = &left_out.id;
+            let refused = self.choices.refused.contains(id);
             let with = selection.rival_ids(left_out);
             if !with.is_empty() {
                 let applied = id.clone();
                 warnings.push(Warning::AppliedIncompatible { applied, with });
+            } else if !refused && left_out.choice.is_some() && self.is_in_place(left_out) {
+                warnings.push(Warning::AppliedKept { id: id.clone() });
             }
-            if self.choices.refused.contains(id) {
+            if refused {
                 warnings.push(Warning::AppliedRefused { id: id.clone() });
             }
         }
@@ -339,12 +356,12 @@ impl<'a, 'i> Resolution<'a, 'i> {
 
     fn leaves_nvidia_free(&self, selection: &Selection<'a>) -> bool {
         let modifications = self.catalogue.modifications.iter();
-        let mut drivers = modifications
-            .filter(|m| m.choice.as_deref() == Some(NVIDIA_DRIVERS))
-            .filter(|m| unsuited_reason(m, self.analysis).is_none())
-            .peekable();
-        drivers.peek().is_some()
-            && drivers.all(|m| !selection.contains(&m.id) && !is_applied(&self.analysis.state(m)))
+        let drivers = modifications.filter(|m| m.choice.as_deref() == Some(NVIDIA_DRIVERS));
+        let drivers = Vec::from_iter(drivers);
+        drivers.iter().any(|m| suits(m, self.analysis))
+            && !drivers
+                .iter()
+                .any(|m| selection.contains(&m.id) || is_applied(&self.analysis.state(m)))
     }
 
     /// The selected modifications that need this one.
@@ -364,53 +381,123 @@ impl<'a, 'i> Resolution<'a, 'i> {
             .collect()
     }
 
-    /// Why a modification is not in the final selection. Nothing for one that
-    /// is applied on demand, unless the user spoke of it.
-    pub(crate) fn excluded_reason(
+    /// All that keeps a modification out of the final selection, the main reason
+    /// first. Empty for one that is applied on demand, unless the user spoke of
+    /// it.
+    pub(crate) fn excluded_reasons(
+        &self,
+        modification: &Modification,
+        selection: &Selection<'a>,
+        given_up: &[&Modification],
+    ) -> Vec<ExcludedReason> {
+        let added = self.choices.added.contains(&modification.id);
+        let refused = self.choices.refused.contains(&modification.id);
+        if modification.on_demand && !added && !refused {
+            return Vec::new();
+        }
+        let mut reasons = unsuited_reasons(modification, self.analysis);
+        let suited = reasons.is_empty();
+        if refused {
+            reasons.push(ExcludedReason::Refused);
+        }
+        let rivals = selection.rivals(modification).map(|s| s.modification);
+        let (same_group, incompatible): (Vec<_>, Vec<_>) =
+            rivals.partition(|rival| same_group(modification, rival));
+        if let Some(retained) = same_group.first() {
+            reasons.push(ExcludedReason::OtherChoice {
+                retained: retained.id.clone(),
+            });
+        } else if suited {
+            reasons.extend(self.vacancy_reason(modification, selection, given_up));
+        }
+        let selected_at_first = is_preselected(modification) || modification.choice.is_some();
+        let on_request = added || !selected_at_first;
+        if !selected_at_first && !added && !refused {
+            reasons.push(ExcludedReason::NotSelected);
+        }
+        if !incompatible.is_empty() {
+            reasons.push(ExcludedReason::Incompatible {
+                with: incompatible.iter().map(|m| m.id.clone()).collect(),
+            });
+        }
+        let available = |id: &str| self.is_available(id, selection, on_request);
+        reasons.extend(self.unmet_prerequisites(modification, &available));
+        if reasons.is_empty() && modification.on_demand {
+            reasons.push(ExcludedReason::NotRequired);
+        }
+        if reasons.is_empty() {
+            // Each prerequisite could come, but not all of them together.
+            reasons = self.unmet_prerequisites(modification, &|id| selection.contains(id));
+        }
+        reasons
+    }
+
+    /// Why a group stays empty although this member of it suits the machine.
+    fn vacancy_reason(
         &self,
         modification: &Modification,
         selection: &Selection<'a>,
         given_up: &[&Modification],
     ) -> Option<ExcludedReason> {
-        let id = &modification.id;
-        let mentioned = self.choices.added.contains(id) || self.choices.refused.contains(id);
-        if modification.on_demand && !mentioned {
+        // What the user added comes first: it would also keep this one out.
+        let mut rivals = selection.rivals(modification);
+        if rivals.any(|rival| rival.choice.is_some()) {
             return None;
         }
-        if let Some(reason) = unsuited_reason(modification, self.analysis) {
-            return Some(reason);
-        }
-        if self.choices.refused.contains(&modification.id) {
-            return Some(ExcludedReason::Refused);
-        }
-        let mut rivals = selection.rivals(modification).map(|s| s.modification);
-        if let Some(retained) = rivals.find(|rival| same_group(modification, rival)) {
-            return Some(ExcludedReason::OtherChoice {
-                retained: retained.id.clone(),
-            });
-        }
-        // What the user added comes first: it would also keep this one out.
-        let blocked = |rival: &Selected| rival.choice.is_some();
-        if let Some(first) = given_up.iter().find(|m| same_group(m, modification))
-            && !selection.rivals(modification).any(blocked)
-        {
+        if let Some(first) = given_up.iter().find(|m| same_group(m, modification)) {
             return Some(ExcludedReason::NoSubstitute {
                 preselected: first.id.clone(),
             });
         }
-        if !is_preselected(modification)
-            && modification.choice.is_none()
-            && !self.choices.added.contains(&modification.id)
-        {
-            return Some(ExcludedReason::NotSelected);
+        let mut others = self.catalogue.modifications.iter();
+        let applied = others.find(|m| same_group(m, modification) && self.is_in_place(m))?;
+        // Two applied members keep each other out for their own reasons.
+        (!self.is_in_place(modification)).then(|| ExcludedReason::OtherApplied {
+            applied: applied.id.clone(),
+        })
+    }
+
+    /// The prerequisites that are not available.
+    fn unmet_prerequisites(
+        &self,
+        modification: &Modification,
+        available: &dyn Fn(&str) -> bool,
+    ) -> Vec<ExcludedReason> {
+        let unavailable = |id: &&String| !available(id);
+        let mut reasons = Vec::new();
+        let missing: Vec<_> = modification.requires.iter().filter(unavailable).collect();
+        if !missing.is_empty() {
+            reasons.push(ExcludedReason::MissingPrerequisites {
+                missing: missing.into_iter().cloned().collect(),
+            });
         }
-        let with = selection.rival_ids(modification);
-        if !with.is_empty() {
-            return Some(ExcludedReason::Incompatible { with });
+        for candidates in alternatives(modification, self.analysis) {
+            if !candidates.is_empty() && candidates.iter().all(|id| unavailable(&id)) {
+                reasons.push(ExcludedReason::NoAlternativePrerequisite {
+                    candidates: candidates.to_vec(),
+                });
+            }
         }
-        unmet_prerequisite(modification, self.analysis, selection).or(modification
-            .on_demand
-            .then_some(ExcludedReason::NotRequired))
+        reasons
+    }
+
+    /// Whether a prerequisite is selected, or would come with what needs it,
+    /// retained by itself or on request.
+    fn is_available(&self, id: &str, selection: &Selection<'a>, on_request: bool) -> bool {
+        if selection.contains(id) {
+            return true;
+        }
+        self.possible(id).is_some_and(|prerequisite| {
+            let automatic = is_preselected(prerequisite) && prerequisite.choice.is_none();
+            (automatic || on_request)
+                && !self.choices.refused.contains(&prerequisite.id)
+                && !selection.has_rival_of(prerequisite)
+                && self
+                    .unmet_prerequisites(prerequisite, &|id| {
+                        self.is_available(id, selection, on_request)
+                    })
+                    .is_empty()
+        })
     }
 }
 
@@ -437,33 +524,6 @@ pub(crate) fn is_preferred(modification: &Modification, analysis: &Analysis) -> 
     let mut detections = modification.default_when.iter();
     !modification.default_when.is_empty()
         && detections.all(|detection| analysis.detection(*detection) == Answer::Yes)
-}
-
-/// Whether they are two exclusive choices.
-fn same_group(one: &Modification, other: &Modification) -> bool {
-    one.choice.is_some() && one.choice == other.choice && one.id != other.id
-}
-
-/// What prevents the modification from coming after those already retained.
-fn unmet_prerequisite(
-    modification: &Modification,
-    analysis: &Analysis,
-    selection: &Selection<'_>,
-) -> Option<ExcludedReason> {
-    let is_retained = |id: &String| selection.contains(id);
-    let missing: Vec<_> = modification
-        .requires
-        .iter()
-        .filter(|id| !is_retained(id))
-        .cloned()
-        .collect();
-    if !missing.is_empty() {
-        return Some(ExcludedReason::MissingPrerequisites { missing });
-    }
-    let candidates = unmet_alternatives(modification, analysis, selection)?;
-    Some(ExcludedReason::NoAlternativePrerequisite {
-        candidates: candidates.to_vec(),
-    })
 }
 
 /// The groups of prerequisites of which one is enough on this machine.

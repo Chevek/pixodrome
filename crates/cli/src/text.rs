@@ -5,8 +5,9 @@ use std::io::{self, Write};
 use crate::Failure;
 
 use pixodrome_engine::{
-    Analysis, Answer, ChoiceError, Desktop, Detection, ExcludedReason, Mode, Modification, Plan,
-    Refusal, RetainedReason, SUPPORTED_FEDORA, State, UndeterminedReason, Warning,
+    Analysis, Answer, ChoiceError, Desktop, Detection, Excluded, ExcludedReason, Mode,
+    Modification, Plan, Refusal, Retained, RetainedReason, SUPPORTED_FEDORA, State,
+    UndeterminedReason, Warning,
 };
 
 pub fn write_plan(
@@ -37,36 +38,23 @@ pub fn write_plan(
 
     let (to_apply, done): (Vec<_>, Vec<_>) =
         plan.retained.iter().partition(|retained| retained.to_run());
-    let why = |reason| format!("Why: {}", retained_reason(reason));
     if !done.is_empty() {
         let count = done.len();
         writeln!(output, "\nAlready done, nothing to run ({count}):")?;
     }
     for retained in done {
-        let (why, state) = (why(&retained.reason), Some(&retained.state));
-        write_modification(output, "- ", retained.modification, &why, state, commands)?;
+        Entry::retained("- ".into(), retained, commands).write(output)?;
     }
 
     let count = to_apply.len();
     writeln!(output, "\nWould be applied, in this order ({count}):")?;
     for (index, retained) in to_apply.into_iter().enumerate() {
-        let (why, state) = (why(&retained.reason), Some(&retained.state));
-        let bullet = format!("{}.", index + 1);
-        write_modification(
-            output,
-            &bullet,
-            retained.modification,
-            &why,
-            state,
-            commands,
-        )?;
+        Entry::retained(format!("{}.", index + 1), retained, commands).write(output)?;
     }
 
     writeln!(output, "\nWould not be applied ({}):", plan.excluded.len())?;
     for excluded in &plan.excluded {
-        let why = format!("Why not: {}", excluded_reason(&excluded.reason));
-        let state = excluded.state.as_ref();
-        write_modification(output, "- ", excluded.modification, &why, state, commands)?;
+        Entry::excluded(excluded, commands).write(output)?;
     }
 
     if !commands {
@@ -75,53 +63,88 @@ pub fn write_plan(
     Ok(())
 }
 
-fn write_modification(
-    output: &mut dyn Write,
-    bullet: &str,
-    modification: &Modification,
-    why: &str,
-    state: Option<&State>,
+/// How the plan shows a modification, retained or not.
+struct Entry<'a> {
+    bullet: String,
+    modification: &'a Modification,
+    why: String,
+    /// The other reasons, if it has several.
+    also: Vec<String>,
+    /// Absent if it was not checked.
+    state: Option<&'a State>,
+    /// Whether to show the commands.
     commands: bool,
-) -> io::Result<()> {
-    writeln!(output, "\n{bullet} {}", modification.title)?;
-    writeln!(
-        output,
-        "   {}, {}",
-        modification.id,
-        mode(modification.mode)
-    )?;
-    writeln!(output, "   On Windows: {}", modification.windows)?;
-    writeln!(output, "   {why}")?;
-    if let Some(state) = state {
-        writeln!(output, "   State: {}", state_text(state))?;
-    }
-    if !modification.requires.is_empty() {
-        writeln!(output, "   After: {}", modification.requires.join(", "))?;
-    }
-    if !modification.requires_any.is_empty() {
-        let candidates = modification.requires_any.join(", ");
-        writeln!(output, "   After one of: {candidates}")?;
-    }
-    if !modification.requires_if_secure_boot.is_empty() {
-        let candidates = modification.requires_if_secure_boot.join(", ");
-        writeln!(output, "   With Secure Boot, after one of: {candidates}")?;
-    }
-    if let Some(notice) = &modification.notice {
-        writeln!(output, "   Warning: {notice}")?;
-    }
-    if modification.guided {
-        writeln!(
-            output,
-            "   Guided step: this one will need an action from you"
-        )?;
-    }
-    if commands && state != Some(&State::Done) {
-        write_commands(output, "as root", &modification.commands)?;
-        if let Some(user_commands) = &modification.user_commands {
-            write_commands(output, "in your session", user_commands)?;
+}
+
+impl<'a> Entry<'a> {
+    fn retained(bullet: String, retained: &'a Retained, commands: bool) -> Self {
+        Self {
+            bullet,
+            modification: retained.modification,
+            why: format!("Why: {}", retained_reason(&retained.reason)),
+            also: Vec::new(),
+            state: Some(&retained.state),
+            commands: commands && retained.to_run(),
         }
     }
-    Ok(())
+
+    fn excluded(excluded: &'a Excluded, commands: bool) -> Self {
+        let state = excluded.state.as_ref();
+        Self {
+            bullet: "- ".into(),
+            modification: excluded.modification,
+            why: format!("Why not: {}", excluded_reason(&excluded.reason)),
+            also: excluded.other_reasons.iter().map(excluded_reason).collect(),
+            state,
+            commands: commands && state.is_none_or(State::to_run),
+        }
+    }
+
+    fn write(&self, output: &mut dyn Write) -> io::Result<()> {
+        let modification = self.modification;
+        writeln!(output, "\n{} {}", self.bullet, modification.title)?;
+        writeln!(
+            output,
+            "   {}, {}",
+            modification.id,
+            mode(modification.mode)
+        )?;
+        writeln!(output, "   On Windows: {}", modification.windows)?;
+        writeln!(output, "   {}", self.why)?;
+        for reason in &self.also {
+            writeln!(output, "   Also: {reason}")?;
+        }
+        if let Some(state) = self.state {
+            writeln!(output, "   State: {}", state_text(state))?;
+        }
+        if !modification.requires.is_empty() {
+            writeln!(output, "   After: {}", modification.requires.join(", "))?;
+        }
+        if !modification.requires_any.is_empty() {
+            let candidates = modification.requires_any.join(", ");
+            writeln!(output, "   After one of: {candidates}")?;
+        }
+        if !modification.requires_if_secure_boot.is_empty() {
+            let candidates = modification.requires_if_secure_boot.join(", ");
+            writeln!(output, "   With Secure Boot, after one of: {candidates}")?;
+        }
+        if let Some(notice) = &modification.notice {
+            writeln!(output, "   Warning: {notice}")?;
+        }
+        if modification.guided {
+            writeln!(
+                output,
+                "   Guided step: this one will need an action from you"
+            )?;
+        }
+        if self.commands {
+            write_commands(output, "as root", &modification.commands)?;
+            if let Some(user_commands) = &modification.user_commands {
+                write_commands(output, "in your session", user_commands)?;
+            }
+        }
+        Ok(())
+    }
 }
 
 fn write_commands(output: &mut dyn Write, place: &str, commands: &str) -> io::Result<()> {
@@ -226,6 +249,11 @@ fn warning(warning: &Warning) -> String {
              Pixodrome can install. It keeps its present driver"
                 .into()
         }
+        Warning::NvidiaTwoSeries => {
+            "this machine has NVIDIA graphics cards of two driver series, the current one and \
+             580, and only one driver can be installed. The other card gets none from Pixodrome"
+                .into()
+        }
         Warning::NvidiaFreeDriver => {
             "this plan has no NVIDIA driver. Unless you installed one yourself, the graphics \
              card uses nouveau, the free driver included in Fedora"
@@ -234,6 +262,10 @@ fn warning(warning: &Warning) -> String {
         Warning::AppliedIncompatible { applied, with } => format!(
             "{applied} is already applied and incompatible with {}, retained below. {NO_UNDO}",
             with.join(", ")
+        ),
+        Warning::AppliedKept { id } => format!(
+            "{id} is already applied, but this plan cannot retain it: see why below. It stays on \
+             the system, and nothing replaces it unless you add another one of its group"
         ),
         Warning::AppliedRefused { id } => {
             format!("you refused {id}, which is already applied. {NO_UNDO}")
@@ -304,14 +336,17 @@ fn excluded_reason(reason: &ExcludedReason) -> String {
         ExcludedReason::NoSubstitute { preselected } => format!(
             "it could replace {preselected}, which your refusal leaves out, but only if you add it"
         ),
+        ExcludedReason::OtherApplied { applied } => {
+            format!("it could replace {applied}, which is already applied, but only if you add it")
+        }
         ExcludedReason::Incompatible { with } => {
             format!("incompatible with {}, retained above", with.join(", "))
         }
         ExcludedReason::MissingPrerequisites { missing } => {
-            format!("it needs {}, not applied", missing.join(", "))
+            format!("it needs {}, not retained", missing.join(", "))
         }
         ExcludedReason::NoAlternativePrerequisite { candidates } => {
-            format!("it needs one of {}, none applied", candidates.join(", "))
+            format!("it needs one of {}, none retained", candidates.join(", "))
         }
     }
 }

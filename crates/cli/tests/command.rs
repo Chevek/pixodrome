@@ -414,6 +414,56 @@ fn explains_exclusive_choices_and_what_cannot_be_undone() {
 }
 
 #[test]
+fn explains_every_reason_and_an_applied_member_that_stays() {
+    let modification = |id: &str, fields: &str| {
+        format!(
+            "[[modification]]\nid = \"{id}\"\ntitle = \"\"\nwindows = \"\"\ncommands = \"install {id}\"\n{fields}\n"
+        )
+    };
+    let optional = "mode = \"optional\"\ndefault = false";
+    let catalogue = [
+        "format = 1\n".to_owned(),
+        modification("extra", optional),
+        modification("fast", &format!("{optional}\nchoice = \"g\"")),
+        modification(
+            "signed",
+            &format!("{optional}\nchoice = \"g\"\nwhen_none = [\"uefi\"]\ncheck = \"check signed\""),
+        ),
+        modification(
+            "entry",
+            "mode = \"auto\"\nwhen = [\"gpu-amd\"]\nrequires = [\"extra\"]\nrequires_any = [\"extra\"]",
+        ),
+    ]
+    .concat();
+    let machine = FakeMachine::fedora("45", "GNOME")
+        .file(INSTALLED, &catalogue)
+        .pci(&[
+            ("0x10de", "0x2b85", "0x030000"),
+            ("0x10de", "0x1b81", "0x030000"),
+        ])
+        .command("check signed", 0, "");
+
+    let (_, output, _) = command(&["plan", "--commands"], &machine);
+
+    for text in [
+        "\nWarning: this machine has NVIDIA graphics cards of two driver series, the current one \
+         and 580, and only one driver can be installed. The other card gets none from Pixodrome.\n",
+        "\nWarning: signed is already applied, but this plan cannot retain it: see why below. It \
+         stays on the system, and nothing replaces it unless you add another one of its group.\n",
+        "   Why not: it could replace signed, which is already applied, but only if you add it\n",
+        "   Why not: not suited to a machine with: UEFI firmware\n   State: already done\n",
+        "   Why not: not found on this machine: AMD graphics card\n   \
+         Also: it needs extra, not retained\n   \
+         Also: it needs one of extra, none retained\n",
+        "       install entry\n",
+    ] {
+        assert!(output.contains(text), "{text}\n{output}");
+    }
+    // Nothing to run for what is already done, retained or not.
+    assert!(!output.contains("install signed"), "{output}");
+}
+
+#[test]
 fn explains_the_choices_that_it_cannot_follow() {
     for (choices, code, explanation) in [
         (

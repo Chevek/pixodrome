@@ -4,13 +4,17 @@ EAC v2 exige un module NVIDIA signé par une clé reconnue. Universal Blue en pu
 
 Refuser le pilote présélectionné, ou la clé dont il a besoin, n'en retient aucun : l'autre ne vient jamais sans être demandé. La carte utilise alors nouveau, le pilote libre de Fedora, avec NVK pour Vulkan ; le plan le dit. Nova, son futur remplaçant, est désactivé dans les noyaux 7.3 de Fedora 45 (constaté le 24/12/2026).
 
+Un pilote déjà appliqué n'est jamais remplacé sans demande, même s'il ne convient plus : clé MOK inconnue apparue depuis, détection sans réponse, incompatibilité avec un choix. Le plan n'en retient alors aucun, dit que ce pilote reste en place, et l'utilisateur peut ajouter l'autre. Seule exception : un pilote prévu pour une carte absente n'empêche pas de retenir le bon, et le plan signale l'incompatibilité.
+
+Avec deux cartes de séries différentes (actuelle et 580), un seul pilote est possible : le plan avertit que l'autre carte n'en reçoit pas.
+
 ## Considered Options
 
 - **RPM Fusion ou Terra seuls** : le module est signé localement, donc refusé par EAC v2.
 - **Les deux pilotes ensemble** : ils partagent les mêmes paquets, et chaque décalage de version casserait l'affichage.
 - **Dépendre de NV Guardian** : limité à KDE et à Fedora 45, projet très récent.
-
 - **Passer à l'autre pilote quand le premier est refusé** : ce serait changer de pilote sans demande, alors que « Protected Games » verrouille le noyau et fait enregistrer une clé.
+- **Remplacer un pilote appliqué qui ne convient plus** : même objection, et l'écran pourrait être perdu pour une détection passagère.
 
 ## Consequences
 
