@@ -1,0 +1,172 @@
+//! Which graphics cards are found, on simulated machines.
+
+mod fake_machine;
+
+use std::io::ErrorKind;
+
+use fake_machine::FakeMachine;
+use pixodrome_engine::{
+    Answer, Choices, Detection, Warning, analyse, compute_plan, load_catalogue,
+};
+
+type Pci = (&'static str, &'static str, &'static str);
+
+const HOST_BRIDGE: Pci = ("0x1022", "0x14d8", "0x060000");
+// Read on the PC of the maintainer.
+const RADEON_RX_7900: Pci = ("0x1002", "0x744c", "0x030000");
+const RADEON_AUDIO: Pci = ("0x1002", "0xab30", "0x040300");
+const RADEON_BRIDGE: Pci = ("0x1002", "0x1478", "0x060400");
+
+fn machine(devices: &[Pci]) -> FakeMachine {
+    FakeMachine::fedora("45", "GNOME").pci(devices)
+}
+
+/// The answers for AMD, recent Intel, current NVIDIA and NVIDIA 580.
+fn cards(machine: &FakeMachine) -> [Answer; 4] {
+    let analysis = analyse(machine).unwrap();
+    [
+        Detection::GpuAmd,
+        Detection::GpuIntelRecent,
+        Detection::GpuNvidiaCurrent,
+        Detection::GpuNvidia580xx,
+    ]
+    .map(|detection| analysis.detection(detection))
+}
+
+use Answer::{No, Undetermined, Yes};
+
+#[test]
+fn finds_an_amd_card_among_the_other_devices() {
+    let machine = machine(&[HOST_BRIDGE, RADEON_BRIDGE, RADEON_RX_7900, RADEON_AUDIO]);
+    assert_eq!(cards(&machine), [Yes, No, No, No]);
+}
+
+#[test]
+fn does_not_take_another_device_of_the_same_vendor_for_a_card() {
+    let machine = machine(&[HOST_BRIDGE, RADEON_BRIDGE, RADEON_AUDIO]);
+    assert_eq!(cards(&machine), [No; 4]);
+}
+
+const NVIDIA_AUDIO: Pci = ("0x10de", "0x10f0", "0x040300");
+const RTX_5090: Pci = ("0x10de", "0x2b85", "0x030000");
+const GTX_1070: Pci = ("0x10de", "0x1b81", "0x030000");
+const UNLISTED_NVIDIA: Pci = ("0x10de", "0xffff", "0x030000");
+
+#[test]
+fn sorts_the_nvidia_cards_by_driver_series() {
+    for (name, card, expected) in [
+        ("RTX 5090", "0x2b85", [No, No, Yes, No]),
+        ("GTX 1650", "0x1f82", [No, No, Yes, No]),
+        // Listed only with the identifiers of its computer makers.
+        ("T1000 8GB", "0x1ff0", [No, No, Yes, No]),
+        // Pascal, then Maxwell.
+        ("GTX 1070", "0x1b81", [No, No, No, Yes]),
+        ("GT 1030", "0x1d01", [No, No, No, Yes]),
+        ("GTX 970", "0x13c2", [No, No, No, Yes]),
+        ("GTX 750", "0x1381", [No, No, No, Yes]),
+        // Kepler, Fermi and Tesla: series 470, 390 and 340.
+        ("GTX 780", "0x1004", [No; 4]),
+        ("GTX 480", "0x06c0", [No; 4]),
+        ("8800 GT", "0x0611", [No; 4]),
+    ] {
+        let machine = machine(&[HOST_BRIDGE, ("0x10de", card, "0x030000"), NVIDIA_AUDIO]);
+        assert_eq!(cards(&machine), expected, "{name}");
+    }
+}
+
+#[test]
+fn finds_a_card_without_display_output() {
+    // The second card of a laptop is a "3D controller".
+    let machine = machine(&[("0x10de", "0x1c8c", "0x030200")]);
+    assert_eq!(cards(&machine), [No, No, No, Yes]);
+}
+
+#[test]
+fn does_not_guess_the_driver_of_an_unlisted_nvidia_card() {
+    let unlisted = machine(&[HOST_BRIDGE, UNLISTED_NVIDIA]);
+    assert_eq!(cards(&unlisted), [No, No, Undetermined, Undetermined]);
+
+    // What another card proves remains certain.
+    let two = machine(&[GTX_1070, UNLISTED_NVIDIA]);
+    assert_eq!(cards(&two), [No, No, Undetermined, Yes]);
+}
+
+#[test]
+fn finds_all_the_cards_together() {
+    let machine = machine(&[RADEON_RX_7900, RTX_5090, GTX_1070]);
+    assert_eq!(cards(&machine), [Yes, No, Yes, Yes]);
+}
+
+#[test]
+fn keeps_only_the_intel_cards_of_the_media_driver() {
+    for (name, card, expected) in [
+        ("Arc A770", "0x56a0", Yes),
+        ("Iris Xe of Tiger Lake", "0x9a49", Yes),
+        ("UHD Graphics 630 of Coffee Lake", "0x3e92", Yes),
+        ("HD Graphics 5500 of Broadwell", "0x1616", Yes),
+        ("HD Graphics 4600 of Haswell", "0x0412", No),
+        ("HD Graphics 4000 of Ivy Bridge", "0x0166", No),
+    ] {
+        let machine = machine(&[("0x8086", card, "0x030000")]);
+        assert_eq!(cards(&machine), [No, expected, No, No], "{name}");
+    }
+}
+
+#[test]
+fn finds_both_cards_of_a_laptop() {
+    let machine = machine(&[
+        ("0x8086", "0x9a49", "0x030000"),
+        ("0x10de", "0x1f99", "0x030200"),
+    ]);
+    assert_eq!(cards(&machine), [No, Yes, Yes, No]);
+}
+
+#[test]
+fn never_answers_no_for_what_it_cannot_read() {
+    const DEVICE: &str = "/sys/bus/pci/devices/0000:00:00.0";
+    let hide = |card, file: &str| {
+        machine(&[card]).unreadable(&format!("{DEVICE}/{file}"), ErrorKind::PermissionDenied)
+    };
+    let uhd_630 = ("0x8086", "0x3e92", "0x030000");
+    let all = [Undetermined; 4];
+    assert_eq!(cards(&hide(RADEON_RX_7900, "class")), all);
+    assert_eq!(cards(&hide(RADEON_RX_7900, "vendor")), all);
+    let nvidia = [No, No, Undetermined, Undetermined];
+    assert_eq!(cards(&hide(GTX_1070, "device")), nvidia);
+    let intel = [No, Undetermined, No, No];
+    assert_eq!(cards(&hide(uhd_630, "device")), intel);
+
+    let hidden = FakeMachine::fedora("45", "GNOME")
+        .unreadable_dir("/sys/bus/pci/devices", ErrorKind::PermissionDenied);
+    assert_eq!(cards(&hidden), all);
+}
+
+#[test]
+fn warns_about_an_nvidia_card_too_old_for_every_driver() {
+    const GTX_780: Pci = ("0x10de", "0x1004", "0x030000");
+    let source = include_str!("../../../modifications.toml");
+    let catalogue = load_catalogue(source).unwrap();
+    for (cards, expected) in [
+        (&[GTX_780, NVIDIA_AUDIO][..], &[Warning::NvidiaTooOld][..]),
+        (&[RADEON_RX_7900, GTX_780], &[Warning::NvidiaTooOld]),
+        (&[GTX_1070], &[]),
+        (&[UNLISTED_NVIDIA], &[]),
+        (&[RADEON_RX_7900], &[]),
+    ] {
+        let analysis = analyse(&machine(cards)).unwrap();
+        let plan = compute_plan(&catalogue, &analysis, &Choices::default()).unwrap();
+        assert_eq!(plan.warnings, expected, "{cards:?}");
+        if cards.contains(&GTX_780) {
+            let mut ids = plan.retained.iter().map(|r| r.modification.id.as_str());
+            assert!(!ids.any(|id| id.starts_with("nvidia")), "{cards:?}");
+        }
+    }
+}
+
+#[test]
+fn nvidia_with_secure_boot_is_undetermined_when_secure_boot_is() {
+    let analysis = analyse(&machine(&[GTX_1070])).unwrap();
+    assert_eq!(analysis.detection(Detection::SecureBoot), Undetermined);
+    let derived = analysis.detection(Detection::NvidiaWithSecureBoot);
+    assert_eq!(derived, Undetermined);
+}

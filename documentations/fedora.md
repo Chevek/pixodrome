@@ -14,7 +14,8 @@
 ## Documenté
 
 - **NVIDIA** : attendre la compilation du module (jusqu'à 5 min) avant de redémarrer ; `modinfo -F version nvidia` doit répondre.
-- **Séries NVIDIA** : `580xx` pour Maxwell et Pascal. Le guide RPM Fusion est ambigu sur Pascal : trancher avec la liste officielle des puces, par identifiant PCI.
+- **Séries NVIDIA** : `580xx` pour Maxwell, Pascal et Volta. La liste officielle des puces tranche pour Pascal, sur lequel le guide RPM Fusion est ambigu : ses cartes (GTX 10, GT 1030, MX150…) n'y figurent que sous « The 580.xx driver ».
+- **OpenCL pour Intel** : depuis Tiger Lake seulement, selon Intel (version 26.40, celle de Fedora 44) ; les plus anciennes demandent un paquet « legacy1 ». Or `gpu-intel-recent` suit le pilote vidéo, qui commence à Broadwell.
 - **LACT** : COPR `ilyaz/LACT`, puis activer `lactd`.
 
 ## Vérifications sans root
@@ -25,6 +26,29 @@ Constaté le 24 décembre 2026 sur Fedora 45 (GNOME, AMD).
 - `rpm -q --qf '%{vendor}'` distingue le Mesa de Terra (`Terra`) de celui de Fedora (`Fedora Project`).
 - Illisibles sans root : `/boot/loader/entries`, `/etc/pki/akmods/certs` (d'après le paquet `akmods`), les clés de `sbctl` (mode 0400, d'après sa source 0.18). `/boot`, `mokutil --db` et `mokutil --sb-state` sont lisibles.
 - `skopeo inspect` liste toutes les étiquettes de l'image, 6 à 11 s ; avec `--no-tags`, 1 s.
+
+## Listes des cartes graphiques
+
+`crates/engine/src/gpu_ids.rs` contient les identifiants PCI, tirés le 24/12/2026 de :
+
+| Liste | Source | Version |
+|---|---|---|
+| NVIDIA : série actuelle, 580, plus anciennes (470 à 71.86) | [Appendix A du README du pilote](https://download.nvidia.com/XFree86/Linux-x86_64/620.85.02/README/supportedchips.html) | 620.85.02, celle de Terra |
+| Intel : pilote vidéo | [Code du pilote](https://github.com/intel/media-driver/archive/refs/tags/intel-media-26.3.5.tar.gz), appels `RegisterDevice` | 26.3.5, celle des mises à jour de Fedora 44 et 45 |
+
+- La [documentation d'Intel](https://github.com/intel/media-driver/blob/intel-media-26.3.5/README.md#supported-platforms) nomme les plateformes, de Broadwell à Crescent Island, mais pas leurs identifiants : ils viennent du code de la même version. Le code livré par Fedora 45, sans les parties non libres, a les mêmes.
+- Une carte Intel absente de la liste n'est pas prise en charge par ce pilote : la réponse est non. Une carte NVIDIA absente peut être plus récente que la liste : la réponse est indéterminée.
+- Certaines lignes de NVIDIA précisent le fabricant du PC (`1FF0 1028 1612`). Seul le premier nombre compte : aucune puce n'est dans deux séries, et le script s'arrête si cela change.
+
+Pour les régénérer, à chaque nouvelle version livrée par Terra ou Fedora (remplacer les deux numéros), dans un dossier vide :
+
+```bash
+curl -fLO https://download.nvidia.com/XFree86/Linux-x86_64/620.85.02/README/supportedchips.html
+curl -fL https://github.com/intel/media-driver/archive/refs/tags/intel-media-26.3.5.tar.gz | tar xz
+CHEMIN_DU_DÉPÔT/tools/generate-gpu-ids.py supportedchips.html media-driver-intel-media-26.3.5
+```
+
+Puis mettre à jour le tableau ci-dessus. Si les séries de NVIDIA changent, le script s'arrête : le catalogue doit alors changer aussi.
 
 ## À tester
 
@@ -39,4 +63,6 @@ Constaté le 24 décembre 2026 sur Fedora 45 (GNOME, AMD).
 - https://docs.terrapkg.com/usage/installing
 - https://rpmfusion.org/Howto/Multimedia et https://rpmfusion.org/Howto/NVIDIA
 - https://download.nvidia.com/XFree86/Linux-x86_64/620.85.02/README/supportedchips.html
+- https://github.com/intel/media-driver/blob/intel-media-26.3.5/README.md
+- https://github.com/intel/compute-runtime/blob/26.40.40196.17/README.md
 - https://copr.fedorainfracloud.org/coprs/ilyaz/LACT/

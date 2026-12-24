@@ -1,0 +1,242 @@
+//! Which catalogues are refused, and what the refusal names.
+
+use pixodrome_engine::{CatalogueError, Rule, Violation, load_catalogue};
+
+/// A small catalogue: each modification is its identifier, its mode and the
+/// fields that matter to the test.
+fn catalogue(modifications: &[(&str, &str, &str)]) -> String {
+    let mut source = String::from("format = 1\n");
+    for (id, mode, fields) in modifications {
+        source.push_str(&format!(
+            "[[modification]]\nid = \"{id}\"\nmode = \"{mode}\"\ntitle = \"\"\nwindows = \"\"\ncommands = \"\"\n{fields}\n"
+        ));
+    }
+    source
+}
+
+/// The modification and the rule of each violation.
+fn violations(source: &str) -> Vec<(Option<String>, Rule)> {
+    match load_catalogue(source) {
+        Ok(_) => Vec::new(),
+        Err(CatalogueError::Invalid(violations)) => violations
+            .into_iter()
+            .map(|Violation { modification, rule }| (modification, rule))
+            .collect(),
+        Err(error) => panic!("{error}"),
+    }
+}
+
+fn of(id: &str, rule: Rule) -> (Option<String>, Rule) {
+    (Some(id.into()), rule)
+}
+
+#[test]
+fn refuses_unknown_fields() {
+    let source = catalogue(&[("driver", "auto", "when_non = [\"secure-boot\"]")]);
+    let field = "when_non".into();
+    assert_eq!(
+        violations(&source),
+        [of("driver", Rule::UnknownField { field })]
+    );
+
+    let source = format!("version = 2\n{}", catalogue(&[]));
+    let field = "version".into();
+    assert!(violations(&source).contains(&(None, Rule::UnknownField { field })));
+}
+
+#[test]
+fn refuses_unknown_modes_desktops_and_detections() {
+    for (mode, fields, field, value) in [
+        ("automatic", "", "mode", "automatic"),
+        (
+            "auto",
+            "desktops = [\"gnome\", \"xfce\"]",
+            "desktops",
+            "xfce",
+        ),
+        (
+            "auto",
+            "when = [\"gpu-amd\", \"gpu-amdd\"]",
+            "when",
+            "gpu-amdd",
+        ),
+        ("auto", "when_any = [\"tpm\"]", "when_any", "tpm"),
+        ("auto", "when_none = [\"mok\"]", "when_none", "mok"),
+        (
+            "auto",
+            "choice = \"driver\"\ndefault_when = [\"secureboot\"]",
+            "default_when",
+            "secureboot",
+        ),
+    ] {
+        let found = violations(&catalogue(&[("some", mode, fields)]));
+        let [
+            (
+                Some(id),
+                Rule::InvalidValue {
+                    field: found,
+                    message,
+                },
+            ),
+        ] = &found[..]
+        else {
+            panic!("{field}: {found:?}");
+        };
+        assert_eq!((id.as_str(), found.as_str()), ("some", field));
+        assert!(message.contains(&format!("`{value}`")), "{message}");
+    }
+}
+
+#[test]
+fn refuses_missing_fields() {
+    let source = "format = 1\n[[modification]]\nid = \"some\"\nmode = \"auto\"\ntitle = \"\"\nwindows = \"\"\n";
+    let field = "commands".into();
+    assert_eq!(
+        violations(source),
+        [of("some", Rule::MissingField { field })]
+    );
+
+    // Without an identifier, the modification is named by its place.
+    let source = catalogue(&[("first", "auto", "")])
+        + "[[modification]]\nmode = \"auto\"\ntitle = \"\"\nwindows = \"\"\ncommands = \"\"\n";
+    let field = "id".into();
+    assert_eq!(
+        violations(&source),
+        [of("#2", Rule::MissingField { field })]
+    );
+}
+
+#[test]
+fn refuses_unknown_formats() {
+    let source = catalogue(&[("some", "auto", "")]);
+    let other = source.replace("format = 1", "format = 2");
+    assert_eq!(
+        violations(&other),
+        [(None, Rule::UnknownFormat { found: 2 })]
+    );
+    let none = source.replace("format = 1", "");
+    let field = "format".into();
+    assert_eq!(violations(&none), [(None, Rule::MissingField { field })]);
+}
+
+#[test]
+fn refuses_duplicate_identifiers() {
+    let source = catalogue(&[("key", "auto", ""), ("key", "auto", ""), ("a", "auto", "")]);
+    assert_eq!(violations(&source), [of("key", Rule::DuplicateId)]);
+}
+
+#[test]
+fn refuses_references_to_nothing() {
+    for field in [
+        "requires",
+        "requires_any",
+        "requires_if_secure_boot",
+        "conflicts",
+    ] {
+        let fields = format!("{field} = [\"key\", \"kye\"]");
+        let key = match field {
+            "conflicts" => "conflicts = [\"some\"]",
+            _ => "",
+        };
+        let source = catalogue(&[("key", "auto", key), ("some", "auto", &fields)]);
+        let rule = Rule::UnknownReference {
+            field: field.into(),
+            id: "kye".into(),
+        };
+        assert_eq!(violations(&source), [of("some", rule)]);
+    }
+}
+
+#[test]
+fn refuses_prerequisites_placed_lower() {
+    for field in ["requires", "requires_any", "requires_if_secure_boot"] {
+        // A modification is not above itself either.
+        for id in ["key", "some"] {
+            let fields = format!("{field} = [\"{id}\"]");
+            let source = catalogue(&[("some", "auto", &fields), ("key", "auto", "")]);
+            let rule = Rule::PrerequisiteBelow {
+                field: field.into(),
+                id: id.into(),
+            };
+            assert_eq!(violations(&source), [of("some", rule)]);
+        }
+    }
+}
+
+#[test]
+fn refuses_conflicts_declared_on_one_side() {
+    let one = "conflicts = [\"other\"]";
+    for modifications in [
+        [("some", "auto", one), ("other", "auto", "")],
+        [("other", "auto", ""), ("some", "auto", one)],
+    ] {
+        let id = "other".into();
+        assert_eq!(
+            violations(&catalogue(&modifications)),
+            [of("some", Rule::OneSidedConflict { id })]
+        );
+    }
+    let both = [
+        ("some", "auto", one),
+        ("other", "auto", "conflicts = [\"some\"]"),
+    ];
+    assert_eq!(violations(&catalogue(&both)), []);
+}
+
+#[test]
+fn needs_a_default_for_optional_modifications_only() {
+    let source = catalogue(&[("steam", "optional", "")]);
+    assert_eq!(violations(&source), [of("steam", Rule::MissingDefault)]);
+
+    for mode in ["essential", "auto"] {
+        for default in ["default = true", "default = false"] {
+            let source = catalogue(&[("terra", mode, default)]);
+            assert_eq!(violations(&source), [of("terra", Rule::MisplacedDefault)]);
+        }
+    }
+}
+
+#[test]
+fn needs_a_choice_group_for_default_when() {
+    let fields = "default = false\ndefault_when = [\"secure-boot\"]";
+    let source = catalogue(&[("signed", "optional", fields)]);
+    assert_eq!(
+        violations(&source),
+        [of("signed", Rule::DefaultWhenWithoutChoice)]
+    );
+    let fields = format!("{fields}\nchoice = \"nvidia\"");
+    let source = catalogue(&[("signed", "optional", &fields)]);
+    assert_eq!(violations(&source), []);
+}
+
+#[test]
+fn reports_all_the_errors_at_once() {
+    let source = catalogue(&[
+        ("first", "sometimes", "wen = []\nguidded = true"),
+        ("second", "optional", "requires = [\"third\", \"nothing\"]"),
+        ("third", "auto", "conflicts = [\"first\"]"),
+    ])
+    .replace("format = 1", "format = 7");
+    let message = load_catalogue(&source).unwrap_err().to_string();
+    assert_eq!(
+        message,
+        "\
+8 errors
+- unknown format 7, expected 1
+- first: invalid `mode`: unknown variant `sometimes`, expected one of `essential`, `auto`, `optional`
+- first: unknown field `guidded`
+- first: unknown field `wen`
+- second: missing `default`: an optional modification must have one
+- second: `requires` names `third`, which must be placed higher in the file
+- second: `requires` names `nothing`, which does not exist
+- third: conflicts with `first`, which does not declare it in return"
+    );
+}
+
+#[test]
+fn accepts_the_real_catalogue() {
+    let source = include_str!("../../../modifications.toml");
+    if let Err(error) = load_catalogue(source) {
+        panic!("{error}");
+    }
+}

@@ -1,0 +1,89 @@
+//! UEFI and Secure Boot.
+
+use super::{Answer, Detection, Detections, mok, names_in};
+use crate::Machine;
+
+/// Exists only when the firmware started the system in UEFI mode.
+const EFI: &str = "/sys/firmware/efi";
+const VARIABLES: &str = "/sys/firmware/efi/efivars";
+
+const SECURE_BOOT: &str = "SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c";
+const SETUP_MODE: &str = "SetupMode-8be4df61-93ca-11d2-aa0d-00e098032b8c";
+/// Set by shim when the user turned off its validation.
+const SHIM_INSECURE: &str = "MokSBStateRT-605dab50-e046-4300-abb6-3dd810dd8b23";
+
+/// The attribute of a variable that outlives a reboot.
+const NON_VOLATILE: u8 = 1;
+
+pub(super) fn detect(machine: &dyn Machine, detections: &mut Detections) {
+    let Some(efi) = names_in(machine, EFI) else {
+        return;
+    };
+    let uefi = !efi.is_empty();
+    detections.record(Detection::Uefi, Answer::from(uefi));
+    if !uefi {
+        detections.record(Detection::SecureBoot, Answer::No);
+        detections.record(Detection::UnknownMok, Answer::No);
+        return;
+    }
+    // Empty when the file system of the variables is not mounted.
+    let names = names_in(machine, VARIABLES).filter(|names| !names.is_empty());
+    let Some(names) = names else {
+        return;
+    };
+    let variables = Variables { machine, names };
+    detections.record(Detection::SecureBoot, secure_boot(&variables));
+    detections.record(Detection::UnknownMok, mok::unknown_mok(&variables));
+}
+
+/// The variables of the firmware that the kernel exposes.
+pub(super) struct Variables<'a> {
+    pub(super) machine: &'a dyn Machine,
+    pub(super) names: Vec<String>,
+}
+
+pub(super) enum Variable {
+    Absent,
+    Unreadable,
+    Present { attributes: u8, value: Vec<u8> },
+}
+
+impl Variables<'_> {
+    pub(super) fn read(&self, name: &str) -> Variable {
+        if !self.names.iter().any(|known| known == name) {
+            return Variable::Absent;
+        }
+        let content = self.machine.read_bytes(&format!("{VARIABLES}/{name}"));
+        // The kernel puts the four bytes of the attributes before the value.
+        match content.as_deref() {
+            Ok([attributes, _, _, _, value @ ..]) if !value.is_empty() => Variable::Present {
+                attributes: *attributes,
+                value: value.into(),
+            },
+            _ => Variable::Unreadable,
+        }
+    }
+}
+
+/// Follows `efi_get_secureboot` of the kernel, except that what cannot be read
+/// is undetermined.
+fn secure_boot(variables: &Variables) -> Answer {
+    match variables.read(SECURE_BOOT) {
+        Variable::Absent => return Answer::No,
+        Variable::Unreadable => return Answer::Undetermined,
+        Variable::Present { value, .. } if value[0] == 0 => return Answer::No,
+        Variable::Present { .. } => {}
+    }
+    match variables.read(SETUP_MODE) {
+        Variable::Absent | Variable::Unreadable => return Answer::Undetermined,
+        Variable::Present { value, .. } if value[0] == 1 => return Answer::No,
+        Variable::Present { .. } => {}
+    }
+    match variables.read(SHIM_INSECURE) {
+        Variable::Absent => Answer::Yes,
+        Variable::Unreadable => Answer::Undetermined,
+        Variable::Present { attributes, value } => {
+            Answer::from(attributes & NON_VOLATILE != 0 || value[0] != 1)
+        }
+    }
+}

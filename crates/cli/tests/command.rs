@@ -20,6 +20,9 @@ fn command(arguments: &[&str], machine: &FakeMachine) -> (Exit, String, String) 
     (exit, text(output), text(errors))
 }
 
+const RECENT_PROCESSOR: &str = "flags : cx16 lahf_lm pni popcnt sse4_1 sse4_2 ssse3 \
+    abm avx avx2 bmi1 bmi2 f16c fma movbe xsave";
+
 const SMALL_CATALOGUE: &str = r#"
 format = 1
 
@@ -65,7 +68,9 @@ dnf install -y btrfs-assistant
 
 #[test]
 fn shows_everything_needed_to_understand_the_plan() {
-    let machine = FakeMachine::fedora("45", "GNOME").file(INSTALLED, SMALL_CATALOGUE);
+    let machine = FakeMachine::fedora("45", "GNOME")
+        .file(INSTALLED, SMALL_CATALOGUE)
+        .file("/proc/cpuinfo", RECENT_PROCESSOR);
 
     let (exit, output, errors) = command(&["plan"], &machine);
 
@@ -76,6 +81,22 @@ fn shows_everything_needed_to_understand_the_plan() {
         "\
 Pixodrome plan for Fedora 45 with GNOME
 This only shows what would be done: nothing is changed on the system.
+
+Detected on this machine:
+   AMD graphics card: undetermined
+   recent Intel graphics card: undetermined
+   NVIDIA graphics card of the current driver series: undetermined
+   NVIDIA graphics card of the 580 driver series: undetermined
+   NVIDIA graphics card too old for the drivers: undetermined
+   x86-64-v3 processor: yes
+   x86-64-v2 processor without v3: no
+   UEFI firmware: yes
+   Secure Boot: undetermined
+   TPM 2.0: undetermined
+   IOMMU: undetermined
+   Btrfs root file system: undetermined
+   unknown MOK key: undetermined
+   NVIDIA graphics card with Secure Boot: undetermined
 
 Would be applied, in this order (2):
 
@@ -106,6 +127,24 @@ Would not be applied (1):
 Add --commands to see the exact commands.
 "
     );
+}
+
+#[test]
+fn warns_about_an_nvidia_card_too_old_before_the_plan() {
+    let with_card = |device| {
+        let machine = FakeMachine::fedora("45", "GNOME")
+            .file(INSTALLED, SMALL_CATALOGUE)
+            .pci(&[("0x10de", device, "0x030000")]);
+        command(&["plan"], &machine).1
+    };
+    // A GTX 780, then a GTX 1070.
+    let output = with_card("0x1004");
+    let (before, _) = output.split_once("Would be applied").unwrap();
+    assert!(
+        before.contains("\nWarning: the NVIDIA graphics card of this machine is too old"),
+        "{output}"
+    );
+    assert!(!with_card("0x1b81").contains("Warning: the NVIDIA"));
 }
 
 #[test]
@@ -146,7 +185,7 @@ fn shows_what_is_already_done_without_commands_to_run() {
         modification("fonts", auto),
         modification("driver", &format!("{auto}\ncheck_reports_updates = true")),
         modification("entry", &format!("{auto}\ncheck_needs_root = true")),
-        modification("steam", "mode = \"optional\""),
+        modification("steam", "mode = \"optional\"\ndefault = false"),
     ]
     .concat();
     let machine = FakeMachine::fedora("45", "GNOME")
@@ -159,7 +198,7 @@ fn shows_what_is_already_done_without_commands_to_run() {
     let (exit, output, _) = command(&["plan", "--commands"], &machine);
 
     assert_eq!(exit, Exit::Success);
-    let (_, plan) = output.split_once("\n\n").unwrap();
+    let plan = &output[output.find("Already done").unwrap()..];
     assert_eq!(
         plan,
         "\
@@ -256,6 +295,138 @@ fn explains_a_missing_or_broken_catalogue() {
     assert!(errors.contains("line 1"), "{errors}");
 }
 
+/// Modifications that depend on each other or exclude each other.
+const CHOICES_CATALOGUE: &str = r#"
+format = 1
+
+[[modification]]
+id = "update"
+mode = "essential"
+title = "Updates"
+windows = "Windows Update"
+commands = ""
+
+[[modification]]
+id = "driver"
+mode = "optional"
+default = false
+conflicts = ["entry"]
+title = "Driver"
+windows = "Driver"
+commands = ""
+
+[[modification]]
+id = "cuda"
+mode = "optional"
+default = false
+requires = ["driver"]
+title = "Compute"
+windows = "CUDA"
+commands = ""
+
+[[modification]]
+id = "entry"
+mode = "auto"
+conflicts = ["driver"]
+title = "Boot Entry"
+windows = "Boot menu"
+commands = ""
+
+[[modification]]
+id = "fonts"
+mode = "auto"
+title = "Fonts"
+windows = "Fonts"
+commands = ""
+"#;
+
+#[test]
+fn follows_the_choices_and_explains_their_consequences() {
+    let machine = FakeMachine::fedora("45", "GNOME").file(INSTALLED, CHOICES_CATALOGUE);
+
+    let (exit, output, errors) = command(&["plan", "--add", "cuda", "--refuse", "fonts"], &machine);
+
+    assert_eq!(exit, Exit::Success);
+    assert_eq!(errors, "");
+    let whys: Vec<_> = output.lines().filter(|l| l.contains("Why")).collect();
+    assert_eq!(
+        whys,
+        [
+            "   Why: essential, Pixodrome cannot work without it",
+            "   Why: needed by cuda, which you added",
+            "   Why: you added it",
+            "   Why not: incompatible with driver, retained above",
+            "   Why not: you refused it",
+        ]
+    );
+}
+
+#[test]
+fn explains_the_choices_that_it_cannot_follow() {
+    for (choices, code, explanation) in [
+        (
+            &["--add", "driver", "--add", "entry"][..],
+            Exit::IncompatibleChoices,
+            "driver and entry are incompatible",
+        ),
+        (
+            &["--add", "cuda", "--add", "entry"],
+            Exit::IncompatibleChoices,
+            "entry and driver (needed by cuda) are incompatible",
+        ),
+        (
+            &["--add", "cuda", "--refuse", "driver"],
+            Exit::IncompatibleChoices,
+            "cuda needs driver, which you refused",
+        ),
+        (
+            &["--add", "cuda", "--refuse", "cuda"],
+            Exit::IncompatibleChoices,
+            "cuda is both added and refused",
+        ),
+        (
+            &["--refuse", "update"],
+            Exit::WrongUsage,
+            "update cannot be refused: it is essential, the other modifications depend on it",
+        ),
+        (
+            &["--add", "typo"],
+            Exit::WrongUsage,
+            "the catalogue has no modification \"typo\"",
+        ),
+    ] {
+        let machine = FakeMachine::fedora("45", "GNOME").file(INSTALLED, CHOICES_CATALOGUE);
+        let (exit, output, errors) = command(&[&["plan"], choices].concat(), &machine);
+        assert_eq!(exit, code, "{choices:?}");
+        assert_eq!(output, "");
+        assert_eq!(
+            errors,
+            format!("No plan for these choices: {explanation}.\n")
+        );
+    }
+}
+
+#[test]
+fn shows_all_the_errors_of_an_inconsistent_catalogue_and_no_plan() {
+    let source = SMALL_CATALOGUE
+        .replace("default = true\n", "")
+        .replace("desktops =", "desktop =");
+    let machine = FakeMachine::fedora("45", "GNOME").file(INSTALLED, &source);
+
+    let (exit, output, errors) = command(&["plan"], &machine);
+
+    assert_eq!(exit, Exit::InvalidCatalogue);
+    assert_eq!(output, "");
+    assert_eq!(
+        errors,
+        "\
+The catalogue /usr/share/pixodrome/modifications.toml is invalid: 2 errors
+- phone: unknown field `desktop`
+- snapshots: missing `default`: an optional modification must have one
+"
+    );
+}
+
 #[test]
 fn explains_its_usage() {
     for arguments in [
@@ -263,6 +434,8 @@ fn explains_its_usage() {
         &["apply"],
         &["plan", "--wrong"],
         &["plan", "--catalogue"],
+        &["plan", "--add"],
+        &["plan", "--refuse"],
     ] {
         let (exit, _, errors) = command(arguments, &FakeMachine::default());
         assert_eq!(exit, Exit::WrongUsage);
@@ -279,9 +452,10 @@ fn exit_codes_are_stable() {
         Exit::Success,
         Exit::WrongUsage,
         Exit::UnsupportedMachine,
+        Exit::IncompatibleChoices,
         Exit::InvalidCatalogue,
     ];
-    assert_eq!(codes.map(|exit| exit as u8), [0, 2, 3, 5]);
+    assert_eq!(codes.map(|exit| exit as u8), [0, 2, 3, 4, 5]);
 }
 
 #[test]
@@ -306,7 +480,7 @@ fn shows_the_real_catalogue_without_mixing_the_desktops() {
             assert!(!applied.contains(&line(id)), "{id} with {desktop}");
             assert!(not_applied.contains(&line(id)), "{id} with {desktop}");
         }
-        // No detection is programmed yet: no driver and no kernel.
+        // The hardware is hidden: no driver and no kernel.
         for id in ["amd-codecs", "nvidia-driver", "kernel-cachyos-default"] {
             assert!(not_applied.contains(&line(id)), "{id}");
         }

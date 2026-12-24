@@ -8,7 +8,7 @@ use std::sync::Mutex;
 use std::thread;
 use std::time::Duration;
 
-use crate::plan::irrelevance;
+use crate::plan::unsuited_reason;
 use crate::{Analysis, Catalogue, CommandOutput, Machine, Modification};
 
 /// Enough for a check that asks a registry over a slow network.
@@ -75,7 +75,7 @@ pub(crate) fn check_states(
     let relevant = catalogue
         .modifications
         .iter()
-        .filter(|modification| irrelevance(modification, analysis).is_none());
+        .filter(|modification| unsuited_reason(modification, analysis).is_none());
     let queue = Mutex::new(relevant);
     let next = || queue.lock().ok()?.next();
     let work = || -> Vec<_> {

@@ -3,8 +3,8 @@
 use std::io::{self, Write};
 
 use pixodrome_engine::{
-    Analysis, Desktop, Detection, ExcludedReason, Mode, Modification, Plan, Refusal,
-    RetainedReason, SUPPORTED_FEDORA, State, UndeterminedReason,
+    Analysis, Answer, ChoiceError, Desktop, Detection, ExcludedReason, Mode, Modification, Plan,
+    Refusal, RetainedReason, SUPPORTED_FEDORA, State, UndeterminedReason, Warning,
 };
 
 pub fn write_plan(
@@ -23,6 +23,15 @@ pub fn write_plan(
         output,
         "This only shows what would be done: nothing is changed on the system."
     )?;
+
+    writeln!(output, "\nDetected on this machine:")?;
+    for found in Detection::ALL {
+        let answer = answer(analysis.detection(found));
+        writeln!(output, "   {}: {answer}", detection(found))?;
+    }
+    for warning in &plan.warnings {
+        writeln!(output, "\nWarning: {}.", self::warning(*warning))?;
+    }
 
     let (done, to_apply): (Vec<_>, Vec<_>) = plan
         .retained
@@ -154,6 +163,31 @@ pub fn refusal(refusal: &Refusal) -> String {
     }
 }
 
+pub fn choice_error(error: &ChoiceError) -> String {
+    match error {
+        ChoiceError::Unknown { id } => format!("the catalogue has no modification {id:?}"),
+        ChoiceError::EssentialRefused { id } => {
+            format!("{id} cannot be refused: it is essential, the other modifications depend on it")
+        }
+        ChoiceError::AddedAndRefused { id } => format!("{id} is both added and refused"),
+        ChoiceError::PrerequisiteRefused {
+            choice,
+            prerequisite,
+        } => format!("{choice} needs {prerequisite}, which you refused"),
+        ChoiceError::Incompatible { choices, conflict } => {
+            let side = |index: usize| {
+                let (choice, id) = (&choices[index], &conflict[index]);
+                if choice == id {
+                    id.clone()
+                } else {
+                    format!("{id} (needed by {choice})")
+                }
+            };
+            format!("{} and {} are incompatible", side(0), side(1))
+        }
+    }
+}
+
 fn supported_fedora() -> String {
     SUPPORTED_FEDORA
         .map(|version| version.to_string())
@@ -167,6 +201,15 @@ fn quoted_or(found: &Option<String>, unknown: &str) -> String {
     }
 }
 
+fn warning(warning: Warning) -> &'static str {
+    match warning {
+        Warning::NvidiaTooOld => {
+            "the NVIDIA graphics card of this machine is too old for every driver that \
+             Pixodrome can install. It keeps its present driver"
+        }
+    }
+}
+
 fn retained_reason(reason: &RetainedReason) -> String {
     match reason {
         RetainedReason::Essential => "essential, Pixodrome cannot work without it".into(),
@@ -176,6 +219,8 @@ fn retained_reason(reason: &RetainedReason) -> String {
             format!("found on this machine: {}", detection_names(detections))
         }
         RetainedReason::SelectedByDefault => "optional, selected at first".into(),
+        RetainedReason::Chosen => "you added it".into(),
+        RetainedReason::RequiredBy { choice } => format!("needed by {choice}, which you added"),
     }
 }
 
@@ -207,6 +252,10 @@ fn excluded_reason(reason: &ExcludedReason) -> String {
             )
         }
         ExcludedReason::NotSelected => "optional, not selected at first".into(),
+        ExcludedReason::Refused => "you refused it".into(),
+        ExcludedReason::Incompatible { with } => {
+            format!("incompatible with {}, retained above", with.join(", "))
+        }
         ExcludedReason::MissingPrerequisites { missing } => {
             format!("it needs {}, not applied", missing.join(", "))
         }
@@ -260,6 +309,14 @@ fn desktop(desktop: Desktop) -> &'static str {
     }
 }
 
+fn answer(answer: Answer) -> &'static str {
+    match answer {
+        Answer::Yes => "yes",
+        Answer::No => "no",
+        Answer::Undetermined => "undetermined",
+    }
+}
+
 fn detection_names(detections: &[Detection]) -> String {
     let names: Vec<_> = detections.iter().copied().map(detection).collect();
     names.join(", ")
@@ -271,6 +328,7 @@ fn detection(detection: Detection) -> &'static str {
         Detection::GpuIntelRecent => "recent Intel graphics card",
         Detection::GpuNvidiaCurrent => "NVIDIA graphics card of the current driver series",
         Detection::GpuNvidia580xx => "NVIDIA graphics card of the 580 driver series",
+        Detection::GpuNvidiaTooOld => "NVIDIA graphics card too old for the drivers",
         Detection::CpuV3 => "x86-64-v3 processor",
         Detection::CpuV2Only => "x86-64-v2 processor without v3",
         Detection::Uefi => "UEFI firmware",

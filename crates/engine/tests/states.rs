@@ -5,7 +5,7 @@ mod fake_machine;
 use std::io::ErrorKind;
 
 use fake_machine::FakeMachine;
-use pixodrome_engine::{State, UndeterminedReason, analyse, compute_plan, load_catalogue};
+use pixodrome_engine::{Choices, State, UndeterminedReason, analyse, compute_plan, load_catalogue};
 
 /// An automatic modification: its identifier and the fields that matter.
 fn modification(id: &str, fields: &str) -> String {
@@ -19,7 +19,7 @@ fn states(source: &str, machine: &FakeMachine) -> Vec<(String, Option<State>)> {
     let catalogue = load_catalogue(&format!("format = 1\n{source}")).unwrap();
     let mut analysis = analyse(machine).unwrap();
     analysis.check_states(machine, &catalogue);
-    let plan = compute_plan(&catalogue, &analysis);
+    let plan = compute_plan(&catalogue, &analysis, &Choices::default()).unwrap();
     let retained = plan.retained.iter();
     let retained = retained.map(|r| (r.modification.id.clone(), Some(r.state.clone())));
     let excluded = plan.excluded.iter();
@@ -60,7 +60,12 @@ fn a_modification_without_check_is_to_do() {
 fn a_state_that_was_not_checked_is_undetermined() {
     let catalogue = format!("format = 1\n{}", modification("some", CHECK));
     let catalogue = load_catalogue(&catalogue).unwrap();
-    let plan = compute_plan(&catalogue, &analyse(&fedora()).unwrap());
+    let plan = compute_plan(
+        &catalogue,
+        &analyse(&fedora()).unwrap(),
+        &Choices::default(),
+    )
+    .unwrap();
     assert_eq!(
         plan.retained[0].state,
         undetermined(UndeterminedReason::NotChecked)

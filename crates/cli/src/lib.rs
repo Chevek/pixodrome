@@ -5,15 +5,17 @@ mod text;
 
 use std::io::{self, Write};
 
-use pixodrome_engine::{Machine, analyse, compute_plan, load_catalogue};
+use pixodrome_engine::{ChoiceError, Choices, Machine, analyse, compute_plan, load_catalogue};
 
 const INSTALLED_CATALOGUE: &str = "/usr/share/pixodrome/modifications.toml";
 
 const USAGE: &str = "\
-Usage: pixodrome-cli plan [--commands] [--catalogue FILE]
+Usage: pixodrome-cli plan [--add ID]... [--refuse ID]... [--commands] [--catalogue FILE]
 
 Shows what Pixodrome would do on this machine, and why. Changes nothing.
 
+  --add ID          add this modification, with all it needs
+  --refuse ID       leave out this modification, and those that need it
   --commands        also show the exact commands
   --catalogue FILE  read this catalogue instead of the installed one
 ";
@@ -24,12 +26,14 @@ pub enum Exit {
     Success = 0,
     WrongUsage = 2,
     UnsupportedMachine = 3,
+    IncompatibleChoices = 4,
     InvalidCatalogue = 5,
 }
 
 struct Options {
     commands: bool,
     catalogue: String,
+    choices: Choices,
 }
 
 /// Runs the command. Fails only if the output cannot be written.
@@ -77,7 +81,24 @@ pub fn run(
         }
     };
     analysis.check_states(machine, &catalogue);
-    let plan = compute_plan(&catalogue, &analysis);
+    let plan = match compute_plan(&catalogue, &analysis, &options.choices) {
+        Ok(plan) => plan,
+        Err(error) => {
+            writeln!(
+                errors,
+                "No plan for these choices: {}.",
+                text::choice_error(&error)
+            )?;
+            return Ok(match error {
+                ChoiceError::Unknown { .. } | ChoiceError::EssentialRefused { .. } => {
+                    Exit::WrongUsage
+                }
+                ChoiceError::AddedAndRefused { .. }
+                | ChoiceError::PrerequisiteRefused { .. }
+                | ChoiceError::Incompatible { .. } => Exit::IncompatibleChoices,
+            });
+        }
+    };
     text::write_plan(output, &analysis, &plan, options.commands)?;
     Ok(Exit::Success)
 }
@@ -92,6 +113,7 @@ fn parse(arguments: &[String]) -> Result<Options, String> {
     let mut options = Options {
         commands: false,
         catalogue: INSTALLED_CATALOGUE.into(),
+        choices: Choices::default(),
     };
     while let Some(argument) = arguments.next() {
         match argument.as_str() {
@@ -99,6 +121,14 @@ fn parse(arguments: &[String]) -> Result<Options, String> {
             "--catalogue" => {
                 let path = arguments.next().ok_or("--catalogue needs a file")?;
                 options.catalogue = path.clone();
+            }
+            "--add" => {
+                let id = arguments.next().ok_or("--add needs an identifier")?;
+                options.choices.added.push(id.clone());
+            }
+            "--refuse" => {
+                let id = arguments.next().ok_or("--refuse needs an identifier")?;
+                options.choices.refused.push(id.clone());
             }
             other => return Err(format!("unknown option {other:?}")),
         }

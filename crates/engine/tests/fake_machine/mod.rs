@@ -20,7 +20,8 @@ pub struct FakeMachine {
 // Each test file uses only a part of it.
 #[allow(dead_code)]
 impl FakeMachine {
-    /// Fedora Workstation or Fedora KDE, installed from the regular image.
+    /// Fedora Workstation or Fedora KDE, installed from the regular image on a
+    /// UEFI machine. The rest of the hardware is hidden until a test shows it.
     pub fn fedora(version: &str, desktop: &str) -> Self {
         Self::default()
             .file(
@@ -30,6 +31,35 @@ impl FakeMachine {
             .unreadable("/run/ostree-booted", io::ErrorKind::NotFound)
             .env("XDG_CURRENT_DESKTOP", Some(desktop))
             .dir("/sys/firmware/efi", &["efivars"])
+            .unreadable_dir("/sys/firmware/efi/efivars", io::ErrorKind::PermissionDenied)
+            .unreadable_dir(
+                "/sys/firmware/efi/mok-variables",
+                io::ErrorKind::PermissionDenied,
+            )
+            .unreadable("/proc/cpuinfo", io::ErrorKind::PermissionDenied)
+            .unreadable("/proc/self/mounts", io::ErrorKind::PermissionDenied)
+            .unreadable_dir("/sys/class/tpm", io::ErrorKind::PermissionDenied)
+            .unreadable_dir("/sys/class/iommu", io::ErrorKind::PermissionDenied)
+            .unreadable_dir("/sys/firmware/acpi/tables", io::ErrorKind::PermissionDenied)
+            // A test about graphics cards describes them with `pci`.
+            .unreadable_dir("/sys/bus/pci/devices", io::ErrorKind::PermissionDenied)
+    }
+
+    /// The PCI devices: vendor, device and class, as the kernel writes them.
+    /// As on a real machine, not all of them are graphics cards.
+    pub fn pci(mut self, devices: &[(&str, &str, &str)]) -> Self {
+        let mut names = Vec::new();
+        for (index, (vendor, device, class)) in devices.iter().enumerate() {
+            let name = format!("0000:{index:02x}:00.0");
+            let path = format!("/sys/bus/pci/devices/{name}");
+            self = self
+                .file(&format!("{path}/vendor"), &format!("{vendor}\n"))
+                .file(&format!("{path}/device"), &format!("{device}\n"))
+                .file(&format!("{path}/class"), &format!("{class}\n"));
+            names.push(name);
+        }
+        let names: Vec<_> = names.iter().map(String::as_str).collect();
+        self.dir("/sys/bus/pci/devices", &names)
     }
 
     pub fn file(self, path: &str, content: &str) -> Self {

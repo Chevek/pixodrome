@@ -1,15 +1,19 @@
 //! What the machine is made of. Each family of detections is one function that
 //! records its answers; a detection without a recorded answer is undetermined.
 
+mod firmware;
+mod mok;
+mod processor;
+mod security;
+mod storage;
+
 use std::collections::BTreeMap;
 use std::io::ErrorKind;
 
 use serde::Deserialize;
 
 use crate::Machine;
-
-/// Exists only when the firmware started the system in UEFI mode.
-const EFI: &str = "/sys/firmware/efi";
+use crate::gpu::{deduce_nvidia_with_secure_boot, detect_graphics_cards};
 
 /// A finding about the machine that makes a modification relevant.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
@@ -22,6 +26,9 @@ pub enum Detection {
     GpuNvidiaCurrent,
     #[serde(rename = "gpu-nvidia-580xx")]
     GpuNvidia580xx,
+    /// Too old for every driver of the catalogue.
+    #[serde(rename = "gpu-nvidia-too-old")]
+    GpuNvidiaTooOld,
     #[serde(rename = "cpu-x86-64-v3")]
     CpuV3,
     /// Level v2 of x86-64 without v3.
@@ -44,6 +51,27 @@ pub enum Detection {
     NvidiaWithSecureBoot,
 }
 
+impl Detection {
+    /// Every detection, in the order of display. The size refers to the last
+    /// variant, so that a forgotten one does not compile.
+    pub const ALL: [Self; Self::NvidiaWithSecureBoot as usize + 1] = [
+        Self::GpuAmd,
+        Self::GpuIntelRecent,
+        Self::GpuNvidiaCurrent,
+        Self::GpuNvidia580xx,
+        Self::GpuNvidiaTooOld,
+        Self::CpuV3,
+        Self::CpuV2Only,
+        Self::Uefi,
+        Self::SecureBoot,
+        Self::Tpm2,
+        Self::Iommu,
+        Self::Btrfs,
+        Self::UnknownMok,
+        Self::NvidiaWithSecureBoot,
+    ];
+}
+
 /// The result of a detection.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Answer {
@@ -51,6 +79,12 @@ pub enum Answer {
     No,
     /// The information cannot be read: this is never a no.
     Undetermined,
+}
+
+impl From<bool> for Answer {
+    fn from(yes: bool) -> Self {
+        if yes { Self::Yes } else { Self::No }
+    }
 }
 
 /// The answers recorded for a machine.
@@ -62,22 +96,29 @@ impl Detections {
         *self.0.get(&detection).unwrap_or(&Answer::Undetermined)
     }
 
-    fn record(&mut self, detection: Detection, answer: Answer) {
+    pub(crate) fn record(&mut self, detection: Detection, answer: Answer) {
         self.0.insert(detection, answer);
     }
 }
 
 pub(crate) fn detect(machine: &dyn Machine) -> Detections {
     let mut detections = Detections::default();
-    detect_firmware(machine, &mut detections);
+    firmware::detect(machine, &mut detections);
+    processor::detect(machine, &mut detections);
+    security::detect(machine, &mut detections);
+    storage::detect(machine, &mut detections);
+    detect_graphics_cards(machine, &mut detections);
+    // Last: it needs the answers of the others.
+    deduce_nvidia_with_secure_boot(&mut detections);
     detections
 }
 
-fn detect_firmware(machine: &dyn Machine, detections: &mut Detections) {
-    let uefi = match machine.list_dir(EFI) {
-        Ok(_) => Answer::Yes,
-        Err(error) if error.kind() == ErrorKind::NotFound => Answer::No,
-        Err(_) => Answer::Undetermined,
-    };
-    detections.record(Detection::Uefi, uefi);
+/// The names in a directory, none if it does not exist, or `None` if it cannot
+/// be read.
+fn names_in(machine: &dyn Machine, path: &str) -> Option<Vec<String>> {
+    match machine.list_dir(path) {
+        Ok(names) => Some(names),
+        Err(error) if error.kind() == ErrorKind::NotFound => Some(Vec::new()),
+        Err(_) => None,
+    }
 }

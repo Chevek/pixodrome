@@ -6,7 +6,7 @@ use std::io::ErrorKind;
 
 use fake_machine::FakeMachine;
 use pixodrome_engine::{
-    Desktop, Detection, ExcludedReason, Mode, Plan, RetainedReason, analyse, compute_plan,
+    Choices, Desktop, Detection, ExcludedReason, Mode, Plan, RetainedReason, analyse, compute_plan,
     load_catalogue,
 };
 
@@ -25,7 +25,8 @@ fn catalogue(modifications: &[(&str, &str, &str)]) -> String {
 /// Computes the plan of a Fedora 45 machine with this desktop.
 fn with_plan(source: &str, desktop: &str, check: impl FnOnce(&Plan)) {
     let analysis = analyse(&FakeMachine::fedora("45", desktop)).unwrap();
-    check(&compute_plan(&load_catalogue(source).unwrap(), &analysis));
+    let catalogue = load_catalogue(source).unwrap();
+    check(&compute_plan(&catalogue, &analysis, &Choices::default()).unwrap());
 }
 
 fn retained<'a>(plan: &Plan<'a>) -> Vec<&'a str> {
@@ -72,7 +73,7 @@ fn retains_each_mode_with_its_reason() {
     .unwrap();
     let analysis = analyse(&FakeMachine::fedora("45", "GNOME")).unwrap();
 
-    let plan = compute_plan(&catalogue, &analysis);
+    let plan = compute_plan(&catalogue, &analysis, &Choices::default()).unwrap();
 
     let retained: Vec<_> = plan
         .retained
@@ -154,10 +155,14 @@ fn excludes_what_depends_on_an_undetermined_detection() {
             vec![Detection::SecureBoot],
         ),
     ] {
-        with_plan(&catalogue(&[("some", "auto", fields)]), "KDE", |plan| {
+        let source = catalogue(&[
+            ("key", "optional", "default = false"),
+            ("some", "auto", fields),
+        ]);
+        with_plan(&source, "KDE", |plan| {
             assert!(plan.retained.is_empty(), "{fields}");
             assert_eq!(
-                excluded(plan),
+                excluded(plan)[1..],
                 [("some", ExcludedReason::Undetermined { detections })]
             );
         });
@@ -174,7 +179,8 @@ fn follows_what_the_machine_has_and_lacks() {
     ]);
     let plan_of = |machine: FakeMachine, check: &dyn Fn(&Plan)| {
         let analysis = analyse(&machine).unwrap();
-        check(&compute_plan(&load_catalogue(&source).unwrap(), &analysis));
+        let catalogue = load_catalogue(&source).unwrap();
+        check(&compute_plan(&catalogue, &analysis, &Choices::default()).unwrap());
     };
     let uefi = || vec![Detection::Uefi];
     let undetermined = |detections: &[Detection]| ExcludedReason::Undetermined {
@@ -222,12 +228,12 @@ fn follows_what_the_machine_has_and_lacks() {
 }
 
 #[test]
-fn orders_by_prerequisites_then_by_file() {
+fn keeps_the_order_of_the_file_where_prerequisites_come_first() {
     let source = catalogue(&[
-        ("app", "auto", "requires = [\"flathub\"]"),
         ("fonts", "auto", ""),
-        ("flathub", "auto", "requires = [\"update\"]"),
         ("update", "essential", ""),
+        ("flathub", "auto", "requires = [\"update\"]"),
+        ("app", "auto", "requires = [\"flathub\"]"),
         ("overlay", "auto", ""),
     ]);
     with_plan(&source, "GNOME", |plan| {
@@ -266,17 +272,17 @@ fn needs_only_one_of_the_alternative_prerequisites() {
     let settings = ("settings", "auto", "requires_any = [\"lto\", \"gcc\"]");
     let lto = ("lto", "auto", "when = [\"gpu-amd\"]");
 
-    let source = catalogue(&[settings, lto, ("gcc", "auto", "")]);
+    let source = catalogue(&[lto, ("gcc", "auto", ""), settings]);
     with_plan(&source, "GNOME", |plan| {
         assert_eq!(retained(plan), ["gcc", "settings"]);
     });
 
-    let source = catalogue(&[settings, lto, ("gcc", "optional", "default = false")]);
+    let source = catalogue(&[lto, ("gcc", "optional", "default = false"), settings]);
     with_plan(&source, "GNOME", |plan| {
         assert!(plan.retained.is_empty());
         let candidates = vec!["lto".into(), "gcc".into()];
         assert_eq!(
-            excluded(plan)[0],
+            excluded(plan)[2],
             (
                 "settings",
                 ExcludedReason::NoAlternativePrerequisite { candidates }
