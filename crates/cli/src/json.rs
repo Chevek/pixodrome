@@ -277,6 +277,7 @@ fn modification(modification: &Modification, reason: Value, state: Value, to_run
 fn warning(warning: &Warning) -> Value {
     match warning {
         Warning::NvidiaTooOld => json!({ "code": "nvidia-too-old" }),
+        Warning::NvidiaFreeDriver => json!({ "code": "nvidia-free-driver" }),
         Warning::AppliedIncompatible { applied, with } => {
             json!({ "code": "applied-incompatible", "applied": applied, "with": with })
         }
@@ -332,6 +333,9 @@ fn excluded_reason(reason: &ExcludedReason) -> Value {
         ExcludedReason::Refused => json!({ "code": "refused" }),
         ExcludedReason::OtherChoice { retained } => {
             json!({ "code": "other-choice", "retained": retained })
+        }
+        ExcludedReason::NoSubstitute { preselected } => {
+            json!({ "code": "no-substitute", "preselected": preselected })
         }
         ExcludedReason::Incompatible { with } => json!({ "code": "incompatible", "with": with }),
         ExcludedReason::MissingPrerequisites { missing } => {

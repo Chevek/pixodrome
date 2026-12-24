@@ -226,6 +226,11 @@ fn warning(warning: &Warning) -> String {
              Pixodrome can install. It keeps its present driver"
                 .into()
         }
+        Warning::NvidiaFreeDriver => {
+            "this plan has no NVIDIA driver. Unless you installed one yourself, the graphics \
+             card uses nouveau, the free driver included in Fedora"
+                .into()
+        }
         Warning::AppliedIncompatible { applied, with } => format!(
             "{applied} is already applied and incompatible with {}, retained below. {NO_UNDO}",
             with.join(", ")
@@ -296,6 +301,9 @@ fn excluded_reason(reason: &ExcludedReason) -> String {
         ExcludedReason::OtherChoice { retained } => {
             format!("only one of its group can be retained, and {retained} is")
         }
+        ExcludedReason::NoSubstitute { preselected } => format!(
+            "it could replace {preselected}, which your refusal leaves out, but only if you add it"
+        ),
         ExcludedReason::Incompatible { with } => {
             format!("incompatible with {}, retained above", with.join(", "))
         }

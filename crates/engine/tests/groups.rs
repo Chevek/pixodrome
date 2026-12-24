@@ -104,41 +104,73 @@ const GROUP: [(&str, &str, &str); 4] = [
 fn a_group_retains_one_modification_by_priority() {
     let source = catalogue(&GROUP);
     let done = fedora().command("check applied", 0, "");
+    let chosen = plan_on(&done, &source, &["first"], &[]);
+    assert_eq!(retained(&chosen), [("first", RetainedReason::Chosen)]);
+
+    // Without the last ones, the next has the priority.
     let detections = vec![Detection::Uefi];
-    for (added, refused, expected, reason) in [
-        (&["first"][..], &[][..], "first", RetainedReason::Chosen),
-        (&[], &[], "applied", RetainedReason::AlreadyApplied),
-        (
-            &[],
-            &["applied"],
-            "preferred",
-            RetainedReason::PreferredWith { detections },
-        ),
-        (
-            &[],
-            &["applied", "preferred"],
-            "selected",
-            RetainedReason::SelectedByDefault,
-        ),
-        (
-            &[],
-            &["applied", "preferred", "selected"],
-            "first",
-            RetainedReason::FirstOfGroup,
-        ),
+    for (members, expected, reason) in [
+        (4, "applied", RetainedReason::AlreadyApplied),
+        (3, "preferred", RetainedReason::PreferredWith { detections }),
+        (2, "selected", RetainedReason::SelectedByDefault),
+        (1, "first", RetainedReason::FirstOfGroup),
     ] {
-        let plan = plan_on(&done, &source, added, refused);
+        let source = catalogue(&GROUP[..members]);
+        let plan = plan_on(&done, &source, &[], &[]);
         assert_eq!(retained(&plan), [(expected, reason)]);
         for (id, reason) in excluded(&plan) {
-            let refused = refused.contains(&id);
-            let expected = if refused {
-                ExcludedReason::Refused
-            } else {
-                other_choice(expected)
-            };
-            assert_eq!(reason, expected, "{id}");
+            assert_eq!(reason, other_choice(expected), "{id}");
         }
     }
+}
+
+#[test]
+fn refusing_the_first_of_a_group_brings_no_other() {
+    let source = catalogue(&GROUP);
+    let done = fedora().command("check applied", 0, "");
+    let refused = plan_on(&done, &source, &[], &["applied"]);
+    assert!(refused.retained.is_empty());
+    let no_substitute = || ExcludedReason::NoSubstitute {
+        preselected: "applied".into(),
+    };
+    assert_eq!(
+        excluded(&refused),
+        [
+            ("first", no_substitute()),
+            ("selected", no_substitute()),
+            ("preferred", no_substitute()),
+            ("applied", ExcludedReason::Refused),
+        ]
+    );
+    // Another one only comes on request, and refusing it changes nothing.
+    let other = plan_on(&done, &source, &["first"], &["applied"]);
+    assert_eq!(retained_ids(&other), ["first"]);
+    let first = plan_on(&done, &source, &[], &["first"]);
+    assert_eq!(retained_ids(&first), ["applied"]);
+}
+
+#[test]
+fn refusing_what_the_first_of_a_group_needs_brings_no_other() {
+    let source = catalogue(&[
+        KEY,
+        (
+            "driver",
+            "optional",
+            "choice = \"g\"\ndefault = true\nrequires = [\"key\"]",
+        ),
+        ("signed", "optional", "choice = \"g\""),
+    ]);
+    let plan = plan(&source, &[], &["key"]);
+    assert!(plan.retained.is_empty());
+    let missing = vec!["key".into()];
+    let preselected = "driver".into();
+    assert_eq!(
+        excluded(&plan)[1..],
+        [
+            ("driver", ExcludedReason::MissingPrerequisites { missing }),
+            ("signed", ExcludedReason::NoSubstitute { preselected }),
+        ]
+    );
 }
 
 #[test]

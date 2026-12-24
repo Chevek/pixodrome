@@ -2,6 +2,9 @@ use crate::{
     Analysis, Answer, Catalogue, Desktop, Detection, Mode, Modification, State, UndeterminedReason,
 };
 
+/// The group of the drivers for NVIDIA cards in the catalogue.
+const NVIDIA_DRIVERS: &str = "nvidia";
+
 /// What the user decided, by identifier.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Choices {
@@ -50,6 +53,10 @@ pub struct Plan<'a> {
 pub enum Warning {
     /// No driver of the catalogue suits an NVIDIA card of this machine.
     NvidiaTooOld,
+    /// The plan retains none of the drivers that suit an NVIDIA card, and none
+    /// is known to be applied: unless another source brought one, the card uses
+    /// nouveau, the free driver of Fedora.
+    NvidiaFreeDriver,
     /// It is applied and cannot be with these retained modifications. It stays
     /// on the system: nothing can be undone yet.
     AppliedIncompatible { applied: String, with: Vec<String> },
@@ -140,6 +147,11 @@ pub enum ExcludedReason {
     OtherChoice {
         retained: String,
     },
+    /// The first of its group is left out because of a refusal: it, or what it
+    /// needs. Refusing one never brings another, which the user can add.
+    NoSubstitute {
+        preselected: String,
+    },
     /// These retained modifications cannot be with it.
     Incompatible {
         with: Vec<String>,
@@ -163,8 +175,8 @@ pub fn compute_plan<'a>(
 ) -> Result<Plan<'a>, ChoiceError> {
     check_choices(catalogue, choices)?;
     let resolution = Resolution::new(catalogue, analysis, choices);
-    let without_additions = resolution.preselect(resolution.essentials.clone());
-    let selection = resolution.preselect(resolution.follow_choices()?);
+    let (without_additions, _) = resolution.preselect(resolution.essentials.clone());
+    let (selection, given_up) = resolution.preselect(resolution.follow_choices()?);
 
     let is_retained = |m: &Modification| selection.contains(&m.id);
     let retained = resolution
@@ -195,7 +207,7 @@ pub fn compute_plan<'a>(
         .filter_map(|modification| {
             Some(Excluded {
                 modification,
-                reason: resolution.excluded_reason(modification, &selection)?,
+                reason: resolution.excluded_reason(modification, &selection, &given_up)?,
                 state: unsuited_reason(modification, analysis)
                     .is_none()
                     .then(|| analysis.state(modification)),
@@ -373,7 +385,7 @@ impl<'a, 'i> Resolution<'a, 'i> {
             .filter_map(|id| self.possible(id))
             .collect();
         // One that would be retained anyway spares the user an addition.
-        let anyway = self.preselect(selection.clone());
+        let (anyway, _) = self.preselect(selection.clone());
         candidates.sort_by_key(|candidate| !anyway.contains(&candidate.id));
         Some((candidates, choice))
     }
@@ -426,10 +438,13 @@ impl<'a, 'i> Resolution<'a, 'i> {
     /// Adds what is retained without being asked for: first one modification of
     /// each group of exclusive choices, then the others in the order of the
     /// file. Those that conflict with what is already there are left out.
-    fn preselect(&self, mut selection: Selection<'a>) -> Selection<'a> {
+    ///
+    /// Also returns the first of each group that a refusal leaves empty.
+    fn preselect(&self, mut selection: Selection<'a>) -> (Selection<'a>, Vec<&'a Modification>) {
         let modifications = &self.catalogue.modifications;
         let on_their_own = || modifications.iter().filter(|m| !m.on_demand);
         let mut settled = Vec::new();
+        let mut given_up = Vec::new();
         for group in on_their_own().filter_map(|m| m.choice.as_ref()) {
             if settled.contains(&group) {
                 continue;
@@ -444,23 +459,26 @@ impl<'a, 'i> Resolution<'a, 'i> {
                 let preferred = is_preferred(m, self.analysis);
                 (!applied, !preferred, !m.default)
             });
-            // Fails for all if a choice already brought one of them.
-            let mut settlements = members
+            // The refusals come second: they never bring another member.
+            let first = members
                 .into_iter()
-                .filter_map(|m| self.bring(&selection, m));
-            if let Some(settlement) = settlements.next() {
-                selection = settlement;
+                .find(|m| self.bring(&selection, m, &[]).is_some());
+            if let Some(first) = first {
+                match self.bring(&selection, first, &self.choices.refused) {
+                    Some(settlement) => selection = settlement,
+                    None => given_up.push(first),
+                }
             }
         }
         for modification in on_their_own() {
             if modification.choice.is_none()
                 && is_preselected(modification)
-                && let Some(extended) = self.bring(&selection, modification)
+                && let Some(extended) = self.bring(&selection, modification, &self.choices.refused)
             {
                 selection = extended;
             }
         }
-        selection
+        (selection, given_up)
     }
 
     /// The selection with this modification and what it needs, unless that
@@ -469,9 +487,10 @@ impl<'a, 'i> Resolution<'a, 'i> {
         &self,
         selection: &Selection<'a>,
         modification: &'a Modification,
+        refused: &[String],
     ) -> Option<Selection<'a>> {
         if unsuited_reason(modification, self.analysis).is_some()
-            || self.choices.refused.contains(&modification.id)
+            || refused.contains(&modification.id)
         {
             return None;
         }
@@ -483,7 +502,7 @@ impl<'a, 'i> Resolution<'a, 'i> {
             let prerequisite = modifications.find(|m| m.id == *id)?;
             let automatic = is_preselected(prerequisite) && prerequisite.choice.is_none();
             automatic
-                .then(|| self.bring(selection, prerequisite))
+                .then(|| self.bring(selection, prerequisite, refused))
                 .flatten()
         };
         let mut extended = selection.clone();
@@ -510,6 +529,9 @@ impl<'a, 'i> Resolution<'a, 'i> {
     fn warnings(&self, selection: &Selection<'a>) -> Vec<Warning> {
         let too_old = self.analysis.detection(Detection::GpuNvidiaTooOld) == Answer::Yes;
         let mut warnings = Vec::from_iter(too_old.then_some(Warning::NvidiaTooOld));
+        if self.leaves_nvidia_free(selection) {
+            warnings.push(Warning::NvidiaFreeDriver);
+        }
         let modifications = self.catalogue.modifications.iter();
         for left_out in modifications
             .filter(|m| !selection.contains(&m.id) && is_applied(&self.analysis.state(m)))
@@ -525,6 +547,16 @@ impl<'a, 'i> Resolution<'a, 'i> {
             }
         }
         warnings
+    }
+
+    fn leaves_nvidia_free(&self, selection: &Selection<'a>) -> bool {
+        let modifications = self.catalogue.modifications.iter();
+        let mut drivers = modifications
+            .filter(|m| m.choice.as_deref() == Some(NVIDIA_DRIVERS))
+            .filter(|m| unsuited_reason(m, self.analysis).is_none())
+            .peekable();
+        drivers.peek().is_some()
+            && drivers.all(|m| !selection.contains(&m.id) && !is_applied(&self.analysis.state(m)))
     }
 
     /// The selected modifications that need this one.
@@ -546,6 +578,7 @@ impl<'a, 'i> Resolution<'a, 'i> {
         &self,
         modification: &Modification,
         selection: &Selection<'a>,
+        given_up: &[&Modification],
     ) -> Option<ExcludedReason> {
         let id = &modification.id;
         let mentioned = self.choices.added.contains(id) || self.choices.refused.contains(id);
@@ -562,6 +595,15 @@ impl<'a, 'i> Resolution<'a, 'i> {
         if let Some(retained) = rivals.find(|rival| same_group(modification, rival)) {
             return Some(ExcludedReason::OtherChoice {
                 retained: retained.id.clone(),
+            });
+        }
+        // What the user added comes first: it would also keep this one out.
+        let blocked = |rival: &Selected| rival.choice.is_some();
+        if let Some(first) = given_up.iter().find(|m| same_group(m, modification))
+            && !selection.rivals(modification).any(blocked)
+        {
+            return Some(ExcludedReason::NoSubstitute {
+                preselected: first.id.clone(),
             });
         }
         if !is_preselected(modification)

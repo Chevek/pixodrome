@@ -35,9 +35,9 @@ Chaque code est dans `code`, avec ses paramètres à côté.
 
 | Où | Codes |
 |---|---|
-| `warnings` | `nvidia-too-old` ; `applied-incompatible` (`applied`, `with`) ; `applied-refused` (`id`) |
+| `warnings` | `nvidia-too-old` ; `nvidia-free-driver` ; `applied-incompatible` (`applied`, `with`) ; `applied-refused` (`id`) |
 | `reason`, retenue | `essential` ; `useful-to-everyone` ; `selected-by-default` ; `already-applied` ; `preferred-with` (`detections`) ; `first-of-group` ; `chosen` ; `required-by` (`choice`) ; `needed-by` (`modifications`) ; `made-for-desktop` (`desktop`) ; `detected` (`detections`) |
-| `reason`, écartée | `other-desktop` (`desktops`) ; `not-detected`, `none-detected`, `ruled-out`, `undetermined` (`detections`) ; `not-selected` ; `not-required` ; `refused` ; `other-choice` (`retained`) ; `incompatible` (`with`) ; `missing-prerequisites` (`missing`) ; `no-alternative-prerequisite` (`candidates`) |
+| `reason`, écartée | `other-desktop` (`desktops`) ; `not-detected`, `none-detected`, `ruled-out`, `undetermined` (`detections`) ; `not-selected` ; `not-required` ; `refused` ; `other-choice` (`retained`) ; `no-substitute` (`preselected`) ; `incompatible` (`with`) ; `missing-prerequisites` (`missing`) ; `no-alternative-prerequisite` (`candidates`) |
 | `state` | `to-do` ; `done` ; `update-available` ; `undetermined` (`reason`) |
 | `state.reason` | `not-checked` ; `needs-root` ; `missing-tool` (`tool`) ; `timed-out` ; `network-unavailable` ; `check-failed` |
 | `errors`, machine | `not-fedora`, `unsupported-version` (`found`, `supported`) ; `fedora-atomic` ; `unsupported-desktop` (`found`) ; `no-desktop` ; `unreadable` (`path`) |

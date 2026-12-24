@@ -255,6 +255,27 @@ fn the_personal_key_names_what_needs_it() {
 }
 
 #[test]
+fn refusing_the_preselected_driver_leaves_the_free_one() {
+    let catalogue = catalogue();
+    for (card, secure_boot, refused) in [
+        (RTX_5090, false, "nvidia-driver"),
+        (RTX_5090, true, "nvidia-signed"),
+        (GTX_1070, false, "nvidia-driver-580xx"),
+        (GTX_1070, true, "nvidia-signed-580xx"),
+    ] {
+        let machine = machine(card, V3_FLAGS, secure_boot);
+        assert_eq!(plan_with(&catalogue, &machine, &[], &[]).warnings, []);
+        let plan = plan_with(&catalogue, &machine, &[], &[refused]);
+        let mut retained = plan.retained.iter();
+        assert!(!retained.any(|r| r.modification.choice.is_some()));
+        assert_eq!(plan.warnings, [Warning::NvidiaFreeDriver], "{refused}");
+    }
+    // Nothing to say about a machine without an NVIDIA card.
+    let amd = machine(RADEON_RX_7900, V3_FLAGS, false);
+    assert_eq!(plan_with(&catalogue, &amd, &[], &[]).warnings, []);
+}
+
+#[test]
 fn never_changes_an_applied_driver_by_itself() {
     let catalogue = catalogue();
     let with = |script: &str, code, secure_boot, added: &[&str], refused: &[&str]| {
@@ -655,6 +676,13 @@ fn violations(
             ExcludedReason::OtherChoice { retained } => {
                 rival(retained) && one.text("choice") == entry(retained).text("choice")
             }
+            ExcludedReason::NoSubstitute { preselected } => {
+                let first = entry(preselected);
+                let empty = !retained
+                    .iter()
+                    .any(|other| other.text("choice") == one.text("choice"));
+                empty && first.id != one.id && first.text("choice") == one.text("choice")
+            }
             ExcludedReason::Incompatible { with } => !with.is_empty() && with.iter().all(rival),
             ExcludedReason::MissingPrerequisites { missing } => {
                 let requires = one.list("requires");
@@ -757,6 +785,21 @@ fn respects_every_rule_on_many_machines() {
                     continue;
                 }
             };
+            // Refusals alone never bring a member of a group.
+            let without_refusals = Choices {
+                added: choices.added.clone(),
+                refused: Vec::new(),
+            };
+            if let Ok(before) = compute_plan(&catalogue, &analysis, &without_refusals) {
+                let exclusive = |plan: &Plan| -> Vec<_> {
+                    let retained = plan.retained.iter().map(|r| r.modification);
+                    let exclusive = retained.filter(|m| m.choice.is_some());
+                    exclusive.map(|m| m.id.clone()).collect()
+                };
+                let (before, after) = (exclusive(&before), exclusive(&plan));
+                let brought = after.iter().any(|id| !before.contains(id));
+                assert!(!brought, "{before:?} then {after:?}\n{}", case());
+            }
             let wrong = violations(&plan, &raw, &simulated, &choices);
             assert!(wrong.is_empty(), "{wrong:#?}\n{}", case());
             plans += 1;
