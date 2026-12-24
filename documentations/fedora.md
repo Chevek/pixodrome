@@ -30,6 +30,13 @@ Constaté le 24 décembre 2026 sur Fedora 45 (GNOME, AMD).
 - `skopeo inspect` rend 2 si l'étiquette n'existe pas, et 1 pour tout le reste : seul son message distingue un réseau absent (`dial tcp`, `context deadline exceeded`…) d'un accès refusé (`403 Forbidden`). Version 1.25.1.
 - `skopeo inspect` liste toutes les étiquettes de l'image, 6 à 11 s ; avec `--no-tags`, 1 s.
 
+## Restes d'une ancienne installation
+
+Transactions simulées avec `dnf --assumeno` le 24 décembre 2026 sur Fedora 45, jamais exécutées.
+
+- `dnf remove kernel-cachyos-headers` retirerait 188 paquets (8 Gio), dont ceux de compilation et de ROCm : ce paquet fournit `kernel-headers`, requis par `glibc-devel`. `dnf swap kernel-cachyos-headers kernel-headers` ne change que ces deux paquets.
+- `dnf install lact` échoue si `lact-libadwaita` est présent. `dnf swap lact-libadwaita lact` ne remplace que lui et ajoute `clinfo` (0.5.7 vers 0.10.2, avec le COPR `ilyaz/LACT`).
+
 ## Listes des cartes graphiques
 
 `crates/engine/src/detections/gpu_ids.rs` contient les identifiants PCI, tirés le 24/12/2026 de :

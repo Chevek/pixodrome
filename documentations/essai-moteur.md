@@ -14,13 +14,13 @@ Le mainteneur a confirmé les 14 détections affichées ce jour-là. `gpu-intel-
 
 ## États
 
-43 états, comparés à d'autres sources que les vérifications : fichiers installés, `flatpak list`, `fc-list`, services actifs, extensions actives, propriétaire des paquets. Le mainteneur les a confirmés le 24/12/2026, sauf `eac-boot-entry`, que seul root peut vérifier.
+43 états, comparés à d'autres sources que les vérifications : fichiers installés, `flatpak list`, `fc-list`, services actifs, extensions actives, propriétaire des paquets. Le mainteneur les a confirmés le 24/12/2026.
 
 | État annoncé | Nombre | Réalité |
 |---|---|---|
 | Déjà faite | 29 | D'accord, avec les réserves ci-dessous |
 | À faire | 13 | D'accord. `system-up-to-date` n'a pas de vérification ; à `extra-fonts` et `coding-fonts` ne manquent qu'Overpass et Red Hat Mono |
-| Indéterminée | 1 | `eac-boot-entry` : root nécessaire, non contrôlé |
+| Indéterminée | 1 | `eac-boot-entry` : root nécessaire. À faire en réalité : le mainteneur a constaté en root que le fichier de l'entrée n'existe pas |
 
 Un état était faux avant correction : **LACT**, annoncé « à faire » alors qu'il est installé et actif. L'ancien script installe `lact-libadwaita`, qui fournit `lact` mais entre en conflit avec le paquet du même nom : la commande du catalogue échouerait sans doute (déduit des métadonnées du paquet, non exécuté).
 
