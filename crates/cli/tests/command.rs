@@ -87,6 +87,7 @@ Detected on this machine:
    recent Intel graphics card: undetermined
    NVIDIA graphics card of the current driver series: undetermined
    NVIDIA graphics card of the 580 driver series: undetermined
+   NVIDIA graphics card too old for the drivers: undetermined
    x86-64-v3 processor: yes
    x86-64-v2 processor without v3: no
    UEFI firmware: yes
@@ -124,6 +125,24 @@ Would not be applied (1):
 Add --commands to see the exact commands.
 "
     );
+}
+
+#[test]
+fn warns_about_an_nvidia_card_too_old_before_the_plan() {
+    let with_card = |device| {
+        let machine = FakeMachine::fedora("45", "GNOME")
+            .file(INSTALLED, SMALL_CATALOGUE)
+            .pci(&[("0x10de", device, "0x030000")]);
+        command(&["plan"], &machine).1
+    };
+    // A GTX 780, then a GTX 1070.
+    let output = with_card("0x1004");
+    let (before, _) = output.split_once("Would be applied").unwrap();
+    assert!(
+        before.contains("\nWarning: the NVIDIA graphics card of this machine is too old"),
+        "{output}"
+    );
+    assert!(!with_card("0x1b81").contains("Warning: the NVIDIA"));
 }
 
 #[test]
@@ -196,6 +215,27 @@ fn explains_a_missing_or_broken_catalogue() {
     let (exit, _, errors) = command(&["plan"], &machine);
     assert_eq!(exit, Exit::InvalidCatalogue);
     assert!(errors.contains("line 1"), "{errors}");
+}
+
+#[test]
+fn shows_all_the_errors_of_an_inconsistent_catalogue_and_no_plan() {
+    let source = SMALL_CATALOGUE
+        .replace("default = true\n", "")
+        .replace("desktops =", "desktop =");
+    let machine = FakeMachine::fedora("45", "GNOME").file(INSTALLED, &source);
+
+    let (exit, output, errors) = command(&["plan"], &machine);
+
+    assert_eq!(exit, Exit::InvalidCatalogue);
+    assert_eq!(output, "");
+    assert_eq!(
+        errors,
+        "\
+The catalogue /usr/share/pixodrome/modifications.toml is invalid: 2 errors
+- phone: unknown field `desktop`
+- snapshots: missing `default`: an optional modification must have one
+"
+    );
 }
 
 #[test]

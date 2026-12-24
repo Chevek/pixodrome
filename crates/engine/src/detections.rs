@@ -13,6 +13,7 @@ use std::io::ErrorKind;
 use serde::Deserialize;
 
 use crate::Machine;
+use crate::gpu::{deduce_nvidia_with_secure_boot, detect_graphics_cards};
 
 /// A finding about the machine that makes a modification relevant.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
@@ -25,6 +26,9 @@ pub enum Detection {
     GpuNvidiaCurrent,
     #[serde(rename = "gpu-nvidia-580xx")]
     GpuNvidia580xx,
+    /// Too old for every driver of the catalogue.
+    #[serde(rename = "gpu-nvidia-too-old")]
+    GpuNvidiaTooOld,
     #[serde(rename = "cpu-x86-64-v3")]
     CpuV3,
     /// Level v2 of x86-64 without v3.
@@ -55,6 +59,7 @@ impl Detection {
         Self::GpuIntelRecent,
         Self::GpuNvidiaCurrent,
         Self::GpuNvidia580xx,
+        Self::GpuNvidiaTooOld,
         Self::CpuV3,
         Self::CpuV2Only,
         Self::Uefi,
@@ -91,7 +96,7 @@ impl Detections {
         *self.0.get(&detection).unwrap_or(&Answer::Undetermined)
     }
 
-    fn record(&mut self, detection: Detection, answer: Answer) {
+    pub(crate) fn record(&mut self, detection: Detection, answer: Answer) {
         self.0.insert(detection, answer);
     }
 }
@@ -102,6 +107,9 @@ pub(crate) fn detect(machine: &dyn Machine) -> Detections {
     processor::detect(machine, &mut detections);
     security::detect(machine, &mut detections);
     storage::detect(machine, &mut detections);
+    detect_graphics_cards(machine, &mut detections);
+    // Last: it needs the answers of the others.
+    deduce_nvidia_with_secure_boot(&mut detections);
     detections
 }
 

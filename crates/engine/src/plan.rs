@@ -3,8 +3,16 @@ use crate::{Analysis, Answer, Catalogue, Desktop, Detection, Mode, Modification}
 /// What would be done, in the order of application.
 #[derive(Debug)]
 pub struct Plan<'a> {
+    pub warnings: Vec<Warning>,
     pub retained: Vec<Retained<'a>>,
     pub excluded: Vec<Excluded<'a>>,
+}
+
+/// What the user must know about the machine before reading the plan.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Warning {
+    /// No driver of the catalogue suits an NVIDIA card of this machine.
+    NvidiaTooOld,
 }
 
 #[derive(Debug)]
@@ -95,7 +103,19 @@ pub fn compute_plan<'a>(catalogue: &'a Catalogue, analysis: &Analysis) -> Plan<'
             })
         })
         .collect();
-    Plan { retained, excluded }
+    Plan {
+        warnings: warnings(analysis),
+        retained,
+        excluded,
+    }
+}
+
+fn warnings(analysis: &Analysis) -> Vec<Warning> {
+    let too_old = analysis.detection(Detection::GpuNvidiaTooOld) == Answer::Yes;
+    too_old
+        .then_some(Warning::NvidiaTooOld)
+        .into_iter()
+        .collect()
 }
 
 /// What prevents the modification from coming after those already retained.
