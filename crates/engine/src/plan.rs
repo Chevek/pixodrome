@@ -54,7 +54,7 @@ pub fn compute_plan<'a>(catalogue: &'a Catalogue, analysis: &Analysis) -> Plan<'
     let modifications = &catalogue.modifications;
     let mut waiting: Vec<_> = modifications
         .iter()
-        .filter(|modification| exclusion(modification, analysis).is_none())
+        .filter(|modification| excluded_reason(modification, analysis).is_none())
         .collect();
     let mut retained = Vec::new();
     // Always the first of the file whose prerequisites are already placed.
@@ -65,13 +65,13 @@ pub fn compute_plan<'a>(catalogue: &'a Catalogue, analysis: &Analysis) -> Plan<'
         let modification = waiting.remove(next);
         retained.push(Retained {
             modification,
-            reason: retention(modification, analysis),
+            reason: retained_reason(modification, analysis),
         });
     }
     let excluded = modifications
         .iter()
         .filter_map(|modification| {
-            let reason = exclusion(modification, analysis)
+            let reason = excluded_reason(modification, analysis)
                 .or_else(|| unmet_prerequisite(modification, &retained))?;
             Some(Excluded {
                 modification,
@@ -107,7 +107,7 @@ fn unmet_prerequisite(
 }
 
 /// Why the modification is excluded whatever the others are, if it is.
-fn exclusion(modification: &Modification, analysis: &Analysis) -> Option<ExcludedReason> {
+fn excluded_reason(modification: &Modification, analysis: &Analysis) -> Option<ExcludedReason> {
     let desktops = &modification.desktops;
     if !desktops.is_empty() && !desktops.contains(&analysis.desktop) {
         return Some(ExcludedReason::OtherDesktop {
@@ -142,7 +142,7 @@ fn undetermined(modification: &Modification, analysis: &Analysis) -> Vec<Detecti
     found
 }
 
-fn retention(modification: &Modification, analysis: &Analysis) -> RetainedReason {
+fn retained_reason(modification: &Modification, analysis: &Analysis) -> RetainedReason {
     match modification.mode {
         Mode::Essential => RetainedReason::Essential,
         Mode::Optional => RetainedReason::SelectedByDefault,

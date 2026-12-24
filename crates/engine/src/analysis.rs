@@ -8,6 +8,9 @@ const OS_RELEASE: &str = "/etc/os-release";
 /// Present only on Fedora Atomic, whose system files `dnf` cannot change.
 const OSTREE_BOOTED: &str = "/run/ostree-booted";
 
+/// The versions of Fedora that Pixodrome supports.
+pub const SUPPORTED_FEDORA: [u32; 2] = [44, 45];
+
 /// What the engine knows about a supported machine.
 #[derive(Debug)]
 pub struct Analysis {
@@ -96,10 +99,9 @@ pub fn analyse(machine: &dyn Machine) -> Result<Analysis, Refusal> {
         Err(_) => return Err(unreadable(OSTREE_BOOTED)),
     }
     let version = os_release_field(&os_release, "VERSION_ID");
-    let fedora = match version.as_deref() {
-        Some("44") => 44,
-        Some("45") => 45,
-        _ => return Err(Refusal::UnsupportedVersion { found: version }),
+    let supported = |number: &u32| version.as_deref() == Some(number.to_string().as_str());
+    let Some(fedora) = SUPPORTED_FEDORA.into_iter().find(supported) else {
+        return Err(Refusal::UnsupportedVersion { found: version });
     };
     let announced = machine
         .env_var("XDG_CURRENT_DESKTOP")

@@ -3,7 +3,8 @@
 use std::io::{self, Write};
 
 use pixodrome_engine::{
-    Analysis, Desktop, Detection, ExcludedReason, Mode, Modification, Plan, Refusal, RetainedReason,
+    Analysis, Desktop, Detection, ExcludedReason, Mode, Modification, Plan, Refusal,
+    RetainedReason, SUPPORTED_FEDORA,
 };
 
 pub fn write_plan(
@@ -66,6 +67,10 @@ fn write_modification(
         let candidates = modification.requires_any.join(", ");
         writeln!(output, "   After one of: {candidates}")?;
     }
+    if !modification.requires_if_secure_boot.is_empty() {
+        let candidates = modification.requires_if_secure_boot.join(", ");
+        writeln!(output, "   With Secure Boot, after one of: {candidates}")?;
+    }
     if let Some(notice) = &modification.notice {
         writeln!(output, "   Warning: {notice}")?;
     }
@@ -96,14 +101,20 @@ pub fn refusal(refusal: &Refusal) -> String {
     match refusal {
         Refusal::NotFedora { found } => {
             let found = quoted_or(found, "this system");
-            format!("{found} is not supported: Pixodrome needs Fedora 44 or 45")
+            format!(
+                "{found} is not supported: Pixodrome needs Fedora {}",
+                supported_fedora()
+            )
         }
         Refusal::FedoraAtomic => {
             "Fedora Atomic is not supported: its system files cannot be changed with DNF".into()
         }
         Refusal::UnsupportedVersion { found } => {
             let found = quoted_or(found, "of an unknown version");
-            format!("Fedora {found} is not supported: Pixodrome needs Fedora 44 or 45")
+            format!(
+                "Fedora {found} is not supported: Pixodrome needs Fedora {}",
+                supported_fedora()
+            )
         }
         Refusal::UnsupportedDesktop { found: Some(found) } => {
             format!("the {found:?} desktop is not supported: Pixodrome needs GNOME or KDE Plasma")
@@ -117,6 +128,12 @@ pub fn refusal(refusal: &Refusal) -> String {
     }
 }
 
+fn supported_fedora() -> String {
+    SUPPORTED_FEDORA
+        .map(|version| version.to_string())
+        .join(" or ")
+}
+
 fn quoted_or(found: &Option<String>, unknown: &str) -> String {
     match found {
         Some(found) => format!("{found:?}"),
@@ -126,7 +143,7 @@ fn quoted_or(found: &Option<String>, unknown: &str) -> String {
 
 fn retained_reason(reason: RetainedReason) -> String {
     match reason {
-        RetainedReason::Essential => "other modifications depend on it".into(),
+        RetainedReason::Essential => "essential, Pixodrome cannot work without it".into(),
         RetainedReason::UsefulToEveryone => "useful on every machine".into(),
         RetainedReason::MadeForDesktop(d) => format!("made for your desktop, {}", desktop(d)),
         RetainedReason::SelectedByDefault => "optional, selected at first".into(),

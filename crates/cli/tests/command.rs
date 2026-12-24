@@ -54,6 +54,7 @@ id = "snapshots"
 mode = "optional"
 default = true
 when = ["btrfs"]
+requires_if_secure_boot = ["key"]
 title = "Snapshots"
 notice = "Needs free space."
 windows = "System Restore"
@@ -68,7 +69,7 @@ fn shows_everything_needed_to_understand_the_plan() {
 
     let (exit, output, errors) = command(&["plan"], &machine);
 
-    assert_eq!(exit, Exit::PlanShown);
+    assert_eq!(exit, Exit::Success);
     assert_eq!(errors, "");
     assert_eq!(
         output,
@@ -81,7 +82,7 @@ Would be applied, in this order (2):
 1. Personal Key
    key, essential
    On Windows: Driver signature enforcement
-   Why: other modifications depend on it
+   Why: essential, Pixodrome cannot work without it
    Warning: Have your recovery keys at hand.
    Guided step: this one will need an action from you
 
@@ -96,7 +97,8 @@ Would not be applied (1):
 -  Snapshots
    snapshots, optional
    On Windows: System Restore
-   Why not: Pixodrome could not determine: Btrfs root file system
+   Why not: Pixodrome could not determine: Btrfs root file system, Secure Boot
+   With Secure Boot, after one of: key
    Warning: Needs free space.
 
 Add --commands to see the exact commands.
@@ -110,7 +112,7 @@ fn separates_the_commands_of_root_from_those_of_the_session() {
 
     let (exit, output, _) = command(&["plan", "--commands"], &machine);
 
-    assert_eq!(exit, Exit::PlanShown);
+    assert_eq!(exit, Exit::Success);
     assert!(
         output.contains(
             "\
@@ -134,7 +136,7 @@ fn reads_another_catalogue_on_request() {
 
     let (exit, output, _) = command(&["plan", "--catalogue", "mine.toml"], &machine);
 
-    assert_eq!(exit, Exit::PlanShown);
+    assert_eq!(exit, Exit::Success);
     assert!(output.contains("Why not: made for another desktop: GNOME\n"));
 }
 
@@ -155,7 +157,7 @@ fn explains_each_refusal_with_the_exit_code_of_unsupported_machines() {
             "the \"XFCE\" desktop is not supported: Pixodrome needs GNOME or KDE Plasma",
         ),
     ] {
-        let machine = machine.file(INSTALLED, SMALL_CATALOGUE);
+        // The catalogue is not even read: the fake machine would panic.
         let (exit, output, errors) = command(&["plan"], &machine);
         assert_eq!(exit, Exit::UnsupportedMachine);
         assert_eq!(output, "");
@@ -189,14 +191,14 @@ fn explains_its_usage() {
         assert!(errors.contains("Usage:"), "{errors}");
     }
     let (exit, output, _) = command(&["--help"], &FakeMachine::default());
-    assert_eq!(exit, Exit::PlanShown);
+    assert_eq!(exit, Exit::Success);
     assert!(output.contains("Usage:"));
 }
 
 #[test]
 fn exit_codes_are_stable() {
     let codes = [
-        Exit::PlanShown,
+        Exit::Success,
         Exit::WrongUsage,
         Exit::UnsupportedMachine,
         Exit::InvalidCatalogue,
@@ -214,7 +216,7 @@ fn shows_the_real_catalogue_without_mixing_the_desktops() {
     ] {
         let machine = FakeMachine::fedora("45", desktop).file(INSTALLED, REAL_CATALOGUE);
         let (exit, output, _) = command(&["plan", "--commands"], &machine);
-        assert_eq!(exit, Exit::PlanShown);
+        assert_eq!(exit, Exit::Success);
         let (applied, not_applied) = output.split_once("Would not be applied").unwrap();
         let line = |id: &str| format!("\n   {id}, ");
         for id in present {

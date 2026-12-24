@@ -9,7 +9,7 @@ mod catalogue;
 mod machine;
 mod plan;
 
-pub use analysis::{Analysis, Answer, Desktop, Detection, Refusal, analyse};
+pub use analysis::{Analysis, Answer, Desktop, Detection, Refusal, SUPPORTED_FEDORA, analyse};
 pub use catalogue::{Catalogue, CatalogueError, Mode, Modification, load_catalogue};
 pub use machine::{Machine, System};
 pub use plan::{Excluded, ExcludedReason, Plan, Retained, RetainedReason, compute_plan};

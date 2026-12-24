@@ -21,7 +21,7 @@ Shows what Pixodrome would do on this machine, and why. Changes nothing.
 /// The exit codes of the command. 1 is left to unexpected failures.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Exit {
-    PlanShown = 0,
+    Success = 0,
     WrongUsage = 2,
     UnsupportedMachine = 3,
     InvalidCatalogue = 5,
@@ -41,13 +41,24 @@ pub fn run(
 ) -> io::Result<Exit> {
     if arguments.iter().any(|a| a == "--help" || a == "-h") {
         write!(output, "{USAGE}")?;
-        return Ok(Exit::PlanShown);
+        return Ok(Exit::Success);
     }
     let options = match parse(arguments) {
         Ok(options) => options,
         Err(message) => {
             write!(errors, "pixodrome-cli: {message}\n\n{USAGE}")?;
             return Ok(Exit::WrongUsage);
+        }
+    };
+    let analysis = match analyse(machine) {
+        Ok(analysis) => analysis,
+        Err(refusal) => {
+            writeln!(
+                errors,
+                "No plan for this machine: {}.",
+                text::refusal(&refusal)
+            )?;
+            return Ok(Exit::UnsupportedMachine);
         }
     };
     let path = &options.catalogue;
@@ -65,20 +76,9 @@ pub fn run(
             return Ok(Exit::InvalidCatalogue);
         }
     };
-    let analysis = match analyse(machine) {
-        Ok(analysis) => analysis,
-        Err(refusal) => {
-            writeln!(
-                errors,
-                "No plan for this machine: {}.",
-                text::refusal(&refusal)
-            )?;
-            return Ok(Exit::UnsupportedMachine);
-        }
-    };
     let plan = compute_plan(&catalogue, &analysis);
     text::write_plan(output, &analysis, &plan, options.commands)?;
-    Ok(Exit::PlanShown)
+    Ok(Exit::Success)
 }
 
 fn parse(arguments: &[String]) -> Result<Options, String> {
