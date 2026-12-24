@@ -6,19 +6,20 @@ set -eu
 here="$(cd "$(dirname "$0")/.." && pwd)"
 root="$(mktemp -d)"
 trap 'rm -rf "$root"' EXIT
-mkdir -p "$root"/{bin,etc/dnf}
+mkdir -p "$root"/{bin,etc/dnf,etc/yum.repos.d}
 fake() { printf '#!/usr/bin/bash\n%s\n' "$2" > "$root/bin/$1"; chmod +x "$root/bin/$1"; }
 
-# A script of a modification.
+# A script of a modification or of a leftover.
 field() {
     python3 -I -c '
 import sys, tomllib
 catalogue = tomllib.load(open(sys.argv[1], "rb"))
-print(next(m[sys.argv[3]] for m in catalogue["modification"] if m["id"] == sys.argv[2]))
+entries = catalogue["modification"] + catalogue["leftover"]
+print(next(e[sys.argv[3]] for e in entries if e["id"] == sys.argv[2]))
 ' "$here/modifications.toml" "$1" "$2"
 }
 
-# The check of a modification, which reads the fake /etc.
+# The check of a modification or of a leftover, which reads the fake /etc.
 check() { field "$1" check | sed "s|/etc/|$root/etc/|g"; }
 
 expect() {
@@ -94,6 +95,51 @@ fake rpm 'case "$*" in *--qf*) echo Terra; echo Terra ;; esac'
 expect "Mesa from Terra" amd-codecs yes
 fake rpm 'case "$*" in *--qf*) echo Terra; echo "RPM Fusion" ;; esac'
 expect "Vulkan driver from elsewhere" amd-codecs no
+
+# The leftovers.
+packages other
+for leftover in unace lha davinci-helper; do expect "no $leftover" "$leftover" no; done
+packages "unace lha davinci-helper"
+for leftover in unace lha davinci-helper; do expect "$leftover installed" "$leftover" yes; done
+packages other
+copr="$root/etc/yum.repos.d/_copr:copr.fedorainfracloud.org:herzen:davinci-helper.repo"
+touch "$copr"
+expect "the COPR of DaVinci Helper alone" davinci-helper yes
+rm "$copr"
+
+# rpm -qa prints the installed packages among its arguments, and always succeeds.
+# shellcheck disable=SC2016
+query_all() { fake rpm 'for argument in "$@"; do case " '"$1"' " in *" $argument "*) echo "$argument-1.0" ;; esac; done'; }
+for firmware in b43-firmware broadcom-bt-firmware dvb-firmware-nonfree nouveau-firmware p54pci-firmware; do
+    query_all "$firmware"
+    expect "$firmware alone" extra-firmware yes
+done
+query_all "dvb-firmware linux-firmware"
+expect "firmware of Fedora only" extra-firmware no
+
+fake flatpak '[[ $* == "info org.gustavoperedo.FontDownloader" ]]'
+expect "Font Downloader installed" font-downloader yes
+fake flatpak 'exit 1'
+expect "no Font Downloader" font-downloader no
+
+extensions=system-wide-extensions
+expect "no dconf directory" $extensions no
+mkdir -p "$root"/etc/dconf/db/{local,site,distro}.d/locks
+expect "dconf without any setting" $extensions no
+setting="$root/etc/dconf/db/local.d/00-extensions"
+printf '[org/gnome/shell]\nenabled-extensions=["a@example.org"]\n' > "$setting"
+expect "extensions enabled for every user" $extensions yes
+printf '[org/gnome/shell]\nfavorite-apps=["a"]\n\n[org/cinnamon]\nenabled-extensions=["a"]\n' > "$setting"
+expect "other dconf settings" $extensions no
+printf '[org/gnome/shell]\n# enabled-extensions=["a"]\n' > "$setting"
+expect "extensions in a comment" $extensions no
+# Root reads everything.
+if [[ $EUID -ne 0 ]]; then
+    chmod 000 "$setting"
+    code=0
+    PATH="$root/bin:/usr/bin" bash -c "$(check $extensions)" >/dev/null 2>&1 || code=$?
+    if [[ $code == 126 ]]; then echo "ok   unreadable dconf setting"; else echo "FAIL unreadable dconf setting: expected 126, got $code"; exit 1; fi
+fi
 
 # dnf returns 100 when updates are available, which is no failure, and 1 on an error.
 # Only the fake dnf can be found: nothing real can run.

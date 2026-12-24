@@ -22,6 +22,7 @@ Une ligne de commande mal écrite reste en texte sur la sortie d'erreur, avec le
 - `warnings` : à montrer avant le plan.
 - `retained` : modifications retenues, **dans l'ordre d'application**.
 - `excluded` : modifications écartées, dans l'ordre du catalogue. Une modification `on_demand` dont rien n'a besoin n'apparaît pas.
+- `leftovers` : restes trouvés sur la machine, ou dont la présence est indéterminée, dans l'ordre du catalogue. Un reste absent n'y figure pas ; la liste est vide sur une machine neuve.
 
 Une modification reprend les champs du catalogue (`id`, `mode`, `title`, `windows`, `notice`, `guided`, `requires`, `commands` en root, `user_commands` dans la session…), avec en plus :
 
@@ -29,6 +30,11 @@ Une modification reprend les champs du catalogue (`id`, `mode`, `title`, `window
 - `other_reasons`, écartée seulement : toutes les autres raisons, avec les mêmes codes. Liste souvent vide. À montrer aussi : corriger la première ne suffirait pas ;
 - `state` : son état. `null` si elle ne convient pas à la machine et n'exclut aucune modification qui lui convient : elle n'est alors pas vérifiée ;
 - `to_run` : si ses commandes seraient exécutées. Une modification déjà faite garde ses commandes, mais `to_run` vaut `false`.
+
+Un reste reprend `id`, `title` et `explanation` du catalogue, sans dire d'où il vient, avec en plus :
+
+- `outcome` : ce qu'il devient ;
+- `reason` : pourquoi. Un reste indéterminé est toujours laissé en place, et `reason.reason` dit pourquoi sa vérification n'a pas répondu, avec les codes de `state.reason`.
 
 ## Codes
 
@@ -41,15 +47,18 @@ Chaque code est dans `code`, avec ses paramètres à côté.
 | `reason` et `other_reasons`, écartée | `other-desktop` (`desktops`) ; `not-detected`, `none-detected`, `ruled-out`, `undetermined` (`detections`) ; `not-selected` ; `not-required` ; `refused` ; `other-choice` (`retained`) ; `no-substitute` (`preselected`) ; `other-applied` (`applied`) : une autre du groupe est en place, seul l'utilisateur peut la remplacer ; `incompatible` (`with`) ; `missing-prerequisites` (`missing`) ; `no-alternative-prerequisite` (`candidates`) |
 | `state` | `to-do` ; `done` ; `update-available` ; `undetermined` (`reason`) |
 | `state.reason` | `not-checked` ; `needs-root` ; `missing-tool` (`tool`) ; `timed-out` ; `network-unavailable`, `update-unknown` : appliquée, mais sans savoir si une mise à jour existe ; `check-not-run` : la vérification n'a pas pu s'exécuter |
+| `outcome` d'un reste | `left-in-place` |
+| `reason` d'un reste | `only-reported` : trouvé, et seulement signalé ; `undetermined` (`reason`) |
 | `errors`, machine | `not-fedora`, `unsupported-version` (`found`, `supported`) ; `fedora-atomic` ; `unsupported-desktop` (`found`) ; `no-desktop` ; `unreadable` (`path`) |
 | `errors`, choix | `unknown`, `essential-refused`, `added-and-refused` (`id`) ; `prerequisite-refused` (`choice`, `prerequisite`) ; `incompatible` (`choices`, et `conflict` : les modifications en conflit, dans le même ordre) |
-| `errors`, catalogue | `unreadable` (`cause` : `not-found`, `permission-denied`, `other`) ; `syntax` (`line`, `column`) ; et, avec `modification` (`null` pour le fichier entier) : `unknown-format` (`found`), `unknown-field`, `missing-field`, `invalid-value` (`field`), `duplicate-id`, `unknown-reference`, `prerequisite-below`, `essential-needs-refusable` (`field`, `id`), `one-sided-conflict` (`id`), `missing-default`, `misplaced-default`, `default-when-without-choice` |
+| `errors`, catalogue | `unreadable` (`cause` : `not-found`, `permission-denied`, `other`) ; `syntax` (`line`, `column`) ; et, avec `modification` (`null` pour le fichier entier ou un reste) et, pour un reste seulement, `leftover` : `unknown-format` (`found`), `unknown-field`, `missing-field`, `invalid-value` (`field`), `duplicate-id`, `unknown-reference`, `prerequisite-below`, `essential-needs-refusable` (`field`, `id`), `one-sided-conflict` (`id`), `missing-default`, `misplaced-default`, `default-when-without-choice` |
 
 ## Données personnelles
 
 Le JSON ne contient ni nom d'utilisateur, ni nom de machine, ni numéro de série. Ce qui vient d'un texte libre est donc filtré :
 
 - le chemin du catalogue et les messages d'erreur n'y sont jamais ;
+- `leftovers` ne cite que des restes décrits dans le catalogue, jamais une liste des paquets installés ;
 - `tool` vaut `null` si la vérification du catalogue ne nomme pas cet outil ;
 - `found` ne cite que des bureaux connus ; pour `not-fedora` et `unsupported-version`, il vaut `null` si la valeur n'a pas la forme d'un identifiant ;
 - `id` de `unknown` vaut `null` si la valeur n'a pas la forme d'un identifiant, un chemin par exemple.

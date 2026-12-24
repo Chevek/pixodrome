@@ -34,6 +34,12 @@ Réserves, non corrigées : « déjà faite » ne contrôle pas les réglages de
 
 Second lancement le même jour, après la revue finale : mêmes détections, mêmes modifications retenues, dans le même ordre. Aucun des 43 états n'a changé. Trois s'y ajoutent, car une modification qui ne convient pas à la machine est désormais vérifiée si elle en exclut une qui convient, ici l'entrée EAC : `nvidia-driver` et `nvidia-driver-580xx` à faire, `secure-boot-mok` indéterminée (root nécessaire).
 
+## Restes
+
+Lancement du 24/12/2026 sur le même PC, sans root. Cinq des six restes seulement signalés sont annoncés, ce que confirment `rpm -qa`, `flatpak list` et le contenu de `/etc/dconf/db/local.d` : extensions GNOME activées pour tous, Font Downloader, `unace`, `lha` et firmwares. DaVinci Helper n'apparaît pas : ni son paquet ni son COPR ne sont là.
+
+Le paquet `dvb-firmware` de Fedora n'est pas un reste : celui du dépôt *tainted* de RPM Fusion s'appelle `dvb-firmware-nonfree` (`dnf repoquery` sur Fedora 44 et 45, le même jour).
+
 ## Rien n'a été modifié
 
 Relevé juste avant et juste après deux lancements (texte et JSON) : identique.
@@ -44,6 +50,7 @@ Relevé juste avant et juste après deux lancements (texte et JSON) : identique.
 
 ## Reste à vérifier
 
+- **Restes** : DaVinci Helper présent, reste indéterminé et Fedora 44 : simulés seulement.
 - **Fedora 44** : tout, dont la lecture des clés MOK sans root.
 - **NVIDIA** : séries, pilotes installés, `pixodrome-nvidia-signed check` avec un pilote en place, ordinateur portable à deux cartes, deux cartes NVIDIA de séries différentes.
 - **Intel** : `gpu-intel-recent`, `gpu-intel-opencl`, IOMMU inactive.

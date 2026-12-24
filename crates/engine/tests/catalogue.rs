@@ -1,6 +1,6 @@
 //! Which catalogues are refused, and what the refusal names.
 
-use pixodrome_engine::{CatalogueError, Rule, Violation, load_catalogue};
+use pixodrome_engine::{CatalogueError, Place, Rule, Violation, load_catalogue};
 
 /// A small catalogue: each modification is its identifier, its mode and the
 /// fields that matter to the test.
@@ -14,20 +14,20 @@ fn catalogue(modifications: &[(&str, &str, &str)]) -> String {
     source
 }
 
-/// The modification and the rule of each violation.
-fn violations(source: &str) -> Vec<(Option<String>, Rule)> {
+/// The place and the rule of each violation.
+fn violations(source: &str) -> Vec<(Place, Rule)> {
     match load_catalogue(source) {
         Ok(_) => Vec::new(),
         Err(CatalogueError::Invalid(violations)) => violations
             .into_iter()
-            .map(|Violation { modification, rule }| (modification, rule))
+            .map(|Violation { place, rule }| (place, rule))
             .collect(),
         Err(error) => panic!("{error}"),
     }
 }
 
-fn of(id: &str, rule: Rule) -> (Option<String>, Rule) {
-    (Some(id.into()), rule)
+fn of(id: &str, rule: Rule) -> (Place, Rule) {
+    (Place::Modification(id.into()), rule)
 }
 
 #[test]
@@ -41,7 +41,7 @@ fn refuses_unknown_fields() {
 
     let source = format!("version = 2\n{}", catalogue(&[]));
     let field = "version".into();
-    assert!(violations(&source).contains(&(None, Rule::UnknownField { field })));
+    assert!(violations(&source).contains(&(Place::WholeFile, Rule::UnknownField { field })));
 }
 
 #[test]
@@ -72,7 +72,7 @@ fn refuses_unknown_modes_desktops_and_detections() {
         let found = violations(&catalogue(&[("some", mode, fields)]));
         let [
             (
-                Some(id),
+                Place::Modification(id),
                 Rule::InvalidValue {
                     field: found,
                     message,
@@ -112,11 +112,14 @@ fn refuses_unknown_formats() {
     let other = source.replace("format = 1", "format = 2");
     assert_eq!(
         violations(&other),
-        [(None, Rule::UnknownFormat { found: 2 })]
+        [(Place::WholeFile, Rule::UnknownFormat { found: 2 })]
     );
     let none = source.replace("format = 1", "");
     let field = "format".into();
-    assert_eq!(violations(&none), [(None, Rule::MissingField { field })]);
+    assert_eq!(
+        violations(&none),
+        [(Place::WholeFile, Rule::MissingField { field })]
+    );
 }
 
 #[test]
@@ -259,4 +262,72 @@ fn an_essential_modification_only_requires_essential_ones() {
         assert_eq!(violations(&source("essential")), [of("terra", rule)]);
         assert_eq!(violations(&source("auto")), []);
     }
+}
+
+/// A leftover with these fields, after a modification named `steam`.
+fn with_leftovers(leftovers: &[&str]) -> String {
+    let mut source = catalogue(&[("steam", "auto", "")]);
+    for fields in leftovers {
+        source.push_str(&format!("[[leftover]]\n{fields}\n"));
+    }
+    source
+}
+
+fn leftover(id: &str, rule: Rule) -> (Place, Rule) {
+    (Place::Leftover(id.into()), rule)
+}
+
+#[test]
+fn refuses_leftovers_whose_identifier_is_already_used() {
+    let fields =
+        |id: &str| format!("id = \"{id}\"\ntitle = \"\"\nexplanation = \"\"\ncheck = \"\"");
+    let accepted = with_leftovers(&[&fields("lha"), &fields("unace")]);
+    assert_eq!(violations(&accepted), []);
+    for id in ["steam", "lha"] {
+        let source = with_leftovers(&[&fields("lha"), &fields(id)]);
+        assert_eq!(violations(&source), [leftover(id, Rule::DuplicateId)]);
+    }
+}
+
+#[test]
+fn refuses_leftovers_with_unknown_missing_or_wrong_fields() {
+    const FIELDS: [&str; 4] = [
+        "id = \"lha\"",
+        "title = \"\"",
+        "explanation = \"\"",
+        "check = \"\"",
+    ];
+    let source = with_leftovers(&[&[&FIELDS[..], &["windows = \"\""]].concat().join("\n")]);
+    let field = "windows".into();
+    assert_eq!(
+        violations(&source),
+        [leftover("lha", Rule::UnknownField { field })]
+    );
+    for (index, field) in ["id", "title", "explanation", "check"].iter().enumerate() {
+        let mut fields = FIELDS.to_vec();
+        fields.remove(index);
+        let name = if *field == "id" { "#1" } else { "lha" };
+        let field = field.to_string();
+        assert_eq!(
+            violations(&with_leftovers(&[&fields.join("\n")])),
+            [leftover(name, Rule::MissingField { field })]
+        );
+    }
+    let source = with_leftovers(&[&FIELDS.join("\n").replace("check = \"\"", "check = 1")]);
+    let message = load_catalogue(&source).unwrap_err().to_string();
+    assert!(
+        message.starts_with("1 error\n- leftover lha: invalid `check`: "),
+        "{message}"
+    );
+}
+
+#[test]
+fn an_entry_without_identifier_is_not_a_duplicate() {
+    let source = with_leftovers(&["title = \"\"\nexplanation = \"\"\ncheck = \"\""])
+        .replace("id = \"steam\"\n", "");
+    let missing = || Rule::MissingField { field: "id".into() };
+    assert_eq!(
+        violations(&source),
+        [of("#1", missing()), leftover("#1", missing())]
+    );
 }

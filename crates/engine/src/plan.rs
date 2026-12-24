@@ -1,6 +1,10 @@
 use crate::resolution::{Resolution, is_applied, is_preferred};
+use crate::states::Presence;
 use crate::suitability::is_relevant;
-use crate::{Analysis, Answer, Catalogue, Desktop, Detection, Mode, Modification, State};
+use crate::{
+    Analysis, Answer, Catalogue, Desktop, Detection, Leftover, Mode, Modification, State,
+    UndeterminedReason,
+};
 
 /// What the user decided, by identifier.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -43,6 +47,8 @@ pub struct Plan<'a> {
     pub warnings: Vec<Warning>,
     pub retained: Vec<Retained<'a>>,
     pub excluded: Vec<Excluded<'a>>,
+    /// Those found on the machine, and those whose presence is undetermined.
+    pub leftovers: Vec<PlannedLeftover<'a>>,
 }
 
 /// What the user must know before reading the plan.
@@ -179,6 +185,26 @@ pub enum ExcludedReason {
     },
 }
 
+/// What becomes of a leftover.
+#[derive(Debug)]
+pub struct PlannedLeftover<'a> {
+    pub leftover: &'a Leftover,
+    pub outcome: LeftoverOutcome,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LeftoverOutcome {
+    LeftInPlace(LeftInPlaceReason),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LeftInPlaceReason {
+    /// It was found, and the catalogue has no action for it.
+    OnlyReported,
+    /// Its check gave no answer: nothing is done on a guess.
+    Undetermined(UndeterminedReason),
+}
+
 /// Pure: the same inputs always give the same plan, without any access to the
 /// system. The plan can thus follow each choice without a new analysis.
 pub fn compute_plan<'a>(
@@ -231,7 +257,29 @@ pub fn compute_plan<'a>(
         warnings: resolution.warnings(&selection),
         retained,
         excluded,
+        leftovers: planned_leftovers(catalogue, analysis),
     })
+}
+
+/// In the order of the catalogue, without those that are absent.
+fn planned_leftovers<'a>(
+    catalogue: &'a Catalogue,
+    analysis: &Analysis,
+) -> Vec<PlannedLeftover<'a>> {
+    let outcome = |leftover| match analysis.presence(leftover) {
+        Presence::Absent => None,
+        Presence::Found => Some(LeftInPlaceReason::OnlyReported),
+        Presence::Undetermined(reason) => Some(LeftInPlaceReason::Undetermined(reason)),
+    };
+    let leftovers = catalogue.leftovers.iter();
+    leftovers
+        .filter_map(|leftover| {
+            Some(PlannedLeftover {
+                leftover,
+                outcome: LeftoverOutcome::LeftInPlace(outcome(leftover)?),
+            })
+        })
+        .collect()
 }
 
 /// What is wrong with the choices on every machine.

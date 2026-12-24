@@ -3,8 +3,8 @@ use std::io::ErrorKind;
 use serde::{Deserialize, Serialize};
 
 use crate::detections::{Detections, detect};
-use crate::states::{States, check_states};
-use crate::{Answer, Catalogue, Detection, Machine, Modification, State};
+use crate::states::{Presence, States, check_states};
+use crate::{Answer, Catalogue, Detection, Leftover, Machine, Modification, State};
 
 const OS_RELEASE: &str = "/etc/os-release";
 /// Present only on Fedora Atomic, whose system files `dnf` cannot change.
@@ -35,15 +35,19 @@ impl Analysis {
         self.detections.get(detection)
     }
 
-    /// Checks the state of the modifications that suit this machine. Comes
-    /// after [`analyse`], so that an unsupported machine is refused before the
-    /// catalogue is read.
+    /// Checks the state of the modifications that suit this machine, and looks
+    /// for the leftovers. Comes after [`analyse`], so that an unsupported
+    /// machine is refused before the catalogue is read.
     pub fn check_states(&mut self, machine: &dyn Machine, catalogue: &Catalogue) {
         self.states = check_states(machine, catalogue, self);
     }
 
     pub(crate) fn state(&self, modification: &Modification) -> State {
-        self.states.get(modification)
+        self.states.get(&modification.id)
+    }
+
+    pub(crate) fn presence(&self, leftover: &Leftover) -> Presence {
+        self.states.get(&leftover.id).into()
     }
 }
 

@@ -7,8 +7,9 @@ use std::io::ErrorKind;
 
 use fake_machine::FakeMachine;
 use pixodrome_engine::{
-    Analysis, Answer, Catalogue, ChoiceError, Choices, Detection, ExcludedReason, Plan,
-    RetainedReason, State, Warning, analyse, compute_plan, load_catalogue,
+    Analysis, Answer, Catalogue, ChoiceError, Choices, Detection, ExcludedReason,
+    LeftInPlaceReason, LeftoverOutcome, Plan, RetainedReason, State, UndeterminedReason, Warning,
+    analyse, compute_plan, load_catalogue,
 };
 
 const V2_FLAGS: &str = "cx16 lahf_lm pni popcnt sse4_1 sse4_2 ssse3";
@@ -477,10 +478,11 @@ impl Entry {
     }
 }
 
-fn raw_catalogue() -> Vec<Entry> {
+/// The entries of a kind: `modification` or `leftover`.
+fn raw_catalogue(kind: &str) -> Vec<Entry> {
     let mut document: toml::Table = include_str!("../../../modifications.toml").parse().unwrap();
-    let Some(toml::Value::Array(entries)) = document.remove("modification") else {
-        panic!("no modification");
+    let Some(toml::Value::Array(entries)) = document.remove(kind) else {
+        panic!("no {kind}");
     };
     let entry = |value| match value {
         toml::Value::Table(fields) => Entry {
@@ -503,6 +505,8 @@ struct Simulated {
     done: BTreeSet<String>,
     /// Those, and the ones that are there in a version perhaps outdated.
     applied: BTreeSet<String>,
+    /// The leftovers that are there, and those whose check gives no answer.
+    leftovers: Vec<(String, LeftoverOutcome)>,
 }
 
 const CARDS: [&str; 6] = [
@@ -532,7 +536,7 @@ const SOME_CARDS: [Card; 7] = [
     ("0x10de", "0x1004", &["gpu-nvidia-too-old"]),
 ];
 
-fn simulate(random: &mut Random, catalogue: &[Entry]) -> Simulated {
+fn simulate(random: &mut Random, catalogue: &[Entry], leftovers: &[Entry]) -> Simulated {
     let mut facts = Facts::new();
     let desktop = *random.pick(&["gnome", "kde"]);
     let mut machine = FakeMachine::fedora(random.pick(&["44", "45"]), &desktop.to_uppercase());
@@ -636,11 +640,31 @@ fn simulate(random: &mut Random, catalogue: &[Entry]) -> Simulated {
             _ => machine.command(check.trim(), 1, ""),
         };
     }
+    let mut shown_leftovers = Vec::new();
+    for leftover in leftovers {
+        let check = leftover.text("check").unwrap().trim();
+        let reason = match random.below(6) {
+            0 => {
+                machine = machine.command(check, 0, "");
+                LeftInPlaceReason::OnlyReported
+            }
+            1 => {
+                machine = machine.failing_command(check, ErrorKind::TimedOut);
+                LeftInPlaceReason::Undetermined(UndeterminedReason::TimedOut)
+            }
+            _ => {
+                machine = machine.command(check, 1, "");
+                continue;
+            }
+        };
+        shown_leftovers.push((leftover.id.clone(), LeftoverOutcome::LeftInPlace(reason)));
+    }
     Simulated {
         machine,
         desktop,
         facts,
         applied: &done | &outdated,
+        leftovers: shown_leftovers,
         done,
     }
 }
@@ -1006,14 +1030,15 @@ fn is_justified(error: &ChoiceError, choices: &Choices, catalogue: &[Entry]) -> 
 fn respects_every_rule_on_many_machines() {
     const MACHINES: usize = 1_500;
     const CHOICES: usize = 12;
-    let (catalogue, raw) = (catalogue(), raw_catalogue());
+    let (catalogue, raw) = (catalogue(), raw_catalogue("modification"));
+    let raw_leftovers = raw_catalogue("leftover");
     let mut random = Random(0x5049_584f_4452_4f4d);
     let mut retained = BTreeSet::new();
     let mut excluded = BTreeSet::new();
     let (mut plans, mut errors) = (0, BTreeMap::new());
 
     for number in 0..MACHINES {
-        let simulated = simulate(&mut random, &raw);
+        let simulated = simulate(&mut random, &raw, &raw_leftovers);
         let analysis = analysis(&simulated.machine, &catalogue);
         for detection in Detection::ALL {
             let name = name_of(detection);
@@ -1061,6 +1086,11 @@ fn respects_every_rule_on_many_machines() {
             }
             let wrong = violations(&plan, &raw, &simulated, &choices);
             assert!(wrong.is_empty(), "{wrong:#?}\n{}", case());
+            let leftovers = plan.leftovers.iter();
+            let leftovers: Vec<_> = leftovers
+                .map(|l| (l.leftover.id.clone(), l.outcome.clone()))
+                .collect();
+            assert_eq!(leftovers, simulated.leftovers, "{}", case());
             plans += 1;
             retained.extend(plan.retained.iter().map(|r| r.modification.id.clone()));
             excluded.extend(plan.excluded.iter().map(|e| e.modification.id.clone()));
@@ -1075,4 +1105,42 @@ fn respects_every_rule_on_many_machines() {
     assert_eq!(excluded, refusable, "never excluded");
     assert!(plans > MACHINES * CHOICES / 2, "only {plans} plans");
     assert_eq!(errors.len(), 4, "{errors:?}");
+}
+
+#[test]
+fn reports_the_leftovers_and_nothing_on_a_new_machine() {
+    let catalogue = catalogue();
+    let new = machine(RADEON_RX_7900, V3_FLAGS, false);
+    assert!(plan_with(&catalogue, &new, &[], &[]).leftovers.is_empty());
+
+    let mut prepared = machine(RADEON_RX_7900, V3_FLAGS, false);
+    for leftover in &catalogue.leftovers {
+        prepared = prepared.command(leftover.check.trim(), 0, "");
+    }
+    let plan = plan_with(&catalogue, &prepared, &[], &[]);
+    let found: Vec<_> = plan
+        .leftovers
+        .iter()
+        .map(|planned| (planned.leftover.id.as_str(), &planned.outcome))
+        .collect();
+    let reported = LeftoverOutcome::LeftInPlace(LeftInPlaceReason::OnlyReported);
+    assert_eq!(
+        found,
+        [
+            "system-wide-extensions",
+            "font-downloader",
+            "davinci-helper",
+            "unace",
+            "lha",
+            "extra-firmware",
+        ]
+        .map(|id| (id, &reported))
+    );
+    // The leftovers change nothing else.
+    let ids = |plan: &Plan| -> Vec<String> {
+        let retained = plan.retained.iter().map(|r| r.modification.id.clone());
+        let excluded = plan.excluded.iter().map(|e| e.modification.id.clone());
+        retained.chain(excluded).collect()
+    };
+    assert_eq!(ids(&plan), ids(&plan_with(&catalogue, &new, &[], &[])));
 }

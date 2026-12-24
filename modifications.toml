@@ -29,6 +29,12 @@
 # user_commands  bash, exécuté dans la session, sans root
 # guided       demande une action de l'utilisateur
 #
+# [[leftover]] décrit un reste (voir GLOSSARY.md), sans affirmer son origine :
+# id           jamais celui d'une modification ni d'un autre reste
+# explanation  ce que c'est ; lue aussi quand sa présence est indéterminée
+# check        mêmes règles que pour une modification, mais réussit si le reste
+#              est présent ; 126 si elle ne peut pas répondre
+#
 # Les textes affichés sont en anglais, langue source des traductions gettext.
 # L'envoi du journal (0x0.st) est une fonction de l'application, pas une modification.
 
@@ -1038,4 +1044,66 @@ grep -qiE '^countme *= *(1|true|yes|on) *$' /etc/dnf/dnf.conf
 '''
 commands = '''
 dnf config-manager setopt countme=true
+'''
+
+# ───────────────────────────── Restes ────────────────────────────
+
+# Seulement signalés : laissés en place, sans commande.
+
+# distro.d sert à Fedora, et gdm.d à l'écran de connexion : ils ne sont pas lus.
+[[leftover]]
+id = "system-wide-extensions"
+title = "GNOME Extensions Enabled for Every User"
+explanation = "A dconf setting of the whole system lists GNOME Shell extensions. They are enabled for every user who has not changed this list."
+check = '''
+shopt -s nullglob
+answer=1
+for file in /etc/dconf/db/{local,site}.d/*; do
+    [[ -f $file ]] || continue
+    if [[ ! -r $file ]]; then answer=126; continue; fi
+    awk '/^\[/ { shell = /^\[org\/gnome\/shell\]/ } shell && /^enabled-extensions *=/ { found = 1 } END { exit !found }' "$file" && exit 0
+done
+exit $answer
+'''
+
+[[leftover]]
+id = "font-downloader"
+title = "Font Downloader"
+explanation = "A Flatpak application that downloads fonts from the web. Pixodrome does not need it."
+check = '''
+flatpak info org.gustavoperedo.FontDownloader
+'''
+
+[[leftover]]
+id = "davinci-helper"
+title = "DaVinci Helper or Its COPR Repository"
+explanation = "A tool that helps to install DaVinci Resolve, and the repository that updates it. Pixodrome needs neither."
+check = '''
+rpm -q davinci-helper || [[ -e /etc/yum.repos.d/_copr:copr.fedorainfracloud.org:herzen:davinci-helper.repo ]]
+'''
+
+[[leftover]]
+id = "unace"
+title = "ACE Archives (unace)"
+explanation = "A command that extracts ACE archives. Pixodrome does not need it."
+check = '''
+rpm -q unace
+'''
+
+[[leftover]]
+id = "lha"
+title = "LHA Archives (lha)"
+explanation = "A command that creates and extracts LHA archives. Pixodrome does not need it."
+check = '''
+rpm -q lha
+'''
+
+# Les firmwares du dépôt « tainted » de RPM Fusion. Aucun de ces noms n'existe
+# dans Fedora 44 et 45, dont le paquet s'appelle dvb-firmware.
+[[leftover]]
+id = "extra-firmware"
+title = "Extra Firmware (b43, Broadcom Bluetooth, DVB, nouveau, p54)"
+explanation = "Files that some Wi-Fi cards, Bluetooth adapters, TV tuners and NVIDIA cards need to work. Without such a device, they are useless and harmless."
+check = '''
+rpm -qa b43-firmware broadcom-bt-firmware dvb-firmware-nonfree nouveau-firmware p54pci-firmware | grep -q .
 '''

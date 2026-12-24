@@ -9,10 +9,25 @@ use crate::{Desktop, Detection};
 /// The only version of the file format that is understood.
 const FORMAT: i64 = 1;
 
-/// The modifications Pixodrome knows how to apply, in the order of the file.
+/// The modifications Pixodrome knows how to apply and the leftovers it knows how
+/// to recognise, in the order of the file.
 #[derive(Debug)]
 pub struct Catalogue {
     pub modifications: Vec<Modification>,
+    pub leftovers: Vec<Leftover>,
+}
+
+/// What may already be on the machine, in a form that the catalogue would not
+/// install. Its origin is unknown.
+#[derive(Debug)]
+pub struct Leftover {
+    /// Never the one of a modification.
+    pub id: String,
+    pub title: String,
+    /// What it is, whether it was found or not.
+    pub explanation: String,
+    /// Succeeds if it is present; changes nothing.
+    pub check: String,
 }
 
 #[derive(Debug)]
@@ -93,10 +108,17 @@ pub enum CatalogueError {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Violation {
-    /// The identifier, or `#` and its place in the file if it has none.
-    /// Nothing when the file as a whole is concerned.
-    pub modification: Option<String>,
+    pub place: Place,
     pub rule: Rule,
+}
+
+/// The part of the catalogue that breaks a rule. An entry is named by its
+/// identifier, or by `#` and its place among its kind if it has none.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Place {
+    WholeFile,
+    Modification(String),
+    Leftover(String),
 }
 
 /// The rule that is broken.
@@ -116,7 +138,8 @@ pub enum Rule {
         field: String,
         message: String,
     },
-    /// Another modification, higher in the file, has the same identifier.
+    /// Another modification or leftover has the same identifier. Only the later
+    /// one is refused, the leftovers coming after the modifications.
     DuplicateId,
     UnknownReference {
         field: String,
@@ -163,8 +186,10 @@ impl std::error::Error for CatalogueError {}
 
 impl fmt::Display for Violation {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if let Some(modification) = &self.modification {
-            write!(f, "{modification}: ")?;
+        match &self.place {
+            Place::WholeFile => {}
+            Place::Modification(id) => write!(f, "{id}: ")?,
+            Place::Leftover(id) => write!(f, "leftover {id}: ")?,
         }
         self.rule.fmt(f)
     }
@@ -179,7 +204,7 @@ impl fmt::Display for Rule {
             Self::UnknownField { field } => write!(f, "unknown field `{field}`"),
             Self::MissingField { field } => write!(f, "missing field `{field}`"),
             Self::InvalidValue { field, message } => write!(f, "invalid `{field}`: {message}"),
-            Self::DuplicateId => write!(f, "this identifier is already used higher in the file"),
+            Self::DuplicateId => write!(f, "this identifier is already used"),
             Self::UnknownReference { field, id } => {
                 write!(f, "`{field}` names `{id}`, which does not exist")
             }
@@ -217,12 +242,13 @@ impl fmt::Display for Rule {
 pub fn load_catalogue(source: &str) -> Result<Catalogue, CatalogueError> {
     let table = toml::from_str(source).map_err(|error| syntax_error(source, error))?;
     let mut violations = Vec::new();
-    let mut file = Fields::new(None, table, &mut violations);
+    let mut file = Fields::new(Place::WholeFile, table, &mut violations);
     let format = file.required("format");
     if let Some(found) = format.filter(|format| *format != FORMAT) {
         file.refuse(Rule::UnknownFormat { found });
     }
     let tables: Vec<Table> = file.required("modification").unwrap_or_default();
+    let leftover_tables: Vec<Table> = file.optional("leftover").unwrap_or_default();
     file.finish();
 
     let modifications: Vec<_> = tables
@@ -230,9 +256,18 @@ pub fn load_catalogue(source: &str) -> Result<Catalogue, CatalogueError> {
         .enumerate()
         .map(|(index, table)| read_modification(index, table, &mut violations))
         .collect();
+    let leftovers: Vec<_> = leftover_tables
+        .into_iter()
+        .enumerate()
+        .map(|(index, table)| read_leftover(index, table, &mut violations))
+        .collect();
     check_references(&modifications, &mut violations);
+    check_leftovers(&leftovers, &modifications, &mut violations);
     if violations.is_empty() {
-        Ok(Catalogue { modifications })
+        Ok(Catalogue {
+            modifications,
+            leftovers,
+        })
     } else {
         Err(CatalogueError::Invalid(violations))
     }
@@ -249,14 +284,19 @@ fn syntax_error(source: &str, error: toml::de::Error) -> CatalogueError {
     }
 }
 
+/// The identifier, or `#` and the place in the file if it has none.
+fn name(index: usize, table: &Table) -> String {
+    match table.get("id") {
+        Some(Value::String(id)) => id.clone(),
+        _ => format!("#{}", index + 1),
+    }
+}
+
 /// Always returns a modification, so that one error does not hide the others.
 /// Its unreadable fields hold a placeholder, and the catalogue is refused.
 fn read_modification(index: usize, table: Table, violations: &mut Vec<Violation>) -> Modification {
-    let name = match table.get("id") {
-        Some(Value::String(id)) => id.clone(),
-        _ => format!("#{}", index + 1),
-    };
-    let mut fields = Fields::new(Some(name.clone()), table, violations);
+    let name = name(index, &table);
+    let mut fields = Fields::new(Place::Modification(name.clone()), table, violations);
     fields.required::<String>("id");
     let mode = fields.required("mode");
     let has_default = fields.table.contains_key("default");
@@ -299,12 +339,46 @@ fn read_modification(index: usize, table: Table, violations: &mut Vec<Violation>
     modification
 }
 
+/// Always returns a leftover, for the same reason as [`read_modification`].
+fn read_leftover(index: usize, table: Table, violations: &mut Vec<Violation>) -> Leftover {
+    let name = name(index, &table);
+    let mut fields = Fields::new(Place::Leftover(name.clone()), table, violations);
+    fields.required::<String>("id");
+    let leftover = Leftover {
+        id: name,
+        title: fields.required("title").unwrap_or_default(),
+        explanation: fields.required("explanation").unwrap_or_default(),
+        check: fields.required("check").unwrap_or_default(),
+    };
+    fields.finish();
+    leftover
+}
+
+/// Checks that no identifier of a leftover is already used.
+fn check_leftovers(
+    leftovers: &[Leftover],
+    modifications: &[Modification],
+    violations: &mut Vec<Violation>,
+) {
+    for (index, Leftover { id, .. }) in leftovers.iter().enumerate() {
+        let used = modifications.iter().any(|other| other.id == *id)
+            || leftovers[..index].iter().any(|other| other.id == *id);
+        // Without identifiers, both are named by their place.
+        if used && !id.starts_with('#') {
+            violations.push(Violation {
+                place: Place::Leftover(id.clone()),
+                rule: Rule::DuplicateId,
+            });
+        }
+    }
+}
+
 /// Checks what the modifications say of each other.
 fn check_references(modifications: &[Modification], violations: &mut Vec<Violation>) {
     for (index, modification) in modifications.iter().enumerate() {
         let mut refuse = |rule| {
             violations.push(Violation {
-                modification: Some(modification.id.clone()),
+                place: Place::Modification(modification.id.clone()),
                 rule,
             });
         };
@@ -359,15 +433,15 @@ fn check_references(modifications: &[Modification], violations: &mut Vec<Violati
 /// Takes the fields of a table one by one and records what is wrong. Those
 /// that nobody took are unknown.
 struct Fields<'a> {
-    modification: Option<String>,
+    place: Place,
     table: Table,
     violations: &'a mut Vec<Violation>,
 }
 
 impl<'a> Fields<'a> {
-    fn new(modification: Option<String>, table: Table, violations: &'a mut Vec<Violation>) -> Self {
+    fn new(place: Place, table: Table, violations: &'a mut Vec<Violation>) -> Self {
         Self {
-            modification,
+            place,
             table,
             violations,
         }
@@ -375,7 +449,7 @@ impl<'a> Fields<'a> {
 
     fn refuse(&mut self, rule: Rule) {
         self.violations.push(Violation {
-            modification: self.modification.clone(),
+            place: self.place.clone(),
             rule,
         });
     }

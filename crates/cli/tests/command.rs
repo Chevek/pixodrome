@@ -588,3 +588,73 @@ fn shows_the_real_catalogue_without_mixing_the_desktops() {
         }
     }
 }
+
+const LEFTOVERS: &str = r#"
+[[leftover]]
+id = "font-downloader"
+title = "Font Downloader"
+explanation = "Downloads fonts from the web."
+check = "flatpak info font-downloader"
+
+[[leftover]]
+id = "lha"
+title = "LHA Archives"
+explanation = "Extracts LHA archives."
+check = "rpm -q lha"
+
+[[leftover]]
+id = "unace"
+title = "ACE Archives"
+explanation = "Extracts ACE archives."
+check = "rpm -q unace"
+"#;
+
+#[test]
+fn shows_the_leftovers_and_why_they_stay() {
+    let machine = FakeMachine::fedora("45", "GNOME")
+        .file(INSTALLED, &format!("{SMALL_CATALOGUE}{LEFTOVERS}"))
+        .command(
+            "flatpak info font-downloader",
+            127,
+            "bash: line 1: flatpak: command not found",
+        )
+        .command("rpm -q lha", 1, "")
+        .command("rpm -q unace", 0, "");
+
+    let (exit, output, _) = command(&["plan"], &machine);
+
+    assert_eq!(exit, Exit::Success);
+    let (_, leftovers) = output.split_once("\nLeftovers, ").unwrap();
+    assert_eq!(
+        leftovers,
+        "\
+found or undetermined (2):
+
+- Font Downloader
+   font-downloader
+   Downloads fonts from the web.
+   Outcome: left in place
+   Why: undetermined, checking it needs flatpak, not installed
+
+- ACE Archives
+   unace
+   Extracts ACE archives.
+   Outcome: left in place
+   Why: found, and Pixodrome only reports it
+
+Add --commands to see the exact commands.
+"
+    );
+}
+
+#[test]
+fn a_machine_without_leftovers_keeps_the_same_text() {
+    let plan = |catalogue: &str| {
+        let machine = FakeMachine::fedora("45", "GNOME")
+            .file(INSTALLED, catalogue)
+            .other_commands(1);
+        command(&["plan", "--commands"], &machine)
+    };
+    let with_leftovers = plan(&format!("{SMALL_CATALOGUE}{LEFTOVERS}"));
+    assert_eq!(with_leftovers, plan(SMALL_CATALOGUE));
+}

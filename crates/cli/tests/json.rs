@@ -169,6 +169,7 @@ fn gives_the_whole_plan() {
                     "to_run": false,
                 },
             ],
+            "leftovers": [],
         })
     );
 }
@@ -288,6 +289,10 @@ modification = [
     { id = "last", mode = "auto", title = "", windows = "", commands = "", default = true },
     { id = "base", mode = "essential", title = "", windows = "", commands = "", requires = ["last"] },
 ]
+leftover = [
+    { id = "low", title = "", explanation = "", check = "", commands = "" },
+    { title = "", explanation = "" },
+]
 "#;
     let fedora = || FakeMachine::fedora("45", "GNOME");
     for (machine, errors) in [
@@ -322,6 +327,10 @@ modification = [
                 { "modification": "low", "code": "one-sided-conflict", "id": "high" },
                 { "modification": "high", "code": "unknown-reference", "field": "requires", "id": "none" },
                 { "modification": "high", "code": "duplicate-id" },
+                { "modification": null, "leftover": "low", "code": "unknown-field", "field": "commands" },
+                { "modification": null, "leftover": "low", "code": "duplicate-id" },
+                { "modification": null, "leftover": "#2", "code": "missing-field", "field": "id" },
+                { "modification": null, "leftover": "#2", "code": "missing-field", "field": "check" },
             ]),
         ),
     ] {
@@ -527,6 +536,73 @@ fn names_what_is_applied_and_every_reason() {
     );
 }
 
+const LEFTOVERS: &str = r#"
+[[leftover]]
+id = "font-downloader"
+title = "Font Downloader"
+explanation = "Downloads fonts from the web."
+check = "flatpak info font-downloader"
+
+[[leftover]]
+id = "lha"
+title = "LHA Archives"
+explanation = "Extracts LHA archives."
+check = "rpm -q lha"
+
+[[leftover]]
+id = "unace"
+title = "ACE Archives"
+explanation = "Extracts ACE archives."
+check = "rpm -q unace"
+"#;
+
+#[test]
+fn gives_the_leftovers_with_their_outcome_and_its_reason() {
+    let plan = |unace, stderr: &str| {
+        let machine = FakeMachine::fedora("45", "GNOME")
+            .file(
+                INSTALLED,
+                &format!("format = 1\nmodification = []\n{LEFTOVERS}"),
+            )
+            .failing_command("flatpak info font-downloader", ErrorKind::TimedOut)
+            .command("rpm -q lha", 1, "")
+            .command("rpm -q unace", unace, stderr);
+        plan_json(&[], &machine).1
+    };
+    let found = plan(0, "");
+    assert_eq!(found["format"], 1);
+    assert_eq!(
+        found["leftovers"],
+        json!([
+            {
+                "id": "font-downloader",
+                "title": "Font Downloader",
+                "explanation": "Downloads fonts from the web.",
+                "outcome": { "code": "left-in-place" },
+                "reason": { "code": "undetermined", "reason": { "code": "timed-out" } },
+            },
+            {
+                "id": "unace",
+                "title": "ACE Archives",
+                "explanation": "Extracts ACE archives.",
+                "outcome": { "code": "left-in-place" },
+                "reason": { "code": "only-reported" },
+            },
+        ])
+    );
+    // Only a tool that the check names is given.
+    for (named, tool) in [("rpm", json!("rpm")), ("alice", Value::Null)] {
+        let plan = plan(127, &format!("bash: line 1: {named}: command not found"));
+        assert_eq!(
+            plan["leftovers"][1]["reason"],
+            json!({
+                "code": "undetermined",
+                "reason": { "code": "missing-tool", "tool": tool },
+            })
+        );
+    }
+}
+
 #[test]
 fn never_gives_what_identifies_a_person_or_a_machine() {
     const PERSONAL: [&str; 3] = ["alice", "alice-laptop", "SN-12345"];
@@ -546,7 +622,14 @@ fn never_gives_what_identifies_a_person_or_a_machine() {
                 "/proc/self/mounts",
                 "/dev/sda1 / btrfs rw 0 0\n/dev/sdb1 /run/media/alice/SN-12345 ext4 rw 0 0\n",
             )
-            .file(PATH, CATALOGUE)
+            .file(PATH, &format!("{CATALOGUE}{LEFTOVERS}"))
+            .command(
+                "flatpak info font-downloader",
+                127,
+                "bash: line 1: /home/alice/SN-12345: command not found",
+            )
+            .command("rpm -q lha", 0, "alice-laptop")
+            .command("rpm -q unace", 126, "alice")
             .command(
                 "check key",
                 127,
@@ -603,6 +686,8 @@ fn text_and_json_show_the_same_plan() {
     let machine = FakeMachine::fedora("45", "GNOME")
         .file(INSTALLED, include_str!("../../../modifications.toml"))
         .pci(&[("0x1002", "0x73bf", "0x030000")])
+        .command("rpm -q unace", 0, "")
+        .command("rpm -q lha", 0, "")
         .other_commands(1);
     let (_, plan) = plan_json(&[], &machine);
     let mut text = Vec::new();
@@ -623,4 +708,16 @@ fn text_and_json_show_the_same_plan() {
         text.matches("\n   On Windows: ").count(),
         count("retained") + count("excluded")
     );
+    let ids: Vec<_> = plan["leftovers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|l| &l["id"])
+        .collect();
+    assert_eq!(ids, ["unace", "lha"]);
+    for id in ["unace", "lha"] {
+        let found = text[position..].find(&format!("\n   {id}\n"));
+        position += found.unwrap_or_else(|| panic!("{id} is not in the same place"));
+    }
+    assert_eq!(text.matches("\n   Outcome: ").count(), count("leftovers"));
 }

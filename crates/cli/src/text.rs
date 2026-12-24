@@ -5,9 +5,9 @@ use std::io::{self, Write};
 use crate::Failure;
 
 use pixodrome_engine::{
-    Analysis, Answer, ChoiceError, Desktop, Detection, Excluded, ExcludedReason, Mode,
-    Modification, Plan, Refusal, Retained, RetainedReason, SUPPORTED_FEDORA, State,
-    UndeterminedReason, Warning,
+    Analysis, Answer, ChoiceError, Desktop, Detection, Excluded, ExcludedReason, LeftInPlaceReason,
+    LeftoverOutcome, Mode, Modification, Plan, PlannedLeftover, Refusal, Retained, RetainedReason,
+    SUPPORTED_FEDORA, State, UndeterminedReason, Warning,
 };
 
 pub fn write_plan(
@@ -55,6 +55,14 @@ pub fn write_plan(
     writeln!(output, "\nWould not be applied ({}):", plan.excluded.len())?;
     for excluded in &plan.excluded {
         Entry::excluded(excluded, commands).write(output)?;
+    }
+
+    if !plan.leftovers.is_empty() {
+        let count = plan.leftovers.len();
+        writeln!(output, "\nLeftovers, found or undetermined ({count}):")?;
+    }
+    for planned in &plan.leftovers {
+        write_leftover(output, planned)?;
     }
 
     if !commands {
@@ -145,6 +153,18 @@ impl<'a> Entry<'a> {
         }
         Ok(())
     }
+}
+
+fn write_leftover(output: &mut dyn Write, planned: &PlannedLeftover) -> io::Result<()> {
+    let PlannedLeftover { leftover, outcome } = planned;
+    let (outcome, why) = match outcome {
+        LeftoverOutcome::LeftInPlace(reason) => ("left in place", left_in_place_reason(reason)),
+    };
+    writeln!(output, "\n- {}", leftover.title)?;
+    writeln!(output, "   {}", leftover.id)?;
+    writeln!(output, "   {}", leftover.explanation)?;
+    writeln!(output, "   Outcome: {outcome}")?;
+    writeln!(output, "   Why: {why}")
 }
 
 fn write_commands(output: &mut dyn Write, place: &str, commands: &str) -> io::Result<()> {
@@ -347,6 +367,15 @@ fn excluded_reason(reason: &ExcludedReason) -> String {
         }
         ExcludedReason::NoAlternativePrerequisite { candidates } => {
             format!("it needs one of {}, none retained", candidates.join(", "))
+        }
+    }
+}
+
+fn left_in_place_reason(reason: &LeftInPlaceReason) -> String {
+    match reason {
+        LeftInPlaceReason::OnlyReported => "found, and Pixodrome only reports it".into(),
+        LeftInPlaceReason::Undetermined(reason) => {
+            format!("undetermined, {}", undetermined_reason(reason))
         }
     }
 }

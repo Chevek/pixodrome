@@ -1,5 +1,5 @@
-//! Whether each modification is already applied, according to its check. The
-//! checks only read the system: they never change it and never run as root.
+//! Whether each modification is already applied, and each leftover present,
+//! according to its check. The checks only read the system: they never change it and never run as root.
 
 use std::collections::BTreeMap;
 use std::io::{self, ErrorKind};
@@ -9,7 +9,7 @@ use std::thread;
 use std::time::Duration;
 
 use crate::suitability::is_relevant;
-use crate::{Analysis, Catalogue, CommandOutput, Machine, Modification};
+use crate::{Analysis, Catalogue, CommandOutput, Leftover, Machine, Modification};
 
 /// Enough for a check that asks a registry over a slow network.
 const LIMIT: Duration = Duration::from_secs(15);
@@ -58,9 +58,28 @@ pub enum UndeterminedReason {
     CheckNotRun,
 }
 
-/// The states of the modifications, by identifier.
+/// The answers of the checks, by identifier: a modification and a leftover
+/// never share one.
 #[derive(Debug, Default)]
 pub(crate) struct States(BTreeMap<String, State>);
+
+/// Whether a leftover is on the machine.
+pub(crate) enum Presence {
+    Found,
+    Absent,
+    Undetermined(UndeterminedReason),
+}
+
+/// The check of a leftover succeeds if it is present.
+impl From<State> for Presence {
+    fn from(state: State) -> Self {
+        match state {
+            State::Done | State::UpdateAvailable => Self::Found,
+            State::ToDo => Self::Absent,
+            State::Undetermined { reason } => Self::Undetermined(reason),
+        }
+    }
+}
 
 impl State {
     /// Whether the commands of a modification in this state are to run.
@@ -70,15 +89,46 @@ impl State {
 }
 
 impl States {
-    pub(crate) fn get(&self, modification: &Modification) -> State {
-        let state = self.0.get(&modification.id).cloned();
+    pub(crate) fn get(&self, id: &str) -> State {
+        let state = self.0.get(id).cloned();
         state.unwrap_or(State::Undetermined {
             reason: UndeterminedReason::NotChecked,
         })
     }
 }
 
-/// Checks every modification that suits the machine or excludes one that does,
+/// What a check needs to give its answer.
+struct Check<'a> {
+    id: &'a str,
+    /// Without it, the modification is to do.
+    script: Option<&'a str>,
+    needs_root: bool,
+    reports_updates: bool,
+}
+
+impl<'a> From<&'a Modification> for Check<'a> {
+    fn from(modification: &'a Modification) -> Self {
+        Self {
+            id: &modification.id,
+            script: modification.check.as_deref(),
+            needs_root: modification.check_needs_root,
+            reports_updates: modification.check_reports_updates,
+        }
+    }
+}
+
+impl<'a> From<&'a Leftover> for Check<'a> {
+    fn from(leftover: &'a Leftover) -> Self {
+        Self {
+            id: &leftover.id,
+            script: Some(&leftover.check),
+            needs_root: false,
+            reports_updates: false,
+        }
+    }
+}
+
+/// Checks every leftover, and every modification that suits the machine or excludes one that does,
 /// retained or not, so that a later choice needs no new analysis.
 pub(crate) fn check_states(
     machine: &dyn Machine,
@@ -88,12 +138,14 @@ pub(crate) fn check_states(
     let relevant = catalogue
         .modifications
         .iter()
-        .filter(|modification| is_relevant(modification, catalogue, analysis));
-    let queue = Mutex::new(relevant);
+        .filter(|modification| is_relevant(modification, catalogue, analysis))
+        .map(Check::from);
+    let leftovers = catalogue.leftovers.iter().map(Check::from);
+    let queue = Mutex::new(relevant.chain(leftovers));
     let next = || queue.lock().ok()?.next();
     let work = || -> Vec<_> {
         std::iter::from_fn(next)
-            .map(|modification| (modification.id.clone(), check(machine, modification)))
+            .map(|check| (check.id.to_owned(), run(machine, &check)))
             .collect()
     };
     let states = thread::scope(|scope| {
@@ -106,19 +158,16 @@ pub(crate) fn check_states(
     States(states)
 }
 
-fn check(machine: &dyn Machine, modification: &Modification) -> State {
-    let Some(script) = &modification.check else {
+fn run(machine: &dyn Machine, check: &Check) -> State {
+    let Some(script) = check.script else {
         return State::ToDo;
     };
-    if modification.check_needs_root {
+    if check.needs_root {
         return State::Undetermined {
             reason: UndeterminedReason::NeedsRoot,
         };
     }
-    interpret(
-        machine.run(script, LIMIT),
-        modification.check_reports_updates,
-    )
+    interpret(machine.run(script, LIMIT), check.reports_updates)
 }
 
 fn interpret(result: io::Result<CommandOutput>, reports_updates: bool) -> State {

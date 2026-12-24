@@ -10,8 +10,9 @@ use crate::Failure;
 
 use pixodrome_engine::{
     Analysis, Answer, CatalogueError, ChoiceError, Detection, Excluded, ExcludedReason,
-    Modification, Plan, Refusal, Retained, RetainedReason, Rule, SUPPORTED_FEDORA, State,
-    UndeterminedReason, Violation, Warning,
+    LeftInPlaceReason, Leftover, LeftoverOutcome, Modification, Place, Plan, PlannedLeftover,
+    Refusal, Retained, RetainedReason, Rule, SUPPORTED_FEDORA, State, UndeterminedReason,
+    Violation, Warning,
 };
 use serde_json::{Map, Value, json};
 
@@ -52,6 +53,7 @@ pub fn write_plan(output: &mut dyn Write, analysis: &Analysis, plan: &Plan) -> i
         warnings,
         retained,
         excluded,
+        leftovers,
     } = plan;
     let detections: Map<_, _> = Detection::ALL
         .into_iter()
@@ -66,6 +68,7 @@ pub fn write_plan(output: &mut dyn Write, analysis: &Analysis, plan: &Plan) -> i
         "warnings": Vec::from_iter(warnings.iter().map(warning)),
         "retained": Vec::from_iter(retained.iter().map(self::retained)),
         "excluded": Vec::from_iter(excluded.iter().map(self::excluded)),
+        "leftovers": Vec::from_iter(leftovers.iter().map(leftover)),
     });
     write(output, &document)
 }
@@ -148,7 +151,7 @@ fn catalogue_errors(error: &CatalogueError) -> Vec<Value> {
 }
 
 fn violation(violation: &Violation) -> Value {
-    let Violation { modification, rule } = violation;
+    let Violation { place, rule } = violation;
     let mut error = match rule {
         Rule::UnknownFormat { found } => json!({ "code": "unknown-format", "found": found }),
         Rule::UnknownField { field } => json!({ "code": "unknown-field", "field": field }),
@@ -172,7 +175,13 @@ fn violation(violation: &Violation) -> Value {
         Rule::MisplacedDefault => json!({ "code": "misplaced-default" }),
         Rule::DefaultWhenWithoutChoice => json!({ "code": "default-when-without-choice" }),
     };
-    error["modification"] = json!(modification);
+    error["modification"] = match place {
+        Place::Modification(id) => json!(id),
+        Place::WholeFile | Place::Leftover(_) => Value::Null,
+    };
+    if let Place::Leftover(id) = place {
+        error["leftover"] = json!(id);
+    }
     error
 }
 
@@ -209,7 +218,7 @@ fn retained(retained: &Retained) -> Value {
         reason,
         state,
     } = retained;
-    let state = self::state(state, modification);
+    let state = self::state(state, modification.check.as_deref());
     let reason = retained_reason(reason);
     self::modification(modification, reason, state, retained.to_run())
 }
@@ -221,7 +230,9 @@ fn excluded(excluded: &Excluded) -> Value {
         other_reasons,
         state,
     } = excluded;
-    let state = state.as_ref().map(|s| self::state(s, modification));
+    let state = state
+        .as_ref()
+        .map(|s| self::state(s, modification.check.as_deref()));
     let reason = excluded_reason(reason);
     let mut document = self::modification(modification, reason, state.into(), false);
     document["other_reasons"] = other_reasons.iter().map(excluded_reason).collect();
@@ -278,6 +289,39 @@ fn modification(modification: &Modification, reason: Value, state: Value, to_run
         "state": state,
         "to_run": to_run,
     })
+}
+
+fn leftover(planned: &PlannedLeftover) -> Value {
+    let PlannedLeftover { leftover, outcome } = planned;
+    let Leftover {
+        id,
+        title,
+        explanation,
+        check,
+    } = leftover;
+    let (outcome, reason) = match outcome {
+        LeftoverOutcome::LeftInPlace(reason) => (
+            json!({ "code": "left-in-place" }),
+            left_in_place_reason(reason, check),
+        ),
+    };
+    json!({
+        "id": id,
+        "title": title,
+        "explanation": explanation,
+        "outcome": outcome,
+        "reason": reason,
+    })
+}
+
+fn left_in_place_reason(reason: &LeftInPlaceReason, check: &str) -> Value {
+    match reason {
+        LeftInPlaceReason::OnlyReported => json!({ "code": "only-reported" }),
+        LeftInPlaceReason::Undetermined(reason) => json!({
+            "code": "undetermined",
+            "reason": undetermined_reason(reason, Some(check)),
+        }),
+    }
 }
 
 fn warning(warning: &Warning) -> Value {
@@ -358,25 +402,25 @@ fn excluded_reason(reason: &ExcludedReason) -> Value {
     }
 }
 
-fn state(state: &State, modification: &Modification) -> Value {
+fn state(state: &State, check: Option<&str>) -> Value {
     match state {
         State::ToDo => json!({ "code": "to-do" }),
         State::Done => json!({ "code": "done" }),
         State::UpdateAvailable => json!({ "code": "update-available" }),
         State::Undetermined { reason } => {
-            json!({ "code": "undetermined", "reason": undetermined_reason(reason, modification) })
+            json!({ "code": "undetermined", "reason": undetermined_reason(reason, check) })
         }
     }
 }
 
-fn undetermined_reason(reason: &UndeterminedReason, modification: &Modification) -> Value {
+fn undetermined_reason(reason: &UndeterminedReason, check: Option<&str>) -> Value {
     match reason {
         UndeterminedReason::NotChecked => json!({ "code": "not-checked" }),
         UndeterminedReason::NeedsRoot => json!({ "code": "needs-root" }),
         // The name comes from an error message, which can hold anything: it is
         // given only if the check of the catalogue names this tool.
         UndeterminedReason::MissingTool { tool } => {
-            let check = modification.check.as_deref().unwrap_or_default();
+            let check = check.unwrap_or_default();
             let in_name = |c: char| c.is_alphanumeric() || "-_.+".contains(c);
             let tool = tool
                 .as_deref()
