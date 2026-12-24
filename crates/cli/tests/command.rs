@@ -689,8 +689,7 @@ found or undetermined (1):
    nvidia-rpmfusion
    The NVIDIA driver as the RPM Fusion repository packages it. Pixodrome installs other packages.
    Outcome: left in place
-   Why: nothing replaces it unless you choose another one yourself, by adding: nvidia-driver or \
-nvidia-signed
+   Why: nothing replaces it unless you choose another one yourself, by adding: nvidia-driver
 
 Add --commands to see the exact commands.
 "
@@ -700,6 +699,8 @@ Add --commands to see the exact commands.
     for line in [
         "Why not: it could replace the leftover nvidia-rpmfusion, left in place, but only if you \
          add it",
+        "Why not: the leftover nvidia-rpmfusion takes its place, and Pixodrome does not support \
+         switching from it to this one yet",
         "Why not: it needs nvidia-driver, not retained",
     ] {
         assert!(excluded.contains(&format!("   {line}\n")), "{line}\n{plan}");
@@ -707,9 +708,40 @@ Add --commands to see the exact commands.
     // This machine has neither TPM 2.0 nor IOMMU: the leftover comes second.
     let (_, entry) = excluded.split_once("   eac-boot-entry, ").unwrap();
     let (entry, _) = entry.split_once("\n\n").unwrap();
-    let line = "Also: incompatible with what is left in place, found or undetermined: \
+    let line = "Also: incompatible with these leftovers, found or undetermined: \
                 nvidia-rpmfusion";
     assert!(entry.contains(line), "{entry}");
+}
+
+#[test]
+fn says_what_a_chosen_driver_does_to_a_leftover_that_is_perhaps_there() {
+    let outcome = |id: &str, code| {
+        let arguments = ["plan", "--add", id];
+        let (exit, output, _) = command(&arguments, &with_rpm_fusion_driver(code));
+        assert_eq!(exit, Exit::Success);
+        assert!(!output.contains("Outcome: left in place"), "{output}");
+        output
+    };
+    let performance = outcome("nvidia-driver", 126);
+    let expected = "   Outcome: replaced by nvidia-driver if it is on this machine\n   \
+                    Why: undetermined, its check could not run; nvidia-driver would be applied, \
+                    and its commands replace it\n";
+    assert!(performance.contains(expected), "{performance}");
+    for (code, undetermined) in [(0, ""), (126, "undetermined, its check could not run; ")] {
+        let signed = outcome("nvidia-signed", code);
+        for expected in [
+            "\nWarning: Pixodrome does not support switching from the leftover nvidia-rpmfusion, \
+             found or undetermined, to nvidia-signed yet. The commands of nvidia-signed are not \
+             made for it: they may fail, or leave both on the system.\n"
+                .to_owned(),
+            format!(
+                "   Outcome: uncertain\n   Why: {undetermined}nvidia-signed would be applied, but \
+                 Pixodrome does not support replacing this leftover with it yet\n"
+            ),
+        ] {
+            assert!(signed.contains(&expected), "{signed}");
+        }
+    }
 }
 
 #[test]
@@ -767,12 +799,12 @@ fn warns_of_what_is_incompatible_with_a_leftover() {
             &["plan", "--add", "entry"][..],
             1,
             "Warning: the leftover foreign is on this machine and incompatible with entry, \
-             retained below. It stays on the system.",
+             retained below. Nothing in this plan is known to replace it.",
         ),
         (
             &["plan"],
             0,
-            "Warning: entry is already applied and incompatible with what is left in place: \
+            "Warning: entry is already applied and incompatible with these leftovers: \
              foreign. Pixodrome cannot undo a modification yet: it stays on the system.",
         ),
     ] {
@@ -924,7 +956,14 @@ fn says_that_an_unread_card_keeps_a_leftover_in_place() {
 
 const FOREIGN_PACKAGES: &str = r#"
 format = 1
-modification = []
+
+[[modification]]
+id = "codecs"
+mode = "auto"
+title = "Codecs"
+windows = "Codecs"
+check = "check codecs"
+commands = "install codecs"
 
 [[leftover]]
 id = "foreign-packages"
@@ -932,13 +971,20 @@ title = "Packages from Elsewhere"
 explanation = "Packages of another repository."
 check = "check foreign-packages"
 keeps_whole = "Elsewhere"
+filtered_by = "codecs"
 "#;
 
 #[test]
 fn shows_that_a_repository_stays_whole_for_a_leftover() {
     let machine = FakeMachine::fedora("45", "GNOME")
         .file(INSTALLED, FOREIGN_PACKAGES)
+        .command("check codecs", 1, "")
         .command("check foreign-packages", 0, "");
+    let refused = command(&["plan", "--refuse", "codecs"], &machine).1;
+    let perhaps_not = "   Why: found, but Pixodrome may already limit the Elsewhere repository, \
+                       which blocks their updates: only codecs lifts this limit, and it is left \
+                       out\n";
+    assert!(refused.contains(perhaps_not), "{refused}");
     let output = command(&["plan"], &machine).1;
     let (_, leftovers) = output.split_once("\nLeftovers, ").unwrap();
     assert_eq!(
@@ -950,7 +996,7 @@ found or undetermined (1):
    foreign-packages
    Packages of another repository.
    Outcome: left in place
-   Why: found, so the whole Elsewhere repository stays available: a filter would block their updates
+   Why: found, so Pixodrome does not limit the Elsewhere repository: a filter would block their updates
 
 Add --commands to see the exact commands.
 "

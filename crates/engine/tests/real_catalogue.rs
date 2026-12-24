@@ -380,9 +380,16 @@ fn never_replaces_the_driver_of_rpm_fusion_by_itself() {
                 ExcludedReason::MissingPrerequisites { missing },
                 "{case}"
             );
-            // An unknown key still rules out Protected Games.
-            let mut candidates = vec![driver.clone()];
-            candidates.extend((!unknown_key).then(|| signed.clone()));
+            // Protected Games is not offered: its commands are not made for this.
+            if !unknown_key {
+                let leftover = RPM_FUSION.to_owned();
+                assert_eq!(
+                    *reason(&plan, &signed),
+                    ExcludedReason::UnsupportedReplacement { leftover },
+                    "{case}"
+                );
+            }
+            let candidates = vec![driver.clone()];
             let [planned] = &plan.leftovers[..] else {
                 panic!("{case}: {:?}", plan.leftovers);
             };
@@ -443,13 +450,72 @@ fn performance_replaces_the_driver_of_rpm_fusion_and_keeps_its_enrolled_key() {
             let without_kernel = ids_of_plan.iter().filter(|id| !id.starts_with("kernel"));
             assert_eq!(Vec::from_iter(without_kernel), ids, "{case}");
             assert_eq!(plan.warnings, [], "{case}");
-            if code == 0 {
-                let by = driver.clone();
-                let replaced = LeftoverOutcome::Replaced { by };
-                assert_eq!(*outcome(&plan, RPM_FUSION), replaced, "{case}");
-            }
+            let by = driver.clone();
+            let expected = match code {
+                0 => LeftoverOutcome::Replaced { by },
+                126 => LeftoverOutcome::ReplacedIfPresent {
+                    by,
+                    reason: UndeterminedReason::CheckNotRun,
+                },
+                _ => continue,
+            };
+            assert_eq!(*outcome(&plan, RPM_FUSION), expected, "{case}");
         }
     }
+}
+
+#[test]
+fn warns_that_protected_games_cannot_replace_the_driver_of_rpm_fusion_yet() {
+    let catalogue = catalogue();
+    for (card, signed) in [
+        (RTX_5090, "nvidia-signed"),
+        (GTX_1070, "nvidia-signed-580xx"),
+    ] {
+        for (code, undetermined) in [(0, None), (126, Some(UndeterminedReason::CheckNotRun))] {
+            let bare = machine(card, V3_FLAGS, true);
+            let machine = with_rpm_fusion_answer(&catalogue, bare, code);
+            let plan = plan_with(&catalogue, &machine, &[signed], &[]);
+            assert!(delicate(&plan).contains(&signed.to_owned()));
+            let by = signed.to_owned();
+            assert_eq!(
+                *outcome(&plan, RPM_FUSION),
+                LeftoverOutcome::Uncertain { by, undetermined }
+            );
+            let (leftover, by) = (RPM_FUSION.to_owned(), signed.to_owned());
+            assert_eq!(
+                plan.warnings,
+                [Warning::UnsupportedReplacement { leftover, by }]
+            );
+        }
+        let absent = with_rpm_fusion_answer(&catalogue, machine(card, V3_FLAGS, true), 1);
+        assert_eq!(plan_with(&catalogue, &absent, &[signed], &[]).warnings, []);
+    }
+}
+
+#[test]
+fn never_says_that_rpm_fusion_is_whole_when_the_filter_may_stay() {
+    let catalogue = catalogue();
+    let machine = with_leftovers(machine(RADEON_RX_7900, V3_FLAGS, false), &catalogue);
+    let packages = "rpmfusion-free-packages";
+    let repository = || "RPM Fusion free".to_owned();
+    let whole = LeftoverOutcome::LeftInPlace(LeftInPlaceReason::KeepsRepositoryWhole {
+        repository: repository(),
+    });
+    let perhaps_not = LeftoverOutcome::LeftInPlace(LeftInPlaceReason::PerhapsFiltered {
+        repository: repository(),
+        by: "multimedia-codecs".into(),
+    });
+    // The commands of the codecs would lift the filter.
+    let plan = plan_with(&catalogue, &machine, &[], &[]);
+    assert_eq!(*outcome(&plan, packages), whole);
+    let plan = plan_with(&catalogue, &machine, &[], &["multimedia-codecs"]);
+    assert_eq!(*outcome(&plan, packages), perhaps_not);
+    // Their check only succeeds without a filter that blocks something.
+    let mut modifications = catalogue.modifications.iter();
+    let codecs = modifications.find(|m| m.id == "multimedia-codecs").unwrap();
+    let done = machine.command(codecs.check.as_ref().unwrap().trim(), 0, "");
+    let plan = plan_with(&catalogue, &done, &[], &["multimedia-codecs"]);
+    assert_eq!(*outcome(&plan, packages), whole);
 }
 
 #[test]
@@ -1047,10 +1113,13 @@ fn violations(
                     && other.id != one.id
                     && !is_retained(applied)
             }
-            ExcludedReason::LeftoverInPlace { leftover } => {
+            ExcludedReason::LeftoverInPlace { leftover }
+            | ExcludedReason::UnsupportedReplacement { leftover } => {
+                let supported = matches!(reason, ExcludedReason::LeftoverInPlace { .. });
                 leftover == RPM_FUSION
                     && simulated.shows(leftover)
                     && one.text("choice") == Some("nvidia")
+                    && simulated.replaced_on_request_by[leftover].contains(&one.id) == supported
             }
             ExcludedReason::LeftoverIncompatible { leftovers } => {
                 !added(id) && *leftovers == simulated.leftovers_against(plan, id)
@@ -1189,6 +1258,11 @@ fn violations(
                 let free = !drivers.any(|one| is_applied(one) || is_retained(&one.id));
                 check(free, "nvidia", "a driver is there");
             }
+            Warning::UnsupportedReplacement { leftover, by } => {
+                let signed = by.starts_with("nvidia-signed") && is_retained(by);
+                let told = leftover == RPM_FUSION && simulated.shows(leftover) && signed;
+                check(told, by, "wrongly said to be unsupported");
+            }
             _ => {}
         }
     }
@@ -1303,6 +1377,8 @@ fn respects_every_rule_on_many_machines() {
     let mut retained = BTreeSet::new();
     let mut excluded = BTreeSet::new();
     let mut replaced = BTreeSet::new();
+    let mut perhaps_replaced = BTreeSet::new();
+    let mut uncertain = BTreeSet::new();
     let mut own_outcomes = BTreeSet::new();
     let (mut plans, mut errors) = (0, BTreeMap::new());
 
@@ -1359,23 +1435,45 @@ fn respects_every_rule_on_many_machines() {
             for (planned, (id, undetermined)) in plan.leftovers.iter().zip(&simulated.leftovers) {
                 assert_eq!(planned.leftover.id, *id, "{}", case());
                 let drivers = raw.iter().filter(|e| e.text("choice") == Some("nvidia"));
-                let suited = drivers.filter(|driver| suits(driver, &simulated));
+                let suited = drivers.filter(|driver| {
+                    suits(driver, &simulated) && !driver.id.starts_with("nvidia-signed")
+                });
                 let suited: Vec<_> = suited.map(|driver| driver.id.clone()).collect();
                 let entry = raw_leftovers.iter().find(|entry| entry.id == *id).unwrap();
                 let replacement = entry.text("replaced_by");
                 let on_request = simulated.replacement_on_request(&plan, id);
                 let is_retained = |by: &str| plan.retained.iter().any(|r| r.modification.id == by);
+                // The commands that would meet it, made to replace it or not.
+                let to_run = |by: &str| is_retained(by) && !simulated.done.contains(by);
+                let replacing = replacement.or(on_request).filter(|by| to_run(by));
+                let mut signed = ["nvidia-signed", "nvidia-signed-580xx"].into_iter();
+                let unsupported = signed.find(|by| id == RPM_FUSION && to_run(by));
+                let warned = plan.warnings.iter().any(|warning| {
+                    matches!(warning, Warning::UnsupportedReplacement { leftover, .. } if leftover == id)
+                });
+                assert_eq!(warned, unsupported.is_some(), "{id}\n{}", case());
                 let right = match &planned.outcome {
+                    LeftoverOutcome::Uncertain {
+                        by,
+                        undetermined: reason,
+                    } => {
+                        uncertain.insert(reason.is_some());
+                        unsupported == Some(by.as_str()) && reason == undetermined
+                    }
+                    _ if unsupported.is_some() => false,
+                    LeftoverOutcome::ReplacedIfPresent { by, reason } => {
+                        perhaps_replaced.insert(id.clone());
+                        replacing == Some(by.as_str()) && Some(reason) == undetermined.as_ref()
+                    }
                     LeftoverOutcome::LeftInPlace(LeftInPlaceReason::Undetermined(reason)) => {
-                        Some(reason) == undetermined.as_ref()
+                        replacing.is_none() && Some(reason) == undetermined.as_ref()
                     }
                     _ if undetermined.is_some() => false,
                     LeftoverOutcome::Replaced { by } => {
                         replaced.insert(id.clone());
-                        (replacement == Some(by.as_str()) || on_request == Some(by.as_str()))
-                            && is_retained(by)
-                            && !simulated.done.contains(by)
+                        replacing == Some(by.as_str())
                     }
+                    LeftoverOutcome::LeftInPlace(_) if replacing.is_some() => false,
                     outcome if entry.text("commands").is_some() => {
                         let having = |answer| -> Vec<&str> {
                             let mut names = entry.list("when_none");
@@ -1413,7 +1511,9 @@ fn respects_every_rule_on_many_machines() {
                                 ),
                                 _ => ("other", false),
                             },
-                            LeftoverOutcome::Replaced { .. } => ("other", false),
+                            LeftoverOutcome::Replaced { .. }
+                            | LeftoverOutcome::ReplacedIfPresent { .. }
+                            | LeftoverOutcome::Uncertain { .. } => ("other", false),
                         };
                         own_outcomes.insert((id.clone(), kind));
                         right
@@ -1442,8 +1542,15 @@ fn respects_every_rule_on_many_machines() {
                                 && (id != RPM_FUSION || suited.is_empty())
                         }
                         LeftInPlaceReason::KeepsRepositoryWhole { repository } => {
-                            replacement.is_none()
-                                && entry.text("keeps_whole") == Some(repository.as_str())
+                            entry.text("keeps_whole") == Some(repository.as_str())
+                                && (is_retained("multimedia-codecs")
+                                    || simulated.done.contains("multimedia-codecs"))
+                        }
+                        LeftInPlaceReason::PerhapsFiltered { repository, by } => {
+                            entry.text("keeps_whole") == Some(repository.as_str())
+                                && by == "multimedia-codecs"
+                                && !is_retained(by)
+                                && !simulated.done.contains(by)
                         }
                         LeftInPlaceReason::OnlyOnRequest { candidates } => {
                             id == RPM_FUSION
@@ -1472,6 +1579,8 @@ fn respects_every_rule_on_many_machines() {
     });
     let replaceable: BTreeSet<_> = replaceable.map(|entry| entry.id.clone()).collect();
     assert_eq!(replaced, replaceable, "never replaced");
+    assert_eq!(perhaps_replaced, replaceable, "never perhaps replaced");
+    assert_eq!(uncertain.len(), 2, "found, or perhaps there");
     for leftover in raw_leftovers
         .iter()
         .filter(|l| l.text("commands").is_some())

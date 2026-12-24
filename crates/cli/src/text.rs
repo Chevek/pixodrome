@@ -166,6 +166,26 @@ fn write_leftover(
             format!("replaced by {by}"),
             format!("{by} would be applied, and its commands replace it"),
         ),
+        LeftoverOutcome::ReplacedIfPresent { by, reason } => (
+            format!("replaced by {by} if it is on this machine"),
+            format!(
+                "undetermined, {}; {by} would be applied, and its commands replace it",
+                undetermined_reason(reason)
+            ),
+        ),
+        LeftoverOutcome::Uncertain { by, undetermined } => {
+            let undetermined = match undetermined {
+                Some(reason) => format!("undetermined, {}; ", undetermined_reason(reason)),
+                None => String::new(),
+            };
+            (
+                "uncertain".into(),
+                format!(
+                    "{undetermined}{by} would be applied, but Pixodrome does not support \
+                     replacing this leftover with it yet"
+                ),
+            )
+        }
         LeftoverOutcome::OwnAction { kind, absent } => {
             let (outcome, verb) = match kind {
                 ActionKind::Replace => ("replaced", "replace"),
@@ -189,7 +209,7 @@ fn write_leftover(
     writeln!(output, "   {}", leftover.explanation)?;
     writeln!(output, "   Outcome: {outcome}")?;
     writeln!(output, "   Why: {why}")?;
-    if let Some(action) = leftover.own_action.as_ref().filter(|_| commands) {
+    if let Some(action) = leftover.own_action().filter(|_| commands) {
         write_commands(output, "as root", &action.commands)?;
     }
     Ok(())
@@ -317,11 +337,16 @@ fn warning(warning: &Warning) -> String {
         ),
         Warning::LeftoverIncompatible { leftover, with } => format!(
             "the leftover {leftover} is on this machine and incompatible with {}, retained below. \
-             It stays on the system",
+             Nothing in this plan is known to replace it",
             with.join(", ")
         ),
+        Warning::UnsupportedReplacement { leftover, by } => format!(
+            "Pixodrome does not support switching from the leftover {leftover}, found or \
+             undetermined, to {by} yet. The commands of {by} are not made for it: they may fail, \
+             or leave both on the system"
+        ),
         Warning::AppliedIncompatibleLeftover { applied, leftovers } => format!(
-            "{applied} is already applied and incompatible with what is left in place: {}. {NO_UNDO}",
+            "{applied} is already applied and incompatible with these leftovers: {}. {NO_UNDO}",
             leftovers.join(", ")
         ),
         Warning::AppliedRefused { id } => {
@@ -399,11 +424,15 @@ fn excluded_reason(reason: &ExcludedReason) -> String {
         ExcludedReason::LeftoverInPlace { leftover } => format!(
             "it could replace the leftover {leftover}, left in place, but only if you add it"
         ),
+        ExcludedReason::UnsupportedReplacement { leftover } => format!(
+            "the leftover {leftover} takes its place, and Pixodrome does not support switching \
+             from it to this one yet"
+        ),
         ExcludedReason::Incompatible { with } => {
             format!("incompatible with {}, retained above", with.join(", "))
         }
         ExcludedReason::LeftoverIncompatible { leftovers } => format!(
-            "incompatible with what is left in place, found or undetermined: {}",
+            "incompatible with these leftovers, found or undetermined: {}",
             leftovers.join(", ")
         ),
         ExcludedReason::MissingPrerequisites { missing } => {
@@ -430,8 +459,12 @@ fn left_in_place_reason(reason: &LeftInPlaceReason) -> String {
             candidates.join(" or ")
         ),
         LeftInPlaceReason::KeepsRepositoryWhole { repository } => format!(
-            "found, so the whole {repository} repository stays available: a filter would block \
-             their updates"
+            "found, so Pixodrome does not limit the {repository} repository: a filter would \
+             block their updates"
+        ),
+        LeftInPlaceReason::PerhapsFiltered { repository, by } => format!(
+            "found, but Pixodrome may already limit the {repository} repository, which blocks \
+             their updates: only {by} lifts this limit, and it is left out"
         ),
         LeftInPlaceReason::Undetermined(reason) => {
             format!("undetermined, {}", undetermined_reason(reason))

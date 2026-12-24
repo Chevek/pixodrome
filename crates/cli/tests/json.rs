@@ -294,6 +294,7 @@ leftover = [
     { id = "low", title = "", explanation = "", check = "", windows = "" },
     { title = "", explanation = "" },
     { id = "both", title = "", explanation = "", check = "", action = "remove", commands = "", replaced_by = "low" },
+    { id = "alone", title = "", explanation = "", check = "", replaced_on_request_by = ["low"] },
 ]
 "#;
     let fedora = || FakeMachine::fedora("45", "GNOME");
@@ -333,7 +334,8 @@ leftover = [
                 { "modification": null, "leftover": "low", "code": "duplicate-id" },
                 { "modification": null, "leftover": "#2", "code": "missing-field", "field": "id" },
                 { "modification": null, "leftover": "#2", "code": "missing-field", "field": "check" },
-                { "modification": null, "leftover": "both", "code": "commands-and-replacement" },
+                { "modification": null, "leftover": "both", "code": "several-outcomes", "fields": ["commands", "replaced_by"] },
+                { "modification": null, "leftover": "alone", "code": "outside-group", "field": "replaced_on_request_by", "id": "low" },
             ]),
         ),
     ] {
@@ -625,6 +627,16 @@ windows = ""
 check = "rpm -q driver"
 commands = ""
 
+[[modification]]
+id = "signed"
+mode = "optional"
+default = false
+choice = "nvidia"
+title = ""
+windows = ""
+check = "rpm -q signed"
+commands = ""
+
 [[leftover]]
 id = "foreign"
 choice = "nvidia"
@@ -636,6 +648,7 @@ replaced_on_request_by = ["driver"]
     let machine = FakeMachine::fedora("45", "GNOME")
         .file(INSTALLED, catalogue)
         .command("rpm -q driver", 1, "")
+        .command("rpm -q signed", 1, "")
         .command("rpm -q foreign", 0, "");
     let plan = plan_json(&[], &machine).1;
     assert_eq!(plan["warnings"], json!([]));
@@ -643,6 +656,10 @@ replaced_on_request_by = ["driver"]
     assert_eq!(
         plan["excluded"][0]["reason"],
         json!({ "code": "leftover-in-place", "leftover": "foreign" })
+    );
+    assert_eq!(
+        plan["excluded"][1]["reason"],
+        json!({ "code": "unsupported-replacement", "leftover": "foreign" })
     );
     assert_eq!(
         plan["leftovers"],
@@ -663,6 +680,32 @@ replaced_on_request_by = ["driver"]
         json!({ "code": "replaced", "by": "driver" })
     );
     assert_eq!(leftover["reason"], json!({ "code": "replacement-to-run" }));
+
+    let uncertain = plan_json(&["--add", "signed"], &machine).1;
+    assert_eq!(
+        uncertain["warnings"],
+        json!([{ "code": "unsupported-replacement", "leftover": "foreign", "by": "signed" }])
+    );
+    let leftover = &uncertain["leftovers"][0];
+    assert_eq!(
+        leftover["outcome"],
+        json!({ "code": "uncertain", "by": "signed" })
+    );
+    assert_eq!(
+        leftover["reason"],
+        json!({ "code": "unsupported-replacement" })
+    );
+    // The leftover is perhaps there.
+    let machine = machine.command("rpm -q foreign", 126, "");
+    for (id, code) in [("driver", "replaced-if-present"), ("signed", "uncertain")] {
+        let plan = plan_json(&["--add", id], &machine).1;
+        let leftover = &plan["leftovers"][0];
+        assert_eq!(leftover["outcome"], json!({ "code": code, "by": id }));
+        assert_eq!(
+            leftover["reason"],
+            json!({ "code": "undetermined", "reason": { "code": "check-not-run" } })
+        );
+    }
 }
 
 #[test]
@@ -877,8 +920,8 @@ fn text_and_json_show_the_same_plan() {
     let machine = FakeMachine::fedora("45", "GNOME")
         .file(INSTALLED, include_str!("../../../modifications.toml"))
         .pci(&[("0x1002", "0x73bf", "0x030000")])
-        .command("rpm -q unace", 0, "")
-        .command("rpm -q lha", 0, "")
+        .command("rpm -q rpm || exit 126\nrpm -q unace", 0, "")
+        .command("rpm -q rpm || exit 126\nrpm -q lha", 0, "")
         .other_commands(1);
     let (_, plan) = plan_json(&[], &machine);
     let mut text = Vec::new();
@@ -1000,7 +1043,12 @@ commands = "rpm -e intel-driver"
 fn gives_the_repository_that_stays_whole_for_a_leftover() {
     let machine = FakeMachine::fedora("45", "GNOME")
         .file(INSTALLED, FOREIGN_PACKAGES)
+        .command("check codecs", 1, "")
         .command("check foreign-packages", 0, "");
+    assert_eq!(
+        plan_json(&["--refuse", "codecs"], &machine).1["leftovers"][0]["reason"],
+        json!({ "code": "repository-perhaps-filtered", "repository": "Elsewhere", "by": "codecs" })
+    );
     assert_eq!(
         plan_json(&[], &machine).1["leftovers"],
         json!([{
@@ -1017,7 +1065,14 @@ fn gives_the_repository_that_stays_whole_for_a_leftover() {
 
 const FOREIGN_PACKAGES: &str = r#"
 format = 1
-modification = []
+
+[[modification]]
+id = "codecs"
+mode = "auto"
+title = "Codecs"
+windows = "Codecs"
+check = "check codecs"
+commands = "install codecs"
 
 [[leftover]]
 id = "foreign-packages"
@@ -1025,4 +1080,5 @@ title = "Packages from Elsewhere"
 explanation = "Packages of another repository."
 check = "check foreign-packages"
 keeps_whole = "Elsewhere"
+filtered_by = "codecs"
 "#;

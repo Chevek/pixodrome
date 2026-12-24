@@ -1,9 +1,9 @@
-use crate::resolution::{Resolution, is_applied, is_preferred};
+use crate::resolution::{Resolution, Selection, Takeover, is_applied, is_preferred};
 use crate::states::Presence;
 use crate::suitability::is_relevant;
 use crate::{
-    ActionKind, Analysis, Answer, Catalogue, Desktop, Detection, Leftover, Mode, Modification,
-    OwnAction, State, UndeterminedReason,
+    ActionKind, Analysis, Answer, Catalogue, Desktop, Detection, Disposition, Leftover, Mode,
+    Modification, OwnAction, State, UndeterminedReason,
 };
 
 /// What the user decided, by identifier.
@@ -72,8 +72,12 @@ pub enum Warning {
     /// retain it. It stays on the system, and only the user can replace it.
     AppliedKept { id: String },
     /// This leftover is there and cannot be with these modifications, retained
-    /// because the user asked for them. It stays on the system.
+    /// because the user asked for them. No commands are known to replace it.
     LeftoverIncompatible { leftover: String, with: Vec<String> },
+    /// This leftover is there, or perhaps there. The commands of this retained
+    /// modification of its group are to run, but they are not made to replace it:
+    /// what they would do is unknown.
+    UnsupportedReplacement { leftover: String, by: String },
     /// It is applied and cannot be with these leftovers, so the plan does not
     /// retain it. All of them stay on the system.
     AppliedIncompatibleLeftover {
@@ -187,6 +191,11 @@ pub enum ExcludedReason {
     LeftoverInPlace {
         leftover: String,
     },
+    /// This leftover takes the place of its group, as above, and the commands of
+    /// this modification are not made to replace it.
+    UnsupportedReplacement {
+        leftover: String,
+    },
     /// These retained modifications cannot be with it.
     Incompatible {
         with: Vec<String>,
@@ -227,6 +236,19 @@ pub enum LeftoverOutcome {
     Replaced {
         by: String,
     },
+    /// Its check gave no answer. If it is there, the commands of this retained
+    /// modification replace it.
+    ReplacedIfPresent {
+        by: String,
+        reason: UndeterminedReason,
+    },
+    /// The commands of this retained modification of its group are to run, but
+    /// they are not made to replace it. Nobody can say that it stays.
+    Uncertain {
+        by: String,
+        /// Why its check gave no answer, unless it was found.
+        undetermined: Option<UndeterminedReason>,
+    },
     /// Its own commands replace or remove it.
     OwnAction {
         kind: ActionKind,
@@ -248,10 +270,13 @@ pub enum LeftInPlaceReason {
     /// It was found, and only the user can replace it, by adding one of these
     /// modifications. Never empty.
     OnlyOnRequest { candidates: Vec<String> },
-    /// It was found, and this repository updates it: the plan does not filter
-    /// the repository.
+    /// It was found, and this repository updates it: once the plan is applied,
+    /// Pixodrome does not filter the repository.
     KeepsRepositoryWhole { repository: String },
-    /// Its check gave no answer: nothing is done on a guess.
+    /// It was found, and this repository updates it. A filter of Pixodrome may
+    /// already be there: only this modification lifts it, and it is not retained.
+    PerhapsFiltered { repository: String, by: String },
+    /// Its check gave no answer, and nothing in the plan would replace it.
     Undetermined(UndeterminedReason),
     /// The user refused its own commands.
     Refused,
@@ -309,16 +334,17 @@ pub fn compute_plan<'a>(
             })
         })
         .collect();
-    let leftovers = planned_leftovers(
-        catalogue,
-        analysis,
-        choices,
-        &resolution,
-        &retained,
-        &excluded,
-    );
+    let leftovers = planned_leftovers(&resolution, &selection, &excluded);
+    let mut warnings = resolution.warnings(&selection);
+    warnings.extend(leftovers.iter().filter_map(|planned| {
+        let LeftoverOutcome::Uncertain { by, .. } = &planned.outcome else {
+            return None;
+        };
+        let (leftover, by) = (planned.leftover.id.clone(), by.clone());
+        Some(Warning::UnsupportedReplacement { leftover, by })
+    }));
     Ok(Plan {
-        warnings: resolution.warnings(&selection),
+        warnings,
         retained,
         excluded,
         leftovers,
@@ -327,48 +353,18 @@ pub fn compute_plan<'a>(
 
 /// In the order of the catalogue, without those that are absent.
 fn planned_leftovers<'a>(
-    catalogue: &'a Catalogue,
-    analysis: &Analysis,
-    choices: &Choices,
-    resolution: &Resolution,
-    retained: &[Retained],
+    resolution: &Resolution<'a, '_>,
+    selection: &Selection<'a>,
     excluded: &[Excluded],
 ) -> Vec<PlannedLeftover<'a>> {
-    let found = |leftover: &Leftover| {
-        if let Some(by) = &leftover.replaced_by {
-            return replacement_outcome(by, retained, excluded);
-        }
-        let on_request = &leftover.replaced_on_request_by;
-        if let Some(replacement) = retained
-            .iter()
-            .find(|r| on_request.contains(&r.modification.id))
-        {
-            return retained_outcome(replacement);
-        }
-        if let Some(action) = &leftover.own_action {
-            let refused = choices.refused.contains(&leftover.id);
-            return own_outcome(action, refused, analysis);
-        }
-        if let Some(repository) = leftover.keeps_whole.clone() {
-            return LeftoverOutcome::LeftInPlace(LeftInPlaceReason::KeepsRepositoryWhole {
-                repository,
-            });
-        }
-        let candidates = resolution.replacements(leftover);
-        LeftoverOutcome::LeftInPlace(if candidates.is_empty() {
-            LeftInPlaceReason::OnlyReported
-        } else {
-            LeftInPlaceReason::OnlyOnRequest { candidates }
-        })
-    };
-    let outcome = |leftover: &Leftover| match analysis.presence(leftover) {
+    let outcome = |leftover| match resolution.analysis.presence(leftover) {
         Presence::Absent => None,
-        Presence::Found => Some(found(leftover)),
-        Presence::Undetermined(reason) => Some(LeftoverOutcome::LeftInPlace(
-            LeftInPlaceReason::Undetermined(reason),
+        Presence::Found => Some(found_outcome(leftover, resolution, selection, excluded)),
+        Presence::Undetermined(reason) => Some(undetermined_outcome(
+            leftover, resolution, selection, reason,
         )),
     };
-    let leftovers = catalogue.leftovers.iter();
+    let leftovers = resolution.catalogue.leftovers.iter();
     leftovers
         .filter_map(|leftover| {
             Some(PlannedLeftover {
@@ -379,25 +375,93 @@ fn planned_leftovers<'a>(
         .collect()
 }
 
-/// What becomes of a leftover that this modification replaces.
-fn replacement_outcome(by: &str, retained: &[Retained], excluded: &[Excluded]) -> LeftoverOutcome {
-    if let Some(replacement) = retained.iter().find(|r| r.modification.id == by) {
-        return retained_outcome(replacement);
-    }
-    let by = by.to_owned();
-    let excluded = excluded.iter().find(|e| e.modification.id == by);
-    // The plan does not name what is applied on demand and that nothing needs.
-    let reason = excluded.map_or(ExcludedReason::NotRequired, |e| e.reason.clone());
-    LeftoverOutcome::LeftInPlace(LeftInPlaceReason::ReplacementExcluded { by, reason })
+/// What becomes of a leftover that is there.
+fn found_outcome<'a>(
+    leftover: &'a Leftover,
+    resolution: &Resolution<'a, '_>,
+    selection: &Selection<'a>,
+    excluded: &[Excluded],
+) -> LeftoverOutcome {
+    let disposition = &leftover.disposition;
+    LeftoverOutcome::LeftInPlace(
+        match (disposition, resolution.takeover(leftover, selection)) {
+            (Disposition::OwnAction(action), _) => {
+                let refused = resolution.choices.refused.contains(&leftover.id);
+                return own_outcome(action, refused, resolution.analysis);
+            }
+            (_, Some(Takeover::Replaced(by))) => {
+                return LeftoverOutcome::Replaced { by: by.into() };
+            }
+            (_, Some(Takeover::Unsupported(by))) => {
+                return LeftoverOutcome::Uncertain {
+                    by: by.into(),
+                    undetermined: None,
+                };
+            }
+            (Disposition::Reported, None) => LeftInPlaceReason::OnlyReported,
+            (Disposition::ReplacedBy(by), None) => {
+                let by = by.clone();
+                if selection.contains(&by) {
+                    LeftInPlaceReason::ReplacementDone { by }
+                } else {
+                    let excluded = excluded.iter().find(|e| e.modification.id == by);
+                    // The plan does not name what is applied on demand and that nothing needs.
+                    let reason = excluded.map_or(ExcludedReason::NotRequired, |e| e.reason.clone());
+                    LeftInPlaceReason::ReplacementExcluded { by, reason }
+                }
+            }
+            (Disposition::ReplacedOnRequestBy(ids), None) => {
+                if let Some(by) = ids.iter().find(|id| selection.contains(id)) {
+                    LeftInPlaceReason::ReplacementDone { by: by.clone() }
+                } else {
+                    let possible = ids.iter().filter(|id| resolution.possible(id).is_some());
+                    let candidates: Vec<_> = possible.cloned().collect();
+                    if candidates.is_empty() {
+                        LeftInPlaceReason::OnlyReported
+                    } else {
+                        LeftInPlaceReason::OnlyOnRequest { candidates }
+                    }
+                }
+            }
+            (
+                Disposition::KeepsWhole {
+                    repository,
+                    filtered_by,
+                },
+                None,
+            ) => {
+                let repository = repository.clone();
+                if resolution.is_ensured(filtered_by, selection) {
+                    LeftInPlaceReason::KeepsRepositoryWhole { repository }
+                } else {
+                    LeftInPlaceReason::PerhapsFiltered {
+                        repository,
+                        by: filtered_by.clone(),
+                    }
+                }
+            }
+        },
+    )
 }
 
-/// What becomes of a leftover whose replacement is retained.
-fn retained_outcome(replacement: &Retained) -> LeftoverOutcome {
-    let by = replacement.modification.id.clone();
-    if replacement.to_run() {
-        LeftoverOutcome::Replaced { by }
-    } else {
-        LeftoverOutcome::LeftInPlace(LeftInPlaceReason::ReplacementDone { by })
+/// What becomes of a leftover that is perhaps there. Its own commands never run
+/// on a guess, but those of the retained modifications do run.
+fn undetermined_outcome<'a>(
+    leftover: &'a Leftover,
+    resolution: &Resolution<'a, '_>,
+    selection: &Selection<'a>,
+    reason: UndeterminedReason,
+) -> LeftoverOutcome {
+    match resolution.takeover(leftover, selection) {
+        Some(Takeover::Replaced(by)) => LeftoverOutcome::ReplacedIfPresent {
+            by: by.into(),
+            reason,
+        },
+        Some(Takeover::Unsupported(by)) => LeftoverOutcome::Uncertain {
+            by: by.into(),
+            undetermined: Some(reason),
+        },
+        None => LeftoverOutcome::LeftInPlace(LeftInPlaceReason::Undetermined(reason)),
     }
 }
 
@@ -431,7 +495,7 @@ fn own_outcome(action: &OwnAction, refused: bool, analysis: &Analysis) -> Leftov
 fn check_choices(catalogue: &Catalogue, choices: &Choices) -> Result<(), ChoiceError> {
     let has_own_action = |id: &str| {
         let mut leftovers = catalogue.leftovers.iter();
-        leftovers.any(|leftover| leftover.id == id && leftover.own_action.is_some())
+        leftovers.any(|leftover| leftover.id == id && leftover.own_action().is_some())
     };
     let mut refused = choices.refused.iter().filter(|id| !has_own_action(id));
     for id in choices.added.iter().chain(&mut refused) {

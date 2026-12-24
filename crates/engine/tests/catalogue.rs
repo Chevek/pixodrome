@@ -391,11 +391,20 @@ fn a_leftover_only_names_modifications_and_detections_that_exist() {
         let common = "id = \"foreign\"\ntitle = \"\"\nexplanation = \"\"\ncheck = \"\"";
         with_leftovers(&[&format!("{common}\n{extra}")])
     };
-    for field in ["replaced_on_request_by", "prefers"] {
-        assert_eq!(violations(&fields(&format!("{field} = [\"steam\"]"))), []);
+    assert_eq!(violations(&fields("prefers = [\"steam\"]")), []);
+    let whole = |by: &str| fields(&format!("keeps_whole = \"Repo\"\nfiltered_by = \"{by}\""));
+    assert_eq!(violations(&whole("steam")), []);
+    for (source, field) in [
+        (fields("prefers = [\"driver\"]"), "prefers"),
+        (
+            fields("replaced_on_request_by = [\"driver\"]"),
+            "replaced_on_request_by",
+        ),
+        (whole("driver"), "filtered_by"),
+    ] {
         let (field, id) = (field.to_owned(), "driver".to_owned());
         assert_eq!(
-            violations(&fields(&format!("{field} = [\"{id}\"]"))),
+            violations(&source),
             [leftover("foreign", Rule::UnknownReference { field, id })]
         );
     }
@@ -407,6 +416,17 @@ fn a_leftover_only_names_modifications_and_detections_that_exist() {
     assert!(message.starts_with(start), "{message}");
 }
 
+fn bare(id: &str) -> String {
+    format!("id = \"{id}\"\ntitle = \"\"\nexplanation = \"\"\ncheck = \"\"")
+}
+
+/// This leftover after `steam` and `fast`, the only member of its group.
+fn in_group(fields: &str) -> String {
+    let fast = "[[modification]]\nid = \"fast\"\nmode = \"auto\"\nchoice = \"nvidia\"\n\
+                title = \"\"\nwindows = \"\"\ncommands = \"\"\n";
+    with_leftovers(&[]) + fast + &format!("[[leftover]]\n{fields}\n")
+}
+
 /// A leftover named `lha` with these additional fields.
 fn lha(fields: &str) -> String {
     with_leftovers(&[&format!(
@@ -415,17 +435,73 @@ fn lha(fields: &str) -> String {
 }
 
 #[test]
-fn a_leftover_has_its_own_commands_or_a_modification_that_replaces_it() {
-    for action in ["remove", "replace"] {
-        let own = format!("action = \"{action}\"\ncommands = \"\"");
-        assert_eq!(violations(&lha(&own)), []);
+fn a_leftover_has_only_one_way_to_end() {
+    let ways = [
+        (
+            "commands",
+            "action = \"remove\"\ncommands = \"\"\nwhen_none = [\"gpu-intel\"]",
+        ),
+        ("replaced_by", "replaced_by = \"fast\""),
+        (
+            "replaced_on_request_by",
+            "choice = \"nvidia\"\nreplaced_on_request_by = [\"fast\"]",
+        ),
+        (
+            "keeps_whole",
+            "keeps_whole = \"Repo\"\nfiltered_by = \"fast\"",
+        ),
+    ];
+    let lha = |fields: &str| in_group(&format!("{}\n{fields}", bare("lha")));
+    for (index, (field, way)) in ways.iter().enumerate() {
+        assert_eq!(violations(&lha(way)), [], "{field}");
+        for (other_field, other) in &ways[index + 1..] {
+            let fields = vec![field.to_string(), other_field.to_string()];
+            assert_eq!(
+                violations(&lha(&format!("{way}\n{other}"))),
+                [leftover("lha", Rule::SeveralOutcomes { fields })]
+            );
+        }
+    }
+    let message = load_catalogue(&lha(&format!("{}\n{}", ways[0].1, ways[3].1)));
+    assert_eq!(
+        message.unwrap_err().to_string(),
+        "1 error\n- leftover lha: only one of these fields is possible: `commands`, `keeps_whole`"
+    );
+}
+
+#[test]
+fn a_leftover_is_only_replaced_on_request_by_its_own_group() {
+    let source = |choice: &str| {
+        let ids = "replaced_on_request_by = [\"fast\", \"steam\"]";
+        in_group(&format!("{}\n{choice}\n{ids}", bare("lha")))
+    };
+    let outside = |id: &str| {
+        let (field, id) = ("replaced_on_request_by".into(), id.into());
+        leftover("lha", Rule::OutsideGroup { field, id })
+    };
+    assert_eq!(
+        violations(&source("choice = \"nvidia\"")),
+        [outside("steam")]
+    );
+    assert_eq!(violations(&source("")), [outside("fast"), outside("steam")]);
+    let message = load_catalogue(&source("choice = \"nvidia\"")).unwrap_err();
+    assert_eq!(
+        message.to_string(),
+        "1 error\n- leftover lha: `replaced_on_request_by` names `steam`, which is not in the \
+         `choice` group of this leftover"
+    );
+}
+
+#[test]
+fn a_repository_kept_whole_comes_with_what_filters_it() {
+    for (fields, missing) in [
+        ("keeps_whole = \"Repo\"", "filtered_by"),
+        ("filtered_by = \"steam\"", "keeps_whole"),
+    ] {
+        let field = missing.into();
         assert_eq!(
-            violations(&lha(&format!("{own}\nwhen_none = [\"gpu-intel\"]"))),
-            []
-        );
-        assert_eq!(
-            violations(&lha(&format!("{own}\nreplaced_by = \"steam\""))),
-            [leftover("lha", Rule::CommandsAndReplacement)]
+            violations(&lha(fields)),
+            [leftover("lha", Rule::MissingField { field })]
         );
     }
 }

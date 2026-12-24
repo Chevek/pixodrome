@@ -234,6 +234,12 @@ fn behind_the_leftover() -> ExcludedReason {
     }
 }
 
+fn cannot_replace_the_leftover() -> ExcludedReason {
+    ExcludedReason::UnsupportedReplacement {
+        leftover: "foreign".into(),
+    }
+}
+
 fn against_the_leftover() -> ExcludedReason {
     ExcludedReason::LeftoverIncompatible {
         leftovers: vec!["foreign".into()],
@@ -250,7 +256,7 @@ fn a_leftover_driver_is_never_replaced_without_being_asked() {
         excluded,
         [
             ("fast".into(), vec![behind_the_leftover()]),
-            ("signed".into(), vec![behind_the_leftover()]),
+            ("signed".into(), vec![cannot_replace_the_leftover()]),
             (
                 "cuda".into(),
                 vec![ExcludedReason::MissingPrerequisites { missing }]
@@ -270,10 +276,8 @@ fn a_leftover_driver_is_never_replaced_without_being_asked() {
             ),
         ]
     );
-    assert_eq!(
-        leftovers,
-        [left_in_place("foreign", on_request(&["fast", "signed"]))]
-    );
+    // Only what is known to replace it is offered.
+    assert_eq!(leftovers, [left_in_place("foreign", on_request(&["fast"]))]);
     // In particular, no word of the free driver.
     assert_eq!(warnings, []);
 }
@@ -323,22 +327,53 @@ fn a_leftover_that_a_chosen_driver_replaces_no_longer_excludes_anything() {
 }
 
 #[test]
-fn a_leftover_stays_next_to_a_chosen_driver_that_does_not_replace_it() {
+fn nobody_knows_what_a_chosen_driver_does_to_a_leftover_it_was_not_made_for() {
+    let choices = |ids: &[&str]| Choices {
+        added: ids.iter().map(|id| id.to_string()).collect(),
+        refused: Vec::new(),
+    };
+    let warning = || Warning::UnsupportedReplacement {
+        leftover: "foreign".into(),
+        by: "signed".into(),
+    };
+    let uncertain = |undetermined| {
+        let by = "signed".into();
+        let outcome = LeftoverOutcome::Uncertain { by, undetermined };
+        [("foreign".to_owned(), outcome)]
+    };
+    let found = nvidia().command("rpm -q foreign", 0, "");
+    let (retained, excluded, leftovers, warnings) = drivers(&found, &choices(&["signed"]));
+    assert_eq!(retained, ["signed"]);
+    assert_eq!(leftovers, uncertain(None));
+    assert_eq!(warnings, [warning()]);
+    let entry = excluded.iter().find(|(id, _)| id == "entry").unwrap();
+    assert_eq!(entry.1, [against_the_leftover()]);
+    // The conflict of the leftover is told too.
+    let (_, _, _, warnings) = drivers(&found, &choices(&["signed", "entry"]));
+    let conflict = Warning::LeftoverIncompatible {
+        leftover: "foreign".into(),
+        with: vec!["entry".into()],
+    };
+    assert_eq!(warnings, [conflict, warning()]);
+    // Perhaps it is there.
+    let unknown = nvidia().failing_command("rpm -q foreign", ErrorKind::TimedOut);
+    let (_, _, leftovers, warnings) = drivers(&unknown, &choices(&["signed"]));
+    assert_eq!(leftovers, uncertain(Some(UndeterminedReason::TimedOut)));
+    assert_eq!(warnings, [warning()]);
+    // Nothing would run: the leftover does stay.
+    let done = found.command("rpm -q signed", 0, "");
+    let (_, _, leftovers, warnings) = drivers(&done, &choices(&["signed"]));
+    assert_eq!(leftovers, [left_in_place("foreign", on_request(&["fast"]))]);
+    assert_eq!(warnings, []);
+}
+
+#[test]
+fn a_leftover_stays_next_to_its_replacement_that_has_nothing_to_run() {
     let choices = |id: &str| Choices {
         added: vec![id.into()],
         refused: Vec::new(),
     };
     let found = nvidia().command("rpm -q foreign", 0, "");
-    // Its commands are not known to replace it.
-    let (retained, excluded, leftovers, _) = drivers(&found, &choices("signed"));
-    assert_eq!(retained, ["signed"]);
-    assert_eq!(
-        leftovers,
-        [left_in_place("foreign", on_request(&["fast", "signed"]))]
-    );
-    let entry = excluded.iter().find(|(id, _)| id == "entry").unwrap();
-    assert_eq!(entry.1, [against_the_leftover()]);
-    // They are not to run.
     let done = found.command("rpm -q fast", 0, "");
     let by = "fast".into();
     assert_eq!(
@@ -348,16 +383,20 @@ fn a_leftover_stays_next_to_a_chosen_driver_that_does_not_replace_it() {
             LeftInPlaceReason::ReplacementDone { by }
         )]
     );
-    // Perhaps there is nothing to replace.
+}
+
+#[test]
+fn a_chosen_driver_replaces_a_leftover_without_answer_if_it_is_there() {
+    let choices = |id: &str| Choices {
+        added: vec![id.into()],
+        refused: Vec::new(),
+    };
     let unknown = nvidia()
         .pci(&[("0x10de", "0x1b81", "0x030000")])
         .failing_command("rpm -q foreign", ErrorKind::TimedOut);
     let (retained, _, leftovers, _) = drivers(&unknown, &choices("free"));
     assert_eq!(retained, ["free"]);
-    assert_eq!(
-        leftovers,
-        [undetermined("foreign", UndeterminedReason::TimedOut)]
-    );
+    assert_eq!(leftovers, [replaced_if_present("foreign", "free")]);
 }
 
 #[test]
@@ -373,7 +412,7 @@ fn refusing_a_driver_changes_nothing_for_the_leftover() {
         excluded[0].1,
         [ExcludedReason::Refused, behind_the_leftover()]
     );
-    assert_eq!(excluded[1].1, [behind_the_leftover()]);
+    assert_eq!(excluded[1].1, [cannot_replace_the_leftover()]);
     assert_eq!(leftovers.len(), 1);
     assert_eq!(warnings, []);
 }
@@ -535,6 +574,12 @@ fn replaced(id: &str, by: &str) -> (String, LeftoverOutcome) {
     (id.into(), LeftoverOutcome::Replaced { by: by.into() })
 }
 
+/// Its check timed out.
+fn replaced_if_present(id: &str, by: &str) -> (String, LeftoverOutcome) {
+    let (by, reason) = (by.into(), UndeterminedReason::TimedOut);
+    (id.into(), LeftoverOutcome::ReplacedIfPresent { by, reason })
+}
+
 fn not_replaced(id: &str, by: &str, reason: ExcludedReason) -> (String, LeftoverOutcome) {
     let by = by.into();
     left_in_place(id, LeftInPlaceReason::ReplacementExcluded { by, reason })
@@ -585,12 +630,19 @@ fn a_leftover_stays_when_its_replacement_has_nothing_to_run() {
 }
 
 #[test]
-fn an_undetermined_leftover_is_not_announced_as_replaced() {
-    let machine = with_card(AMD, &[]).failing_command("rpm -q old-tuning", ErrorKind::TimedOut);
+fn an_undetermined_leftover_is_only_replaced_if_it_is_there() {
+    let machine = |found: &[&str]| {
+        with_card(AMD, found).failing_command("rpm -q old-tuning", ErrorKind::TimedOut)
+    };
     assert_eq!(
-        leftovers(REPLACEMENTS, &machine),
-        [undetermined("old-tuning", UndeterminedReason::TimedOut)]
+        leftovers(REPLACEMENTS, &machine(&[])),
+        [replaced_if_present("old-tuning", "tuning")]
     );
+    // The commands would not run: nothing happens to it.
+    let stays = [undetermined("old-tuning", UndeterminedReason::TimedOut)];
+    assert_eq!(leftovers(REPLACEMENTS, &machine(&["tuning"])), stays);
+    let refused = leftovers_with(REPLACEMENTS, &machine(&[]), &["tuning"]);
+    assert_eq!(refused, stays);
 }
 
 /// Leftovers with their own commands, of which one depends on the machine.
@@ -721,7 +773,14 @@ fn only_the_action_of_a_leftover_can_be_refused() {
 /// A leftover whose updates a filter on its repository would block.
 const FOREIGN_PACKAGES: &str = r#"
 format = 1
-modification = []
+
+[[modification]]
+id = "codecs"
+mode = "auto"
+title = "Codecs"
+windows = "Codecs"
+check = "check codecs"
+commands = "install codecs"
 
 [[leftover]]
 id = "foreign-packages"
@@ -729,12 +788,16 @@ title = "Packages from Elsewhere"
 explanation = "Packages of another repository."
 check = "check foreign-packages"
 keeps_whole = "Elsewhere"
+filtered_by = "codecs"
 "#;
 
 #[test]
 fn a_leftover_that_needs_its_whole_repository_says_so_when_it_is_found() {
-    let machine =
-        |code| FakeMachine::fedora("45", "GNOME").command("check foreign-packages", code, "");
+    let machine = |code| {
+        fedora()
+            .command("check codecs", 1, "")
+            .command("check foreign-packages", code, "")
+    };
     let repository = "Elsewhere".into();
     assert_eq!(
         leftovers(FOREIGN_PACKAGES, &machine(0)),
@@ -744,6 +807,17 @@ fn a_leftover_that_needs_its_whole_repository_says_so_when_it_is_found() {
         )]
     );
     assert_eq!(leftovers(FOREIGN_PACKAGES, &machine(1)), []);
+    // Without what lifts the filter, it may be there.
+    assert_eq!(
+        leftovers_with(FOREIGN_PACKAGES, &machine(0), &["codecs"]),
+        [left_in_place(
+            "foreign-packages",
+            LeftInPlaceReason::PerhapsFiltered {
+                repository: "Elsewhere".into(),
+                by: "codecs".into()
+            }
+        )]
+    );
     // Nothing is said of the repository on a guess.
     assert_eq!(
         leftovers(FOREIGN_PACKAGES, &machine(126)),

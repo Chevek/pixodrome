@@ -25,8 +25,8 @@ mod suitability;
 
 pub use analysis::{Analysis, Desktop, Refusal, SUPPORTED_FEDORA, analyse};
 pub use catalogue::{
-    ActionKind, Catalogue, CatalogueError, Leftover, Mode, Modification, OwnAction, Place, Rule,
-    Violation, load_catalogue,
+    ActionKind, Catalogue, CatalogueError, Disposition, Leftover, Mode, Modification, OwnAction,
+    Place, Rule, Violation, load_catalogue,
 };
 pub use detections::{Answer, Detection};
 pub use machine::{CommandOutput, Machine, System};

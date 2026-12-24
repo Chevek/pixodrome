@@ -43,20 +43,25 @@
 #              retenue et à exécuter
 # replaced_on_request_by  modifications de son groupe dont les commandes le
 #              remplacent, une fois ajoutées par l'utilisateur ; ses « conflicts »
-#              ne comptent alors plus
+#              ne comptent alors plus. Les autres du groupe ne sont pas proposées,
+#              et le plan avertit si l'utilisateur en ajoute une
 # prefers      s'il est présent, modifications à retenir d'abord là où une seule
 #              de plusieurs suffit (requires_any, requires_if_secure_boot) ; un
 #              choix explicite l'emporte
 # prefers_when détections toutes nécessaires à cette préférence
-# keeps_whole  nom du dépôt qui met ce reste à jour : le plan dit qu'il reste
-#              entier, sans filtre. Sans effet avec replaced_by ou commands
-# commands     ses propres commandes, à la place de replaced_by : bash -e, en
-#              root. Prévues d'office ; l'utilisateur les refuse par l'id du reste
+# keeps_whole  nom du dépôt qui met ce reste à jour : Pixodrome ne le filtre pas
+#              tant que le reste est là, et le plan le dit
+# filtered_by  obligatoire avec keeps_whole : la modification qui pose ce filtre
+#              sur une machine neuve, et le retire si le reste est arrivé après
+# commands     ses propres commandes : bash -e, en root. Prévues d'office ;
+#              l'utilisateur les refuse par l'id du reste
 # action       ce qu'elles font, obligatoire avec commands : "replace" ou
 #              "remove". Un retrait doit échouer de lui-même s'il emporte un
 #              autre paquet : rpm -e, jamais dnf remove
 # when_none    avec commands : aucune de ces détections ne doit être présente ;
 #              indéterminée, elle laisse aussi le reste en place
+# Un reste a au plus un de ces champs : replaced_by, replaced_on_request_by,
+# keeps_whole, commands. Sans aucun, il est seulement signalé.
 #
 # Les textes affichés sont en anglais, langue source des traductions gettext.
 # L'envoi du journal (0x0.st) est une fonction de l'application, pas une modification.
@@ -1195,6 +1200,8 @@ id = "nvidia-rpmfusion"
 choice = "nvidia"
 # Comme pour nvidia-driver : l'entrée refuse un module signé sur la machine.
 conflicts = ["eac-boot-entry"]
+# Les commandes des pilotes signés ne le remplacent pas encore (ticket #19) : les
+# ajouter ici suffira pour que le plan les propose sans avertir.
 replaced_on_request_by = ["nvidia-driver", "nvidia-driver-580xx"]
 # Sa clé d'akmods est sans doute la clé inconnue : la garder évite le Setup Mode.
 prefers = ["secure-boot-mok"]
@@ -1211,6 +1218,7 @@ rpm -qa xorg-x11-drv-nvidia xorg-x11-drv-nvidia-{580xx,470xx,390xx} | grep -q .
 [[leftover]]
 id = "rpmfusion-free-packages"
 keeps_whole = "RPM Fusion free"
+filtered_by = "multimedia-codecs"
 title = "Other Packages from RPM Fusion Free"
 explanation = "Packages of the RPM Fusion free repository, besides FFmpeg and what it needs. On a new machine, Pixodrome limits this repository to FFmpeg."
 check = '''

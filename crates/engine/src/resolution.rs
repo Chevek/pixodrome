@@ -6,8 +6,8 @@ use crate::suitability::{
     exclude_each_other, may_have_its_hardware, same_group, suits, unsuited_reasons,
 };
 use crate::{
-    Analysis, Answer, Catalogue, ChoiceError, Choices, Detection, ExcludedReason, Leftover, Mode,
-    Modification, State, UndeterminedReason, Warning,
+    Analysis, Answer, Catalogue, ChoiceError, Choices, Detection, Disposition, ExcludedReason,
+    Leftover, Mode, Modification, State, UndeterminedReason, Warning,
 };
 
 /// The group of the drivers for NVIDIA cards in the catalogue.
@@ -53,11 +53,20 @@ impl<'a> Selection<'a> {
     }
 }
 
+/// What a modification of the plan does to a leftover that its commands meet.
+pub(crate) enum Takeover<'a> {
+    /// They replace it.
+    Replaced(&'a str),
+    /// It is of the same group, but its commands are not known to replace this
+    /// leftover.
+    Unsupported(&'a str),
+}
+
 /// The inputs of the plan, and what they settle before any preference.
 pub(crate) struct Resolution<'a, 'i> {
-    catalogue: &'a Catalogue,
-    analysis: &'i Analysis,
-    choices: &'i Choices,
+    pub(crate) catalogue: &'a Catalogue,
+    pub(crate) analysis: &'i Analysis,
+    pub(crate) choices: &'i Choices,
     pub(crate) essentials: Selection<'a>,
     /// All that this machine could receive, one way or another.
     possible: Selection<'a>,
@@ -217,7 +226,7 @@ impl<'a, 'i> Resolution<'a, 'i> {
         Ok(())
     }
 
-    fn possible(&self, id: &str) -> Option<&'a Modification> {
+    pub(crate) fn possible(&self, id: &str) -> Option<&'a Modification> {
         let mut possible = self.possible.0.iter().map(|selected| selected.modification);
         possible.find(|modification| modification.id == id)
     }
@@ -363,11 +372,33 @@ impl<'a, 'i> Resolution<'a, 'i> {
     /// Whether the commands of a selected modification of its group replace this
     /// leftover. Never on a guess: it must have been found.
     fn is_replaced_on_request(&self, leftover: &Leftover, selection: &Selection<'a>) -> bool {
-        let mut selected = selection.0.iter().map(|selected| selected.modification);
-        self.is_found(leftover)
-            && selected.any(|m| {
-                leftover.replaced_on_request_by.contains(&m.id) && self.analysis.state(m).to_run()
-            })
+        matches!(leftover.disposition, Disposition::ReplacedOnRequestBy(_))
+            && self.is_found(leftover)
+            && matches!(
+                self.takeover(leftover, selection),
+                Some(Takeover::Replaced(_))
+            )
+    }
+
+    /// What the commands of the selected modifications do to this leftover, if it
+    /// is there.
+    pub(crate) fn takeover(
+        &self,
+        leftover: &Leftover,
+        selection: &Selection<'a>,
+    ) -> Option<Takeover<'a>> {
+        let selected = selection.0.iter().map(|selected| selected.modification);
+        let to_run = selected.filter(|m| self.analysis.state(m).to_run());
+        let to_run = Vec::from_iter(to_run);
+        if let Some(by) = to_run
+            .iter()
+            .find(|m| leftover.replacements().contains(&m.id))
+        {
+            return Some(Takeover::Replaced(&by.id));
+        }
+        let same_group = |m: &&&Modification| m.choice.is_some() && m.choice == leftover.choice;
+        let by = to_run.iter().find(same_group)?;
+        Some(Takeover::Unsupported(&by.id))
     }
 
     /// Whether a leftover makes it the first of alternative prerequisites. As
@@ -385,15 +416,11 @@ impl<'a, 'i> Resolution<'a, 'i> {
         matches!(self.analysis.presence(leftover), Presence::Found)
     }
 
-    /// The modifications that the user could add in place of a leftover, in the
-    /// order of the catalogue.
-    pub(crate) fn replacements(&self, leftover: &Leftover) -> Vec<String> {
-        let modifications = self.catalogue.modifications.iter();
-        modifications
-            .filter(|m| m.choice.is_some() && m.choice == leftover.choice)
-            .filter(|m| self.possible(&m.id).is_some())
-            .map(|m| m.id.clone())
-            .collect()
+    /// Whether this modification is retained or already done.
+    pub(crate) fn is_ensured(&self, id: &str, selection: &Selection<'a>) -> bool {
+        let mut modifications = self.catalogue.modifications.iter();
+        selection.contains(id)
+            || modifications.any(|m| m.id == id && self.analysis.state(m) == State::Done)
     }
 
     pub(crate) fn warnings(&self, selection: &Selection<'a>) -> Vec<Warning> {
@@ -564,8 +591,12 @@ impl<'a, 'i> Resolution<'a, 'i> {
             });
         }
         let leftover = self.leftover_in(modification.choice.as_ref()?)?;
-        Some(ExcludedReason::LeftoverInPlace {
-            leftover: leftover.id.clone(),
+        let supported = leftover.replacements().contains(&modification.id);
+        let leftover = leftover.id.clone();
+        Some(if supported {
+            ExcludedReason::LeftoverInPlace { leftover }
+        } else {
+            ExcludedReason::UnsupportedReplacement { leftover }
         })
     }
 

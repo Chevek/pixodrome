@@ -174,7 +174,12 @@ fn violation(violation: &Violation) -> Value {
         Rule::MissingDefault => json!({ "code": "missing-default" }),
         Rule::MisplacedDefault => json!({ "code": "misplaced-default" }),
         Rule::DefaultWhenWithoutChoice => json!({ "code": "default-when-without-choice" }),
-        Rule::CommandsAndReplacement => json!({ "code": "commands-and-replacement" }),
+        Rule::SeveralOutcomes { fields } => {
+            json!({ "code": "several-outcomes", "fields": fields })
+        }
+        Rule::OutsideGroup { field, id } => {
+            json!({ "code": "outside-group", "field": field, "id": id })
+        }
     };
     error["modification"] = match place {
         Place::Modification(id) => json!(id),
@@ -299,11 +304,8 @@ fn leftover(planned: &PlannedLeftover) -> Value {
         title,
         explanation,
         check,
-        // The outcome and its reason name it.
-        replaced_by: _,
-        replaced_on_request_by: _,
-        keeps_whole: _,
-        own_action,
+        // The outcome and its reason tell what matters.
+        disposition: _,
         // The reasons and the warnings name the modifications concerned.
         choice: _,
         conflicts: _,
@@ -315,6 +317,17 @@ fn leftover(planned: &PlannedLeftover) -> Value {
         LeftoverOutcome::Replaced { by } => (
             json!({ "code": "replaced", "by": by }),
             json!({ "code": "replacement-to-run" }),
+        ),
+        LeftoverOutcome::ReplacedIfPresent { by, reason } => (
+            json!({ "code": "replaced-if-present", "by": by }),
+            left_undetermined(reason, check),
+        ),
+        LeftoverOutcome::Uncertain { by, undetermined } => (
+            json!({ "code": "uncertain", "by": by }),
+            match undetermined {
+                Some(reason) => left_undetermined(reason, check),
+                None => json!({ "code": "unsupported-replacement" }),
+            },
         ),
         LeftoverOutcome::OwnAction { kind, absent } => (
             match kind {
@@ -334,8 +347,15 @@ fn leftover(planned: &PlannedLeftover) -> Value {
         "explanation": explanation,
         "outcome": outcome,
         "reason": reason,
-        "commands": own_action.as_ref().map(|action| &action.commands),
+        "commands": leftover.own_action().map(|action| &action.commands),
         "to_run": planned.to_run(),
+    })
+}
+
+fn left_undetermined(reason: &UndeterminedReason, check: &str) -> Value {
+    json!({
+        "code": "undetermined",
+        "reason": undetermined_reason(reason, Some(check)),
     })
 }
 
@@ -356,10 +376,10 @@ fn left_in_place_reason(reason: &LeftInPlaceReason, check: &str) -> Value {
         LeftInPlaceReason::KeepsRepositoryWhole { repository } => {
             json!({ "code": "repository-kept-whole", "repository": repository })
         }
-        LeftInPlaceReason::Undetermined(reason) => json!({
-            "code": "undetermined",
-            "reason": undetermined_reason(reason, Some(check)),
-        }),
+        LeftInPlaceReason::PerhapsFiltered { repository, by } => {
+            json!({ "code": "repository-perhaps-filtered", "repository": repository, "by": by })
+        }
+        LeftInPlaceReason::Undetermined(reason) => left_undetermined(reason, check),
         LeftInPlaceReason::Refused => json!({ "code": "refused" }),
         LeftInPlaceReason::RuledOut { detections } => {
             json!({ "code": "ruled-out", "detections": detections })
@@ -381,6 +401,9 @@ fn warning(warning: &Warning) -> Value {
         Warning::AppliedKept { id } => json!({ "code": "applied-kept", "id": id }),
         Warning::LeftoverIncompatible { leftover, with } => {
             json!({ "code": "leftover-incompatible", "leftover": leftover, "with": with })
+        }
+        Warning::UnsupportedReplacement { leftover, by } => {
+            json!({ "code": "unsupported-replacement", "leftover": leftover, "by": by })
         }
         Warning::AppliedIncompatibleLeftover { applied, leftovers } => json!({
             "code": "applied-incompatible-leftover",
@@ -448,6 +471,9 @@ fn excluded_reason(reason: &ExcludedReason) -> Value {
         }
         ExcludedReason::LeftoverInPlace { leftover } => {
             json!({ "code": "leftover-in-place", "leftover": leftover })
+        }
+        ExcludedReason::UnsupportedReplacement { leftover } => {
+            json!({ "code": "unsupported-replacement", "leftover": leftover })
         }
         ExcludedReason::Incompatible { with } => json!({ "code": "incompatible", "with": with }),
         ExcludedReason::LeftoverIncompatible { leftovers } => {

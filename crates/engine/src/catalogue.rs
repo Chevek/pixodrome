@@ -34,21 +34,55 @@ pub struct Leftover {
     pub conflicts: Vec<String>,
     /// Succeeds if it is present; changes nothing.
     pub check: String,
-    /// The modification whose commands replace it, if it is retained and to run.
-    pub replaced_by: Option<String>,
-    /// Modifications of its group whose commands replace it, once the user has
-    /// added one of them and if it is to run.
-    pub replaced_on_request_by: Vec<String>,
     /// Modifications to take first where one of several is needed, if it is on
     /// the machine. An addition of the user still comes before them.
     pub prefers: Vec<String>,
     /// Detections that are all necessary for this preference.
     pub prefers_when: Vec<Detection>,
-    /// The repository that updates it, and that Pixodrome does not filter as
-    /// long as it is there.
-    pub keeps_whole: Option<String>,
-    /// What the catalogue does with it by itself. Never with `replaced_by`.
-    pub own_action: Option<OwnAction>,
+    pub disposition: Disposition,
+}
+
+/// What the catalogue provides for a leftover: one thing only.
+#[derive(Debug)]
+pub enum Disposition {
+    /// Nothing: it is only reported.
+    Reported,
+    /// The commands of this modification replace it, if it is retained and to
+    /// run.
+    ReplacedBy(String),
+    /// The commands of each of these modifications of its group replace it, once
+    /// the user has added one of them and if it is to run.
+    ReplacedOnRequestBy(Vec<String>),
+    OwnAction(OwnAction),
+    KeepsWhole {
+        /// The repository that updates it, and that Pixodrome does not filter as
+        /// long as it is there.
+        repository: String,
+        /// The modification that sets the filter on a new machine, and lifts it
+        /// if this leftover came later.
+        filtered_by: String,
+    },
+}
+
+impl Leftover {
+    /// The modifications whose commands are known to replace it.
+    pub(crate) fn replacements(&self) -> &[String] {
+        match &self.disposition {
+            Disposition::ReplacedBy(id) => std::slice::from_ref(id),
+            Disposition::ReplacedOnRequestBy(ids) => ids,
+            Disposition::Reported | Disposition::OwnAction(_) | Disposition::KeepsWhole { .. } => {
+                &[]
+            }
+        }
+    }
+
+    /// What it does by itself, with its own commands.
+    pub fn own_action(&self) -> Option<&OwnAction> {
+        match &self.disposition {
+            Disposition::OwnAction(action) => Some(action),
+            _ => None,
+        }
+    }
 }
 
 /// Planned by itself; the user can refuse it by the identifier of the leftover.
@@ -205,9 +239,15 @@ pub enum Rule {
     /// Only an optional modification can be selected at first.
     MisplacedDefault,
     DefaultWhenWithoutChoice,
-    /// A leftover has its own commands or a modification that replaces it, never
-    /// both.
-    CommandsAndReplacement,
+    /// Each of these fields of a leftover decides what becomes of it.
+    SeveralOutcomes {
+        fields: Vec<String>,
+    },
+    /// A leftover is only replaced on request by a modification of its group.
+    OutsideGroup {
+        field: String,
+        id: String,
+    },
 }
 
 impl fmt::Display for CatalogueError {
@@ -277,9 +317,14 @@ impl fmt::Display for Rule {
             Self::DefaultWhenWithoutChoice => {
                 write!(f, "`default_when` is only for a `choice` group")
             }
-            Self::CommandsAndReplacement => write!(
+            Self::SeveralOutcomes { fields } => write!(
                 f,
-                "a leftover cannot have both its own `commands` and a `replaced_by`"
+                "only one of these fields is possible: `{}`",
+                fields.join("`, `")
+            ),
+            Self::OutsideGroup { field, id } => write!(
+                f,
+                "`{field}` names `{id}`, which is not in the `choice` group of this leftover"
             ),
         }
     }
@@ -391,11 +436,7 @@ fn read_leftover(index: usize, table: Table, violations: &mut Vec<Violation>) ->
     let name = name(index, &table);
     let mut fields = Fields::new(Place::Leftover(name.clone()), table, violations);
     fields.required::<String>("id");
-    if fields.table.contains_key("commands") && fields.table.contains_key("replaced_by") {
-        fields.refuse(Rule::CommandsAndReplacement);
-    }
-    let own_fields = ["action", "commands", "when_none"];
-    let has_own_action = own_fields.iter().any(|f| fields.table.contains_key(*f));
+    let disposition = read_disposition(&mut fields);
     let leftover = Leftover {
         id: name,
         title: fields.required("title").unwrap_or_default(),
@@ -403,19 +444,64 @@ fn read_leftover(index: usize, table: Table, violations: &mut Vec<Violation>) ->
         choice: fields.optional("choice"),
         conflicts: fields.list("conflicts"),
         check: fields.required("check").unwrap_or_default(),
-        replaced_by: fields.optional("replaced_by"),
-        replaced_on_request_by: fields.list("replaced_on_request_by"),
         prefers: fields.list("prefers"),
         prefers_when: fields.list("prefers_when"),
-        keeps_whole: fields.optional("keeps_whole"),
-        own_action: has_own_action.then(|| OwnAction {
-            kind: fields.required("action").unwrap_or(ActionKind::Replace),
-            commands: fields.required("commands").unwrap_or_default(),
-            when_none: fields.list("when_none"),
-        }),
+        disposition,
     };
     fields.finish();
     leftover
+}
+
+/// Reads all the fields that decide what becomes of a leftover, and refuses those
+/// of several outcomes: none would be ignored in silence.
+fn read_disposition(fields: &mut Fields) -> Disposition {
+    let mut found: Vec<(&str, Disposition)> = Vec::new();
+    // The first field that is there names the outcome.
+    let first = |fields: &Fields, names: &[&'static str]| -> Option<&'static str> {
+        let mut names = names.iter().copied();
+        names.find(|name| fields.table.contains_key(*name))
+    };
+    if let Some(name) = first(fields, &["commands", "action", "when_none"]) {
+        let action = OwnAction {
+            kind: fields.required("action").unwrap_or(ActionKind::Replace),
+            commands: fields.required("commands").unwrap_or_default(),
+            when_none: fields.list("when_none"),
+        };
+        found.push((name, Disposition::OwnAction(action)));
+    }
+    if let Some(name) = first(fields, &["replaced_by"]) {
+        let id = fields.required(name);
+        found.push((
+            name,
+            id.map_or(Disposition::Reported, Disposition::ReplacedBy),
+        ));
+    }
+    if let Some(name) = first(fields, &["replaced_on_request_by"]) {
+        let ids = fields.list(name);
+        found.push((name, Disposition::ReplacedOnRequestBy(ids)));
+    }
+    if let Some(name) = first(fields, &["keeps_whole", "filtered_by"]) {
+        let names = (
+            fields.required("keeps_whole"),
+            fields.required("filtered_by"),
+        );
+        let whole = match names {
+            (Some(repository), Some(filtered_by)) => Disposition::KeepsWhole {
+                repository,
+                filtered_by,
+            },
+            // The catalogue is already refused.
+            _ => Disposition::Reported,
+        };
+        found.push((name, whole));
+    }
+    if found.len() > 1 {
+        fields.refuse(Rule::SeveralOutcomes {
+            fields: found.iter().map(|(name, _)| name.to_string()).collect(),
+        });
+    }
+    let first = found.into_iter().next();
+    first.map_or(Disposition::Reported, |(_, disposition)| disposition)
 }
 
 /// Checks that no identifier of a leftover is already used, and that its group
@@ -444,10 +530,18 @@ fn check_leftovers(
                 refuse(unknown("choice", choice));
             }
         }
+        let (field, named) = match &leftover.disposition {
+            Disposition::ReplacedBy(id) => ("replaced_by", std::slice::from_ref(id)),
+            Disposition::ReplacedOnRequestBy(ids) => ("replaced_on_request_by", &ids[..]),
+            Disposition::KeepsWhole { filtered_by, .. } => {
+                ("filtered_by", std::slice::from_ref(filtered_by))
+            }
+            Disposition::Reported | Disposition::OwnAction(_) => ("", &[][..]),
+        };
         for (field, ids) in [
-            ("conflicts", &leftover.conflicts),
-            ("replaced_on_request_by", &leftover.replaced_on_request_by),
-            ("prefers", &leftover.prefers),
+            ("conflicts", &leftover.conflicts[..]),
+            (field, named),
+            ("prefers", &leftover.prefers[..]),
         ] {
             for id in ids.iter().filter(|id| !is_modification(id)) {
                 refuse(unknown(field, id));
@@ -458,12 +552,14 @@ fn check_leftovers(
         if used && !id.starts_with('#') {
             refuse(Rule::DuplicateId);
         }
-        for id in leftover
-            .replaced_by
-            .iter()
-            .filter(|id| !is_modification(id))
-        {
-            refuse(unknown("replaced_by", id));
+        if let Disposition::ReplacedOnRequestBy(ids) = &leftover.disposition {
+            for id in ids {
+                let mut named = modifications.iter().filter(|m| m.id == *id);
+                if named.any(|m| m.choice.is_none() || m.choice != leftover.choice) {
+                    let (field, id) = ("replaced_on_request_by".into(), id.clone());
+                    refuse(Rule::OutsideGroup { field, id });
+                }
+            }
         }
     }
 }
