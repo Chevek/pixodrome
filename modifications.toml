@@ -1,0 +1,956 @@
+# Catalogue des modifications : la seule source des commandes système.
+#
+# mode         "essential" : indispensable, ne peut pas être refusée
+#              "auto"      : retenue d'office, peut être refusée
+#              "optional"  : au choix ; "default" dit si elle est cochée au départ
+# when         détections toutes nécessaires     when_any  une seule suffit
+# when_none    aucune ne doit être présente
+# desktops     bureaux concernés (absent = tous)
+# requires     modifications à appliquer avant ; requires_any : au moins une
+# requires_if_secure_boot  si Secure Boot est actif, au moins une de celles-ci
+# conflicts    modifications incompatibles
+# notice       avertissement affiché avant le choix
+# windows      équivalent dans l'univers Windows
+# check        réussit si la modification est déjà faite
+# commands     bash -e, exécuté en root : s'arrête à la première erreur ;
+#              TARGET_USER est l'utilisateur de la session
+# user_commands  bash, exécuté dans la session, sans root
+# guided       demande une action de l'utilisateur
+#
+# Les textes affichés sont en anglais, langue source des traductions gettext.
+# L'envoi du journal (0x0.st) est une fonction de l'application, pas une modification.
+
+format = 1
+
+# ───────────────────────────── Socle ─────────────────────────────
+
+[[modification]]
+id = "system-up-to-date"
+mode = "essential"
+category = "base"
+title = "Check for System Updates"
+windows = "Windows Update"
+commands = '''
+dnf check-upgrade --refresh
+'''
+
+[[modification]]
+id = "terra"
+mode = "essential"
+category = "base"
+requires = ["system-up-to-date"]
+title = "Terra Repository and OpenH264"
+windows = "Additional software sources"
+source = "https://docs.terrapkg.com/usage/installing"
+check = '''
+rpm -q terra-release
+'''
+# Le noyau CachyOS et LACT ont leur propre COPR : Terra ne doit pas les concurrencer.
+commands = '''
+dnf install -y --nogpgcheck --repofrompath 'terra,https://repos.fyralabs.com/terra$releasever' terra-release terra-gpg-keys
+dnf config-manager setopt 'terra.excludepkgs=scx-*,ananicy-cpp*,cachyos-*,lact*'
+dnf config-manager setopt fedora-cisco-openh264.enabled=1
+dnf upgrade -y @core
+'''
+
+[[modification]]
+id = "dnf-parallel-downloads"
+mode = "auto"
+category = "base"
+title = "Faster Package Downloads (DNF)"
+windows = "Microsoft Store download settings"
+check = '''
+grep -q '^max_parallel_downloads=' /etc/dnf/dnf.conf
+'''
+commands = '''
+dnf config-manager setopt max_parallel_downloads=20
+'''
+
+[[modification]]
+id = "third-party-repositories"
+mode = "auto"
+category = "base"
+title = "Flathub and Fedora Third-Party Repositories"
+windows = "Microsoft Store and vendor websites"
+check = '''
+flatpak remotes --system --columns=name | grep -qx flathub
+'''
+commands = '''
+fedora-third-party enable
+# Ces deux dépôts RPM Fusion feraient doublon avec Terra.
+dnf config-manager setopt rpmfusion-nonfree-nvidia-driver.enabled=0 rpmfusion-nonfree-steam.enabled=0
+'''
+
+[[modification]]
+id = "multimedia-codecs"
+mode = "auto"
+category = "multimedia"
+requires = ["terra"]
+title = "Audio and Video Codecs (FFmpeg, GStreamer)"
+windows = "K-Lite Codec Pack"
+source = "https://rpmfusion.org/Howto/Multimedia"
+check = '''
+rpm -q ffmpeg ffmpeg-libs
+'''
+# Seul usage de RPM Fusion, limité à FFmpeg : voir docs/adr/0004.
+commands = '''
+dnf install -y "https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-$(rpm -E %fedora).noarch.rpm"
+for repo in rpmfusion-free rpmfusion-free-updates; do dnf config-manager setopt "$repo.includepkgs=rpmfusion-free-release,ffmpeg,ffmpeg-libs,libavdevice,x264-libs,x265-libs,vvenc-libs"; done
+if rpm -q ffmpeg-free; then dnf swap -y ffmpeg-free ffmpeg --allowerasing; else dnf install -y ffmpeg --allowerasing; fi
+dnf install -y @multimedia --setopt=install_weak_deps=False --exclude=PackageKit-gstreamer-plugin
+dnf install -y gstreamer1-plugin-libav gstreamer1-plugin-openh264
+'''
+
+# ──────────────────────── Cartes graphiques ───────────────────────
+
+# Clé personnelle dans la base « db » du firmware, jamais en MOK : une MOK
+# inconnue d'Epic bloque Easy Anti-Cheat v2. Voir docs/adr/0005.
+# sbctl est retiré après l'enrôlement : son paquet signe tous les noyaux,
+# y compris celui de Fedora. Les clés restent dans /var/lib/sbctl.
+[[modification]]
+id = "secure-boot-key"
+mode = "auto"
+category = "security"
+when = ["uefi", "secure-boot"]
+when_any = ["gpu-nvidia-current", "gpu-nvidia-580xx", "cpu-x86-64-v2-only", "cpu-x86-64-v3"]
+requires = ["terra"]
+conflicts = ["secure-boot-mok"]
+guided = true
+title = "Personal Secure Boot Key (UEFI db)"
+notice = "Needs the firmware Setup Mode. Have your BitLocker and LUKS recovery keys at hand: Windows or an encrypted disk may ask for them once."
+windows = "Driver signature enforcement"
+source = "https://onlineservices.epicgames.com/news/introducing-easy-anti-cheat-linux-v2"
+check = '''
+mokutil --db | grep -q 'Database Key'
+'''
+commands = '''
+dnf install -y sbctl akmods mokutil openssl
+test -f /var/lib/sbctl/keys/db/db.key || sbctl create-keys
+sbctl status | grep -q 'Setup Mode:.*Enabled'
+sbctl enroll-keys --microsoft --firmware-builtin
+dnf remove -y sbctl
+openssl x509 -in /var/lib/sbctl/keys/db/db.pem -outform DER -out /etc/pki/akmods/certs/pixodrome-db.der
+install -m 640 -g akmods /var/lib/sbctl/keys/db/db.key /etc/pki/akmods/private/pixodrome-db.priv
+ln -sf pixodrome-db.der /etc/pki/akmods/certs/public_key.der
+ln -sf pixodrome-db.priv /etc/pki/akmods/private/private_key.priv
+'''
+
+[[modification]]
+id = "secure-boot-mok"
+mode = "optional"
+default = false
+category = "security"
+when = ["secure-boot"]
+when_any = ["gpu-nvidia-current", "gpu-nvidia-580xx"]
+conflicts = ["secure-boot-key"]
+guided = true
+title = "Secure Boot Key for NVIDIA without Setup Mode (MOK)"
+notice = "Games that use Easy Anti-Cheat v2 refuse to start while this key is enrolled."
+windows = "Driver signature enforcement"
+source = "https://rpmfusion.org/Howto/Secure%20Boot"
+check = '''
+mokutil --test-key /etc/pki/akmods/certs/public_key.der | grep -q 'already enrolled'
+'''
+commands = '''
+dnf install -y kmodtool akmods mokutil openssl
+test -f /etc/pki/akmods/certs/public_key.der || kmodgenca -a
+mokutil --import /etc/pki/akmods/certs/public_key.der
+'''
+
+[[modification]]
+id = "nvidia-driver"
+mode = "auto"
+category = "graphics"
+when = ["gpu-nvidia-current"]
+requires = ["terra"]
+requires_if_secure_boot = ["secure-boot-key", "secure-boot-mok"]
+title = "NVIDIA Driver"
+windows = "GeForce driver"
+source = "https://docs.terrapkg.com/usage/installing"
+check = '''
+rpm -q akmod-nvidia nvidia-driver
+'''
+commands = '''
+dnf install -y terra-release-nvidia
+dnf install -y akmod-nvidia nvidia-driver nvidia-driver-libs.i686 nvidia-driver-cuda-libs.{x86_64,i686} libva-nvidia-driver libva-utils
+dnf mark user -y akmod-nvidia
+timeout 600 bash -c 'until modinfo -F version nvidia; do sleep 5; done'
+'''
+
+[[modification]]
+id = "nvidia-driver-580xx"
+mode = "auto"
+category = "graphics"
+when = ["gpu-nvidia-580xx"]
+requires = ["terra"]
+requires_if_secure_boot = ["secure-boot-key", "secure-boot-mok"]
+title = "NVIDIA Driver for GTX 800, 900 and 10 Series"
+windows = "GeForce driver (legacy)"
+source = "https://docs.terrapkg.com/usage/installing"
+check = '''
+rpm -q akmod-nvidia-580xx nvidia-driver-580xx
+'''
+commands = '''
+dnf install -y terra-release-nvidia
+dnf install -y akmod-nvidia-580xx nvidia-driver-580xx nvidia-driver-580xx-libs.i686 nvidia-driver-580xx-cuda-libs.{x86_64,i686} libva-nvidia-driver libva-utils
+dnf mark user -y akmod-nvidia-580xx
+timeout 600 bash -c 'until modinfo -F version nvidia; do sleep 5; done'
+'''
+
+[[modification]]
+id = "cuda"
+mode = "auto"
+category = "graphics"
+when = ["gpu-nvidia-current"]
+requires = ["nvidia-driver"]
+title = "GPU Computing for NVIDIA (CUDA)"
+windows = "CUDA support in the GeForce driver"
+check = '''
+rpm -q nvidia-driver-cuda
+'''
+commands = '''
+dnf install -y nvidia-driver-cuda
+'''
+
+[[modification]]
+id = "cuda-580xx"
+mode = "auto"
+category = "graphics"
+when = ["gpu-nvidia-580xx"]
+requires = ["nvidia-driver-580xx"]
+title = "GPU Computing for GTX 800, 900 and 10 Series (CUDA)"
+windows = "CUDA support in the GeForce driver"
+check = '''
+rpm -q nvidia-driver-580xx-cuda
+'''
+commands = '''
+dnf install -y nvidia-driver-580xx-cuda
+'''
+
+# Sans --from-repo, DNF garde le Mesa de Fedora : constaté en simulation.
+[[modification]]
+id = "amd-codecs"
+mode = "auto"
+category = "graphics"
+when = ["gpu-amd"]
+requires = ["terra"]
+title = "Video Acceleration for AMD (Mesa VA-API, Vulkan)"
+windows = "AMD Adrenalin driver (video part)"
+source = "https://docs.terrapkg.com/usage/installing"
+check = '''
+rpm -q terra-release-mesa && dnf -q repoquery --installed --qf '%{from_repo}\n' mesa-dri-drivers | grep -q terra-mesa
+'''
+commands = '''
+dnf install -y terra-release-mesa
+dnf install -y --from-repo=terra-mesa --allowerasing mesa-dri-drivers.{x86_64,i686} mesa-vulkan-drivers.{x86_64,i686}
+'''
+
+[[modification]]
+id = "rocm"
+mode = "auto"
+category = "graphics"
+when = ["gpu-amd"]
+title = "GPU Computing for AMD (ROCm, HIP, OpenCL)"
+windows = "AMD HIP SDK"
+check = '''
+rpm -q rocm-opencl rocminfo rocm-clinfo rocm-hip rocm-runtime rocm-smi rocm-hip-devel
+'''
+commands = '''
+dnf install -y rocm-opencl rocminfo rocm-clinfo rocm-hip rocm-runtime rocm-smi rocm-hip-devel
+usermod -a -G render,video "$TARGET_USER"
+'''
+
+[[modification]]
+id = "intel-codecs"
+mode = "auto"
+category = "graphics"
+when = ["gpu-intel-recent"]
+requires = ["terra"]
+title = "Video Acceleration for Intel (VA-API)"
+windows = "Intel Graphics driver (video part)"
+source = "https://rpmfusion.org/Howto/Multimedia"
+check = '''
+rpm -q libva-intel-media-driver
+'''
+commands = '''
+dnf install -y libva-intel-media-driver
+'''
+
+[[modification]]
+id = "intel-opencl"
+mode = "auto"
+category = "graphics"
+when = ["gpu-intel-recent"]
+title = "GPU Computing for Intel (OpenCL)"
+windows = "Intel OpenCL runtime"
+check = '''
+rpm -q intel-opencl
+'''
+commands = '''
+dnf install -y intel-opencl
+'''
+
+[[modification]]
+id = "lact"
+mode = "auto"
+category = "graphics"
+when_any = ["gpu-amd", "gpu-nvidia-current", "gpu-nvidia-580xx"]
+title = "Graphics Card Tuning (LACT)"
+windows = "MSI Afterburner"
+source = "https://copr.fedorainfracloud.org/coprs/ilyaz/LACT/"
+check = '''
+rpm -q lact && systemctl is-enabled lactd
+'''
+commands = '''
+dnf copr enable -y ilyaz/LACT
+dnf install -y lact
+systemctl enable --now lactd
+'''
+
+# ───────────────────────── Noyau CachyOS ──────────────────────────
+#
+# Le noyau Fedora reste installé : secours, et seul accepté par EAC v2.
+# NVIDIA avec Secure Boot est exclu tant que le correctif du ticket
+# CachyOS/copr-linux-cachyos#101 n'est pas dans le COPR.
+
+[[modification]]
+id = "kernel-cachyos-lto"
+mode = "optional"
+default = true
+category = "kernel"
+when = ["cpu-x86-64-v3"]
+when_none = ["gpu-nvidia-current", "gpu-nvidia-580xx"]
+requires_if_secure_boot = ["secure-boot-key"]
+title = "CachyOS Kernel (BORE, ThinLTO)"
+windows = "No equivalent: a kernel tuned for responsiveness"
+source = "https://github.com/CachyOS/copr-linux-cachyos"
+check = '''
+rpm -q kernel-cachyos-lto
+'''
+commands = '''
+dnf copr enable -y bieszczaders/kernel-cachyos-lto
+dnf install -y kernel-cachyos-lto kernel-cachyos-lto-devel-matched
+setsebool -P domain_kernel_load_modules on
+'''
+
+[[modification]]
+id = "kernel-cachyos-gcc"
+mode = "optional"
+default = true
+category = "kernel"
+when = ["cpu-x86-64-v3"]
+when_any = ["gpu-nvidia-current", "gpu-nvidia-580xx"]
+when_none = ["secure-boot"]
+title = "CachyOS Kernel (BORE)"
+windows = "No equivalent: a kernel tuned for responsiveness"
+source = "https://github.com/CachyOS/copr-linux-cachyos"
+check = '''
+rpm -q kernel-cachyos
+'''
+commands = '''
+dnf copr enable -y bieszczaders/kernel-cachyos
+dnf install -y kernel-cachyos kernel-cachyos-devel-matched
+setsebool -P domain_kernel_load_modules on
+'''
+
+[[modification]]
+id = "kernel-cachyos-lts"
+mode = "optional"
+default = true
+category = "kernel"
+when = ["cpu-x86-64-v2-only"]
+when_none = ["nvidia-with-secure-boot"]
+requires_if_secure_boot = ["secure-boot-key"]
+title = "CachyOS LTS Kernel for Older Processors (BORE)"
+windows = "No equivalent: a kernel tuned for responsiveness"
+source = "https://github.com/CachyOS/copr-linux-cachyos"
+check = '''
+rpm -q kernel-cachyos-lts
+'''
+commands = '''
+dnf copr enable -y bieszczaders/kernel-cachyos
+dnf install -y kernel-cachyos-lts kernel-cachyos-lts-devel-matched
+setsebool -P domain_kernel_load_modules on
+'''
+
+# Ne signe que les noyaux CachyOS : ajouter une signature au noyau Fedora
+# le rendrait suspect pour EAC v2.
+[[modification]]
+id = "kernel-cachyos-signing"
+mode = "auto"
+category = "kernel"
+when = ["secure-boot"]
+requires = ["secure-boot-key"]
+requires_any = ["kernel-cachyos-lto", "kernel-cachyos-lts"]
+title = "Sign the CachyOS Kernel for Secure Boot"
+windows = "Signed system files"
+check = '''
+test -x /etc/kernel/install.d/96-pixodrome-sign.install && for k in /boot/vmlinuz-*cachyos*; do sbverify --cert /var/lib/sbctl/keys/db/db.pem "$k" || exit 1; done
+'''
+commands = '''
+dnf install -y sbsigntools
+cat > /etc/kernel/install.d/96-pixodrome-sign.install <<'EOF'
+#!/usr/bin/bash
+# Signs CachyOS kernels only, never the Fedora kernel.
+[[ $1 == add && $2 == *cachyos* ]] || exit 0
+kernel="/boot/vmlinuz-$2"
+[[ -f $kernel ]] || exit 0
+keys=/var/lib/sbctl/keys/db
+sbverify --cert "$keys/db.pem" "$kernel" >/dev/null 2>&1 && exit 0
+sbsign --key "$keys/db.key" --cert "$keys/db.pem" --output "$kernel" "$kernel"
+EOF
+chmod 755 /etc/kernel/install.d/96-pixodrome-sign.install
+for k in /boot/vmlinuz-*cachyos*; do /etc/kernel/install.d/96-pixodrome-sign.install add "${k#/boot/vmlinuz-}"; done
+'''
+
+[[modification]]
+id = "kernel-cachyos-default"
+mode = "auto"
+category = "kernel"
+requires_any = ["kernel-cachyos-lto", "kernel-cachyos-gcc", "kernel-cachyos-lts"]
+title = "Keep the CachyOS Kernel as Default"
+windows = "Default boot entry (msconfig)"
+source = "https://github.com/CachyOS/copr-linux-cachyos"
+check = '''
+test -f /etc/dnf/libdnf5-plugins/actions.d/cachy-default.actions
+'''
+commands = '''
+dnf install -y libdnf5-plugin-actions
+mkdir -p /etc/dnf/libdnf5-plugins/actions.d
+cat > /etc/dnf/libdnf5-plugins/actions.d/cachy-default.actions <<'EOF'
+# After installing any kernel* package, set the latest CachyOS kernel as the default boot entry
+post_transaction:kernel*:in::/usr/bin/sh -c /usr/bin/grubby\ --set-default=/boot/$(ls\ /boot\ |\ grep\ vmlinuz.*cachy\ |\ sort\ -V\ |\ tail\ -1)
+EOF
+grubby --set-default="$(ls /boot/vmlinuz-*cachy* | sort -V | tail -1)"
+'''
+
+[[modification]]
+id = "cachyos-settings"
+mode = "optional"
+default = true
+category = "kernel"
+requires_any = ["kernel-cachyos-lto", "kernel-cachyos-gcc", "kernel-cachyos-lts"]
+title = "CachyOS System Settings (zram, udev, sysctl)"
+notice = "Replaces the zram and systemd-oomd defaults of Fedora."
+windows = "Performance options, virtual memory"
+source = "https://github.com/CachyOS/copr-linux-cachyos"
+check = '''
+rpm -q cachyos-settings
+'''
+commands = '''
+dnf copr enable -y bieszczaders/kernel-cachyos-addons
+dnf do -y --action=remove zram-generator-defaults systemd-oomd-defaults --action=install cachyos-settings
+dracut -f --regenerate-all
+'''
+
+[[modification]]
+id = "ananicy-cpp"
+mode = "optional"
+default = true
+category = "kernel"
+requires_any = ["kernel-cachyos-lto", "kernel-cachyos-gcc", "kernel-cachyos-lts"]
+title = "Automatic Process Priorities (ananicy-cpp)"
+windows = "Process Lasso, Task Manager priorities"
+check = '''
+rpm -q ananicy-cpp cachyos-ananicy-rules && systemctl is-enabled ananicy-cpp
+'''
+commands = '''
+dnf copr enable -y bieszczaders/kernel-cachyos-addons
+dnf install -y ananicy-cpp cachyos-ananicy-rules
+systemctl enable --now ananicy-cpp
+'''
+
+# BORE reste l'ordonnanceur actif ; l'utilisateur peut en choisir un autre.
+[[modification]]
+id = "sched-ext"
+mode = "optional"
+default = true
+category = "kernel"
+requires_any = ["kernel-cachyos-lto", "kernel-cachyos-gcc"]
+title = "Alternative CPU Schedulers (sched-ext, scx-manager)"
+windows = "Processor scheduling options"
+check = '''
+rpm -q scx-scheds scx-tools scx-manager
+'''
+commands = '''
+dnf copr enable -y bieszczaders/kernel-cachyos-addons
+dnf install -y scx-scheds scx-tools scx-manager
+'''
+
+[[modification]]
+id = "ksm"
+mode = "optional"
+default = false
+category = "kernel"
+requires_any = ["kernel-cachyos-lto", "kernel-cachyos-gcc", "kernel-cachyos-lts"]
+title = "Memory Deduplication (KSM)"
+notice = "Saves memory, but uses CPU time and weakens isolation between programs."
+windows = "Memory combining"
+check = '''
+rpm -q cachyos-ksm-settings
+'''
+commands = '''
+dnf copr enable -y bieszczaders/kernel-cachyos-addons
+dnf install -y cachyos-ksm-settings
+'''
+
+# ──────────────────────── Easy Anti-Cheat v2 ──────────────────────
+#
+# Entrée de démarrage séparée avec le noyau Fedora, signé par une clé reconnue
+# d'Epic. Pas de paramètre lsm= : Fedora active déjà BPF, et la liste de
+# CachyOS désactiverait SELinux. NVIDIA est exclu : ses modules compilés
+# localement ne sont pas acceptés par Epic.
+[[modification]]
+id = "eac-boot-entry"
+mode = "optional"
+default = true
+category = "security"
+when = ["uefi", "tpm2", "iommu"]
+when_none = ["gpu-nvidia-current", "gpu-nvidia-580xx", "unknown-mok"]
+title = "Boot Entry for Easy Anti-Cheat v2"
+notice = "Choose this entry at startup to play. Secure Boot must be enabled in the firmware."
+windows = "Secure Boot and TPM 2.0 requirement of protected games"
+source = "https://onlineservices.epicgames.com/news/introducing-easy-anti-cheat-linux-v2"
+check = '''
+grubby --info=ALL | grep -q 'Fedora (Easy Anti-Cheat)'
+'''
+commands = '''
+kernel="$(ls /boot/vmlinuz-* | grep -vE 'cachy|rescue' | sort -V | tail -1)"
+grubby --add-kernel="$kernel" --initrd="/boot/initramfs-${kernel#/boot/vmlinuz-}.img" --title='Fedora (Easy Anti-Cheat)' --copy-default --args='lockdown=integrity iommu.passthrough=0 intel_iommu=on module.sig_enforce=1 sysctl.kernel.kexec_load_disabled=1'
+'''
+
+# ─────────────────────────────── Jeu ──────────────────────────────
+
+[[modification]]
+id = "mangohud"
+mode = "auto"
+category = "gaming"
+title = "In-Game FPS Overlay (MangoHud, GOverlay)"
+windows = "RivaTuner Statistics Server"
+check = '''
+rpm -q mangohud goverlay
+'''
+commands = '''
+dnf install -y mangohud goverlay
+'''
+
+[[modification]]
+id = "goverlay-theme"
+mode = "auto"
+category = "gaming"
+desktops = ["gnome"]
+requires = ["mangohud"]
+title = "Qt Theme for GOverlay (Breeze, qt6ct)"
+windows = "No equivalent"
+check = '''
+rpm -q plasma-breeze-qt6 qt6ct
+'''
+commands = '''
+dnf install -y plasma-breeze-qt6 qt6ct
+'''
+
+[[modification]]
+id = "vkbasalt"
+mode = "auto"
+category = "gaming"
+title = "Visual Effects for Games (vkBasalt)"
+windows = "ReShade"
+check = '''
+rpm -q vkBasalt
+'''
+commands = '''
+dnf install -y vkBasalt
+'''
+
+[[modification]]
+id = "protonplus"
+mode = "auto"
+category = "gaming"
+requires = ["third-party-repositories"]
+title = "Windows Games Compatibility Manager (ProtonPlus)"
+windows = "No equivalent: helps run Windows games"
+check = '''
+flatpak info --system com.vysp3r.ProtonPlus
+'''
+commands = '''
+flatpak install --system -y flathub com.vysp3r.ProtonPlus
+'''
+
+[[modification]]
+id = "input-remapper"
+mode = "auto"
+category = "gaming"
+title = "Mouse, Keyboard and Gamepad Remapping (Input Remapper)"
+windows = "reWASD, X-Mouse Button Control"
+check = '''
+rpm -q input-remapper && systemctl is-enabled input-remapper
+'''
+commands = '''
+dnf install -y input-remapper
+systemctl enable --now input-remapper
+'''
+
+[[modification]]
+id = "hdmi-cec"
+mode = "auto"
+category = "gaming"
+title = "TV Control over HDMI (libcec)"
+windows = "HDMI-CEC support"
+check = '''
+rpm -q libcec
+'''
+commands = '''
+dnf install -y libcec
+'''
+
+[[modification]]
+id = "steam"
+mode = "optional"
+default = false
+category = "gaming"
+requires = ["terra"]
+title = "Steam"
+windows = "Steam"
+check = '''
+rpm -q steam
+'''
+commands = '''
+dnf install -y steam
+'''
+
+# ───────────────────────────── Polices ────────────────────────────
+
+[[modification]]
+id = "microsoft-fonts"
+mode = "auto"
+category = "fonts"
+title = "Microsoft Fonts"
+windows = "Arial, Times New Roman, Verdana…"
+check = '''
+rpm -q msttcore-fonts-installer
+'''
+commands = '''
+dnf install -y curl cabextract xorg-x11-font-utils fontconfig mkfontscale xset
+dnf install -y https://downloads.sourceforge.net/project/mscorefonts2/rpms/msttcore-fonts-installer-2.6-1.noarch.rpm
+'''
+
+[[modification]]
+id = "extra-fonts"
+mode = "auto"
+category = "fonts"
+title = "Extra Fonts (Roboto, Noto, Source…)"
+windows = "Optional Windows fonts"
+check = '''
+rpm -q dejavu-fonts-all liberation-fonts-all google-noto-emoji-fonts fontawesome-fonts-all overpass-fonts redhat-text-fonts
+'''
+commands = '''
+dnf install -y 'google-roboto*' dejavu-fonts-all liberation-fonts-all google-noto-emoji-fonts google-noto-color-emoji-fonts google-noto-sans-fonts google-noto-serif-fonts adobe-source-sans-pro-fonts adobe-source-serif-pro-fonts fontawesome-fonts-all google-droid-fonts-all redhat-display-fonts redhat-text-fonts overpass-fonts
+'''
+
+[[modification]]
+id = "coding-fonts"
+mode = "auto"
+category = "fonts"
+title = "Coding Fonts (Cascadia, Fira Code, Intel One Mono…)"
+windows = "Windows Terminal font (Cascadia)"
+check = '''
+rpm -q cascadia-fonts-all fira-code-fonts adobe-source-code-pro-fonts intel-one-mono-fonts redhat-mono-fonts overpass-mono-fonts
+'''
+commands = '''
+dnf install -y cascadia-fonts-all fira-code-fonts adobe-source-code-pro-fonts intel-one-mono-fonts redhat-mono-fonts overpass-mono-fonts
+'''
+
+[[modification]]
+id = "sitra"
+mode = "auto"
+category = "fonts"
+requires = ["third-party-repositories"]
+title = "Online Font Installer (Sitra)"
+windows = "Fonts from the Microsoft Store"
+source = "https://github.com/sitraorg/sitra"
+check = '''
+flatpak info --system io.github.sitraorg.sitra
+'''
+commands = '''
+flatpak install --system -y flathub io.github.sitraorg.sitra
+'''
+
+[[modification]]
+id = "embellish"
+mode = "auto"
+category = "fonts"
+requires = ["third-party-repositories"]
+title = "Nerd Fonts Installer (Embellish)"
+windows = "Fonts with icons for the terminal"
+source = "https://github.com/getnf/embellish"
+check = '''
+flatpak info --system io.github.getnf.embellish
+'''
+commands = '''
+flatpak install --system -y flathub io.github.getnf.embellish
+'''
+
+# ────────────────────────────── Outils ────────────────────────────
+
+[[modification]]
+id = "warehouse"
+mode = "auto"
+category = "tools"
+requires = ["third-party-repositories"]
+title = "Flatpak App Manager (Warehouse)"
+windows = "Installed apps settings"
+check = '''
+flatpak info --system io.github.flattool.Warehouse
+'''
+commands = '''
+flatpak install --system -y flathub io.github.flattool.Warehouse
+'''
+
+[[modification]]
+id = "btrfs-assistant"
+mode = "auto"
+category = "tools"
+when = ["btrfs"]
+title = "Btrfs Snapshots and Maintenance (Btrfs Assistant)"
+windows = "System Restore"
+check = '''
+rpm -q btrfs-assistant
+'''
+commands = '''
+dnf install -y btrfs-assistant
+'''
+
+[[modification]]
+id = "archive-formats"
+mode = "optional"
+default = true
+category = "tools"
+requires = ["terra"]
+title = "More Archive Formats (7z, RAR)"
+windows = "7-Zip, WinRAR"
+check = '''
+rpm -q 7zip unrar
+'''
+commands = '''
+dnf install -y terra-release-extras
+dnf config-manager setopt terra-extras.includepkgs=unrar
+dnf install -y 7zip unrar
+'''
+
+[[modification]]
+id = "gnome-firmware"
+mode = "optional"
+default = true
+category = "tools"
+desktops = ["gnome"]
+title = "Device Firmware Updates (GNOME Firmware)"
+windows = "BIOS/UEFI and device updates"
+check = '''
+rpm -q gnome-firmware
+'''
+commands = '''
+dnf install -y gnome-firmware
+'''
+
+[[modification]]
+id = "ublock-origin"
+mode = "optional"
+default = true
+category = "tools"
+title = "Ad Blocker for Firefox (uBlock Origin)"
+windows = "uBlock Origin"
+check = '''
+rpm -q mozilla-ublock-origin
+'''
+commands = '''
+dnf install -y mozilla-ublock-origin
+'''
+
+[[modification]]
+id = "flatseal"
+mode = "optional"
+default = true
+category = "tools"
+requires = ["third-party-repositories"]
+title = "Flatpak App Permissions (Flatseal)"
+windows = "App permissions settings"
+check = '''
+flatpak info --system com.github.tchx84.Flatseal
+'''
+commands = '''
+flatpak install --system -y flathub com.github.tchx84.Flatseal
+'''
+
+[[modification]]
+id = "openrgb"
+mode = "optional"
+default = false
+category = "tools"
+title = "RGB Lighting Control (OpenRGB)"
+windows = "iCUE, Aura Sync"
+check = '''
+rpm -q openrgb
+'''
+commands = '''
+dnf install -y openrgb
+'''
+
+[[modification]]
+id = "fastfetch"
+mode = "optional"
+default = false
+category = "tools"
+title = "System Information in the Terminal (Fastfetch)"
+windows = "dxdiag, msinfo32"
+check = '''
+rpm -q fastfetch
+'''
+commands = '''
+dnf install -y fastfetch
+'''
+
+[[modification]]
+id = "xwayland-video-bridge"
+mode = "optional"
+default = false
+category = "tools"
+title = "Screen Sharing for Older Apps (XWayland Video Bridge)"
+windows = "Screen sharing"
+check = '''
+rpm -q xwaylandvideobridge
+'''
+commands = '''
+dnf install -y xwaylandvideobridge
+'''
+
+# ────────────────────────────── Bureau ────────────────────────────
+
+[[modification]]
+id = "gsconnect"
+mode = "auto"
+category = "desktop"
+desktops = ["gnome"]
+title = "Phone Integration (GSConnect)"
+windows = "Phone Link"
+check = '''
+rpm -q gnome-shell-extension-gsconnect
+'''
+commands = '''
+dnf install -y gnome-shell-extension-gsconnect nautilus-gsconnect webextension-gsconnect
+'''
+user_commands = '''
+gnome-extensions enable gsconnect@andyholmes.github.io
+'''
+
+[[modification]]
+id = "kde-connect"
+mode = "auto"
+category = "desktop"
+desktops = ["kde"]
+title = "Phone Integration (KDE Connect)"
+windows = "Phone Link"
+check = '''
+rpm -q kde-connect
+'''
+commands = '''
+dnf install -y kde-connect
+'''
+
+[[modification]]
+id = "gnome-tweaks"
+mode = "optional"
+default = true
+category = "desktop"
+desktops = ["gnome"]
+title = "More Desktop Settings (GNOME Tweaks)"
+windows = "Personalization settings, PowerToys"
+check = '''
+rpm -q gnome-tweaks
+'''
+commands = '''
+dnf install -y gnome-tweaks
+'''
+
+[[modification]]
+id = "extension-manager"
+mode = "optional"
+default = true
+category = "desktop"
+desktops = ["gnome"]
+requires = ["third-party-repositories"]
+title = "GNOME Extensions Manager (Extension Manager)"
+windows = "Add-ons manager"
+check = '''
+flatpak info --system com.mattjakeman.ExtensionManager
+'''
+commands = '''
+flatpak install --system -y flathub com.mattjakeman.ExtensionManager
+'''
+
+[[modification]]
+id = "appindicator"
+mode = "optional"
+default = true
+category = "desktop"
+desktops = ["gnome"]
+title = "Status Icons in the Top Bar (AppIndicator)"
+windows = "Notification area"
+check = '''
+rpm -q gnome-shell-extension-appindicator
+'''
+commands = '''
+dnf install -y gnome-shell-extension-appindicator
+'''
+user_commands = '''
+gnome-extensions enable appindicatorsupport@rgcjonas.gmail.com
+'''
+
+[[modification]]
+id = "refine"
+mode = "optional"
+default = false
+category = "desktop"
+desktops = ["gnome"]
+requires = ["third-party-repositories"]
+title = "Experimental Desktop Settings (Refine)"
+windows = "Advanced display settings, VRR"
+check = '''
+flatpak info --system page.tesk.Refine
+'''
+commands = '''
+flatpak install --system -y flathub page.tesk.Refine
+'''
+
+[[modification]]
+id = "caffeine"
+mode = "optional"
+default = false
+category = "desktop"
+desktops = ["gnome"]
+title = "Keep the Screen Awake (Caffeine)"
+windows = "PowerToys Awake"
+check = '''
+rpm -q gnome-shell-extension-caffeine
+'''
+commands = '''
+dnf install -y gnome-shell-extension-caffeine
+'''
+user_commands = '''
+gnome-extensions enable caffeine@patapon.info
+'''
+
+# ──────────────────────────── Vie privée ──────────────────────────
+
+[[modification]]
+id = "countme"
+mode = "optional"
+default = true
+category = "privacy"
+title = "Anonymous Fedora Usage Count (countme)"
+windows = "Diagnostic data"
+check = '''
+grep -q '^countme=' /etc/dnf/dnf.conf
+'''
+commands = '''
+dnf config-manager setopt countme=true
+'''

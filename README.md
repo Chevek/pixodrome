@@ -1,3 +1,5 @@
+> **[Pixodrome](https://github.com/Chevek/pixodrome)** est le nouveau nom de Fedora-CCG. Une application GNOME et KDE est en préparation ; le script ci-dessous est l'ancienne version, conçue pour Fedora 39 à 41.
+
 # Fedora-CCG
 [![lang-fr](https://img.shields.io/badge/lang-fr-blue.svg)]() Un script qui modifie Fedora Linux pour la Création de Contenus et le Gaming.
 

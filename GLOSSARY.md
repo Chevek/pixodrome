@@ -1,0 +1,53 @@
+# Pixodrome
+
+Vocabulaire de l'application qui prépare Fedora pour le jeu, le multimédia et la création de contenu.
+
+## Language
+
+**Modification**:
+Un changement cohérent apporté au système, que l'utilisateur peut comprendre comme un tout.
+_Avoid_: tweak, tâche, script
+
+**Catalogue**:
+L'ensemble des modifications que l'application sait appliquer.
+_Avoid_: liste de commandes, base
+
+**Modification automatique**:
+Modification retenue d'office, parce qu'elle sert à tous ou découle d'une détection. L'utilisateur peut la refuser, sauf si elle est indispensable.
+_Avoid_: obligatoire, par défaut
+
+**Modification indispensable**:
+Modification automatique dont les autres dépendent et qui ne peut pas être refusée.
+_Avoid_: prérequis, système
+
+**Modification optionnelle**:
+Modification qui dépend des usages et que l'utilisateur choisit, qu'elle soit cochée ou non au départ.
+_Avoid_: extra, bonus
+
+**Détection**:
+Constat sur la machine qui rend une modification pertinente : carte graphique, Btrfs, Secure Boot, bureau.
+_Avoid_: scan, condition
+
+**Équivalent Windows**:
+Nom connu d'un utilisateur de Windows pour ce que fait une modification.
+_Avoid_: traduction
+
+**Clé personnelle**:
+Clé Secure Boot propre à la machine, enregistrée dans la base « db » du firmware, qui signe le noyau CachyOS et les modules compilés localement.
+_Avoid_: MOK, clé akmods
+
+**Clé reconnue**:
+Clé de signature acceptée par Epic pour Easy Anti-Cheat v2, comme celle de Fedora. Une clé personnelle n'en est jamais une.
+_Avoid_: clé officielle, clé de confiance
+
+**Entrée EAC**:
+Entrée de démarrage séparée, avec le noyau Fedora, à choisir pour jouer aux jeux protégés par Easy Anti-Cheat v2.
+_Avoid_: mode jeu, noyau EAC
+
+**Étape guidée**:
+Partie d'une modification que seul l'utilisateur peut accomplir, comme l'enrôlement de la clé Secure Boot.
+_Avoid_: étape manuelle
+
+**État**:
+Situation d'une modification sur la machine : à faire, déjà faite ou en échec.
+_Avoid_: statut, résultat

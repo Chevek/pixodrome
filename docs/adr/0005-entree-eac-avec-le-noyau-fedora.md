@@ -1,0 +1,9 @@
+# Easy Anti-Cheat v2 passe par une entrée de démarrage avec le noyau Fedora
+
+EAC v2 exige un noyau signé par une clé reconnue d'Epic : un noyau CachyOS signé localement est refusé. L'utilisateur garde donc CachyOS au quotidien et choisit une entrée séparée, avec le noyau Fedora, pour ces jeux. Epic décrit lui-même cette organisation.
+
+## Considered Options
+
+- **Signer le noyau CachyOS** : utile pour Secure Boot, sans effet pour EAC v2.
+- **`linux-cachyos-eac`** : reconnu, mais publié pour CachyOS et absent de ses COPR pour Fedora.
+- **Clé MOK** : EAC v2 refuse toute MOK inconnue, même inutilisée. La clé personnelle va donc dans la base « db » du firmware, au prix d'un passage par le Setup Mode.
