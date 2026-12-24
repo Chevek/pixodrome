@@ -11,9 +11,12 @@
 # NVIDIA driver are really built, for the kernel of the container. The firmware is
 # fake too, and so is mokutil: no key is enrolled or deleted.
 #
-# The signed driver comes from images of about 800 MB, one for each series and
-# version of Fedora. They are only downloaded once by run, and kept for the next
-# ones in the directory PIXODROME_IMAGES, if it is set.
+# Both versions of Fedora are tried at the same time, one case at a time in each.
+# What is downloaded is kept for the next cases and the next runs, two weeks at
+# most, in PIXODROME_TEST_CACHE (default: ~/.cache/pixodrome-tests): the packages,
+# and the images of the signed driver, about 800 MB for each series and version of
+# Fedora. The lists of the repositories are read again at every run, and dnf still
+# checks each package that it takes from there. The directory can be deleted.
 set -euo pipefail
 here="$(cd "$(dirname "$0")/../.." && pwd)"
 image=registry.fedoraproject.org/fedora
@@ -534,27 +537,32 @@ fail() {
     exit 1
 }
 
+# What every case starts from, made again at every run: Fedora as it is today, with
+# a group that the image lacks, but that every real machine has and that the
+# commands of the catalogue upgrade.
+make_base() {
+    podman build --quiet --no-cache --volume "$cache/packages-$version:/var/cache/libdnf5:z" --tag "$base" - \
+        > "$work/log" 2>&1 <<END || fail "the base cannot be made"
+FROM $image:$version
+RUN mkdir -p /etc/dnf/libdnf5.conf.d && printf '[main]\nkeepcache=1\n' > /etc/dnf/libdnf5.conf.d/90-tests.conf
+# Nothing runs the services here. The rest works without them.
+RUN printf '%s\n' '#!/usr/bin/bash' \
+    'if [[ \$1 == @(start|stop|restart) ]]; then echo "\$*" >> /var/log/services-not-run; exit; fi' \
+    'exec /usr/bin/systemctl "\$@"' > /usr/local/bin/systemctl && chmod +x /usr/local/bin/systemctl
+RUN dnf install -y --setopt=install_weak_deps=False @core
+END
+}
+
 # A new container whose only graphics card is this one: "VENDOR DEVICE".
 start() {
     # --init: something must reap akmods, or it would seem to run for ever.
     # Neither the graphics cards nor the firmware of this machine can be seen.
-    mkdir -p "$images"
-    podman run --detach --rm --init --name "$container" --volume "$images:/var/cache/images:z" \
+    podman run --detach --rm --init --name "$container" --volume "$cache/images:/var/cache/images:z" \
+        --volume "$cache/packages-$version:/var/cache/libdnf5:z" \
         --security-opt unmask=/sys/firmware --tmpfs /sys/firmware:rw,notmpcopyup \
-        --tmpfs /sys/bus/pci/devices:rw,notmpcopyup "$image:$version" sleep infinity > "$work/log"
+        --tmpfs /sys/bus/pci/devices:rw,notmpcopyup "$base" sleep infinity > "$work/log"
     podman cp "$cli" "$container:/usr/local/bin/pixodrome-cli"
     podman cp "$here/modifications.toml" "$container:/root/modifications.toml"
-    # shellcheck disable=SC2016
-    inside 'cat > /usr/local/bin/systemctl <<"END"
-#!/usr/bin/bash
-# Nothing runs the services here. The rest works without them.
-if [[ $1 == @(start|stop|restart) ]]; then echo "$*" >> /var/log/services-not-run; exit; fi
-exec /usr/bin/systemctl "$@"
-END
-        chmod +x /usr/local/bin/systemctl
-        # The image lacks this group, which every real machine has and which the
-        # commands of the catalogue upgrade.
-        dnf install -y --setopt=install_weak_deps=False @core' || fail "the container is not ready"
     show_card "$1"
 }
 
@@ -822,34 +830,55 @@ done
 [[ ${#cases[@]} -gt 0 ]] || cases=("${all_cases[@]}")
 
 [[ $EUID -ne 0 ]] || { echo "Not as root: the containers must be rootless." >&2; exit 2; }
-work="$(mktemp -d)"
-container="pixodrome-leftovers-$$"
-images="${PIXODROME_IMAGES:-$work/images}"
-pulled=() choices=() not_tried=()
-# Only what this script created.
-clean() {
-    podman rm --force --ignore --time 0 "$container" > /dev/null
-    [[ ${#pulled[@]} -eq 0 ]] || podman rmi "${pulled[@]}" > /dev/null || true
-    rm -rf "$work"
-}
-trap clean EXIT
+cache="${PIXODROME_TEST_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/pixodrome-tests}"
+mkdir -p "$cache/images"
 
 cargo build --locked --quiet --manifest-path "$here/Cargo.toml" --package pixodrome-cli --target-dir "$here/target"
 cli="$here/target/debug/pixodrome-cli"
 
-for version in "${versions[@]}"; do
+# Only what this script created.
+clean() {
+    podman rm --force --ignore --time 0 "$container" > /dev/null
+    podman rmi --ignore "$base" "${pulled[@]}" > /dev/null || true
+    rm -rf "$work"
+}
+
+# The cases of one version, in a subshell.
+try_version() {
+    version="$1" name=base pulled=() choices=() not_tried=()
+    work="$(mktemp -d)" container="pixodrome-leftovers-$$-$version" base="localhost/pixodrome-leftovers-$$:$version"
+    trap clean EXIT
+    trap 'exit 130' INT TERM
+    # Two containers must not write the same packages.
+    exec 9> "$cache/lock-$version"
+    flock --nonblock 9 || { echo "Fedora $version: waiting for another run to end"; flock 9; }
+    mkdir -p "$cache/packages-$version"
+    # Old packages, then all that dnf knows of the repositories.
+    find "$cache/packages-$version" -name '*.rpm' -mtime +14 -delete
+    find "$cache/packages-$version" -mindepth 1 -type f ! -name '*.rpm' -delete
+
     if ! podman image exists "$image:$version"; then
         podman pull --quiet "$image:$version" > /dev/null
-        pulled+=("$image:$version")
+        pulled=("$image:$version")
     fi
+    make_base
     for name in "${cases[@]}"; do
         choices=()
         "case_$name"
         podman rm --force --time 0 "$container" > /dev/null
     done
-done
-if [[ ${#not_tried[@]} -gt 0 ]]; then
+    [[ ${#not_tried[@]} -gt 0 ]] || return 0
     printf 'NOT TRIED %s\n' "${not_tried[@]}"
     exit 1
-fi
+}
+
+find "$cache/images" -mindepth 1 -maxdepth 1 -mtime +14 -exec rm -rf {} +
+workers=() status=0
+trap 'kill "${workers[@]}" 2> /dev/null || true; wait' INT TERM
+for version in "${versions[@]}"; do
+    try_version "$version" &
+    workers+=($!)
+done
+for worker in "${workers[@]}"; do wait "$worker" || status=1; done
+[[ $status -eq 0 ]] || exit 1
 echo "ok   everything, $(date +%F)"

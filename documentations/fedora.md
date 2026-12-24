@@ -112,7 +112,9 @@ Constaté le même jour, dans les mêmes conteneurs (DNF 5.4.10) :
 - Conséquences de `rpm -e` : le retrait n'est pas dans `dnf history`, et les bibliothèques devenues inutiles restent, jusqu'à un `dnf autoremove`.
 - `dnf swap` échoue de lui-même si un paquet exige celui qu'on remplace, mais retire aussi ce dont plus rien n'a besoin, sauf avec `--setopt=clean_requirements_on_remove=0`.
 
-Le script demande podman, sans root, et le réseau : 400 Mo d'images et quelques minutes, plus longtemps pour NVIDIA (centaines de Mo de paquets et compilation du module). Les cas `signed_*` téléchargent en plus les images d'Universal Blue, environ 800 Mo chacune : `PIXODROME_IMAGES` donne un dossier où les garder. Les images sont supprimées à la fin s'il les a téléchargées. Il accepte une version et un cas, par exemple `tests/containers/leftovers.sh 45 lact`. L'image de Fedora n'a pas le groupe `core`, que les commandes de Terra mettent à jour : le script l'installe d'abord.
+Le script demande podman, sans root, et le réseau, avec quelques minutes, plus longtemps pour NVIDIA (centaines de Mo de paquets et compilation du module). Il accepte une version et un cas, par exemple `tests/containers/leftovers.sh 45 lact`. Fedora 44 et 45 sont essayées en même temps, un cas à la fois dans chacune. L'image de Fedora n'a pas le groupe `core`, que les commandes de Terra mettent à jour : le script en fait une image de base, refaite à chaque lancement et supprimée à la fin, comme celle de Fedora s'il l'a téléchargée.
+
+Les paquets téléchargés et les images d'Universal Blue (cas `signed_*`, environ 800 Mo chacune) sont gardés deux semaines au plus dans `~/.cache/pixodrome-tests`, ou dans le dossier `PIXODROME_TEST_CACHE`. Il peut être supprimé sans risque. Les listes des dépôts sont relues à chaque lancement : les versions essayées sont donc celles du jour.
 
 Simulé seulement, avec `dnf --assumeno`, le même jour :
 
