@@ -21,6 +21,10 @@ use crate::Machine;
 pub enum Detection {
     #[serde(rename = "gpu-amd")]
     GpuAmd,
+    /// Any Intel card, whatever its age.
+    #[serde(rename = "gpu-intel")]
+    GpuIntel,
+    /// Supported by the video driver.
     #[serde(rename = "gpu-intel-recent")]
     GpuIntelRecent,
     /// Supported by the OpenCL runtime, which starts later than the video driver.
@@ -60,6 +64,7 @@ impl Detection {
     /// variant, so that a forgotten one does not compile.
     pub const ALL: [Self; Self::NvidiaWithSecureBoot as usize + 1] = [
         Self::GpuAmd,
+        Self::GpuIntel,
         Self::GpuIntelRecent,
         Self::GpuIntelOpencl,
         Self::GpuNvidiaCurrent,

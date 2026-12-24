@@ -42,13 +42,25 @@ Vérifié le 24 décembre 2026 en conteneur, sur Fedora 44 et sur Fedora 45, ave
 
 - **LACT** : `lact` remplace `lact-libadwaita` 0.6.0, sans autre retrait, et `lactd` est activé.
 - **Mesa « freeworld »** : les quatre paquets `mesa-va-drivers-freeworld` et `mesa-vulkan-drivers-freeworld` (64 et 32 bits) sont retirés, sans autre retrait. `mesa-dri-drivers` et `mesa-vulkan-drivers` viennent ensuite de Terra, en 64 et 32 bits.
-- Dans les deux cas, `dnf check` ne signale rien, et une nouvelle analyse donne le reste absent et la modification déjà faite.
+- **`kernel-cachyos-headers`** : `kernel-headers` de Fedora le remplace, sans autre retrait. Aucun dépôt ne fournit plus ce paquet (COPR `bieszczaders` compris) : le script en fabrique un vide, avec le même nom, la même version (`6.12.9-cb1.0.fc41`) et `Provides: kernel-headers`. Le vrai a été remplacé sur le PC, voir plus haut. Le même paquet, fait pour la version de Fedora en place, n'est pas un reste.
+- **Pilotes vidéo Intel** : `intel-media-driver` et `libva-intel-driver` (64 et 32 bits) sont retirés l'un après l'autre, sans autre retrait. Avec une carte Intel Haswell simulée, le plan les laisse en place.
+- **Refus** : si un autre paquet exige l'un de ces trois restes, les commandes échouent, et la liste des paquets, avec leurs versions et dates d'installation, ne change pas.
+- Dans tous les cas, `dnf check` ne signale rien, et une nouvelle analyse donne le reste absent et, s'il y en a une, la modification déjà faite.
 
 Non vérifié par ces conteneurs, qui n'ont ni systemd actif ni carte graphique : le redémarrage de `lactd`, l'accélération vidéo, Steam.
 
 Constaté au même endroit, sur Fedora 45 : `dnf install mesa-va-drivers-freeworld` après le Mesa de Terra remet celui de Fedora. Les deux ne cohabitent donc pas.
 
-Le script demande podman, sans root, et le réseau : environ 2 minutes et 400 Mo d'images, supprimées à la fin s'il les a téléchargées. Il accepte une version et un cas, par exemple `tests/containers/leftovers.sh 45 lact`. L'image de Fedora n'a pas le groupe `core`, que les commandes de Terra mettent à jour : le script l'installe d'abord.
+### Retirer un paquet sans en emporter d'autre
+
+Constaté le même jour, dans les mêmes conteneurs (DNF 5.4.10) :
+
+- `dnf remove` ne refuse pas un retrait qui en entraîne d'autres : il retire aussi les paquets qui exigent celui qu'on nomme, puis ceux dont plus rien n'a besoin (`clean_requirements_on_remove=1` par défaut). `--no-autoremove` n'évite que les seconds, et aucune option n'a été trouvée pour refuser les premiers.
+- `rpm -e` échoue si un paquet installé exige celui qu'on nomme, sans rien changer, et ne retire jamais rien d'autre. D'où son emploi pour les retraits du catalogue. Il lui faut `--allmatches` quand le paquet est là en 64 et 32 bits.
+- Conséquences de `rpm -e` : le retrait n'est pas dans `dnf history`, et les bibliothèques devenues inutiles restent, jusqu'à un `dnf autoremove`.
+- `dnf swap` échoue de lui-même si un paquet exige celui qu'on remplace, mais retire aussi ce dont plus rien n'a besoin, sauf avec `--setopt=clean_requirements_on_remove=0`.
+
+Le script demande podman, sans root, et le réseau : quelques minutes et 400 Mo d'images, supprimées à la fin s'il les a téléchargées. Il accepte une version et un cas, par exemple `tests/containers/leftovers.sh 45 lact`. L'image de Fedora n'a pas le groupe `core`, que les commandes de Terra mettent à jour : le script l'installe d'abord.
 
 Simulé seulement, avec `dnf --assumeno`, le même jour :
 

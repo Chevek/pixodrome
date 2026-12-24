@@ -7,7 +7,7 @@ use std::io::ErrorKind;
 
 use fake_machine::FakeMachine;
 use pixodrome_engine::{
-    Analysis, Answer, Catalogue, ChoiceError, Choices, Detection, ExcludedReason,
+    ActionKind, Analysis, Answer, Catalogue, ChoiceError, Choices, Detection, ExcludedReason,
     LeftInPlaceReason, LeftoverOutcome, Plan, RetainedReason, State, UndeterminedReason, Warning,
     analyse, compute_plan, load_catalogue,
 };
@@ -607,8 +607,9 @@ impl Simulated {
     }
 }
 
-const CARDS: [&str; 6] = [
+const CARDS: [&str; 7] = [
     "gpu-amd",
+    "gpu-intel",
     "gpu-intel-recent",
     "gpu-intel-opencl",
     "gpu-nvidia-current",
@@ -624,10 +625,10 @@ const SOME_CARDS: [Card; 7] = [
     (
         "0x8086",
         "0x9a49",
-        &["gpu-intel-recent", "gpu-intel-opencl"],
+        &["gpu-intel", "gpu-intel-recent", "gpu-intel-opencl"],
     ),
-    ("0x8086", "0x3e92", &["gpu-intel-recent"]),
-    ("0x8086", "0x0412", &[]),
+    ("0x8086", "0x3e92", &["gpu-intel", "gpu-intel-recent"]),
+    ("0x8086", "0x0412", &["gpu-intel"]),
     ("0x10de", RTX_5090, &["gpu-nvidia-current"]),
     ("0x10de", GTX_1070, &["gpu-nvidia-580xx"]),
     // GTX 780
@@ -772,8 +773,9 @@ fn simulate(random: &mut Random, catalogue: &[Entry], leftovers: &[Entry]) -> Si
     }
 }
 
-/// Mostly the modifications that have rules, which are the interesting ones.
-fn choose(random: &mut Random, catalogue: &[Entry]) -> Choices {
+/// Mostly the modifications that have rules, which are the interesting ones, and
+/// sometimes the action of a leftover to refuse.
+fn choose(random: &mut Random, catalogue: &[Entry], leftovers: &[Entry]) -> Choices {
     let mut some = |limit| -> Vec<String> {
         let number = random.below(limit);
         let one = |random: &mut Random| {
@@ -785,10 +787,13 @@ fn choose(random: &mut Random, catalogue: &[Entry]) -> Choices {
         };
         (0..number).map(|_| one(random)).collect()
     };
-    Choices {
-        added: some(4),
-        refused: some(4),
+    let (added, mut refused) = (some(4), some(4));
+    for leftover in leftovers.iter().filter(|l| l.text("commands").is_some()) {
+        if random.one_in(6) {
+            refused.push(leftover.id.clone());
+        }
     }
+    Choices { added, refused }
 }
 
 /// Whether the desktop and the facts allow it.
@@ -1191,6 +1196,7 @@ fn respects_every_rule_on_many_machines() {
     let mut retained = BTreeSet::new();
     let mut excluded = BTreeSet::new();
     let mut replaced = BTreeSet::new();
+    let mut own_outcomes = BTreeSet::new();
     let (mut plans, mut errors) = (0, BTreeMap::new());
 
     for number in 0..MACHINES {
@@ -1208,7 +1214,7 @@ fn respects_every_rule_on_many_machines() {
         for turn in 0..CHOICES {
             let choices = match turn {
                 0 => Choices::default(),
-                _ => choose(&mut random, &raw),
+                _ => choose(&mut random, &raw, &raw_leftovers),
             };
             let case = || format!("machine {number}: {:?}\n{choices:?}", simulated.facts);
             let plan = match compute_plan(&catalogue, &analysis, &choices) {
@@ -1262,7 +1268,53 @@ fn respects_every_rule_on_many_machines() {
                             && is_retained(by)
                             && !simulated.done.contains(by)
                     }
+                    outcome if entry.text("commands").is_some() => {
+                        let having = |answer| -> Vec<&str> {
+                            let mut names = entry.list("when_none");
+                            names.retain(|name| simulated.facts[name] == answer);
+                            names
+                        };
+                        let (present, open) = (having(Some(true)), having(None));
+                        let names = |detections: &[Detection]| -> Vec<_> {
+                            detections.iter().map(|d| name_of(*d)).collect()
+                        };
+                        let refused = choices.refused.contains(id);
+                        let free = !refused && present.is_empty() && open.is_empty();
+                        assert_eq!(planned.to_run(), free, "{id}\n{}", case());
+                        let (kind, right) = match outcome {
+                            LeftoverOutcome::OwnAction { kind, absent } => {
+                                let expected = match kind {
+                                    ActionKind::Replace => "replace",
+                                    ActionKind::Remove => "remove",
+                                };
+                                let same = entry.text("action") == Some(expected);
+                                let all = names(absent) == entry.list("when_none");
+                                ("run", free && same && all)
+                            }
+                            LeftoverOutcome::LeftInPlace(reason) => match reason {
+                                LeftInPlaceReason::Refused => ("refused", refused),
+                                LeftInPlaceReason::RuledOut { detections } => (
+                                    "ruled out",
+                                    !present.is_empty() && names(detections) == present,
+                                ),
+                                LeftInPlaceReason::UndeterminedDetections { detections } => (
+                                    "undetermined",
+                                    present.is_empty()
+                                        && !open.is_empty()
+                                        && names(detections) == open,
+                                ),
+                                _ => ("other", false),
+                            },
+                            LeftoverOutcome::Replaced { .. } => ("other", false),
+                        };
+                        own_outcomes.insert((id.clone(), kind));
+                        right
+                    }
+                    LeftoverOutcome::OwnAction { .. } => false,
                     LeftoverOutcome::LeftInPlace(reason) => match reason {
+                        LeftInPlaceReason::Refused
+                        | LeftInPlaceReason::RuledOut { .. }
+                        | LeftInPlaceReason::UndeterminedDetections { .. } => false,
                         LeftInPlaceReason::Undetermined(_) => false,
                         LeftInPlaceReason::ReplacementDone { by } => {
                             replacement == Some(by.as_str())
@@ -1308,6 +1360,17 @@ fn respects_every_rule_on_many_machines() {
         .filter(|l| l.text("replaced_by").is_some());
     let replaceable: BTreeSet<_> = replaceable.map(|entry| entry.id.clone()).collect();
     assert_eq!(replaced, replaceable, "never replaced");
+    for leftover in raw_leftovers
+        .iter()
+        .filter(|l| l.text("commands").is_some())
+    {
+        let depends = !leftover.list("when_none").is_empty();
+        let kinds = ["run", "refused", "ruled out", "undetermined"];
+        for kind in &kinds[..if depends { 4 } else { 2 }] {
+            let seen = own_outcomes.contains(&(leftover.id.clone(), *kind));
+            assert!(seen, "{} never {kind}", leftover.id);
+        }
+    }
     assert!(plans > MACHINES * CHOICES / 2, "only {plans} plans");
     assert_eq!(errors.len(), 4, "{errors:?}");
 }
@@ -1330,11 +1393,19 @@ fn reports_the_leftovers_and_nothing_on_a_new_machine() {
     let repository = "RPM Fusion free".into();
     let whole = LeftInPlaceReason::KeepsRepositoryWhole { repository };
     let whole = LeftoverOutcome::LeftInPlace(whole);
+    let own = |kind, absent: &[Detection]| {
+        let absent = absent.to_vec();
+        LeftoverOutcome::OwnAction { kind, absent }
+    };
+    let without_intel = own(ActionKind::Remove, &[Detection::GpuIntel]);
     assert_eq!(
         found,
         [
             ("lact-libadwaita", &replaced("lact")),
             ("mesa-freeworld", &replaced("amd-codecs")),
+            ("kernel-cachyos-headers", &own(ActionKind::Replace, &[])),
+            ("intel-media-driver", &without_intel),
+            ("libva-intel-driver", &without_intel),
             (RPM_FUSION, &reported),
             ("rpmfusion-free-packages", &whole),
             ("system-wide-extensions", &reported),
@@ -1399,4 +1470,50 @@ fn replaces_lact_and_mesa_unless_their_replacement_is_left_out() {
     );
     let replaced = LeftoverOutcome::Replaced { by: "lact".into() };
     assert_eq!(*outcome(&plan, "lact-libadwaita"), replaced);
+}
+
+#[test]
+fn removes_the_intel_drivers_only_without_any_intel_card() {
+    let catalogue = catalogue();
+    let drivers = ["intel-media-driver", "libva-intel-driver"];
+    let cards = |devices: &[(&str, &str, &str)]| {
+        let machine = machine(RADEON_RX_7900, V3_FLAGS, false).pci(devices);
+        with_leftovers(machine, &catalogue)
+    };
+    let amd = ("0x1002", RADEON_RX_7900, "0x030000");
+    let removed = LeftoverOutcome::OwnAction {
+        kind: ActionKind::Remove,
+        absent: vec![Detection::GpuIntel],
+    };
+    let detections = vec![Detection::GpuIntel];
+    let used = LeftoverOutcome::LeftInPlace(LeftInPlaceReason::RuledOut {
+        detections: detections.clone(),
+    });
+    let unknown =
+        LeftoverOutcome::LeftInPlace(LeftInPlaceReason::UndeterminedDetections { detections });
+    let hidden = cards(&[amd]).unreadable_dir("/sys/bus/pci/devices", ErrorKind::PermissionDenied);
+    for (name, machine, expected) in [
+        ("AMD", cards(&[amd]), &removed),
+        // Haswell, that the recent driver does not support.
+        (
+            "old Intel",
+            cards(&[("0x8086", "0x0412", "0x030000")]),
+            &used,
+        ),
+        (
+            "Intel and AMD",
+            cards(&[("0x8086", "0x9a49", "0x030000"), amd]),
+            &used,
+        ),
+        ("hidden cards", hidden, &unknown),
+    ] {
+        let plan = plan_with(&catalogue, &machine, &[], &[]);
+        for driver in drivers {
+            assert_eq!(outcome(&plan, driver), expected, "{driver}, {name}");
+        }
+    }
+    let plan = plan_with(&catalogue, &cards(&[amd]), &[], &["intel-media-driver"]);
+    let refused = LeftoverOutcome::LeftInPlace(LeftInPlaceReason::Refused);
+    assert_eq!(*outcome(&plan, "intel-media-driver"), refused);
+    assert_eq!(*outcome(&plan, "libva-intel-driver"), removed);
 }

@@ -6,8 +6,8 @@ use std::io::ErrorKind;
 
 use fake_machine::FakeMachine;
 use pixodrome_engine::{
-    Choices, Detection, ExcludedReason, LeftInPlaceReason, LeftoverOutcome, UndeterminedReason,
-    Warning, analyse, compute_plan, load_catalogue,
+    ActionKind, ChoiceError, Choices, Detection, ExcludedReason, LeftInPlaceReason,
+    LeftoverOutcome, UndeterminedReason, Warning, analyse, compute_plan, load_catalogue,
 };
 
 const CATALOGUE: &str = r#"
@@ -508,6 +508,131 @@ fn an_undetermined_leftover_is_not_announced_as_replaced() {
         leftovers(REPLACEMENTS, &machine),
         [undetermined("old-tuning", UndeterminedReason::TimedOut)]
     );
+}
+
+/// Leftovers with their own commands, of which one depends on the machine.
+const OWN_COMMANDS: &str = r#"
+format = 1
+modification = []
+
+[[leftover]]
+id = "old-headers"
+title = "Old Headers"
+explanation = "Headers of an older version."
+check = "rpm -q old-headers"
+action = "replace"
+commands = "dnf swap -y old-headers headers"
+
+[[leftover]]
+id = "intel-driver"
+title = "Intel Driver"
+explanation = "A driver for Intel cards."
+check = "rpm -q intel-driver"
+action = "remove"
+when_none = ["gpu-intel"]
+commands = "rpm -e intel-driver"
+
+[[leftover]]
+id = "lha"
+title = "LHA Archives"
+explanation = "Extracts LHA archives."
+check = "rpm -q lha"
+"#;
+
+fn own_action(id: &str, kind: ActionKind, absent: &[Detection]) -> (String, LeftoverOutcome) {
+    let absent = absent.to_vec();
+    (id.into(), LeftoverOutcome::OwnAction { kind, absent })
+}
+
+#[test]
+fn a_leftover_with_its_own_commands_is_replaced_or_removed_by_itself() {
+    let machine = with_card(AMD, &["old-headers", "intel-driver"]);
+    assert_eq!(
+        leftovers(OWN_COMMANDS, &machine),
+        [
+            own_action("old-headers", ActionKind::Replace, &[]),
+            own_action("intel-driver", ActionKind::Remove, &[Detection::GpuIntel]),
+        ]
+    );
+}
+
+#[test]
+fn refusing_the_action_of_a_leftover_leaves_it_in_place() {
+    let machine = with_card(AMD, &["old-headers", "intel-driver"]);
+    let refused = LeftInPlaceReason::Refused;
+    assert_eq!(
+        leftovers_with(OWN_COMMANDS, &machine, &["intel-driver"]),
+        [
+            own_action("old-headers", ActionKind::Replace, &[]),
+            left_in_place("intel-driver", refused.clone()),
+        ]
+    );
+    // Even where it would stay anyway, the plan says that the refusal is heard.
+    let machine = with_card(INTEL, &["intel-driver"]);
+    assert_eq!(
+        leftovers_with(OWN_COMMANDS, &machine, &["intel-driver"]),
+        [left_in_place("intel-driver", refused)]
+    );
+    // An absent one can be refused too.
+    let machine = with_card(AMD, &[]);
+    assert_eq!(
+        leftovers_with(OWN_COMMANDS, &machine, &["intel-driver"]),
+        []
+    );
+}
+
+#[test]
+fn a_leftover_that_the_machine_may_use_stays() {
+    let detections = vec![Detection::GpuIntel];
+    let machine = with_card(INTEL, &["intel-driver"]);
+    assert_eq!(
+        leftovers(OWN_COMMANDS, &machine),
+        [left_in_place(
+            "intel-driver",
+            LeftInPlaceReason::RuledOut {
+                detections: detections.clone()
+            }
+        )]
+    );
+    // The cards cannot be read.
+    let machine = FakeMachine::fedora("45", "GNOME")
+        .command("rpm -q intel-driver", 0, "")
+        .other_commands(1);
+    assert_eq!(
+        leftovers(OWN_COMMANDS, &machine),
+        [left_in_place(
+            "intel-driver",
+            LeftInPlaceReason::UndeterminedDetections { detections }
+        )]
+    );
+}
+
+#[test]
+fn nothing_is_done_to_a_leftover_without_answer() {
+    let machine = with_card(AMD, &[]).failing_command("rpm -q intel-driver", ErrorKind::TimedOut);
+    assert_eq!(
+        leftovers(OWN_COMMANDS, &machine),
+        [undetermined("intel-driver", UndeterminedReason::TimedOut)]
+    );
+}
+
+#[test]
+fn only_the_action_of_a_leftover_can_be_refused() {
+    let catalogue = load_catalogue(OWN_COMMANDS).unwrap();
+    let analysis = analyse(&with_card(AMD, &[])).unwrap();
+    let error = |added: &[&str], refused: &[&str]| {
+        let owned = |ids: &[&str]| ids.iter().map(|id| id.to_string()).collect();
+        let choices = Choices {
+            added: owned(added),
+            refused: owned(refused),
+        };
+        compute_plan(&catalogue, &analysis, &choices).err()
+    };
+    let unknown = |id: &str| Some(ChoiceError::Unknown { id: id.into() });
+    assert_eq!(error(&[], &["intel-driver"]), None);
+    // It has no commands, and an action is never added.
+    assert_eq!(error(&[], &["lha"]), unknown("lha"));
+    assert_eq!(error(&["intel-driver"], &[]), unknown("intel-driver"));
 }
 
 /// A leftover whose updates a filter on its repository would block.

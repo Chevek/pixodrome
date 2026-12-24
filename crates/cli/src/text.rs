@@ -5,9 +5,9 @@ use std::io::{self, Write};
 use crate::Failure;
 
 use pixodrome_engine::{
-    Analysis, Answer, ChoiceError, Desktop, Detection, Excluded, ExcludedReason, LeftInPlaceReason,
-    LeftoverOutcome, Mode, Modification, Plan, PlannedLeftover, Refusal, Retained, RetainedReason,
-    SUPPORTED_FEDORA, State, UndeterminedReason, Warning,
+    ActionKind, Analysis, Answer, ChoiceError, Desktop, Detection, Excluded, ExcludedReason,
+    LeftInPlaceReason, LeftoverOutcome, Mode, Modification, Plan, PlannedLeftover, Refusal,
+    Retained, RetainedReason, SUPPORTED_FEDORA, State, UndeterminedReason, Warning,
 };
 
 pub fn write_plan(
@@ -62,7 +62,7 @@ pub fn write_plan(
         writeln!(output, "\nLeftovers, found or undetermined ({count}):")?;
     }
     for planned in &plan.leftovers {
-        write_leftover(output, planned)?;
+        write_leftover(output, planned, commands)?;
     }
 
     if !commands {
@@ -155,13 +155,31 @@ impl<'a> Entry<'a> {
     }
 }
 
-fn write_leftover(output: &mut dyn Write, planned: &PlannedLeftover) -> io::Result<()> {
+fn write_leftover(
+    output: &mut dyn Write,
+    planned: &PlannedLeftover,
+    commands: bool,
+) -> io::Result<()> {
     let PlannedLeftover { leftover, outcome } = planned;
     let (outcome, why) = match outcome {
         LeftoverOutcome::Replaced { by } => (
             format!("replaced by {by}"),
             format!("{by} would be applied, and its commands replace it"),
         ),
+        LeftoverOutcome::OwnAction { kind, absent } => {
+            let (outcome, verb) = match kind {
+                ActionKind::Replace => ("replaced", "replace"),
+                ActionKind::Remove => ("removed", "remove"),
+            };
+            let absent = match absent.as_slice() {
+                [] => String::new(),
+                absent => format!("not found on this machine: {}; ", detection_names(absent)),
+            };
+            (
+                outcome.into(),
+                format!("{absent}its own commands would {verb} it"),
+            )
+        }
         LeftoverOutcome::LeftInPlace(reason) => {
             ("left in place".into(), left_in_place_reason(reason))
         }
@@ -170,7 +188,11 @@ fn write_leftover(output: &mut dyn Write, planned: &PlannedLeftover) -> io::Resu
     writeln!(output, "   {}", leftover.id)?;
     writeln!(output, "   {}", leftover.explanation)?;
     writeln!(output, "   Outcome: {outcome}")?;
-    writeln!(output, "   Why: {why}")
+    writeln!(output, "   Why: {why}")?;
+    if let Some(action) = leftover.own_action.as_ref().filter(|_| commands) {
+        write_commands(output, "as root", &action.commands)?;
+    }
+    Ok(())
 }
 
 fn write_commands(output: &mut dyn Write, place: &str, commands: &str) -> io::Result<()> {
@@ -414,6 +436,15 @@ fn left_in_place_reason(reason: &LeftInPlaceReason) -> String {
         LeftInPlaceReason::Undetermined(reason) => {
             format!("undetermined, {}", undetermined_reason(reason))
         }
+        LeftInPlaceReason::Refused => "you refused its own commands".into(),
+        LeftInPlaceReason::RuledOut { detections } => format!(
+            "this machine may use it, with: {}",
+            detection_names(detections)
+        ),
+        LeftInPlaceReason::UndeterminedDetections { detections } => format!(
+            "this machine may use it, Pixodrome could not determine: {}",
+            detection_names(detections)
+        ),
     }
 }
 
@@ -480,6 +511,7 @@ fn detection_names(detections: &[Detection]) -> String {
 fn detection(detection: Detection) -> &'static str {
     match detection {
         Detection::GpuAmd => "AMD graphics card",
+        Detection::GpuIntel => "Intel graphics card",
         Detection::GpuIntelRecent => "recent Intel graphics card",
         Detection::GpuIntelOpencl => "Intel graphics card with OpenCL support",
         Detection::GpuNvidiaCurrent => "NVIDIA graphics card of the current driver series",

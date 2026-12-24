@@ -16,8 +16,9 @@ const INTEL: u32 = 0x8086;
 const NVIDIA: u32 = 0x10DE;
 
 /// Every detection about graphics cards.
-const DETECTIONS: [Detection; 6] = [
+const DETECTIONS: [Detection; 7] = [
     Detection::GpuAmd,
+    Detection::GpuIntel,
     Detection::GpuIntelRecent,
     Detection::GpuIntelOpencl,
     Detection::GpuNvidiaCurrent,
@@ -100,7 +101,7 @@ fn nvidia_findings(device: Option<u32>) -> Vec<(Detection, Answer)> {
     }
 }
 
-/// The video driver and the OpenCL runtime refuse the cards absent from their
+/// The vendor alone makes it an Intel card. The video driver and the OpenCL runtime refuse the cards absent from their
 /// own list, older or newer.
 fn intel_findings(device: Option<u32>) -> Vec<(Detection, Answer)> {
     let listed = |list: &[u32]| match device {
@@ -108,6 +109,7 @@ fn intel_findings(device: Option<u32>) -> Vec<(Detection, Answer)> {
         None => Answer::Undetermined,
     };
     vec![
+        (Detection::GpuIntel, Answer::Yes),
         (Detection::GpuIntelRecent, listed(INTEL_MEDIA_DRIVER)),
         (Detection::GpuIntelOpencl, listed(INTEL_OPENCL)),
     ]

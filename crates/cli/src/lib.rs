@@ -18,7 +18,8 @@ Usage: pixodrome-cli plan [--add ID]... [--refuse ID]... [--commands] [--json] [
 Shows what Pixodrome would do on this machine, and why. Changes nothing.
 
   --add ID          add this modification, with all it needs
-  --refuse ID       leave out this modification, and those that need it
+  --refuse ID       leave out this modification, and those that need it, or
+                    leave this leftover in place
   --commands        also show the exact commands
   --json            write the whole plan in JSON, commands included
   --catalogue FILE  read this catalogue instead of the installed one
