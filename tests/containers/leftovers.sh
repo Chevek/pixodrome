@@ -8,13 +8,19 @@
 #
 # A container has neither systemd nor a graphics card: a restarted service is
 # only noted, and the card is a fake one, shown through /sys. The modules of the
-# NVIDIA driver are really built, for the kernel of the container.
+# NVIDIA driver are really built, for the kernel of the container. The firmware is
+# fake too, and so is mokutil: no key is enrolled or deleted.
+#
+# The signed driver comes from images of about 800 MB, one for each series and
+# version of Fedora. They are only downloaded once by run, and kept for the next
+# ones in the directory PIXODROME_IMAGES, if it is set.
 set -euo pipefail
 here="$(cd "$(dirname "$0")/../.." && pwd)"
 image=registry.fedoraproject.org/fedora
 all_versions=(44 45)
 all_cases=(no_answer lact mesa_freeworld kernel_headers intel_drivers codecs_new codecs_rpmfusion codecs_mesa
-    nvidia_rpmfusion nvidia_rpmfusion_580xx)
+    nvidia_rpmfusion nvidia_rpmfusion_580xx
+    signed_rpmfusion signed_rpmfusion_580xx signed_terra signed_terra_580xx)
 
 # ───────────────────────────── The cases ─────────────────────────────
 
@@ -154,12 +160,7 @@ replace_nvidia() {
     new=("akmod-nvidia$series.x86_64" "$driver.x86_64" "$driver"{,-cuda}-libs.{x86_64,i686})
     start "$card"
     use_installed_kernel
-    prepare "dnf install -y https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-$version.noarch.rpm
-        dnf install -y https://mirrors.rpmfusion.org/nonfree/fedora/rpmfusion-nonfree-release-$version.noarch.rpm
-        dnf install -y akmods
-        kmodgenca --auto
-        dnf install -y akmod-nvidia$series ${old[*]}
-        timeout 900 bash -c 'until modinfo -F version nvidia; do sleep 5; done'"
+    prepare "$(rpmfusion_driver "$series" "${old[*]}")"
     signer="$(podman exec "$container" modinfo -F signer nvidia)"
     [[ -n $signer ]] || fail "the first module is not signed"
 
@@ -191,6 +192,115 @@ replace_nvidia() {
     expect "the same key signs the module" "[[ \$(modinfo -F signer nvidia) == '$signer' ]]"
     expect_plan "leftover nvidia-rpmfusion" absent
     expect_plan "state $driver" "done"
+}
+
+# Installs the driver of RPM Fusion for a series, with these packages.
+rpmfusion_driver() {
+    echo "$(rpmfusion free); $(rpmfusion nonfree)
+        dnf install -y akmods
+        kmodgenca --auto
+        dnf install -y akmod-nvidia$1 $2
+        timeout 900 bash -c 'until modinfo -F version nvidia; do sleep 5; done'"
+}
+
+case_signed_rpmfusion() { replace_by_signed "0x10de 0x2b85" "" rpmfusion; }
+case_signed_rpmfusion_580xx() { replace_by_signed "0x10de 0x1b81" -580xx rpmfusion; }
+case_signed_terra() { replace_by_signed "0x10de 0x2b85" "" terra; }
+case_signed_terra_580xx() { replace_by_signed "0x10de 0x1b81" -580xx terra; }
+
+# The card, the end of the names of its series, and the driver that is there.
+replace_by_signed() {
+    local card="$1" series="$2" source="$3" signed="nvidia-signed$2" flavour=open old commands
+    local removed=("akmod-nvidia$series.x86_64") removal=akmods-key-removal modules
+    local repository="grep -qx includepkgs=nvidia-driver-selinux /etc/dnf/repos.override.d/99-config_manager.repo"
+    local old_module="signer=\$(modinfo -F signer nvidia); [[ \$signer && \$signer != 'ublue kernel' ]]"
+    [[ -z $series ]] || flavour=lts
+    start "$card"
+    if [[ $source == rpmfusion ]]; then
+        # An up-to-date machine has the kernel of the image.
+        use_installed_kernel
+        old="xorg-x11-drv-nvidia$series"
+        removed+=("$old"{,-cuda,-kmodsrc,-power}.x86_64 "$old"{,-cuda}-libs.{x86_64,i686})
+        prepare "$(rpmfusion_driver "$series" "${removed[*]}")"
+    else
+        use_installed_kernel --disablerepo=updates
+        choices=(--add "nvidia-driver$series")
+        apply_needs "nvidia-driver$series"
+        commands="$(ask commands "nvidia-driver$series")"
+        # The packages for 32 bits may lag behind. They do not matter here.
+        same_version_in_terra "nvidia-driver$series-libs" || commands="$(sed "s/ nvidia-driver$series-libs.i686//
+            s/-cuda-libs.{x86_64,i686}/-cuda-libs/" <<< "$commands")"
+        prepare "dnf install -y akmods; kmodgenca --auto; $commands"
+        # For the current series, the image has packages of the other names.
+        old="akmod-nvidia$series"
+    fi
+    inside "timeout 900 bash -c 'while pgrep -x akmods; do sleep 5; done'" || fail "akmods does not end"
+    make_package needs-the-leftover 1 1 "Requires: $old"
+    prepare "dnf install -y /root/rpms/needs-the-leftover-*.rpm; $old_module"
+    install_pixodrome
+    show_unknown_key
+
+    choices=()
+    ! ask state "$signed" > /dev/null 2>&1 || fail "$signed is retained by itself"
+    choices=(--add "$signed")
+    [[ $source != rpmfusion ]] || expect_plan "leftover nvidia-rpmfusion" "replaced by $signed"
+    expect_plan "retained $signed $removal" "$signed $removal"
+
+    # A package needs the old driver: nothing is removed, and it stays usable.
+    apply_in_vain "$signed"
+    grep -q "requires $old" "$work/log" || fail "the commands of $signed failed for another reason"
+    expect_removed
+    expect "the old module is there" "$old_module"
+    expect "nothing is locked nor noted" "[[ ! -s /etc/dnf/versionlock.toml && ! -e /var/lib/pixodrome/nvidia-signed ]]"
+    if [[ $source == terra ]]; then expect "Terra still updates the old driver" "! $repository"
+    else expect "Terra cannot replace the old driver" "$repository"; fi
+    commands="$(ask commands $removal)"
+    if inside "$commands"; then fail "the key is deleted before the driver"; fi
+    expect "no key is requested yet" "[[ ! -s /root/requests ]]"
+
+    prepare "rpm -e needs-the-leftover"
+    mapfile -t modules < <(grep '^kmod-nvidia-' "$work/before")
+    [[ ${#modules[@]} -gt 0 ]] || fail "akmods built no module"
+    # The packages of Terra that name their series, as those of the image do not.
+    [[ $source != terra || -z $series ]] || mapfile -t -O "${#removed[@]}" removed < <(
+        grep -E '^(lib)?nvidia-(.*-)?580xx[-.]' "$work/before")
+    apply "$signed"
+    expect_removed "${removed[@]}" "${modules[@]}"
+    expect "one transaction replaces the driver" \
+        "id=\$(dnf history list --contains-pkgs=akmod-nvidia$series | awk 'NR > 1 { print \$1 }' | sort -n | tail -1)
+        dnf history info \$id > /tmp/history
+        grep -E ' Remove +akmod-nvidia$series-[0-9]' /tmp/history; grep -E ' (Install|Upgrade|Downgrade) +kmod-nvidia-[0-9]' /tmp/history"
+    for package in nvidia-driver{,-cuda}.x86_64 nvidia-driver{,-cuda}-libs.{x86_64,i686}; do expect_installed "$package"; done
+    expect "the module of Universal Blue has the version of the driver" \
+        ". /var/lib/pixodrome/nvidia-signed
+        [[ \$(modinfo -k \$kernel -F signer nvidia) == 'ublue kernel' ]]
+        [[ \$(modinfo -k \$kernel -F version nvidia) == \$(rpm -q --qf '%{version}' nvidia-driver) ]]"
+    expect "this kernel becomes the default one" \
+        ". /var/lib/pixodrome/nvidia-signed; [[ \$(cat /root/default-kernel) == --set-default=/boot/vmlinuz-\$kernel ]]"
+    expect "the kernel and the driver are locked" \
+        "dnf versionlock list > /tmp/locks; grep kernel-core /tmp/locks; grep nvidia-driver /tmp/locks"
+    expect "Terra cannot replace this driver" "$repository"
+    expect "only the key of Universal Blue is requested" \
+        "[[ \$(cat /root/requests) == '--import /usr/share/pixodrome/keys/ublue-secure-boot.der' && \$(< /root/timeout) == -1 ]]"
+    expect_plan "leftover nvidia-rpmfusion" absent
+    expect_plan "state $signed" "done"
+
+    # The request for the new key is not asked for twice.
+    commands="$(ask commands $removal)"
+    inside "$commands" || fail "the commands of $removal failed"
+    expect "then the deletion of the key of akmods" "[[ \$(tail -n +2 /root/requests) == '--delete /etc/pki/akmods/certs/public_key.der' ]]"
+    ! ask state eac-boot-entry > /dev/null 2>&1 || fail "the EAC entry comes before the restart"
+    inside 'rm /sys/firmware/efi/efivars/MokListRT-*' || fail "the key cannot be forgotten"
+    choices=()
+    expect_plan "retained $signed eac-boot-entry $removal" "$signed eac-boot-entry"
+
+    # An update to the same image: the locks are lifted, then put back.
+    packages > "$work/before"
+    expect "an update changes no package" \
+        "sed -i 's/^digest=.*/digest=old/' /var/lib/pixodrome/nvidia-signed
+        /usr/libexec/pixodrome/pixodrome-nvidia-signed update; /usr/libexec/pixodrome/pixodrome-nvidia-signed check $flavour
+        dnf versionlock list | grep kernel-core; dnf check"
+    expect_removed
 }
 
 # Whether Terra has this package in the same version for both architectures.
@@ -300,7 +410,10 @@ fail() {
 # A new container whose only graphics card is this one: "VENDOR DEVICE".
 start() {
     # --init: something must reap akmods, or it would seem to run for ever.
-    podman run --detach --rm --init --name "$container" \
+    # Neither the graphics cards nor the firmware of this machine can be seen.
+    mkdir -p "$images"
+    podman run --detach --rm --init --name "$container" --volume "$images:/var/cache/images:z" \
+        --security-opt unmask=/sys/firmware --tmpfs /sys/firmware:rw,notmpcopyup \
         --tmpfs /sys/bus/pci/devices:rw,notmpcopyup "$image:$version" sleep infinity > "$work/log"
     podman cp "$cli" "$container:/usr/local/bin/pixodrome-cli"
     podman cp "$here/modifications.toml" "$container:/root/modifications.toml"
@@ -339,18 +452,73 @@ make_package() {
             "/root/$1.spec"' "$@" || fail "the package $1 cannot be made"
 }
 
+# The files of system/, where the package will put them, and three fake tools. The
+# images are checked and downloaded by the real skopeo, but only once. mokutil
+# answers as version 0.7.2, for the only enrolled key: the one of akmods.
+install_pixodrome() {
+    podman exec "$container" mkdir -p /usr/libexec/pixodrome /usr/share/pixodrome
+    podman cp "$here/system/keys" "$container:/usr/share/pixodrome/keys"
+    podman cp "$here/system/pixodrome-nvidia-signed" "$container:/usr/libexec/pixodrome/"
+    # shellcheck disable=SC2016
+    inside 'cat > /usr/local/bin/skopeo <<"END"
+#!/usr/bin/bash
+[[ " $* " == *" copy "* ]] || exec /usr/bin/skopeo "$@"
+source="${*: -2:1}" target="${*: -1}"
+kept="/var/cache/images/${source##*:}"
+if [[ ! -e $kept ]]; then
+    /usr/bin/skopeo "${@:1:$#-1}" "dir:$kept.part" || { rm -rf "$kept.part"; exit 1; }
+    mv "$kept.part" "$kept"
+fi
+ln -s "$kept" "${target#dir:}"
+END
+        cat > /usr/local/bin/mokutil <<"END"
+#!/usr/bin/bash
+requests=/root/requests; touch "$requests"
+is_akmods() { cmp -s "$1" /etc/pki/akmods/certs/public_key.der; }
+case $1 in
+    --test-key)
+        if is_akmods "$2"; then echo "$2 is already enrolled"; exit 1
+        elif grep -qxF -- "--import $2" "$requests"; then echo "$2 is already in the enrollment request"; exit 1
+        else echo "$2 is not enrolled"; fi ;;
+    --import)
+        if grep -qxF -- "$*" "$requests"; then echo "SKIP: $2 is already in the enrollment request"; else echo "$*" >> "$requests"; fi ;;
+    --delete) if is_akmods "$2"; then echo "$*" >> "$requests"; else echo "SKIP: $2 is not in MokList"; fi ;;
+    --timeout) echo "$2" > /root/timeout ;;
+    *) exit 1 ;;
+esac
+END
+        # The container has no boot entry.
+        printf "#!/usr/bin/bash\necho \"\$*\" > /root/default-kernel\n" > /usr/local/bin/grubby
+        chmod +x /usr/local/bin/{skopeo,mokutil,grubby}' || fail "Pixodrome cannot be installed"
+}
+
+# Secure Boot is on, and the firmware lists the fingerprint of an unknown key.
+show_unknown_key() {
+    # shellcheck disable=SC2016
+    inside 'cd "$(mkdir -p /sys/firmware/efi/efivars && echo /sys/firmware/efi/efivars)"
+        global=8be4df61-93ca-11d2-aa0d-00e098032b8c shim=605dab50-e046-4300-abb6-3dd810dd8b23
+        printf "\6\0\0\0\1" > "SecureBoot-$global"
+        printf "\6\0\0\0\0" > "SetupMode-$global"
+        {
+            printf "\6\0\0\0"
+            printf "\x26\x16\xc4\xc1\x4c\x50\x92\x40\xac\xa9\x41\xf9\x36\x93\x43\x28"
+            printf "\x4c\0\0\0\0\0\0\0\x30\0\0\0"
+            head -c 16 /dev/zero; head -c 32 /dev/zero | tr "\0" "\7"
+        } > "MokListRT-$shim"' || fail "the firmware cannot be shown"
+}
+
 # Installs a kernel, and shows it as the running one instead of the one of the
 # host: akmods builds the modules for it, and modinfo looks for them there.
 use_installed_kernel() {
     # shellcheck disable=SC2016
-    inside 'dnf install -y --setopt=install_weak_deps=False kernel-core kernel-devel
+    inside 'dnf install -y --setopt=install_weak_deps=False "$@" kernel-core kernel-devel
         kernel="$(ls /usr/src/kernels)"
         test -d "/lib/modules/$kernel"
         cp /usr/bin/uname /usr/bin/uname.real
         printf "#!/usr/bin/bash\nif [[ \$* == -r ]]; then echo %s; else exec /usr/bin/uname.real \"\$@\"; fi\n" "$kernel" > /tmp/uname
         printf "#!/usr/bin/bash\nexec /usr/sbin/modinfo -k %s \"\$@\"\n" "$kernel" > /tmp/modinfo
         install -m 755 /tmp/uname /usr/bin/uname
-        install -m 755 /tmp/modinfo /usr/local/bin/modinfo' || fail "the kernel cannot be installed"
+        install -m 755 /tmp/modinfo /usr/local/bin/modinfo' "$@" || fail "the kernel cannot be installed"
 }
 
 # Runs a script as root in the container, as the commands of the catalogue.
@@ -386,6 +554,9 @@ elif kind == "undetermined":
     print(*sorted(entry["id"] for entry in plan["leftovers"] if entry["reason"]["code"] == "undetermined"))
 elif kind == "leftover-commands":
     print(next(entry["commands"] for entry in plan["leftovers"] if entry["id"] == wanted and entry["to_run"]))
+elif kind == "retained":
+    # Those that are retained among these, in the order of the plan.
+    print(*(id for id in retained if id in sys.argv[3:]))
 elif kind == "state":
     print(retained[wanted]["state"]["code"])
 elif kind == "to-run":
@@ -492,6 +663,7 @@ done
 [[ $EUID -ne 0 ]] || { echo "Not as root: the containers must be rootless." >&2; exit 2; }
 work="$(mktemp -d)"
 container="pixodrome-leftovers-$$"
+images="${PIXODROME_IMAGES:-$work/images}"
 pulled=() choices=() not_tried=()
 # Only what this script created.
 clean() {

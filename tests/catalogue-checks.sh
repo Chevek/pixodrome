@@ -322,61 +322,77 @@ for code in 0 100 1; do
     if [[ $result == "$expected" ]]; then echo "ok   dnf check-upgrade returns $code"; else echo "FAIL dnf check-upgrade returns $code: expected $expected, got $result"; exit 1; fi
 done
 
-# The MOK is only imported if it is not enrolled yet: the driver of RPM Fusion
-# may have enrolled it. The answers are those of mokutil. No real tool can run.
-import="$(field secure-boot-mok commands | sed "s|/etc/|$root/etc/|g")"
-mkdir -p "$root/etc/pki/akmods/certs"
-touch "$root/etc/pki/akmods/certs/public_key.der"
-fake dnf 'exit 0'
-ln -s /usr/bin/grep "$root/bin/grep"
-for answer in "is already enrolled" "is not enrolled"; do
-    rm -f "$root/imported"
-    # shellcheck disable=SC2016
-    fake mokutil 'if [[ $1 == --test-key ]]; then echo "$2 '"$answer"'"; [[ "'"$answer"'" == *not* ]]; else : > "'"$root"'/imported"; fi'
-    result=imported
-    PATH="$root/bin" /usr/bin/bash -e -c "$import" >/dev/null 2>&1 || result=failed
-    [[ $result == failed || -e "$root/imported" ]] || result=kept
-    expected=$([[ $answer == *not* ]] && echo imported || echo kept)
-    if [[ $result == "$expected" ]]; then echo "ok   MOK that $answer: $result"; else echo "FAIL MOK that $answer: expected $expected, got $result"; exit 1; fi
-done
-
-# The removal of the key of akmods. The fake mokutil answers as the real one 0.7.2,
-# whose --delete succeeds without a request for a key that is not enrolled.
-removal="$(field akmods-key-removal commands | sed "s|/etc/|$root/etc/|g; s|/usr/libexec/pixodrome/||; s|/usr/share/pixodrome/|$root/share/|g")"
+# A key is only requested if it is not enrolled yet: the driver of RPM Fusion may
+# have enrolled the one of akmods. The menu of the next start then waits without a
+# countdown, but only for a request, which stays if this fails. The answers are
+# those of mokutil 0.7.2. No real tool can run.
+mkdir -p "$root/etc/pki/akmods/certs" "$root/share/keys"
 akmods="$root/etc/pki/akmods/certs/public_key.der"
 ublue="$root/share/keys/ublue-secure-boot.der"
-mkdir -p "$root/share/keys"
-touch "$ublue"
+touch "$akmods" "$ublue"
+fake dnf 'exit 0'
+fake pixodrome-nvidia-signed 'exit 0'
+ln -s /usr/bin/grep "$root/bin/grep"
 # shellcheck disable=SC2016
-fake mokutil 'requests="'"$root"'/requests" enrolled="'"$root"'/enrolled"
+fake mokutil 'requests="'"$root"'/requests" enrolled="'"$root"'/enrolled" broken="$(< "'"$root"'/broken")"
+[[ $1 == --test-key || $broken != *"$1"* ]] || exit 255
 case $1 in
     --test-key)
         if grep -qxF "$2" "$enrolled"; then echo "$2 is already enrolled"; exit 1
         elif grep -qxF -- "--import $2" "$requests"; then echo "$2 is already in the enrollment request"; exit 1
         else echo "$2 is not enrolled"; fi ;;
-    --import) [[ ! -e "'"$root"'/cancelled" ]] || exit 255; echo "$*" >> "$requests" ;;
     --delete) if grep -qxF "$2" "$enrolled"; then echo "$*" >> "$requests"; else echo "SKIP: $2 is not in MokList"; fi ;;
+    *) echo "$*" >> "$requests" ;;
 esac'
-# The exit code of the check of the signed driver, the enrolled keys, then what is
-# requested, or nothing if the commands must fail.
-remove_key() {
-    local result=0 requests
-    fake pixodrome-nvidia-signed "exit $2"
+# The commands of a modification, with these enrolled keys: what they request, or
+# "failed" and what they requested before.
+expect_requests() {
+    local result="" script
+    script="$(field "$2" commands | sed "s|/etc/|$root/etc/|g; s|/usr/libexec/pixodrome/||; s|/usr/share/pixodrome/|$root/share/|g")"
     printf '%s\n' "${@:4}" > "$root/enrolled"
     : > "$root/requests"
-    PATH="$root/bin" /usr/bin/bash -e -c "$removal" > "$root/removal.log" 2>&1 || result=$?
-    requests="$(sed "s|$root.*/||" "$root/requests" | xargs)"
-    if [[ $requests != "$3" || ( -z $3 && $result == 0 ) || ( -n $3 && $result != 0 ) ]]; then
-        echo "FAIL removal, $1: code $result, requested: ${requests:-nothing}"; cat "$root/removal.log"; exit 1
-    fi
-    echo "ok   removal, $1: ${requests:-$(tail -n 1 "$root/removal.log" | sed "s|$root||")}"
+    PATH="$root/bin" /usr/bin/bash -e -c "$script" > "$root/requests.log" 2>&1 || result="failed "
+    result+="$(sed "s|$root.*/||" "$root/requests" | xargs)"
+    if [[ $result != "$3" ]]; then echo "FAIL $2, $1: expected $3, got $result"; cat "$root/requests.log"; exit 1; fi
+    echo "ok   $2, $1: ${result:-nothing requested}"
 }
-both="--import ublue-secure-boot.der --delete public_key.der"
-for code in 0 10 11 12; do remove_key "signed driver whose check returns $code" $code "$both" "$akmods"; done
-remove_key "key of Universal Blue already enrolled" 0 "--delete public_key.der" "$akmods" "$ublue"
-for code in 1 126 127; do remove_key "check of the signed driver returns $code" $code "" "$akmods"; done
-remove_key "another unknown key" 0 "" /another/key
-touch "$root/cancelled"
-remove_key "no password for the new key" 0 "" "$akmods"
-rm "$root/cancelled" "$akmods"
-remove_key "no key of akmods" 0 "" /another/key
+for id in secure-boot-mok nvidia-signed nvidia-signed-580xx; do
+    key="$ublue"
+    [[ $id != secure-boot-mok ]] || key="$akmods"
+    import="--import ${key##*/}"
+    echo none > "$root/broken"
+    expect_requests "key already enrolled" $id "" "$key"
+    expect_requests "key not enrolled" $id "$import --timeout -1" /another/key
+    echo --timeout > "$root/broken"
+    expect_requests "countdown that stays" $id "$import" /another/key
+    echo --import > "$root/broken"
+    expect_requests "no password" $id "failed " /another/key
+done
+
+# The removal of the key of akmods, and of no other one. --delete succeeds without
+# a request for a key that is not enrolled.
+removal="akmods-key-removal"
+new="--import ublue-secure-boot.der --timeout -1" old="--delete public_key.der --timeout -1"
+echo none > "$root/broken"
+for code in 0 10 11 12; do
+    fake pixodrome-nvidia-signed "exit $code"
+    expect_requests "signed driver whose check returns $code" $removal "$new $old" "$akmods"
+done
+expect_requests "key of Universal Blue already enrolled" $removal "$old" "$akmods" "$ublue"
+expect_requests "another unknown key" $removal "failed " /another/key
+grep -q "is not enrolled: the unknown key is another one" "$root/requests.log"
+echo --timeout > "$root/broken"
+expect_requests "countdown that stays" $removal "--import ublue-secure-boot.der --delete public_key.der" "$akmods"
+echo --import > "$root/broken"
+expect_requests "no password for the new key" $removal "failed " "$akmods"
+echo --delete > "$root/broken"
+expect_requests "no password for the deletion" $removal "failed $new" "$akmods"
+echo none > "$root/broken"
+for code in 1 126 127; do
+    fake pixodrome-nvidia-signed "exit $code"
+    expect_requests "check of the signed driver returns $code" $removal "failed " "$akmods"
+done
+fake pixodrome-nvidia-signed 'exit 0'
+rm "$akmods"
+expect_requests "no key of akmods" $removal "failed " /another/key
+grep -q "was not found on this machine" "$root/requests.log"

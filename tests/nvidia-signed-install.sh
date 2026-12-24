@@ -90,11 +90,11 @@ run 0 install lts
 expect "Terra, 580 series: replaced in one transaction" \
     '[[ $(transactions | wc -l) == 1 && $(removed) == "$(sorted "${terra[@]}")" ]]'
 
-# An update keeps the modules of Universal Blue for the other kernels.
-installed "kmod-nvidia-7.3.9-300.fc45.x86_64-620.85.02-3.fc45.x86_64" nvidia-driver-620.85.02-1.fc45.x86_64 "${others[@]}"
+# The module of Universal Blue does not name its kernel.
+installed kmod-nvidia-620.85.02-3.fc45.x86_64 nvidia-driver-620.85.02-1.fc45.x86_64 "${others[@]}"
 printf 'series=open\ndigest=sha256:old\nkernel=7.3.9-300.fc45.x86_64\n' > "$state"
 signed=7.3.9-300.fc45.x86_64 run 0 update
-expect "update: nothing is removed" '! transactions | grep -e action=remove'
+expect "update: the packages of the same names replace the old ones" '! transactions | grep -e action=remove'
 
 # Every transaction fails: the old driver and what the user locked stay.
 installed "${rpmfusion[@]}" "${others[@]}"

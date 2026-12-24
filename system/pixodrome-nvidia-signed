@@ -85,19 +85,12 @@ cleanup() {
     [[ -z $work ]] || rm -rf "$work"
 }
 
-# The packages of another NVIDIA driver that the image does not replace by itself:
-# all those of RPM Fusion, those of Terra that name their series, and the modules
-# built on this machine, which would take the place of the signed one.
+# The packages of another NVIDIA driver that those of the image do not replace by
+# their name: all those of RPM Fusion, those of Terra that name their series, and
+# the modules built on this machine, one package for each kernel.
 other_driver() {
-    local package kernel
-    rpm -qa 'xorg-x11-drv-nvidia*' 'akmod-nvidia*'
+    rpm -qa 'xorg-x11-drv-nvidia*' 'akmod-nvidia*' 'kmod-nvidia-*'
     rpm -qa 'nvidia-*' 'libnvidia-*' | grep -E -- '-[0-9]+xx-' || true
-    while read -r package; do
-        kernel="${package%-*-*}"
-        kernel="${kernel#kmod-nvidia}"
-        [[ $kernel =~ ^-[0-9]+xx(-.*)?$ ]] && kernel="${BASH_REMATCH[1]}"
-        has_signed_module "${kernel#-}" 2>/dev/null || echo "$package"
-    done < <(rpm -qa 'kmod-nvidia*')
 }
 
 # In one transaction, so that the machine always has a driver: if it fails, the
