@@ -102,7 +102,10 @@ Vérifié le 24/12/2026 en machine virtuelle : Fedora 45 (Cloud), noyau 7.2.11-3
 - `mokutil --delete` d'une clé non enrôlée affiche « SKIP » mais **réussit** (code 0) : vérifier avant avec `--test-key`. Un fichier introuvable donne le code 255.
 - `mokutil --test-key` rend 1 si la clé est enrôlée et 0 sinon : lire son texte, pas son code.
 - `--revoke-delete` et `--revoke-import` annulent une demande avant le redémarrage.
-- Disposition du clavier à l'écran MOK : non essayée. Le firmware propose en général du QWERTY ; par prudence, conseiller un mot de passe qui se tape pareil en AZERTY (sans `a`, `q`, `z`, `w`, `m`, chiffre ni symbole).
+- **Clavier à l'écran MOK : presque toujours en QWERTY américain**, quelle que soit la langue de Fedora. Lu dans le code le 24/12/2026, non essayé sur un vrai clavier AZERTY : shim 16.1 reprend les caractères du firmware, et celui d'EDK2 utilise la disposition américaine par défaut. Certains firmwares ont leur propre réglage (Lenovo). RPM Fusion et le README d'`akmods` avertissent aussi du QWERTY.
+- Mot de passe conseillé : seulement des lettres parmi `b c d e f g h j k l n o p r s t u v x`, à la même place sur les dispositions par défaut de nos langues (calculé avec xkeyboard-config 2.48 ; ni bépo, ni Dvorak, ni turc F). À éviter : `a q z w m` (français), `y z` (allemand), `i` (turc), les chiffres (Maj en français) et le pavé numérique (souvent inactif).
+- En russe, passer d'abord à une disposition latine : shim réduit chaque caractère à un octet, donc un mot de passe en cyrillique ou avec accents n'est jamais accepté.
+- Rien ne s'affiche pendant la frappe, pas même des étoiles. Trois essais, de 1 à 256 caractères.
 
 ## L'entrée EAC suit le noyau
 
@@ -125,6 +128,7 @@ Les deux recettes du COPR ne diffèrent que par l'option LTO. Phoronix (Linux 6.
 ## Sources
 
 - Variables de shim : https://github.com/rhboot/shim/blob/main/mok.c
+- Clavier de l'écran MOK : https://github.com/rhboot/shim/blob/16.1/MokManager.c, https://github.com/tianocore/edk2/blob/edk2-stable202411/MdeModulePkg/Bus/Usb/UsbKbDxe/KeyBoard.c et https://rpmfusion.org/Howto/Secure%20Boot
 - Secure Boot vu par le noyau : `drivers/firmware/efi/libstub/secureboot.c`
 - Niveaux x86-64 : https://gitlab.com/x86-psABIs/x86-64-ABI
 - https://onlineservices.epicgames.com/news/introducing-easy-anti-cheat-linux-v2
