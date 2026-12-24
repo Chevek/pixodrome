@@ -42,6 +42,17 @@ Simulé seulement, avec `dnf --assumeno`, le même jour :
 
 - `dnf remove kernel-cachyos-headers` retirerait 188 paquets (8 Gio), dont ceux de compilation et de ROCm : ce paquet fournit `kernel-headers`, requis par `glibc-devel`.
 - `dnf install lact` échoue si `lact-libadwaita` est présent.
+- La commande Mesa du catalogue remplace les quatre paquets `mesa-va-drivers-freeworld` et `mesa-vulkan-drivers-freeworld` (64 et 32 bits) par le Mesa de Terra, sans autre retrait.
+- `dnf remove intel-media-driver` et `dnf remove libva-intel-driver` ne retirent que le paquet nommé. `intel-media-driver` cohabite avec `libva-intel-media-driver` : le premier est dans `dri-nonfree`, le second dans `dri`.
+
+## Terra ne remplace pas RPM Fusion *free*
+
+Mesuré le 24 décembre 2026 avec `dnf repoquery` : paquets de RPM Fusion *free* présents sous le même nom dans Terra, sans `-devel`, `-debug` ni `-doc`.
+
+| Dépôts de Terra | Fedora 44 | Fedora 45 |
+|---|---|---|
+| Principal, *extras*, *mesa*, *nvidia* | 4 sur 280 (1 %) | 4 sur 269 (1 %) |
+| Avec *multimedia*, qualifié d'instable | 17 sur 280 (6 %) | 12 sur 269 (4 %) |
 
 ## Listes des cartes graphiques
 
