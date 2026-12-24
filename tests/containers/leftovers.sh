@@ -223,13 +223,17 @@ replace_by_signed() {
         removed+=("$old"{,-cuda,-kmodsrc,-power}.x86_64 "$old"{,-cuda}-libs.{x86_64,i686})
         prepare "$(rpmfusion_driver "$series" "${removed[*]}")"
     else
-        use_installed_kernel --disablerepo=updates
+        # The kernel of the release. The rest stays up to date: with an older zstd
+        # than its library, dracut fails.
+        use_installed_kernel "--setopt=updates.excludepkgs=kernel*"
         choices=(--add "nvidia-driver$series")
         apply_needs "nvidia-driver$series"
         commands="$(ask commands "nvidia-driver$series")"
         # The packages for 32 bits may lag behind. They do not matter here.
-        same_version_in_terra "nvidia-driver$series-libs" || commands="$(sed "s/ nvidia-driver$series-libs.i686//
-            s/-cuda-libs.{x86_64,i686}/-cuda-libs/" <<< "$commands")"
+        if ! same_version_in_terra "nvidia-driver$series-libs"; then
+            commands="${commands//" nvidia-driver$series-libs.i686"/}"
+            commands="${commands//"-cuda-libs.{x86_64,i686}"/-cuda-libs}"
+        fi
         prepare "dnf install -y akmods; kmodgenca --auto; $commands"
         # For the current series, the image has packages of the other names.
         old="akmod-nvidia$series"
@@ -261,8 +265,8 @@ replace_by_signed() {
     prepare "rpm -e needs-the-leftover"
     mapfile -t modules < <(grep '^kmod-nvidia-' "$work/before")
     [[ ${#modules[@]} -gt 0 ]] || fail "akmods built no module"
-    # The packages of Terra that name their series, as those of the image do not.
-    [[ $source != terra || -z $series ]] || mapfile -t -O "${#removed[@]}" removed < <(
+    # The other packages that name their series, as those of the image do not.
+    [[ -z $series ]] || mapfile -t -O "${#removed[@]}" removed < <(
         grep -E '^(lib)?nvidia-(.*-)?580xx[-.]' "$work/before")
     apply "$signed"
     expect_removed "${removed[@]}" "${modules[@]}"
@@ -510,8 +514,11 @@ show_unknown_key() {
 # Installs a kernel, and shows it as the running one instead of the one of the
 # host: akmods builds the modules for it, and modinfo looks for them there.
 use_installed_kernel() {
+    # No rescue entry: the kernel of the release of Fedora 44 lacks a file for it.
     # shellcheck disable=SC2016
-    inside 'dnf install -y --setopt=install_weak_deps=False "$@" kernel-core kernel-devel
+    inside 'mkdir -p /etc/dracut.conf.d
+        echo "dracut_rescue_image=no" > /etc/dracut.conf.d/99-no-rescue.conf
+        dnf install -y --setopt=install_weak_deps=False "$@" kernel-core kernel-devel
         kernel="$(ls /usr/src/kernels)"
         test -d "/lib/modules/$kernel"
         cp /usr/bin/uname /usr/bin/uname.real

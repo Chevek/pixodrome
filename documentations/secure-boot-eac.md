@@ -65,7 +65,7 @@ Universal Blue publie des modules signés par sa clé, dans des images OCI. Cons
 - La signature de l'image se vérifie avec `cosign.pub`. C'est indispensable : le RPM du module n'est pas signé.
 - `nvidia-driver-selinux` manque dans l'image `open` : il vient de Terra.
 
-Module, pilote et noyau doivent correspondre : `system/pixodrome-nvidia-signed` les installe ensemble et les verrouille avec `dnf versionlock`. Le noyau Fedora n'est donc plus mis à jour par DNF seul : l'application doit lancer `check` régulièrement et proposer `update`. Les deux exigent que le module du noyau noté à l'installation soit toujours signé « ublue kernel » : le fichier d'état survit à un changement de pilote.
+Module, pilote et noyau doivent correspondre : `system/pixodrome-nvidia-signed` les installe en une seule transaction, qui retire aussi l'ancien pilote, et les verrouille avec `dnf versionlock`. Le noyau Fedora n'est donc plus mis à jour par DNF seul : l'application doit lancer `check` régulièrement et proposer `update`. Les deux exigent que le module du noyau noté à l'installation soit toujours signé « ublue kernel » : le fichier d'état survit à un changement de pilote.
 
 NV Guardian (GPL-3.0, KDE, Fedora 45) fait un travail proche. Aucun code n'en a été repris.
 
@@ -83,7 +83,7 @@ Vérifié le 24/12/2026 en machine virtuelle : Fedora 45 (Cloud), noyau 7.2.11-3
 
 **Un seul redémarrage suffit.** `mokutil --delete` (clé d'`akmods`) et `mokutil --import` (clé d'Universal Blue) enregistrent deux demandes indépendantes, chacune avec son mot de passe. Étapes de l'écran MOK, dont le texte est en anglais :
 
-1. « Press any key to perform MOK management » : appuyer sur une touche dans les 10 secondes.
+1. « Press any key to perform MOK management » : appuyer sur une touche dans les 10 secondes. Avec `mokutil --timeout -1`, que Pixodrome lance après chaque demande, cette étape disparaît (voir plus bas).
 2. « Enroll MOK », « Continue », « Yes », mot de passe de l'enrôlement.
 3. Le menu revient, avec « Reboot » présélectionné : **ne pas valider**, descendre sur « Delete MOK ».
 4. « Continue », « Yes », mot de passe de la suppression.
@@ -101,12 +101,28 @@ Vérifié le 24/12/2026 en machine virtuelle : Fedora 45 (Cloud), noyau 7.2.11-3
 - La suppression seule est le cas à craindre : aucune clé n'accepte plus le module d'Universal Blue, donc pas de pilote NVIDIA sous Secure Boot (déduit, non essayé). D'où l'enrôlement en premier.
 - `mokutil --delete` d'une clé non enrôlée affiche « SKIP » mais **réussit** (code 0) : vérifier avant avec `--test-key`. Un fichier introuvable donne le code 255.
 - `mokutil --test-key` rend 1 si la clé est enrôlée et 0 sinon : lire son texte, pas son code.
-- `mokutil --timeout -1`, lancé après la demande, supprime le compte à rebours : le menu s'ouvre directement et attend. Vérifié dans la même machine virtuelle, menu encore ouvert après 14 secondes. D'après le code de shim, cela ne vaut que pour un démarrage (non essayé). Pas encore utilisé par Pixodrome.
+- `mokutil --timeout -1`, lancé après la demande, supprime le compte à rebours : le menu s'ouvre directement et attend. Vérifié dans la même machine virtuelle, menu encore ouvert après 14 secondes. D'après le code de shim, cela ne vaut que pour un démarrage (non essayé). Les commandes de Pixodrome le lancent après chaque demande, et seulement après ; s'il échoue, la demande reste valable (essayé avec un faux `mokutil`).
 - `--revoke-delete` et `--revoke-import` annulent une demande avant le redémarrage.
 - **Clavier à l'écran MOK : presque toujours en QWERTY américain**, quelle que soit la langue de Fedora. Lu dans le code le 24/12/2026, non essayé sur un vrai clavier AZERTY : shim 16.1 reprend les caractères du firmware, et celui d'EDK2 utilise la disposition américaine par défaut. Certains firmwares ont leur propre réglage (Lenovo). RPM Fusion et le README d'`akmods` avertissent aussi du QWERTY.
 - Mot de passe conseillé : seulement des lettres parmi `b c d e f g h j k l n o p r s t u v x`, à la même place sur les dispositions par défaut de nos langues (calculé avec xkeyboard-config 2.48 ; ni bépo, ni Dvorak, ni turc F). À éviter : `a q z w m` (français), `y z` (allemand), `i` (turc), les chiffres (Maj en français) et le pavé numérique (souvent inactif).
 - En russe, passer d'abord à une disposition latine : shim réduit chaque caractère à un octet, donc un mot de passe en cyrillique ou avec accents n'est jamais accepté.
 - Rien ne s'affiche pendant la frappe, pas même des étoiles. Trois essais, de 1 à 256 caractères.
+
+### Passer à « Protected Games » avec une clé MOK inconnue
+
+Choisir ce pilote entraîne `akmods-key-removal`, après lui (voir l'ADR 0006). Sa commande :
+
+- vérifie que le pilote signé est en place ; sinon, la clé d'`akmods` sert encore ;
+- ne vise que `/etc/pki/akmods/certs/public_key.der`, et échoue si ce fichier manque ou si `mokutil --test-key` ne le dit pas « already enrolled » ;
+- demande l'enrôlement avant la suppression, si le premier manque : une demande non confirmée est perdue. Pour recommencer, ajouter de nouveau le pilote.
+
+Limites :
+
+- Si la clé personnelle est déjà en place, `public_key.der` la désigne : la commande échoue, et une ancienne clé d'`akmods` enrôlée est à supprimer à la main.
+- Si seule la suppression est confirmée, le plan ne le voit pas : aucune clé inconnue ne reste, et la vérification du pilote signé ne regarde pas les clés enrôlées.
+- Les autres modules compilés sur la machine ne se chargent plus sous Secure Boot.
+
+Essayé le 24/12/2026 en conteneur, sur Fedora 44 et 45, avec de faux `mokutil` et firmware : les demandes et leur ordre (voir `fedora.md`). L'écran MOK l'est en machine virtuelle, voir plus haut. **Non vérifié sur une vraie carte.**
 
 ## L'entrée EAC suit le noyau
 
@@ -122,7 +138,7 @@ Les deux recettes du COPR ne diffèrent que par l'option LTO. Phoronix (Linux 6.
 
 - L'entrée EAC dans un vrai jeu, puis après une vraie mise à jour du noyau.
 - Le pilote signé sur de vraies cartes, en 620 et en 580.
-- Le verrouillage du noyau, y compris après un échec d'installation.
+- Le verrouillage du noyau sur la durée. En conteneur, il est posé après l'installation, et rétabli comme avant après un échec.
 - L'enrôlement en Setup Mode sur plusieurs firmwares. Le wiki CachyOS signale des échecs avec `--firmware-builtin` sur des cartes ASUS et Gigabyte.
 - L'ordre des crochets `kernel-install` : la signature doit suivre la copie du noyau dans `/boot`.
 

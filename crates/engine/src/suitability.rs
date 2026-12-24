@@ -24,8 +24,8 @@ pub(crate) fn lift_of<'a>(
 }
 
 /// Whether the state of the modification matters: it suits the machine, at least
-/// on request, or it excludes one that does. In that case, what an older plan or another tool has
-/// applied must be seen even if it no longer suits the machine.
+/// on request, or it excludes one that does. In that case, what an older plan or
+/// another tool has applied must be seen even if it no longer suits the machine.
 pub(crate) fn is_relevant(
     modification: &Modification,
     catalogue: &Catalogue,

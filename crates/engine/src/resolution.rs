@@ -196,7 +196,8 @@ impl<'a, 'i> Resolution<'a, 'i> {
         Some((candidates, choice))
     }
 
-    /// A prerequisite still to add, or what lifts an exclusion, and the choice that needs it.
+    /// A prerequisite still to add, or what lifts an exclusion, and the choice
+    /// that needs it.
     fn lacking(&self, selection: &Selection<'a>) -> Option<(&'a Modification, &'a str)> {
         selection.0.iter().find_map(|selected| {
             let lift = self.lift_of(selected.modification).map(|lift| &lift.id);
