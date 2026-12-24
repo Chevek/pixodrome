@@ -10,13 +10,13 @@ mod storage;
 use std::collections::BTreeMap;
 use std::io::ErrorKind;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::Machine;
 use crate::gpu::{deduce_nvidia_with_secure_boot, detect_graphics_cards};
 
 /// A finding about the machine that makes a modification relevant.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
 pub enum Detection {
     #[serde(rename = "gpu-amd")]
     GpuAmd,

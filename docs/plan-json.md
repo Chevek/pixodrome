@@ -1,0 +1,56 @@
+# Le plan en JSON
+
+`pixodrome-cli plan --json` écrit le plan complet sur la sortie standard, à partir du même plan que le texte. Les codes et leurs paramètres remplacent les phrases : chaque interface les traduit. La source est `crates/cli/src/json.rs`, et `crates/cli/tests/json.rs` fixe le format.
+
+## Résultat
+
+`format` vaut 1. Il augmente quand un programme existant ne comprendrait plus le JSON ; un champ ou un code ajouté ne l'augmente pas, donc prévoir un affichage pour un code inconnu.
+
+| `result` | Code de sortie | Contenu |
+|---|---|---|
+| `plan` | 0 | le plan |
+| `unsupported-machine` | 3 | `errors` |
+| `impossible-choices` | 4, ou 2 si l'identifiant est inconnu ou la modification indispensable | `errors` |
+| `invalid-catalogue` | 5 | `errors` |
+
+Une ligne de commande mal écrite reste en texte sur la sortie d'erreur, avec le code 2 et sans JSON.
+
+## Plan
+
+- `fedora`, `desktop` (`gnome` ou `kde`).
+- `detections` : chaque détection, sous son nom du catalogue, vaut `yes`, `no` ou `undetermined`.
+- `warnings` : à montrer avant le plan.
+- `retained` : modifications retenues, **dans l'ordre d'application**.
+- `excluded` : modifications écartées, dans l'ordre du catalogue. Une modification `on_demand` dont rien n'a besoin n'apparaît pas.
+
+Une modification reprend les champs du catalogue (`id`, `mode`, `title`, `windows`, `notice`, `guided`, `requires`, `commands` en root, `user_commands` dans la session…), avec en plus :
+
+- `reason` : pourquoi elle est retenue ou écartée ;
+- `state` : son état, `null` si elle ne convient pas à la machine ;
+- `to_run` : si ses commandes seraient exécutées. Une modification déjà faite garde ses commandes, mais `to_run` vaut `false`.
+
+## Codes
+
+Chaque code est dans `code`, avec ses paramètres à côté.
+
+| Où | Codes |
+|---|---|
+| `warnings` | `nvidia-too-old` ; `applied-incompatible` (`applied`, `with`) ; `applied-refused` (`id`) |
+| `reason`, retenue | `essential` ; `useful-to-everyone` ; `selected-by-default` ; `already-applied` ; `preferred-with` (`detections`) ; `first-of-group` ; `chosen` ; `required-by` (`choice`) ; `needed-by` (`modifications`) ; `made-for-desktop` (`desktop`) ; `detected` (`detections`) |
+| `reason`, écartée | `other-desktop` (`desktops`) ; `not-detected`, `none-detected`, `ruled-out`, `undetermined` (`detections`) ; `not-selected` ; `not-required` ; `refused` ; `other-choice` (`retained`) ; `incompatible` (`with`) ; `missing-prerequisites` (`missing`) ; `no-alternative-prerequisite` (`candidates`) |
+| `state` | `to-do` ; `done` ; `update-available` ; `undetermined` (`reason`) |
+| `state.reason` | `not-checked` ; `needs-root` ; `missing-tool` (`tool`) ; `timed-out` ; `network-unavailable` ; `check-failed` |
+| `errors`, machine | `not-fedora`, `unsupported-version` (`found`, `supported`) ; `fedora-atomic` ; `unsupported-desktop` (`found`) ; `no-desktop` ; `unreadable` (`path`) |
+| `errors`, choix | `unknown`, `essential-refused`, `added-and-refused` (`id`) ; `prerequisite-refused` (`choice`, `prerequisite`) ; `incompatible` (`choices`, et `conflict` : les modifications en conflit, dans le même ordre) |
+| `errors`, catalogue | `unreadable` (`cause` : `not-found`, `permission-denied`, `other`) ; `syntax` (`line`, `column`) ; et, avec `modification` (`null` pour le fichier entier) : `unknown-format` (`found`), `unknown-field`, `missing-field`, `invalid-value` (`field`), `duplicate-id`, `unknown-reference`, `prerequisite-below` (`field`, `id`), `one-sided-conflict` (`id`), `missing-default`, `misplaced-default`, `default-when-without-choice` |
+
+## Données personnelles
+
+Le JSON ne contient ni nom d'utilisateur, ni nom de machine, ni numéro de série. Ce qui vient d'un texte libre est donc filtré :
+
+- le chemin du catalogue et les messages d'erreur n'y sont jamais ;
+- `tool` vaut `null` si la vérification du catalogue ne nomme pas cet outil ;
+- `found` ne cite que des bureaux connus ; pour `not-fedora` et `unsupported-version`, il vaut `null` si la valeur n'a pas la forme d'un identifiant ;
+- `id` de `unknown` vaut `null` si la valeur n'a pas la forme d'un identifiant, un chemin par exemple.
+
+Le contenu du catalogue est repris tel quel. Un catalogue personnel, donné par `--catalogue`, ne doit donc rien contenir de privé.

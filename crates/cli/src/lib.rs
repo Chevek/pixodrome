@@ -1,22 +1,26 @@
 //! The Pixodrome command: it only displays the plan of the engine, in English.
 //! Every rule belongs to the engine.
 
+mod json;
 mod text;
 
 use std::io::{self, Write};
 
-use pixodrome_engine::{ChoiceError, Choices, Machine, analyse, compute_plan, load_catalogue};
+use pixodrome_engine::{
+    CatalogueError, ChoiceError, Choices, Machine, Refusal, analyse, compute_plan, load_catalogue,
+};
 
 const INSTALLED_CATALOGUE: &str = "/usr/share/pixodrome/modifications.toml";
 
 const USAGE: &str = "\
-Usage: pixodrome-cli plan [--add ID]... [--refuse ID]... [--commands] [--catalogue FILE]
+Usage: pixodrome-cli plan [--add ID]... [--refuse ID]... [--commands] [--json] [--catalogue FILE]
 
 Shows what Pixodrome would do on this machine, and why. Changes nothing.
 
   --add ID          add this modification, with all it needs
   --refuse ID       leave out this modification, and those that need it
   --commands        also show the exact commands
+  --json            write the whole plan in JSON, commands included
   --catalogue FILE  read this catalogue instead of the installed one
 ";
 
@@ -32,6 +36,7 @@ pub enum Exit {
 
 struct Options {
     commands: bool,
+    json: bool,
     catalogue: String,
     choices: Choices,
 }
@@ -54,53 +59,70 @@ pub fn run(
             return Ok(Exit::WrongUsage);
         }
     };
-    let mut analysis = match analyse(machine) {
-        Ok(analysis) => analysis,
-        Err(refusal) => {
-            writeln!(
-                errors,
-                "No plan for this machine: {}.",
-                text::refusal(&refusal)
-            )?;
-            return Ok(Exit::UnsupportedMachine);
+    match show_plan(&options, machine, output) {
+        Ok(written) => written.map(|()| Exit::Success),
+        Err(failure) => {
+            if options.json {
+                json::write_failure(output, &failure)?;
+            } else {
+                writeln!(errors, "{}", text::failure(&failure))?;
+            }
+            Ok(failure.exit())
         }
-    };
-    let path = &options.catalogue;
-    let source = match machine.read_file(path) {
-        Ok(source) => source,
-        Err(error) => {
-            writeln!(errors, "Cannot read the catalogue {path}: {error}")?;
-            return Ok(Exit::InvalidCatalogue);
-        }
-    };
-    let catalogue = match load_catalogue(&source) {
-        Ok(catalogue) => catalogue,
-        Err(error) => {
-            writeln!(errors, "The catalogue {path} is invalid: {error}")?;
-            return Ok(Exit::InvalidCatalogue);
-        }
-    };
-    analysis.check_states(machine, &catalogue);
-    let plan = match compute_plan(&catalogue, &analysis, &options.choices) {
-        Ok(plan) => plan,
-        Err(error) => {
-            writeln!(
-                errors,
-                "No plan for these choices: {}.",
-                text::choice_error(&error)
-            )?;
-            return Ok(match error {
+    }
+}
+
+/// Why there is no plan to show.
+enum Failure {
+    Machine(Refusal),
+    UnreadableCatalogue { path: String, error: io::Error },
+    Catalogue { path: String, error: CatalogueError },
+    Choices(ChoiceError),
+}
+
+impl Failure {
+    fn exit(&self) -> Exit {
+        match self {
+            Self::Machine(_) => Exit::UnsupportedMachine,
+            Self::UnreadableCatalogue { .. } | Self::Catalogue { .. } => Exit::InvalidCatalogue,
+            Self::Choices(error) => match error {
                 ChoiceError::Unknown { .. } | ChoiceError::EssentialRefused { .. } => {
                     Exit::WrongUsage
                 }
                 ChoiceError::AddedAndRefused { .. }
                 | ChoiceError::PrerequisiteRefused { .. }
                 | ChoiceError::Incompatible { .. } => Exit::IncompatibleChoices,
-            });
+            },
         }
-    };
-    text::write_plan(output, &analysis, &plan, options.commands)?;
-    Ok(Exit::Success)
+    }
+}
+
+/// Text and JSON differ only in how they write the same plan.
+fn show_plan(
+    options: &Options,
+    machine: &dyn Machine,
+    output: &mut dyn Write,
+) -> Result<io::Result<()>, Failure> {
+    let mut analysis = analyse(machine).map_err(Failure::Machine)?;
+    let path = || options.catalogue.clone();
+    let source =
+        machine
+            .read_file(&options.catalogue)
+            .map_err(|error| Failure::UnreadableCatalogue {
+                path: path(),
+                error,
+            })?;
+    let catalogue = load_catalogue(&source).map_err(|error| Failure::Catalogue {
+        path: path(),
+        error,
+    })?;
+    analysis.check_states(machine, &catalogue);
+    let plan = compute_plan(&catalogue, &analysis, &options.choices).map_err(Failure::Choices)?;
+    Ok(if options.json {
+        json::write_plan(output, &analysis, &plan)
+    } else {
+        text::write_plan(output, &analysis, &plan, options.commands)
+    })
 }
 
 fn parse(arguments: &[String]) -> Result<Options, String> {
@@ -112,12 +134,14 @@ fn parse(arguments: &[String]) -> Result<Options, String> {
     }
     let mut options = Options {
         commands: false,
+        json: false,
         catalogue: INSTALLED_CATALOGUE.into(),
         choices: Choices::default(),
     };
     while let Some(argument) = arguments.next() {
         match argument.as_str() {
             "--commands" => options.commands = true,
+            "--json" => options.json = true,
             "--catalogue" => {
                 let path = arguments.next().ok_or("--catalogue needs a file")?;
                 options.catalogue = path.clone();

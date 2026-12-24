@@ -1,0 +1,375 @@
+//! Puts the plan into JSON, for other programs and for bug reports. The format
+//! is described in `docs/plan-json.md`.
+//!
+//! The matches and the patterns name everything on purpose: a new variant or
+//! field of the engine does not compile until its place here is decided.
+
+use std::io::{self, ErrorKind, Write};
+
+use crate::Failure;
+
+use pixodrome_engine::{
+    Analysis, Answer, CatalogueError, ChoiceError, Detection, Excluded, ExcludedReason,
+    Modification, Plan, Refusal, Retained, RetainedReason, Rule, SUPPORTED_FEDORA, State,
+    UndeterminedReason, Violation, Warning,
+};
+use serde_json::{Map, Value, json};
+
+/// To increase when a program that reads the JSON would no longer understand it.
+const FORMAT: u32 = 1;
+
+/// The desktops that `XDG_CURRENT_DESKTOP` may name in the JSON. Anyone can
+/// write anything in this variable: other names are left out, for privacy.
+const KNOWN_DESKTOPS: [&str; 24] = [
+    "Budgie",
+    "COSMIC",
+    "Cinnamon",
+    "DDE",
+    "Deepin",
+    "Enlightenment",
+    "GNOME",
+    "GNOME-Classic",
+    "GNOME-Flashback",
+    "Hyprland",
+    "KDE",
+    "LXDE",
+    "LXQt",
+    "MATE",
+    "Pantheon",
+    "TDE",
+    "Unity",
+    "X-Cinnamon",
+    "XFCE",
+    "i3",
+    "labwc",
+    "niri",
+    "river",
+    "sway",
+];
+
+pub fn write_plan(output: &mut dyn Write, analysis: &Analysis, plan: &Plan) -> io::Result<()> {
+    let Plan {
+        warnings,
+        retained,
+        excluded,
+    } = plan;
+    let detections: Map<_, _> = Detection::ALL
+        .into_iter()
+        .map(|found| (id(found), answer(analysis.detection(found)).into()))
+        .collect();
+    let document = json!({
+        "format": FORMAT,
+        "result": "plan",
+        "fedora": analysis.fedora,
+        "desktop": analysis.desktop,
+        "detections": detections,
+        "warnings": Vec::from_iter(warnings.iter().map(warning)),
+        "retained": Vec::from_iter(retained.iter().map(self::retained)),
+        "excluded": Vec::from_iter(excluded.iter().map(self::excluded)),
+    });
+    write(output, &document)
+}
+
+pub fn write_failure(output: &mut dyn Write, failure: &Failure) -> io::Result<()> {
+    let (result, errors) = match failure {
+        Failure::Machine(refusal) => ("unsupported-machine", vec![self::refusal(refusal)]),
+        // Neither the path nor the message: the file may be in a home directory.
+        Failure::UnreadableCatalogue { path: _, error } => {
+            let cause = match error.kind() {
+                ErrorKind::NotFound => "not-found",
+                ErrorKind::PermissionDenied => "permission-denied",
+                _ => "other",
+            };
+            let error = json!({ "code": "unreadable", "cause": cause });
+            ("invalid-catalogue", vec![error])
+        }
+        Failure::Catalogue { path: _, error } => ("invalid-catalogue", catalogue_errors(error)),
+        Failure::Choices(error) => ("impossible-choices", vec![choice_error(error)]),
+    };
+    write(
+        output,
+        &json!({ "format": FORMAT, "result": result, "errors": errors }),
+    )
+}
+
+fn refusal(refusal: &Refusal) -> Value {
+    match refusal {
+        Refusal::NotFedora { found } => json!({
+            "code": "not-fedora",
+            "found": found.as_deref().and_then(plain),
+            "supported": SUPPORTED_FEDORA,
+        }),
+        Refusal::FedoraAtomic => json!({ "code": "fedora-atomic" }),
+        Refusal::UnsupportedVersion { found } => json!({
+            "code": "unsupported-version",
+            "found": found.as_deref().and_then(plain),
+            "supported": SUPPORTED_FEDORA,
+        }),
+        Refusal::UnsupportedDesktop { found: None } => json!({ "code": "no-desktop" }),
+        Refusal::UnsupportedDesktop { found: Some(found) } => {
+            let names = found.split(':');
+            let known: Vec<_> = names.filter(|name| KNOWN_DESKTOPS.contains(name)).collect();
+            json!({ "code": "unsupported-desktop", "found": known })
+        }
+        Refusal::Unreadable { path } => json!({ "code": "unreadable", "path": path }),
+    }
+}
+
+fn choice_error(error: &ChoiceError) -> Value {
+    match error {
+        // The only one that is not in the catalogue: the user typed it.
+        ChoiceError::Unknown { id } => json!({ "code": "unknown", "id": plain(id) }),
+        ChoiceError::EssentialRefused { id } => json!({ "code": "essential-refused", "id": id }),
+        ChoiceError::AddedAndRefused { id } => json!({ "code": "added-and-refused", "id": id }),
+        ChoiceError::PrerequisiteRefused {
+            choice,
+            prerequisite,
+        } => json!({
+            "code": "prerequisite-refused",
+            "choice": choice,
+            "prerequisite": prerequisite,
+        }),
+        ChoiceError::Incompatible { choices, conflict } => {
+            json!({ "code": "incompatible", "choices": choices, "conflict": conflict })
+        }
+    }
+}
+
+fn catalogue_errors(error: &CatalogueError) -> Vec<Value> {
+    match error {
+        // The message is in English and quotes the file.
+        CatalogueError::Syntax {
+            error: _,
+            line,
+            column,
+        } => vec![json!({ "code": "syntax", "line": line, "column": column })],
+        CatalogueError::Invalid(violations) => violations.iter().map(violation).collect(),
+    }
+}
+
+fn violation(violation: &Violation) -> Value {
+    let Violation { modification, rule } = violation;
+    let mut error = match rule {
+        Rule::UnknownFormat { found } => json!({ "code": "unknown-format", "found": found }),
+        Rule::UnknownField { field } => json!({ "code": "unknown-field", "field": field }),
+        Rule::MissingField { field } => json!({ "code": "missing-field", "field": field }),
+        // The message is in English and quotes the value.
+        Rule::InvalidValue { field, message: _ } => {
+            json!({ "code": "invalid-value", "field": field })
+        }
+        Rule::DuplicateId => json!({ "code": "duplicate-id" }),
+        Rule::UnknownReference { field, id } => {
+            json!({ "code": "unknown-reference", "field": field, "id": id })
+        }
+        Rule::PrerequisiteBelow { field, id } => {
+            json!({ "code": "prerequisite-below", "field": field, "id": id })
+        }
+        Rule::OneSidedConflict { id } => json!({ "code": "one-sided-conflict", "id": id }),
+        Rule::MissingDefault => json!({ "code": "missing-default" }),
+        Rule::MisplacedDefault => json!({ "code": "misplaced-default" }),
+        Rule::DefaultWhenWithoutChoice => json!({ "code": "default-when-without-choice" }),
+    };
+    error["modification"] = json!(modification);
+    error
+}
+
+/// The text if it is written like an identifier, so never a path.
+fn plain(text: &str) -> Option<&str> {
+    let allowed = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || "-._".contains(c);
+    text.chars().all(allowed).then_some(text)
+}
+
+fn write(output: &mut dyn Write, document: &Value) -> io::Result<()> {
+    serde_json::to_writer_pretty(&mut *output, document)?;
+    writeln!(output)
+}
+
+/// The name that the catalogue gives to a detection.
+fn id(detection: Detection) -> String {
+    match json!(detection) {
+        Value::String(id) => id,
+        other => unreachable!("a detection is a name, not {other}"),
+    }
+}
+
+fn answer(answer: Answer) -> &'static str {
+    match answer {
+        Answer::Yes => "yes",
+        Answer::No => "no",
+        Answer::Undetermined => "undetermined",
+    }
+}
+
+fn retained(retained: &Retained) -> Value {
+    let Retained {
+        modification,
+        reason,
+        state,
+    } = retained;
+    let state = self::state(state, modification);
+    let reason = retained_reason(reason);
+    self::modification(modification, reason, state, retained.to_run())
+}
+
+fn excluded(excluded: &Excluded) -> Value {
+    let Excluded {
+        modification,
+        reason,
+        state,
+    } = excluded;
+    let state = state.as_ref().map(|s| self::state(s, modification));
+    let reason = excluded_reason(reason);
+    self::modification(modification, reason, state.into(), false)
+}
+
+fn modification(modification: &Modification, reason: Value, state: Value, to_run: bool) -> Value {
+    let Modification {
+        id,
+        mode,
+        category,
+        choice,
+        on_demand,
+        requires,
+        requires_any,
+        requires_if_secure_boot,
+        conflicts,
+        title,
+        windows,
+        notice,
+        source,
+        guided,
+        commands,
+        user_commands,
+        // What the engine alone needs: the reason and the state tell the result.
+        default: _,
+        default_when: _,
+        desktops: _,
+        when: _,
+        when_any: _,
+        when_none: _,
+        check: _,
+        check_needs_root: _,
+        check_reports_updates: _,
+    } = modification;
+    json!({
+        "id": id,
+        "mode": mode,
+        "category": category,
+        "choice": choice,
+        "on_demand": on_demand,
+        "title": title,
+        "windows": windows,
+        "notice": notice,
+        "source": source,
+        "guided": guided,
+        "requires": requires,
+        "requires_any": requires_any,
+        "requires_if_secure_boot": requires_if_secure_boot,
+        "conflicts": conflicts,
+        "commands": commands,
+        "user_commands": user_commands,
+        "reason": reason,
+        "state": state,
+        "to_run": to_run,
+    })
+}
+
+fn warning(warning: &Warning) -> Value {
+    match warning {
+        Warning::NvidiaTooOld => json!({ "code": "nvidia-too-old" }),
+        Warning::AppliedIncompatible { applied, with } => {
+            json!({ "code": "applied-incompatible", "applied": applied, "with": with })
+        }
+        Warning::AppliedRefused { id } => json!({ "code": "applied-refused", "id": id }),
+    }
+}
+
+fn retained_reason(reason: &RetainedReason) -> Value {
+    match reason {
+        RetainedReason::Essential => json!({ "code": "essential" }),
+        RetainedReason::UsefulToEveryone => json!({ "code": "useful-to-everyone" }),
+        RetainedReason::SelectedByDefault => json!({ "code": "selected-by-default" }),
+        RetainedReason::AlreadyApplied => json!({ "code": "already-applied" }),
+        RetainedReason::PreferredWith { detections } => {
+            json!({ "code": "preferred-with", "detections": detections })
+        }
+        RetainedReason::FirstOfGroup => json!({ "code": "first-of-group" }),
+        RetainedReason::Chosen => json!({ "code": "chosen" }),
+        RetainedReason::RequiredBy { choice } => {
+            json!({ "code": "required-by", "choice": choice })
+        }
+        RetainedReason::NeededBy { modifications } => {
+            json!({ "code": "needed-by", "modifications": modifications })
+        }
+        RetainedReason::MadeForDesktop(desktop) => {
+            json!({ "code": "made-for-desktop", "desktop": desktop })
+        }
+        RetainedReason::Detected { detections } => {
+            json!({ "code": "detected", "detections": detections })
+        }
+    }
+}
+
+fn excluded_reason(reason: &ExcludedReason) -> Value {
+    match reason {
+        ExcludedReason::OtherDesktop { desktops } => {
+            json!({ "code": "other-desktop", "desktops": desktops })
+        }
+        ExcludedReason::NotDetected { detections } => {
+            json!({ "code": "not-detected", "detections": detections })
+        }
+        ExcludedReason::NoneDetected { detections } => {
+            json!({ "code": "none-detected", "detections": detections })
+        }
+        ExcludedReason::RuledOut { detections } => {
+            json!({ "code": "ruled-out", "detections": detections })
+        }
+        ExcludedReason::Undetermined { detections } => {
+            json!({ "code": "undetermined", "detections": detections })
+        }
+        ExcludedReason::NotSelected => json!({ "code": "not-selected" }),
+        ExcludedReason::NotRequired => json!({ "code": "not-required" }),
+        ExcludedReason::Refused => json!({ "code": "refused" }),
+        ExcludedReason::OtherChoice { retained } => {
+            json!({ "code": "other-choice", "retained": retained })
+        }
+        ExcludedReason::Incompatible { with } => json!({ "code": "incompatible", "with": with }),
+        ExcludedReason::MissingPrerequisites { missing } => {
+            json!({ "code": "missing-prerequisites", "missing": missing })
+        }
+        ExcludedReason::NoAlternativePrerequisite { candidates } => {
+            json!({ "code": "no-alternative-prerequisite", "candidates": candidates })
+        }
+    }
+}
+
+fn state(state: &State, modification: &Modification) -> Value {
+    match state {
+        State::ToDo => json!({ "code": "to-do" }),
+        State::Done => json!({ "code": "done" }),
+        State::UpdateAvailable => json!({ "code": "update-available" }),
+        State::Undetermined { reason } => {
+            json!({ "code": "undetermined", "reason": undetermined_reason(reason, modification) })
+        }
+    }
+}
+
+fn undetermined_reason(reason: &UndeterminedReason, modification: &Modification) -> Value {
+    match reason {
+        UndeterminedReason::NotChecked => json!({ "code": "not-checked" }),
+        UndeterminedReason::NeedsRoot => json!({ "code": "needs-root" }),
+        // The name comes from an error message, which can hold anything: it is
+        // given only if the check of the catalogue names this tool.
+        UndeterminedReason::MissingTool { tool } => {
+            let check = modification.check.as_deref().unwrap_or_default();
+            let in_name = |c: char| c.is_alphanumeric() || "-_.+".contains(c);
+            let tool = tool
+                .as_deref()
+                .filter(|tool| check.split(|c| !in_name(c)).any(|word| word == *tool));
+            json!({ "code": "missing-tool", "tool": tool })
+        }
+        UndeterminedReason::TimedOut => json!({ "code": "timed-out" }),
+        UndeterminedReason::NetworkUnavailable => json!({ "code": "network-unavailable" }),
+        UndeterminedReason::CheckFailed => json!({ "code": "check-failed" }),
+    }
+}

@@ -89,10 +89,7 @@ fn refuses_a_machine_it_cannot_identify() {
     for path in ["/etc/os-release", "/run/ostree-booted"] {
         let machine =
             FakeMachine::fedora("45", "GNOME").unreadable(path, ErrorKind::PermissionDenied);
-        assert_eq!(
-            analyse(&machine).unwrap_err(),
-            Refusal::Unreadable { path: path.into() }
-        );
+        assert_eq!(analyse(&machine).unwrap_err(), Refusal::Unreadable { path });
     }
 }
 

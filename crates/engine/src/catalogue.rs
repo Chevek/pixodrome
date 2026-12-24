@@ -1,7 +1,7 @@
 use std::fmt;
 
-use serde::Deserialize;
 use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
 use toml::{Table, Value};
 
 use crate::{Desktop, Detection};
@@ -65,7 +65,7 @@ pub struct Modification {
     pub user_commands: Option<String>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Mode {
     /// Cannot be refused.
@@ -79,8 +79,13 @@ pub enum Mode {
 /// Why a catalogue is refused.
 #[derive(Debug)]
 pub enum CatalogueError {
-    /// It is not TOML; the message says where and why.
-    Syntax(toml::de::Error),
+    /// It is not TOML; the message says where and why, and quotes the file.
+    Syntax {
+        error: Box<toml::de::Error>,
+        /// Both counted from 1, the column in characters.
+        line: usize,
+        column: usize,
+    },
     /// It breaks these rules: all of them, never empty.
     Invalid(Vec<Violation>),
 }
@@ -135,7 +140,7 @@ pub enum Rule {
 impl fmt::Display for CatalogueError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Syntax(error) => error.fmt(f),
+            Self::Syntax { error, .. } => error.fmt(f),
             Self::Invalid(violations) => {
                 let plural = if violations.len() == 1 { "" } else { "s" };
                 write!(f, "{} error{plural}", violations.len())?;
@@ -199,7 +204,7 @@ impl fmt::Display for Rule {
 
 /// Reads a catalogue and refuses an inconsistent one, with all its errors.
 pub fn load_catalogue(source: &str) -> Result<Catalogue, CatalogueError> {
-    let table = toml::from_str(source).map_err(CatalogueError::Syntax)?;
+    let table = toml::from_str(source).map_err(|error| syntax_error(source, error))?;
     let mut violations = Vec::new();
     let mut file = Fields::new(None, table, &mut violations);
     let format = file.required("format");
@@ -219,6 +224,17 @@ pub fn load_catalogue(source: &str) -> Result<Catalogue, CatalogueError> {
         Ok(Catalogue { modifications })
     } else {
         Err(CatalogueError::Invalid(violations))
+    }
+}
+
+fn syntax_error(source: &str, error: toml::de::Error) -> CatalogueError {
+    let start = error.span().map_or(0, |span| span.start);
+    let before = source.get(..start).unwrap_or(source);
+    let line_start = before.rfind('\n').map_or(0, |newline| newline + 1);
+    CatalogueError::Syntax {
+        error: error.into(),
+        line: before.matches('\n').count() + 1,
+        column: before[line_start..].chars().count() + 1,
     }
 }
 

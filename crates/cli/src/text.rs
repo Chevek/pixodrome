@@ -2,6 +2,8 @@
 
 use std::io::{self, Write};
 
+use crate::Failure;
+
 use pixodrome_engine::{
     Analysis, Answer, ChoiceError, Desktop, Detection, ExcludedReason, Mode, Modification, Plan,
     Refusal, RetainedReason, SUPPORTED_FEDORA, State, UndeterminedReason, Warning,
@@ -33,10 +35,8 @@ pub fn write_plan(
         writeln!(output, "\nWarning: {}.", self::warning(warning))?;
     }
 
-    let (done, to_apply): (Vec<_>, Vec<_>) = plan
-        .retained
-        .iter()
-        .partition(|retained| retained.state == State::Done);
+    let (to_apply, done): (Vec<_>, Vec<_>) =
+        plan.retained.iter().partition(|retained| retained.to_run());
     let why = |reason| format!("Why: {}", retained_reason(reason));
     if !done.is_empty() {
         let count = done.len();
@@ -132,7 +132,24 @@ fn write_commands(output: &mut dyn Write, place: &str, commands: &str) -> io::Re
     Ok(())
 }
 
-pub fn refusal(refusal: &Refusal) -> String {
+pub fn failure(failure: &Failure) -> String {
+    match failure {
+        Failure::Machine(refusal) => {
+            format!("No plan for this machine: {}.", self::refusal(refusal))
+        }
+        Failure::UnreadableCatalogue { path, error } => {
+            format!("Cannot read the catalogue {path}: {error}")
+        }
+        Failure::Catalogue { path, error } => {
+            format!("The catalogue {path} is invalid: {error}")
+        }
+        Failure::Choices(error) => {
+            format!("No plan for these choices: {}.", choice_error(error))
+        }
+    }
+}
+
+fn refusal(refusal: &Refusal) -> String {
     match refusal {
         Refusal::NotFedora { found } => {
             let found = quoted_or(found, "this system");
@@ -163,7 +180,7 @@ pub fn refusal(refusal: &Refusal) -> String {
     }
 }
 
-pub fn choice_error(error: &ChoiceError) -> String {
+fn choice_error(error: &ChoiceError) -> String {
     match error {
         ChoiceError::Unknown { id } => format!("the catalogue has no modification {id:?}"),
         ChoiceError::EssentialRefused { id } => {

@@ -1,0 +1,566 @@
+//! What `plan --json` prints and returns, on simulated machines. The format is
+//! described in `docs/plan-json.md`: a change here is a change of the format.
+
+#[path = "../../engine/tests/fake_machine/mod.rs"]
+mod fake_machine;
+
+use std::io::ErrorKind;
+
+use fake_machine::FakeMachine;
+use pixodrome_cli::{Exit, run};
+use serde_json::{Value, json};
+
+const INSTALLED: &str = "/usr/share/pixodrome/modifications.toml";
+
+/// The exit code and the JSON, after checking that nothing else is printed.
+fn plan_json(arguments: &[&str], machine: &FakeMachine) -> (Exit, Value) {
+    let arguments: Vec<_> = [&["plan", "--json"], arguments]
+        .concat()
+        .iter()
+        .map(|a| a.to_string())
+        .collect();
+    let (mut output, mut errors) = (Vec::new(), Vec::new());
+    let exit = run(&arguments, machine, &mut output, &mut errors).unwrap();
+    assert_eq!(String::from_utf8(errors).unwrap(), "");
+    (exit, serde_json::from_slice(&output).unwrap())
+}
+
+const CATALOGUE: &str = r#"
+format = 1
+
+[[modification]]
+id = "key"
+mode = "essential"
+guided = true
+title = "Personal Key"
+notice = "Have your recovery keys at hand."
+windows = "Driver signature enforcement"
+check = "check key"
+commands = "sbctl create-keys"
+
+[[modification]]
+id = "phone"
+mode = "auto"
+category = "desktop"
+desktops = ["gnome"]
+requires = ["key"]
+conflicts = ["snapshots"]
+title = "Phone Integration"
+windows = "Phone Link"
+source = "https://example.org/phone"
+check = "check phone"
+commands = "dnf install -y gsconnect"
+user_commands = "gnome-extensions enable gsconnect"
+
+[[modification]]
+id = "snapshots"
+mode = "optional"
+default = true
+when = ["btrfs", "cpu-x86-64-v3"]
+conflicts = ["phone"]
+title = "Snapshots"
+windows = "System Restore"
+commands = "dnf install -y btrfs-assistant"
+"#;
+
+#[test]
+fn gives_the_whole_plan() {
+    let machine = FakeMachine::fedora("45", "GNOME")
+        .file(INSTALLED, CATALOGUE)
+        .command("check key", 0, "")
+        .command("check phone", 1, "");
+
+    let (exit, plan) = plan_json(&[], &machine);
+
+    assert_eq!(exit, Exit::Success);
+    assert_eq!(
+        plan,
+        json!({
+            "format": 1,
+            "result": "plan",
+            "fedora": 45,
+            "desktop": "gnome",
+            "detections": {
+                "gpu-amd": "undetermined",
+                "gpu-intel-recent": "undetermined",
+                "gpu-nvidia-current": "undetermined",
+                "gpu-nvidia-580xx": "undetermined",
+                "gpu-nvidia-too-old": "undetermined",
+                "cpu-x86-64-v3": "undetermined",
+                "cpu-x86-64-v2-only": "undetermined",
+                "uefi": "yes",
+                "secure-boot": "undetermined",
+                "tpm2": "undetermined",
+                "iommu": "undetermined",
+                "btrfs": "undetermined",
+                "unknown-mok": "undetermined",
+                "nvidia-with-secure-boot": "undetermined",
+            },
+            "warnings": [],
+            "retained": [
+                {
+                    "id": "key",
+                    "mode": "essential",
+                    "category": null,
+                    "choice": null,
+                    "on_demand": false,
+                    "title": "Personal Key",
+                    "windows": "Driver signature enforcement",
+                    "notice": "Have your recovery keys at hand.",
+                    "source": null,
+                    "guided": true,
+                    "requires": [],
+                    "requires_any": [],
+                    "requires_if_secure_boot": [],
+                    "conflicts": [],
+                    "commands": "sbctl create-keys",
+                    "user_commands": null,
+                    "reason": { "code": "essential" },
+                    "state": { "code": "done" },
+                    "to_run": false,
+                },
+                {
+                    "id": "phone",
+                    "mode": "auto",
+                    "category": "desktop",
+                    "choice": null,
+                    "on_demand": false,
+                    "title": "Phone Integration",
+                    "windows": "Phone Link",
+                    "notice": null,
+                    "source": "https://example.org/phone",
+                    "guided": false,
+                    "requires": ["key"],
+                    "requires_any": [],
+                    "requires_if_secure_boot": [],
+                    "conflicts": ["snapshots"],
+                    "commands": "dnf install -y gsconnect",
+                    "user_commands": "gnome-extensions enable gsconnect",
+                    "reason": { "code": "made-for-desktop", "desktop": "gnome" },
+                    "state": { "code": "to-do" },
+                    "to_run": true,
+                },
+            ],
+            "excluded": [
+                {
+                    "id": "snapshots",
+                    "mode": "optional",
+                    "category": null,
+                    "choice": null,
+                    "on_demand": false,
+                    "title": "Snapshots",
+                    "windows": "System Restore",
+                    "notice": null,
+                    "source": null,
+                    "guided": false,
+                    "requires": [],
+                    "requires_any": [],
+                    "requires_if_secure_boot": [],
+                    "conflicts": ["phone"],
+                    "commands": "dnf install -y btrfs-assistant",
+                    "user_commands": null,
+                    "reason": {
+                        "code": "undetermined",
+                        "detections": ["btrfs", "cpu-x86-64-v3"],
+                    },
+                    "state": null,
+                    "to_run": false,
+                },
+            ],
+        })
+    );
+}
+
+#[test]
+fn gives_the_refusal_of_an_unsupported_machine() {
+    let fedora = || FakeMachine::fedora("45", "GNOME");
+    for (machine, error) in [
+        (
+            fedora().file("/etc/os-release", "ID=ubuntu\n"),
+            json!({ "code": "not-fedora", "found": "ubuntu", "supported": [44, 45] }),
+        ),
+        (
+            fedora().file("/run/ostree-booted", ""),
+            json!({ "code": "fedora-atomic" }),
+        ),
+        (
+            FakeMachine::fedora("43", "GNOME"),
+            json!({ "code": "unsupported-version", "found": "43", "supported": [44, 45] }),
+        ),
+        (
+            FakeMachine::fedora("45", "Budgie:GNOME"),
+            json!({ "code": "unsupported-desktop", "found": ["Budgie", "GNOME"] }),
+        ),
+        (
+            fedora().env("XDG_CURRENT_DESKTOP", None),
+            json!({ "code": "no-desktop" }),
+        ),
+        (
+            fedora().unreadable("/etc/os-release", ErrorKind::PermissionDenied),
+            json!({ "code": "unreadable", "path": "/etc/os-release" }),
+        ),
+    ] {
+        let (exit, refusal) = plan_json(&[], &machine);
+        assert_eq!(exit, Exit::UnsupportedMachine);
+        assert_eq!(
+            refusal,
+            json!({ "format": 1, "result": "unsupported-machine", "errors": [error] })
+        );
+    }
+}
+
+#[test]
+fn gives_the_choices_that_it_cannot_follow() {
+    let optional = |id: &str, fields: &str| {
+        format!(
+            "[[modification]]\nid = \"{id}\"\nmode = \"optional\"\ndefault = false\n\
+             title = \"\"\nwindows = \"\"\ncommands = \"\"\n{fields}\n"
+        )
+    };
+    let catalogue = [
+        CATALOGUE.to_owned(),
+        optional("driver", "conflicts = [\"entry\"]"),
+        optional("cuda", "requires = [\"driver\"]"),
+        optional("entry", "conflicts = [\"driver\"]"),
+    ]
+    .concat();
+    for (choices, code, error) in [
+        (
+            ["--add", "cuda", "--add", "entry"],
+            Exit::IncompatibleChoices,
+            json!({
+                "code": "incompatible",
+                "choices": ["entry", "cuda"],
+                "conflict": ["entry", "driver"],
+            }),
+        ),
+        (
+            ["--add", "cuda", "--refuse", "driver"],
+            Exit::IncompatibleChoices,
+            json!({ "code": "prerequisite-refused", "choice": "cuda", "prerequisite": "driver" }),
+        ),
+        (
+            ["--add", "cuda", "--refuse", "cuda"],
+            Exit::IncompatibleChoices,
+            json!({ "code": "added-and-refused", "id": "cuda" }),
+        ),
+        (
+            ["--add", "cuda", "--refuse", "key"],
+            Exit::WrongUsage,
+            json!({ "code": "essential-refused", "id": "key" }),
+        ),
+        (
+            ["--add", "cuda", "--refuse", "typo"],
+            Exit::WrongUsage,
+            json!({ "code": "unknown", "id": "typo" }),
+        ),
+        // What a shell makes of `--refuse ~`.
+        (
+            ["--add", "cuda", "--refuse", "/home/alice"],
+            Exit::WrongUsage,
+            json!({ "code": "unknown", "id": null }),
+        ),
+    ] {
+        let machine = FakeMachine::fedora("45", "GNOME")
+            .file(INSTALLED, &catalogue)
+            .command("check key", 0, "")
+            .command("check phone", 1, "");
+        let (exit, refusal) = plan_json(&choices, &machine);
+        assert_eq!(exit, code, "{choices:?}");
+        assert_eq!(
+            refusal,
+            json!({ "format": 1, "result": "impossible-choices", "errors": [error] }),
+            "{choices:?}"
+        );
+    }
+}
+
+#[test]
+fn gives_all_the_errors_of_the_catalogue() {
+    let inconsistent = r#"
+format = 2
+modification = [
+    { id = "low", mode = "auto", title = "", windows = "", commands = "", requires = ["high"], conflicts = ["high"] },
+    { id = "high", mode = "optional", title = "", windows = "", commands = "", requires = ["none"], typo = 1 },
+    { id = "high", mode = "wrong", windows = "", commands = "", default = true, default_when = [] },
+    { id = "last", mode = "auto", title = "", windows = "", commands = "", default = true },
+]
+"#;
+    let fedora = || FakeMachine::fedora("45", "GNOME");
+    for (machine, errors) in [
+        (
+            fedora().unreadable(INSTALLED, ErrorKind::NotFound),
+            json!([{ "code": "unreadable", "cause": "not-found" }]),
+        ),
+        (
+            fedora().unreadable(INSTALLED, ErrorKind::PermissionDenied),
+            json!([{ "code": "unreadable", "cause": "permission-denied" }]),
+        ),
+        (
+            fedora().bytes(INSTALLED, &[0xff]),
+            json!([{ "code": "unreadable", "cause": "other" }]),
+        ),
+        (
+            fedora().file(INSTALLED, "format = 1\n# é\nnéant = 1"),
+            json!([{ "code": "syntax", "line": 3, "column": 2 }]),
+        ),
+        (
+            fedora().file(INSTALLED, inconsistent),
+            json!([
+                { "modification": null, "code": "unknown-format", "found": 2 },
+                { "modification": "high", "code": "missing-default" },
+                { "modification": "high", "code": "unknown-field", "field": "typo" },
+                { "modification": "high", "code": "default-when-without-choice" },
+                { "modification": "high", "code": "invalid-value", "field": "mode" },
+                { "modification": "high", "code": "missing-field", "field": "title" },
+                { "modification": "last", "code": "misplaced-default" },
+                { "modification": "low", "code": "prerequisite-below", "field": "requires", "id": "high" },
+                { "modification": "low", "code": "one-sided-conflict", "id": "high" },
+                { "modification": "high", "code": "unknown-reference", "field": "requires", "id": "none" },
+                { "modification": "high", "code": "duplicate-id" },
+            ]),
+        ),
+    ] {
+        let (exit, mut refusal) = plan_json(&[], &machine);
+        assert_eq!(exit, Exit::InvalidCatalogue);
+        // The order of the errors is not a promise.
+        let sorted = |errors: &Value| {
+            let mut errors = errors.as_array().unwrap().clone();
+            errors.sort_by_key(Value::to_string);
+            errors
+        };
+        let found = refusal["errors"].take();
+        assert_eq!(sorted(&found), sorted(&errors));
+        assert_eq!(
+            refusal,
+            json!({ "format": 1, "result": "invalid-catalogue", "errors": null })
+        );
+    }
+}
+
+#[test]
+fn leaves_a_wrong_usage_in_text() {
+    let arguments = ["plan", "--json", "--wrong"].map(str::to_owned);
+    let (mut output, mut errors) = (Vec::new(), Vec::new());
+    let exit = run(
+        &arguments,
+        &FakeMachine::default(),
+        &mut output,
+        &mut errors,
+    );
+    assert_eq!(exit.unwrap(), Exit::WrongUsage);
+    assert!(output.is_empty());
+    assert!(String::from_utf8(errors).unwrap().contains("Usage:"));
+}
+
+/// A catalogue where each modification has a reason of its own.
+#[test]
+fn gives_each_reason_and_state_with_its_parameters() {
+    let modification = |id: &str, fields: &str| {
+        format!(
+            "[[modification]]\nid = \"{id}\"\ntitle = \"\"\nwindows = \"\"\n\
+             commands = \"\"\ncheck = \"check {id}\"\n{fields}\n"
+        )
+    };
+    let auto = |id: &str, fields: &str| modification(id, &format!("mode = \"auto\"\n{fields}"));
+    let optional = |id: &str, default: bool, fields: &str| {
+        modification(
+            id,
+            &format!("mode = \"optional\"\ndefault = {default}\n{fields}"),
+        )
+    };
+    let catalogue = [
+        "format = 1\n".to_owned(),
+        auto("key", "on_demand = true"),
+        optional("base", false, ""),
+        auto("signing", "requires = [\"key\"]"),
+        optional("added", false, "requires = [\"base\"]"),
+        auto("detected", "when = [\"uefi\"]"),
+        optional("selected", true, "conflicts = [\"rival\"]"),
+        auto("rival", "conflicts = [\"selected\"]"),
+        optional(
+            "applied",
+            false,
+            "choice = \"one\"\ncheck_reports_updates = true",
+        ),
+        optional("other", false, "choice = \"one\""),
+        optional(
+            "preferred",
+            false,
+            "choice = \"two\"\ndefault_when = [\"uefi\"]",
+        ),
+        optional("first", false, "choice = \"three\""),
+        auto("old-card", "when = [\"gpu-amd\"]"),
+        auto("any-card", "when_any = [\"gpu-amd\", \"gpu-intel-recent\"]"),
+        auto("legacy", "when_none = [\"uefi\"]"),
+        auto("kde", "desktops = [\"kde\"]"),
+        auto("refused", ""),
+        optional("unselected", false, ""),
+        auto("orphan", "requires = [\"unselected\"]"),
+        auto("lonely", "requires_any = [\"unselected\"]"),
+    ]
+    .concat();
+    // A GTX 780.
+    let machine = FakeMachine::fedora("45", "GNOME")
+        .pci(&[("0x10de", "0x1004", "0x030000")])
+        .file(INSTALLED, &catalogue)
+        .command("check applied", 10, "")
+        .command("check refused", 0, "")
+        .command("check rival", 0, "")
+        .failing_command("check base", ErrorKind::TimedOut)
+        .failing_command("check signing", ErrorKind::PermissionDenied)
+        .command("check added", 127, "")
+        .command("check key", 127, "bash: line 1: check: command not found")
+        .other_commands(1);
+
+    let (exit, plan) = plan_json(&["--add", "added", "--refuse", "refused"], &machine);
+
+    assert_eq!(exit, Exit::Success);
+    assert_eq!(
+        plan["warnings"],
+        json!([
+            { "code": "nvidia-too-old" },
+            { "code": "applied-incompatible", "applied": "rival", "with": ["selected"] },
+            { "code": "applied-refused", "id": "refused" },
+        ])
+    );
+    let summary = |list: &str| -> Value {
+        let of = |m: &Value| json!([m["id"], m["reason"], m["state"]]);
+        plan[list].as_array().unwrap().iter().map(of).collect()
+    };
+    let to_do = json!({ "code": "to-do" });
+    let undetermined = |reason: Value| json!({ "code": "undetermined", "reason": reason });
+    assert_eq!(
+        summary("retained"),
+        json!([
+            ["key", { "code": "needed-by", "modifications": ["signing"] },
+                undetermined(json!({ "code": "missing-tool", "tool": "check" }))],
+            ["base", { "code": "required-by", "choice": "added" },
+                undetermined(json!({ "code": "timed-out" }))],
+            ["signing", { "code": "useful-to-everyone" },
+                undetermined(json!({ "code": "check-failed" }))],
+            ["added", { "code": "chosen" },
+                undetermined(json!({ "code": "missing-tool", "tool": null }))],
+            ["detected", { "code": "detected", "detections": ["uefi"] }, to_do],
+            ["selected", { "code": "selected-by-default" }, to_do],
+            ["applied", { "code": "already-applied" }, { "code": "update-available" }],
+            ["preferred", { "code": "preferred-with", "detections": ["uefi"] }, to_do],
+            ["first", { "code": "first-of-group" }, to_do],
+        ])
+    );
+    assert_eq!(
+        summary("excluded"),
+        json!([
+            ["rival", { "code": "incompatible", "with": ["selected"] }, { "code": "done" }],
+            ["other", { "code": "other-choice", "retained": "applied" }, to_do],
+            ["old-card", { "code": "not-detected", "detections": ["gpu-amd"] }, null],
+            ["any-card",
+                { "code": "none-detected", "detections": ["gpu-amd", "gpu-intel-recent"] }, null],
+            ["legacy", { "code": "ruled-out", "detections": ["uefi"] }, null],
+            ["kde", { "code": "other-desktop", "desktops": ["kde"] }, null],
+            ["refused", { "code": "refused" }, { "code": "done" }],
+            ["unselected", { "code": "not-selected" }, to_do],
+            ["orphan", { "code": "missing-prerequisites", "missing": ["unselected"] }, to_do],
+            ["lonely",
+                { "code": "no-alternative-prerequisite", "candidates": ["unselected"] }, to_do],
+        ])
+    );
+}
+
+#[test]
+fn never_gives_what_identifies_a_person_or_a_machine() {
+    const PERSONAL: [&str; 3] = ["alice", "alice-laptop", "SN-12345"];
+    const PATH: &str = "/home/alice/alice-laptop/SN-12345.toml";
+    let machine = || {
+        FakeMachine::fedora("45", "GNOME")
+            .file("/etc/hostname", "alice-laptop\n")
+            .file("/sys/class/dmi/id/product_serial", "SN-12345\n")
+            .env("USER", Some("alice"))
+            .env("HOME", Some("/home/alice"))
+            .file(
+                "/etc/os-release",
+                "ID=fedora\nVERSION_ID=45\nPRETTY_NAME=\"alice-laptop SN-12345\"\n",
+            )
+            .file("/proc/cpuinfo", "Serial : SN-12345\nflags : avx2\n")
+            .file(
+                "/proc/self/mounts",
+                "/dev/sda1 / btrfs rw 0 0\n/dev/sdb1 /run/media/alice/SN-12345 ext4 rw 0 0\n",
+            )
+            .file(PATH, CATALOGUE)
+            .command(
+                "check key",
+                127,
+                "bash: line 1: /home/alice/SN-12345: command not found",
+            )
+            .command(
+                "check phone",
+                1,
+                "alice@alice-laptop: alice: command not found",
+            )
+    };
+    for (machine, choices, expected) in [
+        (machine(), &[][..], Exit::Success),
+        (
+            machine().env("XDG_CURRENT_DESKTOP", Some("alice:SN-12345:XFCE")),
+            &[],
+            Exit::UnsupportedMachine,
+        ),
+        (
+            machine().unreadable(PATH, ErrorKind::PermissionDenied),
+            &[],
+            Exit::InvalidCatalogue,
+        ),
+        (
+            machine().file(PATH, "alice alice-laptop SN-12345"),
+            &[],
+            Exit::InvalidCatalogue,
+        ),
+        (
+            machine().file(
+                PATH,
+                &CATALOGUE.replace("\"optional\"", "\"alice SN-12345\""),
+            ),
+            &[],
+            Exit::InvalidCatalogue,
+        ),
+        (
+            machine(),
+            &["--add", "/home/alice/SN-12345"],
+            Exit::WrongUsage,
+        ),
+    ] {
+        let arguments = [&["--catalogue", PATH], choices].concat();
+        let (exit, json) = plan_json(&arguments, &machine);
+        assert_eq!(exit, expected);
+        for personal in PERSONAL {
+            assert!(!json.to_string().contains(personal), "{personal} in {json}");
+        }
+    }
+}
+
+#[test]
+fn text_and_json_show_the_same_plan() {
+    let machine = FakeMachine::fedora("45", "GNOME")
+        .file(INSTALLED, include_str!("../../../modifications.toml"))
+        .pci(&[("0x1002", "0x73bf", "0x030000")])
+        .other_commands(1);
+    let (_, plan) = plan_json(&[], &machine);
+    let mut text = Vec::new();
+    run(&["plan".to_owned()], &machine, &mut text, &mut Vec::new()).unwrap();
+    let text = String::from_utf8(text).unwrap();
+
+    let mut position = 0;
+    for list in ["retained", "excluded"] {
+        for modification in plan[list].as_array().unwrap() {
+            let id = modification["id"].as_str().unwrap();
+            let line = format!("\n   {id}, ");
+            let found = text[position..].find(&line);
+            position += found.unwrap_or_else(|| panic!("{id} is not in the same place"));
+        }
+    }
+    let count = |list: &str| plan[list].as_array().unwrap().len();
+    assert_eq!(
+        text.matches("\n   On Windows: ").count(),
+        count("retained") + count("excluded")
+    );
+}

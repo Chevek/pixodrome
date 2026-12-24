@@ -64,6 +64,13 @@ pub struct Retained<'a> {
     pub state: State,
 }
 
+impl Retained<'_> {
+    /// Whether its commands are to run.
+    pub fn to_run(&self) -> bool {
+        self.state != State::Done
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RetainedReason {
     Essential,

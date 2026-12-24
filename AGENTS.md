@@ -15,6 +15,7 @@ Application qui prépare Fedora pour le jeu, le multimédia et la création de c
 - Avant toute spec ou toute nouvelle étape : `docs/feuille-de-route.md` (décisions déjà validées)
 - Paquets, dépôts, pilotes, codecs : `documentations/fedora.md`
 - Noyau, signature, Secure Boot, anti-triche : `documentations/secure-boot-eac.md`
+- Interface ou programme qui lit le plan en JSON : `docs/plan-json.md`
 - Écran ou texte de l'interface GNOME : `documentations/interface-gnome.md`
 - Écran ou texte de l'interface KDE : `documentations/interface-kde.md`
 

@@ -1,6 +1,6 @@
 use std::io::ErrorKind;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::detections::{Detections, detect};
 use crate::states::{States, check_states};
@@ -23,7 +23,7 @@ pub struct Analysis {
     states: States,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Desktop {
     Gnome,
@@ -50,15 +50,24 @@ impl Analysis {
 /// Why the machine is not supported: no plan can be computed for it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Refusal {
-    NotFedora { found: Option<String> },
+    NotFedora {
+        found: Option<String>,
+    },
     FedoraAtomic,
-    UnsupportedVersion { found: Option<String> },
-    UnsupportedDesktop { found: Option<String> },
-    Unreadable { path: String },
+    UnsupportedVersion {
+        found: Option<String>,
+    },
+    UnsupportedDesktop {
+        found: Option<String>,
+    },
+    /// Always one of the files that identify the system.
+    Unreadable {
+        path: &'static str,
+    },
 }
 
 pub fn analyse(machine: &dyn Machine) -> Result<Analysis, Refusal> {
-    let unreadable = |path: &str| Refusal::Unreadable { path: path.into() };
+    let unreadable = |path| Refusal::Unreadable { path };
 
     let os_release = machine
         .read_file(OS_RELEASE)
