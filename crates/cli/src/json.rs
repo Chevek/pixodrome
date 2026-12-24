@@ -374,6 +374,7 @@ fn undetermined_reason(reason: &UndeterminedReason, modification: &Modification)
         }
         UndeterminedReason::TimedOut => json!({ "code": "timed-out" }),
         UndeterminedReason::NetworkUnavailable => json!({ "code": "network-unavailable" }),
-        UndeterminedReason::CheckFailed => json!({ "code": "check-failed" }),
+        UndeterminedReason::UpdateUnknown => json!({ "code": "update-unknown" }),
+        UndeterminedReason::CheckNotRun => json!({ "code": "check-not-run" }),
     }
 }

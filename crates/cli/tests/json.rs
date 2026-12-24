@@ -439,7 +439,7 @@ fn gives_each_reason_and_state_with_its_parameters() {
             ["base", { "code": "required-by", "choice": "added" },
                 undetermined(json!({ "code": "timed-out" }))],
             ["signing", { "code": "useful-to-everyone" },
-                undetermined(json!({ "code": "check-failed" }))],
+                undetermined(json!({ "code": "check-not-run" }))],
             ["added", { "code": "chosen" },
                 undetermined(json!({ "code": "missing-tool", "tool": null }))],
             ["detected", { "code": "detected", "detections": ["uefi"] }, to_do],

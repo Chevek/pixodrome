@@ -418,16 +418,16 @@ fn is_preselected(modification: &Modification) -> bool {
     modification.mode != Mode::Optional || modification.default
 }
 
-/// Whether the machine has it, even in an older version. A check only needs the
-/// network to compare versions, once it has found the modification: offline,
-/// the driver that is installed must stay the one retained.
+/// Whether the machine has it, even in an older version. A check only compares
+/// versions once it has found the modification: if it cannot, the driver that
+/// is installed must stay the one retained.
 pub(crate) fn is_applied(state: &State) -> bool {
     matches!(
         state,
         State::Done
             | State::UpdateAvailable
             | State::Undetermined {
-                reason: UndeterminedReason::NetworkUnavailable
+                reason: UndeterminedReason::NetworkUnavailable | UndeterminedReason::UpdateUnknown
             }
     )
 }

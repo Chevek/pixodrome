@@ -3,9 +3,11 @@
 # exact Fedora kernel they were built for.
 #
 #   pixodrome-nvidia-signed install open|lts   open: GTX 16 and newer, lts: GTX 900 and 10
-#   pixodrome-nvidia-signed check [open|lts]   exit 0: up to date, 10: update available
-#                                              11: network missing, 1: not installed,
-#                                              or not for this series
+#   pixodrome-nvidia-signed check [open|lts]   exit 1: not installed, or not for this
+#                                              series; otherwise it is installed:
+#                                              0: up to date, 10: update available,
+#                                              11: network missing to compare,
+#                                              12: not comparable for another reason
 #   pixodrome-nvidia-signed update
 set -euo pipefail
 
@@ -26,13 +28,27 @@ image() {
     esac
 }
 
-# Exit 11 when the registry cannot be reached. --no-tags: listing every tag takes
-# several seconds and is not needed. The limit is below the one of the engine (15 s).
+# Whether this kernel has the driver module of Universal Blue. The state file alone
+# proves nothing: another driver may have come since, or the kernel may be gone.
+has_signed_module() { [[ $(modinfo -k "$1" -F signer nvidia) == "ublue kernel" ]]; }
+
+# Exit 11 when the registry cannot be reached, 12 when the version is unknown for any
+# other reason: no skopeo, no such image, access denied. skopeo only tells them apart
+# in its message, with the words of the network errors of Go. --no-tags: listing every
+# tag takes several seconds and is not needed. The limit is below the one of the
+# engine (15 s).
 remote_digest() {
-    local reference status=0
-    reference="$(image "$1")" || return 1
-    skopeo --command-timeout 10s inspect --no-tags --format '{{.Digest}}' "docker://$reference" || status=$?
-    case $status in 0 | 127) return "$status" ;; *) return 11 ;; esac
+    local reference error status=0
+    reference="$(image "$1")" || return 12
+    { error="$(skopeo --command-timeout 10s inspect --no-tags --format '{{.Digest}}' \
+        "docker://$reference" 2>&1 >&3)" || status=$?; } 3>&1
+    [[ $status -ne 0 ]] || return 0
+    echo "$error" >&2
+    case $error in
+        *"dial tcp"* | *"read tcp"* | *"write tcp"* | *"no such host"* | *"i/o timeout"* | \
+            *"TLS handshake timeout"* | *"context deadline exceeded"*) return 11 ;;
+        *) return 12 ;;
+    esac
 }
 
 # Refuse any image that is not signed with the Universal Blue key.
@@ -87,7 +103,7 @@ deploy() {
     done
     dnf install -y --allowerasing "$work"/rpms/rpms/kmods/kmod-nvidia-*.rpm "$work"/rpms/rpms/nvidia/*.rpm
 
-    [[ $(modinfo -k "$kernel" -F signer nvidia) == "ublue kernel" ]] || die "the installed module is not signed by Universal Blue"
+    has_signed_module "$kernel" || die "the installed module is not signed by Universal Blue"
     mapfile -t locked < <(rpm -q "${kernel_packages[@]}" | grep -F "$kernel"; rpm -qa 'nvidia-*' 'kmod-nvidia*')
     mkdir -p "$(dirname "$state")"
     printf 'series=%s\ndigest=%s\nkernel=%s\n' "$series" "$digest" "$kernel" > "$state"
@@ -97,12 +113,14 @@ deploy() {
 
 case "${1:-}" in
     install)
-        deploy "${2:?open or lts}" "$(remote_digest "$2")"
+        latest="$(remote_digest "${2:?open or lts}")"
+        deploy "$2" "$latest"
         ;;
     check | update)
         [[ -f $state ]] || die "the signed driver is not installed"
         # shellcheck disable=SC1090
         . "$state"
+        has_signed_module "$kernel" || die "the kernel $kernel no longer has the signed driver"
         [[ $1 == update || ${2:-$series} == "$series" ]] || die "the signed driver is installed for the series $series"
         current="$digest" latest="$(remote_digest "$series")"
         if [[ $current == "$latest" ]]; then echo "up to date"; exit 0; fi

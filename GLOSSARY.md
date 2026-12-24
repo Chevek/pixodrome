@@ -24,6 +24,22 @@ _Avoid_: prérequis, système
 Modification qui dépend des usages et que l'utilisateur choisit, qu'elle soit cochée ou non au départ.
 _Avoid_: extra, bonus
 
+**Groupe de choix exclusifs**:
+Modifications dont une seule peut être retenue, comme les pilotes NVIDIA. Le champ `choice` du catalogue nomme le groupe.
+_Avoid_: alternative, variante
+
+**Retenue**:
+Se dit d'une modification présente dans le plan, avec la raison de sa présence. Une modification déjà faite peut être retenue : ses commandes ne sont pas à exécuter.
+_Avoid_: sélectionnée, activée
+
+**Écartée**:
+Se dit d'une modification absente du plan, avec toutes les raisons de son absence. Écarter une modification appliquée ne l'annule pas.
+_Avoid_: exclue, ignorée, désactivée
+
+**Présélectionnée**:
+Se dit d'une modification optionnelle retenue sans que l'utilisateur l'ait demandée : cochée au départ, ou première possible de son groupe de choix exclusifs. Elle s'efface devant un choix explicite incompatible.
+_Avoid_: par défaut, recommandée
+
 **Détection**:
 Constat sur la machine qui rend une modification pertinente : carte graphique, Btrfs, Secure Boot, bureau.
 _Avoid_: scan, condition
@@ -53,19 +69,23 @@ Situation d'une modification sur la machine : à faire, déjà faite, mise à jo
 _Avoid_: statut, résultat
 
 **À faire**:
-État d'une modification dont la vérification a échoué, ou qui n'en a pas.
+État d'une modification dont la vérification a répondu non, ou qui n'en a pas.
 _Avoid_: absente, manquante
 
 **Déjà faite**:
 État d'une modification dont la vérification a réussi : elle reste visible, mais ses commandes ne sont pas à exécuter.
-_Avoid_: installée, appliquée
+_Avoid_: installée
+
+**Appliquée**:
+Se dit d'une modification présente sur la machine, même dans une version ancienne : déjà faite, mise à jour disponible, ou indéterminée parce que seule la recherche d'une mise à jour n'a pas abouti.
+_Avoid_: installée, active
 
 **Mise à jour disponible**:
-État d'une modification déjà appliquée, dont une version plus récente existe. Seule une vérification qui le déclare dans le catalogue peut l'annoncer.
+État d'une modification appliquée, dont une version plus récente existe. Seule une vérification qui le déclare dans le catalogue peut l'annoncer.
 _Avoid_: obsolète, périmée
 
 **Indéterminée**:
-État d'une modification dont la vérification n'a pas pu répondre : root nécessaire, outil absent, durée dépassée, réseau absent. Ce n'est ni « à faire » ni « déjà faite ». Se dit aussi d'une détection sans réponse.
+État d'une modification dont la vérification n'a pas pu répondre : root nécessaire, outil absent, durée dépassée, vérification non exécutée. Ce n'est ni « à faire » ni « déjà faite ». Une modification appliquée l'est aussi quand le réseau, ou une autre cause, empêche de savoir si une mise à jour existe. Se dit aussi d'une détection sans réponse.
 _Avoid_: inconnue, erreur
 
 **Vérification**:

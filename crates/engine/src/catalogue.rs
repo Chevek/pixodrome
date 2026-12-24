@@ -57,7 +57,8 @@ pub struct Modification {
     pub check: Option<String>,
     /// The check reads what only root can read.
     pub check_needs_root: bool,
-    /// The check can also report an available update or a missing network.
+    /// The check can also report an available update, or that it could not look
+    /// for one. The modification is then applied.
     pub check_reports_updates: bool,
     /// Run as root.
     pub commands: String,

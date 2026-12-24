@@ -225,7 +225,7 @@ Would be applied, in this order (3):
    driver, automatic
    On Windows: None
    Why: useful on every machine
-   State: undetermined, the network or the update server cannot be reached
+   State: undetermined, applied, but the network or the update server cannot be reached
    Commands run as root:
        install driver
 

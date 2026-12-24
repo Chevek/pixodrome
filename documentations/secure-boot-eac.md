@@ -65,7 +65,7 @@ Universal Blue publie des modules signés par sa clé, dans des images OCI. Cons
 - La signature de l'image se vérifie avec `cosign.pub`. C'est indispensable : le RPM du module n'est pas signé.
 - `nvidia-driver-selinux` manque dans l'image `open` : il vient de Terra.
 
-Module, pilote et noyau doivent correspondre : `system/pixodrome-nvidia-signed` les installe ensemble et les verrouille avec `dnf versionlock`. Le noyau Fedora n'est donc plus mis à jour par DNF seul : l'application doit lancer `check` régulièrement et proposer `update`.
+Module, pilote et noyau doivent correspondre : `system/pixodrome-nvidia-signed` les installe ensemble et les verrouille avec `dnf versionlock`. Le noyau Fedora n'est donc plus mis à jour par DNF seul : l'application doit lancer `check` régulièrement et proposer `update`. Les deux exigent que le module du noyau noté à l'installation soit toujours signé « ublue kernel » : le fichier d'état survit à un changement de pilote.
 
 NV Guardian (GPL-3.0, KDE, Fedora 45) fait un travail proche. Aucun code n'en a été repris.
 

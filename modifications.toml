@@ -18,9 +18,11 @@
 #              modifie rien ; réussit si la modification est déjà faite
 # check_needs_root  check lit ce que seul root peut lire : l'état est
 #              indéterminé sans root, et check n'est pas lancé
-# check_reports_updates  check rend aussi 10 si une mise à jour est disponible
-#              et 11 si le réseau manque pour le savoir : dans les deux cas,
-#              la modification est faite ; ailleurs, ce sont de simples échecs
+# check_reports_updates  check rend aussi 10 si une mise à jour est disponible,
+#              11 si le réseau manque pour le savoir, 12 si une autre cause en
+#              empêche. Dans les trois cas, la modification est appliquée ; avec
+#              11 et 12, son état est indéterminé. Sans ce champ, ces codes sont
+#              de simples échecs
 # commands     bash -e, exécuté en root : s'arrête à la première erreur ;
 #              TARGET_USER est l'utilisateur de la session
 # user_commands  bash, exécuté dans la session, sans root

@@ -339,9 +339,12 @@ fn undetermined_reason(reason: &UndeterminedReason) -> String {
         }
         UndeterminedReason::TimedOut => "its check took too long".into(),
         UndeterminedReason::NetworkUnavailable => {
-            "the network or the update server cannot be reached".into()
+            "applied, but the network or the update server cannot be reached".into()
         }
-        UndeterminedReason::CheckFailed => "its check could not run".into(),
+        UndeterminedReason::UpdateUnknown => {
+            "applied, but whether an update exists could not be checked".into()
+        }
+        UndeterminedReason::CheckNotRun => "its check could not run".into(),
     }
 }
 

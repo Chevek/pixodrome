@@ -182,7 +182,7 @@ fn a_whole_group_can_be_refused() {
 }
 
 #[test]
-fn an_applied_modification_is_kept_even_without_network() {
+fn an_applied_modification_is_kept_even_if_its_update_is_unknown() {
     let source = catalogue(&[
         ("driver", "optional", "choice = \"g\"\ndefault = true"),
         (
@@ -191,8 +191,15 @@ fn an_applied_modification_is_kept_even_without_network() {
             "choice = \"g\"\ncheck = \"check\"\ncheck_reports_updates = true",
         ),
     ]);
-    // Done, to do, update available, network unavailable.
-    for (code, expected) in [(0, "signed"), (1, "driver"), (10, "signed"), (11, "signed")] {
+    // Done, to do, then update available, not comparable without network or
+    // for another reason.
+    for (code, expected) in [
+        (0, "signed"),
+        (1, "driver"),
+        (10, "signed"),
+        (11, "signed"),
+        (12, "signed"),
+    ] {
         let machine = fedora().command("check", code, "");
         let plan = plan_on(&machine, &source, &[], &[]);
         assert_eq!(retained_ids(&plan), [expected], "{code}");

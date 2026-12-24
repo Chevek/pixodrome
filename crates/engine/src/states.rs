@@ -22,6 +22,7 @@ const WORKERS: usize = 8;
 /// missing packages.
 const UPDATE_AVAILABLE: i32 = 10;
 const NETWORK_UNAVAILABLE: i32 = 11;
+const UPDATE_UNKNOWN: i32 = 12;
 
 /// The situation of a modification on the machine.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -49,8 +50,12 @@ pub enum UndeterminedReason {
     TimedOut,
     /// It is applied, but whether an update exists is unknown.
     NetworkUnavailable,
-    /// The check could not start, or crashed.
-    CheckFailed,
+    /// It is applied, but whether an update exists is unknown for a reason
+    /// other than the network.
+    UpdateUnknown,
+    /// The check could not start, or crashed. A check that fails is an answer:
+    /// the modification is to do.
+    CheckNotRun,
 }
 
 /// The states of the modifications, by identifier.
@@ -116,13 +121,16 @@ fn interpret(result: io::Result<CommandOutput>, reports_updates: bool) -> State 
         Err(error) if error.kind() == ErrorKind::TimedOut => {
             return undetermined(UndeterminedReason::TimedOut);
         }
-        Err(_) => return undetermined(UndeterminedReason::CheckFailed),
+        Err(_) => return undetermined(UndeterminedReason::CheckNotRun),
     };
     match output.code {
         Some(0) => return State::Done,
         Some(UPDATE_AVAILABLE) if reports_updates => return State::UpdateAvailable,
         Some(NETWORK_UNAVAILABLE) if reports_updates => {
             return undetermined(UndeterminedReason::NetworkUnavailable);
+        }
+        Some(UPDATE_UNKNOWN) if reports_updates => {
+            return undetermined(UndeterminedReason::UpdateUnknown);
         }
         _ => {}
     }
@@ -136,6 +144,6 @@ fn interpret(result: io::Result<CommandOutput>, reports_updates: bool) -> State 
         Some(127) => undetermined(UndeterminedReason::MissingTool { tool: None }),
         // From 125: could not be executed, or killed by a signal.
         Some(code) if code < 125 => State::ToDo,
-        _ => undetermined(UndeterminedReason::CheckFailed),
+        _ => undetermined(UndeterminedReason::CheckNotRun),
     }
 }

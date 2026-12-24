@@ -25,6 +25,7 @@ Constaté le 24 décembre 2026 sur Fedora 45 (GNOME, AMD).
 - `dnf`, même pour lire, écrit un journal dans `~/.local/state` : préférer `rpm` dans une vérification.
 - `rpm -q --qf '%{vendor}'` distingue le Mesa de Terra (`Terra`) de celui de Fedora (`Fedora Project`).
 - Illisibles sans root : `/boot/loader/entries`, `/etc/pki/akmods/certs` (d'après le paquet `akmods`), les clés de `sbctl` (mode 0400, d'après sa source 0.18). `/boot`, `mokutil --db` et `mokutil --sb-state` sont lisibles.
+- `skopeo inspect` rend 2 si l'étiquette n'existe pas, et 1 pour tout le reste : seul son message distingue un réseau absent (`dial tcp`, `context deadline exceeded`…) d'un accès refusé (`403 Forbidden`). Version 1.25.1.
 - `skopeo inspect` liste toutes les étiquettes de l'image, 6 à 11 s ; avec `--no-tags`, 1 s.
 
 ## Listes des cartes graphiques

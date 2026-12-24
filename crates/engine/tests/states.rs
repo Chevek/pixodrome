@@ -114,7 +114,7 @@ fn a_missing_tool_is_not_a_no() {
 fn a_check_that_does_not_finish_is_undetermined() {
     for (error, reason) in [
         (ErrorKind::TimedOut, UndeterminedReason::TimedOut),
-        (ErrorKind::PermissionDenied, UndeterminedReason::CheckFailed),
+        (ErrorKind::PermissionDenied, UndeterminedReason::CheckNotRun),
     ] {
         let machine = fedora().failing_command("rpm -q steam", error);
         assert_eq!(state(CHECK, &machine), undetermined(reason));
@@ -124,7 +124,7 @@ fn a_check_that_does_not_finish_is_undetermined() {
         let machine = fedora().command("rpm -q steam", code, "");
         assert_eq!(
             state(CHECK, &machine),
-            undetermined(UndeterminedReason::CheckFailed)
+            undetermined(UndeterminedReason::CheckNotRun)
         );
     }
 }
@@ -137,12 +137,23 @@ fn only_a_check_that_reports_updates_gives_a_meaning_to_its_codes() {
         (1, State::ToDo),
         (10, State::UpdateAvailable),
         (11, undetermined(UndeterminedReason::NetworkUnavailable)),
+        (12, undetermined(UndeterminedReason::UpdateUnknown)),
     ] {
         let machine = fedora().command("rpm -q steam", code, "");
         assert_eq!(state(&reports_updates, &machine), state_with_updates);
     }
+    // The tool that compares the versions is missing, not the modification.
+    let machine = fedora().command(
+        "rpm -q steam",
+        12,
+        "bash: line 40: skopeo: command not found",
+    );
+    assert_eq!(
+        state(&reports_updates, &machine),
+        undetermined(UndeterminedReason::UpdateUnknown)
+    );
     // `rpm -q` returns the number of missing packages.
-    for code in [10, 11] {
+    for code in [10, 11, 12] {
         let machine = fedora().command("rpm -q steam", code, "");
         assert_eq!(state(CHECK, &machine), State::ToDo);
     }
