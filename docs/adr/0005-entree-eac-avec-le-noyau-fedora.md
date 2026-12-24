@@ -2,6 +2,8 @@
 
 EAC v2 exige un noyau signé par une clé reconnue d'Epic : un noyau CachyOS signé localement est refusé. L'utilisateur garde donc CachyOS au quotidien et choisit une entrée séparée, avec le noyau Fedora, pour ces jeux. Epic décrit lui-même cette organisation.
 
+Un crochet `kernel-install` tient l'entrée à jour. Pour NVIDIA, voir l'ADR 0006.
+
 ## Considered Options
 
 - **Signer le noyau CachyOS** : utile pour Secure Boot, sans effet pour EAC v2.

@@ -1,0 +1,52 @@
+#!/usr/bin/bash
+# kernel-install plugin: keep one boot entry for Easy Anti-Cheat v2 pointing at
+# the newest usable Fedora kernel. Also run directly with "refresh".
+#
+# The file name starts with zeros so that GRUB lists the entry last and never
+# picks it by default.
+set -eu
+
+command="${1:-refresh}"
+version="${2:-}"
+[[ $command == add || $command == remove || $command == refresh ]] || exit 0
+
+root="${PIXODROME_ROOT:-}"
+entries="$root/boot/loader/entries"
+target="$entries/00000000000000000000000000000000-pixodrome-eac.conf"
+eac_args="lockdown=integrity iommu.passthrough=0 intel_iommu=on module.sig_enforce=1 sysctl.kernel.kexec_load_disabled=1"
+
+# With an NVIDIA card, only a kernel that has the Universal Blue module is usable.
+usable() {
+    local kernel="$1" module
+    [[ $kernel =~ ^[0-9]+(\.[0-9]+)+-[0-9]+\.fc[0-9]+\.x86_64$ ]] || return 1
+    [[ $command == remove && $kernel == "$version" ]] && return 1
+    [[ -f $root/boot/vmlinuz-$kernel ]] || return 1
+    [[ -e $root/var/lib/pixodrome/nvidia-signed ]] || return 0
+    module="$(find "$root/lib/modules/$kernel/" -name 'nvidia.ko*' -print -quit 2>/dev/null)"
+    [[ -n $module && $(modinfo -F signer "$module") == "ublue kernel" ]]
+}
+
+newest="" source_entry=""
+for entry in "$entries"/*.conf; do
+    [[ -f $entry && $entry != "$target" ]] || continue
+    kernel="$(sed -n 's/^version[[:space:]]\+//p' "$entry")"
+    usable "$kernel" || continue
+    if [[ -z $newest || $(printf '%s\n' "$newest" "$kernel" | sort -V | tail -1) == "$kernel" ]]; then
+        newest="$kernel" source_entry="$entry"
+    fi
+done
+
+if [[ -z $newest ]]; then
+    rm -f "$target"
+    echo "pixodrome: no kernel fits Easy Anti-Cheat v2, boot entry removed" >&2
+    exit 0
+fi
+
+# The new file replaces the old one in a single step.
+new="$(mktemp "$entries/.pixodrome-eac.XXXXXX")"
+trap 'rm -f "$new"' EXIT
+sed -e "s/^title.*/title Fedora (Easy Anti-Cheat) $newest/" \
+    -e "s/^options.*/& $eac_args/" "$source_entry" > "$new"
+chmod 644 "$new"
+mv -f "$new" "$target"
+[[ -n $root ]] || restorecon "$target" 2>/dev/null || true

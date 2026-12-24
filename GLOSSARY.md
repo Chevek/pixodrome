@@ -37,7 +37,7 @@ Clé Secure Boot propre à la machine, enregistrée dans la base « db » du fir
 _Avoid_: MOK, clé akmods
 
 **Clé reconnue**:
-Clé de signature acceptée par Epic pour Easy Anti-Cheat v2, comme celle de Fedora. Une clé personnelle n'en est jamais une.
+Clé de signature acceptée par Epic pour Easy Anti-Cheat v2, comme celles de Fedora et d'Universal Blue. Une clé personnelle n'en est jamais une.
 _Avoid_: clé officielle, clé de confiance
 
 **Entrée EAC**:

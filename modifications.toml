@@ -9,6 +9,9 @@
 # requires     modifications à appliquer avant ; requires_any : au moins une
 # requires_if_secure_boot  si Secure Boot est actif, au moins une de celles-ci
 # conflicts    modifications incompatibles
+# choice       groupe dont une seule modification peut être retenue
+# default_when détections qui rendent ce choix prioritaire dans son groupe
+# on_demand    appliquée seulement si une modification retenue la requiert
 # notice       avertissement affiché avant le choix
 # windows      équivalent dans l'univers Windows
 # check        réussit si la modification est déjà faite
@@ -19,6 +22,8 @@
 #
 # Les textes affichés sont en anglais, langue source des traductions gettext.
 # L'envoi du journal (0x0.st) est une fonction de l'application, pas une modification.
+
+# Les scripts de system/ sont installés dans /usr/libexec/pixodrome.
 
 format = 1
 
@@ -112,7 +117,7 @@ id = "secure-boot-key"
 mode = "auto"
 category = "security"
 when = ["uefi", "secure-boot"]
-when_any = ["gpu-nvidia-current", "gpu-nvidia-580xx", "cpu-x86-64-v2-only", "cpu-x86-64-v3"]
+on_demand = true
 requires = ["terra"]
 conflicts = ["secure-boot-mok"]
 guided = true
@@ -142,7 +147,7 @@ default = false
 category = "security"
 when = ["secure-boot"]
 when_any = ["gpu-nvidia-current", "gpu-nvidia-580xx"]
-conflicts = ["secure-boot-key"]
+conflicts = ["secure-boot-key", "nvidia-signed", "nvidia-signed-580xx", "eac-boot-entry"]
 guided = true
 title = "Secure Boot Key for NVIDIA without Setup Mode (MOK)"
 notice = "Games that use Easy Anti-Cheat v2 refuse to start while this key is enrolled."
@@ -159,12 +164,16 @@ mokutil --import /etc/pki/akmods/certs/public_key.der
 
 [[modification]]
 id = "nvidia-driver"
-mode = "auto"
+mode = "optional"
+default = true
+choice = "nvidia"
 category = "graphics"
 when = ["gpu-nvidia-current"]
 requires = ["terra"]
 requires_if_secure_boot = ["secure-boot-key", "secure-boot-mok"]
-title = "NVIDIA Driver"
+conflicts = ["eac-boot-entry"]
+title = "NVIDIA Driver: Performance"
+notice = "Works with the CachyOS kernel. Games that use Easy Anti-Cheat v2 refuse to start."
 windows = "GeForce driver"
 source = "https://docs.terrapkg.com/usage/installing"
 check = '''
@@ -172,6 +181,7 @@ rpm -q akmod-nvidia nvidia-driver
 '''
 commands = '''
 dnf install -y terra-release-nvidia
+dnf config-manager setopt terra-nvidia.includepkgs=
 dnf install -y akmod-nvidia nvidia-driver nvidia-driver-libs.i686 nvidia-driver-cuda-libs.{x86_64,i686} libva-nvidia-driver libva-utils
 dnf mark user -y akmod-nvidia
 timeout 600 bash -c 'until modinfo -F version nvidia; do sleep 5; done'
@@ -179,12 +189,16 @@ timeout 600 bash -c 'until modinfo -F version nvidia; do sleep 5; done'
 
 [[modification]]
 id = "nvidia-driver-580xx"
-mode = "auto"
+mode = "optional"
+default = true
+choice = "nvidia"
 category = "graphics"
 when = ["gpu-nvidia-580xx"]
 requires = ["terra"]
 requires_if_secure_boot = ["secure-boot-key", "secure-boot-mok"]
-title = "NVIDIA Driver for GTX 800, 900 and 10 Series"
+conflicts = ["eac-boot-entry"]
+title = "NVIDIA Driver for GTX 800, 900 and 10 Series: Performance"
+notice = "Works with the CachyOS kernel. Games that use Easy Anti-Cheat v2 refuse to start."
 windows = "GeForce driver (legacy)"
 source = "https://docs.terrapkg.com/usage/installing"
 check = '''
@@ -192,9 +206,66 @@ rpm -q akmod-nvidia-580xx nvidia-driver-580xx
 '''
 commands = '''
 dnf install -y terra-release-nvidia
+dnf config-manager setopt terra-nvidia.includepkgs=
 dnf install -y akmod-nvidia-580xx nvidia-driver-580xx nvidia-driver-580xx-libs.i686 nvidia-driver-580xx-cuda-libs.{x86_64,i686} libva-nvidia-driver libva-utils
 dnf mark user -y akmod-nvidia-580xx
 timeout 600 bash -c 'until modinfo -F version nvidia; do sleep 5; done'
+'''
+
+# Deux choix pour NVIDIA : voir docs/adr/0006. Le pilote signé vient d'Universal
+# Blue, dont la clé est reconnue par Epic ; il inclut CUDA.
+[[modification]]
+id = "nvidia-signed"
+mode = "optional"
+default = false
+default_when = ["secure-boot"]
+choice = "nvidia"
+category = "graphics"
+when = ["gpu-nvidia-current", "uefi"]
+when_none = ["unknown-mok"]
+requires = ["terra"]
+conflicts = ["secure-boot-mok", "kernel-cachyos-gcc", "kernel-cachyos-lts"]
+guided = true
+title = "NVIDIA Driver: Protected Games"
+notice = "Works with Easy Anti-Cheat v2. Keeps the Fedora kernel; kernel and driver updates arrive together, a little later. Downloads about 800 MB."
+windows = "GeForce driver"
+source = "https://github.com/ublue-os/akmods"
+check = '''
+/usr/libexec/pixodrome/pixodrome-nvidia-signed check
+'''
+# Le mot de passe choisi pour la clé est redemandé au redémarrage (écran MOK).
+commands = '''
+dnf install -y skopeo mokutil terra-release-nvidia
+dnf config-manager setopt terra-nvidia.includepkgs=nvidia-driver-selinux
+/usr/libexec/pixodrome/pixodrome-nvidia-signed install open
+mokutil --test-key /usr/share/pixodrome/keys/ublue-secure-boot.der | grep -q 'already enrolled' || mokutil --import /usr/share/pixodrome/keys/ublue-secure-boot.der
+'''
+
+[[modification]]
+id = "nvidia-signed-580xx"
+mode = "optional"
+default = false
+default_when = ["secure-boot"]
+choice = "nvidia"
+category = "graphics"
+when = ["gpu-nvidia-580xx", "uefi"]
+when_none = ["unknown-mok"]
+requires = ["terra"]
+conflicts = ["secure-boot-mok", "kernel-cachyos-gcc", "kernel-cachyos-lts"]
+guided = true
+title = "NVIDIA Driver for GTX 900 and 10 Series: Protected Games"
+notice = "Works with Easy Anti-Cheat v2. Keeps the Fedora kernel; kernel and driver updates arrive together, a little later. Downloads about 800 MB."
+windows = "GeForce driver (legacy)"
+source = "https://github.com/ublue-os/akmods"
+check = '''
+/usr/libexec/pixodrome/pixodrome-nvidia-signed check
+'''
+# Le mot de passe choisi pour la clé est redemandé au redémarrage (écran MOK).
+commands = '''
+dnf install -y skopeo mokutil terra-release-nvidia
+dnf config-manager setopt terra-nvidia.includepkgs=nvidia-driver-selinux
+/usr/libexec/pixodrome/pixodrome-nvidia-signed install lts
+mokutil --test-key /usr/share/pixodrome/keys/ublue-secure-boot.der | grep -q 'already enrolled' || mokutil --import /usr/share/pixodrome/keys/ublue-secure-boot.der
 '''
 
 [[modification]]
@@ -341,6 +412,7 @@ category = "kernel"
 when = ["cpu-x86-64-v3"]
 when_any = ["gpu-nvidia-current", "gpu-nvidia-580xx"]
 when_none = ["secure-boot"]
+conflicts = ["nvidia-signed", "nvidia-signed-580xx"]
 title = "CachyOS Kernel (BORE)"
 windows = "No equivalent: a kernel tuned for responsiveness"
 source = "https://github.com/CachyOS/copr-linux-cachyos"
@@ -361,6 +433,7 @@ category = "kernel"
 when = ["cpu-x86-64-v2-only"]
 when_none = ["nvidia-with-secure-boot"]
 requires_if_secure_boot = ["secure-boot-key"]
+conflicts = ["nvidia-signed", "nvidia-signed-580xx"]
 title = "CachyOS LTS Kernel for Older Processors (BORE)"
 windows = "No equivalent: a kernel tuned for responsiveness"
 source = "https://github.com/CachyOS/copr-linux-cachyos"
@@ -389,17 +462,7 @@ test -x /etc/kernel/install.d/96-pixodrome-sign.install && for k in /boot/vmlinu
 '''
 commands = '''
 dnf install -y sbsigntools
-cat > /etc/kernel/install.d/96-pixodrome-sign.install <<'EOF'
-#!/usr/bin/bash
-# Signs CachyOS kernels only, never the Fedora kernel.
-[[ $1 == add && $2 == *cachyos* ]] || exit 0
-kernel="/boot/vmlinuz-$2"
-[[ -f $kernel ]] || exit 0
-keys=/var/lib/sbctl/keys/db
-sbverify --cert "$keys/db.pem" "$kernel" >/dev/null 2>&1 && exit 0
-sbsign --key "$keys/db.key" --cert "$keys/db.pem" --output "$kernel" "$kernel"
-EOF
-chmod 755 /etc/kernel/install.d/96-pixodrome-sign.install
+install -m 755 /usr/libexec/pixodrome/96-pixodrome-sign.install /etc/kernel/install.d/
 for k in /boot/vmlinuz-*cachyos*; do /etc/kernel/install.d/96-pixodrome-sign.install add "${k#/boot/vmlinuz-}"; done
 '''
 
@@ -497,26 +560,27 @@ dnf install -y cachyos-ksm-settings
 # ──────────────────────── Easy Anti-Cheat v2 ──────────────────────
 #
 # Entrée de démarrage séparée avec le noyau Fedora, signé par une clé reconnue
-# d'Epic. Pas de paramètre lsm= : Fedora active déjà BPF, et la liste de
-# CachyOS désactiverait SELinux. NVIDIA est exclu : ses modules compilés
-# localement ne sont pas acceptés par Epic.
+# d'Epic. Un crochet la met à jour à chaque ajout ou retrait de noyau.
+# Pas de paramètre lsm= : Fedora active déjà BPF, et la liste de CachyOS
+# désactiverait SELinux.
 [[modification]]
 id = "eac-boot-entry"
 mode = "optional"
 default = true
 category = "security"
 when = ["uefi", "tpm2", "iommu"]
-when_none = ["gpu-nvidia-current", "gpu-nvidia-580xx", "unknown-mok"]
+when_none = ["unknown-mok"]
+conflicts = ["secure-boot-mok", "nvidia-driver", "nvidia-driver-580xx"]
 title = "Boot Entry for Easy Anti-Cheat v2"
 notice = "Choose this entry at startup to play. Secure Boot must be enabled in the firmware."
 windows = "Secure Boot and TPM 2.0 requirement of protected games"
 source = "https://onlineservices.epicgames.com/news/introducing-easy-anti-cheat-linux-v2"
 check = '''
-grubby --info=ALL | grep -q 'Fedora (Easy Anti-Cheat)'
+test -x /etc/kernel/install.d/97-pixodrome-eac.install && test -f /boot/loader/entries/00000000000000000000000000000000-pixodrome-eac.conf
 '''
 commands = '''
-kernel="$(ls /boot/vmlinuz-* | grep -vE 'cachy|rescue' | sort -V | tail -1)"
-grubby --add-kernel="$kernel" --initrd="/boot/initramfs-${kernel#/boot/vmlinuz-}.img" --title='Fedora (Easy Anti-Cheat)' --copy-default --args='lockdown=integrity iommu.passthrough=0 intel_iommu=on module.sig_enforce=1 sysctl.kernel.kexec_load_disabled=1'
+install -m 755 /usr/libexec/pixodrome/97-pixodrome-eac.install /etc/kernel/install.d/
+/etc/kernel/install.d/97-pixodrome-eac.install refresh
 '''
 
 # ─────────────────────────────── Jeu ──────────────────────────────

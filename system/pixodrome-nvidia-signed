@@ -1,0 +1,103 @@
+#!/usr/bin/bash
+# Install the NVIDIA driver whose modules are signed by Universal Blue, with the
+# exact Fedora kernel they were built for.
+#
+#   pixodrome-nvidia-signed install open|lts   open: GTX 16 and newer, lts: GTX 900 and 10
+#   pixodrome-nvidia-signed check              exit 0: up to date, 10: update available
+#   pixodrome-nvidia-signed update
+set -euo pipefail
+
+share="${PIXODROME_SHARE:-/usr/share/pixodrome}"
+state=/var/lib/pixodrome/nvidia-signed
+kernel_packages=(kernel kernel-core kernel-modules kernel-modules-core kernel-modules-extra)
+registry=ghcr.io/ublue-os
+work=""
+locked=()
+
+die() { echo "pixodrome-nvidia-signed: $*" >&2; exit 1; }
+
+image() {
+    case "$1" in
+        open) echo "$registry/akmods-nvidia-open:main-$(rpm -E %fedora)" ;;
+        lts) echo "$registry/akmods-nvidia-lts:main-$(rpm -E %fedora)" ;;
+        *) die "unknown driver series: $1" ;;
+    esac
+}
+
+remote_digest() { skopeo inspect --format '{{.Digest}}' "docker://$(image "$1")"; }
+
+# Refuse any image that is not signed with the Universal Blue key.
+download() {
+    local series="$1" layer
+    mkdir -p "$work/registries.d" "$work/rpms"
+    printf 'docker:\n  %s:\n    use-sigstore-attachments: true\n' "$registry" > "$work/registries.d/ublue.yaml"
+    cat > "$work/policy.json" <<EOF
+{"default": [{"type": "reject"}],
+ "transports": {"docker": {"$registry": [{"type": "sigstoreSigned",
+   "keyPath": "$share/keys/ublue-cosign.pub",
+   "signedIdentity": {"type": "matchRepository"}}]}}}
+EOF
+    skopeo --policy "$work/policy.json" --registries.d "$work/registries.d" \
+        copy --quiet "docker://$registry/$(basename "$(image "$series")" | cut -d: -f1)@$2" "dir:$work/image"
+    while read -r layer; do
+        tar -xf "$work/image/${layer#sha256:}" -C "$work/rpms"
+    done < <(python3 -I -c 'import json,sys; [print(l["digest"]) for l in json.load(open(sys.argv[1]))["layers"]]' "$work/image/manifest.json")
+}
+
+unlock() { dnf versionlock delete "${kernel_packages[@]}" 'nvidia-*' 'kmod-nvidia*' >/dev/null 2>&1 || true; }
+
+lock() { [[ ${#locked[@]} -eq 0 ]] || dnf versionlock add "${locked[@]}"; }
+
+cleanup() {
+    lock || echo "pixodrome-nvidia-signed: could not lock the kernel version" >&2
+    [[ -z $work ]] || rm -rf "$work"
+}
+
+deploy() {
+    local series="$1" digest="$2" kernel name
+    work="$(mktemp -d /var/tmp/pixodrome-nvidia.XXXXXX)"
+    trap cleanup EXIT
+    download "$series" "$digest"
+    # shellcheck disable=SC1091
+    kernel="$(. "$work/rpms/rpms/kmods/nvidia-vars" && echo "$KERNEL_VERSION")"
+    [[ -n $kernel ]] || die "the image does not name its kernel"
+
+    mapfile -t locked < <(rpm -q "${kernel_packages[@]}" 2>/dev/null | grep -v ' ' || true)
+    unlock
+    # Prefer the kernel from the Fedora repositories, use the one in the image
+    # when Fedora has already replaced it.
+    local kernels=()
+    for name in "${kernel_packages[@]}"; do kernels+=("$name-$kernel"); done
+    dnf install -y "${kernels[@]}" || {
+        kernels=("${kernels[@]/#/$work/rpms/kernel-rpms/}")
+        dnf install -y "${kernels[@]/%/.rpm}"
+    }
+    # A locally built module would take the place of the signed one.
+    for name in akmod-nvidia akmod-nvidia-580xx; do
+        if rpm -q "$name" >/dev/null; then dnf remove -y --no-autoremove "$name"; fi
+    done
+    dnf install -y --allowerasing "$work"/rpms/rpms/kmods/kmod-nvidia-*.rpm "$work"/rpms/rpms/nvidia/*.rpm
+
+    [[ $(modinfo -k "$kernel" -F signer nvidia) == "ublue kernel" ]] || die "the installed module is not signed by Universal Blue"
+    mapfile -t locked < <(rpm -q "${kernel_packages[@]}" | grep -F "$kernel"; rpm -qa 'nvidia-*' 'kmod-nvidia*')
+    mkdir -p "$(dirname "$state")"
+    printf 'series=%s\ndigest=%s\nkernel=%s\n' "$series" "$digest" "$kernel" > "$state"
+    grubby --set-default="/boot/vmlinuz-$kernel"
+    if [[ -x /etc/kernel/install.d/97-pixodrome-eac.install ]]; then /etc/kernel/install.d/97-pixodrome-eac.install refresh; fi
+}
+
+case "${1:-}" in
+    install)
+        deploy "${2:?open or lts}" "$(remote_digest "$2")"
+        ;;
+    check | update)
+        [[ -f $state ]] || die "the signed driver is not installed"
+        # shellcheck disable=SC1090
+        . "$state"
+        current="$digest" latest="$(remote_digest "$series")"
+        if [[ $current == "$latest" ]]; then echo "up to date"; exit 0; fi
+        [[ $1 == update ]] || { echo "update available"; exit 10; }
+        deploy "$series" "$latest"
+        ;;
+    *) die "usage: install open|lts, check, update" ;;
+esac

@@ -7,7 +7,7 @@ Application qui prépare Fedora pour le jeu, le multimédia et la création de c
 - Pour Rust, lis la source dans `~/.cargo/registry/src` ou lance `cargo doc` ; vérifie la version dans `Cargo.lock`.
 - Versions épinglées : `Cargo.lock` est versionné, et les commandes cargo utilisent `--locked`.
 - Oracles avant de conclure : `cargo fmt --check`, `cargo check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`.
-- `modifications.toml` est la seule source des commandes système. Vérifie chaque paquet avec `dnf repoquery` sur Fedora 44 et 45 avant de l'ajouter.
+- `modifications.toml` est la seule source des commandes système ; les scripts trop longs pour lui sont dans `system/`, testés par `tests/*.sh` et `shellcheck`. Vérifie chaque paquet avec `dnf repoquery` sur Fedora 44 et 45 avant de l'ajouter.
 - Une commande n'est notée « vérifiée » dans `documentations/` qu'après exécution réelle, avec sa date et sa version de Fedora.
 
 ## Documentation, à lire selon la tâche

@@ -1,6 +1,6 @@
 # Noyau, Secure Boot et Easy Anti-Cheat v2
 
-État au 24/12/2026. Rien ici n'a encore été exécuté par le projet.
+État au 24/12/2026. « Constaté » : vérifié sur les fichiers ou par simulation. Aucun démarrage ni jeu n'a encore été essayé par le projet.
 
 ## Ce qui démarre, ce qui joue
 
@@ -9,7 +9,8 @@
 | Fedora | Signé d'origine | Oui, par l'entrée EAC |
 | CachyOS, signé avec la clé personnelle | Oui | Non |
 | CachyOS, non signé | Non | Non |
-| Fedora + module NVIDIA compilé localement | Oui | Non |
+| Fedora + module NVIDIA compilé localement (RPM Fusion, Terra) | Oui | Non |
+| Fedora + module NVIDIA signé par Universal Blue | Oui, avec sa clé en MOK | Oui, selon des utilisateurs |
 
 ## Exigences d'EAC v2
 
@@ -25,7 +26,25 @@ Le noyau CachyOS du COPR refuse un module signé par une clé de la base « db �
 
 ## NVIDIA et EAC v2
 
-Il faut des modules signés par une clé reconnue. Piste : le noyau de l'Open Gaming Collective, utilisé par Universal Blue, publié en images OCI et non en dépôt DNF.
+RPM Fusion et Terra livrent un `akmod`, compilé et signé sur la machine : la clé est inconnue d'Epic. Le paquet `kmod-nvidia` de RPM Fusion est vide. Son mainteneur ne souhaite pas fournir de modules signés.
+
+Universal Blue publie des modules signés par sa clé, dans des images OCI. Constaté sur les images `main-45` du 24/12/2026 :
+
+- `akmods-nvidia-open` : pilote 620.85.02 (GTX 16 et plus) ; `akmods-nvidia-lts` : 580.196.11 (GTX 900 et 10).
+- Chacune contient le module, le pilote complet et le noyau Fedora correspondant (7.3.10-300.fc45).
+- Tous les modules sont signés « ublue kernel », avec le numéro de série du certificat `KSIGN_20240711`.
+- La signature de l'image se vérifie avec `cosign.pub`. C'est indispensable : le RPM du module n'est pas signé.
+- `nvidia-driver-selinux` manque dans l'image `open` : il vient de Terra.
+
+Module, pilote et noyau doivent correspondre : `system/pixodrome-nvidia-signed` les installe ensemble et les verrouille avec `dnf versionlock`. Le noyau Fedora n'est donc plus mis à jour par DNF seul : l'application doit lancer `check` régulièrement et proposer `update`.
+
+NV Guardian (GPL-3.0, KDE, Fedora 45) fait un travail proche. Aucun code n'en a été repris.
+
+## L'entrée EAC suit le noyau
+
+`system/97-pixodrome-eac.install` s'exécute à chaque ajout ou retrait de noyau et fait pointer l'entrée vers le noyau Fedora le plus récent. Avec le pilote signé, il n'accepte qu'un noyau qui possède le module d'Universal Blue. `tests/eac-entry.sh` le vérifie dans une fausse racine. Le nom de fichier commence par des zéros pour que GRUB place l'entrée en dernier et ne la choisisse pas par défaut.
+
+Ne pas utiliser `grubby --remove-kernel` pour cette entrée : il retire toutes les entrées du même noyau.
 
 ## LTO ou GCC
 
@@ -33,7 +52,9 @@ Les deux recettes du COPR ne diffèrent que par l'option LTO. Phoronix (Linux 6.
 
 ## À tester
 
-- L'entrée EAC dans un vrai jeu, et sa mise à jour quand le noyau Fedora change (aujourd'hui, il faut la recréer).
+- L'entrée EAC dans un vrai jeu, puis après une vraie mise à jour du noyau.
+- Le pilote signé sur de vraies cartes, en 620 et en 580.
+- Le verrouillage du noyau, y compris après un échec d'installation.
 - L'enrôlement en Setup Mode sur plusieurs firmwares. Le wiki CachyOS signale des échecs avec `--firmware-builtin` sur des cartes ASUS et Gigabyte.
 - L'ordre des crochets `kernel-install` : la signature doit suivre la copie du noyau dans `/boot`.
 
@@ -42,4 +63,6 @@ Les deux recettes du COPR ne diffèrent que par l'option LTO. Phoronix (Linux 6.
 - https://onlineservices.epicgames.com/news/introducing-easy-anti-cheat-linux-v2
 - https://github.com/CachyOS/copr-linux-cachyos et son ticket 101
 - https://wiki.cachyos.org/configuration/easy_anti_cheat/
+- https://github.com/ublue-os/akmods
+- https://discussion.fedoraproject.org/t/204992
 - https://www.phoronix.com/review/linux-kernel-llvm-clang-lto
