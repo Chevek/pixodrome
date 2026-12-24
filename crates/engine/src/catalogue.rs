@@ -29,6 +29,9 @@ pub struct Leftover {
     /// The group of exclusive choices whose place it takes: as long as it is
     /// there, none of the group is retained unless the user adds it.
     pub choice: Option<String>,
+    /// Modifications that cannot be applied with it: as long as it is there,
+    /// they are only retained if the user asks for them.
+    pub conflicts: Vec<String>,
     /// Succeeds if it is present; changes nothing.
     pub check: String,
 }
@@ -352,6 +355,7 @@ fn read_leftover(index: usize, table: Table, violations: &mut Vec<Violation>) ->
         title: fields.required("title").unwrap_or_default(),
         explanation: fields.required("explanation").unwrap_or_default(),
         choice: fields.optional("choice"),
+        conflicts: fields.list("conflicts"),
         check: fields.required("check").unwrap_or_default(),
     };
     fields.finish();
@@ -359,26 +363,32 @@ fn read_leftover(index: usize, table: Table, violations: &mut Vec<Violation>) ->
 }
 
 /// Checks that no identifier of a leftover is already used, and that its group
-/// exists.
+/// and the modifications it names exist.
 fn check_leftovers(
     leftovers: &[Leftover],
     modifications: &[Modification],
     violations: &mut Vec<Violation>,
 ) {
-    for (index, Leftover { id, choice, .. }) in leftovers.iter().enumerate() {
-        let is_group = |choice| {
-            modifications
-                .iter()
-                .any(|m| m.choice.as_ref() == Some(choice))
+    for (index, leftover) in leftovers.iter().enumerate() {
+        let id = &leftover.id;
+        let mut check_reference = |field: &str, named: &String, exists: bool| {
+            if !exists {
+                violations.push(Violation {
+                    place: Place::Leftover(id.clone()),
+                    rule: Rule::UnknownReference {
+                        field: field.into(),
+                        id: named.clone(),
+                    },
+                });
+            }
         };
-        if let Some(choice) = choice.as_ref().filter(|choice| !is_group(*choice)) {
-            violations.push(Violation {
-                place: Place::Leftover(id.clone()),
-                rule: Rule::UnknownReference {
-                    field: "choice".into(),
-                    id: choice.clone(),
-                },
-            });
+        if let Some(choice) = &leftover.choice {
+            let mut groups = modifications.iter().filter_map(|m| m.choice.as_ref());
+            check_reference("choice", choice, groups.any(|group| group == choice));
+        }
+        for named in &leftover.conflicts {
+            let exists = modifications.iter().any(|other| other.id == *named);
+            check_reference("conflicts", named, exists);
         }
         let used = modifications.iter().any(|other| other.id == *id)
             || leftovers[..index].iter().any(|other| other.id == *id);

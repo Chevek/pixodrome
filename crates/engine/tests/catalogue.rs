@@ -338,6 +338,21 @@ fn refuses_a_leftover_in_a_group_that_does_not_exist() {
 }
 
 #[test]
+fn refuses_a_leftover_that_conflicts_with_nothing_known() {
+    let fields = "id = \"foreign\"\ntitle = \"\"\nexplanation = \"\"\ncheck = \"\"";
+    let source = |ids: &str| with_leftovers(&[&format!("{fields}\nconflicts = [{ids}]")]);
+    assert_eq!(violations(&source("\"steam\"")), []);
+    let rule = Rule::UnknownReference {
+        field: "conflicts".into(),
+        id: "entry".into(),
+    };
+    assert_eq!(
+        violations(&source("\"steam\", \"entry\"")),
+        [leftover("foreign", rule)]
+    );
+}
+
+#[test]
 fn an_entry_without_identifier_is_not_a_duplicate() {
     let source = with_leftovers(&["title = \"\"\nexplanation = \"\"\ncheck = \"\""])
         .replace("id = \"steam\"\n", "");

@@ -69,6 +69,15 @@ pub enum Warning {
     /// It is applied, in a group of exclusive choices, but the plan cannot
     /// retain it. It stays on the system, and only the user can replace it.
     AppliedKept { id: String },
+    /// This leftover is there and cannot be with these modifications, retained
+    /// because the user asked for them. It stays on the system.
+    LeftoverIncompatible { leftover: String, with: Vec<String> },
+    /// It is applied and cannot be with these leftovers, so the plan does not
+    /// retain it. All of them stay on the system.
+    AppliedIncompatibleLeftover {
+        applied: String,
+        leftovers: Vec<String>,
+    },
     /// The user refused it, but it is applied. It stays on the system too.
     AppliedRefused { id: String },
 }
@@ -179,6 +188,11 @@ pub enum ExcludedReason {
     /// These retained modifications cannot be with it.
     Incompatible {
         with: Vec<String>,
+    },
+    /// These leftovers cannot be with it, and are there, or perhaps there if
+    /// their check gave no answer. It is only retained if the user asks for it.
+    LeftoverIncompatible {
+        leftovers: Vec<String>,
     },
     /// These prerequisites are not retained, and would not come with it.
     MissingPrerequisites {

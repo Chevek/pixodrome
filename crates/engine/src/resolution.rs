@@ -284,7 +284,10 @@ impl<'a, 'i> Resolution<'a, 'i> {
         modification: &'a Modification,
         refused: &[String],
     ) -> Option<Selection<'a>> {
-        if !suits(modification, self.analysis) || refused.contains(&modification.id) {
+        if !suits(modification, self.analysis)
+            || refused.contains(&modification.id)
+            || self.leftovers_against(modification).next().is_some()
+        {
             return None;
         }
         let select_prerequisite = |selection: &Selection<'a>, id: &String| {
@@ -335,6 +338,20 @@ impl<'a, 'i> Resolution<'a, 'i> {
         })
     }
 
+    /// The leftovers that cannot be with this modification. As above, one whose
+    /// presence is undetermined counts.
+    fn leftovers_against(&self, modification: &Modification) -> impl Iterator<Item = &'a Leftover> {
+        let leftovers = self.catalogue.leftovers.iter();
+        leftovers.filter(|leftover| {
+            leftover.conflicts.contains(&modification.id)
+                && !matches!(self.analysis.presence(leftover), Presence::Absent)
+        })
+    }
+
+    fn is_found(&self, leftover: &Leftover) -> bool {
+        matches!(self.analysis.presence(leftover), Presence::Found)
+    }
+
     /// The modifications that the user could add in place of a leftover, in the
     /// order of the catalogue.
     pub(crate) fn replacements(&self, leftover: &Leftover) -> Vec<String> {
@@ -358,6 +375,14 @@ impl<'a, 'i> Resolution<'a, 'i> {
         if self.leaves_nvidia_free(selection) {
             warnings.push(Warning::NvidiaFreeDriver);
         }
+        for leftover in &self.catalogue.leftovers {
+            let mut with = leftover.conflicts.clone();
+            with.retain(|id| selection.contains(id));
+            if !with.is_empty() && self.is_found(leftover) {
+                let leftover = leftover.id.clone();
+                warnings.push(Warning::LeftoverIncompatible { leftover, with });
+            }
+        }
         let modifications = self.catalogue.modifications.iter();
         for left_out in modifications
             .filter(|m| !selection.contains(&m.id) && is_applied(&self.analysis.state(m)))
@@ -371,6 +396,13 @@ impl<'a, 'i> Resolution<'a, 'i> {
             } else if !refused && left_out.choice.is_some() && self.is_in_place(left_out) {
                 warnings.push(Warning::AppliedKept { id: id.clone() });
             }
+            let leftovers = self.leftovers_against(left_out);
+            let leftovers = leftovers.filter(|leftover| self.is_found(leftover));
+            let leftovers: Vec<_> = leftovers.map(|leftover| leftover.id.clone()).collect();
+            if !leftovers.is_empty() {
+                let applied = id.clone();
+                warnings.push(Warning::AppliedIncompatibleLeftover { applied, leftovers });
+            }
             if refused {
                 warnings.push(Warning::AppliedRefused { id: id.clone() });
             }
@@ -383,7 +415,7 @@ impl<'a, 'i> Resolution<'a, 'i> {
         let drivers = modifications.filter(|m| m.choice.as_deref() == Some(NVIDIA_DRIVERS));
         let drivers = Vec::from_iter(drivers);
         let leftover = self.leftover_in(NVIDIA_DRIVERS);
-        if leftover.is_some_and(|l| matches!(self.analysis.presence(l), Presence::Found)) {
+        if leftover.is_some_and(|leftover| self.is_found(leftover)) {
             return false;
         }
         drivers.iter().any(|m| suits(m, self.analysis))
@@ -447,6 +479,12 @@ impl<'a, 'i> Resolution<'a, 'i> {
             reasons.push(ExcludedReason::Incompatible {
                 with: incompatible.iter().map(|m| m.id.clone()).collect(),
             });
+        }
+        // An addition is not kept out by a leftover.
+        let leftovers = self.leftovers_against(modification).filter(|_| !added);
+        let leftovers: Vec<_> = leftovers.map(|leftover| leftover.id.clone()).collect();
+        if !leftovers.is_empty() {
+            reasons.push(ExcludedReason::LeftoverIncompatible { leftovers });
         }
         let available = |id: &str| self.is_available(id, selection, on_request);
         reasons.extend(self.unmet_prerequisites(modification, &available));
@@ -529,6 +567,7 @@ impl<'a, 'i> Resolution<'a, 'i> {
             (automatic || on_request)
                 && !self.choices.refused.contains(&prerequisite.id)
                 && !selection.has_rival_of(prerequisite)
+                && (on_request || self.leftovers_against(prerequisite).next().is_none())
                 && self
                     .unmet_prerequisites(prerequisite, &|id| {
                         self.is_available(id, selection, on_request)

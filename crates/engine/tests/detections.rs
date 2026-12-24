@@ -341,10 +341,13 @@ fn a_machine_without_uefi_has_neither_secure_boot_nor_enrolled_keys() {
 const CATALOGUE: &str = include_str!("../../../modifications.toml");
 
 /// Why the real catalogue excludes the modification, or `None` if it is
-/// retained.
-fn why_not(machine: &FakeMachine, id: &str) -> Option<ExcludedReason> {
+/// retained. Nothing is applied and there is no leftover.
+fn why_not(machine: FakeMachine, id: &str) -> Option<ExcludedReason> {
+    let machine = machine.other_commands(1);
     let catalogue = load_catalogue(CATALOGUE).unwrap();
-    let plan = compute_plan(&catalogue, &analyse(machine).unwrap(), &Choices::default()).unwrap();
+    let mut analysis = analyse(&machine).unwrap();
+    analysis.check_states(&machine, &catalogue);
+    let plan = compute_plan(&catalogue, &analysis, &Choices::default()).unwrap();
     let excluded = plan.excluded.iter().find(|e| e.modification.id == id);
     let retained = plan.retained.iter().any(|r| r.modification.id == id);
     assert!(retained != excluded.is_some(), "{id}");
@@ -360,7 +363,7 @@ fn says_what_the_eac_entry_lacks() {
             .file("/sys/class/tpm/tpm0/tpm_version_major", "2\n")
             .dir("/sys/class/iommu", &["ivhd0"])
     };
-    let why_not = |machine: FakeMachine| why_not(&machine, "eac-boot-entry");
+    let why_not = |machine: FakeMachine| why_not(machine, "eac-boot-entry");
     let lacking = |detections: &[Detection]| {
         let detections = detections.into();
         Some(ExcludedReason::NotDetected { detections })
@@ -392,7 +395,6 @@ fn says_what_the_eac_entry_lacks() {
 
 #[test]
 fn an_old_processor_receives_no_cachyos_kernel() {
-    let machine = with_processor(V1_FLAGS);
     for (id, level) in [
         ("kernel-cachyos-lto", Detection::CpuV3),
         ("kernel-cachyos-gcc", Detection::CpuV3),
@@ -400,7 +402,7 @@ fn an_old_processor_receives_no_cachyos_kernel() {
     ] {
         let detections = vec![level];
         assert_eq!(
-            why_not(&machine, id),
+            why_not(with_processor(V1_FLAGS), id),
             Some(ExcludedReason::NotDetected { detections })
         );
     }

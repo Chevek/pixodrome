@@ -703,4 +703,59 @@ Add --commands to see the exact commands.
     ] {
         assert!(excluded.contains(&format!("   {line}\n")), "{line}\n{plan}");
     }
+    // This machine has neither TPM 2.0 nor IOMMU: the leftover comes second.
+    let (_, entry) = excluded.split_once("   eac-boot-entry, ").unwrap();
+    let (entry, _) = entry.split_once("\n\n").unwrap();
+    let line = "Also: incompatible with what is left in place, found or undetermined: \
+                nvidia-rpmfusion";
+    assert!(entry.contains(line), "{entry}");
+}
+
+/// An entry that cannot be with a leftover, and the answers of their checks.
+fn entry_next_to_a_leftover(entry: i32) -> FakeMachine {
+    let catalogue = r#"
+format = 1
+
+[[modification]]
+id = "entry"
+mode = "auto"
+title = ""
+windows = ""
+check = "test -e entry"
+commands = ""
+
+[[leftover]]
+id = "foreign"
+title = ""
+explanation = ""
+conflicts = ["entry"]
+check = "rpm -q foreign"
+"#;
+    FakeMachine::fedora("45", "GNOME")
+        .file(INSTALLED, catalogue)
+        .command("test -e entry", entry, "")
+        .command("rpm -q foreign", 0, "")
+}
+
+#[test]
+fn warns_of_what_is_incompatible_with_a_leftover() {
+    for (arguments, entry, warning) in [
+        (
+            &["plan", "--add", "entry"][..],
+            1,
+            "Warning: the leftover foreign is on this machine and incompatible with entry, \
+             retained below. It stays on the system.",
+        ),
+        (
+            &["plan"],
+            0,
+            "Warning: entry is already applied and incompatible with what is left in place: \
+             foreign. Pixodrome cannot undo a modification yet: it stays on the system.",
+        ),
+    ] {
+        let (exit, output, _) = command(arguments, &entry_next_to_a_leftover(entry));
+        assert_eq!(exit, Exit::Success);
+        assert!(output.contains(warning), "{output}");
+        assert_eq!(output.matches("Warning").count(), 1, "{output}");
+    }
 }

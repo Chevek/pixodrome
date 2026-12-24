@@ -298,8 +298,9 @@ fn leftover(planned: &PlannedLeftover) -> Value {
         title,
         explanation,
         check,
-        // The reason names the modifications of the group.
+        // The reasons and the warnings name the modifications concerned.
         choice: _,
+        conflicts: _,
     } = leftover;
     let (outcome, reason) = match outcome {
         LeftoverOutcome::LeftInPlace(reason) => (
@@ -338,6 +339,14 @@ fn warning(warning: &Warning) -> Value {
             json!({ "code": "applied-incompatible", "applied": applied, "with": with })
         }
         Warning::AppliedKept { id } => json!({ "code": "applied-kept", "id": id }),
+        Warning::LeftoverIncompatible { leftover, with } => {
+            json!({ "code": "leftover-incompatible", "leftover": leftover, "with": with })
+        }
+        Warning::AppliedIncompatibleLeftover { applied, leftovers } => json!({
+            "code": "applied-incompatible-leftover",
+            "applied": applied,
+            "leftovers": leftovers,
+        }),
         Warning::AppliedRefused { id } => json!({ "code": "applied-refused", "id": id }),
     }
 }
@@ -401,6 +410,9 @@ fn excluded_reason(reason: &ExcludedReason) -> Value {
             json!({ "code": "leftover-in-place", "leftover": leftover })
         }
         ExcludedReason::Incompatible { with } => json!({ "code": "incompatible", "with": with }),
+        ExcludedReason::LeftoverIncompatible { leftovers } => {
+            json!({ "code": "leftover-incompatible", "leftovers": leftovers })
+        }
         ExcludedReason::MissingPrerequisites { missing } => {
             json!({ "code": "missing-prerequisites", "missing": missing })
         }

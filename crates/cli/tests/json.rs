@@ -649,6 +649,54 @@ check = "rpm -q foreign"
 }
 
 #[test]
+fn gives_what_is_incompatible_with_a_leftover() {
+    let catalogue = r#"
+format = 1
+
+[[modification]]
+id = "entry"
+mode = "auto"
+title = ""
+windows = ""
+check = "test -e entry"
+commands = ""
+
+[[leftover]]
+id = "foreign"
+title = ""
+explanation = ""
+conflicts = ["entry"]
+check = "rpm -q foreign"
+"#;
+    let plan = |arguments: &[&str], entry| {
+        let machine = FakeMachine::fedora("45", "GNOME")
+            .file(INSTALLED, catalogue)
+            .command("test -e entry", entry, "")
+            .command("rpm -q foreign", 0, "");
+        plan_json(arguments, &machine).1
+    };
+    let applied = plan(&[], 0);
+    assert_eq!(
+        applied["excluded"][0]["reason"],
+        json!({ "code": "leftover-incompatible", "leftovers": ["foreign"] })
+    );
+    assert_eq!(
+        applied["warnings"],
+        json!([{
+            "code": "applied-incompatible-leftover",
+            "applied": "entry",
+            "leftovers": ["foreign"],
+        }])
+    );
+    let added = plan(&["--add", "entry"], 1);
+    assert_eq!(added["retained"][0]["reason"], json!({ "code": "chosen" }));
+    assert_eq!(
+        added["warnings"],
+        json!([{ "code": "leftover-incompatible", "leftover": "foreign", "with": ["entry"] }])
+    );
+}
+
+#[test]
 fn never_gives_what_identifies_a_person_or_a_machine() {
     const PERSONAL: [&str; 3] = ["alice", "alice-laptop", "SN-12345"];
     const PATH: &str = "/home/alice/alice-laptop/SN-12345.toml";

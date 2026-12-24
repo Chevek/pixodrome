@@ -105,6 +105,7 @@ mode = "optional"
 default = true
 choice = "nvidia"
 when = ["gpu-nvidia-current"]
+conflicts = ["entry"]
 title = "Fast"
 windows = "Driver"
 check = "rpm -q fast"
@@ -131,11 +132,31 @@ windows = "CUDA"
 check = "rpm -q cuda"
 commands = "dnf install -y cuda"
 
+[[modification]]
+id = "entry"
+mode = "optional"
+default = true
+conflicts = ["fast"]
+title = "Entry"
+windows = "Entry"
+check = "test -e entry"
+commands = "touch entry"
+
+[[modification]]
+id = "tuning"
+mode = "auto"
+requires = ["entry"]
+title = "Tuning"
+windows = "Tuning"
+check = "rpm -q tuning"
+commands = "dnf install -y tuning"
+
 [[leftover]]
 id = "foreign"
 title = "Foreign Driver"
 explanation = "A driver from elsewhere."
 choice = "nvidia"
+conflicts = ["entry"]
 check = "rpm -q foreign"
 "#;
 
@@ -188,6 +209,12 @@ fn behind_the_leftover() -> ExcludedReason {
     }
 }
 
+fn against_the_leftover() -> ExcludedReason {
+    ExcludedReason::LeftoverIncompatible {
+        leftovers: vec!["foreign".into()],
+    }
+}
+
 #[test]
 fn a_leftover_driver_is_never_replaced_without_being_asked() {
     let machine = nvidia().command("rpm -q foreign", 0, "");
@@ -202,6 +229,13 @@ fn a_leftover_driver_is_never_replaced_without_being_asked() {
             (
                 "cuda".into(),
                 vec![ExcludedReason::MissingPrerequisites { missing }]
+            ),
+            ("entry".into(), vec![against_the_leftover()]),
+            (
+                "tuning".into(),
+                vec![ExcludedReason::MissingPrerequisites {
+                    missing: vec!["entry".into()]
+                }]
             ),
         ]
     );
@@ -254,6 +288,7 @@ fn a_leftover_driver_without_answer_is_not_replaced_either() {
     let (retained, excluded, leftovers, warnings) = drivers(&machine, &Choices::default());
     assert!(retained.is_empty(), "{retained:?}");
     assert_eq!(excluded[0].1, [behind_the_leftover()]);
+    assert_eq!(excluded[3], ("entry".into(), vec![against_the_leftover()]));
     assert_eq!(
         leftovers,
         [undetermined("foreign", UndeterminedReason::TimedOut)]
@@ -287,4 +322,53 @@ fn only_the_drivers_that_the_machine_can_receive_are_offered() {
         drivers(&amd, &Choices::default()).2,
         [left_in_place("foreign", LeftInPlaceReason::OnlyReported)]
     );
+}
+
+#[test]
+fn a_modification_that_the_user_adds_is_retained_despite_an_incompatible_leftover() {
+    let choices = Choices {
+        added: vec!["entry".into()],
+        refused: Vec::new(),
+    };
+    let machine = nvidia().command("rpm -q foreign", 0, "");
+    let (retained, _, leftovers, warnings) = drivers(&machine, &choices);
+    // What needs it follows, as after any addition.
+    assert_eq!(retained, ["entry", "tuning"]);
+    assert_eq!(leftovers.len(), 1);
+    let warning = Warning::LeftoverIncompatible {
+        leftover: "foreign".into(),
+        with: vec!["entry".into()],
+    };
+    assert_eq!(warnings, [warning]);
+    // The addition of what needs it is enough.
+    let choices = Choices {
+        added: vec!["tuning".into()],
+        refused: Vec::new(),
+    };
+    assert_eq!(drivers(&machine, &choices).0, ["entry", "tuning"]);
+}
+
+#[test]
+fn an_applied_modification_that_a_leftover_excludes_is_reported() {
+    let machine = nvidia()
+        .command("rpm -q foreign", 0, "")
+        .command("test -e entry", 0, "");
+    let reported = Warning::AppliedIncompatibleLeftover {
+        applied: "entry".into(),
+        leftovers: vec!["foreign".into()],
+    };
+    let (retained, excluded, _, warnings) = drivers(&machine, &Choices::default());
+    assert!(retained.is_empty(), "{retained:?}");
+    assert_eq!(excluded[3], ("entry".into(), vec![against_the_leftover()]));
+    assert_eq!(warnings, std::slice::from_ref(&reported));
+
+    let refused = Choices {
+        added: Vec::new(),
+        refused: vec!["entry".into()],
+    };
+    let (_, excluded, _, warnings) = drivers(&machine, &refused);
+    let reasons = vec![ExcludedReason::Refused, against_the_leftover()];
+    assert_eq!(excluded[3], ("entry".into(), reasons));
+    let id = "entry".into();
+    assert_eq!(warnings, [reported, Warning::AppliedRefused { id }]);
 }

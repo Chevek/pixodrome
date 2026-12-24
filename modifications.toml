@@ -35,6 +35,8 @@
 # choice       groupe de choix exclusifs dont ce reste tient la place : aucune
 #              modification du groupe n'est retenue sans que l'utilisateur
 #              l'ajoute, même si la présence du reste est indéterminée
+# conflicts    modifications incompatibles avec ce reste : écartées de même, sauf
+#              si l'utilisateur les demande ; déclaré ici seulement
 # check        mêmes règles que pour une modification, mais réussit si le reste
 #              est présent ; 126 si elle ne peut pas répondre
 #
@@ -1058,6 +1060,8 @@ dnf config-manager setopt countme=true
 [[leftover]]
 id = "nvidia-rpmfusion"
 choice = "nvidia"
+# Comme pour nvidia-driver : l'entrée refuse un module signé sur la machine.
+conflicts = ["eac-boot-entry"]
 title = "NVIDIA Driver from RPM Fusion"
 explanation = "The NVIDIA driver as the RPM Fusion repository packages it. Pixodrome installs other packages."
 check = '''
