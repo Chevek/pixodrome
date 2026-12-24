@@ -47,6 +47,7 @@ pub enum UndeterminedReason {
         tool: Option<String>,
     },
     TimedOut,
+    /// It is applied, but whether an update exists is unknown.
     NetworkUnavailable,
     /// The check could not start, or crashed.
     CheckFailed,

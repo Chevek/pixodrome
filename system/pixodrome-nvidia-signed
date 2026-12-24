@@ -26,11 +26,11 @@ image() {
 }
 
 # Exit 11 when the registry cannot be reached. --no-tags: listing every tag takes
-# several seconds and is not needed.
+# several seconds and is not needed. The limit is below the one of the engine (15 s).
 remote_digest() {
     local reference status=0
     reference="$(image "$1")" || return 1
-    skopeo inspect --no-tags --format '{{.Digest}}' "docker://$reference" || status=$?
+    skopeo --command-timeout 10s inspect --no-tags --format '{{.Digest}}' "docker://$reference" || status=$?
     case $status in 0 | 127) return "$status" ;; *) return 11 ;; esac
 }
 

@@ -150,7 +150,7 @@ fn a_whole_group_can_be_refused() {
 }
 
 #[test]
-fn only_a_certain_application_counts_as_already_done() {
+fn an_applied_modification_is_kept_even_without_network() {
     let source = catalogue(&[
         ("driver", "optional", "choice = \"g\"\ndefault = true"),
         (
@@ -160,7 +160,7 @@ fn only_a_certain_application_counts_as_already_done() {
         ),
     ]);
     // Done, to do, update available, network unavailable.
-    for (code, expected) in [(0, "signed"), (1, "driver"), (10, "signed"), (11, "driver")] {
+    for (code, expected) in [(0, "signed"), (1, "driver"), (10, "signed"), (11, "signed")] {
         let machine = fedora().command("check", code, "");
         let plan = plan_on(&machine, &source, &[], &[]);
         assert_eq!(retained_ids(&plan), [expected], "{code}");

@@ -1,4 +1,6 @@
-use crate::{Analysis, Answer, Catalogue, Desktop, Detection, Mode, Modification, State};
+use crate::{
+    Analysis, Answer, Catalogue, Desktop, Detection, Mode, Modification, State, UndeterminedReason,
+};
 
 /// What the user decided, by identifier.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -575,9 +577,18 @@ fn is_preselected(modification: &Modification) -> bool {
     modification.mode != Mode::Optional || modification.default
 }
 
-/// Whether the machine has it, even in an older version.
+/// Whether the machine has it, even in an older version. A check only needs the
+/// network to compare versions, once it has found the modification: offline,
+/// the driver that is installed must stay the one retained.
 fn is_applied(state: &State) -> bool {
-    matches!(state, State::Done | State::UpdateAvailable)
+    matches!(
+        state,
+        State::Done
+            | State::UpdateAvailable
+            | State::Undetermined {
+                reason: UndeterminedReason::NetworkUnavailable
+            }
+    )
 }
 
 /// Whether the detections make it the first choice of its group.
