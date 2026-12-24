@@ -566,3 +566,52 @@ fn refuses_an_unknown_action_or_detection_of_a_leftover() {
         assert!(message.starts_with(&expected), "{message}");
     }
 }
+
+#[test]
+fn what_lifts_an_exclusion_ends_a_detection_of_it_and_only_comes_with_it() {
+    let source = |signed: &str, removal: &str| {
+        catalogue(&[
+            ("other", "auto", ""),
+            ("signed", "auto", signed),
+            ("removal", "auto", removal),
+        ])
+    };
+    let when_none = "when_none = [\"unknown-mok\"]";
+    let signed = format!("{when_none}\nruled_out_unless = \"removal\"");
+    let (on_demand, after) = ("on_demand = true", "requires_any = [\"signed\"]");
+    let when = "when = [\"unknown-mok\"]";
+    let removal = [on_demand, after, when].join("\n");
+    assert_eq!(violations(&source(&signed, &removal)), []);
+
+    let refused = || {
+        [of(
+            "signed",
+            Rule::CannotLift {
+                id: "removal".into(),
+            },
+        )]
+    };
+    let nothing_to_lift = "ruled_out_unless = \"removal\"";
+    assert_eq!(violations(&source(nothing_to_lift, &removal)), refused());
+    for removal in [
+        [on_demand, after, "when = [\"uefi\"]"],
+        // It could come for something else, or first.
+        [after, when, ""],
+        [on_demand, when, "requires_any = [\"other\"]"],
+    ] {
+        let source = source(&signed, &removal.join("\n"));
+        assert_eq!(violations(&source), refused(), "{removal:?}");
+        assert_eq!(
+            load_catalogue(&source).unwrap_err().to_string(),
+            "1 error\n- signed: `ruled_out_unless` names `removal`, which must be on demand, need \
+             this one, and name in `when` a detection of its `when_none`"
+        );
+    }
+
+    let unknown = format!("{when_none}\nruled_out_unless = \"nothing\"");
+    let (field, id) = ("ruled_out_unless".into(), "nothing".into());
+    assert_eq!(
+        violations(&source(&unknown, &removal)),
+        [of("signed", Rule::UnknownReference { field, id })]
+    );
+}

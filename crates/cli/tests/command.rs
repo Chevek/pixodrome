@@ -5,7 +5,7 @@ mod fake_machine;
 
 use std::io::ErrorKind;
 
-use fake_machine::FakeMachine;
+use fake_machine::{FakeMachine, unknown_mok};
 use pixodrome_cli::{Exit, run};
 
 const INSTALLED: &str = "/usr/share/pixodrome/modifications.toml";
@@ -662,7 +662,10 @@ fn a_machine_without_leftovers_keeps_the_same_text() {
 
 /// An RTX 5090 without Secure Boot, and this answer about the driver of RPM Fusion.
 fn with_rpm_fusion_driver(code: i32) -> FakeMachine {
-    let catalogue = include_str!("../../../modifications.toml");
+    with_rpm_fusion_driver_and(include_str!("../../../modifications.toml"), code)
+}
+
+fn with_rpm_fusion_driver_and(catalogue: &str, code: i32) -> FakeMachine {
     let loaded = pixodrome_engine::load_catalogue(catalogue).unwrap();
     let mut leftovers = loaded.leftovers.iter();
     let leftover = leftovers.find(|l| l.id == "nvidia-rpmfusion").unwrap();
@@ -689,7 +692,8 @@ found or undetermined (1):
    nvidia-rpmfusion
    The NVIDIA driver as the RPM Fusion repository packages it. Pixodrome installs other packages.
    Outcome: left in place
-   Why: nothing replaces it unless you choose another one yourself, by adding: nvidia-driver
+   Why: nothing replaces it unless you choose another one yourself, by adding: nvidia-driver or \
+nvidia-signed
 
 Add --commands to see the exact commands.
 "
@@ -699,8 +703,6 @@ Add --commands to see the exact commands.
     for line in [
         "Why not: it could replace the leftover nvidia-rpmfusion, left in place, but only if you \
          add it",
-        "Why not: the leftover nvidia-rpmfusion takes its place, and Pixodrome does not support \
-         switching from it to this one yet",
         "Why not: it needs nvidia-driver, not retained",
     ] {
         assert!(excluded.contains(&format!("   {line}\n")), "{line}\n{plan}");
@@ -717,7 +719,15 @@ Add --commands to see the exact commands.
 fn says_what_a_chosen_driver_does_to_a_leftover_that_is_perhaps_there() {
     let outcome = |id: &str, code| {
         let arguments = ["plan", "--add", id];
-        let (exit, output, _) = command(&arguments, &with_rpm_fusion_driver(code));
+        // As if the commands of the signed driver were not made for it.
+        let real = include_str!("../../../modifications.toml");
+        let catalogue = real.replace(
+            ", \"nvidia-signed\", \"nvidia-signed-580xx\"]\n# Sa",
+            "]\n# Sa",
+        );
+        assert_ne!(catalogue, real);
+        let machine = with_rpm_fusion_driver_and(&catalogue, code);
+        let (exit, output, _) = command(&arguments, &machine);
         assert_eq!(exit, Exit::Success);
         assert!(!output.contains("Outcome: left in place"), "{output}");
         output
@@ -764,6 +774,58 @@ fn says_that_performance_replaces_the_driver_of_rpm_fusion() {
     let (entry, _) = entry.split_once("\n\n").unwrap();
     assert!(!entry.contains("nvidia-rpmfusion"), "{entry}");
     assert!(entry.contains("incompatible with nvidia-driver"), "{entry}");
+}
+
+#[test]
+fn explains_how_protected_games_removes_the_unknown_key() {
+    let machine = with_rpm_fusion_driver(0).secure_boot(true, Some(&unknown_mok()));
+    let (_, output, _) = command(&["plan"], &machine);
+    let line = "   Why not: not suited to a machine with: unknown MOK key. If you add it, \
+                akmods-key-removal comes with it to change that\n";
+    assert_eq!(output.matches(line).count(), 1, "{output}");
+    assert!(!output.contains("Enroll MOK"), "{output}");
+
+    let (exit, output, _) = command(&["plan", "--add", "nvidia-signed"], &machine);
+    assert_eq!(exit, Exit::Success);
+    let (_, to_apply) = output.split_once("\nWould be applied").unwrap();
+    let (to_apply, left_out) = to_apply.split_once("\nWould not be applied").unwrap();
+    let (_, after_the_driver) = to_apply.split_once("   nvidia-signed, optional\n").unwrap();
+    let (_, removal) = after_the_driver
+        .split_once("   akmods-key-removal, optional\n")
+        .unwrap();
+    let (removal, _) = removal.split_once("\n\n").unwrap();
+    assert!(removal.contains("   Why: needed by nvidia-signed, which you added\n"));
+    // Both requests on one line, in the order that never leaves the machine
+    // without a key for its driver.
+    let notice = removal.lines().find(|line| line.contains("Warning: "));
+    let notice = notice.unwrap();
+    let places = [
+        "\"Enroll MOK\" first",
+        "\"Delete MOK\"",
+        "only then \"Reboot\"",
+    ]
+    .map(|step| {
+        notice
+            .find(step)
+            .unwrap_or_else(|| panic!("{step}: {notice}"))
+    });
+    assert!(places.is_sorted(), "{notice}");
+    assert!(removal.contains("Guided step"), "{removal}");
+    let (_, entry) = left_out.split_once("   eac-boot-entry, ").unwrap();
+    let (entry, _) = entry.split_once("\n\n").unwrap();
+    assert!(entry.contains("unknown MOK key\n"), "{entry}");
+
+    let refusal = [
+        "plan",
+        "--add",
+        "nvidia-signed",
+        "--refuse",
+        "akmods-key-removal",
+    ];
+    let (exit, _, error) = command(&refusal, &machine);
+    assert_eq!(exit, Exit::IncompatibleChoices);
+    let expected = "nvidia-signed needs akmods-key-removal, which you refused";
+    assert!(error.contains(expected), "{error}");
 }
 
 /// An entry that cannot be with a leftover, and the answers of their checks.

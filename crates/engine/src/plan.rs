@@ -162,6 +162,9 @@ pub enum ExcludedReason {
     /// These detections are present and rule it out.
     RuledOut {
         detections: Vec<Detection>,
+        /// If the user adds it all the same, this modification comes with it and
+        /// ends them.
+        lifted_by: Option<String>,
     },
     /// These detections gave no answer.
     Undetermined {

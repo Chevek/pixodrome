@@ -125,6 +125,9 @@ pub struct Modification {
     pub when_any: Vec<Detection>,
     /// Detections that must all be absent.
     pub when_none: Vec<Detection>,
+    /// The modification that ends what `when_none` detects. If the user adds this
+    /// one, that one comes after it, and what it ends does not rule this one out.
+    pub ruled_out_unless: Option<String>,
     /// Modifications to apply before.
     pub requires: Vec<String>,
     /// At least one of these must be applied before.
@@ -239,6 +242,11 @@ pub enum Rule {
     NotAnAlternative {
         id: String,
     },
+    /// The modification named by `ruled_out_unless` does not end what rules this
+    /// one out, or could come without it.
+    CannotLift {
+        id: String,
+    },
     /// The other modification does not declare the conflict.
     OneSidedConflict {
         id: String,
@@ -312,6 +320,11 @@ impl fmt::Display for Rule {
                 f,
                 "`prefers` names `{id}`, which is neither in `requires_any` nor in \
                  `requires_if_secure_boot`"
+            ),
+            Self::CannotLift { id } => write!(
+                f,
+                "`ruled_out_unless` names `{id}`, which must be on demand, need this one, and \
+                 name in `when` a detection of its `when_none`"
             ),
             Self::OneSidedConflict { id } => {
                 write!(
@@ -426,6 +439,7 @@ fn read_modification(index: usize, table: Table, violations: &mut Vec<Violation>
         when: fields.list("when"),
         when_any: fields.list("when_any"),
         when_none: fields.list("when_none"),
+        ruled_out_unless: fields.optional("ruled_out_unless"),
         requires: fields.list("requires"),
         requires_any: fields.list("requires_any"),
         requires_if_secure_boot: fields.list("requires_if_secure_boot"),
@@ -626,6 +640,24 @@ fn check_references(modifications: &[Modification], violations: &mut Vec<Violati
         for id in &modification.prefers {
             if !alternatives.contains(id) {
                 refuse(Rule::NotAnAlternative { id: id.clone() });
+            }
+        }
+        if let Some(id) = modification.ruled_out_unless.clone() {
+            match modifications.iter().find(|other| other.id == id) {
+                None => refuse(Rule::UnknownReference {
+                    field: "ruled_out_unless".into(),
+                    id,
+                }),
+                Some(other) => {
+                    let mut needed = other.requires.iter().chain(&other.requires_any);
+                    let mut ended = modification.when_none.iter();
+                    if !(other.on_demand
+                        && needed.any(|needed| *needed == modification.id)
+                        && ended.any(|detection| other.when.contains(detection)))
+                    {
+                        refuse(Rule::CannotLift { id });
+                    }
+                }
             }
         }
         for id in &modification.conflicts {

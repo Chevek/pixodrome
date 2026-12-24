@@ -5,6 +5,10 @@
 #              "optional"  : au choix ; "default" dit si elle est cochée au départ
 # when         détections toutes nécessaires     when_any  une seule suffit
 # when_none    aucune ne doit être présente
+# ruled_out_unless  la modification qui met fin à ce que when_none détecte : si
+#              l'utilisateur ajoute celle-ci, l'autre vient après elle, et ce
+#              qu'elle nomme dans « when » ne l'écarte plus. Sans ajout, rien ne
+#              change. L'autre est on_demand et dépend de celle-ci
 # desktops     bureaux concernés (absent = tous)
 # requires     modifications à appliquer avant ; requires_any : au moins une ;
 #              une indispensable ne peut dépendre que d'indispensables
@@ -217,7 +221,7 @@ default = false
 category = "security"
 when = ["secure-boot"]
 when_any = ["gpu-nvidia-current", "gpu-nvidia-580xx"]
-conflicts = ["secure-boot-key", "nvidia-signed", "nvidia-signed-580xx", "eac-boot-entry"]
+conflicts = ["secure-boot-key", "nvidia-signed", "nvidia-signed-580xx", "akmods-key-removal", "eac-boot-entry"]
 guided = true
 title = "Secure Boot Key for NVIDIA without Setup Mode (MOK)"
 notice = "Games that use Easy Anti-Cheat v2 refuse to start while this key is enrolled."
@@ -313,6 +317,7 @@ choice = "nvidia"
 category = "graphics"
 when = ["gpu-nvidia-current", "uefi"]
 when_none = ["unknown-mok"]
+ruled_out_unless = "akmods-key-removal"
 requires = ["terra"]
 conflicts = ["secure-boot-mok", "kernel-cachyos-gcc", "kernel-cachyos-lts"]
 guided = true
@@ -341,6 +346,7 @@ choice = "nvidia"
 category = "graphics"
 when = ["gpu-nvidia-580xx", "uefi"]
 when_none = ["unknown-mok"]
+ruled_out_unless = "akmods-key-removal"
 requires = ["terra"]
 conflicts = ["secure-boot-mok", "kernel-cachyos-gcc", "kernel-cachyos-lts"]
 guided = true
@@ -358,6 +364,43 @@ dnf install -y skopeo mokutil terra-release-nvidia
 dnf config-manager setopt terra-nvidia.includepkgs=nvidia-driver-selinux
 /usr/libexec/pixodrome/pixodrome-nvidia-signed install lts
 mokutil --test-key /usr/share/pixodrome/keys/ublue-secure-boot.der | grep -q 'already enrolled' || mokutil --import /usr/share/pixodrome/keys/ublue-secure-boot.der
+'''
+
+# EAC v2 refuse toute clé MOK inconnue : celle d'akmods doit partir, une fois le
+# pilote signé en place. Une demande non confirmée est perdue, et la suppression
+# seule ne laisserait aucune clé pour ce pilote : l'enrôlement est donc redemandé
+# ici s'il manque. Étapes de l'écran MOK : documentations/secure-boot-eac.md.
+# mokutil --delete réussit même pour une clé qui n'est pas enrôlée, et le code de
+# --test-key est inversé : seul son texte compte. La clé visée est celle qu'akmods
+# utilise, jamais une autre : si la clé inconnue en est une autre, elle reste.
+# Pas de check : tant qu'une clé inconnue est détectée, il reste à faire.
+[[modification]]
+id = "akmods-key-removal"
+mode = "optional"
+default = false
+category = "security"
+when = ["uefi", "unknown-mok"]
+on_demand = true
+requires_any = ["nvidia-signed", "nvidia-signed-580xx"]
+conflicts = ["secure-boot-mok"]
+guided = true
+title = "Remove the Secure Boot Key of akmods (MOK)"
+notice = """
+You choose one password for each of two requests. At the next start, press a key within 10 seconds, \
+then confirm both in this order: "Enroll MOK" first, then "Delete MOK" ("Reboot" is selected in between: \
+do not press Enter on it), and only then "Reboot". An unconfirmed request is lost. If only the deletion is \
+confirmed, the NVIDIA driver cannot start with Secure Boot. Other modules built on this machine stop \
+loading with Secure Boot."""
+windows = "Driver signature enforcement"
+source = "https://onlineservices.epicgames.com/news/introducing-easy-anti-cheat-linux-v2"
+commands = '''
+status=0; /usr/libexec/pixodrome/pixodrome-nvidia-signed check || status=$?
+[[ $status =~ ^(0|10|11|12)$ ]] || { echo "The driver signed by Universal Blue is not installed: the key of akmods stays." >&2; exit 1; }
+key=/etc/pki/akmods/certs/public_key.der
+test -f "$key" || { echo "The key of akmods was not found on this machine ($key): no key is removed." >&2; exit 1; }
+mokutil --test-key "$key" | grep -q 'is already enrolled' || { echo "The key of akmods is not enrolled: the unknown key is another one, and no key is removed." >&2; exit 1; }
+mokutil --test-key /usr/share/pixodrome/keys/ublue-secure-boot.der | grep -q 'already enrolled' || mokutil --import /usr/share/pixodrome/keys/ublue-secure-boot.der
+mokutil --delete "$key"
 '''
 
 [[modification]]
@@ -1211,9 +1254,7 @@ id = "nvidia-rpmfusion"
 choice = "nvidia"
 # Comme pour nvidia-driver : l'entrée refuse un module signé sur la machine.
 conflicts = ["eac-boot-entry"]
-# Les commandes des pilotes signés ne le remplacent pas encore (ticket #19) : les
-# ajouter ici suffira pour que le plan les propose sans avertir.
-replaced_on_request_by = ["nvidia-driver", "nvidia-driver-580xx"]
+replaced_on_request_by = ["nvidia-driver", "nvidia-driver-580xx", "nvidia-signed", "nvidia-signed-580xx"]
 # Sa clé d'akmods est sans doute la clé inconnue : la garder évite le Setup Mode.
 prefers = ["secure-boot-mok"]
 prefers_when = ["unknown-mok"]

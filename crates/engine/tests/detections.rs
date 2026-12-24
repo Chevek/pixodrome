@@ -388,7 +388,8 @@ fn says_what_the_eac_entry_lacks() {
     assert_eq!(
         why_not(ready(&local_key())),
         Some(ExcludedReason::RuledOut {
-            detections: vec![Detection::UnknownMok]
+            detections: vec![Detection::UnknownMok],
+            lifted_by: None,
         })
     );
 }

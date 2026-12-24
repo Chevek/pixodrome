@@ -6,17 +6,35 @@ pub(crate) fn suits(modification: &Modification, analysis: &Analysis) -> bool {
     unsuited_reasons(modification, analysis).is_empty()
 }
 
-/// Whether the state of the modification matters: it suits the machine, or it
-/// excludes one that does. In that case, what an older plan or another tool has
+/// The modification that ends all that rules this one out on this machine, if
+/// nothing else makes it unsuited. The user can then add this one.
+pub(crate) fn lift_of<'a>(
+    modification: &Modification,
+    catalogue: &'a Catalogue,
+    analysis: &Analysis,
+) -> Option<&'a Modification> {
+    let id = modification.ruled_out_unless.as_ref()?;
+    let lift = catalogue.modifications.iter().find(|m| m.id == *id)?;
+    let reasons = unsuited_reasons(modification, analysis);
+    let [ExcludedReason::RuledOut { detections, .. }] = &reasons[..] else {
+        return None;
+    };
+    let ended = detections.iter().all(|found| lift.when.contains(found));
+    (ended && suits(lift, analysis)).then_some(lift)
+}
+
+/// Whether the state of the modification matters: it suits the machine, at least
+/// on request, or it excludes one that does. In that case, what an older plan or another tool has
 /// applied must be seen even if it no longer suits the machine.
 pub(crate) fn is_relevant(
     modification: &Modification,
     catalogue: &Catalogue,
     analysis: &Analysis,
 ) -> bool {
+    let can_come = |m| suits(m, analysis) || lift_of(m, catalogue, analysis).is_some();
     let mut others = catalogue.modifications.iter();
-    suits(modification, analysis)
-        || others.any(|other| exclude_each_other(modification, other) && suits(other, analysis))
+    can_come(modification)
+        || others.any(|other| exclude_each_other(modification, other) && can_come(other))
 }
 
 /// Whether they cannot be retained together. A loaded catalogue declares each
@@ -68,7 +86,10 @@ pub(crate) fn unsuited_reasons(
     }
     let detections = having(&modification.when_none, Answer::Yes);
     if !detections.is_empty() {
-        reasons.push(ExcludedReason::RuledOut { detections });
+        reasons.push(ExcludedReason::RuledOut {
+            detections,
+            lifted_by: None,
+        });
     }
     let when_any = &modification.when_any;
     if !when_any.is_empty() && having(when_any, Answer::No).len() == when_any.len() {

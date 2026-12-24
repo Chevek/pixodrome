@@ -3,7 +3,7 @@
 
 use crate::states::Presence;
 use crate::suitability::{
-    exclude_each_other, may_have_its_hardware, same_group, suits, unsuited_reasons,
+    exclude_each_other, lift_of, may_have_its_hardware, same_group, suits, unsuited_reasons,
 };
 use crate::{
     Analysis, Answer, Catalogue, ChoiceError, Choices, Detection, Disposition, ExcludedReason,
@@ -90,10 +90,21 @@ impl<'a, 'i> Resolution<'a, 'i> {
             m.mode == Mode::Essential && suits(m) && !selection.has_rival_of(m)
         });
         let essentials = &resolution.essentials;
-        resolution.possible = resolution.grow(essentials.clone(), |m, _| {
-            suits(m) && !essentials.has_rival_of(m)
+        let mut possible = resolution.grow(essentials.clone(), |m, _| {
+            (suits(m) || resolution.lift_of(m).is_some()) && !essentials.has_rival_of(m)
         });
+        // Nothing is lifted by a modification that cannot come.
+        let all = possible.clone();
+        possible.0.retain(|selected| {
+            let lift = resolution.lift_of(selected.modification);
+            lift.is_none_or(|lift| all.contains(&lift.id))
+        });
+        resolution.possible = possible;
         resolution
+    }
+
+    fn lift_of(&self, modification: &Modification) -> Option<&'a Modification> {
+        lift_of(modification, self.catalogue, self.analysis)
     }
 
     /// Adds, always from the top of the file, the eligible modifications whose
@@ -185,11 +196,12 @@ impl<'a, 'i> Resolution<'a, 'i> {
         Some((candidates, choice))
     }
 
-    /// A prerequisite still to add, and the choice that needs it.
+    /// A prerequisite still to add, or what lifts an exclusion, and the choice that needs it.
     fn lacking(&self, selection: &Selection<'a>) -> Option<(&'a Modification, &'a str)> {
         selection.0.iter().find_map(|selected| {
-            let mut requires = selected.modification.requires.iter();
-            let lacking = requires.find(|id| !selection.contains(id))?;
+            let lift = self.lift_of(selected.modification).map(|lift| &lift.id);
+            let mut needed = selected.modification.requires.iter().chain(lift);
+            let lacking = needed.find(|id| !selection.contains(id))?;
             Some((self.possible(lacking)?, selected.choice?))
         })
     }
@@ -532,7 +544,9 @@ impl<'a, 'i> Resolution<'a, 'i> {
             .filter(|dependent| {
                 let alternatives = alternatives(dependent, self.analysis);
                 let mut needed = alternatives.chain([dependent.requires.as_slice()]);
+                let lift = self.lift_of(dependent);
                 needed.any(|ids| ids.contains(&modification.id))
+                    || lift.is_some_and(|lift| lift.id == modification.id)
             })
             .map(|dependent| dependent.id.clone())
             .collect()
@@ -553,6 +567,15 @@ impl<'a, 'i> Resolution<'a, 'i> {
             return Vec::new();
         }
         let mut reasons = unsuited_reasons(modification, self.analysis);
+        let lift = self
+            .possible(&modification.id)
+            .and_then(|m| self.lift_of(m));
+        let refused_lift = lift.filter(|lift| self.choices.refused.contains(&lift.id));
+        if let [ExcludedReason::RuledOut { lifted_by, .. }] = &mut reasons[..]
+            && refused_lift.is_none()
+        {
+            *lifted_by = lift.map(|lift| lift.id.clone());
+        }
         let suited = reasons.is_empty();
         if refused {
             reasons.push(ExcludedReason::Refused);
@@ -583,6 +606,10 @@ impl<'a, 'i> Resolution<'a, 'i> {
         let leftovers: Vec<_> = leftovers.map(|leftover| leftover.id.clone()).collect();
         if !leftovers.is_empty() {
             reasons.push(ExcludedReason::LeftoverIncompatible { leftovers });
+        }
+        if let Some(lift) = refused_lift {
+            let missing = vec![lift.id.clone()];
+            reasons.push(ExcludedReason::MissingPrerequisites { missing });
         }
         let available = |id: &str| self.is_available(id, selection, on_request);
         reasons.extend(self.unmet_prerequisites(modification, &available));

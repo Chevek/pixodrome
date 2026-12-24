@@ -171,6 +171,7 @@ fn violation(violation: &Violation) -> Value {
             json!({ "code": "essential-needs-refusable", "field": field, "id": id })
         }
         Rule::NotAnAlternative { id } => json!({ "code": "not-an-alternative", "id": id }),
+        Rule::CannotLift { id } => json!({ "code": "cannot-lift", "id": id }),
         Rule::OneSidedConflict { id } => json!({ "code": "one-sided-conflict", "id": id }),
         Rule::MissingDefault => json!({ "code": "missing-default" }),
         Rule::MisplacedDefault => json!({ "code": "misplaced-default" }),
@@ -271,6 +272,7 @@ fn modification(modification: &Modification, reason: Value, state: Value, to_run
         when: _,
         when_any: _,
         when_none: _,
+        ruled_out_unless: _,
         prefers: _,
         prefers_when: _,
         check: _,
@@ -454,8 +456,15 @@ fn excluded_reason(reason: &ExcludedReason) -> Value {
         ExcludedReason::NoneDetected { detections } => {
             json!({ "code": "none-detected", "detections": detections })
         }
-        ExcludedReason::RuledOut { detections } => {
-            json!({ "code": "ruled-out", "detections": detections })
+        ExcludedReason::RuledOut {
+            detections,
+            lifted_by,
+        } => {
+            let mut reason = json!({ "code": "ruled-out", "detections": detections });
+            if let Some(id) = lifted_by {
+                reason["lifted_by"] = json!(id);
+            }
+            reason
         }
         ExcludedReason::Undetermined { detections } => {
             json!({ "code": "undetermined", "detections": detections })

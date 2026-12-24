@@ -5,7 +5,7 @@ mod fake_machine;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::ErrorKind;
 
-use fake_machine::FakeMachine;
+use fake_machine::{FakeMachine, unknown_mok};
 use pixodrome_engine::{
     ActionKind, Analysis, Answer, Catalogue, ChoiceError, Choices, Detection, ExcludedReason,
     LeftInPlaceReason, LeftoverOutcome, Plan, RetainedReason, State, UndeterminedReason, Warning,
@@ -19,21 +19,6 @@ const V3_FLAGS: &str = "cx16 lahf_lm pni popcnt sse4_1 sse4_2 ssse3 \
 const RADEON_RX_7900: &str = "0x744c";
 const RTX_5090: &str = "0x2b85";
 const GTX_1070: &str = "0x1b81";
-
-/// The list of enrolled keys with the fingerprint of an unknown program.
-fn unknown_mok() -> Vec<u8> {
-    const SHA256: [u8; 16] = [
-        0x26, 0x16, 0xc4, 0xc1, 0x4c, 0x50, 0x92, 0x40, 0xac, 0xa9, 0x41, 0xf9, 0x36, 0x93, 0x43,
-        0x28,
-    ];
-    let mut list = SHA256.to_vec();
-    for size in [76_u32, 0, 48] {
-        list.extend(size.to_le_bytes());
-    }
-    list.extend([0; 16]); // the owner
-    list.extend([7; 32]);
-    list
-}
 
 /// A machine with TPM 2.0, IOMMU and no modification applied.
 fn machine(card: &str, flags: &str, secure_boot: bool) -> FakeMachine {
@@ -77,13 +62,14 @@ fn plan_with<'a>(
 }
 
 /// The modifications on which the machines of the spec differ.
-const DELICATE: [&str; 13] = [
+const DELICATE: [&str; 14] = [
     "secure-boot-key",
     "secure-boot-mok",
     "nvidia-driver",
     "nvidia-driver-580xx",
     "nvidia-signed",
     "nvidia-signed-580xx",
+    REMOVAL,
     "cuda",
     "cuda-580xx",
     "kernel-cachyos-lto",
@@ -380,16 +366,14 @@ fn never_replaces_the_driver_of_rpm_fusion_by_itself() {
                 ExcludedReason::MissingPrerequisites { missing },
                 "{case}"
             );
-            // Protected Games is not offered: its commands are not made for this.
-            if !unknown_key {
-                let leftover = RPM_FUSION.to_owned();
-                assert_eq!(
-                    *reason(&plan, &signed),
-                    ExcludedReason::UnsupportedReplacement { leftover },
-                    "{case}"
-                );
-            }
-            let candidates = vec![driver.clone()];
+            let leftover = RPM_FUSION.to_owned();
+            let expected = if unknown_key {
+                self::unknown_key(Some(REMOVAL))
+            } else {
+                ExcludedReason::LeftoverInPlace { leftover }
+            };
+            assert_eq!(*reason(&plan, &signed), expected, "{case}");
+            let candidates = vec![driver.clone(), signed.clone()];
             let [planned] = &plan.leftovers[..] else {
                 panic!("{case}: {:?}", plan.leftovers);
             };
@@ -501,11 +485,10 @@ fn performance_keeps_the_enrolled_key_once_applied() {
         );
         assert!(next.leftovers.is_empty());
         assert_eq!(next.warnings, []);
-        // These remain impossible with this key.
-        for id in ["eac-boot-entry", &format!("nvidia-signed{suffix}")] {
-            let detections = vec![Detection::UnknownMok];
-            assert_eq!(*reason(&next, id), ExcludedReason::RuledOut { detections });
-        }
+        // These remain impossible with this key, unless the user asks for the driver.
+        assert_eq!(*reason(&next, "eac-boot-entry"), unknown_key(None));
+        let signed = format!("nvidia-signed{suffix}");
+        assert_eq!(*reason(&next, &signed), unknown_key(Some(REMOVAL)));
 
         for (added, refused, expected) in [
             (&[driver][..], &[][..], mok),
@@ -571,31 +554,180 @@ fn performance_keeps_the_personal_key_already_in_the_firmware() {
     }
 }
 
+/// Its key is needed no more once the driver of Universal Blue is there.
+const REMOVAL: &str = "akmods-key-removal";
+
+/// What keeps a modification out as long as an unknown key is enrolled.
+fn unknown_key(lifted_by: Option<&str>) -> ExcludedReason {
+    ExcludedReason::RuledOut {
+        detections: vec![Detection::UnknownMok],
+        lifted_by: lifted_by.map(str::to_owned),
+    }
+}
+
 #[test]
-fn warns_that_protected_games_cannot_replace_the_driver_of_rpm_fusion_yet() {
+fn protected_games_replaces_the_driver_of_rpm_fusion() {
     let catalogue = catalogue();
     for (card, signed) in [
         (RTX_5090, "nvidia-signed"),
         (GTX_1070, "nvidia-signed-580xx"),
     ] {
-        for (code, undetermined) in [(0, None), (126, Some(UndeterminedReason::CheckNotRun))] {
-            let bare = machine(card, V3_FLAGS, true);
+        for (code, secure_boot) in [(0, true), (0, false), (126, true)] {
+            let bare = machine(card, V3_FLAGS, secure_boot);
             let machine = with_rpm_fusion_answer(&catalogue, bare, code);
             let plan = plan_with(&catalogue, &machine, &[signed], &[]);
-            assert!(delicate(&plan).contains(&signed.to_owned()));
             let by = signed.to_owned();
+            // No key has to go, and the entry is possible once the old driver is
+            // surely gone.
+            let (outcome_expected, expected) = if code == 0 {
+                (
+                    LeftoverOutcome::Replaced { by },
+                    &[signed, "eac-boot-entry"][..],
+                )
+            } else {
+                let reason = UndeterminedReason::CheckNotRun;
+                (
+                    LeftoverOutcome::ReplacedIfPresent { by, reason },
+                    &[signed][..],
+                )
+            };
+            assert_eq!(delicate(&plan), expected);
+            assert_eq!(*outcome(&plan, RPM_FUSION), outcome_expected);
+            assert_eq!(plan.warnings, []);
+        }
+    }
+}
+
+#[test]
+fn protected_games_removes_the_akmods_key_when_an_unknown_one_is_enrolled() {
+    let catalogue = catalogue();
+    let list = unknown_mok();
+    for (card, suffix) in [(RTX_5090, ""), (GTX_1070, "-580xx")] {
+        let [signed, driver] = ["nvidia-signed", "nvidia-driver"].map(|id| format!("{id}{suffix}"));
+        let (signed, driver) = (signed.as_str(), driver.as_str());
+        let driver_check = format!("rpm -q akmod-nvidia{suffix} nvidia-driver{suffix}");
+        let enrolled = |secure_boot, code| {
+            let machine =
+                machine(card, V3_FLAGS, secure_boot).secure_boot(secure_boot, Some(&list));
+            with_rpm_fusion_answer(&catalogue, machine, code)
+        };
+        // The driver of RPM Fusion, then the one of Terra, then none.
+        for (case, machine) in [
+            ("RPM Fusion", enrolled(true, 0)),
+            ("RPM Fusion, no Secure Boot", enrolled(false, 0)),
+            ("Terra", enrolled(true, 1).command(&driver_check, 0, "")),
+            ("none", enrolled(true, 1)),
+        ] {
+            // Nothing changes without a choice of the user.
+            let by_itself = plan_with(&catalogue, &machine, &[], &[]);
+            let mut retained = by_itself.retained.iter();
+            assert!(!retained.any(|r| [signed, REMOVAL].contains(&r.modification.id.as_str())));
+            assert_eq!(*reason(&by_itself, signed), unknown_key(Some(REMOVAL)));
+
+            // The driver first, so that the machine always has one.
+            let chosen = plan_with(&catalogue, &machine, &[signed], &[]);
+            assert_eq!(delicate(&chosen), [signed, REMOVAL], "{case}");
+            assert_eq!(*retained_reason(&chosen, signed), RetainedReason::Chosen);
+            let choice = signed.to_owned();
             assert_eq!(
-                *outcome(&plan, RPM_FUSION),
-                LeftoverOutcome::Uncertain { by, undetermined }
+                *retained_reason(&chosen, REMOVAL),
+                RetainedReason::RequiredBy { choice }
             );
-            let (leftover, by) = (RPM_FUSION.to_owned(), signed.to_owned());
+            // The entry waits for an analysis without any unknown key.
+            assert_eq!(*reason(&chosen, "eac-boot-entry"), unknown_key(None));
+            let asked = plan_with(&catalogue, &machine, &[signed, "eac-boot-entry"], &[]);
+            assert_eq!(delicate(&asked), [signed, REMOVAL], "{case}");
+
+            // Refusing the removal leaves the driver out, and says why.
+            let refused = plan_with(&catalogue, &machine, &[], &[REMOVAL]);
+            let mut excluded = refused.excluded.iter();
+            let entry = excluded.find(|e| e.modification.id == signed).unwrap();
+            assert_eq!(entry.reason, unknown_key(None), "{case}");
+            let missing = vec![REMOVAL.to_owned()];
+            let missing = ExcludedReason::MissingPrerequisites { missing };
+            assert!(entry.other_reasons.contains(&missing), "{case}");
+
+            let error_with = |added: &[&str], refused: &[&str]| {
+                let owned = |ids: &[&str]| ids.iter().map(|id| id.to_string()).collect();
+                let choices = Choices {
+                    added: owned(added),
+                    refused: owned(refused),
+                };
+                compute_plan(&catalogue, &analysis(&machine, &catalogue), &choices).unwrap_err()
+            };
             assert_eq!(
-                plan.warnings,
-                [Warning::UnsupportedReplacement { leftover, by }]
+                error_with(&[signed], &[REMOVAL]),
+                ChoiceError::PrerequisiteRefused {
+                    choice: signed.into(),
+                    prerequisite: REMOVAL.into(),
+                }
+            );
+            // Never the request to enrol the key that is to be deleted. Without
+            // Secure Boot, that one cannot be asked for.
+            let mok = "secure-boot-mok";
+            if case.ends_with("no Secure Boot") {
+                let plan = plan_with(&catalogue, &machine, &[signed, mok], &[]);
+                assert_eq!(delicate(&plan), [signed, REMOVAL]);
+                continue;
+            }
+            assert_eq!(
+                error_with(&[signed, mok], &[]),
+                ChoiceError::Incompatible {
+                    choices: [signed.into(), mok.into()],
+                    conflict: [signed.into(), mok.into()],
+                }
             );
         }
-        let absent = with_rpm_fusion_answer(&catalogue, machine(card, V3_FLAGS, true), 1);
-        assert_eq!(plan_with(&catalogue, &absent, &[signed], &[]).warnings, []);
+
+        // After the restart: both requests confirmed, then only the enrolment or
+        // none of them, which leaves an unknown key.
+        let signed_check = format!(
+            "/usr/libexec/pixodrome/pixodrome-nvidia-signed check {}",
+            if suffix.is_empty() { "open" } else { "lts" }
+        );
+        let after = || enrolled(true, 1).command(&signed_check, 0, "");
+        let confirmed = plan_with(&catalogue, &after().secure_boot(true, None), &[], &[]);
+        assert_eq!(delicate(&confirmed), [signed, "eac-boot-entry"]);
+        assert_eq!(confirmed.warnings, []);
+        let unconfirmed = plan_with(&catalogue, &after(), &[], &[]);
+        assert_eq!(delicate(&unconfirmed), [""; 0]);
+        assert_eq!(*reason(&unconfirmed, signed), unknown_key(Some(REMOVAL)));
+        assert_eq!(*reason(&unconfirmed, "eac-boot-entry"), unknown_key(None));
+        assert_eq!(
+            unconfirmed.warnings,
+            [Warning::AppliedKept { id: signed.into() }]
+        );
+        // Asked again, the driver is done and the removal is not.
+        let again = plan_with(&catalogue, &after(), &[signed], &[]);
+        let to_run = again.retained.iter().filter(|r| r.to_run());
+        let to_run = Vec::from_iter(to_run.map(|r| r.modification.id.as_str()));
+        assert!(to_run.contains(&REMOVAL) && !to_run.contains(&signed));
+        // The other driver no longer brings the removal.
+        let performance = plan_with(&catalogue, &enrolled(true, 0), &[driver], &[]);
+        assert!(!delicate(&performance).contains(&REMOVAL.to_owned()));
+    }
+}
+
+#[test]
+fn the_akmods_key_is_never_removed_on_a_guess() {
+    let catalogue = catalogue();
+    let hidden = machine(RTX_5090, V3_FLAGS, true)
+        .unreadable_dir("/sys/firmware/efi/efivars", ErrorKind::PermissionDenied);
+    for machine in [
+        // Whether a key is unknown cannot be read, or none is.
+        hidden,
+        machine(RTX_5090, V3_FLAGS, true),
+        // Without an NVIDIA card, the signed driver cannot come.
+        machine(RADEON_RX_7900, V3_FLAGS, true).secure_boot(true, Some(&unknown_mok())),
+    ] {
+        for added in [
+            &["nvidia-signed"][..],
+            &[REMOVAL],
+            &["nvidia-signed", REMOVAL],
+        ] {
+            let plan = plan_with(&catalogue, &machine, added, &[]);
+            assert!(!delicate(&plan).contains(&REMOVAL.to_owned()), "{added:?}");
+        }
     }
 }
 
@@ -713,14 +845,10 @@ fn names_everything_that_keeps_the_eac_entry_out() {
     let entry = entry.unwrap();
     let detections = vec![Detection::Tpm2, Detection::Iommu];
     assert_eq!(entry.reason, ExcludedReason::NotDetected { detections });
-    let detections = vec![Detection::UnknownMok];
     let with = vec!["nvidia-driver".into()];
     assert_eq!(
         entry.other_reasons,
-        [
-            ExcludedReason::RuledOut { detections },
-            ExcludedReason::Incompatible { with },
-        ]
+        [unknown_key(None), ExcludedReason::Incompatible { with },]
     );
 }
 
@@ -1049,7 +1177,15 @@ fn choose(random: &mut Random, catalogue: &[Entry], leftovers: &[Entry]) -> Choi
         };
         (0..number).map(|_| one(random)).collect()
     };
-    let (added, mut refused) = (some(4), some(4));
+    let (mut added, mut refused) = (some(4), some(4));
+    // Few machines have an unknown key: these choices are too rare otherwise.
+    if random.one_in(8) {
+        let signed = ["nvidia-signed", "nvidia-signed-580xx"];
+        added.push(random.pick(&signed).to_string());
+        if random.one_in(3) {
+            refused.push(REMOVAL.into());
+        }
+    }
     for leftover in leftovers.iter().filter(|l| l.text("commands").is_some()) {
         if random.one_in(6) {
             refused.push(leftover.id.clone());
@@ -1069,6 +1205,29 @@ fn suits(entry: &Entry, simulated: &Simulated) -> bool {
         && entry.list("when_none").iter().all(|name| is(name, false))
         && (when_any.is_empty() || when_any.iter().any(|name| is(name, true)))
         && !(depends_on_secure_boot && simulated.facts["secure-boot"].is_none())
+}
+
+/// The detections in the way that the modification which lifts them ends. Empty
+/// if anything else is in the way, or if nothing lifts them.
+fn lifted(entry: &Entry, catalogue: &[Entry], simulated: &Simulated) -> Vec<String> {
+    let lift = entry.text("ruled_out_unless");
+    let Some(lift) = lift.and_then(|id| catalogue.iter().find(|entry| entry.id == id)) else {
+        return Vec::new();
+    };
+    let mut free = Entry {
+        fields: entry.fields.clone(),
+        id: entry.id.clone(),
+    };
+    free.fields.remove("when_none");
+    let mut in_the_way = entry.list("when_none");
+    in_the_way.retain(|name| simulated.facts[name] != Some(false));
+    let ended =
+        |name: &&str| simulated.facts[name] == Some(true) && lift.list("when").contains(name);
+    if suits(&free, simulated) && suits(lift, simulated) && in_the_way.iter().all(ended) {
+        in_the_way.into_iter().map(str::to_owned).collect()
+    } else {
+        Vec::new()
+    }
 }
 
 /// Whether nothing says that its desktop or its hardware is absent.
@@ -1152,13 +1311,23 @@ fn violations(
             let satisfied = candidates.is_empty() || candidates.iter().any(before);
             check(satisfied, id, "no alternative prerequisite before it");
         }
-        check(suits(one, simulated), id, "does not suit the machine");
+        // What rules it out is only lifted on request, and by what comes with it.
+        let lifts = !lifted(one, catalogue, simulated).is_empty();
+        let lift = one.text("ruled_out_unless");
+        let follows = lift.is_some_and(|lift| place(lift).is_some_and(|place| place > index));
+        check(
+            suits(one, simulated) || lifts && added(id) && follows,
+            id,
+            "does not suit the machine",
+        );
         check(!refused(id), id, "retained although refused");
 
         // What the user must ask for, directly or not, never comes by itself.
         let needs = |other: &Entry| {
             let fields = ["requires", "requires_any", "requires_if_secure_boot"];
             fields.iter().any(|field| other.list(field).contains(&id))
+                || other.text("ruled_out_unless") == Some(id)
+                    && !lifted(other, catalogue, simulated).is_empty()
         };
         if one.only_on_request() {
             let kept = id == "secure-boot-mok" && simulated.keeps_the_enrolled_key(plan);
@@ -1211,8 +1380,14 @@ fn violations(
                 answered(detections, &["when_any"], Some(false))
                     && detections.len() == one.list("when_any").len()
             }
-            ExcludedReason::RuledOut { detections } => {
-                answered(detections, &["when_none"], Some(true))
+            ExcludedReason::RuledOut {
+                detections,
+                lifted_by,
+            } => {
+                let lift = one
+                    .text("ruled_out_unless")
+                    .filter(|lift| !refused(lift) && !lifted(one, catalogue, simulated).is_empty());
+                answered(detections, &["when_none"], Some(true)) && lifted_by.as_deref() == lift
             }
             ExcludedReason::Undetermined { detections } => {
                 let on_secure_boot = !one.list("requires_if_secure_boot").is_empty();
@@ -1256,7 +1431,9 @@ fn violations(
             }
             ExcludedReason::Incompatible { with } => !with.is_empty() && with.iter().all(rival),
             ExcludedReason::MissingPrerequisites { missing } => {
-                let requires = one.list("requires");
+                let mut requires = one.list("requires");
+                let lift = one.text("ruled_out_unless").filter(|lift| refused(lift));
+                requires.extend(lift.filter(|_| !lifted(one, catalogue, simulated).is_empty()));
                 let absent = |id: &String| requires.contains(&id.as_str()) && !is_retained(id);
                 !missing.is_empty() && missing.iter().all(absent)
             }
@@ -1275,7 +1452,7 @@ fn violations(
             let of = |ids: &[String]| ids.to_vec();
             let names = match reason {
                 ExcludedReason::NotDetected { detections }
-                | ExcludedReason::RuledOut { detections }
+                | ExcludedReason::RuledOut { detections, .. }
                 | ExcludedReason::NoneDetected { detections }
                 | ExcludedReason::Undetermined { detections } => {
                     detections.iter().map(|d| name_of(*d)).collect()
@@ -1306,17 +1483,19 @@ fn violations(
             check(named.contains(cause), id, &format!("{cause} is not named"));
         }
         // What excludes a modification that suits the machine is checked too.
-        let relevant = suits(one, simulated)
-            || catalogue.iter().any(|other| {
-                other.id != one.id && in_conflict(one, other) && suits(other, simulated)
-            });
+        let can_come =
+            |one: &Entry| suits(one, simulated) || !lifted(one, catalogue, simulated).is_empty();
+        let relevant = can_come(one)
+            || catalogue
+                .iter()
+                .any(|other| other.id != one.id && in_conflict(one, other) && can_come(other));
         check(
             excluded.state.is_some() == relevant,
             id,
             "wrongly checked or not",
         );
         // Not following a choice without an error needs a reason of the machine.
-        if added(id) && suits(one, simulated) {
+        if added(id) && can_come(one) {
             let needs_the_unsuited = [
                 one.list("requires"),
                 one.list("requires_any"),
@@ -1377,10 +1556,8 @@ fn violations(
                 let free = !drivers.any(|one| is_applied(one) || is_retained(&one.id));
                 check(free, "nvidia", "a driver is there");
             }
-            Warning::UnsupportedReplacement { leftover, by } => {
-                let signed = by.starts_with("nvidia-signed") && is_retained(by);
-                let told = leftover == RPM_FUSION && simulated.shows(leftover) && signed;
-                check(told, by, "wrongly said to be unsupported");
+            Warning::UnsupportedReplacement { by, .. } => {
+                check(false, by, "wrongly said to be unsupported");
             }
             _ => {}
         }
@@ -1501,7 +1678,7 @@ fn respects_every_rule_on_many_machines() {
     let mut excluded = BTreeSet::new();
     let mut replaced = BTreeSet::new();
     let mut perhaps_replaced = BTreeSet::new();
-    let mut uncertain = BTreeSet::new();
+    let mut lifting = BTreeSet::new();
     let mut own_outcomes = BTreeSet::new();
     let (mut plans, mut errors) = (0, BTreeMap::new());
 
@@ -1531,6 +1708,16 @@ fn respects_every_rule_on_many_machines() {
                         "{error:?}\n{}",
                         case()
                     );
+                    if let ChoiceError::PrerequisiteRefused {
+                        choice,
+                        prerequisite,
+                    } = &error
+                        && prerequisite == REMOVAL
+                    {
+                        let choice = raw.iter().find(|entry| entry.id == *choice).unwrap();
+                        assert!(!lifted(choice, &raw, &simulated).is_empty(), "{}", case());
+                        lifting.insert((choice.id.as_str(), "refused"));
+                    }
                     let kind = format!("{error:?}");
                     let kind = kind.split(' ').next().unwrap().to_owned();
                     *errors.entry(kind).or_insert(0) += 1;
@@ -1559,7 +1746,7 @@ fn respects_every_rule_on_many_machines() {
                 assert_eq!(planned.leftover.id, *id, "{}", case());
                 let drivers = raw.iter().filter(|e| e.text("choice") == Some("nvidia"));
                 let suited = drivers.filter(|driver| {
-                    suits(driver, &simulated) && !driver.id.starts_with("nvidia-signed")
+                    suits(driver, &simulated) || !lifted(driver, &raw, &simulated).is_empty()
                 });
                 let suited: Vec<_> = suited.map(|driver| driver.id.clone()).collect();
                 let entry = raw_leftovers.iter().find(|entry| entry.id == *id).unwrap();
@@ -1569,21 +1756,9 @@ fn respects_every_rule_on_many_machines() {
                 // The commands that would meet it, made to replace it or not.
                 let to_run = |by: &str| is_retained(by) && !simulated.done.contains(by);
                 let replacing = replacement.or(on_request).filter(|by| to_run(by));
-                let mut signed = ["nvidia-signed", "nvidia-signed-580xx"].into_iter();
-                let unsupported = signed.find(|by| id == RPM_FUSION && to_run(by));
-                let warned = plan.warnings.iter().any(|warning| {
-                    matches!(warning, Warning::UnsupportedReplacement { leftover, .. } if leftover == id)
-                });
-                assert_eq!(warned, unsupported.is_some(), "{id}\n{}", case());
                 let right = match &planned.outcome {
-                    LeftoverOutcome::Uncertain {
-                        by,
-                        undetermined: reason,
-                    } => {
-                        uncertain.insert(reason.is_some());
-                        unsupported == Some(by.as_str()) && reason == undetermined
-                    }
-                    _ if unsupported.is_some() => false,
+                    // Every driver of the catalogue can replace the one of RPM Fusion.
+                    LeftoverOutcome::Uncertain { .. } => false,
                     LeftoverOutcome::ReplacedIfPresent { by, reason } => {
                         perhaps_replaced.insert(id.clone());
                         replacing == Some(by.as_str()) && Some(reason) == undetermined.as_ref()
@@ -1685,6 +1860,12 @@ fn respects_every_rule_on_many_machines() {
                 };
                 assert!(right, "{id}: {:?}\n{}", planned.outcome, case());
             }
+            if plan.retained.iter().any(|r| r.modification.id == REMOVAL) {
+                let retained = plan.retained.iter().map(|r| r.modification);
+                let mut drivers = retained.filter(|m| m.choice.as_deref() == Some("nvidia"));
+                lifting.insert((drivers.next().unwrap().id.as_str(), "retained"));
+                assert_eq!(simulated.facts["unknown-mok"], Some(true), "{}", case());
+            }
             plans += 1;
             retained.extend(plan.retained.iter().map(|r| r.modification.id.clone()));
             excluded.extend(plan.excluded.iter().map(|e| e.modification.id.clone()));
@@ -1703,7 +1884,12 @@ fn respects_every_rule_on_many_machines() {
     let replaceable: BTreeSet<_> = replaceable.map(|entry| entry.id.clone()).collect();
     assert_eq!(replaced, replaceable, "never replaced");
     assert_eq!(perhaps_replaced, replaceable, "never perhaps replaced");
-    assert_eq!(uncertain.len(), 2, "found, or perhaps there");
+    // The removal with each signed driver, and the refusals that forbid both.
+    let signed = ["nvidia-signed", "nvidia-signed-580xx"];
+    let expected = signed
+        .iter()
+        .flat_map(|id| ["retained", "refused"].map(|end| (*id, end)));
+    assert_eq!(lifting, expected.collect(), "never lifted or never refused");
     for leftover in raw_leftovers
         .iter()
         .filter(|l| l.text("commands").is_some())

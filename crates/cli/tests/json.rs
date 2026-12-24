@@ -6,7 +6,7 @@ mod fake_machine;
 
 use std::io::ErrorKind;
 
-use fake_machine::FakeMachine;
+use fake_machine::{FakeMachine, unknown_mok};
 use pixodrome_cli::{Exit, run};
 use serde_json::{Value, json};
 
@@ -287,7 +287,7 @@ modification = [
     { id = "low", mode = "auto", title = "", windows = "", commands = "", requires = ["high"], conflicts = ["high"] },
     { id = "high", mode = "optional", title = "", windows = "", commands = "", requires = ["none"], typo = 1 },
     { id = "high", mode = "wrong", windows = "", commands = "", default = true, default_when = [] },
-    { id = "last", mode = "auto", title = "", windows = "", commands = "", default = true },
+    { id = "last", mode = "auto", title = "", windows = "", commands = "", default = true, ruled_out_unless = "base" },
     { id = "base", mode = "essential", title = "", windows = "", commands = "", requires = ["last"], prefers = ["last"] },
 ]
 leftover = [
@@ -325,6 +325,7 @@ leftover = [
                 { "modification": "high", "code": "invalid-value", "field": "mode" },
                 { "modification": "high", "code": "missing-field", "field": "title" },
                 { "modification": "last", "code": "misplaced-default" },
+                { "modification": "last", "code": "cannot-lift", "id": "base" },
                 { "modification": "base", "code": "essential-needs-refusable", "field": "requires", "id": "last" },
                 { "modification": "base", "code": "not-an-alternative", "id": "last" },
                 { "modification": "low", "code": "prerequisite-below", "field": "requires", "id": "high" },
@@ -707,6 +708,55 @@ replaced_on_request_by = ["driver"]
             json!({ "code": "undetermined", "reason": { "code": "check-not-run" } })
         );
     }
+}
+
+#[test]
+fn gives_what_lifts_the_exclusion_of_an_unknown_key() {
+    let machine = FakeMachine::fedora("45", "GNOME")
+        .file(INSTALLED, include_str!("../../../modifications.toml"))
+        .pci(&[("0x10de", "0x2b85", "0x030000")])
+        .secure_boot(true, Some(&unknown_mok()))
+        .other_commands(1);
+    let entry = |plan: &Value, list: &str, id: &str| {
+        let mut entries = plan[list].as_array().unwrap().iter();
+        entries.find(|entry| entry["id"] == id).unwrap().clone()
+    };
+    let ruled_out = json!({ "code": "ruled-out", "detections": ["unknown-mok"] });
+    let removal = "akmods-key-removal";
+    let plan = plan_json(&[], &machine).1;
+    let mut lifted = ruled_out.clone();
+    lifted["lifted_by"] = json!(removal);
+    assert_eq!(entry(&plan, "excluded", "nvidia-signed")["reason"], lifted);
+
+    let plan = plan_json(&["--add", "nvidia-signed"], &machine).1;
+    let added = entry(&plan, "retained", removal);
+    assert_eq!(
+        added["reason"],
+        json!({ "code": "required-by", "choice": "nvidia-signed" })
+    );
+    assert_eq!(added["to_run"], json!(true));
+    assert_eq!(added["guided"], json!(true));
+    assert_eq!(
+        entry(&plan, "excluded", "eac-boot-entry")["reason"],
+        ruled_out
+    );
+
+    let plan = plan_json(&["--refuse", removal], &machine).1;
+    let signed = entry(&plan, "excluded", "nvidia-signed");
+    assert_eq!(signed["reason"], ruled_out);
+    let missing = json!({ "code": "missing-prerequisites", "missing": [removal] });
+    let others = signed["other_reasons"].as_array().unwrap();
+    assert!(others.contains(&missing), "{others:?}");
+
+    let arguments = ["--add", "nvidia-signed", "--refuse", removal];
+    let (exit, refusal) = plan_json(&arguments, &machine);
+    assert_eq!(exit, Exit::IncompatibleChoices);
+    let error = json!({
+        "code": "prerequisite-refused",
+        "choice": "nvidia-signed",
+        "prerequisite": removal,
+    });
+    assert_eq!(refusal["errors"], json!([error]));
 }
 
 #[test]

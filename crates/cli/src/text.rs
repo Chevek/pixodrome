@@ -397,11 +397,18 @@ fn excluded_reason(reason: &ExcludedReason) -> String {
                 detection_names(detections)
             )
         }
-        ExcludedReason::RuledOut { detections } => {
-            format!(
-                "not suited to a machine with: {}",
-                detection_names(detections)
-            )
+        ExcludedReason::RuledOut {
+            detections,
+            lifted_by,
+        } => {
+            let names = detection_names(detections);
+            match lifted_by {
+                Some(id) => format!(
+                    "not suited to a machine with: {names}. If you add it, {id} comes with it to \
+                     change that"
+                ),
+                None => format!("not suited to a machine with: {names}"),
+            }
         }
         ExcludedReason::Undetermined { detections } => {
             format!(
