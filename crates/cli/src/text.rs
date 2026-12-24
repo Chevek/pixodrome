@@ -327,6 +327,12 @@ fn warning(warning: &Warning) -> String {
              card uses nouveau, the free driver included in Fedora"
                 .into()
         }
+        Warning::NvidiaKeyMissing { driver, keys } => format!(
+            "{driver} is applied, but its key is not enrolled, and Secure Boot is on: the \
+             graphics card cannot use this driver. {} asks to enrol it, and comes with {driver}: \
+             add {driver} if this plan leaves it out",
+            keys.join(" or ")
+        ),
         Warning::AppliedIncompatible { applied, with } => format!(
             "{applied} is already applied and incompatible with {}, retained below. {NO_UNDO}",
             with.join(", ")

@@ -356,7 +356,7 @@ expect_requests() {
     if [[ $result != "$3" ]]; then echo "FAIL $2, $1: expected $3, got $result"; cat "$root/requests.log"; exit 1; fi
     echo "ok   $2, $1: ${result:-nothing requested}"
 }
-for id in secure-boot-mok nvidia-signed nvidia-signed-580xx; do
+for id in secure-boot-mok universal-blue-key nvidia-signed nvidia-signed-580xx; do
     key="$ublue"
     [[ $id != secure-boot-mok ]] || key="$akmods"
     import="--import ${key##*/}"
@@ -368,6 +368,51 @@ for id in secure-boot-mok nvidia-signed nvidia-signed-580xx; do
     echo --import > "$root/broken"
     expect_requests "no password" $id "failed " /another/key
 done
+
+# An unknown key that cannot be removed: no useless request for the new one.
+echo none > "$root/broken"
+# shellcheck disable=SC2016
+fake pixodrome-nvidia-signed '[[ $1 != check-mok ]]'
+expect_requests "unknown key that has to stay" universal-blue-key "failed " /another/key
+fake pixodrome-nvidia-signed 'exit 0'
+
+# The check of this key: only the text of mokutil counts.
+file=/usr/share/pixodrome/keys/ublue-secure-boot.der
+answers() { fake mokutil "$2"; PATH="$root/bin:/usr/bin" expect "$1" universal-blue-key "$3"; }
+real_mokutil="$(< "$root/bin/mokutil")"
+answers "key enrolled" "echo '$file is already enrolled'; exit 1" yes
+answers "key in the firmware" "echo '$file is already in db'; exit 1" yes
+answers "key requested" "echo '$file is already in the enrollment request'; exit 1" yes
+answers "key not enrolled" "echo '$file is not enrolled'" no
+for answer in "echo '$file is already in MokListX'; exit 1" "echo 'EFI variables are not supported on this system' >&2; exit 1" 'exit 0'; do
+    fake mokutil "$answer"
+    unanswered "key: $answer" universal-blue-key
+done
+printf '%s\n' "$real_mokutil" > "$root/bin/mokutil"
+
+# The repository of Terra is only closed in advance if its driver is not there, and
+# always once the signed one is. An interruption during the download leaves it so.
+# shellcheck disable=SC2016
+fake dnf '[[ $1 != config-manager ]] || echo "$3" >> "'"$root"'/repository"'
+for id in nvidia-signed nvidia-signed-580xx; do
+    script="$(field $id commands | sed 's|/usr/libexec/pixodrome/||; /mokutil --test-key/d')"
+    for driver in "" -580xx none; do
+        # As rpm -q, which counts the missing packages.
+        fake rpm "[[ \"\$*\" == '-q akmod-nvidia$driver nvidia-driver$driver' ]]"
+        for code in 1 0; do
+            fake pixodrome-nvidia-signed "exit $code"
+            : > "$root/repository"
+            PATH="$root/bin" /usr/bin/bash -e -c "$script" > /dev/null 2>&1 || [[ $code == 1 ]]
+            closed="$(grep -c 'includepkgs=nvidia-driver-selinux$' "$root/repository" || true)"
+            expected=$((1 - code)); [[ $driver != none ]] || expected=$((expected + 1))
+            [[ $closed == "$expected" ]] || { echo "FAIL $id, driver $driver, script $code: closed $closed times"; exit 1; }
+            echo "ok   $id: the repository, with the driver of Terra ${driver:-current} and an installation that returns $code"
+        done
+    done
+done
+rm "$root/bin/rpm"
+fake dnf 'exit 0'
+fake pixodrome-nvidia-signed 'exit 0'
 
 # The removal of the key of akmods, and of no other one. --delete succeeds without
 # a request for a key that is not enrolled.

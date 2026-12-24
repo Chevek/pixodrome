@@ -777,6 +777,26 @@ fn says_that_performance_replaces_the_driver_of_rpm_fusion() {
 }
 
 #[test]
+fn says_that_the_signed_driver_lacks_its_key() {
+    let signed = "/usr/libexec/pixodrome/pixodrome-nvidia-signed check open";
+    let machine = FakeMachine::fedora("45", "GNOME")
+        .file(INSTALLED, include_str!("../../../modifications.toml"))
+        .pci(&[("0x10de", "0x2b85", "0x030000")])
+        .secure_boot(true, None)
+        .other_commands(1)
+        .command(signed, 0, "");
+    let (exit, output, _) = command(&["plan"], &machine);
+    assert_eq!(exit, Exit::Success);
+    let warning = "\nWarning: nvidia-signed is applied, but its key is not enrolled, and Secure \
+                   Boot is on: the graphics card cannot use this driver.";
+    assert_eq!(output.matches(warning).count(), 1, "{output}");
+    let (_, key) = output.split_once("   universal-blue-key, ").unwrap();
+    let (key, _) = key.split_once("\n\n").unwrap();
+    assert!(key.contains("needed by nvidia-signed"), "{key}");
+    assert!(!output.contains("nouveau"), "{output}");
+}
+
+#[test]
 fn explains_how_protected_games_removes_the_unknown_key() {
     let machine = with_rpm_fusion_driver(0).secure_boot(true, Some(&unknown_mok()));
     let (_, output, _) = command(&["plan"], &machine);

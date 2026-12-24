@@ -10,6 +10,10 @@ Le pilote de RPM Fusion compte aussi comme un pilote appliqué, bien qu'il soit 
 
 Une clé MOK inconnue écarte « Protected Games » tant que l'utilisateur ne l'ajoute pas lui-même. S'il l'ajoute, la modification `akmods-key-removal` vient avec, après le pilote : elle redemande l'enrôlement de la clé d'Universal Blue s'il manque, puis demande la suppression de celle d'`akmods`. La refuser rend « Protected Games » impossible. Elle ne vise que `/etc/pki/akmods/certs/public_key.der` et échoue si cette clé est introuvable ou n'est pas enrôlée : la clé inconnue peut en être une autre. L'entrée EAC reste donc écartée jusqu'à une analyse sans clé inconnue.
 
+Avec Secure Boot actif, le pilote signé a besoin de `universal-blue-key`, qui demande l'enrôlement de sa clé. C'est une modification à part, car une demande non confirmée au redémarrage est perdue : le plan la propose alors seule, sans télécharger le pilote de nouveau, et avertit que la carte ne peut pas s'en servir. Elle vient avant le pilote. S'il échoue, la clé demandée ne gêne rien : Epic la reconnaît.
+
+Si la clé inconnue ne peut pas être supprimée, l'installation s'arrête avant le téléchargement, et l'ancien pilote reste.
+
 Quand le pilote de Terra est déjà appliqué, avec Secure Boot actif et une clé MOK inconnue, le plan garde aussi la clé MOK (décision du mainteneur, 24/12/2026). Sans cela, l'analyse qui suit le passage depuis RPM Fusion, où ce pilote n'est plus là, demanderait la clé personnelle, donc le Setup Mode, pour un module déjà signé et accepté. La clé inconnue est sans doute celle d'`akmods`, sans que le plan puisse l'affirmer. Un choix explicite de la clé personnelle l'emporte, et refuser la clé MOK ramène à elle. Une clé personnelle déjà dans le firmware est gardée, pendant le passage comme après (décision du mainteneur, 24/12/2026) : il n'y a plus de Setup Mode à éviter, et la modification de la clé MOK demanderait d'enrôler cette clé en MOK. Rien ne change si le pilote n'est pas appliqué, ou si une détection ou un état est indéterminé. L'entrée EAC et « Protected Games » restent écartés tant que cette clé est là.
 
 Avec deux cartes de séries différentes (actuelle et 580), un seul pilote est possible : le plan avertit que l'autre carte n'en reçoit pas.
@@ -24,5 +28,5 @@ Avec deux cartes de séries différentes (actuelle et 580), un seul pilote est p
 
 ## Consequences
 
-- Le noyau Fedora est verrouillé : l'application devient responsable de proposer ses mises à jour, y compris de sécurité.
+- Le noyau Fedora est verrouillé : l'application devient responsable de proposer ses mises à jour, y compris de sécurité. Seuls le noyau et les paquets de l'image sont verrouillés, et passer à « Performance » lève ces verrous.
 - La confiance repose sur la clé cosign d'Universal Blue, livrée dans `system/keys/`.

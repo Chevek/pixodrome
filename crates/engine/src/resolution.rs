@@ -482,6 +482,7 @@ impl<'a, 'i> Resolution<'a, 'i> {
         if self.leaves_nvidia_free(selection) {
             warnings.push(Warning::NvidiaFreeDriver);
         }
+        warnings.extend(self.nvidia_keys_missing());
         for leftover in &self.catalogue.leftovers {
             let mut with = leftover.conflicts.clone();
             with.retain(|id| selection.contains(id));
@@ -518,6 +519,30 @@ impl<'a, 'i> Resolution<'a, 'i> {
             }
         }
         warnings
+    }
+
+    /// The applied drivers that Secure Boot keeps from loading. Every key that
+    /// would do must be known to be missing.
+    fn nvidia_keys_missing(&self) -> impl Iterator<Item = Warning> {
+        let secure_boot = self.are_detected(&[Detection::SecureBoot]);
+        let missing = |id: &String| {
+            let mut modifications = self.catalogue.modifications.iter();
+            modifications.any(|m| m.id == *id && self.analysis.state(m) == State::ToDo)
+        };
+        let modifications = self.catalogue.modifications.iter();
+        modifications
+            .filter(move |m| {
+                let keys = &m.requires_if_secure_boot;
+                secure_boot
+                    && m.choice.as_deref() == Some(NVIDIA_DRIVERS)
+                    && !keys.is_empty()
+                    && keys.iter().all(missing)
+                    && self.is_in_place(m)
+            })
+            .map(|driver| Warning::NvidiaKeyMissing {
+                driver: driver.id.clone(),
+                keys: driver.requires_if_secure_boot.clone(),
+            })
     }
 
     fn leaves_nvidia_free(&self, selection: &Selection<'a>) -> bool {

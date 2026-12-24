@@ -62,9 +62,10 @@ fn plan_with<'a>(
 }
 
 /// The modifications on which the machines of the spec differ.
-const DELICATE: [&str; 14] = [
+const DELICATE: [&str; 15] = [
     "secure-boot-key",
     "secure-boot-mok",
+    SIGNED_KEY,
     "nvidia-driver",
     "nvidia-driver-580xx",
     "nvidia-signed",
@@ -120,7 +121,7 @@ fn gives_the_results_that_the_spec_expects() {
             "current NVIDIA, Secure Boot",
             machine(RTX_5090, V3_FLAGS, true),
             &[],
-            &["nvidia-signed", "eac-boot-entry"],
+            &[SIGNED_KEY, "nvidia-signed", "eac-boot-entry"],
         ),
         (
             "AMD, Secure Boot",
@@ -157,7 +158,7 @@ fn gives_the_results_that_the_spec_expects() {
             "NVIDIA 580, Secure Boot",
             machine(GTX_1070, V3_FLAGS, true),
             &[],
-            &["nvidia-signed-580xx", "eac-boot-entry"],
+            &[SIGNED_KEY, "nvidia-signed-580xx", "eac-boot-entry"],
         ),
         (
             "NVIDIA, v2",
@@ -169,7 +170,7 @@ fn gives_the_results_that_the_spec_expects() {
             "NVIDIA, v2, Secure Boot",
             machine(RTX_5090, V2_FLAGS, true),
             &[],
-            &["nvidia-signed", "eac-boot-entry"],
+            &[SIGNED_KEY, "nvidia-signed", "eac-boot-entry"],
         ),
         (
             "AMD, v2, Secure Boot",
@@ -557,6 +558,104 @@ fn performance_keeps_the_personal_key_already_in_the_firmware() {
 /// Its key is needed no more once the driver of Universal Blue is there.
 const REMOVAL: &str = "akmods-key-removal";
 
+/// The key that Secure Boot needs for the driver of Universal Blue.
+const SIGNED_KEY: &str = "universal-blue-key";
+
+/// Its check, for a key that is enrolled or not.
+fn with_signed_key(catalogue: &Catalogue, machine: FakeMachine, enrolled: bool) -> FakeMachine {
+    machine.command(&check_of(catalogue, SIGNED_KEY), i32::from(!enrolled), "")
+}
+
+fn check_of(catalogue: &Catalogue, id: &str) -> String {
+    let mut modifications = catalogue.modifications.iter();
+    let modification = modifications.find(|m| m.id == id).unwrap();
+    modification.check.as_ref().unwrap().trim().to_owned()
+}
+
+#[test]
+fn asks_for_the_missing_key_of_the_signed_driver_and_nothing_else() {
+    let catalogue = catalogue();
+    for (card, signed) in [
+        (RTX_5090, "nvidia-signed"),
+        (GTX_1070, "nvidia-signed-580xx"),
+    ] {
+        let key_check = check_of(&catalogue, SIGNED_KEY);
+        let missing = Warning::NvidiaKeyMissing {
+            driver: signed.into(),
+            keys: vec![SIGNED_KEY.into()],
+        };
+        let installed = |secure_boot, code| {
+            machine(card, V3_FLAGS, secure_boot).command(&check_of(&catalogue, signed), code, "")
+        };
+        let states = |plan: &Plan| {
+            let mut states = [signed, SIGNED_KEY].map(|id| {
+                let mut retained = plan.retained.iter();
+                retained
+                    .find(|r| r.modification.id == id)
+                    .map(|r| r.state.clone())
+            });
+            states.each_mut().map(Option::take)
+        };
+
+        // Up to date or not, the driver is there: only its key is to ask for.
+        for code in [0, 11, 12] {
+            let shown = with_signed_key(&catalogue, installed(true, code), false);
+            let plan = plan_with(&catalogue, &shown, &[], &[]);
+            assert_eq!(delicate(&plan), [SIGNED_KEY, signed, "eac-boot-entry"]);
+            assert_eq!(states(&plan)[1], Some(State::ToDo));
+            assert_eq!(states(&plan)[0] == Some(State::Done), code == 0);
+            assert_eq!(plan.warnings, std::slice::from_ref(&missing));
+
+            // Refusing it brings no other driver, nor any word of the free one.
+            let plan = plan_with(&catalogue, &shown, &[], &[SIGNED_KEY]);
+            let mut retained = plan.retained.iter();
+            assert!(!retained.any(|r| r.modification.choice.is_some()));
+            let kept = Warning::AppliedKept { id: signed.into() };
+            assert_eq!(plan.warnings, [missing.clone(), kept]);
+        }
+
+        // Enrolled, or without any answer: no alarm.
+        let shown = with_signed_key(&catalogue, installed(true, 0), true);
+        let plan = plan_with(&catalogue, &shown, &[], &[]);
+        assert_eq!(states(&plan), [Some(State::Done), Some(State::Done)]);
+        assert_eq!(plan.warnings, []);
+        for silent in [
+            installed(true, 0).command(&key_check, 126, ""),
+            installed(true, 0).command(&key_check, 126, "bash: mokutil: command not found"),
+            installed(true, 0).failing_command(&key_check, ErrorKind::TimedOut),
+        ] {
+            let plan = plan_with(&catalogue, &silent, &[], &[]);
+            assert_eq!(delicate(&plan), [SIGNED_KEY, signed, "eac-boot-entry"]);
+            assert_eq!(states(&plan)[0], Some(State::Done));
+            assert!(matches!(states(&plan)[1], Some(State::Undetermined { .. })));
+            assert_eq!(plan.warnings, []);
+        }
+
+        // Without Secure Boot, the driver loads: nothing to say.
+        let shown = with_signed_key(&catalogue, installed(false, 0), false);
+        let plan = plan_with(&catalogue, &shown, &[], &[]);
+        assert_eq!(delicate(&plan), [signed, "eac-boot-entry"]);
+        assert_eq!(plan.warnings, []);
+
+        // Not installed yet: the key comes with it, without any alarm.
+        let new = machine(card, V3_FLAGS, true);
+        let plan = plan_with(&catalogue, &new, &[], &[]);
+        assert_eq!(delicate(&plan), [SIGNED_KEY, signed, "eac-boot-entry"]);
+        assert_eq!(plan.warnings, []);
+
+        // Neither request was confirmed: the old key keeps the driver out of the
+        // plan, which still says that it cannot load, and asks again on request.
+        let unknown = installed(true, 0).secure_boot(true, Some(&unknown_mok()));
+        let shown = with_signed_key(&catalogue, unknown, false);
+        let plan = plan_with(&catalogue, &shown, &[], &[]);
+        let kept = Warning::AppliedKept { id: signed.into() };
+        assert_eq!(plan.warnings, [missing.clone(), kept]);
+        let again = plan_with(&catalogue, &shown, &[signed], &[]);
+        assert_eq!(delicate(&again), [SIGNED_KEY, signed, REMOVAL]);
+        assert_eq!(states(&again), [Some(State::Done), Some(State::ToDo)]);
+    }
+}
+
 /// What keeps a modification out as long as an unknown key is enrolled.
 fn unknown_key(lifted_by: Option<&str>) -> ExcludedReason {
     ExcludedReason::RuledOut {
@@ -591,6 +690,10 @@ fn protected_games_replaces_the_driver_of_rpm_fusion() {
                     &[signed][..],
                 )
             };
+            let mut expected = expected.to_vec();
+            if secure_boot {
+                expected.insert(0, SIGNED_KEY);
+            }
             assert_eq!(delicate(&plan), expected);
             assert_eq!(*outcome(&plan, RPM_FUSION), outcome_expected);
             assert_eq!(plan.warnings, []);
@@ -624,9 +727,14 @@ fn protected_games_removes_the_akmods_key_when_an_unknown_one_is_enrolled() {
             assert!(!retained.any(|r| [signed, REMOVAL].contains(&r.modification.id.as_str())));
             assert_eq!(*reason(&by_itself, signed), unknown_key(Some(REMOVAL)));
 
-            // The driver first, so that the machine always has one.
+            // The new key and the driver first, so that the machine always has one
+            // that works.
+            let expected = match case {
+                "RPM Fusion, no Secure Boot" => vec![signed, REMOVAL],
+                _ => vec![SIGNED_KEY, signed, REMOVAL],
+            };
             let chosen = plan_with(&catalogue, &machine, &[signed], &[]);
-            assert_eq!(delicate(&chosen), [signed, REMOVAL], "{case}");
+            assert_eq!(delicate(&chosen), expected, "{case}");
             assert_eq!(*retained_reason(&chosen, signed), RetainedReason::Chosen);
             let choice = signed.to_owned();
             assert_eq!(
@@ -636,7 +744,7 @@ fn protected_games_removes_the_akmods_key_when_an_unknown_one_is_enrolled() {
             // The entry waits for an analysis without any unknown key.
             assert_eq!(*reason(&chosen, "eac-boot-entry"), unknown_key(None));
             let asked = plan_with(&catalogue, &machine, &[signed, "eac-boot-entry"], &[]);
-            assert_eq!(delicate(&asked), [signed, REMOVAL], "{case}");
+            assert_eq!(delicate(&asked), expected, "{case}");
 
             // Refusing the removal leaves the driver out, and says why.
             let refused = plan_with(&catalogue, &machine, &[], &[REMOVAL]);
@@ -679,15 +787,18 @@ fn protected_games_removes_the_akmods_key_when_an_unknown_one_is_enrolled() {
             );
         }
 
-        // After the restart: both requests confirmed, then only the enrolment or
-        // none of them, which leaves an unknown key.
+        // After the restart: both requests confirmed, then only the enrolment,
+        // which leaves an unknown key.
         let signed_check = format!(
             "/usr/libexec/pixodrome/pixodrome-nvidia-signed check {}",
             if suffix.is_empty() { "open" } else { "lts" }
         );
-        let after = || enrolled(true, 1).command(&signed_check, 0, "");
+        let after = || {
+            let machine = enrolled(true, 1).command(&signed_check, 0, "");
+            with_signed_key(&catalogue, machine, true)
+        };
         let confirmed = plan_with(&catalogue, &after().secure_boot(true, None), &[], &[]);
-        assert_eq!(delicate(&confirmed), [signed, "eac-boot-entry"]);
+        assert_eq!(delicate(&confirmed), [SIGNED_KEY, signed, "eac-boot-entry"]);
         assert_eq!(confirmed.warnings, []);
         let unconfirmed = plan_with(&catalogue, &after(), &[], &[]);
         assert_eq!(delicate(&unconfirmed), [""; 0]);
@@ -730,6 +841,7 @@ fn every_request_for_the_mok_screen_says_which_password_can_be_typed_there() {
         ids,
         [
             "secure-boot-mok",
+            SIGNED_KEY,
             "nvidia-signed",
             "nvidia-signed-580xx",
             REMOVAL
@@ -791,7 +903,10 @@ fn reports_an_applied_kernel_that_secure_boot_rules_out() {
     let catalogue = catalogue();
     let machine = machine(RTX_5090, V3_FLAGS, true).command("rpm -q kernel-cachyos", 0, "");
     let plan = plan_with(&catalogue, &machine, &[], &[]);
-    assert_eq!(delicate(&plan), ["nvidia-signed", "eac-boot-entry"]);
+    assert_eq!(
+        delicate(&plan),
+        [SIGNED_KEY, "nvidia-signed", "eac-boot-entry"]
+    );
     let warning = Warning::AppliedIncompatible {
         applied: "kernel-cachyos-gcc".into(),
         with: vec!["nvidia-signed".into()],
@@ -807,6 +922,7 @@ fn keeps_the_signed_driver_when_an_unknown_key_appears() {
         let machine = machine(RTX_5090, V3_FLAGS, true)
             .secure_boot(true, Some(&unknown_mok()))
             .command(signed, code, "");
+        let machine = with_signed_key(&catalogue, machine, true);
         let plan = plan_with(&catalogue, &machine, &[], &[]);
         assert!(delicate(&plan).is_empty(), "{:?}", delicate(&plan));
         // In particular, no word of the free driver.
@@ -1584,6 +1700,15 @@ fn violations(
                     .filter(|one| one.text("choice") == Some("nvidia"));
                 let free = !drivers.any(|one| is_applied(one) || is_retained(&one.id));
                 check(free, "nvidia", "a driver is there");
+            }
+            Warning::NvidiaKeyMissing { driver, keys } => {
+                let certain = keys.iter().all(|key| !simulated.applied.contains(key));
+                let on = simulated.facts["secure-boot"] == Some(true);
+                check(
+                    is_applied(entry(driver)) && on && certain,
+                    driver,
+                    "has its key",
+                );
             }
             Warning::UnsupportedReplacement { by, .. } => {
                 check(false, by, "wrongly said to be unsupported");

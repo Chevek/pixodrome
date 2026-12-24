@@ -67,6 +67,9 @@ pub enum Warning {
     /// driver is known to be applied, suited or not: unless another source brought one, the card uses
     /// nouveau, the free driver of Fedora.
     NvidiaFreeDriver,
+    /// This driver is applied, but Secure Boot is on and none of these keys, of
+    /// which one is enough, is enrolled: it cannot load. Never on a guess.
+    NvidiaKeyMissing { driver: String, keys: Vec<String> },
     /// It is applied and cannot be with these retained modifications. It stays
     /// on the system: nothing can be undone yet.
     AppliedIncompatible { applied: String, with: Vec<String> },

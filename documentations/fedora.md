@@ -86,8 +86,22 @@ Vérifié le 24 décembre 2026 en conteneur, avec les commandes du catalogue et 
 | Terra, série 580 | Remplacé | Remplacé |
 
 - Une seule transaction retire l'ancien pilote, son `akmod` et ses modules, et installe pilote (32 bits compris), module signé et noyau. Aucun autre retrait ; `dnf check` ne signale rien. Pour la série 580, les paquets au nom suffixé, dont `nvidia-settings-580xx`, sont remplacés par ceux de l'image, sans suffixe.
-- Si un autre paquet exige l'ancien pilote, DNF refuse la transaction : rien n'est retiré, l'ancien module reste, rien n'est verrouillé et aucune clé n'est demandée. La suppression de la clé d'`akmods` refuse alors aussi.
+- Si un autre paquet exige l'ancien pilote, DNF refuse la transaction : rien n'est retiré, l'ancien module reste, rien n'est verrouillé et aucune suppression de clé n'est demandée. La suppression de la clé d'`akmods` refuse alors aussi.
+- Si la clé inconnue n'est pas celle d'`akmods`, tout s'arrête avant le téléchargement, et aucune clé n'est demandée.
 - Les cas de Terra partent du noyau de la sortie de Fedora, plus ancien que celui de l'image. Pour la série 580 sur Fedora 44, l'ancien pilote est installé sans ses paquets 32 bits, en retard dans Terra.
+
+### Mettre à jour le pilote signé, puis revenir à « Performance »
+
+Vérifié le 24 décembre 2026 en conteneur, sur Fedora 44 et 45, pour les deux séries (cas `signed_update*`). La première version est une image factice, faite de petits paquets aux vrais noms ; la seconde est la vraie image. **Non vérifié sur une vraie carte.**
+
+- `update` remplace le noyau, le pilote et le module malgré les verrous, puis verrouille les nouvelles versions. Un verrou posé par l'utilisateur sur un autre paquet reste, et `nvidia-gpu-firmware` n'est pas verrouillé.
+- Les commandes de « Performance » lèvent les verrous du pilote signé et installent celui de Terra dans une seule transaction. Si elle échoue, le pilote signé et ses verrous sont intacts. Sur Fedora 44, la série 580 est essayée sans les paquets 32 bits, en retard dans Terra.
+- Entre la transaction et la fin d'`akmods`, aucun module NVIDIA n'est sur le disque : ne pas redémarrer avant la fin des commandes.
+
+Constaté dans ces conteneurs :
+
+- `dnf versionlock delete` (DNF 5.4.10) n'accepte que des noms exacts. Avec un motif comme `'nvidia-*'` ou un nom complet avec version, il ne supprime rien, ne dit rien et réussit.
+- `akmods` ne compile de lui-même que pour le noyau en cours et celui par défaut (lu dans son code). Avec un noyau en cours sans `kernel-devel`, et sans noyau par défaut connu, il n'a rien compilé. Ce peut être le cas d'un noyau resté verrouillé longtemps : les commandes demandent alors le module du plus récent, qui devient celui par défaut.
 
 ### Retirer un paquet sans en emporter d'autre
 

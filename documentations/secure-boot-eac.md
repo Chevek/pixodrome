@@ -65,7 +65,7 @@ Universal Blue publie des modules signés par sa clé, dans des images OCI. Cons
 - La signature de l'image se vérifie avec `cosign.pub`. C'est indispensable : le RPM du module n'est pas signé.
 - `nvidia-driver-selinux` manque dans l'image `open` : il vient de Terra.
 
-Module, pilote et noyau doivent correspondre : `system/pixodrome-nvidia-signed` les installe en une seule transaction, qui retire aussi l'ancien pilote, et les verrouille avec `dnf versionlock`. Le noyau Fedora n'est donc plus mis à jour par DNF seul : l'application doit lancer `check` régulièrement et proposer `update`. Les deux exigent que le module du noyau noté à l'installation soit toujours signé « ublue kernel » : le fichier d'état survit à un changement de pilote.
+Module, pilote et noyau doivent correspondre : `system/pixodrome-nvidia-signed` les installe en une seule transaction, qui retire aussi l'ancien pilote, et les verrouille avec `dnf versionlock`. Le noyau Fedora n'est donc plus mis à jour par DNF seul : l'application doit lancer `check` régulièrement et proposer `update`. Les verrous portent sur le noyau et les seuls paquets de l'image, dont le script note les noms ; `leave` les lève pour l'arrivée d'un autre pilote. Les deux exigent que le module du noyau noté à l'installation soit toujours signé « ublue kernel » : le fichier d'état survit à un changement de pilote.
 
 NV Guardian (GPL-3.0, KDE, Fedora 45) fait un travail proche. Aucun code n'en a été repris.
 
@@ -116,10 +116,12 @@ Choisir ce pilote entraîne `akmods-key-removal`, après lui (voir l'ADR 0006). 
 - ne vise que `/etc/pki/akmods/certs/public_key.der`, et échoue si ce fichier manque ou si `mokutil --test-key` ne le dit pas « already enrolled » ;
 - demande l'enrôlement avant la suppression, si le premier manque : une demande non confirmée est perdue. Pour recommencer, ajouter de nouveau le pilote.
 
+Si une clé inconnue est enrôlée, `pixodrome-nvidia-signed check-mok` fait ces vérifications avant toute demande et tout téléchargement. Il lit les clés avec `mokutil --export`, et ne bloque rien s'il ne peut pas les lire.
+
 Limites :
 
 - Si la clé personnelle est déjà en place, `public_key.der` la désigne : la commande échoue, et une ancienne clé d'`akmods` enrôlée est à supprimer à la main.
-- Si seule la suppression est confirmée, le plan ne le voit pas : aucune clé inconnue ne reste, et la vérification du pilote signé ne regarde pas les clés enrôlées.
+- Si seule la suppression est confirmée, ou aucune des deux, le plan avertit que la clé d'Universal Blue manque et propose de la redemander (`universal-blue-key`). Il lit pour cela le texte de `mokutil --test-key`, sans root. Essayé avec un faux `mokutil` seulement.
 - Les autres modules compilés sur la machine ne se chargent plus sous Secure Boot.
 
 Essayé le 24/12/2026 en conteneur, sur Fedora 44 et 45, avec de faux `mokutil` et firmware : les demandes et leur ordre (voir `fedora.md`). L'écran MOK l'est en machine virtuelle, voir plus haut. **Non vérifié sur une vraie carte.**
@@ -138,7 +140,7 @@ Les deux recettes du COPR ne diffèrent que par l'option LTO. Phoronix (Linux 6.
 
 - L'entrée EAC dans un vrai jeu, puis après une vraie mise à jour du noyau.
 - Le pilote signé sur de vraies cartes, en 620 et en 580.
-- Le verrouillage du noyau sur la durée. En conteneur, il est posé après l'installation, et rétabli comme avant après un échec.
+- Le verrouillage du noyau sur la durée. En conteneur, il suit un vrai changement de version, revient après un échec, et part avec le pilote (voir `fedora.md`).
 - L'enrôlement en Setup Mode sur plusieurs firmwares. Le wiki CachyOS signale des échecs avec `--firmware-builtin` sur des cartes ASUS et Gigabyte.
 - L'ordre des crochets `kernel-install` : la signature doit suivre la copie du noyau dans `/boot`.
 

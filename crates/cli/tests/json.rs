@@ -757,6 +757,17 @@ fn gives_what_lifts_the_exclusion_of_an_unknown_key() {
         "prerequisite": removal,
     });
     assert_eq!(refusal["errors"], json!([error]));
+
+    // The driver is there, and neither request was confirmed.
+    let signed = "/usr/libexec/pixodrome/pixodrome-nvidia-signed check open";
+    let plan = plan_json(&[], &machine.command(signed, 0, "")).1;
+    let missing = json!({
+        "code": "nvidia-key-missing",
+        "driver": "nvidia-signed",
+        "keys": ["universal-blue-key"],
+    });
+    let kept = json!({ "code": "applied-kept", "id": "nvidia-signed" });
+    assert_eq!(plan["warnings"], json!([missing, kept]));
 }
 
 #[test]

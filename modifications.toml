@@ -240,14 +240,50 @@ test -f /etc/pki/akmods/certs/public_key.der || kmodgenca -a
 mokutil --test-key /etc/pki/akmods/certs/public_key.der | grep -q 'already enrolled' || { mokutil --import /etc/pki/akmods/certs/public_key.der; mokutil --timeout -1 || echo "The MOK screen will keep its countdown: press a key within 10 seconds." >&2; }
 '''
 
+# La clé du pilote signé, sans laquelle Secure Boot le refuse. Une demande non
+# confirmée à l'écran MOK est perdue : elle se refait ainsi seule, sans télécharger
+# le pilote. mokutil répond sans root, et seul son texte compte : une autre réponse
+# laisse l'état indéterminé. Avant l'installation, check-mok évite une demande
+# inutile si une clé inconnue doit empêcher de changer de pilote.
+[[modification]]
+id = "universal-blue-key"
+mode = "auto"
+category = "security"
+when = ["secure-boot"]
+when_any = ["gpu-nvidia-current", "gpu-nvidia-580xx"]
+on_demand = true
+guided = true
+title = "Secure Boot Key of Universal Blue (MOK)"
+notice = "The NVIDIA driver for protected games cannot load with Secure Boot until this key is enrolled. You choose a password, asked at the next start on the MOK screen: use only the letters b c d e f g h j k l n o p r s t u v x, as this screen usually reads a US keyboard. Nothing appears while you type. Then choose \"Enroll MOK\"."
+windows = "Driver signature enforcement"
+source = "https://github.com/ublue-os/akmods"
+check = '''
+answer="$(mokutil --test-key /usr/share/pixodrome/keys/ublue-secure-boot.der)" || true
+case $answer in
+    *"already enrolled"* | *"already in db"* | *"already in the enrollment request"*) exit 0 ;;
+    *"is not enrolled"*) exit 1 ;;
+    *) exit 126 ;;
+esac
+'''
+commands = '''
+dnf install -y mokutil
+/usr/libexec/pixodrome/pixodrome-nvidia-signed check-mok
+mokutil --test-key /usr/share/pixodrome/keys/ublue-secure-boot.der | grep -q 'already enrolled' || { mokutil --import /usr/share/pixodrome/keys/ublue-secure-boot.der; mokutil --timeout -1 || echo "The MOK screen will keep its countdown: press a key within 10 seconds." >&2; }
+'''
+
 # Le pilote de RPM Fusion (paquets xorg-x11-drv-nvidia*) est remplacé en une
-# seule transaction. --from-repo : à version égale, DNF garderait l'akmod-nvidia
-# de RPM Fusion. Les modules et réglages d'une autre série partent aussi, sinon les
-# deux pilotes seraient installés ; le module déjà compilé reste jusqu'au nouveau.
+# seule transaction, comme le pilote signé : « leave » lève les verrous de celui-ci,
+# et les remet si la transaction échoue. Son module part toujours, et ses autres
+# paquets seulement s'ils n'ont pas le même nom chez Terra. --from-repo : à version
+# égale, DNF garderait l'akmod-nvidia de RPM Fusion. Les modules et réglages d'une
+# autre série partent aussi, sinon les deux pilotes seraient installés. Celui de RPM
+# Fusion laisse son module compilé jusqu'au nouveau.
 # clean_requirements_on_remove : ne retirer rien d'autre. En cas d'échec, le dépôt
 # est refermé pour ne pas mélanger les deux pilotes à la mise à jour suivante.
 # Le module doit avoir la version du pilote : l'ancien répond aussi à modinfo. Le
 # nouveau répond avant la fin de sa propre installation : akmods doit avoir fini.
+# Le pilote signé a pu garder longtemps un noyau dont le kernel-devel n'est plus
+# publié : le module est alors compilé pour le plus récent, qui démarre par défaut.
 # prefers : une fois ce pilote en place, la clé inconnue est sans doute celle
 # d'akmods, qui signe déjà le module. La garder évite le Setup Mode (docs/adr/0006).
 [[modification]]
@@ -274,9 +310,12 @@ dnf install -y terra-release-nvidia
 dnf config-manager setopt terra-nvidia.includepkgs=
 old="$(rpm -qa 'xorg-x11-drv-nvidia*')"
 if [[ -n $old ]]; then old+=" $(rpm -qa 'akmod-nvidia*' 'kmod-nvidia*' 'nvidia-settings*' | grep -E -- '-[0-9]+xx-' || true)"; fi
-dnf do -y --setopt=clean_requirements_on_remove=False ${old:+--action=remove $old} --action=install libva-nvidia-driver libva-utils --from-repo=terra-nvidia akmod-nvidia nvidia-driver nvidia-driver-libs.i686 nvidia-driver-cuda-libs.{x86_64,i686} || { dnf config-manager setopt terra-nvidia.includepkgs=nvidia-driver-selinux; exit 1; }
+old+=" $(/usr/libexec/pixodrome/pixodrome-nvidia-signed packages | grep '^kmod-' || true)"
+/usr/libexec/pixodrome/pixodrome-nvidia-signed leave dnf do -y --setopt=clean_requirements_on_remove=False $([[ -z ${old// } ]] || echo --action=remove $old) --action=install libva-nvidia-driver libva-utils --from-repo=terra-nvidia akmod-nvidia nvidia-driver nvidia-driver-libs.i686 nvidia-driver-cuda-libs.{x86_64,i686} || { dnf config-manager setopt terra-nvidia.includepkgs=nvidia-driver-selinux; exit 1; }
 dnf mark user -y akmod-nvidia
-timeout 600 bash -c 'until [[ "$(modinfo -F version nvidia)" == "$(rpm -q --qf "%{version}" nvidia-driver)" ]] && ! pgrep -x akmods; do sleep 5; done'
+kernel="$(uname -r)"
+[[ -e /usr/src/kernels/$kernel ]] || { kernel="$(ls /usr/src/kernels | sort -V | tail -n 1)"; akmods --kernels "$kernel"; grubby --set-default="/boot/vmlinuz-$kernel"; }
+timeout 600 bash -c 'until [[ "$(modinfo -k "$1" -F version nvidia)" == "$(rpm -q --qf "%{version}" nvidia-driver)" ]] && ! pgrep -x akmods; do sleep 5; done' bash "$kernel"
 '''
 
 [[modification]]
@@ -303,15 +342,20 @@ dnf install -y terra-release-nvidia
 dnf config-manager setopt terra-nvidia.includepkgs=
 old="$(rpm -qa 'xorg-x11-drv-nvidia*')"
 if [[ -n $old ]]; then old+=" $(rpm -qa 'akmod-nvidia*' 'kmod-nvidia*' 'nvidia-settings*' 'nvidia-modprobe*' | grep -v -- -580xx || true)"; fi
-dnf do -y --setopt=clean_requirements_on_remove=False ${old:+--action=remove $old} --action=install libva-nvidia-driver libva-utils --from-repo=terra-nvidia akmod-nvidia-580xx nvidia-driver-580xx nvidia-driver-580xx-libs.i686 nvidia-driver-580xx-cuda-libs.{x86_64,i686} || { dnf config-manager setopt terra-nvidia.includepkgs=nvidia-driver-selinux; exit 1; }
+old+=" $(/usr/libexec/pixodrome/pixodrome-nvidia-signed packages)"
+/usr/libexec/pixodrome/pixodrome-nvidia-signed leave dnf do -y --setopt=clean_requirements_on_remove=False $([[ -z ${old// } ]] || echo --action=remove $old) --action=install libva-nvidia-driver libva-utils --from-repo=terra-nvidia akmod-nvidia-580xx nvidia-driver-580xx nvidia-driver-580xx-libs.i686 nvidia-driver-580xx-cuda-libs.{x86_64,i686} || { dnf config-manager setopt terra-nvidia.includepkgs=nvidia-driver-selinux; exit 1; }
 dnf mark user -y akmod-nvidia-580xx
-timeout 600 bash -c 'until [[ "$(modinfo -F version nvidia)" == "$(rpm -q --qf "%{version}" nvidia-driver-580xx)" ]] && ! pgrep -x akmods; do sleep 5; done'
+kernel="$(uname -r)"
+[[ -e /usr/src/kernels/$kernel ]] || { kernel="$(ls /usr/src/kernels | sort -V | tail -n 1)"; akmods --kernels "$kernel"; grubby --set-default="/boot/vmlinuz-$kernel"; }
+timeout 600 bash -c 'until [[ "$(modinfo -k "$1" -F version nvidia)" == "$(rpm -q --qf "%{version}" nvidia-driver-580xx)" ]] && ! pgrep -x akmods; do sleep 5; done' bash "$kernel"
 '''
 
 # Deux choix pour NVIDIA : voir docs/adr/0006. Le pilote signé vient d'Universal
 # Blue, dont la clé est reconnue par Epic ; il inclut CUDA.
-# Le script remplace tout autre pilote en une seule transaction. S'il échoue, l'ancien
-# reste, et celui de Terra garde ses mises à jour.
+# Le script remplace tout autre pilote en une seule transaction, et limite le dépôt
+# de Terra pour elle seule. S'il échoue ou s'il est interrompu, l'ancien reste, et
+# celui de Terra garde ses mises à jour : le dépôt n'est limité d'avance que si ce
+# pilote n'est pas là. Sans Secure Boot, la clé est demandée ici.
 [[modification]]
 id = "nvidia-signed"
 mode = "optional"
@@ -323,6 +367,7 @@ when = ["gpu-nvidia-current", "uefi"]
 when_none = ["unknown-mok"]
 ruled_out_unless = "akmods-key-removal"
 requires = ["terra"]
+requires_if_secure_boot = ["universal-blue-key"]
 conflicts = ["secure-boot-mok", "kernel-cachyos-gcc", "kernel-cachyos-lts"]
 guided = true
 title = "NVIDIA Driver: Protected Games"
@@ -336,8 +381,9 @@ check_reports_updates = true
 # Le mot de passe choisi pour la clé est redemandé au redémarrage (écran MOK).
 commands = '''
 dnf install -y skopeo mokutil terra-release-nvidia
+rpm -q akmod-nvidia nvidia-driver || rpm -q akmod-nvidia-580xx nvidia-driver-580xx || dnf config-manager setopt terra-nvidia.includepkgs=nvidia-driver-selinux
+/usr/libexec/pixodrome/pixodrome-nvidia-signed install open
 dnf config-manager setopt terra-nvidia.includepkgs=nvidia-driver-selinux
-/usr/libexec/pixodrome/pixodrome-nvidia-signed install open || { ! rpm -q akmod-nvidia nvidia-driver || dnf config-manager setopt terra-nvidia.includepkgs=; exit 1; }
 mokutil --test-key /usr/share/pixodrome/keys/ublue-secure-boot.der | grep -q 'already enrolled' || { mokutil --import /usr/share/pixodrome/keys/ublue-secure-boot.der; mokutil --timeout -1 || echo "The MOK screen will keep its countdown: press a key within 10 seconds." >&2; }
 '''
 
@@ -352,6 +398,7 @@ when = ["gpu-nvidia-580xx", "uefi"]
 when_none = ["unknown-mok"]
 ruled_out_unless = "akmods-key-removal"
 requires = ["terra"]
+requires_if_secure_boot = ["universal-blue-key"]
 conflicts = ["secure-boot-mok", "kernel-cachyos-gcc", "kernel-cachyos-lts"]
 guided = true
 title = "NVIDIA Driver for GTX 900 and 10 Series: Protected Games"
@@ -365,8 +412,9 @@ check_reports_updates = true
 # Le mot de passe choisi pour la clé est redemandé au redémarrage (écran MOK).
 commands = '''
 dnf install -y skopeo mokutil terra-release-nvidia
+rpm -q akmod-nvidia nvidia-driver || rpm -q akmod-nvidia-580xx nvidia-driver-580xx || dnf config-manager setopt terra-nvidia.includepkgs=nvidia-driver-selinux
+/usr/libexec/pixodrome/pixodrome-nvidia-signed install lts
 dnf config-manager setopt terra-nvidia.includepkgs=nvidia-driver-selinux
-/usr/libexec/pixodrome/pixodrome-nvidia-signed install lts || { ! rpm -q akmod-nvidia-580xx nvidia-driver-580xx || dnf config-manager setopt terra-nvidia.includepkgs=; exit 1; }
 mokutil --test-key /usr/share/pixodrome/keys/ublue-secure-boot.der | grep -q 'already enrolled' || { mokutil --import /usr/share/pixodrome/keys/ublue-secure-boot.der; mokutil --timeout -1 || echo "The MOK screen will keep its countdown: press a key within 10 seconds." >&2; }
 '''
 
