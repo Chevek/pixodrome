@@ -199,7 +199,13 @@ fn follows_what_the_machine_has_and_lacks() {
         assert_eq!(
             excluded(plan),
             [
-                ("none", ExcludedReason::RuledOut { detections }),
+                (
+                    "none",
+                    ExcludedReason::RuledOut {
+                        detections,
+                        lifted_by: None
+                    }
+                ),
                 ("open", undetermined(&[Detection::GpuAmd])),
             ]
         );

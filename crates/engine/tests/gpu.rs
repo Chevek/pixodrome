@@ -113,6 +113,48 @@ fn keeps_only_the_intel_cards_of_the_media_driver() {
 }
 
 #[test]
+fn finds_every_intel_card_whatever_its_age() {
+    const DEVICE: &str = "/sys/bus/pci/devices/0000:00:00.0";
+    let intel = |machine: &FakeMachine| {
+        let analysis = analyse(machine).unwrap();
+        analysis.detection(Detection::GpuIntel)
+    };
+    for (name, card, expected) in [
+        ("Arc A770", ("0x8086", "0x56a0", "0x030000"), Yes),
+        (
+            "HD Graphics 4600 of Haswell",
+            ("0x8086", "0x0412", "0x030000"),
+            Yes,
+        ),
+        ("GMA 950", ("0x8086", "0x27a2", "0x030000"), Yes),
+        (
+            "a card newer than every list",
+            ("0x8086", "0xffff", "0x038000"),
+            Yes,
+        ),
+        (
+            "a network card of Intel",
+            ("0x8086", "0x15f3", "0x020000"),
+            No,
+        ),
+        ("an AMD card", RADEON_RX_7900, No),
+    ] {
+        assert_eq!(intel(&machine(&[HOST_BRIDGE, card])), expected, "{name}");
+    }
+    let hide = |card, file: &str| {
+        let path = format!("{DEVICE}/{file}");
+        intel(&machine(&[card]).unreadable(&path, ErrorKind::PermissionDenied))
+    };
+    let haswell = ("0x8086", "0x0412", "0x030000");
+    // The vendor is enough.
+    assert_eq!(hide(haswell, "device"), Yes);
+    assert_eq!(hide(haswell, "vendor"), Undetermined);
+    assert_eq!(hide(haswell, "class"), Undetermined);
+    let hidden = FakeMachine::fedora("45", "GNOME");
+    assert_eq!(intel(&hidden), Undetermined);
+}
+
+#[test]
 fn offers_opencl_only_to_the_intel_cards_of_its_runtime() {
     let catalogue = load_catalogue(include_str!("../../../modifications.toml")).unwrap();
     // The first two come from the list of supported platforms of Intel, the

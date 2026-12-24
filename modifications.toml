@@ -5,10 +5,19 @@
 #              "optional"  : au choix ; "default" dit si elle est cochée au départ
 # when         détections toutes nécessaires     when_any  une seule suffit
 # when_none    aucune ne doit être présente
+# ruled_out_unless  la modification qui met fin à ce que when_none détecte : si
+#              l'utilisateur ajoute celle-ci, l'autre vient après elle, et ce
+#              qu'elle nomme dans « when » ne l'écarte plus. Sans ajout, rien ne
+#              change. L'autre est on_demand et dépend de celle-ci
 # desktops     bureaux concernés (absent = tous)
 # requires     modifications à appliquer avant ; requires_any : au moins une ;
 #              une indispensable ne peut dépendre que d'indispensables
 # requires_if_secure_boot  si Secure Boot est actif, au moins une de celles-ci
+# prefers      une fois cette modification appliquée, celles à retenir d'abord
+#              parmi requires_any et requires_if_secure_boot, même si elles ne
+#              viennent que sur demande ; un choix explicite l'emporte, et une
+#              autre déjà appliquée reste
+# prefers_when détections toutes nécessaires à cette préférence
 # conflicts    modifications incompatibles
 # choice       groupe dont une seule modification peut être retenue
 # default_when détections qui rendent ce choix prioritaire dans son groupe
@@ -25,9 +34,45 @@
 #              11 et 12, son état est indéterminé. Sans ce champ, ces codes sont
 #              de simples échecs
 # commands     bash -e, exécuté en root : s'arrête à la première erreur ;
-#              TARGET_USER est l'utilisateur de la session
+#              TARGET_USER est l'utilisateur de la session. Après une demande à
+#              mokutil, --timeout -1 : le menu MOK s'ouvre et attend, sans
+#              compte à rebours ; s'il échoue, la demande reste valable
 # user_commands  bash, exécuté dans la session, sans root
 # guided       demande une action de l'utilisateur
+#
+# [[leftover]] décrit un reste (voir GLOSSARY.md), sans affirmer son origine :
+# id           jamais celui d'une modification ni d'un autre reste
+# explanation  ce que c'est ; lue aussi quand sa présence est indéterminée
+# choice       groupe de choix exclusifs dont ce reste tient la place : aucune
+#              modification du groupe n'est retenue sans que l'utilisateur
+#              l'ajoute, même si la présence du reste est indéterminée
+# conflicts    modifications incompatibles avec ce reste : écartées de même, sauf
+#              si l'utilisateur les demande ; déclaré ici seulement
+# check        mêmes règles que pour une modification, mais réussit si le reste
+#              est présent ; 126 si elle ne peut pas répondre
+# replaced_by  la modification dont les commandes le remplacent, si elle est
+#              retenue et à exécuter
+# replaced_on_request_by  modifications de son groupe dont les commandes le
+#              remplacent, une fois ajoutées par l'utilisateur ; ses « conflicts »
+#              ne comptent alors plus. Les autres du groupe ne sont pas proposées,
+#              et le plan avertit si l'utilisateur en ajoute une
+# prefers      s'il est présent, modifications à retenir d'abord là où une seule
+#              de plusieurs suffit (requires_any, requires_if_secure_boot) ; un
+#              choix explicite l'emporte, et une autre déjà appliquée reste
+# prefers_when détections toutes nécessaires à cette préférence
+# keeps_whole  nom du dépôt qui met ce reste à jour : Pixodrome ne le filtre pas
+#              tant que le reste est là, et le plan le dit
+# filtered_by  obligatoire avec keeps_whole : la modification qui pose ce filtre
+#              sur une machine neuve, et le retire si le reste est arrivé après
+# commands     ses propres commandes : bash -e, en root. Prévues d'office ;
+#              l'utilisateur les refuse par l'id du reste
+# action       ce qu'elles font, obligatoire avec commands : "replace" ou
+#              "remove". Un retrait doit échouer de lui-même s'il emporte un
+#              autre paquet : rpm -e, jamais dnf remove
+# when_none    avec commands : aucune de ces détections ne doit être présente ;
+#              indéterminée, elle laisse aussi le reste en place
+# Un reste a au plus un de ces champs : replaced_by, replaced_on_request_by,
+# keeps_whole, commands. Sans aucun, il est seulement signalé.
 #
 # Les textes affichés sont en anglais, langue source des traductions gettext.
 # L'envoi du journal (0x0.st) est une fonction de l'application, pas une modification.
@@ -105,13 +150,33 @@ requires = ["terra"]
 title = "Audio and Video Codecs (FFmpeg, GStreamer)"
 windows = "K-Lite Codec Pack"
 source = "https://rpmfusion.org/Howto/Multimedia"
+# RPM Fusion est limité à FFmpeg (voir docs/adr/0004), sauf si un autre paquet
+# installé vient de son dépôt free : le filtre bloquerait ses mises à jour.
+# La clé 6a2af96194843c65 est celle de nonfree : la signature distingue les deux
+# dépôts, même pour un paquet installé avant que dnf connaisse le dépôt. Une clé
+# nouvelle compte comme celle de free, par prudence. Sans sa base, rpm ne dit
+# rien et réussit, d'où le code 126. Les quatre lignes de « filter » à « others »
+# sont les mêmes ici, dans les commandes et dans le reste rpmfusion-free-packages.
+# Un dépôt entier est toujours accepté ; seul un filtre qui bloque est à corriger.
 check = '''
-rpm -q ffmpeg ffmpeg-libs gstreamer1-plugin-libav gstreamer1-plugin-openh264
+rpm -q ffmpeg ffmpeg-libs gstreamer1-plugin-libav gstreamer1-plugin-openh264 || exit 1
+filter=rpmfusion-free-release,ffmpeg,ffmpeg-libs,libavdevice,x264-libs,x265-libs,vvenc-libs
+packages="$(rpm -qa --qf '%{vendor}|%{name}|%{RSAHEADER:pgpsig}\n')"
+[[ -n $packages ]] || exit 126
+others="$(awk -F'|' -v listed=",$filter," '$1 == "RPM Fusion" && $3 !~ /Key ID 6a2af96194843c65$/ && !index(listed, "," $2 ",")' <<< "$packages")"
+[[ -z $others ]] || ! grep -qsx "includepkgs=$filter" /etc/dnf/repos.override.d/99-config_manager.repo
 '''
-# Seul usage de RPM Fusion, limité à FFmpeg : voir docs/adr/0004.
 commands = '''
 dnf install -y "https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-$(rpm -E %fedora).noarch.rpm"
-for repo in rpmfusion-free rpmfusion-free-updates; do dnf config-manager setopt "$repo.includepkgs=rpmfusion-free-release,ffmpeg,ffmpeg-libs,libavdevice,x264-libs,x265-libs,vvenc-libs"; done
+filter=rpmfusion-free-release,ffmpeg,ffmpeg-libs,libavdevice,x264-libs,x265-libs,vvenc-libs
+packages="$(rpm -qa --qf '%{vendor}|%{name}|%{RSAHEADER:pgpsig}\n')"
+[[ -n $packages ]] || exit 126
+others="$(awk -F'|' -v listed=",$filter," '$1 == "RPM Fusion" && $3 !~ /Key ID 6a2af96194843c65$/ && !index(listed, "," $2 ",")' <<< "$packages")"
+if [[ -z $others ]]; then
+    dnf config-manager setopt "rpmfusion-free.includepkgs=$filter" "rpmfusion-free-updates.includepkgs=$filter"
+elif grep -qsx "includepkgs=$filter" /etc/dnf/repos.override.d/99-config_manager.repo; then
+    dnf config-manager unsetopt rpmfusion-free.includepkgs rpmfusion-free-updates.includepkgs
+fi
 if rpm -q ffmpeg-free; then dnf swap -y ffmpeg-free ffmpeg --allowerasing; else dnf install -y ffmpeg --allowerasing; fi
 dnf install -y @multimedia --setopt=install_weak_deps=False --exclude=PackageKit-gstreamer-plugin
 dnf install -y gstreamer1-plugin-libav gstreamer1-plugin-openh264
@@ -158,10 +223,10 @@ default = false
 category = "security"
 when = ["secure-boot"]
 when_any = ["gpu-nvidia-current", "gpu-nvidia-580xx"]
-conflicts = ["secure-boot-key", "nvidia-signed", "nvidia-signed-580xx", "eac-boot-entry"]
+conflicts = ["secure-boot-key", "nvidia-signed", "nvidia-signed-580xx", "akmods-key-removal", "eac-boot-entry"]
 guided = true
 title = "Secure Boot Key for NVIDIA without Setup Mode (MOK)"
-notice = "Games that use Easy Anti-Cheat v2 refuse to start while this key is enrolled."
+notice = "Games that use Easy Anti-Cheat v2 refuse to start while this key is enrolled. You choose a password, asked at the next start on the MOK screen: use only the letters b c d e f g h j k l n o p r s t u v x, as this screen usually reads a US keyboard. Nothing appears while you type."
 windows = "Driver signature enforcement"
 source = "https://rpmfusion.org/Howto/Secure%20Boot"
 # Le dossier des certificats d'akmods est réservé à root et au groupe akmods.
@@ -172,9 +237,55 @@ check_needs_root = true
 commands = '''
 dnf install -y kmodtool akmods mokutil openssl
 test -f /etc/pki/akmods/certs/public_key.der || kmodgenca -a
-mokutil --import /etc/pki/akmods/certs/public_key.der
+mokutil --test-key /etc/pki/akmods/certs/public_key.der | grep -q 'already enrolled' || { mokutil --import /etc/pki/akmods/certs/public_key.der; mokutil --timeout -1 || echo "The MOK screen will keep its countdown: press a key within 10 seconds." >&2; }
 '''
 
+# La clé du pilote signé, sans laquelle Secure Boot le refuse. Une demande non
+# confirmée à l'écran MOK est perdue : elle se refait ainsi seule, sans télécharger
+# le pilote. mokutil répond sans root, et seul son texte compte : une autre réponse
+# laisse l'état indéterminé. Avant l'installation, check-mok évite une demande
+# inutile si une clé inconnue doit empêcher de changer de pilote.
+[[modification]]
+id = "universal-blue-key"
+mode = "auto"
+category = "security"
+when = ["secure-boot"]
+when_any = ["gpu-nvidia-current", "gpu-nvidia-580xx"]
+on_demand = true
+guided = true
+title = "Secure Boot Key of Universal Blue (MOK)"
+notice = "The NVIDIA driver for protected games cannot load with Secure Boot until this key is enrolled. You choose a password, asked at the next start on the MOK screen: use only the letters b c d e f g h j k l n o p r s t u v x, as this screen usually reads a US keyboard. Nothing appears while you type. Then choose \"Enroll MOK\"."
+windows = "Driver signature enforcement"
+source = "https://github.com/ublue-os/akmods"
+check = '''
+answer="$(mokutil --test-key /usr/share/pixodrome/keys/ublue-secure-boot.der)" || true
+case $answer in
+    *"already enrolled"* | *"already in db"* | *"already in the enrollment request"*) exit 0 ;;
+    *"is not enrolled"*) exit 1 ;;
+    *) exit 126 ;;
+esac
+'''
+commands = '''
+dnf install -y mokutil
+/usr/libexec/pixodrome/pixodrome-nvidia-signed check-mok
+mokutil --test-key /usr/share/pixodrome/keys/ublue-secure-boot.der | grep -q 'already enrolled' || { mokutil --import /usr/share/pixodrome/keys/ublue-secure-boot.der; mokutil --timeout -1 || echo "The MOK screen will keep its countdown: press a key within 10 seconds." >&2; }
+'''
+
+# Le pilote de RPM Fusion (paquets xorg-x11-drv-nvidia*) est remplacé en une
+# seule transaction, comme le pilote signé : « leave » lève les verrous de celui-ci,
+# et les remet si la transaction échoue. Son module part toujours, et ses autres
+# paquets seulement s'ils n'ont pas le même nom chez Terra. --from-repo : à version
+# égale, DNF garderait l'akmod-nvidia de RPM Fusion. Les modules et réglages d'une
+# autre série partent aussi, sinon les deux pilotes seraient installés. Celui de RPM
+# Fusion laisse son module compilé jusqu'au nouveau.
+# clean_requirements_on_remove : ne retirer rien d'autre. En cas d'échec, le dépôt
+# est refermé pour ne pas mélanger les deux pilotes à la mise à jour suivante.
+# Le module doit avoir la version du pilote : l'ancien répond aussi à modinfo. Le
+# nouveau répond avant la fin de sa propre installation : akmods doit avoir fini.
+# Le pilote signé a pu garder longtemps un noyau dont le kernel-devel n'est plus
+# publié : le module est alors compilé pour le plus récent, qui démarre par défaut.
+# prefers : une fois ce pilote en place, la clé inconnue est sans doute celle
+# d'akmods, qui signe déjà le module. La garder évite le Setup Mode (docs/adr/0006).
 [[modification]]
 id = "nvidia-driver"
 mode = "optional"
@@ -184,6 +295,8 @@ category = "graphics"
 when = ["gpu-nvidia-current"]
 requires = ["terra"]
 requires_if_secure_boot = ["secure-boot-key", "secure-boot-mok"]
+prefers = ["secure-boot-mok"]
+prefers_when = ["unknown-mok"]
 conflicts = ["eac-boot-entry"]
 title = "NVIDIA Driver: Performance"
 notice = "Works with the CachyOS kernel. Games that use Easy Anti-Cheat v2 refuse to start."
@@ -195,9 +308,14 @@ rpm -q akmod-nvidia nvidia-driver
 commands = '''
 dnf install -y terra-release-nvidia
 dnf config-manager setopt terra-nvidia.includepkgs=
-dnf install -y akmod-nvidia nvidia-driver nvidia-driver-libs.i686 nvidia-driver-cuda-libs.{x86_64,i686} libva-nvidia-driver libva-utils
+old="$(rpm -qa 'xorg-x11-drv-nvidia*')"
+if [[ -n $old ]]; then old+=" $(rpm -qa 'akmod-nvidia*' 'kmod-nvidia*' 'nvidia-settings*' | grep -E -- '-[0-9]+xx-' || true)"; fi
+old+=" $(/usr/libexec/pixodrome/pixodrome-nvidia-signed packages | grep '^kmod-' || true)"
+/usr/libexec/pixodrome/pixodrome-nvidia-signed leave dnf do -y --setopt=clean_requirements_on_remove=False $([[ -z ${old// } ]] || echo --action=remove $old) --action=install libva-nvidia-driver libva-utils --from-repo=terra-nvidia akmod-nvidia nvidia-driver nvidia-driver-libs.i686 nvidia-driver-cuda-libs.{x86_64,i686} || { dnf config-manager setopt terra-nvidia.includepkgs=nvidia-driver-selinux; exit 1; }
 dnf mark user -y akmod-nvidia
-timeout 600 bash -c 'until modinfo -F version nvidia; do sleep 5; done'
+kernel="$(uname -r)"
+[[ -e /usr/src/kernels/$kernel ]] || { kernel="$(ls /usr/src/kernels | sort -V | tail -n 1)"; akmods --kernels "$kernel"; grubby --set-default="/boot/vmlinuz-$kernel"; }
+timeout 600 bash -c 'until [[ "$(modinfo -k "$1" -F version nvidia)" == "$(rpm -q --qf "%{version}" nvidia-driver)" ]] && ! pgrep -x akmods; do sleep 5; done' bash "$kernel"
 '''
 
 [[modification]]
@@ -209,6 +327,8 @@ category = "graphics"
 when = ["gpu-nvidia-580xx"]
 requires = ["terra"]
 requires_if_secure_boot = ["secure-boot-key", "secure-boot-mok"]
+prefers = ["secure-boot-mok"]
+prefers_when = ["unknown-mok"]
 conflicts = ["eac-boot-entry"]
 title = "NVIDIA Driver for GTX 800, 900 and 10 Series: Performance"
 notice = "Works with the CachyOS kernel. Games that use Easy Anti-Cheat v2 refuse to start."
@@ -220,13 +340,22 @@ rpm -q akmod-nvidia-580xx nvidia-driver-580xx
 commands = '''
 dnf install -y terra-release-nvidia
 dnf config-manager setopt terra-nvidia.includepkgs=
-dnf install -y akmod-nvidia-580xx nvidia-driver-580xx nvidia-driver-580xx-libs.i686 nvidia-driver-580xx-cuda-libs.{x86_64,i686} libva-nvidia-driver libva-utils
+old="$(rpm -qa 'xorg-x11-drv-nvidia*')"
+if [[ -n $old ]]; then old+=" $(rpm -qa 'akmod-nvidia*' 'kmod-nvidia*' 'nvidia-settings*' 'nvidia-modprobe*' | grep -v -- -580xx || true)"; fi
+old+=" $(/usr/libexec/pixodrome/pixodrome-nvidia-signed packages)"
+/usr/libexec/pixodrome/pixodrome-nvidia-signed leave dnf do -y --setopt=clean_requirements_on_remove=False $([[ -z ${old// } ]] || echo --action=remove $old) --action=install libva-nvidia-driver libva-utils --from-repo=terra-nvidia akmod-nvidia-580xx nvidia-driver-580xx nvidia-driver-580xx-libs.i686 nvidia-driver-580xx-cuda-libs.{x86_64,i686} || { dnf config-manager setopt terra-nvidia.includepkgs=nvidia-driver-selinux; exit 1; }
 dnf mark user -y akmod-nvidia-580xx
-timeout 600 bash -c 'until modinfo -F version nvidia; do sleep 5; done'
+kernel="$(uname -r)"
+[[ -e /usr/src/kernels/$kernel ]] || { kernel="$(ls /usr/src/kernels | sort -V | tail -n 1)"; akmods --kernels "$kernel"; grubby --set-default="/boot/vmlinuz-$kernel"; }
+timeout 600 bash -c 'until [[ "$(modinfo -k "$1" -F version nvidia)" == "$(rpm -q --qf "%{version}" nvidia-driver-580xx)" ]] && ! pgrep -x akmods; do sleep 5; done' bash "$kernel"
 '''
 
 # Deux choix pour NVIDIA : voir docs/adr/0006. Le pilote signé vient d'Universal
 # Blue, dont la clé est reconnue par Epic ; il inclut CUDA.
+# Le script remplace tout autre pilote en une seule transaction, et limite le dépôt
+# de Terra pour elle seule. S'il échoue ou s'il est interrompu, l'ancien reste, et
+# celui de Terra garde ses mises à jour : le dépôt n'est limité d'avance que si ce
+# pilote n'est pas là. Sans Secure Boot, la clé est demandée ici.
 [[modification]]
 id = "nvidia-signed"
 mode = "optional"
@@ -236,11 +365,13 @@ choice = "nvidia"
 category = "graphics"
 when = ["gpu-nvidia-current", "uefi"]
 when_none = ["unknown-mok"]
+ruled_out_unless = "akmods-key-removal"
 requires = ["terra"]
+requires_if_secure_boot = ["universal-blue-key"]
 conflicts = ["secure-boot-mok", "kernel-cachyos-gcc", "kernel-cachyos-lts"]
 guided = true
 title = "NVIDIA Driver: Protected Games"
-notice = "Works with Easy Anti-Cheat v2. Keeps the Fedora kernel; kernel and driver updates arrive together, a little later. Downloads about 800 MB."
+notice = "Works with Easy Anti-Cheat v2. Keeps the Fedora kernel; kernel and driver updates arrive together, a little later. Downloads about 800 MB. You choose a password, asked at the next start on the MOK screen: use only the letters b c d e f g h j k l n o p r s t u v x, as this screen usually reads a US keyboard. Nothing appears while you type."
 windows = "GeForce driver"
 source = "https://github.com/ublue-os/akmods"
 check = '''
@@ -250,9 +381,10 @@ check_reports_updates = true
 # Le mot de passe choisi pour la clé est redemandé au redémarrage (écran MOK).
 commands = '''
 dnf install -y skopeo mokutil terra-release-nvidia
-dnf config-manager setopt terra-nvidia.includepkgs=nvidia-driver-selinux
+rpm -q akmod-nvidia nvidia-driver || rpm -q akmod-nvidia-580xx nvidia-driver-580xx || dnf config-manager setopt terra-nvidia.includepkgs=nvidia-driver-selinux
 /usr/libexec/pixodrome/pixodrome-nvidia-signed install open
-mokutil --test-key /usr/share/pixodrome/keys/ublue-secure-boot.der | grep -q 'already enrolled' || mokutil --import /usr/share/pixodrome/keys/ublue-secure-boot.der
+dnf config-manager setopt terra-nvidia.includepkgs=nvidia-driver-selinux
+mokutil --test-key /usr/share/pixodrome/keys/ublue-secure-boot.der | grep -q 'already enrolled' || { mokutil --import /usr/share/pixodrome/keys/ublue-secure-boot.der; mokutil --timeout -1 || echo "The MOK screen will keep its countdown: press a key within 10 seconds." >&2; }
 '''
 
 [[modification]]
@@ -264,11 +396,13 @@ choice = "nvidia"
 category = "graphics"
 when = ["gpu-nvidia-580xx", "uefi"]
 when_none = ["unknown-mok"]
+ruled_out_unless = "akmods-key-removal"
 requires = ["terra"]
+requires_if_secure_boot = ["universal-blue-key"]
 conflicts = ["secure-boot-mok", "kernel-cachyos-gcc", "kernel-cachyos-lts"]
 guided = true
 title = "NVIDIA Driver for GTX 900 and 10 Series: Protected Games"
-notice = "Works with Easy Anti-Cheat v2. Keeps the Fedora kernel; kernel and driver updates arrive together, a little later. Downloads about 800 MB."
+notice = "Works with Easy Anti-Cheat v2. Keeps the Fedora kernel; kernel and driver updates arrive together, a little later. Downloads about 800 MB. You choose a password, asked at the next start on the MOK screen: use only the letters b c d e f g h j k l n o p r s t u v x, as this screen usually reads a US keyboard. Nothing appears while you type."
 windows = "GeForce driver (legacy)"
 source = "https://github.com/ublue-os/akmods"
 check = '''
@@ -278,9 +412,49 @@ check_reports_updates = true
 # Le mot de passe choisi pour la clé est redemandé au redémarrage (écran MOK).
 commands = '''
 dnf install -y skopeo mokutil terra-release-nvidia
-dnf config-manager setopt terra-nvidia.includepkgs=nvidia-driver-selinux
+rpm -q akmod-nvidia nvidia-driver || rpm -q akmod-nvidia-580xx nvidia-driver-580xx || dnf config-manager setopt terra-nvidia.includepkgs=nvidia-driver-selinux
 /usr/libexec/pixodrome/pixodrome-nvidia-signed install lts
-mokutil --test-key /usr/share/pixodrome/keys/ublue-secure-boot.der | grep -q 'already enrolled' || mokutil --import /usr/share/pixodrome/keys/ublue-secure-boot.der
+dnf config-manager setopt terra-nvidia.includepkgs=nvidia-driver-selinux
+mokutil --test-key /usr/share/pixodrome/keys/ublue-secure-boot.der | grep -q 'already enrolled' || { mokutil --import /usr/share/pixodrome/keys/ublue-secure-boot.der; mokutil --timeout -1 || echo "The MOK screen will keep its countdown: press a key within 10 seconds." >&2; }
+'''
+
+# EAC v2 refuse toute clé MOK inconnue : celle d'akmods doit partir, une fois le
+# pilote signé en place. Une demande non confirmée est perdue, et la suppression
+# seule ne laisserait aucune clé pour ce pilote : l'enrôlement est donc redemandé
+# ici s'il manque. Étapes de l'écran MOK : documentations/secure-boot-eac.md.
+# mokutil --delete réussit même pour une clé qui n'est pas enrôlée, et le code de
+# --test-key est inversé : seul son texte compte. La clé visée est celle qu'akmods
+# utilise, jamais une autre : si la clé inconnue en est une autre, elle reste.
+# Pas de check : tant qu'une clé inconnue est détectée, il reste à faire.
+[[modification]]
+id = "akmods-key-removal"
+mode = "optional"
+default = false
+category = "security"
+when = ["uefi", "unknown-mok"]
+on_demand = true
+requires_any = ["nvidia-signed", "nvidia-signed-580xx"]
+conflicts = ["secure-boot-mok"]
+guided = true
+title = "Remove the Secure Boot Key of akmods (MOK)"
+notice = """
+You choose a password for each of two requests: use only the letters b c d e f g h j k l n o p r s t u v x, as \
+the MOK screen usually reads a US keyboard. Nothing appears while you type. At the next start, the MOK menu opens \
+(press a key if a countdown is shown). Confirm both in this order: "Enroll MOK" first, then "Delete MOK" \
+("Reboot" is selected in between: do not press Enter on it), and only then "Reboot". An unconfirmed request is \
+lost. If only the deletion is confirmed, the NVIDIA driver cannot load with Secure Boot. Other modules built on \
+this machine stop loading with Secure Boot."""
+windows = "Driver signature enforcement"
+source = "https://onlineservices.epicgames.com/news/introducing-easy-anti-cheat-linux-v2"
+commands = '''
+status=0; /usr/libexec/pixodrome/pixodrome-nvidia-signed check || status=$?
+[[ $status =~ ^(0|10|11|12)$ ]] || { echo "The driver signed by Universal Blue is not installed: the key of akmods stays." >&2; exit 1; }
+key=/etc/pki/akmods/certs/public_key.der
+test -f "$key" || { echo "The key of akmods was not found on this machine ($key): no key is removed." >&2; exit 1; }
+mokutil --test-key "$key" | grep -q 'is already enrolled' || { echo "The key of akmods is not enrolled: the unknown key is another one, and no key is removed." >&2; exit 1; }
+mokutil --test-key /usr/share/pixodrome/keys/ublue-secure-boot.der | grep -q 'already enrolled' || { mokutil --import /usr/share/pixodrome/keys/ublue-secure-boot.der; mokutil --timeout -1 || echo "The MOK screen will keep its countdown: press a key within 10 seconds." >&2; }
+mokutil --delete "$key"
+mokutil --timeout -1 || echo "The MOK screen will keep its countdown: press a key within 10 seconds." >&2
 '''
 
 [[modification]]
@@ -385,14 +559,17 @@ when_any = ["gpu-amd", "gpu-nvidia-current", "gpu-nvidia-580xx"]
 title = "Graphics Card Tuning (LACT)"
 windows = "MSI Afterburner"
 source = "https://copr.fedorainfracloud.org/coprs/ilyaz/LACT/"
-# L'ancien script installait lact-libadwaita, qui fournit « lact » et l'exclut.
+# lact-libadwaita fournit « lact » et l'exclut, mais aucun dépôt ne le met à
+# jour : il ne compte pas, et les commandes le remplacent.
 check = '''
-rpm -q --whatprovides lact && systemctl is-enabled lactd
+rpm -q lact && systemctl is-enabled lactd
 '''
+# restart et non enable --now, qui laisserait tourner l'ancien programme.
 commands = '''
 dnf copr enable -y ilyaz/LACT
-dnf install -y lact
-systemctl enable --now lactd
+if rpm -q lact-libadwaita; then dnf swap -y lact-libadwaita lact; else dnf install -y lact; fi
+systemctl enable lactd
+systemctl restart lactd
 '''
 
 # ───────────────────────── Noyau CachyOS ──────────────────────────
@@ -1038,4 +1215,189 @@ grep -qiE '^countme *= *(1|true|yes|on) *$' /etc/dnf/dnf.conf
 '''
 commands = '''
 dnf config-manager setopt countme=true
+'''
+
+# ───────────────────────────── Restes ────────────────────────────
+
+# Sans sa base, rpm répond « absent » à tout. Les vérifications demandent donc
+# d'abord « rpm », toujours installé, et rendent 126 s'il n'y est pas. De même,
+# flatpak info échoue autant pour une erreur que pour une absence.
+
+# Remplacés par une modification : laissés en place si elle n'est pas retenue.
+
+[[leftover]]
+id = "lact-libadwaita"
+title = "LACT without Updates (lact-libadwaita)"
+explanation = "An older package of LACT, the graphics card tuning tool. No repository updates it, and it prevents the current package from being installed."
+check = '''
+rpm -q rpm || exit 126
+rpm -q lact-libadwaita
+'''
+replaced_by = "lact"
+
+[[leftover]]
+id = "mesa-freeworld"
+title = "Mesa Drivers with All Codecs (freeworld)"
+explanation = "Graphics drivers that add video codecs to those of Fedora. Those of Terra include the same codecs."
+check = '''
+rpm -q rpm || exit 126
+rpm -qa mesa-va-drivers-freeworld mesa-vulkan-drivers-freeworld | grep -q .
+'''
+replaced_by = "amd-codecs"
+
+# Remplacés ou retirés par leurs propres commandes.
+
+# Fournit « kernel-headers », donc bloque celui de Fedora. Aucun dépôt actuel ne
+# l'a plus : la version de Fedora se lit dans celle du paquet (« cb1.0.fc41 »).
+# swap échoue si un paquet exige celui-ci ; le réglage évite qu'il retire aussi
+# ce dont plus rien n'a besoin.
+[[leftover]]
+id = "kernel-cachyos-headers"
+title = "CachyOS Kernel Headers for an Older Fedora"
+explanation = "Files needed to compile programs, made for a version of Fedora older than this one. They take the place of those of Fedora, and no repository updates them."
+check = '''
+rpm -q rpm || exit 126
+releases="$(rpm -qa --qf '%{release}\n' kernel-cachyos-headers)" || exit 126
+[[ -n $releases ]] || exit 1
+fedora="$(rpm -E %fedora)"
+[[ $fedora =~ ^[0-9]+$ && $releases =~ \.fc([0-9]+) ]] || exit 126
+((BASH_REMATCH[1] < fedora))
+'''
+action = "replace"
+commands = '''
+dnf swap -y --setopt=clean_requirements_on_remove=0 kernel-cachyos-headers kernel-headers
+'''
+
+# rpm -e échoue si un paquet installé a besoin du pilote. dnf remove retirerait
+# ce paquet aussi, et ce dont plus rien n'a besoin. Voir documentations/fedora.md.
+# Le pilote de Fedora, libva-intel-media-driver, n'est pas concerné.
+[[leftover]]
+id = "intel-media-driver"
+title = "Intel Video Driver (intel-media-driver)"
+explanation = "Speeds up video playback and recording on Intel graphics cards since Broadwell (2014). Without an Intel card, it is useless."
+check = '''
+rpm -q rpm || exit 126
+rpm -q intel-media-driver
+'''
+action = "remove"
+when_none = ["gpu-intel"]
+commands = '''
+rpm -e --allmatches intel-media-driver
+'''
+
+[[leftover]]
+id = "libva-intel-driver"
+title = "Video Driver for Older Intel Cards (libva-intel-driver)"
+explanation = "Speeds up video playback on older Intel graphics cards. Without an Intel card, it is useless."
+check = '''
+rpm -q rpm || exit 126
+rpm -q libva-intel-driver
+'''
+action = "remove"
+when_none = ["gpu-intel"]
+commands = '''
+rpm -e --allmatches libva-intel-driver
+'''
+
+# Compte comme un pilote appliqué hors du catalogue : voir docs/adr/0006.
+# Seuls les paquets de RPM Fusion portent ces noms. Ne pas chercher akmod-nvidia,
+# que Terra fournit aussi, ni avec --whatprovides : xorg-x11-drv-nvidia-cuda
+# fournit « nvidia-driver ». Les séries 470 et 390 gèrent des cartes plus anciennes.
+[[leftover]]
+id = "nvidia-rpmfusion"
+choice = "nvidia"
+# Comme pour nvidia-driver : l'entrée refuse un module signé sur la machine.
+conflicts = ["eac-boot-entry"]
+replaced_on_request_by = ["nvidia-driver", "nvidia-driver-580xx", "nvidia-signed", "nvidia-signed-580xx"]
+# Sa clé d'akmods est sans doute la clé inconnue : la garder évite le Setup Mode.
+prefers = ["secure-boot-mok"]
+prefers_when = ["unknown-mok"]
+title = "NVIDIA Driver from RPM Fusion"
+explanation = "The NVIDIA driver as the RPM Fusion repository packages it. Pixodrome installs other packages."
+check = '''
+rpm -q rpm || exit 126
+rpm -qa xorg-x11-drv-nvidia xorg-x11-drv-nvidia-{580xx,470xx,390xx} | grep -q .
+'''
+
+# Laissés en place : Terra n'a presque aucun de ces paquets. Voir la vérification
+# de multimedia-codecs, dont les quatre premières lignes viennent.
+[[leftover]]
+id = "rpmfusion-free-packages"
+keeps_whole = "RPM Fusion free"
+filtered_by = "multimedia-codecs"
+title = "Other Packages from RPM Fusion Free"
+explanation = "Packages of the RPM Fusion free repository, besides FFmpeg and what it needs. On a new machine, Pixodrome limits this repository to FFmpeg."
+check = '''
+filter=rpmfusion-free-release,ffmpeg,ffmpeg-libs,libavdevice,x264-libs,x265-libs,vvenc-libs
+packages="$(rpm -qa --qf '%{vendor}|%{name}|%{RSAHEADER:pgpsig}\n')"
+[[ -n $packages ]] || exit 126
+others="$(awk -F'|' -v listed=",$filter," '$1 == "RPM Fusion" && $3 !~ /Key ID 6a2af96194843c65$/ && !index(listed, "," $2 ",")' <<< "$packages")"
+[[ -n $others ]]
+'''
+
+# Seulement signalés : laissés en place, sans commande.
+
+# distro.d sert à Fedora, et gdm.d à l'écran de connexion : ils ne sont pas lus.
+[[leftover]]
+id = "system-wide-extensions"
+title = "GNOME Extensions Enabled for Every User"
+explanation = "A dconf setting of the whole system lists GNOME Shell extensions. They are enabled for every user who has not changed this list."
+check = '''
+shopt -s nullglob
+answer=1
+for file in /etc/dconf/db/{local,site}.d{,/*}; do
+    if [[ -d $file && ! ( -r $file && -x $file ) ]]; then answer=126; fi
+    [[ -f $file ]] || continue
+    if [[ ! -r $file ]]; then answer=126; continue; fi
+    awk '/^\[/ { shell = /^\[org\/gnome\/shell\]/ } shell && /^enabled-extensions *=/ { found = 1 } END { exit !found }' "$file" && exit 0
+done
+exit $answer
+'''
+
+[[leftover]]
+id = "font-downloader"
+title = "Font Downloader"
+explanation = "A Flatpak application that downloads fonts from the web. Pixodrome does not need it."
+check = '''
+applications="$(flatpak list --app --columns=application)" || exit 126
+grep -qxF org.gustavoperedo.FontDownloader <<< "$applications"
+'''
+
+[[leftover]]
+id = "davinci-helper"
+title = "DaVinci Helper or Its COPR Repository"
+explanation = "A tool that helps to install DaVinci Resolve, and the repository that updates it. Pixodrome needs neither."
+check = '''
+[[ ! -e /etc/yum.repos.d/_copr:copr.fedorainfracloud.org:herzen:davinci-helper.repo ]] || exit 0
+rpm -q rpm || exit 126
+rpm -q davinci-helper
+'''
+
+[[leftover]]
+id = "unace"
+title = "ACE Archives (unace)"
+explanation = "A command that extracts ACE archives. Pixodrome does not need it."
+check = '''
+rpm -q rpm || exit 126
+rpm -q unace
+'''
+
+[[leftover]]
+id = "lha"
+title = "LHA Archives (lha)"
+explanation = "A command that creates and extracts LHA archives. Pixodrome does not need it."
+check = '''
+rpm -q rpm || exit 126
+rpm -q lha
+'''
+
+# Les firmwares du dépôt « tainted » de RPM Fusion. Aucun de ces noms n'existe
+# dans Fedora 44 et 45, dont le paquet s'appelle dvb-firmware.
+[[leftover]]
+id = "extra-firmware"
+title = "Extra Firmware (b43, Broadcom Bluetooth, DVB, nouveau, p54)"
+explanation = "Files that some Wi-Fi cards, Bluetooth adapters, TV tuners and NVIDIA cards need to work. Without such a device, they are useless and harmless."
+check = '''
+rpm -q rpm || exit 126
+rpm -qa b43-firmware broadcom-bt-firmware dvb-firmware-nonfree nouveau-firmware p54pci-firmware | grep -q .
 '''

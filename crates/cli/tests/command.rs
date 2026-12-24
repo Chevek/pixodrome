@@ -5,7 +5,7 @@ mod fake_machine;
 
 use std::io::ErrorKind;
 
-use fake_machine::FakeMachine;
+use fake_machine::{FakeMachine, unknown_mok};
 use pixodrome_cli::{Exit, run};
 
 const INSTALLED: &str = "/usr/share/pixodrome/modifications.toml";
@@ -84,6 +84,7 @@ This only shows what would be done: nothing is changed on the system.
 
 Detected on this machine:
    AMD graphics card: undetermined
+   Intel graphics card: undetermined
    recent Intel graphics card: undetermined
    Intel graphics card with OpenCL support: undetermined
    NVIDIA graphics card of the current driver series: undetermined
@@ -587,4 +588,499 @@ fn shows_the_real_catalogue_without_mixing_the_desktops() {
             assert!(not_applied.contains(&line(id)), "{id}");
         }
     }
+}
+
+const LEFTOVERS: &str = r#"
+[[leftover]]
+id = "font-downloader"
+title = "Font Downloader"
+explanation = "Downloads fonts from the web."
+check = "flatpak info font-downloader"
+
+[[leftover]]
+id = "lha"
+title = "LHA Archives"
+explanation = "Extracts LHA archives."
+check = "rpm -q lha"
+
+[[leftover]]
+id = "unace"
+title = "ACE Archives"
+explanation = "Extracts ACE archives."
+check = "rpm -q unace"
+"#;
+
+#[test]
+fn shows_the_leftovers_and_why_they_stay() {
+    let machine = FakeMachine::fedora("45", "GNOME")
+        .file(INSTALLED, &format!("{SMALL_CATALOGUE}{LEFTOVERS}"))
+        .command(
+            "flatpak info font-downloader",
+            127,
+            "bash: line 1: flatpak: command not found",
+        )
+        .command("rpm -q lha", 1, "")
+        .command("rpm -q unace", 0, "");
+
+    let (exit, output, _) = command(&["plan"], &machine);
+
+    assert_eq!(exit, Exit::Success);
+    let (_, leftovers) = output.split_once("\nLeftovers, ").unwrap();
+    assert_eq!(
+        leftovers,
+        "\
+found or undetermined (2):
+
+- Font Downloader
+   font-downloader
+   Downloads fonts from the web.
+   Outcome: left in place
+   Why: undetermined, checking it needs flatpak, not installed
+
+- ACE Archives
+   unace
+   Extracts ACE archives.
+   Outcome: left in place
+   Why: found, and Pixodrome only reports it
+
+Add --commands to see the exact commands.
+"
+    );
+}
+
+#[test]
+fn a_machine_without_leftovers_keeps_the_same_text() {
+    let plan = |catalogue: &str| {
+        let machine = FakeMachine::fedora("45", "GNOME")
+            .file(INSTALLED, catalogue)
+            .other_commands(1);
+        command(&["plan", "--commands"], &machine)
+    };
+    let with_leftovers = plan(&format!("{SMALL_CATALOGUE}{LEFTOVERS}"));
+    assert_eq!(with_leftovers, plan(SMALL_CATALOGUE));
+}
+
+/// An RTX 5090 without Secure Boot, and this answer about the driver of RPM Fusion.
+fn with_rpm_fusion_driver(code: i32) -> FakeMachine {
+    with_rpm_fusion_driver_and(include_str!("../../../modifications.toml"), code)
+}
+
+fn with_rpm_fusion_driver_and(catalogue: &str, code: i32) -> FakeMachine {
+    let loaded = pixodrome_engine::load_catalogue(catalogue).unwrap();
+    let mut leftovers = loaded.leftovers.iter();
+    let leftover = leftovers.find(|l| l.id == "nvidia-rpmfusion").unwrap();
+    FakeMachine::fedora("45", "GNOME")
+        .file(INSTALLED, catalogue)
+        .pci(&[("0x10de", "0x2b85", "0x030000")])
+        .secure_boot(false, None)
+        .command(leftover.check.trim(), code, "")
+        .other_commands(1)
+}
+
+#[test]
+fn says_that_the_driver_of_rpm_fusion_stays_and_can_be_changed() {
+    let (exit, output, _) = command(&["plan"], &with_rpm_fusion_driver(0));
+
+    assert_eq!(exit, Exit::Success);
+    let (plan, leftovers) = output.split_once("\nLeftovers, ").unwrap();
+    assert_eq!(
+        leftovers,
+        "\
+found or undetermined (1):
+
+- NVIDIA Driver from RPM Fusion
+   nvidia-rpmfusion
+   The NVIDIA driver as the RPM Fusion repository packages it. Pixodrome installs other packages.
+   Outcome: left in place
+   Why: nothing replaces it unless you choose another one yourself, by adding: nvidia-driver or \
+nvidia-signed
+
+Add --commands to see the exact commands.
+"
+    );
+    assert!(!output.contains("nouveau"), "{output}");
+    let (_, excluded) = plan.split_once("\nWould not be applied").unwrap();
+    for line in [
+        "Why not: it could replace the leftover nvidia-rpmfusion, left in place, but only if you \
+         add it",
+        "Why not: it needs nvidia-driver, not retained",
+    ] {
+        assert!(excluded.contains(&format!("   {line}\n")), "{line}\n{plan}");
+    }
+    // This machine has neither TPM 2.0 nor IOMMU: the leftover comes second.
+    let (_, entry) = excluded.split_once("   eac-boot-entry, ").unwrap();
+    let (entry, _) = entry.split_once("\n\n").unwrap();
+    let line = "Also: incompatible with these leftovers, found or undetermined: \
+                nvidia-rpmfusion";
+    assert!(entry.contains(line), "{entry}");
+}
+
+#[test]
+fn says_what_a_chosen_driver_does_to_a_leftover_that_is_perhaps_there() {
+    let outcome = |id: &str, code| {
+        let arguments = ["plan", "--add", id];
+        // As if the commands of the signed driver were not made for it.
+        let real = include_str!("../../../modifications.toml");
+        let catalogue = real.replace(
+            ", \"nvidia-signed\", \"nvidia-signed-580xx\"]\n# Sa",
+            "]\n# Sa",
+        );
+        assert_ne!(catalogue, real);
+        let machine = with_rpm_fusion_driver_and(&catalogue, code);
+        let (exit, output, _) = command(&arguments, &machine);
+        assert_eq!(exit, Exit::Success);
+        assert!(!output.contains("Outcome: left in place"), "{output}");
+        output
+    };
+    let performance = outcome("nvidia-driver", 126);
+    let expected = "   Outcome: replaced by nvidia-driver if it is on this machine\n   \
+                    Why: undetermined, its check could not run; nvidia-driver would be applied, \
+                    and its commands replace it\n";
+    assert!(performance.contains(expected), "{performance}");
+    for (code, undetermined) in [(0, ""), (126, "undetermined, its check could not run; ")] {
+        let signed = outcome("nvidia-signed", code);
+        for expected in [
+            "\nWarning: Pixodrome does not support switching from the leftover nvidia-rpmfusion, \
+             found or undetermined, to nvidia-signed yet. The commands of nvidia-signed are not \
+             made for it: they may fail, or leave both on the system.\n"
+                .to_owned(),
+            format!(
+                "   Outcome: uncertain\n   Why: {undetermined}nvidia-signed would be applied, but \
+                 Pixodrome does not support replacing this leftover with it yet\n"
+            ),
+        ] {
+            assert!(signed.contains(&expected), "{signed}");
+        }
+    }
+}
+
+#[test]
+fn says_that_performance_replaces_the_driver_of_rpm_fusion() {
+    let arguments = ["plan", "--add", "nvidia-driver", "--commands"];
+    let (exit, output, _) = command(&arguments, &with_rpm_fusion_driver(0));
+
+    assert_eq!(exit, Exit::Success);
+    let (plan, leftovers) = output.split_once("\nLeftovers, ").unwrap();
+    assert!(
+        leftovers.contains(
+            "   Outcome: replaced by nvidia-driver\n   \
+             Why: nvidia-driver would be applied, and its commands replace it\n"
+        ),
+        "{leftovers}"
+    );
+    assert!(plan.contains("--action=remove"), "{plan}");
+    // The entry is left out because of the new driver only.
+    let (_, entry) = plan.split_once("   eac-boot-entry, ").unwrap();
+    let (entry, _) = entry.split_once("\n\n").unwrap();
+    assert!(!entry.contains("nvidia-rpmfusion"), "{entry}");
+    assert!(entry.contains("incompatible with nvidia-driver"), "{entry}");
+}
+
+#[test]
+fn says_that_the_signed_driver_lacks_its_key() {
+    let signed = "/usr/libexec/pixodrome/pixodrome-nvidia-signed check open";
+    let machine = FakeMachine::fedora("45", "GNOME")
+        .file(INSTALLED, include_str!("../../../modifications.toml"))
+        .pci(&[("0x10de", "0x2b85", "0x030000")])
+        .secure_boot(true, None)
+        .other_commands(1)
+        .command(signed, 0, "");
+    let (exit, output, _) = command(&["plan"], &machine);
+    assert_eq!(exit, Exit::Success);
+    let warning = "\nWarning: nvidia-signed is applied, but its key is not enrolled, and Secure \
+                   Boot is on: the graphics card cannot use this driver.";
+    assert_eq!(output.matches(warning).count(), 1, "{output}");
+    let (_, key) = output.split_once("   universal-blue-key, ").unwrap();
+    let (key, _) = key.split_once("\n\n").unwrap();
+    assert!(key.contains("needed by nvidia-signed"), "{key}");
+    assert!(!output.contains("nouveau"), "{output}");
+}
+
+#[test]
+fn explains_how_protected_games_removes_the_unknown_key() {
+    let machine = with_rpm_fusion_driver(0).secure_boot(true, Some(&unknown_mok()));
+    let (_, output, _) = command(&["plan"], &machine);
+    let line = "   Why not: not suited to a machine with: unknown MOK key. If you add it, \
+                akmods-key-removal comes with it to change that\n";
+    assert_eq!(output.matches(line).count(), 1, "{output}");
+    assert!(!output.contains("Enroll MOK"), "{output}");
+
+    let (exit, output, _) = command(&["plan", "--add", "nvidia-signed"], &machine);
+    assert_eq!(exit, Exit::Success);
+    let (_, to_apply) = output.split_once("\nWould be applied").unwrap();
+    let (to_apply, left_out) = to_apply.split_once("\nWould not be applied").unwrap();
+    let (_, after_the_driver) = to_apply.split_once("   nvidia-signed, optional\n").unwrap();
+    let (_, removal) = after_the_driver
+        .split_once("   akmods-key-removal, optional\n")
+        .unwrap();
+    let (removal, _) = removal.split_once("\n\n").unwrap();
+    assert!(removal.contains("   Why: needed by nvidia-signed, which you added\n"));
+    // Both requests on one line, in the order that never leaves the machine
+    // without a key for its driver.
+    let notice = removal.lines().find(|line| line.contains("Warning: "));
+    let notice = notice.unwrap();
+    let places = [
+        "\"Enroll MOK\" first",
+        "\"Delete MOK\"",
+        "only then \"Reboot\"",
+    ]
+    .map(|step| {
+        notice
+            .find(step)
+            .unwrap_or_else(|| panic!("{step}: {notice}"))
+    });
+    assert!(places.is_sorted(), "{notice}");
+    assert!(removal.contains("Guided step"), "{removal}");
+    let (_, entry) = left_out.split_once("   eac-boot-entry, ").unwrap();
+    let (entry, _) = entry.split_once("\n\n").unwrap();
+    assert!(entry.contains("unknown MOK key\n"), "{entry}");
+
+    let refusal = [
+        "plan",
+        "--add",
+        "nvidia-signed",
+        "--refuse",
+        "akmods-key-removal",
+    ];
+    let (exit, _, error) = command(&refusal, &machine);
+    assert_eq!(exit, Exit::IncompatibleChoices);
+    let expected = "nvidia-signed needs akmods-key-removal, which you refused";
+    assert!(error.contains(expected), "{error}");
+}
+
+/// An entry that cannot be with a leftover, and the answers of their checks.
+fn entry_next_to_a_leftover(entry: i32) -> FakeMachine {
+    let catalogue = r#"
+format = 1
+
+[[modification]]
+id = "entry"
+mode = "auto"
+title = ""
+windows = ""
+check = "test -e entry"
+commands = ""
+
+[[leftover]]
+id = "foreign"
+title = ""
+explanation = ""
+conflicts = ["entry"]
+check = "rpm -q foreign"
+"#;
+    FakeMachine::fedora("45", "GNOME")
+        .file(INSTALLED, catalogue)
+        .command("test -e entry", entry, "")
+        .command("rpm -q foreign", 0, "")
+}
+
+#[test]
+fn warns_of_what_is_incompatible_with_a_leftover() {
+    for (arguments, entry, warning) in [
+        (
+            &["plan", "--add", "entry"][..],
+            1,
+            "Warning: the leftover foreign is on this machine and incompatible with entry, \
+             retained below. Nothing in this plan is known to replace it.",
+        ),
+        (
+            &["plan"],
+            0,
+            "Warning: entry is already applied and incompatible with these leftovers: \
+             foreign. Pixodrome cannot undo a modification yet: it stays on the system.",
+        ),
+    ] {
+        let (exit, output, _) = command(arguments, &entry_next_to_a_leftover(entry));
+        assert_eq!(exit, Exit::Success);
+        assert!(output.contains(warning), "{output}");
+        assert_eq!(output.matches("Warning").count(), 1, "{output}");
+    }
+}
+
+#[test]
+fn says_which_modification_replaces_a_leftover_or_why_none_does() {
+    const REPLACED: &str = r#"
+[[leftover]]
+id = "old-phone"
+title = "Old Phone Integration"
+explanation = "An older package."
+check = "rpm -q old-phone"
+replaced_by = "phone"
+
+[[leftover]]
+id = "old-snapshots"
+title = "Old Snapshots"
+explanation = "Another tool."
+check = "rpm -q old-snapshots"
+replaced_by = "snapshots"
+"#;
+    let catalogue = SMALL_CATALOGUE.replace(
+        "title = \"Phone Integration\"",
+        "title = \"Phone Integration\"\ncheck = \"rpm -q phone\"",
+    );
+    let leftovers = |arguments: &[&str], phone| {
+        let machine = FakeMachine::fedora("45", "GNOME")
+            .file(INSTALLED, &format!("{catalogue}{REPLACED}"))
+            .file("/proc/self/mounts", "/dev/sda3 / ext4 rw 0 0\n")
+            .secure_boot(false, None)
+            .command("rpm -q phone", phone, "")
+            .command("rpm -q old-phone", 0, "")
+            .command("rpm -q old-snapshots", 0, "");
+        let (exit, output, _) = command(&[&["plan"], arguments].concat(), &machine);
+        assert_eq!(exit, Exit::Success);
+        output.split_once("\nLeftovers, ").unwrap().1.to_owned()
+    };
+    assert_eq!(
+        leftovers(&[], 1),
+        "\
+found or undetermined (2):
+
+- Old Phone Integration
+   old-phone
+   An older package.
+   Outcome: replaced by phone
+   Why: phone would be applied, and its commands replace it
+
+- Old Snapshots
+   old-snapshots
+   Another tool.
+   Outcome: left in place
+   Why: only snapshots replaces it, which is left out: not found on this machine: Btrfs root file system
+
+Add --commands to see the exact commands.
+"
+    );
+    let refused = "Why: only phone replaces it, which is left out: you refused it\n";
+    assert!(leftovers(&["--refuse", "phone"], 1).contains(refused));
+    let done = "Why: only phone replaces it, which is already done: its commands would not run\n";
+    assert!(leftovers(&[], 0).contains(done));
+}
+
+/// Old headers and a driver for Intel cards, both present, next to this card.
+fn with_own_commands(vendor: &str) -> FakeMachine {
+    const OWN_COMMANDS: &str = r#"
+[[leftover]]
+id = "old-headers"
+title = "Old Headers"
+explanation = "Headers of an older version."
+check = "rpm -q old-headers"
+action = "replace"
+commands = "dnf swap -y old-headers headers"
+
+[[leftover]]
+id = "intel-driver"
+title = "Intel Driver"
+explanation = "A driver for Intel cards."
+check = "rpm -q intel-driver"
+action = "remove"
+when_none = ["gpu-intel"]
+commands = """
+rpm -e intel-driver
+rpm -e intel-tools"""
+"#;
+    FakeMachine::fedora("45", "GNOME")
+        .file(INSTALLED, &format!("{SMALL_CATALOGUE}{OWN_COMMANDS}"))
+        .pci(&[(vendor, "0x0412", "0x030000")])
+        .command("rpm -q old-headers", 0, "")
+        .command("rpm -q intel-driver", 0, "")
+}
+
+#[test]
+fn shows_the_commands_of_a_leftover_like_those_of_a_modification() {
+    let leftovers = |arguments: &[&str], vendor| {
+        let machine = with_own_commands(vendor);
+        let (exit, output, _) = command(&[&["plan"], arguments].concat(), &machine);
+        assert_eq!(exit, Exit::Success);
+        output.split_once("\nLeftovers, ").unwrap().1.to_owned()
+    };
+    assert_eq!(
+        leftovers(&["--commands"], "0x1002"),
+        "\
+found or undetermined (2):
+
+- Old Headers
+   old-headers
+   Headers of an older version.
+   Outcome: replaced
+   Why: its own commands would replace it
+   Commands run as root:
+       dnf swap -y old-headers headers
+
+- Intel Driver
+   intel-driver
+   A driver for Intel cards.
+   Outcome: removed
+   Why: not found on this machine: Intel graphics card; its own commands would remove it
+   Commands run as root:
+       rpm -e intel-driver
+       rpm -e intel-tools
+"
+    );
+    assert!(!leftovers(&[], "0x1002").contains("rpm -e"));
+
+    let stays =
+        "Outcome: left in place\n   Why: this machine may use it, with: Intel graphics card";
+    assert!(leftovers(&[], "0x8086").contains(stays));
+    let refused = "Outcome: left in place\n   Why: you refused its own commands\n";
+    let text = leftovers(&["--refuse", "intel-driver"], "0x1002");
+    assert!(text.contains(refused), "{text}");
+    assert!(text.contains("Outcome: replaced\n"), "{text}");
+}
+
+#[test]
+fn says_that_an_unread_card_keeps_a_leftover_in_place() {
+    let machine = with_own_commands("0x1002")
+        .unreadable_dir("/sys/bus/pci/devices", ErrorKind::PermissionDenied);
+    let (_, output, _) = command(&["plan"], &machine);
+    let why = "Why: this machine may use it, Pixodrome could not determine: Intel graphics card\n";
+    assert!(output.contains(why), "{output}");
+}
+
+const FOREIGN_PACKAGES: &str = r#"
+format = 1
+
+[[modification]]
+id = "codecs"
+mode = "auto"
+title = "Codecs"
+windows = "Codecs"
+check = "check codecs"
+commands = "install codecs"
+
+[[leftover]]
+id = "foreign-packages"
+title = "Packages from Elsewhere"
+explanation = "Packages of another repository."
+check = "check foreign-packages"
+keeps_whole = "Elsewhere"
+filtered_by = "codecs"
+"#;
+
+#[test]
+fn shows_that_a_repository_stays_whole_for_a_leftover() {
+    let machine = FakeMachine::fedora("45", "GNOME")
+        .file(INSTALLED, FOREIGN_PACKAGES)
+        .command("check codecs", 1, "")
+        .command("check foreign-packages", 0, "");
+    let refused = command(&["plan", "--refuse", "codecs"], &machine).1;
+    let perhaps_not = "   Why: found, but Pixodrome may already limit the Elsewhere repository, \
+                       which blocks their updates: only codecs lifts this limit, and it is left \
+                       out\n";
+    assert!(refused.contains(perhaps_not), "{refused}");
+    let output = command(&["plan"], &machine).1;
+    let (_, leftovers) = output.split_once("\nLeftovers, ").unwrap();
+    assert_eq!(
+        leftovers,
+        "\
+found or undetermined (1):
+
+- Packages from Elsewhere
+   foreign-packages
+   Packages of another repository.
+   Outcome: left in place
+   Why: found, so Pixodrome does not limit the Elsewhere repository: a filter would block their updates
+
+Add --commands to see the exact commands.
+"
+    );
 }

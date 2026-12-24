@@ -9,9 +9,10 @@ use std::io::{self, ErrorKind, Write};
 use crate::Failure;
 
 use pixodrome_engine::{
-    Analysis, Answer, CatalogueError, ChoiceError, Detection, Excluded, ExcludedReason,
-    Modification, Plan, Refusal, Retained, RetainedReason, Rule, SUPPORTED_FEDORA, State,
-    UndeterminedReason, Violation, Warning,
+    ActionKind, Analysis, Answer, CatalogueError, ChoiceError, Detection, Excluded, ExcludedReason,
+    LeftInPlaceReason, Leftover, LeftoverOutcome, Modification, Place, Plan, PlannedLeftover,
+    Refusal, Retained, RetainedReason, Rule, SUPPORTED_FEDORA, State, UndeterminedReason,
+    Violation, Warning,
 };
 use serde_json::{Map, Value, json};
 
@@ -52,6 +53,7 @@ pub fn write_plan(output: &mut dyn Write, analysis: &Analysis, plan: &Plan) -> i
         warnings,
         retained,
         excluded,
+        leftovers,
     } = plan;
     let detections: Map<_, _> = Detection::ALL
         .into_iter()
@@ -66,6 +68,7 @@ pub fn write_plan(output: &mut dyn Write, analysis: &Analysis, plan: &Plan) -> i
         "warnings": Vec::from_iter(warnings.iter().map(warning)),
         "retained": Vec::from_iter(retained.iter().map(self::retained)),
         "excluded": Vec::from_iter(excluded.iter().map(self::excluded)),
+        "leftovers": Vec::from_iter(leftovers.iter().map(leftover)),
     });
     write(output, &document)
 }
@@ -148,7 +151,7 @@ fn catalogue_errors(error: &CatalogueError) -> Vec<Value> {
 }
 
 fn violation(violation: &Violation) -> Value {
-    let Violation { modification, rule } = violation;
+    let Violation { place, rule } = violation;
     let mut error = match rule {
         Rule::UnknownFormat { found } => json!({ "code": "unknown-format", "found": found }),
         Rule::UnknownField { field } => json!({ "code": "unknown-field", "field": field }),
@@ -167,12 +170,26 @@ fn violation(violation: &Violation) -> Value {
         Rule::EssentialNeedsRefusable { field, id } => {
             json!({ "code": "essential-needs-refusable", "field": field, "id": id })
         }
+        Rule::NotAnAlternative { id } => json!({ "code": "not-an-alternative", "id": id }),
+        Rule::CannotLift { id } => json!({ "code": "cannot-lift", "id": id }),
         Rule::OneSidedConflict { id } => json!({ "code": "one-sided-conflict", "id": id }),
         Rule::MissingDefault => json!({ "code": "missing-default" }),
         Rule::MisplacedDefault => json!({ "code": "misplaced-default" }),
         Rule::DefaultWhenWithoutChoice => json!({ "code": "default-when-without-choice" }),
+        Rule::SeveralOutcomes { fields } => {
+            json!({ "code": "several-outcomes", "fields": fields })
+        }
+        Rule::OutsideGroup { field, id } => {
+            json!({ "code": "outside-group", "field": field, "id": id })
+        }
     };
-    error["modification"] = json!(modification);
+    error["modification"] = match place {
+        Place::Modification(id) => json!(id),
+        Place::WholeFile | Place::Leftover(_) => Value::Null,
+    };
+    if let Place::Leftover(id) = place {
+        error["leftover"] = json!(id);
+    }
     error
 }
 
@@ -209,7 +226,7 @@ fn retained(retained: &Retained) -> Value {
         reason,
         state,
     } = retained;
-    let state = self::state(state, modification);
+    let state = self::state(state, modification.check.as_deref());
     let reason = retained_reason(reason);
     self::modification(modification, reason, state, retained.to_run())
 }
@@ -221,7 +238,9 @@ fn excluded(excluded: &Excluded) -> Value {
         other_reasons,
         state,
     } = excluded;
-    let state = state.as_ref().map(|s| self::state(s, modification));
+    let state = state
+        .as_ref()
+        .map(|s| self::state(s, modification.check.as_deref()));
     let reason = excluded_reason(reason);
     let mut document = self::modification(modification, reason, state.into(), false);
     document["other_reasons"] = other_reasons.iter().map(excluded_reason).collect();
@@ -253,6 +272,9 @@ fn modification(modification: &Modification, reason: Value, state: Value, to_run
         when: _,
         when_any: _,
         when_none: _,
+        ruled_out_unless: _,
+        prefers: _,
+        prefers_when: _,
         check: _,
         check_needs_root: _,
         check_reports_updates: _,
@@ -280,15 +302,122 @@ fn modification(modification: &Modification, reason: Value, state: Value, to_run
     })
 }
 
+fn leftover(planned: &PlannedLeftover) -> Value {
+    let PlannedLeftover { leftover, outcome } = planned;
+    let Leftover {
+        id,
+        title,
+        explanation,
+        check,
+        // The outcome and its reason tell what matters.
+        disposition: _,
+        // The reasons and the warnings name the modifications concerned.
+        choice: _,
+        conflicts: _,
+        // The retained modifications show it.
+        prefers: _,
+        prefers_when: _,
+    } = leftover;
+    let (outcome, reason) = match outcome {
+        LeftoverOutcome::Replaced { by } => (
+            json!({ "code": "replaced", "by": by }),
+            json!({ "code": "replacement-to-run" }),
+        ),
+        LeftoverOutcome::ReplacedIfPresent { by, reason } => (
+            json!({ "code": "replaced-if-present", "by": by }),
+            left_undetermined(reason, check),
+        ),
+        LeftoverOutcome::Uncertain { by, undetermined } => (
+            json!({ "code": "uncertain", "by": by }),
+            match undetermined {
+                Some(reason) => left_undetermined(reason, check),
+                None => json!({ "code": "unsupported-replacement" }),
+            },
+        ),
+        LeftoverOutcome::OwnAction { kind, absent } => (
+            match kind {
+                ActionKind::Replace => json!({ "code": "replaced", "by": null }),
+                ActionKind::Remove => json!({ "code": "removed" }),
+            },
+            json!({ "code": "own-commands-to-run", "absent": absent }),
+        ),
+        LeftoverOutcome::LeftInPlace(reason) => (
+            json!({ "code": "left-in-place" }),
+            left_in_place_reason(reason, check),
+        ),
+    };
+    json!({
+        "id": id,
+        "title": title,
+        "explanation": explanation,
+        "outcome": outcome,
+        "reason": reason,
+        "commands": leftover.own_action().map(|action| &action.commands),
+        "to_run": planned.to_run(),
+    })
+}
+
+fn left_undetermined(reason: &UndeterminedReason, check: &str) -> Value {
+    json!({
+        "code": "undetermined",
+        "reason": undetermined_reason(reason, Some(check)),
+    })
+}
+
+fn left_in_place_reason(reason: &LeftInPlaceReason, check: &str) -> Value {
+    match reason {
+        LeftInPlaceReason::OnlyReported => json!({ "code": "only-reported" }),
+        LeftInPlaceReason::ReplacementExcluded { by, reason } => json!({
+            "code": "replacement-excluded",
+            "by": by,
+            "reason": excluded_reason(reason),
+        }),
+        LeftInPlaceReason::ReplacementDone { by } => {
+            json!({ "code": "replacement-done", "by": by })
+        }
+        LeftInPlaceReason::OnlyOnRequest { candidates } => {
+            json!({ "code": "only-on-request", "candidates": candidates })
+        }
+        LeftInPlaceReason::KeepsRepositoryWhole { repository } => {
+            json!({ "code": "repository-kept-whole", "repository": repository })
+        }
+        LeftInPlaceReason::PerhapsFiltered { repository, by } => {
+            json!({ "code": "repository-perhaps-filtered", "repository": repository, "by": by })
+        }
+        LeftInPlaceReason::Undetermined(reason) => left_undetermined(reason, check),
+        LeftInPlaceReason::Refused => json!({ "code": "refused" }),
+        LeftInPlaceReason::RuledOut { detections } => {
+            json!({ "code": "ruled-out", "detections": detections })
+        }
+        LeftInPlaceReason::UndeterminedDetections { detections } => {
+            json!({ "code": "undetermined-detections", "detections": detections })
+        }
+    }
+}
+
 fn warning(warning: &Warning) -> Value {
     match warning {
         Warning::NvidiaTooOld => json!({ "code": "nvidia-too-old" }),
         Warning::NvidiaTwoSeries => json!({ "code": "nvidia-two-series" }),
         Warning::NvidiaFreeDriver => json!({ "code": "nvidia-free-driver" }),
+        Warning::NvidiaKeyMissing { driver, keys } => {
+            json!({ "code": "nvidia-key-missing", "driver": driver, "keys": keys })
+        }
         Warning::AppliedIncompatible { applied, with } => {
             json!({ "code": "applied-incompatible", "applied": applied, "with": with })
         }
         Warning::AppliedKept { id } => json!({ "code": "applied-kept", "id": id }),
+        Warning::LeftoverIncompatible { leftover, with } => {
+            json!({ "code": "leftover-incompatible", "leftover": leftover, "with": with })
+        }
+        Warning::UnsupportedReplacement { leftover, by } => {
+            json!({ "code": "unsupported-replacement", "leftover": leftover, "by": by })
+        }
+        Warning::AppliedIncompatibleLeftover { applied, leftovers } => json!({
+            "code": "applied-incompatible-leftover",
+            "applied": applied,
+            "leftovers": leftovers,
+        }),
         Warning::AppliedRefused { id } => json!({ "code": "applied-refused", "id": id }),
     }
 }
@@ -330,8 +459,15 @@ fn excluded_reason(reason: &ExcludedReason) -> Value {
         ExcludedReason::NoneDetected { detections } => {
             json!({ "code": "none-detected", "detections": detections })
         }
-        ExcludedReason::RuledOut { detections } => {
-            json!({ "code": "ruled-out", "detections": detections })
+        ExcludedReason::RuledOut {
+            detections,
+            lifted_by,
+        } => {
+            let mut reason = json!({ "code": "ruled-out", "detections": detections });
+            if let Some(id) = lifted_by {
+                reason["lifted_by"] = json!(id);
+            }
+            reason
         }
         ExcludedReason::Undetermined { detections } => {
             json!({ "code": "undetermined", "detections": detections })
@@ -348,7 +484,16 @@ fn excluded_reason(reason: &ExcludedReason) -> Value {
         ExcludedReason::OtherApplied { applied } => {
             json!({ "code": "other-applied", "applied": applied })
         }
+        ExcludedReason::LeftoverInPlace { leftover } => {
+            json!({ "code": "leftover-in-place", "leftover": leftover })
+        }
+        ExcludedReason::UnsupportedReplacement { leftover } => {
+            json!({ "code": "unsupported-replacement", "leftover": leftover })
+        }
         ExcludedReason::Incompatible { with } => json!({ "code": "incompatible", "with": with }),
+        ExcludedReason::LeftoverIncompatible { leftovers } => {
+            json!({ "code": "leftover-incompatible", "leftovers": leftovers })
+        }
         ExcludedReason::MissingPrerequisites { missing } => {
             json!({ "code": "missing-prerequisites", "missing": missing })
         }
@@ -358,25 +503,25 @@ fn excluded_reason(reason: &ExcludedReason) -> Value {
     }
 }
 
-fn state(state: &State, modification: &Modification) -> Value {
+fn state(state: &State, check: Option<&str>) -> Value {
     match state {
         State::ToDo => json!({ "code": "to-do" }),
         State::Done => json!({ "code": "done" }),
         State::UpdateAvailable => json!({ "code": "update-available" }),
         State::Undetermined { reason } => {
-            json!({ "code": "undetermined", "reason": undetermined_reason(reason, modification) })
+            json!({ "code": "undetermined", "reason": undetermined_reason(reason, check) })
         }
     }
 }
 
-fn undetermined_reason(reason: &UndeterminedReason, modification: &Modification) -> Value {
+fn undetermined_reason(reason: &UndeterminedReason, check: Option<&str>) -> Value {
     match reason {
         UndeterminedReason::NotChecked => json!({ "code": "not-checked" }),
         UndeterminedReason::NeedsRoot => json!({ "code": "needs-root" }),
         // The name comes from an error message, which can hold anything: it is
         // given only if the check of the catalogue names this tool.
         UndeterminedReason::MissingTool { tool } => {
-            let check = modification.check.as_deref().unwrap_or_default();
+            let check = check.unwrap_or_default();
             let in_name = |c: char| c.is_alphanumeric() || "-_.+".contains(c);
             let tool = tool
                 .as_deref()

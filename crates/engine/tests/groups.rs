@@ -438,12 +438,7 @@ fn signed_with(condition: &str) -> Catalogue {
 #[test]
 fn an_applied_member_that_no_longer_suits_the_machine_is_not_replaced() {
     for (condition, unsuited) in [
-        (
-            "when_none = [\"uefi\"]",
-            ExcludedReason::RuledOut {
-                detections: vec![Detection::Uefi],
-            },
-        ),
+        ("when_none = [\"uefi\"]", ruled_out(None)),
         (
             "when = [\"btrfs\"]",
             ExcludedReason::Undetermined {
@@ -567,9 +562,7 @@ fn names_every_reason_of_an_exclusion() {
             ExcludedReason::NotDetected {
                 detections: vec![Detection::GpuAmd],
             },
-            ExcludedReason::RuledOut {
-                detections: vec![Detection::Uefi],
-            },
+            ruled_out(None),
             ExcludedReason::Undetermined {
                 detections: vec![Detection::Btrfs],
             },
@@ -629,4 +622,141 @@ fn an_exclusion_always_has_a_reason() {
         excluded(&plan(&source, &[], &[])),
         [("signing", ExcludedReason::MissingPrerequisites { missing })]
     );
+}
+
+/// "signed" is ruled out by the firmware until "removal", which follows it, has
+/// changed it. "entry" is ruled out in the same way, but nothing lifts that.
+fn with_removal() -> Catalogue {
+    catalogue(&[
+        ("fast", "optional", "choice = \"g\"\ndefault = true"),
+        (
+            "signed",
+            "optional",
+            "choice = \"g\"\nwhen_none = [\"uefi\"]\nruled_out_unless = \"removal\"",
+        ),
+        (
+            "removal",
+            "optional",
+            "on_demand = true\nwhen = [\"uefi\"]\nrequires_any = [\"signed\"]",
+        ),
+        ("entry", "auto", "when_none = [\"uefi\"]"),
+    ])
+}
+
+fn ruled_out(lifted_by: Option<&str>) -> ExcludedReason {
+    ExcludedReason::RuledOut {
+        detections: vec![Detection::Uefi],
+        lifted_by: lifted_by.map(str::to_owned),
+    }
+}
+
+#[test]
+fn what_rules_a_modification_out_is_only_lifted_if_the_user_adds_it() {
+    let source = with_removal();
+    let by_itself = plan(&source, &[], &[]);
+    assert_eq!(retained_ids(&by_itself), ["fast"]);
+    // The modification that would lift it is named, but does not appear.
+    assert_eq!(
+        excluded(&by_itself),
+        [
+            ("signed", ruled_out(Some("removal"))),
+            ("entry", ruled_out(None))
+        ]
+    );
+
+    let added = plan(&source, &["signed"], &[]);
+    assert_eq!(
+        retained(&added),
+        [
+            ("signed", RetainedReason::Chosen),
+            ("removal", required_by("signed"))
+        ]
+    );
+    // Nothing is lifted yet for the others: it takes a new analysis.
+    let entry = ("entry", ruled_out(None));
+    assert_eq!(excluded(&added), [("fast", other_choice("signed")), entry]);
+}
+
+#[test]
+fn refusing_what_would_lift_it_leaves_a_modification_ruled_out() {
+    let source = with_removal();
+    let refused = plan(&source, &[], &["removal"]);
+    assert_eq!(retained_ids(&refused), ["fast"]);
+    let missing = vec!["removal".into()];
+    assert_eq!(
+        all_reasons(&refused, "signed"),
+        [
+            ruled_out(None),
+            other_choice("fast"),
+            ExcludedReason::MissingPrerequisites { missing },
+        ]
+    );
+
+    let both = choices(&["signed"], &["removal"]);
+    let error = compute_plan(&source, &analysis(&fedora(), &source), &both).unwrap_err();
+    assert_eq!(
+        error,
+        ChoiceError::PrerequisiteRefused {
+            choice: "signed".into(),
+            prerequisite: "removal".into()
+        }
+    );
+}
+
+#[test]
+fn only_what_the_other_modification_ends_is_lifted() {
+    let signed = |fields: &str, removal: &str| {
+        let fields = format!("{fields}\nruled_out_unless = \"removal\"");
+        catalogue(&[
+            ("signed", "optional", &fields),
+            (
+                "removal",
+                "optional",
+                &format!("on_demand = true\nrequires_any = [\"signed\"]\n{removal}"),
+            ),
+        ])
+    };
+    let uefi = "when = [\"uefi\"]";
+    for (fields, removal) in [
+        // Another cause, certain or not, that nothing ends.
+        ("when = [\"btrfs\"]\nwhen_none = [\"uefi\"]", uefi),
+        ("when_none = [\"uefi\", \"secure-boot\"]", uefi),
+        // What would lift it does not suit the machine either.
+        ("when_none = [\"uefi\"]", "when = [\"uefi\", \"tpm2\"]"),
+    ] {
+        let source = signed(fields, removal);
+        let plan = plan(&source, &["signed"], &[]);
+        assert!(plan.retained.is_empty(), "{fields}");
+        let reasons = all_reasons(&plan, "signed");
+        assert!(reasons.contains(&ruled_out(None)), "{fields}: {reasons:?}");
+    }
+    let source = signed("when_none = [\"uefi\"]", uefi);
+    assert_eq!(
+        retained_ids(&plan(&source, &["signed"], &[])),
+        ["signed", "removal"]
+    );
+    // Without what rules it out, nothing else comes.
+    let bios = fedora().unreadable_dir("/sys/firmware/efi", std::io::ErrorKind::NotFound);
+    assert_eq!(
+        retained_ids(&plan_on(&bios, &source, &["signed"], &[])),
+        ["signed"]
+    );
+}
+
+#[test]
+fn an_applied_modification_that_is_ruled_out_can_still_be_asked_for() {
+    let fields = "choice = \"g\"\nwhen_none = [\"uefi\"]\nruled_out_unless = \"removal\"\ncheck = \"check signed\"";
+    let removal = "on_demand = true\nwhen = [\"uefi\"]\nrequires_any = [\"signed\"]";
+    let source = catalogue(&[
+        ("signed", "optional", fields),
+        ("removal", "optional", removal),
+    ]);
+    let done = fedora().command("check signed", 0, "");
+    let kept = plan_on(&done, &source, &[], &[]);
+    let id = "signed".into();
+    assert_eq!(kept.warnings, [Warning::AppliedKept { id }]);
+    let asked = plan_on(&done, &source, &["signed"], &[]);
+    let to_run = asked.retained.iter().map(|r| r.to_run());
+    assert_eq!(Vec::from_iter(to_run), [false, true]);
+    assert_eq!(asked.warnings, []);
 }

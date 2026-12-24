@@ -6,7 +6,7 @@ mod fake_machine;
 
 use std::io::ErrorKind;
 
-use fake_machine::FakeMachine;
+use fake_machine::{FakeMachine, unknown_mok};
 use pixodrome_cli::{Exit, run};
 use serde_json::{Value, json};
 
@@ -82,6 +82,7 @@ fn gives_the_whole_plan() {
             "desktop": "gnome",
             "detections": {
                 "gpu-amd": "undetermined",
+                "gpu-intel": "undetermined",
                 "gpu-intel-recent": "undetermined",
                 "gpu-intel-opencl": "undetermined",
                 "gpu-nvidia-current": "undetermined",
@@ -169,6 +170,7 @@ fn gives_the_whole_plan() {
                     "to_run": false,
                 },
             ],
+            "leftovers": [],
         })
     );
 }
@@ -285,8 +287,14 @@ modification = [
     { id = "low", mode = "auto", title = "", windows = "", commands = "", requires = ["high"], conflicts = ["high"] },
     { id = "high", mode = "optional", title = "", windows = "", commands = "", requires = ["none"], typo = 1 },
     { id = "high", mode = "wrong", windows = "", commands = "", default = true, default_when = [] },
-    { id = "last", mode = "auto", title = "", windows = "", commands = "", default = true },
-    { id = "base", mode = "essential", title = "", windows = "", commands = "", requires = ["last"] },
+    { id = "last", mode = "auto", title = "", windows = "", commands = "", default = true, ruled_out_unless = "base" },
+    { id = "base", mode = "essential", title = "", windows = "", commands = "", requires = ["last"], prefers = ["last"] },
+]
+leftover = [
+    { id = "low", title = "", explanation = "", check = "", windows = "" },
+    { title = "", explanation = "" },
+    { id = "both", title = "", explanation = "", check = "", action = "remove", commands = "", replaced_by = "low" },
+    { id = "alone", title = "", explanation = "", check = "", replaced_on_request_by = ["low"] },
 ]
 "#;
     let fedora = || FakeMachine::fedora("45", "GNOME");
@@ -317,11 +325,19 @@ modification = [
                 { "modification": "high", "code": "invalid-value", "field": "mode" },
                 { "modification": "high", "code": "missing-field", "field": "title" },
                 { "modification": "last", "code": "misplaced-default" },
+                { "modification": "last", "code": "cannot-lift", "id": "base" },
                 { "modification": "base", "code": "essential-needs-refusable", "field": "requires", "id": "last" },
+                { "modification": "base", "code": "not-an-alternative", "id": "last" },
                 { "modification": "low", "code": "prerequisite-below", "field": "requires", "id": "high" },
                 { "modification": "low", "code": "one-sided-conflict", "id": "high" },
                 { "modification": "high", "code": "unknown-reference", "field": "requires", "id": "none" },
                 { "modification": "high", "code": "duplicate-id" },
+                { "modification": null, "leftover": "low", "code": "unknown-field", "field": "windows" },
+                { "modification": null, "leftover": "low", "code": "duplicate-id" },
+                { "modification": null, "leftover": "#2", "code": "missing-field", "field": "id" },
+                { "modification": null, "leftover": "#2", "code": "missing-field", "field": "check" },
+                { "modification": null, "leftover": "both", "code": "several-outcomes", "fields": ["commands", "replaced_by"] },
+                { "modification": null, "leftover": "alone", "code": "outside-group", "field": "replaced_on_request_by", "id": "low" },
             ]),
         ),
     ] {
@@ -527,6 +543,362 @@ fn names_what_is_applied_and_every_reason() {
     );
 }
 
+const LEFTOVERS: &str = r#"
+[[leftover]]
+id = "font-downloader"
+title = "Font Downloader"
+explanation = "Downloads fonts from the web."
+check = "flatpak info font-downloader"
+
+[[leftover]]
+id = "lha"
+title = "LHA Archives"
+explanation = "Extracts LHA archives."
+check = "rpm -q lha"
+
+[[leftover]]
+id = "unace"
+title = "ACE Archives"
+explanation = "Extracts ACE archives."
+check = "rpm -q unace"
+"#;
+
+#[test]
+fn gives_the_leftovers_with_their_outcome_and_its_reason() {
+    let plan = |unace, stderr: &str| {
+        let machine = FakeMachine::fedora("45", "GNOME")
+            .file(
+                INSTALLED,
+                &format!("format = 1\nmodification = []\n{LEFTOVERS}"),
+            )
+            .failing_command("flatpak info font-downloader", ErrorKind::TimedOut)
+            .command("rpm -q lha", 1, "")
+            .command("rpm -q unace", unace, stderr);
+        plan_json(&[], &machine).1
+    };
+    let found = plan(0, "");
+    assert_eq!(found["format"], 1);
+    assert_eq!(
+        found["leftovers"],
+        json!([
+            {
+                "id": "font-downloader",
+                "title": "Font Downloader",
+                "explanation": "Downloads fonts from the web.",
+                "outcome": { "code": "left-in-place" },
+                "reason": { "code": "undetermined", "reason": { "code": "timed-out" } },
+                "commands": null,
+                "to_run": false,
+            },
+            {
+                "id": "unace",
+                "title": "ACE Archives",
+                "explanation": "Extracts ACE archives.",
+                "outcome": { "code": "left-in-place" },
+                "reason": { "code": "only-reported" },
+                "commands": null,
+                "to_run": false,
+            },
+        ])
+    );
+    // Only a tool that the check names is given.
+    for (named, tool) in [("rpm", json!("rpm")), ("alice", Value::Null)] {
+        let plan = plan(127, &format!("bash: line 1: {named}: command not found"));
+        assert_eq!(
+            plan["leftovers"][1]["reason"],
+            json!({
+                "code": "undetermined",
+                "reason": { "code": "missing-tool", "tool": tool },
+            })
+        );
+    }
+}
+
+#[test]
+fn gives_what_can_replace_a_leftover_driver() {
+    let catalogue = r#"
+format = 1
+
+[[modification]]
+id = "driver"
+mode = "optional"
+default = true
+choice = "nvidia"
+title = ""
+windows = ""
+check = "rpm -q driver"
+commands = ""
+
+[[modification]]
+id = "signed"
+mode = "optional"
+default = false
+choice = "nvidia"
+title = ""
+windows = ""
+check = "rpm -q signed"
+commands = ""
+
+[[leftover]]
+id = "foreign"
+choice = "nvidia"
+title = "Foreign Driver"
+explanation = "A driver from elsewhere."
+check = "rpm -q foreign"
+replaced_on_request_by = ["driver"]
+"#;
+    let machine = FakeMachine::fedora("45", "GNOME")
+        .file(INSTALLED, catalogue)
+        .command("rpm -q driver", 1, "")
+        .command("rpm -q signed", 1, "")
+        .command("rpm -q foreign", 0, "");
+    let plan = plan_json(&[], &machine).1;
+    assert_eq!(plan["warnings"], json!([]));
+    assert_eq!(plan["retained"], json!([]));
+    assert_eq!(
+        plan["excluded"][0]["reason"],
+        json!({ "code": "leftover-in-place", "leftover": "foreign" })
+    );
+    assert_eq!(
+        plan["excluded"][1]["reason"],
+        json!({ "code": "unsupported-replacement", "leftover": "foreign" })
+    );
+    assert_eq!(
+        plan["leftovers"],
+        json!([{
+            "id": "foreign",
+            "title": "Foreign Driver",
+            "explanation": "A driver from elsewhere.",
+            "outcome": { "code": "left-in-place" },
+            "reason": { "code": "only-on-request", "candidates": ["driver"] },
+            "commands": null,
+            "to_run": false,
+        }])
+    );
+    let plan = plan_json(&["--add", "driver"], &machine).1;
+    let leftover = &plan["leftovers"][0];
+    assert_eq!(
+        leftover["outcome"],
+        json!({ "code": "replaced", "by": "driver" })
+    );
+    assert_eq!(leftover["reason"], json!({ "code": "replacement-to-run" }));
+
+    let uncertain = plan_json(&["--add", "signed"], &machine).1;
+    assert_eq!(
+        uncertain["warnings"],
+        json!([{ "code": "unsupported-replacement", "leftover": "foreign", "by": "signed" }])
+    );
+    let leftover = &uncertain["leftovers"][0];
+    assert_eq!(
+        leftover["outcome"],
+        json!({ "code": "uncertain", "by": "signed" })
+    );
+    assert_eq!(
+        leftover["reason"],
+        json!({ "code": "unsupported-replacement" })
+    );
+    // The leftover is perhaps there.
+    let machine = machine.command("rpm -q foreign", 126, "");
+    for (id, code) in [("driver", "replaced-if-present"), ("signed", "uncertain")] {
+        let plan = plan_json(&["--add", id], &machine).1;
+        let leftover = &plan["leftovers"][0];
+        assert_eq!(leftover["outcome"], json!({ "code": code, "by": id }));
+        assert_eq!(
+            leftover["reason"],
+            json!({ "code": "undetermined", "reason": { "code": "check-not-run" } })
+        );
+    }
+}
+
+#[test]
+fn gives_what_lifts_the_exclusion_of_an_unknown_key() {
+    let machine = FakeMachine::fedora("45", "GNOME")
+        .file(INSTALLED, include_str!("../../../modifications.toml"))
+        .pci(&[("0x10de", "0x2b85", "0x030000")])
+        .secure_boot(true, Some(&unknown_mok()))
+        .other_commands(1);
+    let entry = |plan: &Value, list: &str, id: &str| {
+        let mut entries = plan[list].as_array().unwrap().iter();
+        entries.find(|entry| entry["id"] == id).unwrap().clone()
+    };
+    let ruled_out = json!({ "code": "ruled-out", "detections": ["unknown-mok"] });
+    let removal = "akmods-key-removal";
+    let plan = plan_json(&[], &machine).1;
+    let mut lifted = ruled_out.clone();
+    lifted["lifted_by"] = json!(removal);
+    assert_eq!(entry(&plan, "excluded", "nvidia-signed")["reason"], lifted);
+
+    let plan = plan_json(&["--add", "nvidia-signed"], &machine).1;
+    let added = entry(&plan, "retained", removal);
+    assert_eq!(
+        added["reason"],
+        json!({ "code": "required-by", "choice": "nvidia-signed" })
+    );
+    assert_eq!(added["to_run"], json!(true));
+    assert_eq!(added["guided"], json!(true));
+    assert_eq!(
+        entry(&plan, "excluded", "eac-boot-entry")["reason"],
+        ruled_out
+    );
+
+    let plan = plan_json(&["--refuse", removal], &machine).1;
+    let signed = entry(&plan, "excluded", "nvidia-signed");
+    assert_eq!(signed["reason"], ruled_out);
+    let missing = json!({ "code": "missing-prerequisites", "missing": [removal] });
+    let others = signed["other_reasons"].as_array().unwrap();
+    assert!(others.contains(&missing), "{others:?}");
+
+    let arguments = ["--add", "nvidia-signed", "--refuse", removal];
+    let (exit, refusal) = plan_json(&arguments, &machine);
+    assert_eq!(exit, Exit::IncompatibleChoices);
+    let error = json!({
+        "code": "prerequisite-refused",
+        "choice": "nvidia-signed",
+        "prerequisite": removal,
+    });
+    assert_eq!(refusal["errors"], json!([error]));
+
+    // The driver is there, and neither request was confirmed.
+    let signed = "/usr/libexec/pixodrome/pixodrome-nvidia-signed check open";
+    let plan = plan_json(&[], &machine.command(signed, 0, "")).1;
+    let missing = json!({
+        "code": "nvidia-key-missing",
+        "driver": "nvidia-signed",
+        "keys": ["universal-blue-key"],
+    });
+    let kept = json!({ "code": "applied-kept", "id": "nvidia-signed" });
+    assert_eq!(plan["warnings"], json!([missing, kept]));
+}
+
+#[test]
+fn gives_what_is_incompatible_with_a_leftover() {
+    let catalogue = r#"
+format = 1
+
+[[modification]]
+id = "entry"
+mode = "auto"
+title = ""
+windows = ""
+check = "test -e entry"
+commands = ""
+
+[[leftover]]
+id = "foreign"
+title = ""
+explanation = ""
+conflicts = ["entry"]
+check = "rpm -q foreign"
+"#;
+    let plan = |arguments: &[&str], entry| {
+        let machine = FakeMachine::fedora("45", "GNOME")
+            .file(INSTALLED, catalogue)
+            .command("test -e entry", entry, "")
+            .command("rpm -q foreign", 0, "");
+        plan_json(arguments, &machine).1
+    };
+    let applied = plan(&[], 0);
+    assert_eq!(
+        applied["excluded"][0]["reason"],
+        json!({ "code": "leftover-incompatible", "leftovers": ["foreign"] })
+    );
+    assert_eq!(
+        applied["warnings"],
+        json!([{
+            "code": "applied-incompatible-leftover",
+            "applied": "entry",
+            "leftovers": ["foreign"],
+        }])
+    );
+    let added = plan(&["--add", "entry"], 1);
+    assert_eq!(added["retained"][0]["reason"], json!({ "code": "chosen" }));
+    assert_eq!(
+        added["warnings"],
+        json!([{ "code": "leftover-incompatible", "leftover": "foreign", "with": ["entry"] }])
+    );
+}
+
+#[test]
+fn gives_the_modification_that_replaces_a_leftover_or_why_none_does() {
+    let leftover = |id: &str, by: &str| {
+        format!(
+            "[[leftover]]\nid = \"{id}\"\ntitle = \"\"\nexplanation = \"\"\n\
+             check = \"check {id}\"\nreplaced_by = \"{by}\"\n"
+        )
+    };
+    let modification = |id: &str, fields: &str| {
+        format!(
+            "[[modification]]\nid = \"{id}\"\nmode = \"auto\"\ntitle = \"\"\nwindows = \"\"\n\
+             commands = \"\"\ncheck = \"check {id}\"\n{fields}\n"
+        )
+    };
+    let catalogue = [
+        "format = 1\n".into(),
+        modification("codecs", "when = [\"gpu-amd\"]"),
+        modification("phone", ""),
+        modification("tuning", ""),
+        modification("fonts", ""),
+        leftover("old-codecs", "codecs"),
+        leftover("old-phone", "phone"),
+        leftover("old-tuning", "tuning"),
+        leftover("old-fonts", "fonts"),
+    ]
+    .concat();
+    let old = ["old-codecs", "old-phone", "old-tuning", "old-fonts"];
+    let machine = FakeMachine::fedora("45", "GNOME")
+        .file(INSTALLED, &catalogue)
+        .pci(&[("0x8086", "0x9a49", "0x030000")]);
+    let machine = [&old[..], &["fonts"]]
+        .concat()
+        .iter()
+        .fold(machine, |machine, id| {
+            machine.command(&format!("check {id}"), 0, "")
+        })
+        .other_commands(1);
+
+    let (exit, plan) = plan_json(&["--refuse", "tuning"], &machine);
+
+    assert_eq!(exit, Exit::Success);
+    let shown = plan["leftovers"].as_array().unwrap().iter();
+    let shown: Vec<_> = shown
+        .map(|l| (l["id"].as_str().unwrap(), &l["outcome"], &l["reason"]))
+        .collect();
+    let left = json!({ "code": "left-in-place" });
+    assert_eq!(
+        shown,
+        [
+            (
+                "old-codecs",
+                &left,
+                &json!({
+                    "code": "replacement-excluded",
+                    "by": "codecs",
+                    "reason": { "code": "not-detected", "detections": ["gpu-amd"] },
+                })
+            ),
+            (
+                "old-phone",
+                &json!({ "code": "replaced", "by": "phone" }),
+                &json!({ "code": "replacement-to-run" })
+            ),
+            (
+                "old-tuning",
+                &left,
+                &json!({
+                    "code": "replacement-excluded",
+                    "by": "tuning",
+                    "reason": { "code": "refused" },
+                })
+            ),
+            (
+                "old-fonts",
+                &left,
+                &json!({ "code": "replacement-done", "by": "fonts" })
+            ),
+        ]
+    );
+}
+
 #[test]
 fn never_gives_what_identifies_a_person_or_a_machine() {
     const PERSONAL: [&str; 3] = ["alice", "alice-laptop", "SN-12345"];
@@ -546,7 +918,14 @@ fn never_gives_what_identifies_a_person_or_a_machine() {
                 "/proc/self/mounts",
                 "/dev/sda1 / btrfs rw 0 0\n/dev/sdb1 /run/media/alice/SN-12345 ext4 rw 0 0\n",
             )
-            .file(PATH, CATALOGUE)
+            .file(PATH, &format!("{CATALOGUE}{LEFTOVERS}"))
+            .command(
+                "flatpak info font-downloader",
+                127,
+                "bash: line 1: /home/alice/SN-12345: command not found",
+            )
+            .command("rpm -q lha", 0, "alice-laptop")
+            .command("rpm -q unace", 126, "alice")
             .command(
                 "check key",
                 127,
@@ -603,6 +982,8 @@ fn text_and_json_show_the_same_plan() {
     let machine = FakeMachine::fedora("45", "GNOME")
         .file(INSTALLED, include_str!("../../../modifications.toml"))
         .pci(&[("0x1002", "0x73bf", "0x030000")])
+        .command("rpm -q rpm || exit 126\nrpm -q unace", 0, "")
+        .command("rpm -q rpm || exit 126\nrpm -q lha", 0, "")
         .other_commands(1);
     let (_, plan) = plan_json(&[], &machine);
     let mut text = Vec::new();
@@ -623,4 +1004,143 @@ fn text_and_json_show_the_same_plan() {
         text.matches("\n   On Windows: ").count(),
         count("retained") + count("excluded")
     );
+    let ids: Vec<_> = plan["leftovers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|l| &l["id"])
+        .collect();
+    assert_eq!(ids, ["unace", "lha"]);
+    for id in ["unace", "lha"] {
+        let found = text[position..].find(&format!("\n   {id}\n"));
+        position += found.unwrap_or_else(|| panic!("{id} is not in the same place"));
+    }
+    assert_eq!(text.matches("\n   Outcome: ").count(), count("leftovers"));
 }
+
+#[test]
+fn gives_the_own_commands_of_a_leftover_and_whether_they_would_run() {
+    let catalogue = r#"
+format = 1
+modification = []
+
+[[leftover]]
+id = "old-headers"
+title = "Old Headers"
+explanation = "Headers of an older version."
+check = "rpm -q old-headers"
+action = "replace"
+commands = "dnf swap -y old-headers headers"
+
+[[leftover]]
+id = "intel-driver"
+title = "Intel Driver"
+explanation = "A driver for Intel cards."
+check = "rpm -q intel-driver"
+action = "remove"
+when_none = ["gpu-intel"]
+commands = "rpm -e intel-driver"
+"#;
+    let machine = |vendor| {
+        FakeMachine::fedora("45", "GNOME")
+            .file(INSTALLED, catalogue)
+            .pci(&[(vendor, "0x0412", "0x030000")])
+            .command("rpm -q old-headers", 0, "")
+            .command("rpm -q intel-driver", 0, "")
+    };
+    let plan = plan_json(&[], &machine("0x1002")).1;
+    assert_eq!(plan["format"], 1);
+    assert_eq!(
+        plan["leftovers"],
+        json!([
+            {
+                "id": "old-headers",
+                "title": "Old Headers",
+                "explanation": "Headers of an older version.",
+                "outcome": { "code": "replaced", "by": null },
+                "reason": { "code": "own-commands-to-run", "absent": [] },
+                "commands": "dnf swap -y old-headers headers",
+                "to_run": true,
+            },
+            {
+                "id": "intel-driver",
+                "title": "Intel Driver",
+                "explanation": "A driver for Intel cards.",
+                "outcome": { "code": "removed" },
+                "reason": { "code": "own-commands-to-run", "absent": ["gpu-intel"] },
+                "commands": "rpm -e intel-driver",
+                "to_run": true,
+            },
+        ])
+    );
+
+    let unread =
+        machine("0x1002").unreadable_dir("/sys/bus/pci/devices", ErrorKind::PermissionDenied);
+    for (arguments, machine, reason) in [
+        (
+            &[][..],
+            machine("0x8086"),
+            json!({ "code": "ruled-out", "detections": ["gpu-intel"] }),
+        ),
+        (
+            &[],
+            unread,
+            json!({ "code": "undetermined-detections", "detections": ["gpu-intel"] }),
+        ),
+        (
+            &["--refuse", "intel-driver"],
+            machine("0x1002"),
+            json!({ "code": "refused" }),
+        ),
+    ] {
+        let leftover = &plan_json(arguments, &machine).1["leftovers"][1];
+        assert_eq!(leftover["outcome"], json!({ "code": "left-in-place" }));
+        assert_eq!(leftover["reason"], reason);
+        assert_eq!(leftover["commands"], "rpm -e intel-driver");
+        assert_eq!(leftover["to_run"], false);
+    }
+}
+
+#[test]
+fn gives_the_repository_that_stays_whole_for_a_leftover() {
+    let machine = FakeMachine::fedora("45", "GNOME")
+        .file(INSTALLED, FOREIGN_PACKAGES)
+        .command("check codecs", 1, "")
+        .command("check foreign-packages", 0, "");
+    assert_eq!(
+        plan_json(&["--refuse", "codecs"], &machine).1["leftovers"][0]["reason"],
+        json!({ "code": "repository-perhaps-filtered", "repository": "Elsewhere", "by": "codecs" })
+    );
+    assert_eq!(
+        plan_json(&[], &machine).1["leftovers"],
+        json!([{
+            "id": "foreign-packages",
+            "title": "Packages from Elsewhere",
+            "explanation": "Packages of another repository.",
+            "outcome": { "code": "left-in-place" },
+            "reason": { "code": "repository-kept-whole", "repository": "Elsewhere" },
+            "commands": null,
+            "to_run": false,
+        }])
+    );
+}
+
+const FOREIGN_PACKAGES: &str = r#"
+format = 1
+
+[[modification]]
+id = "codecs"
+mode = "auto"
+title = "Codecs"
+windows = "Codecs"
+check = "check codecs"
+commands = "install codecs"
+
+[[leftover]]
+id = "foreign-packages"
+title = "Packages from Elsewhere"
+explanation = "Packages of another repository."
+check = "check foreign-packages"
+keeps_whole = "Elsewhere"
+filtered_by = "codecs"
+"#;

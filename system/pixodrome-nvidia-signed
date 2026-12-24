@@ -9,14 +9,28 @@
 #                                              11: network missing to compare,
 #                                              12: not comparable for another reason
 #   pixodrome-nvidia-signed update
+#   pixodrome-nvidia-signed check-mok          before the installation, exit 1 if a key
+#                                              is enrolled that keeps protected games
+#                                              out and that Pixodrome cannot remove
+#   pixodrome-nvidia-signed packages           those of the driver, without the kernel:
+#                                              none if it was not installed
+#   pixodrome-nvidia-signed leave COMMAND...   runs the command that installs another
+#                                              driver, without the locks of this one;
+#                                              they come back if it fails
 set -euo pipefail
 
 share="${PIXODROME_SHARE:-/usr/share/pixodrome}"
+akmods_key="${PIXODROME_ROOT:-}/etc/pki/akmods/certs/public_key.der"
+# Fedora Secure Boot CA 20200709, which shim adds to the enrolled keys. As in the
+# detection of the engine (mok.rs).
+fedora_key=a3b384810d48f1666d5df01c0684c5f5325b57ef5dee5223d9bf66aeefef332e
 state="${PIXODROME_ROOT:-}/var/lib/pixodrome/nvidia-signed"
+locks="${PIXODROME_ROOT:-}/etc/dnf/versionlock.toml"
 kernel_packages=(kernel kernel-core kernel-modules kernel-modules-core kernel-modules-extra)
 registry=ghcr.io/ublue-os
 work=""
-locked=()
+# Whether the locks of dnf are lifted, to put back if anything fails.
+unlocked=""
 
 die() { echo "pixodrome-nvidia-signed: $*" >&2; exit 1; }
 
@@ -69,51 +83,110 @@ EOF
     done < <(python3 -I -c 'import json,sys; [print(l["digest"]) for l in json.load(open(sys.argv[1]))["layers"]]' "$work/image/manifest.json")
 }
 
-unlock() { dnf versionlock delete "${kernel_packages[@]}" 'nvidia-*' 'kmod-nvidia*' >/dev/null 2>&1 || true; }
+new_work() {
+    work="$(mktemp -d /var/tmp/pixodrome-nvidia.XXXXXX)"
+    trap cleanup EXIT
+}
 
-lock() { [[ ${#locked[@]} -eq 0 ]] || dnf versionlock add "${locked[@]}"; }
+# Lifts the locks on these packages. dnf wants exact names: it deletes nothing for a
+# glob, without any error.
+unlock() {
+    [[ ! -e $locks ]] || cp -p "$locks" "$work/locks"
+    unlocked=1
+    dnf versionlock delete "$@"
+}
+
+# As before, with the locks of the user, or none.
+restore_locks() { if [[ -e $work/locks ]]; then cp -p "$work/locks" "$locks"; else rm -f "$locks"; fi; }
 
 cleanup() {
-    lock || echo "pixodrome-nvidia-signed: could not lock the kernel version" >&2
+    [[ -z $unlocked ]] || restore_locks || echo "pixodrome-nvidia-signed: could not restore the locks of dnf" >&2
     [[ -z $work ]] || rm -rf "$work"
 }
 
+# The packages of another NVIDIA driver that those of the image do not replace by
+# their name: all those of RPM Fusion, those of Terra that name their series, and
+# the modules built on this machine, one package for each kernel.
+other_driver() {
+    rpm -qa 'xorg-x11-drv-nvidia*' 'akmod-nvidia*' 'kmod-nvidia-*'
+    rpm -qa 'nvidia-*' 'libnvidia-*' | grep -E -- '-[0-9]+xx-' || true
+}
+
+# If an unknown key is enrolled, it must be the one of akmods, which can then be
+# removed. If the enrolled keys cannot be read, nothing says that there is one.
+check_mok() {
+    local key sum ublue unknown=""
+    # The driver is there: only its own key matters to it.
+    # shellcheck disable=SC1090
+    if [[ -f $state ]] && . "$state" && has_signed_module "$kernel" 2> /dev/null; then return; fi
+    ublue="$(sha256sum < "$share/keys/ublue-secure-boot.der")"
+    mkdir "$work/mok"
+    if ! (cd "$work/mok" && mokutil --export > /dev/null); then
+        echo "pixodrome-nvidia-signed: the enrolled keys cannot be read" >&2
+        return
+    fi
+    for key in "$work"/mok/*; do
+        [[ -e $key ]] || continue
+        sum="$(sha256sum < "$key")"
+        [[ $sum == "$ublue" || ${sum%% *} == "$fedora_key" ]] || unknown=1
+    done
+    [[ -n $unknown ]] || return 0
+    [[ -f $akmods_key ]] || die "The key of akmods was not found on this machine ($akmods_key): the unknown key cannot be removed, and nothing is changed."
+    # Its exit code is the opposite of what one expects: only its text counts.
+    [[ "$(mokutil --test-key "$akmods_key" || true)" == *"is already enrolled"* ]] ||
+        die "The key of akmods is not enrolled: the unknown key is another one, and nothing is changed."
+}
+
+# In one transaction, so that the machine always has a driver: if it fails, the
+# old one stays. Nothing else may be removed. Terra only gives what the image lacks.
+replace_driver() {
+    dnf "do" -y --setopt=clean_requirements_on_remove=False \
+        --setopt=terra-nvidia.includepkgs=nvidia-driver-selinux "${removal[@]}" --action=install "$@" \
+        "$work"/rpms/rpms/kmods/kmod-nvidia-*.rpm "$work"/rpms/rpms/nvidia/*.rpm
+}
+
 deploy() {
-    local series="$1" digest="$2" kernel name
-    work="$(mktemp -d /var/tmp/pixodrome-nvidia.XXXXXX)"
-    trap cleanup EXIT
+    local series="$1" digest="$2" kernel name old names removal=() kernels=() versions
     download "$series" "$digest"
     # shellcheck disable=SC1091
     kernel="$(. "$work/rpms/rpms/kmods/nvidia-vars" && echo "$KERNEL_VERSION")"
     [[ -n $kernel ]] || die "the image does not name its kernel"
 
-    mapfile -t locked < <(rpm -q "${kernel_packages[@]}" 2>/dev/null | grep -v ' ' || true)
-    unlock
+    # A module that akmods is still building would be installed afterwards.
+    timeout 600 bash -c 'while pgrep -x akmods >/dev/null; do sleep 5; done' || die "akmods is still building a module"
+    mapfile -t old < <(other_driver)
+    [[ ${#old[@]} -eq 0 ]] || removal=(--action=remove "${old[@]}")
+    mapfile -t names < <(rpm -qp --qf '%{name}\n' "$work"/rpms/rpms/{kmods,nvidia}/*.rpm | sort -u)
+    [[ ${#names[@]} -gt 0 ]] || die "the packages of the image cannot be read"
+    # Those of the image in place may have other names.
+    read -ra old <<< "${locked:-}"
+    unlock "${kernel_packages[@]}" "${names[@]}" "${old[@]}"
     # Prefer the kernel from the Fedora repositories, use the one in the image
     # when Fedora has already replaced it.
-    local kernels=()
     for name in "${kernel_packages[@]}"; do kernels+=("$name-$kernel"); done
-    dnf install -y "${kernels[@]}" || {
+    replace_driver "${kernels[@]}" || {
         kernels=("${kernels[@]/#/$work/rpms/kernel-rpms/}")
-        dnf install -y "${kernels[@]/%/.rpm}"
+        replace_driver "${kernels[@]/%/.rpm}"
     }
-    # A locally built module would take the place of the signed one.
-    for name in akmod-nvidia akmod-nvidia-580xx; do
-        if rpm -q "$name" >/dev/null; then dnf remove -y --no-autoremove "$name"; fi
-    done
-    dnf install -y --allowerasing "$work"/rpms/rpms/kmods/kmod-nvidia-*.rpm "$work"/rpms/rpms/nvidia/*.rpm
 
     has_signed_module "$kernel" || die "the installed module is not signed by Universal Blue"
-    mapfile -t locked < <(rpm -q "${kernel_packages[@]}" | grep -F "$kernel"; rpm -qa 'nvidia-*' 'kmod-nvidia*')
+    mapfile -t versions < <(rpm -q "${kernel_packages[@]}" | grep -F "$kernel"; rpm -qa "${names[@]}")
+    dnf versionlock add "${versions[@]}"
+    unlocked=""
     mkdir -p "$(dirname "$state")"
-    printf 'series=%s\ndigest=%s\nkernel=%s\n' "$series" "$digest" "$kernel" > "$state"
+    printf "series=%s\ndigest=%s\nkernel=%s\nlocked='%s'\n" "$series" "$digest" "$kernel" \
+        "${kernel_packages[*]} ${names[*]}" > "$state"
     grubby --set-default="/boot/vmlinuz-$kernel"
     if [[ -x /etc/kernel/install.d/97-pixodrome-eac.install ]]; then /etc/kernel/install.d/97-pixodrome-eac.install refresh; fi
 }
 
 case "${1:-}" in
     install)
+        new_work
+        check_mok
         latest="$(remote_digest "${2:?open or lts}")"
+        # shellcheck disable=SC1090
+        [[ ! -f $state ]] || . "$state"
         deploy "$2" "$latest"
         ;;
     check | update)
@@ -125,7 +198,31 @@ case "${1:-}" in
         current="$digest" latest="$(remote_digest "$series")"
         if [[ $current == "$latest" ]]; then echo "up to date"; exit 0; fi
         [[ $1 == update ]] || { echo "update available"; exit 10; }
+        new_work
         deploy "$series" "$latest"
         ;;
-    *) die "usage: install open|lts, check, update" ;;
+    check-mok)
+        new_work
+        check_mok
+        ;;
+    packages)
+        [[ -f $state ]] || exit 0
+        # shellcheck disable=SC1090
+        . "$state"
+        read -ra old <<< "${locked:-}"
+        for name in "${old[@]}"; do [[ $name == kernel* ]] || rpm -qa "$name"; done | sort
+        ;;
+    leave)
+        shift
+        [[ -f $state ]] || exec "$@"
+        # shellcheck disable=SC1090
+        . "$state"
+        new_work
+        read -ra old <<< "${locked:-}"
+        unlock "${old[@]}"
+        "$@"
+        unlocked=""
+        rm -f "$state"
+        ;;
+    *) die "usage: install open|lts, check, update, check-mok, packages, leave COMMAND" ;;
 esac

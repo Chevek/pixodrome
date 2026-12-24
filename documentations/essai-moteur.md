@@ -22,7 +22,7 @@ Le mainteneur a confirmé les 14 détections affichées ce jour-là. `gpu-intel-
 | À faire | 13 | D'accord. `system-up-to-date` n'a pas de vérification ; à `extra-fonts` et `coding-fonts` ne manquent qu'Overpass et Red Hat Mono |
 | Indéterminée | 1 | `eac-boot-entry` : root nécessaire. À faire en réalité : le mainteneur a constaté en root que le fichier de l'entrée n'existe pas |
 
-Un état était faux avant correction : **LACT**, annoncé « à faire » alors qu'il est installé et actif. L'ancien script installe `lact-libadwaita`, qui fournit `lact` mais entre en conflit avec le paquet du même nom : la commande du catalogue échouerait sans doute (déduit des métadonnées du paquet, non exécuté).
+Un état était faux avant correction : **LACT**, annoncé « à faire » alors qu'il est installé et actif. L'ancien script installe `lact-libadwaita`, qui fournit `lact` mais entre en conflit avec le paquet du même nom : la commande du catalogue échouerait sans doute (déduit des métadonnées du paquet, non exécuté). Depuis le ticket 13, ce paquet ne compte plus comme « déjà faite » : c'est un reste, que LACT remplace. L'échec de l'ancienne commande est confirmé en conteneur (Fedora 45, 24/12/2026).
 
 Autres vérifications corrigées, justes sur ce PC mais trop laxistes ailleurs :
 
@@ -30,9 +30,34 @@ Autres vérifications corrigées, justes sur ce PC mais trop laxistes ailleurs :
 - une extension GNOME installée mais inactive, ROCm sans les groupes `render` et `video`, FFmpeg sans les modules GStreamer, un pilote Vulkan d'une autre source que Terra : de même ;
 - le pilote signé de l'autre série (`open` ou `lts`) passait pour le bon après un changement de carte.
 
-Réserves, non corrigées : « déjà faite » ne contrôle pas les réglages des dépôts. Sur ce PC, RPM Fusion n'a pas le filtre `includepkgs`, et `max_parallel_downloads` vaut 10 au lieu de 20, ce qui est accepté comme un choix de l'utilisateur. De même, `terra` ne contrôle pas `excludepkgs`.
+Réserves, non corrigées : « déjà faite » ne contrôle pas les réglages des dépôts. Sur ce PC, `max_parallel_downloads` vaut 10 au lieu de 20, ce qui est accepté comme un choix de l'utilisateur. De même, `terra` ne contrôle pas `excludepkgs`. RPM Fusion n'y a pas le filtre `includepkgs` : c'est voulu depuis le ticket 15, car d'autres paquets viennent de ce dépôt. `multimedia-codecs` ne redevient « à faire » que si ce filtre bloque leurs mises à jour.
 
 Second lancement le même jour, après la revue finale : mêmes détections, mêmes modifications retenues, dans le même ordre. Aucun des 43 états n'a changé. Trois s'y ajoutent, car une modification qui ne convient pas à la machine est désormais vérifiée si elle en exclut une qui convient, ici l'entrée EAC : `nvidia-driver` et `nvidia-driver-580xx` à faire, `secure-boot-mok` indéterminée (root nécessaire).
+
+## Restes
+
+Lancement du 24/12/2026 sur le même PC, sans root. Cinq des six restes seulement signalés sont annoncés, ce que confirment `rpm -qa`, `flatpak list` et le contenu de `/etc/dconf/db/local.d` : extensions GNOME activées pour tous, Font Downloader, `unace`, `lha` et firmwares. DaVinci Helper n'apparaît pas : ni son paquet ni son COPR ne sont là.
+
+Troisième lancement le même jour, avec les restes remplacés par une modification : Mesa « freeworld », présent en 64 et 32 bits, est annoncé comme remplacé par `amd-codecs`. `lact-libadwaita` n'apparaît pas : `lact` l'a déjà remplacé. Les deux remplacements sont essayés en conteneur, avec une carte AMD simulée : voir `fedora.md`.
+
+Quatrième lancement le même jour, avec les restes qui ont leurs propres commandes : `gpu-intel` répond non, et `intel-media-driver` et `libva-intel-driver`, présents en 64 bits d'après `rpm -qa`, sont annoncés comme retirés. `libva-intel-media-driver`, de Fedora, n'est pas cité. `kernel-cachyos-headers` n'apparaît pas : il a déjà été remplacé. Aucune de ces commandes n'a été exécutée sur le PC ; leurs essais en conteneur sont dans `fedora.md`.
+
+Cinquième lancement le même jour, avec le reste `rpmfusion-free-packages` : annoncé, dépôt entier, et `multimedia-codecs` reste déjà faite. La base RPM de ce PC contient bien d'autres paquets de RPM Fusion *free*, dont `HandBrake-gui` et `vlc-plugins-freeworld`.
+
+Le paquet `dvb-firmware` de Fedora n'est pas un reste : celui du dépôt *tainted* de RPM Fusion s'appelle `dvb-firmware-nonfree` (`dnf repoquery` sur Fedora 44 et 45, le même jour).
+
+Sixième lancement le même jour, avec des vérifications qui distinguent « absent » de « sans réponse » : les neuf mêmes restes sont annoncés. DaVinci Helper et `lact-libadwaita` restent absents.
+
+Une vérification ne doit pas dire « absent » quand elle n'a pas pu répondre. Sans sa base, `rpm -q` échoue comme pour un paquet absent et `rpm -qa` réussit sans rien dire ; `flatpak info` échoue de même si le dépôt Flatpak est illisible. Chaque vérification demande donc d'abord `rpm -q rpm`, toujours installé. Vérifié le 24/12/2026 dans des conteneurs Fedora 44 et 45 (`tests/containers/leftovers.sh`, cas `no_answer`) : base RPM déplacée, puis commande `rpm` absente, les onze restes qui en dépendent sont indéterminés, aucune commande propre n'est prévue, et LACT et Mesa sont annoncés comme remplacés s'ils sont là. L'erreur de `flatpak list` n'est constatée que sur le PC, avec un dépôt factice illisible.
+
+### Pilote NVIDIA de RPM Fusion
+
+Noms contrôlés le 24/12/2026 avec `dnf repoquery` pour Fedora 44 et 45. Les paquets `xorg-x11-drv-nvidia`, `-580xx`, `-470xx` et `-390xx` n'existent que dans RPM Fusion *nonfree* : ni dans Fedora, ni dans le dépôt NVIDIA de Terra, ni dans les quatre images d'Universal Blue (`open` et `lts`, `main-44` et `main-45`). En revanche :
+
+- `akmod-nvidia` et `akmod-nvidia-580xx` portent le même nom chez Terra ;
+- `xorg-x11-drv-nvidia-cuda`, de RPM Fusion, fournit `nvidia-driver`, le nom du pilote de Terra : une recherche par `--whatprovides` les confondrait.
+
+Vérifié le même jour dans des conteneurs Fedora 44 et 45, avec la vraie base RPM : la vérification `nvidia-rpmfusion` répond oui avec les paquets de RPM Fusion des quatre séries, non avec ceux de Terra des deux séries et non sans pilote. Les paquets étaient seulement inscrits dans la base (`rpm --justdb`), et le plan n'a pas été lancé avec eux. Non vérifié sur une vraie carte. Depuis, le plan a été lancé dans ces conteneurs avec les vrais paquets, séries actuelle et 580, avant et après leur remplacement : voir `fedora.md`.
 
 ## Rien n'a été modifié
 
@@ -44,8 +69,9 @@ Relevé juste avant et juste après deux lancements (texte et JSON) : identique.
 
 ## Reste à vérifier
 
+- **Restes** : DaVinci Helper présent : simulé seulement.
 - **Fedora 44** : tout, dont la lecture des clés MOK sans root.
-- **NVIDIA** : séries, pilotes installés, `pixodrome-nvidia-signed check` avec un pilote en place, ordinateur portable à deux cartes, deux cartes NVIDIA de séries différentes.
-- **Intel** : `gpu-intel-recent`, `gpu-intel-opencl`, IOMMU inactive.
+- **NVIDIA** : séries, pilotes installés, dont celui de RPM Fusion, `pixodrome-nvidia-signed check` avec un pilote en place, ordinateur portable à deux cartes, deux cartes NVIDIA de séries différentes.
+- **Intel** : `gpu-intel`, `gpu-intel-recent`, `gpu-intel-opencl`, IOMMU inactive.
 - **KDE** : bureau reconnu, `kde-connect`.
-- **Secure Boot actif**, clé MOK inconnue, processeur x86-64-v2, système sans Btrfs : simulés seulement.
+- **Secure Boot actif**, clé MOK inconnue (dont le choix de « Protected Games » avec elle), processeur x86-64-v2, système sans Btrfs : simulés seulement.

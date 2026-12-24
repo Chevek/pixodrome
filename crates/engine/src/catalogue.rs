@@ -9,10 +9,99 @@ use crate::{Desktop, Detection};
 /// The only version of the file format that is understood.
 const FORMAT: i64 = 1;
 
-/// The modifications Pixodrome knows how to apply, in the order of the file.
+/// The modifications Pixodrome knows how to apply and the leftovers it knows how
+/// to recognise, in the order of the file.
 #[derive(Debug)]
 pub struct Catalogue {
     pub modifications: Vec<Modification>,
+    pub leftovers: Vec<Leftover>,
+}
+
+/// What may already be on the machine, in a form that the catalogue would not
+/// install. Its origin is unknown.
+#[derive(Debug)]
+pub struct Leftover {
+    /// Never the one of a modification.
+    pub id: String,
+    pub title: String,
+    /// What it is, whether it was found or not.
+    pub explanation: String,
+    /// The group of exclusive choices whose place it takes: as long as it is
+    /// there, none of the group is retained unless the user adds it.
+    pub choice: Option<String>,
+    /// Modifications that cannot be applied with it: as long as it is there,
+    /// they are only retained if the user asks for them.
+    pub conflicts: Vec<String>,
+    /// Succeeds if it is present; changes nothing.
+    pub check: String,
+    /// Modifications to take first where one of several is needed, if it is on
+    /// the machine. An addition of the user still comes before them.
+    pub prefers: Vec<String>,
+    /// Detections that are all necessary for this preference.
+    pub prefers_when: Vec<Detection>,
+    pub disposition: Disposition,
+}
+
+/// What the catalogue provides for a leftover: one thing only.
+#[derive(Debug)]
+pub enum Disposition {
+    /// Nothing: it is only reported.
+    Reported,
+    /// The commands of this modification replace it, if it is retained and to
+    /// run.
+    ReplacedBy(String),
+    /// The commands of each of these modifications of its group replace it, once
+    /// the user has added one of them and if it is to run.
+    ReplacedOnRequestBy(Vec<String>),
+    OwnAction(OwnAction),
+    KeepsWhole {
+        /// The repository that updates it, and that Pixodrome does not filter as
+        /// long as it is there.
+        repository: String,
+        /// The modification that sets the filter on a new machine, and lifts it
+        /// if this leftover came later.
+        filtered_by: String,
+    },
+}
+
+impl Leftover {
+    /// The modifications whose commands are known to replace it.
+    pub(crate) fn replacements(&self) -> &[String] {
+        match &self.disposition {
+            Disposition::ReplacedBy(id) => std::slice::from_ref(id),
+            Disposition::ReplacedOnRequestBy(ids) => ids,
+            Disposition::Reported | Disposition::OwnAction(_) | Disposition::KeepsWhole { .. } => {
+                &[]
+            }
+        }
+    }
+
+    /// What it does by itself, with its own commands.
+    pub fn own_action(&self) -> Option<&OwnAction> {
+        match &self.disposition {
+            Disposition::OwnAction(action) => Some(action),
+            _ => None,
+        }
+    }
+}
+
+/// Planned by itself; the user can refuse it by the identifier of the leftover.
+#[derive(Debug)]
+pub struct OwnAction {
+    pub kind: ActionKind,
+    /// Detections that must all be absent.
+    pub when_none: Vec<Detection>,
+    /// Run as root. Those that remove a leftover fail if that would take
+    /// another package with it.
+    pub commands: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ActionKind {
+    /// Its commands install something in its place.
+    Replace,
+    Remove,
 }
 
 #[derive(Debug)]
@@ -36,12 +125,20 @@ pub struct Modification {
     pub when_any: Vec<Detection>,
     /// Detections that must all be absent.
     pub when_none: Vec<Detection>,
+    /// The modification that ends what `when_none` detects. If the user adds this
+    /// one, that one comes after it, and what it ends does not rule this one out.
+    pub ruled_out_unless: Option<String>,
     /// Modifications to apply before.
     pub requires: Vec<String>,
     /// At least one of these must be applied before.
     pub requires_any: Vec<String>,
     /// With Secure Boot, at least one of these must be applied before.
     pub requires_if_secure_boot: Vec<String>,
+    /// Those of its alternative prerequisites to take first once it is applied,
+    /// even if they are only retained on request. The user can add another one.
+    pub prefers: Vec<String>,
+    /// Detections that are all necessary for this preference.
+    pub prefers_when: Vec<Detection>,
     /// Modifications that cannot be applied with it.
     pub conflicts: Vec<String>,
     pub title: String,
@@ -93,10 +190,17 @@ pub enum CatalogueError {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Violation {
-    /// The identifier, or `#` and its place in the file if it has none.
-    /// Nothing when the file as a whole is concerned.
-    pub modification: Option<String>,
+    pub place: Place,
     pub rule: Rule,
+}
+
+/// The part of the catalogue that breaks a rule. An entry is named by its
+/// identifier, or by `#` and its place among its kind if it has none.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Place {
+    WholeFile,
+    Modification(String),
+    Leftover(String),
 }
 
 /// The rule that is broken.
@@ -116,7 +220,8 @@ pub enum Rule {
         field: String,
         message: String,
     },
-    /// Another modification, higher in the file, has the same identifier.
+    /// Another modification or leftover has the same identifier. Only the later
+    /// one is refused, the leftovers coming after the modifications.
     DuplicateId,
     UnknownReference {
         field: String,
@@ -133,6 +238,15 @@ pub enum Rule {
         field: String,
         id: String,
     },
+    /// A modification prefers what is not one of its alternative prerequisites.
+    NotAnAlternative {
+        id: String,
+    },
+    /// The modification named by `ruled_out_unless` does not end what rules this
+    /// one out, or could come without it.
+    CannotLift {
+        id: String,
+    },
     /// The other modification does not declare the conflict.
     OneSidedConflict {
         id: String,
@@ -142,6 +256,15 @@ pub enum Rule {
     /// Only an optional modification can be selected at first.
     MisplacedDefault,
     DefaultWhenWithoutChoice,
+    /// Each of these fields of a leftover decides what becomes of it.
+    SeveralOutcomes {
+        fields: Vec<String>,
+    },
+    /// A leftover is only replaced on request by a modification of its group.
+    OutsideGroup {
+        field: String,
+        id: String,
+    },
 }
 
 impl fmt::Display for CatalogueError {
@@ -163,8 +286,10 @@ impl std::error::Error for CatalogueError {}
 
 impl fmt::Display for Violation {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if let Some(modification) = &self.modification {
-            write!(f, "{modification}: ")?;
+        match &self.place {
+            Place::WholeFile => {}
+            Place::Modification(id) => write!(f, "{id}: ")?,
+            Place::Leftover(id) => write!(f, "leftover {id}: ")?,
         }
         self.rule.fmt(f)
     }
@@ -179,7 +304,7 @@ impl fmt::Display for Rule {
             Self::UnknownField { field } => write!(f, "unknown field `{field}`"),
             Self::MissingField { field } => write!(f, "missing field `{field}`"),
             Self::InvalidValue { field, message } => write!(f, "invalid `{field}`: {message}"),
-            Self::DuplicateId => write!(f, "this identifier is already used higher in the file"),
+            Self::DuplicateId => write!(f, "this identifier is already used"),
             Self::UnknownReference { field, id } => {
                 write!(f, "`{field}` names `{id}`, which does not exist")
             }
@@ -190,6 +315,16 @@ impl fmt::Display for Rule {
             Self::EssentialNeedsRefusable { field, id } => write!(
                 f,
                 "`{field}` names `{id}`, which is not essential: refusing it would drop this one"
+            ),
+            Self::NotAnAlternative { id } => write!(
+                f,
+                "`prefers` names `{id}`, which is neither in `requires_any` nor in \
+                 `requires_if_secure_boot`"
+            ),
+            Self::CannotLift { id } => write!(
+                f,
+                "`ruled_out_unless` names `{id}`, which must be on demand, need this one, and \
+                 name in `when` a detection of its `when_none`"
             ),
             Self::OneSidedConflict { id } => {
                 write!(
@@ -209,6 +344,15 @@ impl fmt::Display for Rule {
             Self::DefaultWhenWithoutChoice => {
                 write!(f, "`default_when` is only for a `choice` group")
             }
+            Self::SeveralOutcomes { fields } => write!(
+                f,
+                "only one of these fields is possible: `{}`",
+                fields.join("`, `")
+            ),
+            Self::OutsideGroup { field, id } => write!(
+                f,
+                "`{field}` names `{id}`, which is not in the `choice` group of this leftover"
+            ),
         }
     }
 }
@@ -217,12 +361,13 @@ impl fmt::Display for Rule {
 pub fn load_catalogue(source: &str) -> Result<Catalogue, CatalogueError> {
     let table = toml::from_str(source).map_err(|error| syntax_error(source, error))?;
     let mut violations = Vec::new();
-    let mut file = Fields::new(None, table, &mut violations);
+    let mut file = Fields::new(Place::WholeFile, table, &mut violations);
     let format = file.required("format");
     if let Some(found) = format.filter(|format| *format != FORMAT) {
         file.refuse(Rule::UnknownFormat { found });
     }
     let tables: Vec<Table> = file.required("modification").unwrap_or_default();
+    let leftover_tables: Vec<Table> = file.optional("leftover").unwrap_or_default();
     file.finish();
 
     let modifications: Vec<_> = tables
@@ -230,9 +375,18 @@ pub fn load_catalogue(source: &str) -> Result<Catalogue, CatalogueError> {
         .enumerate()
         .map(|(index, table)| read_modification(index, table, &mut violations))
         .collect();
+    let leftovers: Vec<_> = leftover_tables
+        .into_iter()
+        .enumerate()
+        .map(|(index, table)| read_leftover(index, table, &mut violations))
+        .collect();
     check_references(&modifications, &mut violations);
+    check_leftovers(&leftovers, &modifications, &mut violations);
     if violations.is_empty() {
-        Ok(Catalogue { modifications })
+        Ok(Catalogue {
+            modifications,
+            leftovers,
+        })
     } else {
         Err(CatalogueError::Invalid(violations))
     }
@@ -249,14 +403,19 @@ fn syntax_error(source: &str, error: toml::de::Error) -> CatalogueError {
     }
 }
 
+/// The identifier, or `#` and the place in the file if it has none.
+fn name(index: usize, table: &Table) -> String {
+    match table.get("id") {
+        Some(Value::String(id)) => id.clone(),
+        _ => format!("#{}", index + 1),
+    }
+}
+
 /// Always returns a modification, so that one error does not hide the others.
 /// Its unreadable fields hold a placeholder, and the catalogue is refused.
 fn read_modification(index: usize, table: Table, violations: &mut Vec<Violation>) -> Modification {
-    let name = match table.get("id") {
-        Some(Value::String(id)) => id.clone(),
-        _ => format!("#{}", index + 1),
-    };
-    let mut fields = Fields::new(Some(name.clone()), table, violations);
+    let name = name(index, &table);
+    let mut fields = Fields::new(Place::Modification(name.clone()), table, violations);
     fields.required::<String>("id");
     let mode = fields.required("mode");
     let has_default = fields.table.contains_key("default");
@@ -280,9 +439,12 @@ fn read_modification(index: usize, table: Table, violations: &mut Vec<Violation>
         when: fields.list("when"),
         when_any: fields.list("when_any"),
         when_none: fields.list("when_none"),
+        ruled_out_unless: fields.optional("ruled_out_unless"),
         requires: fields.list("requires"),
         requires_any: fields.list("requires_any"),
         requires_if_secure_boot: fields.list("requires_if_secure_boot"),
+        prefers: fields.list("prefers"),
+        prefers_when: fields.list("prefers_when"),
         conflicts: fields.list("conflicts"),
         title: fields.required("title").unwrap_or_default(),
         windows: fields.required("windows").unwrap_or_default(),
@@ -299,12 +461,145 @@ fn read_modification(index: usize, table: Table, violations: &mut Vec<Violation>
     modification
 }
 
+/// Always returns a leftover, for the same reason as [`read_modification`].
+fn read_leftover(index: usize, table: Table, violations: &mut Vec<Violation>) -> Leftover {
+    let name = name(index, &table);
+    let mut fields = Fields::new(Place::Leftover(name.clone()), table, violations);
+    fields.required::<String>("id");
+    let disposition = read_disposition(&mut fields);
+    let leftover = Leftover {
+        id: name,
+        title: fields.required("title").unwrap_or_default(),
+        explanation: fields.required("explanation").unwrap_or_default(),
+        choice: fields.optional("choice"),
+        conflicts: fields.list("conflicts"),
+        check: fields.required("check").unwrap_or_default(),
+        prefers: fields.list("prefers"),
+        prefers_when: fields.list("prefers_when"),
+        disposition,
+    };
+    fields.finish();
+    leftover
+}
+
+/// Reads all the fields that decide what becomes of a leftover, and refuses those
+/// of several outcomes: none would be ignored in silence.
+fn read_disposition(fields: &mut Fields) -> Disposition {
+    let mut found: Vec<(&str, Disposition)> = Vec::new();
+    // The first field that is there names the outcome.
+    let first = |fields: &Fields, names: &[&'static str]| -> Option<&'static str> {
+        let mut names = names.iter().copied();
+        names.find(|name| fields.table.contains_key(*name))
+    };
+    if let Some(name) = first(fields, &["commands", "action", "when_none"]) {
+        let action = OwnAction {
+            kind: fields.required("action").unwrap_or(ActionKind::Replace),
+            commands: fields.required("commands").unwrap_or_default(),
+            when_none: fields.list("when_none"),
+        };
+        found.push((name, Disposition::OwnAction(action)));
+    }
+    if let Some(name) = first(fields, &["replaced_by"]) {
+        let id = fields.required(name);
+        found.push((
+            name,
+            id.map_or(Disposition::Reported, Disposition::ReplacedBy),
+        ));
+    }
+    if let Some(name) = first(fields, &["replaced_on_request_by"]) {
+        let ids = fields.list(name);
+        found.push((name, Disposition::ReplacedOnRequestBy(ids)));
+    }
+    if let Some(name) = first(fields, &["keeps_whole", "filtered_by"]) {
+        let names = (
+            fields.required("keeps_whole"),
+            fields.required("filtered_by"),
+        );
+        let whole = match names {
+            (Some(repository), Some(filtered_by)) => Disposition::KeepsWhole {
+                repository,
+                filtered_by,
+            },
+            // The catalogue is already refused.
+            _ => Disposition::Reported,
+        };
+        found.push((name, whole));
+    }
+    if found.len() > 1 {
+        fields.refuse(Rule::SeveralOutcomes {
+            fields: found.iter().map(|(name, _)| name.to_string()).collect(),
+        });
+    }
+    let first = found.into_iter().next();
+    first.map_or(Disposition::Reported, |(_, disposition)| disposition)
+}
+
+/// Checks that no identifier of a leftover is already used, and that its group
+/// and the modifications it names exist.
+fn check_leftovers(
+    leftovers: &[Leftover],
+    modifications: &[Modification],
+    violations: &mut Vec<Violation>,
+) {
+    let is_modification = |id: &str| modifications.iter().any(|other| other.id == id);
+    let unknown = |field: &str, id: &String| Rule::UnknownReference {
+        field: field.into(),
+        id: id.clone(),
+    };
+    for (index, leftover) in leftovers.iter().enumerate() {
+        let id = &leftover.id;
+        let mut refuse = |rule| {
+            violations.push(Violation {
+                place: Place::Leftover(id.clone()),
+                rule,
+            });
+        };
+        if let Some(choice) = &leftover.choice {
+            let mut groups = modifications.iter().filter_map(|m| m.choice.as_ref());
+            if !groups.any(|group| group == choice) {
+                refuse(unknown("choice", choice));
+            }
+        }
+        let (field, named) = match &leftover.disposition {
+            Disposition::ReplacedBy(id) => ("replaced_by", std::slice::from_ref(id)),
+            Disposition::ReplacedOnRequestBy(ids) => ("replaced_on_request_by", &ids[..]),
+            Disposition::KeepsWhole { filtered_by, .. } => {
+                ("filtered_by", std::slice::from_ref(filtered_by))
+            }
+            Disposition::Reported | Disposition::OwnAction(_) => ("", &[][..]),
+        };
+        for (field, ids) in [
+            ("conflicts", &leftover.conflicts[..]),
+            (field, named),
+            ("prefers", &leftover.prefers[..]),
+        ] {
+            for id in ids.iter().filter(|id| !is_modification(id)) {
+                refuse(unknown(field, id));
+            }
+        }
+        let used = is_modification(id) || leftovers[..index].iter().any(|other| other.id == *id);
+        // Without identifiers, both are named by their place.
+        if used && !id.starts_with('#') {
+            refuse(Rule::DuplicateId);
+        }
+        if let Disposition::ReplacedOnRequestBy(ids) = &leftover.disposition {
+            for id in ids {
+                let mut named = modifications.iter().filter(|m| m.id == *id);
+                if named.any(|m| m.choice.is_none() || m.choice != leftover.choice) {
+                    let (field, id) = ("replaced_on_request_by".into(), id.clone());
+                    refuse(Rule::OutsideGroup { field, id });
+                }
+            }
+        }
+    }
+}
+
 /// Checks what the modifications say of each other.
 fn check_references(modifications: &[Modification], violations: &mut Vec<Violation>) {
     for (index, modification) in modifications.iter().enumerate() {
         let mut refuse = |rule| {
             violations.push(Violation {
-                modification: Some(modification.id.clone()),
+                place: Place::Modification(modification.id.clone()),
                 rule,
             });
         };
@@ -340,6 +635,31 @@ fn check_references(modifications: &[Modification], violations: &mut Vec<Violati
                 });
             }
         }
+        let mut alternatives = modification.requires_any.clone();
+        alternatives.extend(modification.requires_if_secure_boot.clone());
+        for id in &modification.prefers {
+            if !alternatives.contains(id) {
+                refuse(Rule::NotAnAlternative { id: id.clone() });
+            }
+        }
+        if let Some(id) = modification.ruled_out_unless.clone() {
+            match modifications.iter().find(|other| other.id == id) {
+                None => refuse(Rule::UnknownReference {
+                    field: "ruled_out_unless".into(),
+                    id,
+                }),
+                Some(other) => {
+                    let mut needed = other.requires.iter().chain(&other.requires_any);
+                    let mut ended = modification.when_none.iter();
+                    if !(other.on_demand
+                        && needed.any(|needed| *needed == modification.id)
+                        && ended.any(|detection| other.when.contains(detection)))
+                    {
+                        refuse(Rule::CannotLift { id });
+                    }
+                }
+            }
+        }
         for id in &modification.conflicts {
             let id = id.clone();
             match modifications.iter().find(|other| other.id == id) {
@@ -359,15 +679,15 @@ fn check_references(modifications: &[Modification], violations: &mut Vec<Violati
 /// Takes the fields of a table one by one and records what is wrong. Those
 /// that nobody took are unknown.
 struct Fields<'a> {
-    modification: Option<String>,
+    place: Place,
     table: Table,
     violations: &'a mut Vec<Violation>,
 }
 
 impl<'a> Fields<'a> {
-    fn new(modification: Option<String>, table: Table, violations: &'a mut Vec<Violation>) -> Self {
+    fn new(place: Place, table: Table, violations: &'a mut Vec<Violation>) -> Self {
         Self {
-            modification,
+            place,
             table,
             violations,
         }
@@ -375,7 +695,7 @@ impl<'a> Fields<'a> {
 
     fn refuse(&mut self, rule: Rule) {
         self.violations.push(Violation {
-            modification: self.modification.clone(),
+            place: self.place.clone(),
             rule,
         });
     }

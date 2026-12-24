@@ -6,7 +6,8 @@
 //! 1. [`analyse`] establishes the detections, or refuses the machine;
 //! 2. [`load_catalogue`] reads the catalogue, or refuses it;
 //! 3. [`Analysis::check_states`] completes the analysis with the state of the
-//!    modifications of this catalogue. Without it, every state is undetermined;
+//!    modifications and the leftovers of this catalogue. Without it, they are
+//!    all undetermined;
 //! 4. [`compute_plan`] follows the choices of the user. It is pure: to call
 //!    again at each choice, with the same analysis.
 //!
@@ -24,12 +25,13 @@ mod suitability;
 
 pub use analysis::{Analysis, Desktop, Refusal, SUPPORTED_FEDORA, analyse};
 pub use catalogue::{
-    Catalogue, CatalogueError, Mode, Modification, Rule, Violation, load_catalogue,
+    ActionKind, Catalogue, CatalogueError, Disposition, Leftover, Mode, Modification, OwnAction,
+    Place, Rule, Violation, load_catalogue,
 };
 pub use detections::{Answer, Detection};
 pub use machine::{CommandOutput, Machine, System};
 pub use plan::{
-    ChoiceError, Choices, Excluded, ExcludedReason, Plan, Retained, RetainedReason, Warning,
-    compute_plan,
+    ChoiceError, Choices, Excluded, ExcludedReason, LeftInPlaceReason, LeftoverOutcome, Plan,
+    PlannedLeftover, Retained, RetainedReason, Warning, compute_plan,
 };
 pub use states::{State, UndeterminedReason};

@@ -141,6 +141,22 @@ impl FakeMachine {
     }
 }
 
+/// The list of enrolled keys with the fingerprint of an unknown program.
+#[allow(dead_code)]
+pub fn unknown_mok() -> Vec<u8> {
+    const SHA256: [u8; 16] = [
+        0x26, 0x16, 0xc4, 0xc1, 0x4c, 0x50, 0x92, 0x40, 0xac, 0xa9, 0x41, 0xf9, 0x36, 0x93, 0x43,
+        0x28,
+    ];
+    let mut list = SHA256.to_vec();
+    for size in [76_u32, 0, 48] {
+        list.extend(size.to_le_bytes());
+    }
+    list.extend([0; 16]); // the owner
+    list.extend([7; 32]);
+    list
+}
+
 impl Machine for FakeMachine {
     fn read_file(&self, path: &str) -> io::Result<String> {
         String::from_utf8(self.read_bytes(path)?).map_err(|_| io::ErrorKind::InvalidData.into())

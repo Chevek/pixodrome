@@ -91,3 +91,7 @@ _Avoid_: inconnue, erreur
 **Vérification**:
 Commande du catalogue qui établit l'état d'une modification sans rien changer au système et sans root.
 _Avoid_: test, contrôle, scan
+
+**Reste**:
+Élément déjà présent sur la machine, que le catalogue n'installerait pas sous cette forme, comme un paquet d'une autre source. Pixodrome le remplace, le retire ou le laisse en place, et le dit toujours. Son origine n'est pas affirmée : il vient de l'ancien script, de l'utilisateur ou d'ailleurs.
+_Avoid_: résidu, vestige, paquet obsolète

@@ -1,6 +1,6 @@
 # Fedora, dépôts et pilotes
 
-État au 24/12/2026. « Constaté » : observé sur Fedora 45, ou par simulation DNF. « Documenté » : tiré de la source officielle. Aucune installation n'a encore été exécutée par le projet.
+État au 24/12/2026. « Constaté » : observé sur Fedora 45, ou par simulation DNF. « Documenté » : tiré de la source officielle. « Vérifié » : réellement exécuté, sur le PC ou dans le conteneur indiqué.
 
 ## Constaté (DNF 5.4.10)
 
@@ -38,10 +38,117 @@ Vérifié le 24 décembre 2026 sur Fedora 45 (GNOME, AMD), sur le PC du maintene
 - `dnf copr enable ilyaz/LACT`, `dnf swap lact-libadwaita lact`, puis `systemctl enable lactd` et `systemctl restart lactd` : LACT passe de 0.5.7 à 0.10.2, le service est actif et convertit l'ancienne configuration.
 - Ensuite, `dnf check` ne signale aucun problème.
 
+Vérifié le 24 décembre 2026 en conteneur, sur Fedora 44 et sur Fedora 45, avec les commandes du catalogue (`tests/containers/leftovers.sh`) :
+
+- **LACT** : `lact` remplace `lact-libadwaita` 0.6.0, sans autre retrait, et `lactd` est activé.
+- **Mesa « freeworld »** : les quatre paquets `mesa-va-drivers-freeworld` et `mesa-vulkan-drivers-freeworld` (64 et 32 bits) sont retirés, sans autre retrait. `mesa-dri-drivers` et `mesa-vulkan-drivers` viennent ensuite de Terra, en 64 et 32 bits.
+- **`kernel-cachyos-headers`** : `kernel-headers` de Fedora le remplace, sans autre retrait. Aucun dépôt ne fournit plus ce paquet (COPR `bieszczaders` compris) : le script en fabrique un vide, avec le même nom, la même version (`6.12.9-cb1.0.fc41`) et `Provides: kernel-headers`. Le vrai a été remplacé sur le PC, voir plus haut. Le même paquet, fait pour la version de Fedora en place, n'est pas un reste.
+- **Pilotes vidéo Intel** : `intel-media-driver` et `libva-intel-driver` (64 et 32 bits) sont retirés l'un après l'autre, sans autre retrait. Avec une carte Intel Haswell simulée, le plan les laisse en place.
+- **Refus** : si un autre paquet exige l'un de ces trois restes, les commandes échouent, et la liste des paquets, avec leurs versions et dates d'installation, ne change pas.
+- Dans tous les cas, `dnf check` ne signale rien, et une nouvelle analyse donne le reste absent et, s'il y en a une, la modification déjà faite.
+
+Non vérifié par ces conteneurs, qui n'ont ni systemd actif ni carte graphique : le redémarrage de `lactd`, l'accélération vidéo, Steam.
+
+Constaté au même endroit, sur Fedora 45 : `dnf install mesa-va-drivers-freeworld` après le Mesa de Terra remet celui de Fedora. Les deux ne cohabitent donc pas.
+
+### Pilote NVIDIA de RPM Fusion vers celui de Terra
+
+Vérifié le 24 décembre 2026 en conteneur, avec les commandes de « Performance » et le même script (cas `nvidia_rpmfusion` et `nvidia_rpmfusion_580xx`). **Non vérifié sur une vraie carte** : ni affichage, ni chargement du module, ni redémarrage, ni Secure Boot.
+
+| Série | Fedora 44 | Fedora 45 |
+|---|---|---|
+| Actuelle | Remplacé, 32 bits compris (620.85.02 vers 620.85.02) | Remplacé, 32 bits compris (620.85.02 vers 620.85.02) |
+| 580 | **Échec** : 32 bits en retard dans Terra, voir plus bas. Rien n'est retiré | Remplacé, 32 bits compris (580.196.07 vers 580.196.11) |
+
+- Une seule transaction retire les paquets `xorg-x11-drv-nvidia*` et installe le pilote de Terra ; le dernier module compilé reste en place jusqu'au nouveau. Aucun autre retrait, sauf `nvidia-modprobe` pour la série 580, que `nvidia-modprobe-580xx` remplace. `dnf check` ne signale rien.
+- Le module est vraiment compilé, pour le noyau du conteneur : il a la version du pilote de Terra et la signature de la même clé d'`akmods` qu'avant.
+- **580 sur Fedora 44** : dans Terra, `nvidia-driver-580xx-libs` est en 580.196.07 pour x86_64 et en 580.178.04 pour i686. DNF refuse les deux ensemble, même sur une machine neuve. Les commandes échouent donc avant la transaction, et le pilote de RPM Fusion reste. Le script le dit (`NOT TRIED`, code 1) et fera l'essai complet dès que les versions concorderont. Sans les paquets 32 bits, le remplacement a réussi, essayé à la main le même jour.
+
+Constaté dans ces conteneurs (DNF 5.4.10) :
+
+- À version égale, `dnf install --allowerasing` garde l'`akmod-nvidia` de RPM Fusion avec le pilote de Terra. `dnf do --action=remove … --action=install --from-repo=terra-nvidia …` change les deux.
+- `dnf do` retire aussi ce dont plus rien n'a besoin, ici plus de 180 paquets, sauf avec `--setopt=clean_requirements_on_remove=False`.
+- `nvidia-driver-580xx` ne déclare pas de conflit avec `xorg-x11-drv-nvidia-580xx` : DNF installerait les deux. Celui de `nvidia-modprobe` avec `nvidia-modprobe-580xx` porte sur un fichier et n'apparaît qu'à l'exécution, pas avec `--assumeno`.
+- `modinfo -F version nvidia` répond dès le début avec l'ancien module : il faut attendre la version du nouveau pilote. Le nouveau module répond aussi avant la fin de l'installation de son paquet : `dnf check` a trouvé une fois les deux versions, d'où l'attente de la fin d'`akmods`.
+- Le dépôt NVIDIA de Terra (priorité 80) passe avant RPM Fusion (99) pour les paquets de même nom. Après un échec, les commandes le limitent donc à `nvidia-driver-selinux`.
+
+Simulé seulement, sur Fedora 45 : le passage de la série actuelle ou 470 de RPM Fusion à la série 580 de Terra, et de la série 470 à l'actuelle, retire aussi l'`akmod` et les réglages de l'ancienne série.
+
+### Tout pilote NVIDIA vers le pilote signé (« Protected Games »)
+
+Vérifié le 24 décembre 2026 en conteneur, avec les commandes du catalogue et le même script (cas `signed_*`), les vraies images d'Universal Blue et leur signature. `mokutil`, `grubby` et les variables du firmware sont simulés. **Non vérifié sur une vraie carte** : ni affichage, ni chargement du module, ni redémarrage, ni Secure Boot.
+
+| Pilote remplacé, compilé par `akmods` | Fedora 44 | Fedora 45 |
+|---|---|---|
+| RPM Fusion, série actuelle | Remplacé | Remplacé |
+| RPM Fusion, série 580 | Remplacé | Remplacé |
+| Terra, série actuelle | Remplacé | Remplacé |
+| Terra, série 580 | Remplacé | Remplacé |
+
+- Une seule transaction retire l'ancien pilote, son `akmod` et ses modules, et installe pilote (32 bits compris), module signé et noyau. Aucun autre retrait ; `dnf check` ne signale rien. Pour la série 580, les paquets au nom suffixé, dont `nvidia-settings-580xx`, sont remplacés par ceux de l'image, sans suffixe.
+- Si un autre paquet exige l'ancien pilote, DNF refuse la transaction : rien n'est retiré, l'ancien module reste, rien n'est verrouillé et aucune suppression de clé n'est demandée. La suppression de la clé d'`akmods` refuse alors aussi.
+- Si la clé inconnue n'est pas celle d'`akmods`, tout s'arrête avant le téléchargement, et aucune clé n'est demandée.
+- Les cas de Terra partent du noyau de la sortie de Fedora, plus ancien que celui de l'image. Pour la série 580 sur Fedora 44, l'ancien pilote est installé sans ses paquets 32 bits, en retard dans Terra.
+
+### Mettre à jour le pilote signé, puis revenir à « Performance »
+
+Vérifié le 24 décembre 2026 en conteneur, sur Fedora 44 et 45, pour les deux séries (cas `signed_update*`). La première version est une image factice, faite de petits paquets aux vrais noms ; la seconde est la vraie image. **Non vérifié sur une vraie carte.**
+
+- `update` remplace le noyau, le pilote et le module malgré les verrous, puis verrouille les nouvelles versions. Un verrou posé par l'utilisateur sur un autre paquet reste, et `nvidia-gpu-firmware` n'est pas verrouillé.
+- Les commandes de « Performance » lèvent les verrous du pilote signé et installent celui de Terra dans une seule transaction. Si elle échoue, le pilote signé et ses verrous sont intacts. Sur Fedora 44, la série 580 est essayée sans les paquets 32 bits, en retard dans Terra.
+- Entre la transaction et la fin d'`akmods`, aucun module NVIDIA n'est sur le disque : ne pas redémarrer avant la fin des commandes.
+
+Constaté dans ces conteneurs :
+
+- `dnf versionlock delete` (DNF 5.4.10) n'accepte que des noms exacts. Avec un motif comme `'nvidia-*'` ou un nom complet avec version, il ne supprime rien, ne dit rien et réussit.
+- `akmods` ne compile de lui-même que pour le noyau en cours et celui par défaut (lu dans son code). Avec un noyau en cours sans `kernel-devel`, et sans noyau par défaut connu, il n'a rien compilé. Ce peut être le cas d'un noyau resté verrouillé longtemps : les commandes demandent alors le module du plus récent, qui devient celui par défaut.
+
+### Retirer un paquet sans en emporter d'autre
+
+Constaté le même jour, dans les mêmes conteneurs (DNF 5.4.10) :
+
+- `dnf remove` ne refuse pas un retrait qui en entraîne d'autres : il retire aussi les paquets qui exigent celui qu'on nomme, puis ceux dont plus rien n'a besoin (`clean_requirements_on_remove=1` par défaut). `--no-autoremove` n'évite que les seconds, et aucune option n'a été trouvée pour refuser les premiers.
+- `rpm -e` échoue si un paquet installé exige celui qu'on nomme, sans rien changer, et ne retire jamais rien d'autre. D'où son emploi pour les retraits du catalogue. Il lui faut `--allmatches` quand le paquet est là en 64 et 32 bits.
+- Conséquences de `rpm -e` : le retrait n'est pas dans `dnf history`, et les bibliothèques devenues inutiles restent, jusqu'à un `dnf autoremove`.
+- `dnf swap` échoue de lui-même si un paquet exige celui qu'on remplace, mais retire aussi ce dont plus rien n'a besoin, sauf avec `--setopt=clean_requirements_on_remove=0`.
+
+Le script demande podman, sans root, et le réseau, avec quelques minutes, plus longtemps pour NVIDIA (centaines de Mo de paquets et compilation du module). Il accepte une version et un cas, par exemple `tests/containers/leftovers.sh 45 lact`. Fedora 44 et 45 sont essayées en même temps, un cas à la fois dans chacune. L'image de Fedora n'a pas le groupe `core`, que les commandes de Terra mettent à jour : le script en fait une image de base, refaite à chaque lancement et supprimée à la fin, comme celle de Fedora s'il l'a téléchargée.
+
+Les paquets téléchargés et les images d'Universal Blue (cas `signed_*`, environ 800 Mo chacune) sont gardés deux semaines au plus dans `~/.cache/pixodrome-tests`, ou dans le dossier `PIXODROME_TEST_CACHE`. Il peut être supprimé sans risque. Les listes des dépôts sont relues à chaque lancement : les versions essayées sont donc celles du jour.
+
 Simulé seulement, avec `dnf --assumeno`, le même jour :
 
 - `dnf remove kernel-cachyos-headers` retirerait 188 paquets (8 Gio), dont ceux de compilation et de ROCm : ce paquet fournit `kernel-headers`, requis par `glibc-devel`.
 - `dnf install lact` échoue si `lact-libadwaita` est présent.
+- `dnf remove intel-media-driver` et `dnf remove libva-intel-driver` ne retirent que le paquet nommé. `intel-media-driver` cohabite avec `libva-intel-media-driver` : le premier est dans `dri-nonfree`, le second dans `dri`.
+
+## Paquets installés depuis RPM Fusion
+
+Constaté le 24 décembre 2026 sur de vrais paquets, en conteneur, sur Fedora 44 (rpm 6.0.2) et Fedora 45 (rpm 6.1.0) :
+
+- *free* et *nonfree* ont le même vendeur, `RPM Fusion`, mais chacun sa clé de signature, la même sur les deux versions de Fedora : `e06f8ecdd651ff2e` pour *free*, `6a2af96194843c65` pour *nonfree*. `rpm -qa --qf '%{vendor}|%{name}|%{RSAHEADER:pgpsig}\n'` les distingue sans root, en moins d'une seconde.
+- La signature reste dans la base RPM, même pour un paquet installé depuis un fichier, sans que `dnf` connaisse le dépôt. Le `from_repo` de `dnf` vaut alors `@commandline` : il ne suffit pas.
+- *free-tainted* (`libdvdcss`) a la clé de *free* : un tel paquet laisse aussi le dépôt entier.
+- `rpm -qa` réussit sans rien dire si sa base est absente : une liste vide n'est pas une réponse.
+- `dnf config-manager setopt` écrit dans `/etc/dnf/repos.override.d/99-config_manager.repo`, lisible sans root ; `unsetopt` n'y retire que l'option nommée, et réussit même si elle n'y est pas.
+
+Vérifié le même jour en conteneur, sur Fedora 44 et sur Fedora 45, avec les commandes du catalogue (`tests/containers/leftovers.sh`, cas `codecs_new`, `codecs_rpmfusion` et `codecs_mesa`) :
+
+- **Machine neuve** : *free* est limité à FFmpeg, et un second passage n'y change rien, même avec des paquets de *nonfree*.
+- **Autre paquet de *free*** (`compat-ffmpeg4`), installé depuis un fichier, avant ou après la pose du filtre : le filtre cachait sa mise à jour, `multimedia-codecs` redevient « à faire », et ses commandes laissent ou rendent le dépôt entier. La mise à jour est alors visible, et `dnf upgrade --assumeno` la propose ; elle n'a pas été installée.
+- **Codecs refusés alors que le filtre est déjà posé** : le plan ne dit plus que le dépôt reste entier, mais qu'un filtre peut encore bloquer les mises à jour (cas `codecs_new`).
+- **Mesa « freeworld »** : le dépôt reste entier. Une fois Mesa remplacé par celui de Terra, `multimedia-codecs` reste « déjà faite ».
+
+Simulé seulement, avec `dnf --assumeno` : avec le dépôt entier, le groupe `multimedia` ajoute des paquets de *free*, comme `gstreamer1-plugins-bad-freeworld`, `gstreamer1-plugins-ugly` et `libheif-freeworld`.
+
+## Terra ne remplace pas RPM Fusion *free*
+
+Mesuré le 24 décembre 2026 avec `dnf repoquery` : paquets de RPM Fusion *free* présents sous le même nom dans Terra, sans `-devel`, `-debug` ni `-doc`.
+
+| Dépôts de Terra | Fedora 44 | Fedora 45 |
+|---|---|---|
+| Principal, *extras*, *mesa*, *nvidia* | 4 sur 280 (1 %) | 4 sur 269 (1 %) |
+| Avec *multimedia*, qualifié d'instable | 17 sur 280 (6 %) | 12 sur 269 (4 %) |
 
 ## Listes des cartes graphiques
 
@@ -71,7 +178,6 @@ Puis mettre à jour le tableau ci-dessus. Si les séries de NVIDIA changent, le 
 
 ## À tester
 
-- Machine qui utilise déjà RPM Fusion : le filtre `includepkgs` bloque les mises à jour de ses autres paquets.
 - Installateur des polices Microsoft.
 - Activation d'une extension GNOME juste après son installation : échec signalé par l'ancien script.
 - `dnf config-manager setopt` pour `max_parallel_downloads` et `countme`, dont dépend `check` : documenté dans `/etc/dnf/dnf.conf` (page de manuel de DNF 5.4.10), jamais exécuté.

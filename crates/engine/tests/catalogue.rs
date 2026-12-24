@@ -1,6 +1,6 @@
 //! Which catalogues are refused, and what the refusal names.
 
-use pixodrome_engine::{CatalogueError, Rule, Violation, load_catalogue};
+use pixodrome_engine::{CatalogueError, Place, Rule, Violation, load_catalogue};
 
 /// A small catalogue: each modification is its identifier, its mode and the
 /// fields that matter to the test.
@@ -14,20 +14,20 @@ fn catalogue(modifications: &[(&str, &str, &str)]) -> String {
     source
 }
 
-/// The modification and the rule of each violation.
-fn violations(source: &str) -> Vec<(Option<String>, Rule)> {
+/// The place and the rule of each violation.
+fn violations(source: &str) -> Vec<(Place, Rule)> {
     match load_catalogue(source) {
         Ok(_) => Vec::new(),
         Err(CatalogueError::Invalid(violations)) => violations
             .into_iter()
-            .map(|Violation { modification, rule }| (modification, rule))
+            .map(|Violation { place, rule }| (place, rule))
             .collect(),
         Err(error) => panic!("{error}"),
     }
 }
 
-fn of(id: &str, rule: Rule) -> (Option<String>, Rule) {
-    (Some(id.into()), rule)
+fn of(id: &str, rule: Rule) -> (Place, Rule) {
+    (Place::Modification(id.into()), rule)
 }
 
 #[test]
@@ -41,7 +41,7 @@ fn refuses_unknown_fields() {
 
     let source = format!("version = 2\n{}", catalogue(&[]));
     let field = "version".into();
-    assert!(violations(&source).contains(&(None, Rule::UnknownField { field })));
+    assert!(violations(&source).contains(&(Place::WholeFile, Rule::UnknownField { field })));
 }
 
 #[test]
@@ -72,7 +72,7 @@ fn refuses_unknown_modes_desktops_and_detections() {
         let found = violations(&catalogue(&[("some", mode, fields)]));
         let [
             (
-                Some(id),
+                Place::Modification(id),
                 Rule::InvalidValue {
                     field: found,
                     message,
@@ -112,11 +112,14 @@ fn refuses_unknown_formats() {
     let other = source.replace("format = 1", "format = 2");
     assert_eq!(
         violations(&other),
-        [(None, Rule::UnknownFormat { found: 2 })]
+        [(Place::WholeFile, Rule::UnknownFormat { found: 2 })]
     );
     let none = source.replace("format = 1", "");
     let field = "format".into();
-    assert_eq!(violations(&none), [(None, Rule::MissingField { field })]);
+    assert_eq!(
+        violations(&none),
+        [(Place::WholeFile, Rule::MissingField { field })]
+    );
 }
 
 #[test]
@@ -259,4 +262,356 @@ fn an_essential_modification_only_requires_essential_ones() {
         assert_eq!(violations(&source("essential")), [of("terra", rule)]);
         assert_eq!(violations(&source("auto")), []);
     }
+}
+
+#[test]
+fn a_modification_only_prefers_one_of_its_alternative_prerequisites() {
+    let source = |fields: &str| {
+        catalogue(&[
+            ("key", "auto", ""),
+            ("mok", "auto", ""),
+            ("other", "auto", ""),
+            ("driver", "auto", fields),
+        ])
+    };
+    for field in ["requires_any", "requires_if_secure_boot"] {
+        let prefers = |id: &str| {
+            let when = "prefers_when = [\"unknown-mok\"]";
+            source(&format!(
+                "{field} = [\"key\", \"mok\"]\nprefers = [\"{id}\"]\n{when}"
+            ))
+        };
+        assert_eq!(violations(&prefers("mok")), []);
+        for id in ["other", "nothing"] {
+            let rule = Rule::NotAnAlternative { id: id.into() };
+            assert_eq!(violations(&prefers(id)), [of("driver", rule)]);
+        }
+    }
+}
+
+/// A leftover with these fields, after a modification named `steam`.
+fn with_leftovers(leftovers: &[&str]) -> String {
+    let mut source = catalogue(&[("steam", "auto", "")]);
+    for fields in leftovers {
+        source.push_str(&format!("[[leftover]]\n{fields}\n"));
+    }
+    source
+}
+
+fn leftover(id: &str, rule: Rule) -> (Place, Rule) {
+    (Place::Leftover(id.into()), rule)
+}
+
+#[test]
+fn refuses_leftovers_whose_identifier_is_already_used() {
+    let fields =
+        |id: &str| format!("id = \"{id}\"\ntitle = \"\"\nexplanation = \"\"\ncheck = \"\"");
+    let accepted = with_leftovers(&[&fields("lha"), &fields("unace")]);
+    assert_eq!(violations(&accepted), []);
+    for id in ["steam", "lha"] {
+        let source = with_leftovers(&[&fields("lha"), &fields(id)]);
+        assert_eq!(violations(&source), [leftover(id, Rule::DuplicateId)]);
+    }
+}
+
+#[test]
+fn refuses_leftovers_with_unknown_missing_or_wrong_fields() {
+    const FIELDS: [&str; 4] = [
+        "id = \"lha\"",
+        "title = \"\"",
+        "explanation = \"\"",
+        "check = \"\"",
+    ];
+    let source = with_leftovers(&[&[&FIELDS[..], &["windows = \"\""]].concat().join("\n")]);
+    let field = "windows".into();
+    assert_eq!(
+        violations(&source),
+        [leftover("lha", Rule::UnknownField { field })]
+    );
+    for (index, field) in ["id", "title", "explanation", "check"].iter().enumerate() {
+        let mut fields = FIELDS.to_vec();
+        fields.remove(index);
+        let name = if *field == "id" { "#1" } else { "lha" };
+        let field = field.to_string();
+        assert_eq!(
+            violations(&with_leftovers(&[&fields.join("\n")])),
+            [leftover(name, Rule::MissingField { field })]
+        );
+    }
+    let source = with_leftovers(&[&FIELDS.join("\n").replace("check = \"\"", "check = 1")]);
+    let message = load_catalogue(&source).unwrap_err().to_string();
+    assert!(
+        message.starts_with("1 error\n- leftover lha: invalid `check`: "),
+        "{message}"
+    );
+}
+
+#[test]
+fn refuses_a_leftover_in_a_group_that_does_not_exist() {
+    let fields = "id = \"foreign\"\ntitle = \"\"\nexplanation = \"\"\ncheck = \"\"";
+    let source = |group: &str| {
+        let mut source = catalogue(&[("driver", "auto", "choice = \"nvidia\"")]);
+        source.push_str(&format!("[[leftover]]\n{fields}\nchoice = \"{group}\"\n"));
+        source
+    };
+    assert_eq!(violations(&source("nvidia")), []);
+    let rule = Rule::UnknownReference {
+        field: "choice".into(),
+        id: "nvdia".into(),
+    };
+    assert_eq!(violations(&source("nvdia")), [leftover("foreign", rule)]);
+}
+
+#[test]
+fn refuses_a_leftover_that_conflicts_with_nothing_known() {
+    let fields = "id = \"foreign\"\ntitle = \"\"\nexplanation = \"\"\ncheck = \"\"";
+    let source = |ids: &str| with_leftovers(&[&format!("{fields}\nconflicts = [{ids}]")]);
+    assert_eq!(violations(&source("\"steam\"")), []);
+    let rule = Rule::UnknownReference {
+        field: "conflicts".into(),
+        id: "entry".into(),
+    };
+    assert_eq!(
+        violations(&source("\"steam\", \"entry\"")),
+        [leftover("foreign", rule)]
+    );
+}
+
+#[test]
+fn an_entry_without_identifier_is_not_a_duplicate() {
+    let source = with_leftovers(&["title = \"\"\nexplanation = \"\"\ncheck = \"\""])
+        .replace("id = \"steam\"\n", "");
+    let missing = || Rule::MissingField { field: "id".into() };
+    assert_eq!(
+        violations(&source),
+        [of("#1", missing()), leftover("#1", missing())]
+    );
+}
+
+#[test]
+fn a_leftover_is_only_replaced_by_a_modification_that_exists() {
+    let fields = |id: &str, by: &str| {
+        format!(
+            "id = \"{id}\"\ntitle = \"\"\nexplanation = \"\"\ncheck = \"\"\nreplaced_by = \"{by}\""
+        )
+    };
+    assert_eq!(
+        violations(&with_leftovers(&[&fields("old-steam", "steam")])),
+        []
+    );
+    // Another leftover replaces nothing.
+    for by in ["steam-flatpak", "old-steam"] {
+        let source = with_leftovers(&[&fields("old-steam", "steam"), &fields("lha", by)]);
+        let (field, id) = ("replaced_by".into(), by.into());
+        assert_eq!(
+            violations(&source),
+            [leftover("lha", Rule::UnknownReference { field, id })]
+        );
+    }
+}
+
+#[test]
+fn a_leftover_only_names_modifications_and_detections_that_exist() {
+    let fields = |extra: &str| {
+        let common = "id = \"foreign\"\ntitle = \"\"\nexplanation = \"\"\ncheck = \"\"";
+        with_leftovers(&[&format!("{common}\n{extra}")])
+    };
+    assert_eq!(violations(&fields("prefers = [\"steam\"]")), []);
+    let whole = |by: &str| fields(&format!("keeps_whole = \"Repo\"\nfiltered_by = \"{by}\""));
+    assert_eq!(violations(&whole("steam")), []);
+    for (source, field) in [
+        (fields("prefers = [\"driver\"]"), "prefers"),
+        (
+            fields("replaced_on_request_by = [\"driver\"]"),
+            "replaced_on_request_by",
+        ),
+        (whole("driver"), "filtered_by"),
+    ] {
+        let (field, id) = (field.to_owned(), "driver".to_owned());
+        assert_eq!(
+            violations(&source),
+            [leftover("foreign", Rule::UnknownReference { field, id })]
+        );
+    }
+    let preference = "prefers = [\"steam\"]\nprefers_when = ";
+    assert_eq!(violations(&fields(&format!("{preference}[\"uefi\"]"))), []);
+    let message = load_catalogue(&fields(&format!("{preference}[\"moon\"]")));
+    let message = message.unwrap_err().to_string();
+    let start = "1 error\n- leftover foreign: invalid `prefers_when`: ";
+    assert!(message.starts_with(start), "{message}");
+}
+
+fn bare(id: &str) -> String {
+    format!("id = \"{id}\"\ntitle = \"\"\nexplanation = \"\"\ncheck = \"\"")
+}
+
+/// This leftover after `steam` and `fast`, the only member of its group.
+fn in_group(fields: &str) -> String {
+    let fast = "[[modification]]\nid = \"fast\"\nmode = \"auto\"\nchoice = \"nvidia\"\n\
+                title = \"\"\nwindows = \"\"\ncommands = \"\"\n";
+    with_leftovers(&[]) + fast + &format!("[[leftover]]\n{fields}\n")
+}
+
+/// A leftover named `lha` with these additional fields.
+fn lha(fields: &str) -> String {
+    with_leftovers(&[&format!(
+        "id = \"lha\"\ntitle = \"\"\nexplanation = \"\"\ncheck = \"\"\n{fields}"
+    )])
+}
+
+#[test]
+fn a_leftover_has_only_one_way_to_end() {
+    let ways = [
+        (
+            "commands",
+            "action = \"remove\"\ncommands = \"\"\nwhen_none = [\"gpu-intel\"]",
+        ),
+        ("replaced_by", "replaced_by = \"fast\""),
+        (
+            "replaced_on_request_by",
+            "choice = \"nvidia\"\nreplaced_on_request_by = [\"fast\"]",
+        ),
+        (
+            "keeps_whole",
+            "keeps_whole = \"Repo\"\nfiltered_by = \"fast\"",
+        ),
+    ];
+    let lha = |fields: &str| in_group(&format!("{}\n{fields}", bare("lha")));
+    for (index, (field, way)) in ways.iter().enumerate() {
+        assert_eq!(violations(&lha(way)), [], "{field}");
+        for (other_field, other) in &ways[index + 1..] {
+            let fields = vec![field.to_string(), other_field.to_string()];
+            assert_eq!(
+                violations(&lha(&format!("{way}\n{other}"))),
+                [leftover("lha", Rule::SeveralOutcomes { fields })]
+            );
+        }
+    }
+    let message = load_catalogue(&lha(&format!("{}\n{}", ways[0].1, ways[3].1)));
+    assert_eq!(
+        message.unwrap_err().to_string(),
+        "1 error\n- leftover lha: only one of these fields is possible: `commands`, `keeps_whole`"
+    );
+}
+
+#[test]
+fn a_leftover_is_only_replaced_on_request_by_its_own_group() {
+    let source = |choice: &str| {
+        let ids = "replaced_on_request_by = [\"fast\", \"steam\"]";
+        in_group(&format!("{}\n{choice}\n{ids}", bare("lha")))
+    };
+    let outside = |id: &str| {
+        let (field, id) = ("replaced_on_request_by".into(), id.into());
+        leftover("lha", Rule::OutsideGroup { field, id })
+    };
+    assert_eq!(
+        violations(&source("choice = \"nvidia\"")),
+        [outside("steam")]
+    );
+    assert_eq!(violations(&source("")), [outside("fast"), outside("steam")]);
+    let message = load_catalogue(&source("choice = \"nvidia\"")).unwrap_err();
+    assert_eq!(
+        message.to_string(),
+        "1 error\n- leftover lha: `replaced_on_request_by` names `steam`, which is not in the \
+         `choice` group of this leftover"
+    );
+}
+
+#[test]
+fn a_repository_kept_whole_comes_with_what_filters_it() {
+    for (fields, missing) in [
+        ("keeps_whole = \"Repo\"", "filtered_by"),
+        ("filtered_by = \"steam\"", "keeps_whole"),
+    ] {
+        let field = missing.into();
+        assert_eq!(
+            violations(&lha(fields)),
+            [leftover("lha", Rule::MissingField { field })]
+        );
+    }
+}
+
+#[test]
+fn the_commands_of_a_leftover_come_with_what_they_do() {
+    for (fields, missing) in [
+        ("commands = \"\"", &["action"][..]),
+        ("action = \"remove\"", &["commands"]),
+        // A condition of nothing.
+        ("when_none = []", &["action", "commands"]),
+    ] {
+        let missing = missing.iter().map(|field| {
+            let field = field.to_string();
+            leftover("lha", Rule::MissingField { field })
+        });
+        assert_eq!(
+            violations(&lha(fields)),
+            Vec::from_iter(missing),
+            "{fields}"
+        );
+    }
+}
+
+#[test]
+fn refuses_an_unknown_action_or_detection_of_a_leftover() {
+    for (fields, field) in [
+        ("action = \"erase\"\nwhen_none = []", "action"),
+        (
+            "action = \"remove\"\nwhen_none = [\"gpu-intl\"]",
+            "when_none",
+        ),
+    ] {
+        let source = lha(&format!("commands = \"\"\n{fields}"));
+        let message = load_catalogue(&source).unwrap_err().to_string();
+        let expected = format!("1 error\n- leftover lha: invalid `{field}`: unknown variant");
+        assert!(message.starts_with(&expected), "{message}");
+    }
+}
+
+#[test]
+fn what_lifts_an_exclusion_ends_a_detection_of_it_and_only_comes_with_it() {
+    let source = |signed: &str, removal: &str| {
+        catalogue(&[
+            ("other", "auto", ""),
+            ("signed", "auto", signed),
+            ("removal", "auto", removal),
+        ])
+    };
+    let when_none = "when_none = [\"unknown-mok\"]";
+    let signed = format!("{when_none}\nruled_out_unless = \"removal\"");
+    let (on_demand, after) = ("on_demand = true", "requires_any = [\"signed\"]");
+    let when = "when = [\"unknown-mok\"]";
+    let removal = [on_demand, after, when].join("\n");
+    assert_eq!(violations(&source(&signed, &removal)), []);
+
+    let refused = || {
+        [of(
+            "signed",
+            Rule::CannotLift {
+                id: "removal".into(),
+            },
+        )]
+    };
+    let nothing_to_lift = "ruled_out_unless = \"removal\"";
+    assert_eq!(violations(&source(nothing_to_lift, &removal)), refused());
+    for removal in [
+        [on_demand, after, "when = [\"uefi\"]"],
+        // It could come for something else, or first.
+        [after, when, ""],
+        [on_demand, when, "requires_any = [\"other\"]"],
+    ] {
+        let source = source(&signed, &removal.join("\n"));
+        assert_eq!(violations(&source), refused(), "{removal:?}");
+        assert_eq!(
+            load_catalogue(&source).unwrap_err().to_string(),
+            "1 error\n- signed: `ruled_out_unless` names `removal`, which must be on demand, need \
+             this one, and name in `when` a detection of its `when_none`"
+        );
+    }
+
+    let unknown = format!("{when_none}\nruled_out_unless = \"nothing\"");
+    let (field, id) = ("ruled_out_unless".into(), "nothing".into());
+    assert_eq!(
+        violations(&source(&unknown, &removal)),
+        [of("signed", Rule::UnknownReference { field, id })]
+    );
 }

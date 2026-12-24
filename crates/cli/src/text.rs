@@ -5,9 +5,9 @@ use std::io::{self, Write};
 use crate::Failure;
 
 use pixodrome_engine::{
-    Analysis, Answer, ChoiceError, Desktop, Detection, Excluded, ExcludedReason, Mode,
-    Modification, Plan, Refusal, Retained, RetainedReason, SUPPORTED_FEDORA, State,
-    UndeterminedReason, Warning,
+    ActionKind, Analysis, Answer, ChoiceError, Desktop, Detection, Excluded, ExcludedReason,
+    LeftInPlaceReason, LeftoverOutcome, Mode, Modification, Plan, PlannedLeftover, Refusal,
+    Retained, RetainedReason, SUPPORTED_FEDORA, State, UndeterminedReason, Warning,
 };
 
 pub fn write_plan(
@@ -55,6 +55,14 @@ pub fn write_plan(
     writeln!(output, "\nWould not be applied ({}):", plan.excluded.len())?;
     for excluded in &plan.excluded {
         Entry::excluded(excluded, commands).write(output)?;
+    }
+
+    if !plan.leftovers.is_empty() {
+        let count = plan.leftovers.len();
+        writeln!(output, "\nLeftovers, found or undetermined ({count}):")?;
+    }
+    for planned in &plan.leftovers {
+        write_leftover(output, planned, commands)?;
     }
 
     if !commands {
@@ -145,6 +153,66 @@ impl<'a> Entry<'a> {
         }
         Ok(())
     }
+}
+
+fn write_leftover(
+    output: &mut dyn Write,
+    planned: &PlannedLeftover,
+    commands: bool,
+) -> io::Result<()> {
+    let PlannedLeftover { leftover, outcome } = planned;
+    let (outcome, why) = match outcome {
+        LeftoverOutcome::Replaced { by } => (
+            format!("replaced by {by}"),
+            format!("{by} would be applied, and its commands replace it"),
+        ),
+        LeftoverOutcome::ReplacedIfPresent { by, reason } => (
+            format!("replaced by {by} if it is on this machine"),
+            format!(
+                "undetermined, {}; {by} would be applied, and its commands replace it",
+                undetermined_reason(reason)
+            ),
+        ),
+        LeftoverOutcome::Uncertain { by, undetermined } => {
+            let undetermined = match undetermined {
+                Some(reason) => format!("undetermined, {}; ", undetermined_reason(reason)),
+                None => String::new(),
+            };
+            (
+                "uncertain".into(),
+                format!(
+                    "{undetermined}{by} would be applied, but Pixodrome does not support \
+                     replacing this leftover with it yet"
+                ),
+            )
+        }
+        LeftoverOutcome::OwnAction { kind, absent } => {
+            let (outcome, verb) = match kind {
+                ActionKind::Replace => ("replaced", "replace"),
+                ActionKind::Remove => ("removed", "remove"),
+            };
+            let absent = match absent.as_slice() {
+                [] => String::new(),
+                absent => format!("not found on this machine: {}; ", detection_names(absent)),
+            };
+            (
+                outcome.into(),
+                format!("{absent}its own commands would {verb} it"),
+            )
+        }
+        LeftoverOutcome::LeftInPlace(reason) => {
+            ("left in place".into(), left_in_place_reason(reason))
+        }
+    };
+    writeln!(output, "\n- {}", leftover.title)?;
+    writeln!(output, "   {}", leftover.id)?;
+    writeln!(output, "   {}", leftover.explanation)?;
+    writeln!(output, "   Outcome: {outcome}")?;
+    writeln!(output, "   Why: {why}")?;
+    if let Some(action) = leftover.own_action().filter(|_| commands) {
+        write_commands(output, "as root", &action.commands)?;
+    }
+    Ok(())
 }
 
 fn write_commands(output: &mut dyn Write, place: &str, commands: &str) -> io::Result<()> {
@@ -259,6 +327,12 @@ fn warning(warning: &Warning) -> String {
              card uses nouveau, the free driver included in Fedora"
                 .into()
         }
+        Warning::NvidiaKeyMissing { driver, keys } => format!(
+            "{driver} is applied, but its key is not enrolled, and Secure Boot is on: the \
+             graphics card cannot use this driver. {} asks to enrol it, and comes with {driver}: \
+             add {driver} if this plan leaves it out",
+            keys.join(" or ")
+        ),
         Warning::AppliedIncompatible { applied, with } => format!(
             "{applied} is already applied and incompatible with {}, retained below. {NO_UNDO}",
             with.join(", ")
@@ -266,6 +340,20 @@ fn warning(warning: &Warning) -> String {
         Warning::AppliedKept { id } => format!(
             "{id} is already applied, but this plan cannot retain it: see why below. It stays on \
              the system, and nothing replaces it unless you add another one of its group"
+        ),
+        Warning::LeftoverIncompatible { leftover, with } => format!(
+            "the leftover {leftover} is on this machine and incompatible with {}, retained below. \
+             Nothing in this plan is known to replace it",
+            with.join(", ")
+        ),
+        Warning::UnsupportedReplacement { leftover, by } => format!(
+            "Pixodrome does not support switching from the leftover {leftover}, found or \
+             undetermined, to {by} yet. The commands of {by} are not made for it: they may fail, \
+             or leave both on the system"
+        ),
+        Warning::AppliedIncompatibleLeftover { applied, leftovers } => format!(
+            "{applied} is already applied and incompatible with these leftovers: {}. {NO_UNDO}",
+            leftovers.join(", ")
         ),
         Warning::AppliedRefused { id } => {
             format!("you refused {id}, which is already applied. {NO_UNDO}")
@@ -315,11 +403,18 @@ fn excluded_reason(reason: &ExcludedReason) -> String {
                 detection_names(detections)
             )
         }
-        ExcludedReason::RuledOut { detections } => {
-            format!(
-                "not suited to a machine with: {}",
-                detection_names(detections)
-            )
+        ExcludedReason::RuledOut {
+            detections,
+            lifted_by,
+        } => {
+            let names = detection_names(detections);
+            match lifted_by {
+                Some(id) => format!(
+                    "not suited to a machine with: {names}. If you add it, {id} comes with it to \
+                     change that"
+                ),
+                None => format!("not suited to a machine with: {names}"),
+            }
         }
         ExcludedReason::Undetermined { detections } => {
             format!(
@@ -339,15 +434,63 @@ fn excluded_reason(reason: &ExcludedReason) -> String {
         ExcludedReason::OtherApplied { applied } => {
             format!("it could replace {applied}, which is already applied, but only if you add it")
         }
+        ExcludedReason::LeftoverInPlace { leftover } => format!(
+            "it could replace the leftover {leftover}, left in place, but only if you add it"
+        ),
+        ExcludedReason::UnsupportedReplacement { leftover } => format!(
+            "the leftover {leftover} takes its place, and Pixodrome does not support switching \
+             from it to this one yet"
+        ),
         ExcludedReason::Incompatible { with } => {
             format!("incompatible with {}, retained above", with.join(", "))
         }
+        ExcludedReason::LeftoverIncompatible { leftovers } => format!(
+            "incompatible with these leftovers, found or undetermined: {}",
+            leftovers.join(", ")
+        ),
         ExcludedReason::MissingPrerequisites { missing } => {
             format!("it needs {}, not retained", missing.join(", "))
         }
         ExcludedReason::NoAlternativePrerequisite { candidates } => {
             format!("it needs one of {}, none retained", candidates.join(", "))
         }
+    }
+}
+
+fn left_in_place_reason(reason: &LeftInPlaceReason) -> String {
+    match reason {
+        LeftInPlaceReason::OnlyReported => "found, and Pixodrome only reports it".into(),
+        LeftInPlaceReason::ReplacementExcluded { by, reason } => format!(
+            "only {by} replaces it, which is left out: {}",
+            excluded_reason(reason)
+        ),
+        LeftInPlaceReason::ReplacementDone { by } => {
+            format!("only {by} replaces it, which is already done: its commands would not run")
+        }
+        LeftInPlaceReason::OnlyOnRequest { candidates } => format!(
+            "nothing replaces it unless you choose another one yourself, by adding: {}",
+            candidates.join(" or ")
+        ),
+        LeftInPlaceReason::KeepsRepositoryWhole { repository } => format!(
+            "found, so Pixodrome does not limit the {repository} repository: a filter would \
+             block their updates"
+        ),
+        LeftInPlaceReason::PerhapsFiltered { repository, by } => format!(
+            "found, but Pixodrome may already limit the {repository} repository, which blocks \
+             their updates: only {by} lifts this limit, and it is left out"
+        ),
+        LeftInPlaceReason::Undetermined(reason) => {
+            format!("undetermined, {}", undetermined_reason(reason))
+        }
+        LeftInPlaceReason::Refused => "you refused its own commands".into(),
+        LeftInPlaceReason::RuledOut { detections } => format!(
+            "this machine may use it, with: {}",
+            detection_names(detections)
+        ),
+        LeftInPlaceReason::UndeterminedDetections { detections } => format!(
+            "this machine may use it, Pixodrome could not determine: {}",
+            detection_names(detections)
+        ),
     }
 }
 
@@ -414,6 +557,7 @@ fn detection_names(detections: &[Detection]) -> String {
 fn detection(detection: Detection) -> &'static str {
     match detection {
         Detection::GpuAmd => "AMD graphics card",
+        Detection::GpuIntel => "Intel graphics card",
         Detection::GpuIntelRecent => "recent Intel graphics card",
         Detection::GpuIntelOpencl => "Intel graphics card with OpenCL support",
         Detection::GpuNvidiaCurrent => "NVIDIA graphics card of the current driver series",
