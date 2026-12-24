@@ -82,6 +82,7 @@ fn gives_the_whole_plan() {
             "desktop": "gnome",
             "detections": {
                 "gpu-amd": "undetermined",
+                "gpu-intel": "undetermined",
                 "gpu-intel-recent": "undetermined",
                 "gpu-intel-opencl": "undetermined",
                 "gpu-nvidia-current": "undetermined",

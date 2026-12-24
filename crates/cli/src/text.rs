@@ -476,6 +476,7 @@ fn detection_names(detections: &[Detection]) -> String {
 fn detection(detection: Detection) -> &'static str {
     match detection {
         Detection::GpuAmd => "AMD graphics card",
+        Detection::GpuIntel => "Intel graphics card",
         Detection::GpuIntelRecent => "recent Intel graphics card",
         Detection::GpuIntelOpencl => "Intel graphics card with OpenCL support",
         Detection::GpuNvidiaCurrent => "NVIDIA graphics card of the current driver series",

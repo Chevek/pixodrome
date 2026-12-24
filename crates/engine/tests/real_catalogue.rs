@@ -607,8 +607,9 @@ impl Simulated {
     }
 }
 
-const CARDS: [&str; 6] = [
+const CARDS: [&str; 7] = [
     "gpu-amd",
+    "gpu-intel",
     "gpu-intel-recent",
     "gpu-intel-opencl",
     "gpu-nvidia-current",
@@ -624,10 +625,10 @@ const SOME_CARDS: [Card; 7] = [
     (
         "0x8086",
         "0x9a49",
-        &["gpu-intel-recent", "gpu-intel-opencl"],
+        &["gpu-intel", "gpu-intel-recent", "gpu-intel-opencl"],
     ),
-    ("0x8086", "0x3e92", &["gpu-intel-recent"]),
-    ("0x8086", "0x0412", &[]),
+    ("0x8086", "0x3e92", &["gpu-intel", "gpu-intel-recent"]),
+    ("0x8086", "0x0412", &["gpu-intel"]),
     ("0x10de", RTX_5090, &["gpu-nvidia-current"]),
     ("0x10de", GTX_1070, &["gpu-nvidia-580xx"]),
     // GTX 780
