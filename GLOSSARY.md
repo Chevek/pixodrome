@@ -116,6 +116,10 @@ _Avoid_: rapport, résultat
 Se dit d'une modification dont la demande est enregistrée, mais que seul le redémarrage applique, comme une clé à confirmer à l'écran MOK. Une modification appliquée dont l'effet vient au redémarrage n'en est pas une : elle est « appliquée, active après redémarrage ».
 _Avoid_: appliquée, en cours
 
+**Redémarrage attendu**:
+Se dit de l'ordinateur, tant qu'il n'a pas redémarré depuis une application dont une modification ne prend effet qu'au redémarrage. Il concerne aussi bien celles qui sont « appliquées, actives après redémarrage » que celles « en attente du redémarrage ». Pixodrome le rappelle à chaque analyse si l'utilisateur l'a refusé.
+_Avoid_: redémarrage en attente, redémarrage nécessaire
+
 **Code MOK**:
 Six lettres tirées par Pixodrome pour une application, à retaper à l'écran bleu du redémarrage pour confirmer ses demandes de clés. Il est secret, et remplacé à chaque application.
 _Avoid_: mot de passe, PIN
