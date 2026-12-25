@@ -5,7 +5,7 @@ set -eu
 here="$(cd "$(dirname "$0")/.." && pwd)"
 export PIXODROME_ROOT; PIXODROME_ROOT="$(mktemp -d)"
 trap 'rm -rf "$PIXODROME_ROOT"' EXIT
-mkdir -p "$PIXODROME_ROOT"/{boot,bin,var/lib/sbctl/keys/db}; 
+mkdir -p "$PIXODROME_ROOT"/{boot,bin,var/lib/sbctl/keys/db};
 keys="$PIXODROME_ROOT/var/lib/sbctl/keys/db"
 # shellcheck disable=SC2034  # read by expect
 public="$PIXODROME_ROOT/var/lib/pixodrome"

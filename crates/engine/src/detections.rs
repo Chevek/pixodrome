@@ -18,6 +18,7 @@ use serde::{Deserialize, Serialize};
 use crate::Machine;
 
 pub use brand::Brand;
+pub(crate) use brand::{detect as detect_brand, is_dell as is_made_by_dell};
 
 /// A finding about the machine that makes a modification relevant.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
@@ -139,15 +140,6 @@ pub(crate) fn detect(machine: &dyn Machine) -> Detections {
     // Last: it needs the answers of the others.
     gpu::deduce_nvidia_with_secure_boot(&mut detections);
     detections
-}
-
-/// Apart from the detections, which only answer yes or no.
-pub(crate) fn detect_brand(machine: &dyn Machine) -> Option<Brand> {
-    brand::detect(machine)
-}
-
-pub(crate) fn is_made_by_dell(machine: &dyn Machine) -> bool {
-    brand::is_dell(machine)
 }
 
 /// The names in a directory, none if it does not exist, or `None` if it cannot

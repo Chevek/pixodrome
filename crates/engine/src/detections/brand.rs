@@ -33,7 +33,7 @@ enum Chassis {
 
 /// `None` if the brand is unknown or unreadable: a wrong path in the firmware
 /// would be worse than none.
-pub(super) fn detect(machine: &dyn Machine) -> Option<Brand> {
+pub(crate) fn detect(machine: &dyn Machine) -> Option<Brand> {
     let read = |name: &str| {
         let content = machine.read_file(&format!("/sys/class/dmi/id/{name}"));
         Some(content.ok()?.trim().to_owned())
@@ -62,7 +62,7 @@ pub(super) fn detect(machine: &dyn Machine) -> Option<Brand> {
 /// Whether the computer or its motherboard comes from Dell, or from Alienware, its
 /// brand for games. Unlike [`detect`], one name is enough: this one warns of a
 /// computer that may no longer start.
-pub(super) fn is_dell(machine: &dyn Machine) -> bool {
+pub(crate) fn is_dell(machine: &dyn Machine) -> bool {
     ["sys_vendor", "board_vendor"].iter().any(|name| {
         let content = machine.read_file(&format!("/sys/class/dmi/id/{name}"));
         content.is_ok_and(|vendor| {
