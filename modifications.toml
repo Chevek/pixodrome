@@ -347,6 +347,7 @@ printf '%s\n' "$code" | /usr/libexec/pixodrome/pixodrome-mok --enroll /usr/share
 # est refermé pour ne pas mélanger les deux pilotes à la mise à jour suivante.
 # Le module doit avoir la version du pilote : l'ancien répond aussi à modinfo. Le
 # nouveau répond avant la fin de sa propre installation : akmods doit avoir fini.
+# -U 0 : celui de root, car n'importe qui peut donner ce nom à un programme.
 # Le pilote signé a pu garder longtemps un noyau dont le kernel-devel n'est plus
 # publié : le module est alors compilé pour le plus récent, qui démarre par défaut.
 # prefers : une fois ce pilote en place, la clé inconnue est sans doute celle
@@ -382,7 +383,7 @@ old+=" $(/usr/libexec/pixodrome/pixodrome-nvidia-signed packages | grep '^kmod-'
 dnf mark user -y akmod-nvidia
 kernel="$(uname -r)"
 [[ -e /usr/src/kernels/$kernel ]] || { kernel="$(ls /usr/src/kernels | sort -V | tail -n 1)"; akmods --kernels "$kernel"; grubby --set-default="/boot/vmlinuz-$kernel"; }
-timeout 600 bash -c 'until [[ "$(modinfo -k "$1" -F version nvidia)" == "$(rpm -q --qf "%{version}" nvidia-driver)" ]] && ! pgrep -x akmods; do sleep 5; done' bash "$kernel"
+timeout 600 bash -c 'until [[ "$(modinfo -k "$1" -F version nvidia)" == "$(rpm -q --qf "%{version}" nvidia-driver)" ]] && ! pgrep -U 0 -x akmods; do sleep 5; done' bash "$kernel"
 '''
 removes = ["xorg-x11-drv-nvidia*", "akmod-nvidia-*", "kmod-nvidia*", "nvidia-settings-*"]
 
@@ -417,7 +418,7 @@ old+=" $(/usr/libexec/pixodrome/pixodrome-nvidia-signed packages)"
 dnf mark user -y akmod-nvidia-580xx
 kernel="$(uname -r)"
 [[ -e /usr/src/kernels/$kernel ]] || { kernel="$(ls /usr/src/kernels | sort -V | tail -n 1)"; akmods --kernels "$kernel"; grubby --set-default="/boot/vmlinuz-$kernel"; }
-timeout 600 bash -c 'until [[ "$(modinfo -k "$1" -F version nvidia)" == "$(rpm -q --qf "%{version}" nvidia-driver-580xx)" ]] && ! pgrep -x akmods; do sleep 5; done' bash "$kernel"
+timeout 600 bash -c 'until [[ "$(modinfo -k "$1" -F version nvidia)" == "$(rpm -q --qf "%{version}" nvidia-driver-580xx)" ]] && ! pgrep -U 0 -x akmods; do sleep 5; done' bash "$kernel"
 '''
 # Ceux de RPM Fusion, puis ceux de l'image signée d'Universal Blue.
 removes = [

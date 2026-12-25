@@ -36,6 +36,8 @@ Requires:       /usr/bin/systemd-inhibit
 Requires:       /usr/bin/env
 Requires:       /usr/bin/chrt
 Requires:       /usr/bin/ionice
+# Waits for the drivers that are being built.
+Requires:       /usr/bin/pgrep
 
 %description
 Pixodrome analyses the computer, then shows the modifications that prepare Fedora

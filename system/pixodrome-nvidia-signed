@@ -152,8 +152,9 @@ deploy() {
     kernel="$(. "$work/rpms/rpms/kmods/nvidia-vars" && echo "$KERNEL_VERSION")"
     [[ -n $kernel ]] || die "the image does not name its kernel"
 
-    # A module that akmods is still building would be installed afterwards.
-    timeout 600 bash -c 'while pgrep -x akmods >/dev/null; do sleep 5; done' || die "akmods is still building a module"
+    # A module that akmods is still building would be installed afterwards. Only that
+    # of root: anyone can give this name to a program.
+    timeout 600 bash -c 'while pgrep -U 0 -x akmods >/dev/null; do sleep 5; done' || die "akmods is still building a module"
     mapfile -t old < <(other_driver)
     [[ ${#old[@]} -eq 0 ]] || removal=(--action=remove "${old[@]}")
     mapfile -t names < <(rpm -qp --qf '%{name}\n' "$work"/rpms/rpms/{kmods,nvidia}/*.rpm | sort -u)

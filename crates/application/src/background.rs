@@ -6,14 +6,19 @@ use std::time::Duration;
 use pixodrome_engine::Machine;
 use serde::{Deserialize, Serialize};
 
-/// Succeeds while a build is queued by systemd, or runs. Without systemd, as in
-/// a container, only the processes count.
-pub const BUILDING: &str = r#"[[ -n "$(systemctl list-jobs --no-legend 'akmods@*' 2> /dev/null)" ]] ||
-    cat /proc/[0-9]*/comm 2> /dev/null | grep -qx akmods"#;
+/// A build is queued by systemd, or runs. Without systemd, as in a container, only
+/// the processes count. Those of root: any user can give this name to a program.
+macro_rules! building {
+    () => {
+        r#"{ [[ -n "$(systemctl list-jobs --no-legend 'akmods@*' 2> /dev/null)" ]] || pgrep -U 0 -x akmods; }"#
+    };
+}
 
-/// Ends once no build is left.
-pub const BUILDING_ENDS: &str = r#"while [[ -n "$(systemctl list-jobs --no-legend 'akmods@*' 2> /dev/null)" ]] ||
-    cat /proc/[0-9]*/comm 2> /dev/null | grep -qx akmods; do sleep 2; done"#;
+/// Succeeds while there is one.
+pub const BUILDING: &str = building!();
+
+/// Ends once none is left.
+pub const BUILDING_ENDS: &str = concat!("while ", building!(), "; do sleep 2; done");
 
 /// Succeeds if the build for a new kernel failed.
 pub const BUILD_FAILED: &str =
