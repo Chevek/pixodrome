@@ -11,7 +11,7 @@ use crate::Failure;
 use pixodrome_engine::{
     ActionKind, Analysis, Answer, CatalogueError, ChoiceError, Detection, Excluded, ExcludedReason,
     ExpectedRestart, LeftInPlaceReason, Leftover, LeftoverOutcome, Modification, Place, Plan,
-    PlannedLeftover, Refusal, Retained, RetainedReason, Rule, SUPPORTED_FEDORA, State,
+    PlannedLeftover, Refusal, Retained, RetainedReason, Rule, SUPPORTED_FEDORA, SecureBoot, State,
     UndeterminedReason, Violation, Warning,
 };
 use serde_json::{Map, Value, json};
@@ -50,6 +50,7 @@ const KNOWN_DESKTOPS: [&str; 24] = [
 
 pub fn write_plan(output: &mut dyn Write, analysis: &Analysis, plan: &Plan) -> io::Result<()> {
     let Plan {
+        secure_boot,
         warnings,
         retained,
         excluded,
@@ -66,12 +67,18 @@ pub fn write_plan(output: &mut dyn Write, analysis: &Analysis, plan: &Plan) -> i
         "desktop": analysis.desktop,
         "brand": analysis.brand(),
         "detections": detections,
+        "secure_boot": secure_boot.as_ref().map(self::secure_boot),
         "warnings": Vec::from_iter(warnings.iter().map(warning)),
         "retained": Vec::from_iter(retained.iter().map(self::retained)),
         "excluded": Vec::from_iter(excluded.iter().map(self::excluded)),
         "leftovers": Vec::from_iter(leftovers.iter().map(leftover)),
     });
     write(output, &document)
+}
+
+fn secure_boot(part: &SecureBoot) -> Value {
+    let SecureBoot { state, on, off } = part;
+    json!({ "state": state, "on": on, "off": off })
 }
 
 pub fn write_failure(output: &mut dyn Write, failure: &Failure) -> io::Result<()> {
@@ -293,6 +300,7 @@ fn modification(modification: &Modification, reason: Value, state: Value, to_run
         prefers_when: _,
         needs_setup_mode: _,
         undoes: _,
+        unsigned_kernel: _,
         needed_to_start: _,
         check: _,
         check_needs_root: _,

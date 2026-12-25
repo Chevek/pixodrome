@@ -10,7 +10,8 @@ use pixodrome_engine::NotReadyReason::{Incompatible, OtherKey, ToDo};
 use pixodrome_engine::{
     ActionKind, Analysis, Answer, Catalogue, ChoiceError, Choices, Detection, ExcludedReason,
     LeftInPlaceReason, LeftoverOutcome, Machine, NotReady, NotReadyReason, Plan, RetainedReason,
-    State, UndeterminedReason, Warning, analyse, compute_plan, load_catalogue, objections,
+    SecureBootEffect, SecureBootState, State, UndeterminedReason, Warning, analyse, compute_plan,
+    load_catalogue, objections,
 };
 
 const V2_FLAGS: &str = "cx16 lahf_lm pni popcnt sse4_1 sse4_2 ssse3";
@@ -247,6 +248,107 @@ fn gives_the_results_that_the_spec_expects() {
         let plan = plan_with(&catalogue, &machine, added, &[]);
         assert_eq!(decided(&plan), expected, "{name}");
     }
+}
+
+#[test]
+fn says_what_secure_boot_changes_on_this_machine() {
+    use SecureBootEffect::*;
+    let catalogue = catalogue();
+    let eac = |missing| EacV2Possible {
+        missing,
+        unknown_key: false,
+    };
+    let part = |machine: &FakeMachine| plan_with(&catalogue, machine, &[], &[]).secure_boot;
+    let effects = |kernel, driver: Option<SecureBootEffect>| {
+        let missing = Vec::new();
+        let first = [StartupChecked, eac(missing), WindowsGamesPossible];
+        Vec::from_iter(first.into_iter().chain([kernel]).chain(driver))
+    };
+    let without = |driver: Option<SecureBootEffect>| {
+        let first = [
+            StartupNotChecked,
+            EacV2Impossible,
+            CachyosWithoutFirmwareStep,
+        ];
+        Vec::from_iter(first.into_iter().chain(driver))
+    };
+    for (secure_boot, state) in [(true, SecureBootState::On), (false, SecureBootState::Off)] {
+        for flags in [V3_FLAGS, V2_FLAGS] {
+            let amd = part(&machine(RADEON_RX_7900, flags, secure_boot)).unwrap();
+            assert_eq!(amd.state, state);
+            assert_eq!(amd.on, effects(CachyosOnRequest, None));
+            assert_eq!(amd.off, without(None));
+            for card in [RTX_5090, GTX_1070] {
+                let nvidia = part(&machine(card, flags, secure_boot)).unwrap();
+                assert_eq!(nvidia.state, state);
+                assert_eq!(nvidia.on, effects(CachyosImpossible, Some(ProtectedGames)));
+                assert_eq!(nvidia.off, without(Some(PerformanceDriver)));
+            }
+        }
+    }
+    let amd = || machine(RADEON_RX_7900, V3_FLAGS, true);
+    let in_setup_mode = part(&amd().setup_mode(None)).unwrap();
+    assert_eq!(in_setup_mode.state, SecureBootState::SetupMode);
+    let with_key = amd().personal_key().command(PERSONAL_KEY_CHECK, 0, "");
+    let with_key = part(&with_key).unwrap();
+    assert_eq!(with_key.on, effects(CachyosSigned, None));
+
+    let list = unknown_mok();
+    let unknown = part(&amd().secure_boot(true, Some(&list))).unwrap();
+    let refused = EacV2Possible {
+        missing: Vec::new(),
+        unknown_key: true,
+    };
+    assert_eq!(unknown.on[1], refused);
+
+    // Fortnite needs more than Secure Boot, and an old processor has no CachyOS kernel.
+    let bare = amd()
+        .dir("/sys/class/tpm", &[])
+        .file("/proc/cpuinfo", "flags : sse2\n");
+    let bare = part(&bare).unwrap();
+    let missing = vec![Detection::Tpm2];
+    let on = [StartupChecked, eac(missing), WindowsGamesPossible];
+    assert_eq!(bare.on, on);
+    assert_eq!(bare.off, [StartupNotChecked, EacV2Impossible]);
+
+    // Nothing is assumed, and nothing is said without UEFI.
+    let unreadable = amd().unreadable_dir("/sys/firmware/efi/efivars", ErrorKind::PermissionDenied);
+    let unreadable = part(&unreadable).unwrap();
+    assert_eq!(unreadable.state, SecureBootState::Undetermined);
+    assert_eq!(part(&amd().dir("/sys/firmware/efi", &[])), None);
+}
+
+#[test]
+fn says_which_installed_kernel_secure_boot_would_refuse() {
+    let catalogue = catalogue();
+    let refused = |machine: &FakeMachine| {
+        let part = plan_with(&catalogue, machine, &[], &[])
+            .secure_boot
+            .unwrap();
+        part.on.into_iter().find_map(|effect| match effect {
+            SecureBootEffect::UnsignedKernelsRefused { kernels } => Some(kernels),
+            _ => None,
+        })
+    };
+    let kernel = |id: &str| Some(vec![id.to_owned()]);
+    let lto = check_of(&catalogue, "kernel-cachyos-lto");
+    let amd = |secure_boot| machine(RADEON_RX_7900, V3_FLAGS, secure_boot);
+    assert_eq!(refused(&amd(false)), None);
+    for secure_boot in [true, false] {
+        let installed = amd(secure_boot).command(&lto, 0, "");
+        assert_eq!(refused(&installed), kernel("kernel-cachyos-lto"));
+    }
+    // Also one that no longer suits the machine, as after a change of card.
+    let gcc = check_of(&catalogue, "kernel-cachyos-gcc");
+    let installed = amd(false).command(&gcc, 0, "");
+    assert_eq!(refused(&installed), kernel("kernel-cachyos-gcc"));
+    // Signed with a key that the firmware has.
+    let signed = amd(true)
+        .personal_key()
+        .command(&lto, 0, "")
+        .command(PERSONAL_KEY_CHECK, 0, "")
+        .command(&check_of(&catalogue, "kernel-cachyos-signing"), 0, "");
+    assert_eq!(refused(&signed), None);
 }
 
 const PERSONAL_KEY_CHECK: &str = "/usr/libexec/pixodrome/pixodrome-personal-key";
@@ -2589,7 +2691,9 @@ fn violations(
         // What excludes a modification that suits the machine is checked too.
         let can_come =
             |one: &Entry| suits(one, simulated) || !lifted(one, catalogue, simulated).is_empty();
+        // So is a kernel that Secure Boot would refuse.
         let relevant = can_come(one)
+            || one.flag("unsigned_kernel")
             || catalogue
                 .iter()
                 .any(|other| other.id != one.id && in_conflict(one, other) && can_come(other));

@@ -4,6 +4,7 @@ use std::io::{self, Write};
 
 use crate::Failure;
 use crate::commands::{Display, Steps};
+use crate::secure_boot::write_secure_boot;
 use crate::style::{Style, Styles};
 
 use pixodrome_engine::{
@@ -48,6 +49,9 @@ pub fn write_plan(
         }
     )?;
 
+    if let Some(part) = &plan.secure_boot {
+        write_secure_boot(output, styles, part)?;
+    }
     writeln!(output, "\n{}", heading("Detected on this machine:"))?;
     for found in Detection::ALL {
         let answer = match analysis.detection(found) {

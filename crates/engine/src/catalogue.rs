@@ -146,6 +146,9 @@ pub struct Modification {
     pub prefers_when: Vec<Detection>,
     /// Whether its commands only work while the firmware is in Setup Mode.
     pub needs_setup_mode: bool,
+    /// It installs a kernel that no key of the firmware has signed: Secure Boot only
+    /// lets it start once the personal key has.
+    pub unsigned_kernel: bool,
     /// Modifications that cannot be applied with it.
     pub conflicts: Vec<String>,
     /// Among them, those that its commands undo.
@@ -578,6 +581,7 @@ fn read_modification(index: usize, table: Table, violations: &mut Vec<Violation>
         needs_setup_mode: fields.optional("needs_setup_mode").unwrap_or_default(),
         conflicts: fields.list("conflicts"),
         undoes: fields.list("undoes"),
+        unsigned_kernel: fields.optional("unsigned_kernel").unwrap_or_default(),
         title: fields.required("title").unwrap_or_default(),
         windows: fields.required("windows").unwrap_or_default(),
         notice: fields.optional("notice"),

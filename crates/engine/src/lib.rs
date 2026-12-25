@@ -28,6 +28,7 @@ mod machine;
 mod plan;
 mod resolution;
 mod review;
+mod secure_boot;
 mod states;
 mod suitability;
 
@@ -44,4 +45,5 @@ pub use plan::{
     NotReadyReason, Plan, PlannedLeftover, Retained, RetainedReason, Warning, compute_plan,
 };
 pub use review::{Objection, objections};
+pub use secure_boot::{SecureBoot, SecureBootEffect, SecureBootState};
 pub use states::{RunCheck, State, UndeterminedReason};

@@ -6,6 +6,7 @@ mod bash;
 mod commands;
 mod firmware;
 mod json;
+mod secure_boot;
 mod style;
 mod text;
 

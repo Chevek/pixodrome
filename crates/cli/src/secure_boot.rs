@@ -1,0 +1,124 @@
+//! What the user reads about Secure Boot before the plan. The facts and their sources
+//! are in `documentations/secure-boot-eac.md`. No figure, no advice.
+
+use std::io::{self, Write};
+
+use pixodrome_engine::{SecureBoot, SecureBootEffect, SecureBootState};
+
+use crate::style::{Style, Styles};
+use crate::text::detection_names;
+
+/// Shown first, before what was detected.
+pub fn write_secure_boot(
+    output: &mut dyn Write,
+    styles: Styles,
+    part: &SecureBoot,
+) -> io::Result<()> {
+    let SecureBoot { state, on, off } = part;
+    let (title, now, other) = match state {
+        SecureBootState::On => (
+            "Secure Boot is on.",
+            ("Now that it is on", on, false),
+            ("If you turn it off", off, true),
+        ),
+        SecureBootState::Off => (
+            "Secure Boot is off.",
+            ("Now that it is off", off, false),
+            ("If you turn it on", on, false),
+        ),
+        SecureBootState::SetupMode => (
+            "Secure Boot is off: the firmware is in Setup Mode.",
+            ("Now that it is off", off, false),
+            ("If you turn it on", on, false),
+        ),
+        SecureBootState::Undetermined => (
+            "Secure Boot: undetermined. Pixodrome could not read it in the firmware, and assumes \
+             nothing.",
+            ("If it is on", on, false),
+            ("If it is off", off, false),
+        ),
+    };
+    writeln!(output, "\n{}", styles.paint(Style::Heading, title))?;
+    for (when, effects, is_change) in [now, other] {
+        writeln!(output, "   {when}:")?;
+        for effect in effects {
+            writeln!(output, "   - {}.", sentence(effect, is_change))?;
+        }
+    }
+    let about_cachyos =
+        |effect: &SecureBootEffect| matches!(effect, SecureBootEffect::CachyosWithoutFirmwareStep);
+    if off.iter().any(about_cachyos) {
+        writeln!(
+            output,
+            "   About the CachyOS kernel: it may improve responsiveness when the processor is \
+             very busy. No gain in frames per second is demonstrated."
+        )?;
+    }
+    writeln!(
+        output,
+        "   Decide before applying a plan, because it depends on this. Both are possible: \
+         Pixodrome recommends neither, and never changes it itself."
+    )
+}
+
+fn sentence(effect: &SecureBootEffect, is_change: bool) -> String {
+    match effect {
+        SecureBootEffect::StartupChecked => "This computer checks what starts".into(),
+        SecureBootEffect::StartupNotChecked if is_change => {
+            "This computer no longer checks what starts: that removes a protection".into()
+        }
+        SecureBootEffect::StartupNotChecked => {
+            "This computer does not check what starts: that removes a protection".into()
+        }
+        SecureBootEffect::EacV2Possible {
+            missing,
+            unknown_key,
+        } => {
+            let mut text = "Games that need Easy Anti-Cheat v2, like Fortnite, can start under \
+                            Linux"
+                .to_owned();
+            if !missing.is_empty() {
+                text += &format!(
+                    ". But they also need this, not found on this machine: {}",
+                    detection_names(missing)
+                );
+            }
+            if *unknown_key {
+                text += ". But they refuse the unknown MOK key of this computer";
+            }
+            text
+        }
+        SecureBootEffect::EacV2Impossible => {
+            "Games that need Easy Anti-Cheat v2, like Fortnite, do not start under Linux".into()
+        }
+        SecureBootEffect::WindowsGamesPossible => {
+            "Some games for Windows need it too, like Battlefield 6".into()
+        }
+        SecureBootEffect::CachyosOnRequest => {
+            "The kernel is the one of Fedora. The CachyOS kernel only comes in addition, if you \
+             ask for it, with a step in the firmware settings"
+                .into()
+        }
+        SecureBootEffect::CachyosSigned => {
+            "The CachyOS kernel can start, because your personal key signs it".into()
+        }
+        SecureBootEffect::CachyosImpossible => {
+            "The kernel is the one of Fedora: the CachyOS kernel is not possible with your NVIDIA \
+             card"
+                .into()
+        }
+        SecureBootEffect::CachyosWithoutFirmwareStep => {
+            "The CachyOS kernel is installed without a step in the firmware settings".into()
+        }
+        SecureBootEffect::ProtectedGames => {
+            "Pixodrome chooses the NVIDIA driver \"Protected Games\"".into()
+        }
+        SecureBootEffect::PerformanceDriver => {
+            "Pixodrome chooses the NVIDIA driver \"Performance\"".into()
+        }
+        SecureBootEffect::UnsignedKernelsRefused { kernels } => format!(
+            "Installed on this computer, but not signed for Secure Boot, so it cannot start: {}",
+            kernels.join(", ")
+        ),
+    }
+}

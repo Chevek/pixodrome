@@ -5,7 +5,7 @@ use crate::states::Presence;
 use crate::suitability::is_relevant;
 use crate::{
     ActionKind, Analysis, Answer, Catalogue, Desktop, Detection, Disposition, ExpectedRestart,
-    Leftover, Mode, Modification, OwnAction, State, UndeterminedReason,
+    Leftover, Mode, Modification, OwnAction, SecureBoot, State, UndeterminedReason,
 };
 
 /// What the user decided, by identifier.
@@ -48,6 +48,8 @@ pub enum ChoiceError {
 /// What would be done, in the order of application.
 #[derive(Debug)]
 pub struct Plan<'a> {
+    /// What Secure Boot changes here: to show first. `None` without UEFI.
+    pub secure_boot: Option<SecureBoot>,
     pub warnings: Vec<Warning>,
     pub retained: Vec<Retained<'a>>,
     pub excluded: Vec<Excluded<'a>>,
@@ -460,6 +462,7 @@ pub fn compute_plan<'a>(
         Some(Warning::UnsupportedReplacement { leftover, by })
     }));
     Ok(Plan {
+        secure_boot: SecureBoot::new(catalogue, analysis),
         warnings,
         retained,
         excluded,

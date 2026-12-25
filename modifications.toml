@@ -17,6 +17,9 @@
 # needs_setup_mode  ses commandes n'aboutissent qu'en Setup Mode : si Secure Boot
 #              est actif, elle est mise de côté avec ce qui en dépend, sauf si
 #              elle est déjà faite, et le plan explique l'étape
+# unsigned_kernel  installe un noyau qu'aucune clé du firmware n'a signé : Secure
+#              Boot, s'il est actif, le refuse tant que la clé personnelle ne le signe
+#              pas. Son état est vérifié même s'il ne convient plus à la machine
 # prefers      une fois cette modification appliquée, celles à retenir d'abord
 #              parmi requires_any et requires_if_secure_boot, même si elles ne
 #              viennent que sur demande ; un choix explicite l'emporte, et une
@@ -748,6 +751,7 @@ id = "kernel-cachyos-lto"
 mode = "optional"
 default = true
 category = "kernel"
+unsigned_kernel = true
 when = ["cpu-x86-64-v3"]
 when_none = ["gpu-nvidia-current", "gpu-nvidia-580xx"]
 requires_if_secure_boot = ["secure-boot-key"]
@@ -771,6 +775,7 @@ id = "kernel-cachyos-gcc"
 mode = "optional"
 default = true
 category = "kernel"
+unsigned_kernel = true
 when = ["cpu-x86-64-v3"]
 when_any = ["gpu-nvidia-current", "gpu-nvidia-580xx"]
 when_none = ["secure-boot", "setup-mode", "personal-key"]
@@ -795,6 +800,7 @@ id = "kernel-cachyos-lts"
 mode = "optional"
 default = true
 category = "kernel"
+unsigned_kernel = true
 when = ["cpu-x86-64-v2-only"]
 when_none = ["nvidia-with-secure-boot"]
 requires_if_secure_boot = ["secure-boot-key"]
