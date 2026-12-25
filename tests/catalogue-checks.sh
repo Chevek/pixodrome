@@ -188,10 +188,17 @@ fake id 'echo someone wheel video'
 expect "ROCm without access to the graphics card" rocm no
 
 packages "gnome-shell-extension-gsconnect nautilus-gsconnect webextension-gsconnect gnome-shell-extension-appindicator gnome-shell-extension-caffeine"
-fake gnome-extensions 'printf "%s\n" gsconnect@andyholmes.github.io appindicatorsupport@rgcjonas.gmail.com caffeine@patapon.info'
+# These lists of extensions turned on and turned off, instead of the settings of this user.
+extensions() {
+    fake gsettings "case \$3 in enabled-extensions) echo \"$1\" ;; disabled-extensions) echo \"$2\" ;; *) exit 1 ;; esac"
+}
+all="['gsconnect@andyholmes.github.io', 'appindicatorsupport@rgcjonas.gmail.com', 'caffeine@patapon.info']"
+extensions "$all" "['other@example.org']"
 for extension in gsconnect appindicator caffeine; do expect "$extension enabled" "$extension" yes; done
-fake gnome-extensions 'echo other@example.org'
+extensions "['other@example.org']" "@as []"
 for extension in gsconnect appindicator caffeine; do expect "$extension installed but not enabled" "$extension" no; done
+extensions "$all" "$all"
+for extension in gsconnect appindicator caffeine; do expect "$extension also turned off" "$extension" no; done
 
 fake rpm 'case "$*" in *--qf*) echo Terra; echo Terra ;; esac'
 expect "Mesa from Terra" amd-codecs yes

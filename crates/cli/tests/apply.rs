@@ -362,6 +362,56 @@ fn a_list_that_no_longer_suits_the_machine_changes_nothing() {
 }
 
 #[test]
+fn a_stop_says_what_is_being_finished_and_what_did_not_start() {
+    let computer = computer().when_run(
+        "install driver",
+        Execution::succeeds()
+            .stopped_meanwhile()
+            .changing("check driver", 0),
+    );
+    let (exit, output, _) = apply(&computer, &["--yes"], "");
+    assert_eq!(exit, Exit::Incomplete);
+    for log in [computer.root_logs(), computer.copies()].concat() {
+        assert!(log.contains("stop-requested"), "{log}");
+    }
+    assert!(output.ends_with(
+        "\
+[1/3] Graphics Driver (2 left after it)
+
+Stopping: Graphics Driver is being finished, and nothing else will start. Do not turn off this \
+         computer before the report.
+   Result: applied
+
+Report:
+- Graphics Driver (driver): applied
+- Fonts (fonts): not started
+- Old Tool (old-tool): not started
+
+Not everything is applied. Run this command again to see what remains.
+"
+    ));
+}
+
+#[test]
+fn a_second_application_is_refused_with_its_reason() {
+    let computer = computer().already_applying();
+    let (exit, _, errors) = apply(&computer, &["--yes"], "");
+    assert_eq!(exit, Exit::NothingApplied);
+    assert!(
+        errors.contains("already applying modifications"),
+        "{errors}"
+    );
+}
+
+#[test]
+fn warns_when_sleep_cannot_be_blocked() {
+    let computer = computer().without_logind();
+    let (exit, output, _) = apply(&computer, &["--yes"], "");
+    assert_eq!(exit, Exit::Success);
+    assert!(output.contains("did not let Pixodrome block sleep and shutdown (no logind)"));
+}
+
+#[test]
 fn asks_nothing_when_there_is_nothing_to_apply() {
     let mut computer = computer().not_authorised(126);
     computer.machine = std::mem::take(&mut computer.machine)
@@ -803,4 +853,16 @@ fn says_that_all_the_extensions_are_turned_off() {
     // That choice does not make them to do again.
     let (_, output, _) = apply(&computer, &["--yes"], "");
     assert!(output.contains("Nothing to apply."));
+}
+
+#[test]
+fn a_stop_still_finishes_in_the_session_what_root_has_done() {
+    let stopped = Execution::succeeds().stopped_meanwhile();
+    let computer = extensions().when_run("install phone", stopped);
+    let (exit, output, _) = apply(&computer, &["--yes"], "");
+    assert_eq!(exit, Exit::Incomplete);
+    assert!(report(&output).starts_with(
+        "- Phone (phone): applied, active at your next session\n- Icons (icons): not started\n"
+    ));
+    assert_eq!(computer.executed_in_session(), ["turn on phone"]);
 }

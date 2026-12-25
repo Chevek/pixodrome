@@ -7,9 +7,13 @@ use pixodrome_application::{RootSystem, helper};
 use pixodrome_engine::System;
 
 fn main() {
+    // Out of the session of the terminal: neither Ctrl+C nor its closing reaches
+    // the helper and its commands. It can only fail for the first process of a
+    // group, which `pkexec` is not when an interface starts it.
+    let _ = rustix::process::setsid();
     let ids: Vec<_> = std::env::args_os()
         .skip(1)
         .map(|id| id.to_string_lossy().into_owned())
         .collect();
-    helper::run(&ids, &System, &RootSystem, &mut io::stdout());
+    helper::run(&ids, &System, &RootSystem, io::stdin(), &mut io::stdout());
 }
