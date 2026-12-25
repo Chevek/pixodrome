@@ -167,7 +167,7 @@ pub fn run(
                         before_secure_boot: false,
                     };
                     if !confirmed
-                        && let Some(turn_on) = change::ask(&situation, session.input, output)?
+                        && let Some(turn) = change::ask(&situation, session.input, output)?
                     {
                         let inputs = change::Inputs {
                             catalogue,
@@ -175,7 +175,7 @@ pub fn run(
                             choices: &choices,
                         };
                         return change::prepare(
-                            &situation, &inputs, turn_on, &display, session, output, errors,
+                            &situation, &inputs, turn, &display, session, output, errors,
                         );
                     }
                     apply::confirm_and_apply(&situation, confirmed, session, output, errors)

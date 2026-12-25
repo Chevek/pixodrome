@@ -1,14 +1,14 @@
 //! `pixodrome-cli apply` from end to end, with the real root helper on a simulated
 //! machine: what runs, what the user reads, and the exit code.
 
-#[path = "../../application/tests/fake_computer/mod.rs"]
-mod fake_computer;
+mod harness;
 
 use std::fs;
 use std::io;
 
-use fake_computer::fake_machine::FakeMachine;
-use fake_computer::{Build, Control, Execution, FakeComputer};
+use harness::fake_computer::fake_machine::FakeMachine;
+use harness::fake_computer::{Build, Control, Execution, FakeComputer};
+use harness::run_apply;
 use pixodrome_application::background::{BUILD_FAILED, BUILDING};
 use pixodrome_application::session::Restart;
 use pixodrome_cli::{Exit, Session, Terminal, run};
@@ -127,30 +127,8 @@ fn apply_in(
     options: &[&str],
     answer: &str,
 ) -> (Exit, String, String) {
-    let arguments: Vec<_> = ["apply"]
-        .iter()
-        .chain(options)
-        .map(|a| a.to_string())
-        .collect();
-    let (mut output, mut errors) = (Vec::new(), Vec::new());
     let earlier = computer.copies();
-    let session = Session {
-        errors_in_terminal: terminal.is_some(),
-        terminal,
-        input: &mut answer.as_bytes(),
-        helper: computer,
-        executor: computer,
-        restarter: computer,
-    };
-    let exit = run(
-        &arguments,
-        &computer.machine,
-        session,
-        &mut output,
-        &mut errors,
-    );
-    let text = |bytes| String::from_utf8(bytes).unwrap();
-    let mut output = text(output);
+    let (exit, mut output, errors) = run_apply(terminal, computer, options, answer);
     // After the report, an application says where its logs are: checked here,
     // for the other tests to compare the rest.
     if let Some(at) = output.find("\nLog of this application: ") {
@@ -168,7 +146,7 @@ fn apply_in(
     } else {
         assert_eq!(computer.copies(), earlier);
     }
-    (exit.unwrap(), output, text(errors))
+    (exit, output, errors)
 }
 
 const QUESTION: &str = "\nApply 3 changes to this machine? [y/N] ";

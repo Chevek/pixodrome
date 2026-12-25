@@ -25,10 +25,7 @@ struct Path {
     /// The beginning of a warning, if these steps erase the list of forbidden programs
     /// too, or may do so.
     erases_dbx: Option<&'static str>,
-    /// From the first screen to the choice that turns Secure Boot on, if a source
-    /// names it.
-    secure_boot: Option<&'static [&'static str]>,
-    /// The same way without a personal key, in both directions.
+    /// The setting that turns Secure Boot on or off, if a source names it.
     switch: Option<Switch>,
 }
 
@@ -37,6 +34,8 @@ struct Switch {
     open: &'static str,
     on: &'static str,
     off: &'static str,
+    /// To add to `on` if the firmware has a personal key, which it must keep.
+    with_personal_key: &'static str,
 }
 
 const ANY_SWITCH: Switch = Switch {
@@ -44,6 +43,7 @@ const ANY_SWITCH: Switch = Switch {
            advanced settings, often with F7.",
     on: "Turn Secure Boot on.",
     off: "Turn Secure Boot off.",
+    with_personal_key: " If there is a \"Secure Boot Mode\", leave it on \"Custom\".",
 };
 
 /// How to reach the Setup Mode, to be read just before the restart. `key` waits
@@ -149,19 +149,20 @@ pub fn write_secure_boot_steps(
         styles.paint(Style::Action, "To turn Secure Boot back on"),
         styles.paint(Style::Action, TAKE_A_PHOTO)
     )?;
-    let path = path(brand).secure_boot;
+    let switch = path(brand).switch;
+    let is_sourced = switch.is_some();
+    let switch = switch.unwrap_or(ANY_SWITCH);
+    let turn_on = format!("{}{}", switch.on, switch.with_personal_key);
     let last = "Save and exit, often with F10. Back in Fedora, run Pixodrome again: it checks \
                 whether Secure Boot is on.";
-    let steps = [OPEN_SETTINGS].into_iter();
-    let steps = steps.chain(path.unwrap_or(ANY_SECURE_BOOT_PATH).iter().copied());
-    let steps: Vec<_> = steps.chain([last]).map(String::from).collect();
+    let steps = [OPEN_SETTINGS, switch.open, &turn_on, last].map(String::from);
     write_numbered(output, styles, &steps)?;
     writeln!(
         output,
         "\n{} {KEEP_KEY}",
         styles.paint(Style::Warning, "Do not restore")
     )?;
-    if path.is_some() {
+    if is_sourced {
         writeln!(output, "{NOT_TRIED}")?;
     }
     writeln!(
@@ -171,24 +172,39 @@ pub fn write_secure_boot_steps(
     )
 }
 
+/// What the user wants to do with Secure Boot, in the settings of the firmware.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Turn {
+    On,
+    Off,
+}
+
+pub struct ChangeSteps {
+    pub turn: Turn,
+    /// Whether Pixodrome has just prepared this computer for it.
+    pub is_prepared: bool,
+    /// It must stay in the firmware.
+    pub has_personal_key: bool,
+}
+
 /// How the user turns Secure Boot on or off, to be read just before the restart.
-/// `changed` if Pixodrome has just prepared this computer for it. A personal key must
-/// stay in the firmware.
 pub fn write_change_steps(
     output: &mut dyn Write,
     styles: Styles,
     brand: Option<Brand>,
-    turn_on: bool,
-    changed: bool,
-    has_personal_key: bool,
+    change: &ChangeSteps,
 ) -> io::Result<()> {
-    let title = if turn_on {
-        "To turn Secure Boot on"
-    } else {
-        "To turn Secure Boot off"
+    let ChangeSteps {
+        turn,
+        is_prepared,
+        has_personal_key,
+    } = *change;
+    let title = match turn {
+        Turn::On => "To turn Secure Boot on",
+        Turn::Off => "To turn Secure Boot off",
     };
     let title = styles.paint(Style::Action, title);
-    if changed {
+    if is_prepared {
         writeln!(output, "\n{title}: this computer is ready for it.")?;
     } else {
         writeln!(
@@ -211,7 +227,10 @@ pub fn write_change_steps(
     let path = path(brand);
     let is_sourced = path.switch.is_some();
     let switch = path.switch.unwrap_or(ANY_SWITCH);
-    let setting = if turn_on { switch.on } else { switch.off };
+    let setting = match turn {
+        Turn::On => switch.on,
+        Turn::Off => switch.off,
+    };
     let steps = [
         OPEN_SETTINGS.into(),
         switch.open.into(),
@@ -229,7 +248,7 @@ pub fn write_change_steps(
             styles.paint(Style::Warning, "Do not restore")
         )?;
     }
-    if turn_on {
+    if turn == Turn::On {
         writeln!(
             output,
             "If Fedora does not start any more, turn Secure Boot off again in the same place."
@@ -250,12 +269,6 @@ const KEEP_KEY: &str = "the factory keys, even if the firmware offers it: that w
      Default Secure Boot Keys\", \"Enroll all Factory Default keys\" or \"Restore Secure Boot to \
      Factory Settings\".";
 
-const ANY_SECURE_BOOT_PATH: &[&str] = &[
-    "Open \"Secure Boot\", often in \"Security\" or \"Boot\". You may first have to show the advanced \
-     settings, often with F7.",
-    "Turn Secure Boot on. If there is a \"Secure Boot Mode\", leave it on \"Custom\".",
-];
-
 fn path(brand: Option<Brand>) -> Path {
     match brand {
         Some(Brand::AsusDesktop) => Path {
@@ -267,15 +280,12 @@ fn path(brand: Option<Brand>) -> Path {
             avoid: "\"Install Default Secure Boot Keys\", even if the firmware offers it: that puts \
                     the PK back and leaves Setup Mode",
             erases_dbx: Some("This may also erase the dbx"),
-            secure_boot: Some(&[
-                "Press F7 for \"Advanced Mode\", then open \"Boot\" and \"Secure Boot\".",
-                "Set \"OS Type\" to \"Windows UEFI mode\", even for Fedora: \"Other OS\" turns Secure \
-                 Boot off. Leave \"Secure Boot Mode\" on \"Custom\".",
-            ]),
             switch: Some(Switch {
                 open: "Press F7 for \"Advanced Mode\", then open \"Boot\" and \"Secure Boot\".",
                 on: "Set \"OS Type\" to \"Windows UEFI mode\", even for Fedora.",
                 off: "Set \"OS Type\" to \"Other OS\".",
+                with_personal_key: " \"Other OS\" turns Secure Boot off. Leave \"Secure Boot Mode\" \
+                                    on \"Custom\".",
             }),
         },
         Some(Brand::AsusLaptop) => Path {
@@ -287,14 +297,11 @@ fn path(brand: Option<Brand>) -> Path {
             avoid: "\"Restore Factory Keys\", even if the firmware offers it: that puts the PK back \
                     and leaves Setup Mode",
             erases_dbx: Some("This may also erase the dbx"),
-            secure_boot: Some(&[
-                "Press F7 for the advanced settings, then open \"Security\" and \"Secure Boot\".",
-                "Set \"Secure Boot Control\" to \"Enabled\".",
-            ]),
             switch: Some(Switch {
                 open: "Press F7 for the advanced settings, then open \"Security\" and \"Secure Boot\".",
                 on: "Set \"Secure Boot Control\" to \"Enabled\".",
                 off: "Turn \"Secure Boot Control\" off.",
+                with_personal_key: "",
             }),
         },
         Some(Brand::MsiDesktop) => Path {
@@ -308,16 +315,12 @@ fn path(brand: Option<Brand>) -> Path {
             avoid: "\"Enroll all Factory Default keys\", even if the firmware offers it: that puts \
                     the PK back and leaves Setup Mode",
             erases_dbx: Some("This also erases the dbx"),
-            secure_boot: Some(&[
-                "Press F7 for the advanced mode, then open \"Settings\", \"Security\" and \"Secure \
-                 Boot\".",
-                "Turn \"Secure Boot\" on. Leave \"Secure Boot Mode\" on \"Custom\": \"Standard\" loads \
-                 the factory keys.",
-            ]),
             switch: Some(Switch {
                 open: "Press F7 for the advanced mode, then open \"Settings\", \"Security\" and \"Secure Boot\".",
                 on: "Turn \"Secure Boot\" on.",
                 off: "Turn \"Secure Boot\" off.",
+                with_personal_key: " Leave \"Secure Boot Mode\" on \"Custom\": \"Standard\" loads the \
+                                    factory keys.",
             }),
         },
         Some(Brand::GigabyteDesktop) => Path {
@@ -330,7 +333,6 @@ fn path(brand: Option<Brand>) -> Path {
             avoid: "\"Restore Factory Keys\", even if the firmware offers it: that puts the PK back \
                     and leaves Setup Mode",
             erases_dbx: None,
-            secure_boot: None,
             switch: None,
         },
         Some(Brand::Thinkpad) => Path {
@@ -342,14 +344,11 @@ fn path(brand: Option<Brand>) -> Path {
                     programs, nor \"Restore Factory Keys\", which puts the PK back and leaves Setup \
                     Mode",
             erases_dbx: None,
-            secure_boot: Some(&[
-                "Open \"Security\", then \"Secure Boot\".",
-                "Turn \"Secure Boot\" on.",
-            ]),
             switch: Some(Switch {
                 open: "Open \"Security\", then \"Secure Boot\".",
                 on: "Turn \"Secure Boot\" on.",
                 off: "Turn \"Secure Boot\" off.",
+                with_personal_key: "",
             }),
         },
         Some(Brand::FrameworkLaptop) => Path {
@@ -363,14 +362,11 @@ fn path(brand: Option<Brand>) -> Path {
                     read the Secure Boot settings. Nor \"Restore Secure Boot to Factory Settings\", \
                     which puts the PK back and leaves Setup Mode",
             erases_dbx: None,
-            secure_boot: Some(&[
-                "Open \"Administer Secure Boot\".",
-                "Turn \"Enforce Secure Boot\" on.",
-            ]),
             switch: Some(Switch {
                 open: "Open \"Administer Secure Boot\".",
                 on: "Turn \"Enforce Secure Boot\" on.",
                 off: "Turn \"Enforce Secure Boot\" off.",
+                with_personal_key: "",
             }),
         },
         None => Path {
@@ -387,7 +383,6 @@ fn path(brand: Option<Brand>) -> Path {
                     Keys\" or \"Enroll all Factory Default keys\", even if the firmware offers it: \
                     that puts the PK back and leaves Setup Mode",
             erases_dbx: None,
-            secure_boot: None,
             switch: None,
         },
     }
