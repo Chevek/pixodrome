@@ -218,11 +218,19 @@ END
         grep -F "ended without a report" /root/output; sleep 0.5; [[ -z $(inhibitors) ]]
         flock --nonblock /run/pixodrome.lock true
         for _ in {1..100}; do ! test -e /root/ended || break; sleep 0.2; done'
-    expect "without logind, it warns and goes on" '
-        again; systemctl mask --runtime --now systemd-logind
+    expect "if sleep cannot be blocked, it warns and goes on" '
+        again; mv /usr/bin/systemd-inhibit /root/
+        printf "#!/usr/bin/bash\necho no lock >&2; exit 1\n" > /usr/bin/systemd-inhibit
+        chmod +x /usr/bin/systemd-inhibit
         "${apply[@]}" > /root/output 2>&1; tail -n 40 /root/output
+        grep -F "did not let Pixodrome block sleep and shutdown (no lock)" /root/output
         grep -F "do not put this computer to sleep, turn it off or close its lid" /root/output
         grep -F -- "- Next Step (next): applied" /root/output
+        mv -f /root/systemd-inhibit /usr/bin/'
+    expect "without logind, the list is refused: it also names the desktop" '
+        again; systemctl mask --runtime --now systemd-logind
+        code=0; "${apply[@]}" > /root/output 2>&1 || code=$?; tail -n 2 /root/output
+        [[ $code == 7 ]]; refute test -e /root/begun
         systemctl unmask --runtime systemd-logind; systemctl start systemd-logind; log_into_gnome'
     expect "Ctrl+C at the password changes nothing, and gives the terminal back" '
         again; rm /etc/polkit-1/rules.d/00-test.rules; sleep 2

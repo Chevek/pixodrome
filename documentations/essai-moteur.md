@@ -130,7 +130,7 @@ Vérifié le 25/12/2026 dans des conteneurs Fedora 44 (systemd 259.10) et 45 (sy
 - Ctrl+C, terminal fermé, interface tuée par SIGKILL ou session de bureau terminée : la modification se finit, la suivante ne démarre pas ;
 - une seconde application est refusée ;
 - logind refuse la veille à root et l'extinction à l'utilisateur ; `systemctl poweroff --check-inhibitors=yes` la refuse aussi à root. Le blocage disparaît avec l'assistant, même tué ;
-- sans logind, l'application avertit et continue.
+- si le blocage est refusé (`systemd-inhibit` remplacé par un échec), l'application avertit et continue. Sans logind du tout, la liste est refusée avant toute commande, car le bureau reste inconnu.
 
 Ce que ces essais ont appris :
 
