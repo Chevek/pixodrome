@@ -37,10 +37,10 @@ Depuis l'ADR 0008, CachyOS ne vient plus d'office avec Secure Boot actif : il fa
    - [ ] il commence par « Secure Boot is on », et ne retient ni le noyau CachyOS, ni `secure-boot-key`.
 
    Puis `pixodrome-cli apply --add kernel-cachyos-lto`. Avant de répondre `y` :
-   - [x] les commandes et les phrases sont claires ;
-   - [x] un avertissement explique que `secure-boot-key` et le noyau CachyOS sont mis de côté.
-2. - [x] La fenêtre de mot de passe de GNOME apparaît, une seule fois.
-3. - [x] Bilan : aucun échec. Le redémarrage est proposé, pas imposé.
+   - [ ] les commandes et les phrases sont claires ;
+   - [ ] un avertissement explique que `secure-boot-key` et le noyau CachyOS sont mis de côté.
+2. - [ ] La fenêtre de mot de passe de GNOME apparaît, une seule fois.
+3. - [ ] Bilan : aucun échec. Le redémarrage est proposé, pas imposé.
 4. Les étapes numérées vers le Setup Mode s'affichent juste avant la question, « Restart now into the firmware settings? ». Répondre `y`, puis les suivre, voir « Le firmware virtuel ». Si la question propose aussi un redémarrage normal, c'est `f` qui ouvre les réglages du firmware.
 5. De retour dans la session :
    - [x] les extensions GSConnect et AppIndicator sont actives ;
@@ -61,13 +61,13 @@ Depuis l'ADR 0008, CachyOS ne vient plus d'office avec Secure Boot actif : il fa
 1. - [x] `pixodrome-cli apply` : la fenêtre de mot de passe de KDE apparaît, bilan sans échec.
    - [ ] Seul le redémarrage normal est proposé, sans réponse `f`. Répondre `y`.
 2. - [x] Secure Boot actif, noyau `cachyos`, `pixodrome-cli plan` n'a plus rien à faire.
-3. - [x] Relire le plan et le bilan sur fond clair, puis sur fond sombre.
+3. - [ ] Relire le plan et le bilan sur fond clair, puis sur fond sombre.
 
 ### C. `44-gnome-off` : Fedora 44, sans Secure Boot
 
 1. - [x] `pixodrome-cli apply`, bilan sans échec. Redémarrer.
 2. - [x] Noyau `cachyos`, extensions actives, plus rien à faire.
-3. - [x] Relire le plan et le bilan sur fond clair, puis sur fond sombre.
+3. - [ ] Relire le plan et le bilan sur fond clair, puis sur fond sombre.
 
 ### D. `44-kde-off` : échec, arrêt et reprise
 
@@ -178,7 +178,6 @@ La fausse carte ne dure que jusqu'au redémarrage : relancer `card` après chacu
 
 Activer ou désactiver Secure Boot (essais G, H, I et J) : « Device Manager », « Secure Boot Configuration », « Attempt Secure Boot », sans toucher aux clés. Non vérifié : à confirmer pendant ces essais.
 
-
 Passer en Setup Mode, vérifié le 25/12/2026 avec OVMF (`edk2-ovmf` 20261117-3), au clavier :
 
 1. Dans le menu bleu « Please select boot device » : « EFI Firmware Setup ». S'il n'apparaît pas : `systemctl reboot --firmware-setup`.
@@ -216,16 +215,16 @@ Essais du mainteneur. La version de Fedora est le premier nombre du nom de la ma
 
 Le RPM essayé est `pixodrome-0.1.0-0.20261225031957` : le commit indiqué, plus la correction de l'enrôlement de la clé personnelle, validée dans git après les essais. Son catalogue est identique à celui validé.
 
-Les cases encore vides viennent de textes changés depuis : elles restent à essayer.
+**La version actuelle n'a pas été essayée.** « OK » ne vaut que pour le commit indiqué. Depuis, les tickets #54 et #55 ont changé la commande de l'étape 1 de l'essai A, le début du plan, le bilan et la question sur Secure Boot. Les cases que ces changements concernent sont de nouveau vides : elles restent à essayer, comme les essais G à J. Les cases cochées viennent de l'ancienne version, et leur étape n'a pas changé.
 
 | Essai | Date | Commit | Résultat |
 |---|---|---|---|
-| A | 25/12/2026 |commit 83a4ca82bcb3b0c8a74cd546c957c0357acd9a9e |OK |
-| B |25/12/2026 |commit 83a4ca82bcb3b0c8a74cd546c957c0357acd9a9e |OK |
-| C |25/12/2026 |commit 83a4ca82bcb3b0c8a74cd546c957c0357acd9a9e |OK |
-| D |25/12/2026 |commit 83a4ca82bcb3b0c8a74cd546c957c0357acd9a9e |OK |
-| E |25/12/2026 |commit 83a4ca82bcb3b0c8a74cd546c957c0357acd9a9e |OK |
-| F |25/12/2026 |commit 83a4ca82bcb3b0c8a74cd546c957c0357acd9a9e |OK |
+| A | 25/12/2026 |commit 83a4ca82bcb3b0c8a74cd546c957c0357acd9a9e |OK, ancienne version ; cases vides à essayer |
+| B |25/12/2026 |commit 83a4ca82bcb3b0c8a74cd546c957c0357acd9a9e |OK, ancienne version ; cases vides à essayer |
+| C |25/12/2026 |commit 83a4ca82bcb3b0c8a74cd546c957c0357acd9a9e |OK, ancienne version ; cases vides à essayer |
+| D |25/12/2026 |commit 83a4ca82bcb3b0c8a74cd546c957c0357acd9a9e |OK, ancienne version ; cases vides à essayer |
+| E |25/12/2026 |commit 83a4ca82bcb3b0c8a74cd546c957c0357acd9a9e |OK, ancienne version ; cases vides à essayer |
+| F |25/12/2026 |commit 83a4ca82bcb3b0c8a74cd546c957c0357acd9a9e |OK, ancienne version ; cases vides à essayer |
 | G | | | à faire |
 | H | | | à faire |
 | I | | | à faire |
