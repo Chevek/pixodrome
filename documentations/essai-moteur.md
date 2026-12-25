@@ -75,3 +75,13 @@ Relevé juste avant et juste après deux lancements (texte et JSON) : identique.
 - **Intel** : `gpu-intel`, `gpu-intel-recent`, `gpu-intel-opencl`, IOMMU inactive.
 - **KDE** : bureau reconnu, `kde-connect`.
 - **Secure Boot actif**, clé MOK inconnue (dont le choix de « Protected Games » avec elle), processeur x86-64-v2, système sans Btrfs : simulés seulement.
+
+## Paquet RPM local
+
+Vérifié le 25/12/2026 dans des conteneurs Fedora 44 et 45 (`tests/containers/package.sh`), avec le même fichier RPM, construit sur Fedora 44 avec Rust 1.100.1 :
+
+- il s'installe avec `libdnf5-plugin-actions` 5.4.10 sur Fedora 44, et `pixodrome-cli plan` lit le catalogue installé ;
+- ses fichiers appartiennent à root et ne sont modifiables que par root ;
+- son retrait ne laisse aucun de ses fichiers.
+
+Le bureau était simulé par `XDG_CURRENT_DESKTOP`. Non essayé : l'installation sur un vrai système, la mise à jour d'une version du paquet à la suivante. Le paquet n'est pas signé : DNF avertit qu'il n'a pas vérifié sa signature.
