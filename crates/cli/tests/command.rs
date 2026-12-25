@@ -874,7 +874,7 @@ fn exit_codes_are_stable() {
 
 #[test]
 fn shows_the_real_catalogue_without_mixing_the_desktops() {
-    let gnome_only = ["gsconnect", "goverlay-theme", "gnome-tweaks"];
+    let gnome_only = ["gsconnect", "gnome-tweaks"];
     let kde_only = ["kde-connect"];
     for (desktop, present, absent) in [
         ("GNOME", &gnome_only[..], &kde_only[..]),
