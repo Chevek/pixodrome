@@ -116,7 +116,7 @@ Vérifié le 24/12/2026 en machine virtuelle : Fedora 45 (Cloud), noyau 7.2.11-3
 - `mokutil --timeout -1`, lancé après la demande, supprime le compte à rebours : le menu s'ouvre directement et attend. Vérifié dans la même machine virtuelle, menu encore ouvert après 14 secondes. Cela ne vaut que pour un démarrage : la variable a disparu après le redémarrage (25/12/2026). Les commandes de Pixodrome le lancent après chaque demande, et seulement après ; s'il échoue, la demande reste valable (essayé avec un faux `mokutil`).
 - `--revoke-delete` et `--revoke-import` annulent une demande avant le redémarrage.
 - **Clavier à l'écran MOK : presque toujours en QWERTY américain**, quelle que soit la langue de Fedora. Lu dans le code le 24/12/2026, non essayé sur un vrai clavier AZERTY : shim 16.1 reprend les caractères du firmware, et celui d'EDK2 utilise la disposition américaine par défaut. Certains firmwares ont leur propre réglage (Lenovo). RPM Fusion et le README d'`akmods` avertissent aussi du QWERTY.
-- Mot de passe conseillé : seulement des lettres parmi `b c d e f g h j k l n o p r s t u v x`, à la même place sur les dispositions par défaut de nos langues (calculé avec xkeyboard-config 2.48 ; ni bépo, ni Dvorak, ni turc F). À éviter : `a q z w m` (français), `y z` (allemand), `i` (turc), les chiffres (Maj en français) et le pavé numérique (souvent inactif).
+- Lettres sûres, les seules que Pixodrome tire pour son code : `b c d e f g h j k l n o p r s t u v x`, à la même place sur les dispositions par défaut de nos langues (calculé avec xkeyboard-config 2.48 ; ni bépo, ni Dvorak, ni turc F). À éviter : `a q z w m` (français), `y z` (allemand), `i` (turc), les chiffres (Maj en français) et le pavé numérique (souvent inactif).
 - En russe, passer d'abord à une disposition latine : shim réduit chaque caractère à un octet, donc un mot de passe en cyrillique ou avec accents n'est jamais accepté.
 - Rien ne s'affiche pendant la frappe, pas même des étoiles. Trois essais, de 1 à 256 caractères.
 
@@ -147,12 +147,27 @@ Vérifié le 25/12/2026 en machine virtuelle (OVMF `edk2-ovmf` 20261117-3, Secur
 - Le code de retour 0 ne prouve donc pas que le nouveau code est enregistré : lire aussi « SKIP » et « Removed ».
 - **Un seul code par type de demande** : enrôler une autre clé avec un nouveau code change celui de toutes les clés déjà en attente d'enrôlement. La suppression garde le sien.
 - **Code perdu avant le redémarrage** : refaire la demande ne suffit pas. Lancer `mokutil --revoke-import` et `--revoke-delete`, qui réussissent même sans rien à annuler, puis refaire les demandes avec un nouveau code. Vérifié jusqu'à l'écran MOK : l'ancien code y est refusé, le nouveau accepté. Ces commandes annulent aussi les demandes faites par d'autres programmes.
-- Annuler **avant** de relancer l'analyse : tant que l'enrôlement est en attente, `mokutil --test-key` répond « already in the enrollment request », et la vérification de `universal-blue-key` compte cette réponse comme « déjà faite » (lu dans le code, non essayé).
+- Annuler **avant** de relancer l'analyse : tant que l'enrôlement est en attente, `mokutil --test-key` répond « already in the enrollment request ». La vérification de `universal-blue-key` compte cette réponse comme « à faire », pour qu'une nouvelle application puisse remplacer un code perdu.
 - **Code faux à l'écran MOK** : « Password doesn't match », valider « OK » et retaper ; ce message reste affiché au-dessus du nouvel essai. Après trois erreurs, « Failed to enroll keys », puis le menu revient. Avec « Continue boot », Fedora démarre et la demande est perdue.
 
 Non essayés : vrai firmware et vrai clavier, échec d'écriture des variables du firmware (mémoire pleine), Secure Boot désactivé.
 
 **Avant le redémarrage, aucune vérification ne peut dire « enrôlée ».** Le champ `check_pending` du catalogue lit donc la demande après les commandes : texte « already in the enrollment request » de `--test-key`, ou empreinte SHA-1 du certificat dans `--list-delete`. Le bilan dit alors « demandée », jamais « appliquée », et un `mokutil` qui réussit sans rien enregistrer est un échec. Essayé le 25/12/2026 avec un faux `mokutil` seulement, qui reprend les textes relevés en machine virtuelle.
+
+### Le code tiré par Pixodrome
+
+`system/pixodrome-mok` est le seul à faire des demandes à `mokutil`. L'assistant root tire le code et le donne sur l'entrée des commandes, qui le passent à ce script. Pour chaque appel, il :
+
+1. ignore une clé déjà enrôlée ; s'il ne reste rien à demander, il n'annule rien ;
+2. annule toutes les demandes en attente, d'enrôlement et de suppression, puis refait les siennes. Sans cela, une demande ancienne garderait son code, peut-être perdu, et l'écran MOK en demanderait deux. Les demandes d'autres programmes sont annulées aussi : l'avertissement du catalogue le dit, et le script l'écrit quand il en trouve une ;
+3. vérifie dans `mokutil` que la demande est enregistrée : un code de retour 0 ne le prouve pas ;
+4. supprime le compte à rebours.
+
+**Code perdu** : relancer la même commande avant de redémarrer. Une demande en attente compte comme « à faire » dans le plan, donc elle est refaite avec un nouveau code. Exception : sans Secure Boot, le pilote signé demande lui-même sa clé, et rien n'est à refaire une fois qu'il est là. Choisir alors « Continue boot » : le pilote se charge sans la clé, et le plan la propose une fois Secure Boot actif.
+
+Une interface fermée juste avant l'envoi du code laisse une demande dont personne n'a vu le code. Même remède.
+
+Essayé le 25/12/2026 dans des conteneurs Fedora 44 et 45 (`tests/containers/apply.sh`), avec le RPM, le vrai assistant, `pkexec` et un **faux** `mokutil` : le code montré est celui que `mokutil` reçoit, un nouveau à chaque application, absent des journaux, des arguments et de l'environnement de tous les processus. `tests/mok.sh` essaie de même les commandes du catalogue. Non essayé : `pixodrome-mok` avec le vrai `mokutil`, dont chaque appel est toutefois vérifié ci-dessus, et l'écran MOK avec un code tiré ainsi.
 
 ### Passer à « Protected Games » avec une clé MOK inconnue
 
