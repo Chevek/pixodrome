@@ -1,0 +1,249 @@
+#!/usr/bin/bash
+# shellcheck disable=SC2016
+# Tests what Pixodrome asks the MOK screen for: the commands and the checks of the
+# catalogue about its keys, with the real pixodrome-mok, a fake mokutil and a fake
+# root. Nothing reaches the firmware of this machine.
+set -eu
+here="$(cd "$(dirname "$0")/.." && pwd)"
+root="$(mktemp -d)"
+trap 'rm -rf "${root:?}"' EXIT
+mkdir -p "$root"/{bin,etc/pki/akmods/certs,share/keys}
+# Only the fake tools and these few real ones can be found.
+for tool in bash cat cut fold grep paste sha1sum touch; do ln -s "/usr/bin/$tool" "$root/bin/$tool"; done
+ln -s "$here/system/pixodrome-mok" "$root/bin/pixodrome-mok"
+real_mokutil() { ln -sf "$here/tests/fake-mokutil" "$root/bin/mokutil"; }
+real_mokutil
+# mv replaces a link, where a redirection would write in the real file.
+fake() {
+    printf '#!/usr/bin/bash\n%s\n' "$2" > "$root/new"
+    chmod +x "$root/new"
+    mv -f "$root/new" "$root/bin/$1"
+}
+fake kmodgenca 'exit 1'
+fake pixodrome-nvidia-signed 'exit 0'
+fake rpm 'exit 1'
+# It swallows the input, if the commands have not read it yet.
+fake dnf 'cat > /dev/null'
+
+akmods="$root/etc/pki/akmods/certs/public_key.der"
+ublue="$root/share/keys/ublue-secure-boot.der"
+other="$root/other.der"
+cp "$here/system/keys/ublue-secure-boot.der" "$ublue"
+openssl req -x509 -newkey rsa:2048 -nodes -subj /CN=test -days 1 -keyout /dev/null -outform DER -out "$akmods" 2> /dev/null
+echo other > "$other"
+
+ok() { echo "ok   $1"; }
+fail() { echo "FAIL $1"; cat "$root/log" 2> /dev/null || true; exit 1; }
+expect() { if eval "$2"; then ok "$1"; else fail "$1"; fi; }
+
+# A script of a modification, for the fake root.
+field() {
+    python3 -I -c '
+import sys, tomllib
+catalogue = tomllib.load(open(sys.argv[1], "rb"))
+print(next(e[sys.argv[3]] for e in catalogue["modification"] if e["id"] == sys.argv[2]))
+' "$here/modifications.toml" "$1" "$2" |
+        sed "s|/etc/|$root/etc/|g; s|/usr/libexec/pixodrome/||g; s|/usr/share/pixodrome/|$root/share/|g"
+}
+# The exit code of a check, with the real tools too.
+answer() {
+    local code=0
+    PATH="$root/bin:/usr/bin" /usr/bin/bash -c "$(field "$1" "$2")" > /dev/null 2>&1 || code=$?
+    echo "$code"
+}
+
+# A new firmware, that trusts these keys, and where nothing waits.
+firmwares=0
+enrolled() {
+    export FAKE_MOKUTIL="$root/firmware-$((firmwares += 1))"
+    mkdir -p "$FAKE_MOKUTIL/enrolled"
+    [[ $# -eq 0 ]] || cp "$@" "$FAKE_MOKUTIL/enrolled/"
+}
+broken() { echo "$1" > "$FAKE_MOKUTIL/broken"; }
+# What the file of the fake mokutil says, if there is one.
+noted() { cat "$FAKE_MOKUTIL/$1" 2> /dev/null || true; }
+
+# Drawn, as other programs of this machine may show the text of this file.
+new_code() { code="$(LC_ALL=C tr -dc bcdefghjklnoprstuvx < /dev/urandom | head -c 12 || true)"; }
+new_code
+# As the root helper: the code is on the input, one line.
+run() { PATH="$root/bin" /usr/bin/bash -e -c "$(field "$1" commands)" <<< "$code" > "$root/log" 2>&1; }
+requested() { noted requests | sed "s|$root.*/||" | xargs; }
+is_silent() { ! grep -q "$code" "$root/log" || fail "$1: the code is written"; }
+# The commands succeed, and these requests wait, with this code and no other.
+expect_requests() {
+    run "$2" || fail "$2, $1: the commands fail"
+    [[ $(requested) == "$3" ]] || fail "$2, $1: expected $3, got $(requested)"
+    [[ -z $3 || $(sort -u <(noted import-code) <(noted delete-code)) == "$code" ]] || fail "$2, $1: another code"
+    is_silent "$2, $1"
+    [[ -z $(noted leaks) ]] || fail "$2, $1: the code is in $(noted leaks)"
+    ok "$2, $1: ${3:-nothing requested}"
+}
+expect_failure() {
+    if run "$2"; then fail "$2, $1: the commands succeed"; fi
+    [[ $(requested) == "$3" ]] || fail "$2, $1: expected $3, got $(requested)"
+    is_silent "$2, $1"
+    ok "$2, $1: failed, ${3:-nothing requested}"
+}
+
+# This test would see a code in the arguments or in the environment.
+enrolled
+printf '%s\n%s\n' "$code" "$code" | PATH="$root/bin" bash -c 'mokutil --import "$2"; :' bash "$code" "$ublue" > /dev/null
+expect "a code in an argument is seen" 'noted leaks | grep -q cmdline'
+enrolled
+printf '%s\n%s\n' "$code" "$code" | SHOWN="$code" PATH="$root/bin" mokutil --import "$ublue" > /dev/null
+expect "a code in the environment is seen" 'noted leaks | grep -q environ'
+
+for id in secure-boot-mok universal-blue-key nvidia-signed nvidia-signed-580xx; do
+    key="$ublue"
+    [[ $id != secure-boot-mok ]] || key="$akmods"
+    import="--import ${key##*/}"
+    enrolled "$other"
+    expect "$id: a code is needed for a missing key" '[[ $(answer $id mok_request) == 0 ]]'
+    expect_requests "key not enrolled" $id "$import"
+    expect "the menu waits without a countdown" '[[ $(noted timeout) == -1 ]]'
+    # The code of this request may be lost.
+    expect "$id: a code is needed for a key that waits" '[[ $(answer $id mok_request) == 0 ]]'
+    new_code
+    expect_requests "requested before, with another code" $id "$import"
+    enrolled "$other"
+    broken --timeout
+    expect_requests "countdown that stays" $id "$import"
+    enrolled "$other"
+    broken --import
+    expect_failure "request refused" $id ""
+    enrolled "$other"
+    code=""
+    if run $id || [[ -n $(requested) ]]; then fail "$id: a request without a code"; fi
+    new_code
+    expect "$id: no code, no request" 'grep -q "no code was given" "$root/log"'
+    enrolled "$key"
+    expect "$id: no code is needed for an enrolled key" '[[ $(answer $id mok_request) == 1 ]]'
+    expect_requests "key already enrolled" $id ""
+done
+
+# mokutil can succeed without recording anything.
+enrolled
+fake mokutil '[[ $1 != --test-key ]] || echo "$2 is not enrolled"; [[ $1 != --import ]] || cat > /dev/null'
+expect_failure "request that is not recorded" universal-blue-key ""
+expect "it says so" 'grep -q "is not recorded" "$root/log"'
+real_mokutil
+
+# The requests of others go too, and the user knows it. Those of Pixodrome do not count.
+# shellcheck disable=SC2034  # read by eval
+message="Another request was waiting"
+enrolled "$akmods"
+run universal-blue-key
+expect "nothing waited: nothing to say" '! grep -q "$message" "$root/log"'
+run universal-blue-key
+expect "its own request waited: nothing to say" '! grep -q "$message" "$root/log"'
+echo "--import $other" >> "$FAKE_MOKUTIL/requests"
+expect_requests "with the request of another program" universal-blue-key "--import ublue-secure-boot.der"
+expect "it is said" 'grep -q "$message" "$root/log"'
+enrolled "$akmods" "$other"
+echo "--delete $other" > "$FAKE_MOKUTIL/requests"
+expect_requests "with a deletion asked by another program" universal-blue-key "--import ublue-secure-boot.der"
+expect "it is said too" 'grep -q "$message" "$root/log"'
+enrolled "$ublue"
+echo "--import $other" > "$FAKE_MOKUTIL/requests"
+run universal-blue-key
+expect "nothing to ask for: the request of another program stays" '[[ $(requested) == "--import other.der" ]]'
+
+# An unknown key that cannot be removed: no useless request for the new one.
+enrolled "$other"
+fake pixodrome-nvidia-signed '[[ $1 != check-mok ]]'
+expect_failure "unknown key that has to stay" universal-blue-key ""
+fake pixodrome-nvidia-signed 'exit 0'
+
+# The checks: only the text of mokutil counts. A request that waits is still to do,
+# or nothing could replace a code that is lost.
+answers() {
+    local found
+    fake mokutil "$2"
+    found="$(answer universal-blue-key "$1")"
+    [[ $found == "$3" ]] || fail "$1, $2: expected $3, got $found"
+    ok "$1, $2"
+}
+answers check 'echo "$2 is already enrolled"; exit 1' 0
+answers check 'echo "$2 is already in db"; exit 1' 0
+answers check 'echo "$2 is already in the enrollment request"; exit 1' 1
+answers check 'echo "$2 is not enrolled"' 1
+answers mok_request 'echo "$2 is already in db"; exit 1' 1
+for text in 'echo "$2 is blocked in dbx"; exit 1' 'echo "EFI variables are not supported on this system" >&2; exit 1' 'exit 0'; do
+    answers check "$text" 126
+done
+
+# What only waits for the restart.
+pending() {
+    local found
+    found="$(answer "$2" check_pending)"
+    [[ $found == "$3" ]] || fail "$2, $1: expected $3, got $found"
+    ok "$2, $1"
+}
+for id in secure-boot-mok universal-blue-key; do
+    fake mokutil 'echo "$2 is already in the enrollment request"; exit 1'
+    pending "request recorded" $id 0
+    fake mokutil 'echo "$2 is already enrolled"; exit 1'
+    pending "enrolled, nothing requested" $id 1
+    fake mokutil 'echo "$2 is not enrolled"'
+    pending "request not recorded" $id 1
+done
+fingerprint="$(openssl x509 -inform DER -in "$akmods" -noout -fingerprint -sha1 | sed 's/.*=//; s/.*/\L&/')"
+# The answer about the new key, then the deletions requested.
+removal_pending() {
+    fake mokutil "case \$1 in --test-key) echo \"\$2 $2\" ;; --list-delete) printf '%s\n' '[key 1]' 'SHA1 Fingerprint: $3' ;; esac"
+    pending "$1" akmods-key-removal "$4"
+}
+removal_pending "both requests recorded" "is already in the enrollment request" "$fingerprint" 0
+removal_pending "new key enrolled, deletion recorded" "is already enrolled" "$fingerprint" 0
+removal_pending "new key missing" "is not enrolled" "$fingerprint" 1
+removal_pending "another deletion" "is already enrolled" "2b:b0:10:e2" 1
+mv "$akmods" "$root/kept"
+: > "$akmods"
+removal_pending "unreadable key" "is already enrolled" "$fingerprint" 126
+mv -f "$root/kept" "$akmods"
+real_mokutil
+
+# The removal of the key of akmods, and of no other one.
+removal="akmods-key-removal"
+new="--import ublue-secure-boot.der" old="--delete public_key.der"
+for status in 0 10 11 12; do
+    fake pixodrome-nvidia-signed "exit $status"
+    enrolled "$akmods"
+    expect_requests "signed driver whose check returns $status" $removal "$new $old"
+done
+fake pixodrome-nvidia-signed 'exit 0'
+expect "a code is needed" '[[ $(answer $removal mok_request) == 0 ]]'
+expect "both requests are seen to wait" '[[ $(answer $removal check_pending) == 0 ]]'
+# In one application, after the key that the driver needs: the same code for both.
+enrolled "$akmods"
+run universal-blue-key
+expect_requests "after the request for the new key" $removal "$new $old"
+# In a later one, whose code is new.
+new_code
+expect_requests "requested before, with another code" $removal "$new $old"
+enrolled "$akmods" "$ublue"
+expect_requests "key of Universal Blue already enrolled" $removal "$old"
+enrolled "$other"
+expect_failure "another unknown key" $removal ""
+expect "it says why" 'grep -q "is not enrolled: the unknown key is another one" "$root/log"'
+expect "no code is needed" '[[ $(answer $removal mok_request) == 1 ]]'
+enrolled "$akmods"
+broken --timeout
+expect_requests "countdown that stays" $removal "$new $old"
+enrolled "$akmods"
+broken --import
+expect_failure "new key refused" $removal ""
+enrolled "$akmods"
+broken --delete
+expect_failure "deletion refused" $removal "$new"
+for status in 1 126 127; do
+    fake pixodrome-nvidia-signed "exit $status"
+    enrolled "$akmods"
+    expect_failure "check of the signed driver returns $status" $removal ""
+done
+fake pixodrome-nvidia-signed 'exit 0'
+mv "$akmods" "$root/kept"
+enrolled "$other"
+expect_failure "no key of akmods" $removal ""
+expect "it says why" 'grep -q "was not found on this machine" "$root/log"'

@@ -179,6 +179,9 @@ pub struct Modification {
     /// Succeeds if what the commands asked for is recorded and only waits for the
     /// restart, which `check` cannot confirm before. Same rights as `check`.
     pub check_pending: Option<String>,
+    /// Succeeds, as root and just before the commands, if they will ask the MOK
+    /// screen for something. They then read on their input the code to type there.
+    pub mok_request: Option<String>,
     /// Succeeds if the user has turned off all the extensions of GNOME: this one
     /// is applied, but has no effect as long as that choice stays. Same rights as
     /// `check`.
@@ -524,6 +527,7 @@ fn read_modification(index: usize, table: Table, violations: &mut Vec<Violation>
         user_commands: fields.optional("user_commands"),
         takes_effect,
         check_pending: fields.optional("check_pending"),
+        mok_request: fields.optional("mok_request"),
         check_extensions_off: fields.optional("check_extensions_off"),
     };
     fields.finish();

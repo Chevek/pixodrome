@@ -353,7 +353,7 @@ update_signed() {
         grep -x 'kernel=$old_kernel' /var/lib/pixodrome/nvidia-signed"
     expect "only its packages and the kernel are locked" \
         "[[ \$($names | xargs) == 'bash kernel kernel-core kernel-modules kernel-modules-core kernel-modules-extra kmod-nvidia libnvidia-gone nvidia-driver nvidia-driver-libs' ]]"
-    expect "the key is asked for once" "[[ \$(cat /root/requests) == '--import /usr/share/pixodrome/keys/ublue-secure-boot.der' ]]"
+    expect "the key is asked for once, with the code" "[[ \$(cat /root/import-code) == bcdfgh && ! -s /root/leaks && \$(cat /root/requests) == '--import /usr/share/pixodrome/keys/ublue-secure-boot.der' ]]"
 
     # The request was not confirmed at the restart, then it is.
     inside "rm /root/requests"
@@ -598,12 +598,12 @@ make_package() {
 }
 
 # The files of system/, where the package will put them, and three fake tools. The
-# images are checked and downloaded by the real skopeo, but only once. mokutil
-# answers as version 0.7.2, for the enrolled keys of a directory.
+# images are checked and downloaded by the real skopeo, but only once.
 install_pixodrome() {
     podman exec "$container" mkdir -p /usr/libexec/pixodrome /usr/share/pixodrome /root/enrolled
     podman cp "$here/system/keys" "$container:/usr/share/pixodrome/keys"
     podman cp "$here/system/pixodrome-nvidia-signed" "$container:/usr/libexec/pixodrome/"
+    podman cp "$here/system/pixodrome-mok" "$container:/usr/libexec/pixodrome/"
     # shellcheck disable=SC2016
     inside 'dnf install -y skopeo mokutil grubby
         # In place of the real tools: the checks only look there.
@@ -622,26 +622,10 @@ if [[ ! -e $kept ]]; then
 fi
 ln -s "$kept" "${target#dir:}"
 END
-        cat > /usr/bin/mokutil <<"END"
-#!/usr/bin/bash
-requests=/root/requests; touch "$requests"
-is_enrolled() { local key; for key in /root/enrolled/*; do if cmp -s "$1" "$key"; then return 0; fi; done; return 1; }
-case $1 in
-    --test-key)
-        if is_enrolled "$2"; then echo "$2 is already enrolled"; exit 1
-        elif grep -qxF -- "--import $2" "$requests"; then echo "$2 is already in the enrollment request"; exit 1
-        else echo "$2 is not enrolled"; fi ;;
-    --export) number=0; for key in /root/enrolled/*; do [[ ! -e $key ]] || cp "$key" "MOK-000$((number += 1)).der"; done ;;
-    --import)
-        if grep -qxF -- "$*" "$requests"; then echo "SKIP: $2 is already in the enrollment request"; else echo "$*" >> "$requests"; fi ;;
-    --delete) if is_enrolled "$2"; then echo "$*" >> "$requests"; else echo "SKIP: $2 is not in MokList"; fi ;;
-    --timeout) echo "$2" > /root/timeout ;;
-    *) exit 1 ;;
-esac
-END
         # The container has no boot entry.
         printf "#!/usr/bin/bash\necho \"\$*\" > /root/default-kernel\n" > /usr/bin/grubby
-        chmod +x /usr/bin/{skopeo,mokutil,grubby}' || fail "Pixodrome cannot be installed"
+        chmod +x /usr/bin/{skopeo,grubby}' || fail "Pixodrome cannot be installed"
+    podman cp "$here/tests/fake-mokutil" "$container:/usr/bin/mokutil"
 }
 
 # UEFI, with Secure Boot (1) or without it (0), and no enrolled key.
@@ -687,8 +671,9 @@ use_installed_kernel() {
         install -m 755 /tmp/modinfo /usr/local/bin/modinfo' "$@" || fail "the kernel cannot be installed"
 }
 
-# Runs a script as root in the container, as the commands of the catalogue.
-inside() { podman exec --env TARGET_USER=root "$container" bash -e -c "$1" bash "${@:2}" >> "$work/log" 2>&1; }
+# Runs a script as root in the container, as the commands of the catalogue: with a
+# code for the MOK screen on the input.
+inside() { podman exec --interactive --env TARGET_USER=root "$container" bash -e -c "$1" bash "${@:2}" >> "$work/log" 2>&1 <<< bcdfgh; }
 
 # The same for the commands of the catalogue: the identifier that declares what may be
 # removed, then the commands.

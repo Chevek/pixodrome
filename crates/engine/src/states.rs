@@ -134,6 +134,16 @@ impl Modification {
         Some(interpret(run(script, LIMIT), false))
     }
 
+    /// Whether its commands need the code of the MOK screen. Without an answer,
+    /// they do: a useless code is better than a request that cannot be made.
+    pub fn needs_mok_code(&self, run: &RunCheck) -> bool {
+        let answer = |script: &String| interpret(run(script, LIMIT), false);
+        self.mok_request
+            .as_ref()
+            .map(answer)
+            .is_some_and(|state| state != State::ToDo)
+    }
+
     /// Whether the user has turned off all the extensions of GNOME, this one
     /// included. False without an answer: `verify` has said that it is applied.
     pub fn extensions_are_off(&self, run: &RunCheck) -> bool {

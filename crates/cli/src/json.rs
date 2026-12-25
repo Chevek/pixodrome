@@ -292,6 +292,7 @@ fn modification(modification: &Modification, reason: Value, state: Value, to_run
         check_needs_root: _,
         check_reports_updates: _,
         check_pending: _,
+        mok_request: _,
         check_extensions_off: _,
     } = modification;
     json!({

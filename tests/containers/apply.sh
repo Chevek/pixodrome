@@ -119,6 +119,24 @@ chmod +x /root/akmods
 /root/akmods &
 '''
 
+# As in the real catalogue, with a fake mokutil.
+[[modification]]
+id = "key"
+mode = "optional"
+default = false
+title = "Key"
+windows = "None"
+summary = "Asks to trust a key."
+check = "mokutil --test-key /usr/share/pixodrome/keys/ublue-secure-boot.der | grep -q 'already enrolled'"
+check_needs_root = true
+takes_effect = "restart"
+check_pending = "mokutil --test-key /usr/share/pixodrome/keys/ublue-secure-boot.der | grep -q 'already in the enrollment request'"
+mok_request = "! mokutil --test-key /usr/share/pixodrome/keys/ublue-secure-boot.der | grep -q 'already enrolled'"
+commands = '''
+read -r code || true # given by Pixodrome
+printf '%s\n' "$code" | /usr/libexec/pixodrome/pixodrome-mok --enroll /usr/share/pixodrome/keys/ublue-secure-boot.der
+'''
+
 [[modification]]
 id = "broken"
 mode = "optional"
@@ -459,6 +477,30 @@ END
     apply 0 --add request --yes
     answer=""
     expect "the restart that the user accepts" '[[ $(< /tmp/restarts) == reboot ]]'
+
+    # The code of the MOK screen, twice: the second one replaces the first.
+    podman cp "$here/tests/fake-mokutil" "$container:/usr/bin/mokutil"
+    inside "mkdir /root/enrolled; touch /root/codes" || fail "the firmware cannot be simulated"
+    for answer in $'n\ny' $'y\ny'; do
+        apply 0 --add key --yes
+        shown "- Key (key): requested, not active yet"
+        mok_code="$(sed -n 's/.*or take a photo of it: //p' "$work/output")"
+        [[ $mok_code =~ ^[bcdefghjklnoprstuvx]{6}$ ]] || fail "no code is shown"
+        [[ $(grep -c "$mok_code" "$work/output") -ge 2 ]] || fail "the code is not shown again"
+        shown "Have you written down or photographed this code? [y/N]"
+        # On the input: grep would find itself in the list of the processes.
+        podman exec --interactive "$container" bash -euo pipefail -c '
+            read -r code
+            [[ $(< /root/import-code) == "$code" && $(wc -l < /root/requests) == 1 ]]
+            echo "$code" >> /root/codes
+            if grep -rF -f <(cat /root/codes) /var/log /home/alice/.local /run/log; then exit 1; fi
+            [[ -e /root/leaks && ! -s /root/leaks ]]' <<< "$mok_code" >> "$work/log" 2>&1 ||
+            fail "the code is not the one of the request, or it is written somewhere"
+    done
+    answer=""
+    ok "mokutil has the code that is shown, which no log and no process has"
+    expect "each application has its code, and the restart waits until it is noted" '
+        [[ $(sort -u /root/codes | wc -l) == 2 && $(xargs < /tmp/restarts) == "reboot reboot" ]]'
 
     apply 8 --add crash --yes
     shown "The administrator program ended without a report"

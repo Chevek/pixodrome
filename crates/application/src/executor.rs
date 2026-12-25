@@ -12,7 +12,7 @@ use pixodrome_engine::{CommandOutput, System};
 
 use crate::check;
 use crate::transaction::Record;
-use crate::{LogFile, User};
+use crate::{LogFile, Secret, User};
 
 /// What only root can do. Apart from [`pixodrome_engine::Machine`], which only
 /// reads: computing a plan cannot change anything. The application has its own
@@ -56,6 +56,10 @@ pub struct Commands<'a> {
     pub user: &'a User,
     /// The packages that DNF may remove: any other removal is blocked.
     pub removes: &'a [String],
+    /// The code of the MOK screen, alone on their input, which is empty without
+    /// it. Never in an argument nor in the environment: other users can read the
+    /// former in the list of the processes.
+    pub mok_code: Option<&'a Secret>,
 }
 
 /// What commands let know while they run.
@@ -165,6 +169,15 @@ impl Executor for RootSystem {
         let mut earlier = self.earlier.lock().unwrap_or_else(PoisonError::into_inner);
         // A single pipe keeps the errors in their place among the other lines.
         let (reader, writer) = io::pipe()?;
+        let input = match commands.mok_code {
+            None => Stdio::null(),
+            Some(code) => {
+                let (input, mut writer) = io::pipe()?;
+                // A pipe keeps much more than that until someone reads it.
+                writeln!(writer, "{}", code.reveal())?;
+                input.into()
+            }
+        };
         let child = Command::new("/usr/bin/bash")
             .args(["-p", "-e", "-c", commands.script])
             .env_clear()
@@ -176,7 +189,7 @@ impl Executor for RootSystem {
             .env("TARGET_USER", &commands.user.name)
             .env(check::VARIABLE, &control)
             .current_dir("/")
-            .stdin(Stdio::null())
+            .stdin(input)
             .stdout(writer.try_clone()?)
             .stderr(writer)
             .spawn()?;

@@ -109,7 +109,8 @@ Ajouté le même jour, sur les deux versions :
 
 - la recherche des mises à jour système répond pour un utilisateur ordinaire (`dnf -q -y check-upgrade`) ;
 - une demande que seul le redémarrage applique est annoncée comme telle, et un processus `akmods` factice resté en arrière-plan finit avant le bilan ;
-- le redémarrage n'est demandé à `systemctl`, remplacé par un faux, qu'après une réponse.
+- le redémarrage n'est demandé à `systemctl`, remplacé par un faux, qu'après une réponse ;
+- le code MOK, avec un faux `mokutil` : voir « Le code tiré par Pixodrome » dans `secure-boot-eac.md`.
 
 L'attente de la compilation est aussi essayée le même jour avec un vrai systemd en conteneur (44 et 45) et un faux service `akmods@` : elle voit la tâche dès sa mise en file, attend sa fin et reconnaît un échec. `akmods` 0.6.2 lance ce service sans attendre à chaque nouveau noyau. Non essayé : une vraie compilation, un vrai redémarrage.
 

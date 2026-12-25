@@ -60,6 +60,7 @@ impl<'a> Control<'a> {
             script: PROOF,
             user: self.user,
             removes: &[],
+            mok_code: None,
         };
         let (mut lines, mut refusals) = (Vec::new(), Vec::new());
         let result = self
