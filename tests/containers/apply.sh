@@ -307,7 +307,7 @@ if child == 0:
     os.setuid(1000)
     os.environ.update(XDG_CURRENT_DESKTOP="GNOME", HOME="/home/alice", USER="alice")
     os.execvp("pixodrome-cli", ["pixodrome-cli", "apply", "--yes"])
-output, asked = b"", 0
+output, asked, refused = b"", 0, False
 while True:
     try:
         output += os.read(terminal, 4096)
@@ -316,6 +316,10 @@ while True:
     if output.count(b"Password:") > asked:
         asked += 1
         os.write(terminal, b"the-password\n")
+    # The request of an earlier application still waits for a restart.
+    if not refused and b"Your answer [y/N]:" in output:
+        refused = True
+        os.write(terminal, b"n\n")
 print(output.decode())
 code = os.waitstatus_to_exitcode(os.waitpid(child, 0)[1])
 assert (code, asked) == (0, 1), (code, asked)
