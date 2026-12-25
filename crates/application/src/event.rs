@@ -1,5 +1,8 @@
 use pixodrome_engine::UndeterminedReason;
 use serde::{Deserialize, Serialize};
+use serde_json::json;
+
+use crate::Secret;
 
 /// To increase when an interface that reads the events would no longer
 /// understand them. A new event, code or field does not increase it.
@@ -35,11 +38,33 @@ pub enum Event {
         id: String,
         outcome: Outcome,
     },
+    /// The code that the user will have to type on the MOK screen. For the
+    /// interface only: writing it anywhere else is an error, see
+    /// [`Event::to_interface`].
+    #[serde(skip_serializing)]
+    MokCode {
+        code: Secret,
+    },
+    /// A log cannot be written any more, and lacks what follows. The application
+    /// goes on.
+    LogIncomplete,
     /// Always the last one.
     Report(Report),
     /// An event of a newer helper: to ignore.
     #[serde(other)]
     Unknown,
+}
+
+impl Event {
+    /// The JSON object that the interface receives, the only one with the secrets.
+    pub(crate) fn to_interface(&self) -> serde_json::Result<Vec<u8>> {
+        match self {
+            Self::MokCode { code } => {
+                serde_json::to_vec(&json!({ "event": "mok-code", "code": code.reveal() }))
+            }
+            event => serde_json::to_vec(event),
+        }
+    }
 }
 
 /// Why the helper refuses a list.
@@ -51,6 +76,8 @@ pub enum RefusalReason {
     /// The installed catalogue cannot be read, or is invalid.
     InvalidCatalogue,
     EmptyList,
+    /// The log of this application cannot be created.
+    LogNotWritable,
     /// The catalogue has no such modification, and no such leftover with its own
     /// commands.
     Unknown {
