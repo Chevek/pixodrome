@@ -1,3 +1,15 @@
 # L'assistant root ne reçoit que des identifiants
 
 Les commandes s'exécutent en root, alors que l'interface tourne avec les droits de l'utilisateur. L'interface transmet donc à un petit programme lancé par polkit de simples identifiants de modification ; il lit les commandes dans le `modifications.toml` installé, qui appartient à root. Une interface compromise ne peut ainsi pas faire exécuter une commande arbitraire.
+
+Un identifiant valide ne suffit pas : l'assistant refait les détections et refuse une liste incohérente, c'est-à-dire une modification qui ne convient pas à la machine, une incompatibilité, un prérequis absent ou un mauvais ordre. Sinon, une interface compromise ou boguée pourrait installer le mauvais pilote.
+
+`pkexec` le lance pour une seule application, donc avec un seul mot de passe. Il envoie sa progression en JSON, une ligne par événement.
+
+Il tire lui-même le mot de passe MOK et l'envoie à l'interface, qui l'affiche : il ne reçoit ainsi toujours que des identifiants. Ce mot de passe n'est jamais écrit dans le journal.
+
+## Considered Options
+
+- **Service D-Bus système** : survivrait mieux à un plantage de l'interface, mais bien plus lourd.
+- **Vérifier seulement que les identifiants existent** : laisserait passer un choix dangereux pour cette machine.
+- **Mot de passe MOK tiré par l'interface** : l'assistant recevrait autre chose que des identifiants.

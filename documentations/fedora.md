@@ -122,6 +122,29 @@ Simulé seulement, avec `dnf --assumeno`, le même jour :
 - `dnf install lact` échoue si `lact-libadwaita` est présent.
 - `dnf remove intel-media-driver` et `dnf remove libva-intel-driver` ne retirent que le paquet nommé. `intel-media-driver` cohabite avec `libva-intel-media-driver` : le premier est dans `dri-nonfree`, le second dans `dri`.
 
+## Bloquer ou rejouer une transaction DNF
+
+Constaté le 25 décembre 2026 en conteneur, sur Fedora 45 (DNF 5.4.10). Fedora 44 n'est pas essayée.
+
+- Le greffon `libdnf5-plugin-actions` peut bloquer une transaction calculée : avec une action `goal_resolved` et `raise_error=1` dont la commande écrit `error=…`, `dnf install tree` s'arrête et rien n'est installé. Reste à essayer : lui faire lire la liste des paquets de la transaction.
+- `--store=DOSSIER` (`install`, `remove`, `do`) télécharge les paquets et écrit la transaction dans `transaction.json` (paquet, action, dépôt), sans rien installer. S'il n'y a rien à faire, le dossier n'est pas créé.
+- `dnf replay` l'exécute, mais avertit : « skipped OpenPGP checks for 1 package ». D'où le choix du greffon (ADR 0007).
+
+## Activer une extension GNOME
+
+Constaté le 25 décembre 2026 en conteneur, avec l'extension Caffeine installée pendant que GNOME Shell tourne sans écran : Fedora 44 (GNOME Shell 50.6) et Fedora 45 (51.2), même résultat. Non essayé dans une vraie session.
+
+| Étape | Résultat |
+|---|---|
+| Juste après l'installation | GNOME Shell ne connaît pas l'extension |
+| Méthode D-Bus `EnableExtension`, celle de `gnome-extensions enable` | Répond `false`, et le réglage ne change pas |
+| Ajout direct au réglage `enabled-extensions` de `org.gnome.shell` | Accepté, sans effet dans cette session |
+| Session suivante | Extension active |
+
+- GNOME Shell ne cherche les extensions du système qu'à son démarrage (lu dans `extensionSystem.js`, branches `gnome-50` et `gnome-51`).
+- `gnome-extensions enable` n'écrit lui-même le réglage que si GNOME Shell ne répond pas. Les `user_commands` actuelles du catalogue échoueraient donc juste après l'installation.
+- L'ajout doit garder la liste de l'utilisateur, et retirer l'extension de `disabled-extensions` si elle y est, comme le fait GNOME Shell.
+
 ## Paquets installés depuis RPM Fusion
 
 Constaté le 24 décembre 2026 sur de vrais paquets, en conteneur, sur Fedora 44 (rpm 6.0.2) et Fedora 45 (rpm 6.1.0) :
@@ -179,7 +202,8 @@ Puis mettre à jour le tableau ci-dessus. Si les séries de NVIDIA changent, le 
 ## À tester
 
 - Installateur des polices Microsoft.
-- Activation d'une extension GNOME juste après son installation : échec signalé par l'ancien script.
+- Activation d'une extension GNOME par le réglage `enabled-extensions`, dans une vraie session.
+- Blocage d'une transaction par le greffon `actions` sur Fedora 44, et lecture de ses paquets.
 - `dnf config-manager setopt` pour `max_parallel_downloads` et `countme`, dont dépend `check` : documenté dans `/etc/dnf/dnf.conf` (page de manuel de DNF 5.4.10), jamais exécuté.
 - `mokutil --import` sans terminal.
 

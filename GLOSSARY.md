@@ -95,3 +95,15 @@ _Avoid_: test, contrôle, scan
 **Reste**:
 Élément déjà présent sur la machine, que le catalogue n'installerait pas sous cette forme, comme un paquet d'une autre source. Pixodrome le remplace, le retire ou le laisse en place, et le dit toujours. Son origine n'est pas affirmée : il vient de l'ancien script, de l'utilisateur ou d'ailleurs.
 _Avoid_: résidu, vestige, paquet obsolète
+
+**Application**:
+Exécution, en une fois, des modifications retenues qui sont à faire. Le programme, lui, s'appelle Pixodrome.
+_Avoid_: installation, exécution du script
+
+**Bilan**:
+Ce que l'application a fait de chaque modification : appliquée, déjà faite, en échec, sautée ou non commencée.
+_Avoid_: rapport, résultat
+
+**Retrait prévu**:
+Paquet qu'une modification déclare pouvoir retirer. Tout autre retrait bloque la transaction.
+_Avoid_: suppression autorisée, exception
