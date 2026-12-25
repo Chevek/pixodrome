@@ -36,6 +36,14 @@ _Avoid_: sélectionnée, activée
 Se dit d'une modification absente du plan, avec toutes les raisons de son absence. Écarter une modification appliquée ne l'annule pas.
 _Avoid_: exclue, ignorée, désactivée
 
+**Mise de côté**:
+Se dit d'une modification écartée pour une seule raison : elle est la clé personnelle, ou en dépend, et cette clé attend le Setup Mode. Le plan explique l'étape, et la retient de nouveau ensuite.
+_Avoid_: reportée, bloquée, en échec
+
+**Setup Mode**:
+État du firmware qui accepte de nouvelles clés Secure Boot, nécessaire pour enrôler la clé personnelle. Secure Boot est alors inactif, à réactiver ensuite.
+_Avoid_: mode configuration, mode installation
+
 **Présélectionnée**:
 Se dit d'une modification optionnelle retenue sans que l'utilisateur l'ait demandée : cochée au départ, ou première possible de son groupe de choix exclusifs. Elle s'efface devant un choix explicite incompatible.
 _Avoid_: par défaut, recommandée

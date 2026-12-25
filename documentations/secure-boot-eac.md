@@ -28,6 +28,7 @@ Vérifié le 24/12/2026 sur Fedora 45 (noyau 7.3.9-300.fc45, AMD, UEFI, Secure B
 |---|---|
 | UEFI | `/sys/firmware/efi` |
 | Secure Boot | `SecureBoot`, `SetupMode` et `MokSBStateRT` dans `/sys/firmware/efi/efivars`, avec la même règle que le noyau (`efi_get_secureboot`) |
+| Setup Mode | `SetupMode`, même dossier : 1 pour oui. Sans cette variable, non si `SecureBoot` manque aussi (firmware sans Secure Boot), sinon indéterminé |
 | Clés MOK | `MokListRT`, `MokListRT1`… dans le même dossier ; la copie de `/sys/firmware/efi/mok-variables` n'est lisible que par root |
 | TPM 2.0 | `/sys/class/tpm/tpm*/tpm_version_major` |
 | IOMMU | `/sys/class/iommu`, sinon la table `DMAR` dans `/sys/firmware/acpi/tables` (son nom suffit) |
@@ -49,9 +50,20 @@ SHA-256 du certificat DER, comparées par le moteur :
 
 Shim ajoute lui-même la clé de Fedora à `MokListRT` : elle y figure même si l'utilisateur n'a rien enrôlé.
 
+## Enrôler la clé personnelle en Setup Mode
+
+**Non essayé sur un vrai firmware**, ni en machine virtuelle : aucune clé n'a été enrôlée. Les plans ci-dessous sont testés sur machine simulée (25/12/2026). Le même jour, sur un vrai PC en Setup Mode (Fedora 45), la détection a répondu oui sans root et le plan nº 2 s'est affiché, sans rien exécuter.
+
+`sbctl enroll-keys` exige le Setup Mode, et le noyau considère alors Secure Boot comme inactif. Le plan suit donc deux passages :
+
+1. Secure Boot actif, hors Setup Mode, clé absente : la clé et ce qui en dépend et reste à faire (noyau CachyOS, signature, réglages) sont mis de côté, le reste est appliqué. Le plan explique l'étape : garder ses clés de récupération BitLocker et LUKS, redémarrer dans les réglages du firmware (`systemctl reboot --firmware-setup`), y choisir le Setup Mode ou effacer les clés, puis relancer Pixodrome. Le nom de ce réglage varie selon les fabricants.
+2. En Setup Mode : la clé, le noyau et sa signature sont retenus comme avec Secure Boot actif, et le plan rappelle de le réactiver. Ne pas restaurer alors les clés d'usine, ce qui effacerait la clé personnelle. À l'inverse, si le plan n'enrôle pas de clé, il faut les restaurer pour réactiver Secure Boot.
+
+Une clé déjà dans la base « db » ne redemande pas le Setup Mode. Si sa vérification ne répond pas, elle est mise de côté : ses commandes échoueraient hors Setup Mode. Si le Setup Mode est indéterminé, ce qui en dépend est écarté, sans rien deviner. Pixodrome ne désactive jamais Secure Boot.
+
 ## Correctif des modules signés (ticket 101)
 
-Le noyau CachyOS du COPR refuse un module signé par une clé de la base « db », ce que Fedora accepte grâce à un correctif maison. Deux utilisateurs ont confirmé que ce correctif règle le problème (19 et 20/12/2026). Il n'est pas encore dans le COPR officiel : CachyOS avec NVIDIA et Secure Boot reste donc exclu du catalogue. Quand il arrive, retirer `when_none = ["secure-boot"]` de `kernel-cachyos-gcc` et `nvidia-with-secure-boot` de `kernel-cachyos-lts`, et ajouter ces noyaux à `kernel-cachyos-signing`.
+Le noyau CachyOS du COPR refuse un module signé par une clé de la base « db », ce que Fedora accepte grâce à un correctif maison. Deux utilisateurs ont confirmé que ce correctif règle le problème (19 et 20/12/2026). Il n'est pas encore dans le COPR officiel : CachyOS avec NVIDIA et Secure Boot reste donc exclu du catalogue. Quand il arrive, retirer `when_none = ["secure-boot", "setup-mode"]` de `kernel-cachyos-gcc` et `nvidia-with-secure-boot` de `kernel-cachyos-lts`, et ajouter ces noyaux à `kernel-cachyos-signing`.
 
 ## NVIDIA et EAC v2
 

@@ -10,7 +10,7 @@ use pixodrome_engine::{Choices, State, UndeterminedReason, analyse, compute_plan
 /// An automatic modification: its identifier and the fields that matter.
 fn modification(id: &str, fields: &str) -> String {
     format!(
-        "[[modification]]\nid = \"{id}\"\nmode = \"auto\"\ntitle = \"\"\nwindows = \"\"\ncommands = \"\"\n{fields}\n"
+        "[[modification]]\nid = \"{id}\"\nmode = \"auto\"\ntitle = \"\"\nwindows = \"\"\nsummary = \"\"\ncommands = \"\"\n{fields}\n"
     )
 }
 

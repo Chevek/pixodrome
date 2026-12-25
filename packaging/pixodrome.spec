@@ -1,0 +1,65 @@
+# Local package, built by packaging/build-rpm.sh. The build downloads the crates of
+# Cargo.lock, which cargo checks against their checksums.
+#
+# To add a file: one line in %%install, and one in %%files if it is outside the
+# directories already listed there. rpmbuild refuses a file that %%files forgets.
+
+# The binary is stripped, and no separate debugging package is made.
+%global debug_package %{nil}
+# There is no changelog to take a date from.
+%global source_date_epoch_from_changelog 0
+
+Name:           pixodrome
+Version:        0.1.0
+Release:        %{?snapshot}%{!?snapshot:1}
+Summary:        Prepares Fedora for gaming, multimedia and content creation
+
+# Pixodrome itself, then the crates linked into the program.
+License:        AGPL-3.0-or-later AND MIT AND (MIT OR Apache-2.0) AND (Unlicense OR MIT) AND (Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT)
+URL:            https://github.com/Chevek/pixodrome
+Source0:        pixodrome.tar.gz
+
+ExclusiveArch:  x86_64
+BuildRequires:  cargo
+BuildRequires:  gcc
+# Controls the DNF transactions (docs/adr/0007).
+Requires:       libdnf5-plugin-actions
+
+%description
+Pixodrome analyses the computer, then shows the modifications that prepare Fedora
+for gaming, multimedia and content creation, with their exact commands.
+
+%prep
+%autosetup -n pixodrome
+grep -qx 'version = "%{version}"' Cargo.toml
+
+%build
+export CARGO_HOME="$PWD/.cargo-home"
+cargo build --locked --release --package pixodrome-cli
+
+# The licences of the crates ask for their text to come with the program.
+cargo tree --locked --package pixodrome-cli --edges normal --prefix none --format '{p}' |
+    grep -v '^pixodrome-' | cut -d ' ' -f 1,2 | sort -u |
+    while read -r name version; do
+        crate="$name-${version#v}"
+        mkdir -p "dependencies/$crate"
+        find .cargo-home/registry/src/*/"$crate" -maxdepth 1 -type f \
+            \( -iname 'licen[cs]e*' -o -iname 'copying*' -o -iname 'unlicense*' -o -iname 'notice*' \) \
+            -exec install -p -m 644 -t "dependencies/$crate" {} +
+        # Fails if there is none.
+        rmdir "dependencies/$crate" 2> /dev/null && { echo "no licence text in $crate" >&2; exit 1; }
+        :
+    done
+
+%install
+install -D -p -m 755 -t %{buildroot}%{_bindir} target/release/pixodrome-cli
+install -D -p -m 644 -t %{buildroot}%{_datadir}/pixodrome modifications.toml
+install -D -p -m 644 -t %{buildroot}%{_datadir}/pixodrome/keys system/keys/*
+# Every script of system/, without its directories.
+find system -maxdepth 1 -type f -exec install -D -p -m 755 -t %{buildroot}%{_libexecdir}/pixodrome {} +
+
+%files
+%license LICENSE CREDITS dependencies
+%{_bindir}/pixodrome-cli
+%{_datadir}/pixodrome/
+%{_libexecdir}/pixodrome/

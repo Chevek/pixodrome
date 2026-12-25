@@ -49,14 +49,16 @@ pub(crate) fn detect(machine: &dyn Machine, detections: &mut Detections) {
 }
 
 /// Undetermined as soon as one of the answers it depends on is. A card without
-/// a driver in the catalogue does not count.
+/// a driver in the catalogue does not count. The Setup Mode counts as Secure
+/// Boot, which is to be turned back on.
 pub(crate) fn deduce_nvidia_with_secure_boot(detections: &mut Detections) {
     let current = detections.get(Detection::GpuNvidiaCurrent);
     let series_580 = detections.get(Detection::GpuNvidia580xx);
-    let secure_boot = detections.get(Detection::SecureBoot);
-    let answer = if [current, series_580, secure_boot].contains(&Answer::Undetermined) {
+    let secure_boot = [Detection::SecureBoot, Detection::SetupMode].map(|d| detections.get(d));
+    let undetermined = secure_boot.contains(&Answer::Undetermined);
+    let answer = if undetermined || [current, series_580].contains(&Answer::Undetermined) {
         Answer::Undetermined
-    } else if [current, series_580].contains(&Answer::Yes) && secure_boot == Answer::Yes {
+    } else if [current, series_580].contains(&Answer::Yes) && secure_boot.contains(&Answer::Yes) {
         Answer::Yes
     } else {
         Answer::No
