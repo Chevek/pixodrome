@@ -123,3 +123,22 @@ Dans le conteneur, `runuser` joue le gestionnaire de connexion. Une session ouve
 Un disque plein pour les journaux est simulé seulement.
 
 Non essayé : la fenêtre de mot de passe de GNOME et de KDE, SELinux (il pourrait aussi gêner la lecture du bureau), une vraie session, et toute commande du vrai catalogue par `apply`.
+
+### Arrêt en cours d'application
+
+Vérifié le 25/12/2026 dans des conteneurs Fedora 44 (systemd 259.10) et 45 (systemd 262.2), où systemd, logind et polkit fonctionnent vraiment (`tests/containers/stop.sh`). Pendant qu'une modification installe un paquet avec DNF :
+
+- Ctrl+C, terminal fermé, interface tuée par SIGKILL ou session de bureau terminée : la modification se finit, la suivante ne démarre pas ;
+- une seconde application est refusée ;
+- logind refuse la veille à root et l'extinction à l'utilisateur ; `systemctl poweroff --check-inhibitors=yes` la refuse aussi à root. Le blocage disparaît avec l'assistant, même tué ;
+- si le blocage est refusé (`systemd-inhibit` remplacé par un échec), l'application avertit et continue. Sans logind du tout, la liste est refusée avant toute commande, car le bureau reste inconnu.
+
+Ce que ces essais ont appris :
+
+- fermer un terminal n'envoie pas toujours de signal à la commande : sous `su` ou `runuser`, elle continue. `pixodrome-cli` surveille donc aussi la fermeture du terminal ;
+- Ctrl+C pendant la question de `pkexec` laisse le terminal sans affichage de la frappe : `pixodrome-cli` le rétablit ;
+- lancé depuis une application du bureau, `pkexec` place l'assistant dans une session à part : la fin de la session de bureau ne le tue pas. Lancé depuis une session de connexion (console, SSH), il y reste, et `loginctl terminate-user` le tue avec DNF (constaté sur Fedora 45 seulement).
+
+`handle-lid-switch` est bloqué avec la veille, car logind ignore par défaut le blocage de la veille quand on ferme l'écran (`man logind.conf`, non essayé).
+
+Non essayé : une vraie mise en veille ou extinction, la fermeture d'un écran, et ce que GNOME et KDE affichent alors.

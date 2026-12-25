@@ -23,6 +23,12 @@ pub enum Event {
         format: u32,
         steps: Vec<String>,
     },
+    /// The computer may go to sleep or shut down in the middle of the application,
+    /// which goes on: the user must see to it.
+    SleepNotBlocked {
+        /// The untranslated message of the system.
+        detail: String,
+    },
     StepStarted {
         id: String,
         /// Counted from 1.
@@ -38,6 +44,9 @@ pub enum Event {
         id: String,
         outcome: Outcome,
     },
+    /// The interface asked to stop, or is gone. The step in progress ends, if there
+    /// is one, and no other starts.
+    StopRequested,
     /// Every step has ended, but a driver is still being built in the background:
     /// the report comes after it.
     WaitingForBuild,
@@ -79,6 +88,10 @@ pub enum RefusalReason {
     NoSessionUser,
     /// The installed catalogue cannot be read, or is invalid.
     InvalidCatalogue,
+    /// Another application is in progress on this machine.
+    AlreadyRunning,
+    /// Whether another application is in progress cannot be known.
+    LockUnavailable,
     /// Not a supported Fedora, or it cannot be identified.
     UnsupportedMachine,
     /// The display manager named no supported desktop for the session of the user.
@@ -148,7 +161,7 @@ pub enum Outcome {
     },
     /// Not run, because it needs what these failures left undone.
     Skipped { failed: Vec<String> },
-    /// The application ended before it.
+    /// The application ended before it, after a request to stop or a failure.
     NotStarted,
 }
 

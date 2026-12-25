@@ -6,7 +6,7 @@ use crate::mok::MokCode;
 use crate::rules::outcome_without_running;
 use crate::{
     Commands, Event, Executor, FORMAT, FailureReason, Outcome, Report, Secret, Step, StepReport,
-    User, background,
+    StopRequest, User, background,
 };
 
 /// Enough for an error of DNF with its explanations.
@@ -14,18 +14,25 @@ const LAST_MESSAGES: usize = 10;
 
 /// Runs the commands of each step in this order, checks each one, and tells the
 /// listener everything as it happens. A failure only stops what depends on it,
-/// unless it is essential. `machine` reads with the rights of root.
+/// unless it is essential. After a request to stop, no other step starts.
+/// `machine` reads with the rights of root.
 pub fn apply(
     steps: &[Step],
     catalogue: &Catalogue,
     user: &User,
     machine: &dyn Machine,
     executor: &dyn Executor,
+    stop: &StopRequest,
     listener: &mut dyn FnMut(&Event),
 ) -> Report {
     listener(&Event::Started {
         format: FORMAT,
         steps: steps.iter().map(|step| step.id().to_owned()).collect(),
+    });
+    // Until the report is sent.
+    let _awake = executor.keep_awake().inspect_err(|error| {
+        let detail = error.to_string();
+        listener(&Event::SleepNotBlocked { detail });
     });
     // For the modifications of the catalogue that are not in the list.
     let is_applied = |id: &str| {
@@ -38,12 +45,22 @@ pub fn apply(
     let mut mok_code = MokCode::default();
     for (index, step) in steps.iter().enumerate() {
         let id = step.id().to_owned();
-        let outcome = outcome_without_running(steps, &reports, &is_applied).unwrap_or_else(|| {
-            listener(&Event::StepStarted {
-                id: id.clone(),
-                position: index + 1,
-                total: steps.len(),
+        let known = if stop.is_received() {
+            Some(Outcome::NotStarted)
+        } else {
+            outcome_without_running(steps, &reports, &is_applied)
+        };
+        let outcome = known.unwrap_or_else(|| {
+            let starts = stop.start_unless_received(|| {
+                listener(&Event::StepStarted {
+                    id: id.clone(),
+                    position: index + 1,
+                    total: steps.len(),
+                });
             });
+            if !starts {
+                return Outcome::NotStarted;
+            }
             let outcome = run(step, user, machine, executor, &mut mok_code, listener);
             listener(&Event::StepFinished {
                 id: id.clone(),

@@ -8,7 +8,7 @@ use std::process::{Command, Stdio};
 
 use pixodrome_engine::Machine;
 
-use crate::{Event, Log, LogFile, RefusalReason, Report};
+use crate::{Event, Log, LogFile, RefusalReason, Report, Stop};
 
 /// Where the package installs the helper. The polkit action names it too.
 const HELPER: &str = "/usr/libexec/pixodrome/pixodrome-helper";
@@ -21,23 +21,33 @@ pub trait Helper {
 }
 
 /// The installed helper, through `pkexec`, which asks for the password.
-pub struct Pkexec;
+#[derive(Default)]
+pub struct Pkexec {
+    /// Stops the application. Keep a clone of it.
+    pub stop: Stop,
+}
 
 impl Helper for Pkexec {
     fn run(&self, ids: &[String], on_line: &mut dyn FnMut(&str)) -> io::Result<Option<i32>> {
         let mut child = Command::new("/usr/bin/pkexec")
             .arg(HELPER)
             .args(ids)
-            // Stays open until the end: closing it will ask the helper to stop.
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()?;
-        if let Some(output) = child.stdout.take() {
-            for line in BufReader::new(output).split(b'\n') {
-                on_line(&String::from_utf8_lossy(&line?));
-            }
+        if let Some(input) = child.stdin.take() {
+            self.stop.keep_open(input);
         }
-        Ok(child.wait()?.code())
+        let read = child.stdout.take().map_or(Ok(()), |output| {
+            BufReader::new(output).split(b'\n').try_for_each(|line| {
+                on_line(&String::from_utf8_lossy(&line?));
+                Ok(())
+            })
+        });
+        // Also asks a helper that can no longer be read to stop.
+        self.stop.forget();
+        let status = child.wait()?;
+        read.map(|()| status.code())
     }
 }
 
@@ -106,7 +116,8 @@ pub enum Ending {
     Finished(Report),
     /// The helper refused the whole list: no command was run.
     Refused(Vec<RefusalReason>),
-    /// The user closed the password dialog: no command was run.
+    /// The user closed the password dialog, or pressed Ctrl+C at the question of
+    /// `pkexec` in a terminal: no command was run.
     Dismissed,
     /// `pkexec` did not start the helper, and says why on the error output: the
     /// password was wrong, or it met an error. No command was run.
@@ -146,7 +157,7 @@ pub fn apply(
     let ending = match (ending, result) {
         (Some(ending), _) => ending,
         // The codes of pkexec itself: the helper never uses them.
-        (None, Ok(Some(126))) if silent => Ending::Dismissed,
+        (None, Ok(Some(126) | None)) if silent => Ending::Dismissed,
         (None, Ok(Some(127))) if silent => Ending::NotAuthorised,
         (None, Err(error)) if silent => Ending::NotLaunched(error),
         (None, _) => Ending::Interrupted,
