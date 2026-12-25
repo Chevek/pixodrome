@@ -704,6 +704,12 @@ fn an_effect_waits_for_a_restart_or_a_new_session() {
             [of("key", Rule::CheckPendingWithoutRestart)]
         );
     }
+    let off = "check_extensions_off = \"\"";
+    assert_eq!(loaded(&format!("user_commands = \"\"\n{off}")), []);
+    assert_eq!(
+        loaded(off),
+        [of("key", Rule::CheckExtensionsOffWithoutUserCommands)]
+    );
     let source = catalogue(&[("key", "auto", "takes_effect = \"later\"")]);
     assert_eq!(
         load_catalogue(&source).unwrap_err().to_string(),

@@ -9,8 +9,8 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
 use fake_machine::FakeMachine;
@@ -18,9 +18,10 @@ use pixodrome_application::background::{BUILD_FAILED, BUILDING, BUILDING_ENDS};
 use pixodrome_application::session::{Helper, Restart, Restarter};
 use pixodrome_application::transaction::{Change, Kernels, PlannedPackage, Record};
 use pixodrome_application::{
-    CHECK_UPDATES, Commands, Executor, HISTORY, LogFile, Output, PROOF, User, helper,
+    CHECK_UPDATES, Commands, Executor, HISTORY, Hold, InSession, LogFile, Output, PROOF,
+    SessionExecutor, Stop, User, helper,
 };
-use pixodrome_engine::{CommandOutput, Machine};
+use pixodrome_engine::{CommandOutput, Machine, Modification};
 use serde_json::{Value, json};
 
 /// Finds the processes that the display manager started for the session of alice.
@@ -41,6 +42,9 @@ pub struct FakeComputer {
     pub machine: FakeMachine,
     executions: HashMap<String, Execution>,
     executed: Mutex<Vec<String>>,
+    session_executions: HashMap<String, Execution>,
+    executed_in_session: Mutex<Vec<String>>,
+    helper_runs: AtomicBool,
     checked_as_root: HashSet<String>,
     checked_as_user: HashSet<String>,
     authorisation: Authorisation,
@@ -49,11 +53,28 @@ pub struct FakeComputer {
     history: Mutex<Vec<Value>>,
     /// The helper is killed after this many lines.
     killed_after: Option<usize>,
+    /// What the interface of the test uses to stop.
+    pub stop: Stop,
+    stopped_from_the_start: bool,
+    /// Whether the helper has told that it stops.
+    stopping: (Mutex<bool>, Condvar),
+    already_applying: bool,
+    without_logind: bool,
+    awake: Arc<AtomicBool>,
     restarts: Mutex<Vec<Restart>>,
     refuses_to_restart: bool,
     root_log: RootLog,
     /// The logs of root and the state directory of alice.
     files: TestDirectory,
+}
+
+/// Sleep and shutdown are blocked until it is dropped.
+struct Awake(Arc<AtomicBool>);
+
+impl Drop for Awake {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
 }
 
 /// Whether the log of root can be written.
@@ -129,6 +150,7 @@ pub struct Execution {
     ignores_errors: bool,
     breaks_control: Option<Control>,
     changes: Vec<(String, i32)>,
+    stopped_meanwhile: bool,
 }
 
 // Each test file uses only a part of it.
@@ -216,6 +238,24 @@ impl Execution {
         self
     }
 
+    fn run(&self, machine: &FakeMachine, on_line: &mut dyn FnMut(&str)) -> io::Result<Option<i32>> {
+        self.lines.iter().for_each(|line| on_line(line));
+        for (check, code) in &self.changes {
+            machine.change_command(check, *code, "");
+        }
+        match self.result {
+            None => Ok(Some(0)),
+            Some(Ok(code)) => Ok(code),
+            Some(Err(kind)) => Err(kind.into()),
+        }
+    }
+
+    /// The interface asks to stop, or is killed, while they run.
+    pub fn stopped_meanwhile(mut self) -> Self {
+        self.stopped_meanwhile = true;
+        self
+    }
+
     /// From then on, this check ends with this exit code.
     pub fn changing(mut self, check: &str, code: i32) -> Self {
         self.changes.push((check.trim().into(), code));
@@ -246,12 +286,21 @@ impl FakeComputer {
                 .command(BUILD_FAILED, 1, ""),
             executions: HashMap::new(),
             executed: Mutex::default(),
+            session_executions: HashMap::new(),
+            executed_in_session: Mutex::default(),
+            helper_runs: AtomicBool::new(false),
             checked_as_root: HashSet::new(),
             checked_as_user: HashSet::new(),
             authorisation: Authorisation::Given,
             control: Mutex::new(Control::Blocks),
             history: Mutex::default(),
             killed_after: None,
+            stop: Stop::default(),
+            stopped_from_the_start: false,
+            stopping: Default::default(),
+            already_applying: false,
+            without_logind: false,
+            awake: Arc::default(),
             restarts: Mutex::default(),
             refuses_to_restart: false,
             root_log: RootLog::Possible,
@@ -276,6 +325,27 @@ impl FakeComputer {
     pub fn when_run(mut self, script: &str, execution: Execution) -> Self {
         self.executions.insert(script.trim().into(), execution);
         self
+    }
+
+    /// What these commands do in the session of alice.
+    pub fn when_run_in_session(mut self, script: &str, execution: Execution) -> Self {
+        self.session_executions
+            .insert(script.trim().into(), execution);
+        self
+    }
+
+    /// The side of alice, for these modifications.
+    pub fn in_session<'a>(&'a self, modifications: &[&'a Modification]) -> InSession<'a> {
+        InSession {
+            modifications: modifications.to_vec(),
+            machine: &self.machine,
+            executor: self,
+        }
+    }
+
+    /// The commands that have run in the session of alice, in order.
+    pub fn executed_in_session(&self) -> Vec<String> {
+        self.executed_in_session.lock().unwrap().clone()
     }
 
     /// This check gives no answer without root.
@@ -334,6 +404,38 @@ impl FakeComputer {
     pub fn killed_after(mut self, lines: usize) -> Self {
         self.killed_after = Some(lines);
         self
+    }
+
+    /// From now on, the helper runs to its end.
+    pub fn live_on(&mut self) {
+        self.killed_after = None;
+    }
+
+    /// The interface is gone before the first step.
+    pub fn stopped_from_the_start(mut self) -> Self {
+        self.stopped_from_the_start = true;
+        self
+    }
+
+    /// Another application is in progress.
+    pub fn already_applying(mut self) -> Self {
+        self.already_applying = true;
+        self
+    }
+
+    /// Sleep and shutdown cannot be blocked.
+    pub fn without_logind(mut self) -> Self {
+        self.without_logind = true;
+        self
+    }
+
+    /// Asks to stop, and waits until the helper has told that it knows.
+    fn ask_to_stop(&self) {
+        assert!(self.stop.request());
+        let (told, change) = &self.stopping;
+        let limit = Duration::from_secs(10);
+        let wait = change.wait_timeout_while(told.lock().unwrap(), limit, |told| !*told);
+        assert!(!wait.unwrap().1.timed_out(), "the helper ignores the stop");
     }
 
     /// The log of root cannot be created.
@@ -420,6 +522,22 @@ impl FakeComputer {
     }
 }
 
+impl SessionExecutor for FakeComputer {
+    fn execute_in_session(
+        &self,
+        script: &str,
+        on_line: &mut dyn FnMut(&str),
+    ) -> io::Result<Option<i32>> {
+        assert!(!self.helper_runs.load(Ordering::SeqCst), "too early");
+        let script = script.trim();
+        self.executed_in_session.lock().unwrap().push(script.into());
+        let Some(execution) = self.session_executions.get(script) else {
+            panic!("unexpected commands in the session {script}");
+        };
+        execution.run(&self.machine, on_line)
+    }
+}
+
 impl Executor for FakeComputer {
     fn execute(
         &self,
@@ -438,6 +556,10 @@ impl Executor for FakeComputer {
         let Some(execution) = self.executions.get(script) else {
             panic!("unexpected root commands {script}");
         };
+        assert_ne!(self.awake.load(Ordering::SeqCst), self.without_logind);
+        if execution.stopped_meanwhile {
+            self.ask_to_stop();
+        }
         for planned in &execution.transactions {
             match self.ask_control(planned, commands.removes, on_output) {
                 Some(changes) => {
@@ -450,17 +572,7 @@ impl Executor for FakeComputer {
         if let Some(control) = execution.breaks_control {
             *self.control.lock().unwrap() = control;
         }
-        for line in &execution.lines {
-            on_output(Output::Line(line));
-        }
-        for (check, code) in &execution.changes {
-            self.machine.change_command(check, *code, "");
-        }
-        match execution.result {
-            None => Ok(Some(0)),
-            Some(Ok(code)) => Ok(code),
-            Some(Err(kind)) => Err(kind.into()),
-        }
+        execution.run(&self.machine, &mut |line| on_output(Output::Line(line)))
     }
 
     fn run_as_user(&self, user: &User, script: &str, limit: Duration) -> io::Result<CommandOutput> {
@@ -473,7 +585,22 @@ impl Executor for FakeComputer {
         self.machine.run(script, limit)
     }
 
-    fn create_log(&self) -> io::Result<Box<dyn Write>> {
+    fn be_alone(&self) -> io::Result<Option<Hold>> {
+        Ok((!self.already_applying).then(|| Box::new(()) as Hold))
+    }
+
+    fn keep_awake(&self) -> io::Result<Hold> {
+        if self.stopped_from_the_start {
+            self.ask_to_stop();
+        }
+        if self.without_logind {
+            return Err(io::Error::other("no logind"));
+        }
+        self.awake.store(true, Ordering::SeqCst);
+        Ok(Box::new(Awake(Arc::clone(&self.awake))))
+    }
+
+    fn create_log(&self) -> io::Result<Box<dyn Write + Send>> {
         match self.root_log {
             RootLog::Possible => {
                 let log = LogFile::create(&self.files.path().join("root"))?;
@@ -550,6 +677,7 @@ impl Restarter for FakeComputer {
 
 /// Gives each whole line that the helper writes, at once.
 struct Lines<'a> {
+    computer: &'a FakeComputer,
     pending: Vec<u8>,
     left: Option<usize>,
     on_line: &'a mut dyn FnMut(&str),
@@ -563,6 +691,10 @@ impl io::Write for Lines<'_> {
                 continue;
             }
             let line = std::mem::take(&mut self.pending);
+            if line == br#"{"event":"stop-requested"}"# {
+                *self.computer.stopping.0.lock().unwrap() = true;
+                self.computer.stopping.1.notify_all();
+            }
             if self.left == Some(0) {
                 continue;
             }
@@ -583,11 +715,20 @@ impl Helper for FakeComputer {
             return Ok(Some(code));
         }
         let mut lines = Lines {
+            computer: self,
             pending: Vec::new(),
             left: self.killed_after,
             on_line,
         };
-        helper::run(ids, &AsRoot(self), self, &mut lines);
+        // Nothing is ever written there.
+        let (input, interface) = io::pipe()?;
+        self.stop.keep_open(interface);
+        self.helper_runs.store(true, Ordering::SeqCst);
+        helper::run(ids, &AsRoot(self), self, input, &mut lines);
+        self.helper_runs.store(false, Ordering::SeqCst);
+        assert!(lines.pending.is_empty());
+        self.stop.forget();
+        assert!(!self.awake.load(Ordering::SeqCst), "sleep stays blocked");
         Ok(self.killed_after.is_none().then_some(0))
     }
 }

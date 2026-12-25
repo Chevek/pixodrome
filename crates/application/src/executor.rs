@@ -1,8 +1,8 @@
-use std::fs::{self, DirBuilder, File};
-use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write};
-use std::os::unix::fs::DirBuilderExt;
+use std::fs::{self, DirBuilder, File, OpenOptions, TryLockError};
+use std::io::{self, BufRead, BufReader, PipeReader, Read, Seek, SeekFrom, Write};
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitStatus, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Mutex, PoisonError};
 use std::thread;
@@ -15,8 +15,9 @@ use crate::transaction::Record;
 use crate::{LogFile, User};
 
 /// What only root can do. Apart from [`pixodrome_engine::Machine`], which only
-/// reads: computing a plan cannot change anything.
-pub trait Executor {
+/// reads: computing a plan cannot change anything. The application has its own
+/// thread, hence `Sync`.
+pub trait Executor: Sync {
     /// Runs root commands to their end, whatever happens to the interface, under
     /// the control of the DNF transactions. Gives each line of their output and
     /// each transaction as it comes. Returns the exit code, absent if a signal
@@ -31,9 +32,20 @@ pub trait Executor {
     /// [`pixodrome_engine::Machine::run`], with the rights of this user.
     fn run_as_user(&self, user: &User, script: &str, limit: Duration) -> io::Result<CommandOutput>;
 
+    /// Prevents any other application on this machine. Returns `None` if one is
+    /// already in progress.
+    fn be_alone(&self) -> io::Result<Option<Hold>>;
+
+    /// Prevents the computer from going to sleep and from shutting down.
+    fn keep_awake(&self) -> io::Result<Hold>;
+
     /// Creates the log of this application, that only root can read.
-    fn create_log(&self) -> io::Result<Box<dyn Write>>;
+    fn create_log(&self) -> io::Result<Box<dyn Write + Send>>;
 }
+
+/// Something that lasts until it is dropped. The end of the process also ends it,
+/// whatever its cause.
+pub type Hold = Box<dyn Send>;
 
 /// Commands of the installed catalogue, and what they are given.
 #[derive(Debug)]
@@ -124,6 +136,9 @@ impl Records {
 /// How often to look for a new transaction while the commands print nothing.
 const PAUSE: Duration = Duration::from_millis(100);
 
+/// Locked during an application. It stays there afterwards, unlocked.
+const LOCK: &str = "/run/pixodrome.lock";
+
 /// The package owns it, and removes the logs with itself.
 pub const LOGS: &str = "/var/log/pixodrome";
 
@@ -150,7 +165,7 @@ impl Executor for RootSystem {
         let mut earlier = self.earlier.lock().unwrap_or_else(PoisonError::into_inner);
         // A single pipe keeps the errors in their place among the other lines.
         let (reader, writer) = io::pipe()?;
-        let mut child = Command::new("/usr/bin/bash")
+        let child = Command::new("/usr/bin/bash")
             .args(["-p", "-e", "-c", commands.script])
             .env_clear()
             .env("PATH", "/usr/bin:/usr/sbin")
@@ -165,57 +180,14 @@ impl Executor for RootSystem {
             .stdout(writer.try_clone()?)
             .stderr(writer)
             .spawn()?;
-
-        let (lines, messages) = mpsc::channel();
-        let end = lines.clone();
-        // It reads to the end even when nobody listens any more: a closed pipe
-        // would kill the program left in the background.
-        thread::spawn(move || {
-            let mut reader = BufReader::new(reader);
-            let mut line = Vec::new();
-            while reader
-                .read_until(b'\n', &mut line)
-                .is_ok_and(|read| read > 0)
-            {
-                let text = String::from_utf8_lossy(&line);
-                let text = text.trim_end_matches(['\n', '\r']);
-                let _ = lines.send(Message::Line(text.to_owned()));
-                line.clear();
-            }
-        });
-        thread::spawn(move || end.send(Message::Ended(child.wait())));
-
-        let mut give_transactions = |on_output: &mut dyn FnMut(Output)| {
-            for record in records.take_new() {
-                on_output(Output::Transaction(record));
-            }
-            for record in earlier.iter_mut().flat_map(Records::take_new) {
-                on_output(Output::LateTransaction(record));
-            }
+        let mut take_transactions = || {
+            let new = records.take_new().into_iter().map(Output::Transaction);
+            let late = earlier.iter_mut().flat_map(Records::take_new);
+            new.chain(late.map(Output::LateTransaction)).collect()
         };
-        let status = loop {
-            let message = messages.recv_timeout(PAUSE);
-            // Before the line, which DNF may have printed after it.
-            give_transactions(on_output);
-            match message {
-                Ok(Message::Line(line)) => on_output(Output::Line(&line)),
-                Ok(Message::Ended(status)) => break status?,
-                Err(RecvTimeoutError::Timeout) => {}
-                Err(error) => return Err(io::Error::other(error)),
-            }
-        };
-        let limit = Instant::now() + LAST_LINES;
-        while let Ok(Message::Line(line)) =
-            messages.recv_timeout(limit.saturating_duration_since(Instant::now()))
-        {
-            on_output(Output::Line(&line));
-            if Instant::now() >= limit {
-                break;
-            }
-        }
-        give_transactions(on_output);
+        let result = follow(child, reader, &mut take_transactions, on_output);
         earlier.push(records);
-        Ok(status.code())
+        result
     }
 
     fn run_as_user(&self, user: &User, script: &str, limit: Duration) -> io::Result<CommandOutput> {
@@ -231,9 +203,120 @@ impl Executor for RootSystem {
         System::run_through(Some(launcher), script, limit)
     }
 
-    fn create_log(&self) -> io::Result<Box<dyn Write>> {
+    fn create_log(&self) -> io::Result<Box<dyn Write + Send>> {
         let log = LogFile::create(Path::new(LOGS))?;
         log.remove_older();
         Ok(Box::new(log))
     }
+
+    fn be_alone(&self) -> io::Result<Option<Hold>> {
+        let file = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            // A user who could open it could also lock it.
+            .mode(0o600)
+            .open(LOCK)?;
+        match file.try_lock() {
+            Ok(()) => Ok(Some(Box::new(file))),
+            Err(TryLockError::WouldBlock) => Ok(None),
+            Err(TryLockError::Error(error)) => Err(error),
+        }
+    }
+
+    fn keep_awake(&self) -> io::Result<Hold> {
+        let mut inhibitor = Command::new("/usr/bin/systemd-inhibit")
+            // logind ignores the lock on sleep when the lid is closed: it has its
+            // own.
+            .arg("--what=sleep:shutdown:handle-lid-switch")
+            .args(["--mode=block", "--who=Pixodrome"])
+            .arg("--why=Modifications are being applied")
+            // Runs once the lock is held, and until its input is closed.
+            .args(["/usr/bin/bash", "-p", "-c", "echo held; read -r"])
+            .env_clear()
+            .env("PATH", "/usr/bin:/usr/sbin")
+            .env("LC_ALL", "C.UTF-8")
+            .current_dir("/")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map(Inhibitor)?;
+        let mut answer = [0; 5];
+        let held = inhibitor
+            .0
+            .stdout
+            .as_mut()
+            .map(|o| o.read_exact(&mut answer));
+        if matches!(held, Some(Ok(()))) {
+            return Ok(Box::new(inhibitor));
+        }
+        let mut why = String::new();
+        if let Some(errors) = &mut inhibitor.0.stderr {
+            let _ = errors.read_to_string(&mut why);
+        }
+        Err(io::Error::other(why.trim().to_owned()))
+    }
+}
+
+/// The program that holds the lock of logind as long as its input is open.
+struct Inhibitor(Child);
+
+impl Drop for Inhibitor {
+    fn drop(&mut self) {
+        // Closes its input first.
+        let _ = self.0.wait();
+    }
+}
+
+/// Gives each line of this output of a program as it comes, until the program
+/// ends, and what `take_transactions` finds meanwhile. Returns its exit code,
+/// absent if a signal ended it.
+pub(crate) fn follow(
+    mut child: Child,
+    output: PipeReader,
+    take_transactions: &mut dyn FnMut() -> Vec<Output<'static>>,
+    on_output: &mut dyn FnMut(Output),
+) -> io::Result<Option<i32>> {
+    let (lines, messages) = mpsc::channel();
+    let end = lines.clone();
+    // It reads to the end even when nobody listens any more: a closed pipe
+    // would kill the program left in the background.
+    thread::spawn(move || {
+        let mut reader = BufReader::new(output);
+        let mut line = Vec::new();
+        while reader
+            .read_until(b'\n', &mut line)
+            .is_ok_and(|read| read > 0)
+        {
+            let text = String::from_utf8_lossy(&line);
+            let text = text.trim_end_matches(['\n', '\r']);
+            let _ = lines.send(Message::Line(text.to_owned()));
+            line.clear();
+        }
+    });
+    thread::spawn(move || end.send(Message::Ended(child.wait())));
+
+    let status = loop {
+        let message = messages.recv_timeout(PAUSE);
+        // Before the line, which DNF may have printed after it.
+        take_transactions().into_iter().for_each(&mut *on_output);
+        match message {
+            Ok(Message::Line(line)) => on_output(Output::Line(&line)),
+            Ok(Message::Ended(status)) => break status?,
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(error) => return Err(io::Error::other(error)),
+        }
+    };
+    let limit = Instant::now() + LAST_LINES;
+    while let Ok(Message::Line(line)) =
+        messages.recv_timeout(limit.saturating_duration_since(Instant::now()))
+    {
+        on_output(Output::Line(&line));
+        if Instant::now() >= limit {
+            break;
+        }
+    }
+    take_transactions().into_iter().for_each(on_output);
+    Ok(status.code())
 }

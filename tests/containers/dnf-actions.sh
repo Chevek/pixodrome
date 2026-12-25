@@ -67,7 +67,9 @@ fail() {
     exit 1
 }
 
-inside() { podman exec "$container" bash -e -o pipefail -c "$1" bash "${@:2}" >> "$work/log" 2>&1; }
+# "! command" would not end a script run with "bash -e".
+refute='refute() { if "$@"; then echo "succeeds: $*"; return 1; fi; }'
+inside() { podman exec "$container" bash -e -o pipefail -c "$refute; $1" bash "${@:2}" >> "$work/log" 2>&1; }
 
 installed() { podman exec "$container" rpm -qa --qf '%{nevra} %{installtime}\n' | sort; }
 
@@ -200,10 +202,10 @@ try() {
     # A script that Pixodrome runs, then the same outside Pixodrome.
     prepare "printf '%s\n' '#!/usr/bin/bash' 'dnf remove -y alone' > /root/script; chmod +x /root/script"
     expect_blocked "" "/root/script" alone
-    expect "the same script outside Pixodrome is not blocked" "/root/script; ! rpm -q alone"
+    expect "the same script outside Pixodrome is not blocked" "/root/script; refute rpm -q alone"
     prepare "dnf install -y alone"
-    expect "an empty variable still counts as Pixodrome" "! PIXODROME_TRANSACTIONS= dnf remove -y alone; rpm -q alone"
-    expect "env -i takes a dnf out of the control" "PIXODROME_TRANSACTIONS=/run/transactions env -i /usr/bin/dnf remove -y alone; ! rpm -q alone"
+    expect "an empty variable still counts as Pixodrome" "refute env PIXODROME_TRANSACTIONS= dnf remove -y alone; rpm -q alone"
+    expect "env -i takes a dnf out of the control" "PIXODROME_TRANSACTIONS=/run/transactions env -i /usr/bin/dnf remove -y alone; refute rpm -q alone"
     prepare "dnf install -y alone"
     # As akmod-nvidia, which starts akmods in the background, and akmods starts dnf.
     expect_accepted "" "dnf install -y starts-later" "starts-later 1-1 install"
@@ -224,7 +226,7 @@ try() {
     # A plugin that never answers is tried in crates/application/tests.
     expect_closed "the hook answers nonsense" "printf '#!/usr/bin/sh\necho nonsense\n' > /usr/libexec/pixodrome/pixodrome-transaction-check"
     expect "the declared removals cannot be read: the transaction is blocked" \
-        "! PIXODROME_TRANSACTIONS=/nowhere dnf remove -y alone; rpm -q alone"
+        "refute env PIXODROME_TRANSACTIONS=/nowhere dnf remove -y alone; rpm -q alone"
 
     # What lets everything through.
     expect_open "the plugin is disabled in its file" \
@@ -247,18 +249,18 @@ try() {
         "env LIBDNF_PLUGINS_CONFIG_DIR=/nowhere dnf"; do
         as_pixodrome "" "$command remove -y alone" || fail "$command is blocked"
         expect "$command is NOT controlled, and the hook leaves no trace" \
-            "! rpm -q alone; [[ ! -e /run/transactions/transactions.jsonl ]]"
+            "refute rpm -q alone; [[ ! -e /run/transactions/transactions.jsonl ]]"
         prepare "dnf install -y alone"
     done
     expect "a syntax error in the file of another program: no dnf works" \
-        "echo nonsense > /etc/dnf/libdnf5-plugins/actions.d/another.actions; ! dnf remove -y alone; rpm -q alone
+        "echo nonsense > /etc/dnf/libdnf5-plugins/actions.d/another.actions; refute dnf remove -y alone; rpm -q alone
         rm /etc/dnf/libdnf5-plugins/actions.d/another.actions"
     # Nothing to do: the hook is called all the same.
     as_pixodrome "" "dnf install -y alone" || fail "nothing to do, but blocked"
     expect_read ""
     prepare "mv /usr/lib64/libdnf5/plugins/actions.so /root/"
     expect_state absent
-    expect "without the file of the plugin, no dnf works" "! dnf remove -y alone; rpm -q alone"
+    expect "without the file of the plugin, no dnf works" "refute dnf remove -y alone; rpm -q alone"
 }
 
 # ───────────────────────────────── The runs ──────────────────────────────────

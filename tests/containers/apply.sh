@@ -34,7 +34,9 @@ fail() {
     tail -n 60 "$work/log" >&2
     exit 1
 }
-inside() { podman exec "$container" bash -euo pipefail -c "$1" >> "$work/log" 2>&1; }
+# "! command" would not end a script run with "bash -e".
+refute='refute() { if "$@"; then echo "succeeds: $*"; return 1; fi; }'
+inside() { podman exec "$container" bash -euo pipefail -c "$refute; $1" >> "$work/log" 2>&1; }
 expect() { if inside "$2"; then ok "$1"; else fail "not true: $1"; fi; }
 
 # Runs apply in the session of alice, who answers $answer, and expects this exit code.
@@ -321,25 +323,25 @@ try_transactions() {
     shown "^ update vim-minimal.x86_64"
     shown "= reinstall tree.x86_64"
     expect "the declared removals are accepted, and what nothing needs any more stays" \
-        "! rpm -q man-db; ! rpm -q dos2unix; rpm -q tree groff-base"
+        "refute rpm -q man-db; refute rpm -q dos2unix; rpm -q tree groff-base"
 
     apply 8 --add no-record --yes
     shown "(no-record): failed: DNF changed packages without the control"
     ok "a dnf that leaves no record is a failure"
 
     expect "outside Pixodrome, the same removals are not blocked" "
-        dnf install -y man-db; dnf remove -y groff-base; ! rpm -q man-db
-        /usr/libexec/pixodrome/test-script; ! rpm -q dos2unix"
+        dnf install -y man-db; dnf remove -y groff-base; refute rpm -q man-db
+        /usr/libexec/pixodrome/test-script; refute rpm -q dos2unix"
 
     apply 8 --add breaks-control --add afterwards --yes
     shown "- Breaks the Control (breaks-control): applied"
     shown "- Afterwards (afterwards): failed: the control that blocks unexpected removals no longer works"
-    expect "a control that breaks on the way is noticed" "! test -e /afterwards"
+    expect "a control that breaks on the way is noticed" "refute test -e /afterwards"
 
     apply 7 --add declared --yes
     shown "the control that blocks unexpected removals does not work"
     shown "Nothing was changed."
-    expect "with the plugin disabled, nothing is applied" "rpm -q tree; ! rpm -q dos2unix"
+    expect "with the plugin disabled, nothing is applied" "rpm -q tree; refute rpm -q dos2unix"
     inside "sed -i 's/^enabled.*/enabled = 1/' $plugin
         sed -i 's/ raise_error=1//' /etc/dnf/libdnf5-plugins/actions.d/pixodrome.actions" || fail "the plugin cannot be enabled"
     apply 7 --add declared --yes

@@ -266,6 +266,10 @@ fn the_real_catalogue_declares_what_its_checks_need() {
         having(|m| m.check_reports_updates),
         ["nvidia-signed", "nvidia-signed-580xx"]
     );
+    // Only the session of the user can turn them on, and check that they are.
+    let extensions = ["gsconnect", "appindicator", "caffeine"];
+    assert_eq!(having(|m| m.user_commands.is_some()), extensions);
+    assert_eq!(having(|m| m.check_extensions_off.is_some()), extensions);
     // Their commands ask for what only the next start does.
     assert_eq!(
         having(|m| m.check_pending.is_some()),

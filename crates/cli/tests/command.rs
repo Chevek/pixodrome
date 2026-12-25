@@ -6,6 +6,7 @@ mod fake_machine;
 use std::io::ErrorKind;
 
 use fake_machine::{FakeMachine, unknown_mok};
+use pixodrome_application::SessionExecutor;
 use pixodrome_application::session::{Helper, Restart, Restarter};
 use pixodrome_cli::{Exit, Session, Terminal, run};
 
@@ -15,6 +16,12 @@ struct NoHelper;
 impl Helper for NoHelper {
     fn run(&self, _: &[String], _: &mut dyn FnMut(&str)) -> std::io::Result<Option<i32>> {
         panic!("the root helper must not start");
+    }
+}
+
+impl SessionExecutor for NoHelper {
+    fn execute_in_session(&self, _: &str, _: &mut dyn FnMut(&str)) -> std::io::Result<Option<i32>> {
+        panic!("nothing must change in the session");
     }
 }
 
@@ -29,6 +36,7 @@ fn session(terminal: Option<Terminal>, input: &mut std::io::Empty) -> Session<'_
         terminal,
         input,
         helper: &NoHelper,
+        executor: &NoHelper,
         restarter: &NoHelper,
     }
 }

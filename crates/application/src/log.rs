@@ -5,8 +5,8 @@ use std::time::{Instant, SystemTime};
 
 use serde_json::Value;
 
+use crate::Event;
 use crate::log_file::utc;
-use crate::{Event, Step};
 
 /// Writes a text that a person can read: the seconds since the start, then what
 /// happened. An event that it does not know is written whole, so a new one needs
@@ -73,11 +73,11 @@ impl<W: Write> Log<W> {
         self.failed(written)
     }
 
-    /// Adds the root commands of a step, before they run. Same answer as
+    /// Adds the commands of a step, before they run. Same answer as
     /// [`Self::write`].
     #[must_use]
-    pub fn write_commands(&mut self, step: &Step) -> bool {
-        let mut lines = step.commands().trim().lines();
+    pub fn write_commands(&mut self, commands: &str) -> bool {
+        let mut lines = commands.trim().lines();
         let written = lines.try_for_each(|line| self.line("", &format!("$ {line}")));
         let written = written.and_then(|()| self.output.flush());
         self.failed(written)

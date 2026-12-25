@@ -24,6 +24,12 @@ pub enum Event {
         format: u32,
         steps: Vec<String>,
     },
+    /// The computer may go to sleep or shut down in the middle of the application,
+    /// which goes on: the user must see to it.
+    SleepNotBlocked {
+        /// The untranslated message of the system.
+        detail: String,
+    },
     StepStarted {
         id: String,
         /// Counted from 1.
@@ -48,6 +54,16 @@ pub enum Event {
         id: String,
         outcome: Outcome,
     },
+    /// The helper has ended, and the commands of this step in the session of the
+    /// user are about to run, without root. Its output and a second
+    /// [`Event::StepFinished`] follow. Comes from the interface itself, see
+    /// [`crate::session::apply`].
+    SessionStepStarted {
+        id: String,
+    },
+    /// The interface asked to stop, or is gone. The step in progress ends, if there
+    /// is one, and no other starts.
+    StopRequested,
     /// Every step has ended, but a driver is still being built in the background:
     /// the report comes after it.
     WaitingForBuild,
@@ -88,6 +104,10 @@ pub enum RefusalReason {
     NoSessionUser,
     /// The installed catalogue cannot be read, or is invalid.
     InvalidCatalogue,
+    /// Another application is in progress on this machine.
+    AlreadyRunning,
+    /// Whether another application is in progress cannot be known.
+    LockUnavailable,
     /// Not a supported Fedora, or it cannot be identified.
     UnsupportedMachine,
     /// The display manager named no supported desktop for the session of the user.
@@ -119,7 +139,10 @@ impl Report {
         steps.all(|step| {
             matches!(
                 step.outcome,
-                Outcome::Applied | Outcome::AlreadyDone | Outcome::AwaitingRestart
+                Outcome::Applied
+                    | Outcome::ExtensionsOff
+                    | Outcome::AlreadyDone
+                    | Outcome::AwaitingRestart
             )
         })
     }
@@ -137,6 +160,9 @@ pub struct StepReport {
 pub enum Outcome {
     /// Its commands succeeded and its check confirms it, if it has one.
     Applied,
+    /// Applied, but this GNOME extension stays without effect: the user has turned
+    /// off all the extensions, and Pixodrome does not change that choice.
+    ExtensionsOff,
     /// Only root could know it: its check says that it was done before, and its
     /// commands did not run.
     AlreadyDone,
@@ -147,7 +173,8 @@ pub enum Outcome {
     /// Its commands succeeded, but its check gave no answer.
     Unconfirmed { reason: UndeterminedReason },
     /// Its root commands succeeded. Its commands in the session of the user, and
-    /// then its check, remain.
+    /// then its check, remain: they come after the helper. In the final report,
+    /// they did not run.
     SessionPending,
     Failed {
         reason: FailureReason,
@@ -157,7 +184,7 @@ pub enum Outcome {
     },
     /// Not run, because it needs what these failures left undone.
     Skipped { failed: Vec<String> },
-    /// The application ended before it.
+    /// The application ended before it, after a request to stop or a failure.
     NotStarted,
 }
 

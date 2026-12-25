@@ -127,6 +127,7 @@ fn apply(computer: &FakeComputer, options: &[&str], answer: &str) -> (Exit, Stri
         terminal: None,
         input: &mut answer.as_bytes(),
         helper: computer,
+        executor: computer,
         restarter: computer,
     };
     let exit = run(
@@ -362,6 +363,56 @@ fn a_list_that_no_longer_suits_the_machine_changes_nothing() {
 }
 
 #[test]
+fn a_stop_says_what_is_being_finished_and_what_did_not_start() {
+    let computer = computer().when_run(
+        "install driver",
+        Execution::succeeds()
+            .stopped_meanwhile()
+            .changing("check driver", 0),
+    );
+    let (exit, output, _) = apply(&computer, &["--yes"], "");
+    assert_eq!(exit, Exit::Incomplete);
+    for log in [computer.root_logs(), computer.copies()].concat() {
+        assert!(log.contains("stop-requested"), "{log}");
+    }
+    assert!(output.ends_with(
+        "\
+[1/3] Graphics Driver (2 left after it)
+
+Stopping: Graphics Driver is being finished, and nothing else will start. Do not turn off this \
+         computer before the report.
+   Result: applied
+
+Report:
+- Graphics Driver (driver): applied
+- Fonts (fonts): not started
+- Old Tool (old-tool): not started
+
+Not everything is applied. Run this command again to see what remains.
+"
+    ));
+}
+
+#[test]
+fn a_second_application_is_refused_with_its_reason() {
+    let computer = computer().already_applying();
+    let (exit, _, errors) = apply(&computer, &["--yes"], "");
+    assert_eq!(exit, Exit::NothingApplied);
+    assert!(
+        errors.contains("already applying modifications"),
+        "{errors}"
+    );
+}
+
+#[test]
+fn warns_when_sleep_cannot_be_blocked() {
+    let computer = computer().without_logind();
+    let (exit, output, _) = apply(&computer, &["--yes"], "");
+    assert_eq!(exit, Exit::Success);
+    assert!(output.contains("did not let Pixodrome block sleep and shutdown (no logind)"));
+}
+
+#[test]
 fn asks_nothing_when_there_is_nothing_to_apply() {
     let mut computer = computer().not_authorised(126);
     computer.machine = std::mem::take(&mut computer.machine)
@@ -394,6 +445,7 @@ fn goes_on_when_nobody_reads_the_output_any_more() {
         terminal: None,
         input: &mut io::empty(),
         helper: &computer,
+        executor: &computer,
         restarter: &computer,
     };
     let exit = run(
@@ -705,4 +757,174 @@ fn a_log_that_cannot_be_written_is_told_before_the_start() {
     assert!(errors.contains("its log cannot be written in /var/log/pixodrome"));
     assert!(errors.contains("Nothing was changed."));
     assert_eq!(without_log.executed(), [""; 0]);
+}
+
+/// Extensions of GNOME: root installs them, then alice turns them on.
+const EXTENSIONS: &str = r#"
+format = 1
+
+[[modification]]
+id = "phone"
+mode = "auto"
+title = "Phone"
+windows = "Phone Link"
+summary = "Installs an extension, then turns it on."
+takes_effect = "new-session"
+check = "check phone"
+check_extensions_off = "all are off"
+commands = "install phone"
+user_commands = "turn on phone"
+
+[[modification]]
+id = "icons"
+mode = "auto"
+title = "Icons"
+windows = "Notification area"
+summary = "Installs another extension, then turns it on."
+takes_effect = "new-session"
+check = "check icons"
+check_extensions_off = "all are off"
+commands = "install icons"
+user_commands = "turn on icons"
+"#;
+
+fn extensions() -> FakeComputer {
+    let machine = FakeMachine::fedora("45", "GNOME")
+        .file(INSTALLED_CATALOGUE, EXTENSIONS)
+        .command("check phone", 1, "")
+        .command("check icons", 1, "")
+        .command("all are off", 1, "");
+    let turned_on = |check| Execution::succeeds().changing(check, 0);
+    FakeComputer::new(machine)
+        .when_run("install phone", Execution::succeeds())
+        .when_run("install icons", Execution::succeeds())
+        .when_run_in_session("turn on phone", turned_on("check phone").printing("on"))
+        .when_run_in_session("turn on icons", turned_on("check icons"))
+}
+
+const ROOT: [&str; 2] = ["install phone", "install icons"];
+const IN_SESSION: [&str; 2] = ["turn on phone", "turn on icons"];
+
+#[test]
+fn finishes_in_the_session_once_the_helper_has_ended() {
+    let computer = extensions();
+    let (exit, output, errors) = apply(&computer, &["--yes"], "");
+    let (_, progress) = output.split_once("[1/2]").unwrap();
+    assert_eq!(
+        progress,
+        " Phone (1 left after it)
+   Result: not finished: its administrator commands succeeded, those of your session remain
+
+[2/2] Icons (0 left after it)
+   Result: not finished: its administrator commands succeeded, those of your session remain
+
+In your session: Phone
+   | on
+   Result: applied, active at your next session
+
+In your session: Icons
+   Result: applied, active at your next session
+
+Report:
+- Phone (phone): applied, active at your next session
+- Icons (icons): applied, active at your next session
+
+Log out, then in again, to use: phone, icons.
+"
+    );
+    assert_eq!((exit, errors.as_str()), (Exit::Success, ""));
+    assert_eq!(computer.executed(), ROOT);
+    assert_eq!(computer.executed_in_session(), IN_SESSION);
+
+    // Nothing remains, even before the next session.
+    let (exit, output, _) = apply(&computer, &["--yes"], "");
+    assert_eq!(exit, Exit::Success);
+    assert!(output.contains("Nothing to apply."));
+}
+
+#[test]
+fn the_session_only_finishes_what_root_has_done() {
+    let computer = extensions().when_run("install phone", Execution::fails(1));
+    let (exit, output, _) = apply(&computer, &["--yes"], "");
+    assert_eq!(exit, Exit::Incomplete);
+    assert!(output.contains("- Phone (phone): failed: one of its commands ended with the error 1"));
+    assert!(output.contains("- Icons (icons): applied, active at your next session"));
+    assert_eq!(computer.executed_in_session(), ["turn on icons"]);
+}
+
+#[test]
+fn a_failure_in_the_session_is_named_and_stops_nothing() {
+    let failing = Execution::fails(1).printing("The key is not writable");
+    for (execution, why) in [
+        (
+            failing,
+            "one of its commands ended with the error 1\n  Its last messages:\n   | The key is not writable\n",
+        ),
+        // As gsettings does when it cannot reach its service.
+        (
+            Execution::succeeds(),
+            "its commands succeeded, but its check says that it is still to do\n",
+        ),
+        (
+            Execution::cannot_start(io::ErrorKind::NotFound),
+            "its commands could not be started\n",
+        ),
+    ] {
+        let computer = extensions().when_run_in_session("turn on phone", execution);
+        let (exit, output, _) = apply(&computer, &["--yes"], "");
+        assert_eq!(exit, Exit::Incomplete);
+        let expected = format!(
+            "- Phone (phone): failed: {why}- Icons (icons): applied, active at your next session\n"
+        );
+        assert!(report(&output).starts_with(&expected), "{output}");
+        assert!(output.ends_with("\nLog out, then in again, to use: icons.\n"));
+    }
+}
+
+#[test]
+fn applying_again_finishes_what_an_interruption_left_for_the_session() {
+    // The helper dies after the first extension, before its report.
+    let mut computer = extensions().killed_after(4);
+    let (exit, _, errors) = apply(&computer, &["--yes"], "");
+    assert_eq!(exit, Exit::Incomplete);
+    assert!(errors.contains("Run this command again"));
+    assert_eq!(computer.executed_in_session(), [""; 0]);
+
+    computer.live_on();
+    let (exit, output, _) = apply(&computer, &["--yes"], "");
+    assert_eq!(exit, Exit::Success);
+    assert!(output.contains("- Phone (phone): applied, active at your next session"));
+    assert_eq!(computer.executed_in_session(), IN_SESSION);
+}
+
+#[test]
+fn says_that_all_the_extensions_are_turned_off() {
+    let computer = extensions();
+    computer.machine.change_command("all are off", 0, "");
+    let (exit, output, _) = apply(&computer, &["--yes"], "");
+    assert_eq!(exit, Exit::Success);
+    let off = "applied, but not active: you have turned off all GNOME extensions, and Pixodrome \
+        does not change that choice. If you turn them on again, this one is active from your next \
+        session";
+    // Logging out would change nothing.
+    assert_eq!(
+        report(&output),
+        format!("- Phone (phone): {off}\n- Icons (icons): {off}\n")
+    );
+
+    // That choice does not make them to do again.
+    let (_, output, _) = apply(&computer, &["--yes"], "");
+    assert!(output.contains("Nothing to apply."));
+}
+
+#[test]
+fn a_stop_still_finishes_in_the_session_what_root_has_done() {
+    let stopped = Execution::succeeds().stopped_meanwhile();
+    let computer = extensions().when_run("install phone", stopped);
+    let (exit, output, _) = apply(&computer, &["--yes"], "");
+    assert_eq!(exit, Exit::Incomplete);
+    assert!(report(&output).starts_with(
+        "- Phone (phone): applied, active at your next session\n- Icons (icons): not started\n"
+    ));
+    assert_eq!(computer.executed_in_session(), ["turn on phone"]);
 }

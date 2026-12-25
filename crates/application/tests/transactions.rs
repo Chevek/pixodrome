@@ -5,7 +5,8 @@ mod fake_computer;
 
 use fake_computer::fake_machine::FakeMachine;
 use fake_computer::{Control, Execution, FakeComputer};
-use pixodrome_application::{HISTORY, helper};
+use pixodrome_application::HISTORY;
+use pixodrome_application::session::Helper;
 use pixodrome_engine::INSTALLED_CATALOGUE;
 use serde_json::{Value, json};
 
@@ -51,13 +52,9 @@ fn computer() -> FakeComputer {
 /// of the commands.
 fn events(computer: &FakeComputer, ids: &[&str]) -> Vec<Value> {
     let ids: Vec<_> = ids.iter().map(|id| id.to_string()).collect();
-    let mut output = Vec::new();
-    helper::run(&ids, &computer.machine, computer, &mut output);
-    let output = String::from_utf8(output).unwrap();
-    let lines = output.lines();
-    let mut events: Vec<Value> = lines
-        .map(|line| serde_json::from_str(line).unwrap())
-        .collect();
+    let mut events: Vec<Value> = Vec::new();
+    let mut on_line = |line: &str| events.push(serde_json::from_str(line).unwrap());
+    computer.run(&ids, &mut on_line).unwrap();
     let steps = events.last_mut().unwrap().get_mut("steps");
     for step in steps.and_then(Value::as_array_mut).into_iter().flatten() {
         step["outcome"].as_object_mut().unwrap().remove("messages");
@@ -157,6 +154,18 @@ fn an_unexpected_removal_is_blocked_and_named() {
         let hidden = blocked().ignoring_errors();
         assert_eq!(outcome_of_codecs(computer(), hidden), expected);
     }
+}
+
+#[test]
+fn a_stop_does_not_hide_what_happened_in_the_step_in_progress() {
+    let blocked = Execution::succeeds()
+        .transaction(&["E game 1-1"])
+        .stopped_meanwhile();
+    let computer = computer().when_run("install codecs", blocked);
+    let events = events(&computer, &["codecs", "fonts"]);
+    let steps = &events.last().unwrap()["steps"];
+    assert_eq!(steps[0]["outcome"], unexpected(&["game"]));
+    assert_eq!(steps[1]["outcome"], json!({ "code": "not-started" }));
 }
 
 #[test]

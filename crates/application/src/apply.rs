@@ -6,7 +6,7 @@ use crate::control::{Control, Problem};
 use crate::rules::outcome_without_running;
 use crate::{
     Commands, Event, Executor, FORMAT, FailureReason, Outcome, Output, Report, Step, StepReport,
-    User, background,
+    StopRequest, User, background,
 };
 
 /// Enough for an error of DNF with its explanations.
@@ -14,13 +14,15 @@ const LAST_MESSAGES: usize = 10;
 
 /// Runs the commands of each step in this order, checks each one, and tells the
 /// listener everything as it happens. A failure only stops what depends on it,
-/// unless it is essential. `machine` reads with the rights of root.
+/// unless it is essential. After a request to stop, no other step starts.
+/// `machine` reads with the rights of root.
 pub fn apply(
     steps: &[Step],
     catalogue: &Catalogue,
     user: &User,
     machine: &dyn Machine,
     executor: &dyn Executor,
+    stop: &StopRequest,
     listener: &mut dyn FnMut(&Event),
 ) -> Report {
     listener(&Event::Started {
@@ -28,6 +30,11 @@ pub fn apply(
         steps: steps.iter().map(|step| step.id().to_owned()).collect(),
     });
     let mut control = Control::new(user, machine, executor);
+    // Until the report is sent.
+    let _awake = executor.keep_awake().inspect_err(|error| {
+        let detail = error.to_string();
+        listener(&Event::SleepNotBlocked { detail });
+    });
     // For the modifications of the catalogue that are not in the list.
     let is_applied = |id: &str| {
         let mut modifications = catalogue.modifications.iter();
@@ -38,12 +45,22 @@ pub fn apply(
     let mut reports: Vec<StepReport> = Vec::new();
     for (index, step) in steps.iter().enumerate() {
         let id = step.id().to_owned();
-        let outcome = outcome_without_running(steps, &reports, &is_applied).unwrap_or_else(|| {
-            listener(&Event::StepStarted {
-                id: id.clone(),
-                position: index + 1,
-                total: steps.len(),
+        let known = if stop.is_received() {
+            Some(Outcome::NotStarted)
+        } else {
+            outcome_without_running(steps, &reports, &is_applied)
+        };
+        let outcome = known.unwrap_or_else(|| {
+            let starts = stop.start_unless_received(|| {
+                listener(&Event::StepStarted {
+                    id: id.clone(),
+                    position: index + 1,
+                    total: steps.len(),
+                });
             });
+            if !starts {
+                return Outcome::NotStarted;
+            }
             let outcome = run(step, user, machine, executor, &mut control, listener);
             listener(&Event::StepFinished {
                 id: id.clone(),
@@ -74,14 +91,28 @@ fn run(
     if is_already_done(step, user, machine, executor) {
         return Outcome::AlreadyDone;
     }
-    let id = || step.id().to_owned();
     let commands = Commands {
         script: step.commands(),
         user,
         removes: step.removes(),
     };
+    run_script(
+        step.id(),
+        |on_output| control.execute(&commands, on_output),
+        || verify(step, user, machine, executor),
+        listener,
+    )
+}
+
+/// Runs the commands of this step, then verifies them if they succeed.
+pub(crate) fn run_script(
+    id: &str,
+    execute: impl FnOnce(&mut dyn FnMut(Output)) -> Result<Option<i32>, Problem>,
+    verify: impl FnOnce() -> Result<Outcome, FailureReason>,
+    listener: &mut dyn FnMut(&Event),
+) -> Outcome {
     let mut messages = VecDeque::new();
-    let result = control.execute(&commands, &mut |output| {
+    let result = execute(&mut |output| {
         listener(&match output {
             Output::Line(line) => {
                 if is_useful(line) {
@@ -91,7 +122,7 @@ fn run(
                     }
                 }
                 Event::Output {
-                    id: id(),
+                    id: id.to_owned(),
                     line: line.to_owned(),
                 }
             }
@@ -102,13 +133,13 @@ fn run(
                 return;
             }
             Output::Transaction(record) | Output::LateTransaction(record) => Event::Transaction {
-                id: id(),
+                id: id.to_owned(),
                 transaction: record.transaction,
             },
         });
     });
     let outcome = match result {
-        Ok(Some(0)) => verify(step, user, machine, executor),
+        Ok(Some(0)) => verify(),
         Ok(exit_code) => Err(FailureReason::CommandFailed { exit_code }),
         Err(Problem::NotRun) => Err(FailureReason::CommandNotRun),
         Err(Problem::NotControlled) => Err(FailureReason::TransactionsNotControlled),
@@ -150,9 +181,9 @@ fn verify(
     machine: &dyn Machine,
     executor: &dyn Executor,
 ) -> Result<Outcome, FailureReason> {
-    let (state, wanted) = match step {
+    match step {
         Step::Modification(modification) if modification.user_commands.is_some() => {
-            return Ok(Outcome::SessionPending);
+            Ok(Outcome::SessionPending)
         }
         Step::Modification(modification) => {
             let pending = with_its_rights(modification, user, machine, executor, |run| {
@@ -161,23 +192,31 @@ fn verify(
             if pending == Some(State::Done) {
                 return Ok(Outcome::AwaitingRestart);
             }
-            let state = match (state(modification, user, machine, executor), pending) {
+            outcome_of(match state(modification, user, machine, executor) {
                 // The check cannot tell a lost request from one that waits.
-                (None | Some(State::ToDo), Some(pending)) => pending,
-                (state, _) => state.unwrap_or(State::Done),
-            };
-            (state, State::Done)
+                None | Some(State::ToDo) if pending.is_some() => pending,
+                state => state,
+            })
         }
         // Its check succeeds as long as it is there.
         Step::Leftover(leftover, _) => {
             let as_user = |script: &str, limit| executor.run_as_user(user, script, limit);
-            (leftover.verify(&as_user), State::ToDo)
+            match leftover.verify(&as_user) {
+                State::Undetermined { reason } => Ok(Outcome::Unconfirmed { reason }),
+                State::ToDo => Ok(Outcome::Applied),
+                _ => Err(FailureReason::StillToDo),
+            }
         }
-    };
+    }
+}
+
+/// What the state of a modification says of its commands, which have succeeded.
+/// Without a check, they alone count.
+pub(crate) fn outcome_of(state: Option<State>) -> Result<Outcome, FailureReason> {
     match state {
-        State::Undetermined { reason } => Ok(Outcome::Unconfirmed { reason }),
-        state if state == wanted => Ok(Outcome::Applied),
-        _ => Err(FailureReason::StillToDo),
+        None | Some(State::Done) => Ok(Outcome::Applied),
+        Some(State::Undetermined { reason }) => Ok(Outcome::Unconfirmed { reason }),
+        Some(State::ToDo | State::UpdateAvailable) => Err(FailureReason::StillToDo),
     }
 }
 

@@ -71,7 +71,7 @@ commands = "apply older-tool"
 }
 
 fn apply(computer: &FakeComputer, ids: &[&str]) -> Report {
-    match session::apply(computer, ids, None, &mut |_| ()) {
+    match session::apply(computer, ids, None, &computer.in_session(&[]), &mut |_| ()) {
         Ending::Finished(report) => report,
         other => panic!("no report: {other:?}"),
     }
@@ -83,6 +83,7 @@ fn summary(report: &Report) -> Vec<String> {
         let id = &step.id;
         match &step.outcome {
             Outcome::Applied => format!("{id}: applied"),
+            Outcome::ExtensionsOff => format!("{id}: extensions-off"),
             Outcome::Unconfirmed { .. } => format!("{id}: unconfirmed"),
             Outcome::SessionPending => format!("{id}: session-pending"),
             Outcome::Failed { .. } => format!("{id}: failed"),

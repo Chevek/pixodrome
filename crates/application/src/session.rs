@@ -8,7 +8,8 @@ use std::process::{Command, Stdio};
 
 use pixodrome_engine::Machine;
 
-use crate::{Event, Log, LogFile, RefusalReason, Report};
+use crate::in_session::{InSession, Told};
+use crate::{Event, Log, LogFile, RefusalReason, Report, Stop};
 
 /// Where the package installs the helper. The polkit action names it too.
 const HELPER: &str = "/usr/libexec/pixodrome/pixodrome-helper";
@@ -21,23 +22,33 @@ pub trait Helper {
 }
 
 /// The installed helper, through `pkexec`, which asks for the password.
-pub struct Pkexec;
+#[derive(Default)]
+pub struct Pkexec {
+    /// Stops the application. Keep a clone of it.
+    pub stop: Stop,
+}
 
 impl Helper for Pkexec {
     fn run(&self, ids: &[String], on_line: &mut dyn FnMut(&str)) -> io::Result<Option<i32>> {
         let mut child = Command::new("/usr/bin/pkexec")
             .arg(HELPER)
             .args(ids)
-            // Stays open until the end: closing it will ask the helper to stop.
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()?;
-        if let Some(output) = child.stdout.take() {
-            for line in BufReader::new(output).split(b'\n') {
-                on_line(&String::from_utf8_lossy(&line?));
-            }
+        if let Some(input) = child.stdin.take() {
+            self.stop.keep_open(input);
         }
-        Ok(child.wait()?.code())
+        let read = child.stdout.take().map_or(Ok(()), |output| {
+            BufReader::new(output).split(b'\n').try_for_each(|line| {
+                on_line(&String::from_utf8_lossy(&line?));
+                Ok(())
+            })
+        });
+        // Also asks a helper that can no longer be read to stop.
+        self.stop.forget();
+        let status = child.wait()?;
+        read.map(|()| status.code())
     }
 }
 
@@ -106,7 +117,8 @@ pub enum Ending {
     Finished(Report),
     /// The helper refused the whole list: no command was run.
     Refused(Vec<RefusalReason>),
-    /// The user closed the password dialog: no command was run.
+    /// The user closed the password dialog, or pressed Ctrl+C at the question of
+    /// `pkexec` in a terminal: no command was run.
     Dismissed,
     /// `pkexec` did not start the helper, and says why on the error output: the
     /// password was wrong, or it met an error. No command was run.
@@ -118,13 +130,17 @@ pub enum Ending {
 }
 
 /// Applies these identifiers, from [`pixodrome_engine::Plan::ids_to_run`], and
-/// gives each event as it comes. The copy only stays if the application started.
+/// gives each event as it comes. Then finishes in the session of the user what the
+/// helper could not do there: only after a report, which a stopped application
+/// has too. The copy only stays if the application started.
 pub fn apply(
     helper: &dyn Helper,
     ids: &[&str],
-    mut copy: Option<LogCopy>,
+    copy: Option<LogCopy>,
+    in_session: &InSession,
     on_event: &mut dyn FnMut(&Event),
 ) -> Ending {
+    let mut receiver = Receiver { copy, on_event };
     let ids: Vec<_> = ids.iter().map(|id| id.to_string()).collect();
     let (mut silent, mut ending) = (true, None);
     let result = helper.run(&ids, &mut |line| {
@@ -133,29 +149,65 @@ pub fn apply(
         let Ok(event) = serde_json::from_str(line) else {
             return;
         };
-        if copy.as_mut().is_some_and(|copy| copy.0.write(&event)) {
-            on_event(&Event::LogIncomplete);
+        if let Event::Report(report) = event {
+            // Given at the very end: it can still change.
+            ending = Some(Ending::Finished(report));
+            return;
         }
-        on_event(&event);
-        match event {
-            Event::Report(report) => ending = Some(Ending::Finished(report)),
-            Event::Refused { reasons, .. } => ending = Some(Ending::Refused(reasons)),
-            _ => {}
+        receiver.receive(&event);
+        if let Event::Refused { reasons, .. } = event {
+            ending = Some(Ending::Refused(reasons));
         }
     });
-    let ending = match (ending, result) {
+    let mut ending = match (ending, result) {
         (Some(ending), _) => ending,
         // The codes of pkexec itself: the helper never uses them.
-        (None, Ok(Some(126))) if silent => Ending::Dismissed,
+        (None, Ok(Some(126) | None)) if silent => Ending::Dismissed,
         (None, Ok(Some(127))) if silent => Ending::NotAuthorised,
         (None, Err(error)) if silent => Ending::NotLaunched(error),
         (None, _) => Ending::Interrupted,
     };
-    if let Some(LogCopy(log)) = copy {
+    if let Ending::Finished(report) = &mut ending {
+        in_session.finish(report, &mut |told| match told {
+            Told::Event(event) => receiver.receive(event),
+            Told::Commands(script) => receiver.keep_commands(script),
+        });
+        receiver.receive(&Event::Report(report.clone()));
+    }
+    if let Some(LogCopy(log)) = receiver.copy {
         match ending {
             Ending::Finished(_) | Ending::Interrupted => log.get_ref().remove_older(),
             _ => log.into_inner().discard(),
         }
     }
     ending
+}
+
+/// Where every event goes on this side: to the copy of the log, then to the
+/// interface.
+struct Receiver<'a> {
+    copy: Option<LogCopy>,
+    on_event: &'a mut dyn FnMut(&Event),
+}
+
+impl Receiver<'_> {
+    fn receive(&mut self, event: &Event) {
+        let copy = self.copy.as_mut();
+        let failed = copy.is_some_and(|copy| copy.0.write(event));
+        self.tell_if(failed);
+        (self.on_event)(event);
+    }
+
+    /// The log of root has the other commands, but not those of the session.
+    fn keep_commands(&mut self, script: &str) {
+        let copy = self.copy.as_mut();
+        let failed = copy.is_some_and(|copy| copy.0.write_commands(script));
+        self.tell_if(failed);
+    }
+
+    fn tell_if(&mut self, failed: bool) {
+        if failed {
+            (self.on_event)(&Event::LogIncomplete);
+        }
+    }
 }
