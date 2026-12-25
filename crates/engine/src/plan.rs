@@ -1,5 +1,5 @@
 use crate::resolution::{
-    Resolution, Selection, Takeover, is_applied, is_preferred, is_preselected,
+    Awaiting, Resolution, Selection, Takeover, is_applied, is_preferred, is_preselected,
 };
 use crate::states::Presence;
 use crate::suitability::is_relevant;
@@ -58,6 +58,17 @@ pub struct Plan<'a> {
 /// What the user must know before reading the plan.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Warning {
+    /// This key can only be enrolled while the firmware is in Setup Mode, and
+    /// Secure Boot is on. It is set aside with these modifications, which depend
+    /// on it, until the user has changed that in the settings of the firmware.
+    SetupModeNeeded {
+        key: String,
+        dependents: Vec<String>,
+    },
+    /// The firmware is in Setup Mode, so Secure Boot is off: to be turned back on
+    /// after the application. Without a personal key, retained or already done,
+    /// the firmware first needs its factory keys.
+    TurnSecureBootBackOn { key: Option<String> },
     /// No driver of the catalogue suits an NVIDIA card of this machine.
     NvidiaTooOld,
     /// The machine has NVIDIA cards of the current series and of the series 580.
@@ -177,6 +188,12 @@ pub enum ExcludedReason {
     NotSelected,
     /// Applied on demand, and nothing retained needs it.
     NotRequired,
+    /// It would be retained, but this key can only be enrolled while the firmware
+    /// is in Setup Mode, and it is this key or depends on it. It is set aside, and
+    /// this is its only reason.
+    AwaitingSetupMode {
+        key: String,
+    },
     /// The user refused it.
     Refused,
     /// Only one modification of its group can be retained: this one.
@@ -306,9 +323,13 @@ pub fn compute_plan<'a>(
     let (without_additions, _) = resolution.preselect(resolution.essentials.clone());
     let (selection, given_up) = resolution.preselect(resolution.follow_choices()?);
 
-    let is_retained = |m: &Modification| selection.contains(&m.id);
+    let awaiting = resolution.awaiting_setup_mode(&selection);
+    let ready = selection.without(&awaiting);
+
+    let is_retained = |m: &Modification| ready.contains(&m.id);
     let retained: Vec<_> = resolution
         .in_order(&selection)
+        .filter(|modification| is_retained(modification))
         .map(|modification| Retained {
             modification,
             reason: match selection.choice_behind(&modification.id) {
@@ -333,7 +354,13 @@ pub fn compute_plan<'a>(
         .iter()
         .filter(|modification| !is_retained(modification))
         .filter_map(|modification| {
-            let reasons = resolution.excluded_reasons(modification, &selection, &given_up);
+            let mut keys = awaiting.iter().filter(|a| a.contains(&modification.id));
+            let reasons = match keys.next() {
+                Some(Awaiting { key, .. }) => vec![ExcludedReason::AwaitingSetupMode {
+                    key: key.id.clone(),
+                }],
+                None => resolution.excluded_reasons(modification, &selection, &ready, &given_up),
+            };
             let mut reasons = reasons.into_iter();
             Some(Excluded {
                 modification,
@@ -344,8 +371,8 @@ pub fn compute_plan<'a>(
             })
         })
         .collect();
-    let leftovers = planned_leftovers(&resolution, &selection, &excluded);
-    let mut warnings = resolution.warnings(&selection);
+    let leftovers = planned_leftovers(&resolution, &ready, &excluded);
+    let mut warnings = resolution.warnings(&ready, &awaiting);
     warnings.extend(leftovers.iter().filter_map(|planned| {
         let LeftoverOutcome::Uncertain { by, .. } = &planned.outcome else {
             return None;
@@ -421,8 +448,17 @@ fn found_outcome<'a>(
                 }
             }
             (Disposition::ReplacedOnRequestBy(ids), None) => {
+                let mut waiting = excluded.iter().filter(|e| {
+                    ids.contains(&e.modification.id)
+                        && matches!(e.reason, ExcludedReason::AwaitingSetupMode { .. })
+                });
                 if let Some(by) = ids.iter().find(|id| selection.contains(id)) {
                     LeftInPlaceReason::ReplacementDone { by: by.clone() }
+                } else if let Some(waiting) = waiting.next() {
+                    LeftInPlaceReason::ReplacementExcluded {
+                        by: waiting.modification.id.clone(),
+                        reason: waiting.reason.clone(),
+                    }
                 } else {
                     let possible = ids.iter().filter(|id| resolution.possible(id).is_some());
                     let candidates: Vec<_> = possible.cloned().collect();

@@ -134,7 +134,10 @@ impl<'a> Entry<'a> {
         }
         if !modification.requires_if_secure_boot.is_empty() {
             let candidates = modification.requires_if_secure_boot.join(", ");
-            writeln!(output, "   With Secure Boot, after one of: {candidates}")?;
+            writeln!(
+                output,
+                "   With Secure Boot or in Setup Mode, after one of: {candidates}"
+            )?;
         }
         if let Some(notice) = &modification.notice {
             writeln!(output, "   Warning: {notice}")?;
@@ -312,6 +315,32 @@ fn quoted_or(found: &Option<String>, unknown: &str) -> String {
 fn warning(warning: &Warning) -> String {
     const NO_UNDO: &str = "Pixodrome cannot undo a modification yet: it stays on the system";
     match warning {
+        Warning::SetupModeNeeded { key, dependents } => {
+            let with = match dependents.as_slice() {
+                [] => String::new(),
+                dependents => format!(", with what needs it: {}", dependents.join(", ")),
+            };
+            format!(
+                "{key} is set aside{with}. Its key can only be enrolled while the firmware is in \
+                 Setup Mode. Apply the rest of the plan first. Then have your BitLocker and LUKS \
+                 recovery keys at hand, restart into the firmware settings (systemctl reboot \
+                 --firmware-setup), and in the Secure Boot section choose Setup Mode, or erase \
+                 the Secure Boot keys. Back in Fedora, run Pixodrome again. Pixodrome never turns \
+                 Secure Boot off itself"
+            )
+        }
+        Warning::TurnSecureBootBackOn { key: Some(_) } => {
+            "the firmware is in Setup Mode, so Secure Boot is off. Once this plan is applied, turn \
+             Secure Boot back on in the firmware settings (systemctl reboot --firmware-setup). \
+             Do not restore the factory keys there: that would erase your personal key"
+                .into()
+        }
+        Warning::TurnSecureBootBackOn { key: None } => {
+            "the firmware is in Setup Mode, so Secure Boot is off, and this plan enrols no \
+             personal key. To turn Secure Boot back on, first restore the factory keys in the \
+             firmware settings (systemctl reboot --firmware-setup)"
+                .into()
+        }
         Warning::NvidiaTooOld => {
             "the NVIDIA graphics card of this machine is too old for every driver that \
              Pixodrome can install. It keeps its present driver"
@@ -424,9 +453,13 @@ fn excluded_reason(reason: &ExcludedReason) -> String {
         }
         ExcludedReason::NotSelected => "optional, not selected at first".into(),
         ExcludedReason::NotRequired => "nothing in this plan needs it".into(),
+        ExcludedReason::AwaitingSetupMode { key } => format!(
+            "set aside: {key} can only be enrolled while the firmware is in Setup Mode, see the \
+             warning above"
+        ),
         ExcludedReason::Refused => "you refused it".into(),
         ExcludedReason::OtherChoice { retained } => {
-            format!("only one of its group can be retained, and {retained} is")
+            format!("only one of its group is possible, and this plan takes {retained}")
         }
         ExcludedReason::NoSubstitute { preselected } => format!(
             "it could replace {preselected}, which your refusal leaves out, but only if you add it"
@@ -442,7 +475,10 @@ fn excluded_reason(reason: &ExcludedReason) -> String {
              from it to this one yet"
         ),
         ExcludedReason::Incompatible { with } => {
-            format!("incompatible with {}, retained above", with.join(", "))
+            format!(
+                "incompatible with {}, which this plan takes first",
+                with.join(", ")
+            )
         }
         ExcludedReason::LeftoverIncompatible { leftovers } => format!(
             "incompatible with these leftovers, found or undetermined: {}",
@@ -567,10 +603,11 @@ fn detection(detection: Detection) -> &'static str {
         Detection::CpuV2Only => "x86-64-v2 processor without v3",
         Detection::Uefi => "UEFI firmware",
         Detection::SecureBoot => "Secure Boot",
+        Detection::SetupMode => "firmware in Setup Mode",
         Detection::Tpm2 => "TPM 2.0",
         Detection::Iommu => "IOMMU",
         Detection::Btrfs => "Btrfs root file system",
         Detection::UnknownMok => "unknown MOK key",
-        Detection::NvidiaWithSecureBoot => "NVIDIA graphics card with Secure Boot",
+        Detection::NvidiaWithSecureBoot => "NVIDIA graphics card with Secure Boot or Setup Mode",
     }
 }

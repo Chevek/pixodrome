@@ -148,11 +148,11 @@ fn excludes_what_depends_on_an_undetermined_detection() {
         ("when_none = [\"unknown-mok\"]", vec![Detection::UnknownMok]),
         (
             "requires_if_secure_boot = [\"key\"]",
-            vec![Detection::SecureBoot],
+            vec![Detection::SecureBoot, Detection::SetupMode],
         ),
         (
             "when = [\"secure-boot\"]\nrequires_if_secure_boot = [\"key\"]",
-            vec![Detection::SecureBoot],
+            vec![Detection::SecureBoot, Detection::SetupMode],
         ),
     ] {
         let source = catalogue(&[

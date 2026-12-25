@@ -10,7 +10,7 @@ Aucune commande `commands` du catalogue n'a été exécutée.
 
 ## Détections
 
-Le mainteneur a confirmé les 14 détections affichées ce jour-là. `gpu-intel-opencl`, ajoutée ensuite, répond non : il n'y a pas de carte Intel.
+Le mainteneur a confirmé les 14 détections affichées ce jour-là. `gpu-intel-opencl`, ajoutée ensuite, répond non : il n'y a pas de carte Intel. `setup-mode`, ajoutée le 25/12/2026, répond oui, sans root : le firmware de ce PC est bien en Setup Mode (`SetupMode` vaut 1). Le plan y retient donc la clé personnelle, le noyau CachyOS et sa signature ; aucune de leurs commandes n'a été exécutée.
 
 ## États
 

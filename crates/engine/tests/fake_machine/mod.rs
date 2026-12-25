@@ -85,6 +85,15 @@ impl FakeMachine {
         machine.dir(EFIVARS, &names)
     }
 
+    /// The firmware is in Setup Mode, so Secure Boot is off. The enrolled MOK
+    /// keys are as in `secure_boot`.
+    pub fn setup_mode(self, mok_list: Option<&[u8]>) -> Self {
+        self.secure_boot(false, mok_list).bytes(
+            "/sys/firmware/efi/efivars/SetupMode-8be4df61-93ca-11d2-aa0d-00e098032b8c",
+            &[6, 0, 0, 0, 1],
+        )
+    }
+
     pub fn file(self, path: &str, content: &str) -> Self {
         self.bytes(path, content.as_bytes())
     }

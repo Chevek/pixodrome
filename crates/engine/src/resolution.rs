@@ -34,6 +34,16 @@ impl<'a> Selection<'a> {
         selected.find(|s| s.modification.id == id)?.choice
     }
 
+    /// Without those that wait for the Setup Mode.
+    pub(crate) fn without(&self, awaiting: &[Awaiting]) -> Self {
+        let mut rest = self.clone();
+        rest.0.retain(|selected| {
+            let id = &selected.modification.id;
+            !awaiting.iter().any(|awaiting| awaiting.contains(id))
+        });
+        rest
+    }
+
     fn has_rival_of(&self, modification: &Modification) -> bool {
         self.rivals(modification).next().is_some()
     }
@@ -50,6 +60,18 @@ impl<'a> Selection<'a> {
     ) -> impl Iterator<Item = &'s Selected<'a>> {
         let selected = self.0.iter();
         selected.filter(|selected| exclude_each_other(modification, selected.modification))
+    }
+}
+
+/// A key that waits for the Setup Mode, and what waits for this key.
+pub(crate) struct Awaiting<'a> {
+    pub(crate) key: &'a Modification,
+    pub(crate) dependents: Vec<&'a Modification>,
+}
+
+impl Awaiting<'_> {
+    pub(crate) fn contains(&self, id: &str) -> bool {
+        self.key.id == id || self.dependents.iter().any(|m| m.id == id)
     }
 }
 
@@ -135,6 +157,29 @@ impl<'a, 'i> Resolution<'a, 'i> {
     ) -> impl Iterator<Item = &'a Modification> + use<'a> {
         let ordered = self.grow(Selection::default(), |m, _| selection.contains(&m.id));
         ordered.0.into_iter().map(|selected| selected.modification)
+    }
+
+    /// The selected modifications that wait for the Setup Mode, in the order of
+    /// application: the keys that cannot be enrolled without it, and all that
+    /// depends on them. Those that are already done have nothing to wait for.
+    pub(crate) fn awaiting_setup_mode(&self, selection: &Selection<'a>) -> Vec<Awaiting<'a>> {
+        if self.are_detected(&[Detection::SetupMode]) {
+            return Vec::new();
+        }
+        let is_done = |m: &Modification| self.analysis.state(m) == State::Done;
+        let is_blocked = |m: &Modification| m.needs_setup_mode && !is_done(m);
+        let mut awaiting = Vec::new();
+        for key in self.in_order(selection).filter(|m| is_blocked(m)) {
+            let ready = self.grow(Selection::default(), |m, _| {
+                selection.contains(&m.id) && m.id != key.id
+            });
+            let dependents = self
+                .in_order(selection)
+                .filter(|m| !ready.contains(&m.id) && !is_done(m) && m.id != key.id)
+                .collect();
+            awaiting.push(Awaiting { key, dependents });
+        }
+        awaiting
     }
 
     /// The essentials, the possible additions of the user and all they need.
@@ -470,9 +515,27 @@ impl<'a, 'i> Resolution<'a, 'i> {
             || modifications.any(|m| m.id == id && self.analysis.state(m) == State::Done)
     }
 
-    pub(crate) fn warnings(&self, selection: &Selection<'a>) -> Vec<Warning> {
+    /// The selection is what the plan retains, without what waits.
+    pub(crate) fn warnings(
+        &self,
+        selection: &Selection<'a>,
+        awaiting: &[Awaiting],
+    ) -> Vec<Warning> {
         let detected = |detection| self.analysis.detection(detection) == Answer::Yes;
         let mut warnings = Vec::new();
+        for Awaiting { key, dependents } in awaiting {
+            warnings.push(Warning::SetupModeNeeded {
+                key: key.id.clone(),
+                dependents: dependents.iter().map(|m| m.id.clone()).collect(),
+            });
+        }
+        if detected(Detection::SetupMode) {
+            let mut keys = self.catalogue.modifications.iter();
+            let key = keys.find(|m| m.needs_setup_mode && self.is_ensured(&m.id, selection));
+            warnings.push(Warning::TurnSecureBootBackOn {
+                key: key.map(|key| key.id.clone()),
+            });
+        }
         if detected(Detection::GpuNvidiaTooOld) {
             warnings.push(Warning::NvidiaTooOld);
         }
@@ -580,11 +643,13 @@ impl<'a, 'i> Resolution<'a, 'i> {
 
     /// All that keeps a modification out of the final selection, the main reason
     /// first. Empty for one that is applied on demand, unless the user spoke of
-    /// it.
+    /// it. What waits for the Setup Mode is in the selection, and keeps others out
+    /// like the rest of it, but `retained` is without it.
     pub(crate) fn excluded_reasons(
         &self,
         modification: &Modification,
         selection: &Selection<'a>,
+        retained: &Selection<'a>,
         given_up: &[&Modification],
     ) -> Vec<ExcludedReason> {
         let added = self.choices.added.contains(&modification.id);
@@ -627,7 +692,7 @@ impl<'a, 'i> Resolution<'a, 'i> {
             });
         }
         // An addition is not kept out by a leftover.
-        let leftovers = self.leftovers_against(modification, selection);
+        let leftovers = self.leftovers_against(modification, retained);
         let leftovers = leftovers.filter(|_| !added);
         let leftovers: Vec<_> = leftovers.map(|leftover| leftover.id.clone()).collect();
         if !leftovers.is_empty() {
@@ -766,10 +831,10 @@ fn alternatives<'a>(
     modification: &'a Modification,
     analysis: &Analysis,
 ) -> impl Iterator<Item = &'a [String]> + use<'a> {
-    let secure_boot = analysis.detection(Detection::SecureBoot) == Answer::Yes;
+    let signed = analysis.needs_signatures() == Answer::Yes;
     let alternatives = [
         Some(&modification.requires_any),
-        secure_boot.then_some(&modification.requires_if_secure_boot),
+        signed.then_some(&modification.requires_if_secure_boot),
     ];
     alternatives.into_iter().flatten().map(Vec::as_slice)
 }
