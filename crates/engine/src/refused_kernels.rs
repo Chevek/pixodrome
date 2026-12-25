@@ -131,6 +131,12 @@ impl<'a> Resolution<'a, '_> {
         }
         let mut add: Vec<_> = kernels.to_vec();
         add.retain(|kernel| self.possible(kernel).is_some());
+        if add.is_empty() {
+            // A leftover is signed with the kernels of the catalogue.
+            let mut kernels = self.catalogue.modifications.iter();
+            let kernel = kernels.find(|m| m.unsigned_kernel && self.possible(&m.id).is_some());
+            add.extend(kernel.map(|kernel| kernel.id.clone()));
+        }
         let risky = self.analysis.is_setup_mode_risky();
         if risky {
             add.insert(0, key.id.clone());

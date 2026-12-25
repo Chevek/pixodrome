@@ -1331,10 +1331,28 @@ fn tells_that_secure_boot_is_still_off() {
         "code": "not-ready-for-secure-boot",
         "modifications": [{ "id": "kernel-cachyos-signing", "reason": "to-do" }],
         "at_next_start": false,
+        "remove_command": null,
     });
     let plan = plan_json(refused, &machine).1;
     assert_eq!(plan["warnings"], json!([not_ready, still_off]));
+
+    // The kernel itself has to go: the text and the JSON give the same command.
+    let nvidia =
+        machine
+            .pci(&[("0x10de", "0x2b85", "0x030000")])
+            .command("rpm -q kernel-cachyos", 0, "");
+    let plan = plan_json(&[], &nvidia).1;
+    let mut warnings = plan["warnings"].as_array().unwrap().iter();
+    let not_ready = warnings.find(|w| w["code"] == "not-ready-for-secure-boot");
+    let not_ready = not_ready.unwrap();
+    let kernel = json!({ "id": "kernel-cachyos-gcc", "reason": "incompatible" });
+    let modifications = not_ready["modifications"].as_array().unwrap();
+    assert!(modifications.contains(&kernel), "{modifications:?}");
+    assert_eq!(not_ready["remove_command"], REMOVE_CACHYOS);
 }
+
+/// The package that has the name of the kernel is empty: removing it leaves the kernel.
+const REMOVE_CACHYOS: &str = "sudo dnf remove 'kernel-cachyos*-core' 'kernel-cachyos*-devel'";
 
 #[test]
 fn an_expected_restart_is_a_warning_with_its_details() {
@@ -1445,7 +1463,7 @@ fn gives_what_secure_boot_changes_as_codes() {
             "eac-v2-possible",
             "windows-games-possible",
             "cachyos-on-request",
-            "unsigned-kernels-refused",
+            "refused-kernels-installed",
         ]
     );
     assert_eq!(part["on"][4]["kernels"], json!(["kernel-cachyos-lto"]));
@@ -1495,6 +1513,7 @@ fn gives_the_ways_out_of_a_refused_kernel_as_codes() {
         "kernels": kernels,
         "fedora_default": "to-run",
         "ways": ways,
+        "remove_command": REMOVE_CACHYOS,
     });
     assert_eq!(plan["warnings"], json!([warning]));
     let mut retained = plan["retained"].as_array().unwrap().iter();

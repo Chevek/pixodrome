@@ -1,7 +1,7 @@
 //! Which modifications are retained together: the choices of the user, what they
 //! need, then what comes by itself.
 
-use crate::secure_boot::way_back_to_fedora;
+use crate::secure_boot::{way_back_to_fedora, will_be_signed};
 use crate::states::{Presence, Signer};
 use crate::suitability::{
     exclude_each_other, lift_of, may_have_its_hardware, same_group, suits, unsuited_reasons,
@@ -749,6 +749,20 @@ impl<'a, 'i> Resolution<'a, 'i> {
                 })
             })
             .collect();
+        let is_signed = |kernel: &String| {
+            will_be_signed(kernel, self.catalogue, |m| {
+                self.is_ensured(&m.id, selection)
+            })
+        };
+        let leftovers = self.catalogue.leftovers.iter();
+        let other_kernels: Vec<_> = leftovers
+            .filter(|l| l.unsigned_kernel && !starts_fedora && !is_signed(&l.id))
+            .collect();
+        let found = other_kernels.iter().filter(|l| self.is_found(l));
+        not_ready.extend(found.map(|leftover| NotReady {
+            reason: NotReadyReason::Incompatible,
+            id: leftover.id.clone(),
+        }));
         // The settings of the firmware are proposed next, to turn it on: nothing is left
         // to a guess. A normal restart comes with a new analysis.
         let is_proposed = matches!(
@@ -758,9 +772,13 @@ impl<'a, 'i> Resolution<'a, 'i> {
         if is_proposed {
             let kernels = modifications().filter(|m| m.unsigned_kernel && !starts_fedora);
             let unknown = kernels.filter(|m| self.is_unknown(m) && !selection.contains(&m.id));
-            not_ready.extend(unknown.map(|m| NotReady {
+            let perhaps = other_kernels.iter().filter(|leftover| {
+                matches!(self.analysis.presence(leftover), Presence::Undetermined(_))
+            });
+            let ids = unknown.map(|m| &m.id).chain(perhaps.map(|l| &l.id));
+            not_ready.extend(ids.map(|id| NotReady {
                 reason: NotReadyReason::Undetermined,
-                id: m.id.clone(),
+                id: id.clone(),
             }));
             let driver = self.driver_not_established(selection);
             not_ready.extend(driver.filter(|driver| not_ready.iter().all(|n| n.id != driver.id)));

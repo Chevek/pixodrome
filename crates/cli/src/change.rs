@@ -190,7 +190,7 @@ fn show_steps(
 fn write_refused_kernels(situation: &Situation, output: &mut dyn Write) -> io::Result<()> {
     let part = situation.plan.secure_boot.iter();
     for effect in part.flat_map(|part| &part.on) {
-        if let SecureBootEffect::UnsignedKernelsRefused { kernels } = effect {
+        if let SecureBootEffect::RefusedKernelsInstalled { kernels } = effect {
             let warning = format!(
                 "Warning: Secure Boot would not let this start: {}. No key of this computer signs \
                  it. It stays installed.",

@@ -34,6 +34,8 @@ pub struct Leftover {
     pub conflicts: Vec<String>,
     /// Succeeds if it is present; changes nothing.
     pub check: String,
+    /// It is a kernel that no key of the firmware has signed, as for a modification.
+    pub unsigned_kernel: bool,
     /// Modifications to take first where one of several is needed, if it is on
     /// the machine. An addition of the user still comes before them.
     pub prefers: Vec<String>,
@@ -643,6 +645,7 @@ fn read_leftover(index: usize, table: Table, violations: &mut Vec<Violation>) ->
         choice: fields.optional("choice"),
         conflicts: fields.list("conflicts"),
         check: fields.required("check").unwrap_or_default(),
+        unsigned_kernel: fields.optional("unsigned_kernel").unwrap_or_default(),
         prefers: fields.list("prefers"),
         prefers_when: fields.list("prefers_when"),
         disposition,

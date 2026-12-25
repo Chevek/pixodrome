@@ -3,7 +3,14 @@
 
 use serde::Serialize;
 
+use crate::states::Presence;
 use crate::{Analysis, Answer, Catalogue, Detection, Modification, State};
+
+/// How the user removes the refused kernels, for every interface to show: Pixodrome never
+/// runs it. The package that has the name of a kernel is empty, and removing it leaves the
+/// kernel. Tried by the case `refused_kernel` of `tests/containers/leftovers.sh`.
+pub const REMOVE_REFUSED_KERNELS: &str =
+    "sudo dnf remove 'kernel-cachyos*-core' 'kernel-cachyos*-devel'";
 
 /// What it allows and prevents here, on and off. Absent from the plan without UEFI.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -54,8 +61,9 @@ pub enum SecureBootEffect {
     ProtectedGames,
     /// The driver for the NVIDIA card can be "Performance".
     PerformanceDriver,
-    /// These kernels are on this machine, and would not start.
-    UnsignedKernelsRefused {
+    /// These kernels are on this machine, and would not start: refused, whether Secure Boot
+    /// is on or not. [`Warning::RefusedKernels`](crate::Warning::RefusedKernels) is for when it is.
+    RefusedKernelsInstalled {
         kernels: Vec<String>,
     },
 }
@@ -104,29 +112,31 @@ impl SecureBoot {
         }
         let kernels = refused_kernels(catalogue, analysis);
         if !kernels.is_empty() {
-            on.push(UnsignedKernelsRefused { kernels });
+            on.push(RefusedKernelsInstalled { kernels });
         }
         Some(Self { state, on, off })
     }
 }
 
 /// The kernels of this machine that Secure Boot, if it is on, does not let start: no
-/// key that the firmware accepts is known to have signed them.
+/// key that the firmware accepts is known to have signed them. Modifications, then
+/// leftovers.
 pub(crate) fn refused_kernels(catalogue: &Catalogue, analysis: &Analysis) -> Vec<String> {
-    let kernels = catalogue.modifications.iter().filter(|kernel| {
-        kernel.unsigned_kernel
-            && analysis.state(kernel).is_applied()
-            && !is_signed(kernel, catalogue, analysis)
-    });
-    kernels.map(|kernel| kernel.id.clone()).collect()
+    let modifications = catalogue.modifications.iter();
+    let applied = modifications.filter(|m| m.unsigned_kernel && analysis.state(m).is_applied());
+    let leftovers = catalogue.leftovers.iter();
+    let found =
+        leftovers.filter(|l| l.unsigned_kernel && matches!(analysis.presence(l), Presence::Found));
+    let kernels = applied.map(|m| &m.id).chain(found.map(|l| &l.id));
+    let is_signed =
+        |kernel: &&String| will_be_signed(kernel, catalogue, |m| analysis.state(m) == State::Done);
+    kernels
+        .filter(|kernel| !is_signed(kernel))
+        .cloned()
+        .collect()
 }
 
 /// Whether what signs this kernel with the personal key is done, that key included.
-fn is_signed(kernel: &Modification, catalogue: &Catalogue, analysis: &Analysis) -> bool {
-    will_be_signed(&kernel.id, catalogue, |m| analysis.state(m) == State::Done)
-}
-
-/// As above, with what makes it so.
 pub(crate) fn will_be_signed(
     kernel: &String,
     catalogue: &Catalogue,
@@ -136,8 +146,21 @@ pub(crate) fn will_be_signed(
     let Some(key) = keys.find(|m| m.needs_setup_mode && is_done(m)) else {
         return false;
     };
+    // What signs a kernel of the catalogue signs the leftovers too.
+    let mut leftovers = catalogue.leftovers.iter();
+    let is_leftover = leftovers.any(|leftover| leftover.id == *kernel);
     let mut others = catalogue.modifications.iter();
-    others.any(|m| m.requires.contains(&key.id) && m.requires_any.contains(kernel) && is_done(m))
+    others.any(|m| {
+        m.requires.contains(&key.id)
+            && (m.requires_any.contains(kernel) || is_leftover && signs_kernels(m, catalogue))
+            && is_done(m)
+    })
+}
+
+/// Whether it is for one of the kernels of the catalogue.
+fn signs_kernels(modification: &Modification, catalogue: &Catalogue) -> bool {
+    let mut kernels = catalogue.modifications.iter().filter(|m| m.unsigned_kernel);
+    kernels.any(|kernel| modification.requires_any.contains(&kernel.id))
 }
 
 /// What makes the kernel of Fedora the default one again.

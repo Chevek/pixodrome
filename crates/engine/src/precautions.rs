@@ -7,8 +7,8 @@ use crate::secure_boot::{driver_for_secure_boot, refused_kernels, way_back_to_fe
 use crate::states::{Presence, Signer};
 use crate::suitability::{lift_of, may_have_its_hardware, suits};
 use crate::{
-    Analysis, Answer, Catalogue, Choices, Detection, Modification, NotReady, NotReadyReason, Plan,
-    State, Warning, compute_plan,
+    Analysis, Answer, Catalogue, Choices, Detection, Leftover, Modification, NotReady,
+    NotReadyReason, Plan, State, Warning, compute_plan,
 };
 
 #[derive(Debug)]
@@ -104,6 +104,8 @@ fn kernel_to_prepare<'a>(
 ) -> Result<Option<&'a Modification>, Obstacle> {
     let kernels = catalogue.modifications.iter().filter(|m| m.unsigned_kernel);
     undetermined(kernels, analysis)?;
+    let leftovers = catalogue.leftovers.iter().filter(|l| l.unsigned_kernel);
+    first_present(leftovers, analysis)?;
     let ids = refused_kernels(catalogue, analysis);
     if ids.is_empty() {
         return Ok(None);
@@ -131,22 +133,15 @@ pub(crate) fn driver_to_prepare<'a>(
     undetermined(drivers(), analysis)?;
     let is_in_place = |m: &&Modification| analysis.state(m).is_applied();
     let leftovers = catalogue.leftovers.iter();
-    let mut found = false;
-    for leftover in leftovers.filter(|l| l.choice.as_ref() == Some(group)) {
-        match analysis.presence(leftover) {
-            Presence::Absent => {}
-            Presence::Found => found = true,
-            Presence::Undetermined(_) => {
-                let ids = vec![leftover.id.clone()];
-                return Err(Obstacle::Undetermined { ids });
-            }
-        }
-    }
+    let found = first_present(
+        leftovers.filter(|l| l.choice.as_ref() == Some(group)),
+        analysis,
+    )?;
     let applied = drivers().find(is_in_place);
-    if applied.is_none() && !found {
+    if applied.is_none() && found.is_none() {
         return Ok(None);
     }
-    if let Some(applied) = applied.filter(|_| !found) {
+    if let Some(applied) = applied.filter(|_| found.is_none()) {
         if applied.is_driver_for_secure_boot() {
             return Ok(Some(applied));
         }
@@ -162,6 +157,13 @@ pub(crate) fn driver_to_prepare<'a>(
     let first = driver_for_secure_boot(catalogue, applied, |m| {
         suits(m, analysis) || lift_of(m, catalogue, analysis).is_some()
     });
+    // Already applied, its commands would not run: the other driver would stay.
+    if let Some(leftover) = found
+        && first.is_some_and(|m| analysis.state(m).is_applied())
+    {
+        let ids = vec![leftover.id.clone()];
+        return Err(Obstacle::NotReady { ids });
+    }
     let replaced = applied.map(|m| &m.id);
     first.map(Some).ok_or_else(|| Obstacle::NotReady {
         ids: replaced.into_iter().cloned().collect(),
@@ -216,4 +218,23 @@ fn undetermined<'a>(
     } else {
         Err(Obstacle::Undetermined { ids })
     }
+}
+
+/// The first of these on the machine. Fails if this is unknown.
+fn first_present<'a>(
+    leftovers: impl Iterator<Item = &'a Leftover>,
+    analysis: &Analysis,
+) -> Result<Option<&'a Leftover>, Obstacle> {
+    let mut found = None;
+    for leftover in leftovers {
+        match analysis.presence(leftover) {
+            Presence::Absent => {}
+            Presence::Found => found = found.or(Some(leftover)),
+            Presence::Undetermined(_) => {
+                let ids = vec![leftover.id.clone()];
+                return Err(Obstacle::Undetermined { ids });
+            }
+        }
+    }
+    Ok(found)
 }

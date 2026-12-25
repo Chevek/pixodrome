@@ -158,9 +158,11 @@ Ce que disent les textes, et d'où cela vient (sources lues le 25/12/2026) :
 
 « Changer » n'applique pas le plan. Vers « inactif », rien n'est à préparer : les étapes s'affichent, puis le redémarrage dans le firmware est proposé. Vers « actif », le moteur (`precautions`) cherche ce que Secure Boot refuserait :
 
-1. un noyau CachyOS non signé est installé : `kernel-fedora-default` d'abord, puis les étapes aussitôt ;
+1. un noyau refusé est installé, quel que soit le noyau CachyOS : `kernel-fedora-default` d'abord, puis les étapes aussitôt ;
 2. un pilote NVIDIA autre que « Protected Games », ou celui de RPM Fusion : la clé d'Universal Blue et « Protected Games » d'abord, avec le retrait de la clé d'`akmods` si une clé inconnue est enrôlée. Il faut alors **redémarrer normalement, accepter la clé à l'écran MOK, puis relancer Pixodrome** : le firmware n'est proposé qu'à ce second passage, une fois la clé acceptée. Une clé manquée est redemandée ;
-3. la clé personnelle est déjà dans le firmware : ce qu'elle n'a pas signé est un obstacle, et le plan dit quoi faire.
+3. la clé personnelle est déjà dans le firmware : ce qu'elle n'a pas signé est un obstacle, et le plan dit quoi faire. Elle ne signe ni « Protected Games », ni le pilote de RPM Fusion : le point 2 vaut alors aussi. « Performance » reste s'il est signé par une clé acceptée.
+
+Une réponse manquante, sur la présence d'un noyau, d'un pilote ou sur sa signature, est un obstacle. Le rappel de réactiver Secure Boot (`turn-secure-boot-back-on`, `secure-boot-still-off`) suit les mêmes règles : `not-ready-for-secure-boot` retient alors le redémarrage dans le firmware.
 
 Chaque précaution demande un accord. Si elle échoue, est refusée ou ne peut pas être établie, le redémarrage dans le firmware n'est pas proposé, et le texte dit pourquoi. De même pendant la compilation d'un pilote.
 
@@ -384,7 +386,7 @@ Le plan ne peut pas lire le noyau par défaut sans root. Il voit seulement qu'un
 
 - Signer « Performance » ne fait pas démarrer le noyau CachyOS, qui reste écarté avec une carte NVIDIA.
 - Une fois CachyOS signé, `kernel-cachyos-default` revient dans le plan et retire le crochet de Fedora. Il revient aussi si Secure Boot est désactivé.
-- Le noyau CachyOS n'est pas désinstallé. `dnf remove kernel-cachyos-lto` ne retire que le paquet vide de ce nom. La commande montrée est `sudo dnf remove 'kernel-cachyos*-core' 'kernel-cachyos*-devel'`.
+- Le noyau CachyOS n'est pas désinstallé. `dnf remove kernel-cachyos-lto` ne retire que le paquet vide de ce nom. La commande montrée est `sudo dnf remove 'kernel-cachyos*-core' 'kernel-cachyos*-devel'`. Un noyau resté sans ce paquet, ou une variante hors du catalogue (`-rt`, `-server`, `-lts-lto`, présentes dans les COPR pour Fedora 44 et 45 le 25/12/2026), est le reste `other-cachyos-kernel` : il compte comme les autres noyaux refusés, et est signé avec eux.
 - Sur une image de Fedora pas à jour, l'installation de CachyOS peut échouer : `dracut` s'est arrêté sur deux versions différentes de `zstd` et de `libzstd`. `dnf upgrade`, puis la réinstallation du noyau, ont suffi.
 
 Vérifié le 25/12/2026 dans des conteneurs Fedora 44 et 45 (`tests/containers/leftovers.sh`, cas `refused_kernel`), avec de vrais noyaux et un firmware simulé : retour retenu d'office, noyau Fedora gardé après les mises à jour des deux noyaux, échec sans rien changer faute de noyau Fedora puis réparation une fois `kernel-core` réinstallé, retrait de CachyOS, puis CachyOS signé de nouveau par défaut, mises à jour comprises.

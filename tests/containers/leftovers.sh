@@ -43,7 +43,7 @@ LACT_LIBADWAITA=https://github.com/ilya-zlobintsev/LACT/releases/download/v0.6.0
 # Without its database, then without rpm itself, nothing is said to be absent.
 case_no_answer() {
     local by_package=(davinci-helper extra-firmware intel-media-driver kernel-cachyos-headers lact-libadwaita lha
-        libva-intel-driver mesa-freeworld nvidia-rpmfusion rpmfusion-free-packages unace)
+        libva-intel-driver mesa-freeworld nvidia-rpmfusion other-cachyos-kernel rpmfusion-free-packages unace)
     start "$AMD"
     # The image has no flatpak.
     expect_plan undetermined font-downloader
@@ -735,6 +735,13 @@ case_refused_kernel() {
     expect_default "after an update of CachyOS" "$first"
     install_kernel "kernel-core-$last"
     expect_default "after an update of Fedora" "$last"
+
+    # Without the main package, which is empty, the kernel stays, and is still seen.
+    expect_plan "leftover other-cachyos-kernel" absent
+    inside "dnf remove -y --setopt=clean_requirements_on_remove=False '$kernel'; rpm -q '$kernel-core'" ||
+        fail "$kernel cannot be removed alone"
+    expect_plan "leftover other-cachyos-kernel" left-in-place
+    expect_plan warnings refused-kernels
 
     # The command that the warning gives.
     expect "the CachyOS kernels can be removed" "dnf remove -y 'kernel-cachyos*-core' 'kernel-cachyos*-devel'

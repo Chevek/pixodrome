@@ -10,8 +10,8 @@ use crate::style::{Style, Styles};
 use pixodrome_engine::{
     ActionKind, Analysis, Answer, ChoiceError, Desktop, Detection, Excluded, ExcludedReason,
     FedoraDefault, LeftInPlaceReason, LeftoverOutcome, Mode, Modification, NotReady,
-    NotReadyReason, Plan, PlannedLeftover, Refusal, Retained, RetainedReason, SUPPORTED_FEDORA,
-    State, UndeterminedReason, Warning, WayOut,
+    NotReadyReason, Plan, PlannedLeftover, REMOVE_REFUSED_KERNELS, Refusal, Retained,
+    RetainedReason, SUPPORTED_FEDORA, State, UndeterminedReason, Warning, WayOut,
 };
 
 /// What the user reads the plan for.
@@ -395,7 +395,7 @@ fn not_ready(modifications: &[NotReady], at_next_start: bool) -> String {
             ),
             NotReadyReason::Incompatible => format!(
                 ". {id} is installed, and cannot start with Secure Boot: remove the CachyOS \
-                 kernels, with {REMOVE_CACHYOS}. DNF keeps the kernel in \
+                 kernels, with {REMOVE_REFUSED_KERNELS}. DNF keeps the kernel in \
                  use: if it is this one, first restart and choose the kernel of Fedora in the \
                  startup menu, which Secure Boot accepts"
             ),
@@ -494,13 +494,10 @@ fn refused_kernels(kernels: &[String], fedora: FedoraDefault, ways: &[WayOut]) -
     }
     text.push_str(&format!(
         "\n   This plan does not uninstall {kernels}. To remove the CachyOS kernels yourself, \
-         once the kernel of Fedora is in use: {REMOVE_CACHYOS}"
+         once the kernel of Fedora is in use: {REMOVE_REFUSED_KERNELS}"
     ));
     text
 }
-
-/// Removing the package that has the name of the kernel leaves the kernel itself.
-const REMOVE_CACHYOS: &str = "sudo dnf remove 'kernel-cachyos*-core' 'kernel-cachyos*-devel'";
 
 fn additions(ids: &[String]) -> String {
     let ids: Vec<_> = ids.iter().map(|id| format!("--add {id}")).collect();

@@ -10,9 +10,9 @@ use crate::Failure;
 
 use pixodrome_engine::{
     ActionKind, Analysis, Answer, CatalogueError, ChoiceError, Detection, Excluded, ExcludedReason,
-    ExpectedRestart, LeftInPlaceReason, Leftover, LeftoverOutcome, Modification, Place, Plan,
-    PlannedLeftover, Refusal, Retained, RetainedReason, Rule, SUPPORTED_FEDORA, SecureBoot, State,
-    UndeterminedReason, Violation, Warning,
+    ExpectedRestart, LeftInPlaceReason, Leftover, LeftoverOutcome, Modification, NotReadyReason,
+    Place, Plan, PlannedLeftover, REMOVE_REFUSED_KERNELS, Refusal, Retained, RetainedReason, Rule,
+    SUPPORTED_FEDORA, SecureBoot, State, UndeterminedReason, Violation, Warning,
 };
 use serde_json::{Map, Value, json};
 
@@ -349,6 +349,8 @@ fn leftover(planned: &PlannedLeftover) -> Value {
         check,
         // The outcome and its reason tell what matters.
         disposition: _,
+        // The part about Secure Boot and the warnings name it.
+        unsigned_kernel: _,
         // The reasons and the warnings name the modifications concerned.
         choice: _,
         conflicts: _,
@@ -472,6 +474,7 @@ fn warning(warning: &Warning) -> Value {
             "kernels": kernels,
             "fedora_default": fedora_default,
             "ways": ways,
+            "remove_command": REMOVE_REFUSED_KERNELS,
         }),
         Warning::SecureBootStillOff { key } => {
             json!({ "code": "secure-boot-still-off", "key": key })
@@ -483,6 +486,10 @@ fn warning(warning: &Warning) -> Value {
             "code": "not-ready-for-secure-boot",
             "modifications": modifications,
             "at_next_start": at_next_start,
+            "remove_command": modifications
+                .iter()
+                .any(|one| one.reason == NotReadyReason::Incompatible)
+                .then_some(REMOVE_REFUSED_KERNELS),
         }),
         Warning::NvidiaTooOld => json!({ "code": "nvidia-too-old" }),
         Warning::NvidiaTwoSeries => json!({ "code": "nvidia-two-series" }),
