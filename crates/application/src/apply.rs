@@ -1,4 +1,5 @@
 use std::collections::VecDeque;
+use std::time::Duration;
 
 use pixodrome_engine::{Catalogue, Machine, Modification, RunCheck, State, Step};
 
@@ -13,6 +14,18 @@ use crate::{
 
 /// Enough for an error of DNF with its explanations.
 const LAST_MESSAGES: usize = 10;
+
+/// RPM does not wait for its keys when another program uses them, and DNF then fails
+/// before it changes anything. The app store of the desktop reads them each time that
+/// packages change, so just after each step.
+const KEYS_IN_USE: &str = "can't create keyring lock on";
+
+/// How long to wait before each new try.
+const NEW_TRIES: [Duration; 3] = [
+    Duration::from_secs(2),
+    Duration::from_secs(5),
+    Duration::from_secs(10),
+];
 
 /// Runs the commands of each step in this order, checks each one, and tells the
 /// listener everything as it happens. A failure only stops what depends on it,
@@ -131,11 +144,28 @@ fn run(
     let outcome = run_script(
         step.id(),
         |on_output| {
-            let result = control.execute(&commands, &mut |output| match (output, code) {
-                // They must not write it, but the logs and the report depend on it.
-                (Output::Line(line), Some(code)) => on_output(Output::Line(&code.hide_in(line))),
-                (output, _) => on_output(output),
-            });
+            let mut new_tries = NEW_TRIES.iter();
+            let result = loop {
+                let mut keys_in_use = false;
+                let result = control.execute(&commands, &mut |output| match output {
+                    Output::Line(line) => {
+                        keys_in_use |= line.contains(KEYS_IN_USE);
+                        // They must not write the code, but the logs and the report
+                        // depend on it.
+                        match code {
+                            Some(code) => on_output(Output::Line(&code.hide_in(line))),
+                            None => on_output(Output::Line(line)),
+                        }
+                    }
+                    output => on_output(output),
+                });
+                // The commands can run again: the user would do the same.
+                let failed = matches!(result, Ok(Some(code)) if code != 0);
+                match new_tries.next().filter(|_| failed && keys_in_use) {
+                    Some(pause) => checks.executor.pause(*pause),
+                    None => break result,
+                }
+            };
             was_used = needs_code && matches!(result, Ok(Some(0)));
             result
         },

@@ -324,3 +324,39 @@ fn a_failure_keeps_the_last_useful_lines_of_its_output() {
     assert_eq!(messages(ineffective), ["Nothing to do."]);
     assert_eq!(messages(Execution::is_killed()), [""; 0]);
 }
+
+/// What DNF writes when another program reads the keys of RPM at the same moment.
+const KEYS_IN_USE: &str = "An error occurred importing key \"https://example.org/pubkey.gpg\": Failed \
+     to import public key to rpmdb: can't create keyring lock on \
+     /usr/lib/sysimage/rpm/.keyring.lock (Resource temporarily unavailable)";
+
+#[test]
+fn tries_again_when_another_program_uses_the_keys_of_rpm() {
+    let computer = computer(&[("settings", "auto", ""), ("fonts", "auto", "")]).when_run(
+        "apply settings",
+        Execution::succeeds()
+            .changing("check settings", 0)
+            .failing_first(2, KEYS_IN_USE),
+    );
+
+    let report = apply(&computer, &["settings", "fonts"]);
+
+    assert_eq!(summary(&report), ["settings: applied", "fonts: applied"]);
+    let three = ["apply settings"; 3];
+    assert_eq!(computer.executed(), [&three[..], &["apply fonts"]].concat());
+}
+
+#[test]
+fn does_not_try_for_ever_nor_after_another_error() {
+    for (line, tries) in [(KEYS_IN_USE, 4), ("No match for argument: settings", 1)] {
+        let computer = computer(&[("settings", "auto", "")]).when_run(
+            "apply settings",
+            Execution::succeeds().failing_first(9, line),
+        );
+
+        let report = apply(&computer, &["settings"]);
+
+        assert_eq!(summary(&report), ["settings: failed"]);
+        assert_eq!(computer.executed(), vec!["apply settings"; tries]);
+    }
+}

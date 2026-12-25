@@ -184,6 +184,14 @@ Constaté le même jour sur Fedora 45 :
 - `--store=DOSSIER` (`install`, `remove`, `do`) télécharge les paquets et écrit la transaction dans `transaction.json` (paquet, action, dépôt), sans rien installer. S'il n'y a rien à faire, le dossier n'est pas créé.
 - `dnf replay` l'exécute, mais avertit : « skipped OpenPGP checks for 1 package ». D'où le choix du greffon (ADR 0007).
 
+## Clé d'un dépôt refusée pendant que Logiciels travaille
+
+Constaté le 25/12/2026, essai A, Fedora 45 (DNF 5.4.10) : `cachyos-settings` a échoué avec « Failed to import public key […] can't create keyring lock on /usr/lib/sysimage/rpm/.keyring.lock (Resource temporarily unavailable) ».
+
+- RPM n'attend pas ce verrou, contrairement à celui des transactions : DNF échoue avant de rien changer.
+- D'après le journal, `dnf5daemon-server`, qu'utilise Logiciels, ouvrait une session 1 ms avant. Il relit les paquets et les clés après chaque changement, donc aussi après chaque étape de Pixodrome.
+- L'assistant relance donc les commandes d'une étape qui échoue avec ce message, au plus trois fois, après 2, 5 et 10 secondes. Testé sur machine simulée seulement.
+
 ## Activer une extension GNOME
 
 Constaté le 25 décembre 2026 en conteneur, à la main, avec l'extension Caffeine installée pendant que GNOME Shell tourne sans écran : Fedora 44 (GNOME Shell 50.6) et Fedora 45 (51.2), même résultat. Non essayé dans une vraie session.

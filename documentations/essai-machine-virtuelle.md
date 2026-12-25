@@ -34,27 +34,29 @@ Le ticket demande quatre applications complètes. Les six premiers essais couvre
 Depuis l'ADR 0008, CachyOS ne vient plus d'office avec Secure Boot actif : il faut l'ajouter. À « Keep Secure Boot on, or turn it off? », répondre Entrée.
 
 1. `pixodrome-cli plan` :
-   - [ ] il commence par « Secure Boot is on », et ne retient ni le noyau CachyOS, ni `secure-boot-key`.
+   - [x] il commence par « Secure Boot is on », et ne retient ni le noyau CachyOS, ni `secure-boot-key`.
 
    Puis `pixodrome-cli apply --add kernel-cachyos-lto`. Avant de répondre `y` :
-   - [ ] les commandes et les phrases sont claires ;
-   - [ ] un avertissement explique que `secure-boot-key` et le noyau CachyOS sont mis de côté.
-2. - [ ] La fenêtre de mot de passe de GNOME apparaît, une seule fois.
-3. - [ ] Bilan : aucun échec. Le redémarrage est proposé, pas imposé.
-4. Les étapes numérées vers le Setup Mode s'affichent juste avant la question, « Restart now into the firmware settings? ». Répondre `y`, puis les suivre, voir « Le firmware virtuel ». Si la question propose aussi un redémarrage normal, c'est `f` qui ouvre les réglages du firmware.
+   - [x] les commandes et les phrases sont claires ;
+   - [ ] `secure-boot-key` et le noyau CachyOS sont dans « To come later », et non dans « Would not be applied » ; un avertissement explique pourquoi.
+2. - [x] La fenêtre de mot de passe de GNOME apparaît, une seule fois.
+3. - [x] Bilan : aucun échec. Le redémarrage est proposé, pas imposé.
+4. - [ ] Les étapes disent que le prochain passage enregistrera la clé, puis appliquera le noyau CachyOS.
+
+   Elles s'affichent juste avant la question, « Restart now into the firmware settings? ». Répondre `y`, puis les suivre, voir « Le firmware virtuel ». Si la question propose aussi un redémarrage normal, c'est `f` qui ouvre les réglages du firmware.
 5. De retour dans la session :
    - [x] les extensions GSConnect et AppIndicator sont actives ;
    - [x] `mokutil --sb-state` parle du Setup Mode.
 6. `pixodrome-cli apply` : la clé, le noyau CachyOS et sa signature sont retenus.
-   - [x] Bilan sans échec.
-   - [ ] Il dit qu'il n'y a rien à faire dans le firmware pour l'instant, et de relancer Pixodrome après le redémarrage. Seul le redémarrage normal est proposé, sans réponse `f`. Répondre `y`.
+   - [ ] Bilan sans échec.
+   - [x] Il dit qu'il n'y a rien à faire dans le firmware pour l'instant, et de relancer Pixodrome après le redémarrage. Seul le redémarrage normal est proposé, sans réponse `f`. Répondre `y`.
 7. - [x] `mokutil --sb-state` : « SecureBoot enabled ».
    - [x] `uname -r` contient `cachyos`.
 8. - [x] `pixodrome-cli plan` : plus rien à faire.
-   - [ ] `pixodrome-cli apply` ne demande rien sur Secure Boot.
+   - [x] `pixodrome-cli apply` ne demande rien sur Secure Boot.
 9. Secure Boot resté inactif : dans le firmware virtuel, « Device Manager », « Secure Boot Configuration », décocher « Attempt Secure Boot », puis démarrer Fedora et lancer `pixodrome-cli apply`.
-   - [ ] « Nothing to apply », puis les étapes pour réactiver Secure Boot, sans parler d'échec. Répondre `y`, et recocher « Attempt Secure Boot ».
-   - [ ] De retour dans Fedora, `pixodrome-cli apply` ne demande plus rien.
+   - [x] « Nothing to apply », puis les étapes pour réactiver Secure Boot, sans parler d'échec. Répondre `y`, et recocher « Attempt Secure Boot ».
+   - [x] De retour dans Fedora, `pixodrome-cli apply` ne demande plus rien.
 
 ### B. `45-kde-setup-mode` : KDE, clé dès le premier passage
 
@@ -215,11 +217,12 @@ Essais du mainteneur. La version de Fedora est le premier nombre du nom de la ma
 
 Le RPM essayé est `pixodrome-0.1.0-0.20261225031957` : le commit indiqué, plus la correction de l'enrôlement de la clé personnelle, validée dans git après les essais. Son catalogue est identique à celui validé.
 
-**La version actuelle n'a pas été essayée.** « OK » ne vaut que pour le commit indiqué. Depuis, les tickets #54 et #55 ont changé la commande de l'étape 1 de l'essai A, le début du plan, le bilan et la question sur Secure Boot. Les cases que ces changements concernent sont de nouveau vides : elles restent à essayer, comme les essais G à J. Les cases cochées viennent de l'ancienne version, et leur étape n'a pas changé.
+**La version actuelle n'a pas été essayée en entier.** « OK » ne vaut que pour le commit indiqué. Depuis, les tickets #54 et #55 ont changé la commande de l'étape 1 de l'essai A, le début du plan, le bilan et la question sur Secure Boot. Les cases que ces changements concernent sont de nouveau vides : elles restent à essayer, comme les essais G à J. Les cases cochées viennent de l'ancienne version, et leur étape n'a pas changé.
 
 | Essai | Date | Commit | Résultat |
 |---|---|---|---|
-| A | 25/12/2026 |commit 83a4ca82bcb3b0c8a74cd546c957c0357acd9a9e |OK, ancienne version ; cases vides à essayer |
+| A | 25/12/2026 |commit 83a4ca82bcb3b0c8a74cd546c957c0357acd9a9e |OK, ancienne version |
+| A | 25/12/2026 |commit 0a98986944c846259e8093231323e2a8ef04299a |OK dans l'ensemble. Deux échecs au second passage, `kernel-cachyos-signing` et `cachyos-settings`, réussis en relançant ; deux textes à revoir. Corrigés depuis, à essayer de nouveau |
 | B |25/12/2026 |commit 83a4ca82bcb3b0c8a74cd546c957c0357acd9a9e |OK, ancienne version ; cases vides à essayer |
 | C |25/12/2026 |commit 83a4ca82bcb3b0c8a74cd546c957c0357acd9a9e |OK, ancienne version ; cases vides à essayer |
 | D |25/12/2026 |commit 83a4ca82bcb3b0c8a74cd546c957c0357acd9a9e |OK, ancienne version ; cases vides à essayer |

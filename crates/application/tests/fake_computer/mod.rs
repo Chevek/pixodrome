@@ -155,6 +155,8 @@ pub struct Execution {
     prints_mok_code: bool,
     changes: Vec<(String, i32)>,
     stopped_meanwhile: bool,
+    /// The number of failures still to come, and what they print.
+    first_failures: Option<(AtomicU32, String)>,
 }
 
 // Each test file uses only a part of it.
@@ -183,6 +185,12 @@ impl Execution {
             result: Some(Err(error)),
             ..Self::default()
         }
+    }
+
+    /// The first times, it prints this line and fails without changing anything.
+    pub fn failing_first(mut self, times: u32, line: &str) -> Self {
+        self.first_failures = Some((times.into(), line.into()));
+        self
     }
 
     pub fn printing(mut self, line: &str) -> Self {
@@ -249,6 +257,13 @@ impl Execution {
     }
 
     fn run(&self, machine: &FakeMachine, on_line: &mut dyn FnMut(&str)) -> io::Result<Option<i32>> {
+        if let Some((left, line)) = &self.first_failures
+            && left.load(Ordering::SeqCst) > 0
+        {
+            left.fetch_sub(1, Ordering::SeqCst);
+            on_line(line);
+            return Ok(Some(1));
+        }
         self.lines.iter().for_each(|line| on_line(line));
         for (check, code) in &self.changes {
             machine.change_command(check, *code, "");
@@ -667,6 +682,8 @@ impl Executor for FakeComputer {
             RootLog::FullAfter(lines) => Ok(Box::new(SmallDisk(lines))),
         }
     }
+
+    fn pause(&self, _duration: Duration) {}
 }
 
 /// Has room for this many lines.

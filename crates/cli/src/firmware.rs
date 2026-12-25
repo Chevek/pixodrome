@@ -59,7 +59,7 @@ pub fn write_setup_mode_steps(
     let with = with_dependents(dependents);
     writeln!(
         output,
-        "\n{}: {key} is set aside{with}. Its key can only be enrolled while the \
+        "\n{}: {key} is to come later{with}. Its key can only be enrolled while the \
          firmware is in Setup Mode. The firmware enters it when its platform key, called PK, is \
          erased, often from a menu called \"Custom Mode\". Custom Mode alone is not Setup Mode.\n\n\
          {}: you will not see them in the \
@@ -94,24 +94,28 @@ pub fn write_setup_mode_steps(
         )?;
     }
     let path = path(brand);
+    let leave = match brand {
+        Some(Brand::GigabyteDesktop) => {
+            "In \"Save & Exit\", choose Fedora under \"Boot Override\"."
+        }
+        _ => "Save and exit, often with F10.",
+    };
+    let then = match dependents {
+        [] => String::new(),
+        dependents => format!(", then to apply what needs it: {}", dependents.join(", ")),
+    };
     let last = [
         "Expected result: the firmware shows \"Setup Mode\" or \"Setup\", or no PK any more. \
-         Secure Boot is then off: this is normal.",
-        match brand {
-            Some(Brand::GigabyteDesktop) => {
-                "In \"Save & Exit\", choose Fedora under \"Boot Override\". Back in Fedora, run \
-                 Pixodrome again: it will offer to enrol the key."
-            }
-            _ => {
-                "Save and exit, often with F10. Back in Fedora, run Pixodrome again: it will offer \
-                 to enrol the key."
-            }
-        },
+         Secure Boot is then off: this is normal."
+            .into(),
+        format!(
+            "{leave} Back in Fedora, run Pixodrome again: it will offer to enrol the key{then}."
+        ),
     ];
     let steps = [OPEN_SETTINGS]
         .into_iter()
         .chain(path.steps.iter().copied());
-    let steps: Vec<_> = steps.chain(last).map(String::from).collect();
+    let steps: Vec<_> = steps.map(String::from).chain(last).collect();
     write_numbered(output, styles, &steps)?;
     let avoid = styles.paint(Style::Warning, "Do not choose");
     writeln!(output, "\n{avoid} {}.", path.avoid)?;

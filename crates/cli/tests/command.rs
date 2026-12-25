@@ -1525,7 +1525,7 @@ fn explains_the_risk_of_the_setup_mode_on_a_dell() {
         .split_once("\nWarning: you added secure-boot-key")
         .unwrap();
     let (risk, _) = risk
-        .split_once("\nWarning: secure-boot-key is set aside")
+        .split_once("\nWarning: secure-boot-key is to come later")
         .unwrap();
     assert!(risk.contains("black screen"), "{output}");
 }
@@ -1551,8 +1551,11 @@ fn explains_the_steps_of_the_setup_mode() {
     let added = ["plan", "--add", "kernel-cachyos-lto"];
     let (exit, output, _) = command(&added, &machine().secure_boot(true, None));
     assert_eq!(exit, Exit::Success);
-    let (before, left_out) = output.split_once("\nWould not be applied").unwrap();
-    let warning = "\nWarning: secure-boot-key is set aside, with what needs it: \
+    // What the user asked for is not among what is left out.
+    let title = "\nTo come later, once the firmware is in Setup Mode (";
+    let (before, later) = output.split_once(title).unwrap();
+    let (later, left_out) = later.split_once("\nWould not be applied").unwrap();
+    let warning = "\nWarning: secure-boot-key is to come later, with what needs it: \
                    kernel-cachyos-lto, kernel-cachyos-signing, ";
     assert!(before.contains(warning), "{output}");
     for step in [
@@ -1564,13 +1567,17 @@ fn explains_the_steps_of_the_setup_mode() {
     }
     for id in ["secure-boot-key, automatic", "kernel-cachyos-lto, optional"] {
         assert!(!before.contains(id), "{output}");
-        let (_, entry) = left_out.split_once(id).unwrap();
-        let (entry, _) = entry.split_once("\n\n").unwrap();
-        assert!(entry.contains("   Why not: set aside: "), "{entry}");
+        assert!(!left_out.contains(id), "{output}");
+        let (_, entry) = later.split_once(id).unwrap();
+        let (entry, _) = entry.split_once("\n\n").unwrap_or((entry, ""));
+        let why = "   Why later: secure-boot-key can only be enrolled while the firmware is in \
+                   Setup Mode, see the warning above";
+        assert!(entry.contains(why), "{entry}");
     }
 
     let (exit, output, _) = command(&["plan"], &machine().setup_mode(None));
     assert_eq!(exit, Exit::Success);
+    assert!(!output.contains(title), "{output}");
     let (before, _) = output.split_once("\nWould not be applied").unwrap();
     assert!(before.contains("secure-boot-key, automatic"), "{output}");
     let nothing = "\nInformation: Secure Boot stays off at least until the computer restarts with your \
