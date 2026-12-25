@@ -124,9 +124,27 @@ Simulé seulement, avec `dnf --assumeno`, le même jour :
 
 ## Bloquer ou rejouer une transaction DNF
 
-Constaté le 25 décembre 2026 en conteneur, sur Fedora 45 (DNF 5.4.10). Fedora 44 n'est pas essayée.
+Vérifié le 25 décembre 2026 en conteneur, même résultat sur Fedora 44 et 45 (DNF et greffon 5.4.10.0-1 ; RPM 6.0.2 et 6.1.0) : `tests/containers/dnf-actions.sh [44|45]`. DNF, RPM et le greffon sont les vrais ; les paquets, noyaux compris, sont de petits paquets fabriqués par le script. Non essayé : de vrais noyaux, la protection du noyau en cours, une vraie machine.
 
-- Le greffon `libdnf5-plugin-actions` peut bloquer une transaction calculée : avec une action `goal_resolved` et `raise_error=1` dont la commande écrit `error=…`, `dnf install tree` s'arrête et rien n'est installé. Reste à essayer : lui faire lire la liste des paquets de la transaction.
+Le greffon `libdnf5-plugin-actions` peut porter le contrôle de l'ADR 0007 :
+
+- **Lire** : une action `goal_resolved` en `mode=json` demande `trans_packages` et reçoit tous les paquets avec leur action : `I` installé, `U` mis à jour, `D` rétrogradé, `R` réinstallé, `E` retiré, `O` ancien paquet remplacé, `C` raison changée.
+- **Bloquer** : avec `raise_error=1`, l'opération `error` arrête DNF (code 1) avant tout téléchargement, et rien ne change.
+- **Mise à jour ou remplacement** : `O` désigne les deux. C'est l'ancienne version si un paquet du même nom arrive, sinon un paquet rendu obsolète par un autre.
+- **Ancien noyau** : DNF le retire avec `E`, comme un retrait demandé. Il se reconnaît au même nom qui arrive en `I`, avec au moins `installonly_limit` versions restantes. Un module compilé pour lui (`kernel-uname-r = VERSION`) part avec lui, aussi en `E`.
+- **Scripts** : la commande du greffon hérite des variables d'environnement de `dnf`. Une variable posée par Pixodrome suffit donc à reconnaître ses appels, scripts et scriptlets RPM compris ; ailleurs, l'action ne fait rien. `env -i` et un service systemd la perdent. Le scriptlet d'`akmod-nvidia` (Terra) lance `akmods` en arrière-plan : lui en hérite.
+
+Pièges :
+
+- Programme de contrôle absent, non exécutable, en échec, tué ou incohérent : la transaction est bloquée. S'il ne finit jamais, DNF attend sans limite.
+- Tout passe, sans erreur, si le greffon ou les greffons sont désactivés, si le fichier `.actions` manque, si `raise_error=1` manque, si la ligne contient une variable `${…}` inconnue, ou avec `--no-plugins`, `--disable-plugin`, `--setopt=pluginconfpath=` et `LIBDNF_PLUGINS_CONFIG_DIR`.
+- `dnf --version` liste aussi un greffon désactivé, en version `0.0.0`.
+- Si le fichier `actions.so` manque, ou si un seul fichier `.actions` est mal écrit, plus aucun `dnf` ne fonctionne.
+- Pour savoir si le contrôle bloque vraiment : `dnf remove --assumeno` d'un paquet non prévu, sans réseau. Son code est 1 dans tous les cas : c'est le message du contrôle, affiché par DNF, qui fait foi.
+- L'action est appelée même s'il n'y a rien à faire ou si la transaction est impossible : l'avoir lue ne prouve pas qu'elle a eu lieu.
+
+Constaté le même jour sur Fedora 45 :
+
 - `--store=DOSSIER` (`install`, `remove`, `do`) télécharge les paquets et écrit la transaction dans `transaction.json` (paquet, action, dépôt), sans rien installer. S'il n'y a rien à faire, le dossier n'est pas créé.
 - `dnf replay` l'exécute, mais avertit : « skipped OpenPGP checks for 1 package ». D'où le choix du greffon (ADR 0007).
 
@@ -203,11 +221,12 @@ Puis mettre à jour le tableau ci-dessus. Si les séries de NVIDIA changent, le 
 
 - Installateur des polices Microsoft.
 - Activation d'une extension GNOME par le réglage `enabled-extensions`, dans une vraie session.
-- Blocage d'une transaction par le greffon `actions` sur Fedora 44, et lecture de ses paquets.
+- Contrôle des transactions avec de vrais noyaux, sur une vraie machine.
 - `dnf config-manager setopt` pour `max_parallel_downloads` et `countme`, dont dépend `check` : documenté dans `/etc/dnf/dnf.conf` (page de manuel de DNF 5.4.10), jamais exécuté.
 
 ## Sources
 
+- https://github.com/rpm-software-management/dnf5/blob/5.4.10.0/doc/libdnf5_plugins/actions.8.rst
 - https://docs.terrapkg.com/usage/installing
 - https://rpmfusion.org/Howto/Multimedia et https://rpmfusion.org/Howto/NVIDIA
 - https://download.nvidia.com/XFree86/Linux-x86_64/620.85.02/README/supportedchips.html
