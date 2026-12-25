@@ -5,6 +5,7 @@ use std::io::Write;
 
 use pixodrome_engine::{INSTALLED_CATALOGUE, Machine, load_catalogue};
 
+use crate::control::Control;
 use crate::{Event, Executor, FORMAT, RefusalReason, User, apply, read_list};
 
 /// Applies this list of identifiers and writes the events, one per line. The
@@ -38,6 +39,9 @@ fn accept(
         .and_then(|source| load_catalogue(&source).ok())
         .ok_or(vec![RefusalReason::InvalidCatalogue])?;
     let steps = read_list(ids, &catalogue)?;
+    if !Control::new(&user, machine, executor).blocks() {
+        return Err(vec![RefusalReason::TransactionsNotControlled]);
+    }
     apply(&steps, &user, machine, executor, send);
     Ok(())
 }

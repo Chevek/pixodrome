@@ -28,6 +28,14 @@ impl<'a> Step<'a> {
         }
     }
 
+    /// The packages that its commands may remove.
+    pub fn removes(&self) -> &'a [String] {
+        match self {
+            Self::Modification(modification) => &modification.removes,
+            Self::Leftover(_, action) => &action.removes,
+        }
+    }
+
     fn find(catalogue: &'a Catalogue, id: &str) -> Option<Self> {
         let modification = catalogue.modifications.iter().find(|m| m.id == id);
         modification.map(Self::Modification).or_else(|| {

@@ -11,6 +11,10 @@ publish.workspace = true
 name = "pixodrome-helper"
 path = "src/main.rs"
 
+[[bin]]
+name = "pixodrome-transaction-check"
+path = "src/transaction_check.rs"
+
 [dependencies]
 pixodrome-engine = { path = "../engine" }
 serde = { version = "1", features = ["derive"] }

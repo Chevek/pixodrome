@@ -11,6 +11,10 @@
 # NVIDIA driver are really built, for the kernel of the container. The firmware is
 # fake too, and so is mokutil: no key is enrolled or deleted.
 #
+# The commands of the catalogue run under the control of the DNF transactions, as in
+# an application: it only accepts the removals that the catalogue declares, and DNF
+# must run nothing else than what it accepted.
+#
 # Both versions of Fedora are tried at the same time, one case at a time in each.
 # What is downloaded is kept for the next cases and the next runs, two weeks at
 # most, in PIXODROME_TEST_CACHE (default: ~/.cache/pixodrome-tests): the packages,
@@ -260,7 +264,7 @@ replace_by_signed() {
     inside "mv /root/enrolled/akmods.der /root/; echo another > /root/enrolled/another.der" || fail "no other key"
     for id in universal-blue-key "$signed"; do
         commands="$(ask commands "$id")"
-        if inside "$commands"; then fail "the commands of $id succeeded"; fi
+        if as_pixodrome "$id" "$commands"; then fail "the commands of $id succeeded"; fi
         expect "$id: another unknown key stops it, and nothing is asked for" \
             "/usr/libexec/pixodrome/pixodrome-nvidia-signed check-mok 2>&1 | grep 'the unknown key is another one'
             [[ ! -s /root/requests && ! -s /etc/dnf/versionlock.toml ]]; $old_module"
@@ -276,7 +280,7 @@ replace_by_signed() {
     if [[ $source == terra ]]; then expect "Terra still updates the old driver" "! $repository"
     else expect "Terra cannot replace the old driver" "$repository"; fi
     commands="$(ask commands $removal)"
-    if inside "$commands"; then fail "the key is deleted before the driver"; fi
+    if as_pixodrome $removal "$commands"; then fail "the key is deleted before the driver"; fi
     expect "no deletion of a key is requested" "! grep -e --delete /root/requests"
 
     prepare "rpm -e needs-the-leftover"
@@ -308,7 +312,7 @@ replace_by_signed() {
 
     # The request for the new key is not asked for twice.
     commands="$(ask commands $removal)"
-    inside "$commands" || fail "the commands of $removal failed"
+    as_pixodrome $removal "$commands" || fail "the commands of $removal failed"
     expect "then the deletion of the key of akmods" "[[ \$(tail -n +2 /root/requests) == '--delete /etc/pki/akmods/certs/public_key.der' ]]"
     ! ask state eac-boot-entry > /dev/null 2>&1 || fail "the EAC entry comes before the restart"
     inside 'rm /sys/firmware/efi/efivars/MokListRT-*' || fail "the key cannot be forgotten"
@@ -366,7 +370,8 @@ update_signed() {
     inside "rm -r /root/old-image" || fail "the old image cannot be hidden"
     expect_plan "state $signed" update-available
     packages > "$work/before"
-    expect "the update succeeds" "/usr/libexec/pixodrome/pixodrome-nvidia-signed update"
+    as_pixodrome "$signed" "/usr/libexec/pixodrome/pixodrome-nvidia-signed update" || fail "the update fails"
+    ok "the update succeeds"
     expect_removed
     expect "dnf check finds no problem" "dnf check"
     expect "the driver and its module are the new ones" \
@@ -392,12 +397,12 @@ update_signed() {
     fi
     make_package needs-the-leftover 1 1 "Requires: kmod-nvidia"
     prepare "dnf install -y /root/rpms/needs-the-leftover-*.rpm; cp /etc/dnf/versionlock.toml /root/locks"
-    if inside "$commands"; then fail "the commands of $driver succeeded"; fi
+    if as_pixodrome "$driver" "$commands"; then fail "the commands of $driver succeeded"; fi
     expect_removed
     expect "a failure keeps the signed driver and its locks" \
         "cmp /root/locks /etc/dnf/versionlock.toml; /usr/libexec/pixodrome/pixodrome-nvidia-signed check $flavour"
     prepare "rpm -e needs-the-leftover"
-    inside "$commands" || fail "the commands of $driver failed"
+    as_pixodrome "$driver" "$commands" || fail "the commands of $driver failed"
     ok "the commands of $driver succeed"
     expect "dnf check finds no problem" "dnf check"
     expect "only the lock of the user stays" "[[ \$($names) == bash ]]"
@@ -549,7 +554,7 @@ RUN mkdir -p /etc/dnf/libdnf5.conf.d && printf '[main]\nkeepcache=1\n' > /etc/dn
 RUN printf '%s\n' '#!/usr/bin/bash' \
     'if [[ \$1 == @(start|stop|restart) ]]; then echo "\$*" >> /var/log/services-not-run; exit; fi' \
     'exec /usr/bin/systemctl "\$@"' > /usr/local/bin/systemctl && chmod +x /usr/local/bin/systemctl
-RUN dnf install -y --setopt=install_weak_deps=False @core
+RUN dnf install -y --setopt=install_weak_deps=False @core libdnf5-plugin-actions && mkdir -p /usr/libexec/pixodrome
 END
 }
 
@@ -563,6 +568,8 @@ start() {
         --tmpfs /sys/bus/pci/devices:rw,notmpcopyup "$base" sleep infinity > "$work/log"
     podman cp "$cli" "$container:/usr/local/bin/pixodrome-cli"
     podman cp "$here/modifications.toml" "$container:/root/modifications.toml"
+    podman cp "$control" "$container:/usr/libexec/pixodrome/"
+    podman cp "$here/packaging/pixodrome.actions" "$container:/etc/dnf/libdnf5-plugins/actions.d/"
     show_card "$1"
 }
 
@@ -683,6 +690,35 @@ use_installed_kernel() {
 # Runs a script as root in the container, as the commands of the catalogue.
 inside() { podman exec --env TARGET_USER=root "$container" bash -e -c "$1" bash "${@:2}" >> "$work/log" 2>&1; }
 
+# The same for the commands of the catalogue: the identifier that declares what may be
+# removed, then the commands.
+as_pixodrome() {
+    local removes last status=0
+    removes="$(ask removes "$1")" || fail "no plan"
+    last="$(podman exec "$container" dnf history list --json)"
+    # shellcheck disable=SC2016
+    inside 'rm -rf /run/control; mkdir -p -m 700 /run/control
+        printf "%s\n" "$1" > /run/control/removes
+        PIXODROME_TRANSACTIONS=/run/control exec bash -e -c "$2"' "$removes" "$2" || status=$?
+    podman exec "$container" sh -c 'cat /run/control/transactions.jsonl 2> /dev/null || true' > "$work/transactions"
+    podman exec "$container" sh -c 'dnf history info --json 1..last' > "$work/history"
+    python3 -I - "$work/transactions" "$work/history" "$last" "$1" <<'END' || fail "the control of $1"
+import json, sys
+records = [json.loads(line) for line in open(sys.argv[1])]
+last = max((done["id"] for done in json.loads(sys.argv[3])), default=0)
+changes = lambda packages: sorted({(p["action"], p["nevra"]) for p in packages})
+allowed = [changes(record["changes"]) for record in records if not record["refusal"]]
+for record in records:
+    transaction = record["transaction"]
+    names = sorted({p["name"] for p in transaction["removed"]})
+    if names: print(f"     {sys.argv[4]}, removals:", *names, f"({'refused' if record['refusal'] else 'accepted'})")
+wrong = [d for d in json.load(open(sys.argv[2])) if d["id"] > last and changes(d["packages"]) not in allowed]
+for done in wrong: print("     not recorded:", done["description"])
+sys.exit(bool(wrong) or any(record["refusal"] for record in records))
+END
+    return "$status"
+}
+
 packages() { podman exec "$container" rpm -qa --qf '%{name}.%{arch}\n' | sort -u; }
 
 # With the versions and the dates of installation.
@@ -731,6 +767,9 @@ elif kind == "warnings":
     print(*(warning["code"] for warning in plan["warnings"]))
 elif kind == "commands":
     print(retained[wanted]["commands"])
+elif kind == "removes":
+    leftovers = {entry["id"]: entry for entry in plan["leftovers"]}
+    print(*(retained.get(wanted) or leftovers[wanted])["removes"], sep="\n")
 END
 }
 
@@ -747,7 +786,7 @@ apply() {
     local commands
     apply_needs "$1"
     commands="$(ask commands "$1")" || fail "no plan"
-    inside "$commands" || fail "the commands of $1 failed"
+    as_pixodrome "$1" "$commands" || fail "the commands of $1 failed"
     ok "the commands of $1 succeed"
     expect "dnf check finds no problem" "dnf check"
 }
@@ -757,7 +796,7 @@ apply_in_vain() {
     local commands
     apply_needs "$1"
     commands="$(ask commands "$1")" || fail "no plan"
-    if inside "$commands"; then fail "the commands of $1 succeeded"; fi
+    if as_pixodrome "$1" "$commands"; then fail "the commands of $1 succeeded"; fi
     ok "the commands of $1 fail"
 }
 
@@ -775,7 +814,7 @@ apply_needs_only() {
     for id in $ids; do
         [[ $id != "$1" ]] || continue
         commands="$(ask commands "$id")" || fail "no plan"
-        inside "$commands" || fail "the commands of $id failed"
+        as_pixodrome "$id" "$commands" || fail "the commands of $id failed"
         ok "the commands of $id succeed"
     done
 }
@@ -784,7 +823,7 @@ apply_needs_only() {
 apply_leftover() {
     local commands
     commands="$(ask leftover-commands "$1")" || fail "$1 is not to run"
-    inside "$commands" || fail "the commands of $1 failed"
+    as_pixodrome "$1" "$commands" || fail "the commands of $1 failed"
     ok "the commands of $1 succeed"
     expect "dnf check finds no problem" "dnf check"
 }
@@ -794,7 +833,7 @@ expect_refused() {
     local commands
     commands="$(ask leftover-commands "$1")" || fail "$1 is not to run"
     everything > "$work/everything"
-    if inside "$commands"; then fail "the commands of $1 take another package with it"; fi
+    if as_pixodrome "$1" "$commands"; then fail "the commands of $1 take another package with it"; fi
     tail -n 5 "$work/log" | grep -q "needs-the-" || fail "the commands of $1 failed for another reason"
     everything | cmp -s "$work/everything" - || fail "the failed commands of $1 changed the packages"
     ok "the commands of $1 fail and change nothing when another package needs it"
@@ -804,7 +843,7 @@ expect_refused() {
 run_again() {
     local commands
     commands="$(ask commands "$1")" || fail "no plan"
-    inside "$commands" || fail "the commands of $1 failed the second time"
+    as_pixodrome "$1" "$commands" || fail "the commands of $1 failed the second time"
     ok "the commands of $1 succeed again"
 }
 
@@ -833,8 +872,9 @@ done
 cache="${PIXODROME_TEST_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/pixodrome-tests}"
 mkdir -p "$cache/images"
 
-cargo build --locked --quiet --manifest-path "$here/Cargo.toml" --package pixodrome-cli --target-dir "$here/target"
-cli="$here/target/debug/pixodrome-cli"
+cargo build --locked --quiet --manifest-path "$here/Cargo.toml" --package pixodrome-cli --package pixodrome-application \
+    --target-dir "$here/target"
+cli="$here/target/debug/pixodrome-cli" control="$here/target/debug/pixodrome-transaction-check"
 
 # Only what this script created.
 clean() {

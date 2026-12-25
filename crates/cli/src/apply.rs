@@ -4,6 +4,7 @@
 use std::io::{self, Write};
 
 use pixodrome_application::session::{self, Ending};
+use pixodrome_application::transaction::{Package, RemovalCause, Transaction, UpdateChange};
 use pixodrome_application::{Event, FailureReason, Outcome, RefusalReason, Report};
 use pixodrome_engine::Plan;
 
@@ -94,12 +95,60 @@ fn write_progress(output: &mut dyn Write, plan: &Plan, event: &Event) -> io::Res
             )
         }
         Event::Output { line, .. } => writeln!(output, "   | {}", printable(line)),
+        Event::Transaction { transaction, .. } => write_transaction(output, transaction),
         Event::StepFinished { outcome, .. } => {
             writeln!(output, "   Result: {}\n", self::outcome(outcome))
         }
         // The report and the refusal come after, whole.
         Event::Started { .. } | Event::Refused { .. } | Event::Report(_) | Event::Unknown => Ok(()),
     }
+}
+
+/// What DNF is about to do: the removals, then the installations, then the updates,
+/// each with a word and a symbol.
+fn write_transaction(output: &mut dyn Write, transaction: &Transaction) -> io::Result<()> {
+    let Transaction {
+        removed,
+        installed,
+        updated,
+        unexpected,
+    } = transaction;
+    let name = |package: &Package| format!("{}.{}", package.name, package.arch);
+    writeln!(output, "   DNF transaction:")?;
+    for removed in removed {
+        let package = &removed.package;
+        let why = match removed.cause {
+            _ if unexpected.contains(&package.name) => " (NOT EXPECTED)",
+            RemovalCause::Removed => "",
+            RemovalCause::Replaced => " (another package takes its place)",
+            RemovalCause::OldKernel => " (old kernel)",
+        };
+        let line = format!("- remove {} {}{why}", name(package), package.version);
+        writeln!(output, "   {}", printable(&line))?;
+    }
+    for package in installed {
+        let line = format!("+ install {} {}", name(package), package.version);
+        writeln!(output, "   {}", printable(&line))?;
+    }
+    for updated in updated {
+        let word = match updated.change {
+            UpdateChange::Upgrade => "^ update",
+            UpdateChange::Downgrade => "v downgrade",
+            UpdateChange::Reinstall => "= reinstall",
+        };
+        let package = &updated.package;
+        let from = match &updated.from {
+            Some(from) if *from != package.version => format!("{from} -> "),
+            _ => String::new(),
+        };
+        let line = format!("{word} {} {from}{}", name(package), package.version);
+        writeln!(output, "   {}", printable(&line))?;
+    }
+    if !unexpected.is_empty() {
+        let names = printable(&unexpected.join(", "));
+        writeln!(output, "   ! blocked, nothing of it is done: {names}")?;
+    }
+    Ok(())
 }
 
 /// What the terminal can show of a line that a command wrote for itself: the last
@@ -154,6 +203,21 @@ fn failure(reason: &FailureReason) -> String {
         FailureReason::StillToDo => {
             "its commands succeeded, but its check says that it is still to do".into()
         }
+        FailureReason::UnexpectedRemoval { packages } => format!(
+            "DNF was blocked, as it would have removed packages that this modification does \
+             not declare: {}",
+            printable(&packages.join(", "))
+        ),
+        FailureReason::TransactionsNotControlled => {
+            "the control that blocks unexpected removals no longer works, so its commands were \
+             not run"
+                .into()
+        }
+        FailureReason::UncontrolledTransaction => {
+            "DNF changed packages without the control that blocks unexpected removals; see \
+             \"dnf history info\""
+                .into()
+        }
     }
 }
 
@@ -190,6 +254,12 @@ fn refusal(reason: &RefusalReason) -> String {
             "the installed catalogue cannot be read or is invalid".into()
         }
         RefusalReason::EmptyList => "it is empty".into(),
+        RefusalReason::TransactionsNotControlled => {
+            "the control that blocks unexpected removals does not work. Check that the package \
+             libdnf5-plugin-actions is installed, and that \"enabled\" is 1 in \
+             /etc/dnf/libdnf5-plugins/actions.conf"
+                .into()
+        }
         RefusalReason::Unknown { id } => {
             format!("the installed catalogue has no commands for {id}")
         }

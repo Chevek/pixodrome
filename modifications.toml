@@ -193,6 +193,7 @@ if rpm -q ffmpeg-free; then dnf swap -y ffmpeg-free ffmpeg --allowerasing; else 
 dnf install -y @multimedia --setopt=install_weak_deps=False --exclude=PackageKit-gstreamer-plugin
 dnf install -y gstreamer1-plugin-libav gstreamer1-plugin-openh264
 '''
+removes = ["ffmpeg-free", "libavcodec-free", "libavdevice-free", "libavfilter-free", "libavformat-free", "libavutil-free", "libswresample-free", "libswscale-free"]
 
 # ──────────────────────── Cartes graphiques ───────────────────────
 
@@ -230,6 +231,7 @@ install -m 640 -g akmods /var/lib/sbctl/keys/db/db.key /etc/pki/akmods/private/p
 ln -sf pixodrome-db.der /etc/pki/akmods/certs/public_key.der
 ln -sf pixodrome-db.priv /etc/pki/akmods/private/private_key.priv
 '''
+removes = ["sbctl"]
 
 [[modification]]
 id = "secure-boot-mok"
@@ -335,6 +337,7 @@ kernel="$(uname -r)"
 [[ -e /usr/src/kernels/$kernel ]] || { kernel="$(ls /usr/src/kernels | sort -V | tail -n 1)"; akmods --kernels "$kernel"; grubby --set-default="/boot/vmlinuz-$kernel"; }
 timeout 600 bash -c 'until [[ "$(modinfo -k "$1" -F version nvidia)" == "$(rpm -q --qf "%{version}" nvidia-driver)" ]] && ! pgrep -x akmods; do sleep 5; done' bash "$kernel"
 '''
+removes = ["xorg-x11-drv-nvidia*", "kmod-nvidia*"]
 
 [[modification]]
 id = "nvidia-driver-580xx"
@@ -368,6 +371,7 @@ kernel="$(uname -r)"
 [[ -e /usr/src/kernels/$kernel ]] || { kernel="$(ls /usr/src/kernels | sort -V | tail -n 1)"; akmods --kernels "$kernel"; grubby --set-default="/boot/vmlinuz-$kernel"; }
 timeout 600 bash -c 'until [[ "$(modinfo -k "$1" -F version nvidia)" == "$(rpm -q --qf "%{version}" nvidia-driver-580xx)" ]] && ! pgrep -x akmods; do sleep 5; done' bash "$kernel"
 '''
+removes = ["xorg-x11-drv-nvidia*", "kmod-nvidia*"]
 
 # Deux choix pour NVIDIA : voir docs/adr/0006. Le pilote signé vient d'Universal
 # Blue, dont la clé est reconnue par Epic ; il inclut CUDA.
@@ -406,6 +410,7 @@ rpm -q akmod-nvidia nvidia-driver || rpm -q akmod-nvidia-580xx nvidia-driver-580
 dnf config-manager setopt terra-nvidia.includepkgs=nvidia-driver-selinux
 mokutil --test-key /usr/share/pixodrome/keys/ublue-secure-boot.der | grep -q 'already enrolled' || { mokutil --import /usr/share/pixodrome/keys/ublue-secure-boot.der; mokutil --timeout -1 || echo "The MOK screen will keep its countdown: press a key within 10 seconds." >&2; }
 '''
+removes = ["xorg-x11-drv-nvidia*", "kmod-nvidia*"]
 
 [[modification]]
 id = "nvidia-signed-580xx"
@@ -438,6 +443,7 @@ rpm -q akmod-nvidia nvidia-driver || rpm -q akmod-nvidia-580xx nvidia-driver-580
 dnf config-manager setopt terra-nvidia.includepkgs=nvidia-driver-selinux
 mokutil --test-key /usr/share/pixodrome/keys/ublue-secure-boot.der | grep -q 'already enrolled' || { mokutil --import /usr/share/pixodrome/keys/ublue-secure-boot.der; mokutil --timeout -1 || echo "The MOK screen will keep its countdown: press a key within 10 seconds." >&2; }
 '''
+removes = ["xorg-x11-drv-nvidia*", "kmod-nvidia*"]
 
 # EAC v2 refuse toute clé MOK inconnue : celle d'akmods doit partir, une fois le
 # pilote signé en place. Une demande non confirmée est perdue, et la suppression
@@ -530,6 +536,7 @@ commands = '''
 dnf install -y terra-release-mesa
 dnf install -y --from-repo=terra-mesa --allowerasing mesa-dri-drivers.{x86_64,i686} mesa-vulkan-drivers.{x86_64,i686}
 '''
+removes = ["mesa-va-drivers-freeworld", "mesa-vulkan-drivers-freeworld"]
 
 [[modification]]
 id = "rocm"
@@ -600,6 +607,7 @@ if rpm -q lact-libadwaita; then dnf swap -y lact-libadwaita lact; else dnf insta
 systemctl enable lactd
 systemctl restart lactd
 '''
+removes = ["lact-libadwaita"]
 
 # ───────────────────────── Noyau CachyOS ──────────────────────────
 #
@@ -737,6 +745,7 @@ dnf copr enable -y bieszczaders/kernel-cachyos-addons
 dnf do -y --action=remove zram-generator-defaults systemd-oomd-defaults --action=install cachyos-settings
 dracut -f --regenerate-all
 '''
+removes = ["zram-generator-defaults", "systemd-oomd-defaults"]
 
 [[modification]]
 id = "ananicy-cpp"
@@ -1337,6 +1346,7 @@ action = "replace"
 commands = '''
 dnf swap -y --setopt=clean_requirements_on_remove=0 kernel-cachyos-headers kernel-headers
 '''
+removes = ["kernel-cachyos-headers"]
 
 # rpm -e échoue si un paquet installé a besoin du pilote. dnf remove retirerait
 # ce paquet aussi, et ce dont plus rien n'a besoin. Voir documentations/fedora.md.
@@ -1355,6 +1365,7 @@ when_none = ["gpu-intel"]
 commands = '''
 rpm -e --allmatches intel-media-driver
 '''
+removes = ["intel-media-driver"]
 
 [[leftover]]
 id = "libva-intel-driver"
@@ -1370,6 +1381,7 @@ when_none = ["gpu-intel"]
 commands = '''
 rpm -e --allmatches libva-intel-driver
 '''
+removes = ["libva-intel-driver"]
 
 # Compte comme un pilote appliqué hors du catalogue : voir docs/adr/0006.
 # Seuls les paquets de RPM Fusion portent ces noms. Ne pas chercher akmod-nvidia,

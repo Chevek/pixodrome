@@ -11,5 +11,6 @@ fn main() {
         .skip(1)
         .map(|id| id.to_string_lossy().into_owned())
         .collect();
-    helper::run(&ids, &System, &RootSystem, &mut io::stdout());
+    let executor = RootSystem::new("/run/pixodrome");
+    helper::run(&ids, &System, &executor, &mut io::stdout());
 }

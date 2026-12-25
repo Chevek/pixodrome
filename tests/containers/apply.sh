@@ -8,6 +8,9 @@
 # No desktop here, so no password dialog: a polkit rule of the container answers
 # for the administrator, then a last run types the password in a terminal, where
 # pkexec asks for it itself.
+#
+# A second catalogue tries the control of the DNF transactions (ADR 0007), with the
+# real DNF and small packages of Fedora.
 # shellcheck disable=SC2016  # expanded in the container
 set -euo pipefail
 here="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -110,6 +113,76 @@ summary = "Removes the old file."
 commands = "rm /old-file"
 END
 
+cat > "$work/transactions.toml" <<'END'
+format = 1
+
+[[modification]]
+id = "unexpected"
+mode = "optional"
+default = false
+title = "Unexpected Removal"
+windows = "None"
+summary = "Declares one removal, but another package needs it."
+commands = "dnf remove -y groff-base"
+removes = ["groff-base"]
+
+[[modification]]
+id = "script"
+mode = "optional"
+default = false
+title = "Script"
+windows = "None"
+summary = "Runs a script that hides its errors."
+commands = "/usr/libexec/pixodrome/test-script; touch /after-the-script"
+
+[[modification]]
+id = "declared"
+mode = "optional"
+default = false
+title = "Declared Removals"
+windows = "None"
+summary = "Replaces packages in every way."
+commands = '''
+dnf remove -y man-db
+dnf swap -y dos2unix tree
+dnf downgrade -y vim-minimal
+dnf upgrade -y vim-minimal
+dnf reinstall -y tree
+dnf mark dependency -y tree
+dnf mark user -y tree
+dnf install -y tree
+'''
+removes = ["man-db", "dos2*"]
+
+[[modification]]
+id = "no-record"
+mode = "optional"
+default = false
+title = "No Record"
+windows = "None"
+summary = "Runs DNF without its plugins."
+commands = "dnf --no-plugins install -y dos2unix"
+
+[[modification]]
+id = "breaks-control"
+mode = "optional"
+default = false
+title = "Breaks the Control"
+windows = "None"
+summary = "Disables the plugin."
+commands = "sed -i 's/^enabled.*/enabled = 0/' /etc/dnf/libdnf5-plugins/actions.conf"
+
+[[modification]]
+id = "afterwards"
+mode = "optional"
+default = false
+requires = ["breaks-control"]
+title = "Afterwards"
+windows = "None"
+summary = "Comes after the control is broken."
+commands = "touch /afterwards"
+END
+
 # apply in a terminal of alice, who types her password when asked.
 cat > "$work/type-password.py" <<'END'
 import os, pty
@@ -134,6 +207,72 @@ print(output.decode())
 code = os.waitstatus_to_exitcode(os.waitpid(child, 0)[1])
 assert (code, asked) == (0, 1), (code, asked)
 END
+
+packages() { podman exec "$container" rpm -qa --qf '%{nevra} %{installtime}\n' | sort; }
+
+# Applies this, which must fail without changing one package.
+expect_blocked() {
+    local before
+    before="$(packages)"
+    apply 8 --add "$1" --yes
+    [[ $(packages) == "$before" ]] || fail "$1 changed the packages"
+}
+
+try_transactions() {
+    local plugin=/etc/dnf/libdnf5-plugins/actions.conf
+    podman cp "$work/transactions.toml" "$container:/usr/share/pixodrome/modifications.toml"
+    # groff-base is only there because man-db needs it.
+    inside 'dnf install -y man-db dos2unix; dnf remove -y tree
+        printf "%s\n" "#!/usr/bin/bash" "dnf remove -y dos2unix || true" > /usr/libexec/pixodrome/test-script
+        chmod +x /usr/libexec/pixodrome/test-script' || fail "the packages cannot be installed"
+
+    expect_blocked unexpected
+    shown "- remove groff-base.x86_64"
+    shown "- remove man-db.x86_64"
+    shown "! blocked, nothing of it is done: man-db"
+    shown "- Unexpected Removal (unexpected): failed: DNF was blocked"
+    ok "an unexpected removal is blocked, named, and changes nothing"
+
+    expect_blocked script
+    shown "(script): failed: DNF was blocked"
+    shown "this modification does not declare: dos2unix"
+    expect "the script went on, but the modification still fails" "test -e /after-the-script"
+
+    apply 0 --add declared --yes
+    shown "- remove dos2unix.x86_64"
+    shown "+ install tree.x86_64"
+    shown "v downgrade vim-minimal.x86_64"
+    shown "^ update vim-minimal.x86_64"
+    shown "= reinstall tree.x86_64"
+    expect "the declared removals are accepted, and what nothing needs any more stays" \
+        "! rpm -q man-db; ! rpm -q dos2unix; rpm -q tree groff-base"
+
+    apply 8 --add no-record --yes
+    shown "(no-record): failed: DNF changed packages without the control"
+    ok "a dnf that leaves no record is a failure"
+
+    expect "outside Pixodrome, the same removals are not blocked" "
+        dnf install -y man-db; dnf remove -y groff-base; ! rpm -q man-db
+        /usr/libexec/pixodrome/test-script; ! rpm -q dos2unix"
+
+    apply 8 --add breaks-control --add afterwards --yes
+    shown "- Breaks the Control (breaks-control): applied"
+    shown "- Afterwards (afterwards): failed: the control that blocks unexpected removals no longer works"
+    expect "a control that breaks on the way is noticed" "! test -e /afterwards"
+
+    apply 7 --add declared --yes
+    shown "the control that blocks unexpected removals does not work"
+    shown "Nothing was changed."
+    expect "with the plugin disabled, nothing is applied" "rpm -q tree; ! rpm -q dos2unix"
+    inside "sed -i 's/^enabled.*/enabled = 1/' $plugin
+        sed -i 's/ raise_error=1//' /etc/dnf/libdnf5-plugins/actions.d/pixodrome.actions" || fail "the plugin cannot be enabled"
+    apply 7 --add declared --yes
+    ok "nor if DNF ignores the refusals"
+    inside "mv /etc/dnf/libdnf5-plugins/actions.d/pixodrome.actions /root/" || fail "the control cannot be moved"
+    apply 7 --add declared --yes
+    ok "nor without the file of the control"
+    inside "dnf reinstall -y /root/pixodrome.rpm" || fail "the package cannot be installed again"
+}
 
 try_version() {
     version="$1"
@@ -200,6 +339,9 @@ END
         PKEXEC_UID=1000 /usr/libexec/pixodrome/pixodrome-helper 'touch /injected' | grep -x '{.*unknown.*}'
         ! test -e /injected"
 
+    try_transactions
+
+    podman cp "$work/catalogue.toml" "$container:/usr/share/pixodrome/modifications.toml"
     podman cp "$work/type-password.py" "$container:/root/type-password.py"
     expect "the password is asked once, and again for the next application" "
         rm /etc/polkit-1/rules.d/00-test.rules; sleep 2

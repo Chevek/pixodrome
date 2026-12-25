@@ -1,3 +1,4 @@
+use crate::transaction::Transaction;
 use pixodrome_engine::UndeterminedReason;
 use serde::{Deserialize, Serialize};
 
@@ -31,6 +32,15 @@ pub enum Event {
         id: String,
         line: String,
     },
+    /// DNF calculated what it would do, and did nothing yet. It goes on unless a
+    /// removal is unexpected; it can still fail afterwards.
+    Transaction {
+        /// The step in progress. A program that an earlier step left in the
+        /// background may also be at the origin of it.
+        id: String,
+        #[serde(flatten)]
+        transaction: Transaction,
+    },
     StepFinished {
         id: String,
         outcome: Outcome,
@@ -51,6 +61,9 @@ pub enum RefusalReason {
     /// The installed catalogue cannot be read, or is invalid.
     InvalidCatalogue,
     EmptyList,
+    /// The control of the DNF transactions does not block an unexpected removal:
+    /// its plugin is absent or disabled, or does not answer.
+    TransactionsNotControlled,
     /// The catalogue has no such modification, and no such leftover with its own
     /// commands.
     Unknown {
@@ -107,4 +120,12 @@ pub enum FailureReason {
     CommandNotRun,
     /// The commands succeeded, but the check says that it is still to do.
     StillToDo,
+    /// DNF would have removed these packages, whose removal is not declared. The
+    /// transaction was blocked; those before it may have been done.
+    UnexpectedRemoval { packages: Vec<String> },
+    /// The control of the DNF transactions no longer works. The commands were not
+    /// run.
+    TransactionsNotControlled,
+    /// DNF changed packages during the commands, without any record of the control.
+    UncontrolledTransaction,
 }

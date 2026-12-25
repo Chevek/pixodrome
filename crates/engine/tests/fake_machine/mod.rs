@@ -146,13 +146,18 @@ impl FakeMachine {
 
     /// A command that succeeds and prints this.
     pub fn printing_command(self, script: &str, stdout: &str) -> Self {
+        self.change_output(script, stdout);
+        self
+    }
+
+    /// The same, on a machine already in use.
+    pub fn change_output(&self, script: &str, stdout: &str) {
         let output = CommandOutput {
             code: Some(0),
             stdout: stdout.into(),
             stderr: String::new(),
         };
         self.commands().insert(script.into(), Ok(output));
-        self
     }
 
     pub fn failing_command(self, script: &str, error: io::ErrorKind) -> Self {

@@ -1,0 +1,9 @@
+# Controls the DNF transactions of Pixodrome (docs/adr/0007). Without the variable,
+# which only Pixodrome sets, sh does nothing: no other dnf is concerned, even if the
+# program below is missing. "$\{" is a "${" that the plugin leaves alone. A mistake
+# in this file would stop every dnf: tests/containers/dnf-actions.sh tries it.
+
+# Do not remove what nothing needs any more. Without effect, the control would block it.
+pre_base_setup::::/usr/bin/sh -c [\ -z\ "$\{PIXODROME_TRANSACTIONS+set}"\ ]\ ||\ echo\ conf.clean_requirements_on_remove=0
+# raise_error: any failure of the control blocks the transaction, not only its refusals.
+goal_resolved:::mode=json raise_error=1:/usr/bin/sh -c [\ -z\ "$\{PIXODROME_TRANSACTIONS+set}"\ ]\ ||\ exec\ /usr/libexec/pixodrome/pixodrome-transaction-check

@@ -1,8 +1,10 @@
 use pixodrome_engine::{Machine, State};
 
+use crate::control::{Control, Problem};
 use crate::rules::outcome_without_running;
 use crate::{
-    Commands, Event, Executor, FORMAT, FailureReason, Outcome, Report, Step, StepReport, User,
+    Commands, Event, Executor, FORMAT, FailureReason, Outcome, Output, Report, Step, StepReport,
+    User,
 };
 
 /// Runs the commands of each step in this order, checks each one, and tells the
@@ -18,6 +20,7 @@ pub fn apply(
         format: FORMAT,
         steps: steps.iter().map(|step| step.id().to_owned()).collect(),
     });
+    let mut control = Control::new(user, machine, executor);
     let mut reports: Vec<StepReport> = Vec::new();
     for (index, step) in steps.iter().enumerate() {
         let id = step.id().to_owned();
@@ -27,7 +30,7 @@ pub fn apply(
                 position: index + 1,
                 total: steps.len(),
             });
-            let outcome = run(step, user, machine, executor, listener);
+            let outcome = run(step, user, machine, executor, &mut control, listener);
             listener(&Event::StepFinished {
                 id: id.clone(),
                 outcome: outcome.clone(),
@@ -46,24 +49,42 @@ fn run(
     user: &User,
     machine: &dyn Machine,
     executor: &dyn Executor,
+    control: &mut Control,
     listener: &mut dyn FnMut(&Event),
 ) -> Outcome {
-    let failed = |reason| Outcome::Failed { reason };
+    let id = || step.id().to_owned();
     let commands = Commands {
         script: step.commands(),
         user,
+        removes: step.removes(),
     };
-    let result = executor.execute(&commands, &mut |line| {
-        listener(&Event::Output {
-            id: step.id().to_owned(),
-            line: line.to_owned(),
+    let result = control.execute(&commands, &mut |output| {
+        listener(&match output {
+            Output::Line(line) => Event::Output {
+                id: id(),
+                line: line.to_owned(),
+            },
+            // DNF calculates a transaction even if nothing is to do.
+            Output::Transaction(record) | Output::LateTransaction(record)
+                if record.transaction.is_empty() =>
+            {
+                return;
+            }
+            Output::Transaction(record) | Output::LateTransaction(record) => Event::Transaction {
+                id: id(),
+                transaction: record.transaction,
+            },
         });
     });
-    match result {
-        Ok(Some(0)) => verify(step, user, machine, executor),
-        Ok(exit_code) => failed(FailureReason::CommandFailed { exit_code }),
-        Err(_) => failed(FailureReason::CommandNotRun),
-    }
+    let reason = match result {
+        Ok(Some(0)) => return verify(step, user, machine, executor),
+        Ok(exit_code) => FailureReason::CommandFailed { exit_code },
+        Err(Problem::NotRun) => FailureReason::CommandNotRun,
+        Err(Problem::NotControlled) => FailureReason::TransactionsNotControlled,
+        Err(Problem::Unexpected(packages)) => FailureReason::UnexpectedRemoval { packages },
+        Err(Problem::Uncontrolled) => FailureReason::UncontrolledTransaction,
+    };
+    Outcome::Failed { reason }
 }
 
 /// What the check of the step says once its commands have succeeded. An available
