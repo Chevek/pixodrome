@@ -381,15 +381,15 @@ kernels "kernel kernel-core kernel-modules"
 expect "the kernel of Fedora only" $other no
 kernels "kernel-core $(all kernel-cachyos)$(all kernel-cachyos-lto)$(all kernel-cachyos-lts)"
 expect "the CachyOS kernels of the catalogue" $other no
-for kernel in kernel-cachyos kernel-cachyos-lto kernel-cachyos-lts; do
-    kernels "kernel-core $kernel-core $kernel-modules"
-    expect "$kernel without its main package" $other yes
+for name in kernel-cachyos kernel-cachyos-lto kernel-cachyos-lts; do
+    kernels "kernel-core $name-core $name-modules"
+    expect "$name without its main package" $other yes
 done
 kernels "$(all kernel-cachyos-lto)kernel-cachyos-core kernel-cachyos-modules"
 expect "one kernel without its main package next to another one" $other yes
-for kernel in kernel-cachyos-rt kernel-cachyos-server kernel-cachyos-lts-lto; do
-    kernels "kernel-core $(all $kernel)"
-    expect "$kernel, which the catalogue does not have" $other yes
+for name in kernel-cachyos-rt kernel-cachyos-server kernel-cachyos-lts-lto; do
+    kernels "kernel-core $(all $name)"
+    expect "$name, which the catalogue does not have" $other yes
 done
 kernels "kernel-core kernel-cachyos-lto kernel-cachyos-lto-devel kernel-cachyos-headers"
 expect "packages of CachyOS without a kernel" $other no
