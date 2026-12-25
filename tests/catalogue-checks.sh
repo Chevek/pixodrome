@@ -60,6 +60,7 @@ fake fc-match 'echo "Segoe UI"'
 expect "the real Segoe UI" selawik-fonts yes
 fake fc-match 'echo "Noto Sans"'
 expect "nothing in place of Segoe UI" selawik-fonts no
+fake fc-match 'echo "Noto Sans"'
 expect "another font in place of Aptos" aptos-fonts no
 fake fc-match 'echo Aptos'
 expect "Aptos, wherever it comes from" aptos-fonts yes

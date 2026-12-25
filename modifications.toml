@@ -1109,6 +1109,9 @@ notice = "Aptos is not free software: installing it means that you accept the li
 # l'archive vient toujours de Microsoft, jamais de Pixodrome. Aucun paquet.
 # Aptos Display se déclare aussi « Aptos », de même graisse : sans la règle, un texte
 # normal la prend, plus étroite. fc-cache la lit : elle vient donc avant.
+# La vérification accepte une Aptos installée autrement, même sans cette règle. Une
+# seule police lui suffit : elles arrivent donc ensemble, par mv, depuis un dossier
+# hors de ceux que fontconfig lit, même cachés.
 check = '''
 fc-match -f '%{family[0]}\n' Aptos | grep -qx Aptos
 '''
@@ -1131,7 +1134,11 @@ cat > /etc/fonts/conf.d/30-pixodrome-aptos.conf <<'EOF'
   </match>
 </fontconfig>
 EOF
-install -D -m 644 -t /usr/local/share/fonts/aptos "$work"/*.ttf
+rm -rf /usr/local/share/.pixodrome-aptos
+install -D -m 644 -t /usr/local/share/.pixodrome-aptos "$work"/*.ttf
+rm -rf /usr/local/share/fonts/aptos
+mkdir -p /usr/local/share/fonts
+mv /usr/local/share/.pixodrome-aptos /usr/local/share/fonts/aptos
 fc-cache -f /usr/local/share/fonts
 '''
 
