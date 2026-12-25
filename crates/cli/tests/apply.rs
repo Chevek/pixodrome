@@ -280,6 +280,53 @@ fn a_refused_list_says_why() {
 }
 
 #[test]
+fn a_stop_says_what_is_being_finished_and_what_did_not_start() {
+    let computer = computer().when_run(
+        "install driver",
+        Execution::succeeds()
+            .stopped_meanwhile()
+            .changing("check driver", 0),
+    );
+    let (exit, output, _) = apply(&computer, &["--yes"], "");
+    assert_eq!(exit, Exit::Incomplete);
+    assert!(output.ends_with(
+        "\
+[1/3] Graphics Driver (2 left after it)
+
+Stopping: Graphics Driver is being finished, and nothing else will start. Do not turn off this \
+         computer before the report.
+   Result: applied
+
+Report:
+- Graphics Driver (driver): applied
+- Fonts (fonts): not started
+- Old Tool (old-tool): not started
+
+Not everything is applied. Run this command again to see what remains.
+"
+    ));
+}
+
+#[test]
+fn a_second_application_is_refused_with_its_reason() {
+    let computer = computer().already_applying();
+    let (exit, _, errors) = apply(&computer, &["--yes"], "");
+    assert_eq!(exit, Exit::NothingApplied);
+    assert!(
+        errors.contains("already applying modifications"),
+        "{errors}"
+    );
+}
+
+#[test]
+fn warns_when_sleep_cannot_be_blocked() {
+    let computer = computer().without_logind();
+    let (exit, output, _) = apply(&computer, &["--yes"], "");
+    assert_eq!(exit, Exit::Success);
+    assert!(output.contains("did not let Pixodrome block sleep and shutdown (no logind)"));
+}
+
+#[test]
 fn asks_nothing_when_there_is_nothing_to_apply() {
     let mut computer = computer().not_authorised(126);
     computer.machine = std::mem::take(&mut computer.machine)

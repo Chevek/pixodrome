@@ -2,31 +2,49 @@ use pixodrome_engine::{Machine, State};
 
 use crate::rules::outcome_without_running;
 use crate::{
-    Commands, Event, Executor, FORMAT, FailureReason, Outcome, Report, Step, StepReport, User,
+    Commands, Event, Executor, FORMAT, FailureReason, Outcome, Report, Step, StepReport,
+    StopRequest, User,
 };
 
 /// Runs the commands of each step in this order, checks each one, and tells the
-/// listener everything as it happens. `machine` reads with the rights of root.
+/// listener everything as it happens. After a request to stop, no other step
+/// starts. `machine` reads with the rights of root.
 pub fn apply(
     steps: &[Step],
     user: &User,
     machine: &dyn Machine,
     executor: &dyn Executor,
+    stop: &StopRequest,
     listener: &mut dyn FnMut(&Event),
 ) -> Report {
     listener(&Event::Started {
         format: FORMAT,
         steps: steps.iter().map(|step| step.id().to_owned()).collect(),
     });
+    // Until the report is sent.
+    let _awake = executor.keep_awake().inspect_err(|error| {
+        let detail = error.to_string();
+        listener(&Event::SleepNotBlocked { detail });
+    });
     let mut reports: Vec<StepReport> = Vec::new();
     for (index, step) in steps.iter().enumerate() {
         let id = step.id().to_owned();
-        let outcome = outcome_without_running(step, &reports).unwrap_or_else(|| {
-            listener(&Event::StepStarted {
-                id: id.clone(),
-                position: index + 1,
-                total: steps.len(),
+        let known = if stop.is_received() {
+            Some(Outcome::NotStarted)
+        } else {
+            outcome_without_running(step, &reports)
+        };
+        let outcome = known.unwrap_or_else(|| {
+            let starts = stop.start_unless_received(|| {
+                listener(&Event::StepStarted {
+                    id: id.clone(),
+                    position: index + 1,
+                    total: steps.len(),
+                });
             });
+            if !starts {
+                return Outcome::NotStarted;
+            }
             let outcome = run(step, user, machine, executor, listener);
             listener(&Event::StepFinished {
                 id: id.clone(),

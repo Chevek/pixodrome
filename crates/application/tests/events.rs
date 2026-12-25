@@ -7,7 +7,7 @@ use std::io::ErrorKind;
 
 use fake_computer::fake_machine::FakeMachine;
 use fake_computer::{Execution, FakeComputer};
-use pixodrome_application::helper;
+use pixodrome_application::session::Helper;
 use pixodrome_engine::INSTALLED_CATALOGUE;
 use serde_json::{Value, json};
 
@@ -84,14 +84,10 @@ fn computer() -> FakeComputer {
 /// Everything that the helper writes, one event per line.
 fn events(computer: &FakeComputer, ids: &[&str]) -> Vec<Value> {
     let ids: Vec<_> = ids.iter().map(|id| id.to_string()).collect();
-    let mut output = Vec::new();
-    helper::run(&ids, &computer.machine, computer, &mut output);
-    let output = String::from_utf8(output).unwrap();
-    assert!(output.ends_with('\n'));
-    output
-        .lines()
-        .map(|line| serde_json::from_str(line).unwrap())
-        .collect()
+    let mut events = Vec::new();
+    let mut read = |line: &str| events.push(serde_json::from_str(line).unwrap());
+    computer.run(&ids, &mut read).unwrap();
+    events
 }
 
 /// The outcome of each step in the report, the last event.
@@ -254,6 +250,70 @@ fn refuses_what_the_installed_catalogue_does_not_have_before_any_command() {
         refused(&without_catalogue, &["fonts"]),
         json!([{ "code": "invalid-catalogue" }])
     );
+}
+
+#[test]
+fn a_stop_lets_the_current_step_end_and_starts_no_other() {
+    let computer = computer().when_run(
+        "dnf install -y fonts",
+        Execution::succeeds()
+            .stopped_meanwhile()
+            .printing("Complete!")
+            .changing("rpm -q fonts", 0),
+    );
+    assert_eq!(
+        events(&computer, &["fonts", "update", "old-tool"]),
+        [
+            json!({ "event": "started", "format": 1, "steps": ["fonts", "update", "old-tool"] }),
+            json!({ "event": "step-started", "id": "fonts", "position": 1, "total": 3 }),
+            json!({ "event": "stop-requested" }),
+            json!({ "event": "output", "id": "fonts", "line": "Complete!" }),
+            json!({ "event": "step-finished", "id": "fonts", "outcome": { "code": "applied" } }),
+            json!({ "event": "report", "steps": [
+                { "id": "fonts", "outcome": { "code": "applied" } },
+                { "id": "update", "outcome": { "code": "not-started" } },
+                { "id": "old-tool", "outcome": { "code": "not-started" } },
+            ] }),
+        ]
+    );
+    assert_eq!(computer.executed(), ["dnf install -y fonts"]);
+}
+
+#[test]
+fn starts_nothing_for_an_interface_already_gone() {
+    let computer = computer().stopped_from_the_start();
+    let events = events(&computer, &["fonts", "update"]);
+    assert_eq!(events[1], json!({ "event": "stop-requested" }));
+    let not_started = json!({ "code": "not-started" });
+    assert_eq!(outcomes(&events), [not_started.clone(), not_started]);
+    assert_eq!(computer.executed(), [""; 0]);
+}
+
+#[test]
+fn a_second_application_is_refused_before_any_command() {
+    let computer = computer().already_applying();
+    assert_eq!(
+        events(&computer, &["fonts"]),
+        [json!({
+            "event": "refused",
+            "format": 1,
+            "reasons": [{ "code": "already-running" }],
+        })]
+    );
+    assert_eq!(computer.executed(), [""; 0]);
+}
+
+#[test]
+fn says_that_the_computer_may_go_to_sleep_and_goes_on() {
+    let computer = computer()
+        .without_logind()
+        .when_run("dnf upgrade -y", Execution::succeeds());
+    let events = events(&computer, &["update"]);
+    assert_eq!(
+        events[1],
+        json!({ "event": "sleep-not-blocked", "detail": "no logind" })
+    );
+    assert_eq!(outcomes(&events), [json!({ "code": "applied" })]);
 }
 
 #[test]

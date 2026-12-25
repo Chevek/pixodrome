@@ -28,6 +28,8 @@ Requires:       libdnf5-plugin-actions
 Requires:       /usr/bin/pkexec
 # The helper runs the checks with the rights of the user.
 Requires:       /usr/bin/setpriv
+# Blocks sleep and shutdown during an application.
+Requires:       /usr/bin/systemd-inhibit
 
 %description
 Pixodrome analyses the computer, then shows the modifications that prepare Fedora

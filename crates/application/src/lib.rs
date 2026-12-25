@@ -17,10 +17,12 @@ pub mod helper;
 mod request;
 mod rules;
 pub mod session;
+mod stop;
 mod user;
 
 pub use apply::apply;
 pub use event::{Event, FORMAT, FailureReason, Outcome, RefusalReason, Report, StepReport};
-pub use executor::{Commands, Executor, RootSystem};
+pub use executor::{Commands, Executor, Hold, RootSystem};
 pub use request::{Step, read_list};
+pub use stop::{Stop, StopRequest};
 pub use user::User;

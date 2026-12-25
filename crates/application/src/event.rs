@@ -20,6 +20,12 @@ pub enum Event {
         format: u32,
         steps: Vec<String>,
     },
+    /// The computer may go to sleep or shut down in the middle of the application,
+    /// which goes on: the user must see to it.
+    SleepNotBlocked {
+        /// The untranslated message of the system.
+        detail: String,
+    },
     StepStarted {
         id: String,
         /// Counted from 1.
@@ -35,6 +41,9 @@ pub enum Event {
         id: String,
         outcome: Outcome,
     },
+    /// The interface asked to stop, or is gone. The step in progress ends, if there
+    /// is one, and no other starts.
+    StopRequested,
     /// Always the last one.
     Report(Report),
     /// An event of a newer helper: to ignore.
@@ -50,6 +59,10 @@ pub enum RefusalReason {
     NoSessionUser,
     /// The installed catalogue cannot be read, or is invalid.
     InvalidCatalogue,
+    /// Another application is in progress on this machine.
+    AlreadyRunning,
+    /// Whether another application is in progress cannot be known.
+    LockUnavailable,
     EmptyList,
     /// The catalogue has no such modification, and no such leftover with its own
     /// commands.
@@ -94,7 +107,7 @@ pub enum Outcome {
     Failed {
         reason: FailureReason,
     },
-    /// The application ended before it.
+    /// The application ended before it, after a request to stop or a failure.
     NotStarted,
 }
 
