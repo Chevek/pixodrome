@@ -167,7 +167,7 @@ Non essayés : vrai firmware et vrai clavier, échec d'écriture des variables d
 
 Une interface fermée juste avant l'envoi du code laisse une demande dont personne n'a vu le code. Même remède.
 
-Essayé le 25/12/2026 dans des conteneurs Fedora 44 et 45 (`tests/containers/apply.sh`), avec le RPM, le vrai assistant, `pkexec` et un **faux** `mokutil` : le code montré est celui que `mokutil` reçoit, un nouveau à chaque application, absent des journaux, des arguments et de l'environnement de tous les processus. `tests/mok.sh` essaie de même les commandes du catalogue. Non essayé : `pixodrome-mok` avec le vrai `mokutil`, dont chaque appel est toutefois vérifié ci-dessus, et l'écran MOK avec un code tiré ainsi.
+Essayé le 25/12/2026 dans des conteneurs Fedora 44 et 45 (`tests/containers/apply.sh`), avec le RPM, le vrai assistant, `pkexec` et un **faux** `mokutil` : le code montré est celui que `mokutil` reçoit, un nouveau à chaque application, absent des journaux, des arguments et de l'environnement de tous les processus. `tests/mok.sh` essaie de même les commandes du catalogue. Avec le vrai remplacement du pilote de RPM Fusion par le pilote signé, le même jour (`tests/containers/leftovers.sh`, cas `signed_rpmfusion` et `signed_update`) : le script et le faux `mokutil` enregistrent l'enrôlement, puis la suppression. Non essayé : `pixodrome-mok` avec le vrai `mokutil`, dont chaque appel est toutefois vérifié ci-dessus, et l'écran MOK avec un code tiré ainsi.
 
 ### Passer à « Protected Games » avec une clé MOK inconnue
 
