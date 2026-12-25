@@ -86,7 +86,7 @@ fn accept(
         .ok()
         .and_then(|source| load_catalogue(&source).ok())
         .ok_or(vec![RefusalReason::InvalidCatalogue])?;
-    let steps = read_list(ids, &catalogue)?;
+    let steps = read_list(ids, &catalogue, &user, machine, executor)?;
     // Last: a refused list has no log.
     let log = executor.create_log().and_then(|log| channel.open_log(log));
     log.map_err(|_| vec![RefusalReason::LogNotWritable])?;

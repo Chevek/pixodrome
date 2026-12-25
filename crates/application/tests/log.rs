@@ -35,7 +35,7 @@ commands = "dnf upgrade -y"
 const FONTS: &str = "dnf install -y fonts\nfc-cache";
 
 fn computer() -> FakeComputer {
-    FakeComputer::new(FakeMachine::default().file(INSTALLED_CATALOGUE, CATALOGUE))
+    FakeComputer::new(FakeMachine::fedora("45", "GNOME").file(INSTALLED_CATALOGUE, CATALOGUE))
         .when_run(
             FONTS,
             Execution::succeeds().printing("Installing\r\u{1b}[1mdone é"),

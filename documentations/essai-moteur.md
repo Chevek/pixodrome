@@ -97,6 +97,8 @@ Vérifié le 25/12/2026 dans des conteneurs Fedora 44 et 45 (`tests/containers/a
 - un échec fait sauter ce qui en dépend et rien d'autre, le bilan reprend les derniers messages de la commande, et le code de sortie le dit ;
 - relancé, `apply` ne reprend que ce qui reste à faire, et ce que seul root peut vérifier ;
 - lancé par root, ou avec autre chose qu'un identifiant, l'assistant refuse sans rien exécuter ;
+- il refuse aussi, avant toute commande, une liste en double, dans le mauvais ordre, sans un prérequis, ou qui ne convient pas à la machine ;
+- le bureau vient de la session : si elle est ouverte sur KDE, une modification pour GNOME est refusée, même quand l'interface annonce GNOME ;
 - le journal de `/var/log/pixodrome/` a les commandes, leur sortie, les durées et le bilan ; root seul peut le lire, et sa copie n'est lisible que par l'utilisateur ;
 - l'assistant tué en pleine commande laisse les deux, jusqu'à la dernière ligne ;
 - dix journaux restent après plus de douze applications ;
@@ -111,8 +113,12 @@ Ajouté le même jour, sur les deux versions :
 
 L'attente de la compilation est aussi essayée le même jour avec un vrai systemd en conteneur (44 et 45) et un faux service `akmods@` : elle voit la tâche dès sa mise en file, attend sa fin et reconnaît un échec. `akmods` 0.6.2 lance ce service sans attendre à chaque nouveau noyau. Non essayé : une vraie compilation, un vrai redémarrage.
 
+`pkexec` efface `XDG_CURRENT_DESKTOP`. L'assistant le lit dans l'environnement du premier processus de la session graphique, l'enfant du processus « leader » de `logind`, lancé par le gestionnaire de connexion. La propriété `Desktop` de `logind` ne suffit pas : elle est vide avec GDM 51.2 (constaté sur Fedora 45 le 25/12/2026, où cet environnement contient bien `GNOME`). Plasma Login Manager 6.8.4 procède de la même façon, lu dans son code et non essayé. Un shell de connexion peut y passer : un fichier de démarrage de l'utilisateur qui changerait cette variable serait cru.
+
+Dans le conteneur, `runuser` joue le gestionnaire de connexion. Une session ouverte dans une console, sans gestionnaire de connexion, est refusée : `unsupported-desktop`.
+
 `setpriv` vient du paquet `util-linux`, absent des images de base : le RPM l'exige.
 
 Un disque plein pour les journaux est simulé seulement.
 
-Non essayé : la fenêtre de mot de passe de GNOME et de KDE, SELinux, une vraie session, et toute commande du vrai catalogue par `apply`.
+Non essayé : la fenêtre de mot de passe de GNOME et de KDE, SELinux (il pourrait aussi gêner la lecture du bureau), une vraie session, et toute commande du vrai catalogue par `apply`.

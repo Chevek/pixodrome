@@ -11,6 +11,9 @@
 //! 4. [`compute_plan`] follows the choices of the user. It is pure: to call
 //!    again at each choice, with the same analysis.
 //!
+//! The root helper then calls [`objections`] on the list that it receives, which
+//! may not come from [`compute_plan`].
+//!
 //! The first and the third read the machine through [`Machine`]: [`System`] is
 //! the real one.
 
@@ -23,10 +26,11 @@ mod detections;
 mod machine;
 mod plan;
 mod resolution;
+mod review;
 mod states;
 mod suitability;
 
-pub use analysis::{Analysis, Desktop, Refusal, SUPPORTED_FEDORA, analyse};
+pub use analysis::{Analysis, Desktop, Refusal, SUPPORTED_FEDORA, analyse, analyse_for};
 pub use catalogue::{
     ActionKind, Catalogue, CatalogueError, Disposition, Leftover, Mode, Modification, OwnAction,
     Place, Rule, TakesEffect, Violation, load_catalogue,
@@ -37,4 +41,5 @@ pub use plan::{
     ChoiceError, Choices, Excluded, ExcludedReason, LeftInPlaceReason, LeftoverOutcome, Plan,
     PlannedLeftover, Retained, RetainedReason, Warning, compute_plan,
 };
+pub use review::{Objection, objections};
 pub use states::{RunCheck, State, UndeterminedReason};

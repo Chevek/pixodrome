@@ -579,7 +579,7 @@ fn mode(mode: Mode) -> &'static str {
     }
 }
 
-fn desktop(desktop: Desktop) -> &'static str {
+pub fn desktop(desktop: Desktop) -> &'static str {
     match desktop {
         Desktop::Gnome => "GNOME",
         Desktop::Kde => "KDE Plasma",
@@ -594,7 +594,7 @@ fn answer(answer: Answer) -> &'static str {
     }
 }
 
-fn detection_names(detections: &[Detection]) -> String {
+pub fn detection_names(detections: &[Detection]) -> String {
     let names: Vec<_> = detections.iter().copied().map(detection).collect();
     names.join(", ")
 }

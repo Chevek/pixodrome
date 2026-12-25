@@ -83,7 +83,17 @@ pub enum Refusal {
     },
 }
 
+/// Analyses the machine for the session where this program runs.
 pub fn analyse(machine: &dyn Machine) -> Result<Analysis, Refusal> {
+    analyse_for(machine, || machine.env_var("XDG_CURRENT_DESKTOP"))
+}
+
+/// The same, for the session where this gives `XDG_CURRENT_DESKTOP`: `pkexec`
+/// clears the environment of the root helper.
+pub fn analyse_for(
+    machine: &dyn Machine,
+    desktop: impl FnOnce() -> Option<String>,
+) -> Result<Analysis, Refusal> {
     let unreadable = |path| Refusal::Unreadable { path };
 
     let os_release = machine
@@ -103,9 +113,7 @@ pub fn analyse(machine: &dyn Machine) -> Result<Analysis, Refusal> {
     let Some(fedora) = SUPPORTED_FEDORA.into_iter().find(supported) else {
         return Err(Refusal::UnsupportedVersion { found: version });
     };
-    let announced = machine
-        .env_var("XDG_CURRENT_DESKTOP")
-        .filter(|value| !value.is_empty());
+    let announced = desktop().filter(|value| !value.is_empty());
     let Some(desktop) = announced.as_deref().and_then(recognise_desktop) else {
         return Err(Refusal::UnsupportedDesktop { found: announced });
     };
