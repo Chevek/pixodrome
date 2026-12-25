@@ -137,6 +137,10 @@ pub(crate) fn detect_brand(machine: &dyn Machine) -> Option<Brand> {
     brand::detect(machine)
 }
 
+pub(crate) fn is_made_by_dell(machine: &dyn Machine) -> bool {
+    brand::is_dell(machine)
+}
+
 /// The names in a directory, none if it does not exist, or `None` if it cannot
 /// be read.
 fn names_in(machine: &dyn Machine, path: &str) -> Option<Vec<String>> {

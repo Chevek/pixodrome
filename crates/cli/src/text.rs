@@ -352,6 +352,13 @@ pub fn not_yet(unfinished: &str) -> String {
     )
 }
 
+/// Why the Setup Mode is risky on a computer made by Dell. The sources are in
+/// `documentations/secure-boot-eac.md`.
+pub const SETUP_MODE_RISK: &str = "this computer is made by Dell, whose brands include Alienware. \
+     Some Dell computers no longer start once their Secure Boot keys are erased: an XPS 8950 or \
+     8960 then shows a black screen, with the monitor on the graphics card. Pixodrome cannot tell \
+     whether yours is one of them";
+
 pub fn warning(warning: &Warning) -> String {
     const NO_UNDO: &str = "Pixodrome cannot undo a modification yet: it stays on the system";
     match warning {
@@ -374,10 +381,7 @@ pub fn warning(warning: &Warning) -> String {
             text
         }
         Warning::SetupModeNeeded { key, dependents } => {
-            let with = match dependents.as_slice() {
-                [] => String::new(),
-                dependents => format!(", with what needs it: {}", dependents.join(", ")),
-            };
+            let with = with_dependents(dependents);
             format!(
                 "{key} is set aside{with}. Its key can only be enrolled while the firmware is in \
                  Setup Mode, which erasing its platform key (PK) gives. Apply the rest of the plan \
@@ -387,6 +391,17 @@ pub fn warning(warning: &Warning) -> String {
                  never turns Secure Boot off itself"
             )
         }
+        Warning::RiskySetupModeAvoided { key, dependents } => format!(
+            "{key} is left out{}. Enrolling this key means erasing Secure Boot keys of the \
+             firmware first, and {SETUP_MODE_RISK}. Leave these keys as they are: the rest of the \
+             plan does not need this. If you know that your model is safe, or accept the risk, \
+             ask for it with --add {key}",
+            with_dependents(dependents)
+        ),
+        Warning::RiskySetupMode { key } => format!(
+            "you added {key}, which means erasing Secure Boot keys of the firmware, and \
+             {SETUP_MODE_RISK}. Look for your model on the support site of Dell first"
+        ),
         Warning::TurnSecureBootBackOn { key: Some(_) } => {
             "the firmware is in Setup Mode, so Secure Boot is off. Once this plan is applied, turn \
              Secure Boot back on in the firmware settings (systemctl reboot --firmware-setup). \
@@ -445,6 +460,13 @@ pub fn warning(warning: &Warning) -> String {
         Warning::AppliedRefused { id } => {
             format!("you refused {id}, which is already applied. {NO_UNDO}")
         }
+    }
+}
+
+pub fn with_dependents(dependents: &[String]) -> String {
+    match dependents {
+        [] => String::new(),
+        dependents => format!(", with what needs it: {}", dependents.join(", ")),
     }
 }
 
@@ -514,6 +536,9 @@ fn excluded_reason(reason: &ExcludedReason) -> String {
         ExcludedReason::AwaitingSetupMode { key } => format!(
             "set aside: {key} can only be enrolled while the firmware is in Setup Mode, see the \
              warning above"
+        ),
+        ExcludedReason::RiskySetupMode { key } => format!(
+            "enrolling {key} could keep this Dell computer from starting, see the warning above"
         ),
         ExcludedReason::Refused => "you refused it".into(),
         ExcludedReason::OtherChoice { retained } => {

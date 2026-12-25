@@ -415,7 +415,9 @@ fn finish(
         )?;
     }
     if let Some((key, dependents)) = setup_mode {
-        write_setup_mode_steps(output, styles, key, dependents, situation.brand)?;
+        let mut warnings = situation.plan.warnings.iter();
+        let is_risky = warnings.any(|w| matches!(w, Warning::RiskySetupMode { .. }));
+        write_setup_mode_steps(output, styles, key, dependents, situation.brand, is_risky)?;
     }
     if let Some(code) = mok_code {
         match &report.mok_screen {

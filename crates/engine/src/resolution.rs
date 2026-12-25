@@ -182,6 +182,15 @@ impl<'a, 'i> Resolution<'a, 'i> {
         awaiting
     }
 
+    /// Whether this key is left out rather than set aside: it is not enrolled yet, the
+    /// user did not add it, and reaching the Setup Mode could keep this computer from starting.
+    pub(crate) fn is_risk_avoided(&self, key: &Modification) -> bool {
+        key.needs_setup_mode
+            && self.analysis.state(key) != State::Done
+            && self.analysis.is_setup_mode_risky()
+            && !self.choices.added.contains(&key.id)
+    }
+
     /// The essentials, the possible additions of the user and all they need.
     /// What is applied on demand only comes with what needs it.
     pub(crate) fn follow_choices(&self) -> Result<Selection<'a>, ChoiceError> {
@@ -236,7 +245,8 @@ impl<'a, 'i> Resolution<'a, 'i> {
         candidates.sort_by_key(|candidate| {
             let added = self.choices.added.contains(&candidate.id);
             let preferred = self.is_preferred_by_a_leftover(candidate);
-            (!added, !preferred, !anyway.contains(&candidate.id))
+            let risky = self.is_risk_avoided(candidate);
+            (!added, risky, !preferred, !anyway.contains(&candidate.id))
         });
         Some((candidates, choice))
     }
@@ -533,10 +543,18 @@ impl<'a, 'i> Resolution<'a, 'i> {
             warnings.push(Warning::RestartExpected(expected));
         }
         for Awaiting { key, dependents } in awaiting {
-            warnings.push(Warning::SetupModeNeeded {
-                key: key.id.clone(),
-                dependents: dependents.iter().map(|m| m.id.clone()).collect(),
-            });
+            let dependents = dependents.iter().map(|m| m.id.clone()).collect();
+            let id = || key.id.clone();
+            if self.is_risk_avoided(key) {
+                let key = id();
+                warnings.push(Warning::RiskySetupModeAvoided { key, dependents });
+                continue;
+            }
+            if self.analysis.is_setup_mode_risky() {
+                warnings.push(Warning::RiskySetupMode { key: id() });
+            }
+            let key = id();
+            warnings.push(Warning::SetupModeNeeded { key, dependents });
         }
         if detected(Detection::SetupMode) {
             let mut keys = self.catalogue.modifications.iter();
