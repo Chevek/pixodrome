@@ -6,7 +6,7 @@ use std::io::ErrorKind;
 
 use fake_machine::FakeMachine;
 use pixodrome_engine::{
-    Answer, Choices, Detection, ExcludedReason, analyse, compute_plan, load_catalogue,
+    Answer, Brand, Choices, Detection, ExcludedReason, analyse, compute_plan, load_catalogue,
 };
 
 fn answer(machine: &FakeMachine, detection: Detection) -> Answer {
@@ -464,4 +464,79 @@ fn combines_the_graphics_card_with_secure_boot() {
     // Secure Boot is to be turned back on.
     assert_eq!(combined("0x2b85", 0, 1), Answer::Yes);
     assert_eq!(combined("0x1004", 0, 1), Answer::No);
+}
+
+/// The names that computers give themselves, as in the hardware database of
+/// systemd and the quirks of the kernel.
+#[test]
+fn finds_the_brand_whose_firmware_menus_are_known() {
+    let brand = |system: &str, board: &str, chassis: u32, version: &str| {
+        let machine = fedora().made_by(system, board, chassis, version);
+        analyse(&machine).unwrap().brand()
+    };
+    const ASUS: &str = "ASUSTeK COMPUTER INC.";
+    const MSI: &str = "Micro-Star International Co., Ltd.";
+    const GIGABYTE: &str = "Gigabyte Technology Co., Ltd.";
+    const FRAMEWORK: &str = "Framework";
+    const LENOVO: &str = "LENOVO";
+    for (system, board, chassis, version, expected) in [
+        ("ASUS", ASUS, 3, "System Version", Some(Brand::AsusDesktop)),
+        // A motherboard bought alone, whose computer has no name.
+        ("System manufacturer", ASUS, 3, "", Some(Brand::AsusDesktop)),
+        ("Default string", MSI, 3, "", Some(Brand::MsiDesktop)),
+        (
+            "To Be Filled By O.E.M.",
+            GIGABYTE,
+            3,
+            "",
+            Some(Brand::GigabyteDesktop),
+        ),
+        ("", GIGABYTE, 7, "", Some(Brand::GigabyteDesktop)),
+        (ASUS, ASUS, 10, "1.0", Some(Brand::AsusLaptop)),
+        (
+            "Micro-Star International Co., Ltd",
+            MSI,
+            3,
+            "1.0",
+            Some(Brand::MsiDesktop),
+        ),
+        (GIGABYTE, GIGABYTE, 3, "-CF", Some(Brand::GigabyteDesktop)),
+        (
+            LENOVO,
+            LENOVO,
+            10,
+            "ThinkPad X1 Carbon Gen 9",
+            Some(Brand::Thinkpad),
+        ),
+        (FRAMEWORK, FRAMEWORK, 10, "A7", Some(Brand::FrameworkLaptop)),
+        // Their menus are not known: a wrong path is worse than none.
+        (LENOVO, LENOVO, 10, "IdeaPad 5 Pro 14ACN6", None),
+        (LENOVO, LENOVO, 3, "ThinkStation P3", None),
+        (MSI, MSI, 10, "REV:1.0", None),
+        ("GIGABYTE", "GIGABYTE", 10, "", None),
+        (FRAMEWORK, FRAMEWORK, 3, "", None),
+        (ASUS, ASUS, 35, "", None),
+        (ASUS, ASUS, 2, "", None),
+        // Another maker may have changed the firmware of this motherboard.
+        ("HP-Pavilion", ASUS, 3, "", None),
+        ("ASUS", MSI, 3, "", None),
+        ("ASRock", "ASRock", 3, "Default string", None),
+        ("QEMU", "", 1, "pc-q35-10.1", None),
+    ] {
+        let found = brand(system, board, chassis, version);
+        assert_eq!(found, expected, "{system}, {board}, {chassis}, {version}");
+    }
+}
+
+#[test]
+fn an_unreadable_brand_is_unknown() {
+    assert_eq!(analyse(&fedora()).unwrap().brand(), None);
+    for name in ["sys_vendor", "board_vendor", "chassis_type"] {
+        for error in [ErrorKind::NotFound, ErrorKind::PermissionDenied] {
+            let machine = fedora()
+                .made_by("ASUS", "ASUSTeK COMPUTER INC.", 3, "")
+                .unreadable(&format!("/sys/class/dmi/id/{name}"), error);
+            assert_eq!(analyse(&machine).unwrap().brand(), None, "{name}");
+        }
+    }
 }

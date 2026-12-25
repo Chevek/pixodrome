@@ -34,6 +34,7 @@ Vérifié le 24/12/2026 sur Fedora 45 (noyau 7.3.9-300.fc45, AMD, UEFI, Secure B
 | IOMMU | `/sys/class/iommu`, sinon la table `DMAR` dans `/sys/firmware/acpi/tables` (son nom suffit) |
 | Niveau x86-64 | `flags` de `/proc/cpuinfo` ; LZCNT y est nommé `abm` et SSE3 `pni` |
 | Btrfs | `/proc/self/mounts` |
+| Marque | `board_vendor`, `sys_vendor`, `chassis_type` et `product_version` dans `/sys/class/dmi/id`. Le numéro de série n'est jamais lu |
 
 - Le noyau Fedora 45 laisse l'IOMMU d'Intel inactive (`CONFIG_INTEL_IOMMU_DEFAULT_ON` absent). L'entrée EAC l'active avec `intel_iommu=on` : la détection répond donc oui dès que le firmware l'annonce.
 - Shim découpe une liste de clés trop longue en plusieurs variables : toutes sont lues.
@@ -65,10 +66,31 @@ Les plans ci-dessous sont testés sur machine simulée (25/12/2026). Le même jo
 
 `sbctl enroll-keys` exige le Setup Mode, et le noyau considère alors Secure Boot comme inactif. Le plan suit donc deux passages :
 
-1. Secure Boot actif, hors Setup Mode, clé absente : la clé et ce qui en dépend et reste à faire (noyau CachyOS, signature, réglages) sont mis de côté, le reste est appliqué. Le plan explique l'étape : garder ses clés de récupération BitLocker et LUKS, redémarrer dans les réglages du firmware (`systemctl reboot --firmware-setup`), y choisir le Setup Mode ou effacer les clés, puis relancer Pixodrome. Le nom de ce réglage varie selon les fabricants.
+1. Secure Boot actif, hors Setup Mode, clé absente : la clé et ce qui en dépend et reste à faire (noyau CachyOS, signature, réglages) sont mis de côté, le reste est appliqué. Le plan annonce l'étape, et `pixodrome-cli apply` montre les gestes à suivre juste avant de proposer le redémarrage (voir plus bas).
 2. En Setup Mode : la clé, le noyau et sa signature sont retenus comme avec Secure Boot actif, et le plan rappelle de le réactiver. Ne pas restaurer alors les clés d'usine, ce qui effacerait la clé personnelle. À l'inverse, si le plan n'enrôle pas de clé, il faut les restaurer pour réactiver Secure Boot.
 
 Une clé déjà dans la base « db » ne redemande pas le Setup Mode. Si sa vérification ne répond pas, elle est mise de côté : ses commandes échoueraient hors Setup Mode. Si le Setup Mode est indéterminé, ce qui en dépend est écarté, sans rien deviner. Pixodrome ne désactive jamais Secure Boot.
+
+### Le chemin vers le Setup Mode, par marque
+
+Le Setup Mode s'obtient en effaçant la clé PK, souvent dans un menu « Custom Mode », qui n'est pas cet état. **Aucun de ces chemins n'est essayé sur un vrai PC** : ils viennent des sources ci-dessous, lues le 25/12/2026, et Pixodrome le dit à l'utilisateur. Un chemin faux serait pire qu'une consigne générale : seuls les ordinateurs décrits par une source ont le leur.
+
+| Code | Chemin | À éviter | Source |
+|---|---|---|---|
+| `asus-desktop` | `F7`, Boot, Secure Boot, Secure Boot Mode = Custom, Key Management, « Clear Secure Boot Keys » | « Install Default Secure Boot Keys » | [ASUS](https://www.asus.com/support/faq/1050047/) |
+| `asus-laptop` | `F7`, Security, Secure Boot, Key Management, « Reset To Setup Mode » | « Restore Factory Keys » | même page |
+| `msi-desktop` | `F7`, Settings, Security, Secure Boot, Secure Boot Mode = Custom, Key Management, « Provision Factory Default keys » = Disabled, « Delete all Secure Boot variables » | « Enroll all Factory Default keys » | [Manuel MSI des cartes AM5](https://download-2.msi.com/archive/mnu_exe/mb/AMDAM5BIOS.pdf) ; le réglage « Provision » vient d'une photo du [wiki CachyOS](https://wiki.cachyos.org/configuration/secure_boot_setup/) |
+| `gigabyte-desktop` | Boot, Secure Boot, Secure Boot Mode = Custom, « Reset To Setup Mode » ; refuser « reset without saving », puis Save & Exit, Boot Override | « Restore Factory Keys » | Texte et photo du wiki CachyOS seulement |
+| `thinkpad` | Security, Secure Boot, « Reset to Setup Mode » | « Clear All Secure Boot Keys », qui efface aussi la liste d'interdiction (dbx) ; « Restore Factory Keys » | [Lanzaboote](https://nix-community.github.io/lanzaboote/getting-started/enable-secure-boot.html) |
+| `framework-laptop` | « Administer Secure Boot », effacer un par un les éléments de PK, KEK et DB, pas ceux de DBX | « Erase all Secure Boot Settings » ; « Restore Secure Boot to Factory Settings » | Lanzaboote, et [un utilisateur](https://community.frame.work/t/putting-secureboot-into-setup-mode-breaks-several-efi-tools/62033) : après « Erase all », Linux ne lit plus `SetupMode` |
+| `null` | Consigne générale, avec les noms possibles | Les trois noms des clés d'usine | |
+
+- **Gigabyte** : aucun document du fabricant n'a pu être lu (accès refusé). Le CSM doit être désactivé d'après des guides de tiers. Pixodrome ne le dit pas : Secure Boot est déjà actif quand ces étapes s'affichent.
+- **MSI** : le wiki CachyOS conseille aussi le réglage de compatibilité « maximum security ». Le manuel MSI n'en parle pas, donc le texte non plus.
+- **ThinkPad** : la page d'aide de Lenovo (ht509044) refuse la lecture automatique. « Restore Factory Keys » n'est connu que par des résumés de recherche.
+- Sans chemin, faute de source : portables MSI et Gigabyte, autres Lenovo, Framework Desktop, mini-PC et tout-en-un.
+
+La marque est celle de la carte mère (`board_vendor`). Si le fabricant de l'ordinateur (`sys_vendor`) est nommé et différent, il a pu changer le firmware : consigne générale. Le type de boîtier sépare fixes et portables, et « ThinkPad » se lit dans `product_version`. Noms de fabricants lus dans la base matérielle de systemd (Fedora 45) et le code du noyau ; que Framework se nomme aussi dans `board_vendor` reste à confirmer. Détection testée sur machine simulée seulement.
 
 ## Correctif des modules signés (ticket 101)
 
