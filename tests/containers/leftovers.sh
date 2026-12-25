@@ -29,7 +29,8 @@ all_versions=(44 45)
 all_cases=(no_answer lact mesa_freeworld kernel_headers intel_drivers codecs_new codecs_rpmfusion codecs_mesa
     nvidia_rpmfusion nvidia_rpmfusion_580xx
     signed_rpmfusion signed_rpmfusion_580xx signed_terra signed_terra_580xx
-    signed_update signed_update_580xx cachyos_settings secure_boot_key)
+    signed_update signed_update_580xx cachyos_settings secure_boot_key
+    flathub)
 
 # ───────────────────────────── The cases ─────────────────────────────
 
@@ -493,6 +494,54 @@ END
         'cd /etc/pki/akmods
         cmp <(openssl x509 -inform DER -in certs/public_key.der -noout -pubkey) <(openssl pkey -in private/private_key.priv -pubout)
         [[ $(stat -Lc "%a %G" private/private_key.priv) == "640 akmods" ]]'
+}
+
+# Flathub alone among the sources that Fedora suggests, on a new machine, then on one
+# where all of them were turned on.
+case_flathub() {
+    local flathub=third-party-repositories
+    local enabled="dnf -q repo list --enabled | awk 'NR > 1 { print \$1 }' | sort > /tmp/enabled"
+    local cut="$enabled; refute grep -E 'rpmfusion-nonfree-(nvidia-driver|steam)' /tmp/enabled"
+    local remote="flatpak remotes --system --columns=name,filter | grep -xP 'flathub\t-'"
+    start "$AMD"
+    prepare "dnf install -y --setopt=install_weak_deps=False flatpak fedora-flathub-remote"
+    expect "the repositories of RPM Fusion are absent" "refute eval 'dnf repo list --all | grep rpmfusion'"
+    expect_plan "state $flathub" to-do
+    apply $flathub
+    expect "Flathub is there, whole" "$remote"
+    expect_plan "state $flathub" "done"
+
+    # What Fedora leaves if its suggestions are declined: Flathub, but turned off.
+    prepare "flatpak remote-delete --system --force flathub
+        dnf install -y fedora-workstation-repositories
+        fedora-third-party disable
+        flatpak remotes --system --show-disabled --columns=name,options | grep -P 'flathub\t.*disabled'"
+    expect_plan "state $flathub" to-do
+    prepare "$enabled; cp /tmp/enabled /root/enabled"
+    apply $flathub
+    expect "Flathub is there, whole" "$remote"
+    expect "no repository is turned on nor off" "$enabled; cmp /tmp/enabled /root/enabled"
+    expect_plan "state $flathub" "done"
+
+    prepare "fedora-third-party enable; $enabled; grep -x google-chrome /tmp/enabled
+        [[ \$(grep -cE 'rpmfusion-nonfree-(nvidia-driver|steam)' /tmp/enabled) == 2 ]]
+        grep -v rpmfusion-nonfree- /tmp/enabled > /root/enabled"
+    expect "Flathub is already there" "$remote"
+    expect_plan "state $flathub" to-do
+    apply $flathub
+    expect "both repositories of RPM Fusion are off" "$cut"
+    expect "the others stay on" "cmp /tmp/enabled /root/enabled"
+    [[ $version != 44 ]] || expect "PyCharm too" "grep PyCharm /tmp/enabled"
+    expect_plan "state $flathub" "done"
+
+    prepare "dnf config-manager setopt rpmfusion-nonfree-steam.enabled=1"
+    expect_plan "state $flathub" to-do
+    apply $flathub
+    expect "both repositories of RPM Fusion are off" "$cut"
+    expect "a user without rights gets the same answer" \
+        "useradd someone; su someone -c 'dnf -q repo list --enabled' | grep google-chrome"
+    run_again $flathub
+    expect_plan "state $flathub" "done"
 }
 
 rpmfusion() { echo "dnf install -y https://mirrors.rpmfusion.org/$1/fedora/rpmfusion-$1-release-$version.noarch.rpm"; }

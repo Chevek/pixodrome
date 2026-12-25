@@ -23,7 +23,7 @@
 
 Constaté le 24 décembre 2026 sur Fedora 45 (GNOME, AMD).
 
-- `dnf`, même pour lire, écrit un journal dans `~/.local/state` : préférer `rpm` dans une vérification.
+- `dnf`, même pour lire, écrit un journal dans `~/.local/state` : préférer `rpm` dans une vérification. Exception : `dnf -q repo list --enabled`, seul à donner l'état réel des dépôts, répond en moins d'une seconde, sans réseau.
 - `rpm -q --qf '%{vendor}'` distingue le Mesa de Terra (`Terra`) de celui de Fedora (`Fedora Project`).
 - Illisibles sans root : `/boot/loader/entries`, `/etc/pki/akmods/certs` (d'après le paquet `akmods`), les clés de `sbctl` (mode 0400, d'après sa source 0.18). `/boot`, `mokutil --db` et `mokutil --sb-state` sont lisibles.
 - `modinfo -k NOYAU -F signer MODULE` répond sans root (essayé avec `amdgpu`).
@@ -121,6 +121,29 @@ Simulé seulement, avec `dnf --assumeno`, le même jour :
 - `dnf remove kernel-cachyos-headers` retirerait 188 paquets (8 Gio), dont ceux de compilation et de ROCm : ce paquet fournit `kernel-headers`, requis par `glibc-devel`.
 - `dnf install lact` échoue si `lact-libadwaita` est présent.
 - `dnf remove intel-media-driver` et `dnf remove libva-intel-driver` ne retirent que le paquet nommé. `intel-media-driver` cohabite avec `libva-intel-media-driver` : le premier est dans `dri-nonfree`, le second dans `dri`.
+
+## Flathub et les dépôts tiers de Fedora
+
+Constaté le 25 décembre 2026 en conteneur, sur Fedora 44 (`fedora-third-party` 0.10) et 45 (0.11), avec DNF 5.4.10 et Flatpak 1.18.6 :
+
+- `fedora-third-party enable` active Flathub, Google Chrome, les dépôts RPM Fusion NVIDIA et Steam et, sur Fedora 44 seulement, PyCharm.
+- `fedora-third-party disable` laisse Flathub présent mais désactivé, avec un filtre. `flatpak remotes` ne le montre alors pas sans `--show-disabled`. `flatpak remote-add --if-not-exists` retire le filtre, mais n'active pas le dépôt : il faut aussi `flatpak remote-modify --enable`.
+- `dnf config-manager setopt` échoue (code 1) si un seul des dépôts nommés est absent.
+
+Vérifié le même jour en conteneur, sur Fedora 44 et 45, avec les commandes du catalogue (`tests/containers/leftovers.sh`, cas `flathub`) : Flathub est ajouté s'il est absent ou désactivé ; les dépôts RPM Fusion NVIDIA et Steam sont coupés s'ils sont actifs, et la modification redevient « à faire » si l'un d'eux est réactivé ; Google Chrome et PyCharm gardent leur état.
+
+## Noyaux gardés par DNF
+
+Vérifié le 25 décembre 2026 en conteneur, à la main, sur Fedora 44 et 45 (DNF 5.4.10), avec de faux paquets `kernel` et `kernel-cachyos-lto` et cinq mises à jour de suite de chacun, en alternance : la limite de 3 versions (`installonly_limit`) compte par nom de paquet. Il reste donc toujours les trois derniers noyaux Fedora et les trois derniers noyaux CachyOS : aucun ne chasse l'autre. Non essayé avec de vrais noyaux.
+
+## GOverlay sur GNOME
+
+Constaté par le mainteneur dans les essais en machine virtuelle du 25 décembre 2026 (ticket #46), avec GOverlay 1.7.5 (Fedora 44) et 1.8.0 (Fedora 45) :
+
+- installer `plasma-breeze-qt6` et `qt6ct` ne change rien à l'écran ;
+- avec `--style breeze`, deux flèches invisibles réapparaissent sur Fedora 44, mais les onglets y deviennent presque illisibles.
+
+Le catalogue n'installe donc plus de thème Qt pour GOverlay. Les paquets déjà installés restent en place.
 
 ## Bloquer ou rejouer une transaction DNF
 
