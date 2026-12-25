@@ -2,8 +2,10 @@ use std::io::ErrorKind;
 
 use serde::{Deserialize, Serialize};
 
-use crate::detections::{Detections, detect, detect_brand, is_made_by_dell};
-use crate::states::{Presence, States, check_states};
+use crate::detections::{
+    Detections, deduce_nvidia_with_secure_boot, detect, detect_brand, is_made_by_dell,
+};
+use crate::states::{Presence, Signer, States, check_states};
 use crate::{
     Answer, Brand, Catalogue, Detection, ExpectedRestart, Leftover, Machine, Modification, State,
 };
@@ -16,7 +18,7 @@ const OSTREE_BOOTED: &str = "/run/ostree-booted";
 pub const SUPPORTED_FEDORA: [u32; 2] = [44, 45];
 
 /// What the engine knows about a supported machine.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Analysis {
     /// Version of Fedora.
     pub fedora: u32,
@@ -53,6 +55,15 @@ impl Analysis {
         self.detections.get(detection)
     }
 
+    /// The same machine, if Secure Boot was in this state.
+    pub(crate) fn if_secure_boot_was(&self, on: bool) -> Self {
+        let mut other = self.clone();
+        let answer = if on { Answer::Yes } else { Answer::No };
+        other.detections.record(Detection::SecureBoot, answer);
+        deduce_nvidia_with_secure_boot(&mut other.detections);
+        other
+    }
+
     /// Whether what depends on Secure Boot applies: it is on, or it is to be
     /// turned back on, as the Setup Mode or an enrolled personal key tells.
     pub(crate) fn needs_signatures(&self) -> Answer {
@@ -81,9 +92,9 @@ impl Analysis {
         self.states.get(&leftover.id).into()
     }
 
-    /// Whether Secure Boot would refuse it, because of the key that signed it.
-    pub(crate) fn is_signed_by_another_key(&self, modification: &Modification) -> bool {
-        self.states.is_signed_by_another_key(&modification.id)
+    /// The key that signed it, if it is applied and this matters.
+    pub(crate) fn signer(&self, modification: &Modification) -> Option<Signer> {
+        self.states.signer(&modification.id)
     }
 }
 

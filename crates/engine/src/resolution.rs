@@ -1,7 +1,8 @@
 //! Which modifications are retained together: the choices of the user, what they
 //! need, then what comes by itself.
 
-use crate::states::Presence;
+use crate::secure_boot::{way_back_to_fedora, will_be_signed};
+use crate::states::{Presence, Signer};
 use crate::suitability::{
     exclude_each_other, lift_of, may_have_its_hardware, same_group, suits, unsuited_reasons,
 };
@@ -11,15 +12,15 @@ use crate::{
 };
 
 /// The group of the drivers for NVIDIA cards in the catalogue.
-const NVIDIA_DRIVERS: &str = "nvidia";
+pub(crate) const NVIDIA_DRIVERS: &str = "nvidia";
 
 /// The modifications retained so far, in the order of their arrival.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Selection<'a>(Vec<Selected<'a>>);
 
 #[derive(Debug, Clone, Copy)]
-struct Selected<'a> {
-    modification: &'a Modification,
+pub(crate) struct Selected<'a> {
+    pub(crate) modification: &'a Modification,
     /// The explicit choice that brought it: itself, or one that requires it.
     choice: Option<&'a str>,
 }
@@ -44,17 +45,28 @@ impl<'a> Selection<'a> {
         rest
     }
 
+    /// With this modification, that nobody asked for, and without what it undoes.
+    pub(crate) fn with(mut self, modification: &'a Modification) -> Self {
+        let undone = &modification.undoes;
+        self.0
+            .retain(|selected| !undone.contains(&selected.modification.id));
+        self.0.push(Selected {
+            modification,
+            choice: None,
+        });
+        self
+    }
+
+    pub(crate) fn modifications(&self) -> impl Iterator<Item = &'a Modification> {
+        self.0.iter().map(|selected| selected.modification)
+    }
+
     fn has_rival_of(&self, modification: &Modification) -> bool {
         self.rivals(modification).next().is_some()
     }
 
-    fn rival_ids(&self, modification: &Modification) -> Vec<String> {
-        let rivals = self.rivals(modification);
-        rivals.map(|rival| rival.modification.id.clone()).collect()
-    }
-
     /// Those that cannot be with this modification.
-    fn rivals<'s>(
+    pub(crate) fn rivals<'s>(
         &'s self,
         modification: &'s Modification,
     ) -> impl Iterator<Item = &'s Selected<'a>> {
@@ -188,6 +200,16 @@ impl<'a, 'i> Resolution<'a, 'i> {
         key.needs_setup_mode
             && self.analysis.state(key) != State::Done
             && self.analysis.is_setup_mode_risky()
+            && !self.choices.added.contains(&key.id)
+    }
+
+    /// Whether this key only comes if the user asks for it, or for what needs it: with
+    /// Secure Boot on, enrolling it takes the Setup Mode (docs/adr/0008).
+    fn is_key_on_request(&self, key: &Modification) -> bool {
+        key.needs_setup_mode
+            && self.analysis.state(key) != State::Done
+            && !self.are_detected(&[Detection::SetupMode])
+            && !self.are_detected(&[Detection::PersonalKey])
             && !self.choices.added.contains(&key.id)
     }
 
@@ -367,6 +389,7 @@ impl<'a, 'i> Resolution<'a, 'i> {
     ) -> Option<Selection<'a>> {
         if !suits(modification, self.analysis)
             || refused.contains(&modification.id)
+            || self.is_key_on_request(modification)
             || self
                 .leftovers_against(modification, selection)
                 .next()
@@ -413,14 +436,14 @@ impl<'a, 'i> Resolution<'a, 'i> {
     }
 
     /// Whether it is applied, and not for hardware that is gone.
-    fn is_in_place(&self, modification: &Modification) -> bool {
+    pub(crate) fn is_in_place(&self, modification: &Modification) -> bool {
         self.analysis.state(modification).is_applied()
             && may_have_its_hardware(modification, self.analysis)
     }
 
     /// The leftover that takes the place of a group of exclusive choices. One
     /// whose presence is undetermined does too: nothing is replaced on a guess.
-    fn leftover_in(&self, group: &str) -> Option<&'a Leftover> {
+    pub(crate) fn leftover_in(&self, group: &str) -> Option<&'a Leftover> {
         let mut leftovers = self.catalogue.leftovers.iter();
         leftovers.find(|leftover| {
             leftover.choice.as_deref() == Some(group)
@@ -509,12 +532,12 @@ impl<'a, 'i> Resolution<'a, 'i> {
         })
     }
 
-    fn are_detected(&self, detections: &[Detection]) -> bool {
+    pub(crate) fn are_detected(&self, detections: &[Detection]) -> bool {
         let mut detections = detections.iter();
         detections.all(|detection| self.analysis.detection(*detection) == Answer::Yes)
     }
 
-    fn is_found(&self, leftover: &Leftover) -> bool {
+    pub(crate) fn is_found(&self, leftover: &Leftover) -> bool {
         matches!(self.analysis.presence(leftover), Presence::Found)
     }
 
@@ -530,6 +553,7 @@ impl<'a, 'i> Resolution<'a, 'i> {
         &self,
         selection: &Selection<'a>,
         awaiting: &[Awaiting],
+        refused_kernels: Vec<String>,
     ) -> Vec<Warning> {
         let detected = |detection| self.analysis.detection(detection) == Answer::Yes;
         let mut warnings = Vec::new();
@@ -542,6 +566,7 @@ impl<'a, 'i> Resolution<'a, 'i> {
             expected.unfinished.retain(|id| !done(id));
             warnings.push(Warning::RestartExpected(expected));
         }
+        warnings.extend(self.refused_kernels_warning(refused_kernels, selection));
         for Awaiting { key, dependents } in awaiting {
             let dependents = dependents.iter().map(|m| m.id.clone()).collect();
             let id = || key.id.clone();
@@ -559,6 +584,7 @@ impl<'a, 'i> Resolution<'a, 'i> {
         let reminder = self.secure_boot_reminder(selection);
         warnings.extend(self.not_ready_for_secure_boot(selection, reminder.as_ref()));
         warnings.extend(reminder);
+        warnings.extend(self.unsigned_kernels(selection));
         if detected(Detection::GpuNvidiaTooOld) {
             warnings.push(Warning::NvidiaTooOld);
         }
@@ -586,7 +612,9 @@ impl<'a, 'i> Resolution<'a, 'i> {
         {
             let id = &left_out.id;
             let refused = self.choices.refused.contains(id);
-            let with = selection.rival_ids(left_out);
+            let rivals = selection.rivals(left_out).map(|rival| rival.modification);
+            let staying = rivals.filter(|rival| !rival.undoes.contains(id));
+            let with: Vec<_> = staying.map(|rival| rival.id.clone()).collect();
             if !with.is_empty() {
                 let applied = id.clone();
                 warnings.push(Warning::AppliedIncompatible { applied, with });
@@ -640,6 +668,19 @@ impl<'a, 'i> Resolution<'a, 'i> {
         }
     }
 
+    /// The kernels to install that nothing signs. Where Secure Boot already matters, they
+    /// come signed, or [`Self::not_ready_for_secure_boot`] tells.
+    fn unsigned_kernels(&self, selection: &Selection<'a>) -> Option<Warning> {
+        if !self.are_detected(&[Detection::Uefi]) || self.analysis.needs_signatures() != Answer::No
+        {
+            return None;
+        }
+        let selected = selection.modifications();
+        let kernels = selected.filter(|m| m.unsigned_kernel && self.analysis.state(m).to_run());
+        let kernels: Vec<_> = kernels.map(|kernel| kernel.id.clone()).collect();
+        (!kernels.is_empty()).then_some(Warning::UnsignedKernels { kernels })
+    }
+
     /// What Secure Boot would refuse to start, and that this plan leaves so. Only with a
     /// personal key, or in Setup Mode: Secure Boot is then on, or to be turned back on.
     fn not_ready_for_secure_boot(
@@ -676,12 +717,22 @@ impl<'a, 'i> Resolution<'a, 'i> {
             };
             m.when_none.iter().any(refusing) && state(m).is_applied()
         };
+        // A kernel that is not the default one prevents nothing.
+        let starts_fedora = way_back_to_fedora(self.catalogue).is_some_and(|m| {
+            selection.contains(&m.id) || state(m) == State::Done && !selection.has_rival_of(m)
+        });
+        let is_kernel = |id: &String| modifications().any(|m| m.unsigned_kernel && m.id == *id);
+        let can_wait = |m: &Modification| {
+            starts_fedora && (m.unsigned_kernel || m.requires_any.iter().any(is_kernel))
+        };
         let reason = |m: &Modification| {
-            if lacks_signature(m) {
+            if can_wait(m) {
+                None
+            } else if lacks_signature(m) {
                 Some(NotReadyReason::ToDo)
             } else if is_refused(m) {
                 Some(NotReadyReason::Incompatible)
-            } else if self.analysis.is_signed_by_another_key(m)
+            } else if self.analysis.signer(m) == Some(Signer::Another)
                 && !(selection.contains(&m.id) && state(m).to_run())
             {
                 Some(NotReadyReason::OtherKey)
@@ -689,7 +740,7 @@ impl<'a, 'i> Resolution<'a, 'i> {
                 None
             }
         };
-        let not_ready: Vec<_> = modifications()
+        let mut not_ready: Vec<_> = modifications()
             .filter(|m| m.needed_to_start)
             .filter_map(|m| {
                 Some(NotReady {
@@ -698,13 +749,94 @@ impl<'a, 'i> Resolution<'a, 'i> {
                 })
             })
             .collect();
+        let is_signed = |kernel: &String| {
+            will_be_signed(kernel, self.catalogue, |m| {
+                self.is_ensured(&m.id, selection)
+            })
+        };
+        let leftovers = self.catalogue.leftovers.iter();
+        let other_kernels: Vec<_> = leftovers
+            .filter(|l| l.unsigned_kernel && !starts_fedora && !is_signed(&l.id))
+            .collect();
+        let found = other_kernels.iter().filter(|l| self.is_found(l));
+        not_ready.extend(found.map(|leftover| NotReady {
+            reason: NotReadyReason::Incompatible,
+            id: leftover.id.clone(),
+        }));
+        // The settings of the firmware are proposed next, to turn it on: nothing is left
+        // to a guess. A normal restart comes with a new analysis.
+        let is_proposed = matches!(
+            reminder,
+            Some(Warning::SecureBootStillOff { .. } | Warning::TurnSecureBootBackOn { .. })
+        );
+        if is_proposed {
+            let kernels = modifications().filter(|m| m.unsigned_kernel && !starts_fedora);
+            let unknown = kernels.filter(|m| self.is_unknown(m) && !selection.contains(&m.id));
+            let perhaps = other_kernels.iter().filter(|leftover| {
+                matches!(self.analysis.presence(leftover), Presence::Undetermined(_))
+            });
+            let ids = unknown.map(|m| &m.id).chain(perhaps.map(|l| &l.id));
+            not_ready.extend(ids.map(|id| NotReady {
+                reason: NotReadyReason::Undetermined,
+                id: id.clone(),
+            }));
+            let driver = self.driver_not_established(selection);
+            not_ready.extend(driver.filter(|driver| not_ready.iter().all(|n| n.id != driver.id)));
+        }
         (!not_ready.is_empty()).then_some(Warning::NotReadyForSecureBoot {
             modifications: not_ready,
-            at_next_start: !matches!(
-                reminder,
-                Some(Warning::SecureBootStillOff { .. } | Warning::TurnSecureBootBackOn { .. })
-            ),
+            at_next_start: !is_proposed,
         })
+    }
+
+    /// Whether nothing tells if it is on the machine.
+    fn is_unknown(&self, modification: &Modification) -> bool {
+        let state = self.analysis.state(modification);
+        !state.is_applied() && state != State::ToDo
+    }
+
+    /// The driver for the NVIDIA card, if this selection leaves the one that is there, or
+    /// perhaps there, and nothing says that Secure Boot would accept it.
+    fn driver_not_established(&self, selection: &Selection<'a>) -> Option<NotReady> {
+        let drivers = || {
+            let modifications = self.catalogue.modifications.iter();
+            modifications.filter(|m| m.choice.as_deref() == Some(NVIDIA_DRIVERS))
+        };
+        let not_ready = |id: &String, reason| {
+            let id = id.clone();
+            Some(NotReady { id, reason })
+        };
+        if let Some(leftover) = self.leftover_in(NVIDIA_DRIVERS)
+            && self.takeover(leftover, selection).is_none()
+        {
+            let found = self.is_found(leftover);
+            return not_ready(
+                &leftover.id,
+                if found {
+                    NotReadyReason::UnknownSigner
+                } else {
+                    NotReadyReason::Undetermined
+                },
+            );
+        }
+        // Its commands install it again, or replace the other one.
+        if drivers().any(|m| selection.contains(&m.id) && self.analysis.state(m).to_run()) {
+            return None;
+        }
+        let may_be_there =
+            |m: &&Modification| self.is_unknown(m) && may_have_its_hardware(m, self.analysis);
+        let Some(driver) = drivers().find(|m| self.is_in_place(m)) else {
+            let perhaps = drivers().find(may_be_there)?;
+            return not_ready(&perhaps.id, NotReadyReason::Undetermined);
+        };
+        let mut keys = driver.requires_if_secure_boot.iter();
+        if !keys.any(|key| self.is_ensured(key, selection)) {
+            return not_ready(&driver.id, NotReadyReason::MissingKey);
+        }
+        match self.analysis.signer(driver) {
+            Some(Signer::Undetermined) => not_ready(&driver.id, NotReadyReason::Undetermined),
+            _ => None,
+        }
     }
 
     /// The applied drivers that Secure Boot keeps from loading. Every key that
@@ -826,7 +958,11 @@ impl<'a, 'i> Resolution<'a, 'i> {
             reasons.push(ExcludedReason::MissingPrerequisites { missing });
         }
         let available = |id: &str| self.is_available(id, selection, on_request);
-        reasons.extend(self.unmet_prerequisites(modification, &available));
+        let unmet = self.unmet_prerequisites(modification, &available);
+        reasons.extend(unmet.into_iter().map(|reason| match on_request {
+            true => reason,
+            false => self.with_its_key(reason),
+        }));
         if reasons.is_empty() && modification.on_demand {
             reasons.push(ExcludedReason::NotRequired);
         }
@@ -899,6 +1035,23 @@ impl<'a, 'i> Resolution<'a, 'i> {
         reasons
     }
 
+    /// Says so if all that is missing is a key that only comes on request.
+    fn with_its_key(&self, unmet: ExcludedReason) -> ExcludedReason {
+        let (ExcludedReason::MissingPrerequisites { missing: ids }
+        | ExcludedReason::NoAlternativePrerequisite { candidates: ids }) = &unmet
+        else {
+            return unmet;
+        };
+        match &ids[..] {
+            [id] if self.possible(id).is_some_and(|m| self.is_key_on_request(m))
+                && !self.choices.refused.contains(id) =>
+            {
+                ExcludedReason::KeyOnRequest { key: id.clone() }
+            }
+            _ => unmet,
+        }
+    }
+
     /// Whether a prerequisite is selected, or would come with what needs it,
     /// retained by itself or on request.
     fn is_available(&self, id: &str, selection: &Selection<'a>, on_request: bool) -> bool {
@@ -907,7 +1060,7 @@ impl<'a, 'i> Resolution<'a, 'i> {
         }
         self.possible(id).is_some_and(|prerequisite| {
             let automatic = is_preselected(prerequisite) && prerequisite.choice.is_none();
-            (automatic || on_request)
+            (on_request || automatic && !self.is_key_on_request(prerequisite))
                 && !self.choices.refused.contains(&prerequisite.id)
                 && !selection.has_rival_of(prerequisite)
                 && (on_request

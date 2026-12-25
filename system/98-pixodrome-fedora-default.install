@@ -1,0 +1,50 @@
+#!/usr/bin/bash
+# kernel-install plugin: keep the newest usable Fedora kernel as the default one, whatever
+# kernel is installed. Fedora itself takes the last one installed, in
+# 95-set-boot-entry.install: this file comes after. Also run directly with "refresh",
+# which fails, without changing anything, if it cannot be done.
+set -eu
+
+command="${1:-refresh}"
+version="${2:-}"
+[[ $command == add || $command == remove || $command == refresh ]] || exit 0
+
+root="${PIXODROME_ROOT:-}"
+
+# A problem must not stop the installation of a kernel.
+give_up() {
+    echo "pixodrome: the default kernel stays as it is: $1" >&2
+    [[ $command != refresh ]] || exit 1
+    exit 0
+}
+
+# As in 97-pixodrome-eac.install: with the driver of Universal Blue, only a kernel that
+# has its module gives a display.
+usable() {
+    local kernel="$1" module
+    [[ $kernel =~ ^[0-9]+(\.[0-9]+)+-[0-9]+\.fc[0-9]+\.x86_64$ ]] || return 1
+    [[ $command == remove && $kernel == "$version" ]] && return 1
+    [[ -e $root/var/lib/pixodrome/nvidia-signed ]] || return 0
+    module="$(find "$root/lib/modules/$kernel/" -name 'nvidia.ko*' -print -quit 2>/dev/null)"
+    [[ -n $module && $(modinfo -F signer "$module") == "ublue kernel" ]]
+}
+
+# With another value, GRUB does not read the default entry that grubby writes.
+grep -qE '^GRUB_DEFAULT="?saved"?$' "$root/etc/default/grub" 2>/dev/null ||
+    give_up "/etc/default/grub does not have GRUB_DEFAULT=saved"
+
+newest=""
+for file in "$root"/boot/vmlinuz-*; do
+    kernel="${file##*/vmlinuz-}"
+    usable "$kernel" || continue
+    newest="$(printf '%s\n' "$newest" "$kernel" | sort -V | tail -1)"
+done
+if [[ -z $newest && -e $root/var/lib/pixodrome/nvidia-signed ]]; then
+    give_up "no Fedora kernel has the signed NVIDIA driver. Apply that driver again, then run Pixodrome again"
+fi
+[[ -n $newest ]] ||
+    give_up "no Fedora kernel is installed. Install one with: sudo dnf install kernel-core, then run Pixodrome again"
+
+grubby --set-default="/boot/vmlinuz-$newest" > /dev/null || give_up "grubby failed"
+# Without a partition for /boot, grubby answers /boot/boot/vmlinuz-...
+[[ $(grubby --default-kernel) == */"vmlinuz-$newest" ]] || give_up "grubby did not change it"

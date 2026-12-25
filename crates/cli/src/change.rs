@@ -1,0 +1,235 @@
+//! `pixodrome-cli apply` and the state of Secure Boot, which only the user changes, in
+//! the settings of the firmware: the question before the plan, what has to come first,
+//! then the steps to follow there.
+
+use std::io::{self, BufRead, Write};
+
+use pixodrome_application::background;
+use pixodrome_application::session::Restart;
+use pixodrome_engine::{
+    Analysis, Answer, Catalogue, Choices, Detection, Obstacle, SecureBootEffect, SecureBootState,
+    Warning, precautions,
+};
+
+use crate::apply::{
+    Situation, counted, finish, is_yes, propose_restart, read_answer, run_application,
+    write_driver_build, write_numbered, write_updates,
+};
+use crate::commands::Display;
+use crate::firmware::{ChangeSteps, Turn, write_change_steps};
+use crate::style::Style;
+use crate::text::write_retained;
+use crate::{Exit, Session};
+
+/// What the plan was computed from.
+pub struct Inputs<'a> {
+    pub catalogue: &'a Catalogue,
+    pub analysis: &'a Analysis,
+    pub choices: &'a Choices,
+}
+
+/// Whether the user wants to change the state of Secure Boot rather than to apply the
+/// plan. Not asked if the answer could not be followed: the
+/// state is not known, the firmware is in Setup Mode, or a restart is expected.
+pub fn ask(
+    situation: &Situation,
+    input: &mut dyn BufRead,
+    output: &mut dyn Write,
+) -> io::Result<Option<Turn>> {
+    let plan = situation.plan;
+    let state = plan.secure_boot.as_ref().map(|part| part.state);
+    let (now, other, turn) = match state {
+        Some(SecureBootState::On) => ("on", "off", Turn::Off),
+        Some(SecureBootState::Off) => ("off", "on", Turn::On),
+        Some(SecureBootState::SetupMode | SecureBootState::Undetermined) | None => return Ok(None),
+    };
+    let mut warnings = plan.warnings.iter();
+    if warnings.any(|warning| matches!(warning, Warning::RestartExpected(_))) {
+        return Ok(None);
+    }
+    let styles = situation.styles;
+    let question = format!("Keep Secure Boot {now}, or turn it {other}?");
+    let prompt = styles.paint(Style::Question, "Your answer [K/c]:");
+    write!(
+        output,
+        "\n{}\n  k, or Enter: keep it {now}, and go on with this plan\n  c: turn it {other} \
+         yourself, in the firmware settings. This plan is not applied: Pixodrome first shows what \
+         to prepare\n{prompt} ",
+        styles.paint(Style::Question, &question)
+    )?;
+    output.flush()?;
+    let answer = read_answer(input)?;
+    Ok(["c", "change"].contains(&answer.as_str()).then_some(turn))
+}
+
+/// Prepares the change, then shows how to do it and proposes to open the settings of
+/// the firmware, unless this computer could then no longer start or show anything.
+pub fn prepare(
+    situation: &Situation,
+    inputs: &Inputs,
+    turn: Turn,
+    display: &Display,
+    session: Session,
+    output: &mut dyn Write,
+    errors: &mut dyn Write,
+) -> io::Result<Exit> {
+    if let Some(build) = background::now(situation.machine) {
+        write_driver_build(output, situation.styles, build)?;
+        writeln!(output, "Nothing was changed.")?;
+        return Ok(Exit::NothingApplied);
+    }
+    if turn == Turn::Off {
+        show_steps(situation, inputs, Turn::Off, false, session, output)?;
+        return Ok(Exit::NothingApplied);
+    }
+    write_refused_kernels(situation, output)?;
+    let before = precautions(
+        inputs.catalogue,
+        inputs.analysis,
+        inputs.choices,
+        situation.plan,
+    );
+    let before = match before {
+        Ok(before) => before,
+        Err(obstacle) => {
+            let why = format!("{}. Nothing was changed.", self::obstacle(&obstacle));
+            write_not_on(situation, output, &why)?;
+            return Ok(Exit::NothingApplied);
+        }
+    };
+    if before.plan.ids_to_run().is_empty() {
+        show_steps(situation, inputs, Turn::On, false, session, output)?;
+        return Ok(Exit::NothingApplied);
+    }
+
+    let situation = &Situation {
+        plan: &before.plan,
+        before_secure_boot: true,
+        ..*situation
+    };
+    let styles = situation.styles;
+    let first = "Before you turn Secure Boot on, this must change on this computer:";
+    writeln!(output, "\n{}", styles.paint(Style::Heading, first))?;
+    for (index, retained) in before.plan.retained.iter().enumerate() {
+        write_retained(output, styles, index + 1, retained, display)?;
+    }
+    if before.restart_first {
+        writeln!(output, "\nThen, in this order:")?;
+        write_numbered(output, styles, &after_the_driver())?;
+    }
+    write_updates(output, situation)?;
+    let count = counted(before.plan.ids_to_run().len());
+    let question = format!("Apply {count} to this machine first? [y/N]");
+    write!(output, "\n{} ", styles.paint(Style::Question, &question))?;
+    output.flush()?;
+    if !is_yes(&read_answer(session.input)?) {
+        let why = "you did not accept what must come before. Nothing was changed.";
+        write_not_on(situation, output, why)?;
+        return Ok(Exit::NothingApplied);
+    }
+
+    let mut told = false;
+    let exit = run_application(
+        situation,
+        session,
+        output,
+        errors,
+        |report, code, session, output| {
+            told = true;
+            if !report.is_complete() {
+                let why = "what must come before did not succeed, as the report says. Once it is \
+                           solved, run pixodrome-cli apply again and answer c again.";
+                write_not_on(situation, output, why)?;
+                return finish(situation, report, code, session, output);
+            }
+            if before.restart_first {
+                let not_yet = "Do not turn Secure Boot on yet";
+                let not_yet = styles.paint(Style::Warning, not_yet);
+                writeln!(output, "\n{not_yet}. What remains, in this order:")?;
+                write_numbered(output, styles, &after_the_driver())?;
+                return finish(situation, report, code, session, output);
+            }
+            show_steps(situation, inputs, Turn::On, true, session, output)
+        },
+    )?;
+    if !told {
+        write_not_on(situation, output, "what must come before was not done.")?;
+    }
+    Ok(exit)
+}
+
+/// The driver comes with a key, which only the MOK screen accepts.
+fn after_the_driver() -> [String; 3] {
+    [
+        "Restart normally, not into the firmware settings.".into(),
+        "At this start, accept the key on the blue screen, called the MOK screen, with the code \
+         that Pixodrome gives."
+            .into(),
+        "Back in Fedora, run pixodrome-cli apply again and answer c again: it checks that all is \
+         ready, then shows how to turn Secure Boot on."
+            .into(),
+    ]
+}
+
+fn show_steps(
+    situation: &Situation,
+    inputs: &Inputs,
+    turn: Turn,
+    is_prepared: bool,
+    session: Session,
+    output: &mut dyn Write,
+) -> io::Result<()> {
+    let styles = situation.styles;
+    let has_key = inputs.analysis.detection(Detection::PersonalKey) == Answer::Yes;
+    let change = ChangeSteps {
+        turn,
+        is_prepared,
+        has_personal_key: has_key,
+    };
+    write_change_steps(output, styles, situation.brand, &change)?;
+    propose_restart(&[Restart::FirmwareSettings], session, output, styles)
+}
+
+fn write_refused_kernels(situation: &Situation, output: &mut dyn Write) -> io::Result<()> {
+    let part = situation.plan.secure_boot.iter();
+    for effect in part.flat_map(|part| &part.on) {
+        if let SecureBootEffect::RefusedKernelsInstalled { kernels } = effect {
+            let warning = format!(
+                "Warning: Secure Boot would not let this start: {}. No key of this computer signs \
+                 it. It stays installed.",
+                kernels.join(", ")
+            );
+            let warning = situation.styles.paint_label(Style::Warning, &warning);
+            writeln!(output, "\n{warning}")?;
+        }
+    }
+    Ok(())
+}
+
+fn write_not_on(situation: &Situation, output: &mut dyn Write, why: &str) -> io::Result<()> {
+    let styles = situation.styles;
+    let not_on = styles.paint(Style::Warning, "Do not turn Secure Boot on");
+    writeln!(output, "\n{not_on}: {why}")
+}
+
+fn obstacle(obstacle: &Obstacle) -> String {
+    match obstacle {
+        Obstacle::NotReady { ids } if ids.is_empty() => {
+            "Pixodrome does not know how to prepare this computer for it".into()
+        }
+        Obstacle::NotReady { ids } => format!(
+            "this is not ready for it, and could prevent this computer from starting or showing \
+             anything: {}. Run pixodrome-cli apply again, keep Secure Boot off and read what the \
+             plan says about it",
+            ids.join(", ")
+        ),
+        Obstacle::Undetermined { ids } => format!(
+            "Pixodrome could not find out whether this is on this computer: {}",
+            ids.join(", ")
+        ),
+        Obstacle::Unavailable { id } => format!(
+            "Pixodrome cannot apply {id} on this computer, or you refused it, and it must come \
+             before"
+        ),
+    }
+}

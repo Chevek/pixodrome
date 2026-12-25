@@ -109,6 +109,8 @@ L'interface :
 
 `applied` ne dit pas si l'effet est immédiat : c'est `takes_effect`, dans le plan. `pixodrome_application::NextSteps` croise le plan et le bilan, et dit ce qui attend un redémarrage ou une nouvelle session, ce qui reste à faire dans le firmware, et quels redémarrages proposer. La liste est vide si un redémarrage pourrait laisser la machine sans affichage ou incapable de démarrer : pilote non compilé (`driver_build`), ou modification marquée `needed_to_start` dans le catalogue (pilote, noyau, clé de signature) qui n'a pas abouti. L'échec d'une autre, un réglage de la mémoire par exemple, n'empêche rien. Toujours demander avant de redémarrer (`session::Restarter`).
 
+Si l'application a installé un noyau que rien ne signe, `unsigned_kernels` reprend l'avertissement `unsigned-kernels` du plan, avec les seuls noyaux installés : le bilan doit le répéter.
+
 Pour Secure Boot, `firmware` reprend l'avertissement du plan (`plan-json.md`). Quand la clé personnelle vient d'être enrôlée, seul le redémarrage normal est proposé. `not_ready` reprend l'avertissement `not-ready-for-secure-boot` : tant qu'il est là, le redémarrage dans les réglages du firmware n'est pas proposé, ni le redémarrage normal si `at_next_start` vaut `true`. Dire quoi faire pour chaque élément. Pour `unfinished`, dire d'appliquer de nouveau sans refuser la modification : la refuser ne lève pas la prudence.
 
 ### Redémarrage refusé

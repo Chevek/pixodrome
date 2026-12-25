@@ -135,6 +135,16 @@ fn shows_everything_needed_to_understand_the_plan() {
 Pixodrome plan for Fedora 45 with GNOME
 This only shows what would be done: nothing is changed on the system.
 
+Secure Boot: undetermined. Pixodrome could not read it in the firmware, and assumes nothing.
+   If it is on:
+   - This computer checks what starts.
+   - Games that need Easy Anti-Cheat v2, like Fortnite, can start under Linux.
+   - Some games for Windows need it too, like Battlefield 6.
+   If it is off:
+   - This computer does not check what starts: that removes a protection.
+   - Games that need Easy Anti-Cheat v2, like Fortnite, do not start under Linux.
+   Decide before applying a plan, because it depends on this. Both are possible: Pixodrome recommends neither, and never changes it itself.
+
 Detected on this machine:
    AMD graphics card: undetermined
    Intel graphics card: undetermined
@@ -1493,7 +1503,7 @@ fn explains_the_risk_of_the_setup_mode_on_a_dell() {
         .other_commands(1)
         .secure_boot(true, None)
         .made_by("Dell Inc.", "Dell Inc.", 3, "");
-    let (_, output, _) = command(&["plan"], &machine);
+    let (_, output, _) = command(&["plan", "--add", "kernel-cachyos-lto"], &machine);
     let (before, left_out) = output.split_once("\nWould not be applied").unwrap();
     for text in [
         "\nWarning: secure-boot-key is left out, with what needs it: kernel-cachyos-lto, ",
@@ -1531,7 +1541,15 @@ fn explains_the_steps_of_the_setup_mode() {
             .file("/proc/cpuinfo", &format!("flags : {flags}\n"))
             .other_commands(1)
     };
-    let (exit, output, _) = command(&["plan"], &machine().secure_boot(true, None));
+    // Nothing invites to these steps before a request.
+    let (_, output, _) = command(&["plan"], &machine().secure_boot(true, None));
+    assert!(!output.contains("erasing its platform key"), "{output}");
+    let why = "Why not: with Secure Boot on, it needs secure-boot-key, a step in the firmware \
+               settings. It only comes if you add it";
+    assert!(output.contains(why), "{output}");
+
+    let added = ["plan", "--add", "kernel-cachyos-lto"];
+    let (exit, output, _) = command(&added, &machine().secure_boot(true, None));
     assert_eq!(exit, Exit::Success);
     let (before, left_out) = output.split_once("\nWould not be applied").unwrap();
     let warning = "\nWarning: secure-boot-key is set aside, with what needs it: \
@@ -1560,4 +1578,106 @@ fn explains_the_steps_of_the_setup_mode() {
     assert!(before.contains(nothing), "{output}");
     assert!(before.contains("run Pixodrome again"), "{output}");
     assert!(!before.contains("--firmware-setup"), "{output}");
+}
+
+/// An AMD card, a recent processor and all that Easy Anti-Cheat v2 needs.
+fn modern_machine() -> FakeMachine {
+    let flags = "cx16 lahf_lm pni popcnt sse4_1 sse4_2 ssse3 abm avx avx2 bmi1 bmi2 f16c fma \
+                 movbe xsave";
+    FakeMachine::fedora("45", "GNOME")
+        .file(INSTALLED, include_str!("../../../modifications.toml"))
+        .pci(&[("0x1002", "0x744c", "0x030000")])
+        .file("/proc/cpuinfo", &format!("flags : {flags}\n"))
+        .dir("/sys/class/tpm", &["tpm0"])
+        .file("/sys/class/tpm/tpm0/tpm_version_major", "2\n")
+        .dir("/sys/class/iommu", &["ivhd0"])
+        .other_commands(1)
+}
+
+/// What the plan says of Secure Boot, before anything else.
+fn secure_boot_part(machine: &FakeMachine) -> String {
+    let (exit, output, _) = command(&["plan"], machine);
+    assert_eq!(exit, Exit::Success);
+    let (part, _) = output.split_once("\nDetected on this machine:").unwrap();
+    let (_, part) = part
+        .split_once("nothing is changed on the system.\n")
+        .unwrap();
+    part.into()
+}
+
+#[test]
+fn starts_with_what_secure_boot_changes() {
+    assert_eq!(
+        secure_boot_part(&modern_machine().secure_boot(true, None)),
+        "
+Secure Boot is on.
+   Now that it is on:
+   - This computer checks what starts.
+   - Games that need Easy Anti-Cheat v2, like Fortnite, can start under Linux.
+   - Some games for Windows need it too, like Battlefield 6.
+   - The kernel is the one of Fedora. The CachyOS kernel only comes in addition, if you ask for it, with a step \
+in the firmware settings.
+   If you turn it off:
+   - This computer no longer checks what starts: that removes a protection.
+   - Games that need Easy Anti-Cheat v2, like Fortnite, do not start under Linux.
+   - The CachyOS kernel is installed without a step in the firmware settings.
+   About the CachyOS kernel: it may improve responsiveness when the processor is very busy. No gain in frames \
+per second is demonstrated.
+   Decide before applying a plan, because it depends on this. Both are possible: Pixodrome recommends neither, \
+and never changes it itself.
+"
+    );
+    let nvidia = modern_machine()
+        .pci(&[("0x10de", "0x2b85", "0x030000")])
+        .secure_boot(false, None);
+    assert_eq!(
+        secure_boot_part(&nvidia),
+        "
+Secure Boot is off.
+   Now that it is off:
+   - This computer does not check what starts: that removes a protection.
+   - Games that need Easy Anti-Cheat v2, like Fortnite, do not start under Linux.
+   - The CachyOS kernel is installed without a step in the firmware settings.
+   - Pixodrome chooses the NVIDIA driver \"Performance\".
+   If you turn it on:
+   - This computer checks what starts.
+   - Games that need Easy Anti-Cheat v2, like Fortnite, can start under Linux.
+   - Some games for Windows need it too, like Battlefield 6.
+   - The kernel is the one of Fedora: the CachyOS kernel is not possible with your NVIDIA card.
+   - Pixodrome chooses the NVIDIA driver \"Protected Games\".
+   About the CachyOS kernel: it may improve responsiveness when the processor is very busy. No gain in frames \
+per second is demonstrated.
+   Decide before applying a plan, because it depends on this. Both are possible: Pixodrome recommends neither, \
+and never changes it itself.
+"
+    );
+}
+
+#[test]
+fn says_what_secure_boot_would_change_without_assuming_its_state() {
+    let kernel = "rpm -q kernel-cachyos-lto";
+    let unreadable = modern_machine()
+        .dir("/sys/class/tpm", &[])
+        .command(kernel, 0, "");
+    let part = secure_boot_part(&unreadable);
+    let start = "\nSecure Boot: undetermined. Pixodrome could not read it in the firmware, and assumes nothing.\n   \
+                 If it is on:\n   - ";
+    assert!(part.starts_with(start), "{part}");
+    assert!(part.contains("\n   If it is off:\n   - "), "{part}");
+    for text in [
+        "can start under Linux. But they also need this, not found on this machine: TPM 2.0.\n",
+        "\n   - Installed on this computer, but not signed for Secure Boot, so it cannot start: \
+         kernel-cachyos-lto.\n",
+    ] {
+        assert!(part.contains(text), "{text}\n{part}");
+    }
+    let list = unknown_mok();
+    let unknown = secure_boot_part(&modern_machine().secure_boot(true, Some(&list)));
+    let refused = "But they refuse the unknown MOK key of this computer.\n";
+    assert!(unknown.contains(refused), "{unknown}");
+    let setup = secure_boot_part(&modern_machine().setup_mode(None));
+    let start = "\nSecure Boot is off: the firmware is in Setup Mode.\n   Now that it is off:\n";
+    assert!(setup.starts_with(start), "{setup}");
+    let without_uefi = modern_machine().dir("/sys/firmware/efi", &[]);
+    assert_eq!(secure_boot_part(&without_uefi), "");
 }

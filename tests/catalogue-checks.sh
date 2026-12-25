@@ -299,6 +299,20 @@ echo personal > "$certificate"
 rm "$lto"
 expect "no CachyOS kernel" $signing no
 
+# Two choices for the default kernel: each ends the other.
+actions="$root/etc/dnf/libdnf5-plugins/actions.d" keeper="$hooks/98-pixodrome-fedora-default.install"
+mkdir -p "$actions"
+expect "nothing keeps the CachyOS kernel as default" kernel-cachyos-default no
+expect "nothing keeps the Fedora kernel as default" kernel-fedora-default no
+touch "$actions/cachy-default.actions"
+expect "the CachyOS kernel is kept as default" kernel-cachyos-default yes
+install -m 755 /dev/null "$keeper"
+expect "both are there: not the CachyOS one" kernel-cachyos-default no
+expect "both are there: not the Fedora one" kernel-fedora-default no
+rm "$actions/cachy-default.actions"
+expect "the Fedora kernel is kept as default" kernel-fedora-default yes
+rm "$keeper"
+
 entry=eac-boot-entry
 expect "no boot entry for Easy Anti-Cheat" $entry no
 install -m 755 /dev/null "$hooks/97-pixodrome-eac.install"
@@ -354,6 +368,32 @@ unanswered "headers that do not name a version of Fedora" $headers
 releases cb1.0.fc41 %fedora
 unanswered "unknown version of Fedora" $headers
 
+# A CachyOS kernel that no modification shows. As the real one, rpm -qa takes a pattern.
+other="other-cachyos-kernel"
+# shellcheck disable=SC2016
+kernels() {
+    fake rpm "installed='rpm $1'"'
+if [[ $1 == -q ]]; then [[ " $installed " == *" $2 "* ]]; exit; fi
+for name in $installed; do [[ $name != ${!#} ]] || printf "${3//"%{name}"/$name}"; done'
+}
+all() { printf '%s ' "$1" "$1-core" "$1-modules" "$1-devel" "$1-devel-matched"; }
+kernels "kernel kernel-core kernel-modules"
+expect "the kernel of Fedora only" $other no
+kernels "kernel-core $(all kernel-cachyos)$(all kernel-cachyos-lto)$(all kernel-cachyos-lts)"
+expect "the CachyOS kernels of the catalogue" $other no
+for name in kernel-cachyos kernel-cachyos-lto kernel-cachyos-lts; do
+    kernels "kernel-core $name-core $name-modules"
+    expect "$name without its main package" $other yes
+done
+kernels "$(all kernel-cachyos-lto)kernel-cachyos-core kernel-cachyos-modules"
+expect "one kernel without its main package next to another one" $other yes
+for name in kernel-cachyos-rt kernel-cachyos-server kernel-cachyos-lts-lto; do
+    kernels "kernel-core $(all $name)"
+    expect "$name, which the catalogue does not have" $other yes
+done
+kernels "kernel-core kernel-cachyos-lto kernel-cachyos-lto-devel kernel-cachyos-headers"
+expect "packages of CachyOS without a kernel" $other no
+
 for driver in intel-media-driver libva-intel-driver; do
     packages "$driver"
     expect "$driver installed" "$driver" yes
@@ -376,7 +416,7 @@ packages "kmod-nvidia nvidia-driver nvidia-driver-cuda nvidia-kmod-common xorg-x
 expect "NVIDIA driver signed by Universal Blue" $nvidia no
 
 # Without an answer of rpm, a leftover is not absent. No real rpm among the tools.
-by_package=(lact-libadwaita mesa-freeworld kernel-cachyos-headers intel-media-driver libva-intel-driver
+by_package=(lact-libadwaita mesa-freeworld other-cachyos-kernel kernel-cachyos-headers intel-media-driver libva-intel-driver
     nvidia-rpmfusion rpmfusion-free-packages davinci-helper unace lha extra-firmware)
 for leftover in "${by_package[@]}"; do
     fake rpm 'exit 1'

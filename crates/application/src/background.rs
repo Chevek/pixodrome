@@ -51,7 +51,7 @@ pub(crate) fn wait(machine: &dyn Machine, on_wait: &mut dyn FnMut()) -> Option<D
 }
 
 /// The same without waiting. Needs no root.
-pub(crate) fn now(machine: &dyn Machine) -> Option<DriverBuild> {
+pub fn now(machine: &dyn Machine) -> Option<DriverBuild> {
     let code = |script| machine.run(script, QUESTION).ok().and_then(|o| o.code);
     if code(BUILDING) != Some(1) {
         return Some(DriverBuild::Unfinished);

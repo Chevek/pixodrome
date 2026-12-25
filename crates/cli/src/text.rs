@@ -4,13 +4,14 @@ use std::io::{self, Write};
 
 use crate::Failure;
 use crate::commands::{Display, Steps};
+use crate::secure_boot::write_secure_boot;
 use crate::style::{Style, Styles};
 
 use pixodrome_engine::{
     ActionKind, Analysis, Answer, ChoiceError, Desktop, Detection, Excluded, ExcludedReason,
-    LeftInPlaceReason, LeftoverOutcome, Mode, Modification, NotReady, NotReadyReason, Plan,
-    PlannedLeftover, Refusal, Retained, RetainedReason, SUPPORTED_FEDORA, State,
-    UndeterminedReason, Warning,
+    FedoraDefault, LeftInPlaceReason, LeftoverOutcome, Mode, Modification, NotReady,
+    NotReadyReason, Plan, PlannedLeftover, REMOVE_REFUSED_KERNELS, Refusal, Retained,
+    RetainedReason, SUPPORTED_FEDORA, State, UndeterminedReason, Warning, WayOut,
 };
 
 /// What the user reads the plan for.
@@ -48,6 +49,9 @@ pub fn write_plan(
         }
     )?;
 
+    if let Some(part) = &plan.secure_boot {
+        write_secure_boot(output, styles, part)?;
+    }
     writeln!(output, "\n{}", heading("Detected on this machine:"))?;
     for found in Detection::ALL {
         let answer = match analysis.detection(found) {
@@ -108,6 +112,21 @@ pub fn write_plan(
         writeln!(output, "\nAdd --commands to see the exact commands.")?;
     }
     Ok(())
+}
+
+/// One modification to apply, with its commands, outside the whole plan.
+pub fn write_retained(
+    output: &mut dyn Write,
+    styles: Styles,
+    number: usize,
+    retained: &Retained,
+    commands: &Display,
+) -> io::Result<()> {
+    Entry {
+        why: "Why: Secure Boot needs it on this computer".into(),
+        ..Entry::retained(format!("{number}."), retained, Some(commands))
+    }
+    .write(output, styles)
 }
 
 /// How the plan shows a modification, retained or not.
@@ -375,8 +394,8 @@ fn not_ready(modifications: &[NotReady], at_next_start: bool) -> String {
                  refusing it nor what it needs"
             ),
             NotReadyReason::Incompatible => format!(
-                ". {id} is installed, and cannot start with Secure Boot: remove this kernel with \
-                 DNF (dnf list --installed 'kernel*' shows its packages). DNF keeps the kernel in \
+                ". {id} is installed, and cannot start with Secure Boot: remove the CachyOS \
+                 kernels, with {REMOVE_REFUSED_KERNELS}. DNF keeps the kernel in \
                  use: if it is this one, first restart and choose the kernel of Fedora in the \
                  startup menu, which Secure Boot accepts"
             ),
@@ -385,10 +404,104 @@ fn not_ready(modifications: &[NotReady], at_next_start: bool) -> String {
                  apply, build it again with your personal key, which takes a few minutes, with \
                  sudo /usr/libexec/pixodrome/pixodrome-driver-key rebuild"
             ),
+            NotReadyReason::MissingKey => format!(
+                ". {id} is installed, but the firmware does not have its key, and this plan \
+                 leaves this key out: apply it too, without refusing it"
+            ),
+            NotReadyReason::UnknownSigner => format!(
+                ". {id} is installed, and Pixodrome does not know which key signed it: choose an \
+                 NVIDIA driver of Pixodrome instead, with --add"
+            ),
+            NotReadyReason::Undetermined => format!(
+                ". Pixodrome could not find out whether {id} is installed, or whether Secure Boot \
+                 would accept it"
+            ),
         });
     }
     text.push_str(". Then run pixodrome-cli apply again");
     text
+}
+
+/// Secure Boot refuses these kernels, which are installed. What is said of the screen and of
+/// the menu was seen: `documentations/secure-boot-eac.md`.
+fn refused_kernels(kernels: &[String], fedora: FedoraDefault, ways: &[WayOut]) -> String {
+    let kernels = kernels.join(", ");
+    let mut text = format!(
+        "Secure Boot is on, and refuses to start {kernels}, which is installed: no key that it \
+         accepts signs it. If this kernel is the default one, the computer does not start by \
+         itself. The screen shows \"bad shim signature\", then \"you need to load the kernel \
+         first\". Press a key, or wait: the startup menu comes. Its lines look the same, except for the \
+         version: with the arrow keys, choose one without \"cachyos\", then press Enter. "
+    );
+    text.push_str(match fedora {
+        FedoraDefault::ToRun => {
+            "This plan makes the kernel of Fedora the default one again, so that the computer \
+             starts by itself, also after updates: see kernel-fedora-default below. Without a \
+             kernel of Fedora to start, it changes nothing, and tells what to do"
+        }
+        FedoraDefault::Done => {
+            "Pixodrome already keeps the kernel of Fedora as the default one, so this should not \
+             happen any more"
+        }
+        FedoraDefault::LeftOut => {
+            "This plan does not change the default kernel: you may have to choose in this menu at \
+             each start"
+        }
+    });
+    text.push_str(". What you can do, as you prefer:");
+    for way in ways {
+        let way = match way {
+            WayOut::StayOnFedora => {
+                "stay on the kernel of Fedora: there is nothing else to do".into()
+            }
+            WayOut::ProtectedGames { add } => format!(
+                "change the NVIDIA driver for the one made for Secure Boot and the kernel of \
+                 Fedora, \"Protected Games\", with {}. Nothing replaces your driver unless you ask",
+                additions(add)
+            ),
+            WayOut::SignKernels { add, risky } => {
+                let risk = if *risky {
+                    ". This erases keys of the firmware, a risk on this computer made by Dell: \
+                     Pixodrome explains it once you have added this"
+                } else {
+                    ""
+                };
+                format!(
+                    "use the CachyOS kernel with Secure Boot, signed with a key of your own, with \
+                     {}. It takes a step in the firmware settings, the Setup Mode, which \
+                     Pixodrome explains{risk}. Once signed, this kernel is the default one again",
+                    additions(add)
+                )
+            }
+            WayOut::SignDriver { add, setup_mode } => {
+                let step = if *setup_mode {
+                    "a step in the firmware settings, the Setup Mode, which Pixodrome explains"
+                } else {
+                    "a code to type at the next start, which Pixodrome gives"
+                };
+                format!(
+                    "keep the NVIDIA driver \"Performance\", and sign it with a key of your \
+                     own, with {}. It takes {step}. Secure Boot still refuses {kernels}",
+                    additions(add)
+                )
+            }
+            WayOut::TurnSecureBootOff => "turn Secure Boot off again, to find the computer as it \
+                 was before: answer c at the start of pixodrome-cli apply, which shows the steps. \
+                 Pixodrome then proposes the CachyOS kernel as the default one again"
+                .into(),
+        };
+        text.push_str(&format!("\n   - {way};"));
+    }
+    text.push_str(&format!(
+        "\n   This plan does not uninstall {kernels}. To remove the CachyOS kernels yourself, \
+         once the kernel of Fedora is in use: {REMOVE_REFUSED_KERNELS}"
+    ));
+    text
+}
+
+fn additions(ids: &[String]) -> String {
+    let ids: Vec<_> = ids.iter().map(|id| format!("--add {id}")).collect();
+    ids.join(" ")
 }
 
 /// Why the Setup Mode is risky on a computer made by Dell. The sources are in
@@ -471,6 +584,19 @@ pub fn warning(warning: &Warning) -> String {
             modifications,
             at_next_start,
         } => not_ready(modifications, *at_next_start),
+        Warning::UnsignedKernels { kernels } => format!(
+            "nothing signs {} for Secure Boot, which is off. If you turn Secure Boot on later, it \
+             will not start any more. Before that, run pixodrome-cli apply and answer that you want \
+             to change Secure Boot: it first makes the kernel of Fedora the default one again. If \
+             Secure Boot is already on, choose the kernel of Fedora in the startup menu, or turn \
+             Secure Boot off again in the firmware settings",
+            kernels.join(", ")
+        ),
+        Warning::RefusedKernels {
+            kernels,
+            fedora_default,
+            ways,
+        } => refused_kernels(kernels, *fedora_default, ways),
         Warning::NvidiaTooOld => {
             "the NVIDIA graphics card of this machine is too old for every driver that \
              Pixodrome can install. It keeps its present driver"
@@ -546,6 +672,10 @@ fn retained_reason(reason: &RetainedReason) -> String {
             )
         }
         RetainedReason::FirstOfGroup => "the first possible one of its group".into(),
+        RetainedReason::RefusedKernels { kernels } => format!(
+            "Secure Boot refuses to start {}, which may be the default kernel",
+            kernels.join(", ")
+        ),
         RetainedReason::Chosen => "you added it".into(),
         RetainedReason::NeededBy { modifications } => {
             format!("needed by {}", modifications.join(", "))
@@ -596,6 +726,10 @@ fn excluded_reason(reason: &ExcludedReason) -> String {
         ),
         ExcludedReason::RiskySetupMode { key } => format!(
             "enrolling {key} could keep this Dell computer from starting, see the warning above"
+        ),
+        ExcludedReason::KeyOnRequest { key } => format!(
+            "with Secure Boot on, it needs {key}, a step in the firmware settings. It only comes \
+             if you add it"
         ),
         ExcludedReason::Refused => "you refused it".into(),
         ExcludedReason::OtherChoice { retained } => {

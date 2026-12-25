@@ -19,6 +19,7 @@ use crate::Machine;
 
 pub use brand::Brand;
 pub(crate) use brand::{detect as detect_brand, is_dell as is_made_by_dell};
+pub(crate) use gpu::deduce_nvidia_with_secure_boot;
 
 /// A finding about the machine that makes a modification relevant.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
@@ -117,7 +118,7 @@ impl From<bool> for Answer {
 }
 
 /// The answers recorded for a machine.
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub(crate) struct Detections(BTreeMap<Detection, Answer>);
 
 impl Detections {
@@ -138,7 +139,7 @@ pub(crate) fn detect(machine: &dyn Machine) -> Detections {
     storage::detect(machine, &mut detections);
     gpu::detect(machine, &mut detections);
     // Last: it needs the answers of the others.
-    gpu::deduce_nvidia_with_secure_boot(&mut detections);
+    deduce_nvidia_with_secure_boot(&mut detections);
     detections
 }
 

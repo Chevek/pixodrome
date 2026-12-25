@@ -27,15 +27,20 @@ Utilisateur `test`, mot de passe `pixodrome`. Ouvrir la session dans la fenêtre
 
 ## Les essais
 
-Le ticket demande quatre applications complètes. Les six machines ci-dessous couvrent chaque critère une fois.
+Le ticket demande quatre applications complètes. Les six premiers essais couvrent chaque critère une fois. Les essais G, H et I viennent du ticket #54 : le changement de Secure Boot, dans les deux sens. L'essai J vient du ticket #55 : Secure Boot activé sans Pixodrome.
 
 ### A. `45-gnome-secure-boot` : clé personnelle, noyau signé, extensions
 
-1. `pixodrome-cli apply`. Avant de répondre `y` :
-   - [x] les commandes et les phrases sont claires ;
-   - [x] un avertissement explique que `secure-boot-key` et le noyau CachyOS sont mis de côté.
-2. - [x] La fenêtre de mot de passe de GNOME apparaît, une seule fois.
-3. - [x] Bilan : aucun échec. Le redémarrage est proposé, pas imposé.
+Depuis l'ADR 0008, CachyOS ne vient plus d'office avec Secure Boot actif : il faut l'ajouter. À « Keep Secure Boot on, or turn it off? », répondre Entrée.
+
+1. `pixodrome-cli plan` :
+   - [ ] il commence par « Secure Boot is on », et ne retient ni le noyau CachyOS, ni `secure-boot-key`.
+
+   Puis `pixodrome-cli apply --add kernel-cachyos-lto`. Avant de répondre `y` :
+   - [ ] les commandes et les phrases sont claires ;
+   - [ ] un avertissement explique que `secure-boot-key` et le noyau CachyOS sont mis de côté.
+2. - [ ] La fenêtre de mot de passe de GNOME apparaît, une seule fois.
+3. - [ ] Bilan : aucun échec. Le redémarrage est proposé, pas imposé.
 4. Les étapes numérées vers le Setup Mode s'affichent juste avant la question, « Restart now into the firmware settings? ». Répondre `y`, puis les suivre, voir « Le firmware virtuel ». Si la question propose aussi un redémarrage normal, c'est `f` qui ouvre les réglages du firmware.
 5. De retour dans la session :
    - [x] les extensions GSConnect et AppIndicator sont actives ;
@@ -56,13 +61,13 @@ Le ticket demande quatre applications complètes. Les six machines ci-dessous co
 1. - [x] `pixodrome-cli apply` : la fenêtre de mot de passe de KDE apparaît, bilan sans échec.
    - [ ] Seul le redémarrage normal est proposé, sans réponse `f`. Répondre `y`.
 2. - [x] Secure Boot actif, noyau `cachyos`, `pixodrome-cli plan` n'a plus rien à faire.
-3. - [x] Relire le plan et le bilan sur fond clair, puis sur fond sombre.
+3. - [ ] Relire le plan et le bilan sur fond clair, puis sur fond sombre.
 
 ### C. `44-gnome-off` : Fedora 44, sans Secure Boot
 
 1. - [x] `pixodrome-cli apply`, bilan sans échec. Redémarrer.
 2. - [x] Noyau `cachyos`, extensions actives, plus rien à faire.
-3. - [x] Relire le plan et le bilan sur fond clair, puis sur fond sombre.
+3. - [ ] Relire le plan et le bilan sur fond clair, puis sur fond sombre.
 
 ### D. `44-kde-off` : échec, arrêt et reprise
 
@@ -106,7 +111,72 @@ Aucune carte NVIDIA n'est nécessaire : `card` en montre une fausse, jusqu'au re
 3. - [x] `rpm -q lact lact-libadwaita` : seul `lact` reste. `systemctl is-active lactd` : `active`.
 4. - [x] Après le redémarrage, `systemctl is-active lactd` répond encore `active`.
 
+### G. `45-gnome-secure-boot` : de « actif » à « inactif »
+
+À refaire sur `44-kde-secure-boot`. Remettre d'abord la machine à neuf. Une machine `off` ne convient pas : son firmware n'a pas Secure Boot.
+
+1. `pixodrome-cli apply`, répondre `c` à « Keep Secure Boot on, or turn it off? ».
+   - [ ] Le plan commence par « Secure Boot is on » et dit ce que changerait l'autre état, sans conseiller.
+   - [ ] Le plan n'est pas appliqué et aucun mot de passe n'est demandé. Le texte parle de BitLocker, puis donne les étapes numérées. Répondre `y`.
+2. Décocher « Attempt Secure Boot » (voir « Le firmware virtuel »), puis « Reset ».
+   - [ ] `mokutil --sb-state` : « SecureBoot disabled ».
+   - [ ] `pixodrome-cli plan` commence par « Secure Boot is off » et retient le noyau CachyOS, sans étape dans le firmware.
+
+### H. La même machine : de « inactif » à « actif », avec le noyau CachyOS
+
+1. `pixodrome-cli apply`, Entrée à la question, puis `y`.
+   - [ ] Le plan **et** le bilan disent que rien ne signe le noyau CachyOS, et quoi faire. Redémarrer.
+2. `uname -r` contient `cachyos`. Relancer `pixodrome-cli apply`, répondre `c`.
+   - [ ] Il avertit que ce noyau ne démarrerait pas, et propose de remettre d'abord le noyau Fedora par défaut. Répondre `n`.
+   - [ ] Rien n'est changé, le firmware n'est pas proposé, et le texte dit pourquoi.
+3. Recommencer, répondre `c` puis `y`.
+   - [ ] Bilan sans échec, puis les étapes numérées et « Restart now into the firmware settings? ». Avant de répondre, dans un autre terminal, `sudo grubby --default-kernel` donne un noyau de Fedora (`fc45`).
+4. Répondre `y`, cocher « Attempt Secure Boot », puis « Reset ».
+   - [ ] Fedora démarre. `mokutil --sb-state` : « SecureBoot enabled », `uname -r` sans `cachyos`.
+   - [ ] `pixodrome-cli plan` commence par « Secure Boot is on » et cite le noyau CachyOS, qui ne peut pas démarrer.
+5. Réinstaller le noyau CachyOS, comme le ferait une mise à jour : `sudo dnf reinstall -y kernel-cachyos-lto-core`, puis redémarrer.
+   - [ ] C'est encore le noyau Fedora qui démarre.
+
+### I. `45-kde-secure-boot` : l'ordre des clés NVIDIA
+
+La fausse carte ne dure que jusqu'au redémarrage : relancer `card` après chacun. Cet essai montre l'ordre des étapes et l'écran MOK. **Le pilote reste « non vérifié »** : sans vraie carte, rien ne dit qu'il affiche une image.
+
+1. Remettre la machine à neuf, puis désactiver Secure Boot comme dans l'essai G.
+2. Sur l'ordinateur : `tests/vm/machine.sh card 45-kde-secure-boot nvidia`. Dans la machine : `pixodrome-cli apply`, Entrée, `y`. « Performance » et le noyau CachyOS sont installés. Redémarrer, puis relancer `card`.
+3. `pixodrome-cli apply`, répondre `c`.
+   - [ ] Il propose, dans cet ordre, la clé d'Universal Blue, « Protected Games » et le noyau Fedora par défaut, puis annonce la suite : redémarrer, accepter la clé, relancer. Répondre `y`.
+   - [ ] Le code s'affiche. À la fin, seul le redémarrage **normal** est proposé. Noter le code, répondre `y` deux fois.
+4. À l'écran bleu, choisir « Continue boot » : la clé est perdue exprès. Relancer `card`, puis `pixodrome-cli apply` et `c`.
+   - [ ] Seule la clé est redemandée, avec un nouveau code. Redémarrer.
+5. À l'écran bleu : « Enroll MOK », « Continue », « Yes », le code, « Reboot ». Relancer `card`, puis `pixodrome-cli apply` et `c`.
+   - [ ] Plus rien n'est à appliquer : les étapes vers le firmware s'affichent aussitôt. Répondre `y` et cocher « Attempt Secure Boot ».
+   - [ ] Fedora démarre avec Secure Boot actif, et `modinfo -F signer nvidia` répond « ublue kernel ».
+
+### J. `45-gnome-secure-boot` : Secure Boot activé à la main après CachyOS
+
+À refaire sur `44-kde-secure-boot`. Remettre d'abord la machine à neuf.
+
+1. Désactiver Secure Boot (voir « Le firmware virtuel »). Dans la machine : `sudo dnf upgrade -y`, redémarrer, puis `pixodrome-cli apply`, Entrée, `y`. Redémarrer.
+   - [ ] `uname -r` contient `cachyos`.
+2. Sans Pixodrome : `systemctl reboot --firmware-setup`, cocher « Attempt Secure Boot », puis « Reset ». Ne rien toucher.
+   - [ ] L'écran affiche « bad shim signature », puis « you need to load the kernel first ».
+   - [ ] Le menu de démarrage apparaît seul, en une vingtaine de secondes.
+3. Avec les flèches, choisir une ligne sans `cachyos`, puis Entrée.
+   - [ ] Fedora démarre. `mokutil --sb-state` : « SecureBoot enabled ».
+4. `pixodrome-cli plan`.
+   - [ ] Il dit que Secure Boot refuse le noyau CachyOS, décrit cet écran et ce menu, et donne trois issues : rester sur Fedora, signer CachyOS, désactiver Secure Boot. Il dit comment retirer CachyOS.
+   - [ ] « Keep the Fedora Kernel as Default » est retenu. Avec `--refuse kernel-fedora-default`, il ne l'est plus.
+   - [ ] Rien n'invite à passer en Setup Mode sans l'avoir demandé.
+5. `pixodrome-cli apply`, Entrée, `y`, puis redémarrer.
+   - [ ] Fedora démarre seul, sans message d'erreur.
+6. `sudo dnf reinstall -y kernel-cachyos-lto-core`, puis redémarrer.
+   - [ ] C'est encore le noyau Fedora qui démarre.
+7. Suite facultative : `pixodrome-cli apply --add kernel-cachyos-lto`, passer en Setup Mode, puis relancer `pixodrome-cli apply` et redémarrer, comme dans l'essai A.
+   - [ ] Le noyau CachyOS démarre seul, et `mokutil --sb-state` répond « SecureBoot enabled ».
+
 ## Le firmware virtuel
+
+Activer ou désactiver Secure Boot (essais G, H, I et J) : « Device Manager », « Secure Boot Configuration », « Attempt Secure Boot », sans toucher aux clés. Non vérifié : à confirmer pendant ces essais.
 
 Passer en Setup Mode, vérifié le 25/12/2026 avec OVMF (`edk2-ovmf` 20261117-3), au clavier :
 
@@ -145,13 +215,17 @@ Essais du mainteneur. La version de Fedora est le premier nombre du nom de la ma
 
 Le RPM essayé est `pixodrome-0.1.0-0.20261225031957` : le commit indiqué, plus la correction de l'enrôlement de la clé personnelle, validée dans git après les essais. Son catalogue est identique à celui validé.
 
-Les cases encore vides viennent de textes changés depuis : elles restent à essayer.
+**La version actuelle n'a pas été essayée.** « OK » ne vaut que pour le commit indiqué. Depuis, les tickets #54 et #55 ont changé la commande de l'étape 1 de l'essai A, le début du plan, le bilan et la question sur Secure Boot. Les cases que ces changements concernent sont de nouveau vides : elles restent à essayer, comme les essais G à J. Les cases cochées viennent de l'ancienne version, et leur étape n'a pas changé.
 
 | Essai | Date | Commit | Résultat |
 |---|---|---|---|
-| A | 25/12/2026 |commit 83a4ca82bcb3b0c8a74cd546c957c0357acd9a9e |OK |
-| B |25/12/2026 |commit 83a4ca82bcb3b0c8a74cd546c957c0357acd9a9e |OK |
-| C |25/12/2026 |commit 83a4ca82bcb3b0c8a74cd546c957c0357acd9a9e |OK |
-| D |25/12/2026 |commit 83a4ca82bcb3b0c8a74cd546c957c0357acd9a9e |OK |
-| E |25/12/2026 |commit 83a4ca82bcb3b0c8a74cd546c957c0357acd9a9e |OK |
-| F |25/12/2026 |commit 83a4ca82bcb3b0c8a74cd546c957c0357acd9a9e |OK |
+| A | 25/12/2026 |commit 83a4ca82bcb3b0c8a74cd546c957c0357acd9a9e |OK, ancienne version ; cases vides à essayer |
+| B |25/12/2026 |commit 83a4ca82bcb3b0c8a74cd546c957c0357acd9a9e |OK, ancienne version ; cases vides à essayer |
+| C |25/12/2026 |commit 83a4ca82bcb3b0c8a74cd546c957c0357acd9a9e |OK, ancienne version ; cases vides à essayer |
+| D |25/12/2026 |commit 83a4ca82bcb3b0c8a74cd546c957c0357acd9a9e |OK, ancienne version ; cases vides à essayer |
+| E |25/12/2026 |commit 83a4ca82bcb3b0c8a74cd546c957c0357acd9a9e |OK, ancienne version ; cases vides à essayer |
+| F |25/12/2026 |commit 83a4ca82bcb3b0c8a74cd546c957c0357acd9a9e |OK, ancienne version ; cases vides à essayer |
+| G | | | à faire |
+| H | | | à faire |
+| I | | | à faire |
+| J | | | à faire |

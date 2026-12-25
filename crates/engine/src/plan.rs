@@ -5,7 +5,7 @@ use crate::states::Presence;
 use crate::suitability::is_relevant;
 use crate::{
     ActionKind, Analysis, Answer, Catalogue, Desktop, Detection, Disposition, ExpectedRestart,
-    Leftover, Mode, Modification, OwnAction, State, UndeterminedReason,
+    Leftover, Mode, Modification, OwnAction, SecureBoot, State, UndeterminedReason,
 };
 
 /// What the user decided, by identifier.
@@ -48,6 +48,8 @@ pub enum ChoiceError {
 /// What would be done, in the order of application.
 #[derive(Debug)]
 pub struct Plan<'a> {
+    /// What Secure Boot changes here: to show first. `None` without UEFI.
+    pub secure_boot: Option<SecureBoot>,
     pub warnings: Vec<Warning>,
     pub retained: Vec<Retained<'a>>,
     pub excluded: Vec<Excluded<'a>>,
@@ -112,6 +114,19 @@ pub enum Warning {
         /// it stays off until the user turns it on.
         at_next_start: bool,
     },
+    /// This plan installs these kernels, and Secure Boot is off: nothing signs them, so
+    /// they will not start if the user turns it on later. To say in the report too.
+    UnsignedKernels { kernels: Vec<String> },
+    /// Secure Boot is on and refuses these installed kernels, which this plan does not
+    /// sign: the computer does not start by itself if one of them is the default one,
+    /// which only root can know. Before what concerns the drivers.
+    RefusedKernels {
+        kernels: Vec<String>,
+        /// The way back to the kernel of Fedora by default.
+        fedora_default: FedoraDefault,
+        /// What the user can do next, in the order to show. None is retained by itself.
+        ways: Vec<WayOut>,
+    },
     /// No driver of the catalogue suits an NVIDIA card of this machine.
     NvidiaTooOld,
     /// The machine has NVIDIA cards of the current series and of the series 580.
@@ -147,10 +162,46 @@ pub enum Warning {
     AppliedRefused { id: String },
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum FedoraDefault {
+    /// This plan does it.
+    ToRun,
+    Done,
+    /// The user refused it, or it is not possible.
+    LeftOut,
+}
+
+/// What the user can do about a kernel that Secure Boot refuses. `add` names what to add
+/// to the choices.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "code", rename_all = "kebab-case")]
+pub enum WayOut {
+    /// Nothing else to do.
+    StayOnFedora,
+    /// Replace the driver for the NVIDIA card with the one made for Secure Boot.
+    ProtectedGames { add: Vec<String> },
+    /// Sign these kernels with the personal key, through the Setup Mode.
+    SignKernels {
+        add: Vec<String>,
+        /// The Setup Mode could keep this computer from starting.
+        risky: bool,
+    },
+    /// Keep the present driver for the NVIDIA card, and sign it. The kernels stay refused.
+    SignDriver {
+        add: Vec<String>,
+        /// With the personal key, through the Setup Mode. If not, with a MOK key.
+        setup_mode: bool,
+    },
+    /// Back to what the computer was before.
+    TurnSecureBootOff,
+}
+
 /// What is on the machine, or will be once the plan is applied, is needed to start it,
 /// and would be refused by Secure Boot.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct NotReady {
+    /// A modification, or a leftover.
     pub id: String,
     pub reason: NotReadyReason,
 }
@@ -165,6 +216,13 @@ pub enum NotReadyReason {
     /// This driver was built here before the personal key: the firmware has no key that
     /// signs it.
     OtherKey,
+    /// This driver is applied, but no key that it needs is enrolled, nor would be.
+    MissingKey,
+    /// This leftover is a driver that another source brought: which key signed it is
+    /// not known.
+    UnknownSigner,
+    /// Whether it is applied, or which key signed it, is unknown.
+    Undetermined,
 }
 
 #[derive(Debug)]
@@ -194,6 +252,10 @@ pub enum RetainedReason {
     },
     /// Nothing else decides: it is the first of its group that is possible.
     FirstOfGroup,
+    /// Secure Boot refuses these installed kernels, and one of them may be the default one.
+    RefusedKernels {
+        kernels: Vec<String>,
+    },
     /// The user added it.
     Chosen,
     /// The user added a modification that needs it.
@@ -261,6 +323,11 @@ pub enum ExcludedReason {
     /// computer from starting. Only adding the key itself lifts this, which is its
     /// only reason.
     RiskySetupMode {
+        key: String,
+    },
+    /// It needs this personal key, and Secure Boot is on: enrolling the key takes the
+    /// Setup Mode, which nothing proposes unless the user asks for this modification.
+    KeyOnRequest {
         key: String,
     },
     /// The user refused it.
@@ -394,6 +461,12 @@ pub fn compute_plan<'a>(
 
     let awaiting = resolution.awaiting_setup_mode(&selection);
     let ready = selection.without(&awaiting);
+    let refused_kernels = resolution.kernels_left_refused(&ready);
+    let repair = resolution.repair(&refused_kernels, &ready);
+    let (selection, ready) = match repair {
+        Some(repair) => (selection.with(repair), ready.with(repair)),
+        None => (selection, ready),
+    };
 
     let is_retained = |m: &Modification| ready.contains(&m.id);
     let retained: Vec<_> = resolution
@@ -407,6 +480,10 @@ pub fn compute_plan<'a>(
                     RetainedReason::RequiredBy {
                         choice: choice.into(),
                     }
+                }
+                _ if repair.is_some_and(|repair| repair.id == modification.id) => {
+                    let kernels = refused_kernels.clone();
+                    RetainedReason::RefusedKernels { kernels }
                 }
                 _ if modification.on_demand || only_as_a_prerequisite(modification) => {
                     RetainedReason::NeededBy {
@@ -446,7 +523,7 @@ pub fn compute_plan<'a>(
         })
         .collect();
     let leftovers = planned_leftovers(&resolution, &ready, &excluded);
-    let mut warnings = resolution.warnings(&ready, &awaiting);
+    let mut warnings = resolution.warnings(&ready, &awaiting, refused_kernels);
     warnings.extend(leftovers.iter().filter_map(|planned| {
         let LeftoverOutcome::Uncertain { by, .. } = &planned.outcome else {
             return None;
@@ -455,6 +532,7 @@ pub fn compute_plan<'a>(
         Some(Warning::UnsupportedReplacement { leftover, by })
     }));
     Ok(Plan {
+        secure_boot: SecureBoot::new(catalogue, analysis, choices),
         warnings,
         retained,
         excluded,

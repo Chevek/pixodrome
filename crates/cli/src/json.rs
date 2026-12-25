@@ -10,9 +10,9 @@ use crate::Failure;
 
 use pixodrome_engine::{
     ActionKind, Analysis, Answer, CatalogueError, ChoiceError, Detection, Excluded, ExcludedReason,
-    ExpectedRestart, LeftInPlaceReason, Leftover, LeftoverOutcome, Modification, Place, Plan,
-    PlannedLeftover, Refusal, Retained, RetainedReason, Rule, SUPPORTED_FEDORA, State,
-    UndeterminedReason, Violation, Warning,
+    ExpectedRestart, LeftInPlaceReason, Leftover, LeftoverOutcome, Modification, NotReadyReason,
+    Place, Plan, PlannedLeftover, REMOVE_REFUSED_KERNELS, Refusal, Retained, RetainedReason, Rule,
+    SUPPORTED_FEDORA, SecureBoot, State, UndeterminedReason, Violation, Warning,
 };
 use serde_json::{Map, Value, json};
 
@@ -50,6 +50,7 @@ const KNOWN_DESKTOPS: [&str; 24] = [
 
 pub fn write_plan(output: &mut dyn Write, analysis: &Analysis, plan: &Plan) -> io::Result<()> {
     let Plan {
+        secure_boot,
         warnings,
         retained,
         excluded,
@@ -66,12 +67,18 @@ pub fn write_plan(output: &mut dyn Write, analysis: &Analysis, plan: &Plan) -> i
         "desktop": analysis.desktop,
         "brand": analysis.brand(),
         "detections": detections,
+        "secure_boot": secure_boot.as_ref().map(self::secure_boot),
         "warnings": Vec::from_iter(warnings.iter().map(warning)),
         "retained": Vec::from_iter(retained.iter().map(self::retained)),
         "excluded": Vec::from_iter(excluded.iter().map(self::excluded)),
         "leftovers": Vec::from_iter(leftovers.iter().map(leftover)),
     });
     write(output, &document)
+}
+
+fn secure_boot(part: &SecureBoot) -> Value {
+    let SecureBoot { state, on, off } = part;
+    json!({ "state": state, "on": on, "off": off })
 }
 
 pub fn write_failure(output: &mut dyn Write, failure: &Failure) -> io::Result<()> {
@@ -174,6 +181,9 @@ fn violation(violation: &Violation) -> Value {
         Rule::NotAnAlternative { id } => json!({ "code": "not-an-alternative", "id": id }),
         Rule::CannotLift { id } => json!({ "code": "cannot-lift", "id": id }),
         Rule::OneSidedConflict { id } => json!({ "code": "one-sided-conflict", "id": id }),
+        Rule::UndoneWithoutConflict { id } => {
+            json!({ "code": "undone-without-conflict", "id": id })
+        }
         Rule::MissingDefault => json!({ "code": "missing-default" }),
         Rule::MisplacedDefault => json!({ "code": "misplaced-default" }),
         Rule::CheckPendingWithoutRestart => {
@@ -292,6 +302,9 @@ fn modification(modification: &Modification, reason: Value, state: Value, to_run
         prefers: _,
         prefers_when: _,
         needs_setup_mode: _,
+        undoes: _,
+        unsigned_kernel: _,
+        before_secure_boot: _,
         needed_to_start: _,
         check: _,
         check_needs_root: _,
@@ -336,6 +349,8 @@ fn leftover(planned: &PlannedLeftover) -> Value {
         check,
         // The outcome and its reason tell what matters.
         disposition: _,
+        // The part about Secure Boot and the warnings name it.
+        unsigned_kernel: _,
         // The reasons and the warnings name the modifications concerned.
         choice: _,
         conflicts: _,
@@ -447,6 +462,20 @@ fn warning(warning: &Warning) -> Value {
         Warning::CheckSecureBootAfterRestart { key } => {
             json!({ "code": "check-secure-boot-after-restart", "key": key })
         }
+        Warning::UnsignedKernels { kernels } => {
+            json!({ "code": "unsigned-kernels", "kernels": kernels })
+        }
+        Warning::RefusedKernels {
+            kernels,
+            fedora_default,
+            ways,
+        } => json!({
+            "code": "refused-kernels",
+            "kernels": kernels,
+            "fedora_default": fedora_default,
+            "ways": ways,
+            "remove_command": REMOVE_REFUSED_KERNELS,
+        }),
         Warning::SecureBootStillOff { key } => {
             json!({ "code": "secure-boot-still-off", "key": key })
         }
@@ -457,6 +486,10 @@ fn warning(warning: &Warning) -> Value {
             "code": "not-ready-for-secure-boot",
             "modifications": modifications,
             "at_next_start": at_next_start,
+            "remove_command": modifications
+                .iter()
+                .any(|one| one.reason == NotReadyReason::Incompatible)
+                .then_some(REMOVE_REFUSED_KERNELS),
         }),
         Warning::NvidiaTooOld => json!({ "code": "nvidia-too-old" }),
         Warning::NvidiaTwoSeries => json!({ "code": "nvidia-two-series" }),
@@ -493,6 +526,9 @@ fn retained_reason(reason: &RetainedReason) -> Value {
             json!({ "code": "preferred-with", "detections": detections })
         }
         RetainedReason::FirstOfGroup => json!({ "code": "first-of-group" }),
+        RetainedReason::RefusedKernels { kernels } => {
+            json!({ "code": "refused-kernels", "kernels": kernels })
+        }
         RetainedReason::Chosen => json!({ "code": "chosen" }),
         RetainedReason::RequiredBy { choice } => {
             json!({ "code": "required-by", "choice": choice })
@@ -541,6 +577,7 @@ fn excluded_reason(reason: &ExcludedReason) -> Value {
         ExcludedReason::RiskySetupMode { key } => {
             json!({ "code": "risky-setup-mode", "key": key })
         }
+        ExcludedReason::KeyOnRequest { key } => json!({ "code": "key-on-request", "key": key }),
         ExcludedReason::Refused => json!({ "code": "refused" }),
         ExcludedReason::OtherChoice { retained } => {
             json!({ "code": "other-choice", "retained": retained })

@@ -1,14 +1,14 @@
 //! `pixodrome-cli apply` from end to end, with the real root helper on a simulated
 //! machine: what runs, what the user reads, and the exit code.
 
-#[path = "../../application/tests/fake_computer/mod.rs"]
-mod fake_computer;
+mod harness;
 
 use std::fs;
 use std::io;
 
-use fake_computer::fake_machine::FakeMachine;
-use fake_computer::{Build, Control, Execution, FakeComputer};
+use harness::fake_computer::fake_machine::FakeMachine;
+use harness::fake_computer::{Build, Control, Execution, FakeComputer};
+use harness::run_apply;
 use pixodrome_application::background::{BUILD_FAILED, BUILDING};
 use pixodrome_application::session::Restart;
 use pixodrome_cli::{Exit, Session, Terminal, run};
@@ -127,30 +127,8 @@ fn apply_in(
     options: &[&str],
     answer: &str,
 ) -> (Exit, String, String) {
-    let arguments: Vec<_> = ["apply"]
-        .iter()
-        .chain(options)
-        .map(|a| a.to_string())
-        .collect();
-    let (mut output, mut errors) = (Vec::new(), Vec::new());
     let earlier = computer.copies();
-    let session = Session {
-        errors_in_terminal: terminal.is_some(),
-        terminal,
-        input: &mut answer.as_bytes(),
-        helper: computer,
-        executor: computer,
-        restarter: computer,
-    };
-    let exit = run(
-        &arguments,
-        &computer.machine,
-        session,
-        &mut output,
-        &mut errors,
-    );
-    let text = |bytes| String::from_utf8(bytes).unwrap();
-    let mut output = text(output);
+    let (exit, mut output, errors) = run_apply(terminal, computer, options, answer);
     // After the report, an application says where its logs are: checked here,
     // for the other tests to compare the rest.
     if let Some(at) = output.find("\nLog of this application: ") {
@@ -168,7 +146,7 @@ fn apply_in(
     } else {
         assert_eq!(computer.copies(), earlier);
     }
-    (exit.unwrap(), output, text(errors))
+    (exit, output, errors)
 }
 
 const QUESTION: &str = "\nApply 3 changes to this machine? [y/N] ";
@@ -952,6 +930,18 @@ needed_to_start = true
 commands = "enrol key"
 
 [[modification]]
+id = "kernel"
+mode = "optional"
+default = false
+requires = ["key"]
+title = "Fast Kernel"
+windows = "None"
+summary = "Installs a kernel."
+check = "check kernel"
+takes_effect = "restart"
+commands = "install kernel"
+
+[[modification]]
 id = "fonts"
 mode = "auto"
 title = "Fonts"
@@ -973,6 +963,7 @@ fn with_firmware_and(
     let machine = firmware(FakeMachine::fedora("45", "GNOME"))
         .file(INSTALLED_CATALOGUE, catalogue)
         .command("check key", 1, "")
+        .command("check kernel", 1, "")
         .command("check fonts", fonts, "");
     let applied = |check| Execution::succeeds().changing(check, 0);
     FakeComputer::new(machine)
@@ -992,7 +983,7 @@ fn a_key_set_aside_is_explained_after_the_rest() {
     // With and without something else to apply.
     for (fonts, title) in [(1, "Report:"), (0, "Nothing to apply.")] {
         let computer = with_firmware(|m| m.secure_boot(true, None), fonts);
-        let (exit, output, _) = apply(&computer, &["--yes"], "y\n");
+        let (exit, output, _) = apply(&computer, &["--yes", "--add", "key"], "y\n");
         assert_eq!(exit, Exit::Success);
         let (_, end) = output.split_once(title).unwrap();
         assert!(end.contains("Remaining step: key is set aside"), "{end}");
@@ -1005,7 +996,7 @@ fn a_key_set_aside_is_explained_after_the_rest() {
 /// What is shown between the report and the question.
 fn setup_mode_steps(machine: impl Fn(FakeMachine) -> FakeMachine) -> String {
     let computer = with_firmware(|m| machine(m).secure_boot(true, None), 0);
-    let (_, output, _) = apply(&computer, &["--yes"], "");
+    let (_, output, _) = apply(&computer, &["--yes", "--add", "key"], "");
     let (_, end) = output.split_once("\nNothing to apply.\n").unwrap();
     end.split_once(FIRMWARE_QUESTION).unwrap().0.into()
 }
@@ -1044,9 +1035,10 @@ If you do not find these choices, leave without saving: nothing changes, and Fed
 fn a_dell_is_only_guided_to_the_setup_mode_on_request() {
     let dell = |m: FakeMachine| m.secure_boot(true, None).made_by("Dell Inc.", "", 3, "");
     let computer = with_firmware(dell, 1);
-    let (exit, output, _) = apply(&computer, &["--yes"], "y\n");
+    let (exit, output, _) = apply(&computer, &["--yes", "--add", "kernel"], "y\n");
     assert_eq!(exit, Exit::Success);
-    assert!(output.contains("Warning: key is left out. "), "{output}");
+    let left_out = "Warning: key is left out, with what needs it: kernel. ";
+    assert!(output.contains(left_out), "{output}");
     let (_, end) = output.split_once("Report:").unwrap();
     for absent in ["firmware", "Restart", "Setup Mode"] {
         assert!(!end.contains(absent), "{absent}\n{output}");
@@ -1190,7 +1182,7 @@ fn warns_when_the_path_of_a_brand_erases_the_forbidden_programs() {
     assert!(!steps("LENOVO", 10, "ThinkPad X1").contains("erase the dbx"));
 
     let msi = || with_firmware(|m| m.secure_boot(true, None).made_by(MSI, MSI, 3, ""), 0);
-    let (output, _) = styled(msi, &["--yes"], "");
+    let (output, _) = styled(msi, &["--yes", "--add", "key"], "");
     assert_shows(
         &output,
         &["\n\u{1b}[33mThis also erases the dbx\u{1b}[0m, "],
@@ -1210,7 +1202,7 @@ fn a_restart_can_open_the_firmware_settings_or_not() {
     ] {
         let machine = |m: FakeMachine| m.secure_boot(true, None);
         let computer = with_firmware_and(&catalogue, machine, 1);
-        let (_, output, _) = apply(&computer, &["--yes"], answer);
+        let (_, output, _) = apply(&computer, &["--yes", "--add", "key"], answer);
         let question = "
 Restart now?
   y: restart normally, without opening the firmware settings
@@ -2049,7 +2041,7 @@ fn tells_the_steps_to_follow_apart_at_a_glance() {
     );
 
     let set_aside = || with_firmware(|m| m.secure_boot(true, None), 0);
-    let (output, _) = styled(set_aside, &["--yes"], "");
+    let (output, _) = styled(set_aside, &["--yes", "--add", "key"], "");
     assert_shows(
         &output,
         &[
