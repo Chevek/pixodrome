@@ -12,6 +12,7 @@ use pixodrome_application::{
 };
 use pixodrome_engine::{Desktop, Machine, Objection, Plan, TakesEffect, Warning};
 
+use crate::style::{Style, Styles};
 use crate::text::{desktop, detection_names, undetermined_reason, warning};
 use crate::{Exit, Session};
 
@@ -20,6 +21,9 @@ pub struct Situation<'a> {
     pub plan: &'a Plan<'a>,
     pub desktop: Desktop,
     pub machine: &'a dyn Machine,
+    /// Those of the standard output.
+    pub styles: Styles,
+    pub error_styles: Styles,
 }
 
 pub fn confirm_and_apply(
@@ -29,18 +33,20 @@ pub fn confirm_and_apply(
     output: &mut dyn Write,
     errors: &mut dyn Write,
 ) -> io::Result<Exit> {
-    let plan = situation.plan;
+    let (plan, styles) = (situation.plan, situation.styles);
     let ids = plan.ids_to_run();
     if ids.is_empty() {
-        writeln!(output, "\nNothing to apply.")?;
+        let nothing = styles.paint(Style::Done, "Nothing to apply.");
+        writeln!(output, "\n{nothing}")?;
         // A key set aside may be all that remains.
-        finish(plan, &Report::default(), None, session, output)?;
+        finish(plan, &Report::default(), None, session, output, styles)?;
         return Ok(Exit::Success);
     }
     write_updates(output, situation)?;
     if !confirmed {
         let count = counted(ids.len());
-        write!(output, "\nApply {count} to this machine? [y/N] ")?;
+        let question = format!("Apply {count} to this machine? [y/N]");
+        write!(output, "\n{} ", styles.paint(Style::Question, &question))?;
         output.flush()?;
         if !is_yes(&read_answer(session.input)?) {
             writeln!(output, "\nNothing was changed.")?;
@@ -51,11 +57,12 @@ pub fn confirm_and_apply(
     let copy = LogCopy::create(situation.machine);
     let copy_path = copy.as_ref().ok().map(|copy| copy.path().to_owned());
     if let Err(error) = &copy {
-        writeln!(
-            errors,
+        let warning = format!(
             "Your copy of the log cannot be written: {error}. Only an administrator will be able \
              to read the log."
-        )?;
+        );
+        let styles = situation.error_styles;
+        writeln!(errors, "{}", styles.paint_label(Style::Warning, &warning))?;
     }
     writeln!(output)?;
     output.flush()?;
@@ -75,7 +82,7 @@ pub fn confirm_and_apply(
             _ => {}
         }
         if written.is_ok() {
-            written = write_progress(output, plan, event, in_progress.as_deref())
+            written = write_progress(output, styles, plan, event, in_progress.as_deref())
                 .and_then(|()| output.flush());
         }
     });
@@ -88,17 +95,24 @@ pub fn confirm_and_apply(
     };
     // The exit code matters more than an output that cannot be written.
     let _ = written.and_then(|()| match &ending {
-        Ending::Finished(report) => write_report(output, plan, report),
-        other => writeln!(errors, "{}", no_report(other)),
+        Ending::Finished(report) => write_report(output, styles, plan, report),
+        other => {
+            let style = match other {
+                Ending::Dismissed => Style::Warning,
+                _ => Style::Failed,
+            };
+            let why = situation.error_styles.paint_label(style, &no_report(other));
+            writeln!(errors, "{why}")
+        }
     });
     if matches!(ending, Ending::Finished(_) | Ending::Interrupted) {
         let told = write_logs(output, copy_path.as_deref());
         // Last: nothing can be read after a restart.
         let _ = told.and_then(|()| match (&ending, &mok_code) {
             (Ending::Finished(report), code) => {
-                finish(plan, report, code.as_ref(), session, output)
+                finish(plan, report, code.as_ref(), session, output, styles)
             }
-            (_, Some(code)) => write_uncertain_code(output, code),
+            (_, Some(code)) => write_uncertain_code(output, styles, code),
             _ => Ok(()),
         });
     }
@@ -142,6 +156,7 @@ fn title<'a>(plan: &'a Plan, id: &'a str) -> &'a str {
 /// `in_progress` is the step whose commands are running.
 fn write_progress(
     output: &mut dyn Write,
+    styles: Styles,
     plan: &Plan,
     event: &Event,
     in_progress: Option<&str>,
@@ -149,18 +164,24 @@ fn write_progress(
     match event {
         Event::SleepNotBlocked { detail } => writeln!(
             output,
-            "Warning: the system did not let Pixodrome block sleep and shutdown ({}).\n\
+            "{}: the system did not let Pixodrome block sleep and shutdown ({}).\n\
              Until the report, do not put this computer to sleep, turn it off or close its lid.\n",
+            styles.paint(Style::Warning, "Warning"),
             printable(detail)
         ),
         Event::StopRequested => match in_progress {
             Some(id) => writeln!(
                 output,
-                "\nStopping: {} is being finished, and nothing else will start. Do not turn \
+                "\n{}: {} is being finished, and nothing else will start. Do not turn \
                  off this computer before the report.",
+                styles.paint(Style::Warning, "Stopping"),
                 title(plan, id)
             ),
-            None => writeln!(output, "\nStopping: nothing else will start."),
+            None => writeln!(
+                output,
+                "\n{}: nothing else will start.",
+                styles.paint(Style::Warning, "Stopping")
+            ),
         },
         Event::StepStarted {
             id,
@@ -168,35 +189,43 @@ fn write_progress(
             total,
         } => {
             let left = total.saturating_sub(*position);
-            let title = title(plan, id);
-            writeln!(
-                output,
-                "[{position}/{total}] {title} ({left} left after it)"
-            )
+            let title = format!("[{position}/{total}] {}", title(plan, id));
+            let title = styles.paint(Style::Entry, &title);
+            writeln!(output, "{title} ({left} left after it)")
         }
         Event::Output { line, .. } => writeln!(output, "   | {}", printable(line)),
-        Event::Transaction { transaction, .. } => write_transaction(output, transaction),
+        Event::Transaction { transaction, .. } => write_transaction(output, styles, transaction),
         Event::StepFinished { id, outcome } => {
-            writeln!(output, "   Result: {}\n", self::outcome(plan, id, outcome))
+            let outcome = styled_outcome(styles, plan, id, outcome);
+            writeln!(output, "   Result: {outcome}\n")
         }
         Event::SessionStepStarted { id } => {
-            writeln!(output, "In your session: {}", title(plan, id))
+            let title = format!("In your session: {}", title(plan, id));
+            writeln!(output, "{}", styles.paint(Style::Entry, &title))
         }
         Event::WaitingForBuild => writeln!(
             output,
-            "Waiting for a driver that is still being built in the background. This can take \
-             several minutes: do not restart the computer.\n"
+            "{} This can take several minutes: do not restart the computer.\n",
+            styles.paint(
+                Style::Warning,
+                "Waiting for a driver that is still being built in the background."
+            )
         ),
         Event::MokCode { code } => writeln!(
             output,
-            "   Write down this code, or take a photo of it: {}\n   \
+            "   {}: {}\n   \
              A blue screen in English will ask for it at the next start. It only has lowercase \
              letters.",
-            code.reveal()
+            styles.paint(Style::Action, "Write down this code, or take a photo of it"),
+            styles.paint(Style::Code, code.reveal())
         ),
         Event::LogIncomplete => writeln!(
             output,
-            "   A log of this application cannot be written any more: it will be incomplete."
+            "   {}: it will be incomplete.",
+            styles.paint(
+                Style::Warning,
+                "A log of this application cannot be written any more"
+            )
         ),
         // The report and the refusal come after, whole.
         Event::Started { .. } | Event::Refused { .. } | Event::Report(_) | Event::Unknown => Ok(()),
@@ -205,7 +234,11 @@ fn write_progress(
 
 /// What DNF is about to do: the removals, then the installations, then the updates,
 /// each with a word and a symbol.
-fn write_transaction(output: &mut dyn Write, transaction: &Transaction) -> io::Result<()> {
+fn write_transaction(
+    output: &mut dyn Write,
+    styles: Styles,
+    transaction: &Transaction,
+) -> io::Result<()> {
     let Transaction {
         removed,
         installed,
@@ -216,14 +249,21 @@ fn write_transaction(output: &mut dyn Write, transaction: &Transaction) -> io::R
     writeln!(output, "   DNF transaction:")?;
     for removed in removed {
         let package = &removed.package;
+        let blocked = unexpected.contains(&package.name);
+        let style = if blocked {
+            Style::Failed
+        } else {
+            Style::Warning
+        };
         let why = match removed.cause {
-            _ if unexpected.contains(&package.name) => " (NOT EXPECTED)",
+            _ if blocked => &format!(" {}", styles.paint(style, "(NOT EXPECTED)")),
             RemovalCause::Removed => "",
             RemovalCause::Replaced => " (another package takes its place)",
             RemovalCause::OldKernel => " (old kernel)",
         };
-        let line = format!("- remove {} {}{why}", name(package), package.version);
-        writeln!(output, "   {}", printable(&line))?;
+        let remove = styles.paint(style, "- remove");
+        let line = printable(&format!("{} {}", name(package), package.version));
+        writeln!(output, "   {remove} {line}{why}")?;
     }
     for package in installed {
         let line = format!("+ install {} {}", name(package), package.version);
@@ -245,7 +285,8 @@ fn write_transaction(output: &mut dyn Write, transaction: &Transaction) -> io::R
     }
     if !unexpected.is_empty() {
         let names = printable(&unexpected.join(", "));
-        writeln!(output, "   ! blocked, nothing of it is done: {names}")?;
+        let blocked = styles.paint(Style::Failed, "! blocked, nothing of it is done");
+        writeln!(output, "   {blocked}: {names}")?;
     }
     Ok(())
 }
@@ -259,11 +300,16 @@ fn printable(line: &str) -> String {
         .collect()
 }
 
-fn write_report(output: &mut dyn Write, plan: &Plan, report: &Report) -> io::Result<()> {
-    writeln!(output, "Report:")?;
+fn write_report(
+    output: &mut dyn Write,
+    styles: Styles,
+    plan: &Plan,
+    report: &Report,
+) -> io::Result<()> {
+    writeln!(output, "{}", styles.paint(Style::Heading, "Report:"))?;
     for step in &report.steps {
-        let title = title(plan, &step.id);
-        let outcome = outcome(plan, &step.id, &step.outcome);
+        let title = styles.paint(Style::Entry, title(plan, &step.id));
+        let outcome = styled_outcome(styles, plan, &step.id, &step.outcome);
         writeln!(output, "- {title} ({}): {outcome}", step.id)?;
         if let Outcome::Failed { messages, .. } = &step.outcome
             && !messages.is_empty()
@@ -277,7 +323,8 @@ fn write_report(output: &mut dyn Write, plan: &Plan, report: &Report) -> io::Res
     if !report.confirms_every_step() {
         writeln!(
             output,
-            "\nNot everything is applied. Run this command again to see what remains."
+            "\n{} Run this command again to see what remains.",
+            styles.paint(Style::Warning, "Not everything is applied.")
         )?;
     }
     Ok(())
@@ -291,6 +338,7 @@ fn finish(
     mok_code: Option<&Secret>,
     session: Session,
     output: &mut dyn Write,
+    styles: Styles,
 ) -> io::Result<()> {
     let steps = NextSteps::new(plan, report);
     let unfinished = steps.unfinished.join(", ");
@@ -300,11 +348,15 @@ fn finish(
         if too_early {
             writeln!(
                 output,
-                "\nSecure Boot is still off. Do not turn it back on yet: first run this command \
-                 again, until what is above is finished."
+                "\n{}: first run this command again, until what is above is finished.",
+                styles.paint(
+                    Style::Warning,
+                    "Secure Boot is still off. Do not turn it back on yet"
+                )
             )?;
         } else {
-            writeln!(output, "\nRemaining step: {}.", warning(firmware))?;
+            let remaining = styles.paint(Style::Action, "Remaining step");
+            writeln!(output, "\n{remaining}: {}.", warning(firmware))?;
         }
     }
     if let Some(build) = report.driver_build {
@@ -314,22 +366,25 @@ fn finish(
         };
         writeln!(
             output,
-            "\nDo not restart yet: the build of a driver for this computer {state}, and the \
-             display may not work without it. To follow it: systemctl status 'akmods@*'"
+            "\n{}: the build of a driver for this computer {state}, and the \
+             display may not work without it. To follow it: systemctl status 'akmods@*'",
+            styles.paint(Style::Warning, "Do not restart yet")
         )?;
     }
     if !steps.unfinished.is_empty() && !(steps.after_restart.is_empty() && steps.firmware.is_none())
     {
         writeln!(
             output,
-            "\nBetter not restart yet: {unfinished} did not succeed, and the next start may \
-             depend on it. Run this command again first."
+            "\n{}: {unfinished} did not succeed, and the next start may \
+             depend on it. Run this command again first.",
+            styles.paint(Style::Warning, "Better not restart yet")
         )?;
     }
     if steps.after_restart.is_empty() && !steps.new_session.is_empty() {
         writeln!(
             output,
-            "\nLog out, then in again, to use: {}.",
+            "\n{}: {}.",
+            styles.paint(Style::Action, "Log out, then in again, to use"),
             steps.new_session.join(", ")
         )?;
     }
@@ -339,37 +394,43 @@ fn finish(
                 output,
                 "\nForget the code {}: no request was recorded for the blue screen, which will \
                  not ask for it.",
-                code.reveal()
+                styles.paint(Style::Code, code.reveal())
             )?,
             Some(screen) if screen.code_is_certain => {
-                write_mok_screen(output, code, screen, steps.gives_new_mok_code)?;
-                if !steps.restarts.is_empty() && !confirm_code(code, session.input, output)? {
+                write_mok_screen(output, styles, code, screen, steps.gives_new_mok_code)?;
+                if !steps.restarts.is_empty() && !confirm_code(code, session.input, output, styles)?
+                {
                     return Ok(());
                 }
             }
-            _ => write_uncertain_code(output, code)?,
+            _ => write_uncertain_code(output, styles, code)?,
         }
     }
-    propose_restart(&steps.restarts, session, output)
+    propose_restart(&steps.restarts, session, output, styles)
 }
 
 /// The code again, and what to do at the next start, when Pixodrome is no longer
 /// there to say it.
 fn write_mok_screen(
     output: &mut dyn Write,
+    styles: Styles,
     code: &Secret,
     screen: &MokScreen,
     gives_new_code: bool,
 ) -> io::Result<()> {
     writeln!(
         output,
-        "\nAt the next start, a blue screen in English will ask for this code:\n\n    {}\n\n\
+        "\n{}:\n\n    {}\n\n\
          Write it down or take a photo of it now, with the steps below: Pixodrome keeps it \
          nowhere. It only has lowercase letters: l is the letter L. Type it without Shift nor \
          Caps Lock, then press Enter. Nothing appears while you type. With a Dvorak, bépo or \
          Turkish F keyboard, press the keys where a US keyboard has these letters.\n\n\
          On that screen, in this order:",
-        code.reveal()
+        styles.paint(
+            Style::Action,
+            "At the next start, a blue screen in English will ask for this code"
+        ),
+        styles.paint(Style::Code, code.reveal())
     )?;
     let mut steps = Vec::new();
     for (index, request) in screen.requests.iter().enumerate() {
@@ -387,9 +448,7 @@ fn write_mok_screen(
         });
     }
     steps.push("Only then, choose \"Reboot\".".into());
-    for (index, step) in steps.iter().enumerate() {
-        writeln!(output, "  {}. {step}", index + 1)?;
-    }
+    write_numbered(output, styles, &steps)?;
     writeln!(
         output,
         "If a countdown is shown first, press a key before its end. A request that you do not \
@@ -411,15 +470,28 @@ fn write_mok_screen(
     }
 }
 
+/// Steps that the user follows in this order.
+fn write_numbered(output: &mut dyn Write, styles: Styles, steps: &[String]) -> io::Result<()> {
+    for (index, step) in steps.iter().enumerate() {
+        let number = styles.paint(Style::Action, &format!("{}.", index + 1));
+        writeln!(output, "  {number} {step}")?;
+    }
+    Ok(())
+}
+
 /// When the blue screen may ask for the code of an earlier application.
-fn write_uncertain_code(output: &mut dyn Write, code: &Secret) -> io::Result<()> {
+fn write_uncertain_code(output: &mut dyn Write, styles: Styles, code: &Secret) -> io::Result<()> {
     writeln!(
         output,
-        "\nBefore restarting, run this command again with the same options: it cancels the \
+        "\n{}: it cancels the \
          requests that may wait for the blue screen, and gives a new code. If you restart first \
          and that screen comes, it may ask for the code {}, or for the one of an earlier \
          application. Without the right one, choose \"Continue boot\": the requests are then lost.",
-        code.reveal()
+        styles.paint(
+            Style::Action,
+            "Before restarting, run this command again with the same options"
+        ),
+        styles.paint(Style::Code, code.reveal())
     )
 }
 
@@ -429,18 +501,21 @@ fn confirm_code(
     code: &Secret,
     input: &mut dyn BufRead,
     output: &mut dyn Write,
+    styles: Styles,
 ) -> io::Result<bool> {
-    write!(
-        output,
-        "\nHave you written down or photographed this code? [y/N] "
-    )?;
+    let question = "Have you written down or photographed this code? [y/N]";
+    write!(output, "\n{} ", styles.paint(Style::Question, question))?;
     output.flush()?;
     let confirmed = is_yes(&read_answer(input)?);
     if !confirmed {
         writeln!(
             output,
-            "\nNot restarted. Write down the code before you restart the computer: {}",
-            code.reveal()
+            "\nNot restarted. {}: {}",
+            styles.paint(
+                Style::Action,
+                "Write down the code before you restart the computer"
+            ),
+            styles.paint(Style::Code, code.reveal())
         )?;
     }
     Ok(confirmed)
@@ -462,6 +537,7 @@ fn propose_restart(
     restarts: &[Restart],
     session: Session,
     output: &mut dyn Write,
+    styles: Styles,
 ) -> io::Result<()> {
     let question = match restarts {
         [] => return Ok(()),
@@ -469,6 +545,7 @@ fn propose_restart(
         [Restart::FirmwareSettings] => "Restart now into the firmware settings? [y/N]",
         _ => "Restart now? [y: restart, f: restart into the firmware settings, N: later]",
     };
+    let question = styles.paint(Style::Question, question);
     write!(output, "\nSave your work before restarting.\n{question} ")?;
     output.flush()?;
     let restart = match read_answer(session.input)?.as_str() {
@@ -484,8 +561,9 @@ fn propose_restart(
     if let Err(error) = session.restarter.restart(*restart) {
         writeln!(
             output,
-            "The computer did not restart ({error}). Close your applications, then restart it \
-             from the menu of your desktop, or with systemctl reboot."
+            "{} ({error}). Close your applications, then restart it \
+             from the menu of your desktop, or with systemctl reboot.",
+            styles.paint(Style::Failed, "The computer did not restart")
         )?;
     }
     Ok(())
@@ -499,19 +577,32 @@ fn write_updates(output: &mut dyn Write, situation: &Situation) -> io::Result<()
         Desktop::Gnome => "Software",
         Desktop::Kde => "Discover",
     };
+    let warning = situation.styles.paint(Style::Warning, "Warning");
     match system_updates(situation.machine) {
         SystemUpdates::None => Ok(()),
         SystemUpdates::Available => writeln!(
             output,
-            "Warning: system updates are waiting. It is better to install them first with {tool}, \
+            "{warning}: system updates are waiting. It is better to install them first with {tool}, \
              then to run this command again. Pixodrome does not install them all."
         ),
         SystemUpdates::Unknown => writeln!(
             output,
-            "Warning: Pixodrome could not find out whether system updates are waiting. If {tool} \
+            "{warning}: Pixodrome could not find out whether system updates are waiting. If {tool} \
              shows some, it is better to install them first."
         ),
     }
+}
+
+/// Its first words tell the outcome, and the rest explains it.
+fn styled_outcome(styles: Styles, plan: &Plan, id: &str, outcome: &Outcome) -> String {
+    let style = match outcome {
+        Outcome::Applied | Outcome::AlreadyDone => Style::Done,
+        Outcome::AwaitingRestart | Outcome::SessionPending | Outcome::NotStarted => Style::ToDo,
+        Outcome::Unconfirmed { .. } => Style::Undetermined,
+        Outcome::ExtensionsOff | Outcome::Skipped { .. } => Style::Warning,
+        Outcome::Failed { .. } => Style::Failed,
+    };
+    styles.paint_label(style, &self::outcome(plan, id, outcome))
 }
 
 fn outcome(plan: &Plan, id: &str, outcome: &Outcome) -> String {

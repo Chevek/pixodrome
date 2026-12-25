@@ -7,6 +7,7 @@ use pixodrome_engine::{Machine, Modification, OwnAction};
 
 use crate::Terminal;
 use crate::bash::{Token, tokens};
+use crate::style::{Style, Styles};
 
 /// Where the package installs the scripts that the catalogue calls.
 pub const SCRIPTS: &str = "/usr/libexec/pixodrome";
@@ -21,16 +22,14 @@ const CUT: usize = 8;
 pub struct Display {
     /// Absent if nothing limits the lines.
     columns: Option<usize>,
-    styled: bool,
+    styles: Styles,
 }
 
 impl Display {
     /// Without a terminal, the text goes out as it is.
     pub fn new(terminal: Option<Terminal>, machine: &dyn Machine) -> Self {
-        // https://no-color.org: any value but an empty one.
-        let refused = || machine.env_var("NO_COLOR").is_some_and(|v| !v.is_empty());
         Self {
-            styled: terminal.is_some() && !refused(),
+            styles: Styles::new(terminal.is_some(), machine),
             columns: terminal.map(|terminal| terminal.columns),
         }
     }
@@ -173,24 +172,21 @@ fn write_styled(
     for run in tokens.chunk_by(|one, next| one == next) {
         let part: String = text[start..start + run.len()].iter().collect();
         start += run.len();
-        match code(run[0]).filter(|_| display.styled) {
-            Some(code) => write!(output, "\x1b[{code}m{part}\x1b[0m")?,
+        match style(run[0]) {
+            Some(style) => write!(output, "{}", display.styles.paint(style, &part))?,
             None => write!(output, "{part}")?,
         }
     }
     Ok(())
 }
 
-/// The colours only repeat what a character already shows: `-`, a quote or `#`.
-/// These two, a blue and an orange, have a contrast of at least 3.8 with white,
-/// black and the dark backgrounds of GNOME and KDE, and most colour-blind people
-/// tell them apart. Terminal themes do not change them, unlike the first 16.
-fn code(token: Token) -> Option<&'static str> {
+/// They only repeat what a character already shows: `-`, a quote or `#`.
+fn style(token: Token) -> Option<Style> {
     match token {
         Token::Plain => None,
-        Token::Command => Some("1"),
-        Token::Comment => Some("3"),
-        Token::Option => Some("38;5;32"),
-        Token::Quoted => Some("38;5;166"),
+        Token::Command => Some(Style::CommandName),
+        Token::Comment => Some(Style::CommandComment),
+        Token::Option => Some(Style::CommandOption),
+        Token::Quoted => Some(Style::CommandQuoted),
     }
 }
