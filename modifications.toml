@@ -379,7 +379,8 @@ printf '%s\n' "$code" | /usr/libexec/pixodrome/pixodrome-mok --enroll /usr/share
 # nouveau répond avant la fin de sa propre installation : akmods doit avoir fini.
 # -U 0 : celui de root, car n'importe qui peut donner ce nom à un programme.
 # Le pilote signé a pu garder longtemps un noyau dont le kernel-devel n'est plus
-# publié : le module est alors compilé pour le plus récent, qui démarre par défaut.
+# publié : pixodrome-driver-kernel le compile alors pour un autre, qui démarre par
+# défaut, mais jamais pour un noyau que Secure Boot refuse.
 # prefers : une fois ce pilote en place, la clé inconnue est sans doute celle
 # d'akmods, qui signe déjà le module. La garder évite le Setup Mode (docs/adr/0006).
 [[modification]]
@@ -397,7 +398,7 @@ conflicts = ["eac-boot-entry"]
 title = "NVIDIA Driver: Performance"
 notice = "Works with the CachyOS kernel. Games that use Easy Anti-Cheat v2 refuse to start."
 windows = "GeForce driver"
-summary = "Replaces any other NVIDIA driver with the current one from Terra, waits until it is built for the Linux kernel, the core of the system, and makes the newest kernel the default one at startup if the driver cannot be built for the one in use."
+summary = "Replaces any other NVIDIA driver with the current one from Terra, waits until it is built for the Linux kernel, the core of the system, and makes another kernel the default one at startup if the driver cannot be built for the one in use."
 takes_effect = "restart"
 needed_to_start = true
 source = "https://docs.terrapkg.com/usage/installing"
@@ -415,8 +416,7 @@ if [[ -n $old ]]; then old+=" $(rpm -qa 'akmod-nvidia*' 'kmod-nvidia*' 'nvidia-s
 old+=" $(/usr/libexec/pixodrome/pixodrome-nvidia-signed packages | grep '^kmod-' || true)"
 /usr/libexec/pixodrome/pixodrome-nvidia-signed leave dnf do -y --setopt=clean_requirements_on_remove=False $([[ -z ${old// } ]] || echo --action=remove $old) --action=install libva-nvidia-driver libva-utils --from-repo=terra-nvidia akmod-nvidia nvidia-driver nvidia-driver-libs.i686 nvidia-driver-cuda-libs.{x86_64,i686} || { dnf config-manager setopt terra-nvidia.includepkgs=nvidia-driver-selinux; exit 1; }
 dnf mark user -y akmod-nvidia
-kernel="$(uname -r)"
-[[ -e /usr/src/kernels/$kernel ]] || { kernel="$(ls /usr/src/kernels | sort -V | tail -n 1)"; akmods --kernels "$kernel"; grubby --set-default="/boot/vmlinuz-$kernel"; }
+kernel="$(/usr/libexec/pixodrome/pixodrome-driver-kernel)"
 timeout 600 bash -c 'until [[ "$(modinfo -k "$1" -F version nvidia)" == "$(rpm -q --qf "%{version}" nvidia-driver)" ]] && ! pgrep -U 0 -x akmods; do sleep 5; done' bash "$kernel"
 '''
 removes = ["xorg-x11-drv-nvidia*", "akmod-nvidia-*", "kmod-nvidia*", "nvidia-settings-*"]
@@ -436,7 +436,7 @@ conflicts = ["eac-boot-entry"]
 title = "NVIDIA Driver for GTX 800, 900 and 10 Series: Performance"
 notice = "Works with the CachyOS kernel. Games that use Easy Anti-Cheat v2 refuse to start."
 windows = "GeForce driver (legacy)"
-summary = "Replaces any other NVIDIA driver with the 580 series from Terra, made for older cards, waits until it is built for the Linux kernel, the core of the system, and makes the newest kernel the default one at startup if the driver cannot be built for the one in use."
+summary = "Replaces any other NVIDIA driver with the 580 series from Terra, made for older cards, waits until it is built for the Linux kernel, the core of the system, and makes another kernel the default one at startup if the driver cannot be built for the one in use."
 takes_effect = "restart"
 needed_to_start = true
 source = "https://docs.terrapkg.com/usage/installing"
@@ -454,8 +454,7 @@ if [[ -n $old ]]; then old+=" $(rpm -qa 'akmod-nvidia*' 'kmod-nvidia*' 'nvidia-s
 old+=" $(/usr/libexec/pixodrome/pixodrome-nvidia-signed packages)"
 /usr/libexec/pixodrome/pixodrome-nvidia-signed leave dnf do -y --setopt=clean_requirements_on_remove=False $([[ -z ${old// } ]] || echo --action=remove $old) --action=install libva-nvidia-driver libva-utils --from-repo=terra-nvidia akmod-nvidia-580xx nvidia-driver-580xx nvidia-driver-580xx-libs.i686 nvidia-driver-580xx-cuda-libs.{x86_64,i686} || { dnf config-manager setopt terra-nvidia.includepkgs=nvidia-driver-selinux; exit 1; }
 dnf mark user -y akmod-nvidia-580xx
-kernel="$(uname -r)"
-[[ -e /usr/src/kernels/$kernel ]] || { kernel="$(ls /usr/src/kernels | sort -V | tail -n 1)"; akmods --kernels "$kernel"; grubby --set-default="/boot/vmlinuz-$kernel"; }
+kernel="$(/usr/libexec/pixodrome/pixodrome-driver-kernel)"
 timeout 600 bash -c 'until [[ "$(modinfo -k "$1" -F version nvidia)" == "$(rpm -q --qf "%{version}" nvidia-driver-580xx)" ]] && ! pgrep -U 0 -x akmods; do sleep 5; done' bash "$kernel"
 '''
 # Ceux de RPM Fusion, puis ceux de l'image signée d'Universal Blue.

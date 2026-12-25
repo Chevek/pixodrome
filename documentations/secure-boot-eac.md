@@ -356,6 +356,12 @@ Essayé le 25/12/2026 dans des conteneurs Fedora 44 et 45 (`grubby` 8.40-88.fc44
 
 La modification échoue aussi, sans rien changer, si `/etc/default/grub` n'a pas `GRUB_DEFAULT=saved` : GRUB ne lirait pas ce choix. Essayé dans une fausse racine seulement (`tests/fedora-default.sh`).
 
+### Le pilote « Performance » et le noyau par défaut
+
+Les commandes de « Performance » compilent le pilote pour le noyau en cours. Si ses en-têtes manquent, `system/pixodrome-driver-kernel` le compile pour le plus récent qui a les siens, et met ce noyau par défaut avec `grubby --set-default`. Jusqu'au 25/12/2026, ce choix ignorait l'origine du noyau. Constaté ce jour-là dans des conteneurs Fedora 44 et 45 : avec Secure Boot actif, le retour au noyau Fedora fait et les seuls en-têtes de CachyOS présents, `grubby` remettait par défaut le noyau CachyOS 7.4.0-3, que Secure Boot refuse. `akmods` se contente en effet des en-têtes de CachyOS.
+
+Le script ne prend donc qu'un noyau Fedora si Secure Boot est actif, ou illisible, ou si `98-pixodrome-fedora-default.install` est en place. Sans en-têtes de Fedora, il installe `kernel-devel-matched`, qui apporte aussi son noyau. Vérifié le 25/12/2026 sur Fedora 44 et 45 (`tests/containers/leftovers.sh`, cas `driver_kernel`), avec les vrais noyaux, `grubby` et `akmods`, et un firmware simulé : le noyau par défaut reste celui de Fedora, et il a le pilote. Non essayé : une vraie carte.
+
 Sans partition séparée pour `/boot`, `grubby --default-kernel` répond `/boot/boot/vmlinuz-…` : le crochet ne compare donc que le nom du fichier.
 
 ## Secure Boot activé après CachyOS

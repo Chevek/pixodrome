@@ -1,0 +1,42 @@
+#!/usr/bin/bash
+# Chooses the kernel for which akmods must have built the NVIDIA driver, and writes its
+# version: the one in use if its headers are there. If not, as root, builds the driver for
+# the newest kernel that has them and makes it the default one: only that one displays.
+#
+# The kernel of Fedora only, where the one of CachyOS would not start or must not come
+# back by default: with Secure Boot, which refuses it with an NVIDIA card, or once
+# 98-pixodrome-fedora-default.install keeps the kernel of Fedora.
+set -euo pipefail
+
+root="${PIXODROME_ROOT:-}"
+headers="$root/usr/src/kernels"
+
+in_use="$(uname -r)"
+if [[ -e $headers/$in_use ]]; then echo "$in_use"; exit; fi
+
+fedora=""
+[[ ! -e $root/etc/kernel/install.d/98-pixodrome-fedora-default.install ]] || fedora=1
+# As the engine reads it (firmware.rs): four bytes, then 1 if it is on. Without an answer,
+# the kernel of Fedora: it starts in both cases.
+state="$root/sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c"
+[[ ! -e $state || $(od -An -t u1 -j 4 -N 1 "$state" | tr -d ' ') == 0 ]] || fedora=1
+
+newest() {
+    local kernel
+    for kernel in "$headers"/*; do
+        kernel="${kernel##*/}"
+        [[ -n $fedora && ! $kernel =~ ^[0-9]+(\.[0-9]+)+-[0-9]+\.fc[0-9]+\.x86_64$ ]] || echo "$kernel"
+    done | sort -V | tail -n 1
+}
+
+kernel="$(newest)"
+if [[ -z $kernel && -n $fedora ]]; then
+    # Those of CachyOS satisfy akmods too: nothing has brought the ones of Fedora. They
+    # come with their kernel.
+    dnf install -y kernel-devel-matched >&2
+    kernel="$(newest)"
+fi
+[[ -n $kernel && $kernel != "*" ]] ||
+    { echo "pixodrome-driver-kernel: no kernel has the headers that the driver needs" >&2; exit 1; }
+{ akmods --kernels "$kernel" && grubby --set-default="/boot/vmlinuz-$kernel"; } >&2
+echo "$kernel"

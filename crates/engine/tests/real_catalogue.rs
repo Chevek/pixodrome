@@ -2056,6 +2056,8 @@ fn no_command_escapes_the_control_of_the_transactions() {
         include_str!("../../../system/97-pixodrome-eac.install"),
         include_str!("../../../system/pixodrome-personal-key"),
         include_str!("../../../system/pixodrome-driver-key"),
+        include_str!("../../../system/pixodrome-driver-kernel"),
+        include_str!("../../../system/98-pixodrome-fedora-default.install"),
     ];
     for (id, commands) in commands.chain(scripts.map(|script| ("a script", script))) {
         for escape in [

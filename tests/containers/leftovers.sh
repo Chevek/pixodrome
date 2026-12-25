@@ -30,7 +30,7 @@ all_cases=(no_answer lact mesa_freeworld kernel_headers intel_drivers codecs_new
     nvidia_rpmfusion nvidia_rpmfusion_580xx
     signed_rpmfusion signed_rpmfusion_580xx signed_terra signed_terra_580xx
     signed_update signed_update_580xx cachyos_settings secure_boot_key
-    boot_states default_kernel refused_kernel flathub)
+    boot_states default_kernel refused_kernel driver_kernel flathub)
 
 # ───────────────────────────── The cases ─────────────────────────────
 
@@ -766,6 +766,32 @@ case_refused_kernel() {
     expect_default "after an update of Fedora" "$newer"
 }
 
+# "Performance" comes after the repair, on a kernel of Fedora without its headers: those of
+# CachyOS are there, which satisfy akmods too. The driver must be built for a kernel that
+# Secure Boot accepts, and the refused one must not be the default one again.
+# shellcheck disable=SC2016
+case_driver_kernel() {
+    local fedora=kernel-fedora-default driver=nvidia-driver kernel=kernel-cachyos first last old newer
+    local fedora_only='^/boot(/boot)?/vmlinuz-[0-9.]+-[0-9]+\.fc[0-9]+\.x86_64$'
+    start "0x10de 0x2b85"
+    install_pixodrome
+    prepare_default_kernel
+    install_kernel "kernel-core-$first"
+    show_running_kernel "$first.x86_64"
+    install_kernel "$kernel-$newer $kernel-core-$newer $kernel-devel-matched-$newer"
+    expect_default "CachyOS comes last" "$newer"
+    show_firmware 1
+    apply $fedora
+    expect_default "repaired" "$first"
+    expect "only the headers of CachyOS are there" "[[ \$(ls /usr/src/kernels) == *cachyos* && \$(ls /usr/src/kernels | wc -l) == 1 ]]"
+
+    choices=(--add "$driver" --add secure-boot-mok)
+    apply $driver
+    expect "the default kernel is one of Fedora" "grubby --default-kernel | grep -E '$fedora_only'"
+    expect "it has the driver" 'kernel="$(grubby --default-kernel)"; kernel="${kernel##*/vmlinuz-}"
+        [[ $(modinfo -k "$kernel" -F version nvidia) == $(rpm -q --qf "%{version}" nvidia-driver) ]]'
+}
+
 # Flathub alone among the sources that Fedora suggests, on a new machine, then on one
 # where all of them were turned on.
 case_flathub() {
@@ -971,7 +997,7 @@ install_pixodrome() {
     local file
     podman exec "$container" mkdir -p /usr/libexec/pixodrome /usr/share/pixodrome /root/enrolled
     podman cp "$here/system/keys" "$container:/usr/share/pixodrome/keys"
-    for file in pixodrome-{nvidia-signed,mok,personal-key} 96-pixodrome-sign.install 97-pixodrome-eac.install \
+    for file in pixodrome-{nvidia-signed,mok,personal-key,driver-kernel} 96-pixodrome-sign.install 97-pixodrome-eac.install \
         98-pixodrome-fedora-default.install; do
         podman cp "$here/system/$file" "$container:/usr/libexec/pixodrome/"
     done
@@ -1034,13 +1060,18 @@ use_installed_kernel() {
         echo "dracut_rescue_image=no" > /etc/dracut.conf.d/99-no-rescue.conf
         dnf install -y --setopt=install_weak_deps=False "$@" kernel-core kernel-devel
         kernel="$(ls /usr/src/kernels)"
-        test -d "/lib/modules/$kernel"
+        test -d "/lib/modules/$kernel"' "$@" || fail "the kernel cannot be installed"
+    show_running_kernel "$(podman exec "$container" ls /usr/src/kernels)"
+}
+show_running_kernel() {
+    # shellcheck disable=SC2016
+    inside 'kernel="$1"
         cp /usr/bin/uname /usr/bin/uname.real
         printf "#!/usr/bin/bash\nif [[ \$* == -r ]]; then echo %s; else exec /usr/bin/uname.real \"\$@\"; fi\n" "$kernel" > /tmp/uname
         printf "#!/usr/bin/bash\n[[ \$1 != -k || ! -e /lib/modules/\$2/nvidia-signer ]] || exec cat /lib/modules/\$2/nvidia-signer\n" > /tmp/modinfo
         printf "exec -a modinfo /usr/bin/kmod -k %s \"\$@\"\n" "$kernel" >> /tmp/modinfo
         install -m 755 /tmp/uname /usr/bin/uname
-        install -m 755 /tmp/modinfo /usr/local/bin/modinfo' "$@" || fail "the kernel cannot be installed"
+        install -m 755 /tmp/modinfo /usr/local/bin/modinfo' "$1" || fail "the kernel cannot be shown as the running one"
 }
 
 # "! command" would not end a script run with "bash -e".
