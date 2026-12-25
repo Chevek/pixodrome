@@ -669,7 +669,8 @@ case_default_kernel() {
 
     choices=()
     expect_plan "state $cachyos" to-do
-    expect_plan warnings ""
+    # Only that the plan installs the kernel whole, unsigned: not that $fedora stays.
+    expect_plan warnings unsigned-kernels
     apply $cachyos
     expect_default "CachyOS again" "$new"
     expect_plan "state $cachyos" "done"
