@@ -27,7 +27,7 @@ Utilisateur `test`, mot de passe `pixodrome`. Ouvrir la session dans la fenêtre
 
 ## Les essais
 
-Le ticket demande quatre applications complètes. Les six premiers essais couvrent chaque critère une fois. Les essais G, H et I viennent du ticket #54 : le changement de Secure Boot, dans les deux sens.
+Le ticket demande quatre applications complètes. Les six premiers essais couvrent chaque critère une fois. Les essais G, H et I viennent du ticket #54 : le changement de Secure Boot, dans les deux sens. L'essai J vient du ticket #55 : Secure Boot activé sans Pixodrome.
 
 ### A. `45-gnome-secure-boot` : clé personnelle, noyau signé, extensions
 
@@ -152,9 +152,31 @@ La fausse carte ne dure que jusqu'au redémarrage : relancer `card` après chacu
    - [ ] Plus rien n'est à appliquer : les étapes vers le firmware s'affichent aussitôt. Répondre `y` et cocher « Attempt Secure Boot ».
    - [ ] Fedora démarre avec Secure Boot actif, et `modinfo -F signer nvidia` répond « ublue kernel ».
 
+### J. `45-gnome-secure-boot` : Secure Boot activé à la main après CachyOS
+
+À refaire sur `44-kde-secure-boot`. Remettre d'abord la machine à neuf.
+
+1. Désactiver Secure Boot (voir « Le firmware virtuel »). Dans la machine : `sudo dnf upgrade -y`, redémarrer, puis `pixodrome-cli apply`, Entrée, `y`. Redémarrer.
+   - [ ] `uname -r` contient `cachyos`.
+2. Sans Pixodrome : `systemctl reboot --firmware-setup`, cocher « Attempt Secure Boot », puis « Reset ». Ne rien toucher.
+   - [ ] L'écran affiche « bad shim signature », puis « you need to load the kernel first ».
+   - [ ] Le menu de démarrage apparaît seul, en une vingtaine de secondes.
+3. Avec les flèches, choisir une ligne sans `cachyos`, puis Entrée.
+   - [ ] Fedora démarre. `mokutil --sb-state` : « SecureBoot enabled ».
+4. `pixodrome-cli plan`.
+   - [ ] Il dit que Secure Boot refuse le noyau CachyOS, décrit cet écran et ce menu, et donne trois issues : rester sur Fedora, signer CachyOS, désactiver Secure Boot. Il dit comment retirer CachyOS.
+   - [ ] « Keep the Fedora Kernel as Default » est retenu. Avec `--refuse kernel-fedora-default`, il ne l'est plus.
+   - [ ] Rien n'invite à passer en Setup Mode sans l'avoir demandé.
+5. `pixodrome-cli apply`, Entrée, `y`, puis redémarrer.
+   - [ ] Fedora démarre seul, sans message d'erreur.
+6. `sudo dnf reinstall -y kernel-cachyos-lto-core`, puis redémarrer.
+   - [ ] C'est encore le noyau Fedora qui démarre.
+7. Suite facultative : `pixodrome-cli apply --add kernel-cachyos-lto`, passer en Setup Mode, puis relancer `pixodrome-cli apply` et redémarrer, comme dans l'essai A.
+   - [ ] Le noyau CachyOS démarre seul, et `mokutil --sb-state` répond « SecureBoot enabled ».
+
 ## Le firmware virtuel
 
-Activer ou désactiver Secure Boot (essais G, H et I) : « Device Manager », « Secure Boot Configuration », « Attempt Secure Boot », sans toucher aux clés. Non vérifié : à confirmer pendant ces essais.
+Activer ou désactiver Secure Boot (essais G, H, I et J) : « Device Manager », « Secure Boot Configuration », « Attempt Secure Boot », sans toucher aux clés. Non vérifié : à confirmer pendant ces essais.
 
 
 Passer en Setup Mode, vérifié le 25/12/2026 avec OVMF (`edk2-ovmf` 20261117-3), au clavier :
@@ -207,3 +229,4 @@ Les cases encore vides viennent de textes changés depuis : elles restent à ess
 | G | | | à faire |
 | H | | | à faire |
 | I | | | à faire |
+| J | | | à faire |
