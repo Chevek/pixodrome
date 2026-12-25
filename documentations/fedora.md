@@ -223,7 +223,6 @@ Puis mettre à jour le tableau ci-dessus. Si les séries de NVIDIA changent, le 
 - Activation d'une extension GNOME par le réglage `enabled-extensions`, dans une vraie session.
 - Contrôle des transactions avec de vrais noyaux, sur une vraie machine.
 - `dnf config-manager setopt` pour `max_parallel_downloads` et `countme`, dont dépend `check` : documenté dans `/etc/dnf/dnf.conf` (page de manuel de DNF 5.4.10), jamais exécuté.
-- `mokutil --import` sans terminal.
 
 ## Sources
 

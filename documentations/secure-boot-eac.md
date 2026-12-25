@@ -91,7 +91,7 @@ La clé inconnue peut être une autre que celle d'`akmods` : la commande demande
 
 ### Supprimer une clé MOK et en enrôler une autre
 
-Vérifié le 24/12/2026 en machine virtuelle : Fedora 45 (Cloud), noyau 7.2.11-300.fc45, `shim-x64` 16.1-7, `mokutil` 0.7.2-7, firmware OVMF avec Secure Boot actif, sans carte NVIDIA. Fedora 44 et un vrai firmware ne sont pas essayés.
+Vérifié le 24/12/2026 en machine virtuelle : Fedora 45 (Cloud), noyau 7.2.11-300.fc45, `shim-x64` 16.1-7, `mokutil` 0.7.2-7, firmware OVMF avec Secure Boot actif, sans carte NVIDIA. Les étapes de l'écran sont les mêmes sur Fedora 44 (25/12/2026, voir plus bas). Un vrai firmware n'est pas essayé.
 
 **Un seul redémarrage suffit.** `mokutil --delete` (clé d'`akmods`) et `mokutil --import` (clé d'Universal Blue) enregistrent deux demandes indépendantes, chacune avec son mot de passe. Étapes de l'écran MOK, dont le texte est en anglais :
 
@@ -113,12 +113,44 @@ Vérifié le 24/12/2026 en machine virtuelle : Fedora 45 (Cloud), noyau 7.2.11-3
 - La suppression seule est le cas à craindre : aucune clé n'accepte plus le module d'Universal Blue, donc pas de pilote NVIDIA sous Secure Boot (déduit, non essayé). D'où l'enrôlement en premier.
 - `mokutil --delete` d'une clé non enrôlée affiche « SKIP » mais **réussit** (code 0) : vérifier avant avec `--test-key`. Un fichier introuvable donne le code 255.
 - `mokutil --test-key` rend 1 si la clé est enrôlée et 0 sinon : lire son texte, pas son code.
-- `mokutil --timeout -1`, lancé après la demande, supprime le compte à rebours : le menu s'ouvre directement et attend. Vérifié dans la même machine virtuelle, menu encore ouvert après 14 secondes. D'après le code de shim, cela ne vaut que pour un démarrage (non essayé). Les commandes de Pixodrome le lancent après chaque demande, et seulement après ; s'il échoue, la demande reste valable (essayé avec un faux `mokutil`).
+- `mokutil --timeout -1`, lancé après la demande, supprime le compte à rebours : le menu s'ouvre directement et attend. Vérifié dans la même machine virtuelle, menu encore ouvert après 14 secondes. Cela ne vaut que pour un démarrage : la variable a disparu après le redémarrage (25/12/2026). Les commandes de Pixodrome le lancent après chaque demande, et seulement après ; s'il échoue, la demande reste valable (essayé avec un faux `mokutil`).
 - `--revoke-delete` et `--revoke-import` annulent une demande avant le redémarrage.
 - **Clavier à l'écran MOK : presque toujours en QWERTY américain**, quelle que soit la langue de Fedora. Lu dans le code le 24/12/2026, non essayé sur un vrai clavier AZERTY : shim 16.1 reprend les caractères du firmware, et celui d'EDK2 utilise la disposition américaine par défaut. Certains firmwares ont leur propre réglage (Lenovo). RPM Fusion et le README d'`akmods` avertissent aussi du QWERTY.
 - Mot de passe conseillé : seulement des lettres parmi `b c d e f g h j k l n o p r s t u v x`, à la même place sur les dispositions par défaut de nos langues (calculé avec xkeyboard-config 2.48 ; ni bépo, ni Dvorak, ni turc F). À éviter : `a q z w m` (français), `y z` (allemand), `i` (turc), les chiffres (Maj en français) et le pavé numérique (souvent inactif).
 - En russe, passer d'abord à une disposition latine : shim réduit chaque caractère à un octet, donc un mot de passe en cyrillique ou avec accents n'est jamais accepté.
 - Rien ne s'affiche pendant la frappe, pas même des étoiles. Trois essais, de 1 à 256 caractères.
+
+### Donner le code à `mokutil` sans terminal
+
+Vérifié le 25/12/2026 en machine virtuelle (OVMF `edk2-ovmf` 20261117-3, Secure Boot actif, session sans terminal), avec les mêmes résultats sur :
+
+| Fedora (Cloud) | Noyau | `mokutil` | `shim-x64` |
+|---|---|---|---|
+| 45 | 7.2.11-300.fc45 | 0.7.2-7 | 16.1-7 |
+| 44 | 6.19.10-300.fc44 | 0.7.2-3 | 16.1-5 |
+
+**Cela fonctionne.** `mokutil --import` et `--delete` lisent sur l'entrée standard le code **deux fois, avec un retour à la ligne après chacune**, le dernier compris : `printf '%s\n%s\n' "$code" "$code" | mokutil --import clé.der`, où `printf` est la commande interne de bash. Le même code de 6 lettres a servi pour enrôler la clé d'Universal Blue et supprimer une autre clé, au même redémarrage. Il n'était ni dans les arguments ni dans l'environnement d'aucun processus pendant les deux demandes, ni dans la sortie de `mokutil`.
+
+- **Une entrée par appel** : deux `mokutil` ne peuvent pas partager le même tube. Le premier lit tout, le second échoue. Un script qui en lance plusieurs lit d'abord le code avec `read -r`, puis le redonne à chacun.
+
+| Entrée ou situation | Code de retour | Message | Demande enregistrée |
+|---|---|---|---|
+| Vide, `/dev/null`, fermée, ou lignes vides | 255 | « password should be 1~256 characters », puis « Abort » | Non |
+| Une seule ligne, ou pas de retour à la ligne final | 255 | « password doesn't match », puis « Abort » | Non |
+| Deux codes différents, puis le bon sur la 3e ligne | 0 | « password doesn't match » | Oui |
+| Fichier introuvable | 255 | « Failed to get file status » | Non |
+| Fichier qui n'est pas un certificat DER | 255 | « Abort!!! … is not a valid x509 certificate in DER format » | Non |
+| Demande identique déjà en attente | **0** | « SKIP: … is already in the enrollment request » ou « deletion request » | Inchangée, **avec l'ancien code** |
+| Demande contraire en attente pour la même clé | 0 | « Removed … from MokDel » ou « MokNew » | L'ancienne est annulée, la nouvelle **n'est pas** enregistrée |
+
+- Un échec ne touche pas aux demandes déjà en attente ni à leur code.
+- Le code de retour 0 ne prouve donc pas que le nouveau code est enregistré : lire aussi « SKIP » et « Removed ».
+- **Un seul code par type de demande** : enrôler une autre clé avec un nouveau code change celui de toutes les clés déjà en attente d'enrôlement. La suppression garde le sien.
+- **Code perdu avant le redémarrage** : refaire la demande ne suffit pas. Lancer `mokutil --revoke-import` et `--revoke-delete`, qui réussissent même sans rien à annuler, puis refaire les demandes avec un nouveau code. Vérifié jusqu'à l'écran MOK : l'ancien code y est refusé, le nouveau accepté. Ces commandes annulent aussi les demandes faites par d'autres programmes.
+- Annuler **avant** de relancer l'analyse : tant que l'enrôlement est en attente, `mokutil --test-key` répond « already in the enrollment request », et la vérification de `universal-blue-key` compte cette réponse comme « déjà faite » (lu dans le code, non essayé).
+- **Code faux à l'écran MOK** : « Password doesn't match », valider « OK » et retaper ; ce message reste affiché au-dessus du nouvel essai. Après trois erreurs, « Failed to enroll keys », puis le menu revient. Avec « Continue boot », Fedora démarre et la demande est perdue.
+
+Non essayés : vrai firmware et vrai clavier, échec d'écriture des variables du firmware (mémoire pleine), Secure Boot désactivé.
 
 ### Passer à « Protected Games » avec une clé MOK inconnue
 
@@ -159,6 +191,7 @@ Les deux recettes du COPR ne diffèrent que par l'option LTO. Phoronix (Linux 6.
 ## Sources
 
 - Variables de shim : https://github.com/rhboot/shim/blob/main/mok.c
+- Lecture du code par `mokutil` : `get_password` et `issue_mok_request` dans https://github.com/lcp/mokutil/blob/0.7.2/src/mokutil.c, `read_hidden_line` dans `src/util.c`
 - Clavier de l'écran MOK : https://github.com/rhboot/shim/blob/16.1/MokManager.c, https://github.com/tianocore/edk2/blob/edk2-stable202411/MdeModulePkg/Bus/Usb/UsbKbDxe/KeyBoard.c et https://rpmfusion.org/Howto/Secure%20Boot
 - Secure Boot vu par le noyau : `drivers/firmware/efi/libstub/secureboot.c`
 - Niveaux x86-64 : https://gitlab.com/x86-psABIs/x86-64-ABI
