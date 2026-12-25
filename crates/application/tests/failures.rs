@@ -56,7 +56,7 @@ commands = "apply old-tool"
 }
 
 fn apply(computer: &FakeComputer, ids: &[&str]) -> Report {
-    match session::apply(computer, ids, &mut |_| ()) {
+    match session::apply(computer, ids, None, &mut |_| ()) {
         Ending::Finished(report) => report,
         other => panic!("no report: {other:?}"),
     }

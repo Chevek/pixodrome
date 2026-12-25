@@ -111,6 +111,15 @@ summary = "Comes after the broken one, without needing it."
 check = "test -e /last"
 commands = "touch /last"
 
+[[modification]]
+id = "crash"
+mode = "optional"
+default = false
+title = "Crash"
+windows = "None"
+summary = "Kills the administrator program."
+commands = "echo just before; sleep 1; kill -9 $PPID; sleep 1"
+
 [[leftover]]
 id = "old-file"
 title = "Old File"
@@ -194,6 +203,26 @@ END
         [[ $(xargs < /var/lib/pixodrome-test/context) == "root alice / []" ]]
         id -nG alice | grep -w games; rpm -q tree; ! test -e /old-file'
 
+    shown "Log of this application: /home/alice/.local/state/pixodrome/"
+    expect "the log has everything, for root only, and the copy is for alice only" '
+        cd /var/log/pixodrome
+        [[ $(stat -c "%U:%G %a" . *) == "$(printf "root:root %s\n" 700 600)" ]]
+        cat ./*.log
+        for text in "$ dnf install -y tree" "| Complete!" " after " "report {"; do
+            grep -F -- "$text" ./*.log
+        done
+        ! setpriv --reuid=alice --regid=alice --init-groups ls /var/log/pixodrome
+        cd /home/alice/.local/state/pixodrome
+        [[ $(stat -c "%U:%G %a" . *) == "$(printf "alice:alice %s\n" 700 600)" ]]
+        grep -F "| Complete!" ./*.log'
+
+    apply 8 --add crash --yes
+    shown "The administrator program ended without a report"
+    expect "a crash leaves both logs, up to its last line" '
+        for directory in /var/log/pixodrome /home/alice/.local/state/pixodrome; do
+            files=("$directory"/*.log); tail -n 1 "${files[-1]}" | grep -x ".*| just before"
+        done'
+
     apply 8 --add dependent --add last --yes
     shown "   | before the problem"
     shown "- Broken (broken): failed: one of its commands ended with the error 127"
@@ -222,6 +251,18 @@ END
     expect "the password is asked once, and again for the next application" "
         rm /etc/polkit-1/rules.d/00-test.rules; sleep 2
         python3 /root/type-password.py; python3 /root/type-password.py"
+
+    expect "the last ten logs are kept" "
+        for _ in {1..12}; do PKEXEC_UID=1000 /usr/libexec/pixodrome/pixodrome-helper group; done
+        [[ \$(find /var/log/pixodrome -type f | wc -l) == 10 ]]"
+    expect "nothing starts if the directory of the logs leads elsewhere" "
+        mv /var/log/pixodrome /root/logs; ln -s /root/logs /var/log/pixodrome
+        PKEXEC_UID=1000 /usr/libexec/pixodrome/pixodrome-helper group | grep -x '{.*log-not-writable.*}'
+        [[ \$(find /root/logs -type f | wc -l) == 10 ]]
+        rm /var/log/pixodrome; mv /root/logs /var/log/pixodrome"
+    expect "the package removes its logs, but not the copies of alice" "
+        dnf remove -y pixodrome
+        ! test -e /var/log/pixodrome; ls /home/alice/.local/state/pixodrome/*.log"
     podman rm --force --time 0 "$container" > /dev/null
 }
 

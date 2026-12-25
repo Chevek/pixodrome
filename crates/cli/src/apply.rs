@@ -2,10 +2,11 @@
 //! report.
 
 use std::io::{self, Write};
+use std::path::Path;
 
-use pixodrome_application::session::{self, Ending};
-use pixodrome_application::{Event, FailureReason, Outcome, RefusalReason, Report};
-use pixodrome_engine::Plan;
+use pixodrome_application::session::{self, Ending, LogCopy};
+use pixodrome_application::{Event, FailureReason, LOGS, Outcome, RefusalReason, Report};
+use pixodrome_engine::{Machine, Plan};
 
 use crate::text::undetermined_reason;
 use crate::{Exit, Session};
@@ -13,6 +14,7 @@ use crate::{Exit, Session};
 pub fn confirm_and_apply(
     plan: &Plan,
     confirmed: bool,
+    machine: &dyn Machine,
     session: Session,
     output: &mut dyn Write,
     errors: &mut dyn Write,
@@ -33,12 +35,22 @@ pub fn confirm_and_apply(
             return Ok(Exit::NothingApplied);
         }
     }
+    // Told before the password, which can still be refused.
+    let copy = LogCopy::create(machine);
+    let copy_path = copy.as_ref().ok().map(|copy| copy.path().to_owned());
+    if let Err(error) = &copy {
+        writeln!(
+            errors,
+            "Your copy of the log cannot be written: {error}. Only an administrator will be able \
+             to read the log."
+        )?;
+    }
     writeln!(output)?;
     output.flush()?;
 
     // Once started, the application goes on even if nobody reads the output.
     let mut written = Ok(());
-    let ending = session::apply(session.helper, &ids, &mut |event| {
+    let ending = session::apply(session.helper, &ids, copy.ok(), &mut |event| {
         if written.is_ok() {
             written = write_progress(output, plan, event).and_then(|()| output.flush());
         }
@@ -55,7 +67,23 @@ pub fn confirm_and_apply(
         Ending::Finished(report) => write_report(output, plan, report),
         other => writeln!(errors, "{}", no_report(other)),
     });
+    if matches!(ending, Ending::Finished(_) | Ending::Interrupted) {
+        let _ = write_logs(output, copy_path.as_deref());
+    }
     Ok(exit)
+}
+
+/// Where to find what was run. A log says more than the report: it helps to
+/// understand a failure, or to ask for help.
+fn write_logs(output: &mut dyn Write, copy: Option<&Path>) -> io::Result<()> {
+    writeln!(output)?;
+    if let Some(path) = copy {
+        writeln!(output, "Log of this application: {}", path.display())?;
+    }
+    writeln!(
+        output,
+        "Log with the commands, for an administrator: the last file of {LOGS}"
+    )
 }
 
 fn counted(count: usize) -> String {
@@ -97,6 +125,15 @@ fn write_progress(output: &mut dyn Write, plan: &Plan, event: &Event) -> io::Res
         Event::StepFinished { outcome, .. } => {
             writeln!(output, "   Result: {}\n", self::outcome(plan, outcome))
         }
+        Event::MokCode { code } => writeln!(
+            output,
+            "   Write down this code for the blue screen of the next restart: {}",
+            code.reveal()
+        ),
+        Event::LogIncomplete => writeln!(
+            output,
+            "   A log of this application cannot be written any more: it will be incomplete."
+        ),
         // The report and the refusal come after, whole.
         Event::Started { .. } | Event::Refused { .. } | Event::Report(_) | Event::Unknown => Ok(()),
     }
@@ -202,6 +239,9 @@ fn refusal(reason: &RefusalReason) -> String {
             "the installed catalogue cannot be read or is invalid".into()
         }
         RefusalReason::EmptyList => "it is empty".into(),
+        RefusalReason::LogNotWritable => {
+            format!("its log cannot be written in {LOGS}, is the disk full?")
+        }
         RefusalReason::Unknown { id } => {
             format!("the installed catalogue has no commands for {id}")
         }

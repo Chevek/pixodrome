@@ -96,8 +96,15 @@ Vérifié le 25/12/2026 dans des conteneurs Fedora 44 et 45 (`tests/containers/a
 - dans un terminal, `pkexec` demande lui-même le mot de passe : une fois par application, et de nouveau à la suivante ;
 - un échec fait sauter ce qui en dépend et rien d'autre, le bilan reprend les derniers messages de la commande, et le code de sortie le dit ;
 - relancé, `apply` ne reprend que ce qui reste à faire, et ce que seul root peut vérifier ;
-- lancé par root, ou avec autre chose qu'un identifiant, l'assistant refuse sans rien exécuter.
+- lancé par root, ou avec autre chose qu'un identifiant, l'assistant refuse sans rien exécuter ;
+- le journal de `/var/log/pixodrome/` a les commandes, leur sortie, les durées et le bilan ; root seul peut le lire, et sa copie n'est lisible que par l'utilisateur ;
+- l'assistant tué en pleine commande laisse les deux, jusqu'à la dernière ligne ;
+- dix journaux restent après plus de douze applications ;
+- si `/var/log/pixodrome` est un lien symbolique, la liste est refusée ;
+- le retrait du RPM supprime les journaux, pas les copies de l'utilisateur.
 
 `setpriv` vient du paquet `util-linux`, absent des images de base : le RPM l'exige.
+
+Un disque plein pour les journaux est simulé seulement.
 
 Non essayé : la fenêtre de mot de passe de GNOME et de KDE, SELinux, une vraie session, et toute commande du vrai catalogue par `apply`.

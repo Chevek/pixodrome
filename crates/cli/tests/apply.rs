@@ -4,6 +4,7 @@
 #[path = "../../application/tests/fake_computer/mod.rs"]
 mod fake_computer;
 
+use std::fs;
 use std::io;
 
 use fake_computer::fake_machine::FakeMachine;
@@ -119,6 +120,7 @@ fn apply(computer: &FakeComputer, options: &[&str], answer: &str) -> (Exit, Stri
         .map(|a| a.to_string())
         .collect();
     let (mut output, mut errors) = (Vec::new(), Vec::new());
+    let earlier = computer.copies();
     let session = Session {
         terminal: None,
         input: &mut answer.as_bytes(),
@@ -132,7 +134,24 @@ fn apply(computer: &FakeComputer, options: &[&str], answer: &str) -> (Exit, Stri
         &mut errors,
     );
     let text = |bytes| String::from_utf8(bytes).unwrap();
-    (exit.unwrap(), text(output), text(errors))
+    let mut output = text(output);
+    // An application that has started ends by saying where its logs are: checked
+    // here, for the other tests to compare the rest.
+    if let Some(at) = output.find("\nLog of this application: ") {
+        let (path, root) = output[at..].trim_start().split_once('\n').unwrap();
+        let path = path.strip_prefix("Log of this application: ").unwrap();
+        assert_eq!(
+            computer.copies().last(),
+            fs::read_to_string(path).ok().as_ref()
+        );
+        let expected = "Log with the commands, for an administrator: the last file of \
+            /var/log/pixodrome\n";
+        assert_eq!(root, expected);
+        output.truncate(at);
+    } else {
+        assert_eq!(computer.copies(), earlier);
+    }
+    (exit.unwrap(), output, text(errors))
 }
 
 const QUESTION: &str = "\nApply 3 changes to this machine? [y/N] ";
@@ -367,4 +386,24 @@ fn goes_on_when_nobody_reads_the_output_any_more() {
     );
     assert_eq!(exit.unwrap(), Exit::Incomplete);
     assert_eq!(computer.executed().len(), 3);
+}
+
+#[test]
+fn a_log_that_cannot_be_written_is_told_before_the_start() {
+    let mut without_copy = computer();
+    without_copy.machine = std::mem::take(&mut without_copy.machine)
+        .env("XDG_STATE_HOME", None)
+        .env("HOME", Some("/proc/nowhere"));
+    // Nothing is lost for an administrator: the application goes on.
+    let (exit, output, errors) = apply(&without_copy, &["--yes"], "");
+    assert_eq!(exit, Exit::Success);
+    assert!(errors.contains("Your copy of the log cannot be written"));
+    assert!(output.contains("the last file of /var/log/pixodrome"));
+
+    let without_log = computer().without_root_log();
+    let (exit, _, errors) = apply(&without_log, &["--yes"], "");
+    assert_eq!(exit, Exit::NothingApplied);
+    assert!(errors.contains("its log cannot be written in /var/log/pixodrome"));
+    assert!(errors.contains("Nothing was changed."));
+    assert_eq!(without_log.executed(), [""; 0]);
 }
