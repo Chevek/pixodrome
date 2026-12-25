@@ -85,3 +85,18 @@ Vérifié le 25/12/2026 dans des conteneurs Fedora 44 et 45 (`tests/containers/p
 - son retrait ne laisse aucun de ses fichiers.
 
 Le bureau était simulé par `XDG_CURRENT_DESKTOP`. Non essayé : l'installation sur un vrai système, la mise à jour d'une version du paquet à la suivante. Le paquet n'est pas signé : DNF avertit qu'il n'a pas vérifié sa signature.
+
+## Application d'un plan
+
+Vérifié le 25/12/2026 dans des conteneurs Fedora 44 et 45 (`tests/containers/apply.sh`), avec le RPM installé, le vrai assistant, le vrai `pkexec` de polkit 127 et un petit catalogue sans danger mis à la place de l'installé :
+
+- `apply` ne lance rien sans réponse, ni sans authentification, même avec `--yes` ;
+- les commandes s'exécutent en root, sans rien de l'environnement de l'utilisateur sauf son nom, et DNF installe un paquet ;
+- les vérifications ont les droits de l'utilisateur, sauf celles qui demandent root ;
+- dans un terminal, `pkexec` demande lui-même le mot de passe : une fois par application, et de nouveau à la suivante ;
+- un échec arrête la suite, et le code de sortie le dit ;
+- lancé par root, ou avec autre chose qu'un identifiant, l'assistant refuse sans rien exécuter.
+
+`setpriv` vient du paquet `util-linux`, absent des images de base : le RPM l'exige.
+
+Non essayé : la fenêtre de mot de passe de GNOME et de KDE, SELinux, une vraie session, et toute commande du vrai catalogue par `apply`.

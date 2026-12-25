@@ -6,7 +6,25 @@ mod fake_machine;
 use std::io::ErrorKind;
 
 use fake_machine::{FakeMachine, unknown_mok};
-use pixodrome_cli::{Exit, Terminal, run};
+use pixodrome_application::session::Helper;
+use pixodrome_cli::{Exit, Session, Terminal, run};
+
+/// `plan` and `script` never start the root helper.
+struct NoHelper;
+
+impl Helper for NoHelper {
+    fn run(&self, _: &[String], _: &mut dyn FnMut(&str)) -> std::io::Result<Option<i32>> {
+        panic!("the root helper must not start");
+    }
+}
+
+fn session(terminal: Option<Terminal>, input: &mut std::io::Empty) -> Session<'_> {
+    Session {
+        terminal,
+        input,
+        helper: &NoHelper,
+    }
+}
 
 const INSTALLED: &str = "/usr/share/pixodrome/modifications.toml";
 const REAL_CATALOGUE: &str = include_str!("../../../modifications.toml");
@@ -24,7 +42,14 @@ fn command_in(
 ) -> (Exit, String, String) {
     let arguments: Vec<_> = arguments.iter().map(|a| a.to_string()).collect();
     let (mut output, mut errors) = (Vec::new(), Vec::new());
-    let exit = run(&arguments, machine, terminal, &mut output, &mut errors).unwrap();
+    let exit = run(
+        &arguments,
+        machine,
+        session(terminal, &mut std::io::empty()),
+        &mut output,
+        &mut errors,
+    )
+    .unwrap();
     let text = |bytes| String::from_utf8(bytes).unwrap();
     (exit, text(output), text(errors))
 }
@@ -800,7 +825,9 @@ The catalogue /usr/share/pixodrome/modifications.toml is invalid: 2 errors
 fn explains_its_usage() {
     for arguments in [
         &[][..],
-        &["apply"],
+        &["wrong"],
+        &["apply", "--json"],
+        &["plan", "--yes"],
         &["plan", "--wrong"],
         &["plan", "--catalogue"],
         &["plan", "--add"],
@@ -823,8 +850,11 @@ fn exit_codes_are_stable() {
         Exit::UnsupportedMachine,
         Exit::IncompatibleChoices,
         Exit::InvalidCatalogue,
+        Exit::UnreadableScript,
+        Exit::NothingApplied,
+        Exit::Incomplete,
     ];
-    assert_eq!(codes.map(|exit| exit as u8), [0, 2, 3, 4, 5]);
+    assert_eq!(codes.map(|exit| exit as u8), [0, 2, 3, 4, 5, 6, 7, 8]);
 }
 
 #[test]

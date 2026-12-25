@@ -7,8 +7,26 @@ mod fake_machine;
 use std::io::ErrorKind;
 
 use fake_machine::{FakeMachine, unknown_mok};
-use pixodrome_cli::{Exit, run};
+use pixodrome_application::session::Helper;
+use pixodrome_cli::{Exit, Session, Terminal, run};
 use serde_json::{Value, json};
+
+/// `plan` and `script` never start the root helper.
+struct NoHelper;
+
+impl Helper for NoHelper {
+    fn run(&self, _: &[String], _: &mut dyn FnMut(&str)) -> std::io::Result<Option<i32>> {
+        panic!("the root helper must not start");
+    }
+}
+
+fn session(terminal: Option<Terminal>, input: &mut std::io::Empty) -> Session<'_> {
+    Session {
+        terminal,
+        input,
+        helper: &NoHelper,
+    }
+}
 
 const INSTALLED: &str = "/usr/share/pixodrome/modifications.toml";
 
@@ -20,7 +38,14 @@ fn plan_json(arguments: &[&str], machine: &FakeMachine) -> (Exit, Value) {
         .map(|a| a.to_string())
         .collect();
     let (mut output, mut errors) = (Vec::new(), Vec::new());
-    let exit = run(&arguments, machine, None, &mut output, &mut errors).unwrap();
+    let exit = run(
+        &arguments,
+        machine,
+        session(None, &mut std::io::empty()),
+        &mut output,
+        &mut errors,
+    )
+    .unwrap();
     assert_eq!(String::from_utf8(errors).unwrap(), "");
     (exit, serde_json::from_slice(&output).unwrap())
 }
@@ -372,7 +397,7 @@ fn leaves_a_wrong_usage_in_text() {
     let exit = run(
         &arguments,
         &FakeMachine::default(),
-        None,
+        session(None, &mut std::io::empty()),
         &mut output,
         &mut errors,
     );
@@ -1004,7 +1029,7 @@ fn text_and_json_show_the_same_plan() {
     run(
         &["plan".to_owned()],
         &machine,
-        None,
+        session(None, &mut std::io::empty()),
         &mut text,
         &mut Vec::new(),
     )

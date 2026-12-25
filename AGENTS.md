@@ -11,6 +11,7 @@ Application qui prépare Fedora pour le jeu, le multimédia et la création de c
 - `modifications.toml` est la seule source des commandes système ; les scripts trop longs pour lui sont dans `system/`, testés par `tests/*.sh` et `shellcheck`. Vérifie chaque paquet avec `dnf repoquery` sur Fedora 44 et 45 avant de l'ajouter.
 - Commandes qui remplacent un reste : `tests/containers/leftovers.sh [44|45] [CAS]` les exécute vraiment, dans des conteneurs podman sans root (réseau nécessaire, à lancer à part). Un nouveau cas est une fonction `case_…` de ce script.
 - Contrôle des transactions DNF (ADR 0007) : `tests/containers/dnf-actions.sh [44|45]` l'essaie de même.
+- Appliquer un plan : `pixodrome-cli apply`, jamais sur cette machine. Tout ce qui modifie le système est dans `crates/application`, derrière `Executor` ; les tests le simulent avec `crates/application/tests/fake_computer`. `tests/containers/apply.sh [44|45]` l'essaie vraiment, avec le RPM, `pkexec` et un petit catalogue sans danger.
 - Paquet RPM local : `packaging/build-rpm.sh [DOSSIER]` le construit avec les versions de `Cargo.lock`, dans un conteneur Fedora 44, et le met dans `target/rpm/`. Il contient aussi les changements non validés dans git. Une image avec les outils reste sur la machine (`localhost/pixodrome-rpm-builder:44`). `tests/containers/package.sh [44|45]` le construit, l'installe et le retire dans des conteneurs. Pour ajouter un fichier au paquet : `packaging/pixodrome.spec` ; ceux de `system/` et `system/keys/` y entrent seuls.
 - Une commande n'est notée « vérifiée » dans `documentations/` qu'après exécution réelle, avec sa date et sa version de Fedora.
 
@@ -20,6 +21,7 @@ Application qui prépare Fedora pour le jeu, le multimédia et la création de c
 - Paquets, dépôts, pilotes, codecs : `documentations/fedora.md`
 - Noyau, signature, Secure Boot, anti-triche : `documentations/secure-boot-eac.md`
 - Interface ou programme qui lit le plan en JSON : `docs/plan-json.md`
+- Assistant root, application, événements en JSON : `docs/evenements-json.md`
 - Détections, vérifications (`check`), ce qui reste à essayer : `documentations/essai-moteur.md`
 - Écran ou texte de l'interface GNOME : `documentations/interface-gnome.md`
 - Écran ou texte de l'interface KDE : `documentations/interface-kde.md`

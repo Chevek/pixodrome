@@ -24,10 +24,15 @@ BuildRequires:  cargo
 BuildRequires:  gcc
 # Controls the DNF transactions (docs/adr/0007).
 Requires:       libdnf5-plugin-actions
+# Starts the root helper, with the action of the policy file.
+Requires:       /usr/bin/pkexec
+# The helper runs the checks with the rights of the user.
+Requires:       /usr/bin/setpriv
 
 %description
 Pixodrome analyses the computer, then shows the modifications that prepare Fedora
-for gaming, multimedia and content creation, with their exact commands.
+for gaming, multimedia and content creation, with their exact commands, and
+applies them.
 
 %prep
 %autosetup -n pixodrome
@@ -35,11 +40,11 @@ grep -qx 'version = "%{version}"' Cargo.toml
 
 %build
 export CARGO_HOME="$PWD/.cargo-home"
-cargo build --locked --release --package pixodrome-cli
+cargo build --locked --release --package pixodrome-cli --package pixodrome-application
 
 # The licences of the crates ask for their text to come with the program.
-cargo tree --locked --package pixodrome-cli --edges normal --prefix none --format '{p}' |
-    grep -v '^pixodrome-' | cut -d ' ' -f 1,2 | sort -u |
+cargo tree --locked --package pixodrome-cli --package pixodrome-application --edges normal --prefix none --format '{p}' |
+    grep -v -e '^pixodrome-' -e '^$' | cut -d ' ' -f 1,2 | sort -u |
     while read -r name version; do
         crate="$name-${version#v}"
         mkdir -p "dependencies/$crate"
@@ -57,9 +62,12 @@ install -D -p -m 644 -t %{buildroot}%{_datadir}/pixodrome modifications.toml
 install -D -p -m 644 -t %{buildroot}%{_datadir}/pixodrome/keys system/keys/*
 # Every script of system/, without its directories.
 find system -maxdepth 1 -type f -exec install -D -p -m 755 -t %{buildroot}%{_libexecdir}/pixodrome {} +
+install -D -p -m 755 -t %{buildroot}%{_libexecdir}/pixodrome target/release/pixodrome-helper
+install -D -p -m 644 -t %{buildroot}%{_datadir}/polkit-1/actions packaging/io.github.chevek.pixodrome.policy
 
 %files
 %license LICENSE CREDITS dependencies
 %{_bindir}/pixodrome-cli
 %{_datadir}/pixodrome/
 %{_libexecdir}/pixodrome/
+%{_datadir}/polkit-1/actions/io.github.chevek.pixodrome.policy

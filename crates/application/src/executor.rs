@@ -1,0 +1,121 @@
+use std::io::{self, BufRead, BufReader};
+use std::process::{Command, ExitStatus, Stdio};
+use std::sync::mpsc;
+use std::thread;
+use std::time::{Duration, Instant};
+
+use pixodrome_engine::{CommandOutput, System};
+
+use crate::User;
+
+/// What only root can do. Apart from [`pixodrome_engine::Machine`], which only
+/// reads: computing a plan cannot change anything.
+pub trait Executor {
+    /// Runs root commands to their end, whatever happens to the interface, and
+    /// gives each line of their output as it comes. Returns the exit code, absent
+    /// if a signal ended them.
+    fn execute(
+        &self,
+        commands: &Commands,
+        on_line: &mut dyn FnMut(&str),
+    ) -> io::Result<Option<i32>>;
+
+    /// Runs a script that only reads the system, like
+    /// [`pixodrome_engine::Machine::run`], with the rights of this user.
+    fn run_as_user(&self, user: &User, script: &str, limit: Duration) -> io::Result<CommandOutput>;
+}
+
+/// Commands of the installed catalogue, and what they are given.
+#[derive(Debug)]
+pub struct Commands<'a> {
+    /// For `bash -e`: it ends at the first error.
+    pub script: &'a str,
+    /// Whose name is in `TARGET_USER`.
+    pub user: &'a User,
+}
+
+/// The real system, changed as root.
+pub struct RootSystem;
+
+/// How long to wait for the last lines once the commands have ended. A program
+/// left in the background, as `akmods` is, may keep their output open.
+const LAST_LINES: Duration = Duration::from_secs(1);
+
+enum Message {
+    Line(String),
+    Ended(io::Result<ExitStatus>),
+}
+
+impl Executor for RootSystem {
+    fn execute(
+        &self,
+        commands: &Commands,
+        on_line: &mut dyn FnMut(&str),
+    ) -> io::Result<Option<i32>> {
+        // A single pipe keeps the errors in their place among the other lines.
+        let (reader, writer) = io::pipe()?;
+        let mut child = Command::new("/usr/bin/bash")
+            .args(["-p", "-e", "-c", commands.script])
+            .env_clear()
+            .env("PATH", "/usr/bin:/usr/sbin")
+            .env("LC_ALL", "C.UTF-8")
+            .env("HOME", "/root")
+            .env("USER", "root")
+            .env("LOGNAME", "root")
+            .env("TARGET_USER", &commands.user.name)
+            .current_dir("/")
+            .stdin(Stdio::null())
+            .stdout(writer.try_clone()?)
+            .stderr(writer)
+            .spawn()?;
+
+        let (lines, messages) = mpsc::channel();
+        let end = lines.clone();
+        // It reads to the end even when nobody listens any more: a closed pipe
+        // would kill the program left in the background.
+        thread::spawn(move || {
+            let mut reader = BufReader::new(reader);
+            let mut line = Vec::new();
+            while reader
+                .read_until(b'\n', &mut line)
+                .is_ok_and(|read| read > 0)
+            {
+                let text = String::from_utf8_lossy(&line);
+                let text = text.trim_end_matches(['\n', '\r']);
+                let _ = lines.send(Message::Line(text.to_owned()));
+                line.clear();
+            }
+        });
+        thread::spawn(move || end.send(Message::Ended(child.wait())));
+
+        let status = loop {
+            match messages.recv().map_err(io::Error::other)? {
+                Message::Line(line) => on_line(&line),
+                Message::Ended(status) => break status?,
+            }
+        };
+        let limit = Instant::now() + LAST_LINES;
+        while let Ok(Message::Line(line)) =
+            messages.recv_timeout(limit.saturating_duration_since(Instant::now()))
+        {
+            on_line(&line);
+            if Instant::now() >= limit {
+                break;
+            }
+        }
+        Ok(status.code())
+    }
+
+    fn run_as_user(&self, user: &User, script: &str, limit: Duration) -> io::Result<CommandOutput> {
+        let mut launcher = Command::new("/usr/bin/setpriv");
+        launcher
+            .arg(format!("--reuid={}", user.uid))
+            .arg(format!("--regid={}", user.gid))
+            .args(["--init-groups", "--inh-caps=-all", "--"])
+            .env("HOME", &user.home)
+            .env("USER", &user.name)
+            .env("LOGNAME", &user.name)
+            .current_dir("/");
+        System::run_through(Some(launcher), script, limit)
+    }
+}

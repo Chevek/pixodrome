@@ -1,0 +1,20 @@
+[package]
+name = "pixodrome-application"
+description = "Applies a plan: the root helper, and what the interfaces need to run it"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "pixodrome-helper"
+path = "src/main.rs"
+
+[dependencies]
+pixodrome-engine = { path = "../engine" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[lints]
+workspace = true

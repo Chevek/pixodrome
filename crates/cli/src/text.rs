@@ -11,11 +11,21 @@ use pixodrome_engine::{
     Retained, RetainedReason, SUPPORTED_FEDORA, State, UndeterminedReason, Warning,
 };
 
+/// What the user reads the plan for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Purpose {
+    /// Only to know.
+    Read,
+    /// To decide whether to apply it.
+    Apply,
+}
+
 /// Shows the commands only if it is told how to display them.
 pub fn write_plan(
     output: &mut dyn Write,
     analysis: &Analysis,
     plan: &Plan,
+    purpose: Purpose,
     commands: Option<&Display>,
 ) -> io::Result<()> {
     writeln!(
@@ -26,7 +36,12 @@ pub fn write_plan(
     )?;
     writeln!(
         output,
-        "This only shows what would be done: nothing is changed on the system."
+        "{}",
+        match purpose {
+            Purpose::Read =>
+                "This only shows what would be done: nothing is changed on the system.",
+            Purpose::Apply => "Nothing is changed on the system before you confirm.",
+        }
     )?;
 
     writeln!(output, "\nDetected on this machine:")?;
@@ -56,6 +71,8 @@ pub fn write_plan(
 
     writeln!(output, "\nWould not be applied ({}):", plan.excluded.len())?;
     for excluded in &plan.excluded {
+        // The commands to read before confirming are those that would run.
+        let commands = commands.filter(|_| purpose == Purpose::Read);
         Entry::excluded(excluded, commands).write(output)?;
     }
 
@@ -64,6 +81,7 @@ pub fn write_plan(
         writeln!(output, "\nLeftovers, found or undetermined ({count}):")?;
     }
     for planned in &plan.leftovers {
+        let commands = commands.filter(|_| purpose == Purpose::Read || planned.to_run());
         write_leftover(output, planned, commands)?;
     }
 
@@ -532,7 +550,7 @@ fn state_text(state: &State) -> String {
     }
 }
 
-fn undetermined_reason(reason: &UndeterminedReason) -> String {
+pub fn undetermined_reason(reason: &UndeterminedReason) -> String {
     match reason {
         UndeterminedReason::NotChecked => "it was not checked".into(),
         UndeterminedReason::NeedsRoot => "only root can check it".into(),

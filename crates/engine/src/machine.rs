@@ -51,11 +51,32 @@ impl Machine for System {
         env::var(name).ok()
     }
 
+    fn run(&self, script: &str, limit: Duration) -> io::Result<CommandOutput> {
+        System::run_through(None, script, limit)
+    }
+}
+
+impl System {
+    /// Runs a script like [`Machine::run`], through a program that executes its
+    /// last arguments, to change user for example.
+    ///
     /// `timeout` puts the script in its own process group and kills the whole
     /// group, itself included, even if Pixodrome has been stopped meanwhile.
-    fn run(&self, script: &str, limit: Duration) -> io::Result<CommandOutput> {
+    pub fn run_through(
+        launcher: Option<Command>,
+        script: &str,
+        limit: Duration,
+    ) -> io::Result<CommandOutput> {
         const SIGKILL: i32 = 9;
-        let output = Command::new("/usr/bin/timeout")
+        const TIMEOUT: &str = "/usr/bin/timeout";
+        let mut command = match launcher {
+            Some(mut launcher) => {
+                launcher.arg(TIMEOUT);
+                launcher
+            }
+            None => Command::new(TIMEOUT),
+        };
+        let output = command
             .arg("--signal=KILL")
             .arg(limit.as_secs_f64().to_string())
             // -p: ignore the functions and the startup file of the environment.

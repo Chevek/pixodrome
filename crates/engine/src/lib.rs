@@ -14,6 +14,9 @@
 //! The first and the third read the machine through [`Machine`]: [`System`] is
 //! the real one.
 
+/// The catalogue that the package installs, which only root can change.
+pub const INSTALLED_CATALOGUE: &str = "/usr/share/pixodrome/modifications.toml";
+
 mod analysis;
 mod catalogue;
 mod detections;
@@ -34,4 +37,4 @@ pub use plan::{
     ChoiceError, Choices, Excluded, ExcludedReason, LeftInPlaceReason, LeftoverOutcome, Plan,
     PlannedLeftover, Retained, RetainedReason, Warning, compute_plan,
 };
-pub use states::{State, UndeterminedReason};
+pub use states::{RunCheck, State, UndeterminedReason};
