@@ -7,11 +7,11 @@ mod fake_machine;
 use std::io::ErrorKind;
 
 use fake_machine::{FakeMachine, unknown_mok};
-use pixodrome_application::session::Helper;
+use pixodrome_application::session::{Helper, Restart, Restarter};
 use pixodrome_cli::{Exit, Session, Terminal, run};
 use serde_json::{Value, json};
 
-/// `plan` and `script` never start the root helper.
+/// `plan` and `script` never start the root helper, and never restart.
 struct NoHelper;
 
 impl Helper for NoHelper {
@@ -20,11 +20,18 @@ impl Helper for NoHelper {
     }
 }
 
+impl Restarter for NoHelper {
+    fn restart(&self, _: Restart) -> std::io::Result<()> {
+        panic!("the computer must not restart");
+    }
+}
+
 fn session(terminal: Option<Terminal>, input: &mut std::io::Empty) -> Session<'_> {
     Session {
         terminal,
         input,
         helper: &NoHelper,
+        restarter: &NoHelper,
     }
 }
 
@@ -78,6 +85,7 @@ check = "check phone"
 summary = ""
 commands = "dnf install -y gsconnect"
 user_commands = "gnome-extensions enable gsconnect"
+takes_effect = "new-session"
 
 [[modification]]
 id = "snapshots"
@@ -147,6 +155,7 @@ fn gives_the_whole_plan() {
                     "summary": "Creates a key.",
                     "commands": "sbctl create-keys",
                     "user_commands": null,
+                    "takes_effect": null,
                     "reason": { "code": "essential" },
                     "state": { "code": "done" },
                     "to_run": false,
@@ -169,6 +178,7 @@ fn gives_the_whole_plan() {
                     "summary": "",
                     "commands": "dnf install -y gsconnect",
                     "user_commands": "gnome-extensions enable gsconnect",
+                    "takes_effect": "new-session",
                     "reason": { "code": "made-for-desktop", "desktop": "gnome" },
                     "state": { "code": "to-do" },
                     "to_run": true,
@@ -193,6 +203,7 @@ fn gives_the_whole_plan() {
                     "summary": "",
                     "commands": "dnf install -y btrfs-assistant",
                     "user_commands": null,
+                    "takes_effect": null,
                     "reason": {
                         "code": "undetermined",
                         "detections": ["btrfs", "cpu-x86-64-v3"],
@@ -317,7 +328,7 @@ fn gives_all_the_errors_of_the_catalogue() {
 format = 2
 modification = [
     { id = "low", mode = "auto", title = "", windows = "", summary = "", commands = "", requires = ["high"], conflicts = ["high"] },
-    { id = "high", mode = "optional", title = "", windows = "", summary = "", commands = "", requires = ["none"], typo = 1 },
+    { id = "high", mode = "optional", title = "", windows = "", summary = "", commands = "", requires = ["none"], typo = 1, check_pending = "" },
     { id = "high", mode = "wrong", windows = "", summary = "", commands = "", default = true, default_when = [] },
     { id = "last", mode = "auto", title = "", windows = "", summary = "", commands = "", default = true, ruled_out_unless = "base" },
     { id = "base", mode = "essential", title = "", windows = "", summary = "", commands = "", requires = ["last"], prefers = ["last"] },
@@ -353,6 +364,7 @@ leftover = [
                 { "modification": null, "code": "unknown-format", "found": 2 },
                 { "modification": "high", "code": "missing-default" },
                 { "modification": "high", "code": "unknown-field", "field": "typo" },
+                { "modification": "high", "code": "check-pending-without-restart" },
                 { "modification": "high", "code": "default-when-without-choice" },
                 { "modification": "high", "code": "invalid-value", "field": "mode" },
                 { "modification": "high", "code": "missing-field", "field": "title" },

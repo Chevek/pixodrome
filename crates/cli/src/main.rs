@@ -1,7 +1,7 @@
 use std::io::{self, BufWriter, ErrorKind, IsTerminal, Write};
 use std::process::ExitCode;
 
-use pixodrome_application::session::Pkexec;
+use pixodrome_application::session::{Pkexec, Systemd};
 use pixodrome_cli::{Exit, Session, Terminal, run};
 use pixodrome_engine::System;
 use rustix::termios::tcgetwinsize;
@@ -16,6 +16,7 @@ fn main() -> ExitCode {
         terminal: terminal(),
         input: &mut io::stdin().lock(),
         helper: &Pkexec,
+        restarter: &Systemd,
     };
     let result = run(&arguments, &System, session, &mut output, &mut io::stderr());
     if arguments.first().is_some_and(|command| command == "apply") {

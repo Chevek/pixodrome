@@ -1,6 +1,8 @@
 use pixodrome_engine::UndeterminedReason;
 use serde::{Deserialize, Serialize};
 
+use crate::DriverBuild;
+
 /// To increase when an interface that reads the events would no longer
 /// understand them. A new event, code or field does not increase it.
 pub const FORMAT: u32 = 1;
@@ -35,6 +37,9 @@ pub enum Event {
         id: String,
         outcome: Outcome,
     },
+    /// Every step has ended, but a driver is still being built in the background:
+    /// the report comes after it.
+    WaitingForBuild,
     /// Always the last one.
     Report(Report),
     /// An event of a newer helper: to ignore.
@@ -59,16 +64,24 @@ pub enum RefusalReason {
 }
 
 /// What the application did of each step, in the order of the list.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
 pub struct Report {
     pub steps: Vec<StepReport>,
+    /// Absent if no driver was being built, or if all went well.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub driver_build: Option<DriverBuild>,
 }
 
 impl Report {
-    /// Whether every step is confirmed.
+    /// Whether every step is confirmed, even if it waits for the restart.
     pub fn is_complete(&self) -> bool {
         let mut steps = self.steps.iter();
-        steps.all(|step| step.outcome == Outcome::Applied)
+        steps.all(|step| {
+            matches!(
+                step.outcome,
+                Outcome::Applied | Outcome::AlreadyDone | Outcome::AwaitingRestart
+            )
+        })
     }
 }
 
@@ -84,6 +97,13 @@ pub struct StepReport {
 pub enum Outcome {
     /// Its commands succeeded and its check confirms it, if it has one.
     Applied,
+    /// Only root could know it: its check says that it was done before, and its
+    /// commands did not run.
+    AlreadyDone,
+    /// Its commands succeeded, and what they asked for is recorded. It is not
+    /// applied yet: that happens at the restart, where the user may have to
+    /// confirm it.
+    AwaitingRestart,
     /// Its commands succeeded, but its check gave no answer.
     Unconfirmed {
         reason: UndeterminedReason,

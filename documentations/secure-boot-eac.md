@@ -152,6 +152,8 @@ Vérifié le 25/12/2026 en machine virtuelle (OVMF `edk2-ovmf` 20261117-3, Secur
 
 Non essayés : vrai firmware et vrai clavier, échec d'écriture des variables du firmware (mémoire pleine), Secure Boot désactivé.
 
+**Avant le redémarrage, aucune vérification ne peut dire « enrôlée ».** Le champ `check_pending` du catalogue lit donc la demande après les commandes : texte « already in the enrollment request » de `--test-key`, ou empreinte SHA-1 du certificat dans `--list-delete`. Le bilan dit alors « demandée », jamais « appliquée », et un `mokutil` qui réussit sans rien enregistrer est un échec. Essayé le 25/12/2026 avec un faux `mokutil` seulement, qui reprend les textes relevés en machine virtuelle.
+
 ### Passer à « Protected Games » avec une clé MOK inconnue
 
 Choisir ce pilote entraîne `akmods-key-removal`, après lui (voir l'ADR 0006). Sa commande :

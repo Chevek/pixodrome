@@ -11,8 +11,9 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use fake_machine::FakeMachine;
-use pixodrome_application::session::Helper;
-use pixodrome_application::{Commands, Executor, User, helper};
+use pixodrome_application::background::{BUILD_FAILED, BUILDING, BUILDING_ENDS};
+use pixodrome_application::session::{Helper, Restart, Restarter};
+use pixodrome_application::{CHECK_UPDATES, Commands, Executor, User, helper};
 use pixodrome_engine::{CommandOutput, Machine};
 
 /// How `pkexec` answers.
@@ -32,6 +33,8 @@ pub struct FakeComputer {
     authorisation: Authorisation,
     /// The helper is killed after this many lines.
     killed_after: Option<usize>,
+    restarts: Mutex<Vec<Restart>>,
+    refuses_to_restart: bool,
 }
 
 /// What root commands do when they run.
@@ -84,18 +87,26 @@ impl Execution {
 
 #[allow(dead_code)]
 impl FakeComputer {
-    /// This machine, where alice asks for the application.
+    /// This machine, where alice asks for the application. No system update waits,
+    /// and no driver is being built.
     pub fn new(machine: FakeMachine) -> Self {
         Self {
-            machine: machine.env("PKEXEC_UID", Some("1000")).printing_command(
-                "getent passwd 1000",
-                "alice:x:1000:1001:Alice:/home/alice:/bin/bash\n",
-            ),
+            machine: machine
+                .env("PKEXEC_UID", Some("1000"))
+                .printing_command(
+                    "getent passwd 1000",
+                    "alice:x:1000:1001:Alice:/home/alice:/bin/bash\n",
+                )
+                .command(CHECK_UPDATES, 0, "")
+                .command(BUILDING, 1, "")
+                .command(BUILD_FAILED, 1, ""),
             executions: HashMap::new(),
             executed: Mutex::default(),
             checked_as_root: HashSet::new(),
             authorisation: Authorisation::Given,
             killed_after: None,
+            restarts: Mutex::default(),
+            refuses_to_restart: false,
         }
     }
 
@@ -109,6 +120,40 @@ impl FakeComputer {
     pub fn checked_as_root(mut self, check: &str) -> Self {
         self.checked_as_root.insert(check.trim().into());
         self
+    }
+
+    /// The search for system updates ends with this code of `dnf`.
+    pub fn checking_updates(self, code: i32) -> Self {
+        self.machine.change_command(CHECK_UPDATES, code, "");
+        self
+    }
+
+    /// A driver is still being built once the commands have ended.
+    pub fn building_a_driver(mut self, end: Build) -> Self {
+        self.machine = self.machine.command(BUILDING, 0, "");
+        self.machine = match end {
+            Build::Succeeds => self.machine.command(BUILDING_ENDS, 0, ""),
+            Build::Fails => {
+                let machine = self.machine.command(BUILDING_ENDS, 0, "");
+                machine.command(BUILD_FAILED, 0, "")
+            }
+            Build::NeverEnds => {
+                let error = io::ErrorKind::TimedOut;
+                self.machine.failing_command(BUILDING_ENDS, error)
+            }
+        };
+        self
+    }
+
+    /// As when an application asks not to be interrupted.
+    pub fn refusing_to_restart(mut self) -> Self {
+        self.refuses_to_restart = true;
+        self
+    }
+
+    /// The restarts that were asked for, in order.
+    pub fn restarts(&self) -> Vec<Restart> {
+        self.restarts.lock().unwrap().clone()
     }
 
     /// `pkexec` ends with this code, without starting the helper.
@@ -160,6 +205,24 @@ impl Executor for FakeComputer {
             "only root can run {script}"
         );
         self.machine.run(script, limit)
+    }
+}
+
+/// How the build of a driver in the background ends.
+#[allow(dead_code)]
+pub enum Build {
+    Succeeds,
+    Fails,
+    NeverEnds,
+}
+
+impl Restarter for FakeComputer {
+    fn restart(&self, restart: Restart) -> io::Result<()> {
+        self.restarts.lock().unwrap().push(restart);
+        if self.refuses_to_restart {
+            return Err(io::Error::other("inhibited"));
+        }
+        Ok(())
     }
 }
 

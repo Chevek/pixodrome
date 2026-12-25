@@ -1,8 +1,9 @@
-use pixodrome_engine::{Machine, State};
+use pixodrome_engine::{Machine, RunCheck, State};
 
 use crate::rules::outcome_without_running;
 use crate::{
     Commands, Event, Executor, FORMAT, FailureReason, Outcome, Report, Step, StepReport, User,
+    background,
 };
 
 /// Runs the commands of each step in this order, checks each one, and tells the
@@ -36,7 +37,12 @@ pub fn apply(
         });
         reports.push(StepReport { id, outcome });
     }
-    let report = Report { steps: reports };
+    // Even after a failure: the interface may propose to restart.
+    let driver_build = background::wait(machine, &mut || listener(&Event::WaitingForBuild));
+    let report = Report {
+        steps: reports,
+        driver_build,
+    };
     listener(&Event::Report(report.clone()));
     report
 }
@@ -48,6 +54,9 @@ fn run(
     executor: &dyn Executor,
     listener: &mut dyn FnMut(&Event),
 ) -> Outcome {
+    if is_already_done(step, machine) {
+        return Outcome::AlreadyDone;
+    }
     let failed = |reason| Outcome::Failed { reason };
     let commands = Commands {
         script: step.commands(),
@@ -66,6 +75,16 @@ fn run(
     }
 }
 
+/// Whether a modification that only root can check was done before. The plan
+/// already knows the others.
+fn is_already_done(step: &Step, machine: &dyn Machine) -> bool {
+    let Step::Modification(modification) = step else {
+        return false;
+    };
+    let as_root = |script: &str, limit| machine.run(script, limit);
+    modification.check_needs_root && modification.verify(&as_root) == Some(State::Done)
+}
+
 /// What the check of the step says once its commands have succeeded. An available
 /// update counts as to do: the commands had to bring it.
 fn verify(step: &Step, user: &User, machine: &dyn Machine, executor: &dyn Executor) -> Outcome {
@@ -78,12 +97,21 @@ fn verify(step: &Step, user: &User, machine: &dyn Machine, executor: &dyn Execut
             return Outcome::SessionPending;
         }
         Step::Modification(modification) => {
-            let state = if modification.check_needs_root {
-                modification.verify(&as_root)
+            let run: &RunCheck = if modification.check_needs_root {
+                &as_root
             } else {
-                modification.verify(&as_user)
+                &as_user
             };
-            (state.unwrap_or(State::Done), State::Done)
+            let pending = modification.verify_pending(run);
+            if pending == Some(State::Done) {
+                return Outcome::AwaitingRestart;
+            }
+            let state = match (modification.verify(run), pending) {
+                // The check cannot tell a lost request from one that waits.
+                (None | Some(State::ToDo), Some(pending)) => pending,
+                (state, _) => state.unwrap_or(State::Done),
+            };
+            (state, State::Done)
         }
         // Its check succeeds as long as it is there.
         Step::Leftover(leftover, _) => (leftover.verify(&as_user), State::ToDo),

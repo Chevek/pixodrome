@@ -627,3 +627,26 @@ fn what_lifts_an_exclusion_ends_a_detection_of_it_and_only_comes_with_it() {
         [of("signed", Rule::UnknownReference { field, id })]
     );
 }
+
+#[test]
+fn an_effect_waits_for_a_restart_or_a_new_session() {
+    let loaded = |fields: &str| violations(&catalogue(&[("key", "auto", fields)]));
+    assert_eq!(loaded("takes_effect = \"new-session\""), []);
+    let pending = "check_pending = \"\"";
+    assert_eq!(
+        loaded(&format!("takes_effect = \"restart\"\n{pending}")),
+        []
+    );
+    for effect in ["", "takes_effect = \"new-session\"\n"] {
+        assert_eq!(
+            loaded(&format!("{effect}{pending}")),
+            [of("key", Rule::CheckPendingWithoutRestart)]
+        );
+    }
+    let source = catalogue(&[("key", "auto", "takes_effect = \"later\"")]);
+    assert_eq!(
+        load_catalogue(&source).unwrap_err().to_string(),
+        "1 error\n- key: invalid `takes_effect`: unknown variant `later`, expected `restart` or \
+         `new-session`"
+    );
+}
