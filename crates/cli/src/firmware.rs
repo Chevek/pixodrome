@@ -6,6 +6,9 @@ use std::io::{self, Write};
 
 use pixodrome_engine::Brand;
 
+use crate::apply::write_numbered;
+use crate::style::{Style, Styles};
+
 /// What the firmware menus of a brand call the way to the Setup Mode.
 struct Path {
     /// From the first screen to the choice that erases the PK.
@@ -18,6 +21,7 @@ struct Path {
 /// for it, with `dependents`.
 pub fn write_setup_mode_steps(
     output: &mut dyn Write,
+    styles: Styles,
     key: &str,
     dependents: &[String],
     brand: Option<Brand>,
@@ -28,12 +32,17 @@ pub fn write_setup_mode_steps(
     };
     writeln!(
         output,
-        "\nRemaining step: {key} is set aside{with}. Its key can only be enrolled while the \
+        "\n{}: {key} is set aside{with}. Its key can only be enrolled while the \
          firmware is in Setup Mode. The firmware enters it when its platform key, called PK, is \
          erased, often from a menu called \"Custom Mode\". Custom Mode alone is not Setup Mode.\n\n\
-         Take a photo of the steps below, or write them down: you will not see them in the \
+         {}: you will not see them in the \
          firmware settings. Have your BitLocker and LUKS recovery keys at hand too: Windows or an \
-         encrypted disk may ask for them.\n"
+         encrypted disk may ask for them.\n",
+        styles.paint(Style::Action, "Remaining step"),
+        styles.paint(
+            Style::Action,
+            "Take a photo of the steps below, or write them down"
+        )
     )?;
     let path = path(brand);
     let first = "Restart into the firmware settings, also called BIOS: answer the question below, \
@@ -53,10 +62,10 @@ pub fn write_setup_mode_steps(
         },
     ];
     let steps = [first].into_iter().chain(path.steps.iter().copied());
-    for (index, step) in steps.chain(last).enumerate() {
-        writeln!(output, "  {}. {step}", index + 1)?;
-    }
-    writeln!(output, "\nDo not choose {}.", path.avoid)?;
+    let steps: Vec<_> = steps.chain(last).map(String::from).collect();
+    write_numbered(output, styles, &steps)?;
+    let avoid = styles.paint(Style::Warning, "Do not choose");
+    writeln!(output, "\n{avoid} {}.", path.avoid)?;
     if brand.is_some() {
         writeln!(
             output,
