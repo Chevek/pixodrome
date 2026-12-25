@@ -14,6 +14,7 @@ Application qui prépare Fedora pour le jeu, le multimédia et la création de c
 - Appliquer un plan : `pixodrome-cli apply`, jamais sur cette machine. Tout ce qui modifie le système est dans `crates/application`, derrière `Executor` ; les tests le simulent avec `crates/application/tests/fake_computer`. `tests/containers/apply.sh [44|45]` l'essaie vraiment, avec le RPM, `pkexec` et un petit catalogue sans danger.
 - Extensions GNOME : `tests/containers/gnome-extensions.sh [44|45]` les active vraiment, avec GNOME Shell sans écran. Ne jamais lancer `system/pixodrome-gnome-extension` ici : il change la session.
 - Paquet RPM local : `packaging/build-rpm.sh [DOSSIER]` le construit avec les versions de `Cargo.lock`, dans un conteneur Fedora 44, et le met dans `target/rpm/`. Il contient aussi les changements non validés dans git. Une image avec les outils reste sur la machine (`localhost/pixodrome-rpm-builder:44`). `tests/containers/package.sh [44|45]` le construit, l'installe et le retire dans des conteneurs. Pour ajouter un fichier au paquet : `packaging/pixodrome.spec` ; ceux de `system/` et `system/keys/` y entrent seuls.
+- Vraies sessions : `tests/vm/machine.sh` crée des machines virtuelles Fedora 44 et 45, GNOME et KDE, sans root. Étapes et résultats : `documentations/essai-machine-virtuelle.md`.
 - Une commande n'est notée « vérifiée » dans `documentations/` qu'après exécution réelle, avec sa date et sa version de Fedora.
 
 ## Documentation, à lire selon la tâche
