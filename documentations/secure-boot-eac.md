@@ -29,7 +29,7 @@ Vérifié le 24/12/2026 sur Fedora 45 (noyau 7.3.9-300.fc45, AMD, UEFI, Secure B
 | UEFI | `/sys/firmware/efi` |
 | Secure Boot | `SecureBoot`, `SetupMode` et `MokSBStateRT` dans `/sys/firmware/efi/efivars`, avec la même règle que le noyau (`efi_get_secureboot`) |
 | Setup Mode | `SetupMode`, même dossier : 1 pour oui. Sans cette variable, non si `SecureBoot` manque aussi (firmware sans Secure Boot), sinon indéterminé |
-| Clé personnelle | `db-d719b2cb-3d3a-4596-a3bc-dad00e67656f`, même dossier : contient « Database Key », le nom que `sbctl` donne au certificat et que cherche aussi la vérification du catalogue. Vérifié le 25/12/2026 : la réponse non, sur le PC du mainteneur (Fedora 45) ; ce nom dans un certificat de `sbctl` 0.18-4, en conteneur Fedora 45. La réponse oui n'est essayée que sur machine simulée |
+| Clé personnelle | `db-d719b2cb-3d3a-4596-a3bc-dad00e67656f`, même dossier : contient le certificat de cette installation, lu dans `/var/lib/pixodrome/personal-key.pem`, et `/var/lib/sbctl/keys/db/db.key` existe. Voir « Reconnaître la clé personnelle » |
 | Clés MOK | `MokListRT`, `MokListRT1`… dans le même dossier ; la copie de `/sys/firmware/efi/mok-variables` n'est lisible que par root |
 | TPM 2.0 | `/sys/class/tpm/tpm*/tpm_version_major` |
 | IOMMU | `/sys/class/iommu`, sinon la table `DMAR` dans `/sys/firmware/acpi/tables` (son nom suffit) |
@@ -93,13 +93,28 @@ Le Setup Mode s'obtient en effaçant la clé PK, souvent dans un menu « Custom 
 
 La marque est celle de la carte mère (`board_vendor`). Si le fabricant de l'ordinateur (`sys_vendor`) est nommé et différent, il a pu changer le firmware : consigne générale. Le type de boîtier sépare fixes et portables, et « ThinkPad » se lit dans `product_version`. Noms de fabricants lus dans la base matérielle de systemd (Fedora 45) et le code du noyau ; que Framework se nomme aussi dans `board_vendor` reste à confirmer. Détection testée sur machine simulée seulement.
 
+### Reconnaître la clé personnelle
+
+`sbctl` donne le même nom, « Database Key », à toutes ses clés. Celle d'une autre installation de Linux passait donc pour la nôtre, et chaque signature échouait ensuite. `system/pixodrome-personal-key`, sans root, compare maintenant l'empreinte du certificat avec celles de `mokutil --db`, et exige que la clé privée existe. La détection `personal-key` suit les mêmes règles.
+
+- Le dossier de `sbctl` est lisible par tous, mais pas `db.key` ni `db.pem` (mode 0400) : l'existence de la clé privée se voit donc sans root. Constaté le 25/12/2026 en conteneur Fedora 45, `sbctl` 0.18-4.
+- **Machine préparée par la première version**, sans copie publique : seul le nom est comparé. La première signature publie la copie, et échoue si le firmware a une autre clé ; l'analyse suivante demande alors d'enrôler la bonne. Un seul échec, jamais répété.
+- **Clé privée absente** : `sbctl create-keys` ne recrée rien tant que son dossier existe, et réussit pourtant (constaté dans le même conteneur). Pixodrome supprime donc ce dossier avant de créer des clés.
+- Tant que la clé est à enrôler, tout ce qu'elle signe est à signer de nouveau dans la même application.
+
+Vérifié le 25/12/2026 dans des conteneurs Fedora 44 et 45 (`tests/containers/leftovers.sh`, cas `secure_boot_key` et `boot_states`) : autre clé du même nom, clé privée absente, clé recréée puis noyau CachyOS signé de nouveau. Le firmware était simulé.
+
 ### Après l'enrôlement : vérifier Secure Boot
 
 En machine virtuelle, Secure Boot se réactive seul au redémarrage. Certains vrais firmwares demandent de le faire à la main : Pixodrome le vérifie donc à l'analyse suivante, au lieu de le supposer.
 
 - **Secure Boot actif** : rien n'est demandé.
-- **Clé enrôlée, Secure Boot inactif, hors Setup Mode** : une information montre comment le réactiver et propose de redémarrer dans les réglages du firmware. Rien n'est bloqué. Elle s'affiche aussi si l'utilisateur l'a désactivé exprès, ou seulement dans shim (`mokutil --disable-validation`) ; dans ce dernier cas, il est déjà actif dans le firmware, et les étapes disent alors de ne rien changer.
-- **Un noyau CachyOS non signé, ou incompatible avec Secure Boot** : pas d'invitation, car il ne démarrerait plus. La clé enrôlée compte donc comme Secure Boot actif pour les règles du catalogue : la signature reste retenue, et le noyau CachyOS pour NVIDIA reste exclu.
+- **Clé enrôlée, Secure Boot inactif, hors Setup Mode** : une information montre comment le réactiver et propose de redémarrer dans les réglages du firmware. Elle s'affiche aussi si l'utilisateur l'a désactivé exprès, ou seulement dans shim (`mokutil --disable-validation`) ; dans ce dernier cas, il est déjà actif dans le firmware, et les étapes disent alors de ne rien changer.
+- **Quelque chose que Secure Boot refuserait, et que le plan laisse ainsi** : pas d'invitation. Dès que la clé est enrôlée ou va l'être, le redémarrage normal n'est pas proposé non plus, car il peut réactiver Secure Boot tout seul. Le plan et le bilan disent quoi faire :
+  - signature refusée par l'utilisateur : l'appliquer aussi ;
+  - noyau CachyOS incompatible déjà installé, avec une carte NVIDIA : le retirer avec DNF, après avoir démarré sur le noyau Fedora s'il est en cours d'utilisation ;
+  - pilote NVIDIA compilé avec une autre clé : voir plus bas.
+- La clé enrôlée compte comme Secure Boot actif pour les règles du catalogue : la signature reste retenue, et le noyau CachyOS pour NVIDIA reste exclu.
 
 Ne pas restaurer les clés d'usine : cela effacerait la clé personnelle.
 
@@ -114,20 +129,34 @@ Ne pas restaurer les clés d'usine : cela effacerait la clé personnelle.
 
 **Aucun de ces chemins n'est essayé sur un vrai PC**, et tout ce parcours n'est testé que sur machine simulée (25/12/2026).
 
+#### Pilote NVIDIA compilé avant la clé personnelle
+
+`akmods` signe avec la clé du jour, et ne signe pas de nouveau un module déjà compilé quand la clé change. Vérifié le 25/12/2026 dans des conteneurs Fedora 44 (noyau 7.3.11-200) et 45 (noyau 7.3.11-300), avec le vrai pilote de Terra 620.85.02 et une clé de `sbctl` :
+
+- `akmods --kernels NOYAU` ne fait rien, et le module garde l'ancienne clé ;
+- `akmods --force --rebuild --kernels NOYAU` le compile et le signe avec la nouvelle, en 40 secondes environ. `dnf check` ne trouve rien à redire ;
+- `modinfo -F sig_key` donne le numéro de série du certificat, sans root.
+
+`system/pixodrome-driver-key check` compare ce numéro avec ceux de `mokutil --db` et `--list-enrolled`, pour chaque noyau installé ; `rebuild` recompile ce qui est refusé. Le plan prévient seulement, sans rien recompiler lui-même : l'utilisateur lance `rebuild` une fois le reste appliqué. Script essayé dans les mêmes conteneurs, avec un faux `mokutil`. Non essayé : le chargement du module avec Secure Boot actif, et le pilote 580.
+
 ### Dell : la clé personnelle seulement sur demande
 
-Certains ordinateurs Dell ne démarrent plus une fois leurs clés Secure Boot effacées. **Aucune page Dell n'a pu être lue en entier** (25/12/2026) : le site refuse la lecture automatique (erreur 403). Ce qui suit vient de résumés de recherche, à confirmer dans un navigateur :
+Certains ordinateurs Dell ne démarrent plus une fois leurs clés Secure Boot effacées. Le mainteneur a lu les trois pages en entier le 25/12/2026, dans un navigateur : le site refuse la lecture automatique.
 
-- [258764](https://www.dell.com/support/kbdoc/en-us/000258764/) : XPS 8950 et 8960, écran noir au démarrage et voyant « 3 jaunes, 2 blancs » si « Microsoft Corporation UEFI CA 2011 » ou toutes les clés sont effacées, et que l'écran est branché à la carte graphique. Pas de panne avec la sortie vidéo intégrée.
-- [401256](https://www.dell.com/support/kbdoc/en-us/000401256/) : portables Dell 14, 14 Plus, 16 Plus et Pro 14 Essential, Windows bloqué si toutes les clés sont effacées, puis certaines versions du BIOS installées. Liste peut-être incomplète.
-- [368610](https://www.dell.com/support/kbdoc/en-us/000368610/) : mise à jour de la base « db » depuis le BIOS, avec un avertissement général sur le risque de ne plus démarrer.
+- [258764](https://www.dell.com/support/kbdoc/en-us/000258764/) (version 4, 23/10/2026) : XPS 8950 et 8960 seulement. Écran noir au démarrage et voyant « 3 jaunes, 2 blancs » si « Microsoft Corporation UEFI CA 2011 » ou toutes les clés sont effacées, et que l'écran est branché à la carte graphique. Affichage normal avec la sortie vidéo intégrée. **Réparable** : brancher l'écran à cette sortie ; dans le BIOS, Security, mettre « Secure Boot » et « Custom Mode » sur Enabled, choisir « Reset All Keys » puis Yes, enregistrer, et rebrancher l'écran à la carte graphique.
+- [401256](https://www.dell.com/support/kbdoc/en-us/000401256/) (version 7, 08/06/2026) : Dell 14 DC14255, 14 Plus DB04255 et DB14255, 16 Plus DB16255, Pro 14 Essential PV14255 ; Inspiron 14 5425, 5435, 5445, 7425, 7435 et 7445, 15 3515, 16 5625, 5635 et 7635, et 7415 ; Vostro 15 3515, 5415 et 5515. Il faut le Custom Mode, toutes les clés effacées **et** l'installation de certaines versions du BIOS, qui rechargent la PK. Messages : « No Bootable Device » ou « Windows Boot Manager has been blocked by the current security policy ». Corrigé par un BIOS plus récent. Réparation : désactiver Secure Boot, « Expert Key Management », « Reset All Keys », puis réactiver en Deployed Mode.
+- [368610](https://www.dell.com/support/kbdoc/en-us/000368610/) (version 2, 23/05/2026) : toutes les plateformes depuis 2012, Alienware compris. Ne parle pas d'effacer les clés, mais de « Reset All Keys », qui réécrit la base « db » active depuis celle d'usine. Avertit d'un risque de ne plus démarrer, et conseille de désactiver BitLocker avant.
+
+Dans les menus Dell, PK, KEK, db et dbx sont des entrées séparées d'« Expert Key Management ». Les pages ne montrent le bouton « Delete » que pour db.
+
+**« Reset All Keys »** est donc le nom Dell du choix à éviter pour garder le Setup Mode ou la clé personnelle. C'est aussi la réparation : elle remet les clés d'usine et retire la clé personnelle. L'application la montre à qui demande la clé, juste avant le redémarrage.
 
 Pixodrome ne sait donc pas quels modèles sont sûrs. Si `sys_vendor` **ou** `board_vendor` commence par « Dell » ou « Alienware », avec Secure Boot actif, hors Setup Mode et clé pas encore enrôlée, la clé et ce qui en dépend sont écartés, sans invitation au Setup Mode. Le noyau Fedora reste.
 
-- **Alienware** : marque de Dell, incluse par prudence. Aucun résumé ne la nomme dans ces pages ; un utilisateur d'un [Alienware 15 R3](https://www.dell.com/community/Alienware/15-R3-erased-secure-boot-values-doesn-t-start/td-p/7616258) signale une panne semblable (résumé aussi).
+- **Alienware** : marque de Dell, incluse par prudence. Seule la page 368610 la nomme ; un utilisateur d'un [Alienware 15 R3](https://www.dell.com/community/Alienware/15-R3-erased-secure-boot-values-doesn-t-start/td-p/7616258) signale une panne semblable (lu dans un résumé de recherche seulement).
 - **Demander la clé** : `--add secure-boot-key` rend le parcours habituel, avec l'avertissement dans le plan et juste avant les étapes. Hors Setup Mode, elle est donc mise de côté, car ses commandes y échoueraient. Ajouter seulement le noyau CachyOS ne suffit pas.
 - **NVIDIA** : si l'utilisateur ajoute le pilote « Performance » sans la clé personnelle, c'est la clé MOK qui le signe : elle ne demande pas d'effacer de clés.
-- Le conseil d'effacer la clé PK seule, si le firmware le permet, est déduit de la page 258764 et n'est pas essayé.
+- Le conseil d'effacer la clé PK seule, si le firmware le permet, est déduit de la page 258764 : aucune page ne le décrit, et il n'est pas essayé.
 
 Testé sur machine simulée seulement (25/12/2026), jamais sur un vrai Dell.
 
@@ -269,7 +298,7 @@ Le certificat de `sbctl` et le dossier des entrées de démarrage sont réservé
 
 | Fichier | Écrit par | Sens |
 |---|---|---|
-| `personal-key.pem` | `96-pixodrome-sign.install`, et les commandes de la clé personnelle | Copie du certificat, jamais de la clé privée. `sbverify` contrôle avec elle **chaque** noyau CachyOS de `/boot` : un seul non signé, ou signé par une autre clé, et la signature est à faire |
+| `personal-key.pem` | Les commandes de la clé personnelle, avant l'enrôlement, et `96-pixodrome-sign.install` | Copie du certificat, jamais de la clé privée. `sbverify` contrôle avec elle **chaque** noyau CachyOS de `/boot` : un seul non signé, ou signé par une autre clé, et la signature est à faire |
 | `eac-boot-entry` | `97-pixodrome-eac.install` | Vide. Présent tant que l'entrée existe, retiré avec elle faute de noyau utilisable |
 
 - Une machine préparée avant ces fichiers voit les deux modifications « à faire » une fois ; les appliquer de nouveau suffit.

@@ -1033,8 +1033,8 @@ Options\", \"Clear Secure Boot Keys\" or \"Delete all Secure Boot variables\".
 this is normal.
   6. Save and exit, often with F10. Back in Fedora, run Pixodrome again: it will offer to enrol the key.
 
-Do not choose \"Restore Factory Keys\", \"Install Default Secure Boot Keys\" or \"Enroll all Factory Default \
-keys\", even if the firmware offers it: that puts the PK back and leaves Setup Mode.
+Do not choose \"Restore Factory Keys\", \"Reset All Keys\", \"Install Default Secure Boot Keys\" or \"Enroll \
+all Factory Default keys\", even if the firmware offers it: that puts the PK back and leaves Setup Mode.
 If you do not find these choices, leave without saving: nothing changes, and Fedora starts as before.
 "
     );
@@ -1062,7 +1062,18 @@ fn a_dell_is_only_guided_to_the_setup_mode_on_request() {
         before.contains("Your computer may no longer start: "),
         "{end}"
     );
-    assert!(before.contains("leave the other keys"), "{end}");
+    // The computer may not start again: this is the last time to read it.
+    for repair in [
+        "leave the other keys",
+        "\n- black screen, with a light that blinks 3 times in amber, then 2 times in white: ",
+        "to the output of the motherboard",
+        "\n- \"No Bootable Device\", or ",
+        "\"Expert Key Management\"",
+        "\"Reset All Keys\"",
+        "without your personal key",
+    ] {
+        assert!(before.contains(repair), "{repair}\n{end}");
+    }
     assert!(steps.contains(FIRMWARE_QUESTION), "{end}");
     assert_eq!(computer.restarts(), [Restart::FirmwareSettings]);
     assert!(!setup_mode_steps(|m| m).contains("may no longer start"));
@@ -1263,7 +1274,7 @@ often with F7.
   4. Save and exit, often with F10. Back in Fedora, run Pixodrome again: it checks whether Secure Boot is on.
 
 Do not restore the factory keys, even if the firmware offers it: that would erase your personal key. This choice \
-may be called \"Restore Factory Keys\", \"Install Default Secure Boot Keys\", \"Enroll all Factory Default keys\" \
+may be called \"Restore Factory Keys\", \"Reset All Keys\", \"Install Default Secure Boot Keys\", \"Enroll all Factory Default keys\" \
 or \"Restore Secure Boot to Factory Settings\".
 If you do not find these choices, or if Secure Boot is already on there, leave without saving: nothing changes, and \
 Fedora starts as before.
@@ -2087,8 +2098,10 @@ fn the_recall_of_a_restart_stands_out() {
     };
     let (output, _) = styled(uncertain, &["--yes"], "");
     let again = "\n\u{1b}[7mBefore restarting\u{1b}[0m: run this command again with the options";
-    assert_shows(&output, &[again]);
-    assert!(!output.contains("Do you still have"), "{output}");
+    // This code may not be the right one, but without any there is no way to answer.
+    let has_code = "\n\u{1b}[1mDo you still have this code? [y/N]\u{1b}[0m ";
+    assert_shows(&output, &[again, has_code]);
+    assert!(!output.contains("Restart now"), "{output}");
 
     let forgetful = || with_kernel().forgetting_restarts();
     let (output, _) = styled(forgetful, &["--yes"], "");

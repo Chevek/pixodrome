@@ -12,6 +12,7 @@ use crate::text::{SETUP_MODE_RISK, with_dependents};
 
 const OPEN_SETTINGS: &str = "Restart into the firmware settings, also called BIOS: answer the \
      question below, or later run systemctl reboot --firmware-setup.";
+const TAKE_A_PHOTO: &str = "Take a photo of the steps below, or write them down";
 const NOT_TRIED: &str = "This path comes from documentation about this brand. Pixodrome has not \
      tried it on a real computer, and the names may differ on yours.";
 
@@ -21,6 +22,9 @@ struct Path {
     steps: &'static [&'static str],
     /// What must not be chosen, and what it would do.
     avoid: &'static str,
+    /// From the first screen to the choice that turns Secure Boot on, if a source
+    /// names it.
+    secure_boot: Option<&'static [&'static str]>,
 }
 
 /// How to reach the Setup Mode, to be read just before the restart. `key` waits
@@ -43,10 +47,7 @@ pub fn write_setup_mode_steps(
          firmware settings. Have your BitLocker and LUKS recovery keys at hand too: Windows or an \
          encrypted disk may ask for them.\n",
         styles.paint(Style::Action, "Remaining step"),
-        styles.paint(
-            Style::Action,
-            "Take a photo of the steps below, or write them down"
-        )
+        styles.paint(Style::Action, TAKE_A_PHOTO)
     )?;
     if is_risky {
         writeln!(
@@ -54,8 +55,23 @@ pub fn write_setup_mode_steps(
             "{}: {SETUP_MODE_RISK}. Look for your model on the support site of Dell first. If the \
              firmware can erase the PK alone, leave the other keys: Dell describes this black \
              screen after erasing all of them, or the one called \"Microsoft Corporation UEFI CA \
-             2011\".\n",
-            styles.paint(Style::Warning, "Your computer may no longer start")
+             2011\". But Dell does not say that erasing the PK alone is safe. If Windows uses \
+             BitLocker, turn it off first, as Dell advises.\n\n\
+             {}, which restores the factory keys, so without your personal key:\n\
+             - black screen, with a light that blinks 3 times in amber, then 2 times in white: \
+             connect the monitor to the output of the motherboard, not to the graphics card. In \
+             the BIOS, open \"Security\", set \"Secure Boot\" and \"Custom Mode\" to \"Enabled\", choose \
+             \"Reset All Keys\", then \"Yes\", and save. Then connect the monitor to the graphics \
+             card again.\n\
+             - \"No Bootable Device\", or \"Windows Boot Manager has been blocked by the current \
+             security policy\": in the BIOS, turn Secure Boot off, choose \"Reset All Keys\" in \
+             \"Expert Key Management\", then turn Secure Boot on again in \"Deployed Mode\". Then \
+             update the BIOS.\n",
+            styles.paint(Style::Warning, "Your computer may no longer start"),
+            styles.paint(
+                Style::Action,
+                "If it does not start, this is the repair that Dell gives"
+            )
         )?;
     }
     let path = path(brand);
@@ -103,12 +119,9 @@ pub fn write_secure_boot_steps(
          itself. The computer works without it: do this when you like.\n\n\
          {}: you will not see them in the firmware settings.\n",
         styles.paint(Style::Action, "To turn Secure Boot back on"),
-        styles.paint(
-            Style::Action,
-            "Take a photo of the steps below, or write them down"
-        )
+        styles.paint(Style::Action, TAKE_A_PHOTO)
     )?;
-    let path = secure_boot_path(brand);
+    let path = path(brand).secure_boot;
     let last = "Save and exit, often with F10. Back in Fedora, run Pixodrome again: it checks \
                 whether Secure Boot is on.";
     let steps = [OPEN_SETTINGS].into_iter();
@@ -118,8 +131,8 @@ pub fn write_secure_boot_steps(
     writeln!(
         output,
         "\n{} the factory keys, even if the firmware offers it: that would erase your personal key. \
-         This choice may be called \"Restore Factory Keys\", \"Install Default Secure Boot Keys\", \
-         \"Enroll all Factory Default keys\" or \"Restore Secure Boot to Factory Settings\".",
+         This choice may be called \"Restore Factory Keys\", \"Reset All Keys\", \"Install Default \
+         Secure Boot Keys\", \"Enroll all Factory Default keys\" or \"Restore Secure Boot to Factory Settings\".",
         styles.paint(Style::Warning, "Do not restore")
     )?;
     if path.is_some() {
@@ -138,38 +151,6 @@ const ANY_SECURE_BOOT_PATH: &[&str] = &[
     "Turn Secure Boot on. If there is a \"Secure Boot Mode\", leave it on \"Custom\".",
 ];
 
-/// From the first screen to the choice that turns Secure Boot on, if a source gives
-/// its name for this brand.
-fn secure_boot_path(brand: Option<Brand>) -> Option<&'static [&'static str]> {
-    Some(match brand? {
-        Brand::AsusDesktop => &[
-            "Press F7 for \"Advanced Mode\", then open \"Boot\" and \"Secure Boot\".",
-            "Set \"OS Type\" to \"Windows UEFI mode\", even for Fedora: \"Other OS\" turns Secure Boot \
-             off. Leave \"Secure Boot Mode\" on \"Custom\".",
-        ],
-        Brand::AsusLaptop => &[
-            "Press F7 for the advanced settings, then open \"Security\" and \"Secure Boot\".",
-            "Set \"Secure Boot Control\" to \"Enabled\".",
-        ],
-        Brand::MsiDesktop => &[
-            "Press F7 for the advanced mode, then open \"Settings\", \"Security\" and \"Secure \
-             Boot\".",
-            "Turn \"Secure Boot\" on. Leave \"Secure Boot Mode\" on \"Custom\": \"Standard\" loads the \
-             factory keys.",
-        ],
-        Brand::Thinkpad => &[
-            "Open \"Security\", then \"Secure Boot\".",
-            "Turn \"Secure Boot\" on.",
-        ],
-        Brand::FrameworkLaptop => &[
-            "Open \"Administer Secure Boot\".",
-            "Turn \"Enforce Secure Boot\" on.",
-        ],
-        // No source names the choice.
-        Brand::GigabyteDesktop => return None,
-    })
-}
-
 fn path(brand: Option<Brand>) -> Path {
     match brand {
         Some(Brand::AsusDesktop) => Path {
@@ -180,6 +161,11 @@ fn path(brand: Option<Brand>) -> Path {
             ],
             avoid: "\"Install Default Secure Boot Keys\", even if the firmware offers it: that puts \
                     the PK back and leaves Setup Mode",
+            secure_boot: Some(&[
+                "Press F7 for \"Advanced Mode\", then open \"Boot\" and \"Secure Boot\".",
+                "Set \"OS Type\" to \"Windows UEFI mode\", even for Fedora: \"Other OS\" turns Secure \
+                 Boot off. Leave \"Secure Boot Mode\" on \"Custom\".",
+            ]),
         },
         Some(Brand::AsusLaptop) => Path {
             steps: &[
@@ -189,6 +175,10 @@ fn path(brand: Option<Brand>) -> Path {
             ],
             avoid: "\"Restore Factory Keys\", even if the firmware offers it: that puts the PK back \
                     and leaves Setup Mode",
+            secure_boot: Some(&[
+                "Press F7 for the advanced settings, then open \"Security\" and \"Secure Boot\".",
+                "Set \"Secure Boot Control\" to \"Enabled\".",
+            ]),
         },
         Some(Brand::MsiDesktop) => Path {
             steps: &[
@@ -200,6 +190,12 @@ fn path(brand: Option<Brand>) -> Path {
             ],
             avoid: "\"Enroll all Factory Default keys\", even if the firmware offers it: that puts \
                     the PK back and leaves Setup Mode",
+            secure_boot: Some(&[
+                "Press F7 for the advanced mode, then open \"Settings\", \"Security\" and \"Secure \
+                 Boot\".",
+                "Turn \"Secure Boot\" on. Leave \"Secure Boot Mode\" on \"Custom\": \"Standard\" loads \
+                 the factory keys.",
+            ]),
         },
         Some(Brand::GigabyteDesktop) => Path {
             steps: &[
@@ -210,6 +206,7 @@ fn path(brand: Option<Brand>) -> Path {
             ],
             avoid: "\"Restore Factory Keys\", even if the firmware offers it: that puts the PK back \
                     and leaves Setup Mode",
+            secure_boot: None,
         },
         Some(Brand::Thinkpad) => Path {
             steps: &[
@@ -219,6 +216,10 @@ fn path(brand: Option<Brand>) -> Path {
             avoid: "\"Clear All Secure Boot Keys\", which also erases the list of forbidden \
                     programs, nor \"Restore Factory Keys\", which puts the PK back and leaves Setup \
                     Mode",
+            secure_boot: Some(&[
+                "Open \"Security\", then \"Secure Boot\".",
+                "Turn \"Secure Boot\" on.",
+            ]),
         },
         Some(Brand::FrameworkLaptop) => Path {
             steps: &[
@@ -230,6 +231,10 @@ fn path(brand: Option<Brand>) -> Path {
             avoid: "\"Erase all Secure Boot Settings\": on several models, Fedora can then no longer \
                     read the Secure Boot settings. Nor \"Restore Secure Boot to Factory Settings\", \
                     which puts the PK back and leaves Setup Mode",
+            secure_boot: Some(&[
+                "Open \"Administer Secure Boot\".",
+                "Turn \"Enforce Secure Boot\" on.",
+            ]),
         },
         None => Path {
             steps: &[
@@ -241,9 +246,10 @@ fn path(brand: Option<Brand>) -> Path {
                  \"Delete PK\" in \"PK Options\", \"Clear Secure Boot Keys\" or \"Delete all Secure \
                  Boot variables\".",
             ],
-            avoid: "\"Restore Factory Keys\", \"Install Default Secure Boot Keys\" or \"Enroll all \
-                    Factory Default keys\", even if the firmware offers it: that puts the PK back and \
-                    leaves Setup Mode",
+            avoid: "\"Restore Factory Keys\", \"Reset All Keys\", \"Install Default Secure Boot \
+                    Keys\" or \"Enroll all Factory Default keys\", even if the firmware offers it: \
+                    that puts the PK back and leaves Setup Mode",
+            secure_boot: None,
         },
     }
 }
