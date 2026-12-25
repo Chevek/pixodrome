@@ -119,6 +119,7 @@ En machine virtuelle, Secure Boot se réactive seul au redémarrage. Certains vr
   - signature refusée par l'utilisateur : l'appliquer aussi ;
   - noyau CachyOS incompatible déjà installé, avec une carte NVIDIA : le retirer avec DNF, après avoir démarré sur le noyau Fedora s'il est en cours d'utilisation ;
   - pilote NVIDIA compilé avec une autre clé : voir plus bas.
+  - un noyau CachyOS refusé ne compte plus ici si le noyau Fedora est celui par défaut, ou va le devenir avec ce plan : l'ordinateur démarre alors sans lui.
 - La clé enrôlée compte comme Secure Boot actif pour les règles du catalogue : la signature reste retenue, et le noyau CachyOS pour NVIDIA reste exclu.
 
 Ne pas restaurer les clés d'usine : cela effacerait la clé personnelle.
