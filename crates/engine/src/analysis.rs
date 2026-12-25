@@ -2,10 +2,10 @@ use std::io::ErrorKind;
 
 use serde::{Deserialize, Serialize};
 
-use crate::detections::{Detections, detect};
+use crate::detections::{Detections, detect, detect_brand};
 use crate::states::{Presence, States, check_states};
 use crate::{
-    Answer, Catalogue, Detection, ExpectedRestart, Leftover, Machine, Modification, State,
+    Answer, Brand, Catalogue, Detection, ExpectedRestart, Leftover, Machine, Modification, State,
 };
 
 const OS_RELEASE: &str = "/etc/os-release";
@@ -21,6 +21,7 @@ pub struct Analysis {
     /// Version of Fedora.
     pub fedora: u32,
     pub desktop: Desktop,
+    brand: Option<Brand>,
     detections: Detections,
     /// By earlier applications.
     pub(crate) expected_restart: Option<ExpectedRestart>,
@@ -35,6 +36,11 @@ pub enum Desktop {
 }
 
 impl Analysis {
+    /// Whose firmware menus this computer has, if they are documented.
+    pub fn brand(&self) -> Option<Brand> {
+        self.brand
+    }
+
     pub fn detection(&self, detection: Detection) -> Answer {
         self.detections.get(detection)
     }
@@ -124,6 +130,7 @@ pub fn analyse_for(
     Ok(Analysis {
         fedora,
         desktop,
+        brand: detect_brand(machine),
         detections: detect(machine),
         expected_restart: ExpectedRestart::read(machine),
         states: States::default(),

@@ -1,0 +1,159 @@
+//! The steps to follow in the settings of the firmware, where Pixodrome is no
+//! longer there to help. The sources of each path are in
+//! `documentations/secure-boot-eac.md`.
+
+use std::io::{self, Write};
+
+use pixodrome_engine::Brand;
+
+use crate::apply::write_numbered;
+use crate::style::{Style, Styles};
+
+/// What the firmware menus of a brand call the way to the Setup Mode.
+struct Path {
+    /// From the first screen to the choice that erases the PK.
+    steps: &'static [&'static str],
+    /// What must not be chosen, and what it would do.
+    avoid: &'static str,
+}
+
+/// How to reach the Setup Mode, to be read just before the restart. `key` waits
+/// for it, with `dependents`.
+pub fn write_setup_mode_steps(
+    output: &mut dyn Write,
+    styles: Styles,
+    key: &str,
+    dependents: &[String],
+    brand: Option<Brand>,
+) -> io::Result<()> {
+    let with = match dependents {
+        [] => String::new(),
+        dependents => format!(", with what needs it: {}", dependents.join(", ")),
+    };
+    writeln!(
+        output,
+        "\n{}: {key} is set aside{with}. Its key can only be enrolled while the \
+         firmware is in Setup Mode. The firmware enters it when its platform key, called PK, is \
+         erased, often from a menu called \"Custom Mode\". Custom Mode alone is not Setup Mode.\n\n\
+         {}: you will not see them in the \
+         firmware settings. Have your BitLocker and LUKS recovery keys at hand too: Windows or an \
+         encrypted disk may ask for them.\n",
+        styles.paint(Style::Action, "Remaining step"),
+        styles.paint(
+            Style::Action,
+            "Take a photo of the steps below, or write them down"
+        )
+    )?;
+    let path = path(brand);
+    let first = "Restart into the firmware settings, also called BIOS: answer the question below, \
+                 or later run systemctl reboot --firmware-setup.";
+    let last = [
+        "Expected result: the firmware shows \"Setup Mode\" or \"Setup\", or no PK any more. \
+         Secure Boot is then off: this is normal.",
+        match brand {
+            Some(Brand::GigabyteDesktop) => {
+                "In \"Save & Exit\", choose Fedora under \"Boot Override\". Back in Fedora, run \
+                 Pixodrome again: it will offer to enrol the key."
+            }
+            _ => {
+                "Save and exit, often with F10. Back in Fedora, run Pixodrome again: it will offer \
+                 to enrol the key."
+            }
+        },
+    ];
+    let steps = [first].into_iter().chain(path.steps.iter().copied());
+    let steps: Vec<_> = steps.chain(last).map(String::from).collect();
+    write_numbered(output, styles, &steps)?;
+    let avoid = styles.paint(Style::Warning, "Do not choose");
+    writeln!(output, "\n{avoid} {}.", path.avoid)?;
+    if brand.is_some() {
+        writeln!(
+            output,
+            "This path comes from documentation about this brand. Pixodrome has not tried it on a \
+             real computer, and the names may differ on yours."
+        )?;
+    }
+    writeln!(
+        output,
+        "If you do not find these choices, leave without saving: nothing changes, and Fedora \
+         starts as before."
+    )
+}
+
+fn path(brand: Option<Brand>) -> Path {
+    match brand {
+        Some(Brand::AsusDesktop) => Path {
+            steps: &[
+                "Press F7 for \"Advanced Mode\", then open \"Boot\" and \"Secure Boot\".",
+                "Set \"Secure Boot Mode\" to \"Custom\", then open \"Key Management\".",
+                "Choose \"Clear Secure Boot Keys\", then \"Yes\".",
+            ],
+            avoid: "\"Install Default Secure Boot Keys\", even if the firmware offers it: that puts \
+                    the PK back and leaves Setup Mode",
+        },
+        Some(Brand::AsusLaptop) => Path {
+            steps: &[
+                "Press F7 for the advanced settings, then open \"Security\" and \"Secure Boot\".",
+                "Open \"Key Management\".",
+                "Choose \"Reset To Setup Mode\", then \"Yes\".",
+            ],
+            avoid: "\"Restore Factory Keys\", even if the firmware offers it: that puts the PK back \
+                    and leaves Setup Mode",
+        },
+        Some(Brand::MsiDesktop) => Path {
+            steps: &[
+                "Press F7 for the advanced mode, then open \"Settings\", \"Security\" and \
+                 \"Secure Boot\".",
+                "Set \"Secure Boot Mode\" to \"Custom\", then open \"Key Management\".",
+                "Set \"Provision Factory Default keys\" to \"Disabled\", or the keys may come back.",
+                "Choose \"Delete all Secure Boot variables\", and confirm.",
+            ],
+            avoid: "\"Enroll all Factory Default keys\", even if the firmware offers it: that puts \
+                    the PK back and leaves Setup Mode",
+        },
+        Some(Brand::GigabyteDesktop) => Path {
+            steps: &[
+                "Show the \"Advanced Mode\", then open \"Boot\" and \"Secure Boot\".",
+                "Set \"Secure Boot Mode\" to \"Custom\".",
+                "Choose \"Reset To Setup Mode\", then \"Yes\". If the firmware then asks to reset \
+                 without saving, refuse: that would undo it.",
+            ],
+            avoid: "\"Restore Factory Keys\", even if the firmware offers it: that puts the PK back \
+                    and leaves Setup Mode",
+        },
+        Some(Brand::Thinkpad) => Path {
+            steps: &[
+                "Open \"Security\", then \"Secure Boot\". Leave \"Secure Boot\" on.",
+                "Choose \"Reset to Setup Mode\", and confirm.",
+            ],
+            avoid: "\"Clear All Secure Boot Keys\", which also erases the list of forbidden \
+                    programs, nor \"Restore Factory Keys\", which puts the PK back and leaves Setup \
+                    Mode",
+        },
+        Some(Brand::FrameworkLaptop) => Path {
+            steps: &[
+                "Open \"Administer Secure Boot\".",
+                "Open \"PK Options\", choose to delete, then select each item and confirm \"Delete \
+                 this signature\".",
+                "Do the same in \"KEK Options\", then in \"DB Options\". Leave the DBX as it is.",
+            ],
+            avoid: "\"Erase all Secure Boot Settings\": on several models, Fedora can then no longer \
+                    read the Secure Boot settings. Nor \"Restore Secure Boot to Factory Settings\", \
+                    which puts the PK back and leaves Setup Mode",
+        },
+        None => Path {
+            steps: &[
+                "Open \"Secure Boot\", often in \"Security\" or \"Boot\". You may first have to show \
+                 the advanced settings, often with F7.",
+                "If there is a \"Secure Boot Mode\", set it to \"Custom\". The next choice may then be \
+                 in \"Key Management\".",
+                "Choose what erases the PK, and confirm. Its name varies: \"Reset to Setup Mode\", \
+                 \"Delete PK\" in \"PK Options\", \"Clear Secure Boot Keys\" or \"Delete all Secure \
+                 Boot variables\".",
+            ],
+            avoid: "\"Restore Factory Keys\", \"Install Default Secure Boot Keys\" or \"Enroll all \
+                    Factory Default keys\", even if the firmware offers it: that puts the PK back and \
+                    leaves Setup Mode",
+        },
+    }
+}

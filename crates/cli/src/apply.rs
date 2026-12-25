@@ -10,8 +10,9 @@ use pixodrome_application::{
     DriverBuild, Event, FailureReason, InSession, LOGS, MokRequest, MokScreen, NextSteps, Outcome,
     RefusalReason, Report, Secret, SystemUpdates, system_updates, without_application,
 };
-use pixodrome_engine::{Desktop, Machine, Objection, Plan, TakesEffect, Warning};
+use pixodrome_engine::{Brand, Desktop, Machine, Objection, Plan, TakesEffect, Warning};
 
+use crate::firmware::write_setup_mode_steps;
 use crate::style::{Style, Styles};
 use crate::text::{desktop, detection_names, not_yet, undetermined_reason, warning};
 use crate::{Exit, Session};
@@ -20,6 +21,8 @@ use crate::{Exit, Session};
 pub struct Situation<'a> {
     pub plan: &'a Plan<'a>,
     pub desktop: Desktop,
+    /// Whose firmware menus this computer has, if they are known.
+    pub brand: Option<Brand>,
     pub machine: &'a dyn Machine,
     /// Those of the standard output.
     pub styles: Styles,
@@ -40,7 +43,7 @@ pub fn confirm_and_apply(
         writeln!(output, "\n{nothing}")?;
         // A key set aside, or a restart, may be all that remains.
         let report = without_application(plan, situation.machine);
-        finish(plan, &report, None, session, output, styles)?;
+        finish(situation, &report, None, session, output)?;
         return Ok(Exit::Success);
     }
     write_updates(output, situation)?;
@@ -111,7 +114,7 @@ pub fn confirm_and_apply(
         // Last: nothing can be read after a restart.
         let _ = told.and_then(|()| match (&ending, &mok_code) {
             (Ending::Finished(report), code) => {
-                finish(plan, report, code.as_ref(), session, output, styles)
+                finish(situation, report, code.as_ref(), session, output)
             }
             (_, Some(code)) => write_uncertain_code(output, styles, code),
             _ => Ok(()),
@@ -342,21 +345,30 @@ fn write_report(
 /// The last part: what waits, what to do in the firmware, then the proposal to
 /// restart. The user must know all that a restart needs before the question.
 fn finish(
-    plan: &Plan,
+    situation: &Situation,
     report: &Report,
     mok_code: Option<&Secret>,
     session: Session,
     output: &mut dyn Write,
-    styles: Styles,
 ) -> io::Result<()> {
-    let steps = NextSteps::new(plan, report);
+    let styles = situation.styles;
+    let steps = NextSteps::new(situation.plan, report);
     let unfinished = steps.unfinished.join(", ");
     if steps.expected.is_some() {
         let waiting = steps.after_restart.join(", ");
         let expected = format!("Restart expected: it is still needed for {waiting}.");
         writeln!(output, "\n{}", styles.paint_label(Style::Action, &expected))?;
     }
-    if let Some(firmware) = steps.firmware {
+    // Only if this restart is proposed, and then as close to the question as possible.
+    let setup_mode = match steps.firmware {
+        Some(Warning::SetupModeNeeded { key, dependents })
+            if steps.restarts.contains(&Restart::FirmwareSettings) =>
+        {
+            Some((key, dependents))
+        }
+        _ => None,
+    };
+    if let (Some(firmware), None) = (steps.firmware, setup_mode) {
         let too_early = matches!(firmware, Warning::TurnSecureBootBackOn { .. })
             && (!steps.unfinished.is_empty() || report.driver_build.is_some());
         if too_early {
@@ -401,6 +413,9 @@ fn finish(
             styles.paint(Style::Action, "Log out, then in again, to use"),
             steps.new_session.join(", ")
         )?;
+    }
+    if let Some((key, dependents)) = setup_mode {
+        write_setup_mode_steps(output, styles, key, dependents, situation.brand)?;
     }
     if let Some(code) = mok_code {
         match &report.mok_screen {
@@ -518,7 +533,7 @@ fn write_mok_screen(
 }
 
 /// Steps that the user follows in this order.
-fn write_numbered(output: &mut dyn Write, styles: Styles, steps: &[String]) -> io::Result<()> {
+pub fn write_numbered(output: &mut dyn Write, styles: Styles, steps: &[String]) -> io::Result<()> {
     for (index, step) in steps.iter().enumerate() {
         let number = styles.paint(Style::Action, &format!("{}.", index + 1));
         writeln!(output, "  {number} {step}")?;
@@ -595,14 +610,29 @@ fn propose_restart(
     output: &mut dyn Write,
     styles: Styles,
 ) -> io::Result<()> {
-    let question = match restarts {
+    const NORMAL: &str = "restart normally, without opening the firmware settings";
+    const FIRMWARE: &str = "restart into the firmware settings, for what is above";
+    let (question, choices, answers) = match restarts {
         [] => return Ok(()),
-        [Restart::Normal] => "Restart now? [y/N]",
-        [Restart::FirmwareSettings] => "Restart now into the firmware settings? [y/N]",
-        _ => "Restart now? [y: restart, f: restart into the firmware settings, N: later]",
+        [Restart::Normal] => ("Restart now?", &[("y", NORMAL)][..], "y/N"),
+        [Restart::FirmwareSettings] => (
+            "Restart now into the firmware settings?",
+            &[("y", FIRMWARE)][..],
+            "y/N",
+        ),
+        _ => (
+            "Restart now?",
+            &[("y", NORMAL), ("f", FIRMWARE)][..],
+            "y/f/N",
+        ),
     };
     let question = styles.paint(Style::Question, question);
-    write!(output, "\nSave your work before restarting.\n{question} ")?;
+    writeln!(output, "\nSave your work before restarting.\n{question}")?;
+    for (answer, effect) in choices {
+        writeln!(output, "  {answer}: {effect}")?;
+    }
+    let prompt = styles.paint(Style::Question, &format!("Your answer [{answers}]:"));
+    write!(output, "  n, or Enter: do not restart now\n{prompt} ")?;
     output.flush()?;
     let restart = match read_answer(session.input)?.as_str() {
         answer if is_yes(answer) => restarts.first(),

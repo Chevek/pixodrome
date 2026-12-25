@@ -1,6 +1,7 @@
 //! What the machine is made of. Each family of detections is one function that
 //! records its answers; a detection without a recorded answer is undetermined.
 
+mod brand;
 mod firmware;
 mod gpu;
 mod gpu_ids;
@@ -15,6 +16,8 @@ use std::io::ErrorKind;
 use serde::{Deserialize, Serialize};
 
 use crate::Machine;
+
+pub use brand::Brand;
 
 /// A finding about the machine that makes a modification relevant.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
@@ -127,6 +130,11 @@ pub(crate) fn detect(machine: &dyn Machine) -> Detections {
     // Last: it needs the answers of the others.
     gpu::deduce_nvidia_with_secure_boot(&mut detections);
     detections
+}
+
+/// Apart from the detections, which only answer yes or no.
+pub(crate) fn detect_brand(machine: &dyn Machine) -> Option<Brand> {
+    brand::detect(machine)
 }
 
 /// The names in a directory, none if it does not exist, or `None` if it cannot

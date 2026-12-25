@@ -517,7 +517,8 @@ END
     apply 0 --add request --yes
     shown "- Request (request): requested, not active yet"
     shown "Waiting for a driver"
-    shown "Restart now? [y/N]"
+    shown "Restart now?"
+    shown "y: restart normally"
     expect "no restart without an answer, and the build was over before the question" \
         "test -e /built; refute test -e /tmp/restarts"
     answer=y
@@ -604,7 +605,7 @@ END
     apply 0 --yes
     shown "Nothing to apply."
     shown "Restart expected: it is still needed for request."
-    shown "Restart now? [y/N]"
+    shown "Restart now?"
     ok "the restart is proposed again when nothing is left to apply"
 
     podman cp "$work/catalogue.toml" "$container:/usr/share/pixodrome/modifications.toml"

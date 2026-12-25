@@ -45,8 +45,34 @@ impl FakeMachine {
             .unreadable_dir("/sys/class/tpm", io::ErrorKind::PermissionDenied)
             .unreadable_dir("/sys/class/iommu", io::ErrorKind::PermissionDenied)
             .unreadable_dir("/sys/firmware/acpi/tables", io::ErrorKind::PermissionDenied)
+            // A test about the brand describes the computer with `made_by`.
+            .without_brand()
             // A test about graphics cards describes them with `pci`.
             .unreadable_dir("/sys/bus/pci/devices", io::ErrorKind::PermissionDenied)
+    }
+
+    fn without_brand(self) -> Self {
+        [
+            "sys_vendor",
+            "board_vendor",
+            "chassis_type",
+            "product_version",
+        ]
+        .iter()
+        .fold(self, |machine, name| {
+            let path = format!("/sys/class/dmi/id/{name}");
+            machine.unreadable(&path, io::ErrorKind::PermissionDenied)
+        })
+    }
+
+    /// Who made the computer and its motherboard, the type of its case as SMBIOS
+    /// numbers it (3 is a desktop, 10 a notebook), and its version.
+    pub fn made_by(self, system: &str, board: &str, chassis: u32, version: &str) -> Self {
+        let file = |name| format!("/sys/class/dmi/id/{name}");
+        self.file(&file("sys_vendor"), &format!("{system}\n"))
+            .file(&file("board_vendor"), &format!("{board}\n"))
+            .file(&file("chassis_type"), &format!("{chassis}\n"))
+            .file(&file("product_version"), &format!("{version}\n"))
     }
 
     /// The PCI devices: vendor, device and class, as the kernel writes them.

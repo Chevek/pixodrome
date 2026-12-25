@@ -4,6 +4,7 @@
 mod apply;
 mod bash;
 mod commands;
+mod firmware;
 mod json;
 mod style;
 mod text;
@@ -150,6 +151,7 @@ pub fn run(
                 let situation = apply::Situation {
                     plan,
                     desktop: analysis.desktop,
+                    brand: analysis.brand(),
                     machine,
                     styles,
                     error_styles: Styles::new(errors_in_terminal, machine),

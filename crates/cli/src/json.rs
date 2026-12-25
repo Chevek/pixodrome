@@ -64,6 +64,7 @@ pub fn write_plan(output: &mut dyn Write, analysis: &Analysis, plan: &Plan) -> i
         "result": "plan",
         "fedora": analysis.fedora,
         "desktop": analysis.desktop,
+        "brand": analysis.brand(),
         "detections": detections,
         "warnings": Vec::from_iter(warnings.iter().map(warning)),
         "retained": Vec::from_iter(retained.iter().map(self::retained)),
