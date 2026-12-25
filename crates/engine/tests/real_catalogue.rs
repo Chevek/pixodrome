@@ -585,6 +585,61 @@ fn the_personal_key_does_not_make_every_driver_ready_for_secure_boot() {
     }
 }
 
+/// The reminder to turn Secure Boot back on opens the settings of the firmware too: it
+/// waits for the same drivers and kernels, unless the plan settles them.
+#[test]
+fn the_reminder_waits_for_what_nothing_says_secure_boot_would_accept() {
+    let catalogue = catalogue();
+    let check = |id: &str| check_of(&catalogue, id);
+    let enrolled = || {
+        let machine = machine(RTX_5090, V3_FLAGS, false).personal_key();
+        machine.command(PERSONAL_KEY_CHECK, 0, "")
+    };
+    let told = |machine: &FakeMachine, added: &[&str], refused: &[&str]| {
+        let plan = plan_with(&catalogue, machine, added, refused);
+        plan.warnings.into_iter().find_map(|warning| match warning {
+            Warning::NotReadyForSecureBoot { modifications, .. } => Some(
+                modifications
+                    .into_iter()
+                    .map(|one| (one.id, one.reason))
+                    .collect::<Vec<_>>(),
+            ),
+            _ => None,
+        })
+    };
+    let one = |id: &str, reason| Some(vec![(id.to_owned(), reason)]);
+    let signed = "nvidia-signed";
+    let performance = "nvidia-driver";
+
+    let rpm_fusion = with_rpm_fusion(&catalogue, enrolled());
+    let reason = NotReadyReason::UnknownSigner;
+    assert_eq!(told(&rpm_fusion, &[], &[]), one(RPM_FUSION, reason));
+    assert_eq!(told(&rpm_fusion, &[signed], &[]), None);
+    let perhaps = with_rpm_fusion_answer(&catalogue, enrolled(), 126);
+    let unknown = NotReadyReason::Undetermined;
+    assert_eq!(told(&perhaps, &[], &[]), one(RPM_FUSION, unknown));
+
+    let protected = enrolled().command(&check(signed), 0, "");
+    assert_eq!(told(&protected, &[], &[]), None);
+    let reason = NotReadyReason::MissingKey;
+    assert_eq!(told(&protected, &[], &[SIGNED_KEY]), one(signed, reason));
+
+    let built = enrolled().command(&check(performance), 0, "");
+    let unread = built.command(DRIVER_KEY_CHECK, 126, "");
+    assert_eq!(told(&unread, &[], &[]), one(performance, unknown));
+
+    let gcc = "kernel-cachyos-gcc";
+    let perhaps = enrolled().command(&check(gcc), 126, "");
+    assert_eq!(told(&perhaps, &[], &[]), one(gcc, unknown));
+    assert_eq!(told(&perhaps, &[FEDORA], &[]), None);
+
+    // In Setup Mode too, where no personal key comes with this driver.
+    let in_setup_mode = machine(RTX_5090, V3_FLAGS, false).setup_mode(None);
+    let rpm_fusion = with_rpm_fusion(&catalogue, in_setup_mode);
+    let reason = NotReadyReason::UnknownSigner;
+    assert_eq!(told(&rpm_fusion, &[], &[]), one(RPM_FUSION, reason));
+}
+
 const DRIVER_KEY_CHECK: &str = "/usr/libexec/pixodrome/pixodrome-driver-key check";
 const PERSONAL_KEY_CHECK: &str = "/usr/libexec/pixodrome/pixodrome-personal-key";
 const CACHYOS: [&str; 6] = [

@@ -740,7 +740,7 @@ impl<'a, 'i> Resolution<'a, 'i> {
                 None
             }
         };
-        let not_ready: Vec<_> = modifications()
+        let mut not_ready: Vec<_> = modifications()
             .filter(|m| m.needed_to_start)
             .filter_map(|m| {
                 Some(NotReady {
@@ -749,13 +749,76 @@ impl<'a, 'i> Resolution<'a, 'i> {
                 })
             })
             .collect();
+        // The settings of the firmware are proposed next, to turn it on: nothing is left
+        // to a guess. A normal restart comes with a new analysis.
+        let is_proposed = matches!(
+            reminder,
+            Some(Warning::SecureBootStillOff { .. } | Warning::TurnSecureBootBackOn { .. })
+        );
+        if is_proposed {
+            let kernels = modifications().filter(|m| m.unsigned_kernel && !starts_fedora);
+            let unknown = kernels.filter(|m| self.is_unknown(m) && !selection.contains(&m.id));
+            not_ready.extend(unknown.map(|m| NotReady {
+                reason: NotReadyReason::Undetermined,
+                id: m.id.clone(),
+            }));
+            let driver = self.driver_not_established(selection);
+            not_ready.extend(driver.filter(|driver| not_ready.iter().all(|n| n.id != driver.id)));
+        }
         (!not_ready.is_empty()).then_some(Warning::NotReadyForSecureBoot {
             modifications: not_ready,
-            at_next_start: !matches!(
-                reminder,
-                Some(Warning::SecureBootStillOff { .. } | Warning::TurnSecureBootBackOn { .. })
-            ),
+            at_next_start: !is_proposed,
         })
+    }
+
+    /// Whether nothing tells if it is on the machine.
+    fn is_unknown(&self, modification: &Modification) -> bool {
+        let state = self.analysis.state(modification);
+        !state.is_applied() && state != State::ToDo
+    }
+
+    /// The driver for the NVIDIA card, if this selection leaves the one that is there, or
+    /// perhaps there, and nothing says that Secure Boot would accept it.
+    fn driver_not_established(&self, selection: &Selection<'a>) -> Option<NotReady> {
+        let drivers = || {
+            let modifications = self.catalogue.modifications.iter();
+            modifications.filter(|m| m.choice.as_deref() == Some(NVIDIA_DRIVERS))
+        };
+        let not_ready = |id: &String, reason| {
+            let id = id.clone();
+            Some(NotReady { id, reason })
+        };
+        if let Some(leftover) = self.leftover_in(NVIDIA_DRIVERS)
+            && self.takeover(leftover, selection).is_none()
+        {
+            let found = self.is_found(leftover);
+            return not_ready(
+                &leftover.id,
+                if found {
+                    NotReadyReason::UnknownSigner
+                } else {
+                    NotReadyReason::Undetermined
+                },
+            );
+        }
+        // Its commands install it again, or replace the other one.
+        if drivers().any(|m| selection.contains(&m.id) && self.analysis.state(m).to_run()) {
+            return None;
+        }
+        let may_be_there =
+            |m: &&Modification| self.is_unknown(m) && may_have_its_hardware(m, self.analysis);
+        let Some(driver) = drivers().find(|m| self.is_in_place(m)) else {
+            let perhaps = drivers().find(may_be_there)?;
+            return not_ready(&perhaps.id, NotReadyReason::Undetermined);
+        };
+        let mut keys = driver.requires_if_secure_boot.iter();
+        if !keys.any(|key| self.is_ensured(key, selection)) {
+            return not_ready(&driver.id, NotReadyReason::MissingKey);
+        }
+        match self.analysis.signer(driver) {
+            Some(Signer::Undetermined) => not_ready(&driver.id, NotReadyReason::Undetermined),
+            _ => None,
+        }
     }
 
     /// The applied drivers that Secure Boot keeps from loading. Every key that

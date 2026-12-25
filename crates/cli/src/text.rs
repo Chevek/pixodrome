@@ -404,6 +404,18 @@ fn not_ready(modifications: &[NotReady], at_next_start: bool) -> String {
                  apply, build it again with your personal key, which takes a few minutes, with \
                  sudo /usr/libexec/pixodrome/pixodrome-driver-key rebuild"
             ),
+            NotReadyReason::MissingKey => format!(
+                ". {id} is installed, but the firmware does not have its key, and this plan \
+                 leaves this key out: apply it too, without refusing it"
+            ),
+            NotReadyReason::UnknownSigner => format!(
+                ". {id} is installed, and Pixodrome does not know which key signed it: choose an \
+                 NVIDIA driver of Pixodrome instead, with --add"
+            ),
+            NotReadyReason::Undetermined => format!(
+                ". Pixodrome could not find out whether {id} is installed, or whether Secure Boot \
+                 would accept it"
+            ),
         });
     }
     text.push_str(". Then run pixodrome-cli apply again");

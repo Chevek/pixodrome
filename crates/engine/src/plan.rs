@@ -201,6 +201,7 @@ pub enum WayOut {
 /// and would be refused by Secure Boot.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct NotReady {
+    /// A modification, or a leftover.
     pub id: String,
     pub reason: NotReadyReason,
 }
@@ -215,6 +216,13 @@ pub enum NotReadyReason {
     /// This driver was built here before the personal key: the firmware has no key that
     /// signs it.
     OtherKey,
+    /// This driver is applied, but no key that it needs is enrolled, nor would be.
+    MissingKey,
+    /// This leftover is a driver that another source brought: which key signed it is
+    /// not known.
+    UnknownSigner,
+    /// Whether it is applied, or which key signed it, is unknown.
+    Undetermined,
 }
 
 #[derive(Debug)]

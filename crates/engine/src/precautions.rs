@@ -7,8 +7,8 @@ use crate::secure_boot::{driver_for_secure_boot, refused_kernels, way_back_to_fe
 use crate::states::{Presence, Signer};
 use crate::suitability::{lift_of, may_have_its_hardware, suits};
 use crate::{
-    Analysis, Answer, Catalogue, Choices, Detection, Modification, Plan, State, Warning,
-    compute_plan,
+    Analysis, Answer, Catalogue, Choices, Detection, Modification, NotReady, NotReadyReason, Plan,
+    State, Warning, compute_plan,
 };
 
 #[derive(Debug)]
@@ -174,7 +174,13 @@ fn not_ready(catalogue: &Catalogue, analysis: &Analysis, plan: &Plan) -> Result<
     let mut ids = Vec::new();
     for warning in &plan.warnings {
         if let Warning::NotReadyForSecureBoot { modifications, .. } = warning {
-            ids.extend(modifications.iter().map(|m| m.id.clone()));
+            // The others are for `driver_to_prepare` and `kernel_to_prepare`.
+            let is_final = |m: &&NotReady| {
+                use NotReadyReason::{Incompatible, OtherKey, ToDo};
+                matches!(m.reason, ToDo | Incompatible | OtherKey)
+            };
+            let modifications = modifications.iter().filter(is_final);
+            ids.extend(modifications.map(|m| m.id.clone()));
         }
     }
     let modifications = catalogue.modifications.iter();
