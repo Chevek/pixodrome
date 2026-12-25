@@ -27,6 +27,9 @@ enrol "$keys/db"
 expect "enrolled by the first version, without a public copy" 0
 cp "$keys/db.pem" "$public/personal-key.pem"
 expect "enrolled" 0
+echo 2 > "$FAKE_MOKUTIL/hiccups"
+expect "enrolled, but mokutil first answers nothing" 0
+rm "$FAKE_MOKUTIL/hiccups"
 enrol "$other"
 expect "the key of another installation, with the same name" 1
 enrol "$keys/db"

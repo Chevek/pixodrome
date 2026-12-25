@@ -405,6 +405,7 @@ Le certificat de `sbctl` et le dossier des entrées de démarrage sont réservé
 | `eac-boot-entry` | `97-pixodrome-eac.install` | Vide. Présent tant que l'entrée existe, retiré avec elle faute de noyau utilisable |
 
 - Une machine préparée avant ces fichiers voit les deux modifications « à faire » une fois ; les appliquer de nouveau suffit.
+- **Clé introuvable un instant, cause inconnue.** Le 25/12/2026, essai A, Fedora 45 : juste après la signature du noyau, `pixodrome-personal-key` a répondu que le firmware n'avait pas la clé, enregistrée 40 secondes plus tôt et retrouvée au lancement suivant. Le noyau était bien signé. Jamais reproduit : environ 9 000 lectures en machine virtuelle, dont une partie pendant des transactions DNF. Le script relit donc la base trois fois, puis écrit dans le journal le code de `mokutil` et le nombre de clés lues. Si cela revient, commencer par là.
 - Limite : une entrée supprimée à la main, sans passer par `kernel-install`, garde son témoin jusqu'au prochain ajout ou retrait de noyau.
 
 Vérifié le 25/12/2026 dans des conteneurs Fedora 44 et 45 (`tests/containers/leftovers.sh`, cas `boot_states`), plan lancé par un utilisateur ordinaire, avec de vrais noyaux Fedora et CachyOS, de vraies signatures et les crochets lancés par DNF : noyau non signé, signé par une autre clé, réinstallé, fichiers absents puis rétablis, dernier noyau Fedora retiré. Le firmware et l'enrôlement étaient simulés. Non essayé : SELinux, et une vraie machine déjà préparée.
