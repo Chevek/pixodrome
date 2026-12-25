@@ -39,7 +39,12 @@ for file in "$root"/boot/vmlinuz-*; do
     usable "$kernel" || continue
     newest="$(printf '%s\n' "$newest" "$kernel" | sort -V | tail -1)"
 done
-[[ -n $newest ]] || give_up "no usable Fedora kernel is installed"
+if [[ -z $newest && -e $root/var/lib/pixodrome/nvidia-signed ]]; then
+    give_up "no Fedora kernel has the signed NVIDIA driver. Apply that driver again, then run Pixodrome again"
+fi
+[[ -n $newest ]] ||
+    give_up "no Fedora kernel is installed. Install one with: sudo dnf install kernel-core, then run Pixodrome again"
 
 grubby --set-default="/boot/vmlinuz-$newest" > /dev/null || give_up "grubby failed"
-[[ $(grubby --default-kernel) == "/boot/vmlinuz-$newest" ]] || give_up "grubby did not change it"
+# Without a partition for /boot, grubby answers /boot/boot/vmlinuz-...
+[[ $(grubby --default-kernel) == */"vmlinuz-$newest" ]] || give_up "grubby did not change it"
