@@ -6,8 +6,8 @@ use std::io;
 use std::time::Duration;
 
 use pixodrome_engine::Machine;
+pub use pixodrome_engine::{MokRequest, MokScreen};
 use rustix::rand::{GetRandomFlags, getrandom};
-use serde::{Deserialize, Serialize};
 
 use crate::Secret;
 
@@ -22,25 +22,6 @@ pub const MOK_ENROLMENTS: &str = "mokutil --list-new";
 pub const MOK_DELETIONS: &str = "mokutil --list-delete";
 
 const LIMIT: Duration = Duration::from_secs(15);
-
-/// What the MOK screen will ask to confirm, in the order to follow there.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum MokRequest {
-    Enroll,
-    Delete,
-}
-
-/// What waits for the MOK screen once the application has ended.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
-pub struct MokScreen {
-    /// Empty if nothing was recorded: that screen will not come.
-    pub requests: Vec<MokRequest>,
-    /// Whether they all have the code of this application. If not, everything
-    /// that needed it failed, perhaps before cancelling an older request, which
-    /// keeps its own code.
-    pub code_is_certain: bool,
-}
 
 /// The code of one application, drawn only if something needs it.
 #[derive(Default)]

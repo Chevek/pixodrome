@@ -2,8 +2,8 @@ use crate::resolution::{Awaiting, Resolution, Selection, Takeover, is_preferred,
 use crate::states::Presence;
 use crate::suitability::is_relevant;
 use crate::{
-    ActionKind, Analysis, Answer, Catalogue, Desktop, Detection, Disposition, Leftover, Mode,
-    Modification, OwnAction, State, UndeterminedReason,
+    ActionKind, Analysis, Answer, Catalogue, Desktop, Detection, Disposition, ExpectedRestart,
+    Leftover, Mode, Modification, OwnAction, State, UndeterminedReason,
 };
 
 /// What the user decided, by identifier.
@@ -69,6 +69,9 @@ impl Plan<'_> {
 /// What the user must know before reading the plan.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Warning {
+    /// Earlier applications wait for a restart, which has not happened. Whether it
+    /// is safe also depends on the drivers being built, which the plan does not know.
+    RestartExpected(ExpectedRestart),
     /// This key can only be enrolled while the firmware is in Setup Mode, and
     /// Secure Boot is on. It is set aside with these modifications, which depend
     /// on it, until the user has changed that in the settings of the firmware.

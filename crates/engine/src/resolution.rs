@@ -523,6 +523,15 @@ impl<'a, 'i> Resolution<'a, 'i> {
     ) -> Vec<Warning> {
         let detected = |detection| self.analysis.detection(detection) == Answer::Yes;
         let mut warnings = Vec::new();
+        if let Some(mut expected) = self.analysis.expected_restart.clone() {
+            // Done since then, by the user for example.
+            let done = |id: &String| {
+                let mut modifications = self.catalogue.modifications.iter();
+                modifications.any(|m| m.id == *id && self.analysis.state(m) == State::Done)
+            };
+            expected.unfinished.retain(|id| !done(id));
+            warnings.push(Warning::RestartExpected(expected));
+        }
         for Awaiting { key, dependents } in awaiting {
             warnings.push(Warning::SetupModeNeeded {
                 key: key.id.clone(),

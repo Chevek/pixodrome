@@ -1283,3 +1283,47 @@ fn gives_the_steps_of_the_setup_mode() {
     let plan = plan_json(&["--refuse", "kernel-cachyos-lto"], &machine).1;
     assert_eq!(plan["warnings"], reminder(Value::Null));
 }
+
+#[test]
+fn an_expected_restart_is_a_warning_with_its_details() {
+    let with_file = |text: &str| {
+        let machine = FakeMachine::fedora("45", "GNOME")
+            .file(INSTALLED, CATALOGUE)
+            .file("/run/pixodrome-restart.json", text)
+            .command("check key", 0, "")
+            .command("check phone", 1, "");
+        let (exit, plan) = plan_json(&[], &machine);
+        assert_eq!(exit, Exit::Success);
+        let warnings = plan["warnings"].as_array().unwrap();
+        let mut warnings = warnings.iter();
+        warnings.find(|w| w["code"] == "restart-expected").cloned()
+    };
+    let recorded = r#"{"modifications":["kernel","driver"],"unfinished":["signature"],
+        "mok_screen":{"requests":["enroll","delete"],"code_is_certain":true}}"#;
+    assert_eq!(
+        with_file(recorded),
+        Some(json!({
+            "code": "restart-expected",
+            "modifications": ["kernel", "driver"],
+            "unfinished": ["signature"],
+            "mok_screen": { "requests": ["enroll", "delete"], "code_is_certain": true },
+        }))
+    );
+    assert_eq!(
+        with_file(r#"{"modifications":["kernel"]}"#),
+        Some(json!({
+            "code": "restart-expected",
+            "modifications": ["kernel"],
+            "unfinished": [],
+            "mok_screen": null,
+        }))
+    );
+    // Nothing waits, or nothing can tell.
+    for nothing in [
+        r#"{"modifications":[],"unfinished":["signature"]}"#,
+        "",
+        "{",
+    ] {
+        assert_eq!(with_file(nothing), None);
+    }
+}

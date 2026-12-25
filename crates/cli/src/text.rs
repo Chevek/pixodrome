@@ -321,9 +321,35 @@ fn quoted_or(found: &Option<String>, unknown: &str) -> String {
     }
 }
 
+/// Why a restart is not proposed after the failure of these modifications.
+pub fn not_yet(unfinished: &str) -> String {
+    format!(
+        "Better not restart yet: {unfinished} did not succeed, and the next start may depend on \
+         it. Run pixodrome-cli apply again first, with the same options"
+    )
+}
+
 pub fn warning(warning: &Warning) -> String {
     const NO_UNDO: &str = "Pixodrome cannot undo a modification yet: it stays on the system";
     match warning {
+        Warning::RestartExpected(expected) => {
+            let mut text = format!(
+                "a restart is still expected, for: {}",
+                expected.modifications.join(", ")
+            );
+            if expected.unfinished.is_empty() {
+                text.push_str(". pixodrome-cli apply proposes it, as soon as it is safe");
+            } else {
+                text.push_str(&format!(". {}", not_yet(&expected.unfinished.join(", "))));
+            }
+            if expected.mok_screen.is_some() {
+                text.push_str(
+                    ". At that start, a blue screen in English will ask for the code that \
+                     Pixodrome gave you: pixodrome-cli apply recalls the steps to follow there",
+                );
+            }
+            text
+        }
         Warning::SetupModeNeeded { key, dependents } => {
             let with = match dependents.as_slice() {
                 [] => String::new(),

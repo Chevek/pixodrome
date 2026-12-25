@@ -5,13 +5,14 @@ use std::io;
 use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 
-use pixodrome_engine::{CommandOutput, Machine};
+use pixodrome_engine::{CommandOutput, EXPECTED_RESTART, Machine};
 
 /// A simulated machine. Any access that the test did not describe panics, so a
 /// forgotten one is noticed at once.
 #[derive(Default)]
 pub struct FakeMachine {
-    files: HashMap<String, Result<Vec<u8>, io::ErrorKind>>,
+    /// Behind a lock: an application writes one.
+    files: Mutex<HashMap<String, Result<Vec<u8>, io::ErrorKind>>>,
     directories: HashMap<String, Result<Vec<String>, io::ErrorKind>>,
     environment: HashMap<String, Option<String>>,
     /// Behind a lock: applying a modification changes their answers.
@@ -31,6 +32,7 @@ impl FakeMachine {
                 &format!("NAME=\"Fedora Linux\"\nID=fedora\nVERSION_ID={version}\n"),
             )
             .unreadable("/run/ostree-booted", io::ErrorKind::NotFound)
+            .unreadable(EXPECTED_RESTART, io::ErrorKind::NotFound)
             .env("XDG_CURRENT_DESKTOP", Some(desktop))
             .dir("/sys/firmware/efi", &["efivars"])
             .unreadable_dir("/sys/firmware/efi/efivars", io::ErrorKind::PermissionDenied)
@@ -100,14 +102,20 @@ impl FakeMachine {
         self.bytes(path, content.as_bytes())
     }
 
-    pub fn bytes(mut self, path: &str, content: &[u8]) -> Self {
-        self.files.insert(path.into(), Ok(content.into()));
+    pub fn bytes(self, path: &str, content: &[u8]) -> Self {
+        self.change_file(path, Ok(content));
         self
     }
 
-    pub fn unreadable(mut self, path: &str, error: io::ErrorKind) -> Self {
-        self.files.insert(path.into(), Err(error));
+    pub fn unreadable(self, path: &str, error: io::ErrorKind) -> Self {
+        self.change_file(path, Err(error));
         self
+    }
+
+    /// The same, on a machine already in use.
+    pub fn change_file(&self, path: &str, content: Result<&[u8], io::ErrorKind>) {
+        let content = content.map(<[u8]>::to_vec);
+        self.files.lock().unwrap().insert(path.into(), content);
     }
 
     pub fn dir(mut self, path: &str, names: &[&str]) -> Self {
@@ -207,7 +215,7 @@ impl Machine for FakeMachine {
     }
 
     fn read_bytes(&self, path: &str) -> io::Result<Vec<u8>> {
-        match self.files.get(path) {
+        match self.files.lock().unwrap().get(path) {
             Some(Ok(content)) => Ok(content.clone()),
             Some(Err(kind)) => Err((*kind).into()),
             None => panic!("unexpected access to the file {path}"),

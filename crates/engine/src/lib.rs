@@ -23,6 +23,7 @@ pub const INSTALLED_CATALOGUE: &str = "/usr/share/pixodrome/modifications.toml";
 mod analysis;
 mod catalogue;
 mod detections;
+mod expected_restart;
 mod machine;
 mod plan;
 mod resolution;
@@ -36,6 +37,7 @@ pub use catalogue::{
     Place, Rule, Step, TakesEffect, Violation, load_catalogue,
 };
 pub use detections::{Answer, Detection};
+pub use expected_restart::{EXPECTED_RESTART, ExpectedRestart, MokRequest, MokScreen};
 pub use machine::{CommandOutput, Machine, System};
 pub use plan::{
     ChoiceError, Choices, Excluded, ExcludedReason, LeftInPlaceReason, LeftoverOutcome, Plan,

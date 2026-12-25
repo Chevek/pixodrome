@@ -75,6 +75,9 @@ pub enum Event {
     MokCode {
         code: Secret,
     },
+    /// Whether a restart is expected cannot be kept for the next applications. This
+    /// one goes on, and its report still says it. Only once.
+    RestartNotRemembered,
     /// A log cannot be written any more, and lacks what follows. The application
     /// goes on.
     LogIncomplete,

@@ -9,6 +9,7 @@ use std::io;
 
 use fake_computer::fake_machine::FakeMachine;
 use fake_computer::{Build, Control, Execution, FakeComputer};
+use pixodrome_application::background::{BUILD_FAILED, BUILDING};
 use pixodrome_application::session::Restart;
 use pixodrome_cli::{Exit, Session, run};
 use pixodrome_engine::INSTALLED_CATALOGUE;
@@ -691,6 +692,226 @@ fn warns_about_system_updates_before_the_question_without_preventing_anything() 
     assert_eq!(exit, Exit::Success);
 }
 
+/// What `plan` shows, which never needs root.
+fn plan(computer: &FakeComputer, options: &[&str]) -> String {
+    let arguments = [&["plan"], options].concat();
+    let arguments: Vec<_> = arguments.iter().map(|a| a.to_string()).collect();
+    let session = Session {
+        terminal: None,
+        input: &mut io::empty(),
+        helper: computer,
+        executor: computer,
+        restarter: computer,
+    };
+    let mut output = Vec::new();
+    let exit = run(
+        &arguments,
+        &computer.machine,
+        session,
+        &mut output,
+        &mut Vec::new(),
+    );
+    assert_eq!(exit.unwrap(), Exit::Success);
+    String::from_utf8(output).unwrap()
+}
+
+/// A kernel that needs its signature to start, and settings that do not matter.
+const KERNEL: &str = r#"
+format = 1
+
+[[modification]]
+id = "kernel"
+mode = "optional"
+default = false
+title = "Kernel"
+windows = "None"
+summary = "Installs a kernel."
+check = "check kernel"
+takes_effect = "restart"
+needed_to_start = true
+commands = "install kernel"
+
+[[modification]]
+id = "signature"
+mode = "optional"
+default = false
+requires = ["kernel"]
+title = "Signature"
+windows = "None"
+summary = "Signs the kernel."
+check = "check signature"
+takes_effect = "restart"
+needed_to_start = true
+commands = "sign kernel"
+
+[[modification]]
+id = "settings"
+mode = "auto"
+title = "Settings"
+windows = "None"
+summary = "Changes settings."
+check = "check settings"
+takes_effect = "restart"
+commands = "change settings"
+
+[[modification]]
+id = "fonts"
+mode = "optional"
+default = false
+title = "Fonts"
+windows = "Fonts"
+summary = "Installs fonts."
+check = "check fonts"
+commands = "install fonts"
+"#;
+
+fn with_kernel() -> FakeComputer {
+    let machine = FakeMachine::fedora("45", "GNOME")
+        .file(INSTALLED_CATALOGUE, KERNEL)
+        .command("check kernel", 1, "")
+        .command("check signature", 1, "")
+        .command("check settings", 1, "")
+        .command("check fonts", 1, "");
+    let applied = |check| Execution::succeeds().changing(check, 0);
+    FakeComputer::new(machine)
+        .when_run("install kernel", applied("check kernel"))
+        .when_run("sign kernel", applied("check signature"))
+        .when_run("change settings", applied("check settings"))
+        .when_run("install fonts", applied("check fonts"))
+}
+
+const EXPECTED: &str = "a restart is still expected";
+
+#[test]
+fn a_refused_restart_is_recalled_until_it_happens() {
+    let kernel = ["--add", "signature", "--yes"];
+    let restarts: [&dyn Fn(&FakeComputer); 2] = [
+        // By Pixodrome, with nothing left to apply.
+        &|computer| {
+            let (exit, output, _) = apply(computer, &kernel, "y\n");
+            assert_eq!(exit, Exit::Success);
+            let (_, end) = output.split_once("\nNothing to apply.\n").unwrap();
+            assert_eq!(
+                end,
+                "\nA restart is still expected, for: kernel, signature, settings.\n\n\
+                 Save your work before restarting.\nRestart now? [y/N] \nRestarting.\n"
+            );
+            assert_eq!(computer.restarts(), [Restart::Normal]);
+        },
+        // From the menu of the desktop, or after a power cut.
+        &FakeComputer::start_again,
+    ];
+    for restart in restarts {
+        let computer = with_kernel();
+        assert!(!plan(&computer, &[]).contains(EXPECTED));
+        let (_, output, _) = apply(&computer, &kernel, "n\n");
+        // It is not an earlier one yet.
+        assert!(!output.contains("still expected"), "{output}");
+
+        // Whatever is chosen now, and without root.
+        for options in [&[][..], &["--add", "signature"]] {
+            let shown = plan(&computer, options);
+            let expected = format!("Warning: {EXPECTED}, for: kernel, signature, settings.");
+            assert!(shown.contains(&expected), "{shown}");
+        }
+
+        restart(&computer);
+        assert!(!plan(&computer, &[]).contains(EXPECTED));
+        let (_, output, _) = apply(&computer, &kernel, "y\n");
+        assert!(output.ends_with("\nNothing to apply.\n"), "{output}");
+    }
+}
+
+#[test]
+fn a_later_application_adds_to_the_expected_restart() {
+    let computer = with_kernel();
+    apply(&computer, &["--yes"], "n\n");
+    // Fonts need no restart, but it is proposed again.
+    let (_, output, _) = apply(&computer, &["--add", "fonts", "--yes"], "n\n");
+    assert!(report(&output).contains("still expected, for: settings."));
+    assert!(output.contains("Restart now? [y/N]"));
+
+    let (_, output, _) = apply(&computer, &["--add", "signature", "--yes"], "n\n");
+    let all = "still expected, for: settings, kernel, signature.";
+    assert!(report(&output).contains(all), "{output}");
+    assert!(plan(&computer, &[]).contains(all));
+}
+
+#[test]
+fn a_recalled_restart_is_not_proposed_before_it_is_safe() {
+    let again = |computer: &FakeComputer, options: &[&str]| {
+        let (_, output, _) = apply(computer, options, "y\n");
+        assert!(output.contains("A restart is still expected"), "{output}");
+        assert!(!output.contains("Restart now"), "{output}");
+        assert_eq!(computer.restarts(), []);
+        output
+    };
+    // The kernel is there, but not its signature.
+    let computer = with_kernel().when_run("sign kernel", Execution::fails(1));
+    apply(&computer, &["--add", "signature", "--yes"], "");
+    assert!(plan(&computer, &[]).contains("Better not restart yet: signature did not succeed"));
+    // Even if the user no longer asks for it.
+    for options in [&["--yes"][..], &["--add", "fonts", "--yes"]] {
+        let output = again(&computer, options);
+        assert!(output.contains("\nBetter not restart yet: signature did not"));
+    }
+    let computer = computer.when_run(
+        "sign kernel",
+        Execution::succeeds().changing("check signature", 0),
+    );
+    let (_, output, _) = apply(&computer, &["--add", "signature", "--yes"], "y\n");
+    assert!(
+        !output
+            .split_once("Report:")
+            .unwrap()
+            .1
+            .contains("not restart yet")
+    );
+    assert_eq!(computer.restarts(), [Restart::Normal]);
+
+    // A driver is being built, or could not be.
+    for (building, why) in [
+        (0, "may still be in progress"),
+        (1, "for this computer failed"),
+    ] {
+        let computer = with_kernel();
+        apply(&computer, &["--yes"], "");
+        computer.machine.change_command(BUILDING, building, "");
+        computer.machine.change_command(BUILD_FAILED, 0, "");
+        assert!(again(&computer, &["--yes"]).contains(why));
+    }
+}
+
+#[test]
+fn a_step_repaired_outside_of_pixodrome_no_longer_prevents_the_restart() {
+    let computer = with_kernel().when_run("sign kernel", Execution::fails(1));
+    apply(&computer, &["--add", "signature", "--yes"], "");
+    computer.machine.change_command("check signature", 0, "");
+    assert!(!plan(&computer, &[]).contains("not restart yet"));
+    apply(&computer, &["--yes"], "y\n");
+    assert_eq!(computer.restarts(), [Restart::Normal]);
+}
+
+#[test]
+fn an_application_without_a_report_still_recalls_the_restart() {
+    let computer = with_kernel().when_run("sign kernel", Execution::fails(1));
+    let computer = computer.killed_after(4);
+    let (exit, _, _) = apply(&computer, &["--add", "signature", "--yes"], "");
+    assert_eq!(exit, Exit::Incomplete);
+    let shown = plan(&computer, &[]);
+    assert!(shown.contains("still expected, for: kernel"), "{shown}");
+    assert!(shown.contains("Better not restart yet: signature"));
+}
+
+#[test]
+fn says_that_the_restart_cannot_be_remembered() {
+    let computer = with_kernel().forgetting_restarts();
+    let (exit, output, _) = apply(&computer, &["--add", "signature", "--yes"], "y\n");
+    assert_eq!(exit, Exit::Success);
+    assert_eq!(output.matches("cannot remember").count(), 1, "{output}");
+    assert_eq!(computer.restarts(), [Restart::Normal]);
+}
+
 /// The personal key of the catalogue, and a font that does not need it.
 const PERSONAL_KEY: &str = r#"
 format = 1
@@ -1110,4 +1331,55 @@ fn does_not_promise_that_a_code_is_the_right_one_after_a_failure() {
     assert_eq!(exit, Exit::Incomplete);
     let code = format!("it may ask for the code {},", mok_code(&killed));
     assert!(output.contains(&code), "{output}");
+}
+
+#[test]
+fn a_recalled_restart_keeps_the_instructions_of_the_blue_screen() {
+    const HAS_CODE: &str = "Do you still have this code? [y/N]";
+    // The driver is done, and its request waits: nothing is left to run.
+    let refused = || {
+        let computer = with_mok_screen(false, "[key 1]");
+        apply(&computer, &["--yes"], "n\n");
+        computer
+    };
+    let computer = refused();
+    let shown = plan(&computer, &[]);
+    assert!(shown.contains("a blue screen in English will ask for the code"));
+    assert!(!shown.contains(&mok_code(&computer)));
+    let (_, output, _) = apply(&computer, &["--yes"], "y\ny\n");
+    let (_, end) = output.split_once("Nothing to apply.").unwrap();
+    for shown in [
+        "will ask for the code that Pixodrome gave you",
+        "1. Choose \"Enroll MOK\"",
+        "Go down to \"Delete MOK\"",
+        "choose \"Continue boot\" on that screen",
+        HAS_CODE,
+    ] {
+        assert!(end.contains(shown), "{shown} in {end}");
+    }
+    assert!(!end.contains(&mok_code(&computer)));
+    assert_eq!(computer.restarts(), [Restart::Normal]);
+
+    let computer = refused();
+    let (_, output, _) = apply(&computer, &["--yes"], "n\ny\n");
+    assert!(output.contains(HAS_CODE));
+    assert!(!output.contains("Restart now"));
+    assert_eq!(computer.restarts(), []);
+
+    // A new application of the request replaces the code: only the new one counts.
+    let computer = with_mok_screen(true, "");
+    apply(&computer, &["--yes"], "");
+    let (_, output, _) = apply(&computer, &["--yes"], "y\ny\n");
+    assert!(!output.contains(HAS_CODE));
+    assert_eq!(computer.restarts(), [Restart::Normal]);
+
+    // The user leaves the request out this time: it still waits, and running it
+    // again would give a new code.
+    let computer = with_mok_screen(true, "");
+    apply(&computer, &["--yes"], "");
+    let (_, output, _) = apply(&computer, &["--refuse", "key", "--yes"], "");
+    assert!(
+        output.contains("with the options that you used then"),
+        "{output}"
+    );
 }

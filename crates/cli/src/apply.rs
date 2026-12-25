@@ -8,11 +8,11 @@ use pixodrome_application::session::{self, Ending, LogCopy, Restart};
 use pixodrome_application::transaction::{Package, RemovalCause, Transaction, UpdateChange};
 use pixodrome_application::{
     DriverBuild, Event, FailureReason, InSession, LOGS, MokRequest, MokScreen, NextSteps, Outcome,
-    RefusalReason, Report, Secret, SystemUpdates, system_updates,
+    RefusalReason, Report, Secret, SystemUpdates, system_updates, without_application,
 };
 use pixodrome_engine::{Desktop, Machine, Objection, Plan, TakesEffect, Warning};
 
-use crate::text::{desktop, detection_names, undetermined_reason, warning};
+use crate::text::{desktop, detection_names, not_yet, undetermined_reason, warning};
 use crate::{Exit, Session};
 
 /// What the user is about to apply, and where.
@@ -33,8 +33,9 @@ pub fn confirm_and_apply(
     let ids = plan.ids_to_run();
     if ids.is_empty() {
         writeln!(output, "\nNothing to apply.")?;
-        // A key set aside may be all that remains.
-        finish(plan, &Report::default(), None, session, output)?;
+        // A key set aside, or a restart, may be all that remains.
+        let report = without_application(plan, situation.machine);
+        finish(plan, &report, None, session, output)?;
         return Ok(Exit::Success);
     }
     write_updates(output, situation)?;
@@ -194,6 +195,11 @@ fn write_progress(
              letters.",
             code.reveal()
         ),
+        Event::RestartNotRemembered => writeln!(
+            output,
+            "   Pixodrome cannot remember that a restart is expected: if you refuse it at the \
+             end, it will not recall it."
+        ),
         Event::LogIncomplete => writeln!(
             output,
             "   A log of this application cannot be written any more: it will be incomplete."
@@ -294,6 +300,10 @@ fn finish(
 ) -> io::Result<()> {
     let steps = NextSteps::new(plan, report);
     let unfinished = steps.unfinished.join(", ");
+    if steps.expected.is_some() {
+        let waiting = steps.after_restart.join(", ");
+        writeln!(output, "\nA restart is still expected, for: {waiting}.")?;
+    }
     if let Some(firmware) = steps.firmware {
         let too_early = matches!(firmware, Warning::TurnSecureBootBackOn { .. })
             && (!steps.unfinished.is_empty() || report.driver_build.is_some());
@@ -320,11 +330,7 @@ fn finish(
     }
     if !steps.unfinished.is_empty() && !(steps.after_restart.is_empty() && steps.firmware.is_none())
     {
-        writeln!(
-            output,
-            "\nBetter not restart yet: {unfinished} did not succeed, and the next start may \
-             depend on it. Run this command again first."
-        )?;
+        writeln!(output, "\n{}.", not_yet(&unfinished))?;
     }
     if steps.after_restart.is_empty() && !steps.new_session.is_empty() {
         writeln!(
@@ -342,35 +348,49 @@ fn finish(
                 code.reveal()
             )?,
             Some(screen) if screen.code_is_certain => {
-                write_mok_screen(output, code, screen, steps.gives_new_mok_code)?;
-                if !steps.restarts.is_empty() && !confirm_code(code, session.input, output)? {
+                write_mok_screen(output, Some(code), screen, steps.gives_new_mok_code)?;
+                if !steps.restarts.is_empty() && !confirm_code(Some(code), session.input, output)? {
                     return Ok(());
                 }
             }
             _ => write_uncertain_code(output, code)?,
         }
     }
+    if let Some(screen) = steps.earlier_mok_screen {
+        write_mok_screen(output, None, screen, steps.gives_new_mok_code)?;
+        if !steps.restarts.is_empty() && !confirm_code(None, session.input, output)? {
+            return Ok(());
+        }
+    }
     propose_restart(&steps.restarts, session, output)
 }
 
 /// The code again, and what to do at the next start, when Pixodrome is no longer
-/// there to say it.
+/// there to say it. `None` for the code of an earlier application, kept nowhere.
 fn write_mok_screen(
     output: &mut dyn Write,
-    code: &Secret,
+    code: Option<&Secret>,
     screen: &MokScreen,
     gives_new_code: bool,
 ) -> io::Result<()> {
-    writeln!(
-        output,
-        "\nAt the next start, a blue screen in English will ask for this code:\n\n    {}\n\n\
-         Write it down or take a photo of it now, with the steps below: Pixodrome keeps it \
-         nowhere. It only has lowercase letters: l is the letter L. Type it without Shift nor \
-         Caps Lock, then press Enter. Nothing appears while you type. With a Dvorak, bépo or \
-         Turkish F keyboard, press the keys where a US keyboard has these letters.\n\n\
-         On that screen, in this order:",
-        code.reveal()
-    )?;
+    const TYPING: &str = "It only has lowercase letters: l is the letter L. Type it without Shift \
+         nor Caps Lock, then press Enter. Nothing appears while you type. With a Dvorak, bépo or \
+         Turkish F keyboard, press the keys where a US keyboard has these letters.";
+    match code {
+        Some(code) => writeln!(
+            output,
+            "\nAt the next start, a blue screen in English will ask for this code:\n\n    {}\n\n\
+             Write it down or take a photo of it now, with the steps below: Pixodrome keeps it \
+             nowhere. {TYPING}",
+            code.reveal()
+        )?,
+        None => writeln!(
+            output,
+            "\nAt the next start, a blue screen in English will ask for the code that Pixodrome \
+             gave you, the last one if it gave several. Pixodrome has not kept it. {TYPING}"
+        )?,
+    }
+    writeln!(output, "\nOn that screen, in this order:")?;
     let mut steps = Vec::new();
     for (index, request) in screen.requests.iter().enumerate() {
         let name = match request {
@@ -396,10 +416,14 @@ fn write_mok_screen(
          confirm there is lost."
     )?;
     if gives_new_code {
+        let options = match code {
+            Some(_) => "the same options",
+            None => "the options that you used then",
+        };
         writeln!(
             output,
-            "If you lose the code before restarting, run this command again with the same \
-             options: it cancels these requests and makes them again with a new code."
+            "If you lose the code before restarting, run this command again with {options}: it \
+             cancels these requests and makes them again with a new code."
         )
     } else {
         writeln!(
@@ -424,24 +448,31 @@ fn write_uncertain_code(output: &mut dyn Write, code: &Secret) -> io::Result<()>
 }
 
 /// Whether the user has the code: without it, the restart would lose the
-/// requests. Asked even with `--yes`.
+/// requests. Asked even with `--yes`. `None` for that of an earlier application.
 fn confirm_code(
-    code: &Secret,
+    code: Option<&Secret>,
     input: &mut dyn BufRead,
     output: &mut dyn Write,
 ) -> io::Result<bool> {
-    write!(
-        output,
-        "\nHave you written down or photographed this code? [y/N] "
-    )?;
+    let question = match code {
+        Some(_) => "Have you written down or photographed this code?",
+        None => "Do you still have this code?",
+    };
+    write!(output, "\n{question} [y/N] ")?;
     output.flush()?;
     let confirmed = is_yes(&read_answer(input)?);
     if !confirmed {
-        writeln!(
-            output,
-            "\nNot restarted. Write down the code before you restart the computer: {}",
-            code.reveal()
-        )?;
+        match code {
+            Some(code) => writeln!(
+                output,
+                "\nNot restarted. Write down the code before you restart the computer: {}",
+                code.reveal()
+            )?,
+            None => writeln!(
+                output,
+                "\nNot restarted. Without the code, follow the advice above first."
+            )?,
+        }
     }
     Ok(confirmed)
 }

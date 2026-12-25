@@ -4,7 +4,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::detections::{Detections, detect};
 use crate::states::{Presence, States, check_states};
-use crate::{Answer, Catalogue, Detection, Leftover, Machine, Modification, State};
+use crate::{
+    Answer, Catalogue, Detection, ExpectedRestart, Leftover, Machine, Modification, State,
+};
 
 const OS_RELEASE: &str = "/etc/os-release";
 /// Present only on Fedora Atomic, whose system files `dnf` cannot change.
@@ -20,6 +22,8 @@ pub struct Analysis {
     pub fedora: u32,
     pub desktop: Desktop,
     detections: Detections,
+    /// By earlier applications.
+    pub(crate) expected_restart: Option<ExpectedRestart>,
     states: States,
 }
 
@@ -121,6 +125,7 @@ pub fn analyse_for(
         fedora,
         desktop,
         detections: detect(machine),
+        expected_restart: ExpectedRestart::read(machine),
         states: States::default(),
     })
 }

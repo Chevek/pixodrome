@@ -33,6 +33,7 @@ Codes de sortie de `pkexec` sans aucun événement : 126, l'utilisateur a fermé
 | `stop-requested` | aucun | l'arrêt est demandé. La modification commencée et pas encore finie se termine, et aucune autre ne démarre. Au plus une fois, entre `started` et `report` |
 | `waiting-for-build` | | tout est fini, mais un pilote se compile encore en arrière-plan : le bilan attend sa fin, 20 minutes au plus. Dire de ne pas redémarrer |
 | `mok-code` | `code` | **secret** : le code à taper à l'écran MOK, 6 lettres minuscules. Une seule fois par application, avant la première demande, et seulement s'il y en a une. À montrer aussitôt sans rien bloquer, puis de nouveau avec le bilan, qui ne le contient pas. Jamais à écrire dans un fichier |
+| `restart-not-remembered` | aucun | le redémarrage attendu n'a pas pu être noté : s'il est refusé, rien ne le rappellera. L'application continue. Au plus une fois |
 | `log-incomplete` | aucun | un journal ne peut plus être écrit, par exemple parce que le disque est plein : la suite y manquera. L'application continue. `session::apply` le donne aussi quand il s'agit de la copie |
 | `report` | `steps` : `id` et `outcome` de chacune, dans l'ordre ; `driver_build`, absent si tout va bien : `unfinished`, la compilation n'a pas fini à temps ; `failed`, elle a échoué, ou une plus ancienne. Dans les deux cas, ne pas proposer de redémarrer ; `mok_screen`, absent sans `mok-code` : voir « Le code MOK » | le bilan, toujours en dernier |
 
@@ -107,6 +108,16 @@ L'interface :
 ## Après le bilan
 
 `applied` ne dit pas si l'effet est immédiat : c'est `takes_effect`, dans le plan. `pixodrome_application::NextSteps` croise le plan et le bilan, et dit ce qui attend un redémarrage ou une nouvelle session, ce qui reste à faire dans le firmware, et quels redémarrages proposer. La liste est vide si un redémarrage pourrait laisser la machine sans affichage ou incapable de démarrer : pilote non compilé (`driver_build`), ou modification marquée `needed_to_start` dans le catalogue (pilote, noyau, clé de signature) qui n'a pas abouti. L'échec d'une autre, un réglage de la mémoire par exemple, n'empêche rien. Toujours demander avant de redémarrer (`session::Restarter`).
+
+### Redémarrage refusé
+
+Après chaque étape, l'assistant note ce qui attend le redémarrage dans `/run/pixodrome-restart.json` : écrit par root, lisible par tous, sans le code MOK. Tout démarrage vide `/run`, donc le rappel disparaît de lui-même, même après une coupure de courant. Seul `systemctl soft-reboot` garde ce dossier, mais il ne change pas de noyau non plus : le redémarrage reste attendu.
+
+Le plan le lit et donne l'avertissement `restart-expected` (`plan-json.md`). `NextSteps` en tient compte : `after_restart` et `unfinished` contiennent aussi ce qui vient des applications précédentes, et `expected` dit qu'il y en a.
+
+- S'il n'y a rien à appliquer, donner à `NextSteps::new` le bilan de `without_application` : le redémarrage est proposé de nouveau, sauf si un pilote se compile encore ou si sa compilation a échoué.
+- Une modification de `unfinished` n'empêche plus de redémarrer dès qu'une application la réussit, ou que sa vérification la dit déjà faite.
+- `earlier_mok_screen` : des demandes attendent l'écran MOK avec le code d'une application précédente. Rappeler les étapes, et faire confirmer que l'utilisateur a encore ce code avant de proposer le redémarrage.
 
 ## Données personnelles
 

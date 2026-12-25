@@ -10,9 +10,9 @@ use crate::Failure;
 
 use pixodrome_engine::{
     ActionKind, Analysis, Answer, CatalogueError, ChoiceError, Detection, Excluded, ExcludedReason,
-    LeftInPlaceReason, Leftover, LeftoverOutcome, Modification, Place, Plan, PlannedLeftover,
-    Refusal, Retained, RetainedReason, Rule, SUPPORTED_FEDORA, State, UndeterminedReason,
-    Violation, Warning,
+    ExpectedRestart, LeftInPlaceReason, Leftover, LeftoverOutcome, Modification, Place, Plan,
+    PlannedLeftover, Refusal, Retained, RetainedReason, Rule, SUPPORTED_FEDORA, State,
+    UndeterminedReason, Violation, Warning,
 };
 use serde_json::{Map, Value, json};
 
@@ -422,6 +422,16 @@ fn left_in_place_reason(reason: &LeftInPlaceReason, check: &str) -> Value {
 
 fn warning(warning: &Warning) -> Value {
     match warning {
+        Warning::RestartExpected(ExpectedRestart {
+            modifications,
+            unfinished,
+            mok_screen,
+        }) => json!({
+            "code": "restart-expected",
+            "modifications": modifications,
+            "unfinished": unfinished,
+            "mok_screen": mok_screen,
+        }),
         Warning::SetupModeNeeded { key, dependents } => {
             json!({ "code": "setup-mode-needed", "key": key, "dependents": dependents })
         }

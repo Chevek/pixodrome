@@ -1,6 +1,6 @@
-use std::fs::{self, DirBuilder, File, OpenOptions, TryLockError};
+use std::fs::{self, DirBuilder, File, OpenOptions, Permissions, TryLockError};
 use std::io::{self, BufRead, BufReader, PipeReader, Read, Seek, SeekFrom, Write};
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::mpsc::{self, RecvTimeoutError};
@@ -8,7 +8,7 @@ use std::sync::{Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use pixodrome_engine::{CommandOutput, System};
+use pixodrome_engine::{CommandOutput, EXPECTED_RESTART, System};
 
 use crate::check;
 use crate::transaction::Record;
@@ -38,6 +38,10 @@ pub trait Executor: Sync {
 
     /// Prevents the computer from going to sleep and from shutting down.
     fn keep_awake(&self) -> io::Result<Hold>;
+
+    /// Keeps this text in [`pixodrome_engine::EXPECTED_RESTART`], instead of the
+    /// earlier one, until the computer restarts. Everyone can read it.
+    fn remember_restart(&self, expected: &str) -> io::Result<()>;
 
     /// Creates the log of this application, that only root can read.
     fn create_log(&self) -> io::Result<Box<dyn Write + Send>>;
@@ -214,6 +218,14 @@ impl Executor for RootSystem {
             .env("LOGNAME", &user.name)
             .current_dir("/");
         System::run_through(Some(launcher), script, limit)
+    }
+
+    fn remember_restart(&self, expected: &str) -> io::Result<()> {
+        // Whole at any time for who reads it, and only root can write in /run.
+        let new = format!("{EXPECTED_RESTART}.new");
+        fs::write(&new, expected)?;
+        fs::set_permissions(&new, Permissions::from_mode(0o644))?;
+        fs::rename(&new, EXPECTED_RESTART)
     }
 
     fn create_log(&self) -> io::Result<Box<dyn Write + Send>> {
