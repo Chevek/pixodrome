@@ -1252,7 +1252,14 @@ fn gives_the_steps_of_the_setup_mode() {
         entries.find(|entry| entry["id"] == id).unwrap().clone()
     };
     let machine = || machine_for_the_cachyos_kernel();
+    // Only on request.
     let plan = plan_json(&[], &machine().secure_boot(true, None)).1;
+    assert_eq!(plan["warnings"], json!([]));
+    let kernel = entry(&plan, "excluded", "kernel-cachyos-lto");
+    let reason = json!({ "code": "key-on-request", "key": "secure-boot-key" });
+    assert_eq!(kernel["reason"], reason);
+    let added = &["--add", "kernel-cachyos-lto"];
+    let plan = plan_json(added, &machine().secure_boot(true, None)).1;
     assert_eq!(plan["detections"]["setup-mode"], "no");
     assert_eq!(
         plan["warnings"],
@@ -1365,7 +1372,7 @@ fn gives_the_risk_of_the_setup_mode_on_a_dell() {
     let machine = machine_for_the_cachyos_kernel()
         .secure_boot(true, None)
         .made_by("Dell Inc.", "Dell Inc.", 3, "");
-    let plan = plan_json(&[], &machine).1;
+    let plan = plan_json(&["--add", "kernel-cachyos-lto"], &machine).1;
     assert_eq!(plan["brand"], Value::Null);
     let warnings = plan["warnings"].as_array().unwrap();
     assert_eq!(warnings.len(), 1);

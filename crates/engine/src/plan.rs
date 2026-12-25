@@ -263,6 +263,11 @@ pub enum ExcludedReason {
     RiskySetupMode {
         key: String,
     },
+    /// It needs this personal key, and Secure Boot is on: enrolling the key takes the
+    /// Setup Mode, which nothing proposes unless the user asks for this modification.
+    KeyOnRequest {
+        key: String,
+    },
     /// The user refused it.
     Refused,
     /// Only one modification of its group can be retained: this one.

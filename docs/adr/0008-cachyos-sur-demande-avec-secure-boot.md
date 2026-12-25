@@ -1,0 +1,24 @@
+# Avec Secure Boot actif, CachyOS ne vient que sur demande
+
+Quand Secure Boot est actif et qu'aucune clé personnelle n'est enrôlée, Pixodrome ne retient plus d'office ni le noyau CachyOS, ni cette clé, ni ce qui en dépend. Le noyau Fedora reste. L'utilisateur peut ajouter CachyOS : il retrouve alors le chemin du Setup Mode, avec son avertissement et l'obligation d'ajouter la clé elle-même sur un Dell (décision du mainteneur, 25/12/2026).
+
+Le plan d'avant invitait tout le monde à effacer des clés du firmware. C'est l'étape la plus délicate de Pixodrome, et son gain n'est pas démontré :
+
+- le noyau CachyOS peut améliorer la réactivité quand le processeur est très occupé, mais aucun gain d'images par seconde n'est établi. La mesure la plus complète trouvée, https://margine.dev/docs/kernel-performance/ (lue le 25/12/2026), vient d'un auteur qui teste son propre produit ;
+- Secure Boot actif est un choix d'usage : Fortnite sous Linux l'exige (EAC v2), comme certains jeux sous Windows. Ces jeux passent par le noyau Fedora, jamais par CachyOS (ADR 0005).
+
+L'état de Secure Boot est donc un fait que le plan explique, sans recommander l'un ou l'autre. Pixodrome accompagne un changement, sans jamais le faire lui-même.
+
+Rien ne change en Setup Mode, quand la clé personnelle est déjà enrôlée, ou quand Secure Boot est inactif : CachyOS n'y demande aucune étape dans le firmware.
+
+La règle porte sur la clé, pas sur le noyau : tout ce qui n'a pas d'autre moyen d'être signé attend la même demande. C'est le cas de « Performance » quand une clé MOK inconnue écarte « Protected Games » (ADR 0006).
+
+## Considered Options
+
+- **Garder CachyOS mis de côté d'office** : chaque plan se termine par une invitation à effacer des clés, pour un gain que personne n'a démontré.
+- **Signer CachyOS avec une clé MOK** : EAC v2 refuse toute MOK inconnue (ADR 0005).
+- **Proposer de désactiver Secure Boot pour installer CachyOS** : ce serait recommander un état, et retirer une protection.
+
+## Consequences
+
+- Un noyau CachyOS installé pendant que Secure Boot était inactif devient un noyau refusé si l'utilisateur l'active. Pixodrome rend donc le noyau Fedora à nouveau par défaut avant d'accompagner ce changement.

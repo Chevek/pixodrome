@@ -597,6 +597,10 @@ fn excluded_reason(reason: &ExcludedReason) -> String {
         ExcludedReason::RiskySetupMode { key } => format!(
             "enrolling {key} could keep this Dell computer from starting, see the warning above"
         ),
+        ExcludedReason::KeyOnRequest { key } => format!(
+            "with Secure Boot on, it needs {key}, a step in the firmware settings. It only comes \
+             if you add it"
+        ),
         ExcludedReason::Refused => "you refused it".into(),
         ExcludedReason::OtherChoice { retained } => {
             format!("only one of its group is possible, and this plan takes {retained}")

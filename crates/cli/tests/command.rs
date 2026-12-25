@@ -1493,7 +1493,7 @@ fn explains_the_risk_of_the_setup_mode_on_a_dell() {
         .other_commands(1)
         .secure_boot(true, None)
         .made_by("Dell Inc.", "Dell Inc.", 3, "");
-    let (_, output, _) = command(&["plan"], &machine);
+    let (_, output, _) = command(&["plan", "--add", "kernel-cachyos-lto"], &machine);
     let (before, left_out) = output.split_once("\nWould not be applied").unwrap();
     for text in [
         "\nWarning: secure-boot-key is left out, with what needs it: kernel-cachyos-lto, ",
@@ -1531,7 +1531,15 @@ fn explains_the_steps_of_the_setup_mode() {
             .file("/proc/cpuinfo", &format!("flags : {flags}\n"))
             .other_commands(1)
     };
-    let (exit, output, _) = command(&["plan"], &machine().secure_boot(true, None));
+    // Nothing invites to these steps before a request.
+    let (_, output, _) = command(&["plan"], &machine().secure_boot(true, None));
+    assert!(!output.contains("erasing its platform key"), "{output}");
+    let why = "Why not: with Secure Boot on, it needs secure-boot-key, a step in the firmware \
+               settings. It only comes if you add it";
+    assert!(output.contains(why), "{output}");
+
+    let added = ["plan", "--add", "kernel-cachyos-lto"];
+    let (exit, output, _) = command(&added, &machine().secure_boot(true, None));
     assert_eq!(exit, Exit::Success);
     let (before, left_out) = output.split_once("\nWould not be applied").unwrap();
     let warning = "\nWarning: secure-boot-key is set aside, with what needs it: \

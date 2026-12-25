@@ -541,6 +541,7 @@ fn excluded_reason(reason: &ExcludedReason) -> Value {
         ExcludedReason::RiskySetupMode { key } => {
             json!({ "code": "risky-setup-mode", "key": key })
         }
+        ExcludedReason::KeyOnRequest { key } => json!({ "code": "key-on-request", "key": key }),
         ExcludedReason::Refused => json!({ "code": "refused" }),
         ExcludedReason::OtherChoice { retained } => {
             json!({ "code": "other-choice", "retained": retained })
