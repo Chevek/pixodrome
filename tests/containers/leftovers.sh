@@ -30,7 +30,7 @@ all_cases=(no_answer lact mesa_freeworld kernel_headers intel_drivers codecs_new
     nvidia_rpmfusion nvidia_rpmfusion_580xx
     signed_rpmfusion signed_rpmfusion_580xx signed_terra signed_terra_580xx
     signed_update signed_update_580xx cachyos_settings secure_boot_key
-    flathub)
+    boot_states flathub)
 
 # ───────────────────────────── The cases ─────────────────────────────
 
@@ -496,6 +496,83 @@ END
         [[ $(stat -Lc "%a %G" private/private_key.priv) == "640 akmods" ]]'
 }
 
+# What the plan of an ordinary user says about the signature of the kernels and the entry
+# for Easy Anti-Cheat: real CachyOS and Fedora kernels, real signatures and real plugins
+# of kernel-install, but no start. This computer must have a TPM 2.0 and an IOMMU.
+# shellcheck disable=SC2016
+case_boot_states() {
+    local kernel signing=kernel-cachyos-signing entry=eac-boot-entry
+    local entries=/boot/loader/entries public=/var/lib/pixodrome
+    start "$AMD"
+    install_pixodrome
+    podman cp "$here/system/96-pixodrome-sign.install" "$container:/usr/libexec/pixodrome/"
+    podman cp "$here/system/97-pixodrome-eac.install" "$container:/usr/libexec/pixodrome/"
+    show_firmware 0 1
+    # The repository of sbctl.
+    apply_needs secure-boot-key
+    prepare "useradd alice; dnf install -y sbctl
+        printf '#!/usr/bin/bash\n' > /usr/sbin/setsebool; chmod +x /usr/sbin/setsebool
+        printf '%s\n' '#!/usr/bin/bash' 'case \$1 in status) echo \"Setup Mode: Enabled\" ;; enroll-keys) ;; *) exec /usr/bin/sbctl \"\$@\" ;; esac' > /usr/local/bin/sbctl
+        chmod +x /usr/local/bin/sbctl
+        mkdir -p /etc/dracut.conf.d /etc/kernel
+        echo dracut_rescue_image=no > /etc/dracut.conf.d/99-no-rescue.conf
+        systemd-machine-id-setup; echo 'root=UUID=test ro' > /etc/kernel/cmdline
+        install -d -m 700 $entries
+        dnf install -y --setopt=install_weak_deps=False kernel-core"
+    expect "an ordinary user cannot list the boot entries" "refute runuser -u alice -- ls $entries"
+    asker=alice
+    expect_plan "state $entry" to-do
+    expect_plan "state $signing" to-do
+    apply $entry
+    expect "the entry is there" "grep -E '^linux.*fc$version' $entries/*-pixodrome-eac.conf"
+    expect_plan "state $entry" "done"
+
+    kernel="$(ask retained kernel-cachyos-lto kernel-cachyos-lts)" || fail "no plan"
+    apply "$kernel"
+    expect_plan "state $signing" to-do
+    apply $signing
+    expect_plan "state $signing" "done"
+    expect "the certificate is public, and the private key is not" \
+        "runuser -u alice -- cat $public/personal-key.pem | cmp - /var/lib/sbctl/keys/db/db.pem
+        refute grep -r PRIVATE $public
+        refute runuser -u alice -- cat /var/lib/sbctl/keys/db/db.key
+        refute runuser -u alice -- cat /etc/pki/akmods/private/pixodrome-db.priv"
+    expect "the kernel of Fedora is not signed again" \
+        "for k in /boot/vmlinuz-*; do [[ \$k == *cachyos* ]] || refute sbverify --cert $public/personal-key.pem \"\$k\"; done"
+
+    # A second kernel, as an update would leave it.
+    expect "a kernel comes without the personal signature" 'cp /lib/modules/*cachyos*/vmlinuz /boot/vmlinuz-9.9.9-cachyos.test
+        refute sbverify --cert /var/lib/pixodrome/personal-key.pem /boot/vmlinuz-9.9.9-cachyos.test'
+    expect_plan "state $signing" to-do
+    expect "another key signs it" 'cd /root
+        openssl req -new -x509 -newkey rsa:2048 -nodes -subj /CN=other -keyout other.key -out other.pem
+        sbsign --key other.key --cert other.pem --output /boot/vmlinuz-9.9.9-cachyos.test /boot/vmlinuz-9.9.9-cachyos.test'
+    expect_plan "state $signing" to-do
+    apply $signing
+    expect_plan "state $signing" "done"
+    inside 'rm /boot/vmlinuz-9.9.9-cachyos.test' || fail "the second kernel cannot be removed"
+    inside 'for k in /boot/vmlinuz-*cachyos*; do cp "/lib/modules/${k#/boot/vmlinuz-}/vmlinuz" "$k"; done' ||
+        fail "the signature cannot be removed"
+    expect_plan "state $signing" to-do
+    expect "DNF installs the kernel again" "dnf reinstall -y '${kernel}-core'"
+    expect_plan "state $signing" "done"
+
+    # What the first version of Pixodrome left: neither the certificate nor the witness.
+    inside "rm -r $public" || fail "the public files cannot be removed"
+    expect_plan "state $entry" to-do
+    expect_plan "state $signing" to-do
+    apply $entry
+    apply $signing
+    expect_plan "state $entry" "done"
+    expect_plan "state $signing" "done"
+
+    expect "DNF removes the last kernel of Fedora, and the entry goes with it" \
+        "dnf remove -y --setopt=protect_running_kernel=False kernel-core
+        refute compgen -G '$entries/*-pixodrome-eac.conf'"
+    expect_plan "state $entry" to-do
+    expect_plan "state $signing" "done"
+}
+
 # Flathub alone among the sources that Fedora suggests, on a new machine, then on one
 # where all of them were turned on.
 case_flathub() {
@@ -665,7 +742,7 @@ start() {
         --security-opt unmask=/sys/firmware --tmpfs /sys/firmware:rw,notmpcopyup \
         --tmpfs /sys/bus/pci/devices:rw,notmpcopyup "$base" sleep infinity > "$work/log"
     podman cp "$cli" "$container:/usr/local/bin/pixodrome-cli"
-    podman cp "$here/modifications.toml" "$container:/root/modifications.toml"
+    podman cp "$here/modifications.toml" "$container:/opt/modifications.toml"
     podman cp "$control" "$container:/usr/libexec/pixodrome/"
     podman cp "$here/packaging/pixodrome.actions" "$container:/etc/dnf/libdnf5-plugins/actions.d/"
     show_card "$1"
@@ -817,8 +894,8 @@ prepare() {
 
 # Asks the plan, through the command, for one fact.
 ask() {
-    podman exec --env XDG_CURRENT_DESKTOP=GNOME "$container" \
-        pixodrome-cli plan --json --catalogue /root/modifications.toml "${choices[@]}" > "$work/plan.json"
+    podman exec --user "$asker" --env XDG_CURRENT_DESKTOP=GNOME "$container" \
+        pixodrome-cli plan --json --catalogue /opt/modifications.toml "${choices[@]}" > "$work/plan.json"
     python3 -I - "$work/plan.json" "$@" <<'END'
 import json, sys
 plan = json.load(open(sys.argv[1]))
@@ -971,7 +1048,7 @@ clean() {
 
 # The cases of one version, in a subshell.
 try_version() {
-    version="$1" name=base pulled=() choices=() not_tried=()
+    version="$1" name=base pulled=() choices=() not_tried=() asker=root
     work="$(mktemp -d)" container="pixodrome-leftovers-$$-$version" base="localhost/pixodrome-leftovers-$$:$version"
     trap clean EXIT
     trap 'exit 130' INT TERM
@@ -989,7 +1066,7 @@ try_version() {
     fi
     make_base
     for name in "${cases[@]}"; do
-        choices=()
+        choices=() asker=root
         "case_$name"
         podman rm --force --time 0 "$container" > /dev/null
     done

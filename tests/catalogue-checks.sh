@@ -19,8 +19,8 @@ print(next(e[sys.argv[3]] for e in entries if e["id"] == sys.argv[2]))
 ' "$here/modifications.toml" "$1" "$2"
 }
 
-# The check of a modification or of a leftover, which reads the fake /etc.
-check() { field "$1" check | sed "s|/etc/|$root/etc/|g"; }
+# The check of a modification or of a leftover, which reads the fake root.
+check() { field "$1" check | sed -E "s#/(etc|boot|var/lib)/#$root/\1/#g"; }
 
 expect() {
     local script result=no
@@ -264,6 +264,49 @@ fake rpm 'case "$*" in *--qf*) echo Terra; echo Terra ;; esac'
 expect "Mesa from Terra" amd-codecs yes
 fake rpm 'case "$*" in *--qf*) echo Terra; echo "RPM Fusion" ;; esac'
 expect "Vulkan driver from elsewhere" amd-codecs no
+
+# The signature of the CachyOS kernels: "signed by KEY" in place of a real one.
+signing=kernel-cachyos-signing
+hooks="$root/etc/kernel/install.d" public="$root/var/lib/pixodrome"
+certificate="$public/personal-key.pem"
+lto="$root/boot/vmlinuz-7.4.0-1.cachyos1.lto.fc45.x86_64" lts="$root/boot/vmlinuz-6.18.9-1.cachyos1.fc45.x86_64"
+mkdir -p "$hooks" "$public" "$root/boot"
+# shellcheck disable=SC2016
+fake sbverify '[[ $1 == --cert && -r $2 && -r $3 ]] && grep -qx "signed by $(cat "$2")" "$3"'
+echo personal > "$certificate"
+echo "signed by Fedora" > "$root/boot/vmlinuz-7.3.10-300.fc45.x86_64"
+echo "signed by personal" | tee "$lto" > "$lts"
+expect "signed kernels, but nothing to sign the next ones" $signing no
+install -m 755 /dev/null "$hooks/96-pixodrome-sign.install"
+expect "every CachyOS kernel is signed, not the one of Fedora" $signing yes
+echo unsigned > "$lts"
+expect "a single CachyOS kernel is not signed" $signing no
+echo "signed by another" > "$lts"
+expect "a single CachyOS kernel is signed by another key" $signing no
+if [[ $EUID -ne 0 ]]; then
+    chmod 000 "$lts"
+    unanswered "unreadable CachyOS kernel" $signing
+fi
+rm -f "$lts"
+expect "the only CachyOS kernel is signed" $signing yes
+rm "$root/bin/sbverify"
+if [[ ! -e /usr/bin/sbverify ]]; then expect "the tools that sign are gone" $signing no; fi
+# shellcheck disable=SC2016
+fake sbverify '[[ $1 == --cert && -r $2 && -r $3 ]] && grep -qx "signed by $(cat "$2")" "$3"'
+rm "$certificate"
+expect "prepared before the public certificate existed" $signing no
+echo personal > "$certificate"
+rm "$lto"
+expect "no CachyOS kernel" $signing no
+
+entry=eac-boot-entry
+expect "no boot entry for Easy Anti-Cheat" $entry no
+install -m 755 /dev/null "$hooks/97-pixodrome-eac.install"
+expect "its entry was removed, or never had a public witness" $entry no
+touch "$public/eac-boot-entry"
+expect "the boot entry for Easy Anti-Cheat" $entry yes
+rm "$hooks/97-pixodrome-eac.install"
+expect "nothing keeps this entry up to date" $entry no
 
 # The leftovers.
 packages other
