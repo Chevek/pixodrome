@@ -67,8 +67,11 @@ Le ticket demande quatre applications complètes. Les six machines ci-dessous co
    - [x] Ce qui est fait n'est pas refait.
    - [x] `selawik-fonts` échoue ; le bilan montre les derniers messages, et le reste continue.
    - [x] Le journal l'a aussi : `sudo less` sur le dernier fichier de `/var/log/pixodrome/`.
-4. Réparer : `sudo sed -i '/github.com/d' /etc/hosts`, puis `pixodrome-cli apply`. Redémarrer.
+4. Réparer : `sudo sed -i '/github.com/d' /etc/hosts`, puis `pixodrome-cli apply`. Refuser le redémarrage.
+5. `pixodrome-cli plan`, puis `pixodrome-cli apply`.
+   - [ ] Les deux rappellent le redémarrage attendu, et `apply` le propose de nouveau. Redémarrer.
    - [x] Plus rien à faire.
+   - [ ] Plus aucun rappel.
 
 ### E. `45-kde-secure-boot` : le code à l'écran MOK
 
