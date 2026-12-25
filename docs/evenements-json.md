@@ -31,9 +31,9 @@ Codes de sortie de `pkexec` sans aucun événement : 126, l'utilisateur a fermé
 | `session-step-started` | `id` | **donné par `session::apply`, jamais par l'assistant** : il a fini, et les commandes de session de cette modification commencent, sans root. Suivent leurs `output`, puis un second `step-finished`, avec son vrai résultat |
 | `stop-requested` | aucun | l'arrêt est demandé. La modification commencée et pas encore finie se termine, et aucune autre ne démarre. Au plus une fois, entre `started` et `report` |
 | `waiting-for-build` | | tout est fini, mais un pilote se compile encore en arrière-plan : le bilan attend sa fin, 20 minutes au plus. Dire de ne pas redémarrer |
-| `mok-code` | `code` | **secret** : le code à taper à l'écran MOK. À montrer à l'utilisateur, jamais à écrire dans un fichier. Aucune version de l'assistant ne l'envoie encore |
+| `mok-code` | `code` | **secret** : le code à taper à l'écran MOK, 6 lettres minuscules. Une seule fois par application, avant la première demande, et seulement s'il y en a une. À montrer aussitôt sans rien bloquer, puis de nouveau avec le bilan, qui ne le contient pas. Jamais à écrire dans un fichier |
 | `log-incomplete` | aucun | un journal ne peut plus être écrit, par exemple parce que le disque est plein : la suite y manquera. L'application continue. `session::apply` le donne aussi quand il s'agit de la copie |
-| `report` | `steps` : `id` et `outcome` de chacune, dans l'ordre ; `driver_build`, absent si tout va bien : `unfinished`, la compilation n'a pas fini à temps ; `failed`, elle a échoué, ou une plus ancienne. Dans les deux cas, ne pas proposer de redémarrer | le bilan, toujours en dernier |
+| `report` | `steps` : `id` et `outcome` de chacune, dans l'ordre ; `driver_build`, absent si tout va bien : `unfinished`, la compilation n'a pas fini à temps ; `failed`, elle a échoué, ou une plus ancienne. Dans les deux cas, ne pas proposer de redémarrer ; `mok_screen`, absent sans `mok-code` : voir « Le code MOK » | le bilan, toujours en dernier |
 
 ## Commandes de session
 
@@ -79,6 +79,23 @@ L'assistant écrit un fichier par application dans `/var/log/pixodrome/`, au fil
 - Le retrait du RPM supprime `/var/log/pixodrome/`, une mise à jour non. Les copies restent : elles appartiennent aux utilisateurs.
 
 **Secrets** : un texte secret a le type `Secret`, qui ne peut être ni sérialisé ni affiché. Un événement qui en contient un ne compile qu'avec `#[serde(skip_serializing)]`, et ne peut alors entrer dans aucun journal. Seul `Event::to_interface` l'écrit, pour l'interface. Le journal ne reconnaît pas un secret dans la sortie d'une commande : aucune ne doit l'afficher.
+
+## Le code MOK
+
+L'assistant tire un nouveau code à chaque application, quand une modification du catalogue va faire une demande (`mok_request`), et le donne à ses commandes sur leur entrée. Si elles l'écrivaient par erreur, `output` et `messages` auraient `******` à la place.
+
+`mok_screen`, dans le bilan, dit ce qui attend le redémarrage :
+
+- `requests` : `enroll`, `delete`, dans l'ordre à suivre à l'écran MOK. Vide : rien n'est enregistré, l'écran ne viendra pas et le code ne sert à rien. Une demande que `mokutil` n'a pas pu lire est comptée ;
+- `code_is_certain` : `false` si toutes les commandes qui ont reçu le code ont échoué. Une demande plus ancienne attend alors peut-être encore, avec son propre code : conseiller de relancer avant de redémarrer.
+
+L'interface :
+
+1. montre le code dès `mok-code`, avec le conseil de le noter ou de le photographier, en minuscules, sans Maj ni Verr. Maj ;
+2. le montre de nouveau avec le bilan, et les étapes de l'écran MOK ;
+3. fait confirmer qu'il est noté avant de proposer le redémarrage, et ne le propose pas sinon ;
+4. dit quoi faire s'il est perdu : `NextSteps::gives_new_mok_code` dit si relancer la même application, avec les mêmes choix, refait les demandes avec un nouveau code. Sinon, Secure Boot est inactif : « Continue boot » à l'écran MOK, et la clé sera redemandée une fois Secure Boot actif ;
+5. sans bilan (application interrompue), montre aussi le code, comme incertain.
 
 ## Après le bilan
 

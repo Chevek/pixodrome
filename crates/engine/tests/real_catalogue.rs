@@ -1007,23 +1007,54 @@ fn protected_games_removes_the_akmods_key_when_an_unknown_one_is_enrolled() {
 }
 
 #[test]
-fn every_request_for_the_mok_screen_says_which_password_can_be_typed_there() {
+fn every_request_for_the_mok_screen_uses_the_code_that_pixodrome_gives() {
+    const SCRIPT: &str = "/usr/libexec/pixodrome/pixodrome-mok";
     let catalogue = catalogue();
-    let requests = ["mokutil --import", "mokutil --delete"];
-    let mut concerned = catalogue
-        .modifications
-        .iter()
-        .filter(|m| requests.iter().any(|request| m.commands.contains(request)));
-    let ids = Vec::from_iter(concerned.by_ref().map(|m| {
+    let mut ids = Vec::new();
+    for m in &catalogue.modifications {
+        // Only this script knows how to give the code, and what to cancel before.
+        for option in ["--import", "--delete", "--revoke", "--timeout"] {
+            assert!(
+                !m.commands.contains(&format!("mokutil {option}")),
+                "{}",
+                m.id
+            );
+        }
+        assert_eq!(
+            m.commands.contains(SCRIPT),
+            m.mok_request.is_some(),
+            "{}",
+            m.id
+        );
+        if m.mok_request.is_none() {
+            continue;
+        }
+        // Before a program that could read the input too, and nowhere else than there.
+        assert!(
+            m.commands.trim().starts_with("read -r code || true #"),
+            "{}",
+            m.id
+        );
+        let given = format!("printf '%s\\n' \"$code\" | {SCRIPT} --enroll ");
+        assert_eq!(m.commands.matches(&given).count(), 1, "{}", m.id);
+        assert_eq!(m.commands.matches("$code").count(), 1, "{}", m.id);
+        assert!(!m.commands.contains("export") && !m.commands.contains("set -x"));
         let notice = m.notice.as_deref().unwrap();
         for advice in [
-            "b c d e f g h j k l n o p r s t u v x",
-            "Nothing appears while you type",
+            "Pixodrome creates it",
+            "Write it down",
+            "its request is cancelled",
         ] {
             assert!(notice.contains(advice), "{}: {notice}", m.id);
         }
-        m.id.as_str()
-    }));
+        assert!(!notice.contains("password"), "{}: {notice}", m.id);
+        assert!(
+            m.summary.contains("in place of any earlier request"),
+            "{}",
+            m.id
+        );
+        ids.push(m.id.as_str());
+    }
     assert_eq!(
         ids,
         [

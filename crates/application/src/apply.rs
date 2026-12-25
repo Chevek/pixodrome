@@ -3,9 +3,10 @@ use std::io;
 
 use pixodrome_engine::{Catalogue, Machine, Modification, RunCheck, State};
 
+use crate::mok::MokCode;
 use crate::rules::outcome_without_running;
 use crate::{
-    Commands, Event, Executor, FORMAT, FailureReason, Outcome, Report, Step, StepReport,
+    Commands, Event, Executor, FORMAT, FailureReason, Outcome, Report, Secret, Step, StepReport,
     StopRequest, User, background,
 };
 
@@ -42,6 +43,7 @@ pub fn apply(
         state.is_some_and(|state| state.is_applied())
     };
     let mut reports: Vec<StepReport> = Vec::new();
+    let mut mok_code = MokCode::default();
     for (index, step) in steps.iter().enumerate() {
         let id = step.id().to_owned();
         let known = if stop.is_received() {
@@ -60,7 +62,7 @@ pub fn apply(
             if !starts {
                 return Outcome::NotStarted;
             }
-            let outcome = run(step, user, machine, executor, listener);
+            let outcome = run(step, user, machine, executor, &mut mok_code, listener);
             listener(&Event::StepFinished {
                 id: id.clone(),
                 outcome: outcome.clone(),
@@ -74,6 +76,7 @@ pub fn apply(
     let report = Report {
         steps: reports,
         driver_build,
+        mok_screen: mok_code.screen(machine),
     };
     listener(&Event::Report(report.clone()));
     report
@@ -84,21 +87,48 @@ fn run(
     user: &User,
     machine: &dyn Machine,
     executor: &dyn Executor,
+    mok_code: &mut MokCode,
     listener: &mut dyn FnMut(&Event),
 ) -> Outcome {
     if is_already_done(step, user, machine, executor) {
         return Outcome::AlreadyDone;
     }
+    let needs_code = matches!(step, Step::Modification(modification)
+        if modification.needs_mok_code(&|script, limit| machine.run(script, limit)));
+    if needs_code {
+        let send = |code: &Secret| listener(&Event::MokCode { code: code.clone() });
+        if mok_code.require(send).is_err() {
+            return Outcome::Failed {
+                reason: FailureReason::CommandNotRun,
+                messages: Vec::new(),
+            };
+        }
+    }
+    let code = mok_code.get().filter(|_| needs_code);
     let commands = Commands {
         script: step.commands(),
         user,
+        mok_code: code,
     };
-    run_script(
+    let mut was_used = false;
+    let outcome = run_script(
         step.id(),
-        |on_line| executor.execute(&commands, on_line),
+        |on_line| {
+            let result = executor.execute(&commands, &mut |line| match code {
+                // They must not write it, but the logs and the report depend on it.
+                Some(code) => on_line(&code.hide_in(line)),
+                None => on_line(line),
+            });
+            was_used = needs_code && matches!(result, Ok(Some(0)));
+            result
+        },
         || verify(step, user, machine, executor),
         listener,
-    )
+    );
+    if was_used {
+        mok_code.was_used();
+    }
+    outcome
 }
 
 /// Runs the commands of this step, then verifies them if they succeed.

@@ -866,3 +866,165 @@ fn a_stop_still_finishes_in_the_session_what_root_has_done() {
     ));
     assert_eq!(computer.executed_in_session(), ["turn on phone"]);
 }
+
+/// The key that Secure Boot needs for the driver, asked for by the latter itself
+/// without Secure Boot.
+const MOK: &str = r#"
+format = 1
+
+[[modification]]
+id = "key"
+mode = "auto"
+when = ["secure-boot"]
+title = "Key"
+windows = "Driver signature enforcement"
+summary = "Asks to trust a key."
+check = "check key"
+takes_effect = "restart"
+check_pending = "check request"
+mok_request = "is key missing"
+commands = "request key"
+
+[[modification]]
+id = "driver"
+mode = "auto"
+title = "Driver"
+windows = "Graphics driver"
+summary = "Installs a driver."
+check = "check driver"
+takes_effect = "restart"
+mok_request = "is key missing"
+commands = "install driver"
+"#;
+
+fn with_mok_screen(secure_boot: bool, deletions: &str) -> FakeComputer {
+    let machine = FakeMachine::fedora("45", "GNOME")
+        .secure_boot(secure_boot, None)
+        .file(INSTALLED_CATALOGUE, MOK)
+        .command("is key missing", 0, "")
+        .command("check key", 1, "")
+        .command("check request", 1, "")
+        .command("check driver", 1, "");
+    let applied = |check| Execution::succeeds().changing(check, 0);
+    FakeComputer::new(machine)
+        .when_run("request key", applied("check request"))
+        .when_run("install driver", applied("check driver"))
+        .listing_mok_requests("[key 1]", deletions)
+}
+
+/// The code that the commands were given.
+fn mok_code(computer: &FakeComputer) -> String {
+    let codes = computer.mok_codes();
+    codes.into_iter().flatten().next().unwrap()
+}
+
+#[test]
+fn shows_the_mok_code_at_once_then_again_with_the_steps_of_the_blue_screen() {
+    let computer = with_mok_screen(true, "[key 1]");
+    let (exit, output, errors) = apply(&computer, &["--yes"], "y\ny\n");
+    let code = mok_code(&computer);
+    assert_eq!((exit, errors.as_str()), (Exit::Success, ""));
+    // The plan was shown before the code existed.
+    let (before, progress) = output.split_once("[1/2] Key").unwrap();
+    assert!(!before.contains(&code));
+    let (during, end) = progress.split_once("Report:\n").unwrap();
+    let noted = format!("Write down this code, or take a photo of it: {code}\n");
+    assert!(during.find(&noted).unwrap() < during.find("Result:").unwrap());
+    assert_eq!(during.matches(&code).count(), 1);
+    let (_, end) = end.split_once("active after the restart\n").unwrap();
+    assert_eq!(
+        end,
+        format!(
+            "
+At the next start, a blue screen in English will ask for this code:
+
+    {code}
+
+Write it down or take a photo of it now, with the steps below: Pixodrome keeps it nowhere. It only has \
+lowercase letters: l is the letter L. Type it without Shift nor Caps Lock, then press Enter. Nothing appears \
+while you type. With a Dvorak, bépo or Turkish F keyboard, press the keys where a US keyboard has these letters.
+
+On that screen, in this order:
+  1. Choose \"Enroll MOK\", \"Continue\", \"Yes\", then type the code.
+  2. The menu comes back with \"Reboot\" selected: do not press Enter on it. Go down to \"Delete MOK\", then \
+\"Continue\", \"Yes\", and type the same code.
+  3. Only then, choose \"Reboot\".
+If a countdown is shown first, press a key before its end. A request that you do not confirm there is lost.
+If you lose the code before restarting, run this command again with the same options: it cancels these requests \
+and makes them again with a new code.
+
+Have you written down or photographed this code? [y/N]\x20
+Save your work before restarting.
+Restart now? [y/N]\x20
+Restarting.
+"
+        )
+    );
+    assert_eq!(computer.restarts(), [Restart::Normal]);
+    for log in [computer.root_logs(), computer.copies()].concat() {
+        assert!(!log.contains(&code), "{log}");
+    }
+}
+
+#[test]
+fn does_not_propose_to_restart_before_the_code_is_noted() {
+    for answer in ["", "\n", "n\ny\n"] {
+        let computer = with_mok_screen(true, "");
+        let (exit, output, _) = apply(&computer, &["--yes"], answer);
+        assert_eq!(exit, Exit::Success);
+        assert!(!output.contains("Delete MOK"));
+        assert!(!output.contains("Restart now"));
+        let last = format!("before you restart the computer: {}\n", mok_code(&computer));
+        assert!(output.ends_with(&last), "{output}");
+        assert_eq!(computer.restarts(), []);
+    }
+}
+
+#[test]
+fn a_lost_code_has_a_way_out() {
+    const AGAIN: &str = "run this command again with the same options";
+    // The request waits, but it is still to do: a new application makes it again.
+    let computer = with_mok_screen(true, "");
+    for _ in 0..2 {
+        let (_, output, _) = apply(&computer, &["--yes"], "");
+        assert!(output.contains(AGAIN), "{output}");
+    }
+    assert_eq!(
+        computer.executed(),
+        ["request key", "install driver", "request key"]
+    );
+    let codes = computer.mok_codes();
+    assert_eq!(codes[0], codes[1]);
+    assert_ne!(codes[0], codes[2]);
+
+    // Nothing would run again.
+    let computer = with_mok_screen(false, "");
+    let (_, output, _) = apply(&computer, &["--yes"], "");
+    assert!(!output.contains(AGAIN));
+    assert!(output.contains("choose \"Continue boot\" on that screen: the driver works"));
+}
+
+#[test]
+fn does_not_promise_that_a_code_is_the_right_one_after_a_failure() {
+    let failing = |computer: FakeComputer| {
+        let computer = computer.when_run("request key", Execution::fails(1));
+        computer.when_run("install driver", Execution::fails(1))
+    };
+    let older = failing(with_mok_screen(true, ""));
+    let (exit, output, _) = apply(&older, &["--yes"], "y\ny\n");
+    assert_eq!(exit, Exit::Incomplete);
+    assert!(output.contains("or for the one of an earlier application"));
+    assert!(!output.contains("Have you written"));
+
+    let nothing = failing(with_mok_screen(true, "")).listing_mok_requests("", "");
+    let (_, output, _) = apply(&nothing, &["--yes"], "y\ny\n");
+    let forgotten = format!("Forget the code {}", mok_code(&nothing));
+    assert!(output.contains(&forgotten), "{output}");
+
+    // The helper dies after the code: nothing says what was asked for.
+    let killed = with_mok_screen(true, "").killed_after(3);
+    let (exit, output, _) = apply(&killed, &["--yes"], "y\ny\n");
+    assert_eq!(exit, Exit::Incomplete);
+    let code = format!("it may ask for the code {},", mok_code(&killed));
+    assert!(output.contains(&code), "{output}");
+}

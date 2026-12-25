@@ -16,6 +16,11 @@ impl Secret {
     pub fn reveal(&self) -> &str {
         &self.0
     }
+
+    /// This text without the secret, that a command should not have written.
+    pub(crate) fn hide_in(&self, text: &str) -> String {
+        text.replace(&self.0, "******")
+    }
 }
 
 impl From<&str> for Secret {

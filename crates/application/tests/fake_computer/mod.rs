@@ -15,10 +15,11 @@ use std::time::Duration;
 
 use fake_machine::FakeMachine;
 use pixodrome_application::background::{BUILD_FAILED, BUILDING, BUILDING_ENDS};
+use pixodrome_application::mok::{MOK_DELETIONS, MOK_ENROLMENTS};
 use pixodrome_application::session::{Helper, Restart, Restarter};
 use pixodrome_application::{
-    CHECK_UPDATES, Commands, Executor, Hold, InSession, LogFile, SessionExecutor, Stop, User,
-    helper,
+    CHECK_UPDATES, Commands, Executor, Hold, InSession, LogFile, Secret, SessionExecutor, Stop,
+    User, helper,
 };
 use pixodrome_engine::{CommandOutput, Machine, Modification};
 
@@ -40,6 +41,7 @@ pub struct FakeComputer {
     pub machine: FakeMachine,
     executions: HashMap<String, Execution>,
     executed: Mutex<Vec<String>>,
+    mok_codes: Mutex<Vec<Option<Secret>>>,
     session_executions: HashMap<String, Execution>,
     executed_in_session: Mutex<Vec<String>>,
     helper_runs: AtomicBool,
@@ -120,6 +122,7 @@ fn logs(directory: &Path) -> Vec<String> {
 pub struct Execution {
     result: Option<Result<Option<i32>, io::ErrorKind>>,
     lines: Vec<String>,
+    prints_mok_code: bool,
     changes: Vec<(String, i32)>,
     stopped_meanwhile: bool,
 }
@@ -154,6 +157,12 @@ impl Execution {
 
     pub fn printing(mut self, line: &str) -> Self {
         self.lines.push(line.into());
+        self
+    }
+
+    /// By mistake, it writes the MOK code that it was given.
+    pub fn printing_its_mok_code(mut self) -> Self {
+        self.prints_mok_code = true;
         self
     }
 
@@ -203,6 +212,7 @@ impl FakeComputer {
                 .command(BUILD_FAILED, 1, ""),
             executions: HashMap::new(),
             executed: Mutex::default(),
+            mok_codes: Mutex::default(),
             session_executions: HashMap::new(),
             executed_in_session: Mutex::default(),
             helper_runs: AtomicBool::new(false),
@@ -379,6 +389,22 @@ impl FakeComputer {
     pub fn executed(&self) -> Vec<String> {
         self.executed.lock().unwrap().clone()
     }
+
+    /// The MOK code that each of them was given.
+    pub fn mok_codes(&self) -> Vec<Option<String>> {
+        let codes = self.mok_codes.lock().unwrap();
+        let codes = codes
+            .iter()
+            .map(|code| Some(code.as_ref()?.reveal().to_owned()));
+        codes.collect()
+    }
+
+    /// What waits for the MOK screen, as mokutil lists it, whenever it is asked.
+    pub fn listing_mok_requests(mut self, enrolments: &str, deletions: &str) -> Self {
+        let machine = self.machine.printing_command(MOK_ENROLMENTS, enrolments);
+        self.machine = machine.printing_command(MOK_DELETIONS, deletions);
+        self
+    }
 }
 
 impl SessionExecutor for FakeComputer {
@@ -406,12 +432,17 @@ impl Executor for FakeComputer {
         assert_eq!(commands.user.name, "alice");
         let script = commands.script.trim();
         self.executed.lock().unwrap().push(script.into());
+        let code = commands.mok_code.cloned();
+        self.mok_codes.lock().unwrap().push(code.clone());
         let Some(execution) = self.executions.get(script) else {
             panic!("unexpected root commands {script}");
         };
         assert_ne!(self.awake.load(Ordering::SeqCst), self.without_logind);
         if execution.stopped_meanwhile {
             self.ask_to_stop();
+        }
+        if execution.prints_mok_code {
+            on_line(&format!("password: {}!", code.unwrap().reveal()));
         }
         execution.run(&self.machine, on_line)
     }
