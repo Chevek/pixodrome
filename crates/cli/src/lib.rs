@@ -1,11 +1,14 @@
 //! The Pixodrome command: it only displays the plan of the engine, in English.
 //! Every rule belongs to the engine.
 
+mod bash;
+mod commands;
 mod json;
 mod text;
 
 use std::io::{self, Write};
 
+use commands::{Display, SCRIPTS};
 use pixodrome_engine::{
     CatalogueError, ChoiceError, Choices, Machine, Refusal, analyse, compute_plan, load_catalogue,
 };
@@ -14,15 +17,20 @@ const INSTALLED_CATALOGUE: &str = "/usr/share/pixodrome/modifications.toml";
 
 const USAGE: &str = "\
 Usage: pixodrome-cli plan [--add ID]... [--refuse ID]... [--commands] [--json] [--catalogue FILE]
+       pixodrome-cli script NAME [--directory DIR]
 
-Shows what Pixodrome would do on this machine, and why. Changes nothing.
+plan shows what Pixodrome would do on this machine, and why. Changes nothing.
 
   --add ID          add this modification, with all it needs
   --refuse ID       leave out this modification, and those that need it, or
                     leave this leftover in place
-  --commands        also show the exact commands
+  --commands        also show the exact commands, and what they do
   --json            write the whole plan in JSON, commands included
   --catalogue FILE  read this catalogue instead of the installed one
+
+script shows the whole text of a script of Pixodrome that the commands call.
+
+  --directory DIR   read the script here instead of where it is installed
 ";
 
 /// The exit codes of the command. 1 is left to unexpected failures.
@@ -33,6 +41,19 @@ pub enum Exit {
     UnsupportedMachine = 3,
     IncompatibleChoices = 4,
     InvalidCatalogue = 5,
+    UnreadableScript = 6,
+}
+
+/// The terminal that shows the output.
+#[derive(Debug, Clone, Copy)]
+pub struct Terminal {
+    /// How many characters fit on a line.
+    pub columns: usize,
+}
+
+enum Request {
+    Plan(Options),
+    Script { name: String, directory: String },
 }
 
 struct Options {
@@ -42,10 +63,12 @@ struct Options {
     choices: Choices,
 }
 
-/// Runs the command. Fails only if the output cannot be written.
+/// Runs the command. Without a terminal, as in a file, the output has no style
+/// and its lines are not cut. Fails only if the output cannot be written.
 pub fn run(
     arguments: &[String],
     machine: &dyn Machine,
+    terminal: Option<Terminal>,
     output: &mut dyn Write,
     errors: &mut dyn Write,
 ) -> io::Result<Exit> {
@@ -53,14 +76,31 @@ pub fn run(
         write!(output, "{USAGE}")?;
         return Ok(Exit::Success);
     }
-    let options = match parse(arguments) {
-        Ok(options) => options,
+    let request = match parse(arguments) {
+        Ok(request) => request,
         Err(message) => {
             write!(errors, "pixodrome-cli: {message}\n\n{USAGE}")?;
             return Ok(Exit::WrongUsage);
         }
     };
-    match show_plan(&options, machine, output) {
+    let options = match request {
+        Request::Plan(options) => options,
+        Request::Script { name, directory } => {
+            let path = format!("{directory}/{name}");
+            return match machine.read_file(&path) {
+                Ok(script) => {
+                    let display = Display::new(terminal, machine);
+                    commands::write_script(output, &display, 0, &script)?;
+                    Ok(Exit::Success)
+                }
+                Err(error) => {
+                    writeln!(errors, "Cannot read the script {path}: {error}")?;
+                    Ok(Exit::UnreadableScript)
+                }
+            };
+        }
+    };
+    match show_plan(&options, machine, terminal, output) {
         Ok(written) => written.map(|()| Exit::Success),
         Err(failure) => {
             if options.json {
@@ -102,6 +142,7 @@ impl Failure {
 fn show_plan(
     options: &Options,
     machine: &dyn Machine,
+    terminal: Option<Terminal>,
     output: &mut dyn Write,
 ) -> Result<io::Result<()>, Failure> {
     let mut analysis = analyse(machine).map_err(Failure::Machine)?;
@@ -122,17 +163,41 @@ fn show_plan(
     Ok(if options.json {
         json::write_plan(output, &analysis, &plan)
     } else {
-        text::write_plan(output, &analysis, &plan, options.commands)
+        let display = options.commands.then(|| Display::new(terminal, machine));
+        text::write_plan(output, &analysis, &plan, display.as_ref())
     })
 }
 
-fn parse(arguments: &[String]) -> Result<Options, String> {
-    let mut arguments = arguments.iter();
-    match arguments.next().map(String::as_str) {
-        Some("plan") => {}
-        Some(other) => return Err(format!("unknown command {other:?}")),
-        None => return Err("a command is needed".into()),
+fn parse(arguments: &[String]) -> Result<Request, String> {
+    match arguments {
+        [command, rest @ ..] if command == "plan" => parse_plan(rest).map(Request::Plan),
+        [command, rest @ ..] if command == "script" => parse_script(rest),
+        [other, ..] => Err(format!("unknown command {other:?}")),
+        [] => Err("a command is needed".into()),
     }
+}
+
+fn parse_script(arguments: &[String]) -> Result<Request, String> {
+    let (name, directory) = match arguments {
+        [] => return Err("script needs the name of a script".into()),
+        [name] => (name, SCRIPTS),
+        [name, option, directory] if option == "--directory" => (name, directory.as_str()),
+        [_, option] if option == "--directory" => {
+            return Err("--directory needs a directory".into());
+        }
+        [_, other, ..] => return Err(format!("unexpected argument {other:?}")),
+    };
+    if name.contains('/') || name.starts_with('-') {
+        return Err(format!("{name:?} is not the name of a script"));
+    }
+    Ok(Request::Script {
+        name: name.clone(),
+        directory: directory.into(),
+    })
+}
+
+fn parse_plan(arguments: &[String]) -> Result<Options, String> {
+    let mut arguments = arguments.iter();
     let mut options = Options {
         commands: false,
         json: false,

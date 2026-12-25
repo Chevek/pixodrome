@@ -91,6 +91,8 @@ pub struct OwnAction {
     pub kind: ActionKind,
     /// Detections that must all be absent.
     pub when_none: Vec<Detection>,
+    /// One plain sentence: what its commands do.
+    pub summary: String,
     /// Run as root. Those that remove a leftover fail if that would take
     /// another package with it.
     pub commands: String,
@@ -132,13 +134,16 @@ pub struct Modification {
     pub requires: Vec<String>,
     /// At least one of these must be applied before.
     pub requires_any: Vec<String>,
-    /// With Secure Boot, at least one of these must be applied before.
+    /// With Secure Boot or in Setup Mode, at least one of these must be applied
+    /// before.
     pub requires_if_secure_boot: Vec<String>,
     /// Those of its alternative prerequisites to take first once it is applied,
     /// even if they are only retained on request. The user can add another one.
     pub prefers: Vec<String>,
     /// Detections that are all necessary for this preference.
     pub prefers_when: Vec<Detection>,
+    /// Whether its commands only work while the firmware is in Setup Mode.
+    pub needs_setup_mode: bool,
     /// Modifications that cannot be applied with it.
     pub conflicts: Vec<String>,
     pub title: String,
@@ -157,6 +162,8 @@ pub struct Modification {
     /// The check can also report an available update, or that it could not look
     /// for one. The modification is then applied.
     pub check_reports_updates: bool,
+    /// One plain sentence: what all its commands do.
+    pub summary: String,
     /// Run as root.
     pub commands: String,
     /// Run in the session of the user, without root.
@@ -445,6 +452,7 @@ fn read_modification(index: usize, table: Table, violations: &mut Vec<Violation>
         requires_if_secure_boot: fields.list("requires_if_secure_boot"),
         prefers: fields.list("prefers"),
         prefers_when: fields.list("prefers_when"),
+        needs_setup_mode: fields.optional("needs_setup_mode").unwrap_or_default(),
         conflicts: fields.list("conflicts"),
         title: fields.required("title").unwrap_or_default(),
         windows: fields.required("windows").unwrap_or_default(),
@@ -454,6 +462,7 @@ fn read_modification(index: usize, table: Table, violations: &mut Vec<Violation>
         check: fields.optional("check"),
         check_needs_root: fields.optional("check_needs_root").unwrap_or_default(),
         check_reports_updates: fields.optional("check_reports_updates").unwrap_or_default(),
+        summary: fields.required("summary").unwrap_or_default(),
         commands: fields.required("commands").unwrap_or_default(),
         user_commands: fields.optional("user_commands"),
     };
@@ -491,9 +500,10 @@ fn read_disposition(fields: &mut Fields) -> Disposition {
         let mut names = names.iter().copied();
         names.find(|name| fields.table.contains_key(*name))
     };
-    if let Some(name) = first(fields, &["commands", "action", "when_none"]) {
+    if let Some(name) = first(fields, &["commands", "action", "when_none", "summary"]) {
         let action = OwnAction {
             kind: fields.required("action").unwrap_or(ActionKind::Replace),
+            summary: fields.required("summary").unwrap_or_default(),
             commands: fields.required("commands").unwrap_or_default(),
             when_none: fields.list("when_none"),
         };

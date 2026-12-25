@@ -46,6 +46,10 @@ pub enum Detection {
     Uefi,
     #[serde(rename = "secure-boot")]
     SecureBoot,
+    /// The firmware accepts new keys. Secure Boot is then off, to be turned
+    /// back on once they are enrolled.
+    #[serde(rename = "setup-mode")]
+    SetupMode,
     #[serde(rename = "tpm2")]
     Tpm2,
     #[serde(rename = "iommu")]
@@ -55,6 +59,7 @@ pub enum Detection {
     /// At least one enrolled MOK is not a recognised key.
     #[serde(rename = "unknown-mok")]
     UnknownMok,
+    /// With Secure Boot on, or to be turned back on after the Setup Mode.
     #[serde(rename = "nvidia-with-secure-boot")]
     NvidiaWithSecureBoot,
 }
@@ -74,6 +79,7 @@ impl Detection {
         Self::CpuV2Only,
         Self::Uefi,
         Self::SecureBoot,
+        Self::SetupMode,
         Self::Tpm2,
         Self::Iommu,
         Self::Btrfs,

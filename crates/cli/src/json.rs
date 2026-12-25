@@ -263,6 +263,7 @@ fn modification(modification: &Modification, reason: Value, state: Value, to_run
         notice,
         source,
         guided,
+        summary,
         commands,
         user_commands,
         // What the engine alone needs: the reason and the state tell the result.
@@ -275,6 +276,7 @@ fn modification(modification: &Modification, reason: Value, state: Value, to_run
         ruled_out_unless: _,
         prefers: _,
         prefers_when: _,
+        needs_setup_mode: _,
         check: _,
         check_needs_root: _,
         check_reports_updates: _,
@@ -294,6 +296,7 @@ fn modification(modification: &Modification, reason: Value, state: Value, to_run
         "requires_any": requires_any,
         "requires_if_secure_boot": requires_if_secure_boot,
         "conflicts": conflicts,
+        "summary": summary,
         "commands": commands,
         "user_commands": user_commands,
         "reason": reason,
@@ -352,6 +355,7 @@ fn leftover(planned: &PlannedLeftover) -> Value {
         "explanation": explanation,
         "outcome": outcome,
         "reason": reason,
+        "summary": leftover.own_action().map(|action| &action.summary),
         "commands": leftover.own_action().map(|action| &action.commands),
         "to_run": planned.to_run(),
     })
@@ -397,6 +401,12 @@ fn left_in_place_reason(reason: &LeftInPlaceReason, check: &str) -> Value {
 
 fn warning(warning: &Warning) -> Value {
     match warning {
+        Warning::SetupModeNeeded { key, dependents } => {
+            json!({ "code": "setup-mode-needed", "key": key, "dependents": dependents })
+        }
+        Warning::TurnSecureBootBackOn { key } => {
+            json!({ "code": "turn-secure-boot-back-on", "key": key })
+        }
         Warning::NvidiaTooOld => json!({ "code": "nvidia-too-old" }),
         Warning::NvidiaTwoSeries => json!({ "code": "nvidia-two-series" }),
         Warning::NvidiaFreeDriver => json!({ "code": "nvidia-free-driver" }),
@@ -474,6 +484,9 @@ fn excluded_reason(reason: &ExcludedReason) -> Value {
         }
         ExcludedReason::NotSelected => json!({ "code": "not-selected" }),
         ExcludedReason::NotRequired => json!({ "code": "not-required" }),
+        ExcludedReason::AwaitingSetupMode { key } => {
+            json!({ "code": "awaiting-setup-mode", "key": key })
+        }
         ExcludedReason::Refused => json!({ "code": "refused" }),
         ExcludedReason::OtherChoice { retained } => {
             json!({ "code": "other-choice", "retained": retained })

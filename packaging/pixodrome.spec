@@ -15,7 +15,7 @@ Release:        %{?snapshot}%{!?snapshot:1}
 Summary:        Prepares Fedora for gaming, multimedia and content creation
 
 # Pixodrome itself, then the crates linked into the program.
-License:        AGPL-3.0-or-later AND MIT AND (MIT OR Apache-2.0) AND (Unlicense OR MIT)
+License:        AGPL-3.0-or-later AND MIT AND (MIT OR Apache-2.0) AND (Unlicense OR MIT) AND (Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT)
 URL:            https://github.com/Chevek/pixodrome
 Source0:        pixodrome.tar.gz
 
