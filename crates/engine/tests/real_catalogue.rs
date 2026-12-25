@@ -861,7 +861,10 @@ fn protected_games_comes_first_for_a_refused_kernel_with_performance() {
         assert!(place(signed) < place(FEDORA));
         assert_eq!(refusal(&plan).unwrap().1, [stay.clone(), off.clone()]);
         // Signing the present one changes nothing for the kernel.
-        assert_eq!(ways(&applied(), &[performance]), [off.clone()]);
+        assert_eq!(
+            ways(&applied(), &[performance])[..],
+            [WayOut::TurnSecureBootOff]
+        );
         let on_a_dell = [protected_games.clone(), sign_driver(false), off.clone()];
         assert_eq!(ways(&dell(applied()), &[]), on_a_dell);
         // A MOK key already lets the driver load.
