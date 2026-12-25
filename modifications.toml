@@ -262,9 +262,13 @@ check = '''
 # clés restantes, et sbctl s'arrête. --firmware-builtin reprend les clés d'usine, et
 # échoue si le firmware n'en garde pas. Constaté en machine virtuelle.
 # sbctl ne recrée rien tant que son dossier existe, même s'il y manque la clé privée.
+# L'ancien dossier est gardé : il peut contenir d'autres clés de l'utilisateur.
 commands = '''
 dnf install -y sbctl akmods mokutil openssl
-test -f /var/lib/sbctl/keys/db/db.key || { rm -rf /var/lib/sbctl/keys; sbctl create-keys; }
+if ! test -f /var/lib/sbctl/keys/db/db.key; then
+    if test -e /var/lib/sbctl/keys; then mv /var/lib/sbctl/keys "/var/lib/sbctl/keys-before-$(date +%Y%m%d-%H%M%S)"; fi
+    sbctl create-keys
+fi
 install -D -m 644 /var/lib/sbctl/keys/db/db.pem /var/lib/pixodrome/personal-key.pem # the public part, for everyone
 sbctl status | grep -q 'Setup Mode:.*Enabled'
 for file in /sys/firmware/efi/efivars/{KEK,db}-*; do if test -e "$file"; then chattr -i "$file"; fi; done
