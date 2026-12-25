@@ -54,6 +54,13 @@ expect "usage count turned on with a number" countme yes
 configuration 'countme=false'
 expect "usage count turned off" countme no
 
+fake fc-match 'echo Selawik'
+expect "Selawik in place of Segoe UI" selawik-fonts yes
+fake fc-match 'echo "Segoe UI"'
+expect "the real Segoe UI" selawik-fonts yes
+fake fc-match 'echo "Noto Sans"'
+expect "nothing in place of Segoe UI" selawik-fonts no
+
 # These installed packages, and what they provide. As the real one, rpm -q counts the
 # missing packages, and rpm -qa only names the installed ones and always succeeds.
 # rpm itself is always there.

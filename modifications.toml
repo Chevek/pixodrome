@@ -1049,13 +1049,52 @@ requires = ["terra"]
 title = "Microsoft Fonts"
 windows = "Arial, Times New Roman, Calibri…"
 summary = "Installs the Microsoft fonts, such as Arial, Times New Roman and Calibri, so that documents and websites look as intended."
-# Les trois paquets donnent les mêmes 54 polices que l'ancien, de SourceForge. Déjà
-# installé, celui-ci suffit : RPM 6 n'en veut plus.
+# Les mêmes polices que l'ancien paquet, de SourceForge, sauf Cambria. Déjà installé,
+# celui-ci suffit : RPM 6 n'en veut plus. Pas cleartype-fonts, qui apporte Cambria sans
+# son style normal : un texte normal s'affiche alors en gras. Caladea, de mêmes
+# dimensions, prend sa place. ms-core-fonts met le cache à jour au milieu de la
+# transaction : sans fc-cache -f, celles qui arrivent dans la même seconde manquent.
 check = '''
-rpm -q ms-core-fonts ms-core-tahoma-fonts cleartype-fonts || rpm -q msttcore-fonts-installer
+rpm -q ms-core-fonts ms-core-tahoma-fonts cleartype-{calibri,candara,consolas,constantia,corbel}-fonts google-crosextra-caladea-fonts || rpm -q msttcore-fonts-installer
 '''
 commands = '''
-dnf install -y ms-core-fonts ms-core-tahoma-fonts cleartype-fonts
+dnf install -y ms-core-fonts ms-core-tahoma-fonts cleartype-{calibri,candara,consolas,constantia,corbel}-fonts google-crosextra-caladea-fonts
+fc-cache -f
+'''
+
+[[modification]]
+id = "selawik-fonts"
+mode = "auto"
+category = "fonts"
+title = "Selawik (Replacement for Segoe UI)"
+windows = "Segoe UI"
+summary = "Downloads Selawik, a free font by Microsoft, and uses it wherever a document or a website asks for Segoe UI, the font of Windows."
+# La licence de Segoe UI l'interdit hors de Windows. Selawik a les mêmes largeurs, mais
+# pas d'italique. Aucun paquet : archive de Microsoft, à l'empreinte notée ici. L'alias
+# vient en dernier, car la vérification s'y fie. Elle accepte aussi la vraie Segoe UI.
+check = '''
+fc-match -f '%{family[0]}\n' 'Segoe UI' | grep -qxE 'Selawik|Segoe UI'
+'''
+commands = '''
+dnf install -y curl unzip fontconfig
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+curl -fsSL --proto '=https' --retry 3 --connect-timeout 15 --max-time 120 -o "$work/selawik.zip" https://github.com/microsoft/Selawik/releases/download/1.01/Selawik_Release.zip
+echo "3f62c51e05e3b5a1e6241cf92a371f0be2ea1183aa87b30718bbd40832a8d423  $work/selawik.zip" | sha256sum -c -
+unzip -q "$work/selawik.zip" '*.ttf' -d "$work"
+install -D -m 644 -t /usr/local/share/fonts/selawik "$work"/*.ttf
+fc-cache -f /usr/local/share/fonts
+cat > /etc/fonts/conf.d/30-pixodrome-selawik.conf <<'EOF'
+<?xml version="1.0"?>
+<!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">
+<!-- Written by Pixodrome: Selawik has the widths of Segoe UI. -->
+<fontconfig>
+  <alias binding="same"><family>Segoe UI</family><accept><family>Selawik</family></accept></alias>
+  <alias binding="same"><family>Segoe UI Light</family><accept><family>Selawik Light</family></accept></alias>
+  <alias binding="same"><family>Segoe UI Semilight</family><accept><family>Selawik Semilight</family></accept></alias>
+  <alias binding="same"><family>Segoe UI Semibold</family><accept><family>Selawik Semibold</family></accept></alias>
+</fontconfig>
+EOF
 '''
 
 [[modification]]
