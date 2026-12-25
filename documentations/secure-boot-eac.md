@@ -202,6 +202,20 @@ Essayé le 24/12/2026 en conteneur, sur Fedora 44 et 45, avec de faux `mokutil` 
 
 Ne pas utiliser `grubby --remove-kernel` pour cette entrée : il retire toutes les entrées du même noyau.
 
+## Vérifier sans root la signature et l'entrée EAC
+
+Le certificat de `sbctl` et le dossier des entrées de démarrage sont réservés à root. Les crochets `kernel-install` laissent donc dans `/var/lib/pixodrome/` deux fichiers lisibles par tous, que lit le plan :
+
+| Fichier | Écrit par | Sens |
+|---|---|---|
+| `personal-key.pem` | `96-pixodrome-sign.install`, et les commandes de la clé personnelle | Copie du certificat, jamais de la clé privée. `sbverify` contrôle avec elle **chaque** noyau CachyOS de `/boot` : un seul non signé, ou signé par une autre clé, et la signature est à faire |
+| `eac-boot-entry` | `97-pixodrome-eac.install` | Vide. Présent tant que l'entrée existe, retiré avec elle faute de noyau utilisable |
+
+- Une machine préparée avant ces fichiers voit les deux modifications « à faire » une fois ; les appliquer de nouveau suffit.
+- Limite : une entrée supprimée à la main, sans passer par `kernel-install`, garde son témoin jusqu'au prochain ajout ou retrait de noyau.
+
+Vérifié le 25/12/2026 dans des conteneurs Fedora 44 et 45 (`tests/containers/leftovers.sh`, cas `boot_states`), plan lancé par un utilisateur ordinaire, avec de vrais noyaux Fedora et CachyOS, de vraies signatures et les crochets lancés par DNF : noyau non signé, signé par une autre clé, réinstallé, fichiers absents puis rétablis, dernier noyau Fedora retiré. Le firmware et l'enrôlement étaient simulés. Non essayé : SELinux, et une vraie machine déjà préparée.
+
 ## LTO ou GCC
 
 Les deux recettes du COPR ne diffèrent que par l'option LTO. Phoronix (Linux 6.19) : peu de changement sur la plupart des 163 tests, environ 6 % sur une vingtaine. Aucune mesure trouvée en jeu. LTO pour AMD et Intel ; GCC pour NVIDIA, dont le module devrait sinon être compilé avec Clang.

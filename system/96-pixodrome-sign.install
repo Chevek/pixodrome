@@ -9,5 +9,11 @@ kernel="$root/boot/vmlinuz-$2"
 keys="$root/var/lib/sbctl/keys/db"
 [[ -f $kernel && -f $keys/db.key ]] || exit 0
 
+# Without root, the plan checks the signatures with this copy of the certificate,
+# and of nothing else: the private key stays with root.
+public="$root/var/lib/pixodrome"
+install -d -m 755 "$public"
+install -m 644 "$keys/db.pem" "$public/personal-key.pem"
+
 sbverify --cert "$keys/db.pem" "$kernel" >/dev/null 2>&1 && exit 0
 sbsign --key "$keys/db.key" --cert "$keys/db.pem" --output "$kernel" "$kernel"

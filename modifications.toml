@@ -255,6 +255,7 @@ for name in KEKDefault dbDefault; do compgen -G "/sys/firmware/efi/efivars/$name
 sbctl enroll-keys --microsoft $builtin
 dnf remove -y sbctl
 openssl x509 -in /var/lib/sbctl/keys/db/db.pem -outform DER -out /etc/pki/akmods/certs/pixodrome-db.der
+install -D -m 644 /var/lib/sbctl/keys/db/db.pem /var/lib/pixodrome/personal-key.pem # the public part, for everyone
 install -m 640 -g akmods /var/lib/sbctl/keys/db/db.key /etc/pki/akmods/private/pixodrome-db.priv
 ln -sf pixodrome-db.der /etc/pki/akmods/certs/public_key.der
 ln -sf pixodrome-db.priv /etc/pki/akmods/private/private_key.priv
@@ -797,11 +798,16 @@ windows = "Signed system files"
 summary = "Signs the installed CachyOS kernels with your personal key so that Secure Boot accepts them, and does the same for each new version."
 takes_effect = "restart"
 needed_to_start = true
-# sbctl réserve son certificat à root (mode 0400).
+# sbctl réserve son certificat à root (mode 0400) : le crochet en publie une copie.
+# Chaque noyau est vérifié : une mise à jour a pu en installer un non signé.
 check = '''
-test -x /etc/kernel/install.d/96-pixodrome-sign.install && for k in /boot/vmlinuz-*cachyos*; do sbverify --cert /var/lib/sbctl/keys/db/db.pem "$k" || exit 1; done
+test -x /etc/kernel/install.d/96-pixodrome-sign.install && test -f /var/lib/pixodrome/personal-key.pem && command -v sbverify || exit 1
+for k in /boot/vmlinuz-*cachyos*; do
+    test -e "$k" || exit 1
+    test -r "$k" || exit 126
+    sbverify --cert /var/lib/pixodrome/personal-key.pem "$k" || exit 1
+done
 '''
-check_needs_root = true
 commands = '''
 dnf install -y sbsigntools
 install -m 755 /usr/libexec/pixodrome/96-pixodrome-sign.install /etc/kernel/install.d/
@@ -929,11 +935,11 @@ windows = "Secure Boot and TPM 2.0 requirement of protected games"
 summary = "Adds a choice to the startup menu that starts the Fedora kernel with the settings required by Easy Anti-Cheat v2, and keeps it up to date."
 takes_effect = "restart"
 source = "https://onlineservices.epicgames.com/news/introducing-easy-anti-cheat-linux-v2"
-# Le dossier des entrées de démarrage est réservé à root.
+# Le dossier des entrées de démarrage est réservé à root : le crochet tient à jour un
+# témoin lisible par tous, présent seulement avec l'entrée.
 check = '''
-test -x /etc/kernel/install.d/97-pixodrome-eac.install && test -f /boot/loader/entries/00000000000000000000000000000000-pixodrome-eac.conf
+test -x /etc/kernel/install.d/97-pixodrome-eac.install && test -f /var/lib/pixodrome/eac-boot-entry
 '''
-check_needs_root = true
 commands = '''
 install -m 755 /usr/libexec/pixodrome/97-pixodrome-eac.install /etc/kernel/install.d/
 /etc/kernel/install.d/97-pixodrome-eac.install refresh
