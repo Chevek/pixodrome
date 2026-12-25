@@ -205,7 +205,6 @@ Puis mettre à jour le tableau ci-dessus. Si les séries de NVIDIA changent, le 
 - Activation d'une extension GNOME par le réglage `enabled-extensions`, dans une vraie session.
 - Blocage d'une transaction par le greffon `actions` sur Fedora 44, et lecture de ses paquets.
 - `dnf config-manager setopt` pour `max_parallel_downloads` et `countme`, dont dépend `check` : documenté dans `/etc/dnf/dnf.conf` (page de manuel de DNF 5.4.10), jamais exécuté.
-- `mokutil --import` sans terminal.
 
 ## Sources
 
