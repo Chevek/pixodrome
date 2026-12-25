@@ -114,6 +114,9 @@ pub enum Warning {
         /// it stays off until the user turns it on.
         at_next_start: bool,
     },
+    /// This plan installs these kernels, and Secure Boot is off: nothing signs them, so
+    /// they will not start if the user turns it on later. To say in the report too.
+    UnsignedKernels { kernels: Vec<String> },
     /// No driver of the catalogue suits an NVIDIA card of this machine.
     NvidiaTooOld,
     /// The machine has NVIDIA cards of the current series and of the series 580.

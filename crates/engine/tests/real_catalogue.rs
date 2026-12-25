@@ -318,6 +318,48 @@ fn says_what_secure_boot_changes_on_this_machine() {
     assert_eq!(part(&amd().dir("/sys/firmware/efi", &[])), None);
 }
 
+/// Secure Boot will refuse these kernels, that the plan installs, once it is on.
+fn unsigned(kernel: &str) -> Warning {
+    let kernels = vec![kernel.to_owned()];
+    Warning::UnsignedKernels { kernels }
+}
+
+/// Without this one, for the tests about the others.
+fn other_warnings(plan: &Plan) -> Vec<Warning> {
+    let warnings = plan.warnings.iter();
+    let others = warnings.filter(|w| !matches!(w, Warning::UnsignedKernels { .. }));
+    others.cloned().collect()
+}
+
+#[test]
+fn warns_that_the_kernel_to_install_is_not_signed() {
+    let catalogue = catalogue();
+    for (card, flags, kernel) in [
+        (RADEON_RX_7900, V3_FLAGS, "kernel-cachyos-lto"),
+        (RADEON_RX_7900, V2_FLAGS, "kernel-cachyos-lts"),
+        (RTX_5090, V3_FLAGS, "kernel-cachyos-gcc"),
+    ] {
+        let warnings = |machine: &FakeMachine, added: &[&str], refused: &[&str]| {
+            plan_with(&catalogue, machine, added, refused).warnings
+        };
+        let machine = |secure_boot| machine(card, flags, secure_boot);
+        assert_eq!(warnings(&machine(false), &[], &[]), [unsigned(kernel)]);
+        assert_eq!(warnings(&machine(false), &[], &[kernel]), []);
+        // Once it is there, only the part about Secure Boot says it.
+        let check = check_of(&catalogue, kernel);
+        let installed = machine(false).command(&check, 0, "");
+        assert_eq!(warnings(&installed, &[], &[]), []);
+        // Without UEFI, there is no Secure Boot to turn on.
+        let old = machine(false).dir("/sys/firmware/efi", &[]);
+        assert_eq!(warnings(&old, &[], &[]), []);
+        // It would be signed, or it does not come.
+        for signed in [machine(false).setup_mode(None), machine(true)] {
+            let warnings = warnings(&signed, &[], &[]);
+            assert!(!warnings.contains(&unsigned(kernel)), "{warnings:?}");
+        }
+    }
+}
+
 #[test]
 fn says_which_installed_kernel_secure_boot_would_refuse() {
     let catalogue = catalogue();
@@ -467,10 +509,10 @@ fn the_fedora_kernel_becomes_the_default_again_only_on_request() {
         // Each undoes the other: none is said to stay on the system.
         let applied = |id| machine_with(card, &check_of(&catalogue, id));
         let plan = plan_with(&catalogue, &applied(cachyos), &[fedora], &[]);
-        assert_eq!(plan.warnings, []);
+        assert_eq!(other_warnings(&plan), []);
         let plan = plan_with(&catalogue, &applied(fedora), &[], &[]);
         retained_reason(&plan, cachyos);
-        assert_eq!(plan.warnings, []);
+        assert_eq!(other_warnings(&plan), []);
     }
     // After the driver that brings its own kernel, which then stays the default one.
     let machine = machine(RTX_5090, V3_FLAGS, false);
@@ -843,15 +885,22 @@ fn refusing_the_preselected_driver_leaves_the_free_one() {
         (GTX_1070, true, "nvidia-signed-580xx"),
     ] {
         let machine = machine(card, V3_FLAGS, secure_boot);
-        assert_eq!(plan_with(&catalogue, &machine, &[], &[]).warnings, []);
+        assert_eq!(
+            other_warnings(&plan_with(&catalogue, &machine, &[], &[])),
+            []
+        );
         let plan = plan_with(&catalogue, &machine, &[], &[refused]);
         let mut retained = plan.retained.iter();
         assert!(!retained.any(|r| r.modification.choice.is_some()));
-        assert_eq!(plan.warnings, [Warning::NvidiaFreeDriver], "{refused}");
+        assert_eq!(
+            other_warnings(&plan),
+            [Warning::NvidiaFreeDriver],
+            "{refused}"
+        );
     }
     // Nothing to say about a machine without an NVIDIA card.
     let amd = machine(RADEON_RX_7900, V3_FLAGS, false);
-    assert_eq!(plan_with(&catalogue, &amd, &[], &[]).warnings, []);
+    assert_eq!(other_warnings(&plan_with(&catalogue, &amd, &[], &[])), []);
 }
 
 #[test]
@@ -864,7 +913,7 @@ fn never_changes_an_applied_driver_by_itself() {
         let applied = states
             .filter(|state| matches!(state, State::Done | State::UpdateAvailable))
             .count();
-        (decided(&plan), applied, plan.warnings)
+        (decided(&plan), applied, other_warnings(&plan))
     };
     let driver = "rpm -q akmod-nvidia nvidia-driver";
     let signed = "/usr/libexec/pixodrome/pixodrome-nvidia-signed check open";
@@ -942,7 +991,7 @@ fn never_replaces_the_driver_of_rpm_fusion_by_itself() {
             let mut retained = plan.retained.iter();
             assert!(!retained.any(|r| r.modification.choice.is_some()), "{case}");
             // In particular, no word of the free driver.
-            assert_eq!(plan.warnings, [], "{case}");
+            assert_eq!(other_warnings(&plan), [], "{case}");
             let leftover = RPM_FUSION.to_owned();
             assert_eq!(
                 *reason(&plan, &driver),
@@ -1043,7 +1092,7 @@ fn performance_replaces_the_driver_of_rpm_fusion_and_keeps_its_enrolled_key() {
                 let waiting = setup_mode_needed(&ids[1..]);
                 let free = (code != 0).then_some(Warning::NvidiaFreeDriver);
                 let warnings = Vec::from_iter([waiting].into_iter().chain(free));
-                assert_eq!(plan.warnings, warnings, "{case}");
+                assert_eq!(other_warnings(&plan), warnings, "{case}");
                 let reason = ExcludedReason::AwaitingSetupMode { key: key.into() };
                 let left = match code {
                     0 => LeftInPlaceReason::ReplacementExcluded { by, reason },
@@ -1054,7 +1103,7 @@ fn performance_replaces_the_driver_of_rpm_fusion_and_keeps_its_enrolled_key() {
                 assert_eq!(*outcome(&plan, RPM_FUSION), left, "{case}");
                 continue;
             }
-            assert_eq!(plan.warnings, [], "{case}");
+            assert_eq!(other_warnings(&plan), [], "{case}");
             let expected = match code {
                 0 => LeftoverOutcome::Replaced { by },
                 126 => LeftoverOutcome::ReplacedIfPresent {
@@ -1753,7 +1802,7 @@ fn replaces_the_driver_of_a_card_that_is_gone() {
     let applied = || "nvidia-driver-580xx".to_owned();
     let with = vec!["nvidia-driver".into()];
     assert_eq!(
-        first.warnings,
+        other_warnings(&first),
         [Warning::AppliedIncompatible {
             applied: applied(),
             with
@@ -1770,7 +1819,7 @@ fn warns_that_one_of_two_nvidia_series_gets_no_driver() {
     let cards = |cards: &[&'static str]| {
         let devices: Vec<_> = cards.iter().map(|c| ("0x10de", *c, "0x030000")).collect();
         let machine = machine(RTX_5090, V3_FLAGS, false).pci(&devices);
-        plan_with(&catalogue, &machine, &[], &[]).warnings
+        other_warnings(&plan_with(&catalogue, &machine, &[], &[]))
     };
     assert_eq!(cards(&[RTX_5090, GTX_1070]), [Warning::NvidiaTwoSeries]);
     assert_eq!(cards(&[RTX_5090, RTX_5090]), []);

@@ -475,6 +475,14 @@ pub fn warning(warning: &Warning) -> String {
             modifications,
             at_next_start,
         } => not_ready(modifications, *at_next_start),
+        Warning::UnsignedKernels { kernels } => format!(
+            "nothing signs {} for Secure Boot, which is off. If you turn Secure Boot on later, it \
+             will not start any more. Before that, run pixodrome-cli apply and answer that you want \
+             to change Secure Boot: it first makes the kernel of Fedora the default one again. If \
+             Secure Boot is already on, choose the kernel of Fedora in the startup menu, or turn \
+             Secure Boot off again in the firmware settings",
+            kernels.join(", ")
+        ),
         Warning::NvidiaTooOld => {
             "the NVIDIA graphics card of this machine is too old for every driver that \
              Pixodrome can install. It keeps its present driver"

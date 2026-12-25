@@ -456,6 +456,9 @@ fn warning(warning: &Warning) -> Value {
         Warning::CheckSecureBootAfterRestart { key } => {
             json!({ "code": "check-secure-boot-after-restart", "key": key })
         }
+        Warning::UnsignedKernels { kernels } => {
+            json!({ "code": "unsigned-kernels", "kernels": kernels })
+        }
         Warning::SecureBootStillOff { key } => {
             json!({ "code": "secure-boot-still-off", "key": key })
         }

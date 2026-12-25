@@ -399,6 +399,11 @@ fn finish(
             writeln!(output, "\n{remaining}: {}.", warning(firmware))?;
         }
     }
+    if let Some(unsigned) = &steps.unsigned_kernels {
+        let reminder = format!("Remember: {}.", warning(unsigned));
+        let reminder = styles.paint_label(Style::Warning, &reminder);
+        writeln!(output, "\n{reminder}")?;
+    }
     if let Some(build) = report.driver_build {
         let state = match build {
             DriverBuild::Unfinished => "may still be in progress in the background",

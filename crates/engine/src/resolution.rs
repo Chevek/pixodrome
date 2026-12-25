@@ -565,6 +565,7 @@ impl<'a, 'i> Resolution<'a, 'i> {
         let reminder = self.secure_boot_reminder(selection);
         warnings.extend(self.not_ready_for_secure_boot(selection, reminder.as_ref()));
         warnings.extend(reminder);
+        warnings.extend(self.unsigned_kernels(selection));
         if detected(Detection::GpuNvidiaTooOld) {
             warnings.push(Warning::NvidiaTooOld);
         }
@@ -646,6 +647,19 @@ impl<'a, 'i> Resolution<'a, 'i> {
             }),
             None => None,
         }
+    }
+
+    /// The kernels to install that nothing signs. Where Secure Boot already matters, they
+    /// come signed, or [`Self::not_ready_for_secure_boot`] tells.
+    fn unsigned_kernels(&self, selection: &Selection<'a>) -> Option<Warning> {
+        if !self.are_detected(&[Detection::Uefi]) || self.analysis.needs_signatures() != Answer::No
+        {
+            return None;
+        }
+        let selected = selection.0.iter().map(|selected| selected.modification);
+        let kernels = selected.filter(|m| m.unsigned_kernel && self.analysis.state(m).to_run());
+        let kernels: Vec<_> = kernels.map(|kernel| kernel.id.clone()).collect();
+        (!kernels.is_empty()).then_some(Warning::UnsignedKernels { kernels })
     }
 
     /// What Secure Boot would refuse to start, and that this plan leaves so. Only with a
