@@ -390,6 +390,38 @@ for answer in "echo '$file is already in MokListX'; exit 1" "echo 'EFI variables
 done
 printf '%s\n' "$real_mokutil" > "$root/bin/mokutil"
 
+# What only waits for the restart: the text of mokutil 0.7.2 again. The fingerprint
+# is the one of a real certificate, which mokutil writes in lowercase.
+pending() {
+    local script code=0
+    script="$(field "$2" check_pending | sed "s|/etc/|$root/etc/|g; s|/usr/share/pixodrome/|$root/share/|g")"
+    PATH="$root/bin:/usr/bin" /usr/bin/bash -c "$script" > /dev/null 2>&1 || code=$?
+    if [[ $code == "$3" ]]; then echo "ok   $2, $1"; else echo "FAIL $2, $1: expected $3, got $code"; exit 1; fi
+}
+# shellcheck disable=SC2016
+for id in secure-boot-mok universal-blue-key; do
+    fake mokutil 'echo "$2 is already in the enrollment request"; exit 1'
+    pending "request recorded" $id 0
+    fake mokutil 'echo "$2 is already enrolled"; exit 1'
+    pending "enrolled, nothing requested" $id 1
+    fake mokutil 'echo "$2 is not enrolled"'
+    pending "request not recorded" $id 1
+done
+openssl req -x509 -newkey rsa:2048 -nodes -subj /CN=test -days 1 -keyout /dev/null -outform DER -out "$akmods" 2> /dev/null
+fingerprint="$(openssl x509 -inform DER -in "$akmods" -noout -fingerprint -sha1 | sed 's/.*=//; s/.*/\L&/')"
+# The answer about the new key, then the deletions requested.
+removal_pending() {
+    fake mokutil "case \$1 in --test-key) echo \"\$2 $2\" ;; --list-delete) printf '%s\n' '[key 1]' 'SHA1 Fingerprint: $3' ;; esac"
+    pending "$1" akmods-key-removal "$4"
+}
+removal_pending "both requests recorded" "is already in the enrollment request" "$fingerprint" 0
+removal_pending "new key enrolled, deletion recorded" "is already enrolled" "$fingerprint" 0
+removal_pending "new key missing" "is not enrolled" "$fingerprint" 1
+removal_pending "another deletion" "is already enrolled" "2b:b0:10:e2" 1
+: > "$akmods"
+removal_pending "unreadable key" "is already enrolled" "$fingerprint" 126
+printf '%s\n' "$real_mokutil" > "$root/bin/mokutil"
+
 # The repository of Terra is only closed in advance if its driver is not there, and
 # always once the signed one is. An interruption during the download leaves it so.
 # shellcheck disable=SC2016

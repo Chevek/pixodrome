@@ -2,26 +2,41 @@
 //! report.
 
 use std::io::{self, Write};
+use std::path::Path;
 
-use pixodrome_application::session::{self, Ending};
-use pixodrome_application::{Event, FailureReason, Outcome, RefusalReason, Report};
-use pixodrome_engine::Plan;
+use pixodrome_application::session::{self, Ending, LogCopy, Restart};
+use pixodrome_application::{
+    DriverBuild, Event, FailureReason, LOGS, NextSteps, Outcome, RefusalReason, Report,
+    SystemUpdates, system_updates,
+};
+use pixodrome_engine::{Desktop, Machine, Objection, Plan, TakesEffect, Warning};
 
-use crate::text::undetermined_reason;
+use crate::text::{desktop, detection_names, undetermined_reason, warning};
 use crate::{Exit, Session};
 
+/// What the user is about to apply, and where.
+pub struct Situation<'a> {
+    pub plan: &'a Plan<'a>,
+    pub desktop: Desktop,
+    pub machine: &'a dyn Machine,
+}
+
 pub fn confirm_and_apply(
-    plan: &Plan,
+    situation: &Situation,
     confirmed: bool,
     session: Session,
     output: &mut dyn Write,
     errors: &mut dyn Write,
 ) -> io::Result<Exit> {
+    let plan = situation.plan;
     let ids = plan.ids_to_run();
     if ids.is_empty() {
         writeln!(output, "\nNothing to apply.")?;
+        // A key set aside may be all that remains.
+        finish(plan, &Report::default(), session, output)?;
         return Ok(Exit::Success);
     }
+    write_updates(output, situation)?;
     if !confirmed {
         let count = counted(ids.len());
         write!(output, "\nApply {count} to this machine? [y/N] ")?;
@@ -33,12 +48,22 @@ pub fn confirm_and_apply(
             return Ok(Exit::NothingApplied);
         }
     }
+    // Told before the password, which can still be refused.
+    let copy = LogCopy::create(situation.machine);
+    let copy_path = copy.as_ref().ok().map(|copy| copy.path().to_owned());
+    if let Err(error) = &copy {
+        writeln!(
+            errors,
+            "Your copy of the log cannot be written: {error}. Only an administrator will be able \
+             to read the log."
+        )?;
+    }
     writeln!(output)?;
     output.flush()?;
 
     // Once started, the application goes on even if nobody reads the output.
     let (mut written, mut in_progress) = (Ok(()), None);
-    let ending = session::apply(session.helper, &ids, &mut |event| {
+    let ending = session::apply(session.helper, &ids, copy.ok(), &mut |event| {
         match event {
             Event::StepStarted { id, .. } => in_progress = Some(id.clone()),
             Event::StepFinished { .. } => in_progress = None,
@@ -61,7 +86,27 @@ pub fn confirm_and_apply(
         Ending::Finished(report) => write_report(output, plan, report),
         other => writeln!(errors, "{}", no_report(other)),
     });
+    if matches!(ending, Ending::Finished(_) | Ending::Interrupted) {
+        let told = write_logs(output, copy_path.as_deref());
+        // Last: nothing can be read after a restart.
+        if let (Ok(()), Ending::Finished(report)) = (told, &ending) {
+            let _ = finish(plan, report, session, output);
+        }
+    }
     Ok(exit)
+}
+
+/// Where to find what was run. A log says more than the report: it helps to
+/// understand a failure, or to ask for help.
+fn write_logs(output: &mut dyn Write, copy: Option<&Path>) -> io::Result<()> {
+    writeln!(output)?;
+    if let Some(path) = copy {
+        writeln!(output, "Log of this application: {}", path.display())?;
+    }
+    writeln!(
+        output,
+        "Log with the commands, for an administrator: the last file of {LOGS}"
+    )
 }
 
 fn counted(count: usize) -> String {
@@ -121,9 +166,23 @@ fn write_progress(
             )
         }
         Event::Output { line, .. } => writeln!(output, "   | {}", printable(line)),
-        Event::StepFinished { outcome, .. } => {
-            writeln!(output, "   Result: {}\n", self::outcome(outcome))
+        Event::StepFinished { id, outcome } => {
+            writeln!(output, "   Result: {}\n", self::outcome(plan, id, outcome))
         }
+        Event::WaitingForBuild => writeln!(
+            output,
+            "Waiting for a driver that is still being built in the background. This can take \
+             several minutes: do not restart the computer.\n"
+        ),
+        Event::MokCode { code } => writeln!(
+            output,
+            "   Write down this code for the blue screen of the next restart: {}",
+            code.reveal()
+        ),
+        Event::LogIncomplete => writeln!(
+            output,
+            "   A log of this application cannot be written any more: it will be incomplete."
+        ),
         // The report and the refusal come after, whole.
         Event::Started { .. } | Event::Refused { .. } | Event::Report(_) | Event::Unknown => Ok(()),
     }
@@ -142,8 +201,16 @@ fn write_report(output: &mut dyn Write, plan: &Plan, report: &Report) -> io::Res
     writeln!(output, "Report:")?;
     for step in &report.steps {
         let title = title(plan, &step.id);
-        let outcome = outcome(&step.outcome);
+        let outcome = outcome(plan, &step.id, &step.outcome);
         writeln!(output, "- {title} ({}): {outcome}", step.id)?;
+        if let Outcome::Failed { messages, .. } = &step.outcome
+            && !messages.is_empty()
+        {
+            writeln!(output, "  Its last messages:")?;
+            for message in messages {
+                writeln!(output, "   | {}", printable(message))?;
+            }
+        }
     }
     if !report.is_complete() {
         writeln!(
@@ -154,9 +221,131 @@ fn write_report(output: &mut dyn Write, plan: &Plan, report: &Report) -> io::Res
     Ok(())
 }
 
-fn outcome(outcome: &Outcome) -> String {
+/// The last part: what waits, what to do in the firmware, then the proposal to
+/// restart. The user must know all that a restart needs before the question.
+fn finish(
+    plan: &Plan,
+    report: &Report,
+    session: Session,
+    output: &mut dyn Write,
+) -> io::Result<()> {
+    let steps = NextSteps::new(plan, report);
+    let unfinished = steps.unfinished.join(", ");
+    if let Some(firmware) = steps.firmware {
+        let too_early = matches!(firmware, Warning::TurnSecureBootBackOn { .. })
+            && (!steps.unfinished.is_empty() || report.driver_build.is_some());
+        if too_early {
+            writeln!(
+                output,
+                "\nSecure Boot is still off. Do not turn it back on yet: first run this command \
+                 again, until what is above is finished."
+            )?;
+        } else {
+            writeln!(output, "\nRemaining step: {}.", warning(firmware))?;
+        }
+    }
+    if let Some(build) = report.driver_build {
+        let state = match build {
+            DriverBuild::Unfinished => "may still be in progress in the background",
+            DriverBuild::Failed => "failed",
+        };
+        writeln!(
+            output,
+            "\nDo not restart yet: the build of a driver for this computer {state}, and the \
+             display may not work without it. To follow it: systemctl status 'akmods@*'"
+        )?;
+    }
+    if !steps.unfinished.is_empty() && !(steps.after_restart.is_empty() && steps.firmware.is_none())
+    {
+        writeln!(
+            output,
+            "\nBetter not restart yet: {unfinished} did not succeed, and the next start may \
+             depend on it. Run this command again first."
+        )?;
+    }
+    if steps.after_restart.is_empty() && !steps.new_session.is_empty() {
+        writeln!(
+            output,
+            "\nLog out, then in again, to use: {}.",
+            steps.new_session.join(", ")
+        )?;
+    }
+    propose_restart(&steps.restarts, session, output)
+}
+
+/// Asks, even with `--yes`: that only answers the question before the application.
+fn propose_restart(
+    restarts: &[Restart],
+    session: Session,
+    output: &mut dyn Write,
+) -> io::Result<()> {
+    let question = match restarts {
+        [] => return Ok(()),
+        [Restart::Normal] => "Restart now? [y/N]",
+        [Restart::FirmwareSettings] => "Restart now into the firmware settings? [y/N]",
+        _ => "Restart now? [y: restart, f: restart into the firmware settings, N: later]",
+    };
+    write!(output, "\nSave your work before restarting.\n{question} ")?;
+    output.flush()?;
+    let mut answer = String::new();
+    session.input.read_line(&mut answer)?;
+    let restart = match answer.trim().to_lowercase().as_str() {
+        "y" | "yes" => restarts.first(),
+        "f" => restarts.iter().find(|r| **r == Restart::FirmwareSettings),
+        _ => None,
+    };
+    let Some(restart) = restart else {
+        return writeln!(output, "\nNot restarted: do it when you are ready.");
+    };
+    writeln!(output, "\nRestarting.")?;
+    output.flush()?;
+    if let Err(error) = session.restarter.restart(*restart) {
+        writeln!(
+            output,
+            "The computer did not restart ({error}). Close your applications, then restart it \
+             from the menu of your desktop, or with systemctl reboot."
+        )?;
+    }
+    Ok(())
+}
+
+/// Warns about the system updates to install first, without preventing anything.
+fn write_updates(output: &mut dyn Write, situation: &Situation) -> io::Result<()> {
+    writeln!(output, "\nLooking for system updates...")?;
+    output.flush()?;
+    let tool = match situation.desktop {
+        Desktop::Gnome => "Software",
+        Desktop::Kde => "Discover",
+    };
+    match system_updates(situation.machine) {
+        SystemUpdates::None => Ok(()),
+        SystemUpdates::Available => writeln!(
+            output,
+            "Warning: system updates are waiting. It is better to install them first with {tool}, \
+             then to run this command again. Pixodrome does not install them all."
+        ),
+        SystemUpdates::Unknown => writeln!(
+            output,
+            "Warning: Pixodrome could not find out whether system updates are waiting. If {tool} \
+             shows some, it is better to install them first."
+        ),
+    }
+}
+
+fn outcome(plan: &Plan, id: &str, outcome: &Outcome) -> String {
+    let mut retained = plan.retained.iter();
+    let retained = retained.find(|retained| retained.modification.id == id);
     match outcome {
-        Outcome::Applied => "applied".into(),
+        Outcome::Applied => match retained.and_then(|r| r.modification.takes_effect) {
+            None => "applied",
+            Some(TakesEffect::Restart) => "applied, active after the restart",
+            Some(TakesEffect::NewSession) => "applied, active at your next session",
+        }
+        .into(),
+        Outcome::AlreadyDone => "already done, nothing was run".into(),
+        Outcome::AwaitingRestart => "requested, not active yet: it waits for the restart, where \
+             you confirm it on the screen shown then"
+            .into(),
         Outcome::Unconfirmed { reason } => format!(
             "not confirmed: its commands succeeded, but its result is undetermined, {}",
             undetermined_reason(reason)
@@ -164,7 +353,11 @@ fn outcome(outcome: &Outcome) -> String {
         Outcome::SessionPending => "not finished: its administrator commands succeeded, but \
              Pixodrome does not run those of your session yet"
             .into(),
-        Outcome::Failed { reason } => format!("failed: {}", failure(reason)),
+        Outcome::Failed { reason, .. } => format!("failed: {}", failure(reason)),
+        Outcome::Skipped { failed } => {
+            let titles: Vec<_> = failed.iter().map(|id| title(plan, id)).collect();
+            format!("skipped, because this failed: {}", titles.join(", "))
+        }
         Outcome::NotStarted => "not started".into(),
     }
 }
@@ -225,8 +418,61 @@ fn refusal(reason: &RefusalReason) -> String {
             "it cannot make sure that no other application is in progress".into()
         }
         RefusalReason::EmptyList => "it is empty".into(),
-        RefusalReason::Unknown { id } => {
-            format!("the installed catalogue has no commands for {id}")
+        RefusalReason::LogNotWritable => {
+            format!("its log cannot be written in {LOGS}, is the disk full?")
+        }
+        RefusalReason::UnsupportedMachine => {
+            "this machine is not a supported Fedora, or cannot be identified".into()
+        }
+        RefusalReason::UnsupportedDesktop => {
+            "it found no GNOME or KDE Plasma session opened for you by the login screen".into()
+        }
+        RefusalReason::List(objection) => self::objection(objection),
+    }
+}
+
+/// What is wrong with the list on this machine.
+fn objection(objection: &Objection) -> String {
+    match objection {
+        Objection::Unknown { id } => format!("the installed catalogue has no commands for {id}"),
+        Objection::Duplicate { id } => format!("{id} is in it twice"),
+        Objection::OtherDesktop { id, desktops } => {
+            let names: Vec<_> = desktops.iter().copied().map(desktop).collect();
+            format!("{id} is made for another desktop: {}", names.join(", "))
+        }
+        Objection::NotDetected { id, detections } => {
+            let names = detection_names(detections);
+            format!("{id} needs what this machine does not have: {names}")
+        }
+        Objection::NoneDetected { id, detections } => {
+            let names = detection_names(detections);
+            format!("{id} needs one of these, none found: {names}")
+        }
+        Objection::RuledOut { id, detections } => {
+            let names = detection_names(detections);
+            format!("{id} is not suited to a machine with: {names}")
+        }
+        Objection::Undetermined { id, detections } => {
+            let names = detection_names(detections);
+            format!("{id} may not suit this machine, Pixodrome could not determine: {names}")
+        }
+        Objection::AwaitingSetupMode { id } => {
+            format!("{id} needs the firmware to be in Setup Mode")
+        }
+        Objection::Incompatible { ids: [one, other] } => {
+            format!("{one} and {other} cannot be together")
+        }
+        Objection::MissingPrerequisite { id, candidates } => {
+            let candidates = candidates.join(" or ");
+            format!("{id} needs {candidates}, neither applied nor in the list")
+        }
+        Objection::WrongOrder { id, after } => {
+            format!("{id} must come after {}", after.join(" or "))
+        }
+        Objection::LeftoverAbsent { id } => format!("{id} is no longer on this machine"),
+        Objection::LeftoverUndetermined { id, reason } => {
+            let reason = undetermined_reason(reason);
+            format!("whether {id} is on this machine is undetermined, {reason}")
         }
     }
 }

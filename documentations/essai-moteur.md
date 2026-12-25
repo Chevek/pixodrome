@@ -94,12 +94,34 @@ Vérifié le 25/12/2026 dans des conteneurs Fedora 44 et 45 (`tests/containers/a
 - les commandes s'exécutent en root, sans rien de l'environnement de l'utilisateur sauf son nom, et DNF installe un paquet ;
 - les vérifications ont les droits de l'utilisateur, sauf celles qui demandent root ;
 - dans un terminal, `pkexec` demande lui-même le mot de passe : une fois par application, et de nouveau à la suivante ;
-- un échec arrête la suite, et le code de sortie le dit ;
-- lancé par root, ou avec autre chose qu'un identifiant, l'assistant refuse sans rien exécuter.
+- un échec fait sauter ce qui en dépend et rien d'autre, le bilan reprend les derniers messages de la commande, et le code de sortie le dit ;
+- relancé, `apply` ne reprend que ce qui reste à faire, et ce que seul root peut vérifier ;
+- lancé par root, ou avec autre chose qu'un identifiant, l'assistant refuse sans rien exécuter ;
+- il refuse aussi, avant toute commande, une liste en double, dans le mauvais ordre, sans un prérequis, ou qui ne convient pas à la machine ;
+- le bureau vient de la session : si elle est ouverte sur KDE, une modification pour GNOME est refusée, même quand l'interface annonce GNOME ;
+- le journal de `/var/log/pixodrome/` a les commandes, leur sortie, les durées et le bilan ; root seul peut le lire, et sa copie n'est lisible que par l'utilisateur ;
+- l'assistant tué en pleine commande laisse les deux, jusqu'à la dernière ligne ;
+- dix journaux restent après plus de douze applications ;
+- si `/var/log/pixodrome` est un lien symbolique, la liste est refusée ;
+- le retrait du RPM supprime les journaux, pas les copies de l'utilisateur.
+
+Ajouté le même jour, sur les deux versions :
+
+- la recherche des mises à jour système répond pour un utilisateur ordinaire (`dnf -q -y check-upgrade`) ;
+- une demande que seul le redémarrage applique est annoncée comme telle, et un processus `akmods` factice resté en arrière-plan finit avant le bilan ;
+- le redémarrage n'est demandé à `systemctl`, remplacé par un faux, qu'après une réponse.
+
+L'attente de la compilation est aussi essayée le même jour avec un vrai systemd en conteneur (44 et 45) et un faux service `akmods@` : elle voit la tâche dès sa mise en file, attend sa fin et reconnaît un échec. `akmods` 0.6.2 lance ce service sans attendre à chaque nouveau noyau. Non essayé : une vraie compilation, un vrai redémarrage.
+
+`pkexec` efface `XDG_CURRENT_DESKTOP`. L'assistant le lit dans l'environnement du premier processus de la session graphique, l'enfant du processus « leader » de `logind`, lancé par le gestionnaire de connexion. La propriété `Desktop` de `logind` ne suffit pas : elle est vide avec GDM 51.2 (constaté sur Fedora 45 le 25/12/2026, où cet environnement contient bien `GNOME`). Plasma Login Manager 6.8.4 procède de la même façon, lu dans son code et non essayé. Un shell de connexion peut y passer : un fichier de démarrage de l'utilisateur qui changerait cette variable serait cru.
+
+Dans le conteneur, `runuser` joue le gestionnaire de connexion. Une session ouverte dans une console, sans gestionnaire de connexion, est refusée : `unsupported-desktop`.
 
 `setpriv` vient du paquet `util-linux`, absent des images de base : le RPM l'exige.
 
-Non essayé : la fenêtre de mot de passe de GNOME et de KDE, SELinux, une vraie session, et toute commande du vrai catalogue par `apply`.
+Un disque plein pour les journaux est simulé seulement.
+
+Non essayé : la fenêtre de mot de passe de GNOME et de KDE, SELinux (il pourrait aussi gêner la lecture du bureau), une vraie session, et toute commande du vrai catalogue par `apply`.
 
 ### Arrêt en cours d'application
 

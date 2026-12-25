@@ -5,7 +5,7 @@ use std::thread;
 use std::time::Duration;
 
 use pixodrome_application::Stop;
-use pixodrome_application::session::Pkexec;
+use pixodrome_application::session::{Pkexec, Systemd};
 use pixodrome_cli::{Exit, Session, Terminal, run};
 use pixodrome_engine::System;
 use rustix::event::{PollFd, PollFlags, poll};
@@ -35,6 +35,7 @@ fn main() -> ExitCode {
         terminal: terminal(),
         input: &mut io::stdin().lock(),
         helper: &Pkexec { stop },
+        restarter: &Systemd,
     };
     let result = run(&arguments, &System, session, &mut output, &mut io::stderr());
     if let Some(echo) = echo {

@@ -44,6 +44,13 @@
 #              mokutil, --timeout -1 : le menu MOK s'ouvre et attend, sans
 #              compte à rebours ; s'il échoue, la demande reste valable
 # user_commands  bash, exécuté dans la session, sans root
+# takes_effect  "restart" : l'effet attend le redémarrage ; "new-session" : la
+#              prochaine ouverture de session. Absent : l'effet est immédiat, ou
+#              vient à la prochaine ouverture de l'application concernée
+# check_pending  seulement avec takes_effect = "restart", si check ne peut pas
+#              réussir avant le redémarrage ou s'il n'y en a pas : mêmes règles et
+#              mêmes droits que check, mais réussit si la demande est enregistrée
+#              et n'attend plus que lui. Lancé après les commandes, avant check
 # guided       demande une action de l'utilisateur
 #
 # [[leftover]] décrit un reste (voir GLOSSARY.md), sans affirmer son origine :
@@ -215,6 +222,7 @@ title = "Personal Secure Boot Key (UEFI db)"
 notice = "Needs the firmware Setup Mode. Have your BitLocker and LUKS recovery keys at hand: Windows or an encrypted disk may ask for them once."
 windows = "Driver signature enforcement"
 summary = "Creates a Secure Boot key that belongs to this computer, saves it in the firmware next to those of Microsoft, and uses it to sign the drivers built here."
+takes_effect = "restart"
 source = "https://onlineservices.epicgames.com/news/introducing-easy-anti-cheat-linux-v2"
 check = '''
 mokutil --db | grep -q 'Database Key'
@@ -244,12 +252,16 @@ title = "Secure Boot Key for NVIDIA without Setup Mode (MOK)"
 notice = "Games that use Easy Anti-Cheat v2 refuse to start while this key is enrolled. You choose a password, asked at the next start on the MOK screen: use only the letters b c d e f g h j k l n o p r s t u v x, as this screen usually reads a US keyboard. Nothing appears while you type."
 windows = "Driver signature enforcement"
 summary = "Creates a key to sign the drivers built on this computer, and asks Secure Boot to trust it at the next start."
+takes_effect = "restart"
 source = "https://rpmfusion.org/Howto/Secure%20Boot"
 # Le dossier des certificats d'akmods est réservé à root et au groupe akmods.
 check = '''
 mokutil --test-key /etc/pki/akmods/certs/public_key.der | grep -q 'already enrolled'
 '''
 check_needs_root = true
+check_pending = '''
+mokutil --test-key /etc/pki/akmods/certs/public_key.der | grep -q 'already in the enrollment request'
+'''
 commands = '''
 dnf install -y kmodtool akmods mokutil openssl
 test -f /etc/pki/akmods/certs/public_key.der || kmodgenca -a
@@ -273,6 +285,7 @@ title = "Secure Boot Key of Universal Blue (MOK)"
 notice = "The NVIDIA driver for protected games cannot load with Secure Boot until this key is enrolled. You choose a password, asked at the next start on the MOK screen: use only the letters b c d e f g h j k l n o p r s t u v x, as this screen usually reads a US keyboard. Nothing appears while you type. Then choose \"Enroll MOK\"."
 windows = "Driver signature enforcement"
 summary = "Asks Secure Boot to trust, at the next start, the key that signs the NVIDIA driver of the Universal Blue project."
+takes_effect = "restart"
 source = "https://github.com/ublue-os/akmods"
 check = '''
 answer="$(mokutil --test-key /usr/share/pixodrome/keys/ublue-secure-boot.der)" || true
@@ -281,6 +294,9 @@ case $answer in
     *"is not enrolled"*) exit 1 ;;
     *) exit 126 ;;
 esac
+'''
+check_pending = '''
+mokutil --test-key /usr/share/pixodrome/keys/ublue-secure-boot.der | grep -q 'already in the enrollment request'
 '''
 commands = '''
 dnf install -y mokutil
@@ -319,6 +335,7 @@ title = "NVIDIA Driver: Performance"
 notice = "Works with the CachyOS kernel. Games that use Easy Anti-Cheat v2 refuse to start."
 windows = "GeForce driver"
 summary = "Replaces any other NVIDIA driver with the current one from Terra, then waits until it is built for the Linux kernel, the core of the system."
+takes_effect = "restart"
 source = "https://docs.terrapkg.com/usage/installing"
 check = '''
 rpm -q akmod-nvidia nvidia-driver
@@ -352,6 +369,7 @@ title = "NVIDIA Driver for GTX 800, 900 and 10 Series: Performance"
 notice = "Works with the CachyOS kernel. Games that use Easy Anti-Cheat v2 refuse to start."
 windows = "GeForce driver (legacy)"
 summary = "Replaces any other NVIDIA driver with the 580 series from Terra, made for older cards, then waits until it is built for the Linux kernel, the core of the system."
+takes_effect = "restart"
 source = "https://docs.terrapkg.com/usage/installing"
 check = '''
 rpm -q akmod-nvidia-580xx nvidia-driver-580xx
@@ -393,6 +411,7 @@ title = "NVIDIA Driver: Protected Games"
 notice = "Works with Easy Anti-Cheat v2. Keeps the Fedora kernel; kernel and driver updates arrive together, a little later. Downloads about 800 MB. You choose a password, asked at the next start on the MOK screen: use only the letters b c d e f g h j k l n o p r s t u v x, as this screen usually reads a US keyboard. Nothing appears while you type."
 windows = "GeForce driver"
 summary = "Replaces any other NVIDIA driver with the current one signed by Universal Blue, keeps it together with the Fedora kernel it was made for, and asks Secure Boot to trust its key at the next start."
+takes_effect = "restart"
 source = "https://github.com/ublue-os/akmods"
 check = '''
 /usr/libexec/pixodrome/pixodrome-nvidia-signed check open
@@ -425,6 +444,7 @@ title = "NVIDIA Driver for GTX 900 and 10 Series: Protected Games"
 notice = "Works with Easy Anti-Cheat v2. Keeps the Fedora kernel; kernel and driver updates arrive together, a little later. Downloads about 800 MB. You choose a password, asked at the next start on the MOK screen: use only the letters b c d e f g h j k l n o p r s t u v x, as this screen usually reads a US keyboard. Nothing appears while you type."
 windows = "GeForce driver (legacy)"
 summary = "Replaces any other NVIDIA driver with the one for older cards signed by Universal Blue, keeps it together with the Fedora kernel it was made for, and asks Secure Boot to trust its key at the next start."
+takes_effect = "restart"
 source = "https://github.com/ublue-os/akmods"
 check = '''
 /usr/libexec/pixodrome/pixodrome-nvidia-signed check lts
@@ -446,7 +466,8 @@ mokutil --test-key /usr/share/pixodrome/keys/ublue-secure-boot.der | grep -q 'al
 # mokutil --delete réussit même pour une clé qui n'est pas enrôlée, et le code de
 # --test-key est inversé : seul son texte compte. La clé visée est celle qu'akmods
 # utilise, jamais une autre : si la clé inconnue en est une autre, elle reste.
-# Pas de check : tant qu'une clé inconnue est détectée, il reste à faire.
+# Pas de check : tant qu'une clé inconnue est détectée, il reste à faire. Mais
+# mokutil réussit aussi sans rien enregistrer : check_pending lit les demandes.
 [[modification]]
 id = "akmods-key-removal"
 mode = "optional"
@@ -467,7 +488,14 @@ lost. If only the deletion is confirmed, the NVIDIA driver cannot load with Secu
 this machine stop loading with Secure Boot."""
 windows = "Driver signature enforcement"
 summary = "Checks that the signed NVIDIA driver is installed, then asks Secure Boot to trust its key and to forget the key made on this computer at the next start."
+takes_effect = "restart"
 source = "https://onlineservices.epicgames.com/news/introducing-easy-anti-cheat-linux-v2"
+check_needs_root = true
+check_pending = '''
+mokutil --test-key /usr/share/pixodrome/keys/ublue-secure-boot.der | grep -qE 'already (enrolled|in db|in the enrollment request)' || exit 1
+fingerprint="$(openssl x509 -inform DER -in /etc/pki/akmods/certs/public_key.der -noout -fingerprint -sha1)" || exit 126
+mokutil --list-delete | grep -qiF "${fingerprint#*=}"
+'''
 commands = '''
 status=0; /usr/libexec/pixodrome/pixodrome-nvidia-signed check || status=$?
 [[ $status =~ ^(0|10|11|12)$ ]] || { echo "The driver signed by Universal Blue is not installed: the key of akmods stays." >&2; exit 1; }
@@ -521,6 +549,7 @@ requires = ["terra"]
 title = "Video Acceleration for AMD (Mesa VA-API, Vulkan)"
 windows = "AMD Adrenalin driver (video part)"
 summary = "Replaces the graphics drivers of Fedora with those of Terra, which also use the AMD card to play and record more video formats."
+takes_effect = "new-session"
 source = "https://docs.terrapkg.com/usage/installing"
 # rpm et non dnf, qui écrit un journal à chaque lancement.
 check = '''
@@ -539,6 +568,7 @@ when = ["gpu-amd"]
 title = "GPU Computing for AMD (ROCm, HIP, OpenCL)"
 windows = "AMD HIP SDK"
 summary = "Installs the AMD tools that let apps compute on the graphics card, and allows your account to use them."
+takes_effect = "new-session"
 check = '''
 rpm -q rocm-opencl rocminfo rocm-clinfo rocm-hip rocm-runtime rocm-smi rocm-hip-devel && id -nG "$(id -un)" | grep -w render | grep -qw video
 '''
@@ -619,6 +649,7 @@ requires_if_secure_boot = ["secure-boot-key"]
 title = "CachyOS Kernel (BORE, ThinLTO)"
 windows = "No equivalent: a kernel tuned for responsiveness"
 summary = "Adds the software source of the CachyOS kernel, installs this other core of the system next to the one of Fedora, and lets the system load the drivers it needs."
+takes_effect = "restart"
 source = "https://github.com/CachyOS/copr-linux-cachyos"
 check = '''
 rpm -q kernel-cachyos-lto
@@ -641,6 +672,7 @@ conflicts = ["nvidia-signed", "nvidia-signed-580xx"]
 title = "CachyOS Kernel (BORE)"
 windows = "No equivalent: a kernel tuned for responsiveness"
 summary = "Adds the software source of the CachyOS kernel, installs this other core of the system next to the one of Fedora, and lets the system load the drivers it needs."
+takes_effect = "restart"
 source = "https://github.com/CachyOS/copr-linux-cachyos"
 check = '''
 rpm -q kernel-cachyos
@@ -663,6 +695,7 @@ conflicts = ["nvidia-signed", "nvidia-signed-580xx"]
 title = "CachyOS LTS Kernel for Older Processors (BORE)"
 windows = "No equivalent: a kernel tuned for responsiveness"
 summary = "Adds the software source of the CachyOS kernel, installs its long-term version for older processors next to the kernel of Fedora, and lets the system load the drivers it needs."
+takes_effect = "restart"
 source = "https://github.com/CachyOS/copr-linux-cachyos"
 check = '''
 rpm -q kernel-cachyos-lts
@@ -685,6 +718,7 @@ requires_any = ["kernel-cachyos-lto", "kernel-cachyos-lts"]
 title = "Sign the CachyOS Kernel for Secure Boot"
 windows = "Signed system files"
 summary = "Signs the installed CachyOS kernels with your personal key so that Secure Boot accepts them, and does the same for each new version."
+takes_effect = "restart"
 # sbctl réserve son certificat à root (mode 0400).
 check = '''
 test -x /etc/kernel/install.d/96-pixodrome-sign.install && for k in /boot/vmlinuz-*cachyos*; do sbverify --cert /var/lib/sbctl/keys/db/db.pem "$k" || exit 1; done
@@ -704,6 +738,7 @@ requires_any = ["kernel-cachyos-lto", "kernel-cachyos-gcc", "kernel-cachyos-lts"
 title = "Keep the CachyOS Kernel as Default"
 windows = "Default boot entry (msconfig)"
 summary = "Starts the computer with the newest CachyOS kernel by default, and keeps this choice after each update."
+takes_effect = "restart"
 source = "https://github.com/CachyOS/copr-linux-cachyos"
 check = '''
 test -f /etc/dnf/libdnf5-plugins/actions.d/cachy-default.actions
@@ -728,6 +763,7 @@ title = "CachyOS System Settings (zram, udev, sysctl)"
 notice = "Replaces the zram and systemd-oomd defaults of Fedora."
 windows = "Performance options, virtual memory"
 summary = "Replaces the memory settings of Fedora with the performance settings of CachyOS, then rebuilds the files needed to start the computer."
+takes_effect = "restart"
 source = "https://github.com/CachyOS/copr-linux-cachyos"
 check = '''
 rpm -q cachyos-settings
@@ -784,6 +820,7 @@ title = "Memory Deduplication (KSM)"
 notice = "Saves memory, but uses CPU time and weakens isolation between programs."
 windows = "Memory combining"
 summary = "Installs settings that let the system keep a single copy of identical data in memory."
+takes_effect = "restart"
 check = '''
 rpm -q cachyos-ksm-settings
 '''
@@ -810,6 +847,7 @@ title = "Boot Entry for Easy Anti-Cheat v2"
 notice = "Choose this entry at startup to play. Secure Boot must be enabled in the firmware."
 windows = "Secure Boot and TPM 2.0 requirement of protected games"
 summary = "Adds a choice to the startup menu that starts the Fedora kernel with the settings required by Easy Anti-Cheat v2, and keeps it up to date."
+takes_effect = "restart"
 source = "https://onlineservices.epicgames.com/news/introducing-easy-anti-cheat-linux-v2"
 # Le dossier des entrées de démarrage est réservé à root.
 check = '''
@@ -1156,6 +1194,7 @@ desktops = ["gnome"]
 title = "Phone Integration (GSConnect)"
 windows = "Phone Link"
 summary = "Installs GSConnect, which links your phone to the desktop, the file manager and the web browser, then turns it on for your account."
+takes_effect = "new-session"
 check = '''
 rpm -q gnome-shell-extension-gsconnect nautilus-gsconnect webextension-gsconnect && gnome-extensions list --enabled | grep -qx gsconnect@andyholmes.github.io
 '''
@@ -1223,6 +1262,7 @@ desktops = ["gnome"]
 title = "Status Icons in the Top Bar (AppIndicator)"
 windows = "Notification area"
 summary = "Installs the add-on that shows the icons of running apps in the top bar, then turns it on for your account."
+takes_effect = "new-session"
 check = '''
 rpm -q gnome-shell-extension-appindicator && gnome-extensions list --enabled | grep -qx appindicatorsupport@rgcjonas.gmail.com
 '''
@@ -1259,6 +1299,7 @@ desktops = ["gnome"]
 title = "Keep the Screen Awake (Caffeine)"
 windows = "PowerToys Awake"
 summary = "Installs the add-on that can keep the screen from turning off, then turns it on for your account."
+takes_effect = "new-session"
 check = '''
 rpm -q gnome-shell-extension-caffeine && gnome-extensions list --enabled | grep -qx caffeine@patapon.info
 '''

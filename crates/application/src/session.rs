@@ -3,9 +3,12 @@
 //! of its own if it must stay responsive.
 
 use std::io::{self, BufRead, BufReader};
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use crate::{Event, RefusalReason, Report, Stop};
+use pixodrome_engine::Machine;
+
+use crate::{Event, Log, LogFile, RefusalReason, Report, Stop};
 
 /// Where the package installs the helper. The polkit action names it too.
 const HELPER: &str = "/usr/libexec/pixodrome/pixodrome-helper";
@@ -48,6 +51,65 @@ impl Helper for Pkexec {
     }
 }
 
+/// How to restart the computer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Restart {
+    Normal,
+    /// The settings of the firmware open first.
+    FirmwareSettings,
+}
+
+/// Restarts the computer. Only after the user has said yes.
+pub trait Restarter {
+    /// Returns once the restart is accepted.
+    fn restart(&self, restart: Restart) -> io::Result<()>;
+}
+
+/// The real computer, with the rights of the session: no root is needed. An
+/// application that asks not to be interrupted can prevent it.
+pub struct Systemd;
+
+impl Restarter for Systemd {
+    fn restart(&self, restart: Restart) -> io::Result<()> {
+        let mut command = Command::new("/usr/bin/systemctl");
+        command.arg("reboot");
+        if restart == Restart::FirmwareSettings {
+            command.arg("--firmware-setup");
+        }
+        let status = command.status()?;
+        if status.success() {
+            Ok(())
+        } else {
+            Err(io::Error::other(format!("systemctl reboot: {status}")))
+        }
+    }
+}
+
+/// What the interface received, kept in the state directory of the user: the log
+/// itself is for root only. The secret events never enter it.
+pub struct LogCopy(Log<LogFile>);
+
+impl LogCopy {
+    /// To create before [`apply`], and to tell the user if it is impossible. That
+    /// prevents nothing: the log of root exists.
+    pub fn create(machine: &dyn Machine) -> io::Result<Self> {
+        let state = machine.env_var("XDG_STATE_HOME").map(PathBuf::from);
+        // The XDG specification says to ignore a relative path.
+        let state = state.filter(|path| path.is_absolute()).or_else(|| {
+            let home = PathBuf::from(machine.env_var("HOME")?);
+            home.is_absolute().then(|| home.join(".local/state"))
+        });
+        let state = state.ok_or_else(|| io::Error::other("no home directory"))?;
+        let file = LogFile::create(&state.join("pixodrome"))?;
+        Ok(Self(Log::new(file)?))
+    }
+
+    /// For the report.
+    pub fn path(&self) -> &Path {
+        self.0.get_ref().path()
+    }
+}
+
 /// How an application ended, for the interface.
 #[derive(Debug)]
 pub enum Ending {
@@ -67,8 +129,13 @@ pub enum Ending {
 }
 
 /// Applies these identifiers, from [`pixodrome_engine::Plan::ids_to_run`], and
-/// gives each event as it comes.
-pub fn apply(helper: &dyn Helper, ids: &[&str], on_event: &mut dyn FnMut(&Event)) -> Ending {
+/// gives each event as it comes. The copy only stays if the application started.
+pub fn apply(
+    helper: &dyn Helper,
+    ids: &[&str],
+    mut copy: Option<LogCopy>,
+    on_event: &mut dyn FnMut(&Event),
+) -> Ending {
     let ids: Vec<_> = ids.iter().map(|id| id.to_string()).collect();
     let (mut silent, mut ending) = (true, None);
     let result = helper.run(&ids, &mut |line| {
@@ -77,6 +144,9 @@ pub fn apply(helper: &dyn Helper, ids: &[&str], on_event: &mut dyn FnMut(&Event)
         let Ok(event) = serde_json::from_str(line) else {
             return;
         };
+        if copy.as_mut().is_some_and(|copy| copy.0.write(&event)) {
+            on_event(&Event::LogIncomplete);
+        }
         on_event(&event);
         match event {
             Event::Report(report) => ending = Some(Ending::Finished(report)),
@@ -84,12 +154,19 @@ pub fn apply(helper: &dyn Helper, ids: &[&str], on_event: &mut dyn FnMut(&Event)
             _ => {}
         }
     });
-    match (ending, result) {
+    let ending = match (ending, result) {
         (Some(ending), _) => ending,
         // The codes of pkexec itself: the helper never uses them.
         (None, Ok(Some(126) | None)) if silent => Ending::Dismissed,
         (None, Ok(Some(127))) if silent => Ending::NotAuthorised,
         (None, Err(error)) if silent => Ending::NotLaunched(error),
         (None, _) => Ending::Interrupted,
+    };
+    if let Some(LogCopy(log)) = copy {
+        match ending {
+            Ending::Finished(_) | Ending::Interrupted => log.get_ref().remove_older(),
+            _ => log.into_inner().discard(),
+        }
     }
+    ending
 }

@@ -115,6 +115,19 @@ begun() { for _ in {1..300}; do ! test -e /root/begun || return 0; sleep 0.1; do
 again() { helper_ended; rm -f /root/begun /root/ended /next; ! rpm -q tree || rpm -e tree; }
 # "! command" would not end a script run with "bash -e".
 refute() { if "$@"; then echo "succeeds: $*"; return 1; fi; }
+# The helper refuses a user without a desktop: runuser plays the display manager.
+log_into_gnome() {
+    systemctl stop display-manager-test || true
+    systemd-run --unit=display-manager-test --collect --setenv=XDG_CURRENT_DESKTOP=GNOME \
+        --setenv=XDG_SESSION_TYPE=wayland --setenv=XDG_SESSION_CLASS=user \
+        runuser --login --whitelist-environment=XDG_CURRENT_DESKTOP alice --command 'sleep infinity'
+    for _ in {1..50}; do
+        session="$(loginctl show-user alice --property=Display --value)" && [[ $session ]] &&
+            [[ $(loginctl show-session "$session" --property=State --value) != closing ]] && return
+        sleep 0.2
+    done
+    false
+}
 inhibitors() { systemd-inhibit --list --no-legend --no-pager; }
 finished_alone() {
     helper_ended
@@ -128,7 +141,8 @@ END
 try_version() {
     version="$1"
     : > "$work/log"
-    podman run --detach --rm --systemd=always --name "$container" "registry.fedoraproject.org/fedora:$version" \
+    # Outside of a container, root may always read the environment of alice.
+    podman run --detach --rm --systemd=always --cap-add=SYS_PTRACE --name "$container" "registry.fedoraproject.org/fedora:$version" \
         bash -c 'until test -e /root/ready; do sleep 0.2; done; exec /usr/sbin/init' >> "$work/log" 2>&1 ||
         fail "the container cannot start"
     podman cp "$rpm" "$container:/root/pixodrome.rpm"
@@ -154,7 +168,7 @@ END
     inside 'for _ in {1..100}; do
             ! systemctl is-active systemd-logind || break; sleep 0.2
         done
-        systemctl start polkit user@1000' || fail "logind and polkit do not start"
+        systemctl start polkit; log_into_gnome; systemctl start user@1000' || fail "logind and polkit do not start"
 
     expect "Ctrl+C lets the step end, says so, and starts nothing else" '
         again; in_terminal ctrl-c "${apply[@]}"; finished_alone
@@ -182,7 +196,7 @@ END
         again
         "${as_alice[@]}" systemd-run --user -E XDG_CURRENT_DESKTOP=GNOME pixodrome-cli apply --yes
         begun; systemctl stop user@1000; refute pgrep -x pixodrome-cli; refute test -e /root/ended
-        finished_alone; systemctl start user@1000'
+        finished_alone; log_into_gnome; systemctl start user@1000'
 
     expect "a second application is refused, sleep and shutdown too, and the first one goes on" '
         again
@@ -209,7 +223,7 @@ END
         "${apply[@]}" > /root/output 2>&1; tail -n 40 /root/output
         grep -F "do not put this computer to sleep, turn it off or close its lid" /root/output
         grep -F -- "- Next Step (next): applied" /root/output
-        systemctl unmask --runtime systemd-logind; systemctl start systemd-logind'
+        systemctl unmask --runtime systemd-logind; systemctl start systemd-logind; log_into_gnome'
     expect "Ctrl+C at the password changes nothing, and gives the terminal back" '
         again; rm /etc/polkit-1/rules.d/00-test.rules; sleep 2
         in_terminal ctrl-c-at-the-password "${apply[@]}"

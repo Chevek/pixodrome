@@ -1,6 +1,7 @@
 use std::fs::{OpenOptions, TryLockError};
-use std::io::{self, BufRead, BufReader, Read};
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::os::unix::fs::OpenOptionsExt;
+use std::path::Path;
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::mpsc;
 use std::thread;
@@ -8,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use pixodrome_engine::{CommandOutput, System};
 
-use crate::User;
+use crate::{LogFile, User};
 
 /// What only root can do. Apart from [`pixodrome_engine::Machine`], which only
 /// reads: computing a plan cannot change anything. The application has its own
@@ -33,6 +34,9 @@ pub trait Executor: Sync {
 
     /// Prevents the computer from going to sleep and from shutting down.
     fn keep_awake(&self) -> io::Result<Hold>;
+
+    /// Creates the log of this application, that only root can read.
+    fn create_log(&self) -> io::Result<Box<dyn Write + Send>>;
 }
 
 /// Something that lasts until it is dropped. The end of the process also ends it,
@@ -53,6 +57,9 @@ pub struct RootSystem;
 
 /// Locked during an application. It stays there afterwards, unlocked.
 const LOCK: &str = "/run/pixodrome.lock";
+
+/// The package owns it, and removes the logs with itself.
+pub const LOGS: &str = "/var/log/pixodrome";
 
 /// How long to wait for the last lines once the commands have ended. A program
 /// left in the background, as `akmods` is, may keep their output open.
@@ -134,6 +141,12 @@ impl Executor for RootSystem {
             .env("LOGNAME", &user.name)
             .current_dir("/");
         System::run_through(Some(launcher), script, limit)
+    }
+
+    fn create_log(&self) -> io::Result<Box<dyn Write + Send>> {
+        let log = LogFile::create(Path::new(LOGS))?;
+        log.remove_older();
+        Ok(Box::new(log))
     }
 
     fn be_alone(&self) -> io::Result<Option<Hold>> {

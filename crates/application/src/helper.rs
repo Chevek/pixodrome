@@ -1,21 +1,16 @@
 //! The root side: what `pixodrome-helper` does, apart from its access to the
 //! real system.
 
-use std::io::{ErrorKind, Read, Write};
-use std::sync::Arc;
+use std::io::{self, ErrorKind, Read, Write};
 use std::sync::mpsc::{self, Sender};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 
 use pixodrome_engine::{INSTALLED_CATALOGUE, Machine, load_catalogue};
 
-use crate::{Event, Executor, FORMAT, RefusalReason, StopRequest, User, apply, read_list};
-
-enum Message {
-    Event(Event),
-    StopRequested,
-    /// Nothing more to apply.
-    Ended,
-}
+use crate::{
+    Event, Executor, FORMAT, Log, RefusalReason, Step, StopRequest, User, apply, read_list,
+};
 
 /// Applies this list of identifiers and writes the events, one per line. The
 /// commands come from the installed catalogue, and the user from `pkexec`: the
@@ -23,7 +18,7 @@ enum Message {
 /// does, as would anything written there.
 ///
 /// The application has its own thread. An interface that reads nothing for a
-/// while, or that is gone, does not hold it back.
+/// while, or that is gone, holds back neither it nor its log.
 pub fn run(
     ids: &[String],
     machine: &dyn Machine,
@@ -31,74 +26,141 @@ pub fn run(
     input: impl Read + Send + 'static,
     output: &mut dyn Write,
 ) {
-    let (sender, messages) = mpsc::channel();
+    let (sender, lines) = mpsc::channel();
+    let end = SaysTheEnd(sender.clone());
+    let channel = Arc::new(Mutex::new(Channel::new(Lines(sender))));
     let stop = Arc::new(StopRequest::default());
-    listen(input, Arc::clone(&stop), sender.clone());
-    let mut write = |event: &Event| {
-        if let Ok(mut line) = serde_json::to_vec(event) {
-            line.push(b'\n');
-            // The interface may be gone: what is in progress must still end well.
-            let _ = output.write_all(&line).and_then(|()| output.flush());
-        }
-    };
+    listen(input, Arc::clone(&stop), Arc::clone(&channel));
     thread::scope(|scope| {
-        let stop = &*stop;
+        let (stop, channel) = (&*stop, &*channel);
         scope.spawn(move || {
-            let events = EndsWhenDropped(sender);
-            let mut send = |event: &Event| {
-                let _ = events.0.send(Message::Event(event.clone()));
-            };
-            if let Err(reasons) = accept(ids, machine, executor, stop, &mut send) {
+            let _end = end;
+            if let Err(reasons) = accept(ids, machine, executor, stop, channel) {
                 let format = FORMAT;
-                send(&Event::Refused { format, reasons });
+                lock(channel).send(&Event::Refused { format, reasons });
             }
         });
-        // The first event and the last one keep their places.
-        let (mut applying, mut requested) = (false, false);
-        for message in &messages {
-            match message {
-                Message::Event(event) => {
-                    write(&event);
-                    match event {
-                        Event::Started { .. } => {
-                            applying = true;
-                            if requested {
-                                write(&Event::StopRequested);
-                            }
-                        }
-                        Event::Report(_) => applying = false,
-                        _ => {}
-                    }
-                }
-                Message::StopRequested => {
-                    requested = true;
-                    if applying {
-                        write(&Event::StopRequested);
-                    }
-                }
-                Message::Ended => break,
-            }
+        for line in lines.iter().map_while(|line| line) {
+            // The interface may be gone: what is in progress must still end well.
+            let _ = output.write_all(&line).and_then(|()| output.flush());
         }
     });
 }
 
 /// Waits for the request, in a thread that ends with the process.
-fn listen(mut input: impl Read + Send + 'static, stop: Arc<StopRequest>, sender: Sender<Message>) {
+fn listen(
+    mut input: impl Read + Send + 'static,
+    stop: Arc<StopRequest>,
+    channel: Arc<Mutex<Channel<'static>>>,
+) {
     thread::spawn(move || {
         while matches!(input.read(&mut [0]), Err(error) if error.kind() == ErrorKind::Interrupted) {
         }
-        stop.receive(|| {
-            let _ = sender.send(Message::StopRequested);
-        });
+        stop.receive(|| lock(&channel).request_stop());
     });
 }
 
-/// Says that the application has ended, even if it panics.
-struct EndsWhenDropped(Sender<Message>);
+/// Gives each line to the thread that writes to the interface. `None` is the end.
+struct Lines(Sender<Option<Vec<u8>>>);
 
-impl Drop for EndsWhenDropped {
+impl Write for Lines {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        let _ = self.0.send(Some(bytes.to_vec()));
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Even if the application panics.
+struct SaysTheEnd(Sender<Option<Vec<u8>>>);
+
+impl Drop for SaysTheEnd {
     fn drop(&mut self) {
-        let _ = self.0.send(Message::Ended);
+        let _ = self.0.send(None);
+    }
+}
+
+fn lock<'a, 'b>(channel: &'a Mutex<Channel<'b>>) -> MutexGuard<'a, Channel<'b>> {
+    channel.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Where every event goes: to the interface, and to the log unless it is secret.
+pub struct Channel<'a> {
+    interface: Box<dyn Write + Send + 'a>,
+    log: Option<Log<Box<dyn Write + Send + 'a>>>,
+    /// Between the first event, which gives the format, and the report, last.
+    applying: bool,
+    stop_requested: bool,
+}
+
+impl<'a> Channel<'a> {
+    pub fn new(interface: impl Write + Send + 'a) -> Self {
+        Self {
+            interface: Box::new(interface),
+            log: None,
+            applying: false,
+            stop_requested: false,
+        }
+    }
+
+    /// Keeps the next events in this log, if it can be written.
+    pub fn open_log(&mut self, output: Box<dyn Write + Send + 'a>) -> io::Result<()> {
+        self.log = Some(Log::new(output)?);
+        Ok(())
+    }
+
+    pub fn send(&mut self, event: &Event) {
+        let failed = self.log.as_mut().is_some_and(|log| log.write(event));
+        // It has its place between the first event and the report too.
+        let first = matches!(event, Event::Started { .. });
+        if failed && !first {
+            self.tell(&Event::LogIncomplete);
+        }
+        self.tell(event);
+        if failed && first {
+            self.tell(&Event::LogIncomplete);
+        }
+        match event {
+            Event::Started { .. } => {
+                self.applying = true;
+                if self.stop_requested {
+                    self.send(&Event::StopRequested);
+                }
+            }
+            Event::Report(_) => self.applying = false,
+            _ => {}
+        }
+    }
+
+    /// Tells it in its place, or never if the application is over or refused.
+    fn request_stop(&mut self) {
+        self.stop_requested = true;
+        if self.applying {
+            self.send(&Event::StopRequested);
+        }
+    }
+
+    fn log_commands(&mut self, step: &Step) {
+        if self
+            .log
+            .as_mut()
+            .is_some_and(|log| log.write_commands(step))
+        {
+            self.tell(&Event::LogIncomplete);
+        }
+    }
+
+    fn tell(&mut self, event: &Event) {
+        if let Ok(mut line) = event.to_interface() {
+            line.push(b'\n');
+            let _ = self
+                .interface
+                .write_all(&line)
+                .and_then(|()| self.interface.flush());
+        }
     }
 }
 
@@ -108,7 +170,7 @@ fn accept(
     machine: &dyn Machine,
     executor: &dyn Executor,
     stop: &StopRequest,
-    send: &mut dyn FnMut(&Event),
+    channel: &Mutex<Channel>,
 ) -> Result<(), Vec<RefusalReason>> {
     let user = User::from_pkexec(machine).ok_or(vec![RefusalReason::NoSessionUser])?;
     // Before reading a machine that another application is changing.
@@ -122,7 +184,27 @@ fn accept(
         .ok()
         .and_then(|source| load_catalogue(&source).ok())
         .ok_or(vec![RefusalReason::InvalidCatalogue])?;
-    let steps = read_list(ids, &catalogue)?;
-    apply(&steps, &user, machine, executor, stop, send);
+    let steps = read_list(ids, &catalogue, &user, machine, executor)?;
+    // Last: a refused list has no log.
+    let log = executor.create_log();
+    let log = log.and_then(|log| lock(channel).open_log(log));
+    log.map_err(|_| vec![RefusalReason::LogNotWritable])?;
+    apply(
+        &steps,
+        &catalogue,
+        &user,
+        machine,
+        executor,
+        stop,
+        &mut |event| {
+            let mut channel = lock(channel);
+            channel.send(event);
+            if let Event::StepStarted { id, .. } = event
+                && let Some(step) = steps.iter().find(|step| step.id() == id)
+            {
+                channel.log_commands(step);
+            }
+        },
+    );
     Ok(())
 }

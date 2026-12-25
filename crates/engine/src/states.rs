@@ -90,6 +90,21 @@ impl State {
     pub fn to_run(&self) -> bool {
         *self != Self::Done
     }
+
+    /// Whether the machine has it, even in an older version. A check only
+    /// compares versions once it has found the modification: if it cannot, the
+    /// driver that is installed must stay the one retained.
+    pub fn is_applied(&self) -> bool {
+        matches!(
+            self,
+            Self::Done
+                | Self::UpdateAvailable
+                | Self::Undetermined {
+                    reason: UndeterminedReason::NetworkUnavailable
+                        | UndeterminedReason::UpdateUnknown
+                }
+        )
+    }
 }
 
 impl States {
@@ -110,6 +125,13 @@ impl Modification {
     pub fn verify(&self, run: &RunCheck) -> Option<State> {
         let script = self.check.as_deref()?;
         Some(interpret(run(script, LIMIT), self.check_reports_updates))
+    }
+
+    /// [`State::Done`] if what its commands asked for only waits for the restart,
+    /// [`State::ToDo`] if not. `None` if it never has to wait to be confirmed.
+    pub fn verify_pending(&self, run: &RunCheck) -> Option<State> {
+        let script = self.check_pending.as_deref()?;
+        Some(interpret(run(script, LIMIT), false))
     }
 }
 

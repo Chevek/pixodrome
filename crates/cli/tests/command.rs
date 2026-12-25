@@ -6,10 +6,10 @@ mod fake_machine;
 use std::io::ErrorKind;
 
 use fake_machine::{FakeMachine, unknown_mok};
-use pixodrome_application::session::Helper;
+use pixodrome_application::session::{Helper, Restart, Restarter};
 use pixodrome_cli::{Exit, Session, Terminal, run};
 
-/// `plan` and `script` never start the root helper.
+/// `plan` and `script` never start the root helper, and never restart.
 struct NoHelper;
 
 impl Helper for NoHelper {
@@ -18,11 +18,18 @@ impl Helper for NoHelper {
     }
 }
 
+impl Restarter for NoHelper {
+    fn restart(&self, _: Restart) -> std::io::Result<()> {
+        panic!("the computer must not restart");
+    }
+}
+
 fn session(terminal: Option<Terminal>, input: &mut std::io::Empty) -> Session<'_> {
     Session {
         terminal,
         input,
         helper: &NoHelper,
+        restarter: &NoHelper,
     }
 }
 

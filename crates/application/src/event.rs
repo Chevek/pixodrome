@@ -1,5 +1,8 @@
-use pixodrome_engine::UndeterminedReason;
+use pixodrome_engine::{Objection, UndeterminedReason};
 use serde::{Deserialize, Serialize};
+use serde_json::json;
+
+use crate::{DriverBuild, Secret};
 
 /// To increase when an interface that reads the events would no longer
 /// understand them. A new event, code or field does not increase it.
@@ -44,11 +47,36 @@ pub enum Event {
     /// The interface asked to stop, or is gone. The step in progress ends, if there
     /// is one, and no other starts.
     StopRequested,
+    /// Every step has ended, but a driver is still being built in the background:
+    /// the report comes after it.
+    WaitingForBuild,
+    /// The code that the user will have to type on the MOK screen. For the
+    /// interface only: writing it anywhere else is an error, see
+    /// [`Event::to_interface`].
+    #[serde(skip_serializing)]
+    MokCode {
+        code: Secret,
+    },
+    /// A log cannot be written any more, and lacks what follows. The application
+    /// goes on.
+    LogIncomplete,
     /// Always the last one.
     Report(Report),
     /// An event of a newer helper: to ignore.
     #[serde(other)]
     Unknown,
+}
+
+impl Event {
+    /// The JSON object that the interface receives, the only one with the secrets.
+    pub(crate) fn to_interface(&self) -> serde_json::Result<Vec<u8>> {
+        match self {
+            Self::MokCode { code } => {
+                serde_json::to_vec(&json!({ "event": "mok-code", "code": code.reveal() }))
+            }
+            event => serde_json::to_vec(event),
+        }
+    }
 }
 
 /// Why the helper refuses a list.
@@ -63,25 +91,37 @@ pub enum RefusalReason {
     AlreadyRunning,
     /// Whether another application is in progress cannot be known.
     LockUnavailable,
+    /// Not a supported Fedora, or it cannot be identified.
+    UnsupportedMachine,
+    /// The display manager named no supported desktop for the session of the user.
+    UnsupportedDesktop,
     EmptyList,
-    /// The catalogue has no such modification, and no such leftover with its own
-    /// commands.
-    Unknown {
-        id: String,
-    },
+    /// The log of this application cannot be created.
+    LogNotWritable,
+    /// With its own code, beside those above.
+    #[serde(untagged)]
+    List(Objection),
 }
 
 /// What the application did of each step, in the order of the list.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
 pub struct Report {
     pub steps: Vec<StepReport>,
+    /// Absent if no driver was being built, or if all went well.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub driver_build: Option<DriverBuild>,
 }
 
 impl Report {
-    /// Whether every step is confirmed.
+    /// Whether every step is confirmed, even if it waits for the restart.
     pub fn is_complete(&self) -> bool {
         let mut steps = self.steps.iter();
-        steps.all(|step| step.outcome == Outcome::Applied)
+        steps.all(|step| {
+            matches!(
+                step.outcome,
+                Outcome::Applied | Outcome::AlreadyDone | Outcome::AwaitingRestart
+            )
+        })
     }
 }
 
@@ -97,16 +137,26 @@ pub struct StepReport {
 pub enum Outcome {
     /// Its commands succeeded and its check confirms it, if it has one.
     Applied,
+    /// Only root could know it: its check says that it was done before, and its
+    /// commands did not run.
+    AlreadyDone,
+    /// Its commands succeeded, and what they asked for is recorded. It is not
+    /// applied yet: that happens at the restart, where the user may have to
+    /// confirm it.
+    AwaitingRestart,
     /// Its commands succeeded, but its check gave no answer.
-    Unconfirmed {
-        reason: UndeterminedReason,
-    },
+    Unconfirmed { reason: UndeterminedReason },
     /// Its root commands succeeded. Its commands in the session of the user, and
     /// then its check, remain.
     SessionPending,
     Failed {
         reason: FailureReason,
+        /// The last useful lines of the output of its commands, the oldest
+        /// first. Raw, like [`Event::Output`], and empty if they said nothing.
+        messages: Vec<String>,
     },
+    /// Not run, because it needs what these failures left undone.
+    Skipped { failed: Vec<String> },
     /// The application ended before it, after a request to stop or a failure.
     NotStarted,
 }
