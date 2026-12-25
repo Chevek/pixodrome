@@ -1169,6 +1169,34 @@ fn gives_the_path_of_a_known_brand() {
     }
 }
 
+/// Nothing that Pixodrome runs puts the list of forbidden programs back.
+#[test]
+fn warns_when_the_path_of_a_brand_erases_the_forbidden_programs() {
+    const ASUS: &str = "ASUSTeK COMPUTER INC.";
+    const MSI: &str = "Micro-Star International Co., Ltd.";
+    let steps = |vendor: &'static str, chassis, version: &'static str| {
+        setup_mode_steps(move |m| m.made_by(vendor, vendor, chassis, version))
+    };
+    for (vendor, chassis, erases) in [
+        (ASUS, 3, "This may also erase the dbx"),
+        (ASUS, 10, "This may also erase the dbx"),
+        (MSI, 3, "This also erases the dbx"),
+    ] {
+        let text = steps(vendor, chassis, "");
+        let (_, after) = text.split_once("Expected result:").unwrap();
+        assert!(after.contains(erases), "{text}");
+        assert!(after.contains("does not put it back"), "{text}");
+    }
+    assert!(!steps("LENOVO", 10, "ThinkPad X1").contains("erase the dbx"));
+
+    let msi = || with_firmware(|m| m.secure_boot(true, None).made_by(MSI, MSI, 3, ""), 0);
+    let (output, _) = styled(msi, &["--yes"], "");
+    assert_shows(
+        &output,
+        &["\n\u{1b}[33mThis also erases the dbx\u{1b}[0m, "],
+    );
+}
+
 #[test]
 fn a_restart_can_open_the_firmware_settings_or_not() {
     let catalogue = PERSONAL_KEY.replace(

@@ -22,6 +22,9 @@ struct Path {
     steps: &'static [&'static str],
     /// What must not be chosen, and what it would do.
     avoid: &'static str,
+    /// The beginning of a warning, if these steps erase the list of forbidden programs
+    /// too, or may do so.
+    erases_dbx: Option<&'static str>,
     /// From the first screen to the choice that turns Secure Boot on, if a source
     /// names it.
     secure_boot: Option<&'static [&'static str]>,
@@ -96,6 +99,15 @@ pub fn write_setup_mode_steps(
     write_numbered(output, styles, &steps)?;
     let avoid = styles.paint(Style::Warning, "Do not choose");
     writeln!(output, "\n{avoid} {}.", path.avoid)?;
+    if let Some(erases) = path.erases_dbx {
+        writeln!(
+            output,
+            "{}, the list of programs known to be unsafe: Secure Boot then no longer refuses them, and \
+             Pixodrome does not put it back. An update called \"UEFI dbx\", in Software or Discover, \
+             may do so: Pixodrome has not checked.",
+            styles.paint(Style::Warning, erases)
+        )?;
+    }
     if brand.is_some() {
         writeln!(output, "{NOT_TRIED}")?;
     }
@@ -161,6 +173,7 @@ fn path(brand: Option<Brand>) -> Path {
             ],
             avoid: "\"Install Default Secure Boot Keys\", even if the firmware offers it: that puts \
                     the PK back and leaves Setup Mode",
+            erases_dbx: Some("This may also erase the dbx"),
             secure_boot: Some(&[
                 "Press F7 for \"Advanced Mode\", then open \"Boot\" and \"Secure Boot\".",
                 "Set \"OS Type\" to \"Windows UEFI mode\", even for Fedora: \"Other OS\" turns Secure \
@@ -175,6 +188,7 @@ fn path(brand: Option<Brand>) -> Path {
             ],
             avoid: "\"Restore Factory Keys\", even if the firmware offers it: that puts the PK back \
                     and leaves Setup Mode",
+            erases_dbx: Some("This may also erase the dbx"),
             secure_boot: Some(&[
                 "Press F7 for the advanced settings, then open \"Security\" and \"Secure Boot\".",
                 "Set \"Secure Boot Control\" to \"Enabled\".",
@@ -190,6 +204,7 @@ fn path(brand: Option<Brand>) -> Path {
             ],
             avoid: "\"Enroll all Factory Default keys\", even if the firmware offers it: that puts \
                     the PK back and leaves Setup Mode",
+            erases_dbx: Some("This also erases the dbx"),
             secure_boot: Some(&[
                 "Press F7 for the advanced mode, then open \"Settings\", \"Security\" and \"Secure \
                  Boot\".",
@@ -206,6 +221,7 @@ fn path(brand: Option<Brand>) -> Path {
             ],
             avoid: "\"Restore Factory Keys\", even if the firmware offers it: that puts the PK back \
                     and leaves Setup Mode",
+            erases_dbx: None,
             secure_boot: None,
         },
         Some(Brand::Thinkpad) => Path {
@@ -216,6 +232,7 @@ fn path(brand: Option<Brand>) -> Path {
             avoid: "\"Clear All Secure Boot Keys\", which also erases the list of forbidden \
                     programs, nor \"Restore Factory Keys\", which puts the PK back and leaves Setup \
                     Mode",
+            erases_dbx: None,
             secure_boot: Some(&[
                 "Open \"Security\", then \"Secure Boot\".",
                 "Turn \"Secure Boot\" on.",
@@ -231,6 +248,7 @@ fn path(brand: Option<Brand>) -> Path {
             avoid: "\"Erase all Secure Boot Settings\": on several models, Fedora can then no longer \
                     read the Secure Boot settings. Nor \"Restore Secure Boot to Factory Settings\", \
                     which puts the PK back and leaves Setup Mode",
+            erases_dbx: None,
             secure_boot: Some(&[
                 "Open \"Administer Secure Boot\".",
                 "Turn \"Enforce Secure Boot\" on.",
@@ -249,6 +267,7 @@ fn path(brand: Option<Brand>) -> Path {
             avoid: "\"Restore Factory Keys\", \"Reset All Keys\", \"Install Default Secure Boot \
                     Keys\" or \"Enroll all Factory Default keys\", even if the firmware offers it: \
                     that puts the PK back and leaves Setup Mode",
+            erases_dbx: None,
             secure_boot: None,
         },
     }

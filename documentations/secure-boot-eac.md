@@ -86,6 +86,11 @@ Le Setup Mode s'obtient en effaçant la clé PK, souvent dans un menu « Custom 
 | `framework-laptop` | « Administer Secure Boot », effacer un par un les éléments de PK, KEK et DB, pas ceux de DBX | « Erase all Secure Boot Settings » ; « Restore Secure Boot to Factory Settings » | Lanzaboote, et [un utilisateur](https://community.frame.work/t/putting-secureboot-into-setup-mode-breaks-several-efi-tools/62033) : après « Erase all », Linux ne lit plus `SetupMode` |
 | `null` | Consigne générale, avec les noms possibles | Les trois noms des clés d'usine | |
 
+- **La liste des programmes interdits (dbx)** : sur ces chemins, l'effacement peut l'emporter aussi. Secure Boot ne refuse alors plus les programmes connus comme dangereux.
+  - **MSI** : le manuel le dit. « Delete all Secure Boot variables » efface « PK, KEK, db, dbt, dbx ».
+  - **ASUS**, fixes et portables : la page annonce « the deletion of all Secure Boot key databases », sans nommer dbx. C'est donc probable, pas affirmé.
+  - Les commandes de Pixodrome ne la remettent pas : `sbctl enroll-keys --firmware-builtin` ne reprend que db et KEK ([manuel de sbctl](https://github.com/Foxboron/sbctl/blob/master/docs/sbctl.8.txt)).
+  - Retour par `fwupd` : LVFS distribue des mises à jour de dbx signées par la KEK de Microsoft ([documentation de fwupd](https://github.com/fwupd/fwupd/blob/main/docs/uefi-db.md)), et Pixodrome enrôle cette clé. Aucune source ne dit qu'elles rétablissent une liste effacée, et ce n'est pas essayé : l'application ne le promet pas. Sources relues le 25/12/2026.
 - **Gigabyte** : aucun document du fabricant n'a pu être lu (accès refusé). Le CSM doit être désactivé d'après des guides de tiers. Pixodrome ne le dit pas : Secure Boot est déjà actif quand ces étapes s'affichent.
 - **MSI** : le wiki CachyOS conseille aussi le réglage de compatibilité « maximum security ». Le manuel MSI n'en parle pas, donc le texte non plus.
 - **ThinkPad** : la page d'aide de Lenovo (ht509044) refuse la lecture automatique. « Restore Factory Keys » n'est connu que par des résumés de recherche.
