@@ -116,6 +116,10 @@ fn sentence(effect: &SecureBootEffect, is_change: bool) -> String {
         SecureBootEffect::PerformanceDriver => {
             "Pixodrome chooses the NVIDIA driver \"Performance\"".into()
         }
+        SecureBootEffect::DriverKept { id } => {
+            format!("Pixodrome does not change the NVIDIA driver by itself, because of {id}")
+        }
+        SecureBootEffect::NoDriver => "Pixodrome chooses no NVIDIA driver by itself".into(),
         SecureBootEffect::RefusedKernelsInstalled { kernels } => format!(
             "Installed on this computer, but not signed for Secure Boot, so it cannot start: {}",
             kernels.join(", ")

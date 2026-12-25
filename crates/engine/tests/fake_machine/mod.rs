@@ -51,6 +51,17 @@ impl FakeMachine {
             .unreadable_dir("/sys/bus/pci/devices", io::ErrorKind::PermissionDenied)
     }
 
+    /// The same machine, to change something in it.
+    pub fn copy(&self) -> Self {
+        Self {
+            files: Mutex::new(self.files.lock().unwrap().clone()),
+            directories: self.directories.clone(),
+            environment: self.environment.clone(),
+            commands: Mutex::new(self.commands.lock().unwrap().clone()),
+            other_commands: self.other_commands,
+        }
+    }
+
     fn without_brand(self) -> Self {
         [
             "sys_vendor",

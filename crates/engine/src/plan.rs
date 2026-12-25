@@ -532,7 +532,7 @@ pub fn compute_plan<'a>(
         Some(Warning::UnsupportedReplacement { leftover, by })
     }));
     Ok(Plan {
-        secure_boot: SecureBoot::new(catalogue, analysis),
+        secure_boot: SecureBoot::new(catalogue, analysis, choices),
         warnings,
         retained,
         excluded,

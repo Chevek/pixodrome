@@ -318,6 +318,89 @@ fn says_what_secure_boot_changes_on_this_machine() {
     assert_eq!(part(&amd().dir("/sys/firmware/efi", &[])), None);
 }
 
+/// What is said of the driver and of the kernel is what the plan does, not only what the
+/// card allows.
+#[test]
+fn says_of_the_driver_and_of_the_kernel_what_the_plan_does() {
+    use SecureBootEffect::*;
+    let catalogue = catalogue();
+    // Without what does not depend on the plan.
+    let said = |machine: &FakeMachine, added: &[&str], refused: &[&str]| {
+        let part = plan_with(&catalogue, machine, added, refused).secure_boot;
+        let part = part.unwrap();
+        [part.on, part.off].map(|mut effects| {
+            effects.retain(|effect| {
+                !matches!(
+                    effect,
+                    StartupChecked
+                        | StartupNotChecked
+                        | EacV2Possible { .. }
+                        | EacV2Impossible
+                        | WindowsGamesPossible
+                )
+            });
+            effects
+        })
+    };
+    let nvidia = |secure_boot| machine(RTX_5090, V3_FLAGS, secure_boot);
+    let applied = |machine: FakeMachine, id: &str| {
+        let check = check_of(&catalogue, id);
+        machine
+            .command(&check, 0, "")
+            .command(DRIVER_KEY_CHECK, 0, "")
+    };
+    let with_key = |machine: FakeMachine| {
+        let machine = machine.personal_key();
+        machine.command(PERSONAL_KEY_CHECK, 0, "")
+    };
+    let kept = |id: &str| DriverKept { id: id.to_owned() };
+    let performance = "nvidia-driver";
+
+    // An unknown MOK key rules Protected Games out, and nothing takes its place.
+    let list = unknown_mok();
+    let unknown = nvidia(true).secure_boot(true, Some(&list));
+    let [on, _] = said(&unknown, &[], &[]);
+    assert_eq!(on, [CachyosImpossible, NoDriver]);
+    let [on, _] = said(&unknown, &["nvidia-signed"], &[]);
+    assert_eq!(on, [CachyosImpossible, ProtectedGames]);
+
+    // Performance stays with Secure Boot already on, but gives way before it is turned on.
+    let [on, _] = said(&applied(nvidia(true), performance), &[], &[]);
+    assert_eq!(on, [CachyosImpossible, kept(performance)]);
+    let [on, off] = said(&applied(nvidia(false), performance), &[], &[]);
+    assert_eq!(on, [CachyosImpossible, ProtectedGames]);
+    assert_eq!(off, [CachyosWithoutFirmwareStep, PerformanceDriver]);
+    // The personal key has signed it.
+    let [on, off] = said(&applied(with_key(nvidia(false)), performance), &[], &[]);
+    assert_eq!(on, [CachyosImpossible, PerformanceDriver]);
+    // This key also rules the CachyOS kernel out, on or off.
+    assert_eq!(off, [CachyosImpossible, PerformanceDriver]);
+
+    // The driver of RPM Fusion stays, unless Secure Boot is turned on.
+    let [on, off] = said(&with_rpm_fusion(&catalogue, nvidia(false)), &[], &[]);
+    assert_eq!(on[1], ProtectedGames);
+    assert_eq!(off.last(), Some(&kept(RPM_FUSION)));
+    let [on, _] = said(&with_rpm_fusion(&catalogue, nvidia(true)), &[], &[]);
+    assert_eq!(on[1], kept(RPM_FUSION));
+    // Protected Games stays without Secure Boot, and the CachyOS kernel out with it.
+    let [_, off] = said(&applied(nvidia(false), "nvidia-signed"), &[], &[]);
+    assert_eq!(off, [ProtectedGames]);
+
+    // The choices of the user.
+    let [on, off] = said(&nvidia(false), &[], &["nvidia-signed", performance]);
+    assert_eq!(on, [CachyosImpossible, NoDriver]);
+    assert_eq!(off, [CachyosWithoutFirmwareStep, NoDriver]);
+    let amd = machine(RADEON_RX_7900, V3_FLAGS, false);
+    let [on, off] = said(&amd, &[], &["kernel-cachyos-lto"]);
+    assert_eq!(on, [CachyosOnRequest]);
+    assert_eq!(off, []);
+
+    // In Setup Mode, nothing but the Fedora kernel for this card.
+    let [on, off] = said(&nvidia(false).setup_mode(None), &[], &[]);
+    assert_eq!(on[0], CachyosImpossible);
+    assert_eq!(off[0], CachyosImpossible);
+}
+
 /// Secure Boot will refuse these kernels, that the plan installs, once it is on.
 fn unsigned(kernel: &str) -> Warning {
     let kernels = vec![kernel.to_owned()];
@@ -3638,6 +3721,74 @@ fn not_accepted(ids: &[&str], catalogue: &[Entry], simulated: &Simulated) -> Opt
     perhaps.map(|e| e.id.clone())
 }
 
+/// Whether what is said of the driver and of the kernel is what this plan does. The plan
+/// is the one of a machine where Secure Boot is in the state that is told.
+fn is_told(
+    effects: &[SecureBootEffect],
+    is_on: bool,
+    plan: &Plan,
+    catalogue: &[Entry],
+    simulated: &Simulated,
+) -> bool {
+    use SecureBootEffect::*;
+    let entry = |id: &str| catalogue.iter().find(|entry| entry.id == id).unwrap();
+    let retained = plan.retained.iter().map(|r| r.modification.id.clone());
+    let retained = Vec::from_iter(retained);
+    // What waits for the Setup Mode is in the plan, unless its risk keeps it out.
+    let risky = |id: &String| matches!(reason(plan, id), ExcludedReason::RiskySetupMode { .. });
+    let mut planned = blocked_by_the_key(plan);
+    planned.retain(|id| !risky(id));
+    planned.extend(retained.clone());
+    let told: Vec<_> = effects.iter().map(|effect| format!("{effect:?}")).collect();
+    let tells = |effect: SecureBootEffect| told.contains(&format!("{effect:?}"));
+    let is_nvidia = ["gpu-nvidia-current", "gpu-nvidia-580xx"]
+        .iter()
+        .any(|name| simulated.facts[name] == Some(true));
+
+    let mut drivers = planned.iter().map(|id| entry(id));
+    let driver = drivers.find(|e| e.text("choice") == Some("nvidia"));
+    let there = catalogue.iter().find(|e| {
+        e.text("choice") == Some("nvidia")
+            && simulated.applied.contains(&e.id)
+            && may_have_its_hardware(e, simulated)
+            // Not checked if nothing of its group suits the machine.
+            && plan.excluded.iter().all(|x| x.modification.id != e.id || x.state.is_some())
+    });
+    let kept = there.map(|e| e.id.clone());
+    let kept = kept.or(simulated.shows(RPM_FUSION).then(|| RPM_FUSION.into()));
+    let expected = match (driver, kept) {
+        (Some(driver), _) if driver.flag("before_secure_boot") => ProtectedGames,
+        (Some(_), _) => PerformanceDriver,
+        (None, Some(id)) => DriverKept { id },
+        (None, None) => NoDriver,
+    };
+    let is_driver = |effect: &&SecureBootEffect| {
+        matches!(
+            effect,
+            ProtectedGames | PerformanceDriver | DriverKept { .. } | NoDriver
+        )
+    };
+    let about_driver: Vec<_> = effects.iter().filter(is_driver).collect();
+    let expected = is_nvidia.then_some(expected);
+    let is_right = about_driver == Vec::from_iter(&expected);
+
+    let has_kernel = |ids: &[String]| ids.iter().any(|id| entry(id).flag("unsigned_kernel"));
+    let will_be = |id: &str| retained.iter().any(|r| r == id) || simulated.done.contains(id);
+    let signs = will_be("secure-boot-key") && will_be("kernel-cachyos-signing");
+    let is_there = catalogue
+        .iter()
+        .any(|e| e.flag("unsigned_kernel") && simulated.applied.contains(&e.id));
+    is_right
+        && if is_on {
+            (!tells(CachyosSigned) || signs)
+                && !(tells(CachyosOnRequest) && has_kernel(&retained) && signs)
+                && !(tells(CachyosImpossible) && has_kernel(&planned))
+        } else {
+            tells(CachyosWithoutFirmwareStep) == has_kernel(&planned)
+                && !(tells(CachyosImpossible) && is_there)
+        }
+}
+
 /// Whether the choices really contradict each other as the error says.
 fn is_justified(error: &ChoiceError, choices: &Choices, catalogue: &[Entry]) -> bool {
     let entry = |id: &str| catalogue.iter().find(|entry| entry.id == id).unwrap();
@@ -3692,6 +3843,26 @@ fn respects_every_rule_on_many_machines() {
             };
             assert_eq!(analysis.detection(detection), expected, "{name:?}");
         }
+        // The same machine, if the user had changed Secure Boot in the firmware.
+        let facts = |name| simulated.facts[name];
+        // Without a key that would be enrolled in no firmware.
+        let is_coherent = facts("personal-key") == Some(true)
+            || !simulated.applied.contains("secure-boot-key")
+                && !simulated.unknown.contains("secure-boot-key");
+        let can_change = facts("setup-mode") == Some(false) && facts("uefi") == Some(true);
+        let toggled = (can_change && is_coherent)
+            .then(|| facts("secure-boot"))
+            .flatten()
+            .map(|on| {
+                let list = unknown_mok();
+                let enrolled = (facts("unknown-mok") == Some(true)).then_some(&list[..]);
+                let machine = simulated.machine.copy().secure_boot(!on, enrolled);
+                let machine = match facts("personal-key") {
+                    Some(true) => machine.personal_key(),
+                    _ => machine,
+                };
+                self::analysis(&machine, &catalogue)
+            });
         for turn in 0..CHOICES {
             let choices = match turn {
                 0 => Choices::default(),
@@ -3776,6 +3947,31 @@ fn respects_every_rule_on_many_machines() {
                 }
                 let key = if ids.is_empty() { "ready" } else { "first" };
                 *precautions_seen.entry(key).or_insert(0) += 1;
+            }
+            // What is said before the plan is what it does, and what it would do if the
+            // user had changed Secure Boot.
+            if let Some(part) = &plan.secure_boot
+                && let Some(is_on) = simulated.facts["secure-boot"]
+            {
+                let side = |is_on| if is_on { &part.on } else { &part.off };
+                let told = |is_on, plan| is_told(side(is_on), is_on, plan, &raw, &simulated);
+                assert!(told(is_on, &plan), "{:?}\n{}", side(is_on), case());
+                // Turning it on through Pixodrome may change the driver first, or be
+                // refused: only what stays is compared.
+                let stays = is_on
+                    || precautions(&catalogue, &analysis, &Choices::default(), &plan).is_ok_and(
+                        |first| {
+                            let ids = first.plan.ids_to_run();
+                            !ids.iter().any(|id| id.starts_with("nvidia-signed"))
+                        },
+                    );
+                if let Some(other) = &toggled
+                    && stays
+                    && let Ok(plan) = compute_plan(&catalogue, other, &choices)
+                {
+                    assert!(told(!is_on, &plan), "{:?}\n{}", side(!is_on), case());
+                    *precautions_seen.entry("other state").or_insert(0) += 1;
+                }
             }
             // Nor does the plan lead to the firmware by its own reminder.
             let has = |kind: fn(&Warning) -> bool| plan.warnings.iter().any(kind);
@@ -3987,7 +4183,7 @@ fn respects_every_rule_on_many_machines() {
     }
     assert!(plans > MACHINES * CHOICES / 2, "only {plans} plans");
     // Every objection and lists still right.
-    assert_eq!(precautions_seen.len(), 7, "{precautions_seen:?}");
+    assert_eq!(precautions_seen.len(), 8, "{precautions_seen:?}");
     println!("{precautions_seen:?}");
     assert_eq!(tampered.len(), 14, "{tampered:?}");
     assert_eq!(errors.len(), 4, "{errors:?}");

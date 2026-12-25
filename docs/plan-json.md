@@ -66,7 +66,7 @@ Chaque code est dans `code`, avec ses paramètres à côté.
 `secure_boot` contient :
 
 - `state` : `on`, `off`, `setup-mode` (inactif, le firmware attend des clés) ou `undetermined`. Pour ce dernier, le dire et ne rien supposer : montrer `on` et `off` au conditionnel ;
-- `on` et `off` : ce que vaut chaque état ici, dans l'ordre d'affichage. Montrer d'abord l'état actuel, puis ce que l'autre changerait.
+- `on` et `off` : ce que vaut chaque état ici, dans l'ordre d'affichage. Montrer d'abord l'état actuel, puis ce que l'autre changerait. Ce qui est dit du noyau et du pilote tient compte des choix de l'utilisateur : c'est ce que fait ce plan pour l'état actuel, et ce qu'il ferait dans l'autre. Rien n'en est dit si Pixodrome ne peut pas l'établir, ou si le noyau CachyOS est possible mais écarté.
 
 | Code | Sens |
 |---|---|
@@ -77,9 +77,11 @@ Chaque code est dans `code`, avec ses paramètres à côté.
 | `windows-games-possible` | certains jeux sous Windows l'exigent, comme Battlefield 6 |
 | `cachyos-on-request` | noyau Fedora ; CachyOS en plus, seulement sur demande, avec une étape dans le firmware |
 | `cachyos-signed` | la clé personnelle signe CachyOS |
-| `cachyos-impossible` | noyau Fedora ; pas de CachyOS avec cette carte NVIDIA |
+| `cachyos-impossible` | noyau Fedora ; pas de CachyOS avec cette carte NVIDIA. Dans `off` aussi, avec la clé personnelle ou en Setup Mode |
 | `cachyos-without-firmware-step` | CachyOS s'installe sans étape dans le firmware |
-| `protected-games`, `performance-driver` | le pilote NVIDIA que Pixodrome choisit |
+| `protected-games`, `performance-driver` | le pilote NVIDIA que Pixodrome choisit. Avant d'activer Secure Boot, `protected-games` remplace l'autre |
+| `driver-kept` (`id`) | le plan n'a pas de pilote NVIDIA, et laisse celui-ci, modification ou reste, présent ou peut-être présent |
+| `no-driver` | le plan n'a pas de pilote NVIDIA, et aucun n'est connu sur la machine |
 | `refused-kernels-installed` (`kernels`) | noyaux refusés : ils sont installés, et ne démarreraient pas. À ne pas confondre avec l'avertissement `refused-kernels`, donné seulement si Secure Boot est actif |
 
 Autour de ces codes, l'interface dit de choisir avant d'appliquer, sans recommander un état, et que Pixodrome ne le change jamais lui-même. Sur CachyOS : ni chiffre, ni gain promis.
