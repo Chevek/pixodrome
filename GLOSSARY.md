@@ -112,6 +112,10 @@ _Avoid_: installation, exécution du script
 Ce que l'application a fait de chaque modification : appliquée, déjà faite, en échec, sautée, non commencée, ou non confirmée si la vérification n'a pas pu répondre.
 _Avoid_: rapport, résultat
 
+**Journal**:
+Texte complet d'une application, écrit au fil de l'eau et lisible par root seulement : commandes, sorties, durées, bilan. L'utilisateur en garde une copie, sans les commandes. Aucun secret n'y entre.
+_Avoid_: log, historique, trace
+
 **Retrait prévu**:
 Paquet qu'une modification déclare pouvoir retirer. Tout autre retrait bloque la transaction.
 _Avoid_: suppression autorisée, exception

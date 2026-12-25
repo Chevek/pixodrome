@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::resolution::{alternatives, is_applied};
+use crate::resolution::alternatives;
 use crate::states::Presence;
 use crate::suitability::{exclude_each_other, lift_of, unsuited_reasons};
 use crate::{
@@ -231,7 +231,7 @@ impl<'a> Review<'a> {
         let mut modifications = self.catalogue.modifications.iter();
         let modification = modifications.find(|m| m.id == id && !m.check_needs_root);
         let state = modification.and_then(|m| m.verify(self.run));
-        let applied = state.is_some_and(|state| is_applied(&state));
+        let applied = state.is_some_and(|state| state.is_applied());
         self.applied.borrow_mut().insert(id, applied);
         applied
     }

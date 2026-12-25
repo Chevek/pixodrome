@@ -133,7 +133,7 @@ pub fn run(
             let result = with_plan(INSTALLED_CATALOGUE, &choices, machine, |analysis, plan| {
                 let display = Display::new(session.terminal, machine);
                 text::write_plan(output, analysis, plan, Purpose::Apply, Some(&display))?;
-                apply::confirm_and_apply(plan, confirmed, session, output, errors)
+                apply::confirm_and_apply(plan, confirmed, machine, session, output, errors)
             });
             (false, result)
         }

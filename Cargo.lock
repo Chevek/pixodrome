@@ -121,6 +121,7 @@ name = "pixodrome-application"
 version = "0.1.0"
 dependencies = [
  "pixodrome-engine",
+ "rustix",
  "serde",
  "serde_json",
 ]

@@ -110,12 +110,23 @@ touch /after-the-problem
 '''
 
 [[modification]]
+id = "dependent"
+mode = "optional"
+default = false
+requires = ["broken"]
+title = "Dependent"
+windows = "None"
+summary = "Needs the broken one."
+commands = "touch /dependent"
+
+[[modification]]
 id = "last"
 mode = "optional"
 default = false
 title = "Last"
 windows = "None"
-summary = "Would come after the broken one."
+summary = "Comes after the broken one, without needing it."
+check = "test -e /last"
 commands = "touch /last"
 
 [[modification]]
@@ -137,6 +148,15 @@ title = "For No Machine"
 windows = "None"
 summary = "Needs two levels of processor that exclude each other."
 commands = "touch /no-such-machine"
+
+[[modification]]
+id = "crash"
+mode = "optional"
+default = false
+title = "Crash"
+windows = "None"
+summary = "Kills the administrator program."
+commands = "echo just before; sleep 1; kill -9 $PPID; sleep 1"
 
 [[leftover]]
 id = "old-file"
@@ -249,12 +269,39 @@ END
         [[ $(xargs < /var/lib/pixodrome-test/context) == "root alice / []" ]]
         id -nG alice | grep -w games; rpm -q tree; ! test -e /old-file'
 
-    apply 8 --add broken --add last --yes
+    shown "Log of this application: /home/alice/.local/state/pixodrome/"
+    expect "the log has everything, for root only, and the copy is for alice only" '
+        cd /var/log/pixodrome
+        [[ $(stat -c "%U:%G %a" . *) == "$(printf "root:root %s\n" 700 600)" ]]
+        cat ./*.log
+        for text in "$ dnf install -y tree" "| Complete!" " after " "report {"; do
+            grep -F -- "$text" ./*.log
+        done
+        ! setpriv --reuid=alice --regid=alice --init-groups ls /var/log/pixodrome
+        cd /home/alice/.local/state/pixodrome
+        [[ $(stat -c "%U:%G %a" . *) == "$(printf "alice:alice %s\n" 700 600)" ]]
+        grep -F "| Complete!" ./*.log'
+
+    apply 8 --add crash --yes
+    shown "The administrator program ended without a report"
+    expect "a crash leaves both logs, up to its last line" '
+        for directory in /var/log/pixodrome /home/alice/.local/state/pixodrome; do
+            files=("$directory"/*.log); tail -n 1 "${files[-1]}" | grep -x ".*| just before"
+        done'
+
+    apply 8 --add dependent --add last --yes
     shown "   | before the problem"
     shown "- Broken (broken): failed: one of its commands ended with the error 127"
-    shown "- Last (last): not started"
-    expect "a failure ends the application, and the report says it" \
-        "! test -e /after-the-problem; ! test -e /last"
+    shown "bash: line 2: no-such-command: command not found"
+    shown "- Dependent (dependent): skipped, because this failed: Broken"
+    shown "- Last (last): applied"
+    expect "a failure only stops what depends on it, and the report says it" \
+        "! test -e /after-the-problem; ! test -e /dependent; test -e /last"
+    # Without the broken one. The context runs again: only root can check it.
+    apply 0 --add last --yes
+    ! grep -E "^- .*\((group|package|last|old-file)\)" "$work/output" ||
+        fail "what is already done runs again"
+    ok "the next application only does what remains"
 
     code=0
     podman exec --env XDG_CURRENT_DESKTOP=GNOME "$container" pixodrome-cli apply --yes \
@@ -270,6 +317,18 @@ END
     expect "the password is asked once, and again for the next application" "
         rm /etc/polkit-1/rules.d/00-test.rules; sleep 2
         python3 /root/type-password.py; python3 /root/type-password.py"
+
+    expect "the last ten logs are kept" "
+        for _ in {1..12}; do PKEXEC_UID=1000 /usr/libexec/pixodrome/pixodrome-helper package; done
+        [[ \$(find /var/log/pixodrome -type f | wc -l) == 10 ]]"
+    expect "nothing starts if the directory of the logs leads elsewhere" "
+        mv /var/log/pixodrome /root/logs; ln -s /root/logs /var/log/pixodrome
+        PKEXEC_UID=1000 /usr/libexec/pixodrome/pixodrome-helper package | grep -x '{.*log-not-writable.*}'
+        [[ \$(find /root/logs -type f | wc -l) == 10 ]]
+        rm /var/log/pixodrome; mv /root/logs /var/log/pixodrome"
+    expect "the package removes its logs, but not the copies of alice" "
+        dnf remove -y pixodrome
+        ! test -e /var/log/pixodrome; ls /home/alice/.local/state/pixodrome/*.log"
     podman rm --force --time 0 "$container" > /dev/null
 }
 

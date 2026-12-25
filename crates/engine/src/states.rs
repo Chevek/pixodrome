@@ -90,6 +90,21 @@ impl State {
     pub fn to_run(&self) -> bool {
         *self != Self::Done
     }
+
+    /// Whether the machine has it, even in an older version. A check only
+    /// compares versions once it has found the modification: if it cannot, the
+    /// driver that is installed must stay the one retained.
+    pub fn is_applied(&self) -> bool {
+        matches!(
+            self,
+            Self::Done
+                | Self::UpdateAvailable
+                | Self::Undetermined {
+                    reason: UndeterminedReason::NetworkUnavailable
+                        | UndeterminedReason::UpdateUnknown
+                }
+        )
+    }
 }
 
 impl States {

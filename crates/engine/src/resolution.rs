@@ -7,7 +7,7 @@ use crate::suitability::{
 };
 use crate::{
     Analysis, Answer, Catalogue, ChoiceError, Choices, Detection, Disposition, ExcludedReason,
-    Leftover, Mode, Modification, State, UndeterminedReason, Warning,
+    Leftover, Mode, Modification, State, Warning,
 };
 
 /// The group of the drivers for NVIDIA cards in the catalogue.
@@ -312,7 +312,7 @@ impl<'a, 'i> Resolution<'a, 'i> {
                 .collect();
             // The sort is stable: the order of the file settles the rest.
             members.sort_by_key(|m| {
-                let applied = is_applied(&self.analysis.state(m));
+                let applied = self.analysis.state(m).is_applied();
                 let preferred = is_preferred(m, self.analysis);
                 (!applied, !preferred, !m.default)
             });
@@ -404,7 +404,7 @@ impl<'a, 'i> Resolution<'a, 'i> {
 
     /// Whether it is applied, and not for hardware that is gone.
     fn is_in_place(&self, modification: &Modification) -> bool {
-        is_applied(&self.analysis.state(modification))
+        self.analysis.state(modification).is_applied()
             && may_have_its_hardware(modification, self.analysis)
     }
 
@@ -479,7 +479,7 @@ impl<'a, 'i> Resolution<'a, 'i> {
     /// alternative prerequisites. Never on a guess either.
     fn is_preferred_by(&self, dependent: &Modification, id: &String) -> bool {
         dependent.prefers.contains(id)
-            && is_applied(&self.analysis.state(dependent))
+            && self.analysis.state(dependent).is_applied()
             && self.are_detected(&dependent.prefers_when)
             && !self.has_applied_alternative(id)
     }
@@ -490,7 +490,7 @@ impl<'a, 'i> Resolution<'a, 'i> {
         let mut modifications = self.catalogue.modifications.iter();
         modifications.any(|other| {
             other.id != *id
-                && is_applied(&self.analysis.state(other))
+                && self.analysis.state(other).is_applied()
                 && !self.choices.refused.contains(&other.id)
                 && self.catalogue.modifications.iter().any(|dependent| {
                     alternatives(dependent, self.analysis)
@@ -559,7 +559,7 @@ impl<'a, 'i> Resolution<'a, 'i> {
         }
         let modifications = self.catalogue.modifications.iter();
         for left_out in modifications
-            .filter(|m| !selection.contains(&m.id) && is_applied(&self.analysis.state(m)))
+            .filter(|m| !selection.contains(&m.id) && self.analysis.state(m).is_applied())
         {
             let id = &left_out.id;
             let refused = self.choices.refused.contains(id);
@@ -619,7 +619,7 @@ impl<'a, 'i> Resolution<'a, 'i> {
         drivers.iter().any(|m| suits(m, self.analysis))
             && !drivers
                 .iter()
-                .any(|m| selection.contains(&m.id) || is_applied(&self.analysis.state(m)))
+                .any(|m| selection.contains(&m.id) || self.analysis.state(m).is_applied())
     }
 
     /// The selected modifications that need this one.
@@ -803,20 +803,6 @@ impl<'a, 'i> Resolution<'a, 'i> {
 
 pub(crate) fn is_preselected(modification: &Modification) -> bool {
     modification.mode != Mode::Optional || modification.default
-}
-
-/// Whether the machine has it, even in an older version. A check only compares
-/// versions once it has found the modification: if it cannot, the driver that
-/// is installed must stay the one retained.
-pub(crate) fn is_applied(state: &State) -> bool {
-    matches!(
-        state,
-        State::Done
-            | State::UpdateAvailable
-            | State::Undetermined {
-                reason: UndeterminedReason::NetworkUnavailable | UndeterminedReason::UpdateUnknown
-            }
-    )
 }
 
 /// Whether the detections make it the first choice of its group.

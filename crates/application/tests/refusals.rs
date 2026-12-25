@@ -95,7 +95,7 @@ fn machine() -> FakeMachine {
 
 /// Why the helper refuses this list, after which nothing may have run.
 fn refused(computer: &FakeComputer, ids: &[&str]) -> Value {
-    let ending = session::apply(computer, ids, &mut |_| {});
+    let ending = session::apply(computer, ids, None, &mut |_| {});
     assert_eq!(computer.executed(), [""; 0]);
     match ending {
         Ending::Refused(reasons) => serde_json::to_value(reasons).unwrap(),
@@ -166,7 +166,7 @@ fn a_prerequisite_already_applied_is_checked_as_the_user() {
             "remove intel-tool",
             Execution::succeeds().changing("check intel-tool", 1),
         );
-    let ending = session::apply(&computer, &["current", "intel-tool"], &mut |_| {});
+    let ending = session::apply(&computer, &["current", "intel-tool"], None, &mut |_| {});
     let Ending::Finished(report) = ending else {
         panic!("{ending:?}");
     };

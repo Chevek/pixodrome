@@ -66,6 +66,14 @@ install -D -p -m 644 -t %{buildroot}%{_datadir}/pixodrome/keys system/keys/*
 find system -maxdepth 1 -type f -exec install -D -p -m 755 -t %{buildroot}%{_libexecdir}/pixodrome {} +
 install -D -p -m 755 -t %{buildroot}%{_libexecdir}/pixodrome target/release/pixodrome-helper
 install -D -p -m 644 -t %{buildroot}%{_datadir}/polkit-1/actions packaging/io.github.chevek.pixodrome.policy
+install -d -m 700 %{buildroot}%{_localstatedir}/log/pixodrome
+
+# The logs of the applications go with the package, not when it is updated. The
+# copies in the home directories stay: they belong to the users.
+%preun
+if [ "$1" -eq 0 ]; then
+    rm -f %{_localstatedir}/log/pixodrome/*.log
+fi
 
 %files
 %license LICENSE CREDITS dependencies
@@ -73,3 +81,4 @@ install -D -p -m 644 -t %{buildroot}%{_datadir}/polkit-1/actions packaging/io.gi
 %{_datadir}/pixodrome/
 %{_libexecdir}/pixodrome/
 %{_datadir}/polkit-1/actions/io.github.chevek.pixodrome.policy
+%dir %attr(0700, root, root) %{_localstatedir}/log/pixodrome

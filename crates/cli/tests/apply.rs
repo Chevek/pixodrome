@@ -4,6 +4,7 @@
 #[path = "../../application/tests/fake_computer/mod.rs"]
 mod fake_computer;
 
+use std::fs;
 use std::io;
 
 use fake_computer::fake_machine::FakeMachine;
@@ -33,6 +34,17 @@ summary = "Installs the driver."
 check = "check driver"
 check_reports_updates = true
 commands = "install driver"
+
+[[modification]]
+id = "driver-tool"
+mode = "optional"
+default = false
+requires = ["driver"]
+title = "Driver Tool"
+windows = "None"
+summary = "Installs a tool for the driver."
+check = "check driver-tool"
+commands = "install driver-tool"
 
 [[modification]]
 id = "fonts"
@@ -70,6 +82,7 @@ fn computer() -> FakeComputer {
         .file(INSTALLED_CATALOGUE, CATALOGUE)
         .command("check terra", 0, "")
         .command("check driver", 10, "")
+        .command("check driver-tool", 1, "")
         .command("check fonts", 1, "")
         .command("check extra", 1, "")
         .command("check old-tool", 0, "");
@@ -79,6 +92,10 @@ fn computer() -> FakeComputer {
             Execution::succeeds()
                 .printing("Downloading 10%\rDownloading \u{1b}[1m100%\u{1b}[0m")
                 .changing("check driver", 0),
+        )
+        .when_run(
+            "install driver-tool",
+            Execution::succeeds().changing("check driver-tool", 0),
         )
         .when_run(
             "install fonts",
@@ -103,6 +120,7 @@ fn apply(computer: &FakeComputer, options: &[&str], answer: &str) -> (Exit, Stri
         .map(|a| a.to_string())
         .collect();
     let (mut output, mut errors) = (Vec::new(), Vec::new());
+    let earlier = computer.copies();
     let session = Session {
         terminal: None,
         input: &mut answer.as_bytes(),
@@ -116,7 +134,24 @@ fn apply(computer: &FakeComputer, options: &[&str], answer: &str) -> (Exit, Stri
         &mut errors,
     );
     let text = |bytes| String::from_utf8(bytes).unwrap();
-    (exit.unwrap(), text(output), text(errors))
+    let mut output = text(output);
+    // An application that has started ends by saying where its logs are: checked
+    // here, for the other tests to compare the rest.
+    if let Some(at) = output.find("\nLog of this application: ") {
+        let (path, root) = output[at..].trim_start().split_once('\n').unwrap();
+        let path = path.strip_prefix("Log of this application: ").unwrap();
+        assert_eq!(
+            computer.copies().last(),
+            fs::read_to_string(path).ok().as_ref()
+        );
+        let expected = "Log with the commands, for an administrator: the last file of \
+            /var/log/pixodrome\n";
+        assert_eq!(root, expected);
+        output.truncate(at);
+    } else {
+        assert_eq!(computer.copies(), earlier);
+    }
+    (exit.unwrap(), output, text(errors))
 }
 
 const QUESTION: &str = "\nApply 3 changes to this machine? [y/N] ";
@@ -224,10 +259,15 @@ fn takes_the_same_choices_as_the_plan() {
 }
 
 #[test]
-fn names_the_cause_of_a_failure_and_what_did_not_start() {
-    let computer = computer().when_run("install driver", Execution::fails(1));
+fn goes_on_after_a_failure_and_names_it_in_the_report() {
+    let computer = computer().when_run(
+        "install driver",
+        Execution::fails(1)
+            .printing("10%\rError: \u{1b}no such package")
+            .printing(""),
+    );
 
-    let (exit, output, _) = apply(&computer, &["--yes"], "");
+    let (exit, output, _) = apply(&computer, &["--add", "driver-tool", "--yes"], "");
 
     assert_eq!(exit, Exit::Incomplete);
     let (_, report) = output.split_once("Report:\n").unwrap();
@@ -235,12 +275,36 @@ fn names_the_cause_of_a_failure_and_what_did_not_start() {
         report,
         "\
 - Graphics Driver (driver): failed: one of its commands ended with the error 1
-- Fonts (fonts): not started
-- Old Tool (old-tool): not started
+  Its last messages:
+   | Error: no such package
+- Driver Tool (driver-tool): skipped, because this failed: Graphics Driver
+- Fonts (fonts): applied
+- Old Tool (old-tool): applied
 
 Not everything is applied. Run this command again to see what remains.
 "
     );
+}
+
+#[test]
+fn running_it_again_only_does_what_remains() {
+    let options = ["--add", "driver-tool", "--yes"];
+    let computer = computer().when_run("install driver", Execution::fails(1));
+    assert_eq!(apply(&computer, &options, "").0, Exit::Incomplete);
+    let before = computer.executed().len();
+
+    // The cause of the failure is gone.
+    let computer = computer.when_run(
+        "install driver",
+        Execution::succeeds().changing("check driver", 0),
+    );
+    assert_eq!(apply(&computer, &options, "").0, Exit::Success);
+    let again = &computer.executed()[before..];
+    assert_eq!(again, ["install driver", "install driver-tool"]);
+
+    let (exit, output, _) = apply(&computer, &options, "");
+    assert_eq!(exit, Exit::Success);
+    assert!(output.ends_with("\nNothing to apply.\n"));
 }
 
 #[test]
@@ -336,4 +400,24 @@ fn goes_on_when_nobody_reads_the_output_any_more() {
     );
     assert_eq!(exit.unwrap(), Exit::Incomplete);
     assert_eq!(computer.executed().len(), 3);
+}
+
+#[test]
+fn a_log_that_cannot_be_written_is_told_before_the_start() {
+    let mut without_copy = computer();
+    without_copy.machine = std::mem::take(&mut without_copy.machine)
+        .env("XDG_STATE_HOME", None)
+        .env("HOME", Some("/proc/nowhere"));
+    // Nothing is lost for an administrator: the application goes on.
+    let (exit, output, errors) = apply(&without_copy, &["--yes"], "");
+    assert_eq!(exit, Exit::Success);
+    assert!(errors.contains("Your copy of the log cannot be written"));
+    assert!(output.contains("the last file of /var/log/pixodrome"));
+
+    let without_log = computer().without_root_log();
+    let (exit, _, errors) = apply(&without_log, &["--yes"], "");
+    assert_eq!(exit, Exit::NothingApplied);
+    assert!(errors.contains("its log cannot be written in /var/log/pixodrome"));
+    assert!(errors.contains("Nothing was changed."));
+    assert_eq!(without_log.executed(), [""; 0]);
 }
