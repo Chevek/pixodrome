@@ -8,6 +8,8 @@ use std::sync::Mutex;
 use std::thread;
 use std::time::Duration;
 
+use serde::{Deserialize, Serialize};
+
 use crate::suitability::is_relevant;
 use crate::{Analysis, Catalogue, CommandOutput, Leftover, Machine, Modification};
 
@@ -38,7 +40,9 @@ pub enum State {
     },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Serialised with the same codes as in the JSON of the plan.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(tag = "code", rename_all = "kebab-case")]
 pub enum UndeterminedReason {
     /// The states of the machine were not checked.
     NotChecked,
@@ -94,6 +98,25 @@ impl States {
         state.unwrap_or(State::Undetermined {
             reason: UndeterminedReason::NotChecked,
         })
+    }
+}
+
+/// Runs a check script within this limit, with the rights that suit it.
+pub type RunCheck<'a> = dyn Fn(&str, Duration) -> io::Result<CommandOutput> + 'a;
+
+impl Modification {
+    /// Its state now, or `None` without a check. For the application, which can
+    /// also run the checks that need root.
+    pub fn verify(&self, run: &RunCheck) -> Option<State> {
+        let script = self.check.as_deref()?;
+        Some(interpret(run(script, LIMIT), self.check_reports_updates))
+    }
+}
+
+impl Leftover {
+    /// [`State::Done`] if it is on the machine now, [`State::ToDo`] if it is not.
+    pub fn verify(&self, run: &RunCheck) -> State {
+        interpret(run(&self.check, LIMIT), false)
     }
 }
 

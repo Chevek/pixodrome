@@ -55,6 +55,19 @@ pub struct Plan<'a> {
     pub leftovers: Vec<PlannedLeftover<'a>>,
 }
 
+impl Plan<'_> {
+    /// What an application of this plan has to run, by identifier and in order:
+    /// the modifications, then the leftovers that have their own commands.
+    pub fn ids_to_run(&self) -> Vec<&str> {
+        let retained = self.retained.iter().filter(|retained| retained.to_run());
+        let leftovers = self.leftovers.iter().filter(|planned| planned.to_run());
+        retained
+            .map(|retained| retained.modification.id.as_str())
+            .chain(leftovers.map(|planned| planned.leftover.id.as_str()))
+            .collect()
+    }
+}
+
 /// What the user must know before reading the plan.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Warning {

@@ -1,32 +1,42 @@
-//! The Pixodrome command: it only displays the plan of the engine, in English.
-//! Every rule belongs to the engine.
+//! The Pixodrome command: it displays the plan of the engine and its application,
+//! in English. Every rule belongs to the engine and to the root helper.
 
+mod apply;
 mod bash;
 mod commands;
 mod json;
 mod text;
 
-use std::io::{self, Write};
+use std::io::{self, BufRead, Write};
 
 use commands::{Display, SCRIPTS};
+use pixodrome_application::session::Helper;
 use pixodrome_engine::{
-    CatalogueError, ChoiceError, Choices, Machine, Refusal, analyse, compute_plan, load_catalogue,
+    Analysis, CatalogueError, ChoiceError, Choices, INSTALLED_CATALOGUE, Machine, Plan, Refusal,
+    analyse, compute_plan, load_catalogue,
 };
-
-const INSTALLED_CATALOGUE: &str = "/usr/share/pixodrome/modifications.toml";
+use text::Purpose;
 
 const USAGE: &str = "\
 Usage: pixodrome-cli plan [--add ID]... [--refuse ID]... [--commands] [--json] [--catalogue FILE]
+       pixodrome-cli apply [--add ID]... [--refuse ID]... [--yes]
        pixodrome-cli script NAME [--directory DIR]
 
 plan shows what Pixodrome would do on this machine, and why. Changes nothing.
+apply shows it with the exact commands, asks for confirmation, then for the
+password of an administrator, and does it.
 
   --add ID          add this modification, with all it needs
   --refuse ID       leave out this modification, and those that need it, or
                     leave this leftover in place
+
+Only for plan:
   --commands        also show the exact commands, and what they do
   --json            write the whole plan in JSON, commands included
   --catalogue FILE  read this catalogue instead of the installed one
+
+Only for apply:
+  --yes             do not ask for confirmation; the password is still asked
 
 script shows the whole text of a script of Pixodrome that the commands call.
 
@@ -42,6 +52,21 @@ pub enum Exit {
     IncompatibleChoices = 4,
     InvalidCatalogue = 5,
     UnreadableScript = 6,
+    /// `apply` did nothing: the user declined, the password was not given, or the
+    /// helper refused the list.
+    NothingApplied = 7,
+    /// `apply` started, but at least one modification is not confirmed.
+    Incomplete = 8,
+}
+
+/// Where the command runs.
+pub struct Session<'a> {
+    /// Absent if the output goes elsewhere, to a file for example.
+    pub terminal: Option<Terminal>,
+    /// The answers of the user.
+    pub input: &'a mut dyn BufRead,
+    /// Starts the root helper.
+    pub helper: &'a dyn Helper,
 }
 
 /// The terminal that shows the output.
@@ -53,6 +78,7 @@ pub struct Terminal {
 
 enum Request {
     Plan(Options),
+    Apply { choices: Choices, confirmed: bool },
     Script { name: String, directory: String },
 }
 
@@ -68,7 +94,7 @@ struct Options {
 pub fn run(
     arguments: &[String],
     machine: &dyn Machine,
-    terminal: Option<Terminal>,
+    session: Session,
     output: &mut dyn Write,
     errors: &mut dyn Write,
 ) -> io::Result<Exit> {
@@ -83,13 +109,39 @@ pub fn run(
             return Ok(Exit::WrongUsage);
         }
     };
-    let options = match request {
-        Request::Plan(options) => options,
+    let (json, result) = match request {
+        Request::Plan(options) => {
+            let result = with_plan(
+                &options.catalogue,
+                &options.choices,
+                machine,
+                |analysis, plan| {
+                    if options.json {
+                        return json::write_plan(output, analysis, plan);
+                    }
+                    let display = options.commands;
+                    let display = display.then(|| Display::new(session.terminal, machine));
+                    let purpose = Purpose::Read;
+                    text::write_plan(output, analysis, plan, purpose, display.as_ref())
+                },
+            );
+            let done = |written: io::Result<()>| written.map(|()| Exit::Success);
+            (options.json, result.map(done))
+        }
+        // The helper only reads the installed catalogue.
+        Request::Apply { choices, confirmed } => {
+            let result = with_plan(INSTALLED_CATALOGUE, &choices, machine, |analysis, plan| {
+                let display = Display::new(session.terminal, machine);
+                text::write_plan(output, analysis, plan, Purpose::Apply, Some(&display))?;
+                apply::confirm_and_apply(plan, confirmed, session, output, errors)
+            });
+            (false, result)
+        }
         Request::Script { name, directory } => {
             let path = format!("{directory}/{name}");
             return match machine.read_file(&path) {
                 Ok(script) => {
-                    let display = Display::new(terminal, machine);
+                    let display = Display::new(session.terminal, machine);
                     commands::write_script(output, &display, 0, &script)?;
                     Ok(Exit::Success)
                 }
@@ -100,10 +152,10 @@ pub fn run(
             };
         }
     };
-    match show_plan(&options, machine, terminal, output) {
-        Ok(written) => written.map(|()| Exit::Success),
+    match result {
+        Ok(result) => result,
         Err(failure) => {
-            if options.json {
+            if json {
                 json::write_failure(output, &failure)?;
             } else {
                 writeln!(errors, "{}", text::failure(&failure))?;
@@ -138,39 +190,35 @@ impl Failure {
     }
 }
 
-/// Text and JSON differ only in how they write the same plan.
-fn show_plan(
-    options: &Options,
+/// Computes the plan and gives it: showing it in text or in JSON and applying it
+/// all start from the same one.
+fn with_plan<T>(
+    catalogue: &str,
+    choices: &Choices,
     machine: &dyn Machine,
-    terminal: Option<Terminal>,
-    output: &mut dyn Write,
-) -> Result<io::Result<()>, Failure> {
+    then: impl FnOnce(&Analysis, &Plan) -> T,
+) -> Result<T, Failure> {
     let mut analysis = analyse(machine).map_err(Failure::Machine)?;
-    let path = || options.catalogue.clone();
-    let source =
-        machine
-            .read_file(&options.catalogue)
-            .map_err(|error| Failure::UnreadableCatalogue {
-                path: path(),
-                error,
-            })?;
+    let path = || catalogue.to_owned();
+    let source = machine
+        .read_file(catalogue)
+        .map_err(|error| Failure::UnreadableCatalogue {
+            path: path(),
+            error,
+        })?;
     let catalogue = load_catalogue(&source).map_err(|error| Failure::Catalogue {
         path: path(),
         error,
     })?;
     analysis.check_states(machine, &catalogue);
-    let plan = compute_plan(&catalogue, &analysis, &options.choices).map_err(Failure::Choices)?;
-    Ok(if options.json {
-        json::write_plan(output, &analysis, &plan)
-    } else {
-        let display = options.commands.then(|| Display::new(terminal, machine));
-        text::write_plan(output, &analysis, &plan, display.as_ref())
-    })
+    let plan = compute_plan(&catalogue, &analysis, choices).map_err(Failure::Choices)?;
+    Ok(then(&analysis, &plan))
 }
 
 fn parse(arguments: &[String]) -> Result<Request, String> {
     match arguments {
         [command, rest @ ..] if command == "plan" => parse_plan(rest).map(Request::Plan),
+        [command, rest @ ..] if command == "apply" => parse_apply(rest),
         [command, rest @ ..] if command == "script" => parse_script(rest),
         [other, ..] => Err(format!("unknown command {other:?}")),
         [] => Err("a command is needed".into()),
@@ -196,6 +244,37 @@ fn parse_script(arguments: &[String]) -> Result<Request, String> {
     })
 }
 
+/// The choices are those of `plan`.
+fn parse_apply(arguments: &[String]) -> Result<Request, String> {
+    let mut choices = Choices::default();
+    let mut confirmed = false;
+    let mut arguments = arguments.iter();
+    while let Some(argument) = arguments.next() {
+        if argument == "--yes" {
+            confirmed = true;
+        } else if !parse_choice(argument, &mut arguments, &mut choices)? {
+            return Err(format!("unknown option {argument:?} for apply"));
+        }
+    }
+    Ok(Request::Apply { choices, confirmed })
+}
+
+/// Whether this option is a choice, which is then recorded.
+fn parse_choice<'a>(
+    option: &str,
+    arguments: &mut impl Iterator<Item = &'a String>,
+    choices: &mut Choices,
+) -> Result<bool, String> {
+    let ids = match option {
+        "--add" => &mut choices.added,
+        "--refuse" => &mut choices.refused,
+        _ => return Ok(false),
+    };
+    let id = arguments.next();
+    ids.push(id.ok_or(format!("{option} needs an identifier"))?.clone());
+    Ok(true)
+}
+
 fn parse_plan(arguments: &[String]) -> Result<Options, String> {
     let mut arguments = arguments.iter();
     let mut options = Options {
@@ -212,14 +291,7 @@ fn parse_plan(arguments: &[String]) -> Result<Options, String> {
                 let path = arguments.next().ok_or("--catalogue needs a file")?;
                 options.catalogue = path.clone();
             }
-            "--add" => {
-                let id = arguments.next().ok_or("--add needs an identifier")?;
-                options.choices.added.push(id.clone());
-            }
-            "--refuse" => {
-                let id = arguments.next().ok_or("--refuse needs an identifier")?;
-                options.choices.refused.push(id.clone());
-            }
+            option if parse_choice(option, &mut arguments, &mut options.choices)? => {}
             other => return Err(format!("unknown option {other:?}")),
         }
     }

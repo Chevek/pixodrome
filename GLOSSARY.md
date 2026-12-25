@@ -109,7 +109,7 @@ Exécution, en une fois, des modifications retenues qui sont à faire. Le progra
 _Avoid_: installation, exécution du script
 
 **Bilan**:
-Ce que l'application a fait de chaque modification : appliquée, déjà faite, en échec, sautée ou non commencée.
+Ce que l'application a fait de chaque modification : appliquée, déjà faite, en échec, sautée, non commencée, ou non confirmée si la vérification n'a pas pu répondre.
 _Avoid_: rapport, résultat
 
 **Retrait prévu**:
