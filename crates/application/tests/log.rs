@@ -6,8 +6,8 @@ mod fake_computer;
 use fake_computer::fake_machine::FakeMachine;
 use fake_computer::{Execution, FakeComputer};
 use pixodrome_application::session::{self, Ending, Helper, LogCopy};
-use pixodrome_application::{Event, RefusalReason, helper};
-use pixodrome_engine::INSTALLED_CATALOGUE;
+use pixodrome_application::{Event, Outcome, RefusalReason, helper};
+use pixodrome_engine::{INSTALLED_CATALOGUE, load_catalogue};
 
 const CATALOGUE: &str = r#"
 format = 1
@@ -46,9 +46,15 @@ fn computer() -> FakeComputer {
 fn apply(computer: &FakeComputer, ids: &[&str]) -> (Ending, Vec<Event>) {
     let copy = LogCopy::create(&computer.machine).unwrap();
     let mut events = Vec::new();
-    let ending = session::apply(computer, ids, Some(copy), &mut |event| {
-        events.push(event.clone());
-    });
+    let ending = session::apply(
+        computer,
+        ids,
+        Some(copy),
+        &computer.in_session(&[]),
+        &mut |event| {
+            events.push(event.clone());
+        },
+    );
     (ending, events)
 }
 
@@ -179,13 +185,65 @@ fn a_secret_reaches_the_interface_but_no_log() {
     let computer = computer();
     let copy = LogCopy::create(&computer.machine).unwrap();
     let mut events = Vec::new();
-    session::apply(&Sending(sent), &["fonts"], Some(copy), &mut |event| {
-        events.push(event.clone());
-    });
+    session::apply(
+        &Sending(sent),
+        &["fonts"],
+        Some(copy),
+        &computer.in_session(&[]),
+        &mut |event| {
+            events.push(event.clone());
+        },
+    );
     assert_eq!(events, [secret(), Event::LogIncomplete]);
     assert_eq!(lines(&computer.copies()[0]), ["log-incomplete {}"]);
 
     // Nor by the usual ways to write an event.
     assert!(serde_json::to_string(&secret()).is_err());
     assert!(!format!("{:?}", secret()).contains(CODE));
+}
+
+#[test]
+fn the_copy_also_has_what_ran_in_the_session() {
+    let source = CATALOGUE.replace(
+        "id = \"update\"",
+        "id = \"update\"\nuser_commands = \"notify\"",
+    );
+    let machine = FakeMachine::fedora("45", "GNOME").file(INSTALLED_CATALOGUE, &source);
+    let computer = FakeComputer::new(machine)
+        .when_run("dnf upgrade -y", Execution::succeeds())
+        .when_run_in_session("notify", Execution::succeeds().printing("told"));
+    let catalogue = load_catalogue(&source).unwrap();
+    let copy = LogCopy::create(&computer.machine).unwrap();
+    let in_session = computer.in_session(&[&catalogue.modifications[1]]);
+    let mut last = None;
+    let ending = session::apply(
+        &computer,
+        &["update"],
+        Some(copy),
+        &in_session,
+        &mut |event| {
+            last = Some(event.clone());
+        },
+    );
+
+    // Only one report, with the final results.
+    let Ending::Finished(report) = ending else {
+        panic!("no report");
+    };
+    assert_eq!(report.steps[0].outcome, Outcome::Applied);
+    assert_eq!(last, Some(Event::Report(report)));
+    let copy = lines(&computer.copies()[0]);
+    assert_eq!(
+        copy[2..],
+        [
+            r#"step-finished {"id":"update","outcome":{"code":"session-pending"}}"#,
+            r#"session-step-started {"id":"update"}"#,
+            "$ notify",
+            "| told",
+            r#"step-finished {"id":"update","outcome":{"code":"applied"}}"#,
+            r#"report {"steps":[{"id":"update","outcome":{"code":"applied"}}]}"#,
+        ]
+    );
+    // That one is not for root: its application ends with the helper.
+    assert!(!computer.root_logs()[0].contains("notify"));
 }

@@ -43,7 +43,10 @@
 #              TARGET_USER est l'utilisateur de la session. Après une demande à
 #              mokutil, --timeout -1 : le menu MOK s'ouvre et attend, sans
 #              compte à rebours ; s'il échoue, la demande reste valable
-# user_commands  bash, exécuté dans la session, sans root
+# user_commands  bash -e, exécuté dans la session, sans root, une fois toutes les
+#              commandes root terminées, et seulement si celles-ci ont réussi ;
+#              check vient après, dans la session. L'application a pu s'arrêter
+#              entre les deux : check ne doit pas réussir avant elles
 # takes_effect  "restart" : l'effet attend le redémarrage ; "new-session" : la
 #              prochaine ouverture de session. Absent : l'effet est immédiat, ou
 #              vient à la prochaine ouverture de l'application concernée
@@ -51,6 +54,9 @@
 #              réussir avant le redémarrage ou s'il n'y en a pas : mêmes règles et
 #              mêmes droits que check, mais réussit si la demande est enregistrée
 #              et n'attend plus que lui. Lancé après les commandes, avant check
+# check_extensions_off  seulement avec user_commands : mêmes règles que check, mais
+#              réussit si l'utilisateur a désactivé toutes les extensions GNOME.
+#              Lancé après check : le bilan le dit, et ce choix ne change pas
 # guided       demande une action de l'utilisateur
 #
 # [[leftover]] décrit un reste (voir GLOSSARY.md), sans affirmer son origine :
@@ -1196,13 +1202,18 @@ windows = "Phone Link"
 summary = "Installs GSConnect, which links your phone to the desktop, the file manager and the web browser, then turns it on for your account."
 takes_effect = "new-session"
 check = '''
-rpm -q gnome-shell-extension-gsconnect nautilus-gsconnect webextension-gsconnect && gnome-extensions list --enabled | grep -qx gsconnect@andyholmes.github.io
+rpm -q gnome-shell-extension-gsconnect nautilus-gsconnect webextension-gsconnect &&
+    gsettings get org.gnome.shell enabled-extensions | grep -qF "'gsconnect@andyholmes.github.io'" &&
+    ! gsettings get org.gnome.shell disabled-extensions | grep -qF "'gsconnect@andyholmes.github.io'"
+'''
+check_extensions_off = '''
+gsettings get org.gnome.shell disable-user-extensions | grep -qx true
 '''
 commands = '''
 dnf install -y gnome-shell-extension-gsconnect nautilus-gsconnect webextension-gsconnect
 '''
 user_commands = '''
-gnome-extensions enable gsconnect@andyholmes.github.io
+/usr/libexec/pixodrome/pixodrome-gnome-extension gsconnect@andyholmes.github.io
 '''
 
 [[modification]]
@@ -1264,13 +1275,18 @@ windows = "Notification area"
 summary = "Installs the add-on that shows the icons of running apps in the top bar, then turns it on for your account."
 takes_effect = "new-session"
 check = '''
-rpm -q gnome-shell-extension-appindicator && gnome-extensions list --enabled | grep -qx appindicatorsupport@rgcjonas.gmail.com
+rpm -q gnome-shell-extension-appindicator &&
+    gsettings get org.gnome.shell enabled-extensions | grep -qF "'appindicatorsupport@rgcjonas.gmail.com'" &&
+    ! gsettings get org.gnome.shell disabled-extensions | grep -qF "'appindicatorsupport@rgcjonas.gmail.com'"
+'''
+check_extensions_off = '''
+gsettings get org.gnome.shell disable-user-extensions | grep -qx true
 '''
 commands = '''
 dnf install -y gnome-shell-extension-appindicator
 '''
 user_commands = '''
-gnome-extensions enable appindicatorsupport@rgcjonas.gmail.com
+/usr/libexec/pixodrome/pixodrome-gnome-extension appindicatorsupport@rgcjonas.gmail.com
 '''
 
 [[modification]]
@@ -1301,13 +1317,18 @@ windows = "PowerToys Awake"
 summary = "Installs the add-on that can keep the screen from turning off, then turns it on for your account."
 takes_effect = "new-session"
 check = '''
-rpm -q gnome-shell-extension-caffeine && gnome-extensions list --enabled | grep -qx caffeine@patapon.info
+rpm -q gnome-shell-extension-caffeine &&
+    gsettings get org.gnome.shell enabled-extensions | grep -qF "'caffeine@patapon.info'" &&
+    ! gsettings get org.gnome.shell disabled-extensions | grep -qF "'caffeine@patapon.info'"
+'''
+check_extensions_off = '''
+gsettings get org.gnome.shell disable-user-extensions | grep -qx true
 '''
 commands = '''
 dnf install -y gnome-shell-extension-caffeine
 '''
 user_commands = '''
-gnome-extensions enable caffeine@patapon.info
+/usr/libexec/pixodrome/pixodrome-gnome-extension caffeine@patapon.info
 '''
 
 # ──────────────────────────── Vie privée ──────────────────────────

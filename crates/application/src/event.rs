@@ -38,6 +38,13 @@ pub enum Event {
         id: String,
         outcome: Outcome,
     },
+    /// The helper has ended, and the commands of this step in the session of the
+    /// user are about to run, without root. Its output and a second
+    /// [`Event::StepFinished`] follow. Comes from the interface itself, see
+    /// [`crate::session::apply`].
+    SessionStepStarted {
+        id: String,
+    },
     /// Every step has ended, but a driver is still being built in the background:
     /// the report comes after it.
     WaitingForBuild,
@@ -106,7 +113,10 @@ impl Report {
         steps.all(|step| {
             matches!(
                 step.outcome,
-                Outcome::Applied | Outcome::AlreadyDone | Outcome::AwaitingRestart
+                Outcome::Applied
+                    | Outcome::ExtensionsOff
+                    | Outcome::AlreadyDone
+                    | Outcome::AwaitingRestart
             )
         })
     }
@@ -124,6 +134,9 @@ pub struct StepReport {
 pub enum Outcome {
     /// Its commands succeeded and its check confirms it, if it has one.
     Applied,
+    /// Applied, but this GNOME extension stays without effect: the user has turned
+    /// off all the extensions, and Pixodrome does not change that choice.
+    ExtensionsOff,
     /// Only root could know it: its check says that it was done before, and its
     /// commands did not run.
     AlreadyDone,
@@ -134,7 +147,8 @@ pub enum Outcome {
     /// Its commands succeeded, but its check gave no answer.
     Unconfirmed { reason: UndeterminedReason },
     /// Its root commands succeeded. Its commands in the session of the user, and
-    /// then its check, remain.
+    /// then its check, remain: they come after the helper. In the final report,
+    /// they did not run.
     SessionPending,
     Failed {
         reason: FailureReason,

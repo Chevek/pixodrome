@@ -10,14 +10,16 @@ use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::Duration;
 
 use fake_machine::FakeMachine;
 use pixodrome_application::background::{BUILD_FAILED, BUILDING, BUILDING_ENDS};
 use pixodrome_application::session::{Helper, Restart, Restarter};
-use pixodrome_application::{CHECK_UPDATES, Commands, Executor, LogFile, User, helper};
-use pixodrome_engine::{CommandOutput, Machine};
+use pixodrome_application::{
+    CHECK_UPDATES, Commands, Executor, InSession, LogFile, SessionExecutor, User, helper,
+};
+use pixodrome_engine::{CommandOutput, Machine, Modification};
 
 /// Finds the processes that the display manager started for the session of alice.
 const SESSION_PROCESSES: &str = r#"session="$(loginctl show-user 1000 --property=Display --value)" && [[ $session ]] &&
@@ -37,6 +39,9 @@ pub struct FakeComputer {
     pub machine: FakeMachine,
     executions: HashMap<String, Execution>,
     executed: Mutex<Vec<String>>,
+    session_executions: HashMap<String, Execution>,
+    executed_in_session: Mutex<Vec<String>>,
+    helper_runs: AtomicBool,
     checked_as_root: HashSet<String>,
     checked_as_user: HashSet<String>,
     authorisation: Authorisation,
@@ -133,6 +138,18 @@ impl Execution {
         self
     }
 
+    fn run(&self, machine: &FakeMachine, on_line: &mut dyn FnMut(&str)) -> io::Result<Option<i32>> {
+        self.lines.iter().for_each(|line| on_line(line));
+        for (check, code) in &self.changes {
+            machine.change_command(check, *code, "");
+        }
+        match self.result {
+            None => Ok(Some(0)),
+            Some(Ok(code)) => Ok(code),
+            Some(Err(kind)) => Err(kind.into()),
+        }
+    }
+
     /// From then on, this check ends with this exit code.
     pub fn changing(mut self, check: &str, code: i32) -> Self {
         self.changes.push((check.trim().into(), code));
@@ -161,6 +178,9 @@ impl FakeComputer {
                 .command(BUILD_FAILED, 1, ""),
             executions: HashMap::new(),
             executed: Mutex::default(),
+            session_executions: HashMap::new(),
+            executed_in_session: Mutex::default(),
+            helper_runs: AtomicBool::new(false),
             checked_as_root: HashSet::new(),
             checked_as_user: HashSet::new(),
             authorisation: Authorisation::Given,
@@ -189,6 +209,27 @@ impl FakeComputer {
     pub fn when_run(mut self, script: &str, execution: Execution) -> Self {
         self.executions.insert(script.trim().into(), execution);
         self
+    }
+
+    /// What these commands do in the session of alice.
+    pub fn when_run_in_session(mut self, script: &str, execution: Execution) -> Self {
+        self.session_executions
+            .insert(script.trim().into(), execution);
+        self
+    }
+
+    /// The side of alice, for these modifications.
+    pub fn in_session<'a>(&'a self, modifications: &[&'a Modification]) -> InSession<'a> {
+        InSession {
+            modifications: modifications.to_vec(),
+            machine: &self.machine,
+            executor: self,
+        }
+    }
+
+    /// The commands that have run in the session of alice, in order.
+    pub fn executed_in_session(&self) -> Vec<String> {
+        self.executed_in_session.lock().unwrap().clone()
     }
 
     /// This check gives no answer without root.
@@ -249,6 +290,11 @@ impl FakeComputer {
         self
     }
 
+    /// From now on, the helper runs to its end.
+    pub fn live_on(&mut self) {
+        self.killed_after = None;
+    }
+
     /// The log of root cannot be created.
     pub fn without_root_log(mut self) -> Self {
         self.root_log = RootLog::Impossible;
@@ -277,6 +323,22 @@ impl FakeComputer {
     }
 }
 
+impl SessionExecutor for FakeComputer {
+    fn execute_in_session(
+        &self,
+        script: &str,
+        on_line: &mut dyn FnMut(&str),
+    ) -> io::Result<Option<i32>> {
+        assert!(!self.helper_runs.load(Ordering::Relaxed), "too early");
+        let script = script.trim();
+        self.executed_in_session.lock().unwrap().push(script.into());
+        let Some(execution) = self.session_executions.get(script) else {
+            panic!("unexpected commands in the session {script}");
+        };
+        execution.run(&self.machine, on_line)
+    }
+}
+
 impl Executor for FakeComputer {
     fn execute(
         &self,
@@ -289,15 +351,7 @@ impl Executor for FakeComputer {
         let Some(execution) = self.executions.get(script) else {
             panic!("unexpected root commands {script}");
         };
-        execution.lines.iter().for_each(|line| on_line(line));
-        for (check, code) in &execution.changes {
-            self.machine.change_command(check, *code, "");
-        }
-        match execution.result {
-            None => Ok(Some(0)),
-            Some(Ok(code)) => Ok(code),
-            Some(Err(kind)) => Err(kind.into()),
-        }
+        execution.run(&self.machine, on_line)
     }
 
     fn run_as_user(&self, user: &User, script: &str, limit: Duration) -> io::Result<CommandOutput> {
@@ -424,7 +478,9 @@ impl Helper for FakeComputer {
             left: self.killed_after,
             on_line,
         };
+        self.helper_runs.store(true, Ordering::Relaxed);
         helper::run(ids, &AsRoot(self), self, &mut lines);
+        self.helper_runs.store(false, Ordering::Relaxed);
         Ok(self.killed_after.is_none().then_some(0))
     }
 }

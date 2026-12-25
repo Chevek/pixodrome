@@ -8,6 +8,7 @@ use std::process::{Command, Stdio};
 
 use pixodrome_engine::Machine;
 
+use crate::in_session::{InSession, Told};
 use crate::{Event, Log, LogFile, RefusalReason, Report};
 
 /// Where the package installs the helper. The polkit action names it too.
@@ -118,13 +119,17 @@ pub enum Ending {
 }
 
 /// Applies these identifiers, from [`pixodrome_engine::Plan::ids_to_run`], and
-/// gives each event as it comes. The copy only stays if the application started.
+/// gives each event as it comes. Then finishes in the session of the user what the
+/// helper could not do there: only after a report, which a stopped application
+/// has too. The copy only stays if the application started.
 pub fn apply(
     helper: &dyn Helper,
     ids: &[&str],
-    mut copy: Option<LogCopy>,
+    copy: Option<LogCopy>,
+    in_session: &InSession,
     on_event: &mut dyn FnMut(&Event),
 ) -> Ending {
+    let mut receiver = Receiver { copy, on_event };
     let ids: Vec<_> = ids.iter().map(|id| id.to_string()).collect();
     let (mut silent, mut ending) = (true, None);
     let result = helper.run(&ids, &mut |line| {
@@ -133,17 +138,17 @@ pub fn apply(
         let Ok(event) = serde_json::from_str(line) else {
             return;
         };
-        if copy.as_mut().is_some_and(|copy| copy.0.write(&event)) {
-            on_event(&Event::LogIncomplete);
+        if let Event::Report(report) = event {
+            // Given at the very end: it can still change.
+            ending = Some(Ending::Finished(report));
+            return;
         }
-        on_event(&event);
-        match event {
-            Event::Report(report) => ending = Some(Ending::Finished(report)),
-            Event::Refused { reasons, .. } => ending = Some(Ending::Refused(reasons)),
-            _ => {}
+        receiver.receive(&event);
+        if let Event::Refused { reasons, .. } = event {
+            ending = Some(Ending::Refused(reasons));
         }
     });
-    let ending = match (ending, result) {
+    let mut ending = match (ending, result) {
         (Some(ending), _) => ending,
         // The codes of pkexec itself: the helper never uses them.
         (None, Ok(Some(126))) if silent => Ending::Dismissed,
@@ -151,11 +156,47 @@ pub fn apply(
         (None, Err(error)) if silent => Ending::NotLaunched(error),
         (None, _) => Ending::Interrupted,
     };
-    if let Some(LogCopy(log)) = copy {
+    if let Ending::Finished(report) = &mut ending {
+        in_session.finish(report, &mut |told| match told {
+            Told::Event(event) => receiver.receive(event),
+            Told::Commands(script) => receiver.keep_commands(script),
+        });
+        receiver.receive(&Event::Report(report.clone()));
+    }
+    if let Some(LogCopy(log)) = receiver.copy {
         match ending {
             Ending::Finished(_) | Ending::Interrupted => log.get_ref().remove_older(),
             _ => log.into_inner().discard(),
         }
     }
     ending
+}
+
+/// Where every event goes on this side: to the copy of the log, then to the
+/// interface.
+struct Receiver<'a> {
+    copy: Option<LogCopy>,
+    on_event: &'a mut dyn FnMut(&Event),
+}
+
+impl Receiver<'_> {
+    fn receive(&mut self, event: &Event) {
+        let copy = self.copy.as_mut();
+        let failed = copy.is_some_and(|copy| copy.0.write(event));
+        self.tell_if(failed);
+        (self.on_event)(event);
+    }
+
+    /// The log of root has the other commands, but not those of the session.
+    fn keep_commands(&mut self, script: &str) {
+        let copy = self.copy.as_mut();
+        let failed = copy.is_some_and(|copy| copy.0.write_commands(script));
+        self.tell_if(failed);
+    }
+
+    fn tell_if(&mut self, failed: bool) {
+        if failed {
+            (self.on_event)(&Event::LogIncomplete);
+        }
+    }
 }

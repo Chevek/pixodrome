@@ -1,6 +1,6 @@
-use std::io::{self, BufRead, BufReader, Write};
+use std::io::{self, BufRead, BufReader, PipeReader, Write};
 use std::path::Path;
-use std::process::{Command, ExitStatus, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -61,7 +61,7 @@ impl Executor for RootSystem {
     ) -> io::Result<Option<i32>> {
         // A single pipe keeps the errors in their place among the other lines.
         let (reader, writer) = io::pipe()?;
-        let mut child = Command::new("/usr/bin/bash")
+        let child = Command::new("/usr/bin/bash")
             .args(["-p", "-e", "-c", commands.script])
             .env_clear()
             .env("PATH", "/usr/bin:/usr/sbin")
@@ -75,42 +75,7 @@ impl Executor for RootSystem {
             .stdout(writer.try_clone()?)
             .stderr(writer)
             .spawn()?;
-
-        let (lines, messages) = mpsc::channel();
-        let end = lines.clone();
-        // It reads to the end even when nobody listens any more: a closed pipe
-        // would kill the program left in the background.
-        thread::spawn(move || {
-            let mut reader = BufReader::new(reader);
-            let mut line = Vec::new();
-            while reader
-                .read_until(b'\n', &mut line)
-                .is_ok_and(|read| read > 0)
-            {
-                let text = String::from_utf8_lossy(&line);
-                let text = text.trim_end_matches(['\n', '\r']);
-                let _ = lines.send(Message::Line(text.to_owned()));
-                line.clear();
-            }
-        });
-        thread::spawn(move || end.send(Message::Ended(child.wait())));
-
-        let status = loop {
-            match messages.recv().map_err(io::Error::other)? {
-                Message::Line(line) => on_line(&line),
-                Message::Ended(status) => break status?,
-            }
-        };
-        let limit = Instant::now() + LAST_LINES;
-        while let Ok(Message::Line(line)) =
-            messages.recv_timeout(limit.saturating_duration_since(Instant::now()))
-        {
-            on_line(&line);
-            if Instant::now() >= limit {
-                break;
-            }
-        }
-        Ok(status.code())
+        follow(child, reader, on_line)
     }
 
     fn run_as_user(&self, user: &User, script: &str, limit: Duration) -> io::Result<CommandOutput> {
@@ -131,4 +96,48 @@ impl Executor for RootSystem {
         log.remove_older();
         Ok(Box::new(log))
     }
+}
+
+/// Gives each line of this output of a program as it comes, until the program
+/// ends. Returns its exit code, absent if a signal ended it.
+pub(crate) fn follow(
+    mut child: Child,
+    output: PipeReader,
+    on_line: &mut dyn FnMut(&str),
+) -> io::Result<Option<i32>> {
+    let (lines, messages) = mpsc::channel();
+    let end = lines.clone();
+    // It reads to the end even when nobody listens any more: a closed pipe
+    // would kill the program left in the background.
+    thread::spawn(move || {
+        let mut reader = BufReader::new(output);
+        let mut line = Vec::new();
+        while reader
+            .read_until(b'\n', &mut line)
+            .is_ok_and(|read| read > 0)
+        {
+            let text = String::from_utf8_lossy(&line);
+            let text = text.trim_end_matches(['\n', '\r']);
+            let _ = lines.send(Message::Line(text.to_owned()));
+            line.clear();
+        }
+    });
+    thread::spawn(move || end.send(Message::Ended(child.wait())));
+
+    let status = loop {
+        match messages.recv().map_err(io::Error::other)? {
+            Message::Line(line) => on_line(&line),
+            Message::Ended(status) => break status?,
+        }
+    };
+    let limit = Instant::now() + LAST_LINES;
+    while let Ok(Message::Line(line)) =
+        messages.recv_timeout(limit.saturating_duration_since(Instant::now()))
+    {
+        on_line(&line);
+        if Instant::now() >= limit {
+            break;
+        }
+    }
+    Ok(status.code())
 }

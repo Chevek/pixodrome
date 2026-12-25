@@ -117,7 +117,7 @@ Se dit d'une modification dont la demande est enregistrée, mais que seul le red
 _Avoid_: appliquée, en cours
 
 **Journal**:
-Texte complet d'une application, écrit au fil de l'eau et lisible par root seulement : commandes, sorties, durées, bilan. L'utilisateur en garde une copie, sans les commandes. Aucun secret n'y entre.
+Texte complet d'une application, écrit au fil de l'eau et lisible par root seulement : commandes, sorties, durées, bilan. L'utilisateur en garde une copie, avec les commandes de sa session mais sans celles de root. Aucun secret n'y entre.
 _Avoid_: log, historique, trace
 
 **Retrait prévu**:
