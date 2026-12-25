@@ -866,6 +866,8 @@ id = "kernel-cachyos-default"
 mode = "auto"
 category = "kernel"
 requires_any = ["kernel-cachyos-lto", "kernel-cachyos-gcc", "kernel-cachyos-lts"]
+# Un noyau que Secure Boot refuse ne devient jamais celui par défaut.
+requires_if_secure_boot = ["kernel-cachyos-signing"]
 conflicts = ["kernel-fedora-default"]
 undoes = ["kernel-fedora-default"]
 title = "Keep the CachyOS Kernel as Default"

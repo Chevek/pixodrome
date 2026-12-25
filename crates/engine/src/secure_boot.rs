@@ -123,12 +123,39 @@ pub(crate) fn refused_kernels(catalogue: &Catalogue, analysis: &Analysis) -> Vec
 
 /// Whether what signs this kernel with the personal key is done, that key included.
 fn is_signed(kernel: &Modification, catalogue: &Catalogue, analysis: &Analysis) -> bool {
-    let is_done = |m: &Modification| analysis.state(m) == State::Done;
+    will_be_signed(&kernel.id, catalogue, |m| analysis.state(m) == State::Done)
+}
+
+/// As above, with what makes it so.
+pub(crate) fn will_be_signed(
+    kernel: &String,
+    catalogue: &Catalogue,
+    is_done: impl Fn(&Modification) -> bool,
+) -> bool {
     let mut keys = catalogue.modifications.iter();
     let Some(key) = keys.find(|m| m.needs_setup_mode && is_done(m)) else {
         return false;
     };
     let mut others = catalogue.modifications.iter();
-    others
-        .any(|m| m.requires.contains(&key.id) && m.requires_any.contains(&kernel.id) && is_done(m))
+    others.any(|m| m.requires.contains(&key.id) && m.requires_any.contains(kernel) && is_done(m))
+}
+
+/// What makes the kernel of Fedora the default one again.
+pub(crate) fn fedora_default(catalogue: &Catalogue) -> Option<&Modification> {
+    let mut modifications = catalogue.modifications.iter();
+    modifications.find(|m| m.before_secure_boot && m.choice.is_none())
+}
+
+/// The driver that Secure Boot accepts: the one for the same card as this one, if there
+/// are two.
+pub(crate) fn signed_driver<'a>(
+    catalogue: &'a Catalogue,
+    applied: Option<&Modification>,
+    is_possible: impl Fn(&Modification) -> bool,
+) -> Option<&'a Modification> {
+    let signed = catalogue.modifications.iter();
+    let signed = signed.filter(|m| m.before_secure_boot && m.choice.is_some() && is_possible(m));
+    signed.min_by_key(|m| {
+        !applied.is_some_and(|applied| applied.when.iter().any(|d| m.when.contains(d)))
+    })
 }

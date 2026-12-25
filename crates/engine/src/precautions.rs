@@ -3,7 +3,7 @@
 //! receives their identifiers, as for any plan.
 
 use crate::resolution::alternatives;
-use crate::secure_boot::refused_kernels;
+use crate::secure_boot::{self, fedora_default, refused_kernels};
 use crate::states::Presence;
 use crate::suitability::{lift_of, may_have_its_hardware, suits};
 use crate::{
@@ -111,8 +111,7 @@ fn signed_kernel<'a>(
     if ids.is_empty() {
         return Ok(None);
     }
-    let mut modifications = catalogue.modifications.iter();
-    let default = modifications.find(|m| m.before_secure_boot && m.choice.is_none());
+    let default = fedora_default(catalogue);
     default.map(Some).ok_or(Obstacle::NotReady { ids })
 }
 
@@ -152,15 +151,10 @@ fn signed_driver<'a>(
     if let Some(applied) = applied.filter(|m| m.before_secure_boot && !found) {
         return Ok(Some(applied));
     }
-    // One for the same card, if there are two.
-    let mut candidates: Vec<_> = signed()
-        .filter(|m| suits(m, analysis) || lift_of(m, catalogue, analysis).is_some())
-        .collect();
-    candidates.sort_by_key(|m| {
-        !applied.is_some_and(|applied| applied.when.iter().any(|d| m.when.contains(d)))
+    let first = secure_boot::signed_driver(catalogue, applied, |m| {
+        suits(m, analysis) || lift_of(m, catalogue, analysis).is_some()
     });
     let replaced = applied.map(|m| &m.id);
-    let first = candidates.first().copied();
     first.map(Some).ok_or_else(|| Obstacle::NotReady {
         ids: replaced.into_iter().cloned().collect(),
     })

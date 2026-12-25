@@ -209,7 +209,8 @@ impl<'a> Review<'a> {
     }
 
     /// Whether a modification outside the list is on the machine. One that only
-    /// root can check does not count: a plan always has it to run.
+    /// root can check does not count: a plan always has it to run. Nor does what a key
+    /// signed, if this key is to enrol: it is then to sign again.
     fn is_applied(&self, id: &'a str) -> bool {
         if let Some(known) = self.applied.borrow().get(id) {
             return *known;
@@ -217,7 +218,13 @@ impl<'a> Review<'a> {
         let mut modifications = self.catalogue.modifications.iter();
         let modification = modifications.find(|m| m.id == id && !m.check_needs_root);
         let state = modification.and_then(|m| m.verify(self.run));
-        let applied = state.is_some_and(|state| state.is_applied());
+        let mut applied = state.is_some_and(|state| state.is_applied());
+        if applied && let Some(modification) = modification {
+            let keys = self.catalogue.modifications.iter();
+            applied = keys
+                .filter(|key| key.needs_setup_mode && modification.requires.contains(&key.id))
+                .all(|key| self.is_applied(&key.id));
+        }
         self.applied.borrow_mut().insert(id, applied);
         applied
     }
