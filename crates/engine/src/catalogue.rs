@@ -344,6 +344,10 @@ pub enum Rule {
     OneSidedConflict {
         id: String,
     },
+    /// Its commands undo the other, but it does not declare the conflict.
+    UndoneWithoutConflict {
+        id: String,
+    },
     /// An optional modification must say whether it is selected at first.
     MissingDefault,
     /// Only an optional modification can be selected at first.
@@ -435,6 +439,9 @@ impl fmt::Display for Rule {
                     f,
                     "conflicts with `{id}`, which does not declare it in return"
                 )
+            }
+            Self::UndoneWithoutConflict { id } => {
+                write!(f, "`undoes` names `{id}`, which is not in `conflicts`")
             }
             Self::MissingDefault => {
                 write!(
@@ -817,6 +824,8 @@ fn check_references(modifications: &[Modification], violations: &mut Vec<Violati
             if !exists_in(modifications, id) {
                 let (field, id) = ("undoes".into(), id.clone());
                 refuse(Rule::UnknownReference { field, id });
+            } else if !modification.conflicts.contains(id) {
+                refuse(Rule::UndoneWithoutConflict { id: id.clone() });
             }
         }
         for id in &modification.conflicts {

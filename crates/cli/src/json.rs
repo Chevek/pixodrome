@@ -181,6 +181,9 @@ fn violation(violation: &Violation) -> Value {
         Rule::NotAnAlternative { id } => json!({ "code": "not-an-alternative", "id": id }),
         Rule::CannotLift { id } => json!({ "code": "cannot-lift", "id": id }),
         Rule::OneSidedConflict { id } => json!({ "code": "one-sided-conflict", "id": id }),
+        Rule::UndoneWithoutConflict { id } => {
+            json!({ "code": "undone-without-conflict", "id": id })
+        }
         Rule::MissingDefault => json!({ "code": "missing-default" }),
         Rule::MisplacedDefault => json!({ "code": "misplaced-default" }),
         Rule::CheckPendingWithoutRestart => {
