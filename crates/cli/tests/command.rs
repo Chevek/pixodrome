@@ -33,6 +33,7 @@ impl Restarter for NoHelper {
 
 fn session(terminal: Option<Terminal>, input: &mut std::io::Empty) -> Session<'_> {
     Session {
+        errors_in_terminal: terminal.is_some(),
         terminal,
         input,
         helper: &NoHelper,
@@ -241,8 +242,10 @@ fn commands_in_terminal(commands: &str, columns: usize, no_color: Option<&str>) 
     let terminal = Some(Terminal { columns });
     let output = command_in(terminal, &["plan", "--commands"], &machine).1;
     let (_, view) = output.split_once("   What the commands do: ").unwrap();
-    let (view, _) = view.split_once("\n\nWould not be applied").unwrap();
-    view.to_owned()
+    let (view, _) = view.split_once("Would not be applied").unwrap();
+    // The style of this title.
+    let view = view.trim_end_matches("\u{1b}[1;4m");
+    view.strip_suffix("\n\n").unwrap().to_owned()
 }
 
 const QUOTES: &str = "'''";
@@ -362,6 +365,82 @@ Does several
     assert_eq!(commands_in_terminal(source, 40, Some("1")), expected);
     // The codes take no place.
     assert_eq!(unstyled(&commands_in_terminal(source, 40, None)), expected);
+}
+
+#[test]
+fn tells_titles_states_and_warnings_apart_at_a_glance() {
+    let modification = |id: &str, mode: &str, more: &str| {
+        format!(
+            "[[modification]]\nid = \"{id}\"\nmode = \"{mode}\"\ntitle = \"The {id}\"\n\
+             windows = \"\"\nsummary = \"\"\ncommands = \"install {id}\"\n\
+             check = \"check {id}\"\n{more}\n"
+        )
+    };
+    let catalogue = [
+        "format = 1\n".to_owned(),
+        modification("overlay", "auto", ""),
+        modification("fonts", "auto", "guided = true\nnotice = \"Takes: time.\""),
+        modification("driver", "auto", "check_reports_updates = true"),
+        modification("entry", "auto", "check_needs_root = true"),
+    ]
+    .concat();
+    let machine = |no_color| {
+        FakeMachine::fedora("45", "GNOME")
+            .file(INSTALLED, &catalogue)
+            .command("check overlay", 0, "")
+            .command("check fonts", 1, "")
+            .command("check driver", 10, "")
+            .pci(&[("0x10de", "0x1004", "0x030000")])
+            .env("NO_COLOR", no_color)
+    };
+    let terminal = || Some(Terminal { columns: 80 });
+
+    let (_, styled, _) = command_in(terminal(), &["plan"], &machine(None));
+
+    for expected in [
+        "\u{1b}[1;4mPixodrome plan for Fedora 45 with GNOME\u{1b}[0m\n",
+        "\n\u{1b}[1;4mAlready done, nothing to run (1):\u{1b}[0m\n",
+        "\n\u{1b}[1;4mWould be applied, in this order (3):\u{1b}[0m\n",
+        "\n\u{1b}[1m1. The fonts\u{1b}[0m\n",
+        "   TPM 2.0: \u{1b}[35mundetermined\u{1b}[0m\n",
+        "\n\u{1b}[33mWarning\u{1b}[0m: the NVIDIA graphics card of this machine is too old",
+        "   \u{1b}[33mWarning\u{1b}[0m: Takes: time.\n",
+        "   \u{1b}[7mGuided step\u{1b}[0m: this one",
+        "   State: \u{1b}[32malready done\u{1b}[0m\n",
+        "   State: \u{1b}[36mto do\u{1b}[0m\n",
+        "   State: \u{1b}[36mapplied, an update is available\u{1b}[0m\n",
+        "   State: \u{1b}[35mundetermined, only root can check it\u{1b}[0m\n",
+    ] {
+        assert!(styled.contains(expected), "{expected:?} in {styled}");
+    }
+    // Without the colours, the words are the same.
+    let plain = command(&["plan"], &machine(None)).1;
+    assert!(!plain.contains('\u{1b}'));
+    assert_eq!(unstyled(&styled), plain);
+    let refused = command_in(terminal(), &["plan"], &machine(Some("1"))).1;
+    assert_eq!(refused, plain);
+}
+
+#[test]
+fn styles_an_error_only_in_a_terminal_and_never_the_json() {
+    let machine = FakeMachine::fedora("43", "GNOME").env("NO_COLOR", None);
+    let terminal = || Some(Terminal { columns: 80 });
+    let (_, _, plain) = command(&["plan"], &machine);
+    let (_, _, styled) = command_in(terminal(), &["plan"], &machine);
+    assert!(
+        styled.starts_with("\u{1b}[31mNo plan for this machine\u{1b}[0m: "),
+        "{styled}"
+    );
+    assert_eq!(unstyled(&styled), plain);
+
+    let machine = FakeMachine::fedora("45", "GNOME")
+        .file(INSTALLED, SMALL_CATALOGUE)
+        .env("NO_COLOR", None);
+    let json = command(&["plan", "--json"], &machine).1;
+    assert_eq!(
+        command_in(terminal(), &["plan", "--json"], &machine).1,
+        json
+    );
 }
 
 const SCRIPT: &str = "\
@@ -874,7 +953,7 @@ fn exit_codes_are_stable() {
 
 #[test]
 fn shows_the_real_catalogue_without_mixing_the_desktops() {
-    let gnome_only = ["gsconnect", "goverlay-theme", "gnome-tweaks"];
+    let gnome_only = ["gsconnect", "gnome-tweaks"];
     let kde_only = ["kde-connect"];
     for (desktop, present, absent) in [
         ("GNOME", &gnome_only[..], &kde_only[..]),

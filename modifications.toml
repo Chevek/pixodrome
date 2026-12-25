@@ -158,16 +158,27 @@ dnf config-manager setopt max_parallel_downloads=20
 id = "third-party-repositories"
 mode = "auto"
 category = "base"
-title = "Flathub and Fedora Third-Party Repositories"
-windows = "Microsoft Store and vendor websites"
-summary = "Turns on Flathub, the main app store for Linux, and the other software sources that Fedora suggests, except two that would duplicate Terra."
+title = "Flathub App Store (Flatpak)"
+windows = "Microsoft Store"
+summary = "Turns on Flathub, the main app store for Linux."
+# Les deux dépôts RPM Fusion que propose Fedora feraient doublon avec Terra (voir
+# docs/adr/0004). Les autres, comme Google Chrome, sont laissés tels quels.
 check = '''
+repositories="$(dnf -q repo list --enabled)" || exit 126
+! grep -qE '^rpmfusion-nonfree-(nvidia-driver|steam) ' <<< "$repositories" || exit 1
 flatpak remotes --system --columns=name | grep -qx flathub
 '''
+# setopt échoue si le dépôt est absent. Flathub peut être là, mais désactivé et
+# filtré par Fedora : remote-add retire le filtre, remote-modify l'active.
 commands = '''
-fedora-third-party enable
-# Ces deux dépôts RPM Fusion feraient doublon avec Terra.
-dnf config-manager setopt rpmfusion-nonfree-nvidia-driver.enabled=0 rpmfusion-nonfree-steam.enabled=0
+repositories="$(dnf -q repo list --enabled)"
+for repository in rpmfusion-nonfree-nvidia-driver rpmfusion-nonfree-steam; do
+    if grep -q "^$repository " <<< "$repositories"; then dnf config-manager setopt "$repository.enabled=0"; fi
+done
+if ! flatpak remotes --system --columns=name | grep -qx flathub; then
+    flatpak remote-add --system --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+    flatpak remote-modify --system --enable flathub
+fi
 '''
 
 [[modification]]
@@ -959,22 +970,6 @@ rpm -q mangohud goverlay
 '''
 commands = '''
 dnf install -y mangohud goverlay
-'''
-
-[[modification]]
-id = "goverlay-theme"
-mode = "auto"
-category = "gaming"
-desktops = ["gnome"]
-requires = ["mangohud"]
-title = "Qt Theme for GOverlay (Breeze, qt6ct)"
-windows = "No equivalent"
-summary = "Installs the theme and the settings tool that make GOverlay look right on the GNOME desktop."
-check = '''
-rpm -q plasma-breeze-qt6 qt6ct
-'''
-commands = '''
-dnf install -y plasma-breeze-qt6 qt6ct
 '''
 
 [[modification]]

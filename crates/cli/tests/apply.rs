@@ -10,7 +10,7 @@ use std::io;
 use fake_computer::fake_machine::FakeMachine;
 use fake_computer::{Build, Control, Execution, FakeComputer};
 use pixodrome_application::session::Restart;
-use pixodrome_cli::{Exit, Session, run};
+use pixodrome_cli::{Exit, Session, Terminal, run};
 use pixodrome_engine::INSTALLED_CATALOGUE;
 
 const CATALOGUE: &str = r#"
@@ -116,6 +116,16 @@ fn computer() -> FakeComputer {
 /// The exit code, the standard output and the error output, with this answer to
 /// the question.
 fn apply(computer: &FakeComputer, options: &[&str], answer: &str) -> (Exit, String, String) {
+    apply_in(None, computer, options, answer)
+}
+
+/// The same in a terminal, if there is one.
+fn apply_in(
+    terminal: Option<Terminal>,
+    computer: &FakeComputer,
+    options: &[&str],
+    answer: &str,
+) -> (Exit, String, String) {
     let arguments: Vec<_> = ["apply"]
         .iter()
         .chain(options)
@@ -124,7 +134,8 @@ fn apply(computer: &FakeComputer, options: &[&str], answer: &str) -> (Exit, Stri
     let (mut output, mut errors) = (Vec::new(), Vec::new());
     let earlier = computer.copies();
     let session = Session {
-        terminal: None,
+        errors_in_terminal: terminal.is_some(),
+        terminal,
         input: &mut answer.as_bytes(),
         helper: computer,
         executor: computer,
@@ -443,6 +454,7 @@ fn goes_on_when_nobody_reads_the_output_any_more() {
     let computer = computer().when_run("remove old-tool", Execution::fails(1));
     let session = Session {
         terminal: None,
+        errors_in_terminal: false,
         input: &mut io::empty(),
         helper: &computer,
         executor: &computer,
@@ -1110,4 +1122,154 @@ fn does_not_promise_that_a_code_is_the_right_one_after_a_failure() {
     assert_eq!(exit, Exit::Incomplete);
     let code = format!("it may ask for the code {},", mok_code(&killed));
     assert!(output.contains(&code), "{output}");
+}
+
+/// The text without the codes of the styles. Those of the commands themselves
+/// were removed before.
+fn unstyled(text: &str) -> String {
+    let mut parts = text.split("\u{1b}[");
+    let first = parts.next().unwrap().to_owned();
+    parts.fold(first, |text, part| text + part.split_once('m').unwrap().1)
+}
+
+/// What a terminal shows of this application, on the standard output then on the
+/// error output. Checks that the same one elsewhere, or with `NO_COLOR`, gives
+/// the same text without any code, and that no log has any.
+fn styled(computer: impl Fn() -> FakeComputer, options: &[&str], answer: &str) -> (String, String) {
+    let shown = |columns: Option<usize>, no_color| {
+        let mut computer = computer();
+        computer.machine = std::mem::take(&mut computer.machine).env("NO_COLOR", no_color);
+        let terminal = columns.map(|columns| Terminal { columns });
+        let (_, output, errors) = apply_in(terminal, &computer, options, answer);
+        for log in [computer.root_logs(), computer.copies()].concat() {
+            assert!(!log.contains("u001b[0m"), "{log}");
+            assert!(!log.contains('\u{1b}'), "{log}");
+        }
+        // Each application has its own code.
+        let code = computer.mok_codes().into_iter().flatten().next();
+        let hidden = |text: String| match &code {
+            Some(code) => text.replace(code, "CODE"),
+            None => text,
+        };
+        (hidden(output), hidden(errors))
+    };
+    let (output, errors) = shown(Some(10_000), None);
+    let plain = shown(None, None);
+    for text in [&plain.0, &plain.1] {
+        assert!(!text.contains('\u{1b}'), "{text}");
+    }
+    assert_eq!((unstyled(&output), unstyled(&errors)), plain);
+    assert_eq!(shown(Some(10_000), Some("1")), plain);
+    (output, errors)
+}
+
+fn assert_shows(output: &str, expected: &[&str]) {
+    for expected in expected {
+        assert!(output.contains(expected), "{expected:?} in {output}");
+    }
+}
+
+#[test]
+fn tells_the_progress_and_the_results_apart_at_a_glance() {
+    let failing = || {
+        let removal = Execution::succeeds().transaction(&["E old-tool 1-1", "E game 1-1"]);
+        computer()
+            .checking_updates(100)
+            .without_logind()
+            .when_run(
+                "install driver",
+                Execution::fails(1).printing("no: package"),
+            )
+            .when_run("remove old-tool", removal)
+    };
+    let (output, _) = styled(failing, &["--add", "driver-tool"], "y\n");
+    assert_shows(
+        &output,
+        &[
+            "\u{1b}[33mWarning\u{1b}[0m: system updates are waiting",
+            "\n\u{1b}[1mApply 4 changes to this machine? [y/N]\u{1b}[0m ",
+            "\u{1b}[33mWarning\u{1b}[0m: the system did not let",
+            "\n\u{1b}[1m[1/4] Graphics Driver\u{1b}[0m (3 left after it)\n",
+            "   Result: \u{1b}[31mfailed\u{1b}[0m: one of its commands",
+            "   Result: \u{1b}[32mapplied\u{1b}[0m\n",
+            "   \u{1b}[33m- remove\u{1b}[0m old-tool.x86_64 1-1\n",
+            "   \u{1b}[31m- remove\u{1b}[0m game.x86_64 1-1 \u{1b}[31m(NOT EXPECTED)\u{1b}[0m\n",
+            "   \u{1b}[31m! blocked, nothing of it is done\u{1b}[0m: game\n",
+            "\n\u{1b}[1;4mReport:\u{1b}[0m\n",
+            "- \u{1b}[1mDriver Tool\u{1b}[0m (driver-tool): \u{1b}[33mskipped, because this failed\u{1b}[0m: Graphics",
+            "\n\u{1b}[33mNot everything is applied.\u{1b}[0m Run",
+        ],
+    );
+
+    let stopped =
+        || computer().when_run("install driver", Execution::succeeds().stopped_meanwhile());
+    let (output, _) = styled(stopped, &["--yes"], "");
+    assert_shows(
+        &output,
+        &[
+            "\n\u{1b}[33mStopping\u{1b}[0m: Graphics Driver is being finished",
+            "(fonts): \u{1b}[36mnot started\u{1b}[0m\n",
+        ],
+    );
+
+    let (_, errors) = styled(|| computer().already_applying(), &["--yes"], "");
+    assert_shows(
+        &errors,
+        &["\u{1b}[31mThe administrator program refused this list\u{1b}[0m: "],
+    );
+    let (_, errors) = styled(|| computer().not_authorised(126), &["--yes"], "");
+    assert_shows(&errors, &["\u{1b}[33mYou did not give the password."]);
+}
+
+#[test]
+fn tells_the_steps_to_follow_apart_at_a_glance() {
+    let mok = || with_mok_screen(true, "[key 1]");
+    let (output, _) = styled(mok, &["--yes"], "y\ny\n");
+    assert_shows(
+        &output,
+        &[
+            "   \u{1b}[7mWrite down this code, or take a photo of it\u{1b}[0m: \u{1b}[1mCODE\u{1b}[0m\n",
+            "\n\u{1b}[7mAt the next start, a blue screen in English will ask for this code\u{1b}[0m:\n\n    \u{1b}[1mCODE\u{1b}[0m\n",
+            "\n  \u{1b}[7m1.\u{1b}[0m Choose \"Enroll MOK\"",
+            "\n  \u{1b}[7m3.\u{1b}[0m Only then",
+            "\n\u{1b}[1mHave you written down or photographed this code? [y/N]\u{1b}[0m ",
+            "\n\u{1b}[1mRestart now? [y/N]\u{1b}[0m ",
+        ],
+    );
+    styled(mok, &["--yes"], "n\n");
+    let failed = || {
+        mok()
+            .when_run("request key", Execution::fails(1))
+            .when_run("install driver", Execution::fails(1))
+    };
+    let (output, _) = styled(failed, &["--yes"], "");
+    assert_shows(
+        &output,
+        &["\n\u{1b}[7mBefore restarting, run this command again"],
+    );
+
+    let session = ["--refuse", "mok", "--yes"];
+    let (output, _) = styled(effects, &session, "");
+    assert_shows(
+        &output,
+        &["\n\u{1b}[7mLog out, then in again, to use\u{1b}[0m: groups.\n"],
+    );
+    let building = || effects().building_a_driver(Build::NeverEnds);
+    let (output, _) = styled(building, &["--yes"], "");
+    assert_shows(&output, &["\n\u{1b}[33mDo not restart yet\u{1b}[0m: "]);
+    let (output, _) = styled(|| effects().refusing_to_restart(), &["--yes"], "y\n");
+    assert_shows(
+        &output,
+        &["\u{1b}[31mThe computer did not restart\u{1b}[0m (inhibited)."],
+    );
+
+    let set_aside = || with_firmware(|m| m.secure_boot(true, None), 0);
+    let (output, _) = styled(set_aside, &["--yes"], "");
+    assert_shows(
+        &output,
+        &[
+            "\n\u{1b}[32mNothing to apply.\u{1b}[0m\n",
+            "\n\u{1b}[7mRemaining step\u{1b}[0m: key is set aside",
+        ],
+    );
 }

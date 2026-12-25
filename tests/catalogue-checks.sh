@@ -54,6 +54,55 @@ expect "usage count turned on with a number" countme yes
 configuration 'countme=false'
 expect "usage count turned off" countme no
 
+# Flathub, and the two repositories of RPM Fusion that would duplicate Terra. These
+# lists: the enabled remotes of Flatpak, then the enabled and the disabled
+# repositories of DNF. As the real one, setopt refuses a repository that is absent.
+# shellcheck disable=SC2016,SC2086
+third_party() {
+    printf '%s\n' $1 > "$root/remotes"; printf '%s\n' $2 > "$root/enabled"; printf '%s\n' $3 > "$root/disabled"
+    : > "$root/changes"
+    fake flatpak 'case $1 in
+    remotes) cat "'"$root"'/remotes" ;;
+    remote-add) echo "flatpak $*" >> "'"$root"'/changes" ;;
+    remote-modify) echo flathub >> "'"$root"'/remotes" ;;
+esac'
+    fake dnf 'cd "'"$root"'"
+if [[ "$*" == *"repo list --enabled"* ]]; then
+    echo "repo id                         repo name"
+    while read -r repo; do printf "%-31s Name of %s\n" "$repo" "$repo"; done < enabled
+    exit
+fi
+[[ "$1 $2" == "config-manager setopt" ]] || exit 2
+for option in "${@:3}"; do
+    repo="${option%.enabled=0}"
+    grep -qx "$repo" enabled disabled || exit 1
+    echo "$option" >> changes; sed -i "/^$repo$/d" enabled
+done'
+}
+expect_flathub() {
+    local situation="$1" before="$2" changes="$3"
+    expect "$situation" third-party-repositories "$before"
+    PATH="$root/bin:/usr/bin" /usr/bin/bash -e -c "$(field third-party-repositories commands)" > /dev/null 2>&1 ||
+        { echo "FAIL $situation: the commands failed"; exit 1; }
+    [[ $(xargs < "$root/changes") == "$changes" ]] || { echo "FAIL $situation: changed $(xargs < "$root/changes")"; exit 1; }
+    echo "ok   $situation: changes ${changes:-nothing}"
+    expect "$situation, then the commands" third-party-repositories yes
+}
+nvidia_repo=rpmfusion-nonfree-nvidia-driver steam_repo=rpmfusion-nonfree-steam
+add="flatpak remote-add --system --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo"
+third_party "fedora" "fedora updates" "google-chrome $nvidia_repo $steam_repo"
+expect_flathub "no Flathub" no "$add"
+third_party "fedora flathub" "fedora google-chrome $nvidia_repo $steam_repo" ""
+expect_flathub "Flathub with both repositories of RPM Fusion" no "$nvidia_repo.enabled=0 $steam_repo.enabled=0"
+third_party "flathub" "fedora $steam_repo" "$nvidia_repo"
+expect_flathub "Flathub with the repository of Steam" no "$steam_repo.enabled=0"
+third_party "flathub" "fedora $nvidia_repo" ""
+expect_flathub "Flathub with the repository of NVIDIA alone" no "$nvidia_repo.enabled=0"
+third_party "flathub" "fedora google-chrome rpmfusion-nonfree rpmfusion-nonfree-updates" ""
+expect_flathub "Flathub with other repositories" yes ""
+fake dnf 'exit 1'
+unanswered "Flathub when dnf fails" third-party-repositories
+
 fake fc-match 'echo Selawik'
 expect "Selawik in place of Segoe UI" selawik-fonts yes
 fake fc-match 'echo "Segoe UI"'

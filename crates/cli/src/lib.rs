@@ -5,6 +5,7 @@ mod apply;
 mod bash;
 mod commands;
 mod json;
+mod style;
 mod text;
 
 use std::io::{self, BufRead, Write};
@@ -16,6 +17,7 @@ use pixodrome_engine::{
     Analysis, CatalogueError, ChoiceError, Choices, INSTALLED_CATALOGUE, Machine, Plan, Refusal,
     analyse, compute_plan, load_catalogue,
 };
+use style::{Style, Styles};
 use text::Purpose;
 
 const USAGE: &str = "\
@@ -65,6 +67,8 @@ pub enum Exit {
 pub struct Session<'a> {
     /// Absent if the output goes elsewhere, to a file for example.
     pub terminal: Option<Terminal>,
+    /// Whether the error output goes to a terminal too.
+    pub errors_in_terminal: bool,
     /// The answers of the user.
     pub input: &'a mut dyn BufRead,
     /// Starts the root helper.
@@ -115,6 +119,7 @@ pub fn run(
             return Ok(Exit::WrongUsage);
         }
     };
+    let errors_in_terminal = session.errors_in_terminal;
     let (json, result) = match request {
         Request::Plan(options) => {
             let result = with_plan(
@@ -128,7 +133,8 @@ pub fn run(
                     let display = options.commands;
                     let display = display.then(|| Display::new(session.terminal, machine));
                     let purpose = Purpose::Read;
-                    text::write_plan(output, analysis, plan, purpose, display.as_ref())
+                    let styles = Styles::new(session.terminal.is_some(), machine);
+                    text::write_plan(output, styles, analysis, plan, purpose, display.as_ref())
                 },
             );
             let done = |written: io::Result<()>| written.map(|()| Exit::Success);
@@ -138,11 +144,15 @@ pub fn run(
         Request::Apply { choices, confirmed } => {
             let result = with_plan(INSTALLED_CATALOGUE, &choices, machine, |analysis, plan| {
                 let display = Display::new(session.terminal, machine);
-                text::write_plan(output, analysis, plan, Purpose::Apply, Some(&display))?;
+                let styles = Styles::new(session.terminal.is_some(), machine);
+                let purpose = Purpose::Apply;
+                text::write_plan(output, styles, analysis, plan, purpose, Some(&display))?;
                 let situation = apply::Situation {
                     plan,
                     desktop: analysis.desktop,
                     machine,
+                    styles,
+                    error_styles: Styles::new(errors_in_terminal, machine),
                 };
                 apply::confirm_and_apply(&situation, confirmed, session, output, errors)
             });
@@ -169,7 +179,9 @@ pub fn run(
             if json {
                 json::write_failure(output, &failure)?;
             } else {
-                writeln!(errors, "{}", text::failure(&failure))?;
+                let styles = Styles::new(errors_in_terminal, machine);
+                let failure = text::failure(&failure);
+                writeln!(errors, "{}", styles.paint_label(Style::Failed, &failure))?;
             }
             Ok(failure.exit())
         }

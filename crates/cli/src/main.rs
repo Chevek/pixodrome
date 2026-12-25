@@ -33,6 +33,7 @@ fn main() -> ExitCode {
     let mut output = BufWriter::new(io::stdout().lock());
     let session = Session {
         terminal: terminal(),
+        errors_in_terminal: io::stderr().is_terminal(),
         input: &mut io::stdin().lock(),
         helper: &Pkexec { stop },
         executor: &UserSession,
