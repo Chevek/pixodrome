@@ -76,6 +76,16 @@ pub enum Warning {
         key: String,
         dependents: Vec<String>,
     },
+    /// Reaching the Setup Mode could keep this computer from starting, because of
+    /// its maker. This key is left out with these modifications, which depend on
+    /// it, unless the user adds the key itself.
+    RiskySetupModeAvoided {
+        key: String,
+        dependents: Vec<String>,
+    },
+    /// The same risk, but the user added this key. Always before
+    /// [`Warning::SetupModeNeeded`].
+    RiskySetupMode { key: String },
     /// The firmware is in Setup Mode, so Secure Boot is off: to be turned back on
     /// after the application. Without a personal key, retained or already done,
     /// the firmware first needs its factory keys.
@@ -203,6 +213,12 @@ pub enum ExcludedReason {
     /// is in Setup Mode, and it is this key or depends on it. It is set aside, and
     /// this is its only reason.
     AwaitingSetupMode {
+        key: String,
+    },
+    /// It is this key or depends on it, and reaching the Setup Mode could keep this
+    /// computer from starting. Only adding the key itself lifts this, which is its
+    /// only reason.
+    RiskySetupMode {
         key: String,
     },
     /// The user refused it.
@@ -367,9 +383,14 @@ pub fn compute_plan<'a>(
         .filter_map(|modification| {
             let mut keys = awaiting.iter().filter(|a| a.contains(&modification.id));
             let reasons = match keys.next() {
-                Some(Awaiting { key, .. }) => vec![ExcludedReason::AwaitingSetupMode {
-                    key: key.id.clone(),
-                }],
+                Some(Awaiting { key, .. }) => {
+                    let id = key.id.clone();
+                    vec![if resolution.is_risk_avoided(key) {
+                        ExcludedReason::RiskySetupMode { key: id }
+                    } else {
+                        ExcludedReason::AwaitingSetupMode { key: id }
+                    }]
+                }
                 None => resolution.excluded_reasons(modification, &selection, &ready, &given_up),
             };
             let mut reasons = reasons.into_iter();
@@ -461,7 +482,11 @@ fn found_outcome<'a>(
             (Disposition::ReplacedOnRequestBy(ids), None) => {
                 let mut waiting = excluded.iter().filter(|e| {
                     ids.contains(&e.modification.id)
-                        && matches!(e.reason, ExcludedReason::AwaitingSetupMode { .. })
+                        && matches!(
+                            e.reason,
+                            ExcludedReason::AwaitingSetupMode { .. }
+                                | ExcludedReason::RiskySetupMode { .. }
+                        )
                 });
                 if let Some(by) = ids.iter().find(|id| selection.contains(id)) {
                     LeftInPlaceReason::ReplacementDone { by: by.clone() }

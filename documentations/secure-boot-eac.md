@@ -92,6 +92,23 @@ Le Setup Mode s'obtient en effaçant la clé PK, souvent dans un menu « Custom 
 
 La marque est celle de la carte mère (`board_vendor`). Si le fabricant de l'ordinateur (`sys_vendor`) est nommé et différent, il a pu changer le firmware : consigne générale. Le type de boîtier sépare fixes et portables, et « ThinkPad » se lit dans `product_version`. Noms de fabricants lus dans la base matérielle de systemd (Fedora 45) et le code du noyau ; que Framework se nomme aussi dans `board_vendor` reste à confirmer. Détection testée sur machine simulée seulement.
 
+### Dell : la clé personnelle seulement sur demande
+
+Certains ordinateurs Dell ne démarrent plus une fois leurs clés Secure Boot effacées. **Aucune page Dell n'a pu être lue en entier** (25/12/2026) : le site refuse la lecture automatique (erreur 403). Ce qui suit vient de résumés de recherche, à confirmer dans un navigateur :
+
+- [258764](https://www.dell.com/support/kbdoc/en-us/000258764/) : XPS 8950 et 8960, écran noir au démarrage et voyant « 3 jaunes, 2 blancs » si « Microsoft Corporation UEFI CA 2011 » ou toutes les clés sont effacées, et que l'écran est branché à la carte graphique. Pas de panne avec la sortie vidéo intégrée.
+- [401256](https://www.dell.com/support/kbdoc/en-us/000401256/) : portables Dell 14, 14 Plus, 16 Plus et Pro 14 Essential, Windows bloqué si toutes les clés sont effacées, puis certaines versions du BIOS installées. Liste peut-être incomplète.
+- [368610](https://www.dell.com/support/kbdoc/en-us/000368610/) : mise à jour de la base « db » depuis le BIOS, avec un avertissement général sur le risque de ne plus démarrer.
+
+Pixodrome ne sait donc pas quels modèles sont sûrs. Si `sys_vendor` **ou** `board_vendor` commence par « Dell » ou « Alienware », avec Secure Boot actif, hors Setup Mode et clé pas encore enrôlée, la clé et ce qui en dépend sont écartés, sans invitation au Setup Mode. Le noyau Fedora reste.
+
+- **Alienware** : marque de Dell, incluse par prudence. Aucun résumé ne la nomme dans ces pages ; un utilisateur d'un [Alienware 15 R3](https://www.dell.com/community/Alienware/15-R3-erased-secure-boot-values-doesn-t-start/td-p/7616258) signale une panne semblable (résumé aussi).
+- **Demander la clé** : `--add secure-boot-key` rend le parcours habituel, avec l'avertissement dans le plan et juste avant les étapes. Hors Setup Mode, elle est donc mise de côté, car ses commandes y échoueraient. Ajouter seulement le noyau CachyOS ne suffit pas.
+- **NVIDIA** : si l'utilisateur ajoute le pilote « Performance » sans la clé personnelle, c'est la clé MOK qui le signe : elle ne demande pas d'effacer de clés.
+- Le conseil d'effacer la clé PK seule, si le firmware le permet, est déduit de la page 258764 et n'est pas essayé.
+
+Testé sur machine simulée seulement (25/12/2026), jamais sur un vrai Dell.
+
 ## Correctif des modules signés (ticket 101)
 
 Le noyau CachyOS du COPR refuse un module signé par une clé de la base « db », ce que Fedora accepte grâce à un correctif maison. Deux utilisateurs ont confirmé que ce correctif règle le problème (19 et 20/12/2026). Il n'est pas encore dans le COPR officiel : CachyOS avec NVIDIA et Secure Boot reste donc exclu du catalogue. Quand il arrive, retirer `when_none = ["secure-boot", "setup-mode"]` de `kernel-cachyos-gcc` et `nvidia-with-secure-boot` de `kernel-cachyos-lts`, et ajouter ces noyaux à `kernel-cachyos-signing`.

@@ -813,6 +813,34 @@ If you do not find these choices, leave without saving: nothing changes, and Fed
 }
 
 #[test]
+fn a_dell_is_only_guided_to_the_setup_mode_on_request() {
+    let dell = |m: FakeMachine| m.secure_boot(true, None).made_by("Dell Inc.", "", 3, "");
+    let computer = with_firmware(dell, 1);
+    let (exit, output, _) = apply(&computer, &["--yes"], "y\n");
+    assert_eq!(exit, Exit::Success);
+    assert!(output.contains("Warning: key is left out. "), "{output}");
+    let (_, end) = output.split_once("Report:").unwrap();
+    for absent in ["firmware", "Restart", "Setup Mode"] {
+        assert!(!end.contains(absent), "{absent}\n{output}");
+    }
+    assert_eq!(computer.restarts(), []);
+    assert!(computer.executed().contains(&"install fonts".into()));
+
+    let computer = with_firmware(dell, 1);
+    let (_, output, _) = apply(&computer, &["--yes", "--add", "key"], "y\n");
+    let (_, end) = output.split_once("Report:").unwrap();
+    let (before, steps) = end.split_once("\n  1. ").unwrap();
+    assert!(
+        before.contains("Your computer may no longer start: "),
+        "{end}"
+    );
+    assert!(before.contains("leave the other keys"), "{end}");
+    assert!(steps.contains(FIRMWARE_QUESTION), "{end}");
+    assert_eq!(computer.restarts(), [Restart::FirmwareSettings]);
+    assert!(!setup_mode_steps(|m| m).contains("may no longer start"));
+}
+
+#[test]
 fn gives_the_path_of_a_known_brand() {
     const ASUS: &str = "ASUSTeK COMPUTER INC.";
     const MSI: &str = "Micro-Star International Co., Ltd.";
@@ -1451,4 +1479,9 @@ fn tells_the_steps_to_follow_apart_at_a_glance() {
             "\n\u{1b}[1mRestart now into the firmware settings?\u{1b}[0m\n  y: ",
         ],
     );
+    let dell = || with_firmware(|m| m.secure_boot(true, None).made_by("Dell", "", 3, ""), 0);
+    styled(dell, &["--yes"], "");
+    let (output, _) = styled(dell, &["--yes", "--add", "key"], "");
+    let risk = "\n\u{1b}[33mYour computer may no longer start\u{1b}[0m: ";
+    assert_shows(&output, &[risk]);
 }

@@ -426,6 +426,10 @@ fn warning(warning: &Warning) -> Value {
         Warning::SetupModeNeeded { key, dependents } => {
             json!({ "code": "setup-mode-needed", "key": key, "dependents": dependents })
         }
+        Warning::RiskySetupModeAvoided { key, dependents } => {
+            json!({ "code": "risky-setup-mode-avoided", "key": key, "dependents": dependents })
+        }
+        Warning::RiskySetupMode { key } => json!({ "code": "risky-setup-mode", "key": key }),
         Warning::TurnSecureBootBackOn { key } => {
             json!({ "code": "turn-secure-boot-back-on", "key": key })
         }
@@ -508,6 +512,9 @@ fn excluded_reason(reason: &ExcludedReason) -> Value {
         ExcludedReason::NotRequired => json!({ "code": "not-required" }),
         ExcludedReason::AwaitingSetupMode { key } => {
             json!({ "code": "awaiting-setup-mode", "key": key })
+        }
+        ExcludedReason::RiskySetupMode { key } => {
+            json!({ "code": "risky-setup-mode", "key": key })
         }
         ExcludedReason::Refused => json!({ "code": "refused" }),
         ExcludedReason::OtherChoice { retained } => {

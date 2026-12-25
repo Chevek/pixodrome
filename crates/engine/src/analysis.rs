@@ -2,7 +2,7 @@ use std::io::ErrorKind;
 
 use serde::{Deserialize, Serialize};
 
-use crate::detections::{Detections, detect, detect_brand};
+use crate::detections::{Detections, detect, detect_brand, is_made_by_dell};
 use crate::states::{Presence, States, check_states};
 use crate::{Answer, Brand, Catalogue, Detection, Leftover, Machine, Modification, State};
 
@@ -20,6 +20,7 @@ pub struct Analysis {
     pub fedora: u32,
     pub desktop: Desktop,
     brand: Option<Brand>,
+    made_by_dell: bool,
     detections: Detections,
     states: States,
 }
@@ -35,6 +36,13 @@ impl Analysis {
     /// Whose firmware menus this computer has, if they are documented.
     pub fn brand(&self) -> Option<Brand> {
         self.brand
+    }
+
+    /// Whether this computer, once its Secure Boot keys are erased to reach the
+    /// Setup Mode, may no longer start. True of some models of Dell only, but no
+    /// complete list exists. Of no use once the firmware is in Setup Mode.
+    pub(crate) fn is_setup_mode_risky(&self) -> bool {
+        self.made_by_dell && self.detection(Detection::SetupMode) != Answer::Yes
     }
 
     pub fn detection(&self, detection: Detection) -> Answer {
@@ -127,6 +135,7 @@ pub fn analyse_for(
         fedora,
         desktop,
         brand: detect_brand(machine),
+        made_by_dell: is_made_by_dell(machine),
         detections: detect(machine),
         states: States::default(),
     })

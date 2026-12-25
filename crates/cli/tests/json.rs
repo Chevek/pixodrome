@@ -1288,6 +1288,29 @@ fn gives_the_steps_of_the_setup_mode() {
 }
 
 #[test]
+fn gives_the_risk_of_the_setup_mode_on_a_dell() {
+    let machine = machine_for_the_cachyos_kernel()
+        .secure_boot(true, None)
+        .made_by("Dell Inc.", "Dell Inc.", 3, "");
+    let plan = plan_json(&[], &machine).1;
+    assert_eq!(plan["brand"], Value::Null);
+    let warnings = plan["warnings"].as_array().unwrap();
+    assert_eq!(warnings.len(), 1);
+    assert_eq!(warnings[0]["code"], "risky-setup-mode-avoided");
+    assert_eq!(warnings[0]["key"], "secure-boot-key");
+    assert_eq!(warnings[0]["dependents"][0], "kernel-cachyos-lto");
+    let mut excluded = plan["excluded"].as_array().unwrap().iter();
+    let kernel = excluded.find(|e| e["id"] == "kernel-cachyos-lto").unwrap();
+    let reason = json!({ "code": "risky-setup-mode", "key": "secure-boot-key" });
+    assert_eq!(kernel["reason"], reason);
+    assert_eq!(kernel["other_reasons"], json!([]));
+
+    let plan = plan_json(&["--add", "secure-boot-key"], &machine).1;
+    assert_eq!(plan["warnings"][0], reason);
+    assert_eq!(plan["warnings"][1]["code"], "setup-mode-needed");
+}
+
+#[test]
 fn gives_the_brand_as_a_code() {
     const ASUS: &str = "ASUSTeK COMPUTER INC.";
     const MSI: &str = "Micro-Star International Co., Ltd.";

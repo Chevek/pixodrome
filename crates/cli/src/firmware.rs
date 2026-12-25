@@ -8,6 +8,7 @@ use pixodrome_engine::Brand;
 
 use crate::apply::write_numbered;
 use crate::style::{Style, Styles};
+use crate::text::{SETUP_MODE_RISK, with_dependents};
 
 /// What the firmware menus of a brand call the way to the Setup Mode.
 struct Path {
@@ -18,18 +19,16 @@ struct Path {
 }
 
 /// How to reach the Setup Mode, to be read just before the restart. `key` waits
-/// for it, with `dependents`.
+/// for it, with `dependents`. `is_risky` if this computer may then no longer start.
 pub fn write_setup_mode_steps(
     output: &mut dyn Write,
     styles: Styles,
     key: &str,
     dependents: &[String],
     brand: Option<Brand>,
+    is_risky: bool,
 ) -> io::Result<()> {
-    let with = match dependents {
-        [] => String::new(),
-        dependents => format!(", with what needs it: {}", dependents.join(", ")),
-    };
+    let with = with_dependents(dependents);
     writeln!(
         output,
         "\n{}: {key} is set aside{with}. Its key can only be enrolled while the \
@@ -44,6 +43,16 @@ pub fn write_setup_mode_steps(
             "Take a photo of the steps below, or write them down"
         )
     )?;
+    if is_risky {
+        writeln!(
+            output,
+            "{}: {SETUP_MODE_RISK}. Look for your model on the support site of Dell first. If the \
+             firmware can erase the PK alone, leave the other keys: Dell describes this black \
+             screen after erasing all of them, or the one called \"Microsoft Corporation UEFI CA \
+             2011\".\n",
+            styles.paint(Style::Warning, "Your computer may no longer start")
+        )?;
+    }
     let path = path(brand);
     let first = "Restart into the firmware settings, also called BIOS: answer the question below, \
                  or later run systemctl reboot --firmware-setup.";

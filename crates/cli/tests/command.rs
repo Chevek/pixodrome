@@ -1482,6 +1482,44 @@ Add --commands to see the exact commands.
 }
 
 #[test]
+fn explains_the_risk_of_the_setup_mode_on_a_dell() {
+    let flags = "cx16 lahf_lm pni popcnt sse4_1 sse4_2 ssse3 abm avx avx2 bmi1 bmi2 f16c fma \
+                 movbe xsave";
+    let machine = FakeMachine::fedora("45", "GNOME")
+        .file(INSTALLED, include_str!("../../../modifications.toml"))
+        .pci(&[("0x1002", "0x744c", "0x030000")])
+        .file("/proc/cpuinfo", &format!("flags : {flags}\n"))
+        .other_commands(1)
+        .secure_boot(true, None)
+        .made_by("Dell Inc.", "Dell Inc.", 3, "");
+    let (_, output, _) = command(&["plan"], &machine);
+    let (before, left_out) = output.split_once("\nWould not be applied").unwrap();
+    for text in [
+        "\nWarning: secure-boot-key is left out, with what needs it: kernel-cachyos-lto, ",
+        "black screen",
+        "--add secure-boot-key",
+    ] {
+        assert!(before.contains(text), "{text}\n{output}");
+    }
+    assert!(!before.contains("--firmware-setup"), "{output}");
+    let (_, kernel) = left_out.split_once("kernel-cachyos-lto, optional").unwrap();
+    let why = "   Why not: enrolling secure-boot-key could keep this Dell computer from starting";
+    assert!(
+        kernel.split_once("\n\n").unwrap().0.contains(why),
+        "{kernel}"
+    );
+
+    let (_, output, _) = command(&["plan", "--add", "secure-boot-key"], &machine);
+    let (_, risk) = output
+        .split_once("\nWarning: you added secure-boot-key")
+        .unwrap();
+    let (risk, _) = risk
+        .split_once("\nWarning: secure-boot-key is set aside")
+        .unwrap();
+    assert!(risk.contains("black screen"), "{output}");
+}
+
+#[test]
 fn explains_the_steps_of_the_setup_mode() {
     let flags = "cx16 lahf_lm pni popcnt sse4_1 sse4_2 ssse3 abm avx avx2 bmi1 bmi2 f16c fma \
                  movbe xsave";

@@ -103,6 +103,20 @@ fn set_aside(plan: &Plan) -> Vec<String> {
         .collect()
 }
 
+/// As above, with those left out because the Setup Mode is risky on this computer.
+fn blocked_by_the_key(plan: &Plan) -> Vec<String> {
+    let excluded = plan.excluded.iter();
+    excluded
+        .filter(|e| {
+            matches!(
+                e.reason,
+                ExcludedReason::AwaitingSetupMode { .. } | ExcludedReason::RiskySetupMode { .. }
+            )
+        })
+        .map(|e| e.modification.id.clone())
+        .collect()
+}
+
 /// The personal key waits for the Setup Mode, with these modifications.
 fn setup_mode_needed(dependents: &[&str]) -> Warning {
     Warning::SetupModeNeeded {
@@ -320,6 +334,107 @@ fn outside_the_setup_mode_the_personal_key_waits_with_what_needs_it() {
     let machine = amd().failing_command(PERSONAL_KEY_CHECK, ErrorKind::TimedOut);
     let plan = plan_with(&catalogue, &machine, &[], &[]);
     assert_eq!(plan.warnings, [setup_mode_needed(&CACHYOS)]);
+}
+
+/// The personal key and these modifications are left out: reaching the Setup Mode
+/// could keep this computer from starting.
+fn risk_avoided(dependents: &[&str]) -> Warning {
+    Warning::RiskySetupModeAvoided {
+        key: "secure-boot-key".into(),
+        dependents: dependents.iter().map(|id| id.to_string()).collect(),
+    }
+}
+
+/// A desktop computer whose name this maker gives.
+fn dell(machine: FakeMachine) -> FakeMachine {
+    machine.made_by("Dell Inc.", "Dell Inc.", 3, "")
+}
+
+#[test]
+fn a_dell_with_secure_boot_does_not_get_the_personal_key_by_itself() {
+    let catalogue = catalogue();
+    let key = "secure-boot-key";
+    let left_out = Vec::from_iter([key].into_iter().chain(CACHYOS));
+    // One of the two names is enough, whatever the other says.
+    for (system, board) in [
+        ("Dell Inc.", "Dell Inc."),
+        ("Dell Inc.", ""),
+        ("System manufacturer", "DELL"),
+        ("Alienware", "Alienware"),
+        ("Alienware", "Another one"),
+    ] {
+        let machine = machine(RADEON_RX_7900, V3_FLAGS, true).made_by(system, board, 3, "");
+        // Asking for the kernel is not accepting the risk of its key.
+        for added in [&[][..], &["kernel-cachyos-lto"]] {
+            let plan = plan_with(&catalogue, &machine, added, &[]);
+            assert_eq!(plan.warnings, [risk_avoided(&CACHYOS)], "{system}, {board}");
+            for id in &left_out {
+                let risk = ExcludedReason::RiskySetupMode { key: key.into() };
+                assert_eq!(*reason(&plan, id), risk, "{id}");
+            }
+            // The rest is applied.
+            assert_eq!(delicate(&plan), ["eac-boot-entry"]);
+        }
+    }
+    let other = machine(RADEON_RX_7900, V3_FLAGS, true).made_by("ASRock", "ASRock", 3, "");
+    let plan = plan_with(&catalogue, &other, &[], &[]);
+    assert_eq!(plan.warnings, [setup_mode_needed(&CACHYOS)]);
+}
+
+#[test]
+fn a_dell_gets_the_personal_key_on_request_with_a_warning() {
+    let catalogue = catalogue();
+    let machine = dell(machine(RADEON_RX_7900, V3_FLAGS, true));
+    let key = "secure-boot-key";
+    let plan = plan_with(&catalogue, &machine, &[key], &[]);
+    let risky = Warning::RiskySetupMode { key: key.into() };
+    assert_eq!(plan.warnings, [risky, setup_mode_needed(&CACHYOS)]);
+    let waiting = Vec::from_iter([key].into_iter().chain(CACHYOS));
+    assert_eq!(set_aside(&plan), waiting);
+}
+
+#[test]
+fn a_dell_that_erases_no_key_has_the_usual_plan() {
+    let catalogue = catalogue();
+    let machine = |secure_boot| machine(RADEON_RX_7900, V3_FLAGS, secure_boot);
+    let machines: [&dyn Fn() -> FakeMachine; 3] = [
+        &|| machine(true).command(PERSONAL_KEY_CHECK, 0, ""),
+        &|| machine(false).setup_mode(None),
+        &|| machine(false),
+    ];
+    for usual in machines {
+        let ids = |machine: FakeMachine| {
+            let plan = plan_with(&catalogue, &machine, &[], &[]);
+            let retained = plan.retained.iter();
+            let ids = retained.map(|r| (r.modification.id.clone(), r.state.clone()));
+            (ids.collect::<Vec<_>>(), plan.warnings)
+        };
+        let (retained, warnings) = ids(dell(usual()));
+        assert!(retained.iter().any(|(id, _)| id == "kernel-cachyos-lto"));
+        assert_eq!((retained, warnings), ids(usual()));
+    }
+}
+
+#[test]
+fn a_dell_signs_the_driver_that_the_user_adds_with_the_other_key() {
+    let catalogue = catalogue();
+    let machine = dell(machine(RTX_5090, V3_FLAGS, true));
+    let plan = |added: &[&str], refused: &[&str]| plan_with(&catalogue, &machine, added, refused);
+    let driver = "nvidia-driver";
+    let machine_with_key = dell(self::machine(RTX_5090, V3_FLAGS, true));
+    let machine_with_key = machine_with_key.command(PERSONAL_KEY_CHECK, 0, "");
+    let with_key = plan_with(&catalogue, &machine_with_key, &[driver], &[]);
+    assert_eq!(delicate(&with_key), ["secure-boot-key", driver, "cuda"]);
+    let with_mok = plan(&[driver], &[]);
+    assert_eq!(delicate(&with_mok), ["secure-boot-mok", driver, "cuda"]);
+    assert_eq!(with_mok.warnings, []);
+    // Nothing else can sign it.
+    let no_mok = plan(&[driver], &["secure-boot-mok"]);
+    let warnings = [risk_avoided(&[driver, "cuda"]), Warning::NvidiaFreeDriver];
+    assert_eq!(no_mok.warnings, warnings);
+    // The user who accepts the risk gets the key that suits protected games.
+    let accepted = plan(&[driver, "secure-boot-key"], &[]);
+    assert_eq!(set_aside(&accepted), ["secure-boot-key", driver, "cuda"]);
 }
 
 #[test]
@@ -1433,6 +1548,8 @@ fn raw_catalogue(kind: &str) -> Vec<Entry> {
 type Facts = BTreeMap<&'static str, Option<bool>>;
 
 struct Simulated {
+    /// Made by Dell, whose firmware may not start without its keys.
+    dell: bool,
     machine: FakeMachine,
     desktop: &'static str,
     facts: Facts,
@@ -1584,6 +1701,10 @@ fn simulate(random: &mut Random, catalogue: &[Entry], leftovers: &[Entry]) -> Si
         ("setup-mode", setup_mode),
         ("unknown-mok", unknown),
     ]);
+    let dell = random.one_in(4);
+    if dell {
+        machine = self::dell(machine);
+    }
     let nvidia = [facts["gpu-nvidia-current"], facts["gpu-nvidia-580xx"]];
     let both = if setup_mode.is_none() || nvidia.contains(&None) {
         None
@@ -1671,6 +1792,7 @@ fn simulate(random: &mut Random, catalogue: &[Entry], leftovers: &[Entry]) -> Si
         shown_leftovers.push((leftover.id.clone(), reason));
     }
     Simulated {
+        dell,
         machine,
         desktop,
         facts,
@@ -1907,7 +2029,10 @@ fn violations(
     let is_retained = |id: &str| place(id).is_some();
     let added = |id: &str| choices.added.iter().any(|added| added == id);
     let refused = |id: &str| choices.refused.iter().any(|refused| refused == id);
-    let waiting: Vec<_> = set_aside(plan).iter().map(|id| entry(id)).collect();
+    let waiting: Vec<_> = blocked_by_the_key(plan)
+        .iter()
+        .map(|id| entry(id))
+        .collect();
     let planned = [&retained[..], &waiting[..]].concat();
     let is_planned = |id: &str| planned.iter().any(|entry| entry.id == id);
     let blocked = blocked(&planned, simulated);
@@ -1930,7 +2055,8 @@ fn violations(
         .warnings
         .iter()
         .filter_map(|warning| match warning {
-            Warning::SetupModeNeeded { key, dependents } => {
+            Warning::SetupModeNeeded { key, dependents }
+            | Warning::RiskySetupModeAvoided { key, dependents } => {
                 Some(std::iter::once(key).chain(dependents))
             }
             _ => None,
@@ -1941,6 +2067,26 @@ fn violations(
     let once = warned.len() == waiting.len();
     let same = warned.into_iter().collect::<BTreeSet<_>>() == expected;
     check(once && same, "setup mode", "wrongly announced");
+    // On a Dell, the way to the Setup Mode is only shown on request, with its risk.
+    let tells = |kind: fn(&Warning) -> bool| plan.warnings.iter().any(kind);
+    let accepted = added("secure-boot-key");
+    for (told, expected) in [
+        (
+            tells(|w| matches!(w, Warning::RiskySetupModeAvoided { .. })),
+            simulated.dell && !accepted,
+        ),
+        (
+            tells(|w| matches!(w, Warning::RiskySetupMode { .. })),
+            simulated.dell && accepted,
+        ),
+        (
+            tells(|w| matches!(w, Warning::SetupModeNeeded { .. })),
+            !simulated.dell || accepted,
+        ),
+    ] {
+        let expected = expected && !waiting.is_empty();
+        check(told == expected, "setup mode", "wrong risk");
+    }
     let reminders: Vec<_> = plan
         .warnings
         .iter()
@@ -2059,8 +2205,10 @@ fn violations(
                 })
             }
             // Which ones wait is checked above.
-            ExcludedReason::AwaitingSetupMode { key } => {
-                key == "secure-boot-key"
+            ExcludedReason::AwaitingSetupMode { key } | ExcludedReason::RiskySetupMode { key } => {
+                let avoided = matches!(reason, ExcludedReason::RiskySetupMode { .. });
+                avoided == (simulated.dell && !added("secure-boot-key"))
+                    && key == "secure-boot-key"
                     && suits(one, simulated)
                     && !refused(id)
                     && excluded.other_reasons.is_empty()
@@ -2292,7 +2440,7 @@ fn violations(
     let is_kept = secure_boot && (applied || replaced) && !has_other_key;
     if is_retained(mok) && !added(mok) {
         check(
-            is_kept || refused(key),
+            is_kept || refused(key) || simulated.dell && !has_other_key,
             mok,
             "takes the place of the other key",
         );
@@ -2417,7 +2565,7 @@ fn respects_every_rule_on_many_machines() {
             if let Ok(before) = compute_plan(&catalogue, &analysis, &without_refusals) {
                 let exclusive = |plan: &Plan| -> Vec<_> {
                     let retained = plan.retained.iter().map(|r| r.modification.id.clone());
-                    let mut planned = Vec::from_iter(retained.chain(set_aside(plan)));
+                    let mut planned = Vec::from_iter(retained.chain(blocked_by_the_key(plan)));
                     planned.retain(|id| {
                         let mut raw = raw.iter();
                         raw.any(|e| e.id == *id && e.text("choice").is_some())
@@ -2541,7 +2689,11 @@ fn respects_every_rule_on_many_machines() {
                         LeftInPlaceReason::ReplacementExcluded { by, reason } => {
                             let mut excluded = plan.excluded.iter();
                             let excluded = excluded.find(|e| e.modification.id == *by);
-                            let waits = matches!(reason, ExcludedReason::AwaitingSetupMode { .. });
+                            let waits = matches!(
+                                reason,
+                                ExcludedReason::AwaitingSetupMode { .. }
+                                    | ExcludedReason::RiskySetupMode { .. }
+                            );
                             (replacement == Some(by.as_str())
                                 || waits
                                     && entry.list("replaced_on_request_by").contains(&by.as_str()))
@@ -2581,7 +2733,7 @@ fn respects_every_rule_on_many_machines() {
                 assert_eq!(simulated.facts["unknown-mok"], Some(true), "{}", case());
             }
             plans += 1;
-            waiting.extend(set_aside(&plan));
+            waiting.extend(blocked_by_the_key(&plan));
             retained.extend(plan.retained.iter().map(|r| r.modification.id.clone()));
             excluded.extend(plan.excluded.iter().map(|e| e.modification.id.clone()));
         }
