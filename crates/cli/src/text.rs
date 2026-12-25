@@ -4,6 +4,7 @@ use std::io::{self, Write};
 
 use crate::Failure;
 use crate::commands::{Display, Steps};
+use crate::style::{Style, Styles};
 
 use pixodrome_engine::{
     ActionKind, Analysis, Answer, ChoiceError, Desktop, Detection, Excluded, ExcludedReason,
@@ -23,17 +24,19 @@ pub enum Purpose {
 /// Shows the commands only if it is told how to display them.
 pub fn write_plan(
     output: &mut dyn Write,
+    styles: Styles,
     analysis: &Analysis,
     plan: &Plan,
     purpose: Purpose,
     commands: Option<&Display>,
 ) -> io::Result<()> {
-    writeln!(
-        output,
+    let heading = |text: &str| styles.paint(Style::Heading, text);
+    let title = format!(
         "Pixodrome plan for Fedora {} with {}",
         analysis.fedora,
         desktop(analysis.desktop)
-    )?;
+    );
+    writeln!(output, "{}", heading(&title))?;
     writeln!(
         output,
         "{}",
@@ -44,45 +47,54 @@ pub fn write_plan(
         }
     )?;
 
-    writeln!(output, "\nDetected on this machine:")?;
+    writeln!(output, "\n{}", heading("Detected on this machine:"))?;
     for found in Detection::ALL {
-        let answer = answer(analysis.detection(found));
+        let answer = match analysis.detection(found) {
+            found @ Answer::Undetermined => styles.paint(Style::Undetermined, answer(found)),
+            found => answer(found).into(),
+        };
         writeln!(output, "   {}: {answer}", detection(found))?;
     }
     for warning in &plan.warnings {
-        writeln!(output, "\nWarning: {}.", self::warning(warning))?;
+        let warning = format!("Warning: {}.", self::warning(warning));
+        let warning = styles.paint_label(Style::Warning, &warning);
+        writeln!(output, "\n{warning}")?;
     }
 
     let (to_apply, done): (Vec<_>, Vec<_>) =
         plan.retained.iter().partition(|retained| retained.to_run());
     if !done.is_empty() {
         let count = done.len();
-        writeln!(output, "\nAlready done, nothing to run ({count}):")?;
+        let title = format!("Already done, nothing to run ({count}):");
+        writeln!(output, "\n{}", heading(&title))?;
     }
     for retained in done {
-        Entry::retained("- ".into(), retained, commands).write(output)?;
+        Entry::retained("- ".into(), retained, commands).write(output, styles)?;
     }
 
     let count = to_apply.len();
-    writeln!(output, "\nWould be applied, in this order ({count}):")?;
+    let title = format!("Would be applied, in this order ({count}):");
+    writeln!(output, "\n{}", heading(&title))?;
     for (index, retained) in to_apply.into_iter().enumerate() {
-        Entry::retained(format!("{}.", index + 1), retained, commands).write(output)?;
+        Entry::retained(format!("{}.", index + 1), retained, commands).write(output, styles)?;
     }
 
-    writeln!(output, "\nWould not be applied ({}):", plan.excluded.len())?;
+    let title = format!("Would not be applied ({}):", plan.excluded.len());
+    writeln!(output, "\n{}", heading(&title))?;
     for excluded in &plan.excluded {
         // The commands to read before confirming are those that would run.
         let commands = commands.filter(|_| purpose == Purpose::Read);
-        Entry::excluded(excluded, commands).write(output)?;
+        Entry::excluded(excluded, commands).write(output, styles)?;
     }
 
     if !plan.leftovers.is_empty() {
         let count = plan.leftovers.len();
-        writeln!(output, "\nLeftovers, found or undetermined ({count}):")?;
+        let title = format!("Leftovers, found or undetermined ({count}):");
+        writeln!(output, "\n{}", heading(&title))?;
     }
     for planned in &plan.leftovers {
         let commands = commands.filter(|_| purpose == Purpose::Read || planned.to_run());
-        write_leftover(output, planned, commands)?;
+        write_leftover(output, styles, planned, commands)?;
     }
 
     if commands.is_none() {
@@ -128,9 +140,10 @@ impl<'a> Entry<'a> {
         }
     }
 
-    fn write(&self, output: &mut dyn Write) -> io::Result<()> {
+    fn write(&self, output: &mut dyn Write, styles: Styles) -> io::Result<()> {
         let modification = self.modification;
-        writeln!(output, "\n{} {}", self.bullet, modification.title)?;
+        let title = format!("{} {}", self.bullet, modification.title);
+        writeln!(output, "\n{}", styles.paint(Style::Entry, &title))?;
         writeln!(
             output,
             "   {}, {}",
@@ -143,7 +156,8 @@ impl<'a> Entry<'a> {
             writeln!(output, "   Also: {reason}")?;
         }
         if let Some(state) = self.state {
-            writeln!(output, "   State: {}", state_text(state))?;
+            let state = styles.paint(state_style(state), &state_text(state));
+            writeln!(output, "   State: {state}")?;
         }
         if !modification.requires.is_empty() {
             writeln!(output, "   After: {}", modification.requires.join(", "))?;
@@ -160,13 +174,12 @@ impl<'a> Entry<'a> {
             )?;
         }
         if let Some(notice) = &modification.notice {
-            writeln!(output, "   Warning: {notice}")?;
+            let warning = styles.paint(Style::Warning, "Warning");
+            writeln!(output, "   {warning}: {notice}")?;
         }
         if modification.guided {
-            writeln!(
-                output,
-                "   Guided step: this one will need an action from you"
-            )?;
+            let guided = styles.paint(Style::Action, "Guided step");
+            writeln!(output, "   {guided}: this one will need an action from you")?;
         }
         if let Some(display) = self.commands {
             Steps::from(modification).write(output, display)?;
@@ -177,10 +190,18 @@ impl<'a> Entry<'a> {
 
 fn write_leftover(
     output: &mut dyn Write,
+    styles: Styles,
     planned: &PlannedLeftover,
     commands: Option<&Display>,
 ) -> io::Result<()> {
     let PlannedLeftover { leftover, outcome } = planned;
+    let style = match outcome {
+        LeftoverOutcome::Replaced { .. }
+        | LeftoverOutcome::ReplacedIfPresent { .. }
+        | LeftoverOutcome::OwnAction { .. } => Some(Style::ToDo),
+        LeftoverOutcome::Uncertain { .. } => Some(Style::Undetermined),
+        LeftoverOutcome::LeftInPlace(_) => None,
+    };
     let (outcome, why) = match outcome {
         LeftoverOutcome::Replaced { by } => (
             format!("replaced by {by}"),
@@ -224,7 +245,9 @@ fn write_leftover(
             ("left in place".into(), left_in_place_reason(reason))
         }
     };
-    writeln!(output, "\n- {}", leftover.title)?;
+    let outcome = style.map_or(outcome.clone(), |style| styles.paint(style, &outcome));
+    let title = format!("- {}", leftover.title);
+    writeln!(output, "\n{}", styles.paint(Style::Entry, &title))?;
     writeln!(output, "   {}", leftover.id)?;
     writeln!(output, "   {}", leftover.explanation)?;
     writeln!(output, "   Outcome: {outcome}")?;
@@ -562,6 +585,14 @@ fn left_in_place_reason(reason: &LeftInPlaceReason) -> String {
             "this machine may use it, Pixodrome could not determine: {}",
             detection_names(detections)
         ),
+    }
+}
+
+fn state_style(state: &State) -> Style {
+    match state {
+        State::ToDo | State::UpdateAvailable => Style::ToDo,
+        State::Done => Style::Done,
+        State::Undetermined { .. } => Style::Undetermined,
     }
 }
 

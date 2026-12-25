@@ -36,6 +36,7 @@ impl Restarter for NoHelper {
 fn session(terminal: Option<Terminal>, input: &mut std::io::Empty) -> Session<'_> {
     Session {
         terminal,
+        errors_in_terminal: false,
         input,
         helper: &NoHelper,
         executor: &NoHelper,

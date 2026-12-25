@@ -11,7 +11,7 @@ use fake_computer::fake_machine::FakeMachine;
 use fake_computer::{Build, Control, Execution, FakeComputer};
 use pixodrome_application::background::{BUILD_FAILED, BUILDING};
 use pixodrome_application::session::Restart;
-use pixodrome_cli::{Exit, Session, run};
+use pixodrome_cli::{Exit, Session, Terminal, run};
 use pixodrome_engine::INSTALLED_CATALOGUE;
 
 const CATALOGUE: &str = r#"
@@ -117,6 +117,16 @@ fn computer() -> FakeComputer {
 /// The exit code, the standard output and the error output, with this answer to
 /// the question.
 fn apply(computer: &FakeComputer, options: &[&str], answer: &str) -> (Exit, String, String) {
+    apply_in(None, computer, options, answer)
+}
+
+/// The same in a terminal, if there is one.
+fn apply_in(
+    terminal: Option<Terminal>,
+    computer: &FakeComputer,
+    options: &[&str],
+    answer: &str,
+) -> (Exit, String, String) {
     let arguments: Vec<_> = ["apply"]
         .iter()
         .chain(options)
@@ -125,7 +135,8 @@ fn apply(computer: &FakeComputer, options: &[&str], answer: &str) -> (Exit, Stri
     let (mut output, mut errors) = (Vec::new(), Vec::new());
     let earlier = computer.copies();
     let session = Session {
-        terminal: None,
+        errors_in_terminal: terminal.is_some(),
+        terminal,
         input: &mut answer.as_bytes(),
         helper: computer,
         executor: computer,
@@ -444,6 +455,7 @@ fn goes_on_when_nobody_reads_the_output_any_more() {
     let computer = computer().when_run("remove old-tool", Execution::fails(1));
     let session = Session {
         terminal: None,
+        errors_in_terminal: false,
         input: &mut io::empty(),
         helper: &computer,
         executor: &computer,
@@ -698,6 +710,7 @@ fn plan(computer: &FakeComputer, options: &[&str]) -> String {
     let arguments: Vec<_> = arguments.iter().map(|a| a.to_string()).collect();
     let session = Session {
         terminal: None,
+        errors_in_terminal: false,
         input: &mut io::empty(),
         helper: computer,
         executor: computer,
@@ -793,7 +806,7 @@ fn a_refused_restart_is_recalled_until_it_happens() {
             let (_, end) = output.split_once("\nNothing to apply.\n").unwrap();
             assert_eq!(
                 end,
-                "\nA restart is still expected, for: kernel, signature, settings.\n\n\
+                "\nRestart expected: it is still needed for kernel, signature, settings.\n\n\
                  Save your work before restarting.\nRestart now? [y/N] \nRestarting.\n"
             );
             assert_eq!(computer.restarts(), [Restart::Normal]);
@@ -806,7 +819,7 @@ fn a_refused_restart_is_recalled_until_it_happens() {
         assert!(!plan(&computer, &[]).contains(EXPECTED));
         let (_, output, _) = apply(&computer, &kernel, "n\n");
         // It is not an earlier one yet.
-        assert!(!output.contains("still expected"), "{output}");
+        assert!(!output.contains("Restart expected"), "{output}");
 
         // Whatever is chosen now, and without root.
         for options in [&[][..], &["--add", "signature"]] {
@@ -828,20 +841,21 @@ fn a_later_application_adds_to_the_expected_restart() {
     apply(&computer, &["--yes"], "n\n");
     // Fonts need no restart, but it is proposed again.
     let (_, output, _) = apply(&computer, &["--add", "fonts", "--yes"], "n\n");
-    assert!(report(&output).contains("still expected, for: settings."));
+    assert!(report(&output).contains("Restart expected: it is still needed for settings."));
     assert!(output.contains("Restart now? [y/N]"));
 
     let (_, output, _) = apply(&computer, &["--add", "signature", "--yes"], "n\n");
-    let all = "still expected, for: settings, kernel, signature.";
-    assert!(report(&output).contains(all), "{output}");
-    assert!(plan(&computer, &[]).contains(all));
+    let all = "settings, kernel, signature.";
+    let recalled = format!("Restart expected: it is still needed for {all}");
+    assert!(report(&output).contains(&recalled), "{output}");
+    assert!(plan(&computer, &[]).contains(&format!("{EXPECTED}, for: {all}")));
 }
 
 #[test]
 fn a_recalled_restart_is_not_proposed_before_it_is_safe() {
     let again = |computer: &FakeComputer, options: &[&str]| {
         let (_, output, _) = apply(computer, options, "y\n");
-        assert!(output.contains("A restart is still expected"), "{output}");
+        assert!(output.contains("Restart expected: "), "{output}");
         assert!(!output.contains("Restart now"), "{output}");
         assert_eq!(computer.restarts(), []);
         output
@@ -1349,7 +1363,7 @@ fn a_recalled_restart_keeps_the_instructions_of_the_blue_screen() {
     let (_, output, _) = apply(&computer, &["--yes"], "y\ny\n");
     let (_, end) = output.split_once("Nothing to apply.").unwrap();
     for shown in [
-        "will ask for the code that Pixodrome gave you",
+        "will ask for the code that Pixodrome gave you: ",
         "1. Choose \"Enroll MOK\"",
         "Go down to \"Delete MOK\"",
         "choose \"Continue boot\" on that screen",
@@ -1382,4 +1396,203 @@ fn a_recalled_restart_keeps_the_instructions_of_the_blue_screen() {
         output.contains("with the options that you used then"),
         "{output}"
     );
+}
+
+/// The text without the codes of the styles. Those of the commands themselves
+/// were removed before.
+fn unstyled(text: &str) -> String {
+    let mut parts = text.split("\u{1b}[");
+    let first = parts.next().unwrap().to_owned();
+    parts.fold(first, |text, part| text + part.split_once('m').unwrap().1)
+}
+
+/// What a terminal shows of this application, on the standard output then on the
+/// error output. Checks that the same one elsewhere, or with `NO_COLOR`, gives
+/// the same text without any code, and that no log has any.
+fn styled(computer: impl Fn() -> FakeComputer, options: &[&str], answer: &str) -> (String, String) {
+    let shown = |columns: Option<usize>, no_color| {
+        let mut computer = computer();
+        computer.machine = std::mem::take(&mut computer.machine).env("NO_COLOR", no_color);
+        let terminal = columns.map(|columns| Terminal { columns });
+        let (_, output, errors) = apply_in(terminal, &computer, options, answer);
+        for log in [computer.root_logs(), computer.copies()].concat() {
+            assert!(!log.contains("u001b[0m"), "{log}");
+            assert!(!log.contains('\u{1b}'), "{log}");
+        }
+        // Each application has its own code.
+        let code = computer.mok_codes().into_iter().flatten().next();
+        let hidden = |text: String| match &code {
+            Some(code) => text.replace(code, "CODE"),
+            None => text,
+        };
+        (hidden(output), hidden(errors))
+    };
+    let (output, errors) = shown(Some(10_000), None);
+    let plain = shown(None, None);
+    for text in [&plain.0, &plain.1] {
+        assert!(!text.contains('\u{1b}'), "{text}");
+    }
+    assert_eq!((unstyled(&output), unstyled(&errors)), plain);
+    assert_eq!(shown(Some(10_000), Some("1")), plain);
+    (output, errors)
+}
+
+fn assert_shows(output: &str, expected: &[&str]) {
+    for expected in expected {
+        assert!(output.contains(expected), "{expected:?} in {output}");
+    }
+}
+
+#[test]
+fn tells_the_progress_and_the_results_apart_at_a_glance() {
+    let failing = || {
+        let removal = Execution::succeeds().transaction(&["E old-tool 1-1", "E game 1-1"]);
+        computer()
+            .checking_updates(100)
+            .without_logind()
+            .when_run(
+                "install driver",
+                Execution::fails(1).printing("no: package"),
+            )
+            .when_run("remove old-tool", removal)
+    };
+    let (output, _) = styled(failing, &["--add", "driver-tool"], "y\n");
+    assert_shows(
+        &output,
+        &[
+            "\u{1b}[33mWarning\u{1b}[0m: system updates are waiting",
+            "\n\u{1b}[1mApply 4 changes to this machine? [y/N]\u{1b}[0m ",
+            "\u{1b}[33mWarning\u{1b}[0m: the system did not let",
+            "\n\u{1b}[1m[1/4] Graphics Driver\u{1b}[0m (3 left after it)\n",
+            "   Result: \u{1b}[31mfailed\u{1b}[0m: one of its commands",
+            "   Result: \u{1b}[32mapplied\u{1b}[0m\n",
+            "   \u{1b}[33m- remove\u{1b}[0m old-tool.x86_64 1-1\n",
+            "   \u{1b}[31m- remove\u{1b}[0m game.x86_64 1-1 \u{1b}[31m(NOT EXPECTED)\u{1b}[0m\n",
+            "   \u{1b}[31m! blocked, nothing of it is done\u{1b}[0m: game\n",
+            "\n\u{1b}[1;4mReport:\u{1b}[0m\n",
+            "- \u{1b}[1mDriver Tool\u{1b}[0m (driver-tool): \u{1b}[33mskipped, because this failed\u{1b}[0m: Graphics",
+            "\n\u{1b}[33mNot everything is applied.\u{1b}[0m Run",
+        ],
+    );
+
+    let stopped =
+        || computer().when_run("install driver", Execution::succeeds().stopped_meanwhile());
+    let (output, _) = styled(stopped, &["--yes"], "");
+    assert_shows(
+        &output,
+        &[
+            "\n\u{1b}[33mStopping\u{1b}[0m: Graphics Driver is being finished",
+            "(fonts): \u{1b}[36mnot started\u{1b}[0m\n",
+        ],
+    );
+
+    let (_, errors) = styled(|| computer().already_applying(), &["--yes"], "");
+    assert_shows(
+        &errors,
+        &["\u{1b}[31mThe administrator program refused this list\u{1b}[0m: "],
+    );
+    let (_, errors) = styled(|| computer().not_authorised(126), &["--yes"], "");
+    assert_shows(&errors, &["\u{1b}[33mYou did not give the password."]);
+}
+
+#[test]
+fn tells_the_steps_to_follow_apart_at_a_glance() {
+    let mok = || with_mok_screen(true, "[key 1]");
+    let (output, _) = styled(mok, &["--yes"], "y\ny\n");
+    assert_shows(
+        &output,
+        &[
+            "   \u{1b}[7mWrite down this code, or take a photo of it\u{1b}[0m: \u{1b}[1mCODE\u{1b}[0m\n",
+            "\n\u{1b}[7mAt the next start, a blue screen in English will ask for this code\u{1b}[0m:\n\n    \u{1b}[1mCODE\u{1b}[0m\n",
+            "\n  \u{1b}[7m1.\u{1b}[0m Choose \"Enroll MOK\"",
+            "\n  \u{1b}[7m3.\u{1b}[0m Only then",
+            "\n\u{1b}[1mHave you written down or photographed this code? [y/N]\u{1b}[0m ",
+            "\n\u{1b}[1mRestart now? [y/N]\u{1b}[0m ",
+        ],
+    );
+    styled(mok, &["--yes"], "n\n");
+    let failed = || {
+        mok()
+            .when_run("request key", Execution::fails(1))
+            .when_run("install driver", Execution::fails(1))
+    };
+    let (output, _) = styled(failed, &["--yes"], "");
+    assert_shows(
+        &output,
+        &["\n\u{1b}[7mBefore restarting, run this command again"],
+    );
+
+    let session = ["--refuse", "mok", "--yes"];
+    let (output, _) = styled(effects, &session, "");
+    assert_shows(
+        &output,
+        &["\n\u{1b}[7mLog out, then in again, to use\u{1b}[0m: groups.\n"],
+    );
+    let building = || effects().building_a_driver(Build::NeverEnds);
+    let (output, _) = styled(building, &["--yes"], "");
+    assert_shows(&output, &["\n\u{1b}[33mDo not restart yet\u{1b}[0m: "]);
+    let (output, _) = styled(|| effects().refusing_to_restart(), &["--yes"], "y\n");
+    assert_shows(
+        &output,
+        &["\u{1b}[31mThe computer did not restart\u{1b}[0m (inhibited)."],
+    );
+
+    let set_aside = || with_firmware(|m| m.secure_boot(true, None), 0);
+    let (output, _) = styled(set_aside, &["--yes"], "");
+    assert_shows(
+        &output,
+        &[
+            "\n\u{1b}[32mNothing to apply.\u{1b}[0m\n",
+            "\n\u{1b}[7mRemaining step\u{1b}[0m: key is set aside",
+        ],
+    );
+}
+
+#[test]
+fn the_recall_of_a_restart_stands_out() {
+    let after = |computer: FakeComputer, options: &[&str]| {
+        apply(&computer, options, "");
+        computer
+    };
+    let unsigned = || {
+        let computer = with_kernel().when_run("sign kernel", Execution::fails(1));
+        after(computer, &["--add", "signature", "--yes"])
+    };
+    let (output, _) = styled(unsigned, &["--yes"], "");
+    assert_shows(
+        &output,
+        &[
+            "\n\u{1b}[33mWarning\u{1b}[0m: a restart is still expected, for: kernel, settings. ",
+            "\n\u{1b}[7mRestart expected\u{1b}[0m: it is still needed for kernel, settings.\n",
+            "\n\u{1b}[33mBetter not restart yet\u{1b}[0m: signature did not succeed",
+        ],
+    );
+    let requested = || after(with_mok_screen(false, ""), &["--yes"]);
+    let (output, _) = styled(requested, &["--yes"], "");
+    assert_shows(
+        &output,
+        &[
+            "\n\u{1b}[7mAt the next start, a blue screen in English will ask for the code that \
+             Pixodrome gave you\u{1b}[0m: ",
+            "\n\u{1b}[1mDo you still have this code? [y/N]\u{1b}[0m ",
+        ],
+    );
+    let uncertain = || {
+        let mut computer = with_mok_screen(false, "");
+        let expected = r#"{"modifications":["driver"],
+            "mok_screen":{"requests":["enroll"],"code_is_certain":false}}"#;
+        computer.machine = std::mem::take(&mut computer.machine)
+            .file("/run/pixodrome-restart.json", expected)
+            .command("check driver", 0, "");
+        computer
+    };
+    let (output, _) = styled(uncertain, &["--yes"], "");
+    let again = "\n\u{1b}[7mBefore restarting\u{1b}[0m: run this command again with the options";
+    assert_shows(&output, &[again]);
+    assert!(!output.contains("Do you still have"), "{output}");
+
+    let forgetful = || with_kernel().forgetting_restarts();
+    let (output, _) = styled(forgetful, &["--yes"], "");
+    let lost = "\u{1b}[33mPixodrome cannot remember that a restart is expected\u{1b}[0m: ";
+    assert_shows(&output, &[lost]);
 }

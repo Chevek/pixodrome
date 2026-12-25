@@ -599,9 +599,11 @@ END
         refute test -e /injected"
 
     try_transactions
+    # Everything there is optional. The package has just put the real catalogue back.
+    podman cp "$work/transactions.toml" "$container:/usr/share/pixodrome/modifications.toml"
     apply 0 --yes
     shown "Nothing to apply."
-    shown "A restart is still expected, for: request."
+    shown "Restart expected: it is still needed for request."
     shown "Restart now? [y/N]"
     ok "the restart is proposed again when nothing is left to apply"
 
