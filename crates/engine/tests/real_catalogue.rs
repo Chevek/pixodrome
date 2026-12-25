@@ -3119,6 +3119,7 @@ fn respects_every_rule_on_many_machines() {
     // Apart, so that the machines and the choices stay the same.
     let mut tampering = Random(0x4845_4c50_4552);
     let others: Vec<_> = raw.iter().chain(&raw_leftovers).collect();
+    let mut precautions_seen = BTreeMap::new();
     let mut tampered = BTreeMap::new();
 
     for number in 0..MACHINES {
@@ -3190,6 +3191,33 @@ fn respects_every_rule_on_many_machines() {
                 let run = |script: &str, limit| simulated.machine.run(script, limit);
                 objections(&list, &catalogue, &analysis, &run)
             };
+            // So does it accept what comes before Secure Boot, where the user is asked.
+            let is = |detection| analysis.detection(detection);
+            let is_off = is(Detection::Uefi) == Answer::Yes
+                && is(Detection::SecureBoot) == Answer::No
+                && is(Detection::SetupMode) == Answer::No;
+            if is_off && let Ok(first) = precautions(&catalogue, &analysis, &choices, &plan) {
+                let ids = first.plan.ids_to_run();
+                let list: Vec<_> = ids.iter().map(|id| id.to_string()).collect();
+                assert_eq!(review(&list), [], "{list:?}\n{}", case());
+                let part = plan.secure_boot.as_ref().unwrap().on.iter();
+                let mut effects = part;
+                let refused = effects.any(|effect| {
+                    matches!(effect, SecureBootEffect::UnsignedKernelsRefused { .. })
+                });
+                let fedora = "kernel-fedora-default";
+                let state = |id: &str| {
+                    let excluded = plan.excluded.iter().find(|e| e.modification.id == id);
+                    let retained = plan.retained.iter().find(|r| r.modification.id == id);
+                    let state = excluded.and_then(|e| e.state.clone());
+                    state.or(retained.map(|r| r.state.clone()))
+                };
+                if refused && !ids.contains(&fedora) {
+                    assert_eq!(state(fedora), Some(State::Done), "{}", case());
+                }
+                let key = if ids.is_empty() { "ready" } else { "first" };
+                *precautions_seen.entry(key).or_insert(0) += 1;
+            }
             let mut list: Vec<_> = plan.ids_to_run().iter().map(|id| id.to_string()).collect();
             assert_eq!(review(&list), [], "{list:?}\n{}", case());
             tamper(&mut tampering, &mut list, &others);
@@ -3385,6 +3413,7 @@ fn respects_every_rule_on_many_machines() {
     }
     assert!(plans > MACHINES * CHOICES / 2, "only {plans} plans");
     // Every objection and lists still right.
+    assert_eq!(precautions_seen.len(), 2, "{precautions_seen:?}");
     assert_eq!(tampered.len(), 14, "{tampered:?}");
     assert_eq!(errors.len(), 4, "{errors:?}");
 }
