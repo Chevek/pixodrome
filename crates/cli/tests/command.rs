@@ -33,6 +33,7 @@ guided = true
 title = "Personal Key"
 notice = "Have your recovery keys at hand."
 windows = "Driver signature enforcement"
+summary = ""
 commands = '''
 dnf install -y sbctl
 sbctl create-keys
@@ -45,6 +46,7 @@ desktops = ["gnome"]
 requires = ["key"]
 title = "Phone Integration"
 windows = "Phone Link"
+summary = ""
 commands = '''
 dnf install -y gsconnect
 '''
@@ -61,6 +63,7 @@ requires_if_secure_boot = ["key"]
 title = "Snapshots"
 notice = "Needs free space."
 windows = "System Restore"
+summary = ""
 commands = '''
 dnf install -y btrfs-assistant
 '''
@@ -177,7 +180,7 @@ fn separates_the_commands_of_root_from_those_of_the_session() {
 fn shows_what_is_already_done_without_commands_to_run() {
     let modification = |id: &str, fields: &str| {
         format!(
-            "[[modification]]\nid = \"{id}\"\ntitle = \"The {id}\"\nwindows = \"None\"\ncommands = \"install {id}\"\ncheck = \"check {id}\"\n{fields}\n"
+            "[[modification]]\nid = \"{id}\"\ntitle = \"The {id}\"\nwindows = \"None\"\nsummary = \"\"\ncommands = \"install {id}\"\ncheck = \"check {id}\"\n{fields}\n"
         )
     };
     let auto = "mode = \"auto\"";
@@ -306,6 +309,7 @@ id = "update"
 mode = "essential"
 title = "Updates"
 windows = "Windows Update"
+summary = ""
 commands = ""
 
 [[modification]]
@@ -315,6 +319,7 @@ default = false
 conflicts = ["entry"]
 title = "Driver"
 windows = "Driver"
+summary = ""
 commands = ""
 
 [[modification]]
@@ -324,6 +329,7 @@ default = false
 requires = ["driver"]
 title = "Compute"
 windows = "CUDA"
+summary = ""
 commands = ""
 
 [[modification]]
@@ -332,6 +338,7 @@ mode = "auto"
 conflicts = ["driver"]
 title = "Boot Entry"
 windows = "Boot menu"
+summary = ""
 commands = ""
 
 [[modification]]
@@ -339,6 +346,7 @@ id = "fonts"
 mode = "auto"
 title = "Fonts"
 windows = "Fonts"
+summary = ""
 commands = ""
 "#;
 
@@ -367,7 +375,7 @@ fn follows_the_choices_and_explains_their_consequences() {
 fn explains_exclusive_choices_and_what_cannot_be_undone() {
     let modification = |id: &str, fields: &str| {
         format!(
-            "[[modification]]\nid = \"{id}\"\ntitle = \"\"\nwindows = \"\"\ncommands = \"\"\n{fields}\n"
+            "[[modification]]\nid = \"{id}\"\ntitle = \"\"\nwindows = \"\"\nsummary = \"\"\ncommands = \"\"\n{fields}\n"
         )
     };
     let member = "mode = \"optional\"\ndefault = false\nchoice = \"driver\"";
@@ -418,7 +426,7 @@ fn explains_exclusive_choices_and_what_cannot_be_undone() {
 fn explains_every_reason_and_an_applied_member_that_stays() {
     let modification = |id: &str, fields: &str| {
         format!(
-            "[[modification]]\nid = \"{id}\"\ntitle = \"\"\nwindows = \"\"\ncommands = \"install {id}\"\n{fields}\n"
+            "[[modification]]\nid = \"{id}\"\ntitle = \"\"\nwindows = \"\"\nsummary = \"\"\ncommands = \"install {id}\"\n{fields}\n"
         )
     };
     let optional = "mode = \"optional\"\ndefault = false";
@@ -859,6 +867,7 @@ mode = "auto"
 title = ""
 windows = ""
 check = "test -e entry"
+summary = ""
 commands = ""
 
 [[leftover]]
@@ -965,6 +974,7 @@ title = "Old Headers"
 explanation = "Headers of an older version."
 check = "rpm -q old-headers"
 action = "replace"
+summary = ""
 commands = "dnf swap -y old-headers headers"
 
 [[leftover]]
@@ -974,6 +984,7 @@ explanation = "A driver for Intel cards."
 check = "rpm -q intel-driver"
 action = "remove"
 when_none = ["gpu-intel"]
+summary = ""
 commands = """
 rpm -e intel-driver
 rpm -e intel-tools"""
@@ -1045,6 +1056,7 @@ mode = "auto"
 title = "Codecs"
 windows = "Codecs"
 check = "check codecs"
+summary = ""
 commands = "install codecs"
 
 [[leftover]]
