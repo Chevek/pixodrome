@@ -457,6 +457,32 @@ fn an_enrolled_personal_key_does_not_ask_for_the_setup_mode_again() {
     assert_eq!(plan.warnings, []);
 }
 
+/// The signatures of the kernels are valid, but for the old key: the firmware lost it,
+/// or its files are gone, and the plan creates another one.
+#[test]
+fn a_new_personal_key_signs_the_kernels_again() {
+    let catalogue = catalogue();
+    let signing = "kernel-cachyos-signing";
+    let signed = || {
+        machine(RADEON_RX_7900, V3_FLAGS, false)
+            .setup_mode(None)
+            .command("rpm -q kernel-cachyos-lto", 0, "")
+            .command(&check_of(&catalogue, signing), 0, "")
+    };
+    let to_run = |machine: FakeMachine| -> Vec<String> {
+        let plan = plan_with(&catalogue, &machine, &[], &[]);
+        let ids = plan.ids_to_run().into_iter();
+        let ids = ids.filter(|id| ["secure-boot-key", signing].contains(id));
+        ids.map(str::to_owned).collect()
+    };
+    assert_eq!(to_run(signed()), ["secure-boot-key", signing]);
+    // The same if nothing tells whether the key is there: its commands run.
+    let key = check_of(&catalogue, "secure-boot-key");
+    let unknown = signed().failing_command(&key, ErrorKind::TimedOut);
+    assert_eq!(to_run(unknown), ["secure-boot-key", signing]);
+    assert_eq!(to_run(signed().command(&key, 0, "")), [""; 0]);
+}
+
 /// After the restart, on a firmware that does not turn Secure Boot back on.
 #[test]
 fn an_enrolled_personal_key_without_secure_boot_is_an_information() {
@@ -473,10 +499,9 @@ fn an_enrolled_personal_key_without_secure_boot_is_an_information() {
     };
     let amd = || enrolled(RADEON_RX_7900, false).command("rpm -q kernel-cachyos-lto", 0, "");
     let signing = "kernel-cachyos-signing";
-    let check = catalogue.modifications.iter().find(|m| m.id == signing);
-    let check = check.unwrap().check.as_deref().unwrap().trim();
+    let check = check_of(&catalogue, signing);
 
-    let ready = amd().command(check, 0, "");
+    let ready = amd().command(&check, 0, "");
     let plan = plan_with(&catalogue, &ready, &[], &[]);
     assert_eq!(plan.warnings, [still_off(&[])]);
 
@@ -1818,6 +1843,15 @@ fn simulate(random: &mut Random, catalogue: &[Entry], leftovers: &[Entry]) -> Si
             4 => machine.command(check.trim(), 12, ""),
             _ => machine.command(check.trim(), 1, ""),
         };
+    }
+    // What a key signed is to sign again if this key is to enrol.
+    for key in catalogue.iter().filter(|e| e.flag("needs_setup_mode")) {
+        if !done.contains(&key.id) {
+            let signed = catalogue
+                .iter()
+                .filter(|e| e.list("requires").contains(&&*key.id));
+            signed.for_each(|entry| drop(done.remove(&entry.id)));
+        }
     }
     let mut shown_leftovers = Vec::new();
     let mut leftover_conflicts = Vec::new();

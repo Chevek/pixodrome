@@ -114,6 +114,27 @@ impl States {
             reason: UndeterminedReason::NotChecked,
         })
     }
+
+    /// A check compares signatures with the last known certificate. If its key is to
+    /// enrol, it may be created again, and all that it signs is to sign again.
+    fn forget_what_an_absent_key_signed(&mut self, catalogue: &Catalogue) {
+        for key in catalogue
+            .modifications
+            .iter()
+            .filter(|m| m.needs_setup_mode)
+        {
+            if self.get(&key.id) == State::Done {
+                continue;
+            }
+            for signed in &catalogue.modifications {
+                if signed.requires.contains(&key.id)
+                    && let Some(state) = self.0.get_mut(&signed.id)
+                {
+                    *state = State::ToDo;
+                }
+            }
+        }
+    }
 }
 
 /// Runs a check script within this limit, with the rights that suit it.
@@ -217,7 +238,9 @@ pub(crate) fn check_states(
             .flat_map(|worker| worker.join().unwrap_or_else(|panic| resume_unwind(panic)))
             .collect()
     });
-    States(states)
+    let mut states = States(states);
+    states.forget_what_an_absent_key_signed(catalogue);
+    states
 }
 
 fn run(machine: &dyn Machine, check: &Check) -> State {
