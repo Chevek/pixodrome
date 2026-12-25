@@ -175,6 +175,9 @@ fn violation(violation: &Violation) -> Value {
         Rule::OneSidedConflict { id } => json!({ "code": "one-sided-conflict", "id": id }),
         Rule::MissingDefault => json!({ "code": "missing-default" }),
         Rule::MisplacedDefault => json!({ "code": "misplaced-default" }),
+        Rule::CheckPendingWithoutRestart => {
+            json!({ "code": "check-pending-without-restart" })
+        }
         Rule::DefaultWhenWithoutChoice => json!({ "code": "default-when-without-choice" }),
         Rule::SeveralOutcomes { fields } => {
             json!({ "code": "several-outcomes", "fields": fields })
@@ -266,6 +269,7 @@ fn modification(modification: &Modification, reason: Value, state: Value, to_run
         summary,
         commands,
         user_commands,
+        takes_effect,
         // What the engine alone needs: the reason and the state tell the result.
         default: _,
         default_when: _,
@@ -280,6 +284,7 @@ fn modification(modification: &Modification, reason: Value, state: Value, to_run
         check: _,
         check_needs_root: _,
         check_reports_updates: _,
+        check_pending: _,
     } = modification;
     json!({
         "id": id,
@@ -299,6 +304,7 @@ fn modification(modification: &Modification, reason: Value, state: Value, to_run
         "summary": summary,
         "commands": commands,
         "user_commands": user_commands,
+        "takes_effect": takes_effect,
         "reason": reason,
         "state": state,
         "to_run": to_run,

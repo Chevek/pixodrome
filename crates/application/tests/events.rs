@@ -6,7 +6,7 @@ mod fake_computer;
 use std::io::ErrorKind;
 
 use fake_computer::fake_machine::FakeMachine;
-use fake_computer::{Execution, FakeComputer};
+use fake_computer::{Build, Execution, FakeComputer};
 use pixodrome_application::helper;
 use pixodrome_engine::INSTALLED_CATALOGUE;
 use serde_json::{Value, json};
@@ -77,6 +77,28 @@ title = "Update"
 windows = "Windows Update"
 summary = "Updates the system."
 commands = "dnf upgrade -y"
+
+[[modification]]
+id = "mok"
+mode = "auto"
+title = "Key"
+windows = "Driver signature enforcement"
+summary = "Asks to trust a key."
+check = "mokutil enrolled"
+check_needs_root = true
+takes_effect = "restart"
+check_pending = "mokutil requested"
+commands = "mokutil --import"
+
+[[modification]]
+id = "removal"
+mode = "auto"
+title = "Key Removal"
+windows = "Driver signature enforcement"
+summary = "Asks to forget a key."
+takes_effect = "restart"
+check_pending = "mokutil deletion"
+commands = "mokutil --delete"
 
 [[leftover]]
 id = "old-tool"
@@ -243,10 +265,11 @@ fn a_check_without_an_answer_confirms_nothing() {
 
 #[test]
 fn only_the_checks_that_need_root_run_as_root() {
-    let computer = computer().checked_as_root("test -f /boot/entry").when_run(
+    let mut computer = computer().checked_as_root("test -f /boot/entry").when_run(
         "touch /boot/entry",
         Execution::succeeds().changing("test -f /boot/entry", 0),
     );
+    computer.machine = std::mem::take(&mut computer.machine).command("test -f /boot/entry", 1, "");
     let events = events(&computer, &["entry"]);
     assert_eq!(outcomes(&events), [json!({ "code": "applied" })]);
 }
@@ -321,5 +344,83 @@ fn takes_the_user_from_pkexec_only() {
                 "reasons": [{ "code": "no-session-user" }],
             })]
         );
+    }
+}
+
+#[test]
+fn what_only_root_knows_to_be_done_does_not_run_again() {
+    let entry = |code| {
+        let mut computer = computer()
+            .checked_as_root("test -f /boot/entry")
+            .when_run("touch /boot/entry", Execution::fails(1));
+        computer.machine =
+            std::mem::take(&mut computer.machine).command("test -f /boot/entry", code, "");
+        let outcomes = outcomes(&events(&computer, &["entry"]));
+        (outcomes[0]["code"].clone(), computer.executed().len())
+    };
+    assert_eq!(entry(0), (json!("already-done"), 0));
+    assert_eq!(entry(1), (json!("failed"), 1));
+    // No answer is not a yes.
+    assert_eq!(entry(126), (json!("failed"), 1));
+}
+
+#[test]
+fn what_only_the_restart_can_confirm_is_not_a_failure_nor_applied() {
+    // The exit codes of both checks after the commands.
+    let key = |enrolled, requested| {
+        let mut computer = computer().when_run(
+            "mokutil --import",
+            Execution::succeeds()
+                .changing("mokutil enrolled", enrolled)
+                .changing("mokutil requested", requested),
+        );
+        computer.machine = std::mem::take(&mut computer.machine).command("mokutil enrolled", 1, "");
+        outcomes(&events(
+            &computer
+                .checked_as_root("mokutil enrolled")
+                .checked_as_root("mokutil requested"),
+            &["mok"],
+        ))
+        .remove(0)
+    };
+    let still_to_do =
+        json!({ "code": "failed", "reason": { "code": "still-to-do" }, "messages": [] });
+    let no_answer = json!({ "code": "unconfirmed", "reason": { "code": "check-not-run" } });
+    assert_eq!(key(1, 0), json!({ "code": "awaiting-restart" }));
+    assert_eq!(key(0, 1), json!({ "code": "applied" }));
+    // mokutil succeeds even when it records nothing.
+    assert_eq!(key(1, 1), still_to_do);
+    assert_eq!(key(1, 126), no_answer);
+
+    // Without any other check.
+    let removal = |requested| {
+        let computer = computer().when_run(
+            "mokutil --delete",
+            Execution::succeeds().changing("mokutil deletion", requested),
+        );
+        outcomes(&events(&computer, &["removal"])).remove(0)
+    };
+    assert_eq!(removal(0), json!({ "code": "awaiting-restart" }));
+    assert_eq!(removal(1), still_to_do);
+    assert_eq!(removal(126), no_answer);
+}
+
+#[test]
+fn the_report_waits_for_the_driver_built_in_the_background() {
+    for (build, found) in [
+        (Build::Succeeds, Value::Null),
+        (Build::Fails, json!("failed")),
+        (Build::NeverEnds, json!("unfinished")),
+    ] {
+        let computer = computer()
+            .when_run("dnf upgrade -y", Execution::succeeds())
+            .building_a_driver(build);
+        let events = events(&computer, &["update"]);
+        let [.., finished, waiting, report] = &events[..] else {
+            panic!("{events:?}");
+        };
+        assert_eq!(finished["event"], "step-finished");
+        assert_eq!(*waiting, json!({ "event": "waiting-for-build" }));
+        assert_eq!(report["driver_build"], found);
     }
 }

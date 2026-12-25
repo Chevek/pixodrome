@@ -168,6 +168,20 @@ pub struct Modification {
     pub commands: String,
     /// Run in the session of the user, without root.
     pub user_commands: Option<String>,
+    /// When its effect starts. Absent: at once.
+    pub takes_effect: Option<TakesEffect>,
+    /// Succeeds if what the commands asked for is recorded and only waits for the
+    /// restart, which `check` cannot confirm before. Same rights as `check`.
+    pub check_pending: Option<String>,
+}
+
+/// What an applied modification waits for before it has an effect.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum TakesEffect {
+    Restart,
+    /// The user logs out, then in again. A restart does it too.
+    NewSession,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
@@ -263,6 +277,8 @@ pub enum Rule {
     /// Only an optional modification can be selected at first.
     MisplacedDefault,
     DefaultWhenWithoutChoice,
+    /// Only what takes effect at the restart can wait for it.
+    CheckPendingWithoutRestart,
     /// Each of these fields of a leftover decides what becomes of it.
     SeveralOutcomes {
         fields: Vec<String>,
@@ -351,6 +367,12 @@ impl fmt::Display for Rule {
             Self::DefaultWhenWithoutChoice => {
                 write!(f, "`default_when` is only for a `choice` group")
             }
+            Self::CheckPendingWithoutRestart => {
+                write!(
+                    f,
+                    "`check_pending` is only for `takes_effect = \"restart\"`"
+                )
+            }
             Self::SeveralOutcomes { fields } => write!(
                 f,
                 "only one of these fields is possible: `{}`",
@@ -434,6 +456,10 @@ fn read_modification(index: usize, table: Table, violations: &mut Vec<Violation>
     if fields.table.contains_key("default_when") && !fields.table.contains_key("choice") {
         fields.refuse(Rule::DefaultWhenWithoutChoice);
     }
+    let takes_effect = fields.optional("takes_effect");
+    if fields.table.contains_key("check_pending") && takes_effect != Some(TakesEffect::Restart) {
+        fields.refuse(Rule::CheckPendingWithoutRestart);
+    }
     let modification = Modification {
         id: name,
         mode: mode.unwrap_or(Mode::Auto),
@@ -465,6 +491,8 @@ fn read_modification(index: usize, table: Table, violations: &mut Vec<Violation>
         summary: fields.required("summary").unwrap_or_default(),
         commands: fields.required("commands").unwrap_or_default(),
         user_commands: fields.optional("user_commands"),
+        takes_effect,
+        check_pending: fields.optional("check_pending"),
     };
     fields.finish();
     modification

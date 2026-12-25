@@ -321,7 +321,7 @@ fn quoted_or(found: &Option<String>, unknown: &str) -> String {
     }
 }
 
-fn warning(warning: &Warning) -> String {
+pub fn warning(warning: &Warning) -> String {
     const NO_UNDO: &str = "Pixodrome cannot undo a modification yet: it stays on the system";
     match warning {
         Warning::SetupModeNeeded { key, dependents } => {

@@ -103,6 +103,14 @@ Vérifié le 25/12/2026 dans des conteneurs Fedora 44 et 45 (`tests/containers/a
 - si `/var/log/pixodrome` est un lien symbolique, la liste est refusée ;
 - le retrait du RPM supprime les journaux, pas les copies de l'utilisateur.
 
+Ajouté le même jour, sur les deux versions :
+
+- la recherche des mises à jour système répond pour un utilisateur ordinaire (`dnf -q -y check-upgrade`) ;
+- une demande que seul le redémarrage applique est annoncée comme telle, et un processus `akmods` factice resté en arrière-plan finit avant le bilan ;
+- le redémarrage n'est demandé à `systemctl`, remplacé par un faux, qu'après une réponse.
+
+L'attente de la compilation est aussi essayée le même jour avec un vrai systemd en conteneur (44 et 45) et un faux service `akmods@` : elle voit la tâche dès sa mise en file, attend sa fin et reconnaît un échec. `akmods` 0.6.2 lance ce service sans attendre à chaque nouveau noyau. Non essayé : une vraie compilation, un vrai redémarrage.
+
 `setpriv` vient du paquet `util-linux`, absent des images de base : le RPM l'exige.
 
 Un disque plein pour les journaux est simulé seulement.

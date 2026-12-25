@@ -31,12 +31,13 @@ fail() {
 inside() { podman exec "$container" bash -euo pipefail -c "$1" >> "$work/log" 2>&1; }
 expect() { if inside "$2"; then ok "$1"; else fail "not true: $1"; fi; }
 
-# Runs apply in the session of alice, and expects this exit code.
+# Runs apply in the session of alice, who answers $answer, and expects this exit code.
+answer=""
 apply() {
     local expected="$1" code=0
     shift
-    podman exec --user alice --env XDG_CURRENT_DESKTOP=GNOME --env SECRET=of-alice "$container" \
-        pixodrome-cli apply "$@" > "$work/output" 2>&1 < /dev/null || code=$?
+    podman exec --interactive --user alice --env XDG_CURRENT_DESKTOP=GNOME --env SECRET=of-alice "$container" \
+        pixodrome-cli apply "$@" > "$work/output" 2>&1 <<< "$answer" || code=$?
     cat "$work/output" >> "$work/log"
     [[ $code == "$expected" ]] || fail "apply $* ends with $code instead of $expected"
 }
@@ -77,6 +78,23 @@ windows = "None"
 summary = "Installs tree."
 check = "rpm -q tree"
 commands = "dnf install -y tree"
+
+[[modification]]
+id = "request"
+mode = "optional"
+default = false
+title = "Request"
+windows = "None"
+summary = "Asks for something at the next start, and leaves a build in the background."
+check = "test -e /never-before-the-restart"
+takes_effect = "restart"
+check_pending = "test -e /requested"
+commands = '''
+touch /requested
+printf '#!/usr/bin/bash\nsleep 6\ntouch /built\n' > /root/akmods
+chmod +x /root/akmods
+/root/akmods &
+'''
 
 [[modification]]
 id = "broken"
@@ -216,6 +234,25 @@ END
         [[ $(stat -c "%U:%G %a" . *) == "$(printf "alice:alice %s\n" 700 600)" ]]
         grep -F "| Complete!" ./*.log'
 
+    # The answer of dnf depends on the day, but there must be one.
+    if grep -q "could not find out whether" "$work/output"; then fail "the system updates are unknown"; fi
+    ok "a user can look for the system updates"
+
+    # Never the real one: it notes what it is asked. The container has no systemd.
+    inside 'printf "#!/usr/bin/bash\n[[ \$1 != reboot ]] || echo \"\$*\" >> /tmp/restarts\n" > /root/systemctl
+        chmod +x /root/systemctl; rm -f /usr/bin/systemctl; cp /root/systemctl /usr/bin/systemctl' ||
+        fail "systemctl cannot be replaced"
+    apply 0 --add request --yes
+    shown "- Request (request): requested, not active yet"
+    shown "Waiting for a driver"
+    shown "Restart now? [y/N]"
+    expect "no restart without an answer, and the build was over before the question" \
+        "test -e /built; ! test -e /tmp/restarts"
+    answer=y
+    apply 0 --add request --yes
+    answer=""
+    expect "the restart that the user accepts" '[[ $(< /tmp/restarts) == reboot ]]'
+
     apply 8 --add crash --yes
     shown "The administrator program ended without a report"
     expect "a crash leaves both logs, up to its last line" '
@@ -231,8 +268,9 @@ END
     shown "- Last (last): applied"
     expect "a failure only stops what depends on it, and the report says it" \
         "! test -e /after-the-problem; ! test -e /dependent; test -e /last"
-    # Without the broken one. The context runs again: only root can check it.
+    # Without the broken one. Only root can check the context: it is skipped there.
     apply 0 --add last --yes
+    shown "- Context of the Commands (context): already done, nothing was run"
     ! grep -E "^- .*\((group|package|last|old-file)\)" "$work/output" ||
         fail "what is already done runs again"
     ok "the next application only does what remains"

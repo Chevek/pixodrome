@@ -4,26 +4,39 @@
 use std::io::{self, Write};
 use std::path::Path;
 
-use pixodrome_application::session::{self, Ending, LogCopy};
-use pixodrome_application::{Event, FailureReason, LOGS, Outcome, RefusalReason, Report};
-use pixodrome_engine::{Machine, Plan};
+use pixodrome_application::session::{self, Ending, LogCopy, Restart};
+use pixodrome_application::{
+    DriverBuild, Event, FailureReason, LOGS, NextSteps, Outcome, RefusalReason, Report,
+    SystemUpdates, system_updates,
+};
+use pixodrome_engine::{Desktop, Machine, Plan, TakesEffect, Warning};
 
-use crate::text::undetermined_reason;
+use crate::text::{undetermined_reason, warning};
 use crate::{Exit, Session};
 
+/// What the user is about to apply, and where.
+pub struct Situation<'a> {
+    pub plan: &'a Plan<'a>,
+    pub desktop: Desktop,
+    pub machine: &'a dyn Machine,
+}
+
 pub fn confirm_and_apply(
-    plan: &Plan,
+    situation: &Situation,
     confirmed: bool,
-    machine: &dyn Machine,
     session: Session,
     output: &mut dyn Write,
     errors: &mut dyn Write,
 ) -> io::Result<Exit> {
+    let plan = situation.plan;
     let ids = plan.ids_to_run();
     if ids.is_empty() {
         writeln!(output, "\nNothing to apply.")?;
+        // A key set aside may be all that remains.
+        finish(plan, &Report::default(), session, output)?;
         return Ok(Exit::Success);
     }
+    write_updates(output, situation)?;
     if !confirmed {
         let count = counted(ids.len());
         write!(output, "\nApply {count} to this machine? [y/N] ")?;
@@ -36,7 +49,7 @@ pub fn confirm_and_apply(
         }
     }
     // Told before the password, which can still be refused.
-    let copy = LogCopy::create(machine);
+    let copy = LogCopy::create(situation.machine);
     let copy_path = copy.as_ref().ok().map(|copy| copy.path().to_owned());
     if let Err(error) = &copy {
         writeln!(
@@ -68,7 +81,11 @@ pub fn confirm_and_apply(
         other => writeln!(errors, "{}", no_report(other)),
     });
     if matches!(ending, Ending::Finished(_) | Ending::Interrupted) {
-        let _ = write_logs(output, copy_path.as_deref());
+        let told = write_logs(output, copy_path.as_deref());
+        // Last: nothing can be read after a restart.
+        if let (Ok(()), Ending::Finished(report)) = (told, &ending) {
+            let _ = finish(plan, report, session, output);
+        }
     }
     Ok(exit)
 }
@@ -122,9 +139,14 @@ fn write_progress(output: &mut dyn Write, plan: &Plan, event: &Event) -> io::Res
             )
         }
         Event::Output { line, .. } => writeln!(output, "   | {}", printable(line)),
-        Event::StepFinished { outcome, .. } => {
-            writeln!(output, "   Result: {}\n", self::outcome(plan, outcome))
+        Event::StepFinished { id, outcome } => {
+            writeln!(output, "   Result: {}\n", self::outcome(plan, id, outcome))
         }
+        Event::WaitingForBuild => writeln!(
+            output,
+            "Waiting for a driver that is still being built in the background. This can take \
+             several minutes: do not restart the computer.\n"
+        ),
         Event::MokCode { code } => writeln!(
             output,
             "   Write down this code for the blue screen of the next restart: {}",
@@ -152,7 +174,7 @@ fn write_report(output: &mut dyn Write, plan: &Plan, report: &Report) -> io::Res
     writeln!(output, "Report:")?;
     for step in &report.steps {
         let title = title(plan, &step.id);
-        let outcome = outcome(plan, &step.outcome);
+        let outcome = outcome(plan, &step.id, &step.outcome);
         writeln!(output, "- {title} ({}): {outcome}", step.id)?;
         if let Outcome::Failed { messages, .. } = &step.outcome
             && !messages.is_empty()
@@ -172,9 +194,131 @@ fn write_report(output: &mut dyn Write, plan: &Plan, report: &Report) -> io::Res
     Ok(())
 }
 
-fn outcome(plan: &Plan, outcome: &Outcome) -> String {
+/// The last part: what waits, what to do in the firmware, then the proposal to
+/// restart. The user must know all that a restart needs before the question.
+fn finish(
+    plan: &Plan,
+    report: &Report,
+    session: Session,
+    output: &mut dyn Write,
+) -> io::Result<()> {
+    let steps = NextSteps::new(plan, report);
+    let unfinished = steps.unfinished.join(", ");
+    if let Some(firmware) = steps.firmware {
+        let too_early = matches!(firmware, Warning::TurnSecureBootBackOn { .. })
+            && (!steps.unfinished.is_empty() || report.driver_build.is_some());
+        if too_early {
+            writeln!(
+                output,
+                "\nSecure Boot is still off. Do not turn it back on yet: first run this command \
+                 again, until what is above is finished."
+            )?;
+        } else {
+            writeln!(output, "\nRemaining step: {}.", warning(firmware))?;
+        }
+    }
+    if let Some(build) = report.driver_build {
+        let state = match build {
+            DriverBuild::Unfinished => "may still be in progress in the background",
+            DriverBuild::Failed => "failed",
+        };
+        writeln!(
+            output,
+            "\nDo not restart yet: the build of a driver for this computer {state}, and the \
+             display may not work without it. To follow it: systemctl status 'akmods@*'"
+        )?;
+    }
+    if !steps.unfinished.is_empty() && !(steps.after_restart.is_empty() && steps.firmware.is_none())
+    {
+        writeln!(
+            output,
+            "\nBetter not restart yet: {unfinished} did not succeed, and the next start may \
+             depend on it. Run this command again first."
+        )?;
+    }
+    if steps.after_restart.is_empty() && !steps.new_session.is_empty() {
+        writeln!(
+            output,
+            "\nLog out, then in again, to use: {}.",
+            steps.new_session.join(", ")
+        )?;
+    }
+    propose_restart(&steps.restarts, session, output)
+}
+
+/// Asks, even with `--yes`: that only answers the question before the application.
+fn propose_restart(
+    restarts: &[Restart],
+    session: Session,
+    output: &mut dyn Write,
+) -> io::Result<()> {
+    let question = match restarts {
+        [] => return Ok(()),
+        [Restart::Normal] => "Restart now? [y/N]",
+        [Restart::FirmwareSettings] => "Restart now into the firmware settings? [y/N]",
+        _ => "Restart now? [y: restart, f: restart into the firmware settings, N: later]",
+    };
+    write!(output, "\nSave your work before restarting.\n{question} ")?;
+    output.flush()?;
+    let mut answer = String::new();
+    session.input.read_line(&mut answer)?;
+    let restart = match answer.trim().to_lowercase().as_str() {
+        "y" | "yes" => restarts.first(),
+        "f" => restarts.iter().find(|r| **r == Restart::FirmwareSettings),
+        _ => None,
+    };
+    let Some(restart) = restart else {
+        return writeln!(output, "\nNot restarted: do it when you are ready.");
+    };
+    writeln!(output, "\nRestarting.")?;
+    output.flush()?;
+    if let Err(error) = session.restarter.restart(*restart) {
+        writeln!(
+            output,
+            "The computer did not restart ({error}). Close your applications, then restart it \
+             from the menu of your desktop, or with systemctl reboot."
+        )?;
+    }
+    Ok(())
+}
+
+/// Warns about the system updates to install first, without preventing anything.
+fn write_updates(output: &mut dyn Write, situation: &Situation) -> io::Result<()> {
+    writeln!(output, "\nLooking for system updates...")?;
+    output.flush()?;
+    let tool = match situation.desktop {
+        Desktop::Gnome => "Software",
+        Desktop::Kde => "Discover",
+    };
+    match system_updates(situation.machine) {
+        SystemUpdates::None => Ok(()),
+        SystemUpdates::Available => writeln!(
+            output,
+            "Warning: system updates are waiting. It is better to install them first with {tool}, \
+             then to run this command again. Pixodrome does not install them all."
+        ),
+        SystemUpdates::Unknown => writeln!(
+            output,
+            "Warning: Pixodrome could not find out whether system updates are waiting. If {tool} \
+             shows some, it is better to install them first."
+        ),
+    }
+}
+
+fn outcome(plan: &Plan, id: &str, outcome: &Outcome) -> String {
+    let mut retained = plan.retained.iter();
+    let retained = retained.find(|retained| retained.modification.id == id);
     match outcome {
-        Outcome::Applied => "applied".into(),
+        Outcome::Applied => match retained.and_then(|r| r.modification.takes_effect) {
+            None => "applied",
+            Some(TakesEffect::Restart) => "applied, active after the restart",
+            Some(TakesEffect::NewSession) => "applied, active at your next session",
+        }
+        .into(),
+        Outcome::AlreadyDone => "already done, nothing was run".into(),
+        Outcome::AwaitingRestart => "requested, not active yet: it waits for the restart, where \
+             you confirm it on the screen shown then"
+            .into(),
         Outcome::Unconfirmed { reason } => format!(
             "not confirmed: its commands succeeded, but its result is undetermined, {}",
             undetermined_reason(reason)
