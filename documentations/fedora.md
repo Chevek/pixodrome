@@ -239,7 +239,13 @@ Puis mettre à jour le tableau ci-dessus. Si les séries de NVIDIA changent, le 
 
 ## Polices Microsoft
 
-Vérifié le 25 décembre 2026 en conteneur, sur Fedora 44 (RPM 6.0.2) et 45 (RPM 6.1.0), en lançant à la main les commandes du catalogue : `ms-core-fonts` 2.2-2, `ms-core-tahoma-fonts` 1.0-2 et `cleartype-fonts` 1.0-2, de Terra, s'installent, et `fc-match` trouve Arial, Times New Roman, Tahoma et Calibri. Ils donnent les mêmes 54 polices que l'ancien paquet : familles, styles et versions comparés avec `fc-scan`. `ms-core-fonts` seul n'en a que 30, sans Tahoma, Calibri, Cambria, Candara, Consolas, Constantia ni Corbel.
+Vérifié le 25 décembre 2026 en conteneur, sur Fedora 44 (RPM 6.0.2) et 45 (RPM 6.1.0), en lançant à la main les commandes du catalogue :
+
+- `ms-core-fonts` 2.2-2, `ms-core-tahoma-fonts` 1.0-2 et cinq paquets `cleartype-*-fonts` 1.0-2, de Terra, donnent les polices de l'ancien paquet, sauf Cambria. `ms-core-fonts` seul n'a ni Tahoma ni les polices ClearType.
+- **Cambria :** `cleartype-cambria-fonts` n'a que le gras et les italiques, et `fc-match Cambria` répond « Bold » : un texte normal s'affiche en gras. L'ancien paquet a le même défaut, car son script n'extrait pas `CAMBRIA.TTC`. `google-crosextra-caladea-fonts`, de Fedora, la remplace dans les quatre styles grâce aux alias de fontconfig, mais seulement si la Cambria incomplète est absente.
+- **Cache :** `ms-core-fonts` lance `fc-cache` au milieu de la transaction. Les polices installées dans la même seconde restent alors inconnues de fontconfig, bien que les paquets soient là. `fc-cache -f` à la fin le corrige.
+- **Segoe UI :** la licence de Segoe UI Variable, téléchargeable chez Microsoft, la réserve aux programmes pour les plateformes de Microsoft. Selawik 1.01, de Microsoft et libre (OFL 1.1), a la même largeur pour 125 des 126 caractères d'une phrase d'essai. Elle n'a pas d'italique et aucun paquet ; fontconfig ne la connaît pas comme remplaçante, d'où l'alias écrit par Pixodrome. Il vaut aussi pour les sites qui demandent Segoe UI.
+- **Wingdings :** `wine-wingdings-fonts-system` n'a que 48 symboles environ. Avec elle, LibreOffice 26.8 n'utilise plus OpenSymbol, et 8 des 22 symboles essayés disparaissent, dont ☺, ☎, ✘ et ⇨ (Fedora 45).
 
 L'ancien paquet de SourceForge, `msttcore-fonts-installer-2.6-1`, date de 2013 et ne contient aucune empreinte : RPM 6 le refuse, « does not verify: no digest ». Déjà installé, il compte toujours comme « déjà faite » (simulé par une inscription dans la base RPM).
 
