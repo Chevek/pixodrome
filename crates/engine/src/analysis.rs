@@ -35,6 +35,19 @@ impl Analysis {
         self.detections.get(detection)
     }
 
+    /// Whether what depends on Secure Boot applies: it is on, or it is to be
+    /// turned back on once the firmware has left the Setup Mode.
+    pub(crate) fn needs_signatures(&self) -> Answer {
+        let answers = [Detection::SecureBoot, Detection::SetupMode].map(|d| self.detection(d));
+        if answers.contains(&Answer::Yes) {
+            Answer::Yes
+        } else if answers.contains(&Answer::Undetermined) {
+            Answer::Undetermined
+        } else {
+            Answer::No
+        }
+    }
+
     /// Checks the state of the modifications that suit this machine, and looks
     /// for the leftovers. Comes after [`analyse`], so that an unsupported
     /// machine is refused before the catalogue is read.

@@ -23,6 +23,7 @@ pub(super) fn detect(machine: &dyn Machine, detections: &mut Detections) {
     detections.record(Detection::Uefi, Answer::from(uefi));
     if !uefi {
         detections.record(Detection::SecureBoot, Answer::No);
+        detections.record(Detection::SetupMode, Answer::No);
         detections.record(Detection::UnknownMok, Answer::No);
         return;
     }
@@ -33,6 +34,7 @@ pub(super) fn detect(machine: &dyn Machine, detections: &mut Detections) {
     };
     let variables = Variables { machine, names };
     detections.record(Detection::SecureBoot, secure_boot(&variables));
+    detections.record(Detection::SetupMode, setup_mode(&variables));
     detections.record(Detection::UnknownMok, mok::unknown_mok(&variables));
 }
 
@@ -85,5 +87,17 @@ fn secure_boot(variables: &Variables) -> Answer {
         Variable::Present { attributes, value } => {
             Answer::from(attributes & NON_VOLATILE != 0 || value[0] != 1)
         }
+    }
+}
+
+/// A firmware that knows Secure Boot always has this variable.
+fn setup_mode(variables: &Variables) -> Answer {
+    match variables.read(SETUP_MODE) {
+        Variable::Present { value, .. } => Answer::from(value[0] == 1),
+        Variable::Unreadable => Answer::Undetermined,
+        Variable::Absent => match variables.read(SECURE_BOOT) {
+            Variable::Absent => Answer::No,
+            _ => Answer::Undetermined,
+        },
     }
 }
