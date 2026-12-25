@@ -10,7 +10,7 @@ mod text;
 use std::io::{self, BufRead, Write};
 
 use commands::{Display, SCRIPTS};
-use pixodrome_application::session::Helper;
+use pixodrome_application::session::{Helper, Restarter};
 use pixodrome_engine::{
     Analysis, CatalogueError, ChoiceError, Choices, INSTALLED_CATALOGUE, Machine, Plan, Refusal,
     analyse, compute_plan, load_catalogue,
@@ -24,7 +24,7 @@ Usage: pixodrome-cli plan [--add ID]... [--refuse ID]... [--commands] [--json] [
 
 plan shows what Pixodrome would do on this machine, and why. Changes nothing.
 apply shows it with the exact commands, asks for confirmation, then for the
-password of an administrator, and does it.
+password of an administrator, and does it. Then proposes to restart if needed.
 
   --add ID          add this modification, with all it needs
   --refuse ID       leave out this modification, and those that need it, or
@@ -67,6 +67,8 @@ pub struct Session<'a> {
     pub input: &'a mut dyn BufRead,
     /// Starts the root helper.
     pub helper: &'a dyn Helper,
+    /// Restarts the computer, once the user has agreed.
+    pub restarter: &'a dyn Restarter,
 }
 
 /// The terminal that shows the output.
@@ -133,7 +135,12 @@ pub fn run(
             let result = with_plan(INSTALLED_CATALOGUE, &choices, machine, |analysis, plan| {
                 let display = Display::new(session.terminal, machine);
                 text::write_plan(output, analysis, plan, Purpose::Apply, Some(&display))?;
-                apply::confirm_and_apply(plan, confirmed, machine, session, output, errors)
+                let situation = apply::Situation {
+                    plan,
+                    desktop: analysis.desktop,
+                    machine,
+                };
+                apply::confirm_and_apply(&situation, confirmed, session, output, errors)
             });
             (false, result)
         }

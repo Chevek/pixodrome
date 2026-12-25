@@ -22,12 +22,13 @@ Codes de sortie de `pkexec` sans aucun événement : 126, l'utilisateur a fermé
 |---|---|---|
 | `refused` | `format`, `reasons` | toute la liste est refusée, aucune commande n'a été lancée. Rien ne suit |
 | `started` | `format`, `steps` (identifiants) | la liste est acceptée |
-| `step-started` | `id`, `position` (à partir de 1), `total` | les commandes de cette modification, ou de ce reste, commencent |
+| `step-started` | `id`, `position` (à partir de 1), `total` | le tour de cette modification, ou de ce reste, commence : ses commandes, ou d'abord sa vérification si seul root peut la faire |
 | `output` | `id`, `line` | une ligne de leur sortie, erreurs comprises. Texte brut : retirer les caractères de contrôle avant de l'afficher |
-| `step-finished` | `id`, `outcome` | elles sont finies, et la vérification est faite |
+| `step-finished` | `id`, `outcome` | elles sont finies ou sautées, et la vérification est faite |
+| `waiting-for-build` | | tout est fini, mais un pilote se compile encore en arrière-plan : le bilan attend sa fin, 20 minutes au plus. Dire de ne pas redémarrer |
 | `mok-code` | `code` | **secret** : le code à taper à l'écran MOK. À montrer à l'utilisateur, jamais à écrire dans un fichier. Aucune version de l'assistant ne l'envoie encore |
 | `log-incomplete` | aucun | un journal ne peut plus être écrit, par exemple parce que le disque est plein : la suite y manquera. L'application continue. `session::apply` le donne aussi quand il s'agit de la copie |
-| `report` | `steps` : `id` et `outcome` de chacune, dans l'ordre | le bilan, toujours en dernier |
+| `report` | `steps` : `id` et `outcome` de chacune, dans l'ordre ; `driver_build`, absent si tout va bien : `unfinished`, la compilation n'a pas fini à temps ; `failed`, elle a échoué, ou une plus ancienne. Dans les deux cas, ne pas proposer de redémarrer | le bilan, toujours en dernier |
 
 Une modification sautée ou non commencée n'a ni `step-started` ni `step-finished` : seul le bilan la cite.
 
@@ -43,7 +44,7 @@ Chaque code est dans `code`, avec ses paramètres à côté.
 
 | Où | Codes |
 |---|---|
-| `outcome` | `applied` : commandes réussies, et vérification qui le confirme s'il y en a une ; `unconfirmed` (`reason`) : commandes réussies, mais la vérification n'a pas répondu ; `session-pending` : commandes root réussies, restent celles de la session puis la vérification ; `failed` (`reason`, `messages`) ; `skipped` (`failed`, identifiants des échecs en cause) : pas lancée, car ce qu'elle requiert a échoué ; `not-started` : l'application s'est arrêtée avant |
+| `outcome` | `applied` : commandes réussies, et vérification qui le confirme s'il y en a une ; `already-done` : seul root pouvait le savoir, et ses commandes n'ont pas été lancées ; `awaiting-restart` : commandes réussies et demande enregistrée, mais rien n'est appliqué avant le redémarrage, où l'utilisateur confirme à l'écran MOK. Ni un échec, ni « appliquée » ; `unconfirmed` (`reason`) : commandes réussies, mais la vérification n'a pas répondu ; `session-pending` : commandes root réussies, restent celles de la session puis la vérification ; `failed` (`reason`, `messages`) ; `skipped` (`failed`, identifiants des échecs en cause) : pas lancée, car ce qu'elle requiert a échoué ; `not-started` : l'application s'est arrêtée avant |
 | `reason` de `failed` | `command-failed` (`exit_code`, `null` si un signal les a tuées) ; `command-not-run` : impossibles à lancer ; `still-to-do` : commandes réussies, mais la vérification répond « à faire » ou « mise à jour disponible », ou le reste est toujours là |
 | `reason` de `unconfirmed` | les codes de `state.reason` du plan : voir `plan-json.md`. `tool` n'y est pas filtré |
 | `reasons` de `refused` | `no-session-user` : lancé par root, ou sans `pkexec` ; `invalid-catalogue` : le catalogue installé est illisible ou invalide ; `unsupported-machine` : ni Fedora 44 ni 45, ou système impossible à identifier ; `unsupported-desktop` : aucune session GNOME ou KDE ouverte pour l'utilisateur par le gestionnaire de connexion ; `empty-list` ; `log-not-writable` : le journal ne peut pas être créé ; puis les raisons propres à la liste, ci-dessous |
@@ -61,6 +62,10 @@ L'assistant écrit un fichier par application dans `/var/log/pixodrome/`, au fil
 - Le retrait du RPM supprime `/var/log/pixodrome/`, une mise à jour non. Les copies restent : elles appartiennent aux utilisateurs.
 
 **Secrets** : un texte secret a le type `Secret`, qui ne peut être ni sérialisé ni affiché. Un événement qui en contient un ne compile qu'avec `#[serde(skip_serializing)]`, et ne peut alors entrer dans aucun journal. Seul `Event::to_interface` l'écrit, pour l'interface. Le journal ne reconnaît pas un secret dans la sortie d'une commande : aucune ne doit l'afficher.
+
+## Après le bilan
+
+`applied` ne dit pas si l'effet est immédiat : c'est `takes_effect`, dans le plan. `pixodrome_application::NextSteps` croise le plan et le bilan, et dit ce qui attend un redémarrage ou une nouvelle session, ce qui reste à faire dans le firmware, et quels redémarrages proposer. La liste est vide si un redémarrage serait risqué : pilote non compilé, ou modification à effet au redémarrage qui n'a pas abouti. Toujours demander avant de redémarrer (`session::Restarter`).
 
 ## Données personnelles
 

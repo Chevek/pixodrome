@@ -14,8 +14,9 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
 use fake_machine::FakeMachine;
-use pixodrome_application::session::Helper;
-use pixodrome_application::{Commands, Executor, LogFile, User, helper};
+use pixodrome_application::background::{BUILD_FAILED, BUILDING, BUILDING_ENDS};
+use pixodrome_application::session::{Helper, Restart, Restarter};
+use pixodrome_application::{CHECK_UPDATES, Commands, Executor, LogFile, User, helper};
 use pixodrome_engine::{CommandOutput, Machine};
 
 /// Finds the processes that the display manager started for the session of alice.
@@ -41,6 +42,8 @@ pub struct FakeComputer {
     authorisation: Authorisation,
     /// The helper is killed after this many lines.
     killed_after: Option<usize>,
+    restarts: Mutex<Vec<Restart>>,
+    refuses_to_restart: bool,
     root_log: RootLog,
     /// The logs of root and the state directory of alice.
     files: TestDirectory,
@@ -140,7 +143,7 @@ impl Execution {
 #[allow(dead_code)]
 impl FakeComputer {
     /// This machine, where alice asks for the application, from the desktop that
-    /// it announces.
+    /// it announces. No system update waits, and no driver is being built.
     pub fn new(machine: FakeMachine) -> Self {
         let desktop = machine.env_var("XDG_CURRENT_DESKTOP");
         let files = TestDirectory::new();
@@ -152,13 +155,18 @@ impl FakeComputer {
                 .printing_command(
                     "getent passwd 1000",
                     "alice:x:1000:1001:Alice:/home/alice:/bin/bash\n",
-                ),
+                )
+                .command(CHECK_UPDATES, 0, "")
+                .command(BUILDING, 1, "")
+                .command(BUILD_FAILED, 1, ""),
             executions: HashMap::new(),
             executed: Mutex::default(),
             checked_as_root: HashSet::new(),
             checked_as_user: HashSet::new(),
             authorisation: Authorisation::Given,
             killed_after: None,
+            restarts: Mutex::default(),
+            refuses_to_restart: false,
             root_log: RootLog::Possible,
             files,
         };
@@ -193,6 +201,40 @@ impl FakeComputer {
     pub fn checked_as_user(mut self, check: &str) -> Self {
         self.checked_as_user.insert(check.trim().into());
         self
+    }
+
+    /// The search for system updates ends with this code of `dnf`.
+    pub fn checking_updates(self, code: i32) -> Self {
+        self.machine.change_command(CHECK_UPDATES, code, "");
+        self
+    }
+
+    /// A driver is still being built once the commands have ended.
+    pub fn building_a_driver(mut self, end: Build) -> Self {
+        self.machine = self.machine.command(BUILDING, 0, "");
+        self.machine = match end {
+            Build::Succeeds => self.machine.command(BUILDING_ENDS, 0, ""),
+            Build::Fails => {
+                let machine = self.machine.command(BUILDING_ENDS, 0, "");
+                machine.command(BUILD_FAILED, 0, "")
+            }
+            Build::NeverEnds => {
+                let error = io::ErrorKind::TimedOut;
+                self.machine.failing_command(BUILDING_ENDS, error)
+            }
+        };
+        self
+    }
+
+    /// As when an application asks not to be interrupted.
+    pub fn refusing_to_restart(mut self) -> Self {
+        self.refuses_to_restart = true;
+        self
+    }
+
+    /// The restarts that were asked for, in order.
+    pub fn restarts(&self) -> Vec<Restart> {
+        self.restarts.lock().unwrap().clone()
     }
 
     /// `pkexec` ends with this code, without starting the helper.
@@ -322,6 +364,24 @@ impl Machine for AsRoot<'_> {
             "root cannot answer for the user: {script}"
         );
         self.0.machine.run(script, limit)
+    }
+}
+
+/// How the build of a driver in the background ends.
+#[allow(dead_code)]
+pub enum Build {
+    Succeeds,
+    Fails,
+    NeverEnds,
+}
+
+impl Restarter for FakeComputer {
+    fn restart(&self, restart: Restart) -> io::Result<()> {
+        self.restarts.lock().unwrap().push(restart);
+        if self.refuses_to_restart {
+            return Err(io::Error::other("inhibited"));
+        }
+        Ok(())
     }
 }
 

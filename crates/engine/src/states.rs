@@ -126,6 +126,13 @@ impl Modification {
         let script = self.check.as_deref()?;
         Some(interpret(run(script, LIMIT), self.check_reports_updates))
     }
+
+    /// [`State::Done`] if what its commands asked for only waits for the restart,
+    /// [`State::ToDo`] if not. `None` if it never has to wait to be confirmed.
+    pub fn verify_pending(&self, run: &RunCheck) -> Option<State> {
+        let script = self.check_pending.as_deref()?;
+        Some(interpret(run(script, LIMIT), false))
+    }
 }
 
 impl Leftover {

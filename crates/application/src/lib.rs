@@ -11,22 +11,28 @@
 //! The events are described in `docs/evenements-json.md`.
 
 mod apply;
+pub mod background;
 mod event;
 mod executor;
 pub mod helper;
 mod log;
 mod log_file;
+mod next_steps;
 mod request;
 mod rules;
 mod secret;
 pub mod session;
+mod updates;
 mod user;
 
 pub use apply::apply;
+pub use background::DriverBuild;
 pub use event::{Event, FORMAT, FailureReason, Outcome, RefusalReason, Report, StepReport};
 pub use executor::{Commands, Executor, LOGS, RootSystem};
 pub use log::Log;
 pub use log_file::LogFile;
+pub use next_steps::NextSteps;
 pub use request::{Step, read_list};
 pub use secret::Secret;
+pub use updates::{CHECK_UPDATES, SystemUpdates, system_updates};
 pub use user::User;

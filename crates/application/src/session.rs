@@ -41,6 +41,40 @@ impl Helper for Pkexec {
     }
 }
 
+/// How to restart the computer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Restart {
+    Normal,
+    /// The settings of the firmware open first.
+    FirmwareSettings,
+}
+
+/// Restarts the computer. Only after the user has said yes.
+pub trait Restarter {
+    /// Returns once the restart is accepted.
+    fn restart(&self, restart: Restart) -> io::Result<()>;
+}
+
+/// The real computer, with the rights of the session: no root is needed. An
+/// application that asks not to be interrupted can prevent it.
+pub struct Systemd;
+
+impl Restarter for Systemd {
+    fn restart(&self, restart: Restart) -> io::Result<()> {
+        let mut command = Command::new("/usr/bin/systemctl");
+        command.arg("reboot");
+        if restart == Restart::FirmwareSettings {
+            command.arg("--firmware-setup");
+        }
+        let status = command.status()?;
+        if status.success() {
+            Ok(())
+        } else {
+            Err(io::Error::other(format!("systemctl reboot: {status}")))
+        }
+    }
+}
+
 /// What the interface received, kept in the state directory of the user: the log
 /// itself is for root only. The secret events never enter it.
 pub struct LogCopy(Log<LogFile>);
