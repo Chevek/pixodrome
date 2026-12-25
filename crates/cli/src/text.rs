@@ -456,10 +456,10 @@ pub fn warning(warning: &Warning) -> String {
                 .into()
         }
         Warning::CheckSecureBootAfterRestart { key } => format!(
-            "Secure Boot stays off at least until the computer restarts with your personal key, {key}. There \
-             is nothing to do in the firmware settings for now. Once this plan is applied, restart \
-             normally, then run Pixodrome again: it checks whether Secure Boot is back on, and \
-             shows what to do if it is not"
+            "Secure Boot stays off at least until the computer restarts with your personal key, \
+             {key}. There is nothing to do in the firmware settings for now. Once this plan is \
+             applied, and if nothing above asks to wait, restart normally, then run Pixodrome \
+             again: it checks whether Secure Boot is back on, and shows what to do if it is not"
         ),
         Warning::SecureBootStillOff { key } => format!(
             "your personal key, {key}, is enrolled, but Secure Boot is off. The computer starts \
