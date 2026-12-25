@@ -91,7 +91,7 @@ La clé inconnue peut être une autre que celle d'`akmods` : la commande demande
 
 ### Supprimer une clé MOK et en enrôler une autre
 
-Vérifié le 24/12/2026 en machine virtuelle : Fedora 45 (Cloud), noyau 7.2.11-300.fc45, `shim-x64` 16.1-7, `mokutil` 0.7.2-7, firmware OVMF avec Secure Boot actif, sans carte NVIDIA. Les étapes de l'écran sont les mêmes sur Fedora 44 (25/12/2026, voir plus bas). Un vrai firmware n'est pas essayé.
+Vérifié le 24/12/2026 en machine virtuelle : Fedora 45 (Cloud), noyau 7.2.11-300.fc45, `shim-x64` 16.1-7, `mokutil` 0.7.2-7, firmware OVMF avec Secure Boot actif, sans carte NVIDIA. Les étapes de l'écran sont les mêmes sur Fedora 44 (25/12/2026, voir plus bas). Un vrai firmware n'est pas essayé. Les essais de cette section et de la suivante ont été faits à la main, avec des scripts de pilotage qui ne sont pas dans le dépôt.
 
 **Un seul redémarrage suffit.** `mokutil --delete` (clé d'`akmods`) et `mokutil --import` (clé d'Universal Blue) enregistrent deux demandes indépendantes, chacune avec son mot de passe. Étapes de l'écran MOK, dont le texte est en anglais :
 

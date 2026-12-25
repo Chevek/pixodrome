@@ -124,7 +124,7 @@ Simulé seulement, avec `dnf --assumeno`, le même jour :
 
 ## Bloquer ou rejouer une transaction DNF
 
-Vérifié le 25 décembre 2026 en conteneur, même résultat sur Fedora 44 et 45 (DNF et greffon 5.4.10.0-1 ; RPM 6.0.2 et 6.1.0) : `tests/containers/dnf-actions.sh [44|45]`. DNF, RPM et le greffon sont les vrais ; les paquets, noyaux compris, sont de petits paquets fabriqués par le script. Non essayé : de vrais noyaux, la protection du noyau en cours, une vraie machine.
+Vérifié le 25 décembre 2026 en conteneur, même résultat sur Fedora 44 et 45 (DNF et greffon 5.4.10.0-1 ; RPM 6.0.2 et 6.1.0) : `tests/containers/dnf-actions.sh [44|45]`. DNF, RPM et le greffon sont les vrais ; les paquets, noyaux compris, sont de petits paquets fabriqués par le script. Non essayé : de vrais noyaux, une vraie machine. La protection du noyau en cours n'est essayée que par un test du programme de contrôle.
 
 Le greffon `libdnf5-plugin-actions` porte le contrôle de l'ADR 0007 :
 
@@ -132,18 +132,19 @@ Le greffon `libdnf5-plugin-actions` porte le contrôle de l'ADR 0007 :
 - **Garder les dépendances inutiles** : une action `pre_base_setup` qui écrit `conf.clean_requirements_on_remove=0` l'emporte sur la configuration du système, pas sur `--setopt`. Rien n'est écrit dans `/etc/dnf`.
 - **Bloquer** : avec `raise_error=1`, l'opération `error` arrête DNF (code 1) avant tout téléchargement, et rien ne change.
 - **Mise à jour ou remplacement** : `O` désigne les deux. C'est l'ancienne version si un paquet du même nom arrive, sinon un paquet rendu obsolète par un autre.
-- **Ancien noyau** : DNF le retire avec `E`, comme un retrait demandé. Il se reconnaît au même nom qui arrive en `I`, avec au moins `installonly_limit` versions restantes. Un module compilé pour lui (`kernel-uname-r = VERSION`) part avec lui, aussi en `E`.
+- **Ancien noyau** : DNF le retire avec `E`, comme un retrait demandé. Il se reconnaît au même nom qui arrive en `I`, avec au moins `installonly_limit` versions restantes. Le contrôle n'y compte jamais le plus récent des noyaux installés, ni celui en cours. Un module compilé pour lui (`kernel-uname-r = VERSION`) part avec lui, aussi en `E`.
 - **Scripts** : la commande du greffon hérite des variables d'environnement de `dnf`. Une variable posée par Pixodrome suffit donc à reconnaître ses appels, scripts et scriptlets RPM compris ; ailleurs, l'action ne fait rien. `env -i` et un service systemd la perdent. Le scriptlet d'`akmod-nvidia` (Terra) lance `akmods` en arrière-plan : lui en hérite.
 
 Le programme de contrôle, `pixodrome-transaction-check`, reçoit la transaction, la note et refuse les retraits non déclarés. L'assistant vérifie avant chaque modification qu'il bloque vraiment, puis compare l'historique de DNF avec ces notes. Vérifié le 25 décembre 2026 en conteneur sur Fedora 44 et 45, avec le RPM et le vrai assistant (`tests/containers/apply.sh`) : retrait imprévu bloqué sans rien changer, y compris dans un script qui cache l'erreur ; retraits déclarés acceptés ; `dnf` hors de Pixodrome non bloqué ; rien n'est appliqué si le greffon est désactivé, si DNF ignore le refus ou si le fichier `.actions` manque.
 
 Retraits déclarés (`removes` du catalogue), relevés le même jour sur Fedora 44 et 45, identiques sur les deux :
 
-- `multimedia-codecs` : `ffmpeg-free` et sept `lib*-free`. `cachyos-settings` : `zram-generator-defaults` et `systemd-oomd-defaults`.
+- `multimedia-codecs` : `ffmpeg-free` et sept `lib*-free`. `cachyos-settings` : `zram-generator-defaults` et `systemd-oomd-defaults`. `secure-boot-key` : `sbctl`, que ses commandes installent elles-mêmes. Ces deux dernières ont leur cas (`cachyos_settings` et `secure_boot_key`) ; pour la clé, le vrai `sbctl` de Terra crée les clés, mais l'enrôlement et le firmware sont simulés.
+- `tests/containers/leftovers.sh` ne passe pas par le vrai assistant, qui refuserait ces machines factices : sa fonction `as_pixodrome` donne les mêmes commandes au même programme de contrôle, puis compare elle aussi l'historique de DNF. Le vrai assistant est essayé par `apply.sh`, avec un petit catalogue.
 - Pilotes NVIDIA : paquets de RPM Fusion, modules compilés, paquets de Terra au nom suffixé par la série, et, pour la série 580 de Terra, ceux de l'image d'Universal Blue. L'autre sens ne retire que `akmod-nvidia` et les modules, car les noms sont les mêmes.
-- Les autres modifications essayées ne retirent rien, avec les paquets de Fedora Workstation et de Fedora KDE seulement inscrits dans la base RPM (`--justdb`). Certaines commandes échouaient ensuite dans ce conteneur, faute des fichiers : `steam`, `kde-connect`, noyau CachyOS et sa signature.
+- Les autres modifications essayées ne retirent rien, avec les paquets de Fedora Workstation et de Fedora KDE seulement inscrits dans la base RPM (`--justdb`), à la main, sans script dans le dépôt. Certaines commandes échouaient ensuite dans ce conteneur, faute des fichiers : `steam`, `kde-connect`, noyau CachyOS et sa signature.
 - `rpm -e` ne passe pas par DNF : le contrôle ne le voit pas. Il ne retire jamais que les paquets nommés.
-- Quelques paquets rendus obsolètes par ceux du catalogue (`scxctl`, `bore-sysctl`, `uksmd`, très anciens Mesa) ne sont pas déclarés : s'ils sont là, la transaction est bloquée et les nomme.
+- Quelques paquets rendus obsolètes par ceux du catalogue (`scxctl`, `bore-sysctl`, `uksmd`, très anciens Mesa) sont bloqués exprès : le catalogue ne les déclare pas, et l'utilisateur doit décider lui-même de leur retrait. S'ils sont là, la modification échoue sans rien changer et le bilan les nomme (déduit des métadonnées, non exécuté).
 
 Pièges :
 
@@ -162,7 +163,7 @@ Constaté le même jour sur Fedora 45 :
 
 ## Activer une extension GNOME
 
-Constaté le 25 décembre 2026 en conteneur, avec l'extension Caffeine installée pendant que GNOME Shell tourne sans écran : Fedora 44 (GNOME Shell 50.6) et Fedora 45 (51.2), même résultat. Non essayé dans une vraie session.
+Constaté le 25 décembre 2026 en conteneur, à la main, avec l'extension Caffeine installée pendant que GNOME Shell tourne sans écran : Fedora 44 (GNOME Shell 50.6) et Fedora 45 (51.2), même résultat. Non essayé dans une vraie session.
 
 | Étape | Résultat |
 |---|---|

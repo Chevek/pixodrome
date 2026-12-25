@@ -24,7 +24,9 @@ fail() {
     tail -n 60 "$work/log" >&2
     exit 1
 }
-inside() { podman exec "$container" bash -euo pipefail -c "$1" >> "$work/log" 2>&1; }
+# "! command" would not end a script run with "bash -e".
+refute='refute() { if "$@"; then echo "succeeds: $*"; return 1; fi; }'
+inside() { podman exec "$container" bash -euo pipefail -c "$refute; $1" >> "$work/log" 2>&1; }
 expect() { if inside "$2"; then ok "$1"; else fail "not true: $1"; fi; }
 shown() { grep -qF -- "$1" "$work/output" || fail "not shown: $1"; }
 
@@ -153,7 +155,7 @@ END
         [[ \$(stat -c %U /home/alice/.config/dconf/user) == alice ]]
         cat /home/alice/.local/state/pixodrome/*.log |
             grep -F '\$ /usr/libexec/pixodrome/pixodrome-gnome-extension $GSCONNECT'
-        ! test -e /root/.config/dconf/user"
+        refute test -e /root/.config/dconf/user"
     apply 0 --refuse caffeine
     shown "Nothing to apply."
     expect "not active yet, and yet nothing remains to do" "$(active $USER_THEME)"
