@@ -1,6 +1,8 @@
-use std::io::{self, BufRead, BufReader, Write};
+use std::fs::{OpenOptions, TryLockError};
+use std::io::{self, BufRead, BufReader, Read, Write};
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
-use std::process::{Command, ExitStatus, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -10,8 +12,9 @@ use pixodrome_engine::{CommandOutput, System};
 use crate::{LogFile, User};
 
 /// What only root can do. Apart from [`pixodrome_engine::Machine`], which only
-/// reads: computing a plan cannot change anything.
-pub trait Executor {
+/// reads: computing a plan cannot change anything. The application has its own
+/// thread, hence `Sync`.
+pub trait Executor: Sync {
     /// Runs root commands to their end, whatever happens to the interface, and
     /// gives each line of their output as it comes. Returns the exit code, absent
     /// if a signal ended them.
@@ -25,9 +28,20 @@ pub trait Executor {
     /// [`pixodrome_engine::Machine::run`], with the rights of this user.
     fn run_as_user(&self, user: &User, script: &str, limit: Duration) -> io::Result<CommandOutput>;
 
+    /// Prevents any other application on this machine. Returns `None` if one is
+    /// already in progress.
+    fn be_alone(&self) -> io::Result<Option<Hold>>;
+
+    /// Prevents the computer from going to sleep and from shutting down.
+    fn keep_awake(&self) -> io::Result<Hold>;
+
     /// Creates the log of this application, that only root can read.
-    fn create_log(&self) -> io::Result<Box<dyn Write>>;
+    fn create_log(&self) -> io::Result<Box<dyn Write + Send>>;
 }
+
+/// Something that lasts until it is dropped. The end of the process also ends it,
+/// whatever its cause.
+pub type Hold = Box<dyn Send>;
 
 /// Commands of the installed catalogue, and what they are given.
 #[derive(Debug)]
@@ -40,6 +54,9 @@ pub struct Commands<'a> {
 
 /// The real system, changed as root.
 pub struct RootSystem;
+
+/// Locked during an application. It stays there afterwards, unlocked.
+const LOCK: &str = "/run/pixodrome.lock";
 
 /// The package owns it, and removes the logs with itself.
 pub const LOGS: &str = "/var/log/pixodrome";
@@ -126,9 +143,68 @@ impl Executor for RootSystem {
         System::run_through(Some(launcher), script, limit)
     }
 
-    fn create_log(&self) -> io::Result<Box<dyn Write>> {
+    fn create_log(&self) -> io::Result<Box<dyn Write + Send>> {
         let log = LogFile::create(Path::new(LOGS))?;
         log.remove_older();
         Ok(Box::new(log))
+    }
+
+    fn be_alone(&self) -> io::Result<Option<Hold>> {
+        let file = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            // A user who could open it could also lock it.
+            .mode(0o600)
+            .open(LOCK)?;
+        match file.try_lock() {
+            Ok(()) => Ok(Some(Box::new(file))),
+            Err(TryLockError::WouldBlock) => Ok(None),
+            Err(TryLockError::Error(error)) => Err(error),
+        }
+    }
+
+    fn keep_awake(&self) -> io::Result<Hold> {
+        let mut inhibitor = Command::new("/usr/bin/systemd-inhibit")
+            // logind ignores the lock on sleep when the lid is closed: it has its
+            // own.
+            .arg("--what=sleep:shutdown:handle-lid-switch")
+            .args(["--mode=block", "--who=Pixodrome"])
+            .arg("--why=Modifications are being applied")
+            // Runs once the lock is held, and until its input is closed.
+            .args(["/usr/bin/bash", "-p", "-c", "echo held; read -r"])
+            .env_clear()
+            .env("PATH", "/usr/bin:/usr/sbin")
+            .env("LC_ALL", "C.UTF-8")
+            .current_dir("/")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map(Inhibitor)?;
+        let mut answer = [0; 5];
+        let held = inhibitor
+            .0
+            .stdout
+            .as_mut()
+            .map(|o| o.read_exact(&mut answer));
+        if matches!(held, Some(Ok(()))) {
+            return Ok(Box::new(inhibitor));
+        }
+        let mut why = String::new();
+        if let Some(errors) = &mut inhibitor.0.stderr {
+            let _ = errors.read_to_string(&mut why);
+        }
+        Err(io::Error::other(why.trim().to_owned()))
+    }
+}
+
+/// The program that holds the lock of logind as long as its input is open.
+struct Inhibitor(Child);
+
+impl Drop for Inhibitor {
+    fn drop(&mut self) {
+        // Closes its input first.
+        let _ = self.0.wait();
     }
 }

@@ -62,10 +62,16 @@ pub fn confirm_and_apply(
     output.flush()?;
 
     // Once started, the application goes on even if nobody reads the output.
-    let mut written = Ok(());
+    let (mut written, mut in_progress) = (Ok(()), None);
     let ending = session::apply(session.helper, &ids, copy.ok(), &mut |event| {
+        match event {
+            Event::StepStarted { id, .. } => in_progress = Some(id.clone()),
+            Event::StepFinished { .. } => in_progress = None,
+            _ => {}
+        }
         if written.is_ok() {
-            written = write_progress(output, plan, event).and_then(|()| output.flush());
+            written = write_progress(output, plan, event, in_progress.as_deref())
+                .and_then(|()| output.flush());
         }
     });
     let exit = match &ending {
@@ -124,8 +130,29 @@ fn title<'a>(plan: &'a Plan, id: &'a str) -> &'a str {
         .map_or(id, |(_, title)| title)
 }
 
-fn write_progress(output: &mut dyn Write, plan: &Plan, event: &Event) -> io::Result<()> {
+/// `in_progress` is the step whose commands are running.
+fn write_progress(
+    output: &mut dyn Write,
+    plan: &Plan,
+    event: &Event,
+    in_progress: Option<&str>,
+) -> io::Result<()> {
     match event {
+        Event::SleepNotBlocked { detail } => writeln!(
+            output,
+            "Warning: the system did not let Pixodrome block sleep and shutdown ({}).\n\
+             Until the report, do not put this computer to sleep, turn it off or close its lid.\n",
+            printable(detail)
+        ),
+        Event::StopRequested => match in_progress {
+            Some(id) => writeln!(
+                output,
+                "\nStopping: {} is being finished, and nothing else will start. Do not turn \
+                 off this computer before the report.",
+                title(plan, id)
+            ),
+            None => writeln!(output, "\nStopping: nothing else will start."),
+        },
         Event::StepStarted {
             id,
             position,
@@ -381,6 +408,14 @@ fn refusal(reason: &RefusalReason) -> String {
         }
         RefusalReason::InvalidCatalogue => {
             "the installed catalogue cannot be read or is invalid".into()
+        }
+        RefusalReason::AlreadyRunning => {
+            "Pixodrome is already applying modifications on this machine. Wait for the end of \
+             that application, then run this command again"
+                .into()
+        }
+        RefusalReason::LockUnavailable => {
+            "it cannot make sure that no other application is in progress".into()
         }
         RefusalReason::EmptyList => "it is empty".into(),
         RefusalReason::LogNotWritable => {

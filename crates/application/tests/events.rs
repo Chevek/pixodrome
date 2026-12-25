@@ -333,6 +333,70 @@ fn refuses_what_the_installed_catalogue_does_not_have_before_any_command() {
 }
 
 #[test]
+fn a_stop_lets_the_current_step_end_and_starts_no_other() {
+    let computer = computer().when_run(
+        "dnf install -y fonts",
+        Execution::succeeds()
+            .stopped_meanwhile()
+            .printing("Complete!")
+            .changing("rpm -q fonts", 0),
+    );
+    assert_eq!(
+        events(&computer, &["fonts", "update", "old-tool"]),
+        [
+            json!({ "event": "started", "format": 1, "steps": ["fonts", "update", "old-tool"] }),
+            json!({ "event": "step-started", "id": "fonts", "position": 1, "total": 3 }),
+            json!({ "event": "stop-requested" }),
+            json!({ "event": "output", "id": "fonts", "line": "Complete!" }),
+            json!({ "event": "step-finished", "id": "fonts", "outcome": { "code": "applied" } }),
+            json!({ "event": "report", "steps": [
+                { "id": "fonts", "outcome": { "code": "applied" } },
+                { "id": "update", "outcome": { "code": "not-started" } },
+                { "id": "old-tool", "outcome": { "code": "not-started" } },
+            ] }),
+        ]
+    );
+    assert_eq!(computer.executed(), ["dnf install -y fonts"]);
+}
+
+#[test]
+fn starts_nothing_for_an_interface_already_gone() {
+    let computer = computer().stopped_from_the_start();
+    let events = events(&computer, &["fonts", "update"]);
+    assert_eq!(events[1], json!({ "event": "stop-requested" }));
+    let not_started = json!({ "code": "not-started" });
+    assert_eq!(outcomes(&events), [not_started.clone(), not_started]);
+    assert_eq!(computer.executed(), [""; 0]);
+}
+
+#[test]
+fn a_second_application_is_refused_before_any_command() {
+    let computer = computer().already_applying();
+    assert_eq!(
+        events(&computer, &["fonts"]),
+        [json!({
+            "event": "refused",
+            "format": 1,
+            "reasons": [{ "code": "already-running" }],
+        })]
+    );
+    assert_eq!(computer.executed(), [""; 0]);
+}
+
+#[test]
+fn says_that_the_computer_may_go_to_sleep_and_goes_on() {
+    let computer = computer()
+        .without_logind()
+        .when_run("dnf upgrade -y", Execution::succeeds());
+    let events = events(&computer, &["update"]);
+    assert_eq!(
+        events[1],
+        json!({ "event": "sleep-not-blocked", "detail": "no logind" })
+    );
+    assert_eq!(outcomes(&events), [json!({ "code": "applied" })]);
+}
+
+#[test]
 fn takes_the_user_from_pkexec_only() {
     for uid in [None, Some("0"), Some("alice"), Some("1000; id")] {
         let mut computer = computer();

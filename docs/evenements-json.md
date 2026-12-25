@@ -10,7 +10,9 @@ Une interface en Rust n'a pas à les lire elle-même : `pixodrome_application::s
 
 L'assistant refait les détections et refuse toute la liste si elle ne convient pas à la machine (ADR 0002). Il accepte tout plan calculé sur la même machine : un refus vient d'une interface boguée, ou d'une machine qui a changé depuis l'analyse. Montrer la raison et proposer une nouvelle analyse.
 
-L'entrée standard doit rester ouverte jusqu'à la fin : la fermer vaudra une demande d'arrêt. Aujourd'hui, l'assistant ne la lit pas encore.
+L'entrée standard ne sert qu'à demander l'arrêt : la fermer suffit, et la fin de l'interface, même tuée, a donc le même effet. La garder ouverte jusqu'au bilan ; lancé avec `< /dev/null`, l'assistant n'applique rien. La modification en cours se termine, les suivantes ne démarrent pas. En Rust, `Pkexec::stop` s'en charge.
+
+L'assistant quitte la session du terminal : ni Ctrl+C ni la fermeture du terminal ne l'atteignent, ni ses commandes. L'interface doit donc transmettre Ctrl+C elle-même.
 
 Codes de sortie de `pkexec` sans aucun événement : 126, l'utilisateur a fermé la demande de mot de passe ; 127, il n'est pas autorisé, ou l'assistant n'a pas pu démarrer. Dans les deux cas, rien n'a été exécuté.
 
@@ -22,9 +24,11 @@ Codes de sortie de `pkexec` sans aucun événement : 126, l'utilisateur a fermé
 |---|---|---|
 | `refused` | `format`, `reasons` | toute la liste est refusée, aucune commande n'a été lancée. Rien ne suit |
 | `started` | `format`, `steps` (identifiants) | la liste est acceptée |
+| `sleep-not-blocked` | `detail` : message du système, non traduit | la veille et l'extinction n'ont pas pu être bloquées. L'application continue : demander à l'utilisateur d'y veiller jusqu'au bilan |
 | `step-started` | `id`, `position` (à partir de 1), `total` | le tour de cette modification, ou de ce reste, commence : ses commandes, ou d'abord sa vérification si seul root peut la faire |
 | `output` | `id`, `line` | une ligne de leur sortie, erreurs comprises. Texte brut : retirer les caractères de contrôle avant de l'afficher |
 | `step-finished` | `id`, `outcome` | elles sont finies ou sautées, et la vérification est faite |
+| `stop-requested` | aucun | l'arrêt est demandé. La modification commencée et pas encore finie se termine, et aucune autre ne démarre. Au plus une fois, entre `started` et `report` |
 | `waiting-for-build` | | tout est fini, mais un pilote se compile encore en arrière-plan : le bilan attend sa fin, 20 minutes au plus. Dire de ne pas redémarrer |
 | `mok-code` | `code` | **secret** : le code à taper à l'écran MOK. À montrer à l'utilisateur, jamais à écrire dans un fichier. Aucune version de l'assistant ne l'envoie encore |
 | `log-incomplete` | aucun | un journal ne peut plus être écrit, par exemple parce que le disque est plein : la suite y manquera. L'application continue. `session::apply` le donne aussi quand il s'agit de la copie |
@@ -44,10 +48,10 @@ Chaque code est dans `code`, avec ses paramètres à côté.
 
 | Où | Codes |
 |---|---|
-| `outcome` | `applied` : commandes réussies, et vérification qui le confirme s'il y en a une ; `already-done` : seul root pouvait le savoir, et ses commandes n'ont pas été lancées ; `awaiting-restart` : commandes réussies et demande enregistrée, mais rien n'est appliqué avant le redémarrage, où l'utilisateur confirme à l'écran MOK. Ni un échec, ni « appliquée » ; `unconfirmed` (`reason`) : commandes réussies, mais la vérification n'a pas répondu ; `session-pending` : commandes root réussies, restent celles de la session puis la vérification ; `failed` (`reason`, `messages`) ; `skipped` (`failed`, identifiants des échecs en cause) : pas lancée, car ce qu'elle requiert a échoué ; `not-started` : l'application s'est arrêtée avant |
+| `outcome` | `applied` : commandes réussies, et vérification qui le confirme s'il y en a une ; `already-done` : seul root pouvait le savoir, et ses commandes n'ont pas été lancées ; `awaiting-restart` : commandes réussies et demande enregistrée, mais rien n'est appliqué avant le redémarrage, où l'utilisateur confirme à l'écran MOK. Ni un échec, ni « appliquée » ; `unconfirmed` (`reason`) : commandes réussies, mais la vérification n'a pas répondu ; `session-pending` : commandes root réussies, restent celles de la session puis la vérification ; `failed` (`reason`, `messages`) ; `skipped` (`failed`, identifiants des échecs en cause) : pas lancée, car ce qu'elle requiert a échoué ; `not-started` : l'application s'est arrêtée avant, sur demande ou après l'échec d'une indispensable |
 | `reason` de `failed` | `command-failed` (`exit_code`, `null` si un signal les a tuées) ; `command-not-run` : impossibles à lancer ; `still-to-do` : commandes réussies, mais la vérification répond « à faire » ou « mise à jour disponible », ou le reste est toujours là |
 | `reason` de `unconfirmed` | les codes de `state.reason` du plan : voir `plan-json.md`. `tool` n'y est pas filtré |
-| `reasons` de `refused` | `no-session-user` : lancé par root, ou sans `pkexec` ; `invalid-catalogue` : le catalogue installé est illisible ou invalide ; `unsupported-machine` : ni Fedora 44 ni 45, ou système impossible à identifier ; `unsupported-desktop` : aucune session GNOME ou KDE ouverte pour l'utilisateur par le gestionnaire de connexion ; `empty-list` ; `log-not-writable` : le journal ne peut pas être créé ; puis les raisons propres à la liste, ci-dessous |
+| `reasons` de `refused` | `no-session-user` : lancé par root, ou sans `pkexec` ; `already-running` : une autre application est en cours sur cette machine ; `lock-unavailable` : impossible de le savoir ; `invalid-catalogue` : le catalogue installé est illisible ou invalide ; `unsupported-machine` : ni Fedora 44 ni 45, ou système impossible à identifier ; `unsupported-desktop` : aucune session GNOME ou KDE ouverte pour l'utilisateur par le gestionnaire de connexion ; `empty-list` ; `log-not-writable` : le journal ne peut pas être créé ; puis les raisons propres à la liste, ci-dessous |
 | `reasons` de `refused`, liste | `unknown` (`id`) : le catalogue n'a pas cette modification, ni de reste avec ses propres commandes sous ce nom ; `duplicate` (`id`) ; `other-desktop` (`id`, `desktops`), `not-detected`, `none-detected`, `ruled-out`, `undetermined` (`id`, `detections`) : ne convient pas à la machine, avec le sens de `plan-json.md` ; `ruled-out` et `undetermined` valent aussi pour les conditions d'un reste ; `awaiting-setup-mode` (`id`) : ses commandes exigent le Setup Mode ; `incompatible` (`ids`, deux) ; `missing-prerequisite` (`id`, `candidates`) : il lui faut une de ces modifications, ni appliquée ni dans la liste ; `wrong-order` (`id`, `after`) : doit venir après une de celles-ci ; `leftover-absent` (`id`) : ce reste n'est pas sur la machine ; `leftover-undetermined` (`id`, `reason`) : sa vérification n'a pas répondu. `unknown` et `duplicate` cachent les autres raisons |
 
 ## Journal

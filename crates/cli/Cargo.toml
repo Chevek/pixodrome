@@ -10,8 +10,9 @@ publish.workspace = true
 [dependencies]
 pixodrome-application = { path = "../application" }
 pixodrome-engine = { path = "../engine" }
-rustix = { version = "1.1.7", default-features = false, features = ["std", "termios"] }
+rustix = { version = "1.1.7", default-features = false, features = ["event", "std", "termios"] }
 serde_json = "1"
+signal-hook = { version = "0.4.6", default-features = false, features = ["iterator"] }
 
 [lints]
 workspace = true
