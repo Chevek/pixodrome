@@ -1,4 +1,4 @@
-use pixodrome_engine::UndeterminedReason;
+use pixodrome_engine::{Objection, UndeterminedReason};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -79,14 +79,16 @@ pub enum RefusalReason {
     NoSessionUser,
     /// The installed catalogue cannot be read, or is invalid.
     InvalidCatalogue,
+    /// Not a supported Fedora, or it cannot be identified.
+    UnsupportedMachine,
+    /// The display manager named no supported desktop for the session of the user.
+    UnsupportedDesktop,
     EmptyList,
     /// The log of this application cannot be created.
     LogNotWritable,
-    /// The catalogue has no such modification, and no such leftover with its own
-    /// commands.
-    Unknown {
-        id: String,
-    },
+    /// With its own code, beside those above.
+    #[serde(untagged)]
+    List(Objection),
 }
 
 /// What the application did of each step, in the order of the list.

@@ -42,12 +42,27 @@ check = "check old-tool"
 action = "remove"
 summary = "Removes the old tool."
 commands = "apply old-tool"
+
+[[leftover]]
+id = "older-tool"
+title = "Older Tool"
+explanation = "An older tool."
+check = "check older-tool"
+action = "remove"
+summary = "Removes the older tool."
+commands = "apply older-tool"
 "#;
-    let machine = FakeMachine::default().file(INSTALLED_CATALOGUE, &catalogue);
-    let mut computer = FakeComputer::new(machine).when_run(
-        "apply old-tool",
-        Execution::succeeds().changing("check old-tool", 1),
-    );
+    let machine = FakeMachine::fedora("45", "GNOME")
+        .secure_boot(true, None)
+        .file(INSTALLED_CATALOGUE, &catalogue)
+        .command("check old-tool", 0, "")
+        .command("check older-tool", 0, "")
+        .command("check already-there", 0, "");
+    let mut computer = FakeComputer::new(machine);
+    for id in ["old-tool", "older-tool"] {
+        let removed = Execution::succeeds().changing(&format!("check {id}"), 1);
+        computer = computer.when_run(&format!("apply {id}"), removed);
+    }
     for (id, _, _) in modifications {
         let applied = Execution::succeeds().changing(&format!("check {id}"), 0);
         computer = computer.when_run(&format!("apply {id}"), applied);
@@ -230,7 +245,8 @@ fn a_failed_key_for_secure_boot_skips_the_driver_that_needs_it() {
     let expected = ["personal-key: failed", "driver: skipped, personal-key"];
     assert_eq!(summary(&report), expected);
 
-    // Without a key in the list, the machine needs none or already has one.
+    // Without a key in the list, the machine already has one.
+    computer.machine = std::mem::take(&mut computer.machine).command("check personal-key", 0, "");
     let report = apply(&computer, &["driver"]);
     assert_eq!(summary(&report), ["driver: applied"]);
 }
@@ -277,8 +293,9 @@ fn what_did_not_fail_never_stops_what_depends_on_it() {
 fn a_failed_leftover_stops_nothing() {
     let computer =
         computer(&[("fonts", "auto", "")]).when_run("apply old-tool", Execution::fails(1));
-    let report = apply(&computer, &["old-tool", "fonts"]);
-    assert_eq!(summary(&report), ["old-tool: failed", "fonts: applied"]);
+    let report = apply(&computer, &["old-tool", "older-tool"]);
+    let expected = ["old-tool: failed", "older-tool: applied"];
+    assert_eq!(summary(&report), expected);
 }
 
 #[test]

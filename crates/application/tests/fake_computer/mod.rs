@@ -20,6 +20,11 @@ use pixodrome_application::session::{Helper, Restart, Restarter};
 use pixodrome_application::{CHECK_UPDATES, Commands, Executor, LogFile, Secret, User, helper};
 use pixodrome_engine::{CommandOutput, Machine};
 
+/// Finds the processes that the display manager started for the session of alice.
+const SESSION_PROCESSES: &str = r#"session="$(loginctl show-user 1000 --property=Display --value)" && [[ $session ]] &&
+leader="$(loginctl show-session "$session" --property=Leader --value)" && (( leader > 1 )) &&
+cat /proc/"$leader"/task/*/children"#;
+
 /// How `pkexec` answers.
 enum Authorisation {
     Given,
@@ -35,6 +40,7 @@ pub struct FakeComputer {
     executed: Mutex<Vec<String>>,
     mok_codes: Mutex<Vec<Option<Secret>>>,
     checked_as_root: HashSet<String>,
+    checked_as_user: HashSet<String>,
     authorisation: Authorisation,
     /// The helper is killed after this many lines.
     killed_after: Option<usize>,
@@ -145,12 +151,13 @@ impl Execution {
 
 #[allow(dead_code)]
 impl FakeComputer {
-    /// This machine, where alice asks for the application. No system update waits,
-    /// and no driver is being built.
+    /// This machine, where alice asks for the application, from the desktop that
+    /// it announces. No system update waits, and no driver is being built.
     pub fn new(machine: FakeMachine) -> Self {
+        let desktop = machine.env_var("XDG_CURRENT_DESKTOP");
         let files = TestDirectory::new();
         let state = files.path().join("state");
-        Self {
+        let computer = Self {
             machine: machine
                 .env("PKEXEC_UID", Some("1000"))
                 .env("XDG_STATE_HOME", state.to_str())
@@ -165,13 +172,27 @@ impl FakeComputer {
             executed: Mutex::default(),
             mok_codes: Mutex::default(),
             checked_as_root: HashSet::new(),
+            checked_as_user: HashSet::new(),
             authorisation: Authorisation::Given,
             killed_after: None,
             restarts: Mutex::default(),
             refuses_to_restart: false,
             root_log: RootLog::Possible,
             files,
-        }
+        };
+        computer.logged_into(desktop.as_deref())
+    }
+
+    /// The display manager opened the session of alice on this desktop, whatever
+    /// the interface believes. `None`: it named none.
+    pub fn logged_into(mut self, desktop: Option<&str>) -> Self {
+        let named = desktop.map(|desktop| format!("XDG_CURRENT_DESKTOP={desktop}\0"));
+        let environment = format!("LANG=C\0{}HOME=/home/alice\0", named.unwrap_or_default());
+        self.machine = self
+            .machine
+            .printing_command(SESSION_PROCESSES, "4321 \n")
+            .file("/proc/4321/environ", &environment);
+        self
     }
 
     /// What these root commands of the catalogue do.
@@ -183,6 +204,12 @@ impl FakeComputer {
     /// This check gives no answer without root.
     pub fn checked_as_root(mut self, check: &str) -> Self {
         self.checked_as_root.insert(check.trim().into());
+        self
+    }
+
+    /// This check would look at the wrong user as root.
+    pub fn checked_as_user(mut self, check: &str) -> Self {
+        self.checked_as_user.insert(check.trim().into());
         self
     }
 
@@ -341,6 +368,36 @@ impl io::Write for SmallDisk {
     }
 }
 
+/// The machine as the helper sees it, after `pkexec`.
+struct AsRoot<'a>(&'a FakeComputer);
+
+impl Machine for AsRoot<'_> {
+    fn read_file(&self, path: &str) -> io::Result<String> {
+        self.0.machine.read_file(path)
+    }
+
+    fn read_bytes(&self, path: &str) -> io::Result<Vec<u8>> {
+        self.0.machine.read_bytes(path)
+    }
+
+    fn list_dir(&self, path: &str) -> io::Result<Vec<String>> {
+        self.0.machine.list_dir(path)
+    }
+
+    fn env_var(&self, name: &str) -> Option<String> {
+        assert_eq!(name, "PKEXEC_UID", "pkexec clears the environment");
+        self.0.machine.env_var(name)
+    }
+
+    fn run(&self, script: &str, limit: Duration) -> io::Result<CommandOutput> {
+        assert!(
+            !self.0.checked_as_user.contains(script.trim()),
+            "root cannot answer for the user: {script}"
+        );
+        self.0.machine.run(script, limit)
+    }
+}
+
 /// How the build of a driver in the background ends.
 #[allow(dead_code)]
 pub enum Build {
@@ -398,7 +455,7 @@ impl Helper for FakeComputer {
             left: self.killed_after,
             on_line,
         };
-        helper::run(ids, &self.machine, self, &mut lines);
+        helper::run(ids, &AsRoot(self), self, &mut lines);
         Ok(self.killed_after.is_none().then_some(0))
     }
 }

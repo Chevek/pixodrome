@@ -813,7 +813,7 @@ pub(crate) fn is_preferred(modification: &Modification, analysis: &Analysis) -> 
 }
 
 /// The groups of prerequisites of which one is enough on this machine.
-fn alternatives<'a>(
+pub(crate) fn alternatives<'a>(
     modification: &'a Modification,
     analysis: &Analysis,
 ) -> impl Iterator<Item = &'a [String]> + use<'a> {

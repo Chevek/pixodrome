@@ -9,9 +9,9 @@ use pixodrome_application::{
     DriverBuild, Event, FailureReason, LOGS, MokRequest, MokScreen, NextSteps, Outcome,
     RefusalReason, Report, Secret, SystemUpdates, system_updates,
 };
-use pixodrome_engine::{Desktop, Machine, Plan, TakesEffect, Warning};
+use pixodrome_engine::{Desktop, Machine, Objection, Plan, TakesEffect, Warning};
 
-use crate::text::{undetermined_reason, warning};
+use crate::text::{desktop, detection_names, undetermined_reason, warning};
 use crate::{Exit, Session};
 
 /// What the user is about to apply, and where.
@@ -514,8 +514,58 @@ fn refusal(reason: &RefusalReason) -> String {
         RefusalReason::LogNotWritable => {
             format!("its log cannot be written in {LOGS}, is the disk full?")
         }
-        RefusalReason::Unknown { id } => {
-            format!("the installed catalogue has no commands for {id}")
+        RefusalReason::UnsupportedMachine => {
+            "this machine is not a supported Fedora, or cannot be identified".into()
+        }
+        RefusalReason::UnsupportedDesktop => {
+            "it found no GNOME or KDE Plasma session opened for you by the login screen".into()
+        }
+        RefusalReason::List(objection) => self::objection(objection),
+    }
+}
+
+/// What is wrong with the list on this machine.
+fn objection(objection: &Objection) -> String {
+    match objection {
+        Objection::Unknown { id } => format!("the installed catalogue has no commands for {id}"),
+        Objection::Duplicate { id } => format!("{id} is in it twice"),
+        Objection::OtherDesktop { id, desktops } => {
+            let names: Vec<_> = desktops.iter().copied().map(desktop).collect();
+            format!("{id} is made for another desktop: {}", names.join(", "))
+        }
+        Objection::NotDetected { id, detections } => {
+            let names = detection_names(detections);
+            format!("{id} needs what this machine does not have: {names}")
+        }
+        Objection::NoneDetected { id, detections } => {
+            let names = detection_names(detections);
+            format!("{id} needs one of these, none found: {names}")
+        }
+        Objection::RuledOut { id, detections } => {
+            let names = detection_names(detections);
+            format!("{id} is not suited to a machine with: {names}")
+        }
+        Objection::Undetermined { id, detections } => {
+            let names = detection_names(detections);
+            format!("{id} may not suit this machine, Pixodrome could not determine: {names}")
+        }
+        Objection::AwaitingSetupMode { id } => {
+            format!("{id} needs the firmware to be in Setup Mode")
+        }
+        Objection::Incompatible { ids: [one, other] } => {
+            format!("{one} and {other} cannot be together")
+        }
+        Objection::MissingPrerequisite { id, candidates } => {
+            let candidates = candidates.join(" or ");
+            format!("{id} needs {candidates}, neither applied nor in the list")
+        }
+        Objection::WrongOrder { id, after } => {
+            format!("{id} must come after {}", after.join(" or "))
+        }
+        Objection::LeftoverAbsent { id } => format!("{id} is no longer on this machine"),
+        Objection::LeftoverUndetermined { id, reason } => {
+            let reason = undetermined_reason(reason);
+            format!("whether {id} is on this machine is undetermined, {reason}")
         }
     }
 }

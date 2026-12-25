@@ -8,8 +8,8 @@ use std::io::ErrorKind;
 use fake_machine::{FakeMachine, unknown_mok};
 use pixodrome_engine::{
     ActionKind, Analysis, Answer, Catalogue, ChoiceError, Choices, Detection, ExcludedReason,
-    LeftInPlaceReason, LeftoverOutcome, Plan, RetainedReason, State, UndeterminedReason, Warning,
-    analyse, compute_plan, load_catalogue,
+    LeftInPlaceReason, LeftoverOutcome, Machine, Plan, RetainedReason, State, UndeterminedReason,
+    Warning, analyse, compute_plan, load_catalogue, objections,
 };
 
 const V2_FLAGS: &str = "cx16 lahf_lm pni popcnt sse4_1 sse4_2 ssse3";
@@ -1714,6 +1714,68 @@ fn name_of(detection: Detection) -> String {
     name.as_str().unwrap().to_owned()
 }
 
+/// A list that a bugged interface could send instead of this one.
+fn tamper(random: &mut Random, list: &mut Vec<String>, others: &[&Entry]) {
+    match random.below(4) {
+        0 | 1 => {
+            let place = random.below(list.len() + 1);
+            list.insert(place, random.pick(others).id.clone());
+        }
+        2 if !list.is_empty() => {
+            list.remove(random.below(list.len()));
+        }
+        _ if !list.is_empty() => {
+            let (one, other) = (random.below(list.len()), random.below(list.len()));
+            list.swap(one, other);
+        }
+        _ => {}
+    }
+}
+
+/// Whether the root helper may apply this list, by the rules of the ticket.
+fn is_acceptable(
+    list: &[String],
+    catalogue: &[Entry],
+    leftovers: &[Entry],
+    simulated: &Simulated,
+) -> bool {
+    let listed = |id: &str| list.iter().position(|listed| listed == id);
+    let modification = |id: &String| catalogue.iter().find(|entry| entry.id == *id);
+    list.iter().enumerate().all(|(index, id)| {
+        let earlier = &list[..index];
+        let Some(one) = modification(id) else {
+            let leftover = leftovers.iter().find(|entry| entry.id == *id).unwrap();
+            let conditions = leftover.list("when_none");
+            return leftover.text("commands").is_some()
+                && simulated.is_certain(id)
+                && conditions
+                    .iter()
+                    .all(|name| simulated.facts[name] == Some(false))
+                && !earlier.contains(id)
+                && list[index..]
+                    .iter()
+                    .all(|later| modification(later).is_none());
+        };
+        // The modification that lifts an exclusion comes after this one.
+        let lift = one
+            .text("ruled_out_unless")
+            .filter(|_| !lifted(one, catalogue, simulated).is_empty());
+        let lift_comes = |lift| listed(lift).is_some() || simulated.applied.contains(lift);
+        let needed = prerequisites(one, simulated);
+        let ready = |id: &&str| match listed(id) {
+            Some(place) => place < index,
+            None => simulated.applied.contains(*id),
+        };
+        lift.map_or(suits(one, simulated), lift_comes)
+            && !(one.flag("needs_setup_mode") && simulated.facts["setup-mode"] != Some(true))
+            && needed.iter().all(|candidates| candidates.iter().any(ready))
+            && !earlier.contains(id)
+            && !earlier
+                .iter()
+                .any(|other| in_conflict(one, modification(other).unwrap_or(one)))
+    })
+}
+
 /// Whether the user added it, or something retained that needs it.
 fn is_asked(one: &Entry, retained: &[&Entry], choices: &Choices) -> bool {
     let needs = |other: &Entry| {
@@ -2200,6 +2262,10 @@ fn respects_every_rule_on_many_machines() {
     let mut waiting = BTreeSet::new();
     let mut own_outcomes = BTreeSet::new();
     let (mut plans, mut errors) = (0, BTreeMap::new());
+    // Apart, so that the machines and the choices stay the same.
+    let mut tampering = Random(0x4845_4c50_4552);
+    let others: Vec<_> = raw.iter().chain(&raw_leftovers).collect();
+    let mut tampered = BTreeMap::new();
 
     for number in 0..MACHINES {
         let simulated = simulate(&mut random, &raw, &raw_leftovers);
@@ -2264,6 +2330,28 @@ fn respects_every_rule_on_many_machines() {
             }
             let wrong = violations(&plan, &raw, &simulated, &choices);
             assert!(wrong.is_empty(), "{wrong:#?}\n{}", case());
+            // The root helper accepts every plan, and nothing that breaks a rule.
+            let review = |list: &[String]| {
+                let list: Vec<_> = list.iter().map(String::as_str).collect();
+                let run = |script: &str, limit| simulated.machine.run(script, limit);
+                objections(&list, &catalogue, &analysis, &run)
+            };
+            let mut list: Vec<_> = plan.ids_to_run().iter().map(|id| id.to_string()).collect();
+            assert_eq!(review(&list), [], "{list:?}\n{}", case());
+            tamper(&mut tampering, &mut list, &others);
+            let (found, right) = (
+                review(&list),
+                is_acceptable(&list, &raw, &raw_leftovers, &simulated),
+            );
+            assert_eq!(found.is_empty(), right, "{found:?}\n{list:?}\n{}", case());
+            if right {
+                *tampered.entry("accepted".to_owned()).or_insert(0) += 1;
+            }
+            for objection in found {
+                let code = format!("{objection:?}");
+                let code = code.split(' ').next().unwrap().to_owned();
+                *tampered.entry(code).or_insert(0) += 1;
+            }
             assert_eq!(plan.leftovers.len(), simulated.leftovers.len());
             for (planned, (id, undetermined)) in plan.leftovers.iter().zip(&simulated.leftovers) {
                 assert_eq!(planned.leftover.id, *id, "{}", case());
@@ -2438,6 +2526,8 @@ fn respects_every_rule_on_many_machines() {
         }
     }
     assert!(plans > MACHINES * CHOICES / 2, "only {plans} plans");
+    // Every objection and lists still right.
+    assert_eq!(tampered.len(), 14, "{tampered:?}");
     assert_eq!(errors.len(), 4, "{errors:?}");
 }
 
