@@ -397,6 +397,28 @@ fn says_that_the_computer_may_go_to_sleep_and_goes_on() {
 }
 
 #[test]
+fn says_once_that_the_restart_cannot_be_remembered() {
+    let asks = |check| Execution::succeeds().changing(check, 0);
+    let computer = computer()
+        .when_run("mokutil --import", asks("mokutil requested"))
+        .when_run("mokutil --delete", asks("mokutil deletion"))
+        .checked_as_root("mokutil enrolled")
+        .checked_as_root("mokutil requested")
+        .forgetting_restarts();
+    let events = events(&computer, &["mok", "removal"]);
+    let awaiting = json!({ "code": "awaiting-restart" });
+    assert_eq!(outcomes(&events), [awaiting.clone(), awaiting]);
+    let told = |event: &Value| event["event"] == "restart-not-remembered";
+    let position = events.iter().position(told).unwrap();
+    assert_eq!(
+        events[position],
+        json!({ "event": "restart-not-remembered" })
+    );
+    assert_eq!(events[position - 1]["event"], "step-finished");
+    assert_eq!(events.iter().filter(|event| told(event)).count(), 1);
+}
+
+#[test]
 fn takes_the_user_from_pkexec_only() {
     for uid in [None, Some("0"), Some("alice"), Some("1000; id")] {
         let mut computer = computer();

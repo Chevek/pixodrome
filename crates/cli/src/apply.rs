@@ -456,21 +456,21 @@ fn finish(
             _ => write_uncertain_code(output, styles, code)?,
         }
     }
-    match steps.earlier_mok_screen {
-        Some(screen) if screen.code_is_certain => {
+    if let Some(screen) = steps.earlier_mok_screen {
+        if screen.code_is_certain {
             write_mok_screen(output, styles, None, screen, steps.gives_new_mok_code)?;
-            if !steps.restarts.is_empty() && !confirm_code(None, session.input, output, styles)? {
-                return Ok(());
-            }
+        } else {
+            writeln!(
+                output,
+                "\n{}: run this command again with the options that you used then. It cancels the \
+                 requests that may wait for the blue screen, and gives a new code. Without the right \
+                 code on that screen, choose \"Continue boot\": the requests are then lost.",
+                styles.paint(Style::Action, "Before restarting")
+            )?;
         }
-        Some(_) => writeln!(
-            output,
-            "\n{}: run this command again with the options that you used then. It cancels the \
-             requests that may wait for the blue screen, and gives a new code. Without the right \
-             code on that screen, choose \"Continue boot\": the requests are then lost.",
-            styles.paint(Style::Action, "Before restarting")
-        )?,
-        None => {}
+        if !steps.restarts.is_empty() && !confirm_code(None, session.input, output, styles)? {
+            return Ok(());
+        }
     }
     propose_restart(&steps.restarts, session, output, styles)
 }

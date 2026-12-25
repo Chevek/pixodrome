@@ -869,10 +869,13 @@ fn a_recalled_restart_is_not_proposed_before_it_is_safe() {
     let computer = with_kernel().when_run("sign kernel", Execution::fails(1));
     apply(&computer, &["--add", "signature", "--yes"], "");
     assert!(plan(&computer, &[]).contains("Better not restart yet: signature did not succeed"));
-    // Even if the user no longer asks for it.
-    for options in [&["--yes"][..], &["--add", "fonts", "--yes"]] {
+    // Even if the user no longer asks for it, or refuses it: that is told, with the way out.
+    let refused = ["--refuse", "signature", "--yes"];
+    for options in [&["--yes"][..], &["--add", "fonts", "--yes"], &refused] {
         let output = again(&computer, options);
         assert!(output.contains("\nBetter not restart yet: signature did not"));
+        assert!(output.contains("Run pixodrome-cli apply again first, without refusing it"));
+        assert!(output.contains("the kernel of Fedora in the startup menu"));
     }
     let computer = computer.when_run(
         "sign kernel",
@@ -2040,7 +2043,8 @@ fn tells_the_steps_to_follow_apart_at_a_glance() {
     styled(dell, &["--yes"], "");
     let (output, _) = styled(dell, &["--yes", "--add", "key"], "");
     let risk = "\n\u{1b}[33mYour computer may no longer start\u{1b}[0m: ";
-    assert_shows(&output, &[risk]);
+    let repair = "\n\u{1b}[7mIf it does not start, this is the repair that Dell gives\u{1b}[0m, ";
+    assert_shows(&output, &[risk, repair]);
 }
 
 #[test]
