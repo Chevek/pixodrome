@@ -278,9 +278,10 @@ windows = "Driver signature enforcement"
 summary = "Creates a key to sign the drivers built on this computer, and asks Secure Boot to trust it at the next start, in place of any earlier request."
 takes_effect = "restart"
 source = "https://rpmfusion.org/Howto/Secure%20Boot"
-# Le dossier des certificats d'akmods est réservé à root et au groupe akmods.
+# Le dossier des certificats d'akmods est réservé à root et au groupe akmods. Une clé
+# qui attend d'être supprimée reste à faire, voir universal-blue-key.
 check = '''
-mokutil --test-key /etc/pki/akmods/certs/public_key.der | grep -q 'already enrolled'
+/usr/libexec/pixodrome/pixodrome-mok --trusted /etc/pki/akmods/certs/public_key.der
 '''
 check_needs_root = true
 check_pending = '''
@@ -300,8 +301,11 @@ printf '%s\n' "$code" | /usr/libexec/pixodrome/pixodrome-mok --enroll /etc/pki/a
 # confirmée à l'écran MOK est perdue : elle se refait ainsi seule, sans télécharger
 # le pilote. mokutil répond sans root, et seul son texte compte : une autre réponse
 # laisse l'état indéterminé. Une demande en attente reste à faire : son code est
-# peut-être perdu, et la refaire en donne un nouveau. Avant l'installation, check-mok
-# évite une demande inutile si une clé inconnue doit empêcher de changer de pilote.
+# peut-être perdu, et la refaire en donne un nouveau. De même si la clé, encore
+# enrôlée, attend d'être supprimée : les commandes annulent cette suppression, sans
+# demande ni code, d'où un mok_request qui n'en tient pas compte.
+# Avant l'installation, check-mok évite une demande inutile si une clé inconnue doit
+# empêcher de changer de pilote.
 # Seuls les pilotes signés la requièrent : la carte n'est donc pas répétée ici.
 [[modification]]
 id = "universal-blue-key"
@@ -317,12 +321,7 @@ summary = "Asks Secure Boot to trust, at the next start, the key that signs the 
 takes_effect = "restart"
 source = "https://github.com/ublue-os/akmods"
 check = '''
-answer="$(mokutil --test-key /usr/share/pixodrome/keys/ublue-secure-boot.der)" || true
-case $answer in
-    *"already enrolled"* | *"already in db"*) exit 0 ;;
-    *"is not enrolled"* | *"already in the enrollment request"*) exit 1 ;;
-    *) exit 126 ;;
-esac
+/usr/libexec/pixodrome/pixodrome-mok --trusted /usr/share/pixodrome/keys/ublue-secure-boot.der
 '''
 check_pending = '''
 mokutil --test-key /usr/share/pixodrome/keys/ublue-secure-boot.der | grep -q 'already in the enrollment request'
