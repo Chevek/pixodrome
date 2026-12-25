@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use pixodrome_engine::{CommandOutput, System};
 
-use crate::{LogFile, User};
+use crate::{LogFile, Secret, User};
 
 /// What only root can do. Apart from [`pixodrome_engine::Machine`], which only
 /// reads: computing a plan cannot change anything.
@@ -36,6 +36,10 @@ pub struct Commands<'a> {
     pub script: &'a str,
     /// Whose name is in `TARGET_USER`.
     pub user: &'a User,
+    /// The code of the MOK screen, alone on their input, which is empty without
+    /// it. Never in an argument nor in the environment: other users can read the
+    /// former in the list of the processes.
+    pub mok_code: Option<&'a Secret>,
 }
 
 /// The real system, changed as root.
@@ -61,6 +65,15 @@ impl Executor for RootSystem {
     ) -> io::Result<Option<i32>> {
         // A single pipe keeps the errors in their place among the other lines.
         let (reader, writer) = io::pipe()?;
+        let input = match commands.mok_code {
+            None => Stdio::null(),
+            Some(code) => {
+                let (input, mut writer) = io::pipe()?;
+                // A pipe keeps much more than that until someone reads it.
+                writeln!(writer, "{}", code.reveal())?;
+                input.into()
+            }
+        };
         let mut child = Command::new("/usr/bin/bash")
             .args(["-p", "-e", "-c", commands.script])
             .env_clear()
@@ -71,7 +84,7 @@ impl Executor for RootSystem {
             .env("LOGNAME", "root")
             .env("TARGET_USER", &commands.user.name)
             .current_dir("/")
-            .stdin(Stdio::null())
+            .stdin(input)
             .stdout(writer.try_clone()?)
             .stderr(writer)
             .spawn()?;

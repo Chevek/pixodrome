@@ -133,6 +133,16 @@ impl Modification {
         let script = self.check_pending.as_deref()?;
         Some(interpret(run(script, LIMIT), false))
     }
+
+    /// Whether its commands need the code of the MOK screen. Without an answer,
+    /// they do: a useless code is better than a request that cannot be made.
+    pub fn needs_mok_code(&self, run: &RunCheck) -> bool {
+        let answer = |script: &String| interpret(run(script, LIMIT), false);
+        self.mok_request
+            .as_ref()
+            .map(answer)
+            .is_some_and(|state| state != State::ToDo)
+    }
 }
 
 impl Leftover {

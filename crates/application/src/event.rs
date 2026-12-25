@@ -2,7 +2,7 @@ use pixodrome_engine::UndeterminedReason;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use crate::{DriverBuild, Secret};
+use crate::{DriverBuild, MokScreen, Secret};
 
 /// To increase when an interface that reads the events would no longer
 /// understand them. A new event, code or field does not increase it.
@@ -41,8 +41,9 @@ pub enum Event {
     /// Every step has ended, but a driver is still being built in the background:
     /// the report comes after it.
     WaitingForBuild,
-    /// The code that the user will have to type on the MOK screen. For the
-    /// interface only: writing it anywhere else is an error, see
+    /// The code that the user will have to type on the MOK screen, before the
+    /// first request, and only once. To show at once, and again with the report,
+    /// which does not have it. For the interface only: writing it anywhere else is an error, see
     /// [`Event::to_interface`].
     #[serde(skip_serializing)]
     MokCode {
@@ -95,6 +96,9 @@ pub struct Report {
     /// Absent if no driver was being built, or if all went well.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub driver_build: Option<DriverBuild>,
+    /// Absent if this application needed no code: there was no [`Event::MokCode`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mok_screen: Option<MokScreen>,
 }
 
 impl Report {

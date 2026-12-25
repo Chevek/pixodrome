@@ -17,6 +17,7 @@ mod executor;
 pub mod helper;
 mod log;
 mod log_file;
+pub mod mok;
 mod next_steps;
 mod request;
 mod rules;
@@ -31,6 +32,7 @@ pub use event::{Event, FORMAT, FailureReason, Outcome, RefusalReason, Report, St
 pub use executor::{Commands, Executor, LOGS, RootSystem};
 pub use log::Log;
 pub use log_file::LogFile;
+pub use mok::{MokRequest, MokScreen};
 pub use next_steps::NextSteps;
 pub use request::{Step, read_list};
 pub use secret::Secret;

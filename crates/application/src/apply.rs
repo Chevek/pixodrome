@@ -2,10 +2,11 @@ use std::collections::VecDeque;
 
 use pixodrome_engine::{Catalogue, Machine, Modification, RunCheck, State};
 
+use crate::mok::MokCode;
 use crate::rules::outcome_without_running;
 use crate::{
-    Commands, Event, Executor, FORMAT, FailureReason, Outcome, Report, Step, StepReport, User,
-    background,
+    Commands, Event, Executor, FORMAT, FailureReason, Outcome, Report, Secret, Step, StepReport,
+    User, background,
 };
 
 /// Enough for an error of DNF with its explanations.
@@ -34,6 +35,7 @@ pub fn apply(
         state.is_some_and(|state| state.is_applied())
     };
     let mut reports: Vec<StepReport> = Vec::new();
+    let mut mok_code = MokCode::default();
     for (index, step) in steps.iter().enumerate() {
         let id = step.id().to_owned();
         let outcome = outcome_without_running(steps, &reports, &is_applied).unwrap_or_else(|| {
@@ -42,7 +44,7 @@ pub fn apply(
                 position: index + 1,
                 total: steps.len(),
             });
-            let outcome = run(step, user, machine, executor, listener);
+            let outcome = run(step, user, machine, executor, &mut mok_code, listener);
             listener(&Event::StepFinished {
                 id: id.clone(),
                 outcome: outcome.clone(),
@@ -56,6 +58,7 @@ pub fn apply(
     let report = Report {
         steps: reports,
         driver_build,
+        mok_screen: mok_code.screen(machine),
     };
     listener(&Event::Report(report.clone()));
     report
@@ -66,28 +69,47 @@ fn run(
     user: &User,
     machine: &dyn Machine,
     executor: &dyn Executor,
+    mok_code: &mut MokCode,
     listener: &mut dyn FnMut(&Event),
 ) -> Outcome {
     if is_already_done(step, user, machine, executor) {
         return Outcome::AlreadyDone;
     }
+    let needs_code = matches!(step, Step::Modification(modification)
+        if modification.needs_mok_code(&|script, limit| machine.run(script, limit)));
+    if needs_code {
+        let send = |code: &Secret| listener(&Event::MokCode { code: code.clone() });
+        if mok_code.require(send).is_err() {
+            return Outcome::Failed {
+                reason: FailureReason::CommandNotRun,
+                messages: Vec::new(),
+            };
+        }
+    }
+    let code = mok_code.get().filter(|_| needs_code);
     let commands = Commands {
         script: step.commands(),
         user,
+        mok_code: code,
     };
     let mut messages = VecDeque::new();
     let result = executor.execute(&commands, &mut |line| {
-        if is_useful(line) {
-            messages.push_back(line.to_owned());
+        // They must not write it, but the logs and the report depend on it.
+        let line = code.map_or_else(|| line.to_owned(), |code| code.hide_in(line));
+        if is_useful(&line) {
+            messages.push_back(line.clone());
             if messages.len() > LAST_MESSAGES {
                 messages.pop_front();
             }
         }
         listener(&Event::Output {
             id: step.id().to_owned(),
-            line: line.to_owned(),
+            line,
         });
     });
+    if needs_code && matches!(result, Ok(Some(0))) {
+        mok_code.was_used();
+    }
     let outcome = match result {
         Ok(Some(0)) => verify(step, user, machine, executor),
         Ok(exit_code) => Err(FailureReason::CommandFailed { exit_code }),

@@ -1,13 +1,13 @@
 //! `pixodrome-cli apply`, after the plan: the confirmation, the progress and the
 //! report.
 
-use std::io::{self, Write};
+use std::io::{self, BufRead, Write};
 use std::path::Path;
 
 use pixodrome_application::session::{self, Ending, LogCopy, Restart};
 use pixodrome_application::{
-    DriverBuild, Event, FailureReason, LOGS, NextSteps, Outcome, RefusalReason, Report,
-    SystemUpdates, system_updates,
+    DriverBuild, Event, FailureReason, LOGS, MokRequest, MokScreen, NextSteps, Outcome,
+    RefusalReason, Report, Secret, SystemUpdates, system_updates,
 };
 use pixodrome_engine::{Desktop, Machine, Plan, TakesEffect, Warning};
 
@@ -33,7 +33,7 @@ pub fn confirm_and_apply(
     if ids.is_empty() {
         writeln!(output, "\nNothing to apply.")?;
         // A key set aside may be all that remains.
-        finish(plan, &Report::default(), session, output)?;
+        finish(plan, &Report::default(), None, session, output)?;
         return Ok(Exit::Success);
     }
     write_updates(output, situation)?;
@@ -41,9 +41,7 @@ pub fn confirm_and_apply(
         let count = counted(ids.len());
         write!(output, "\nApply {count} to this machine? [y/N] ")?;
         output.flush()?;
-        let mut answer = String::new();
-        session.input.read_line(&mut answer)?;
-        if !["y", "yes"].contains(&answer.trim().to_lowercase().as_str()) {
+        if !is_yes(&read_answer(session.input)?) {
             writeln!(output, "\nNothing was changed.")?;
             return Ok(Exit::NothingApplied);
         }
@@ -63,7 +61,11 @@ pub fn confirm_and_apply(
 
     // Once started, the application goes on even if nobody reads the output.
     let mut written = Ok(());
+    let mut mok_code = None;
     let ending = session::apply(session.helper, &ids, copy.ok(), &mut |event| {
+        if let Event::MokCode { code } = event {
+            mok_code = Some(code.clone());
+        }
         if written.is_ok() {
             written = write_progress(output, plan, event).and_then(|()| output.flush());
         }
@@ -83,9 +85,13 @@ pub fn confirm_and_apply(
     if matches!(ending, Ending::Finished(_) | Ending::Interrupted) {
         let told = write_logs(output, copy_path.as_deref());
         // Last: nothing can be read after a restart.
-        if let (Ok(()), Ending::Finished(report)) = (told, &ending) {
-            let _ = finish(plan, report, session, output);
-        }
+        let _ = told.and_then(|()| match (&ending, &mok_code) {
+            (Ending::Finished(report), code) => {
+                finish(plan, report, code.as_ref(), session, output)
+            }
+            (_, Some(code)) => write_uncertain_code(output, code),
+            _ => Ok(()),
+        });
     }
     Ok(exit)
 }
@@ -149,7 +155,9 @@ fn write_progress(output: &mut dyn Write, plan: &Plan, event: &Event) -> io::Res
         ),
         Event::MokCode { code } => writeln!(
             output,
-            "   Write down this code for the blue screen of the next restart: {}",
+            "   Write down this code, or take a photo of it: {}\n   \
+             A blue screen in English will ask for it at the next start. It only has lowercase \
+             letters.",
             code.reveal()
         ),
         Event::LogIncomplete => writeln!(
@@ -199,6 +207,7 @@ fn write_report(output: &mut dyn Write, plan: &Plan, report: &Report) -> io::Res
 fn finish(
     plan: &Plan,
     report: &Report,
+    mok_code: Option<&Secret>,
     session: Session,
     output: &mut dyn Write,
 ) -> io::Result<()> {
@@ -243,7 +252,128 @@ fn finish(
             steps.new_session.join(", ")
         )?;
     }
+    if let Some(code) = mok_code {
+        match &report.mok_screen {
+            Some(screen) if screen.requests.is_empty() => writeln!(
+                output,
+                "\nForget the code {}: no request was recorded for the blue screen, which will \
+                 not ask for it.",
+                code.reveal()
+            )?,
+            Some(screen) if screen.code_is_certain => {
+                write_mok_screen(output, code, screen, steps.gives_new_mok_code)?;
+                if !steps.restarts.is_empty() && !confirm_code(code, session.input, output)? {
+                    return Ok(());
+                }
+            }
+            _ => write_uncertain_code(output, code)?,
+        }
+    }
     propose_restart(&steps.restarts, session, output)
+}
+
+/// The code again, and what to do at the next start, when Pixodrome is no longer
+/// there to say it.
+fn write_mok_screen(
+    output: &mut dyn Write,
+    code: &Secret,
+    screen: &MokScreen,
+    gives_new_code: bool,
+) -> io::Result<()> {
+    writeln!(
+        output,
+        "\nAt the next start, a blue screen in English will ask for this code:\n\n    {}\n\n\
+         Write it down or take a photo of it now, with the steps below: Pixodrome keeps it \
+         nowhere. It only has lowercase letters: l is the letter L. Type it without Shift nor \
+         Caps Lock, then press Enter. Nothing appears while you type. With a Dvorak, bépo or \
+         Turkish F keyboard, press the keys where a US keyboard has these letters.\n\n\
+         On that screen, in this order:",
+        code.reveal()
+    )?;
+    let mut steps = Vec::new();
+    for (index, request) in screen.requests.iter().enumerate() {
+        let name = match request {
+            MokRequest::Enroll => "Enroll MOK",
+            MokRequest::Delete => "Delete MOK",
+        };
+        steps.push(if index == 0 {
+            format!("Choose \"{name}\", \"Continue\", \"Yes\", then type the code.")
+        } else {
+            format!(
+                "The menu comes back with \"Reboot\" selected: do not press Enter on it. Go down \
+                 to \"{name}\", then \"Continue\", \"Yes\", and type the same code."
+            )
+        });
+    }
+    steps.push("Only then, choose \"Reboot\".".into());
+    for (index, step) in steps.iter().enumerate() {
+        writeln!(output, "  {}. {step}", index + 1)?;
+    }
+    writeln!(
+        output,
+        "If a countdown is shown first, press a key before its end. A request that you do not \
+         confirm there is lost."
+    )?;
+    if gives_new_code {
+        writeln!(
+            output,
+            "If you lose the code before restarting, run this command again with the same \
+             options: it cancels these requests and makes them again with a new code."
+        )
+    } else {
+        writeln!(
+            output,
+            "If you lose the code, choose \"Continue boot\" on that screen: the driver works \
+             without its key while Secure Boot is off. Once Secure Boot is on, run this command \
+             again to ask for the key with a new code."
+        )
+    }
+}
+
+/// When the blue screen may ask for the code of an earlier application.
+fn write_uncertain_code(output: &mut dyn Write, code: &Secret) -> io::Result<()> {
+    writeln!(
+        output,
+        "\nBefore restarting, run this command again with the same options: it cancels the \
+         requests that may wait for the blue screen, and gives a new code. If you restart first \
+         and that screen comes, it may ask for the code {}, or for the one of an earlier \
+         application. Without the right one, choose \"Continue boot\": the requests are then lost.",
+        code.reveal()
+    )
+}
+
+/// Whether the user has the code: without it, the restart would lose the
+/// requests. Asked even with `--yes`.
+fn confirm_code(
+    code: &Secret,
+    input: &mut dyn BufRead,
+    output: &mut dyn Write,
+) -> io::Result<bool> {
+    write!(
+        output,
+        "\nHave you written down or photographed this code? [y/N] "
+    )?;
+    output.flush()?;
+    let confirmed = is_yes(&read_answer(input)?);
+    if !confirmed {
+        writeln!(
+            output,
+            "\nNot restarted. Write down the code before you restart the computer: {}",
+            code.reveal()
+        )?;
+    }
+    Ok(confirmed)
+}
+
+/// An empty one if nobody can answer.
+fn read_answer(input: &mut dyn BufRead) -> io::Result<String> {
+    let mut answer = String::new();
+    input.read_line(&mut answer)?;
+    Ok(answer.trim().to_lowercase())
+}
+
+fn is_yes(answer: &str) -> bool {
+    ["y", "yes"].contains(&answer)
 }
 
 /// Asks, even with `--yes`: that only answers the question before the application.
@@ -260,10 +390,8 @@ fn propose_restart(
     };
     write!(output, "\nSave your work before restarting.\n{question} ")?;
     output.flush()?;
-    let mut answer = String::new();
-    session.input.read_line(&mut answer)?;
-    let restart = match answer.trim().to_lowercase().as_str() {
-        "y" | "yes" => restarts.first(),
+    let restart = match read_answer(session.input)?.as_str() {
+        answer if is_yes(answer) => restarts.first(),
         "f" => restarts.iter().find(|r| **r == Restart::FirmwareSettings),
         _ => None,
     };

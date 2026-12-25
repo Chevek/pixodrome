@@ -40,9 +40,15 @@
 #              11 et 12, son état est indéterminé. Sans ce champ, ces codes sont
 #              de simples échecs
 # commands     bash -e, exécuté en root : s'arrête à la première erreur ;
-#              TARGET_USER est l'utilisateur de la session. Après une demande à
-#              mokutil, --timeout -1 : le menu MOK s'ouvre et attend, sans
-#              compte à rebours ; s'il échoue, la demande reste valable
+#              TARGET_USER est l'utilisateur de la session. Leur entrée est vide,
+#              sauf avec mok_request
+# mok_request  bash, exécuté en root juste avant les commandes, mêmes règles que
+#              check : réussit si elles vont faire une demande à l'écran MOK. Sans
+#              réponse, c'est oui. Pixodrome tire alors un code, le même pour toute
+#              l'application, le montre, et le donne sur leur entrée, une ligne.
+#              Elles le lisent en premier (read -r code || true), avant qu'un programme ne
+#              vide l'entrée, et le passent à pixodrome-mok, jamais à mokutil :
+#              ni argument, ni variable exportée, ni set -x, ni echo
 # user_commands  bash, exécuté dans la session, sans root
 # takes_effect  "restart" : l'effet attend le redémarrage ; "new-session" : la
 #              prochaine ouverture de session. Absent : l'effet est immédiat, ou
@@ -249,9 +255,9 @@ when_any = ["gpu-nvidia-current", "gpu-nvidia-580xx"]
 conflicts = ["secure-boot-key", "nvidia-signed", "nvidia-signed-580xx", "akmods-key-removal", "eac-boot-entry"]
 guided = true
 title = "Secure Boot Key for NVIDIA without Setup Mode (MOK)"
-notice = "Games that use Easy Anti-Cheat v2 refuse to start while this key is enrolled. You choose a password, asked at the next start on the MOK screen: use only the letters b c d e f g h j k l n o p r s t u v x, as this screen usually reads a US keyboard. Nothing appears while you type."
+notice = "Games that use Easy Anti-Cheat v2 refuse to start while this key is enrolled. At the next start, a blue screen in English, the MOK screen, asks for a code: Pixodrome creates it, shows it as soon as it needs it, and again at the end. Write it down or take a photo of it. If another program already asked for something on that screen, its request is cancelled: ask that program for it again."
 windows = "Driver signature enforcement"
-summary = "Creates a key to sign the drivers built on this computer, and asks Secure Boot to trust it at the next start."
+summary = "Creates a key to sign the drivers built on this computer, and asks Secure Boot to trust it at the next start, in place of any earlier request."
 takes_effect = "restart"
 source = "https://rpmfusion.org/Howto/Secure%20Boot"
 # Le dossier des certificats d'akmods est réservé à root et au groupe akmods.
@@ -262,18 +268,23 @@ check_needs_root = true
 check_pending = '''
 mokutil --test-key /etc/pki/akmods/certs/public_key.der | grep -q 'already in the enrollment request'
 '''
+mok_request = '''
+! mokutil --test-key /etc/pki/akmods/certs/public_key.der | grep -qE 'already (enrolled|in db)'
+'''
 commands = '''
+read -r code || true # given by Pixodrome, which shows it to you: the MOK screen asks for it
 dnf install -y kmodtool akmods mokutil openssl
 test -f /etc/pki/akmods/certs/public_key.der || kmodgenca -a
-mokutil --test-key /etc/pki/akmods/certs/public_key.der | grep -q 'already enrolled' || { mokutil --import /etc/pki/akmods/certs/public_key.der; mokutil --timeout -1 || echo "The MOK screen will keep its countdown: press a key within 10 seconds." >&2; }
+printf '%s\n' "$code" | /usr/libexec/pixodrome/pixodrome-mok --enroll /etc/pki/akmods/certs/public_key.der
 '''
 
 # La clé du pilote signé, sans laquelle Secure Boot le refuse. Une demande non
 # confirmée à l'écran MOK est perdue : elle se refait ainsi seule, sans télécharger
 # le pilote. mokutil répond sans root, et seul son texte compte : une autre réponse
-# laisse l'état indéterminé. Avant l'installation, check-mok évite une demande
-# inutile si une clé inconnue doit empêcher de changer de pilote. Seuls les pilotes
-# signés la requièrent : la carte n'est donc pas répétée ici.
+# laisse l'état indéterminé. Une demande en attente reste à faire : son code est
+# peut-être perdu, et la refaire en donne un nouveau. Avant l'installation, check-mok
+# évite une demande inutile si une clé inconnue doit empêcher de changer de pilote.
+# Seuls les pilotes signés la requièrent : la carte n'est donc pas répétée ici.
 [[modification]]
 id = "universal-blue-key"
 mode = "auto"
@@ -282,26 +293,30 @@ when_any = ["secure-boot", "setup-mode"]
 on_demand = true
 guided = true
 title = "Secure Boot Key of Universal Blue (MOK)"
-notice = "The NVIDIA driver for protected games cannot load with Secure Boot until this key is enrolled. You choose a password, asked at the next start on the MOK screen: use only the letters b c d e f g h j k l n o p r s t u v x, as this screen usually reads a US keyboard. Nothing appears while you type. Then choose \"Enroll MOK\"."
+notice = "The NVIDIA driver for protected games cannot load with Secure Boot until this key is enrolled. At the next start, a blue screen in English, the MOK screen, asks for a code: Pixodrome creates it, shows it as soon as it needs it, and again at the end. Write it down or take a photo of it. If another program already asked for something on that screen, its request is cancelled: ask that program for it again."
 windows = "Driver signature enforcement"
-summary = "Asks Secure Boot to trust, at the next start, the key that signs the NVIDIA driver of the Universal Blue project."
+summary = "Asks Secure Boot to trust, at the next start, the key that signs the NVIDIA driver of the Universal Blue project, in place of any earlier request."
 takes_effect = "restart"
 source = "https://github.com/ublue-os/akmods"
 check = '''
 answer="$(mokutil --test-key /usr/share/pixodrome/keys/ublue-secure-boot.der)" || true
 case $answer in
-    *"already enrolled"* | *"already in db"* | *"already in the enrollment request"*) exit 0 ;;
-    *"is not enrolled"*) exit 1 ;;
+    *"already enrolled"* | *"already in db"*) exit 0 ;;
+    *"is not enrolled"* | *"already in the enrollment request"*) exit 1 ;;
     *) exit 126 ;;
 esac
 '''
 check_pending = '''
 mokutil --test-key /usr/share/pixodrome/keys/ublue-secure-boot.der | grep -q 'already in the enrollment request'
 '''
+mok_request = '''
+! mokutil --test-key /usr/share/pixodrome/keys/ublue-secure-boot.der | grep -qE 'already (enrolled|in db)'
+'''
 commands = '''
+read -r code || true # given by Pixodrome, which shows it to you: the MOK screen asks for it
 dnf install -y mokutil
 /usr/libexec/pixodrome/pixodrome-nvidia-signed check-mok
-mokutil --test-key /usr/share/pixodrome/keys/ublue-secure-boot.der | grep -q 'already enrolled' || { mokutil --import /usr/share/pixodrome/keys/ublue-secure-boot.der; mokutil --timeout -1 || echo "The MOK screen will keep its countdown: press a key within 10 seconds." >&2; }
+printf '%s\n' "$code" | /usr/libexec/pixodrome/pixodrome-mok --enroll /usr/share/pixodrome/keys/ublue-secure-boot.der
 '''
 
 # Le pilote de RPM Fusion (paquets xorg-x11-drv-nvidia*) est remplacé en une
@@ -408,22 +423,25 @@ requires_if_secure_boot = ["universal-blue-key"]
 conflicts = ["secure-boot-mok", "kernel-cachyos-gcc", "kernel-cachyos-lts"]
 guided = true
 title = "NVIDIA Driver: Protected Games"
-notice = "Works with Easy Anti-Cheat v2. Keeps the Fedora kernel; kernel and driver updates arrive together, a little later. Downloads about 800 MB. You choose a password, asked at the next start on the MOK screen: use only the letters b c d e f g h j k l n o p r s t u v x, as this screen usually reads a US keyboard. Nothing appears while you type."
+notice = "Works with Easy Anti-Cheat v2. Keeps the Fedora kernel; kernel and driver updates arrive together, a little later. Downloads about 800 MB. If its key is not enrolled yet, at the next start a blue screen in English, the MOK screen, asks for a code: Pixodrome creates it, shows it as soon as it needs it, and again at the end. Write it down or take a photo of it. If another program already asked for something on that screen, its request is cancelled: ask that program for it again."
 windows = "GeForce driver"
-summary = "Replaces any other NVIDIA driver with the current one signed by Universal Blue, keeps it together with the Fedora kernel it was made for, and asks Secure Boot to trust its key at the next start."
+summary = "Replaces any other NVIDIA driver with the current one signed by Universal Blue, keeps it together with the Fedora kernel it was made for, and asks Secure Boot to trust its key at the next start, in place of any earlier request."
 takes_effect = "restart"
 source = "https://github.com/ublue-os/akmods"
 check = '''
 /usr/libexec/pixodrome/pixodrome-nvidia-signed check open
 '''
 check_reports_updates = true
-# Le mot de passe choisi pour la clé est redemandé au redémarrage (écran MOK).
+mok_request = '''
+! mokutil --test-key /usr/share/pixodrome/keys/ublue-secure-boot.der | grep -qE 'already (enrolled|in db)'
+'''
 commands = '''
+read -r code || true # given by Pixodrome, which shows it to you: the MOK screen asks for it
 dnf install -y skopeo mokutil terra-release-nvidia
 rpm -q akmod-nvidia nvidia-driver || rpm -q akmod-nvidia-580xx nvidia-driver-580xx || dnf config-manager setopt terra-nvidia.includepkgs=nvidia-driver-selinux
 /usr/libexec/pixodrome/pixodrome-nvidia-signed install open
 dnf config-manager setopt terra-nvidia.includepkgs=nvidia-driver-selinux
-mokutil --test-key /usr/share/pixodrome/keys/ublue-secure-boot.der | grep -q 'already enrolled' || { mokutil --import /usr/share/pixodrome/keys/ublue-secure-boot.der; mokutil --timeout -1 || echo "The MOK screen will keep its countdown: press a key within 10 seconds." >&2; }
+printf '%s\n' "$code" | /usr/libexec/pixodrome/pixodrome-mok --enroll /usr/share/pixodrome/keys/ublue-secure-boot.der
 '''
 
 [[modification]]
@@ -441,22 +459,25 @@ requires_if_secure_boot = ["universal-blue-key"]
 conflicts = ["secure-boot-mok", "kernel-cachyos-gcc", "kernel-cachyos-lts"]
 guided = true
 title = "NVIDIA Driver for GTX 900 and 10 Series: Protected Games"
-notice = "Works with Easy Anti-Cheat v2. Keeps the Fedora kernel; kernel and driver updates arrive together, a little later. Downloads about 800 MB. You choose a password, asked at the next start on the MOK screen: use only the letters b c d e f g h j k l n o p r s t u v x, as this screen usually reads a US keyboard. Nothing appears while you type."
+notice = "Works with Easy Anti-Cheat v2. Keeps the Fedora kernel; kernel and driver updates arrive together, a little later. Downloads about 800 MB. If its key is not enrolled yet, at the next start a blue screen in English, the MOK screen, asks for a code: Pixodrome creates it, shows it as soon as it needs it, and again at the end. Write it down or take a photo of it. If another program already asked for something on that screen, its request is cancelled: ask that program for it again."
 windows = "GeForce driver (legacy)"
-summary = "Replaces any other NVIDIA driver with the one for older cards signed by Universal Blue, keeps it together with the Fedora kernel it was made for, and asks Secure Boot to trust its key at the next start."
+summary = "Replaces any other NVIDIA driver with the one for older cards signed by Universal Blue, keeps it together with the Fedora kernel it was made for, and asks Secure Boot to trust its key at the next start, in place of any earlier request."
 takes_effect = "restart"
 source = "https://github.com/ublue-os/akmods"
 check = '''
 /usr/libexec/pixodrome/pixodrome-nvidia-signed check lts
 '''
 check_reports_updates = true
-# Le mot de passe choisi pour la clé est redemandé au redémarrage (écran MOK).
+mok_request = '''
+! mokutil --test-key /usr/share/pixodrome/keys/ublue-secure-boot.der | grep -qE 'already (enrolled|in db)'
+'''
 commands = '''
+read -r code || true # given by Pixodrome, which shows it to you: the MOK screen asks for it
 dnf install -y skopeo mokutil terra-release-nvidia
 rpm -q akmod-nvidia nvidia-driver || rpm -q akmod-nvidia-580xx nvidia-driver-580xx || dnf config-manager setopt terra-nvidia.includepkgs=nvidia-driver-selinux
 /usr/libexec/pixodrome/pixodrome-nvidia-signed install lts
 dnf config-manager setopt terra-nvidia.includepkgs=nvidia-driver-selinux
-mokutil --test-key /usr/share/pixodrome/keys/ublue-secure-boot.der | grep -q 'already enrolled' || { mokutil --import /usr/share/pixodrome/keys/ublue-secure-boot.der; mokutil --timeout -1 || echo "The MOK screen will keep its countdown: press a key within 10 seconds." >&2; }
+printf '%s\n' "$code" | /usr/libexec/pixodrome/pixodrome-mok --enroll /usr/share/pixodrome/keys/ublue-secure-boot.der
 '''
 
 # EAC v2 refuse toute clé MOK inconnue : celle d'akmods doit partir, une fois le
@@ -480,14 +501,15 @@ conflicts = ["secure-boot-mok"]
 guided = true
 title = "Remove the Secure Boot Key of akmods (MOK)"
 notice = """
-You choose a password for each of two requests: use only the letters b c d e f g h j k l n o p r s t u v x, as \
-the MOK screen usually reads a US keyboard. Nothing appears while you type. At the next start, the MOK menu opens \
-(press a key if a countdown is shown). Confirm both in this order: "Enroll MOK" first, then "Delete MOK" \
+At the next start, a blue screen in English, the MOK screen, asks for the same code for two requests: Pixodrome \
+creates it, shows it as soon as it needs it, and again at the end. Write it down or take a photo of it. If another \
+program already asked for something on that screen, its request is cancelled: ask that program for it again. \
+Confirm both requests in this order: "Enroll MOK" first, then "Delete MOK" \
 ("Reboot" is selected in between: do not press Enter on it), and only then "Reboot". An unconfirmed request is \
 lost. If only the deletion is confirmed, the NVIDIA driver cannot load with Secure Boot. Other modules built on \
 this machine stop loading with Secure Boot."""
 windows = "Driver signature enforcement"
-summary = "Checks that the signed NVIDIA driver is installed, then asks Secure Boot to trust its key and to forget the key made on this computer at the next start."
+summary = "Checks that the signed NVIDIA driver is installed, then asks Secure Boot to trust its key and to forget the key made on this computer at the next start, in place of any earlier request."
 takes_effect = "restart"
 source = "https://onlineservices.epicgames.com/news/introducing-easy-anti-cheat-linux-v2"
 check_needs_root = true
@@ -496,15 +518,17 @@ mokutil --test-key /usr/share/pixodrome/keys/ublue-secure-boot.der | grep -qE 'a
 fingerprint="$(openssl x509 -inform DER -in /etc/pki/akmods/certs/public_key.der -noout -fingerprint -sha1)" || exit 126
 mokutil --list-delete | grep -qiF "${fingerprint#*=}"
 '''
+mok_request = '''
+mokutil --test-key /etc/pki/akmods/certs/public_key.der | grep -q 'already enrolled'
+'''
 commands = '''
+read -r code || true # given by Pixodrome, which shows it to you: the MOK screen asks for it
 status=0; /usr/libexec/pixodrome/pixodrome-nvidia-signed check || status=$?
 [[ $status =~ ^(0|10|11|12)$ ]] || { echo "The driver signed by Universal Blue is not installed: the key of akmods stays." >&2; exit 1; }
 key=/etc/pki/akmods/certs/public_key.der
 test -f "$key" || { echo "The key of akmods was not found on this machine ($key): no key is removed." >&2; exit 1; }
 mokutil --test-key "$key" | grep -q 'is already enrolled' || { echo "The key of akmods is not enrolled: the unknown key is another one, and no key is removed." >&2; exit 1; }
-mokutil --test-key /usr/share/pixodrome/keys/ublue-secure-boot.der | grep -q 'already enrolled' || { mokutil --import /usr/share/pixodrome/keys/ublue-secure-boot.der; mokutil --timeout -1 || echo "The MOK screen will keep its countdown: press a key within 10 seconds." >&2; }
-mokutil --delete "$key"
-mokutil --timeout -1 || echo "The MOK screen will keep its countdown: press a key within 10 seconds." >&2
+printf '%s\n' "$code" | /usr/libexec/pixodrome/pixodrome-mok --enroll /usr/share/pixodrome/keys/ublue-secure-boot.der --delete "$key"
 '''
 
 [[modification]]
