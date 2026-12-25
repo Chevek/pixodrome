@@ -126,9 +126,10 @@ Simulé seulement, avec `dnf --assumeno`, le même jour :
 
 Vérifié le 25 décembre 2026 en conteneur, même résultat sur Fedora 44 et 45 (DNF et greffon 5.4.10.0-1 ; RPM 6.0.2 et 6.1.0) : `tests/containers/dnf-actions.sh [44|45]`. DNF, RPM et le greffon sont les vrais ; les paquets, noyaux compris, sont de petits paquets fabriqués par le script. Non essayé : de vrais noyaux, la protection du noyau en cours, une vraie machine.
 
-Le greffon `libdnf5-plugin-actions` peut porter le contrôle de l'ADR 0007 :
+Le greffon `libdnf5-plugin-actions` porte le contrôle de l'ADR 0007 :
 
 - **Lire** : une action `goal_resolved` en `mode=json` demande `trans_packages` et reçoit tous les paquets avec leur action : `I` installé, `U` mis à jour, `D` rétrogradé, `R` réinstallé, `E` retiré, `O` ancien paquet remplacé, `C` raison changée.
+- **Garder les dépendances inutiles** : une action `pre_base_setup` qui écrit `conf.clean_requirements_on_remove=0` l'emporte sur la configuration du système, pas sur `--setopt`. Rien n'est écrit dans `/etc/dnf`.
 - **Bloquer** : avec `raise_error=1`, l'opération `error` arrête DNF (code 1) avant tout téléchargement, et rien ne change.
 - **Mise à jour ou remplacement** : `O` désigne les deux. C'est l'ancienne version si un paquet du même nom arrive, sinon un paquet rendu obsolète par un autre.
 - **Ancien noyau** : DNF le retire avec `E`, comme un retrait demandé. Il se reconnaît au même nom qui arrive en `I`, avec au moins `installonly_limit` versions restantes. Un module compilé pour lui (`kernel-uname-r = VERSION`) part avec lui, aussi en `E`.
@@ -136,11 +137,12 @@ Le greffon `libdnf5-plugin-actions` peut porter le contrôle de l'ADR 0007 :
 
 Pièges :
 
-- Programme de contrôle absent, non exécutable, en échec, tué ou incohérent : la transaction est bloquée. S'il ne finit jamais, DNF attend sans limite.
+- Programme de contrôle absent, non exécutable, en échec, tué ou incohérent : la transaction est bloquée. S'il ne finissait jamais, DNF attendrait sans limite : le nôtre s'arrête après 30 s, ce qui bloque.
 - Tout passe, sans erreur, si le greffon ou les greffons sont désactivés, si le fichier `.actions` manque, si `raise_error=1` manque, si la ligne contient une variable `${…}` inconnue, ou avec `--no-plugins`, `--disable-plugin`, `--setopt=pluginconfpath=` et `LIBDNF_PLUGINS_CONFIG_DIR`.
 - `dnf --version` liste aussi un greffon désactivé, en version `0.0.0`.
 - Si le fichier `actions.so` manque, ou si un seul fichier `.actions` est mal écrit, plus aucun `dnf` ne fonctionne.
 - Pour savoir si le contrôle bloque vraiment : `dnf remove --assumeno` d'un paquet non prévu, sans réseau. Son code est 1 dans tous les cas : c'est le message du contrôle, affiché par DNF, qui fait foi.
+- Un `dnf` lancé avec ces options ne laisse aucune note, mais reste dans `dnf history` : `dnf history info --json ID` donne les mêmes paquets et actions que le greffon. `user_id` est l'identifiant de connexion (`/proc/self/loginuid`), ou 0 pour un service.
 - L'action est appelée même s'il n'y a rien à faire ou si la transaction est impossible : l'avoir lue ne prouve pas qu'elle a eu lieu.
 
 Constaté le même jour sur Fedora 45 :
@@ -219,7 +221,7 @@ Puis mettre à jour le tableau ci-dessus. Si les séries de NVIDIA changent, le 
 
 ## À tester
 
-- Installateur des polices Microsoft.
+- Polices Microsoft : `msttcore-fonts-installer-2.6-1` ne s'installe plus, constaté le 25 décembre 2026 en conteneur sur Fedora 44 et 45. RPM 6 le refuse : « does not verify: no digest ». La modification échoue donc.
 - Activation d'une extension GNOME par le réglage `enabled-extensions`, dans une vraie session.
 - Contrôle des transactions avec de vrais noyaux, sur une vraie machine.
 - `dnf config-manager setopt` pour `max_parallel_downloads` et `countme`, dont dépend `check` : documenté dans `/etc/dnf/dnf.conf` (page de manuel de DNF 5.4.10), jamais exécuté.

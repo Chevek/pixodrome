@@ -113,5 +113,5 @@ Ce que l'application a fait de chaque modification : appliquée, déjà faite, e
 _Avoid_: rapport, résultat
 
 **Retrait prévu**:
-Paquet qu'une modification déclare pouvoir retirer. Tout autre retrait bloque la transaction.
+Paquet qu'une modification, ou un reste, déclare pouvoir retirer ou remplacer par un paquet d'un autre nom (champ `removes`). Tout autre retrait bloque la transaction.
 _Avoid_: suppression autorisée, exception

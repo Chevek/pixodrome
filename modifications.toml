@@ -43,6 +43,11 @@
 #              TARGET_USER est l'utilisateur de la session. Après une demande à
 #              mokutil, --timeout -1 : le menu MOK s'ouvre et attend, sans
 #              compte à rebours ; s'il échoue, la demande reste valable
+# removes      paquets que commands peut retirer, ou remplacer par un paquet d'un
+#              autre nom : tout autre retrait bloque la transaction DNF, et la
+#              modification échoue (docs/adr/0007). Une * finale remplace la fin
+#              du nom. L'ancienne version d'un paquet et les anciens noyaux n'ont
+#              pas à y être. À établir avec tests/containers/leftovers.sh
 # user_commands  bash, exécuté dans la session, sans root
 # guided       demande une action de l'utilisateur
 #
@@ -73,6 +78,7 @@
 # commands     ses propres commandes : bash -e, en root. Prévues d'office ;
 #              l'utilisateur les refuse par l'id du reste
 # summary      obligatoire avec commands : mêmes règles que pour une modification
+# removes      avec commands : mêmes règles que pour une modification
 # action       ce qu'elles font, obligatoire avec commands : "replace" ou
 #              "remove". Un retrait doit échouer de lui-même s'il emporte un
 #              autre paquet : rpm -e, jamais dnf remove
