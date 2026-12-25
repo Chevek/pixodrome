@@ -165,7 +165,7 @@ La fausse carte ne dure que jusqu'au redémarrage : relancer `card` après chacu
    - [ ] Fedora démarre. `mokutil --sb-state` : « SecureBoot enabled ».
 4. `pixodrome-cli plan`.
    - [ ] Il dit que Secure Boot refuse le noyau CachyOS, décrit cet écran et ce menu, et donne trois issues : rester sur Fedora, signer CachyOS, désactiver Secure Boot. Il dit comment retirer CachyOS.
-   - [ ] « Keep the Fedora Kernel as Default » est retenu. Avec `--refuse kernel-fedora-default`, il ne l'est plus.
+   - [ ] « Start on the Fedora Kernel by Default » est retenu. Avec `--refuse kernel-fedora-default`, il ne l'est plus.
    - [ ] Rien n'invite à passer en Setup Mode sans l'avoir demandé.
 5. `pixodrome-cli apply`, Entrée, `y`, puis redémarrer.
    - [ ] Fedora démarre seul, sans message d'erreur.
