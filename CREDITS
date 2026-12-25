@@ -1,0 +1,13 @@
+Pixodrome
+Copyright (C) 2024-2026 Yannick Defais aka Chevek, Cardiac
+
+Pixodrome comes from Fedora-CCG, a script written by Chevek and Cardiac.
+https://github.com/Chevek/pixodrome
+
+Licence: GNU Affero General Public License, version 3 or later. See LICENSE.
+
+Included with Pixodrome
+- Public keys of Universal Blue (ublue-cosign.pub, ublue-secure-boot.der), used
+  to check its NVIDIA driver and to enrol its key. https://universal-blue.org
+- Rust crates, linked into the programs. The package has the licence of each one
+  in its "dependencies" directory.
