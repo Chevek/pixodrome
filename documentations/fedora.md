@@ -135,6 +135,16 @@ Le greffon `libdnf5-plugin-actions` porte le contrôle de l'ADR 0007 :
 - **Ancien noyau** : DNF le retire avec `E`, comme un retrait demandé. Il se reconnaît au même nom qui arrive en `I`, avec au moins `installonly_limit` versions restantes. Un module compilé pour lui (`kernel-uname-r = VERSION`) part avec lui, aussi en `E`.
 - **Scripts** : la commande du greffon hérite des variables d'environnement de `dnf`. Une variable posée par Pixodrome suffit donc à reconnaître ses appels, scripts et scriptlets RPM compris ; ailleurs, l'action ne fait rien. `env -i` et un service systemd la perdent. Le scriptlet d'`akmod-nvidia` (Terra) lance `akmods` en arrière-plan : lui en hérite.
 
+Le programme de contrôle, `pixodrome-transaction-check`, reçoit la transaction, la note et refuse les retraits non déclarés. L'assistant vérifie avant chaque modification qu'il bloque vraiment, puis compare l'historique de DNF avec ces notes. Vérifié le 25 décembre 2026 en conteneur sur Fedora 44 et 45, avec le RPM et le vrai assistant (`tests/containers/apply.sh`) : retrait imprévu bloqué sans rien changer, y compris dans un script qui cache l'erreur ; retraits déclarés acceptés ; `dnf` hors de Pixodrome non bloqué ; rien n'est appliqué si le greffon est désactivé, si DNF ignore le refus ou si le fichier `.actions` manque.
+
+Retraits déclarés (`removes` du catalogue), relevés le même jour sur Fedora 44 et 45, identiques sur les deux :
+
+- `multimedia-codecs` : `ffmpeg-free` et sept `lib*-free`. `cachyos-settings` : `zram-generator-defaults` et `systemd-oomd-defaults`.
+- Pilotes NVIDIA : paquets de RPM Fusion, modules compilés, paquets de Terra au nom suffixé par la série, et, pour la série 580 de Terra, ceux de l'image d'Universal Blue. L'autre sens ne retire que `akmod-nvidia` et les modules, car les noms sont les mêmes.
+- Les autres modifications essayées ne retirent rien, avec les paquets de Fedora Workstation et de Fedora KDE seulement inscrits dans la base RPM (`--justdb`). Certaines commandes échouaient ensuite dans ce conteneur, faute des fichiers : `steam`, `kde-connect`, noyau CachyOS et sa signature.
+- `rpm -e` ne passe pas par DNF : le contrôle ne le voit pas. Il ne retire jamais que les paquets nommés.
+- Quelques paquets rendus obsolètes par ceux du catalogue (`scxctl`, `bore-sysctl`, `uksmd`, très anciens Mesa) ne sont pas déclarés : s'ils sont là, la transaction est bloquée et les nomme.
+
 Pièges :
 
 - Programme de contrôle absent, non exécutable, en échec, tué ou incohérent : la transaction est bloquée. S'il ne finissait jamais, DNF attendrait sans limite : le nôtre s'arrête après 30 s, ce qui bloque.

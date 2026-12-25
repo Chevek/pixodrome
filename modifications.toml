@@ -206,7 +206,10 @@ if rpm -q ffmpeg-free; then dnf swap -y ffmpeg-free ffmpeg --allowerasing; else 
 dnf install -y @multimedia --setopt=install_weak_deps=False --exclude=PackageKit-gstreamer-plugin
 dnf install -y gstreamer1-plugin-libav gstreamer1-plugin-openh264
 '''
-removes = ["ffmpeg-free", "libavcodec-free", "libavdevice-free", "libavfilter-free", "libavformat-free", "libavutil-free", "libswresample-free", "libswscale-free"]
+removes = [
+    "ffmpeg-free", "libavcodec-free", "libavdevice-free", "libavfilter-free",
+    "libavformat-free", "libavutil-free", "libswresample-free", "libswscale-free",
+]
 
 # ──────────────────────── Cartes graphiques ───────────────────────
 
@@ -360,7 +363,7 @@ kernel="$(uname -r)"
 [[ -e /usr/src/kernels/$kernel ]] || { kernel="$(ls /usr/src/kernels | sort -V | tail -n 1)"; akmods --kernels "$kernel"; grubby --set-default="/boot/vmlinuz-$kernel"; }
 timeout 600 bash -c 'until [[ "$(modinfo -k "$1" -F version nvidia)" == "$(rpm -q --qf "%{version}" nvidia-driver)" ]] && ! pgrep -x akmods; do sleep 5; done' bash "$kernel"
 '''
-removes = ["xorg-x11-drv-nvidia*", "kmod-nvidia*"]
+removes = ["xorg-x11-drv-nvidia*", "akmod-nvidia-*", "kmod-nvidia*", "nvidia-settings-*"]
 
 [[modification]]
 id = "nvidia-driver-580xx"
@@ -395,7 +398,14 @@ kernel="$(uname -r)"
 [[ -e /usr/src/kernels/$kernel ]] || { kernel="$(ls /usr/src/kernels | sort -V | tail -n 1)"; akmods --kernels "$kernel"; grubby --set-default="/boot/vmlinuz-$kernel"; }
 timeout 600 bash -c 'until [[ "$(modinfo -k "$1" -F version nvidia)" == "$(rpm -q --qf "%{version}" nvidia-driver-580xx)" ]] && ! pgrep -x akmods; do sleep 5; done' bash "$kernel"
 '''
-removes = ["xorg-x11-drv-nvidia*", "kmod-nvidia*"]
+# Ceux de RPM Fusion, puis ceux de l'image signée d'Universal Blue.
+removes = [
+    "xorg-x11-drv-nvidia*", "akmod-nvidia*", "kmod-nvidia*", "nvidia-settings-*",
+    "nvidia-modprobe-*", "libnvidia-cfg", "libnvidia-fbc", "libnvidia-gpucomp",
+    "libnvidia-ml", "nvidia-driver", "nvidia-driver-cuda", "nvidia-driver-cuda-libs",
+    "nvidia-driver-libs", "nvidia-kmod-common", "nvidia-libXNVCtrl", "nvidia-modprobe",
+    "nvidia-persistenced", "nvidia-settings",
+]
 
 # Deux choix pour NVIDIA : voir docs/adr/0006. Le pilote signé vient d'Universal
 # Blue, dont la clé est reconnue par Epic ; il inclut CUDA.
@@ -435,7 +445,14 @@ rpm -q akmod-nvidia nvidia-driver || rpm -q akmod-nvidia-580xx nvidia-driver-580
 dnf config-manager setopt terra-nvidia.includepkgs=nvidia-driver-selinux
 mokutil --test-key /usr/share/pixodrome/keys/ublue-secure-boot.der | grep -q 'already enrolled' || { mokutil --import /usr/share/pixodrome/keys/ublue-secure-boot.der; mokutil --timeout -1 || echo "The MOK screen will keep its countdown: press a key within 10 seconds." >&2; }
 '''
-removes = ["xorg-x11-drv-nvidia*", "kmod-nvidia*"]
+# Ceux de RPM Fusion, puis ceux de Terra dont le nom porte la série.
+removes = [
+    "xorg-x11-drv-nvidia*", "akmod-nvidia*", "kmod-nvidia*", "libnvidia-cfg-580xx",
+    "libnvidia-fbc-580xx", "libnvidia-gpucomp-580xx", "libnvidia-ml-580xx",
+    "nvidia-580xx-kmod-common", "nvidia-driver-580xx*", "nvidia-libXNVCtrl-580xx*",
+    "nvidia-modprobe-*", "nvidia-persistenced-580xx", "nvidia-settings-*",
+    "nvidia-xconfig-580xx",
+]
 
 [[modification]]
 id = "nvidia-signed-580xx"
@@ -469,7 +486,14 @@ rpm -q akmod-nvidia nvidia-driver || rpm -q akmod-nvidia-580xx nvidia-driver-580
 dnf config-manager setopt terra-nvidia.includepkgs=nvidia-driver-selinux
 mokutil --test-key /usr/share/pixodrome/keys/ublue-secure-boot.der | grep -q 'already enrolled' || { mokutil --import /usr/share/pixodrome/keys/ublue-secure-boot.der; mokutil --timeout -1 || echo "The MOK screen will keep its countdown: press a key within 10 seconds." >&2; }
 '''
-removes = ["xorg-x11-drv-nvidia*", "kmod-nvidia*"]
+# Ceux de RPM Fusion, puis ceux de Terra dont le nom porte la série.
+removes = [
+    "xorg-x11-drv-nvidia*", "akmod-nvidia*", "kmod-nvidia*", "libnvidia-cfg-580xx",
+    "libnvidia-fbc-580xx", "libnvidia-gpucomp-580xx", "libnvidia-ml-580xx",
+    "nvidia-580xx-kmod-common", "nvidia-driver-580xx*", "nvidia-libXNVCtrl-580xx*",
+    "nvidia-modprobe-*", "nvidia-persistenced-580xx", "nvidia-settings-*",
+    "nvidia-xconfig-580xx",
+]
 
 # EAC v2 refuse toute clé MOK inconnue : celle d'akmods doit partir, une fois le
 # pilote signé en place. Une demande non confirmée est perdue, et la suppression
