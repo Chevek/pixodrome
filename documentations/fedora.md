@@ -180,7 +180,7 @@ Vérifié le 25 décembre 2026 en conteneur, sur Fedora 44 (GNOME Shell 50.6) et
 - `/usr/libexec/pixodrome/pixodrome-gnome-extension UUID`, sans root, garde les autres extensions et leur ordre. GSConnect, AppIndicator et Caffeine sont actives à la session suivante, avec l'extension que l'utilisateur avait déjà.
 - `gsettings get` écrit une liste vide `@as []`, et met entre guillemets doubles un texte qui contient une apostrophe. `gsettings set` accepte `[]`.
 - Sans bus de session, `gsettings set` avertit, n'écrit rien et **réussit** : seule la vérification qui suit le montre.
-- `disable-user-extensions` à `true` rend toutes les extensions inactives sans changer les listes. Pixodrome complète la liste, laisse ce réglage et le dit. Une fois remis à `false`, l'extension est active à la session suivante.
+- `disable-user-extensions` à `true` rend toutes les extensions inactives sans changer les listes. Pixodrome complète la liste, laisse ce réglage et le dit (décision du mainteneur, 25/12/2026). Une fois remis à `false`, l'extension est active à la session suivante.
 
 ## Paquets installés depuis RPM Fusion
 
