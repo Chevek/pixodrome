@@ -236,9 +236,14 @@ CHEMIN_DU_DÉPÔT/tools/generate-gpu-ids.py supportedchips.html media-driver-int
 
 Puis mettre à jour le tableau ci-dessus. Si les séries de NVIDIA changent, le script s'arrête : le catalogue doit alors changer aussi.
 
+## Polices Microsoft
+
+Vérifié le 25 décembre 2026 en conteneur, sur Fedora 44 (RPM 6.0.2) et 45 (RPM 6.1.0), en lançant à la main les commandes du catalogue : `ms-core-fonts` 2.2-2, de Terra, s'installe, et `fc-match` trouve Arial et Times New Roman.
+
+L'ancien paquet de SourceForge, `msttcore-fonts-installer-2.6-1`, date de 2013 et ne contient aucune empreinte : RPM 6 le refuse, « does not verify: no digest ». Déjà installé, il compte toujours comme « déjà faite » (simulé par une inscription dans la base RPM).
+
 ## À tester
 
-- Polices Microsoft : `msttcore-fonts-installer-2.6-1` ne s'installe plus, constaté le 25 décembre 2026 en conteneur sur Fedora 44 et 45. RPM 6 le refuse : « does not verify: no digest ». La modification échoue donc.
 - Activation des extensions GNOME par `pixodrome-gnome-extension`, dans une vraie session.
 - Contrôle des transactions avec de vrais noyaux, sur une vraie machine.
 - `dnf config-manager setopt` pour `max_parallel_downloads` et `countme`, dont dépend `check` : documenté dans `/etc/dnf/dnf.conf` (page de manuel de DNF 5.4.10), jamais exécuté.
