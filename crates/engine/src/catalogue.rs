@@ -96,6 +96,8 @@ pub struct OwnAction {
     /// Run as root. Those that remove a leftover fail if that would take
     /// another package with it.
     pub commands: String,
+    /// The same as for a modification.
+    pub removes: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -166,6 +168,10 @@ pub struct Modification {
     pub summary: String,
     /// Run as root.
     pub commands: String,
+    /// The packages that its root commands may remove, or replace by one of
+    /// another name. A final `*` stands for the end of a name. DNF may remove no
+    /// other (docs/adr/0007).
+    pub removes: Vec<String>,
     /// Run in the session of the user, without root.
     pub user_commands: Option<String>,
     /// When its effect starts. Absent: at once.
@@ -292,6 +298,11 @@ pub enum Rule {
     SeveralOutcomes {
         fields: Vec<String>,
     },
+    /// `removes` holds what is neither the name of a package nor its beginning
+    /// followed by `*`.
+    InvalidPackageName {
+        name: String,
+    },
     /// A leftover is only replaced on request by a modification of its group.
     OutsideGroup {
         field: String,
@@ -389,6 +400,11 @@ impl fmt::Display for Rule {
                 f,
                 "only one of these fields is possible: `{}`",
                 fields.join("`, `")
+            ),
+            Self::InvalidPackageName { name } => write!(
+                f,
+                "`removes` holds {name:?}, which is neither the name of a package nor its first \
+                 letters, three at least, followed by `*`"
             ),
             Self::OutsideGroup { field, id } => write!(
                 f,
@@ -507,6 +523,7 @@ fn read_modification(index: usize, table: Table, violations: &mut Vec<Violation>
         check_reports_updates: fields.optional("check_reports_updates").unwrap_or_default(),
         summary: fields.required("summary").unwrap_or_default(),
         commands: fields.required("commands").unwrap_or_default(),
+        removes: fields.package_names("removes"),
         user_commands: fields.optional("user_commands"),
         takes_effect,
         check_pending: fields.optional("check_pending"),
@@ -547,11 +564,15 @@ fn read_disposition(fields: &mut Fields) -> Disposition {
         let mut names = names.iter().copied();
         names.find(|name| fields.table.contains_key(*name))
     };
-    if let Some(name) = first(fields, &["commands", "action", "when_none", "summary"]) {
+    if let Some(name) = first(
+        fields,
+        &["commands", "action", "when_none", "summary", "removes"],
+    ) {
         let action = OwnAction {
             kind: fields.required("action").unwrap_or(ActionKind::Replace),
             summary: fields.required("summary").unwrap_or_default(),
             commands: fields.required("commands").unwrap_or_default(),
+            removes: fields.package_names("removes"),
             when_none: fields.list("when_none"),
         };
         found.push((name, Disposition::OwnAction(action)));
@@ -793,9 +814,31 @@ impl<'a> Fields<'a> {
             .collect()
     }
 
+    /// A list of packages, with the wrong ones recorded.
+    fn package_names(&mut self, field: &str) -> Vec<String> {
+        let names: Vec<String> = self.list(field);
+        for name in names.iter().filter(|name| !can_name_packages(name)) {
+            self.refuse(Rule::InvalidPackageName { name: name.clone() });
+        }
+        names
+    }
+
     fn finish(mut self) {
         for (field, _) in std::mem::take(&mut self.table) {
             self.refuse(Rule::UnknownField { field });
         }
     }
+}
+
+/// Whether this is the name of a package, or its beginning followed by `*`. A
+/// beginning that is too short would accept packages that nobody thought of.
+fn can_name_packages(name: &str) -> bool {
+    let start = name.strip_suffix('*');
+    let enough = start.map_or(1, |_| 3);
+    let start = start.unwrap_or(name);
+    start.len() >= enough
+        && start.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && start
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "+-._".contains(c))
 }

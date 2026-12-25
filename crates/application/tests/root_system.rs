@@ -3,16 +3,29 @@
 //! `tests/containers/apply.sh`.
 
 use std::fs;
+use std::path::PathBuf;
 
-use pixodrome_application::{Commands, Executor, RootSystem, Secret, User};
+use pixodrome_application::{Commands, Executor, Output, RootSystem, Secret, User, check};
 
-fn execute(script: &str) -> (Option<i32>, Vec<String>) {
-    execute_with(script, None, &mut || ())
+/// What the control writes of a transaction that would remove "old", which is
+/// not declared.
+const RECORD: &str = r#"{"transaction":{"removed":[],"installed":[],"updated":[],"unexpected":["old"]},"changes":[],"refusal":"no"}"#;
+
+fn root_system() -> RootSystem {
+    RootSystem::new(PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("control"))
 }
 
-/// Calls this at each line, while the script runs.
+fn execute(script: &str) -> (Option<i32>, Vec<String>) {
+    execute_with(&root_system(), script, &[], None, &mut || ())
+}
+
+/// The exit code, and each line. A transaction is a line too: the packages that
+/// block it, and "late" if other commands left it in the background. Calls
+/// `on_line` at each of them, while the script runs.
 fn execute_with(
+    system: &RootSystem,
     script: &str,
+    removes: &[String],
     mok_code: Option<&Secret>,
     on_line: &mut dyn FnMut(),
 ) -> (Option<i32>, Vec<String>) {
@@ -25,12 +38,19 @@ fn execute_with(
     let commands = Commands {
         script,
         user: &user,
+        removes,
         mok_code,
     };
     let mut lines = Vec::new();
-    let code = RootSystem
-        .execute(&commands, &mut |line| {
-            lines.push(line.to_owned());
+    let code = system
+        .execute(&commands, &mut |output| {
+            lines.push(match output {
+                Output::Line(line) => line.to_owned(),
+                Output::Transaction(record) => format!("{:?}", record.transaction.unexpected),
+                Output::LateTransaction(record) => {
+                    format!("late {:?}", record.transaction.unexpected)
+                }
+            });
             on_line();
         })
         .unwrap();
@@ -71,6 +91,57 @@ fn a_signal_is_not_a_success() {
 }
 
 #[test]
+fn gives_the_control_what_may_be_removed_and_reads_what_it_writes() {
+    let script = format!(
+        "stat -c %a \"${0}\"; cat \"${0}/removes\"\n\
+         echo '{RECORD}' >> \"${0}/transactions.jsonl\"; echo after",
+        check::VARIABLE
+    );
+    let removes = ["old-tool".to_owned(), "lib-*".to_owned()];
+    let (code, lines) = execute_with(&root_system(), &script, &removes, None, &mut || ());
+    assert_eq!(code, Some(0));
+    let position = |line: &str| lines.iter().position(|found| found == line).unwrap();
+    assert_eq!(lines[..3], ["700", "old-tool", "lib-*"]);
+    // It is shown before what DNF prints next.
+    assert!(position("[\"old\"]") < position("after"));
+}
+
+#[test]
+fn tells_the_transactions_of_a_program_left_by_earlier_commands() {
+    let system = root_system();
+    let script = format!(
+        "(sleep 2; echo '{RECORD}' >> \"${}/transactions.jsonl\") &",
+        check::VARIABLE
+    );
+    assert_eq!(
+        execute_with(&system, &script, &[], None, &mut || ()),
+        (Some(0), vec![])
+    );
+    let (_, lines) = execute_with(&system, "sleep 2", &[], None, &mut || ());
+    assert_eq!(lines, ["late [\"old\"]"]);
+}
+
+#[test]
+fn runs_nothing_without_a_place_for_the_control() {
+    let user = User {
+        name: "alice".into(),
+        uid: 1000,
+        gid: 1000,
+        home: "/home/alice".into(),
+    };
+    let marker = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("must-not-exist");
+    let commands = Commands {
+        script: &format!("touch {}", marker.display()),
+        user: &user,
+        removes: &[],
+        mok_code: None,
+    };
+    let result = RootSystem::new("/proc/nowhere").execute(&commands, &mut |_| {});
+    assert!(result.is_err());
+    assert!(!marker.exists());
+}
+
+#[test]
 fn the_mok_code_is_on_the_input_and_in_no_process() {
     /// Whether the arguments or the environment of a process have this text.
     fn is_in_a_process(text: &str) -> bool {
@@ -90,7 +161,7 @@ fn the_mok_code_is_on_the_input_and_in_no_process() {
         printf '%s\n' "$code" | bash -c 'read -r given; echo "${#given}"; sleep 1' pixodrome-witness
         read -r rest || echo nothing else"#;
     let mut found = Vec::new();
-    let result = execute_with(script, Some(&code), &mut || {
+    let result = execute_with(&root_system(), script, &[], Some(&code), &mut || {
         found.push((
             is_in_a_process("pixodrome-witness"),
             is_in_a_process(code.reveal()),

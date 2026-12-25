@@ -66,8 +66,9 @@ install -D -p -m 644 -t %{buildroot}%{_datadir}/pixodrome modifications.toml
 install -D -p -m 644 -t %{buildroot}%{_datadir}/pixodrome/keys system/keys/*
 # Every script of system/, without its directories.
 find system -maxdepth 1 -type f -exec install -D -p -m 755 -t %{buildroot}%{_libexecdir}/pixodrome {} +
-install -D -p -m 755 -t %{buildroot}%{_libexecdir}/pixodrome target/release/pixodrome-helper
+install -D -p -m 755 -t %{buildroot}%{_libexecdir}/pixodrome target/release/{pixodrome-helper,pixodrome-transaction-check}
 install -D -p -m 644 -t %{buildroot}%{_datadir}/polkit-1/actions packaging/io.github.chevek.pixodrome.policy
+install -D -p -m 644 -t %{buildroot}%{_sysconfdir}/dnf/libdnf5-plugins/actions.d packaging/pixodrome.actions
 install -d -m 700 %{buildroot}%{_localstatedir}/log/pixodrome
 
 # The logs of the applications go with the package, not when it is updated. The
@@ -83,4 +84,6 @@ fi
 %{_datadir}/pixodrome/
 %{_libexecdir}/pixodrome/
 %{_datadir}/polkit-1/actions/io.github.chevek.pixodrome.policy
+# Not a configuration file: an older or modified one could switch the control off.
+%{_sysconfdir}/dnf/libdnf5-plugins/actions.d/pixodrome.actions
 %dir %attr(0700, root, root) %{_localstatedir}/log/pixodrome

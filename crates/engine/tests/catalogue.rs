@@ -629,6 +629,67 @@ fn what_lifts_an_exclusion_ends_a_detection_of_it_and_only_comes_with_it() {
 }
 
 #[test]
+fn reads_the_packages_that_the_commands_may_remove() {
+    let source = catalogue(&[
+        (
+            "codecs",
+            "auto",
+            "removes = [\"ffmpeg-free\", \"libx264-*\"]",
+        ),
+        ("fonts", "auto", ""),
+    ]) + "[[leftover]]\nid = \"old\"\ntitle = \"\"\nexplanation = \"\"\ncheck = \"\"\n\
+          action = \"remove\"\nsummary = \"\"\ncommands = \"\"\nremoves = [\"old-tool\"]\n";
+    let catalogue = load_catalogue(&source).unwrap();
+    assert_eq!(
+        catalogue.modifications[0].removes,
+        ["ffmpeg-free", "libx264-*"]
+    );
+    assert_eq!(catalogue.modifications[1].removes, [""; 0]);
+    let action = catalogue.leftovers[0].own_action().unwrap();
+    assert_eq!(action.removes, ["old-tool"]);
+}
+
+#[test]
+fn refuses_what_cannot_name_a_package_to_remove() {
+    // A pattern that could accept every package would switch the control off.
+    for name in [
+        "",
+        "*",
+        "-*",
+        "*-free",
+        "lib*-free",
+        "l*",
+        "two names",
+        "a?c",
+        "[ab]cd",
+        "vim\n",
+    ] {
+        let quoted = name.escape_default();
+        let source = catalogue(&[("some", "auto", &format!("removes = [\"{quoted}\"]"))]);
+        let refused = Rule::InvalidPackageName { name: name.into() };
+        assert_eq!(violations(&source), [of("some", refused)], "{name:?}");
+    }
+    let source = catalogue(&[("some", "auto", "removes = \"vim\"")]);
+    assert!(matches!(
+        &violations(&source)[..],
+        [(_, Rule::InvalidValue { field, .. })] if field == "removes"
+    ));
+}
+
+#[test]
+fn a_leftover_without_commands_removes_nothing() {
+    let source = catalogue(&[("some", "auto", "")])
+        + "[[leftover]]\nid = \"old\"\ntitle = \"\"\nexplanation = \"\"\ncheck = \"\"\n\
+           replaced_by = \"some\"\nremoves = [\"*\"]\n";
+    let found = violations(&source);
+    let place = Place::Leftover("old".into());
+    let name = "*".to_owned();
+    assert!(found.contains(&(place.clone(), Rule::InvalidPackageName { name })));
+    let fields = vec!["removes".to_owned(), "replaced_by".to_owned()];
+    assert!(found.contains(&(place, Rule::SeveralOutcomes { fields })));
+}
+
+#[test]
 fn an_effect_waits_for_a_restart_or_a_new_session() {
     let loaded = |fields: &str| violations(&catalogue(&[("key", "auto", fields)]));
     assert_eq!(loaded("takes_effect = \"new-session\""), []);

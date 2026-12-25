@@ -15,5 +15,6 @@ Le contrôle passe par le greffon officiel `libdnf5-plugin-actions`, qui peut re
 ## Consequences
 
 - Le paquet RPM exige ce greffon, et l'assistant vérifie avant de commencer qu'il bloque vraiment.
+- Une option de `dnf` peut écarter le greffon sans laisser de trace. L'assistant compare donc l'historique de DNF avec ce que le contrôle a noté : une transaction absente des notes met la modification en échec.
 - Le contrôle reste sans effet sur les commandes `dnf` lancées hors de Pixodrome.
 - Il ne voit ni `rpm -e`, qui échoue de lui-même si un autre paquet a besoin de celui qu'on retire, ni Flatpak.

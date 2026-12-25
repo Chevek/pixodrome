@@ -11,8 +11,9 @@ use std::process::{Command, Stdio};
 use pixodrome_engine::{Machine, Modification, UndeterminedReason};
 
 use crate::apply::{outcome_of, run_script};
+use crate::control::Problem;
 use crate::executor::follow;
-use crate::{Event, FailureReason, Outcome, Report};
+use crate::{Event, FailureReason, Outcome, Output, Report};
 
 /// Changes the settings of the user, without root.
 pub trait SessionExecutor {
@@ -44,7 +45,11 @@ impl SessionExecutor for UserSession {
             .stdout(writer.try_clone()?)
             .stderr(writer)
             .spawn()?;
-        follow(child, reader, on_line)
+        follow(child, reader, &mut Vec::new, &mut |output| {
+            if let Output::Line(line) = output {
+                on_line(line);
+            }
+        })
     }
 }
 
@@ -78,7 +83,11 @@ impl InSession<'_> {
             listener(Told::Commands(script));
             step.outcome = run_script(
                 &step.id,
-                |on_line| self.executor.execute_in_session(script, on_line),
+                |on_output| {
+                    let mut on_line = |line: &str| on_output(Output::Line(line));
+                    let result = self.executor.execute_in_session(script, &mut on_line);
+                    result.map_err(|_| Problem::NotRun)
+                },
                 || self.verify(modification),
                 &mut |event| listener(Told::Event(event)),
             );

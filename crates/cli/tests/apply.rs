@@ -8,7 +8,7 @@ use std::fs;
 use std::io;
 
 use fake_computer::fake_machine::FakeMachine;
-use fake_computer::{Build, Execution, FakeComputer};
+use fake_computer::{Build, Control, Execution, FakeComputer};
 use pixodrome_application::session::Restart;
 use pixodrome_cli::{Exit, Session, run};
 use pixodrome_engine::INSTALLED_CATALOGUE;
@@ -74,6 +74,7 @@ check = "check old-tool"
 action = "remove"
 summary = "Removes the old tool."
 commands = "remove old-tool"
+removes = ["old-tool", "old-libs"]
 "#;
 
 /// Terra is already there, the driver has an update, the fonts are missing and
@@ -456,6 +457,67 @@ fn goes_on_when_nobody_reads_the_output_any_more() {
     );
     assert_eq!(exit.unwrap(), Exit::Incomplete);
     assert_eq!(computer.executed().len(), 3);
+}
+
+#[test]
+fn shows_each_transaction_with_the_removals_first() {
+    let transaction = [
+        "I new-tool 2-1",
+        "U shared 1:3-1",
+        "O shared 1:2-1",
+        "D other 1-1",
+        "O other 2-1",
+        "R same 1-1",
+        "O same 1-1",
+        "E old-tool 1-1",
+        "O old-libs 1-1",
+    ];
+    let removal = Execution::succeeds()
+        .transaction(&transaction)
+        .changing("check old-tool", 1);
+    let computer = computer().when_run("remove old-tool", removal);
+    let (exit, output, _) = apply(&computer, &["--yes"], "");
+    assert_eq!(exit, Exit::Success);
+    let (_, shown) = output.split_once("(0 left after it)\n").unwrap();
+    let expected = "   DNF transaction:
+   - remove old-tool.x86_64 1-1
+   - remove old-libs.x86_64 1-1 (another package takes its place)
+   + install new-tool.x86_64 2-1
+   ^ update shared.x86_64 1:2-1 -> 1:3-1
+   v downgrade other.x86_64 2-1 -> 1-1
+   = reinstall same.x86_64 1-1
+   Result: applied
+";
+    assert!(shown.starts_with(expected), "{shown}");
+}
+
+#[test]
+fn names_the_packages_that_block_a_transaction() {
+    let removal = Execution::succeeds().transaction(&["E old-tool 1-1", "E game 1-1"]);
+    let computer = computer().when_run("remove old-tool", removal);
+    let (exit, output, _) = apply(&computer, &["--yes"], "");
+    assert_eq!(exit, Exit::Incomplete);
+    assert!(output.contains(
+        "   - remove old-tool.x86_64 1-1
+   - remove game.x86_64 1-1 (NOT EXPECTED)
+   ! blocked, nothing of it is done: game
+"
+    ));
+    assert!(output.contains(
+        "- Old Tool (old-tool): failed: DNF was blocked, as it would have removed packages that \
+         this modification does not declare: game\n"
+    ));
+}
+
+#[test]
+fn applies_nothing_without_the_control_of_the_transactions() {
+    let computer = computer().control(Control::NotAsked);
+    let (exit, _, errors) = apply(&computer, &["--yes"], "");
+    assert_eq!(exit, Exit::NothingApplied);
+    assert!(errors.contains("the control that blocks unexpected removals does not work"));
+    assert!(errors.contains("libdnf5-plugin-actions"));
+    assert!(errors.contains("Nothing was changed."));
+    assert_eq!(computer.executed(), [""; 0]);
 }
 
 /// A machine where everything of this catalogue is to do.

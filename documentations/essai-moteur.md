@@ -122,6 +122,8 @@ Dans le conteneur, `runuser` joue le gestionnaire de connexion. Une session ouve
 
 Un disque plein pour les journaux est simulé seulement.
 
+Un second catalogue y essaie le contrôle des transactions DNF : voir `fedora.md`.
+
 Non essayé : la fenêtre de mot de passe de GNOME et de KDE, SELinux (il pourrait aussi gêner la lecture du bureau), une vraie session, et toute commande du vrai catalogue par `apply`.
 
 ### Arrêt en cours d'application

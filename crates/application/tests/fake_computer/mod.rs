@@ -5,7 +5,7 @@
 #[path = "../../../engine/tests/fake_machine/mod.rs"]
 pub mod fake_machine;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -17,11 +17,13 @@ use fake_machine::FakeMachine;
 use pixodrome_application::background::{BUILD_FAILED, BUILDING, BUILDING_ENDS};
 use pixodrome_application::mok::{MOK_DELETIONS, MOK_ENROLMENTS};
 use pixodrome_application::session::{Helper, Restart, Restarter};
+use pixodrome_application::transaction::{Change, Kernels, PlannedPackage, Record};
 use pixodrome_application::{
-    CHECK_UPDATES, Commands, Executor, Hold, InSession, LogFile, Secret, SessionExecutor, Stop,
-    User, helper,
+    CHECK_UPDATES, Commands, Executor, HISTORY, Hold, InSession, LogFile, Output, PROOF, Secret,
+    SessionExecutor, Stop, User, helper,
 };
 use pixodrome_engine::{CommandOutput, Machine, Modification};
+use serde_json::{Value, json};
 
 /// Finds the processes that the display manager started for the session of alice.
 const SESSION_PROCESSES: &str = r#"session="$(loginctl show-user 1000 --property=Display --value)" && [[ $session ]] &&
@@ -48,6 +50,9 @@ pub struct FakeComputer {
     checked_as_root: HashSet<String>,
     checked_as_user: HashSet<String>,
     authorisation: Authorisation,
+    control: Mutex<Control>,
+    /// The history of DNF, the last transaction first.
+    history: Mutex<Vec<Value>>,
     /// The helper is killed after this many lines.
     killed_after: Option<usize>,
     /// What the interface of the test uses to stop.
@@ -117,11 +122,35 @@ fn logs(directory: &Path) -> Vec<String> {
     texts.collect()
 }
 
+/// What DNF does with the control of its transactions.
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[allow(dead_code)]
+pub enum Control {
+    Blocks,
+    /// The plugin is absent or disabled: the control is never asked.
+    NotAsked,
+    /// DNF goes on after a refusal.
+    Ignored,
+    /// DNF is blocked by something else, which leaves no record.
+    BlockedByAnother,
+}
+
+/// A transaction of the commands, as DNF calculates it.
+struct Planned {
+    packages: Vec<PlannedPackage>,
+    /// With `--no-plugins` for example, by this login identifier.
+    uncontrolled_by: Option<u32>,
+    late: bool,
+}
+
 /// What root commands do when they run.
 #[derive(Default)]
 pub struct Execution {
     result: Option<Result<Option<i32>, io::ErrorKind>>,
     lines: Vec<String>,
+    transactions: Vec<Planned>,
+    ignores_errors: bool,
+    breaks_control: Option<Control>,
     prints_mok_code: bool,
     changes: Vec<(String, i32)>,
     stopped_meanwhile: bool,
@@ -157,6 +186,58 @@ impl Execution {
 
     pub fn printing(mut self, line: &str) -> Self {
         self.lines.push(line.into());
+        self
+    }
+
+    /// DNF calculates this transaction: "I fonts 2-1" installs, "U" upgrades, "D"
+    /// downgrades, "R" reinstalls, "E" removes, "O" is the version or the package
+    /// whose place is taken, "C" changes the reason only. The real control judges
+    /// it. If it is blocked, the commands end there.
+    pub fn transaction(self, packages: &[&str]) -> Self {
+        self.planned(packages, None, false)
+    }
+
+    /// The same, but an earlier step left the program that does it.
+    pub fn late_transaction(self, packages: &[&str]) -> Self {
+        self.planned(packages, None, true)
+    }
+
+    /// DNF runs this transaction without the control, from a program of this login.
+    pub fn uncontrolled_transaction(self, login: u32, packages: &[&str]) -> Self {
+        self.planned(packages, Some(login), false)
+    }
+
+    fn planned(mut self, packages: &[&str], uncontrolled_by: Option<u32>, late: bool) -> Self {
+        let packages = packages.iter().map(|package| {
+            let [action, name, evr] = package.split(' ').collect::<Vec<_>>()[..] else {
+                panic!("not a package: {package}");
+            };
+            let planned = json!({
+                "action": action,
+                "name": name,
+                "arch": "x86_64",
+                "evr": evr,
+                "full_nevra": format!("{name}-0:{evr}.x86_64"),
+            });
+            serde_json::from_value(planned).unwrap()
+        });
+        self.transactions.push(Planned {
+            packages: packages.collect(),
+            uncontrolled_by,
+            late,
+        });
+        self
+    }
+
+    /// The commands go on after a blocked transaction, as with `|| true`.
+    pub fn ignoring_errors(mut self) -> Self {
+        self.ignores_errors = true;
+        self
+    }
+
+    /// From then on, the control does this.
+    pub fn breaking_control(mut self, control: Control) -> Self {
+        self.breaks_control = Some(control);
         self
     }
 
@@ -207,6 +288,8 @@ impl FakeComputer {
                     "getent passwd 1000",
                     "alice:x:1000:1001:Alice:/home/alice:/bin/bash\n",
                 )
+                .file("/proc/self/loginuid", "1000")
+                .printing_command(HISTORY, "[]")
                 .command(CHECK_UPDATES, 0, "")
                 .command(BUILDING, 1, "")
                 .command(BUILD_FAILED, 1, ""),
@@ -219,6 +302,8 @@ impl FakeComputer {
             checked_as_root: HashSet::new(),
             checked_as_user: HashSet::new(),
             authorisation: Authorisation::Given,
+            control: Mutex::new(Control::Blocks),
+            history: Mutex::default(),
             killed_after: None,
             stop: Stop::default(),
             stopped_from_the_start: false,
@@ -385,7 +470,63 @@ impl FakeComputer {
         logs(&self.files.path().join("state/pixodrome"))
     }
 
-    /// The root commands that have run, in order.
+    /// What the control does from the beginning.
+    pub fn control(self, control: Control) -> Self {
+        *self.control.lock().unwrap() = control;
+        self
+    }
+
+    /// DNF runs a transaction: it goes into its history.
+    fn write_history(&self, login: u32, changes: &BTreeSet<Change>) {
+        let mut history = self.history.lock().unwrap();
+        let id = history.len() + 1;
+        history.insert(0, json!({ "id": id, "user_id": login }));
+        let list = Value::from(history.clone()).to_string();
+        self.machine.change_output(HISTORY, &list);
+        let details = json!([{ "id": id, "packages": changes }]).to_string();
+        let script = format!("dnf history info --json {id}");
+        self.machine.change_output(&script, &details);
+    }
+
+    /// What `dnf` does with this transaction: the changes to make, or `None` if it
+    /// is blocked.
+    fn ask_control(
+        &self,
+        planned: &Planned,
+        removes: &[String],
+        on_output: &mut dyn FnMut(Output),
+    ) -> Option<BTreeSet<Change>> {
+        let kernels = Kernels {
+            installed: &[],
+            limit: 3,
+            requires: &|_| Vec::new(),
+        };
+        let record = Record::judge(&planned.packages, &kernels, removes, "a-random-token");
+        let (refusal, changes) = (record.refusal.clone(), record.changes.clone());
+        let control = *self.control.lock().unwrap();
+        if planned.uncontrolled_by.is_some() || control == Control::NotAsked {
+            return Some(changes);
+        }
+        if control == Control::BlockedByAnother {
+            on_output(Output::Line("Action sent error message: another reason"));
+            return None;
+        }
+        on_output(if planned.late {
+            Output::LateTransaction(record)
+        } else {
+            Output::Transaction(record)
+        });
+        let refusal = refusal.filter(|_| control == Control::Blocks);
+        if let Some(refusal) = &refusal {
+            on_output(Output::Line(&format!(
+                "Action sent error message: {refusal}"
+            )));
+        }
+        refusal.is_none().then_some(changes)
+    }
+
+    /// The root commands that have run, in order, without the proofs that the
+    /// control works.
     pub fn executed(&self) -> Vec<String> {
         self.executed.lock().unwrap().clone()
     }
@@ -427,10 +568,16 @@ impl Executor for FakeComputer {
     fn execute(
         &self,
         commands: &Commands,
-        on_line: &mut dyn FnMut(&str),
+        on_output: &mut dyn FnMut(Output),
     ) -> io::Result<Option<i32>> {
         assert_eq!(commands.user.name, "alice");
         let script = commands.script.trim();
+        if script == PROOF {
+            // --assumeno: nothing is done, whatever the control says.
+            let removal = Execution::default().transaction(&["E libdnf5-plugin-actions 5.4-1"]);
+            self.ask_control(&removal.transactions[0], commands.removes, on_output);
+            return Ok(Some(1));
+        }
         self.executed.lock().unwrap().push(script.into());
         let code = commands.mok_code.cloned();
         self.mok_codes.lock().unwrap().push(code.clone());
@@ -441,10 +588,23 @@ impl Executor for FakeComputer {
         if execution.stopped_meanwhile {
             self.ask_to_stop();
         }
-        if execution.prints_mok_code {
-            on_line(&format!("password: {}!", code.unwrap().reveal()));
+        for planned in &execution.transactions {
+            match self.ask_control(planned, commands.removes, on_output) {
+                Some(changes) => {
+                    self.write_history(planned.uncontrolled_by.unwrap_or(1000), &changes);
+                }
+                None if planned.late || execution.ignores_errors => {}
+                None => return Ok(Some(1)),
+            }
         }
-        execution.run(&self.machine, on_line)
+        if let Some(control) = execution.breaks_control {
+            *self.control.lock().unwrap() = control;
+        }
+        if execution.prints_mok_code {
+            let line = format!("password: {}!", code.unwrap().reveal());
+            on_output(Output::Line(&line));
+        }
+        execution.run(&self.machine, &mut |line| on_output(Output::Line(line)))
     }
 
     fn run_as_user(&self, user: &User, script: &str, limit: Duration) -> io::Result<CommandOutput> {

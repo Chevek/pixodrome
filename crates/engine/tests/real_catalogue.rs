@@ -1085,6 +1085,71 @@ fn says_what_all_the_commands_do_in_one_plain_sentence() {
     }
 }
 
+/// Every identifier with its root commands and the removals that it declares.
+fn removals(catalogue: &Catalogue) -> Vec<(&str, &str, &[String])> {
+    let modifications = catalogue.modifications.iter();
+    let modifications = modifications.map(|m| (&*m.id, &*m.commands, &m.removes[..]));
+    let leftovers = catalogue.leftovers.iter().filter_map(|leftover| {
+        let action = leftover.own_action()?;
+        Some((&*leftover.id, &*action.commands, &action.removes[..]))
+    });
+    modifications.chain(leftovers).collect()
+}
+
+/// The containers check that these are the right packages.
+#[test]
+fn every_replacement_declares_what_it_removes() {
+    let catalogue = catalogue();
+    for (id, commands, removes) in removals(&catalogue) {
+        let replaces = [
+            "dnf swap",
+            "dnf remove",
+            "--action=remove",
+            "--allowerasing",
+            "rpm -e",
+            "pixodrome-nvidia-signed install",
+        ];
+        let replaces = replaces.iter().any(|command| commands.contains(command));
+        assert_eq!(!removes.is_empty(), replaces, "{id}");
+    }
+}
+
+/// These would take a transaction out of the control, or let DNF remove what
+/// nothing needs any more (docs/adr/0007).
+#[test]
+fn no_command_escapes_the_control_of_the_transactions() {
+    let catalogue = catalogue();
+    let commands = removals(&catalogue);
+    let commands = commands.iter().map(|(id, commands, _)| (*id, *commands));
+    let scripts = [
+        include_str!("../../../system/pixodrome-nvidia-signed"),
+        include_str!("../../../system/pixodrome-mok"),
+        include_str!("../../../system/96-pixodrome-sign.install"),
+        include_str!("../../../system/97-pixodrome-eac.install"),
+    ];
+    for (id, commands) in commands.chain(scripts.map(|script| ("a script", script))) {
+        for escape in [
+            "--no-plugins",
+            "--disable-plugin",
+            "pluginconfpath",
+            "plugins=",
+            "LIBDNF_PLUGINS_CONFIG_DIR",
+            "PIXODROME_TRANSACTIONS",
+            "env -i",
+            "systemd-run",
+            "dnf-3",
+            "dnf4",
+            "yum ",
+            "autoremove",
+            "--offline",
+            "clean_requirements_on_remove=1",
+            "clean_requirements_on_remove=True",
+        ] {
+            assert!(!commands.contains(escape), "{id}: {escape}");
+        }
+    }
+}
+
 /// What the application relies on when a prerequisite fails: it knows neither the
 /// detections, nor an alternative that comes after what needs it.
 #[test]

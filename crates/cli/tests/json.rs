@@ -105,6 +105,7 @@ title = "Snapshots"
 windows = "System Restore"
 summary = ""
 commands = "dnf install -y btrfs-assistant"
+removes = ["snapper-old"]
 "#;
 
 #[test]
@@ -162,6 +163,7 @@ fn gives_the_whole_plan() {
                     "conflicts": [],
                     "summary": "Creates a key.",
                     "commands": "sbctl create-keys",
+                    "removes": [],
                     "user_commands": null,
                     "takes_effect": null,
                     "reason": { "code": "essential" },
@@ -185,6 +187,7 @@ fn gives_the_whole_plan() {
                     "conflicts": ["snapshots"],
                     "summary": "",
                     "commands": "dnf install -y gsconnect",
+                    "removes": [],
                     "user_commands": "gnome-extensions enable gsconnect",
                     "takes_effect": "new-session",
                     "reason": { "code": "made-for-desktop", "desktop": "gnome" },
@@ -210,6 +213,7 @@ fn gives_the_whole_plan() {
                     "conflicts": ["phone"],
                     "summary": "",
                     "commands": "dnf install -y btrfs-assistant",
+                    "removes": ["snapper-old"],
                     "user_commands": null,
                     "takes_effect": null,
                     "reason": {
@@ -643,6 +647,7 @@ fn gives_the_leftovers_with_their_outcome_and_its_reason() {
                 "reason": { "code": "undetermined", "reason": { "code": "timed-out" } },
                 "summary": null,
                 "commands": null,
+                "removes": null,
                 "to_run": false,
             },
             {
@@ -653,6 +658,7 @@ fn gives_the_leftovers_with_their_outcome_and_its_reason() {
                 "reason": { "code": "only-reported" },
                 "summary": null,
                 "commands": null,
+                "removes": null,
                 "to_run": false,
             },
         ])
@@ -731,6 +737,7 @@ replaced_on_request_by = ["driver"]
             "reason": { "code": "only-on-request", "candidates": ["driver"] },
             "summary": null,
             "commands": null,
+            "removes": null,
             "to_run": false,
         }])
     );
@@ -1099,6 +1106,7 @@ check = "rpm -q old-headers"
 action = "replace"
 summary = "Installs the current headers."
 commands = "dnf swap -y old-headers headers"
+removes = ["old-headers"]
 
 [[leftover]]
 id = "intel-driver"
@@ -1130,6 +1138,7 @@ commands = "rpm -e intel-driver"
                 "reason": { "code": "own-commands-to-run", "absent": [] },
                 "summary": "Installs the current headers.",
                 "commands": "dnf swap -y old-headers headers",
+                "removes": ["old-headers"],
                 "to_run": true,
             },
             {
@@ -1140,6 +1149,7 @@ commands = "rpm -e intel-driver"
                 "reason": { "code": "own-commands-to-run", "absent": ["gpu-intel"] },
                 "summary": "",
                 "commands": "rpm -e intel-driver",
+                "removes": [],
                 "to_run": true,
             },
         ])
@@ -1192,6 +1202,7 @@ fn gives_the_repository_that_stays_whole_for_a_leftover() {
             "reason": { "code": "repository-kept-whole", "repository": "Elsewhere" },
             "summary": null,
             "commands": null,
+            "removes": null,
             "to_run": false,
         }])
     );

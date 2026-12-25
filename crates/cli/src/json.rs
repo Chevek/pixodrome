@@ -185,6 +185,9 @@ fn violation(violation: &Violation) -> Value {
         Rule::SeveralOutcomes { fields } => {
             json!({ "code": "several-outcomes", "fields": fields })
         }
+        Rule::InvalidPackageName { name } => {
+            json!({ "code": "invalid-package-name", "name": name })
+        }
         Rule::OutsideGroup { field, id } => {
             json!({ "code": "outside-group", "field": field, "id": id })
         }
@@ -271,6 +274,7 @@ fn modification(modification: &Modification, reason: Value, state: Value, to_run
         guided,
         summary,
         commands,
+        removes,
         user_commands,
         takes_effect,
         // What the engine alone needs: the reason and the state tell the result.
@@ -308,6 +312,7 @@ fn modification(modification: &Modification, reason: Value, state: Value, to_run
         "conflicts": conflicts,
         "summary": summary,
         "commands": commands,
+        "removes": removes,
         "user_commands": user_commands,
         "takes_effect": takes_effect,
         "reason": reason,
@@ -368,6 +373,7 @@ fn leftover(planned: &PlannedLeftover) -> Value {
         "reason": reason,
         "summary": leftover.own_action().map(|action| &action.summary),
         "commands": leftover.own_action().map(|action| &action.commands),
+        "removes": leftover.own_action().map(|action| &action.removes),
         "to_run": planned.to_run(),
     })
 }

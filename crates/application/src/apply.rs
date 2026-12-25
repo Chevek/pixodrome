@@ -1,13 +1,13 @@
 use std::collections::VecDeque;
-use std::io;
 
 use pixodrome_engine::{Catalogue, Machine, Modification, RunCheck, State};
 
+use crate::control::{Control, Problem};
 use crate::mok::MokCode;
 use crate::rules::outcome_without_running;
 use crate::{
-    Commands, Event, Executor, FORMAT, FailureReason, Outcome, Report, Secret, Step, StepReport,
-    StopRequest, User, background,
+    Commands, Event, Executor, FORMAT, FailureReason, Outcome, Output, Report, Secret, Step,
+    StepReport, StopRequest, User, background,
 };
 
 /// Enough for an error of DNF with its explanations.
@@ -30,6 +30,7 @@ pub fn apply(
         format: FORMAT,
         steps: steps.iter().map(|step| step.id().to_owned()).collect(),
     });
+    let mut control = Control::new(user, machine, executor);
     // Until the report is sent.
     let _awake = executor.keep_awake().inspect_err(|error| {
         let detail = error.to_string();
@@ -62,7 +63,8 @@ pub fn apply(
             if !starts {
                 return Outcome::NotStarted;
             }
-            let outcome = run(step, user, machine, executor, &mut mok_code, listener);
+            let (control, mok_code) = (&mut control, &mut mok_code);
+            let outcome = run(step, user, machine, executor, control, mok_code, listener);
             listener(&Event::StepFinished {
                 id: id.clone(),
                 outcome: outcome.clone(),
@@ -87,6 +89,7 @@ fn run(
     user: &User,
     machine: &dyn Machine,
     executor: &dyn Executor,
+    control: &mut Control,
     mok_code: &mut MokCode,
     listener: &mut dyn FnMut(&Event),
 ) -> Outcome {
@@ -108,16 +111,17 @@ fn run(
     let commands = Commands {
         script: step.commands(),
         user,
+        removes: step.removes(),
         mok_code: code,
     };
     let mut was_used = false;
     let outcome = run_script(
         step.id(),
-        |on_line| {
-            let result = executor.execute(&commands, &mut |line| match code {
+        |on_output| {
+            let result = control.execute(&commands, &mut |output| match (output, code) {
                 // They must not write it, but the logs and the report depend on it.
-                Some(code) => on_line(&code.hide_in(line)),
-                None => on_line(line),
+                (Output::Line(line), Some(code)) => on_output(Output::Line(&code.hide_in(line))),
+                (output, _) => on_output(output),
             });
             was_used = needs_code && matches!(result, Ok(Some(0)));
             result
@@ -134,27 +138,44 @@ fn run(
 /// Runs the commands of this step, then verifies them if they succeed.
 pub(crate) fn run_script(
     id: &str,
-    execute: impl FnOnce(&mut dyn FnMut(&str)) -> io::Result<Option<i32>>,
+    execute: impl FnOnce(&mut dyn FnMut(Output)) -> Result<Option<i32>, Problem>,
     verify: impl FnOnce() -> Result<Outcome, FailureReason>,
     listener: &mut dyn FnMut(&Event),
 ) -> Outcome {
     let mut messages = VecDeque::new();
-    let result = execute(&mut |line| {
-        if is_useful(line) {
-            messages.push_back(line.to_owned());
-            if messages.len() > LAST_MESSAGES {
-                messages.pop_front();
+    let result = execute(&mut |output| {
+        listener(&match output {
+            Output::Line(line) => {
+                if is_useful(line) {
+                    messages.push_back(line.to_owned());
+                    if messages.len() > LAST_MESSAGES {
+                        messages.pop_front();
+                    }
+                }
+                Event::Output {
+                    id: id.to_owned(),
+                    line: line.to_owned(),
+                }
             }
-        }
-        listener(&Event::Output {
-            id: id.to_owned(),
-            line: line.to_owned(),
+            // DNF calculates a transaction even if nothing is to do.
+            Output::Transaction(record) | Output::LateTransaction(record)
+                if record.transaction.is_empty() =>
+            {
+                return;
+            }
+            Output::Transaction(record) | Output::LateTransaction(record) => Event::Transaction {
+                id: id.to_owned(),
+                transaction: record.transaction,
+            },
         });
     });
     let outcome = match result {
         Ok(Some(0)) => verify(),
         Ok(exit_code) => Err(FailureReason::CommandFailed { exit_code }),
-        Err(_) => Err(FailureReason::CommandNotRun),
+        Err(Problem::NotRun) => Err(FailureReason::CommandNotRun),
+        Err(Problem::NotControlled) => Err(FailureReason::TransactionsNotControlled),
+        Err(Problem::Unexpected(packages)) => Err(FailureReason::UnexpectedRemoval { packages }),
+        Err(Problem::Uncontrolled) => Err(FailureReason::UncontrolledTransaction),
     };
     outcome.unwrap_or_else(|reason| Outcome::Failed {
         reason,

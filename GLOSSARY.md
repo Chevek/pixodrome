@@ -125,5 +125,5 @@ Texte complet d'une application, écrit au fil de l'eau et lisible par root seul
 _Avoid_: log, historique, trace
 
 **Retrait prévu**:
-Paquet qu'une modification déclare pouvoir retirer. Tout autre retrait bloque la transaction.
+Paquet qu'une modification, ou un reste, déclare pouvoir retirer ou remplacer par un paquet d'un autre nom (champ `removes`). Tout autre retrait bloque la transaction.
 _Avoid_: suppression autorisée, exception

@@ -8,6 +8,7 @@ use std::thread;
 
 use pixodrome_engine::{INSTALLED_CATALOGUE, Machine, load_catalogue};
 
+use crate::control::Control;
 use crate::{
     Event, Executor, FORMAT, Log, RefusalReason, Step, StopRequest, User, apply, read_list,
 };
@@ -185,6 +186,9 @@ fn accept(
         .and_then(|source| load_catalogue(&source).ok())
         .ok_or(vec![RefusalReason::InvalidCatalogue])?;
     let steps = read_list(ids, &catalogue, &user, machine, executor)?;
+    if !Control::new(&user, machine, executor).blocks() {
+        return Err(vec![RefusalReason::TransactionsNotControlled]);
+    }
     // Last: a refused list has no log.
     let log = executor.create_log();
     let log = log.and_then(|log| lock(channel).open_log(log));
