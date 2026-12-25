@@ -56,7 +56,8 @@ pub enum Exit {
     /// `apply` did nothing: the user declined, the password was not given, or the
     /// helper refused the list.
     NothingApplied = 7,
-    /// `apply` started, but at least one modification is not confirmed.
+    /// `apply` started, but at least one modification is not confirmed, or a driver
+    /// is not built.
     Incomplete = 8,
 }
 

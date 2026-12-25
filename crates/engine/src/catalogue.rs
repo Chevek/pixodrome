@@ -176,6 +176,9 @@ pub struct Modification {
     pub user_commands: Option<String>,
     /// When its effect starts. Absent: at once.
     pub takes_effect: Option<TakesEffect>,
+    /// Left undone or half done, it could leave the machine without a display or
+    /// unable to start: no restart is proposed then.
+    pub needed_to_start: bool,
     /// Succeeds if what the commands asked for is recorded and only waits for the
     /// restart, which `check` cannot confirm before. Same rights as `check`.
     pub check_pending: Option<String>,
@@ -292,6 +295,8 @@ pub enum Rule {
     DefaultWhenWithoutChoice,
     /// Only what takes effect at the restart can wait for it.
     CheckPendingWithoutRestart,
+    /// Only what the next start uses can prevent it.
+    NeededToStartWithoutRestart,
     /// An extension is turned on by the commands of the session.
     CheckExtensionsOffWithoutUserCommands,
     /// Each of these fields of a leftover decides what becomes of it.
@@ -393,6 +398,12 @@ impl fmt::Display for Rule {
                     "`check_pending` is only for `takes_effect = \"restart\"`"
                 )
             }
+            Self::NeededToStartWithoutRestart => {
+                write!(
+                    f,
+                    "`needed_to_start` is only for `takes_effect = \"restart\"`"
+                )
+            }
             Self::CheckExtensionsOffWithoutUserCommands => {
                 write!(f, "`check_extensions_off` is only with `user_commands`")
             }
@@ -488,6 +499,9 @@ fn read_modification(index: usize, table: Table, violations: &mut Vec<Violation>
     if fields.table.contains_key("check_pending") && takes_effect != Some(TakesEffect::Restart) {
         fields.refuse(Rule::CheckPendingWithoutRestart);
     }
+    if fields.table.contains_key("needed_to_start") && takes_effect != Some(TakesEffect::Restart) {
+        fields.refuse(Rule::NeededToStartWithoutRestart);
+    }
     if fields.table.contains_key("check_extensions_off")
         && !fields.table.contains_key("user_commands")
     {
@@ -526,6 +540,7 @@ fn read_modification(index: usize, table: Table, violations: &mut Vec<Violation>
         removes: fields.package_names("removes"),
         user_commands: fields.optional("user_commands"),
         takes_effect,
+        needed_to_start: fields.optional("needed_to_start").unwrap_or_default(),
         check_pending: fields.optional("check_pending"),
         mok_request: fields.optional("mok_request"),
         check_extensions_off: fields.optional("check_extensions_off"),

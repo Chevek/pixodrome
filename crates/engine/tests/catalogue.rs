@@ -704,6 +704,12 @@ fn an_effect_waits_for_a_restart_or_a_new_session() {
             [of("key", Rule::CheckPendingWithoutRestart)]
         );
     }
+    let needed = "needed_to_start = true";
+    assert_eq!(loaded(&format!("takes_effect = \"restart\"\n{needed}")), []);
+    assert_eq!(
+        loaded(needed),
+        [of("key", Rule::NeededToStartWithoutRestart)]
+    );
     let off = "check_extensions_off = \"\"";
     assert_eq!(loaded(&format!("user_commands = \"\"\n{off}")), []);
     assert_eq!(

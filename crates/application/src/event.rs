@@ -137,8 +137,14 @@ pub struct Report {
 }
 
 impl Report {
-    /// Whether every step is confirmed, even if it waits for the restart.
+    /// Whether nothing is left to do, apart from what waits for the restart.
     pub fn is_complete(&self) -> bool {
+        self.confirms_every_step() && self.driver_build.is_none()
+    }
+
+    /// Whether every step is confirmed, even if it waits for the restart. A driver
+    /// that they left to build may still be missing.
+    pub fn confirms_every_step(&self) -> bool {
         let mut steps = self.steps.iter();
         steps.all(|step| {
             matches!(

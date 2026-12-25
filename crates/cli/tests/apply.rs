@@ -533,6 +533,7 @@ summary = "Asks to trust a key."
 check = "check mok"
 check_needs_root = true
 takes_effect = "restart"
+needed_to_start = true
 check_pending = "check request"
 commands = "request mok"
 
@@ -545,6 +546,7 @@ windows = "None"
 summary = "Installs a kernel."
 check = "check kernel"
 takes_effect = "restart"
+needed_to_start = true
 commands = "install kernel"
 
 [[modification]]
@@ -632,15 +634,33 @@ fn does_not_propose_to_restart_before_what_it_needs_is_there() {
             Exit::Incomplete,
             "restart yet: kernel did not succeed",
         ),
-        (unfinished, Exit::Success, "may still be in progress"),
-        (not_built, Exit::Success, "for this computer failed"),
+        (unfinished, Exit::Incomplete, "may still be in progress"),
+        (not_built, Exit::Incomplete, "for this computer failed"),
     ] {
         let (found, output, _) = apply(&computer, &["--yes"], "y\n");
         assert_eq!(found, exit);
+        // Every modification may be applied, and the build of the driver not.
+        let remains = output.contains("Not everything is applied");
+        assert_eq!(remains, why.contains("kernel"), "{output}");
         assert!(output.contains(why), "{output}");
         assert!(!output.contains("Restart now"), "{output}");
         assert_eq!(computer.restarts(), []);
     }
+}
+
+#[test]
+fn a_failure_that_cannot_prevent_the_start_does_not_prevent_the_restart() {
+    let mut computer = effects().when_run("install kernel", Execution::fails(1));
+    // Rather settings for the memory, for example.
+    let (before, kernel) = EFFECTS.split_once("title = \"Kernel\"").unwrap();
+    let kernel = kernel.replace("needed_to_start = true\n", "");
+    let catalogue = format!("{before}title = \"Kernel\"{kernel}");
+    computer.machine = std::mem::take(&mut computer.machine).file(INSTALLED_CATALOGUE, &catalogue);
+    let (exit, output, _) = apply(&computer, &["--yes"], "y\n");
+    assert_eq!(exit, Exit::Incomplete);
+    assert!(output.contains("Kernel (kernel): failed"), "{output}");
+    assert!(!output.contains("restart yet"), "{output}");
+    assert_eq!(computer.restarts(), [Restart::Normal]);
 }
 
 #[test]
@@ -685,6 +705,7 @@ windows = "Driver signature enforcement"
 summary = "Creates a key."
 check = "check key"
 takes_effect = "restart"
+needed_to_start = true
 commands = "enrol key"
 
 [[modification]]

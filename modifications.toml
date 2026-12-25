@@ -62,6 +62,10 @@
 # takes_effect  "restart" : l'effet attend le redémarrage ; "new-session" : la
 #              prochaine ouverture de session. Absent : l'effet est immédiat, ou
 #              vient à la prochaine ouverture de l'application concernée
+# needed_to_start  seulement avec takes_effect = "restart" : absente ou faite à
+#              moitié, elle pourrait laisser la machine sans affichage ou incapable
+#              de démarrer (pilote, noyau, clé de signature). Si elle n'aboutit
+#              pas, Pixodrome ne propose aucun redémarrage, et dit pourquoi
 # check_pending  seulement avec takes_effect = "restart", si check ne peut pas
 #              réussir avant le redémarrage ou s'il n'y en a pas : mêmes règles et
 #              mêmes droits que check, mais réussit si la demande est enregistrée
@@ -246,6 +250,7 @@ notice = "Needs the firmware Setup Mode. Have your BitLocker and LUKS recovery k
 windows = "Driver signature enforcement"
 summary = "Creates a Secure Boot key that belongs to this computer, saves it in the firmware next to those of Microsoft, and uses it to sign the drivers built here."
 takes_effect = "restart"
+needed_to_start = true
 source = "https://onlineservices.epicgames.com/news/introducing-easy-anti-cheat-linux-v2"
 check = '''
 mokutil --db | grep -q 'Database Key'
@@ -277,6 +282,7 @@ notice = "Games that use Easy Anti-Cheat v2 refuse to start while this key is en
 windows = "Driver signature enforcement"
 summary = "Creates a key to sign the drivers built on this computer, and asks Secure Boot to trust it at the next start, in place of any earlier request."
 takes_effect = "restart"
+needed_to_start = true
 source = "https://rpmfusion.org/Howto/Secure%20Boot"
 # Le dossier des certificats d'akmods est réservé à root et au groupe akmods. Une clé
 # qui attend d'être supprimée reste à faire, voir universal-blue-key.
@@ -319,6 +325,7 @@ notice = "The NVIDIA driver for protected games cannot load with Secure Boot unt
 windows = "Driver signature enforcement"
 summary = "Asks Secure Boot to trust, at the next start, the key that signs the NVIDIA driver of the Universal Blue project, in place of any earlier request."
 takes_effect = "restart"
+needed_to_start = true
 source = "https://github.com/ublue-os/akmods"
 check = '''
 /usr/libexec/pixodrome/pixodrome-mok --trusted /usr/share/pixodrome/keys/ublue-secure-boot.der
@@ -369,6 +376,7 @@ notice = "Works with the CachyOS kernel. Games that use Easy Anti-Cheat v2 refus
 windows = "GeForce driver"
 summary = "Replaces any other NVIDIA driver with the current one from Terra, then waits until it is built for the Linux kernel, the core of the system."
 takes_effect = "restart"
+needed_to_start = true
 source = "https://docs.terrapkg.com/usage/installing"
 check = '''
 rpm -q akmod-nvidia nvidia-driver
@@ -404,6 +412,7 @@ notice = "Works with the CachyOS kernel. Games that use Easy Anti-Cheat v2 refus
 windows = "GeForce driver (legacy)"
 summary = "Replaces any other NVIDIA driver with the 580 series from Terra, made for older cards, then waits until it is built for the Linux kernel, the core of the system."
 takes_effect = "restart"
+needed_to_start = true
 source = "https://docs.terrapkg.com/usage/installing"
 check = '''
 rpm -q akmod-nvidia-580xx nvidia-driver-580xx
@@ -454,6 +463,7 @@ notice = "Works with Easy Anti-Cheat v2. Keeps the Fedora kernel; kernel and dri
 windows = "GeForce driver"
 summary = "Replaces any other NVIDIA driver with the current one signed by Universal Blue, keeps it together with the Fedora kernel it was made for, and asks Secure Boot to trust its key at the next start, in place of any earlier request."
 takes_effect = "restart"
+needed_to_start = true
 source = "https://github.com/ublue-os/akmods"
 check = '''
 /usr/libexec/pixodrome/pixodrome-nvidia-signed check open
@@ -498,6 +508,7 @@ notice = "Works with Easy Anti-Cheat v2. Keeps the Fedora kernel; kernel and dri
 windows = "GeForce driver (legacy)"
 summary = "Replaces any other NVIDIA driver with the one for older cards signed by Universal Blue, keeps it together with the Fedora kernel it was made for, and asks Secure Boot to trust its key at the next start, in place of any earlier request."
 takes_effect = "restart"
+needed_to_start = true
 source = "https://github.com/ublue-os/akmods"
 check = '''
 /usr/libexec/pixodrome/pixodrome-nvidia-signed check lts
@@ -554,6 +565,7 @@ this machine stop loading with Secure Boot."""
 windows = "Driver signature enforcement"
 summary = "Checks that the signed NVIDIA driver is installed, then asks Secure Boot to trust its key and to forget the key made on this computer at the next start, in place of any earlier request."
 takes_effect = "restart"
+needed_to_start = true
 source = "https://onlineservices.epicgames.com/news/introducing-easy-anti-cheat-linux-v2"
 check_needs_root = true
 check_pending = '''
@@ -719,6 +731,7 @@ title = "CachyOS Kernel (BORE, ThinLTO)"
 windows = "No equivalent: a kernel tuned for responsiveness"
 summary = "Adds the software source of the CachyOS kernel, installs this other core of the system next to the one of Fedora, and lets the system load the drivers it needs."
 takes_effect = "restart"
+needed_to_start = true
 source = "https://github.com/CachyOS/copr-linux-cachyos"
 check = '''
 rpm -q kernel-cachyos-lto
@@ -742,6 +755,7 @@ title = "CachyOS Kernel (BORE)"
 windows = "No equivalent: a kernel tuned for responsiveness"
 summary = "Adds the software source of the CachyOS kernel, installs this other core of the system next to the one of Fedora, and lets the system load the drivers it needs."
 takes_effect = "restart"
+needed_to_start = true
 source = "https://github.com/CachyOS/copr-linux-cachyos"
 check = '''
 rpm -q kernel-cachyos
@@ -765,6 +779,7 @@ title = "CachyOS LTS Kernel for Older Processors (BORE)"
 windows = "No equivalent: a kernel tuned for responsiveness"
 summary = "Adds the software source of the CachyOS kernel, installs its long-term version for older processors next to the kernel of Fedora, and lets the system load the drivers it needs."
 takes_effect = "restart"
+needed_to_start = true
 source = "https://github.com/CachyOS/copr-linux-cachyos"
 check = '''
 rpm -q kernel-cachyos-lts
@@ -788,6 +803,7 @@ title = "Sign the CachyOS Kernel for Secure Boot"
 windows = "Signed system files"
 summary = "Signs the installed CachyOS kernels with your personal key so that Secure Boot accepts them, and does the same for each new version."
 takes_effect = "restart"
+needed_to_start = true
 # sbctl réserve son certificat à root (mode 0400).
 check = '''
 test -x /etc/kernel/install.d/96-pixodrome-sign.install && for k in /boot/vmlinuz-*cachyos*; do sbverify --cert /var/lib/sbctl/keys/db/db.pem "$k" || exit 1; done
@@ -808,6 +824,7 @@ title = "Keep the CachyOS Kernel as Default"
 windows = "Default boot entry (msconfig)"
 summary = "Starts the computer with the newest CachyOS kernel by default, and keeps this choice after each update."
 takes_effect = "restart"
+needed_to_start = true
 source = "https://github.com/CachyOS/copr-linux-cachyos"
 check = '''
 test -f /etc/dnf/libdnf5-plugins/actions.d/cachy-default.actions

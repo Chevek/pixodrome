@@ -178,6 +178,9 @@ fn violation(violation: &Violation) -> Value {
         Rule::CheckPendingWithoutRestart => {
             json!({ "code": "check-pending-without-restart" })
         }
+        Rule::NeededToStartWithoutRestart => {
+            json!({ "code": "needed-to-start-without-restart" })
+        }
         Rule::CheckExtensionsOffWithoutUserCommands => {
             json!({ "code": "check-extensions-off-without-user-commands" })
         }
@@ -288,6 +291,7 @@ fn modification(modification: &Modification, reason: Value, state: Value, to_run
         prefers: _,
         prefers_when: _,
         needs_setup_mode: _,
+        needed_to_start: _,
         check: _,
         check_needs_root: _,
         check_reports_updates: _,
