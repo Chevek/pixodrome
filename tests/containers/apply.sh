@@ -137,6 +137,23 @@ read -r code || true # given by Pixodrome
 printf '%s\n' "$code" | /usr/libexec/pixodrome/pixodrome-mok --enroll /usr/share/pixodrome/keys/ublue-secure-boot.der
 '''
 
+# What the session of the user could leave to root, see hostile.py.
+[[modification]]
+id = "inherited"
+mode = "optional"
+default = false
+title = "Inherited"
+windows = "None"
+summary = "Notes how the commands run, for longer than an alarm of the user."
+check = "test -s /inherited"
+commands = '''
+sleep 4
+{
+    umask; ulimit -t; ulimit -f; ulimit -v; nice; cat /proc/self/oom_score_adj
+    chrt --pid $$ | sed 's/.*: //' | head -n 1; grep -E '^(SigBlk|SigIgn|Cpus_allowed)' /proc/self/status
+} > /inherited
+'''
+
 [[modification]]
 id = "broken"
 mode = "optional"
@@ -304,6 +321,24 @@ code = os.waitstatus_to_exitcode(os.waitpid(child, 0)[1])
 assert (code, asked) == (0, 1), (code, asked)
 END
 
+# What an ordinary user can prepare before pkexec, which clears none of it.
+cat > "$work/hostile.py" <<'END'
+import os, resource, signal
+
+os.umask(0)
+for number in signal.valid_signals() - {signal.SIGKILL, signal.SIGSTOP, signal.SIGALRM}:
+    signal.signal(number, signal.SIG_IGN)
+signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM, signal.SIGUSR1})
+for limit, value in ((resource.RLIMIT_CPU, 20), (resource.RLIMIT_FSIZE, 1 << 20), (resource.RLIMIT_AS, 1 << 31)):
+    # A container could not raise a hard limit again.
+    resource.setrlimit(limit, (value, resource.RLIM_INFINITY))
+os.sched_setaffinity(0, {min(os.sched_getaffinity(0))})
+with open("/proc/self/oom_score_adj", "w") as file:
+    file.write("900")
+signal.alarm(3)
+os.execv("/usr/bin/pkexec", ["pkexec", "/usr/libexec/pixodrome/pixodrome-helper", "inherited"])
+END
+
 packages() { podman exec "$container" rpm -qa --qf '%{nevra} %{installtime}\n' | sort; }
 
 # Applies this, which must fail without changing one package.
@@ -401,11 +436,11 @@ try_version() {
 
     apply 7
     shown "Apply 4 changes to this machine? [y/N]"
-    expect "nothing starts without an answer" "test -e /old-file; ! rpm -q tree"
+    expect "nothing starts without an answer" "test -e /old-file; refute rpm -q tree"
 
     apply 7 --yes
     shown "Nothing was changed."
-    expect "--yes does not replace the authorisation" "test -e /old-file; ! rpm -q tree"
+    expect "--yes does not replace the authorisation" "test -e /old-file; refute rpm -q tree"
 
     inside 'cat > /etc/polkit-1/rules.d/00-test.rules <<END
 polkit.addRule(function(action, subject) {
@@ -420,7 +455,7 @@ END
     apply 7 --add gnome-only --yes
     shown "gnome-only is made for another desktop: GNOME"
     expect "the desktop comes from the display manager, and a refusal runs nothing" "
-        test -e /old-file; ! rpm -q tree; ! test -e /gnome-only; ! test -e /var/lib/pixodrome-test"
+        test -e /old-file; refute rpm -q tree; refute test -e /gnome-only; refute test -e /var/lib/pixodrome-test"
     log_into GNOME
     expect "the helper refuses what an interface should not send" "
         refuses() {
@@ -432,7 +467,7 @@ END
         refuses missing-prerequisite group
         refuses wrong-order group context
         refuses wrong-order context old-file package
-        test -e /old-file; ! rpm -q tree; ! test -e /var/lib/pixodrome-test"
+        test -e /old-file; refute rpm -q tree; refute test -e /var/lib/pixodrome-test"
 
     apply 0 --yes
     for line in "[1/4] Context of the Commands (3 left after it)" "Complete!" \
@@ -444,7 +479,7 @@ END
     expect "the commands run as root, with nothing from the user but the name" '
         cat /var/lib/pixodrome-test/context
         [[ $(xargs < /var/lib/pixodrome-test/context) == "root alice / []" ]]
-        id -nG alice | grep -w games; rpm -q tree; ! test -e /old-file'
+        id -nG alice | grep -w games; rpm -q tree; refute test -e /old-file'
 
     shown "Log of this application: /home/alice/.local/state/pixodrome/"
     expect "the log has everything, for root only, and the copy is for alice only" '
@@ -454,7 +489,7 @@ END
         for text in "$ dnf install -y tree" "| Complete!" " after " "report {"; do
             grep -F -- "$text" ./*.log
         done
-        ! setpriv --reuid=alice --regid=alice --init-groups ls /var/log/pixodrome
+        refute setpriv --reuid=alice --regid=alice --init-groups ls /var/log/pixodrome
         cd /home/alice/.local/state/pixodrome
         [[ $(stat -c "%U:%G %a" . *) == "$(printf "alice:alice %s\n" 700 600)" ]]
         grep -F "| Complete!" ./*.log'
@@ -462,6 +497,18 @@ END
     # The answer of dnf depends on the day, but there must be one.
     if grep -q "could not find out whether" "$work/output"; then fail "the system updates are unknown"; fi
     ok "a user can look for the system updates"
+
+    podman cp "$work/hostile.py" "$container:/hostile.py"
+    # In a shell, as pkexec wants a parent. Its input stays open, or nothing would start.
+    podman exec --user alice "$container" bash -c 'python3 /hostile.py < <(exec sleep 30 2> /dev/null); true' \
+        > "$work/output" 2>&1 || true
+    cat "$work/output" >> "$work/log"
+    shown '{"id":"inherited","outcome":{"code":"applied"}}'
+    expect "root gets neither the umask, the limits, the signals nor the processors of the user" '
+        cat /inherited
+        [[ $(head -n 4 /inherited | xargs) == "0022 unlimited unlimited unlimited" ]]
+        grep -x "SigBlk:.0*" /inherited; grep -x "SigIgn:.0*" /inherited
+        grep -x "$(grep "^Cpus_allowed_list" /proc/self/status)" /inherited'
 
     # Never the real one: it notes what it is asked, and finds no build.
     inside 'printf "#!/usr/bin/bash\n[[ \$1 != reboot ]] || echo \"\$*\" >> /tmp/restarts\n" > /root/systemctl
@@ -472,7 +519,7 @@ END
     shown "Waiting for a driver"
     shown "Restart now? [y/N]"
     expect "no restart without an answer, and the build was over before the question" \
-        "test -e /built; ! test -e /tmp/restarts"
+        "test -e /built; refute test -e /tmp/restarts"
     answer=y
     apply 0 --add request --yes
     answer=""
@@ -516,7 +563,7 @@ END
     shown "- Dependent (dependent): skipped, because this failed: Broken"
     shown "- Last (last): applied"
     expect "a failure only stops what depends on it, and the report says it" \
-        "! test -e /after-the-problem; ! test -e /dependent; test -e /last"
+        "refute test -e /after-the-problem; refute test -e /dependent; test -e /last"
     # Without the broken one. Only root can check the context: it is skipped there.
     apply 0 --add last --yes
     shown "- Context of the Commands (context): already done, nothing was run"
@@ -532,7 +579,7 @@ END
         PKEXEC_UID=0 /usr/libexec/pixodrome/pixodrome-helper context | grep -x '{.*no-session-user.*}'
         /usr/libexec/pixodrome/pixodrome-helper context | grep -x '{.*no-session-user.*}'
         PKEXEC_UID=1000 /usr/libexec/pixodrome/pixodrome-helper 'touch /injected' | grep -x '{.*unknown.*}'
-        ! test -e /injected"
+        refute test -e /injected"
 
     try_transactions
 
@@ -552,7 +599,7 @@ END
         rm /var/log/pixodrome; mv /root/logs /var/log/pixodrome"
     expect "the package removes its logs, but not the copies of alice" "
         dnf remove -y pixodrome
-        ! test -e /var/log/pixodrome; ls /home/alice/.local/state/pixodrome/*.log"
+        refute test -e /var/log/pixodrome; ls /home/alice/.local/state/pixodrome/*.log"
     podman rm --force --time 0 "$container" > /dev/null
 }
 

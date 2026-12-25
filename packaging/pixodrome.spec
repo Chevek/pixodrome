@@ -32,6 +32,10 @@ Requires:       /usr/bin/loginctl
 Requires:       /usr/bin/setpriv
 # Blocks sleep and shutdown during an application.
 Requires:       /usr/bin/systemd-inhibit
+# The helper leaves the signals and the priority of the session with them.
+Requires:       /usr/bin/env
+Requires:       /usr/bin/chrt
+Requires:       /usr/bin/ionice
 
 %description
 Pixodrome analyses the computer, then shows the modifications that prepare Fedora
