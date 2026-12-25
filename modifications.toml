@@ -102,6 +102,9 @@
 #              remplacent, une fois ajoutées par l'utilisateur ; ses « conflicts »
 #              ne comptent alors plus. Les autres du groupe ne sont pas proposées,
 #              et le plan avertit si l'utilisateur en ajoute une
+# unsigned_kernel  un noyau qu'aucune clé du firmware n'a signé, comme pour une
+#              modification : il compte avant d'activer Secure Boot, et le plan
+#              prévient si Secure Boot le refuse
 # prefers      s'il est présent, modifications à retenir d'abord là où une seule
 #              de plusieurs suffit (requires_any, requires_if_secure_boot) ; un
 #              choix explicite l'emporte, et une autre déjà appliquée reste
@@ -379,7 +382,8 @@ printf '%s\n' "$code" | /usr/libexec/pixodrome/pixodrome-mok --enroll /usr/share
 # nouveau répond avant la fin de sa propre installation : akmods doit avoir fini.
 # -U 0 : celui de root, car n'importe qui peut donner ce nom à un programme.
 # Le pilote signé a pu garder longtemps un noyau dont le kernel-devel n'est plus
-# publié : le module est alors compilé pour le plus récent, qui démarre par défaut.
+# publié : pixodrome-driver-kernel le compile alors pour un autre, qui démarre par
+# défaut, mais jamais pour un noyau que Secure Boot refuse.
 # prefers : une fois ce pilote en place, la clé inconnue est sans doute celle
 # d'akmods, qui signe déjà le module. La garder évite le Setup Mode (docs/adr/0006).
 [[modification]]
@@ -397,7 +401,7 @@ conflicts = ["eac-boot-entry"]
 title = "NVIDIA Driver: Performance"
 notice = "Works with the CachyOS kernel. Games that use Easy Anti-Cheat v2 refuse to start."
 windows = "GeForce driver"
-summary = "Replaces any other NVIDIA driver with the current one from Terra, waits until it is built for the Linux kernel, the core of the system, and makes the newest kernel the default one at startup if the driver cannot be built for the one in use."
+summary = "Replaces any other NVIDIA driver with the current one from Terra, waits until it is built for the Linux kernel, the core of the system, and makes another kernel the default one at startup if the driver cannot be built for the one in use."
 takes_effect = "restart"
 needed_to_start = true
 source = "https://docs.terrapkg.com/usage/installing"
@@ -415,8 +419,7 @@ if [[ -n $old ]]; then old+=" $(rpm -qa 'akmod-nvidia*' 'kmod-nvidia*' 'nvidia-s
 old+=" $(/usr/libexec/pixodrome/pixodrome-nvidia-signed packages | grep '^kmod-' || true)"
 /usr/libexec/pixodrome/pixodrome-nvidia-signed leave dnf do -y --setopt=clean_requirements_on_remove=False $([[ -z ${old// } ]] || echo --action=remove $old) --action=install libva-nvidia-driver libva-utils --from-repo=terra-nvidia akmod-nvidia nvidia-driver nvidia-driver-libs.i686 nvidia-driver-cuda-libs.{x86_64,i686} || { dnf config-manager setopt terra-nvidia.includepkgs=nvidia-driver-selinux; exit 1; }
 dnf mark user -y akmod-nvidia
-kernel="$(uname -r)"
-[[ -e /usr/src/kernels/$kernel ]] || { kernel="$(ls /usr/src/kernels | sort -V | tail -n 1)"; akmods --kernels "$kernel"; grubby --set-default="/boot/vmlinuz-$kernel"; }
+kernel="$(/usr/libexec/pixodrome/pixodrome-driver-kernel)"
 timeout 600 bash -c 'until [[ "$(modinfo -k "$1" -F version nvidia)" == "$(rpm -q --qf "%{version}" nvidia-driver)" ]] && ! pgrep -U 0 -x akmods; do sleep 5; done' bash "$kernel"
 '''
 removes = ["xorg-x11-drv-nvidia*", "akmod-nvidia-*", "kmod-nvidia*", "nvidia-settings-*"]
@@ -436,7 +439,7 @@ conflicts = ["eac-boot-entry"]
 title = "NVIDIA Driver for GTX 800, 900 and 10 Series: Performance"
 notice = "Works with the CachyOS kernel. Games that use Easy Anti-Cheat v2 refuse to start."
 windows = "GeForce driver (legacy)"
-summary = "Replaces any other NVIDIA driver with the 580 series from Terra, made for older cards, waits until it is built for the Linux kernel, the core of the system, and makes the newest kernel the default one at startup if the driver cannot be built for the one in use."
+summary = "Replaces any other NVIDIA driver with the 580 series from Terra, made for older cards, waits until it is built for the Linux kernel, the core of the system, and makes another kernel the default one at startup if the driver cannot be built for the one in use."
 takes_effect = "restart"
 needed_to_start = true
 source = "https://docs.terrapkg.com/usage/installing"
@@ -454,8 +457,7 @@ if [[ -n $old ]]; then old+=" $(rpm -qa 'akmod-nvidia*' 'kmod-nvidia*' 'nvidia-s
 old+=" $(/usr/libexec/pixodrome/pixodrome-nvidia-signed packages)"
 /usr/libexec/pixodrome/pixodrome-nvidia-signed leave dnf do -y --setopt=clean_requirements_on_remove=False $([[ -z ${old// } ]] || echo --action=remove $old) --action=install libva-nvidia-driver libva-utils --from-repo=terra-nvidia akmod-nvidia-580xx nvidia-driver-580xx nvidia-driver-580xx-libs.i686 nvidia-driver-580xx-cuda-libs.{x86_64,i686} || { dnf config-manager setopt terra-nvidia.includepkgs=nvidia-driver-selinux; exit 1; }
 dnf mark user -y akmod-nvidia-580xx
-kernel="$(uname -r)"
-[[ -e /usr/src/kernels/$kernel ]] || { kernel="$(ls /usr/src/kernels | sort -V | tail -n 1)"; akmods --kernels "$kernel"; grubby --set-default="/boot/vmlinuz-$kernel"; }
+kernel="$(/usr/libexec/pixodrome/pixodrome-driver-kernel)"
 timeout 600 bash -c 'until [[ "$(modinfo -k "$1" -F version nvidia)" == "$(rpm -q --qf "%{version}" nvidia-driver-580xx)" ]] && ! pgrep -U 0 -x akmods; do sleep 5; done' bash "$kernel"
 '''
 # Ceux de RPM Fusion, puis ceux de l'image signée d'Universal Blue.
@@ -1603,6 +1605,26 @@ rpm -q rpm || exit 126
 rpm -qa mesa-va-drivers-freeworld mesa-vulkan-drivers-freeworld | grep -q .
 '''
 replaced_by = "amd-codecs"
+
+# Seulement signalé, mais Secure Boot le refuse comme les autres. Retirer le paquet
+# « kernel-cachyos… », vide, laisse le noyau, qui est dans « …-core » : aucune
+# modification ne le voit plus. De même pour les variantes hors du catalogue.
+[[leftover]]
+id = "other-cachyos-kernel"
+title = "Other CachyOS Kernel"
+explanation = "A CachyOS kernel that Pixodrome does not install, or whose main package was removed. It stays in the startup menu, and may no longer receive updates."
+unsigned_kernel = true
+check = '''
+rpm -q rpm || exit 126
+cores="$(rpm -qa --qf '%{name}\n' 'kernel-cachyos*-core')" || exit 126
+for core in $cores; do
+    case "$core" in
+        kernel-cachyos-core | kernel-cachyos-lto-core | kernel-cachyos-lts-core) rpm -q "${core%-core}" || exit 0 ;;
+        *) exit 0 ;;
+    esac
+done
+exit 1
+'''
 
 # Remplacés ou retirés par leurs propres commandes.
 

@@ -140,12 +140,9 @@ Secure Boot: undetermined. Pixodrome could not read it in the firmware, and assu
    - This computer checks what starts.
    - Games that need Easy Anti-Cheat v2, like Fortnite, can start under Linux.
    - Some games for Windows need it too, like Battlefield 6.
-   - The kernel is the one of Fedora. The CachyOS kernel only comes in addition, if you ask for it, with a step in the firmware settings.
    If it is off:
    - This computer does not check what starts: that removes a protection.
    - Games that need Easy Anti-Cheat v2, like Fortnite, do not start under Linux.
-   - The CachyOS kernel is installed without a step in the firmware settings.
-   About the CachyOS kernel: it may improve responsiveness when the processor is very busy. No gain in frames per second is demonstrated.
    Decide before applying a plan, because it depends on this. Both are possible: Pixodrome recommends neither, and never changes it itself.
 
 Detected on this machine:

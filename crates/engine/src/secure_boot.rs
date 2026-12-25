@@ -3,7 +3,16 @@
 
 use serde::Serialize;
 
-use crate::{Analysis, Answer, Catalogue, Detection, Modification, State};
+use crate::precautions::driver_to_prepare;
+use crate::resolution::{NVIDIA_DRIVERS, Resolution, Selection};
+use crate::states::Presence;
+use crate::{Analysis, Answer, Catalogue, Choices, Detection, Modification, State};
+
+/// How the user removes the refused kernels, for every interface to show: Pixodrome never
+/// runs it. The package that has the name of a kernel is empty, and removing it leaves the
+/// kernel. Tried by the case `refused_kernel` of `tests/containers/leftovers.sh`.
+pub const REMOVE_REFUSED_KERNELS: &str =
+    "sudo dnf remove 'kernel-cachyos*-core' 'kernel-cachyos*-devel'";
 
 /// What it allows and prevents here, on and off. Absent from the plan without UEFI.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -50,18 +59,33 @@ pub enum SecureBootEffect {
     /// No CachyOS kernel is possible, because of the NVIDIA card.
     CachyosImpossible,
     CachyosWithoutFirmwareStep,
-    /// The driver for the NVIDIA card is "Protected Games", with the Fedora kernel.
+    /// The plan has the driver "Protected Games" for the NVIDIA card. If Secure Boot is
+    /// to be turned on, it comes first, in place of another one.
     ProtectedGames,
-    /// The driver for the NVIDIA card can be "Performance".
+    /// The plan has the driver "Performance" for the NVIDIA card.
     PerformanceDriver,
-    /// These kernels are on this machine, and would not start.
-    UnsignedKernelsRefused {
+    /// The plan has none, and leaves this one, which is there or perhaps there: a
+    /// modification or a leftover.
+    DriverKept {
+        id: String,
+    },
+    /// The plan has none, and none is known to be there.
+    NoDriver,
+    /// These kernels are on this machine, and would not start: refused, whether Secure Boot
+    /// is on or not. [`Warning::RefusedKernels`](crate::Warning::RefusedKernels) is for when it is.
+    RefusedKernelsInstalled {
         kernels: Vec<String>,
     },
 }
 
 impl SecureBoot {
-    pub(crate) fn new(catalogue: &Catalogue, analysis: &Analysis) -> Option<Self> {
+    /// `choices` are the ones of the plan: what is said of the present state is what the
+    /// plan does, and what is said of the other one is what it would do there.
+    pub(crate) fn new(
+        catalogue: &Catalogue,
+        analysis: &Analysis,
+        choices: &Choices,
+    ) -> Option<Self> {
         use SecureBootEffect::*;
         let is = |detection| analysis.detection(detection) == Answer::Yes;
         if !is(Detection::Uefi) {
@@ -87,46 +111,168 @@ impl SecureBoot {
             WindowsGamesPossible,
         ];
         let mut off = vec![StartupNotChecked, EacV2Impossible];
-        let nvidia = is(Detection::GpuNvidiaCurrent) || is(Detection::GpuNvidia580xx);
-        if is(Detection::CpuV3) || is(Detection::CpuV2Only) {
-            on.push(if nvidia {
-                CachyosImpossible
-            } else if is(Detection::PersonalKey) || is(Detection::SetupMode) {
-                CachyosSigned
+
+        let (if_on, if_off) = (
+            analysis.if_secure_boot_was(true),
+            analysis.if_secure_boot_was(false),
+        );
+        if let Some(with) = Prospect::new(catalogue, &if_on, choices) {
+            on.extend(with.kernel_if_on());
+            on.extend(if state == SecureBootState::Off {
+                driver_once_turned_on(catalogue, analysis, choices, &with)
             } else {
-                CachyosOnRequest
+                with.driver()
             });
-            off.push(CachyosWithoutFirmwareStep);
         }
-        if nvidia {
-            on.push(ProtectedGames);
-            off.push(PerformanceDriver);
+        if let Some(without) = Prospect::new(catalogue, &if_off, choices) {
+            off.extend(without.kernel_if_off());
+            off.extend(without.driver());
         }
         let kernels = refused_kernels(catalogue, analysis);
         if !kernels.is_empty() {
-            on.push(UnsignedKernelsRefused { kernels });
+            on.push(RefusedKernelsInstalled { kernels });
         }
         Some(Self { state, on, off })
     }
 }
 
+/// What the plan would come to with Secure Boot on, or off.
+struct Prospect<'a, 'i> {
+    resolution: Resolution<'a, 'i>,
+    selection: Selection<'a>,
+    /// Without what waits for the Setup Mode.
+    ready: Selection<'a>,
+}
+
+impl<'a, 'i> Prospect<'a, 'i> {
+    /// Nothing if the choices cannot be followed there.
+    fn new(catalogue: &'a Catalogue, analysis: &'i Analysis, choices: &'i Choices) -> Option<Self> {
+        let resolution = Resolution::new(catalogue, analysis, choices);
+        let (mut selection, _) = resolution.preselect(resolution.follow_choices().ok()?);
+        let mut awaiting = resolution.awaiting_setup_mode(&selection);
+        let ready = selection.without(&awaiting);
+        awaiting.retain(|awaiting| resolution.is_risk_avoided(awaiting.key));
+        selection = selection.without(&awaiting);
+        Some(Self {
+            resolution,
+            selection,
+            ready,
+        })
+    }
+
+    fn is(&self, detection: Detection) -> bool {
+        self.resolution.are_detected(&[detection])
+    }
+
+    fn has_nvidia(&self) -> bool {
+        self.is(Detection::GpuNvidiaCurrent) || self.is(Detection::GpuNvidia580xx)
+    }
+
+    fn kernels(&self) -> impl Iterator<Item = &'a Modification> {
+        let modifications = self.resolution.catalogue.modifications.iter();
+        modifications.filter(|m| m.unsigned_kernel)
+    }
+
+    /// Why no CachyOS kernel is possible, if this is because of the card.
+    fn no_kernel(&self) -> Option<SecureBootEffect> {
+        let has_processor = self.is(Detection::CpuV3) || self.is(Detection::CpuV2Only);
+        let is_there = |m: &Modification| self.resolution.analysis.state(m).is_applied();
+        let is_off = !self.is(Detection::SecureBoot);
+        (has_processor && self.has_nvidia() && !(is_off && self.kernels().any(is_there)))
+            .then_some(SecureBootEffect::CachyosImpossible)
+    }
+
+    fn kernel_if_on(&self) -> Option<SecureBootEffect> {
+        let is_possible = |m: &Modification| self.resolution.possible(&m.id).is_some();
+        let mut possible = self.kernels().filter(|m| is_possible(m)).peekable();
+        if possible.peek().is_none() {
+            return self.no_kernel();
+        }
+        let is_signed = |m: &Modification| {
+            will_be_signed(&m.id, self.resolution.catalogue, |m| {
+                self.resolution.is_ensured(&m.id, &self.ready)
+            })
+        };
+        Some(if possible.any(is_signed) {
+            SecureBootEffect::CachyosSigned
+        } else {
+            SecureBootEffect::CachyosOnRequest
+        })
+    }
+
+    fn kernel_if_off(&self) -> Option<SecureBootEffect> {
+        if self.selection.modifications().any(|m| m.unsigned_kernel) {
+            return Some(SecureBootEffect::CachyosWithoutFirmwareStep);
+        }
+        // Possible, but refused, or incompatible with the driver.
+        let is_possible = |m: &Modification| self.resolution.possible(&m.id).is_some();
+        if self.kernels().any(is_possible) {
+            return None;
+        }
+        self.no_kernel()
+    }
+
+    fn driver(&self) -> Option<SecureBootEffect> {
+        if !self.has_nvidia() {
+            return None;
+        }
+        let is_driver = |m: &&Modification| m.choice.as_deref() == Some(NVIDIA_DRIVERS);
+        if let Some(driver) = self.selection.modifications().find(|m| is_driver(m)) {
+            return Some(if driver.is_driver_for_secure_boot() {
+                SecureBootEffect::ProtectedGames
+            } else {
+                SecureBootEffect::PerformanceDriver
+            });
+        }
+        let mut modifications = self.resolution.catalogue.modifications.iter();
+        let applied = modifications.find(|m| is_driver(m) && self.resolution.is_in_place(m));
+        let leftover = self.resolution.leftover_in(NVIDIA_DRIVERS);
+        let kept = applied.map(|m| &m.id).or(leftover.map(|l| &l.id));
+        Some(match kept {
+            Some(id) => SecureBootEffect::DriverKept { id: id.clone() },
+            None => SecureBootEffect::NoDriver,
+        })
+    }
+}
+
+/// The driver once the user has turned Secure Boot on through Pixodrome, which prepares
+/// it first. Nothing if that cannot be done.
+fn driver_once_turned_on(
+    catalogue: &Catalogue,
+    analysis: &Analysis,
+    choices: &Choices,
+    with: &Prospect,
+) -> Option<SecureBootEffect> {
+    match driver_to_prepare(catalogue, analysis) {
+        Ok(Some(driver)) if !analysis.state(driver).is_applied() => {
+            let is_possible = with.resolution.possible(&driver.id).is_some();
+            (is_possible && !choices.refused.contains(&driver.id))
+                .then_some(SecureBootEffect::ProtectedGames)
+        }
+        Ok(_) => with.driver(),
+        Err(_) => None,
+    }
+}
+
 /// The kernels of this machine that Secure Boot, if it is on, does not let start: no
-/// key that the firmware accepts is known to have signed them.
+/// key that the firmware accepts is known to have signed them. Modifications, then
+/// leftovers.
 pub(crate) fn refused_kernels(catalogue: &Catalogue, analysis: &Analysis) -> Vec<String> {
-    let kernels = catalogue.modifications.iter().filter(|kernel| {
-        kernel.unsigned_kernel
-            && analysis.state(kernel).is_applied()
-            && !is_signed(kernel, catalogue, analysis)
-    });
-    kernels.map(|kernel| kernel.id.clone()).collect()
+    let modifications = catalogue.modifications.iter();
+    let applied = modifications.filter(|m| m.unsigned_kernel && analysis.state(m).is_applied());
+    let leftovers = catalogue.leftovers.iter();
+    let found =
+        leftovers.filter(|l| l.unsigned_kernel && matches!(analysis.presence(l), Presence::Found));
+    let kernels = applied.map(|m| &m.id).chain(found.map(|l| &l.id));
+    let is_signed =
+        |kernel: &&String| will_be_signed(kernel, catalogue, |m| analysis.state(m) == State::Done);
+    kernels
+        .filter(|kernel| !is_signed(kernel))
+        .cloned()
+        .collect()
 }
 
 /// Whether what signs this kernel with the personal key is done, that key included.
-fn is_signed(kernel: &Modification, catalogue: &Catalogue, analysis: &Analysis) -> bool {
-    will_be_signed(&kernel.id, catalogue, |m| analysis.state(m) == State::Done)
-}
-
-/// As above, with what makes it so.
 pub(crate) fn will_be_signed(
     kernel: &String,
     catalogue: &Catalogue,
@@ -136,25 +282,38 @@ pub(crate) fn will_be_signed(
     let Some(key) = keys.find(|m| m.needs_setup_mode && is_done(m)) else {
         return false;
     };
+    // What signs a kernel of the catalogue signs the leftovers too.
+    let mut leftovers = catalogue.leftovers.iter();
+    let is_leftover = leftovers.any(|leftover| leftover.id == *kernel);
     let mut others = catalogue.modifications.iter();
-    others.any(|m| m.requires.contains(&key.id) && m.requires_any.contains(kernel) && is_done(m))
+    others.any(|m| {
+        m.requires.contains(&key.id)
+            && (m.requires_any.contains(kernel) || is_leftover && signs_kernels(m, catalogue))
+            && is_done(m)
+    })
+}
+
+/// Whether it is for one of the kernels of the catalogue.
+fn signs_kernels(modification: &Modification, catalogue: &Catalogue) -> bool {
+    let mut kernels = catalogue.modifications.iter().filter(|m| m.unsigned_kernel);
+    kernels.any(|kernel| modification.requires_any.contains(&kernel.id))
 }
 
 /// What makes the kernel of Fedora the default one again.
-pub(crate) fn fedora_default(catalogue: &Catalogue) -> Option<&Modification> {
+pub(crate) fn way_back_to_fedora(catalogue: &Catalogue) -> Option<&Modification> {
     let mut modifications = catalogue.modifications.iter();
-    modifications.find(|m| m.before_secure_boot && m.choice.is_none())
+    modifications.find(|m| m.is_way_back_to_fedora())
 }
 
 /// The driver that Secure Boot accepts: the one for the same card as this one, if there
 /// are two.
-pub(crate) fn signed_driver<'a>(
+pub(crate) fn driver_for_secure_boot<'a>(
     catalogue: &'a Catalogue,
     applied: Option<&Modification>,
     is_possible: impl Fn(&Modification) -> bool,
 ) -> Option<&'a Modification> {
     let signed = catalogue.modifications.iter();
-    let signed = signed.filter(|m| m.before_secure_boot && m.choice.is_some() && is_possible(m));
+    let signed = signed.filter(|m| m.is_driver_for_secure_boot() && is_possible(m));
     signed.min_by_key(|m| {
         !applied.is_some_and(|applied| applied.when.iter().any(|d| m.when.contains(d)))
     })

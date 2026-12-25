@@ -3,12 +3,12 @@
 //! receives their identifiers, as for any plan.
 
 use crate::resolution::alternatives;
-use crate::secure_boot::{self, fedora_default, refused_kernels};
-use crate::states::Presence;
+use crate::secure_boot::{driver_for_secure_boot, refused_kernels, way_back_to_fedora};
+use crate::states::{Presence, Signer};
 use crate::suitability::{lift_of, may_have_its_hardware, suits};
 use crate::{
-    Analysis, Answer, Catalogue, Choices, Detection, Modification, Plan, State, Warning,
-    compute_plan,
+    Analysis, Answer, Catalogue, Choices, Detection, Leftover, Modification, NotReady,
+    NotReadyReason, Plan, State, Warning, compute_plan,
 };
 
 #[derive(Debug)]
@@ -45,15 +45,12 @@ pub fn precautions<'a>(
     let mut wanted = Vec::new();
     if has_key {
         not_ready(catalogue, analysis, plan)?;
-    } else {
-        wanted.extend(signed_driver(catalogue, analysis)?);
     }
-    wanted.extend(signed_kernel(catalogue, analysis)?);
+    wanted.extend(driver_to_prepare(catalogue, analysis)?);
+    wanted.extend(kernel_to_prepare(catalogue, analysis)?);
 
     // As if Secure Boot was already on: what it needs comes too.
-    let mut with_secure_boot = analysis.clone();
-    with_secure_boot.record(Detection::SecureBoot, Answer::Yes);
-    let analysis = &with_secure_boot;
+    let analysis = &analysis.if_secure_boot_was(true);
     let choices = Choices {
         added: wanted.iter().map(|m| m.id.clone()).collect(),
         refused: choices.refused.clone(),
@@ -101,29 +98,32 @@ pub fn precautions<'a>(
 }
 
 /// The kernel that starts by default has to be signed, if another one is installed.
-fn signed_kernel<'a>(
+fn kernel_to_prepare<'a>(
     catalogue: &'a Catalogue,
     analysis: &Analysis,
 ) -> Result<Option<&'a Modification>, Obstacle> {
     let kernels = catalogue.modifications.iter().filter(|m| m.unsigned_kernel);
     undetermined(kernels, analysis)?;
+    let leftovers = catalogue.leftovers.iter().filter(|l| l.unsigned_kernel);
+    first_present(leftovers, analysis)?;
     let ids = refused_kernels(catalogue, analysis);
     if ids.is_empty() {
         return Ok(None);
     }
-    let default = fedora_default(catalogue);
+    let default = way_back_to_fedora(catalogue);
     default.map(Some).ok_or(Obstacle::NotReady { ids })
 }
 
-/// The driver that Secure Boot accepts, if another one is there. The one of the kernel,
-/// which is always free, needs nothing.
-fn signed_driver<'a>(
+/// The driver that Secure Boot accepts, if another one is there, or if its key may be
+/// missing. Nothing for a driver that the personal key has signed, nor for the free one,
+/// which comes with the kernel.
+pub(crate) fn driver_to_prepare<'a>(
     catalogue: &'a Catalogue,
     analysis: &Analysis,
 ) -> Result<Option<&'a Modification>, Obstacle> {
     let modifications = || catalogue.modifications.iter();
-    let signed = || modifications().filter(|m| m.before_secure_boot && m.choice.is_some());
-    let Some(group) = signed().next().and_then(|m| m.choice.as_ref()) else {
+    let mut signed = modifications().filter(|m| m.is_driver_for_secure_boot());
+    let Some(group) = signed.next().and_then(|m| m.choice.as_ref()) else {
         return Ok(None);
     };
     let drivers = || {
@@ -133,27 +133,37 @@ fn signed_driver<'a>(
     undetermined(drivers(), analysis)?;
     let is_in_place = |m: &&Modification| analysis.state(m).is_applied();
     let leftovers = catalogue.leftovers.iter();
-    let mut found = false;
-    for leftover in leftovers.filter(|l| l.choice.as_ref() == Some(group)) {
-        match analysis.presence(leftover) {
-            Presence::Absent => {}
-            Presence::Found => found = true,
-            Presence::Undetermined(_) => {
-                let ids = vec![leftover.id.clone()];
-                return Err(Obstacle::Undetermined { ids });
-            }
-        }
-    }
+    let found = first_present(
+        leftovers.filter(|l| l.choice.as_ref() == Some(group)),
+        analysis,
+    )?;
     let applied = drivers().find(is_in_place);
-    if applied.is_none() && !found {
+    if applied.is_none() && found.is_none() {
         return Ok(None);
     }
-    if let Some(applied) = applied.filter(|m| m.before_secure_boot && !found) {
-        return Ok(Some(applied));
+    if let Some(applied) = applied.filter(|_| found.is_none()) {
+        if applied.is_driver_for_secure_boot() {
+            return Ok(Some(applied));
+        }
+        if analysis.detection(Detection::PersonalKey) == Answer::Yes {
+            let ids = vec![applied.id.clone()];
+            return match analysis.signer(applied) {
+                Some(Signer::Accepted) => Ok(None),
+                Some(Signer::Another) => Err(Obstacle::NotReady { ids }),
+                Some(Signer::Undetermined) | None => Err(Obstacle::Undetermined { ids }),
+            };
+        }
     }
-    let first = secure_boot::signed_driver(catalogue, applied, |m| {
+    let first = driver_for_secure_boot(catalogue, applied, |m| {
         suits(m, analysis) || lift_of(m, catalogue, analysis).is_some()
     });
+    // Already applied, its commands would not run: the other driver would stay.
+    if let Some(leftover) = found
+        && first.is_some_and(|m| analysis.state(m).is_applied())
+    {
+        let ids = vec![leftover.id.clone()];
+        return Err(Obstacle::NotReady { ids });
+    }
     let replaced = applied.map(|m| &m.id);
     first.map(Some).ok_or_else(|| Obstacle::NotReady {
         ids: replaced.into_iter().cloned().collect(),
@@ -166,13 +176,19 @@ fn not_ready(catalogue: &Catalogue, analysis: &Analysis, plan: &Plan) -> Result<
     let mut ids = Vec::new();
     for warning in &plan.warnings {
         if let Warning::NotReadyForSecureBoot { modifications, .. } = warning {
-            ids.extend(modifications.iter().map(|m| m.id.clone()));
+            // The others are for `driver_to_prepare` and `kernel_to_prepare`.
+            let is_final = |m: &&NotReady| {
+                use NotReadyReason::{Incompatible, OtherKey, ToDo};
+                matches!(m.reason, ToDo | Incompatible | OtherKey)
+            };
+            let modifications = modifications.iter().filter(is_final);
+            ids.extend(modifications.map(|m| m.id.clone()));
         }
     }
     let modifications = catalogue.modifications.iter();
     ids.extend(
         modifications
-            .filter(|m| m.needed_to_start && analysis.is_signed_by_another_key(m))
+            .filter(|m| m.needed_to_start && analysis.signer(m) == Some(Signer::Another))
             .filter(|m| !ids.contains(&m.id))
             .map(|m| m.id.clone())
             .collect::<Vec<_>>(),
@@ -202,4 +218,23 @@ fn undetermined<'a>(
     } else {
         Err(Obstacle::Undetermined { ids })
     }
+}
+
+/// The first of these on the machine. Fails if this is unknown.
+fn first_present<'a>(
+    leftovers: impl Iterator<Item = &'a Leftover>,
+    analysis: &Analysis,
+) -> Result<Option<&'a Leftover>, Obstacle> {
+    let mut found = None;
+    for leftover in leftovers {
+        match analysis.presence(leftover) {
+            Presence::Absent => {}
+            Presence::Found => found = found.or(Some(leftover)),
+            Presence::Undetermined(_) => {
+                let ids = vec![leftover.id.clone()];
+                return Err(Obstacle::Undetermined { ids });
+            }
+        }
+    }
+    Ok(found)
 }

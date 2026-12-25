@@ -49,5 +49,5 @@ pub use plan::{
 };
 pub use precautions::{Obstacle, Precautions, precautions};
 pub use review::{Objection, objections};
-pub use secure_boot::{SecureBoot, SecureBootEffect, SecureBootState};
+pub use secure_boot::{REMOVE_REFUSED_KERNELS, SecureBoot, SecureBootEffect, SecureBootState};
 pub use states::{RunCheck, State, UndeterminedReason};

@@ -1,8 +1,8 @@
 //! Which modifications are retained together: the choices of the user, what they
 //! need, then what comes by itself.
 
-use crate::secure_boot::fedora_default;
-use crate::states::Presence;
+use crate::secure_boot::{way_back_to_fedora, will_be_signed};
+use crate::states::{Presence, Signer};
 use crate::suitability::{
     exclude_each_other, lift_of, may_have_its_hardware, same_group, suits, unsuited_reasons,
 };
@@ -675,7 +675,7 @@ impl<'a, 'i> Resolution<'a, 'i> {
         {
             return None;
         }
-        let selected = selection.0.iter().map(|selected| selected.modification);
+        let selected = selection.modifications();
         let kernels = selected.filter(|m| m.unsigned_kernel && self.analysis.state(m).to_run());
         let kernels: Vec<_> = kernels.map(|kernel| kernel.id.clone()).collect();
         (!kernels.is_empty()).then_some(Warning::UnsignedKernels { kernels })
@@ -718,7 +718,7 @@ impl<'a, 'i> Resolution<'a, 'i> {
             m.when_none.iter().any(refusing) && state(m).is_applied()
         };
         // A kernel that is not the default one prevents nothing.
-        let starts_fedora = fedora_default(self.catalogue).is_some_and(|m| {
+        let starts_fedora = way_back_to_fedora(self.catalogue).is_some_and(|m| {
             selection.contains(&m.id) || state(m) == State::Done && !selection.has_rival_of(m)
         });
         let is_kernel = |id: &String| modifications().any(|m| m.unsigned_kernel && m.id == *id);
@@ -732,7 +732,7 @@ impl<'a, 'i> Resolution<'a, 'i> {
                 Some(NotReadyReason::ToDo)
             } else if is_refused(m) {
                 Some(NotReadyReason::Incompatible)
-            } else if self.analysis.is_signed_by_another_key(m)
+            } else if self.analysis.signer(m) == Some(Signer::Another)
                 && !(selection.contains(&m.id) && state(m).to_run())
             {
                 Some(NotReadyReason::OtherKey)
@@ -740,7 +740,7 @@ impl<'a, 'i> Resolution<'a, 'i> {
                 None
             }
         };
-        let not_ready: Vec<_> = modifications()
+        let mut not_ready: Vec<_> = modifications()
             .filter(|m| m.needed_to_start)
             .filter_map(|m| {
                 Some(NotReady {
@@ -749,13 +749,94 @@ impl<'a, 'i> Resolution<'a, 'i> {
                 })
             })
             .collect();
+        let is_signed = |kernel: &String| {
+            will_be_signed(kernel, self.catalogue, |m| {
+                self.is_ensured(&m.id, selection)
+            })
+        };
+        let leftovers = self.catalogue.leftovers.iter();
+        let other_kernels: Vec<_> = leftovers
+            .filter(|l| l.unsigned_kernel && !starts_fedora && !is_signed(&l.id))
+            .collect();
+        let found = other_kernels.iter().filter(|l| self.is_found(l));
+        not_ready.extend(found.map(|leftover| NotReady {
+            reason: NotReadyReason::Incompatible,
+            id: leftover.id.clone(),
+        }));
+        // The settings of the firmware are proposed next, to turn it on: nothing is left
+        // to a guess. A normal restart comes with a new analysis.
+        let is_proposed = matches!(
+            reminder,
+            Some(Warning::SecureBootStillOff { .. } | Warning::TurnSecureBootBackOn { .. })
+        );
+        if is_proposed {
+            let kernels = modifications().filter(|m| m.unsigned_kernel && !starts_fedora);
+            let unknown = kernels.filter(|m| self.is_unknown(m) && !selection.contains(&m.id));
+            let perhaps = other_kernels.iter().filter(|leftover| {
+                matches!(self.analysis.presence(leftover), Presence::Undetermined(_))
+            });
+            let ids = unknown.map(|m| &m.id).chain(perhaps.map(|l| &l.id));
+            not_ready.extend(ids.map(|id| NotReady {
+                reason: NotReadyReason::Undetermined,
+                id: id.clone(),
+            }));
+            let driver = self.driver_not_established(selection);
+            not_ready.extend(driver.filter(|driver| not_ready.iter().all(|n| n.id != driver.id)));
+        }
         (!not_ready.is_empty()).then_some(Warning::NotReadyForSecureBoot {
             modifications: not_ready,
-            at_next_start: !matches!(
-                reminder,
-                Some(Warning::SecureBootStillOff { .. } | Warning::TurnSecureBootBackOn { .. })
-            ),
+            at_next_start: !is_proposed,
         })
+    }
+
+    /// Whether nothing tells if it is on the machine.
+    fn is_unknown(&self, modification: &Modification) -> bool {
+        let state = self.analysis.state(modification);
+        !state.is_applied() && state != State::ToDo
+    }
+
+    /// The driver for the NVIDIA card, if this selection leaves the one that is there, or
+    /// perhaps there, and nothing says that Secure Boot would accept it.
+    fn driver_not_established(&self, selection: &Selection<'a>) -> Option<NotReady> {
+        let drivers = || {
+            let modifications = self.catalogue.modifications.iter();
+            modifications.filter(|m| m.choice.as_deref() == Some(NVIDIA_DRIVERS))
+        };
+        let not_ready = |id: &String, reason| {
+            let id = id.clone();
+            Some(NotReady { id, reason })
+        };
+        if let Some(leftover) = self.leftover_in(NVIDIA_DRIVERS)
+            && self.takeover(leftover, selection).is_none()
+        {
+            let found = self.is_found(leftover);
+            return not_ready(
+                &leftover.id,
+                if found {
+                    NotReadyReason::UnknownSigner
+                } else {
+                    NotReadyReason::Undetermined
+                },
+            );
+        }
+        // Its commands install it again, or replace the other one.
+        if drivers().any(|m| selection.contains(&m.id) && self.analysis.state(m).to_run()) {
+            return None;
+        }
+        let may_be_there =
+            |m: &&Modification| self.is_unknown(m) && may_have_its_hardware(m, self.analysis);
+        let Some(driver) = drivers().find(|m| self.is_in_place(m)) else {
+            let perhaps = drivers().find(may_be_there)?;
+            return not_ready(&perhaps.id, NotReadyReason::Undetermined);
+        };
+        let mut keys = driver.requires_if_secure_boot.iter();
+        if !keys.any(|key| self.is_ensured(key, selection)) {
+            return not_ready(&driver.id, NotReadyReason::MissingKey);
+        }
+        match self.analysis.signer(driver) {
+            Some(Signer::Undetermined) => not_ready(&driver.id, NotReadyReason::Undetermined),
+            _ => None,
+        }
     }
 
     /// The applied drivers that Secure Boot keeps from loading. Every key that

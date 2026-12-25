@@ -1,7 +1,7 @@
 //! Whether each modification is already applied, and each leftover present,
 //! according to its check. The checks only read the system: they never change it and never run as root.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::io::{self, ErrorKind};
 use std::panic::resume_unwind;
 use std::sync::Mutex;
@@ -67,8 +67,17 @@ pub enum UndeterminedReason {
 #[derive(Debug, Clone, Default)]
 pub(crate) struct States {
     answers: BTreeMap<String, State>,
-    /// Those that a key unknown to the firmware has signed.
-    signed_by_another_key: BTreeSet<String>,
+    /// For those that are applied and declare a `check_signer`.
+    signers: BTreeMap<String, Signer>,
+}
+
+/// The key that signed what is applied, as its `check_signer` answers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Signer {
+    Accepted,
+    /// The firmware does not have it: Secure Boot refuses what it signed.
+    Another,
+    Undetermined,
 }
 
 /// Whether a leftover is on the machine.
@@ -119,8 +128,8 @@ impl States {
         })
     }
 
-    pub(crate) fn is_signed_by_another_key(&self, id: &str) -> bool {
-        self.signed_by_another_key.contains(id)
+    pub(crate) fn signer(&self, id: &str) -> Option<Signer> {
+        self.signers.get(id).copied()
     }
 
     /// A check compares signatures with the last known certificate. If its key is to
@@ -242,9 +251,15 @@ pub(crate) fn check_states(
             .map(|check| {
                 let state = run(machine, &check);
                 let signer = check.signer.filter(|_| state.is_applied());
-                let is_refused =
-                    |script| interpret(machine.run(script, LIMIT), false) == State::ToDo;
-                (check.id.to_owned(), state, signer.is_some_and(is_refused))
+                let signer =
+                    signer.map(
+                        |script| match interpret(machine.run(script, LIMIT), false) {
+                            State::Done => Signer::Accepted,
+                            State::ToDo => Signer::Another,
+                            _ => Signer::Undetermined,
+                        },
+                    );
+                (check.id.to_owned(), state, signer)
             })
             .collect()
     };
@@ -256,9 +271,9 @@ pub(crate) fn check_states(
             .collect()
     });
     let mut states = States::default();
-    for (id, state, is_signed_by_another_key) in results {
-        if is_signed_by_another_key {
-            states.signed_by_another_key.insert(id.clone());
+    for (id, state, signer) in results {
+        if let Some(signer) = signer {
+            states.signers.insert(id.clone(), signer);
         }
         states.answers.insert(id, state);
     }

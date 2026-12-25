@@ -10,8 +10,8 @@ use crate::style::{Style, Styles};
 use pixodrome_engine::{
     ActionKind, Analysis, Answer, ChoiceError, Desktop, Detection, Excluded, ExcludedReason,
     FedoraDefault, LeftInPlaceReason, LeftoverOutcome, Mode, Modification, NotReady,
-    NotReadyReason, Plan, PlannedLeftover, Refusal, Retained, RetainedReason, SUPPORTED_FEDORA,
-    State, UndeterminedReason, Warning, WayOut,
+    NotReadyReason, Plan, PlannedLeftover, REMOVE_REFUSED_KERNELS, Refusal, Retained,
+    RetainedReason, SUPPORTED_FEDORA, State, UndeterminedReason, Warning, WayOut,
 };
 
 /// What the user reads the plan for.
@@ -395,7 +395,7 @@ fn not_ready(modifications: &[NotReady], at_next_start: bool) -> String {
             ),
             NotReadyReason::Incompatible => format!(
                 ". {id} is installed, and cannot start with Secure Boot: remove the CachyOS \
-                 kernels, with {REMOVE_CACHYOS}. DNF keeps the kernel in \
+                 kernels, with {REMOVE_REFUSED_KERNELS}. DNF keeps the kernel in \
                  use: if it is this one, first restart and choose the kernel of Fedora in the \
                  startup menu, which Secure Boot accepts"
             ),
@@ -403,6 +403,18 @@ fn not_ready(modifications: &[NotReady], at_next_start: bool) -> String {
                 ". {id} was built on this computer with another key: once nothing is left to \
                  apply, build it again with your personal key, which takes a few minutes, with \
                  sudo /usr/libexec/pixodrome/pixodrome-driver-key rebuild"
+            ),
+            NotReadyReason::MissingKey => format!(
+                ". {id} is installed, but the firmware does not have its key, and this plan \
+                 leaves this key out: apply it too, without refusing it"
+            ),
+            NotReadyReason::UnknownSigner => format!(
+                ". {id} is installed, and Pixodrome does not know which key signed it: choose an \
+                 NVIDIA driver of Pixodrome instead, with --add"
+            ),
+            NotReadyReason::Undetermined => format!(
+                ". Pixodrome could not find out whether {id} is installed, or whether Secure Boot \
+                 would accept it"
             ),
         });
     }
@@ -482,13 +494,10 @@ fn refused_kernels(kernels: &[String], fedora: FedoraDefault, ways: &[WayOut]) -
     }
     text.push_str(&format!(
         "\n   This plan does not uninstall {kernels}. To remove the CachyOS kernels yourself, \
-         once the kernel of Fedora is in use: {REMOVE_CACHYOS}"
+         once the kernel of Fedora is in use: {REMOVE_REFUSED_KERNELS}"
     ));
     text
 }
-
-/// Removing the package that has the name of the kernel leaves the kernel itself.
-const REMOVE_CACHYOS: &str = "sudo dnf remove 'kernel-cachyos*-core' 'kernel-cachyos*-devel'";
 
 fn additions(ids: &[String]) -> String {
     let ids: Vec<_> = ids.iter().map(|id| format!("--add {id}")).collect();

@@ -201,6 +201,7 @@ pub enum WayOut {
 /// and would be refused by Secure Boot.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct NotReady {
+    /// A modification, or a leftover.
     pub id: String,
     pub reason: NotReadyReason,
 }
@@ -215,6 +216,13 @@ pub enum NotReadyReason {
     /// This driver was built here before the personal key: the firmware has no key that
     /// signs it.
     OtherKey,
+    /// This driver is applied, but no key that it needs is enrolled, nor would be.
+    MissingKey,
+    /// This leftover is a driver that another source brought: which key signed it is
+    /// not known.
+    UnknownSigner,
+    /// Whether it is applied, or which key signed it, is unknown.
+    Undetermined,
 }
 
 #[derive(Debug)]
@@ -454,7 +462,7 @@ pub fn compute_plan<'a>(
     let awaiting = resolution.awaiting_setup_mode(&selection);
     let ready = selection.without(&awaiting);
     let refused_kernels = resolution.kernels_left_refused(&ready);
-    let repair = resolution.fedora_default(&refused_kernels, &ready);
+    let repair = resolution.repair(&refused_kernels, &ready);
     let (selection, ready) = match repair {
         Some(repair) => (selection.with(repair), ready.with(repair)),
         None => (selection, ready),
@@ -524,7 +532,7 @@ pub fn compute_plan<'a>(
         Some(Warning::UnsupportedReplacement { leftover, by })
     }));
     Ok(Plan {
-        secure_boot: SecureBoot::new(catalogue, analysis),
+        secure_boot: SecureBoot::new(catalogue, analysis, choices),
         warnings,
         retained,
         excluded,

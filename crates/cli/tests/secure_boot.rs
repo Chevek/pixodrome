@@ -1,13 +1,13 @@
 //! `pixodrome-cli apply` and Secure Boot: the question before the plan, and what comes
 //! before the user changes it in the settings of the firmware.
 
-#[path = "../../application/tests/fake_computer/mod.rs"]
-mod fake_computer;
+mod harness;
 
-use fake_computer::fake_machine::FakeMachine;
-use fake_computer::{Build, Execution, FakeComputer};
+use harness::fake_computer::fake_machine::FakeMachine;
+use harness::fake_computer::{Build, Execution, FakeComputer};
+use harness::run_apply;
 use pixodrome_application::session::Restart;
-use pixodrome_cli::{Exit, Session, run};
+use pixodrome_cli::Exit;
 use pixodrome_engine::INSTALLED_CATALOGUE;
 
 /// The kernels and the drivers of the real catalogue, in short.
@@ -150,37 +150,9 @@ fn after_plan(output: &str) -> &str {
 
 /// The exit code and the output, with these answers.
 fn apply(computer: &FakeComputer, options: &[&str], answers: &str) -> (Exit, String) {
-    let (exit, output, errors) = apply_with_errors(computer, options, answers);
+    let (exit, output, errors) = run_apply(None, computer, options, answers);
     assert_eq!(errors, "");
     (exit, output)
-}
-
-fn apply_with_errors(
-    computer: &FakeComputer,
-    options: &[&str],
-    answers: &str,
-) -> (Exit, String, String) {
-    let arguments = ["apply"].iter().chain(options);
-    let arguments: Vec<_> = arguments.map(|a| a.to_string()).collect();
-    let (mut output, mut errors) = (Vec::new(), Vec::new());
-    let session = Session {
-        terminal: None,
-        errors_in_terminal: false,
-        input: &mut answers.as_bytes(),
-        helper: computer,
-        executor: computer,
-        restarter: computer,
-    };
-    let exit = run(
-        &arguments,
-        &computer.machine,
-        session,
-        &mut output,
-        &mut errors,
-    )
-    .unwrap();
-    let text = |bytes| String::from_utf8(bytes).unwrap();
-    (exit, text(output), text(errors))
 }
 
 const UNSIGNED: &str = "nothing signs fast-kernel for Secure Boot, which is off. If you turn Secure Boot on \
@@ -451,7 +423,7 @@ fn a_refused_or_failed_precaution_closes_the_way_to_the_firmware() {
 
     // The password was not given.
     let dismissed = computer_with(off, KERNEL).not_authorised(126);
-    let (exit, output, _) = apply_with_errors(&dismissed, &[], "c\ny\ny\n");
+    let (exit, output, _) = run_apply(None, &dismissed, &[], "c\ny\ny\n");
     assert_eq!(exit, Exit::NothingApplied);
     assert!(output.contains(NOT_ON), "{output}");
 

@@ -197,6 +197,32 @@ fn refuses_conflicts_declared_on_one_side() {
 }
 
 #[test]
+fn undoes_only_what_it_conflicts_with() {
+    let both = |undoes: &str| {
+        catalogue(&[
+            (
+                "some",
+                "auto",
+                &format!("conflicts = [\"other\"]\n{undoes}"),
+            ),
+            ("other", "auto", "conflicts = [\"some\"]"),
+            ("third", "auto", ""),
+        ])
+    };
+    assert_eq!(violations(&both("undoes = [\"other\"]")), []);
+    let id = "third".into();
+    assert_eq!(
+        violations(&both("undoes = [\"other\", \"third\"]")),
+        [of("some", Rule::UndoneWithoutConflict { id })]
+    );
+    let (field, id) = ("undoes".into(), "none".into());
+    assert_eq!(
+        violations(&both("undoes = [\"none\"]")),
+        [of("some", Rule::UnknownReference { field, id })]
+    );
+}
+
+#[test]
 fn needs_a_default_for_optional_modifications_only() {
     let source = catalogue(&[("steam", "optional", "")]);
     assert_eq!(violations(&source), [of("steam", Rule::MissingDefault)]);

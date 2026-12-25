@@ -16,7 +16,7 @@ use crate::apply::{
     write_driver_build, write_numbered, write_updates,
 };
 use crate::commands::Display;
-use crate::firmware::write_change_steps;
+use crate::firmware::{ChangeSteps, Turn, write_change_steps};
 use crate::style::Style;
 use crate::text::write_retained;
 use crate::{Exit, Session};
@@ -29,18 +29,18 @@ pub struct Inputs<'a> {
 }
 
 /// Whether the user wants to change the state of Secure Boot rather than to apply the
-/// plan: `Some(true)` to turn it on. Not asked if the answer could not be followed: the
+/// plan. Not asked if the answer could not be followed: the
 /// state is not known, the firmware is in Setup Mode, or a restart is expected.
 pub fn ask(
     situation: &Situation,
     input: &mut dyn BufRead,
     output: &mut dyn Write,
-) -> io::Result<Option<bool>> {
+) -> io::Result<Option<Turn>> {
     let plan = situation.plan;
     let state = plan.secure_boot.as_ref().map(|part| part.state);
-    let (now, other, turn_on) = match state {
-        Some(SecureBootState::On) => ("on", "off", false),
-        Some(SecureBootState::Off) => ("off", "on", true),
+    let (now, other, turn) = match state {
+        Some(SecureBootState::On) => ("on", "off", Turn::Off),
+        Some(SecureBootState::Off) => ("off", "on", Turn::On),
         Some(SecureBootState::SetupMode | SecureBootState::Undetermined) | None => return Ok(None),
     };
     let mut warnings = plan.warnings.iter();
@@ -59,9 +59,7 @@ pub fn ask(
     )?;
     output.flush()?;
     let answer = read_answer(input)?;
-    Ok(["c", "change"]
-        .contains(&answer.as_str())
-        .then_some(turn_on))
+    Ok(["c", "change"].contains(&answer.as_str()).then_some(turn))
 }
 
 /// Prepares the change, then shows how to do it and proposes to open the settings of
@@ -69,7 +67,7 @@ pub fn ask(
 pub fn prepare(
     situation: &Situation,
     inputs: &Inputs,
-    turn_on: bool,
+    turn: Turn,
     display: &Display,
     session: Session,
     output: &mut dyn Write,
@@ -80,8 +78,8 @@ pub fn prepare(
         writeln!(output, "Nothing was changed.")?;
         return Ok(Exit::NothingApplied);
     }
-    if !turn_on {
-        show_steps(situation, inputs, false, false, session, output)?;
+    if turn == Turn::Off {
+        show_steps(situation, inputs, Turn::Off, false, session, output)?;
         return Ok(Exit::NothingApplied);
     }
     write_refused_kernels(situation, output)?;
@@ -100,7 +98,7 @@ pub fn prepare(
         }
     };
     if before.plan.ids_to_run().is_empty() {
-        show_steps(situation, inputs, true, false, session, output)?;
+        show_steps(situation, inputs, Turn::On, false, session, output)?;
         return Ok(Exit::NothingApplied);
     }
 
@@ -151,7 +149,7 @@ pub fn prepare(
                 write_numbered(output, styles, &after_the_driver())?;
                 return finish(situation, report, code, session, output);
             }
-            show_steps(situation, inputs, true, true, session, output)
+            show_steps(situation, inputs, Turn::On, true, session, output)
         },
     )?;
     if !told {
@@ -176,21 +174,26 @@ fn after_the_driver() -> [String; 3] {
 fn show_steps(
     situation: &Situation,
     inputs: &Inputs,
-    turn_on: bool,
-    changed: bool,
+    turn: Turn,
+    is_prepared: bool,
     session: Session,
     output: &mut dyn Write,
 ) -> io::Result<()> {
     let styles = situation.styles;
     let has_key = inputs.analysis.detection(Detection::PersonalKey) == Answer::Yes;
-    write_change_steps(output, styles, situation.brand, turn_on, changed, has_key)?;
+    let change = ChangeSteps {
+        turn,
+        is_prepared,
+        has_personal_key: has_key,
+    };
+    write_change_steps(output, styles, situation.brand, &change)?;
     propose_restart(&[Restart::FirmwareSettings], session, output, styles)
 }
 
 fn write_refused_kernels(situation: &Situation, output: &mut dyn Write) -> io::Result<()> {
     let part = situation.plan.secure_boot.iter();
     for effect in part.flat_map(|part| &part.on) {
-        if let SecureBootEffect::UnsignedKernelsRefused { kernels } = effect {
+        if let SecureBootEffect::RefusedKernelsInstalled { kernels } = effect {
             let warning = format!(
                 "Warning: Secure Boot would not let this start: {}. No key of this computer signs \
                  it. It stays installed.",

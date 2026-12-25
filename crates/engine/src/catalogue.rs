@@ -34,6 +34,8 @@ pub struct Leftover {
     pub conflicts: Vec<String>,
     /// Succeeds if it is present; changes nothing.
     pub check: String,
+    /// It is a kernel that no key of the firmware has signed, as for a modification.
+    pub unsigned_kernel: bool,
     /// Modifications to take first where one of several is needed, if it is on
     /// the machine. An addition of the user still comes before them.
     pub prefers: Vec<String>,
@@ -204,6 +206,20 @@ pub struct Modification {
 
 /// What an application can run: a modification or a leftover of the catalogue, with
 /// its commands.
+impl Modification {
+    /// Whether it is the driver that Secure Boot accepts, in a group of drivers. As
+    /// [`Self::before_secure_boot`], it comes before Secure Boot is turned on.
+    pub(crate) fn is_driver_for_secure_boot(&self) -> bool {
+        self.before_secure_boot && self.choice.is_some()
+    }
+
+    /// Whether it makes the kernel of Fedora the default one again: the other kind of
+    /// [`Self::before_secure_boot`].
+    pub(crate) fn is_way_back_to_fedora(&self) -> bool {
+        self.before_secure_boot && self.choice.is_none()
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 pub enum Step<'a> {
     Modification(&'a Modification),
@@ -344,6 +360,10 @@ pub enum Rule {
     OneSidedConflict {
         id: String,
     },
+    /// Its commands undo the other, but it does not declare the conflict.
+    UndoneWithoutConflict {
+        id: String,
+    },
     /// An optional modification must say whether it is selected at first.
     MissingDefault,
     /// Only an optional modification can be selected at first.
@@ -435,6 +455,9 @@ impl fmt::Display for Rule {
                     f,
                     "conflicts with `{id}`, which does not declare it in return"
                 )
+            }
+            Self::UndoneWithoutConflict { id } => {
+                write!(f, "`undoes` names `{id}`, which is not in `conflicts`")
             }
             Self::MissingDefault => {
                 write!(
@@ -622,6 +645,7 @@ fn read_leftover(index: usize, table: Table, violations: &mut Vec<Violation>) ->
         choice: fields.optional("choice"),
         conflicts: fields.list("conflicts"),
         check: fields.required("check").unwrap_or_default(),
+        unsigned_kernel: fields.optional("unsigned_kernel").unwrap_or_default(),
         prefers: fields.list("prefers"),
         prefers_when: fields.list("prefers_when"),
         disposition,
@@ -817,6 +841,8 @@ fn check_references(modifications: &[Modification], violations: &mut Vec<Violati
             if !exists_in(modifications, id) {
                 let (field, id) = ("undoes".into(), id.clone());
                 refuse(Rule::UnknownReference { field, id });
+            } else if !modification.conflicts.contains(id) {
+                refuse(Rule::UndoneWithoutConflict { id: id.clone() });
             }
         }
         for id in &modification.conflicts {
