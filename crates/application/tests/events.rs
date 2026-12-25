@@ -24,6 +24,23 @@ check = "rpm -q fonts"
 commands = "dnf install -y fonts"
 
 [[modification]]
+id = "font-settings"
+mode = "auto"
+requires = ["fonts"]
+title = "Font Settings"
+windows = "Fonts"
+summary = "Sets the fonts."
+commands = "set fonts"
+
+[[modification]]
+id = "base"
+mode = "essential"
+title = "Base"
+windows = "None"
+summary = "Prepares the system."
+commands = "prepare base"
+
+[[modification]]
 id = "entry"
 mode = "auto"
 title = "Boot Entry"
@@ -142,33 +159,66 @@ fn tells_everything_as_it_happens() {
 }
 
 #[test]
-fn a_failure_is_named_and_nothing_starts_after_it() {
-    let failure = |execution| {
-        let computer = computer().when_run("dnf install -y fonts", execution);
-        let events = events(&computer, &["fonts", "update"]);
-        assert_eq!(computer.executed(), ["dnf install -y fonts"]);
-        let outcomes = outcomes(&events);
-        assert_eq!(outcomes[1], json!({ "code": "not-started" }));
-        assert_eq!(outcomes[0]["code"], "failed");
-        outcomes[0]["reason"].clone()
+fn a_failure_is_named_with_its_last_messages() {
+    let failure = |execution: Execution| {
+        let computer = computer().when_run(
+            "dnf install -y fonts",
+            execution.printing("Error: \"fonts\""),
+        );
+        let mut events = events(&computer, &["fonts"]);
+        let outcome = outcomes(&events).remove(0);
+        // Before the report, the end of the step says the same.
+        assert_eq!(events.remove(events.len() - 2)["outcome"], outcome);
+        outcome
+    };
+    let failed = |reason| {
+        let messages = ["Error: \"fonts\""];
+        json!({ "code": "failed", "reason": reason, "messages": messages })
     };
 
     assert_eq!(
         failure(Execution::fails(3)),
-        json!({ "code": "command-failed", "exit_code": 3 })
+        failed(json!({ "code": "command-failed", "exit_code": 3 }))
     );
     assert_eq!(
         failure(Execution::is_killed()),
-        json!({ "code": "command-failed", "exit_code": null })
+        failed(json!({ "code": "command-failed", "exit_code": null }))
     );
     assert_eq!(
         failure(Execution::cannot_start(ErrorKind::NotFound)),
-        json!({ "code": "command-not-run" })
+        failed(json!({ "code": "command-not-run" }))
     );
     assert_eq!(
         failure(Execution::succeeds().changing("rpm -q fonts", 1)),
-        json!({ "code": "still-to-do" })
+        failed(json!({ "code": "still-to-do" }))
     );
+}
+
+#[test]
+fn what_does_not_start_is_only_in_the_report() {
+    let computer = computer()
+        .when_run("dnf install -y fonts", Execution::fails(1))
+        .when_run("prepare base", Execution::fails(1));
+    let events = events(&computer, &["fonts", "font-settings", "base", "update"]);
+
+    let started: Vec<_> = events
+        .iter()
+        .filter(|event| event["event"] == "step-started")
+        .map(|event| (&event["id"], &event["position"], &event["total"]))
+        .collect();
+    assert_eq!(
+        started,
+        [
+            (&json!("fonts"), &json!(1), &json!(4)),
+            (&json!("base"), &json!(3), &json!(4))
+        ]
+    );
+    let outcomes = outcomes(&events);
+    assert_eq!(
+        outcomes[1],
+        json!({ "code": "skipped", "failed": ["fonts"] })
+    );
+    assert_eq!(outcomes[3], json!({ "code": "not-started" }));
 }
 
 #[test]
@@ -186,7 +236,8 @@ fn a_check_without_an_answer_confirms_nothing() {
         unconfirmed("network-unavailable")
     );
     // The commands had to bring the update.
-    let still_to_do = json!({ "code": "failed", "reason": { "code": "still-to-do" } });
+    let still_to_do =
+        json!({ "code": "failed", "reason": { "code": "still-to-do" }, "messages": [] });
     assert_eq!(after("driver check", 10), still_to_do);
 }
 
@@ -221,7 +272,8 @@ fn a_leftover_still_there_is_a_failure() {
         Execution::succeeds().changing("rpm -q old-tool", 0),
     );
     let events = events(&computer, &["old-tool"]);
-    let still_to_do = json!({ "code": "failed", "reason": { "code": "still-to-do" } });
+    let still_to_do =
+        json!({ "code": "failed", "reason": { "code": "still-to-do" }, "messages": [] });
     assert_eq!(outcomes(&events), [still_to_do]);
 }
 

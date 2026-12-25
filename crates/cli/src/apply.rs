@@ -123,7 +123,7 @@ fn write_progress(output: &mut dyn Write, plan: &Plan, event: &Event) -> io::Res
         }
         Event::Output { line, .. } => writeln!(output, "   | {}", printable(line)),
         Event::StepFinished { outcome, .. } => {
-            writeln!(output, "   Result: {}\n", self::outcome(outcome))
+            writeln!(output, "   Result: {}\n", self::outcome(plan, outcome))
         }
         Event::MokCode { code } => writeln!(
             output,
@@ -152,8 +152,16 @@ fn write_report(output: &mut dyn Write, plan: &Plan, report: &Report) -> io::Res
     writeln!(output, "Report:")?;
     for step in &report.steps {
         let title = title(plan, &step.id);
-        let outcome = outcome(&step.outcome);
+        let outcome = outcome(plan, &step.outcome);
         writeln!(output, "- {title} ({}): {outcome}", step.id)?;
+        if let Outcome::Failed { messages, .. } = &step.outcome
+            && !messages.is_empty()
+        {
+            writeln!(output, "  Its last messages:")?;
+            for message in messages {
+                writeln!(output, "   | {}", printable(message))?;
+            }
+        }
     }
     if !report.is_complete() {
         writeln!(
@@ -164,7 +172,7 @@ fn write_report(output: &mut dyn Write, plan: &Plan, report: &Report) -> io::Res
     Ok(())
 }
 
-fn outcome(outcome: &Outcome) -> String {
+fn outcome(plan: &Plan, outcome: &Outcome) -> String {
     match outcome {
         Outcome::Applied => "applied".into(),
         Outcome::Unconfirmed { reason } => format!(
@@ -174,7 +182,11 @@ fn outcome(outcome: &Outcome) -> String {
         Outcome::SessionPending => "not finished: its administrator commands succeeded, but \
              Pixodrome does not run those of your session yet"
             .into(),
-        Outcome::Failed { reason } => format!("failed: {}", failure(reason)),
+        Outcome::Failed { reason, .. } => format!("failed: {}", failure(reason)),
+        Outcome::Skipped { failed } => {
+            let titles: Vec<_> = failed.iter().map(|id| title(plan, id)).collect();
+            format!("skipped, because this failed: {}", titles.join(", "))
+        }
         Outcome::NotStarted => "not started".into(),
     }
 }

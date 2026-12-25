@@ -90,7 +90,7 @@ fn accept(
     // Last: a refused list has no log.
     let log = executor.create_log().and_then(|log| channel.open_log(log));
     log.map_err(|_| vec![RefusalReason::LogNotWritable])?;
-    apply(&steps, &user, machine, executor, &mut |event| {
+    apply(&steps, &catalogue, &user, machine, executor, &mut |event| {
         channel.send(event);
         if let Event::StepStarted { id, .. } = event
             && let Some(step) = steps.iter().find(|step| step.id() == id)

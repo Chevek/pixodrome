@@ -87,8 +87,8 @@ fn keeps_the_commands_their_output_and_the_results() {
         r#"step-finished {"id":"fonts","outcome":{"code":"applied"}}"#,
         r#"step-started {"id":"update","position":2,"total":2}"#,
         "$ dnf upgrade -y",
-        r#"step-finished {"id":"update","outcome":{"code":"failed","reason":{"code":"command-failed","exit_code":1}}}"#,
-        r#"report {"steps":[{"id":"fonts","outcome":{"code":"applied"}},{"id":"update","outcome":{"code":"failed","reason":{"code":"command-failed","exit_code":1}}}]}"#,
+        r#"step-finished {"id":"update","outcome":{"code":"failed","messages":[],"reason":{"code":"command-failed","exit_code":1}}}"#,
+        r#"report {"steps":[{"id":"fonts","outcome":{"code":"applied"}},{"id":"update","outcome":{"code":"failed","messages":[],"reason":{"code":"command-failed","exit_code":1}}}]}"#,
     ];
     assert_eq!(lines(&logs[0]), expected);
     // The interface does not receive the commands: they are in its plan.
