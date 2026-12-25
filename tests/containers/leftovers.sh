@@ -241,6 +241,7 @@ replace_by_signed() {
         commands="$(ask commands "nvidia-driver$series")"
         # The packages for 32 bits may lag behind. They do not matter here.
         if ! same_version_in_terra "nvidia-driver$series-libs"; then
+            echo "     Without the packages for 32 bits, late in Terra"
             commands="${commands//" nvidia-driver$series-libs.i686"/}"
             commands="${commands//"-cuda-libs.{x86_64,i686}"/-cuda-libs}"
         fi
@@ -393,6 +394,7 @@ update_signed() {
     apply_needs "$driver"
     commands="$(ask commands "$driver")"
     if ! same_version_in_terra "$driver-libs"; then
+        echo "     Without the packages for 32 bits, late in Terra"
         commands="${commands//" $driver-libs.i686"/}"
         commands="${commands//"-cuda-libs.{x86_64,i686}"/-cuda-libs}"
     fi
