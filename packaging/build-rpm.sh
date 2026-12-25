@@ -26,9 +26,10 @@ FROM registry.fedoraproject.org/fedora:44
 RUN dnf install -y --setopt=install_weak_deps=False cargo gcc rpm-build && dnf clean all
 END
 
-# What git knows or would add, without the files deleted since the last commit.
+# What git knows or would add, without the files deleted since the last commit, nor
+# the other repositories inside this one (worktrees), which git names with a final "/".
 (cd "$here" && git ls-files -z --cached --others --exclude-standard |
-    while IFS= read -r -d '' file; do [[ ! -e $file ]] || printf '%s\0' "$file"; done |
+    while IFS= read -r -d '' file; do [[ ! -e $file || $file == */ ]] || printf '%s\0' "$file"; done |
     tar --create --gzip --null --files-from - --transform 's,^,pixodrome/,' --file "$work/pixodrome.tar.gz")
 
 podman run --detach --rm --init --name "$container" "$builder" sleep infinity > /dev/null
