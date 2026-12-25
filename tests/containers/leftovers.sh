@@ -30,7 +30,7 @@ all_cases=(no_answer lact mesa_freeworld kernel_headers intel_drivers codecs_new
     nvidia_rpmfusion nvidia_rpmfusion_580xx
     signed_rpmfusion signed_rpmfusion_580xx signed_terra signed_terra_580xx
     signed_update signed_update_580xx cachyos_settings secure_boot_key
-    boot_states flathub)
+    boot_states default_kernel flathub)
 
 # ───────────────────────────── The cases ─────────────────────────────
 
@@ -611,6 +611,80 @@ case_boot_states() {
     expect_plan "state $signing" "done"
 }
 
+# The kernel that starts by default, with the real grubby and the variables of GRUB:
+# what Fedora does by itself, then what each choice keeps after the updates.
+case_default_kernel() {
+    local cachyos=kernel-cachyos-default fedora=kernel-fedora-default kernel first last old new
+    local keeper=/etc/kernel/install.d/98-pixodrome-fedora-default.install
+    local actions=/etc/dnf/libdnf5-plugins/actions.d/cachy-default.actions
+    start "$AMD"
+    install_pixodrome
+    show_firmware 0
+    kernel="$(ask retained kernel-cachyos-lto kernel-cachyos-lts)" || fail "no plan"
+    # grub2-editenv looks for the device of its file, which it calls "overlay" here.
+    prepare "rm /usr/bin/grubby; dnf reinstall -y grubby
+        dnf install -y --setopt=install_weak_deps=False grub2-tools systemd-udev
+        mkdir -p /etc/dracut.conf.d /etc/kernel /boot/grub2 /boot/loader/entries
+        echo dracut_rescue_image=no > /etc/dracut.conf.d/99-no-rescue.conf
+        systemd-machine-id-setup; echo 'root=UUID=test ro' > /etc/kernel/cmdline
+        printf 'GRUB_DEFAULT=saved\nGRUB_ENABLE_BLSCFG=true\n' > /etc/default/grub
+        touch /overlay; grub2-editenv /boot/grub2/grubenv create
+        dnf copr enable -y bieszczaders/$([[ $kernel == *-lts ]] && echo kernel-cachyos || echo "$kernel")"
+    versions_of() {
+        podman exec "$container" dnf -q list --showduplicates "$1" 2>> "$work/log" | awk -v name="$1.x86_64" '$1 == name { print $2 }' | sort -Vu
+    }
+    install_kernel() { inside "dnf install -y --setopt=install_weak_deps=False $1" || fail "$1 cannot be installed"; }
+    # The entry of Easy Anti-Cheat has the same kernel, but it is never the default one.
+    expect_default() {
+        expect "$1: the default kernel is $2" "[[ \$(grubby --default-kernel) == '/boot/vmlinuz-$2.x86_64' ]]
+            grub2-editenv list | grep -Fx \"saved_entry=\$(cat /etc/machine-id)-$2.x86_64\""
+    }
+    old="$(versions_of "$kernel-core" | tail -n 2 | head -n 1)" new="$(versions_of "$kernel-core" | tail -n 1)"
+    first="$(versions_of kernel-core | head -n 1)" last="$(versions_of kernel-core | tail -n 1)"
+    [[ $old != "$new" && $first != "$last" ]] || fail "each kernel needs two versions: $old, $new, $first, $last"
+
+    install_kernel "kernel-core-$first"
+    expect_default "Fedora alone" "$first"
+    install_kernel "$kernel-core-$old"
+    expect_default "Fedora takes the last one installed" "$old"
+
+    apply $cachyos
+    choices=(--add "$fedora")
+    expect_plan "state $fedora" to-do
+    inside 'install -m 755 /usr/libexec/pixodrome/97-pixodrome-eac.install /etc/kernel/install.d/
+        /etc/kernel/install.d/97-pixodrome-eac.install refresh
+        ls /boot/loader/entries/*-pixodrome-eac.conf' || fail "no entry for Easy Anti-Cheat"
+    apply $fedora
+    expect_default "on request" "$first"
+    expect_plan "state $fedora" "done"
+    install_kernel "$kernel-core-$new"
+    expect_default "after an update of CachyOS" "$first"
+    install_kernel "kernel-core-$last"
+    expect_default "after an update of Fedora" "$last"
+    inside "dnf remove -y --setopt=protect_running_kernel=False kernel-core-$last" || fail "$last cannot be removed"
+    expect_default "once this one is removed" "$first"
+    install_kernel "kernel-core-$last"
+    expect_default "installed again" "$last"
+    run_again $fedora
+
+    choices=()
+    expect_plan "state $cachyos" to-do
+    expect_plan warnings ""
+    apply $cachyos
+    expect_default "CachyOS again" "$new"
+    expect_plan "state $cachyos" "done"
+    expect "nothing keeps the Fedora kernel any more" "refute test -e $keeper"
+    inside "dnf reinstall -y kernel-core-$last" || fail "$last cannot be installed again"
+    expect_default "after an update of Fedora" "$new"
+
+    # Without a kernel of Fedora, everything stays as it is.
+    inside "dnf remove -y --setopt=protect_running_kernel=False kernel-core" || fail "Fedora cannot be removed"
+    choices=(--add "$fedora")
+    apply_in_vain $fedora
+    expect_default "without a kernel of Fedora" "$new"
+    expect "nothing else has changed" "test -e $actions; refute test -e $keeper"
+}
+
 # Flathub alone among the sources that Fedora suggests, on a new machine, then on one
 # where all of them were turned on.
 case_flathub() {
@@ -816,7 +890,8 @@ install_pixodrome() {
     local file
     podman exec "$container" mkdir -p /usr/libexec/pixodrome /usr/share/pixodrome /root/enrolled
     podman cp "$here/system/keys" "$container:/usr/share/pixodrome/keys"
-    for file in pixodrome-{nvidia-signed,mok,personal-key} 96-pixodrome-sign.install 97-pixodrome-eac.install; do
+    for file in pixodrome-{nvidia-signed,mok,personal-key} 96-pixodrome-sign.install 97-pixodrome-eac.install \
+        98-pixodrome-fedora-default.install; do
         podman cp "$here/system/$file" "$container:/usr/libexec/pixodrome/"
     done
     # shellcheck disable=SC2016
