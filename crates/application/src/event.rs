@@ -1,0 +1,218 @@
+use pixodrome_engine::{Objection, UndeterminedReason};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+
+use crate::transaction::Transaction;
+use crate::{DriverBuild, MokScreen, Secret};
+
+/// To increase when an interface that reads the events would no longer
+/// understand them. A new event, code or field does not increase it.
+pub const FORMAT: u32 = 1;
+
+/// What the helper tells the interface, one JSON object per line. The format is
+/// described in `docs/evenements-json.md`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(tag = "event", rename_all = "kebab-case")]
+pub enum Event {
+    /// The whole list is refused: no command was run. Nothing follows.
+    Refused {
+        format: u32,
+        reasons: Vec<RefusalReason>,
+    },
+    /// The list is accepted.
+    Started {
+        format: u32,
+        steps: Vec<String>,
+    },
+    /// The computer may go to sleep or shut down in the middle of the application,
+    /// which goes on: the user must see to it.
+    SleepNotBlocked {
+        /// The untranslated message of the system.
+        detail: String,
+    },
+    StepStarted {
+        id: String,
+        /// Counted from 1.
+        position: usize,
+        total: usize,
+    },
+    /// A line of the output of the commands in progress, errors included.
+    Output {
+        id: String,
+        line: String,
+    },
+    /// DNF calculated what it would do, and did nothing yet. It goes on unless a
+    /// removal is unexpected; it can still fail afterwards.
+    Transaction {
+        /// The step in progress. A program that an earlier step left in the
+        /// background may also be at the origin of it.
+        id: String,
+        #[serde(flatten)]
+        transaction: Transaction,
+    },
+    StepFinished {
+        id: String,
+        outcome: Outcome,
+    },
+    /// The helper has ended, and the commands of this step in the session of the
+    /// user are about to run, without root. Its output and a second
+    /// [`Event::StepFinished`] follow. Comes from the interface itself, see
+    /// [`crate::session::apply`].
+    SessionStepStarted {
+        id: String,
+    },
+    /// The interface asked to stop, or is gone. The step in progress ends, if there
+    /// is one, and no other starts.
+    StopRequested,
+    /// Every step has ended, but a driver is still being built in the background:
+    /// the report comes after it.
+    WaitingForBuild,
+    /// The code that the user will have to type on the MOK screen, before the
+    /// first request, and only once. To show at once, and again with the report,
+    /// which does not have it. For the interface only: writing it anywhere else is an error, see
+    /// [`Event::to_interface`].
+    #[serde(skip_serializing)]
+    MokCode {
+        code: Secret,
+    },
+    /// A log cannot be written any more, and lacks what follows. The application
+    /// goes on.
+    LogIncomplete,
+    /// Always the last one.
+    Report(Report),
+    /// An event of a newer helper: to ignore.
+    #[serde(other)]
+    Unknown,
+}
+
+impl Event {
+    /// The JSON object that the interface receives, the only one with the secrets.
+    pub(crate) fn to_interface(&self) -> serde_json::Result<Vec<u8>> {
+        match self {
+            Self::MokCode { code } => {
+                serde_json::to_vec(&json!({ "event": "mok-code", "code": code.reveal() }))
+            }
+            event => serde_json::to_vec(event),
+        }
+    }
+}
+
+/// Why the helper refuses a list.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(tag = "code", rename_all = "kebab-case")]
+pub enum RefusalReason {
+    /// Not started by `pkexec` from the session of an ordinary user.
+    NoSessionUser,
+    /// The installed catalogue cannot be read, or is invalid.
+    InvalidCatalogue,
+    /// Another application is in progress on this machine.
+    AlreadyRunning,
+    /// Whether another application is in progress cannot be known.
+    LockUnavailable,
+    /// Not a supported Fedora, or it cannot be identified.
+    UnsupportedMachine,
+    /// The display manager named no supported desktop for the session of the user.
+    UnsupportedDesktop,
+    EmptyList,
+    /// The control of the DNF transactions does not block an unexpected removal:
+    /// its plugin is absent or disabled, or does not answer.
+    TransactionsNotControlled,
+    /// The log of this application cannot be created.
+    LogNotWritable,
+    /// With its own code, beside those above.
+    #[serde(untagged)]
+    List(Objection),
+}
+
+/// What the application did of each step, in the order of the list.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
+pub struct Report {
+    pub steps: Vec<StepReport>,
+    /// Absent if no driver was being built, or if all went well.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub driver_build: Option<DriverBuild>,
+    /// Absent if this application needed no code: there was no [`Event::MokCode`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mok_screen: Option<MokScreen>,
+}
+
+impl Report {
+    /// Whether nothing is left to do, apart from what waits for the restart.
+    pub fn is_complete(&self) -> bool {
+        self.confirms_every_step() && self.driver_build.is_none()
+    }
+
+    /// Whether every step is confirmed, even if it waits for the restart. A driver
+    /// that they left to build may still be missing.
+    pub fn confirms_every_step(&self) -> bool {
+        let mut steps = self.steps.iter();
+        steps.all(|step| {
+            matches!(
+                step.outcome,
+                Outcome::Applied
+                    | Outcome::ExtensionsOff
+                    | Outcome::AlreadyDone
+                    | Outcome::AwaitingRestart
+            )
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+pub struct StepReport {
+    pub id: String,
+    pub outcome: Outcome,
+}
+
+/// What became of a modification, or of a leftover with its own commands.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(tag = "code", rename_all = "kebab-case")]
+pub enum Outcome {
+    /// Its commands succeeded and its check confirms it, if it has one.
+    Applied,
+    /// Applied, but this GNOME extension stays without effect: the user has turned
+    /// off all the extensions, and Pixodrome does not change that choice.
+    ExtensionsOff,
+    /// Only root could know it: its check says that it was done before, and its
+    /// commands did not run.
+    AlreadyDone,
+    /// Its commands succeeded, and what they asked for is recorded. It is not
+    /// applied yet: that happens at the restart, where the user may have to
+    /// confirm it.
+    AwaitingRestart,
+    /// Its commands succeeded, but its check gave no answer.
+    Unconfirmed { reason: UndeterminedReason },
+    /// Its root commands succeeded. Its commands in the session of the user, and
+    /// then its check, remain: they come after the helper. In the final report,
+    /// they did not run.
+    SessionPending,
+    Failed {
+        reason: FailureReason,
+        /// The last useful lines of the output of its commands, the oldest
+        /// first. Raw, like [`Event::Output`], and empty if they said nothing.
+        messages: Vec<String>,
+    },
+    /// Not run, because it needs what these failures left undone.
+    Skipped { failed: Vec<String> },
+    /// The application ended before it, after a request to stop or a failure.
+    NotStarted,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(tag = "code", rename_all = "kebab-case")]
+pub enum FailureReason {
+    /// `null` if a signal ended the commands.
+    CommandFailed { exit_code: Option<i32> },
+    /// The commands could not be started.
+    CommandNotRun,
+    /// The commands succeeded, but the check says that it is still to do.
+    StillToDo,
+    /// DNF would have removed these packages, whose removal is not declared. The
+    /// transaction was blocked; those before it may have been done.
+    UnexpectedRemoval { packages: Vec<String> },
+    /// The control of the DNF transactions no longer works. The commands were not
+    /// run.
+    TransactionsNotControlled,
+    /// DNF changed packages during the commands, without any record of the control.
+    UncontrolledTransaction,
+}

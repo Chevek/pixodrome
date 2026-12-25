@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<policyconfig>
+  <vendor>Pixodrome</vendor>
+  <vendor_url>https://github.com/Chevek/pixodrome</vendor_url>
+  <action id="io.github.chevek.pixodrome.apply">
+    <description>Apply modifications to the system</description>
+    <message>Authentication is required to apply the Pixodrome modifications</message>
+    <defaults>
+      <!-- An administrator, each time: "auth_admin_keep" would remember it. -->
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/pixodrome/pixodrome-helper</annotate>
+  </action>
+</policyconfig>

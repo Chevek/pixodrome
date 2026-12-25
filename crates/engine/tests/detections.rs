@@ -226,6 +226,42 @@ fn finds_whether_secure_boot_is_on() {
     );
 }
 
+#[test]
+fn finds_whether_the_firmware_is_in_setup_mode() {
+    let secure_boot = |on: u8| {
+        (
+            "SecureBoot",
+            GLOBAL,
+            6,
+            if on == 1 { &[1][..] } else { &[0] },
+        )
+    };
+    let setup_mode = |value: &'static [u8]| ("SetupMode", GLOBAL, 6, value);
+    for (variables, expected) in [
+        (vec![secure_boot(0), setup_mode(&[1])], Answer::Yes),
+        (vec![secure_boot(1), setup_mode(&[1])], Answer::Yes),
+        (vec![secure_boot(1), setup_mode(&[0])], Answer::No),
+        (vec![secure_boot(0), setup_mode(&[0])], Answer::No),
+        // A firmware that does not know Secure Boot.
+        (vec![("BootOrder", GLOBAL, 7, &[0, 0])], Answer::No),
+        (vec![secure_boot(0), setup_mode(&[])], Answer::Undetermined),
+        (vec![secure_boot(0)], Answer::Undetermined),
+        // The variables are not mounted.
+        (vec![], Answer::Undetermined),
+    ] {
+        let machine = with_variables(&variables);
+        assert_eq!(
+            answer(&machine, Detection::SetupMode),
+            expected,
+            "{variables:?}"
+        );
+    }
+    assert_eq!(
+        answer(&fedora(), Detection::SetupMode),
+        Answer::Undetermined
+    );
+}
+
 /// The certificate inside the shim of Fedora 44 and 45, version 16.1-7.
 const FEDORA_KEY: &[u8] = include_bytes!("fixtures/fedora-secure-boot-ca.der");
 const UBLUE_KEY: &[u8] = include_bytes!("../../../system/keys/ublue-secure-boot.der");
@@ -332,6 +368,7 @@ fn a_machine_without_uefi_has_neither_secure_boot_nor_enrolled_keys() {
     for detection in [
         Detection::Uefi,
         Detection::SecureBoot,
+        Detection::SetupMode,
         Detection::UnknownMok,
     ] {
         assert_eq!(answer(&machine, detection), Answer::No, "{detection:?}");
@@ -411,17 +448,20 @@ fn an_old_processor_receives_no_cachyos_kernel() {
 
 #[test]
 fn combines_the_graphics_card_with_secure_boot() {
-    let combined = |card: &str, secure_boot: u8| {
+    let combined = |card: &str, secure_boot: u8, setup_mode: u8| {
         let machine = with_variables(&[
             ("SecureBoot", GLOBAL, 6, &[secure_boot]),
-            ("SetupMode", GLOBAL, 6, &[0]),
+            ("SetupMode", GLOBAL, 6, &[setup_mode]),
         ])
         .pci(&[("0x10de", card, "0x030000")]);
         answer(&machine, Detection::NvidiaWithSecureBoot)
     };
     // An RTX 5090, a GTX 1070, then a GTX 780 that no driver supports.
-    assert_eq!(combined("0x2b85", 1), Answer::Yes);
-    assert_eq!(combined("0x1b81", 1), Answer::Yes);
-    assert_eq!(combined("0x1004", 1), Answer::No);
-    assert_eq!(combined("0x2b85", 0), Answer::No);
+    assert_eq!(combined("0x2b85", 1, 0), Answer::Yes);
+    assert_eq!(combined("0x1b81", 1, 0), Answer::Yes);
+    assert_eq!(combined("0x1004", 1, 0), Answer::No);
+    assert_eq!(combined("0x2b85", 0, 0), Answer::No);
+    // Secure Boot is to be turned back on.
+    assert_eq!(combined("0x2b85", 0, 1), Answer::Yes);
+    assert_eq!(combined("0x1004", 0, 1), Answer::No);
 }

@@ -11,6 +11,11 @@
 # NVIDIA driver are really built, for the kernel of the container. The firmware is
 # fake too, and so is mokutil: no key is enrolled or deleted.
 #
+# The commands of the catalogue run under the control of the DNF transactions, as in
+# an application: it only accepts the removals that the catalogue declares, and DNF
+# must run nothing else than what it accepted. as_pixodrome only imitates the root
+# helper, which would refuse these fake machines: apply.sh tries the real one.
+#
 # Both versions of Fedora are tried at the same time, one case at a time in each.
 # What is downloaded is kept for the next cases and the next runs, two weeks at
 # most, in PIXODROME_TEST_CACHE (default: ~/.cache/pixodrome-tests): the packages,
@@ -24,7 +29,7 @@ all_versions=(44 45)
 all_cases=(no_answer lact mesa_freeworld kernel_headers intel_drivers codecs_new codecs_rpmfusion codecs_mesa
     nvidia_rpmfusion nvidia_rpmfusion_580xx
     signed_rpmfusion signed_rpmfusion_580xx signed_terra signed_terra_580xx
-    signed_update signed_update_580xx)
+    signed_update signed_update_580xx cachyos_settings secure_boot_key)
 
 # ───────────────────────────── The cases ─────────────────────────────
 
@@ -236,6 +241,7 @@ replace_by_signed() {
         commands="$(ask commands "nvidia-driver$series")"
         # The packages for 32 bits may lag behind. They do not matter here.
         if ! same_version_in_terra "nvidia-driver$series-libs"; then
+            echo "     Without the packages for 32 bits, late in Terra"
             commands="${commands//" nvidia-driver$series-libs.i686"/}"
             commands="${commands//"-cuda-libs.{x86_64,i686}"/-cuda-libs}"
         fi
@@ -260,7 +266,7 @@ replace_by_signed() {
     inside "mv /root/enrolled/akmods.der /root/; echo another > /root/enrolled/another.der" || fail "no other key"
     for id in universal-blue-key "$signed"; do
         commands="$(ask commands "$id")"
-        if inside "$commands"; then fail "the commands of $id succeeded"; fi
+        if as_pixodrome "$id" "$commands"; then fail "the commands of $id succeeded"; fi
         expect "$id: another unknown key stops it, and nothing is asked for" \
             "/usr/libexec/pixodrome/pixodrome-nvidia-signed check-mok 2>&1 | grep 'the unknown key is another one'
             [[ ! -s /root/requests && ! -s /etc/dnf/versionlock.toml ]]; $old_module"
@@ -273,11 +279,11 @@ replace_by_signed() {
     expect_removed
     expect "the old module is there" "$old_module"
     expect "nothing is locked nor noted" "[[ ! -s /etc/dnf/versionlock.toml && ! -e /var/lib/pixodrome/nvidia-signed ]]"
-    if [[ $source == terra ]]; then expect "Terra still updates the old driver" "! $repository"
+    if [[ $source == terra ]]; then expect "Terra still updates the old driver" "refute $repository"
     else expect "Terra cannot replace the old driver" "$repository"; fi
     commands="$(ask commands $removal)"
-    if inside "$commands"; then fail "the key is deleted before the driver"; fi
-    expect "no deletion of a key is requested" "! grep -e --delete /root/requests"
+    if as_pixodrome $removal "$commands"; then fail "the key is deleted before the driver"; fi
+    expect "no deletion of a key is requested" "refute grep -e --delete /root/requests"
 
     prepare "rpm -e needs-the-leftover"
     mapfile -t modules < <(grep '^kmod-nvidia-' "$work/before")
@@ -308,7 +314,7 @@ replace_by_signed() {
 
     # The request for the new key is not asked for twice.
     commands="$(ask commands $removal)"
-    inside "$commands" || fail "the commands of $removal failed"
+    as_pixodrome $removal "$commands" || fail "the commands of $removal failed"
     expect "then the deletion of the key of akmods" "[[ \$(tail -n +2 /root/requests) == '--delete /etc/pki/akmods/certs/public_key.der' ]]"
     ! ask state eac-boot-entry > /dev/null 2>&1 || fail "the EAC entry comes before the restart"
     inside 'rm /sys/firmware/efi/efivars/MokListRT-*' || fail "the key cannot be forgotten"
@@ -349,13 +355,13 @@ update_signed() {
         grep -x 'kernel=$old_kernel' /var/lib/pixodrome/nvidia-signed"
     expect "only its packages and the kernel are locked" \
         "[[ \$($names | xargs) == 'bash kernel kernel-core kernel-modules kernel-modules-core kernel-modules-extra kmod-nvidia libnvidia-gone nvidia-driver nvidia-driver-libs' ]]"
-    expect "the key is asked for once" "[[ \$(cat /root/requests) == '--import /usr/share/pixodrome/keys/ublue-secure-boot.der' ]]"
+    expect "the key is asked for once, with the code" "[[ \$(cat /root/import-code) == bcdfgh && ! -s /root/leaks && \$(cat /root/requests) == '--import /usr/share/pixodrome/keys/ublue-secure-boot.der' ]]"
 
     # The request was not confirmed at the restart, then it is.
     inside "rm /root/requests"
     expect_plan "state $key" to-do
     expect_plan warnings nvidia-key-missing
-    expect_plan "to-run $signed" "system-up-to-date $key"
+    expect_plan "to-run $signed" "$key"
     apply_needs_only "$signed"
     expect "the key is asked for again" "[[ \$(cat /root/requests) == '--import /usr/share/pixodrome/keys/ublue-secure-boot.der' ]]"
     inside "rm /root/requests; cp /usr/share/pixodrome/keys/ublue-secure-boot.der /root/enrolled/"
@@ -366,16 +372,17 @@ update_signed() {
     inside "rm -r /root/old-image" || fail "the old image cannot be hidden"
     expect_plan "state $signed" update-available
     packages > "$work/before"
-    expect "the update succeeds" "/usr/libexec/pixodrome/pixodrome-nvidia-signed update"
+    as_pixodrome "$signed" "/usr/libexec/pixodrome/pixodrome-nvidia-signed update" || fail "the update fails"
+    ok "the update succeeds"
     expect_removed
     expect "dnf check finds no problem" "dnf check"
     expect "the driver and its module are the new ones" \
         ". /var/lib/pixodrome/nvidia-signed; [[ \$kernel != $old_kernel ]]
         [[ \$(modinfo -k \$kernel -F signer nvidia) == 'ublue kernel' ]]
         [[ \$(modinfo -k \$kernel -F version nvidia) == \$(rpm -q --qf '%{version}' nvidia-driver) ]]
-        dnf versionlock list | grep -x \"evr = \${kernel%.*}\"; ! dnf versionlock list | grep 7.0.0"
+        dnf versionlock list | grep -x \"evr = \${kernel%.*}\"; refute eval 'dnf versionlock list | grep 7.0.0'"
     expect "the lock of the user stays, and no lock is left behind" \
-        "$names > /tmp/names; grep -x bash /tmp/names; ! grep -x -e nvidia-gpu-firmware -e libnvidia-gone /tmp/names"
+        "$names > /tmp/names; grep -x bash /tmp/names; refute grep -x -e nvidia-gpu-firmware -e libnvidia-gone /tmp/names"
     expect_plan "state $signed" "done"
 
     # Then the driver of Terra. Secure Boot would need another key. The running
@@ -387,17 +394,18 @@ update_signed() {
     apply_needs "$driver"
     commands="$(ask commands "$driver")"
     if ! same_version_in_terra "$driver-libs"; then
+        echo "     Without the packages for 32 bits, late in Terra"
         commands="${commands//" $driver-libs.i686"/}"
         commands="${commands//"-cuda-libs.{x86_64,i686}"/-cuda-libs}"
     fi
     make_package needs-the-leftover 1 1 "Requires: kmod-nvidia"
     prepare "dnf install -y /root/rpms/needs-the-leftover-*.rpm; cp /etc/dnf/versionlock.toml /root/locks"
-    if inside "$commands"; then fail "the commands of $driver succeeded"; fi
+    if as_pixodrome "$driver" "$commands"; then fail "the commands of $driver succeeded"; fi
     expect_removed
     expect "a failure keeps the signed driver and its locks" \
         "cmp /root/locks /etc/dnf/versionlock.toml; /usr/libexec/pixodrome/pixodrome-nvidia-signed check $flavour"
     prepare "rpm -e needs-the-leftover"
-    inside "$commands" || fail "the commands of $driver failed"
+    as_pixodrome "$driver" "$commands" || fail "the commands of $driver failed"
     ok "the commands of $driver succeed"
     expect "dnf check finds no problem" "dnf check"
     expect "only the lock of the user stays" "[[ \$($names) == bash ]]"
@@ -407,7 +415,7 @@ update_signed() {
     expect "the module is built on this machine, for this driver" \
         "[[ \$(modinfo -F signer nvidia) != 'ublue kernel' ]]
         [[ \$(modinfo -F version nvidia) == \$(rpm -q --qf '%{version}' $driver) ]]"
-    expect "the driver of Universal Blue is gone" "! rpm -q kmod-nvidia; [[ ! -e /var/lib/pixodrome/nvidia-signed ]]"
+    expect "the driver of Universal Blue is gone" "refute rpm -q kmod-nvidia; [[ ! -e /var/lib/pixodrome/nvidia-signed ]]"
     expect_plan "state $driver" "done"
     echo "     Gone: $(packages | comm -23 "$work/before" - | xargs)"
 }
@@ -441,6 +449,51 @@ same_version_in_terra() {
     inside "[[ \$(wc -l < /tmp/versions) == 1 ]]"
 }
 
+# A Fedora machine has the memory settings that the ones of CachyOS replace.
+case_cachyos_settings() {
+    start "$AMD"
+    use_installed_kernel
+    prepare "dnf install -y zram-generator-defaults systemd-oomd-defaults"
+    expect_plan "state cachyos-settings" to-do
+    apply cachyos-settings
+    expect_installed cachyos-settings
+    expect_removed zram-generator-defaults.noarch systemd-oomd-defaults.noarch
+    # shellcheck disable=SC2016
+    expect "the files needed to start are rebuilt" 'test -s "/boot/initramfs-$(uname -r).img" || test -s "/lib/modules/$(uname -r)/initrd"'
+    expect_plan "state cachyos-settings" "done"
+}
+
+# The firmware is fake: the real sbctl creates the keys, but enrols none.
+case_secure_boot_key() {
+    start "$AMD"
+    install_pixodrome
+    show_firmware 0 1
+    choices=(--add secure-boot-key)
+    apply_needs secure-boot-key
+    # shellcheck disable=SC2016
+    prepare 'dnf install -y sbctl
+        cat > /usr/local/bin/sbctl <<"END"
+#!/usr/bin/bash
+case $1 in
+    status) echo "Setup Mode:	✗ Enabled" ;;
+    enroll-keys) echo "$*" >> /root/sbctl-enrolled ;;
+    *) exec /usr/bin/sbctl "$@" ;;
+esac
+END
+        chmod +x /usr/local/bin/sbctl'
+    expect_plan "state secure-boot-key" to-do
+    apply secure-boot-key
+    # It would otherwise sign the kernel of Fedora too.
+    expect_removed sbctl.x86_64
+    expect "the keys were enrolled next to those of Microsoft" \
+        "[[ \$(cat /root/sbctl-enrolled) == 'enroll-keys --microsoft --firmware-builtin' ]]"
+    # shellcheck disable=SC2016
+    expect "the key stays once sbctl is gone, and akmods signs with it" \
+        'cd /etc/pki/akmods
+        cmp <(openssl x509 -inform DER -in certs/public_key.der -noout -pubkey) <(openssl pkey -in private/private_key.priv -pubout)
+        [[ $(stat -Lc "%a %G" private/private_key.priv) == "640 akmods" ]]'
+}
+
 rpmfusion() { echo "dnf install -y https://mirrors.rpmfusion.org/$1/fedora/rpmfusion-$1-release-$version.noarch.rpm"; }
 # A package outside the filter, not in the group of the codecs either, in its first
 # version: an update exists in both versions of Fedora. Only files, without the
@@ -456,7 +509,7 @@ old_other() {
 }
 update_of_other="dnf repoquery --upgrades --refresh $OTHER | grep ."
 filter_set="[[ \$(grep -c '^includepkgs=rpmfusion-free-release,ffmpeg,' /etc/dnf/repos.override.d/99-config_manager.repo) == 2 ]]"
-no_filter="! grep '^includepkgs=.*ffmpeg' /etc/dnf/repos.override.d/99-config_manager.repo"
+no_filter="refute grep '^includepkgs=.*ffmpeg' /etc/dnf/repos.override.d/99-config_manager.repo"
 
 # A new machine, then the same with a package of RPM Fusion added in between.
 case_codecs_new() {
@@ -475,7 +528,7 @@ case_codecs_new() {
     expect_plan "state multimedia-codecs" "done"
 
     inside "$(old_other)" || fail "$OTHER cannot be installed"
-    expect "the filter hides the update of $OTHER" "! { $update_of_other; }"
+    expect "the filter hides the update of $OTHER" "refute eval '$update_of_other'"
     expect_whole
     expect_plan "state multimedia-codecs" to-do
     # The filter stays if the user refuses what lifts it.
@@ -490,7 +543,7 @@ case_codecs_new() {
 case_codecs_rpmfusion() {
     start "$AMD"
     prepare "$(old_other)"
-    expect "dnf does not know RPM Fusion" "! dnf repo list --all | grep rpmfusion-free"
+    expect "dnf does not know RPM Fusion" "refute eval 'dnf repo list --all | grep rpmfusion-free'"
     expect_whole
     expect_plan "state multimedia-codecs" to-do
     apply multimedia-codecs
@@ -549,7 +602,7 @@ RUN mkdir -p /etc/dnf/libdnf5.conf.d && printf '[main]\nkeepcache=1\n' > /etc/dn
 RUN printf '%s\n' '#!/usr/bin/bash' \
     'if [[ \$1 == @(start|stop|restart) ]]; then echo "\$*" >> /var/log/services-not-run; exit; fi' \
     'exec /usr/bin/systemctl "\$@"' > /usr/local/bin/systemctl && chmod +x /usr/local/bin/systemctl
-RUN dnf install -y --setopt=install_weak_deps=False @core
+RUN dnf install -y --setopt=install_weak_deps=False @core libdnf5-plugin-actions && mkdir -p /usr/libexec/pixodrome
 END
 }
 
@@ -563,6 +616,8 @@ start() {
         --tmpfs /sys/bus/pci/devices:rw,notmpcopyup "$base" sleep infinity > "$work/log"
     podman cp "$cli" "$container:/usr/local/bin/pixodrome-cli"
     podman cp "$here/modifications.toml" "$container:/root/modifications.toml"
+    podman cp "$control" "$container:/usr/libexec/pixodrome/"
+    podman cp "$here/packaging/pixodrome.actions" "$container:/etc/dnf/libdnf5-plugins/actions.d/"
     show_card "$1"
 }
 
@@ -591,12 +646,12 @@ make_package() {
 }
 
 # The files of system/, where the package will put them, and three fake tools. The
-# images are checked and downloaded by the real skopeo, but only once. mokutil
-# answers as version 0.7.2, for the enrolled keys of a directory.
+# images are checked and downloaded by the real skopeo, but only once.
 install_pixodrome() {
     podman exec "$container" mkdir -p /usr/libexec/pixodrome /usr/share/pixodrome /root/enrolled
     podman cp "$here/system/keys" "$container:/usr/share/pixodrome/keys"
     podman cp "$here/system/pixodrome-nvidia-signed" "$container:/usr/libexec/pixodrome/"
+    podman cp "$here/system/pixodrome-mok" "$container:/usr/libexec/pixodrome/"
     # shellcheck disable=SC2016
     inside 'dnf install -y skopeo mokutil grubby
         # In place of the real tools: the checks only look there.
@@ -615,35 +670,20 @@ if [[ ! -e $kept ]]; then
 fi
 ln -s "$kept" "${target#dir:}"
 END
-        cat > /usr/bin/mokutil <<"END"
-#!/usr/bin/bash
-requests=/root/requests; touch "$requests"
-is_enrolled() { local key; for key in /root/enrolled/*; do if cmp -s "$1" "$key"; then return 0; fi; done; return 1; }
-case $1 in
-    --test-key)
-        if is_enrolled "$2"; then echo "$2 is already enrolled"; exit 1
-        elif grep -qxF -- "--import $2" "$requests"; then echo "$2 is already in the enrollment request"; exit 1
-        else echo "$2 is not enrolled"; fi ;;
-    --export) number=0; for key in /root/enrolled/*; do [[ ! -e $key ]] || cp "$key" "MOK-000$((number += 1)).der"; done ;;
-    --import)
-        if grep -qxF -- "$*" "$requests"; then echo "SKIP: $2 is already in the enrollment request"; else echo "$*" >> "$requests"; fi ;;
-    --delete) if is_enrolled "$2"; then echo "$*" >> "$requests"; else echo "SKIP: $2 is not in MokList"; fi ;;
-    --timeout) echo "$2" > /root/timeout ;;
-    *) exit 1 ;;
-esac
-END
         # The container has no boot entry.
         printf "#!/usr/bin/bash\necho \"\$*\" > /root/default-kernel\n" > /usr/bin/grubby
-        chmod +x /usr/bin/{skopeo,mokutil,grubby}' || fail "Pixodrome cannot be installed"
+        chmod +x /usr/bin/{skopeo,grubby}' || fail "Pixodrome cannot be installed"
+    podman cp "$here/tests/fake-mokutil" "$container:/usr/bin/mokutil"
 }
 
-# UEFI, with Secure Boot (1) or without it (0), and no enrolled key.
+# UEFI, with Secure Boot (1) or without it (0), no enrolled key, and perhaps in
+# Setup Mode (1).
 show_firmware() {
     # shellcheck disable=SC2016
     inside 'cd "$(mkdir -p /sys/firmware/efi/{efivars,mok-variables} && echo /sys/firmware/efi/efivars)"
         global=8be4df61-93ca-11d2-aa0d-00e098032b8c
         printf "\6\0\0\0\\$1" > "SecureBoot-$global"
-        printf "\6\0\0\0\0" > "SetupMode-$global"' "$1" || fail "the firmware cannot be shown"
+        printf "\6\0\0\0\\$2" > "SetupMode-$global"' "$1" "${2:-0}" || fail "the firmware cannot be shown"
 }
 
 # Secure Boot is on, the key of akmods is enrolled, and the firmware lists the
@@ -680,8 +720,40 @@ use_installed_kernel() {
         install -m 755 /tmp/modinfo /usr/local/bin/modinfo' "$@" || fail "the kernel cannot be installed"
 }
 
-# Runs a script as root in the container, as the commands of the catalogue.
-inside() { podman exec --env TARGET_USER=root "$container" bash -e -c "$1" bash "${@:2}" >> "$work/log" 2>&1; }
+# "! command" would not end a script run with "bash -e".
+refute='refute() { if "$@"; then echo "succeeds: $*"; return 1; fi; }'
+# Runs a script as root in the container, as the commands of the catalogue: with a
+# code for the MOK screen on the input.
+inside() { podman exec --interactive --env TARGET_USER=root "$container" bash -e -c "$refute; $1" bash "${@:2}" >> "$work/log" 2>&1 <<< bcdfgh; }
+
+# The same for the commands of the catalogue: the identifier that declares what may be
+# removed, then the commands.
+as_pixodrome() {
+    local removes last status=0
+    removes="$(ask removes "$1")" || fail "no plan"
+    last="$(podman exec "$container" dnf history list --json)"
+    # shellcheck disable=SC2016
+    inside 'rm -rf /run/control; mkdir -p -m 700 /run/control
+        printf "%s\n" "$1" > /run/control/removes
+        PIXODROME_TRANSACTIONS=/run/control exec bash -e -c "$2"' "$removes" "$2" || status=$?
+    podman exec "$container" sh -c 'cat /run/control/transactions.jsonl 2> /dev/null || true' > "$work/transactions"
+    podman exec "$container" sh -c 'dnf history info --json 1..last' > "$work/history"
+    python3 -I - "$work/transactions" "$work/history" "$last" "$1" <<'END' || fail "the control of $1"
+import json, sys
+records = [json.loads(line) for line in open(sys.argv[1])]
+last = max((done["id"] for done in json.loads(sys.argv[3])), default=0)
+changes = lambda packages: sorted({(p["action"], p["nevra"]) for p in packages})
+allowed = [changes(record["changes"]) for record in records if not record["refusal"]]
+for record in records:
+    transaction = record["transaction"]
+    names = sorted({p["name"] for p in transaction["removed"]})
+    if names: print(f"     {sys.argv[4]}, removals:", *names, f"({'refused' if record['refusal'] else 'accepted'})")
+wrong = [d for d in json.load(open(sys.argv[2])) if d["id"] > last and changes(d["packages"]) not in allowed]
+for done in wrong: print("     not recorded:", done["description"])
+sys.exit(bool(wrong) or any(record["refusal"] for record in records))
+END
+    return "$status"
+}
 
 packages() { podman exec "$container" rpm -qa --qf '%{name}.%{arch}\n' | sort -u; }
 
@@ -731,6 +803,9 @@ elif kind == "warnings":
     print(*(warning["code"] for warning in plan["warnings"]))
 elif kind == "commands":
     print(retained[wanted]["commands"])
+elif kind == "removes":
+    leftovers = {entry["id"]: entry for entry in plan["leftovers"]}
+    print(*(retained.get(wanted) or leftovers[wanted])["removes"], sep="\n")
 END
 }
 
@@ -747,7 +822,7 @@ apply() {
     local commands
     apply_needs "$1"
     commands="$(ask commands "$1")" || fail "no plan"
-    inside "$commands" || fail "the commands of $1 failed"
+    as_pixodrome "$1" "$commands" || fail "the commands of $1 failed"
     ok "the commands of $1 succeed"
     expect "dnf check finds no problem" "dnf check"
 }
@@ -757,7 +832,7 @@ apply_in_vain() {
     local commands
     apply_needs "$1"
     commands="$(ask commands "$1")" || fail "no plan"
-    if inside "$commands"; then fail "the commands of $1 succeeded"; fi
+    if as_pixodrome "$1" "$commands"; then fail "the commands of $1 succeeded"; fi
     ok "the commands of $1 fail"
 }
 
@@ -775,7 +850,7 @@ apply_needs_only() {
     for id in $ids; do
         [[ $id != "$1" ]] || continue
         commands="$(ask commands "$id")" || fail "no plan"
-        inside "$commands" || fail "the commands of $id failed"
+        as_pixodrome "$id" "$commands" || fail "the commands of $id failed"
         ok "the commands of $id succeed"
     done
 }
@@ -784,7 +859,7 @@ apply_needs_only() {
 apply_leftover() {
     local commands
     commands="$(ask leftover-commands "$1")" || fail "$1 is not to run"
-    inside "$commands" || fail "the commands of $1 failed"
+    as_pixodrome "$1" "$commands" || fail "the commands of $1 failed"
     ok "the commands of $1 succeed"
     expect "dnf check finds no problem" "dnf check"
 }
@@ -794,7 +869,7 @@ expect_refused() {
     local commands
     commands="$(ask leftover-commands "$1")" || fail "$1 is not to run"
     everything > "$work/everything"
-    if inside "$commands"; then fail "the commands of $1 take another package with it"; fi
+    if as_pixodrome "$1" "$commands"; then fail "the commands of $1 take another package with it"; fi
     tail -n 5 "$work/log" | grep -q "needs-the-" || fail "the commands of $1 failed for another reason"
     everything | cmp -s "$work/everything" - || fail "the failed commands of $1 changed the packages"
     ok "the commands of $1 fail and change nothing when another package needs it"
@@ -804,7 +879,7 @@ expect_refused() {
 run_again() {
     local commands
     commands="$(ask commands "$1")" || fail "no plan"
-    inside "$commands" || fail "the commands of $1 failed the second time"
+    as_pixodrome "$1" "$commands" || fail "the commands of $1 failed the second time"
     ok "the commands of $1 succeed again"
 }
 
@@ -833,8 +908,9 @@ done
 cache="${PIXODROME_TEST_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/pixodrome-tests}"
 mkdir -p "$cache/images"
 
-cargo build --locked --quiet --manifest-path "$here/Cargo.toml" --package pixodrome-cli --target-dir "$here/target"
-cli="$here/target/debug/pixodrome-cli"
+cargo build --locked --quiet --manifest-path "$here/Cargo.toml" --package pixodrome-cli --package pixodrome-application \
+    --target-dir "$here/target"
+cli="$here/target/debug/pixodrome-cli" control="$here/target/debug/pixodrome-transaction-check"
 
 # Only what this script created.
 clean() {

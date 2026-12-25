@@ -103,8 +103,11 @@ pub(crate) fn unsuited_reasons(
         open.extend(having(when_any, Answer::Undetermined));
     }
     open.extend(having(&modification.when_none, Answer::Undetermined));
-    if !modification.requires_if_secure_boot.is_empty() {
-        open.extend(having(&[Detection::SecureBoot], Answer::Undetermined));
+    if !modification.requires_if_secure_boot.is_empty()
+        && analysis.needs_signatures() == Answer::Undetermined
+    {
+        let detections = [Detection::SecureBoot, Detection::SetupMode];
+        open.extend(having(&detections, Answer::Undetermined));
     }
     let mut detections = Vec::new();
     for detection in open {

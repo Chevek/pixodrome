@@ -5,12 +5,14 @@ mod fake_machine;
 use std::io::ErrorKind;
 
 use fake_machine::FakeMachine;
-use pixodrome_engine::{Choices, State, UndeterminedReason, analyse, compute_plan, load_catalogue};
+use pixodrome_engine::{
+    Choices, State, TakesEffect, UndeterminedReason, analyse, compute_plan, load_catalogue,
+};
 
 /// An automatic modification: its identifier and the fields that matter.
 fn modification(id: &str, fields: &str) -> String {
     format!(
-        "[[modification]]\nid = \"{id}\"\nmode = \"auto\"\ntitle = \"\"\nwindows = \"\"\ncommands = \"\"\n{fields}\n"
+        "[[modification]]\nid = \"{id}\"\nmode = \"auto\"\ntitle = \"\"\nwindows = \"\"\nsummary = \"\"\ncommands = \"\"\n{fields}\n"
     )
 }
 
@@ -255,6 +257,7 @@ fn the_real_catalogue_declares_what_its_checks_need() {
         having(|m| m.check_needs_root),
         [
             "secure-boot-mok",
+            "akmods-key-removal",
             "kernel-cachyos-signing",
             "eac-boot-entry"
         ]
@@ -262,5 +265,54 @@ fn the_real_catalogue_declares_what_its_checks_need() {
     assert_eq!(
         having(|m| m.check_reports_updates),
         ["nvidia-signed", "nvidia-signed-580xx"]
+    );
+    // Only the session of the user can turn them on, and check that they are.
+    let extensions = ["gsconnect", "appindicator", "caffeine"];
+    assert_eq!(having(|m| m.user_commands.is_some()), extensions);
+    assert_eq!(having(|m| m.check_extensions_off.is_some()), extensions);
+    // Their commands ask for what only the next start does.
+    assert_eq!(
+        having(|m| m.check_pending.is_some()),
+        [
+            "secure-boot-mok",
+            "universal-blue-key",
+            "akmods-key-removal"
+        ]
+    );
+    assert_eq!(
+        having(|m| m.takes_effect == Some(TakesEffect::Restart)),
+        [
+            "secure-boot-key",
+            "secure-boot-mok",
+            "universal-blue-key",
+            "nvidia-driver",
+            "nvidia-driver-580xx",
+            "nvidia-signed",
+            "nvidia-signed-580xx",
+            "akmods-key-removal",
+            "kernel-cachyos-lto",
+            "kernel-cachyos-gcc",
+            "kernel-cachyos-lts",
+            "kernel-cachyos-signing",
+            "kernel-cachyos-default",
+            "cachyos-settings",
+            "ksm",
+            "eac-boot-entry",
+        ]
+    );
+    // The machine starts and shows something without these ones.
+    assert_eq!(
+        having(|m| m.takes_effect == Some(TakesEffect::Restart) && !m.needed_to_start),
+        ["cachyos-settings", "ksm", "eac-boot-entry"]
+    );
+    assert_eq!(
+        having(|m| m.takes_effect == Some(TakesEffect::NewSession)),
+        [
+            "amd-codecs",
+            "rocm",
+            "gsconnect",
+            "appindicator",
+            "caffeine"
+        ]
     );
 }

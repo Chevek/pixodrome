@@ -9,7 +9,7 @@ Ordre : moteur en lecture seule ([ticket nº 1](https://github.com/Chevek/pixodr
 - Les parcours sont dans `documentations/interface-gnome.md` et `documentations/interface-kde.md`.
 - Les modifications automatiques se refusent dans un volet au nom explicite, jamais « Avancé ». Les indispensables ne se refusent pas.
 - Chaque modification automatique affiche sa raison, par exemple « Carte AMD détectée ».
-- Le mot de passe MOK s'affiche avec les touches à presser, et l'utilisateur confirme l'avoir noté avant de continuer ([ticket nº 20](https://github.com/Chevek/pixodrome/issues/20)).
+- Le code MOK, tiré par Pixodrome, s'affiche avec les touches à presser, et l'utilisateur confirme l'avoir noté avant de continuer ([ticket nº 20](https://github.com/Chevek/pixodrome/issues/20)).
 - Le pilote NVIDIA signé verrouille le noyau : chercher régulièrement ses mises à jour et les proposer (ADR 0006). Condition de la première version publique.
 - L'envoi du journal sur 0x0.st est une fonction de l'application, décochée au départ. Prévenir avant l'envoi : le journal contient le nom d'utilisateur et le détail du matériel.
 

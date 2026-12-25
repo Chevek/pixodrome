@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 use std::io;
+use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 
 use pixodrome_engine::{CommandOutput, Machine};
@@ -13,7 +14,8 @@ pub struct FakeMachine {
     files: HashMap<String, Result<Vec<u8>, io::ErrorKind>>,
     directories: HashMap<String, Result<Vec<String>, io::ErrorKind>>,
     environment: HashMap<String, Option<String>>,
-    commands: HashMap<String, Result<CommandOutput, io::ErrorKind>>,
+    /// Behind a lock: applying a modification changes their answers.
+    commands: Mutex<HashMap<String, Result<CommandOutput, io::ErrorKind>>>,
     other_commands: Option<i32>,
 }
 
@@ -85,6 +87,15 @@ impl FakeMachine {
         machine.dir(EFIVARS, &names)
     }
 
+    /// The firmware is in Setup Mode, so Secure Boot is off. The enrolled MOK
+    /// keys are as in `secure_boot`.
+    pub fn setup_mode(self, mok_list: Option<&[u8]>) -> Self {
+        self.secure_boot(false, mok_list).bytes(
+            "/sys/firmware/efi/efivars/SetupMode-8be4df61-93ca-11d2-aa0d-00e098032b8c",
+            &[6, 0, 0, 0, 1],
+        )
+    }
+
     pub fn file(self, path: &str, content: &str) -> Self {
         self.bytes(path, content.as_bytes())
     }
@@ -118,19 +129,44 @@ impl FakeMachine {
     }
 
     /// A command that ends with this exit code and these error messages.
-    pub fn command(mut self, script: &str, code: i32, stderr: &str) -> Self {
+    pub fn command(self, script: &str, code: i32, stderr: &str) -> Self {
+        self.change_command(script, code, stderr);
+        self
+    }
+
+    /// The same, on a machine already in use.
+    pub fn change_command(&self, script: &str, code: i32, stderr: &str) {
         let output = CommandOutput {
             code: Some(code),
             stdout: String::new(),
             stderr: stderr.into(),
         };
-        self.commands.insert(script.into(), Ok(output));
+        self.commands().insert(script.into(), Ok(output));
+    }
+
+    /// A command that succeeds and prints this.
+    pub fn printing_command(self, script: &str, stdout: &str) -> Self {
+        self.change_output(script, stdout);
         self
     }
 
-    pub fn failing_command(mut self, script: &str, error: io::ErrorKind) -> Self {
-        self.commands.insert(script.into(), Err(error));
+    /// The same, on a machine already in use.
+    pub fn change_output(&self, script: &str, stdout: &str) {
+        let output = CommandOutput {
+            code: Some(0),
+            stdout: stdout.into(),
+            stderr: String::new(),
+        };
+        self.commands().insert(script.into(), Ok(output));
+    }
+
+    pub fn failing_command(self, script: &str, error: io::ErrorKind) -> Self {
+        self.commands().insert(script.into(), Err(error));
         self
+    }
+
+    fn commands(&self) -> MutexGuard<'_, HashMap<String, Result<CommandOutput, io::ErrorKind>>> {
+        self.commands.lock().unwrap()
     }
 
     /// Accepts any other command, for the tests of the real catalogue that are
@@ -187,7 +223,7 @@ impl Machine for FakeMachine {
 
     fn run(&self, script: &str, _limit: Duration) -> io::Result<CommandOutput> {
         let script = script.trim();
-        match (self.commands.get(script), self.other_commands) {
+        match (self.commands().get(script), self.other_commands) {
             (Some(Ok(output)), _) => Ok(output.clone()),
             (Some(Err(kind)), _) => Err((*kind).into()),
             (None, Some(code)) => Ok(CommandOutput {

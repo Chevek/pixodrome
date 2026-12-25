@@ -16,7 +16,7 @@ fn catalogue(modifications: &[(&str, &str, &str)]) -> String {
     let mut source = String::from("format = 1\n");
     for (id, mode, fields) in modifications {
         source.push_str(&format!(
-            "[[modification]]\nid = \"{id}\"\nmode = \"{mode}\"\ntitle = \"\"\nwindows = \"\"\ncommands = \"\"\n{fields}\n"
+            "[[modification]]\nid = \"{id}\"\nmode = \"{mode}\"\ntitle = \"\"\nwindows = \"\"\nsummary = \"\"\ncommands = \"\"\n{fields}\n"
         ));
     }
     source
@@ -52,6 +52,7 @@ fn retains_each_mode_with_its_reason() {
         mode = "essential"
         title = "Repository"
         windows = "Software sources"
+        summary = ""
         commands = "dnf install repository"
 
         [[modification]]
@@ -59,6 +60,7 @@ fn retains_each_mode_with_its_reason() {
         mode = "auto"
         title = "Overlay"
         windows = "RivaTuner"
+        summary = ""
         commands = "dnf install overlay"
 
         [[modification]]
@@ -67,6 +69,7 @@ fn retains_each_mode_with_its_reason() {
         default = true
         title = "Archives"
         windows = "7-Zip"
+        summary = ""
         commands = "dnf install 7zip"
         "#,
     )
@@ -148,11 +151,11 @@ fn excludes_what_depends_on_an_undetermined_detection() {
         ("when_none = [\"unknown-mok\"]", vec![Detection::UnknownMok]),
         (
             "requires_if_secure_boot = [\"key\"]",
-            vec![Detection::SecureBoot],
+            vec![Detection::SecureBoot, Detection::SetupMode],
         ),
         (
             "when = [\"secure-boot\"]\nrequires_if_secure_boot = [\"key\"]",
-            vec![Detection::SecureBoot],
+            vec![Detection::SecureBoot, Detection::SetupMode],
         ),
     ] {
         let source = catalogue(&[

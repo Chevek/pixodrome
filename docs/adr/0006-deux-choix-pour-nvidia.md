@@ -16,6 +16,8 @@ Si la clé inconnue ne peut pas être supprimée, l'installation s'arrête avant
 
 Quand le pilote de Terra est déjà appliqué, avec Secure Boot actif et une clé MOK inconnue, le plan garde aussi la clé MOK (décision du mainteneur, 24/12/2026). Sans cela, l'analyse qui suit le passage depuis RPM Fusion, où ce pilote n'est plus là, demanderait la clé personnelle, donc le Setup Mode, pour un module déjà signé et accepté. La clé inconnue est sans doute celle d'`akmods`, sans que le plan puisse l'affirmer. Un choix explicite de la clé personnelle l'emporte, et refuser la clé MOK ramène à elle. Une clé personnelle déjà dans le firmware est gardée, pendant le passage comme après (décision du mainteneur, 24/12/2026) : il n'y a plus de Setup Mode à éviter, et la modification de la clé MOK demanderait d'enrôler cette clé en MOK. Rien ne change si le pilote n'est pas appliqué, ou si une détection ou un état est indéterminé. L'entrée EAC et « Protected Games » restent écartés tant que cette clé est là.
 
+En Setup Mode, Secure Boot est inactif mais doit être réactivé. « Performance » reste donc présélectionné, comme sans Secure Boot, mais avec la clé personnelle, enrôlable aussitôt, même si une clé MOK inconnue est là (décision du mainteneur, 25/12/2026). Les noyaux CachyOS restent écartés avec une carte NVIDIA. Hors Setup Mode, les choix ne changent pas : si « Performance » attend la clé personnelle, le plan le met de côté avec elle, sans passer à la clé MOK, à l'autre pilote ni à l'entrée EAC. Rien n'est remplacé en attendant.
+
 Avec deux cartes de séries différentes (actuelle et 580), un seul pilote est possible : le plan avertit que l'autre carte n'en reçoit pas.
 
 ## Considered Options

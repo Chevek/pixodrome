@@ -36,6 +36,14 @@ _Avoid_: sélectionnée, activée
 Se dit d'une modification absente du plan, avec toutes les raisons de son absence. Écarter une modification appliquée ne l'annule pas.
 _Avoid_: exclue, ignorée, désactivée
 
+**Mise de côté**:
+Se dit d'une modification écartée pour une seule raison : elle est la clé personnelle, ou en dépend, et cette clé attend le Setup Mode. Le plan explique l'étape, et la retient de nouveau ensuite.
+_Avoid_: reportée, bloquée, en échec
+
+**Setup Mode**:
+État du firmware qui accepte de nouvelles clés Secure Boot, nécessaire pour enrôler la clé personnelle. Secure Boot est alors inactif, à réactiver ensuite.
+_Avoid_: mode configuration, mode installation
+
 **Présélectionnée**:
 Se dit d'une modification optionnelle retenue sans que l'utilisateur l'ait demandée : cochée au départ, ou première possible de son groupe de choix exclusifs. Elle s'efface devant un choix explicite incompatible.
 _Avoid_: par défaut, recommandée
@@ -101,9 +109,21 @@ Exécution, en une fois, des modifications retenues qui sont à faire. Le progra
 _Avoid_: installation, exécution du script
 
 **Bilan**:
-Ce que l'application a fait de chaque modification : appliquée, déjà faite, en échec, sautée ou non commencée.
+Ce que l'application a fait de chaque modification : appliquée, déjà faite, en attente du redémarrage, en échec, sautée, non commencée, ou non confirmée si la vérification n'a pas pu répondre. Une extension GNOME peut aussi être appliquée sans effet, tant que l'utilisateur a désactivé toutes les extensions, ou rester à activer si la partie qui s'exécute dans la session n'a pas eu lieu.
 _Avoid_: rapport, résultat
 
+**En attente du redémarrage**:
+Se dit d'une modification dont la demande est enregistrée, mais que seul le redémarrage applique, comme une clé à confirmer à l'écran MOK. Une modification appliquée dont l'effet vient au redémarrage n'en est pas une : elle est « appliquée, active après redémarrage ».
+_Avoid_: appliquée, en cours
+
+**Code MOK**:
+Six lettres tirées par Pixodrome pour une application, à retaper à l'écran bleu du redémarrage pour confirmer ses demandes de clés. Il est secret, et remplacé à chaque application.
+_Avoid_: mot de passe, PIN
+
+**Journal**:
+Texte complet d'une application, écrit au fil de l'eau et lisible par root seulement : commandes, sorties, durées, bilan. L'utilisateur en garde une copie, avec les commandes de sa session mais sans celles de root. Aucun secret n'y entre.
+_Avoid_: log, historique, trace
+
 **Retrait prévu**:
-Paquet qu'une modification déclare pouvoir retirer. Tout autre retrait bloque la transaction.
+Paquet qu'une modification, ou un reste, déclare pouvoir retirer ou remplacer par un paquet d'un autre nom (champ `removes`). Tout autre retrait bloque la transaction.
 _Avoid_: suppression autorisée, exception

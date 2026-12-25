@@ -1,0 +1,63 @@
+#!/usr/bin/bash
+# Turns on a GNOME extension for the user who runs it, from the next session. Not
+# as root.
+#
+#   pixodrome-gnome-extension UUID
+#
+# GNOME Shell only knows the extensions that were there when it started, so
+# `gnome-extensions enable` fails just after the installation. This writes the same
+# settings as GNOME Shell would: the other extensions of the lists stay, in their
+# order, and so does the choice to turn all of them off (disable-user-extensions).
+set -euo pipefail
+
+SCHEMA=org.gnome.shell
+# A text as GLib writes it in a list, for example 'a@b' or "it's".
+TEXT="'([^'\\\\]|\\\\.)*'|\"([^\"\\\\]|\\\\.)*\""
+
+fail() {
+    echo "pixodrome-gnome-extension: $1" >&2
+    exit 1
+}
+
+# Reads the list of this key into items, each one still as GLib writes it.
+read_list() {
+    local text
+    text="$(gsettings get "$SCHEMA" "$1")"
+    items=()
+    [[ $text != "@as []" ]] || return 0
+    mapfile -t items < <(grep -oE "$TEXT" <<< "$text")
+    # Nothing may be lost when the list is written back.
+    [[ ${#items[@]} -gt 0 && $(as_list) == "$text" ]] || fail "$1 is not a list of texts: $text"
+}
+
+# The items as one list.
+as_list() {
+    local list=""
+    [[ ${#items[@]} -eq 0 ]] || printf -v list ", %s" "${items[@]}"
+    printf '%s\n' "[${list#, }]"
+}
+
+contains_extension() {
+    local item
+    for item in "${items[@]}"; do [[ $item != "$extension" ]] || return 0; done
+    return 1
+}
+
+[[ $# -eq 1 && $1 =~ ^[A-Za-z0-9._@-]+$ ]] || fail "needs the identifier of an extension"
+extension="'$1'"
+
+# Both are read before anything is written.
+read_list enabled-extensions
+enabled=("${items[@]}")
+read_list disabled-extensions
+if contains_extension; then
+    others=()
+    for item in "${items[@]}"; do [[ $item == "$extension" ]] || others+=("$item"); done
+    items=("${others[@]}")
+    gsettings set "$SCHEMA" disabled-extensions "$(as_list)"
+fi
+items=("${enabled[@]}")
+if ! contains_extension; then
+    items+=("$extension")
+    gsettings set "$SCHEMA" enabled-extensions "$(as_list)"
+fi

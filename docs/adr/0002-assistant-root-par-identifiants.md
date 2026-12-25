@@ -6,10 +6,12 @@ Un identifiant valide ne suffit pas : l'assistant refait les détections et refu
 
 `pkexec` le lance pour une seule application, donc avec un seul mot de passe. Il envoie sa progression en JSON, une ligne par événement.
 
-Il tire lui-même le mot de passe MOK et l'envoie à l'interface, qui l'affiche : il ne reçoit ainsi toujours que des identifiants. Ce mot de passe n'est jamais écrit dans le journal.
+Il tire lui-même le code MOK et l'envoie à l'interface, qui l'affiche : il ne reçoit ainsi toujours que des identifiants. Ce code n'est jamais écrit dans le journal.
+
+`pkexec` vide l'environnement, mais transmet le reste de la session : umask, limites de ressources, signaux ignorés ou bloqués, minuterie, priorité, ordonnancement, processeurs autorisés, score OOM (mesuré le 25/12/2026 sur Fedora 44 et 45). Un script de l'utilisateur pourrait ainsi rendre modifiables par tous les fichiers créés en root, ou interrompre une transaction. L'assistant rétablit donc des valeurs normales avant toute autre action.
 
 ## Considered Options
 
 - **Service D-Bus système** : survivrait mieux à un plantage de l'interface, mais bien plus lourd.
 - **Vérifier seulement que les identifiants existent** : laisserait passer un choix dangereux pour cette machine.
-- **Mot de passe MOK tiré par l'interface** : l'assistant recevrait autre chose que des identifiants.
+- **Code MOK tiré par l'interface** : l'assistant recevrait autre chose que des identifiants.

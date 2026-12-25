@@ -91,9 +91,13 @@ pub struct OwnAction {
     pub kind: ActionKind,
     /// Detections that must all be absent.
     pub when_none: Vec<Detection>,
+    /// One plain sentence: what its commands do.
+    pub summary: String,
     /// Run as root. Those that remove a leftover fail if that would take
     /// another package with it.
     pub commands: String,
+    /// The same as for a modification.
+    pub removes: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -132,13 +136,16 @@ pub struct Modification {
     pub requires: Vec<String>,
     /// At least one of these must be applied before.
     pub requires_any: Vec<String>,
-    /// With Secure Boot, at least one of these must be applied before.
+    /// With Secure Boot or in Setup Mode, at least one of these must be applied
+    /// before.
     pub requires_if_secure_boot: Vec<String>,
     /// Those of its alternative prerequisites to take first once it is applied,
     /// even if they are only retained on request. The user can add another one.
     pub prefers: Vec<String>,
     /// Detections that are all necessary for this preference.
     pub prefers_when: Vec<Detection>,
+    /// Whether its commands only work while the firmware is in Setup Mode.
+    pub needs_setup_mode: bool,
     /// Modifications that cannot be applied with it.
     pub conflicts: Vec<String>,
     pub title: String,
@@ -157,10 +164,85 @@ pub struct Modification {
     /// The check can also report an available update, or that it could not look
     /// for one. The modification is then applied.
     pub check_reports_updates: bool,
+    /// One plain sentence: what all its commands do.
+    pub summary: String,
     /// Run as root.
     pub commands: String,
+    /// The packages that its root commands may remove, or replace by one of
+    /// another name. A final `*` stands for the end of a name. DNF may remove no
+    /// other (docs/adr/0007).
+    pub removes: Vec<String>,
     /// Run in the session of the user, without root.
     pub user_commands: Option<String>,
+    /// When its effect starts. Absent: at once.
+    pub takes_effect: Option<TakesEffect>,
+    /// Left undone or half done, it could leave the machine without a display or
+    /// unable to start: no restart is proposed then.
+    pub needed_to_start: bool,
+    /// Succeeds if what the commands asked for is recorded and only waits for the
+    /// restart, which `check` cannot confirm before. Same rights as `check`.
+    pub check_pending: Option<String>,
+    /// Succeeds, as root and just before the commands, if they will ask the MOK
+    /// screen for something. They then read on their input the code to type there.
+    pub mok_request: Option<String>,
+    /// Succeeds if the user has turned off all the extensions of GNOME: this one
+    /// is applied, but has no effect as long as that choice stays. Same rights as
+    /// `check`.
+    pub check_extensions_off: Option<String>,
+}
+
+/// What an application can run: a modification or a leftover of the catalogue, with
+/// its commands.
+#[derive(Debug, Clone, Copy)]
+pub enum Step<'a> {
+    Modification(&'a Modification),
+    /// A leftover with its own commands.
+    Leftover(&'a Leftover, &'a OwnAction),
+}
+
+impl<'a> Step<'a> {
+    pub fn id(&self) -> &'a str {
+        match self {
+            Self::Modification(modification) => &modification.id,
+            Self::Leftover(leftover, _) => &leftover.id,
+        }
+    }
+
+    /// Run as root.
+    pub fn commands(&self) -> &'a str {
+        match self {
+            Self::Modification(modification) => &modification.commands,
+            Self::Leftover(_, action) => &action.commands,
+        }
+    }
+
+    /// The packages that its commands may remove.
+    pub fn removes(&self) -> &'a [String] {
+        match self {
+            Self::Modification(modification) => &modification.removes,
+            Self::Leftover(_, action) => &action.removes,
+        }
+    }
+}
+
+impl Catalogue {
+    /// What this identifier names, unless it is a leftover without commands.
+    pub fn step(&self, id: &str) -> Option<Step<'_>> {
+        let modification = self.modifications.iter().find(|m| m.id == id);
+        modification.map(Step::Modification).or_else(|| {
+            let leftover = self.leftovers.iter().find(|l| l.id == id)?;
+            Some(Step::Leftover(leftover, leftover.own_action()?))
+        })
+    }
+}
+
+/// What an applied modification waits for before it has an effect.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum TakesEffect {
+    Restart,
+    /// The user logs out, then in again. A restart does it too.
+    NewSession,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
@@ -256,9 +338,20 @@ pub enum Rule {
     /// Only an optional modification can be selected at first.
     MisplacedDefault,
     DefaultWhenWithoutChoice,
+    /// Only what takes effect at the restart can wait for it.
+    CheckPendingWithoutRestart,
+    /// Only what the next start uses can prevent it.
+    NeededToStartWithoutRestart,
+    /// An extension is turned on by the commands of the session.
+    CheckExtensionsOffWithoutUserCommands,
     /// Each of these fields of a leftover decides what becomes of it.
     SeveralOutcomes {
         fields: Vec<String>,
+    },
+    /// `removes` holds what is neither the name of a package nor its beginning
+    /// followed by `*`.
+    InvalidPackageName {
+        name: String,
     },
     /// A leftover is only replaced on request by a modification of its group.
     OutsideGroup {
@@ -344,10 +437,30 @@ impl fmt::Display for Rule {
             Self::DefaultWhenWithoutChoice => {
                 write!(f, "`default_when` is only for a `choice` group")
             }
+            Self::CheckPendingWithoutRestart => {
+                write!(
+                    f,
+                    "`check_pending` is only for `takes_effect = \"restart\"`"
+                )
+            }
+            Self::NeededToStartWithoutRestart => {
+                write!(
+                    f,
+                    "`needed_to_start` is only for `takes_effect = \"restart\"`"
+                )
+            }
+            Self::CheckExtensionsOffWithoutUserCommands => {
+                write!(f, "`check_extensions_off` is only with `user_commands`")
+            }
             Self::SeveralOutcomes { fields } => write!(
                 f,
                 "only one of these fields is possible: `{}`",
                 fields.join("`, `")
+            ),
+            Self::InvalidPackageName { name } => write!(
+                f,
+                "`removes` holds {name:?}, which is neither the name of a package nor its first \
+                 letters, three at least, followed by `*`"
             ),
             Self::OutsideGroup { field, id } => write!(
                 f,
@@ -427,6 +540,18 @@ fn read_modification(index: usize, table: Table, violations: &mut Vec<Violation>
     if fields.table.contains_key("default_when") && !fields.table.contains_key("choice") {
         fields.refuse(Rule::DefaultWhenWithoutChoice);
     }
+    let takes_effect = fields.optional("takes_effect");
+    if fields.table.contains_key("check_pending") && takes_effect != Some(TakesEffect::Restart) {
+        fields.refuse(Rule::CheckPendingWithoutRestart);
+    }
+    if fields.table.contains_key("needed_to_start") && takes_effect != Some(TakesEffect::Restart) {
+        fields.refuse(Rule::NeededToStartWithoutRestart);
+    }
+    if fields.table.contains_key("check_extensions_off")
+        && !fields.table.contains_key("user_commands")
+    {
+        fields.refuse(Rule::CheckExtensionsOffWithoutUserCommands);
+    }
     let modification = Modification {
         id: name,
         mode: mode.unwrap_or(Mode::Auto),
@@ -445,6 +570,7 @@ fn read_modification(index: usize, table: Table, violations: &mut Vec<Violation>
         requires_if_secure_boot: fields.list("requires_if_secure_boot"),
         prefers: fields.list("prefers"),
         prefers_when: fields.list("prefers_when"),
+        needs_setup_mode: fields.optional("needs_setup_mode").unwrap_or_default(),
         conflicts: fields.list("conflicts"),
         title: fields.required("title").unwrap_or_default(),
         windows: fields.required("windows").unwrap_or_default(),
@@ -454,8 +580,15 @@ fn read_modification(index: usize, table: Table, violations: &mut Vec<Violation>
         check: fields.optional("check"),
         check_needs_root: fields.optional("check_needs_root").unwrap_or_default(),
         check_reports_updates: fields.optional("check_reports_updates").unwrap_or_default(),
+        summary: fields.required("summary").unwrap_or_default(),
         commands: fields.required("commands").unwrap_or_default(),
+        removes: fields.package_names("removes"),
         user_commands: fields.optional("user_commands"),
+        takes_effect,
+        needed_to_start: fields.optional("needed_to_start").unwrap_or_default(),
+        check_pending: fields.optional("check_pending"),
+        mok_request: fields.optional("mok_request"),
+        check_extensions_off: fields.optional("check_extensions_off"),
     };
     fields.finish();
     modification
@@ -491,10 +624,15 @@ fn read_disposition(fields: &mut Fields) -> Disposition {
         let mut names = names.iter().copied();
         names.find(|name| fields.table.contains_key(*name))
     };
-    if let Some(name) = first(fields, &["commands", "action", "when_none"]) {
+    if let Some(name) = first(
+        fields,
+        &["commands", "action", "when_none", "summary", "removes"],
+    ) {
         let action = OwnAction {
             kind: fields.required("action").unwrap_or(ActionKind::Replace),
+            summary: fields.required("summary").unwrap_or_default(),
             commands: fields.required("commands").unwrap_or_default(),
+            removes: fields.package_names("removes"),
             when_none: fields.list("when_none"),
         };
         found.push((name, Disposition::OwnAction(action)));
@@ -736,9 +874,31 @@ impl<'a> Fields<'a> {
             .collect()
     }
 
+    /// A list of packages, with the wrong ones recorded.
+    fn package_names(&mut self, field: &str) -> Vec<String> {
+        let names: Vec<String> = self.list(field);
+        for name in names.iter().filter(|name| !can_name_packages(name)) {
+            self.refuse(Rule::InvalidPackageName { name: name.clone() });
+        }
+        names
+    }
+
     fn finish(mut self) {
         for (field, _) in std::mem::take(&mut self.table) {
             self.refuse(Rule::UnknownField { field });
         }
     }
+}
+
+/// Whether this is the name of a package, or its beginning followed by `*`. A
+/// beginning that is too short would accept packages that nobody thought of.
+fn can_name_packages(name: &str) -> bool {
+    let start = name.strip_suffix('*');
+    let enough = start.map_or(1, |_| 3);
+    let start = start.unwrap_or(name);
+    start.len() >= enough
+        && start.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && start
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "+-._".contains(c))
 }

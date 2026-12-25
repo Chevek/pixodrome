@@ -20,7 +20,7 @@ fn catalogue(modifications: &[(&str, &str, &str)]) -> Catalogue {
             _ => "",
         };
         source.push_str(&format!(
-            "[[modification]]\nid = \"{id}\"\nmode = \"{mode}\"\ntitle = \"\"\nwindows = \"\"\ncommands = \"\"\n{default}\n{fields}\n"
+            "[[modification]]\nid = \"{id}\"\nmode = \"{mode}\"\ntitle = \"\"\nwindows = \"\"\nsummary = \"\"\ncommands = \"\"\n{default}\n{fields}\n"
         ));
     }
     load_catalogue(&source).unwrap()

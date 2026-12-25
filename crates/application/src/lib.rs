@@ -1,0 +1,54 @@
+//! Applies a plan. The engine only reads the machine; everything that changes it
+//! is here, behind [`Executor`].
+//!
+//! Three processes share this crate:
+//!
+//! - the root helper, `pixodrome-helper`: [`helper::run`] reads a list of
+//!   identifiers, [`apply`] runs their commands and reports [`Event`]s;
+//! - the control of the DNF transactions, `pixodrome-transaction-check`, that DNF
+//!   starts while the commands run: [`check`] reads each transaction and blocks
+//!   the removals that are not declared (docs/adr/0007);
+//! - the interface, in the session of the user: [`session::apply`] starts the
+//!   helper through [`session::Helper`], gives back its events, then runs the
+//!   commands of the session through [`SessionExecutor`].
+//!
+//! The events are described in `docs/evenements-json.md`.
+
+mod apply;
+pub mod background;
+pub mod check;
+mod control;
+mod event;
+mod executor;
+pub mod helper;
+mod in_session;
+mod inherited;
+mod log;
+mod log_file;
+pub mod mok;
+mod next_steps;
+mod request;
+mod rules;
+mod secret;
+pub mod session;
+mod stop;
+pub mod transaction;
+mod updates;
+mod user;
+
+pub use apply::apply;
+pub use background::DriverBuild;
+pub use control::{HISTORY, PROOF};
+pub use event::{Event, FORMAT, FailureReason, Outcome, RefusalReason, Report, StepReport};
+pub use executor::{Commands, Executor, Hold, LOGS, Output, RootSystem};
+pub use in_session::{InSession, SessionExecutor, UserSession};
+pub use inherited::forget_inherited;
+pub use log::Log;
+pub use log_file::LogFile;
+pub use mok::{MokRequest, MokScreen};
+pub use next_steps::NextSteps;
+pub use request::read_list;
+pub use secret::Secret;
+pub use stop::{Stop, StopRequest};
+pub use updates::{CHECK_UPDATES, SystemUpdates, system_updates};
+pub use user::User;

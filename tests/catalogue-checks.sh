@@ -188,10 +188,17 @@ fake id 'echo someone wheel video'
 expect "ROCm without access to the graphics card" rocm no
 
 packages "gnome-shell-extension-gsconnect nautilus-gsconnect webextension-gsconnect gnome-shell-extension-appindicator gnome-shell-extension-caffeine"
-fake gnome-extensions 'printf "%s\n" gsconnect@andyholmes.github.io appindicatorsupport@rgcjonas.gmail.com caffeine@patapon.info'
+# These lists of extensions turned on and turned off, instead of the settings of this user.
+extensions() {
+    fake gsettings "case \$3 in enabled-extensions) echo \"$1\" ;; disabled-extensions) echo \"$2\" ;; *) exit 1 ;; esac"
+}
+all="['gsconnect@andyholmes.github.io', 'appindicatorsupport@rgcjonas.gmail.com', 'caffeine@patapon.info']"
+extensions "$all" "['other@example.org']"
 for extension in gsconnect appindicator caffeine; do expect "$extension enabled" "$extension" yes; done
-fake gnome-extensions 'echo other@example.org'
+extensions "['other@example.org']" "@as []"
 for extension in gsconnect appindicator caffeine; do expect "$extension installed but not enabled" "$extension" no; done
+extensions "$all" "$all"
+for extension in gsconnect appindicator caffeine; do expect "$extension also turned off" "$extension" no; done
 
 fake rpm 'case "$*" in *--qf*) echo Terra; echo Terra ;; esac'
 expect "Mesa from Terra" amd-codecs yes
@@ -311,98 +318,21 @@ if [[ $EUID -ne 0 ]]; then
     chmod 755 "${setting%/*}"
 fi
 
-# dnf returns 100 when updates are available, which is no failure, and 1 on an error.
-# Only the fake dnf can be found: nothing real can run.
-update="$(field system-up-to-date commands)"
-for code in 0 100 1; do
-    fake dnf "exit $code"
-    result=yes
-    PATH="$root/bin" /usr/bin/bash -e -c "$update" >/dev/null 2>&1 || result=no
-    expected=$([[ $code == 1 ]] && echo no || echo yes)
-    if [[ $result == "$expected" ]]; then echo "ok   dnf check-upgrade returns $code"; else echo "FAIL dnf check-upgrade returns $code: expected $expected, got $result"; exit 1; fi
-done
-
-# A key is only requested if it is not enrolled yet: the driver of RPM Fusion may
-# have enrolled the one of akmods. The menu of the next start then waits without a
-# countdown, but only for a request, which stays if this fails. The answers are
-# those of mokutil 0.7.2. No real tool can run.
-mkdir -p "$root/etc/pki/akmods/certs" "$root/share/keys"
-akmods="$root/etc/pki/akmods/certs/public_key.der"
-ublue="$root/share/keys/ublue-secure-boot.der"
-touch "$akmods" "$ublue"
-fake dnf 'exit 0'
-fake pixodrome-nvidia-signed 'exit 0'
-ln -s /usr/bin/grep "$root/bin/grep"
-# shellcheck disable=SC2016
-fake mokutil 'requests="'"$root"'/requests" enrolled="'"$root"'/enrolled" broken="$(< "'"$root"'/broken")"
-[[ $1 == --test-key || $broken != *"$1"* ]] || exit 255
-case $1 in
-    --test-key)
-        if grep -qxF "$2" "$enrolled"; then echo "$2 is already enrolled"; exit 1
-        elif grep -qxF -- "--import $2" "$requests"; then echo "$2 is already in the enrollment request"; exit 1
-        else echo "$2 is not enrolled"; fi ;;
-    --delete) if grep -qxF "$2" "$enrolled"; then echo "$*" >> "$requests"; else echo "SKIP: $2 is not in MokList"; fi ;;
-    *) echo "$*" >> "$requests" ;;
-esac'
-# The commands of a modification, with these enrolled keys: what they request, or
-# "failed" and what they requested before.
-expect_requests() {
-    local result="" script
-    script="$(field "$2" commands | sed "s|/etc/|$root/etc/|g; s|/usr/libexec/pixodrome/||; s|/usr/share/pixodrome/|$root/share/|g")"
-    printf '%s\n' "${@:4}" > "$root/enrolled"
-    : > "$root/requests"
-    PATH="$root/bin" /usr/bin/bash -e -c "$script" > "$root/requests.log" 2>&1 || result="failed "
-    result+="$(sed "s|$root.*/||" "$root/requests" | xargs)"
-    if [[ $result != "$3" ]]; then echo "FAIL $2, $1: expected $3, got $result"; cat "$root/requests.log"; exit 1; fi
-    echo "ok   $2, $1: ${result:-nothing requested}"
-}
-for id in secure-boot-mok universal-blue-key nvidia-signed nvidia-signed-580xx; do
-    key="$ublue"
-    [[ $id != secure-boot-mok ]] || key="$akmods"
-    import="--import ${key##*/}"
-    echo none > "$root/broken"
-    expect_requests "key already enrolled" $id "" "$key"
-    expect_requests "key not enrolled" $id "$import --timeout -1" /another/key
-    echo --timeout > "$root/broken"
-    expect_requests "countdown that stays" $id "$import" /another/key
-    echo --import > "$root/broken"
-    expect_requests "no password" $id "failed " /another/key
-done
-
-# An unknown key that cannot be removed: no useless request for the new one.
-echo none > "$root/broken"
-# shellcheck disable=SC2016
-fake pixodrome-nvidia-signed '[[ $1 != check-mok ]]'
-expect_requests "unknown key that has to stay" universal-blue-key "failed " /another/key
-fake pixodrome-nvidia-signed 'exit 0'
-
-# The check of this key: only the text of mokutil counts.
-file=/usr/share/pixodrome/keys/ublue-secure-boot.der
-answers() { fake mokutil "$2"; PATH="$root/bin:/usr/bin" expect "$1" universal-blue-key "$3"; }
-real_mokutil="$(< "$root/bin/mokutil")"
-answers "key enrolled" "echo '$file is already enrolled'; exit 1" yes
-answers "key in the firmware" "echo '$file is already in db'; exit 1" yes
-answers "key requested" "echo '$file is already in the enrollment request'; exit 1" yes
-answers "key not enrolled" "echo '$file is not enrolled'" no
-for answer in "echo '$file is already in MokListX'; exit 1" "echo 'EFI variables are not supported on this system' >&2; exit 1" 'exit 0'; do
-    fake mokutil "$answer"
-    unanswered "key: $answer" universal-blue-key
-done
-printf '%s\n' "$real_mokutil" > "$root/bin/mokutil"
+# The keys and their requests are in mok.sh.
 
 # The repository of Terra is only closed in advance if its driver is not there, and
 # always once the signed one is. An interruption during the download leaves it so.
 # shellcheck disable=SC2016
 fake dnf '[[ $1 != config-manager ]] || echo "$3" >> "'"$root"'/repository"'
 for id in nvidia-signed nvidia-signed-580xx; do
-    script="$(field $id commands | sed 's|/usr/libexec/pixodrome/||; /mokutil --test-key/d')"
+    script="$(field $id commands | sed 's|/usr/libexec/pixodrome/||; /pixodrome-mok/d')"
     for driver in "" -580xx none; do
         # As rpm -q, which counts the missing packages.
         fake rpm "[[ \"\$*\" == '-q akmod-nvidia$driver nvidia-driver$driver' ]]"
         for code in 1 0; do
             fake pixodrome-nvidia-signed "exit $code"
             : > "$root/repository"
-            PATH="$root/bin" /usr/bin/bash -e -c "$script" > /dev/null 2>&1 || [[ $code == 1 ]]
+            PATH="$root/bin" /usr/bin/bash -e -c "$script" < /dev/null > /dev/null 2>&1 || [[ $code == 1 ]]
             closed="$(grep -c 'includepkgs=nvidia-driver-selinux$' "$root/repository" || true)"
             expected=$((1 - code)); [[ $driver != none ]] || expected=$((expected + 1))
             [[ $closed == "$expected" ]] || { echo "FAIL $id, driver $driver, script $code: closed $closed times"; exit 1; }
@@ -411,33 +341,3 @@ for id in nvidia-signed nvidia-signed-580xx; do
     done
 done
 rm "$root/bin/rpm"
-fake dnf 'exit 0'
-fake pixodrome-nvidia-signed 'exit 0'
-
-# The removal of the key of akmods, and of no other one. --delete succeeds without
-# a request for a key that is not enrolled.
-removal="akmods-key-removal"
-new="--import ublue-secure-boot.der --timeout -1" old="--delete public_key.der --timeout -1"
-echo none > "$root/broken"
-for code in 0 10 11 12; do
-    fake pixodrome-nvidia-signed "exit $code"
-    expect_requests "signed driver whose check returns $code" $removal "$new $old" "$akmods"
-done
-expect_requests "key of Universal Blue already enrolled" $removal "$old" "$akmods" "$ublue"
-expect_requests "another unknown key" $removal "failed " /another/key
-grep -q "is not enrolled: the unknown key is another one" "$root/requests.log"
-echo --timeout > "$root/broken"
-expect_requests "countdown that stays" $removal "--import ublue-secure-boot.der --delete public_key.der" "$akmods"
-echo --import > "$root/broken"
-expect_requests "no password for the new key" $removal "failed " "$akmods"
-echo --delete > "$root/broken"
-expect_requests "no password for the deletion" $removal "failed $new" "$akmods"
-echo none > "$root/broken"
-for code in 1 126 127; do
-    fake pixodrome-nvidia-signed "exit $code"
-    expect_requests "check of the signed driver returns $code" $removal "failed " "$akmods"
-done
-fake pixodrome-nvidia-signed 'exit 0'
-rm "$akmods"
-expect_requests "no key of akmods" $removal "failed " /another/key
-grep -q "was not found on this machine" "$root/requests.log"

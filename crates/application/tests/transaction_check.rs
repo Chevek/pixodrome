@@ -1,0 +1,221 @@
+//! What the control asks the actions plugin, and that it lets nothing through when
+//! an answer is missing. The real plugin is tried in `tests/containers/`.
+
+use std::fs;
+use std::io::{Cursor, Read};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use pixodrome_application::check::check;
+use pixodrome_application::transaction::{
+    Action, InstallOnly, Kernels, PlannedPackage, Record, RemovalCause,
+};
+
+/// What the control wrote for the plugin.
+#[derive(Clone, Default)]
+struct Requests(Arc<Mutex<Vec<u8>>>);
+
+impl std::io::Write for Requests {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().write(bytes)
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// A new directory for the control, where only "old" may be removed.
+fn directory(test: &str) -> PathBuf {
+    let directory = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(test);
+    let _ = fs::remove_dir_all(&directory);
+    fs::create_dir_all(&directory).unwrap();
+    fs::write(directory.join("removes"), "old\n").unwrap();
+    directory
+}
+
+fn reply(domain: &str, key: &str, value: &str) -> String {
+    format!(
+        r#"{{"op":"reply","requested_op":"get","domain":"{domain}","status":"OK","return":{{"{key}":{value}}}}}"#
+    )
+}
+
+/// The three replies of the plugin, about these packages: action, name, version.
+fn replies(packages: &[(&str, &str, &str)], installonly: &[(&str, &str)], limit: &str) -> String {
+    let nevra = |name: &str, evr: &str| format!("{name}-0:{evr}.x86_64");
+    let packages: Vec<_> = packages
+        .iter()
+        .map(|(action, name, evr)| {
+            let nevra = nevra(name, evr);
+            format!(
+                r#"{{"action":"{action}","name":"{name}","arch":"x86_64","evr":"{evr}","full_nevra":"{nevra}"}}"#
+            )
+        })
+        .collect();
+    let kernels: Vec<_> = installonly
+        .iter()
+        .map(|(name, evr)| {
+            let nevra = nevra(name, evr);
+            format!(r#"{{"name":"{name}","arch":"x86_64","full_nevra":"{nevra}"}}"#)
+        })
+        .collect();
+    let limit = format!(r#"[{{"key":"installonly_limit","value":"{limit}"}}]"#);
+    [
+        reply(
+            "trans_packages",
+            "trans_packages",
+            &format!("[{}]", packages.join(",")),
+        ),
+        reply("packages", "packages", &format!("[{}]", kernels.join(","))),
+        reply("conf", "keys_val", &limit),
+        String::new(),
+    ]
+    .join("\n")
+}
+
+/// The result, what was sent to the plugin, and the record.
+fn run(test: &str, replies: String) -> (Result<(), String>, String, Option<Record>) {
+    let (directory, requests) = (directory(test), Requests::default());
+    let result = check(
+        directory.clone(),
+        Cursor::new(replies),
+        requests.clone(),
+        Duration::from_secs(10),
+    );
+    let sent = String::from_utf8(requests.0.lock().unwrap().clone()).unwrap();
+    let record = fs::read_to_string(directory.join("transactions.jsonl")).ok();
+    let record = record.map(|line| serde_json::from_str(&line).unwrap());
+    (result, sent, record)
+}
+
+#[test]
+fn accepts_a_declared_removal_and_refuses_another_one() {
+    let packages = [("E", "old", "1-1"), ("I", "new", "1-1")];
+    let (result, sent, record) = run("declared", replies(&packages, &[], "3"));
+    assert_eq!(result, Ok(()));
+    assert_eq!(sent.lines().count(), 3);
+    assert_eq!(record.unwrap().refusal, None);
+
+    let packages = [("E", "older", "1-1"), ("O", "game", "1-1")];
+    let (result, sent, record) = run("refused", replies(&packages, &[], "3"));
+    // It is the message that blocks.
+    assert_eq!(result, Ok(()));
+    let refusal = record.unwrap().refusal.unwrap();
+    assert!(refusal.contains("[refused]") && refusal.ends_with(": game, older"));
+    let error = format!(r#"{{"args":{{"message":"{refusal}"}},"op":"error"}}"#);
+    assert_eq!(sent.lines().nth(3), Some(error.as_str()));
+}
+
+#[test]
+fn only_the_oldest_kernels_may_leave_when_a_newer_one_comes() {
+    let unexpected = |packages: &[_], limit| {
+        let installed = [("kernel", "1-1"), ("kernel", "2-1"), ("kernel", "3-1")];
+        let (_, _, record) = run("kernels", replies(packages, &installed, limit));
+        record.unwrap().transaction
+    };
+    let (new, old) = (("I", "kernel", "4-1"), ("E", "kernel", "1-1"));
+    let transaction = unexpected(&[new, old], "3");
+    assert_eq!(transaction.unexpected, [""; 0]);
+    assert_eq!(transaction.removed[0].cause, RemovalCause::OldKernel);
+
+    let refused = |packages: &[_], limit| {
+        assert_eq!(unexpected(packages, limit).unexpected, ["kernel"]);
+    };
+    refused(&[old], "3"); // no newer one
+    refused(&[new, old, ("E", "kernel", "2-1")], "3"); // DNF would keep it
+    refused(&[new, old], "4");
+    refused(&[new, old], "0"); // DNF keeps them all
+    refused(&[("I", "other", "4-1"), old], "3");
+    refused(&[new, ("E", "kernel", "3-1")], "3"); // the newest one
+}
+
+#[test]
+fn neither_the_running_kernel_nor_the_newest_one_is_an_old_one() {
+    let nevra = |evr: &str| format!("kernel-core-0:{evr}.x86_64");
+    // 10 comes after 9, and a release candidate before its version.
+    let versions = ["7.9-300.fc45", "7.10~rc1-1.fc45", "7.10-300.fc45"];
+    let installed = versions.map(|evr| InstallOnly {
+        name: "kernel-core".into(),
+        arch: "x86_64".into(),
+        full_nevra: nevra(evr),
+    });
+    let is_old = |evr: &str, running: &str| {
+        let package = |action, evr: &str| PlannedPackage {
+            action,
+            name: "kernel-core".into(),
+            arch: "x86_64".into(),
+            evr: evr.into(),
+            full_nevra: nevra(evr),
+        };
+        let packages = [
+            package(Action::Install, "7.11-300.fc45"),
+            package(Action::Remove, evr),
+        ];
+        let kernels = Kernels {
+            installed: &installed,
+            running,
+            limit: 3,
+            requires: &|_| Vec::new(),
+        };
+        let record = Record::judge(&packages, &kernels, &[], "token");
+        record.refusal.is_none()
+    };
+    let old = versions.map(|evr| is_old(evr, "7.8-300.fc45.x86_64"));
+    assert_eq!(old, [true, true, false]);
+    let old = versions.map(|evr| is_old(evr, "7.9-300.fc45.x86_64"));
+    assert_eq!(old, [false, true, false]);
+}
+
+#[test]
+fn lets_nothing_through_without_every_answer() {
+    let good = replies(&[("I", "new", "1-1")], &[], "3");
+    assert_eq!(run("closed", good.clone()).0, Ok(()));
+    let first = good.lines().next().unwrap().to_owned() + "\n";
+    for wrong in [
+        String::new(),
+        "nonsense\n".into(),
+        first.clone(),
+        good.replacen("\"OK\"", "\"ERROR\"", 1),
+        // The plugin leaves out what it does not know.
+        good.replacen(r#""evr":"1-1","#, "", 1),
+        good.replacen(r#""action":"I""#, r#""action":"X""#, 1),
+        good.replace(r#""value":"3""#, r#""value":"""#),
+        good.replacen("trans_packages", "packages", 1),
+    ] {
+        let (result, _, record) = run("closed", wrong.clone());
+        assert!(result.is_err(), "{wrong}");
+        assert_eq!(record, None, "{wrong}");
+    }
+
+    // What may be removed cannot be read.
+    for directory in ["/nowhere", "", "relative"] {
+        let result = check(
+            directory.into(),
+            Cursor::new(good.clone()),
+            Requests::default(),
+            Duration::from_secs(10),
+        );
+        assert!(result.is_err(), "{directory}");
+    }
+}
+
+#[test]
+fn does_not_wait_for_ever() {
+    /// A plugin that never answers.
+    struct Silent;
+    impl Read for Silent {
+        fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+            std::thread::sleep(Duration::from_secs(60));
+            Ok(0)
+        }
+    }
+    let start = std::time::Instant::now();
+    let result = check(
+        directory("silent"),
+        std::io::BufReader::new(Silent),
+        Requests::default(),
+        Duration::from_millis(200),
+    );
+    assert!(result.unwrap_err().contains("no answer"));
+    assert!(start.elapsed() < Duration::from_secs(10));
+}

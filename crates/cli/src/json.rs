@@ -175,9 +175,21 @@ fn violation(violation: &Violation) -> Value {
         Rule::OneSidedConflict { id } => json!({ "code": "one-sided-conflict", "id": id }),
         Rule::MissingDefault => json!({ "code": "missing-default" }),
         Rule::MisplacedDefault => json!({ "code": "misplaced-default" }),
+        Rule::CheckPendingWithoutRestart => {
+            json!({ "code": "check-pending-without-restart" })
+        }
+        Rule::NeededToStartWithoutRestart => {
+            json!({ "code": "needed-to-start-without-restart" })
+        }
+        Rule::CheckExtensionsOffWithoutUserCommands => {
+            json!({ "code": "check-extensions-off-without-user-commands" })
+        }
         Rule::DefaultWhenWithoutChoice => json!({ "code": "default-when-without-choice" }),
         Rule::SeveralOutcomes { fields } => {
             json!({ "code": "several-outcomes", "fields": fields })
+        }
+        Rule::InvalidPackageName { name } => {
+            json!({ "code": "invalid-package-name", "name": name })
         }
         Rule::OutsideGroup { field, id } => {
             json!({ "code": "outside-group", "field": field, "id": id })
@@ -263,8 +275,11 @@ fn modification(modification: &Modification, reason: Value, state: Value, to_run
         notice,
         source,
         guided,
+        summary,
         commands,
+        removes,
         user_commands,
+        takes_effect,
         // What the engine alone needs: the reason and the state tell the result.
         default: _,
         default_when: _,
@@ -275,9 +290,14 @@ fn modification(modification: &Modification, reason: Value, state: Value, to_run
         ruled_out_unless: _,
         prefers: _,
         prefers_when: _,
+        needs_setup_mode: _,
+        needed_to_start: _,
         check: _,
         check_needs_root: _,
         check_reports_updates: _,
+        check_pending: _,
+        mok_request: _,
+        check_extensions_off: _,
     } = modification;
     json!({
         "id": id,
@@ -294,8 +314,11 @@ fn modification(modification: &Modification, reason: Value, state: Value, to_run
         "requires_any": requires_any,
         "requires_if_secure_boot": requires_if_secure_boot,
         "conflicts": conflicts,
+        "summary": summary,
         "commands": commands,
+        "removes": removes,
         "user_commands": user_commands,
+        "takes_effect": takes_effect,
         "reason": reason,
         "state": state,
         "to_run": to_run,
@@ -352,7 +375,9 @@ fn leftover(planned: &PlannedLeftover) -> Value {
         "explanation": explanation,
         "outcome": outcome,
         "reason": reason,
+        "summary": leftover.own_action().map(|action| &action.summary),
         "commands": leftover.own_action().map(|action| &action.commands),
+        "removes": leftover.own_action().map(|action| &action.removes),
         "to_run": planned.to_run(),
     })
 }
@@ -397,6 +422,12 @@ fn left_in_place_reason(reason: &LeftInPlaceReason, check: &str) -> Value {
 
 fn warning(warning: &Warning) -> Value {
     match warning {
+        Warning::SetupModeNeeded { key, dependents } => {
+            json!({ "code": "setup-mode-needed", "key": key, "dependents": dependents })
+        }
+        Warning::TurnSecureBootBackOn { key } => {
+            json!({ "code": "turn-secure-boot-back-on", "key": key })
+        }
         Warning::NvidiaTooOld => json!({ "code": "nvidia-too-old" }),
         Warning::NvidiaTwoSeries => json!({ "code": "nvidia-two-series" }),
         Warning::NvidiaFreeDriver => json!({ "code": "nvidia-free-driver" }),
@@ -474,6 +505,9 @@ fn excluded_reason(reason: &ExcludedReason) -> Value {
         }
         ExcludedReason::NotSelected => json!({ "code": "not-selected" }),
         ExcludedReason::NotRequired => json!({ "code": "not-required" }),
+        ExcludedReason::AwaitingSetupMode { key } => {
+            json!({ "code": "awaiting-setup-mode", "key": key })
+        }
         ExcludedReason::Refused => json!({ "code": "refused" }),
         ExcludedReason::OtherChoice { retained } => {
             json!({ "code": "other-choice", "retained": retained })

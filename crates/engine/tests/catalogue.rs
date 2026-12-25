@@ -8,7 +8,7 @@ fn catalogue(modifications: &[(&str, &str, &str)]) -> String {
     let mut source = String::from("format = 1\n");
     for (id, mode, fields) in modifications {
         source.push_str(&format!(
-            "[[modification]]\nid = \"{id}\"\nmode = \"{mode}\"\ntitle = \"\"\nwindows = \"\"\ncommands = \"\"\n{fields}\n"
+            "[[modification]]\nid = \"{id}\"\nmode = \"{mode}\"\ntitle = \"\"\nwindows = \"\"\nsummary = \"\"\ncommands = \"\"\n{fields}\n"
         ));
     }
     source
@@ -89,16 +89,26 @@ fn refuses_unknown_modes_desktops_and_detections() {
 
 #[test]
 fn refuses_missing_fields() {
-    let source = "format = 1\n[[modification]]\nid = \"some\"\nmode = \"auto\"\ntitle = \"\"\nwindows = \"\"\n";
+    let source = "format = 1\n[[modification]]\nid = \"some\"\nmode = \"auto\"\ntitle = \"\"\nwindows = \"\"\nsummary = \"\"\n";
     let field = "commands".into();
     assert_eq!(
         violations(source),
         [of("some", Rule::MissingField { field })]
     );
 
+    // What its commands do, in plain words.
+    let source = catalogue(&[("some", "auto", "")]).replace("summary = \"\"\n", "");
+    let field = "summary".into();
+    assert_eq!(
+        violations(&source),
+        [of("some", Rule::MissingField { field })]
+    );
+    let message = load_catalogue(&source).unwrap_err().to_string();
+    assert_eq!(message, "1 error\n- some: missing field `summary`");
+
     // Without an identifier, the modification is named by its place.
     let source = catalogue(&[("first", "auto", "")])
-        + "[[modification]]\nmode = \"auto\"\ntitle = \"\"\nwindows = \"\"\ncommands = \"\"\n";
+        + "[[modification]]\nmode = \"auto\"\ntitle = \"\"\nwindows = \"\"\nsummary = \"\"\ncommands = \"\"\n";
     let field = "id".into();
     assert_eq!(
         violations(&source),
@@ -448,7 +458,7 @@ fn bare(id: &str) -> String {
 /// This leftover after `steam` and `fast`, the only member of its group.
 fn in_group(fields: &str) -> String {
     let fast = "[[modification]]\nid = \"fast\"\nmode = \"auto\"\nchoice = \"nvidia\"\n\
-                title = \"\"\nwindows = \"\"\ncommands = \"\"\n";
+                title = \"\"\nwindows = \"\"\nsummary = \"\"\ncommands = \"\"\n";
     with_leftovers(&[]) + fast + &format!("[[leftover]]\n{fields}\n")
 }
 
@@ -464,7 +474,7 @@ fn a_leftover_has_only_one_way_to_end() {
     let ways = [
         (
             "commands",
-            "action = \"remove\"\ncommands = \"\"\nwhen_none = [\"gpu-intel\"]",
+            "action = \"remove\"\nsummary = \"\"\ncommands = \"\"\nwhen_none = [\"gpu-intel\"]",
         ),
         ("replaced_by", "replaced_by = \"fast\""),
         (
@@ -534,10 +544,12 @@ fn a_repository_kept_whole_comes_with_what_filters_it() {
 #[test]
 fn the_commands_of_a_leftover_come_with_what_they_do() {
     for (fields, missing) in [
-        ("commands = \"\"", &["action"][..]),
-        ("action = \"remove\"", &["commands"]),
-        // A condition of nothing.
-        ("when_none = []", &["action", "commands"]),
+        ("summary = \"\"\ncommands = \"\"", &["action"][..]),
+        ("action = \"remove\"\ncommands = \"\"", &["summary"]),
+        ("action = \"remove\"", &["summary", "commands"]),
+        // A sentence about nothing, then a condition of nothing.
+        ("summary = \"\"", &["action", "commands"]),
+        ("when_none = []", &["action", "summary", "commands"]),
     ] {
         let missing = missing.iter().map(|field| {
             let field = field.to_string();
@@ -560,7 +572,7 @@ fn refuses_an_unknown_action_or_detection_of_a_leftover() {
             "when_none",
         ),
     ] {
-        let source = lha(&format!("commands = \"\"\n{fields}"));
+        let source = lha(&format!("summary = \"\"\ncommands = \"\"\n{fields}"));
         let message = load_catalogue(&source).unwrap_err().to_string();
         let expected = format!("1 error\n- leftover lha: invalid `{field}`: unknown variant");
         assert!(message.starts_with(&expected), "{message}");
@@ -613,5 +625,101 @@ fn what_lifts_an_exclusion_ends_a_detection_of_it_and_only_comes_with_it() {
     assert_eq!(
         violations(&source(&unknown, &removal)),
         [of("signed", Rule::UnknownReference { field, id })]
+    );
+}
+
+#[test]
+fn reads_the_packages_that_the_commands_may_remove() {
+    let source = catalogue(&[
+        (
+            "codecs",
+            "auto",
+            "removes = [\"ffmpeg-free\", \"libx264-*\"]",
+        ),
+        ("fonts", "auto", ""),
+    ]) + "[[leftover]]\nid = \"old\"\ntitle = \"\"\nexplanation = \"\"\ncheck = \"\"\n\
+          action = \"remove\"\nsummary = \"\"\ncommands = \"\"\nremoves = [\"old-tool\"]\n";
+    let catalogue = load_catalogue(&source).unwrap();
+    assert_eq!(
+        catalogue.modifications[0].removes,
+        ["ffmpeg-free", "libx264-*"]
+    );
+    assert_eq!(catalogue.modifications[1].removes, [""; 0]);
+    let action = catalogue.leftovers[0].own_action().unwrap();
+    assert_eq!(action.removes, ["old-tool"]);
+}
+
+#[test]
+fn refuses_what_cannot_name_a_package_to_remove() {
+    // A pattern that could accept every package would switch the control off.
+    for name in [
+        "",
+        "*",
+        "-*",
+        "*-free",
+        "lib*-free",
+        "l*",
+        "two names",
+        "a?c",
+        "[ab]cd",
+        "vim\n",
+    ] {
+        let quoted = name.escape_default();
+        let source = catalogue(&[("some", "auto", &format!("removes = [\"{quoted}\"]"))]);
+        let refused = Rule::InvalidPackageName { name: name.into() };
+        assert_eq!(violations(&source), [of("some", refused)], "{name:?}");
+    }
+    let source = catalogue(&[("some", "auto", "removes = \"vim\"")]);
+    assert!(matches!(
+        &violations(&source)[..],
+        [(_, Rule::InvalidValue { field, .. })] if field == "removes"
+    ));
+}
+
+#[test]
+fn a_leftover_without_commands_removes_nothing() {
+    let source = catalogue(&[("some", "auto", "")])
+        + "[[leftover]]\nid = \"old\"\ntitle = \"\"\nexplanation = \"\"\ncheck = \"\"\n\
+           replaced_by = \"some\"\nremoves = [\"*\"]\n";
+    let found = violations(&source);
+    let place = Place::Leftover("old".into());
+    let name = "*".to_owned();
+    assert!(found.contains(&(place.clone(), Rule::InvalidPackageName { name })));
+    let fields = vec!["removes".to_owned(), "replaced_by".to_owned()];
+    assert!(found.contains(&(place, Rule::SeveralOutcomes { fields })));
+}
+
+#[test]
+fn an_effect_waits_for_a_restart_or_a_new_session() {
+    let loaded = |fields: &str| violations(&catalogue(&[("key", "auto", fields)]));
+    assert_eq!(loaded("takes_effect = \"new-session\""), []);
+    let pending = "check_pending = \"\"";
+    assert_eq!(
+        loaded(&format!("takes_effect = \"restart\"\n{pending}")),
+        []
+    );
+    for effect in ["", "takes_effect = \"new-session\"\n"] {
+        assert_eq!(
+            loaded(&format!("{effect}{pending}")),
+            [of("key", Rule::CheckPendingWithoutRestart)]
+        );
+    }
+    let needed = "needed_to_start = true";
+    assert_eq!(loaded(&format!("takes_effect = \"restart\"\n{needed}")), []);
+    assert_eq!(
+        loaded(needed),
+        [of("key", Rule::NeededToStartWithoutRestart)]
+    );
+    let off = "check_extensions_off = \"\"";
+    assert_eq!(loaded(&format!("user_commands = \"\"\n{off}")), []);
+    assert_eq!(
+        loaded(off),
+        [of("key", Rule::CheckExtensionsOffWithoutUserCommands)]
+    );
+    let source = catalogue(&[("key", "auto", "takes_effect = \"later\"")]);
+    assert_eq!(
+        load_catalogue(&source).unwrap_err().to_string(),
+        "1 error\n- key: invalid `takes_effect`: unknown variant `later`, expected `restart` or \
+         `new-session`"
     );
 }

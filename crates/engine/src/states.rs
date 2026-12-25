@@ -8,6 +8,8 @@ use std::sync::Mutex;
 use std::thread;
 use std::time::Duration;
 
+use serde::{Deserialize, Serialize};
+
 use crate::suitability::is_relevant;
 use crate::{Analysis, Catalogue, CommandOutput, Leftover, Machine, Modification};
 
@@ -38,7 +40,9 @@ pub enum State {
     },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Serialised with the same codes as in the JSON of the plan.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(tag = "code", rename_all = "kebab-case")]
 pub enum UndeterminedReason {
     /// The states of the machine were not checked.
     NotChecked,
@@ -86,6 +90,21 @@ impl State {
     pub fn to_run(&self) -> bool {
         *self != Self::Done
     }
+
+    /// Whether the machine has it, even in an older version. A check only
+    /// compares versions once it has found the modification: if it cannot, the
+    /// driver that is installed must stay the one retained.
+    pub fn is_applied(&self) -> bool {
+        matches!(
+            self,
+            Self::Done
+                | Self::UpdateAvailable
+                | Self::Undetermined {
+                    reason: UndeterminedReason::NetworkUnavailable
+                        | UndeterminedReason::UpdateUnknown
+                }
+        )
+    }
 }
 
 impl States {
@@ -94,6 +113,49 @@ impl States {
         state.unwrap_or(State::Undetermined {
             reason: UndeterminedReason::NotChecked,
         })
+    }
+}
+
+/// Runs a check script within this limit, with the rights that suit it.
+pub type RunCheck<'a> = dyn Fn(&str, Duration) -> io::Result<CommandOutput> + 'a;
+
+impl Modification {
+    /// Its state now, or `None` without a check. For the application, which can
+    /// also run the checks that need root.
+    pub fn verify(&self, run: &RunCheck) -> Option<State> {
+        let script = self.check.as_deref()?;
+        Some(interpret(run(script, LIMIT), self.check_reports_updates))
+    }
+
+    /// [`State::Done`] if what its commands asked for only waits for the restart,
+    /// [`State::ToDo`] if not. `None` if it never has to wait to be confirmed.
+    pub fn verify_pending(&self, run: &RunCheck) -> Option<State> {
+        let script = self.check_pending.as_deref()?;
+        Some(interpret(run(script, LIMIT), false))
+    }
+
+    /// Whether its commands need the code of the MOK screen. Without an answer,
+    /// they do: a useless code is better than a request that cannot be made.
+    pub fn needs_mok_code(&self, run: &RunCheck) -> bool {
+        let answer = |script: &String| interpret(run(script, LIMIT), false);
+        self.mok_request
+            .as_ref()
+            .map(answer)
+            .is_some_and(|state| state != State::ToDo)
+    }
+
+    /// Whether the user has turned off all the extensions of GNOME, this one
+    /// included. False without an answer: `verify` has said that it is applied.
+    pub fn extensions_are_off(&self, run: &RunCheck) -> bool {
+        let script = self.check_extensions_off.as_deref();
+        script.is_some_and(|script| interpret(run(script, LIMIT), false) == State::Done)
+    }
+}
+
+impl Leftover {
+    /// [`State::Done`] if it is on the machine now, [`State::ToDo`] if it is not.
+    pub fn verify(&self, run: &RunCheck) -> State {
+        interpret(run(&self.check, LIMIT), false)
     }
 }
 

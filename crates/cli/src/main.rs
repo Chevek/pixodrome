@@ -1,24 +1,125 @@
-use std::io::{self, BufWriter, ErrorKind, Write};
+use std::fs::File;
+use std::io::{self, BufWriter, ErrorKind, IsTerminal, Write};
 use std::process::ExitCode;
+use std::thread;
+use std::time::Duration;
 
-use pixodrome_cli::run;
+use pixodrome_application::session::{Pkexec, Systemd};
+use pixodrome_application::{Stop, UserSession};
+use pixodrome_cli::{Exit, Session, Terminal, run};
 use pixodrome_engine::System;
+use rustix::event::{PollFd, PollFlags, poll};
+use rustix::io::Errno;
+use rustix::termios::{LocalModes, OptionalActions, Termios, tcgetattr, tcgetwinsize, tcsetattr};
+use signal_hook::consts::SIGINT;
+use signal_hook::iterator::Signals;
+use signal_hook::low_level::emulate_default_handler;
 
 fn main() -> ExitCode {
     let arguments: Vec<_> = std::env::args_os()
         .skip(1)
         .map(|argument| argument.to_string_lossy().into_owned())
         .collect();
+    let stop = Stop::default();
+    let applies = arguments.first().is_some_and(|command| command == "apply");
+    if applies && let Err(error) = stop_on_interrupt(stop.clone()) {
+        eprintln!("pixodrome-cli: cannot listen to Ctrl+C: {error}");
+        return ExitCode::FAILURE;
+    }
+    if applies && io::stdout().is_terminal() {
+        stop_on_hangup(stop.clone());
+    }
+    let echo = applies.then(Echo::save).flatten();
     let mut output = BufWriter::new(io::stdout().lock());
-    let result = run(&arguments, &System, &mut output, &mut io::stderr())
-        .and_then(|exit| output.flush().map(|()| exit));
-    match result {
+    let session = Session {
+        terminal: terminal(),
+        input: &mut io::stdin().lock(),
+        helper: &Pkexec { stop },
+        executor: &UserSession,
+        restarter: &Systemd,
+    };
+    let result = run(&arguments, &System, session, &mut output, &mut io::stderr());
+    if let Some(echo) = echo {
+        echo.restore();
+    }
+    if applies {
+        // An output that nobody reads any more must not change what the exit code
+        // says of the application. An error comes before its start.
+        let _ = output.flush();
+        return ExitCode::from(result.unwrap_or(Exit::NothingApplied) as u8);
+    }
+    match result.and_then(|exit| output.flush().map(|()| exit)) {
         Ok(exit) => ExitCode::from(exit as u8),
         // The reader closed the pipe, as `head` does.
         Err(error) if error.kind() == ErrorKind::BrokenPipe => ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("pixodrome-cli: cannot write the plan: {error}");
+            eprintln!("pixodrome-cli: cannot write the output: {error}");
             ExitCode::FAILURE
         }
     }
+}
+
+/// Ctrl+C asks the application in progress to stop, and this command goes on to its
+/// report. Without one, it ends the command as usual. The other signals always end
+/// it, which also asks for the stop.
+fn stop_on_interrupt(stop: Stop) -> io::Result<()> {
+    let mut signals = Signals::new([SIGINT])?;
+    thread::spawn(move || {
+        for signal in signals.forever() {
+            if !stop.request() {
+                let _ = emulate_default_handler(signal);
+            }
+        }
+    });
+    Ok(())
+}
+
+/// A terminal that closes asks for the stop too. Its signal is not enough: under
+/// `su`, for example, it never comes, and this command goes on.
+fn stop_on_hangup(stop: Stop) {
+    thread::spawn(move || {
+        let output = io::stdout();
+        // Without any event to wait for, only the closing ends it.
+        while let Err(Errno::INTR) = poll(&mut [PollFd::new(&output, PollFlags::empty())], None) {}
+        // The helper may not be running yet.
+        while !stop.request() {
+            thread::sleep(Duration::from_millis(100));
+        }
+    });
+}
+
+/// Whether the terminal shows what is typed. `pkexec` turns this off to read the
+/// password, and leaves it so when Ctrl+C ends it.
+struct Echo {
+    terminal: File,
+    before: Termios,
+}
+
+impl Echo {
+    /// `None` without a terminal.
+    fn save() -> Option<Self> {
+        let terminal = File::open("/dev/tty").ok()?;
+        let before = tcgetattr(&terminal).ok()?;
+        Some(Self { terminal, before })
+    }
+
+    fn restore(&self) {
+        let shown = |state: &Termios| state.local_modes.contains(LocalModes::ECHO);
+        // Changing it for nothing would suspend a command in the background.
+        if shown(&self.before) && tcgetattr(&self.terminal).is_ok_and(|now| !shown(&now)) {
+            let _ = tcsetattr(&self.terminal, OptionalActions::Now, &self.before);
+        }
+    }
+}
+
+/// The one behind the standard output, if it is one.
+fn terminal() -> Option<Terminal> {
+    let output = io::stdout();
+    if !output.is_terminal() {
+        return None;
+    }
+    // Some terminals do not know their size, and give 0.
+    let columns = tcgetwinsize(output).map_or(0, |size| size.ws_col);
+    let columns = if columns == 0 { 80 } else { columns.into() };
+    Some(Terminal { columns })
 }

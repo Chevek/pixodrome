@@ -3,6 +3,7 @@
 use std::io::{self, Write};
 
 use crate::Failure;
+use crate::commands::{Display, Steps};
 
 use pixodrome_engine::{
     ActionKind, Analysis, Answer, ChoiceError, Desktop, Detection, Excluded, ExcludedReason,
@@ -10,11 +11,22 @@ use pixodrome_engine::{
     Retained, RetainedReason, SUPPORTED_FEDORA, State, UndeterminedReason, Warning,
 };
 
+/// What the user reads the plan for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Purpose {
+    /// Only to know.
+    Read,
+    /// To decide whether to apply it.
+    Apply,
+}
+
+/// Shows the commands only if it is told how to display them.
 pub fn write_plan(
     output: &mut dyn Write,
     analysis: &Analysis,
     plan: &Plan,
-    commands: bool,
+    purpose: Purpose,
+    commands: Option<&Display>,
 ) -> io::Result<()> {
     writeln!(
         output,
@@ -24,7 +36,12 @@ pub fn write_plan(
     )?;
     writeln!(
         output,
-        "This only shows what would be done: nothing is changed on the system."
+        "{}",
+        match purpose {
+            Purpose::Read =>
+                "This only shows what would be done: nothing is changed on the system.",
+            Purpose::Apply => "Nothing is changed on the system before you confirm.",
+        }
     )?;
 
     writeln!(output, "\nDetected on this machine:")?;
@@ -54,6 +71,8 @@ pub fn write_plan(
 
     writeln!(output, "\nWould not be applied ({}):", plan.excluded.len())?;
     for excluded in &plan.excluded {
+        // The commands to read before confirming are those that would run.
+        let commands = commands.filter(|_| purpose == Purpose::Read);
         Entry::excluded(excluded, commands).write(output)?;
     }
 
@@ -62,10 +81,11 @@ pub fn write_plan(
         writeln!(output, "\nLeftovers, found or undetermined ({count}):")?;
     }
     for planned in &plan.leftovers {
+        let commands = commands.filter(|_| purpose == Purpose::Read || planned.to_run());
         write_leftover(output, planned, commands)?;
     }
 
-    if !commands {
+    if commands.is_none() {
         writeln!(output, "\nAdd --commands to see the exact commands.")?;
     }
     Ok(())
@@ -80,23 +100,23 @@ struct Entry<'a> {
     also: Vec<String>,
     /// Absent if it was not checked.
     state: Option<&'a State>,
-    /// Whether to show the commands.
-    commands: bool,
+    /// How to show the commands, if they are to show.
+    commands: Option<&'a Display>,
 }
 
 impl<'a> Entry<'a> {
-    fn retained(bullet: String, retained: &'a Retained, commands: bool) -> Self {
+    fn retained(bullet: String, retained: &'a Retained, commands: Option<&'a Display>) -> Self {
         Self {
             bullet,
             modification: retained.modification,
             why: format!("Why: {}", retained_reason(&retained.reason)),
             also: Vec::new(),
             state: Some(&retained.state),
-            commands: commands && retained.to_run(),
+            commands: commands.filter(|_| retained.to_run()),
         }
     }
 
-    fn excluded(excluded: &'a Excluded, commands: bool) -> Self {
+    fn excluded(excluded: &'a Excluded, commands: Option<&'a Display>) -> Self {
         let state = excluded.state.as_ref();
         Self {
             bullet: "- ".into(),
@@ -104,7 +124,7 @@ impl<'a> Entry<'a> {
             why: format!("Why not: {}", excluded_reason(&excluded.reason)),
             also: excluded.other_reasons.iter().map(excluded_reason).collect(),
             state,
-            commands: commands && state.is_none_or(State::to_run),
+            commands: commands.filter(|_| state.is_none_or(State::to_run)),
         }
     }
 
@@ -134,7 +154,10 @@ impl<'a> Entry<'a> {
         }
         if !modification.requires_if_secure_boot.is_empty() {
             let candidates = modification.requires_if_secure_boot.join(", ");
-            writeln!(output, "   With Secure Boot, after one of: {candidates}")?;
+            writeln!(
+                output,
+                "   With Secure Boot or in Setup Mode, after one of: {candidates}"
+            )?;
         }
         if let Some(notice) = &modification.notice {
             writeln!(output, "   Warning: {notice}")?;
@@ -145,11 +168,8 @@ impl<'a> Entry<'a> {
                 "   Guided step: this one will need an action from you"
             )?;
         }
-        if self.commands {
-            write_commands(output, "as root", &modification.commands)?;
-            if let Some(user_commands) = &modification.user_commands {
-                write_commands(output, "in your session", user_commands)?;
-            }
+        if let Some(display) = self.commands {
+            Steps::from(modification).write(output, display)?;
         }
         Ok(())
     }
@@ -158,7 +178,7 @@ impl<'a> Entry<'a> {
 fn write_leftover(
     output: &mut dyn Write,
     planned: &PlannedLeftover,
-    commands: bool,
+    commands: Option<&Display>,
 ) -> io::Result<()> {
     let PlannedLeftover { leftover, outcome } = planned;
     let (outcome, why) = match outcome {
@@ -209,16 +229,8 @@ fn write_leftover(
     writeln!(output, "   {}", leftover.explanation)?;
     writeln!(output, "   Outcome: {outcome}")?;
     writeln!(output, "   Why: {why}")?;
-    if let Some(action) = leftover.own_action().filter(|_| commands) {
-        write_commands(output, "as root", &action.commands)?;
-    }
-    Ok(())
-}
-
-fn write_commands(output: &mut dyn Write, place: &str, commands: &str) -> io::Result<()> {
-    writeln!(output, "   Commands run {place}:")?;
-    for line in commands.lines() {
-        writeln!(output, "       {line}")?;
+    if let (Some(action), Some(display)) = (leftover.own_action(), commands) {
+        Steps::from(action).write(output, display)?;
     }
     Ok(())
 }
@@ -309,9 +321,35 @@ fn quoted_or(found: &Option<String>, unknown: &str) -> String {
     }
 }
 
-fn warning(warning: &Warning) -> String {
+pub fn warning(warning: &Warning) -> String {
     const NO_UNDO: &str = "Pixodrome cannot undo a modification yet: it stays on the system";
     match warning {
+        Warning::SetupModeNeeded { key, dependents } => {
+            let with = match dependents.as_slice() {
+                [] => String::new(),
+                dependents => format!(", with what needs it: {}", dependents.join(", ")),
+            };
+            format!(
+                "{key} is set aside{with}. Its key can only be enrolled while the firmware is in \
+                 Setup Mode. Apply the rest of the plan first. Then have your BitLocker and LUKS \
+                 recovery keys at hand, restart into the firmware settings (systemctl reboot \
+                 --firmware-setup), and in the Secure Boot section choose Setup Mode, or erase \
+                 the Secure Boot keys. Back in Fedora, run Pixodrome again. Pixodrome never turns \
+                 Secure Boot off itself"
+            )
+        }
+        Warning::TurnSecureBootBackOn { key: Some(_) } => {
+            "the firmware is in Setup Mode, so Secure Boot is off. Once this plan is applied, turn \
+             Secure Boot back on in the firmware settings (systemctl reboot --firmware-setup). \
+             Do not restore the factory keys there: that would erase your personal key"
+                .into()
+        }
+        Warning::TurnSecureBootBackOn { key: None } => {
+            "the firmware is in Setup Mode, so Secure Boot is off, and this plan enrols no \
+             personal key. To turn Secure Boot back on, first restore the factory keys in the \
+             firmware settings (systemctl reboot --firmware-setup)"
+                .into()
+        }
         Warning::NvidiaTooOld => {
             "the NVIDIA graphics card of this machine is too old for every driver that \
              Pixodrome can install. It keeps its present driver"
@@ -424,9 +462,13 @@ fn excluded_reason(reason: &ExcludedReason) -> String {
         }
         ExcludedReason::NotSelected => "optional, not selected at first".into(),
         ExcludedReason::NotRequired => "nothing in this plan needs it".into(),
+        ExcludedReason::AwaitingSetupMode { key } => format!(
+            "set aside: {key} can only be enrolled while the firmware is in Setup Mode, see the \
+             warning above"
+        ),
         ExcludedReason::Refused => "you refused it".into(),
         ExcludedReason::OtherChoice { retained } => {
-            format!("only one of its group can be retained, and {retained} is")
+            format!("only one of its group is possible, and this plan takes {retained}")
         }
         ExcludedReason::NoSubstitute { preselected } => format!(
             "it could replace {preselected}, which your refusal leaves out, but only if you add it"
@@ -442,7 +484,10 @@ fn excluded_reason(reason: &ExcludedReason) -> String {
              from it to this one yet"
         ),
         ExcludedReason::Incompatible { with } => {
-            format!("incompatible with {}, retained above", with.join(", "))
+            format!(
+                "incompatible with {}, which this plan takes first",
+                with.join(", ")
+            )
         }
         ExcludedReason::LeftoverIncompatible { leftovers } => format!(
             "incompatible with these leftovers, found or undetermined: {}",
@@ -505,7 +550,7 @@ fn state_text(state: &State) -> String {
     }
 }
 
-fn undetermined_reason(reason: &UndeterminedReason) -> String {
+pub fn undetermined_reason(reason: &UndeterminedReason) -> String {
     match reason {
         UndeterminedReason::NotChecked => "it was not checked".into(),
         UndeterminedReason::NeedsRoot => "only root can check it".into(),
@@ -534,7 +579,7 @@ fn mode(mode: Mode) -> &'static str {
     }
 }
 
-fn desktop(desktop: Desktop) -> &'static str {
+pub fn desktop(desktop: Desktop) -> &'static str {
     match desktop {
         Desktop::Gnome => "GNOME",
         Desktop::Kde => "KDE Plasma",
@@ -549,7 +594,7 @@ fn answer(answer: Answer) -> &'static str {
     }
 }
 
-fn detection_names(detections: &[Detection]) -> String {
+pub fn detection_names(detections: &[Detection]) -> String {
     let names: Vec<_> = detections.iter().copied().map(detection).collect();
     names.join(", ")
 }
@@ -567,10 +612,11 @@ fn detection(detection: Detection) -> &'static str {
         Detection::CpuV2Only => "x86-64-v2 processor without v3",
         Detection::Uefi => "UEFI firmware",
         Detection::SecureBoot => "Secure Boot",
+        Detection::SetupMode => "firmware in Setup Mode",
         Detection::Tpm2 => "TPM 2.0",
         Detection::Iommu => "IOMMU",
         Detection::Btrfs => "Btrfs root file system",
         Detection::UnknownMok => "unknown MOK key",
-        Detection::NvidiaWithSecureBoot => "NVIDIA graphics card with Secure Boot",
+        Detection::NvidiaWithSecureBoot => "NVIDIA graphics card with Secure Boot or Setup Mode",
     }
 }
