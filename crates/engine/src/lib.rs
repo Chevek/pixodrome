@@ -40,8 +40,8 @@ pub use detections::{Answer, Brand, Detection};
 pub use expected_restart::{EXPECTED_RESTART, ExpectedRestart, MokRequest, MokScreen};
 pub use machine::{CommandOutput, Machine, System};
 pub use plan::{
-    ChoiceError, Choices, Excluded, ExcludedReason, LeftInPlaceReason, LeftoverOutcome, Plan,
-    PlannedLeftover, Retained, RetainedReason, Warning, compute_plan,
+    ChoiceError, Choices, Excluded, ExcludedReason, LeftInPlaceReason, LeftoverOutcome, NotReady,
+    NotReadyReason, Plan, PlannedLeftover, Retained, RetainedReason, Warning, compute_plan,
 };
 pub use review::{Objection, objections};
 pub use states::{RunCheck, State, UndeterminedReason};

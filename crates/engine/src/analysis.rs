@@ -80,6 +80,11 @@ impl Analysis {
     pub(crate) fn presence(&self, leftover: &Leftover) -> Presence {
         self.states.get(&leftover.id).into()
     }
+
+    /// Whether Secure Boot would refuse it, because of the key that signed it.
+    pub(crate) fn is_signed_by_another_key(&self, modification: &Modification) -> bool {
+        self.states.is_signed_by_another_key(&modification.id)
+    }
 }
 
 /// Why the machine is not supported: no plan can be computed for it.

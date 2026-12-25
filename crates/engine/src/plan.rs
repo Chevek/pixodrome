@@ -1,3 +1,5 @@
+use serde::Serialize;
+
 use crate::resolution::{Awaiting, Resolution, Selection, Takeover, is_preferred, is_preselected};
 use crate::states::Presence;
 use crate::suitability::is_relevant;
@@ -101,11 +103,14 @@ pub enum Warning {
     /// This personal key is enrolled and the computer has restarted, but Secure
     /// Boot is off: to be turned back on in the settings of the firmware. This is
     /// an information, which prevents nothing.
-    SecureBootStillOff {
-        key: String,
-        /// Those that the next start needs and that Secure Boot would refuse, such
-        /// as a kernel to sign: it is to stay off until they are done.
-        not_ready: Vec<String>,
+    SecureBootStillOff { key: String },
+    /// Secure Boot would refuse to start these, which this plan leaves so. Always
+    /// just before what to do about Secure Boot, which has to wait.
+    NotReadyForSecureBoot {
+        modifications: Vec<NotReady>,
+        /// Secure Boot is on, or may turn itself back on: not to restart yet. If not,
+        /// it stays off until the user turns it on.
+        at_next_start: bool,
     },
     /// No driver of the catalogue suits an NVIDIA card of this machine.
     NvidiaTooOld,
@@ -140,6 +145,26 @@ pub enum Warning {
     },
     /// The user refused it, but it is applied. It stays on the system too.
     AppliedRefused { id: String },
+}
+
+/// What is on the machine, or will be once the plan is applied, is needed to start it,
+/// and would be refused by Secure Boot.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct NotReady {
+    pub id: String,
+    pub reason: NotReadyReason,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum NotReadyReason {
+    /// It signs what is installed, and is not done.
+    ToDo,
+    /// It is applied, but cannot be used with Secure Boot.
+    Incompatible,
+    /// This driver was built here before the personal key: the firmware has no key that
+    /// signs it.
+    OtherKey,
 }
 
 #[derive(Debug)]

@@ -6,10 +6,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io::ErrorKind;
 
 use fake_machine::{FakeMachine, unknown_mok};
+use pixodrome_engine::NotReadyReason::{Incompatible, OtherKey, ToDo};
 use pixodrome_engine::{
     ActionKind, Analysis, Answer, Catalogue, ChoiceError, Choices, Detection, ExcludedReason,
-    LeftInPlaceReason, LeftoverOutcome, Machine, Plan, RetainedReason, State, UndeterminedReason,
-    Warning, analyse, compute_plan, load_catalogue, objections,
+    LeftInPlaceReason, LeftoverOutcome, Machine, NotReady, NotReadyReason, Plan, RetainedReason,
+    State, UndeterminedReason, Warning, analyse, compute_plan, load_catalogue, objections,
 };
 
 const V2_FLAGS: &str = "cx16 lahf_lm pni popcnt sse4_1 sse4_2 ssse3";
@@ -483,15 +484,72 @@ fn a_new_personal_key_signs_the_kernels_again() {
     assert_eq!(to_run(signed().command(&key, 0, "")), [""; 0]);
 }
 
+fn not_ready(id: &str, reason: NotReadyReason, at_next_start: bool) -> Warning {
+    let id = id.into();
+    Warning::NotReadyForSecureBoot {
+        modifications: vec![NotReady { id, reason }],
+        at_next_start,
+    }
+}
+
+/// The firmware may turn Secure Boot back on once the key is enrolled, and is not asked.
+#[test]
+fn tells_before_the_enrolment_what_secure_boot_would_refuse() {
+    let catalogue = catalogue();
+    let signing = "kernel-cachyos-signing";
+    let told = |machine: FakeMachine, refused: &[&str]| {
+        let plan = plan_with(&catalogue, &machine, &[], refused);
+        let is_told = |w: &Warning| matches!(w, Warning::NotReadyForSecureBoot { .. });
+        plan.warnings.into_iter().find(is_told)
+    };
+    let amd = || machine(RADEON_RX_7900, V3_FLAGS, false);
+    let setup_mode = || amd().setup_mode(None);
+    assert_eq!(told(setup_mode(), &[]), None);
+    // The kernel comes with this plan, or is already there.
+    let to_sign = Some(not_ready(signing, ToDo, true));
+    assert_eq!(told(setup_mode(), &[signing]), to_sign);
+    let lto = |m: FakeMachine| m.command("rpm -q kernel-cachyos-lto", 0, "");
+    assert_eq!(told(lto(setup_mode()), &[signing]), to_sign);
+    let kernels = ["kernel-cachyos-lto", "kernel-cachyos-lts", signing];
+    assert_eq!(told(setup_mode(), &kernels), None);
+
+    let gcc = |m: FakeMachine| m.command("rpm -q kernel-cachyos", 0, "");
+    let nvidia = || gcc(machine(RTX_5090, V3_FLAGS, false));
+    let refused = Some(not_ready("kernel-cachyos-gcc", Incompatible, true));
+    assert_eq!(told(nvidia().setup_mode(None), &[]), refused);
+
+    // Built by akmods with the key of another day, which the firmware will not trust.
+    let driver = |answer| {
+        machine(RTX_5090, V3_FLAGS, false)
+            .setup_mode(None)
+            .command("rpm -q akmod-nvidia nvidia-driver", 0, "")
+            .command(
+                "/usr/libexec/pixodrome/pixodrome-driver-key check",
+                answer,
+                "",
+            )
+    };
+    let other_key = Some(not_ready("nvidia-driver", OtherKey, true));
+    assert_eq!(told(driver(1), &[]), other_key);
+    assert_eq!(told(driver(0), &[]), None);
+    // Without an answer, nothing is claimed.
+    assert_eq!(told(driver(126), &[]), None);
+
+    // Secure Boot is on, and the next start would be the first with this kernel.
+    let on = machine(RADEON_RX_7900, V3_FLAGS, true).personal_key();
+    let on = lto(on.command(PERSONAL_KEY_CHECK, 0, ""));
+    assert_eq!(told(on, &[signing]), to_sign);
+    // Without a personal key, nothing leads to Secure Boot.
+    assert_eq!(told(lto(amd()), &[signing]), None);
+    assert_eq!(told(nvidia(), &[]), None);
+}
+
 /// After the restart, on a firmware that does not turn Secure Boot back on.
 #[test]
 fn an_enrolled_personal_key_without_secure_boot_is_an_information() {
     let catalogue = catalogue();
     let key = "secure-boot-key";
-    let still_off = |not_ready: &[&str]| Warning::SecureBootStillOff {
-        key: key.into(),
-        not_ready: not_ready.iter().map(|id| id.to_string()).collect(),
-    };
+    let still_off = || Warning::SecureBootStillOff { key: key.into() };
     let enrolled = |card, secure_boot| {
         machine(card, V3_FLAGS, secure_boot)
             .personal_key()
@@ -503,19 +561,23 @@ fn an_enrolled_personal_key_without_secure_boot_is_an_information() {
 
     let ready = amd().command(&check, 0, "");
     let plan = plan_with(&catalogue, &ready, &[], &[]);
-    assert_eq!(plan.warnings, [still_off(&[])]);
+    assert_eq!(plan.warnings, [still_off()]);
 
     // The kernel is still to sign: the plan does it, unless the user refuses.
     let plan = plan_with(&catalogue, &amd(), &[], &[]);
-    assert_eq!(plan.warnings, [still_off(&[signing])]);
+    assert_eq!(plan.warnings, [still_off()]);
     assert!(plan.ids_to_run().contains(&signing));
     let plan = plan_with(&catalogue, &amd(), &[], &[signing]);
-    assert_eq!(plan.warnings, [still_off(&[signing])]);
+    assert_eq!(
+        plan.warnings,
+        [not_ready(signing, ToDo, false), still_off()]
+    );
 
     // This one cannot be used with Secure Boot.
     let nvidia = enrolled(RTX_5090, false).command("rpm -q kernel-cachyos", 0, "");
     let plan = plan_with(&catalogue, &nvidia, &[], &["nvidia-driver"]);
-    assert!(plan.warnings.contains(&still_off(&["kernel-cachyos-gcc"])));
+    let refused = not_ready("kernel-cachyos-gcc", Incompatible, false);
+    assert!(plan.warnings.contains(&refused));
 
     // Before the restart, only that is expected.
     let expected = r#"{"modifications":["secure-boot-key"]}"#;
@@ -907,7 +969,7 @@ fn performance_keeps_the_personal_key_already_in_the_firmware() {
         let with_key = || {
             machine(card, V3_FLAGS, true)
                 .secure_boot(true, Some(&list))
-                .command("/usr/libexec/pixodrome/pixodrome-personal-key", 0, "")
+                .command(PERSONAL_KEY_CHECK, 0, "")
         };
         // While switching from RPM Fusion, then once it is done.
         let before = with_rpm_fusion(&catalogue, with_key());
@@ -1349,6 +1411,8 @@ fn no_command_escapes_the_control_of_the_transactions() {
         include_str!("../../../system/pixodrome-mok"),
         include_str!("../../../system/96-pixodrome-sign.install"),
         include_str!("../../../system/97-pixodrome-eac.install"),
+        include_str!("../../../system/pixodrome-personal-key"),
+        include_str!("../../../system/pixodrome-driver-key"),
     ];
     for (id, commands) in commands.chain(scripts.map(|script| ("a script", script))) {
         for escape in [
@@ -1822,6 +1886,9 @@ fn simulate(random: &mut Random, catalogue: &[Entry], leftovers: &[Entry]) -> Si
     let mut outdated = BTreeSet::new();
     let mostly_done = random.one_in(4);
     for entry in catalogue {
+        if let Some(check) = entry.text("check_signer") {
+            machine = machine.command(check.trim(), 0, "");
+        }
         let Some(check) = entry.text("check") else {
             continue;
         };
@@ -1850,7 +1917,9 @@ fn simulate(random: &mut Random, catalogue: &[Entry], leftovers: &[Entry]) -> Si
             let signed = catalogue
                 .iter()
                 .filter(|e| e.list("requires").contains(&&*key.id));
-            signed.for_each(|entry| drop(done.remove(&entry.id)));
+            signed.for_each(|entry| {
+                done.remove(&entry.id);
+            });
         }
     }
     let mut shown_leftovers = Vec::new();

@@ -23,11 +23,11 @@ pub struct NextSteps<'a> {
     /// What to say about the settings of the firmware: [`Warning::SetupModeNeeded`],
     /// [`Warning::TurnSecureBootBackOn`], [`Warning::SecureBootStillOff`], or
     /// [`Warning::CheckSecureBootAfterRestart`], where nothing is to be done yet. To
-    /// turn Secure Boot back on, only once nothing is unfinished nor in `not_ready`.
+    /// turn Secure Boot back on, only once nothing is unfinished and without `not_ready`.
     pub firmware: Option<&'a Warning>,
-    /// What Secure Boot would still refuse, with [`Warning::SecureBootStillOff`]: it
-    /// does not prevent a restart, but Secure Boot is to stay off.
-    pub not_ready: Vec<&'a str>,
+    /// [`Warning::NotReadyForSecureBoot`], if something is not: what Secure Boot would
+    /// refuse, and whether that prevents any restart or only turning it back on.
+    pub not_ready: Option<&'a Warning>,
     /// The restarts to propose, never to do without an answer. Empty if there is
     /// no reason to restart, or if it is not safe yet.
     pub restarts: Vec<Restart>,
@@ -85,25 +85,25 @@ impl<'a> NextSteps<'a> {
                     | Warning::SecureBootStillOff { .. }
             )
         });
-        let mut not_ready = Vec::new();
-        if let Some(Warning::SecureBootStillOff { not_ready: ids, .. }) = firmware {
-            let succeeded = |id: &str| {
-                let mut steps = report.steps.iter();
-                steps.any(|step| step.id == id && waits(&step.outcome).is_some())
-            };
-            let ids = ids.iter().map(String::as_str);
-            not_ready.extend(ids.filter(|id| !succeeded(id)));
-        }
-        let opens_firmware = match firmware {
-            None | Some(Warning::CheckSecureBootAfterRestart { .. }) => false,
-            Some(_) => not_ready.is_empty(),
-        };
+        let mut warnings = plan.warnings.iter();
+        let not_ready = warnings.find(|w| matches!(w, Warning::NotReadyForSecureBoot { .. }));
+        let opens_firmware = !matches!(
+            firmware,
+            None | Some(Warning::CheckSecureBootAfterRestart { .. })
+        );
+        let refused_at_next_start = matches!(
+            not_ready,
+            Some(Warning::NotReadyForSecureBoot {
+                at_next_start: true,
+                ..
+            })
+        );
         let mut restarts = Vec::new();
         if unfinished.is_empty() && report.driver_build.is_none() {
-            if !after_restart.is_empty() {
+            if !after_restart.is_empty() && !refused_at_next_start {
                 restarts.push(Restart::Normal);
             }
-            if opens_firmware {
+            if opens_firmware && not_ready.is_none() {
                 restarts.push(Restart::FirmwareSettings);
             }
         }

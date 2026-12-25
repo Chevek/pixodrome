@@ -1322,9 +1322,8 @@ fn turns_secure_boot_back_on_with_the_names_of_a_known_brand() {
     }
 }
 
-#[test]
-fn secure_boot_stays_off_until_the_kernel_is_signed() {
-    let signature = r#"
+/// What the personal key signs.
+const SIGNATURE: &str = r#"
 [[modification]]
 id = "signature"
 mode = "auto"
@@ -1338,8 +1337,85 @@ takes_effect = "restart"
 needed_to_start = true
 commands = "sign kernel"
 "#;
+
+/// A kernel that Secure Boot refuses, whatever signs it.
+const OTHER_KERNEL: &str = r#"
+[[modification]]
+id = "other-kernel"
+mode = "optional"
+default = true
+when_none = ["secure-boot", "setup-mode", "personal-key"]
+conflicts = ["driver"]
+title = "Other Kernel"
+windows = "None"
+summary = "Installs another kernel."
+check = "check other-kernel"
+takes_effect = "restart"
+needed_to_start = true
+commands = "install other-kernel"
+
+[[modification]]
+id = "driver"
+mode = "optional"
+default = false
+conflicts = ["other-kernel"]
+title = "Driver"
+windows = "None"
+summary = "Installs a driver."
+commands = "install driver"
+"#;
+
+/// The restart that ends the enrolment may turn Secure Boot back on by itself.
+#[test]
+fn does_not_restart_into_a_secure_boot_that_would_refuse_a_kernel() {
+    let computer = |other_kernel: i32| {
+        let catalogue = format!("{PERSONAL_KEY}{SIGNATURE}{OTHER_KERNEL}");
+        let mut computer = with_firmware_and(&catalogue, |m| m.setup_mode(None), 0);
+        computer.machine = std::mem::take(&mut computer.machine)
+            .command("check signature", 1, "")
+            .command("check other-kernel", other_kernel, "");
+        let signed = Execution::succeeds().changing("check signature", 0);
+        computer.when_run("sign kernel", signed)
+    };
+    let not_yet = "Do not restart yet: ";
+
+    let ready = computer(1);
+    let (_, output, _) = apply(&ready, &["--yes"], "y\n");
+    assert!(!output.contains(not_yet), "{output}");
+    assert_eq!(ready.restarts(), [Restart::Normal]);
+
+    let sign = "signature is still to do, and this plan leaves it out";
+    let remove = "other-kernel is installed, and cannot start with Secure Boot";
+    for (options, other_kernel, why) in [
+        (&["--yes", "--refuse", "signature"][..], 1, sign),
+        (&["--yes"], 0, remove),
+    ] {
+        let computer = computer(other_kernel);
+        // The same once the key is enrolled, when only the restart is left.
+        for _ in 0..2 {
+            let (exit, output, _) = apply(&computer, options, "y\n");
+            assert_eq!(exit, Exit::Success);
+            // In the plan, then at the end.
+            assert_eq!(output.matches(not_yet).count(), 2, "{output}");
+            assert_eq!(output.matches(why).count(), 2, "{output}");
+            assert!(!output.contains("Restart now"), "{output}");
+            assert_eq!(computer.restarts(), []);
+        }
+    }
+
+    // Repaired: the restart is proposed again.
+    let computer = computer(0);
+    apply(&computer, &["--yes"], "");
+    computer.machine.change_command("check other-kernel", 1, "");
+    let (_, output, _) = apply(&computer, &["--yes"], "y\n");
+    assert!(!output.contains(not_yet), "{output}");
+    assert_eq!(computer.restarts(), [Restart::Normal]);
+}
+
+#[test]
+fn secure_boot_stays_off_until_the_kernel_is_signed() {
     let unsigned = |result: Execution| {
-        let catalogue = format!("{PERSONAL_KEY}{signature}");
+        let catalogue = format!("{PERSONAL_KEY}{SIGNATURE}");
         let firmware = |m: FakeMachine| m.secure_boot(false, None).personal_key();
         let mut computer = with_firmware_and(&catalogue, firmware, 0);
         computer.machine = std::mem::take(&mut computer.machine)
@@ -1348,27 +1424,28 @@ commands = "sign kernel"
         computer.when_run("sign kernel", result)
     };
     let signed = || Execution::succeeds().changing("check signature", 0);
-    let not_yet = "Do not turn it back on yet: it would refuse to start what is not ready for it, \
-                   signature.";
+    let not_yet = "Do not turn Secure Boot back on yet: ";
     let steps = "To turn Secure Boot back on: ";
 
     let computer = unsigned(signed());
     let (_, output, _) = apply(&computer, &["--yes"], "f\n");
-    assert!(output.contains(not_yet), "{output}");
+    // The plan signs it.
+    assert!(!output.contains(not_yet), "{output}");
     assert!(report(&output).contains(steps), "{output}");
     assert_eq!(computer.restarts(), [Restart::FirmwareSettings]);
 
     let computer = unsigned(Execution::fails(1));
     let (_, output, _) = apply(&computer, &["--yes"], "y\n");
-    assert!(report(&output).contains("Do not turn it back on yet"));
+    assert!(report(&output).contains("Better not restart yet: signature did not succeed"));
     assert!(!report(&output).contains(steps), "{output}");
     assert_eq!(computer.restarts(), []);
 
     let refused = || unsigned(signed());
     let (output, _) = styled(refused, &["--yes", "--refuse", "signature"], "y\n");
     let (_, end) = output.split_once("Nothing to apply.").unwrap();
-    let still_off = format!("\n\u{1b}[33mSecure Boot is still off\u{1b}[0m. {not_yet}\n");
-    assert!(end.contains(&still_off), "{output}");
+    let label =
+        "\n\u{1b}[33mDo not turn Secure Boot back on yet\u{1b}[0m: it would refuse to start";
+    assert!(end.contains(label), "{output}");
     assert!(!end.contains(steps), "{output}");
     assert!(!end.contains("Restart now"), "{output}");
 }

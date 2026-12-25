@@ -14,7 +14,7 @@ use pixodrome_engine::{Brand, Desktop, Machine, Objection, Plan, TakesEffect, Wa
 
 use crate::firmware::{write_secure_boot_steps, write_setup_mode_steps};
 use crate::style::{Style, Styles};
-use crate::text::{desktop, detection_names, not_ready_yet, not_yet, undetermined_reason, warning};
+use crate::text::{desktop, detection_names, not_yet, undetermined_reason, warning};
 use crate::{Exit, Session};
 
 /// What the user is about to apply, and where.
@@ -367,14 +367,14 @@ fn finish(
         );
         has_steps && steps.restarts.contains(&Restart::FirmwareSettings)
     });
-    if let (Some(firmware), None) = (steps.firmware, guided) {
-        let too_early = !matches!(firmware, Warning::SetupModeNeeded { .. })
-            && (!steps.unfinished.is_empty() || report.driver_build.is_some());
-        if !too_early && !steps.not_ready.is_empty() {
-            let not_ready = not_ready_yet(&steps.not_ready.join(", "));
-            let still_off = styles.paint(Style::Warning, "Secure Boot is still off");
-            writeln!(output, "\n{still_off}. {not_ready}.")?;
-        } else if let (Warning::CheckSecureBootAfterRestart { .. }, false) = (firmware, too_early) {
+    let is_unsafe = !steps.unfinished.is_empty() || report.driver_build.is_some();
+    if let (Some(not_ready), false) = (steps.not_ready, is_unsafe) {
+        let not_ready = format!("{}.", warning(not_ready));
+        let not_ready = styles.paint_label(Style::Warning, &not_ready);
+        writeln!(output, "\n{not_ready}")?;
+    } else if let (Some(firmware), None) = (steps.firmware, guided) {
+        let too_early = is_unsafe && !matches!(firmware, Warning::SetupModeNeeded { .. });
+        if let (Warning::CheckSecureBootAfterRestart { .. }, false) = (firmware, too_early) {
             // Without this restart, the key is not enrolled: nothing to check.
             if steps.restarts.contains(&Restart::Normal) {
                 writeln!(

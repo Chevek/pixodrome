@@ -8,8 +8,9 @@ use crate::style::{Style, Styles};
 
 use pixodrome_engine::{
     ActionKind, Analysis, Answer, ChoiceError, Desktop, Detection, Excluded, ExcludedReason,
-    LeftInPlaceReason, LeftoverOutcome, Mode, Modification, Plan, PlannedLeftover, Refusal,
-    Retained, RetainedReason, SUPPORTED_FEDORA, State, UndeterminedReason, Warning,
+    LeftInPlaceReason, LeftoverOutcome, Mode, Modification, NotReady, NotReadyReason, Plan,
+    PlannedLeftover, Refusal, Retained, RetainedReason, SUPPORTED_FEDORA, State,
+    UndeterminedReason, Warning,
 };
 
 /// What the user reads the plan for.
@@ -354,23 +355,48 @@ fn quoted_or(found: &Option<String>, unknown: &str) -> String {
 pub fn not_yet(unfinished: &str) -> String {
     format!(
         "Better not restart yet: {unfinished} did not succeed, and the next start may depend on \
-         it. Run pixodrome-cli apply again first, with the same options"
+         it. Run pixodrome-cli apply again first, without refusing it. If it fails each time, only \
+         restart if you can choose the kernel of Fedora in the startup menu"
     )
 }
 
-/// Why Secure Boot is to stay off for now.
-pub fn not_ready_yet(not_ready: &str) -> String {
-    format!(
-        "Do not turn it back on yet: it would refuse to start what is not ready for it, \
-         {not_ready}"
-    )
+/// What Secure Boot would refuse to start, and what to do about it.
+fn not_ready(modifications: &[NotReady], at_next_start: bool) -> String {
+    let mut text = String::from(if at_next_start {
+        "Do not restart yet: Secure Boot is on, or may turn itself back on at the next start, and \
+         would refuse what is not ready for it"
+    } else {
+        "Do not turn Secure Boot back on yet: it would refuse to start what is not ready for it"
+    });
+    for NotReady { id, reason } in modifications {
+        text.push_str(&match reason {
+            NotReadyReason::ToDo => format!(
+                ". {id} is still to do, and this plan leaves it out: apply it too, without \
+                 refusing it nor what it needs"
+            ),
+            NotReadyReason::Incompatible => format!(
+                ". {id} is installed, and cannot start with Secure Boot: remove this kernel with \
+                 DNF (dnf list --installed 'kernel*' shows its packages). DNF keeps the kernel in \
+                 use: if it is this one, first restart and choose the kernel of Fedora in the \
+                 startup menu, which Secure Boot accepts"
+            ),
+            NotReadyReason::OtherKey => format!(
+                ". {id} was built on this computer with another key: once nothing is left to \
+                 apply, build it again with your personal key, which takes a few minutes, with \
+                 sudo /usr/libexec/pixodrome/pixodrome-driver-key rebuild"
+            ),
+        });
+    }
+    text.push_str(". Then run pixodrome-cli apply again");
+    text
 }
 
 /// Why the Setup Mode is risky on a computer made by Dell. The sources are in
 /// `documentations/secure-boot-eac.md`.
 pub const SETUP_MODE_RISK: &str = "this computer is made by Dell, whose brands include Alienware. \
-     Some Dell computers no longer start once their Secure Boot keys are erased: an XPS 8950 or \
-     8960 then shows a black screen, with the monitor on the graphics card. Pixodrome cannot tell \
+     Some Dell computers no longer start once their Secure Boot keys are erased. An XPS 8950 or \
+     8960 then shows a black screen, with the monitor on the graphics card. Some Dell 14, 15 and \
+     16, Inspiron and Vostro laptops stop after certain BIOS updates. Pixodrome cannot tell \
      whether yours is one of them";
 
 pub fn warning(warning: &Warning) -> String {
@@ -414,7 +440,8 @@ pub fn warning(warning: &Warning) -> String {
         ),
         Warning::RiskySetupMode { key } => format!(
             "you added {key}, which means erasing Secure Boot keys of the firmware, and \
-             {SETUP_MODE_RISK}. Look for your model on the support site of Dell first"
+             {SETUP_MODE_RISK}. Look for your model on the support site of Dell first. \
+             pixodrome-cli apply shows how Dell repairs both: note it before you restart"
         ),
         Warning::TurnSecureBootBackOn { key: Some(_) } => {
             "the firmware is in Setup Mode, so Secure Boot is off. Once this plan is applied, turn \
@@ -434,20 +461,16 @@ pub fn warning(warning: &Warning) -> String {
              normally, then run Pixodrome again: it checks whether Secure Boot is back on, and \
              shows what to do if it is not"
         ),
-        Warning::SecureBootStillOff { key, not_ready } => {
-            let next = if not_ready.is_empty() {
-                "pixodrome-cli apply shows how to turn it back on in the firmware settings \
-                 (systemctl reboot --firmware-setup). Do not restore the factory keys there: that \
-                 would erase your personal key"
-                    .into()
-            } else {
-                not_ready_yet(&not_ready.join(", "))
-            };
-            format!(
-                "your personal key, {key}, is enrolled, but Secure Boot is off. The computer works \
-                 without it, and nothing is blocked. {next}"
-            )
-        }
+        Warning::SecureBootStillOff { key } => format!(
+            "your personal key, {key}, is enrolled, but Secure Boot is off. The computer starts \
+             without it. Once nothing is left to apply, pixodrome-cli apply shows how to turn it \
+             back on in the firmware settings. Do not restore the factory keys there: that would \
+             erase your personal key"
+        ),
+        Warning::NotReadyForSecureBoot {
+            modifications,
+            at_next_start,
+        } => not_ready(modifications, *at_next_start),
         Warning::NvidiaTooOld => {
             "the NVIDIA graphics card of this machine is too old for every driver that \
              Pixodrome can install. It keeps its present driver"

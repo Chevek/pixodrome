@@ -109,7 +109,7 @@ L'interface :
 
 `applied` ne dit pas si l'effet est immédiat : c'est `takes_effect`, dans le plan. `pixodrome_application::NextSteps` croise le plan et le bilan, et dit ce qui attend un redémarrage ou une nouvelle session, ce qui reste à faire dans le firmware, et quels redémarrages proposer. La liste est vide si un redémarrage pourrait laisser la machine sans affichage ou incapable de démarrer : pilote non compilé (`driver_build`), ou modification marquée `needed_to_start` dans le catalogue (pilote, noyau, clé de signature) qui n'a pas abouti. L'échec d'une autre, un réglage de la mémoire par exemple, n'empêche rien. Toujours demander avant de redémarrer (`session::Restarter`).
 
-Pour Secure Boot, `firmware` reprend l'avertissement du plan (`plan-json.md`). Quand la clé personnelle vient d'être enrôlée, seul le redémarrage normal est proposé. `not_ready` nomme ce que Secure Boot refuserait encore au démarrage : tant que la liste n'est pas vide, le redémarrage dans les réglages du firmware n'est pas proposé, et l'interface dit de ne pas réactiver Secure Boot.
+Pour Secure Boot, `firmware` reprend l'avertissement du plan (`plan-json.md`). Quand la clé personnelle vient d'être enrôlée, seul le redémarrage normal est proposé. `not_ready` reprend l'avertissement `not-ready-for-secure-boot` : tant qu'il est là, le redémarrage dans les réglages du firmware n'est pas proposé, ni le redémarrage normal si `at_next_start` vaut `true`. Dire quoi faire pour chaque élément. Pour `unfinished`, dire d'appliquer de nouveau sans refuser la modification : la refuser ne lève pas la prudence.
 
 ### Redémarrage refusé
 
@@ -119,7 +119,7 @@ Le plan le lit et donne l'avertissement `restart-expected` (`plan-json.md`). `Ne
 
 - S'il n'y a rien à appliquer, donner à `NextSteps::new` le bilan de `without_application` : le redémarrage est proposé de nouveau, sauf si un pilote se compile encore ou si sa compilation a échoué.
 - Une modification de `unfinished` n'empêche plus de redémarrer dès qu'une application la réussit, ou que sa vérification la dit déjà faite.
-- `earlier_mok_screen` : des demandes attendent l'écran MOK avec le code d'une application précédente. Rappeler les étapes, et faire confirmer que l'utilisateur a encore ce code avant de proposer le redémarrage.
+- `earlier_mok_screen` : des demandes attendent l'écran MOK avec le code d'une application précédente. Rappeler les étapes, ou conseiller de relancer si `code_is_certain` vaut `false`. Dans les deux cas, faire confirmer que l'utilisateur a encore ce code avant de proposer le redémarrage.
 
 ## Données personnelles
 

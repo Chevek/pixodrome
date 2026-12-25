@@ -1300,17 +1300,20 @@ fn tells_that_secure_boot_is_still_off() {
         .personal_key()
         .command(check.trim(), 0, "")
         .command("rpm -q kernel-cachyos-lto", 0, "");
+    let still_off = json!({ "code": "secure-boot-still-off", "key": "secure-boot-key" });
     let (exit, plan) = plan_json(&[], &machine);
     assert_eq!(exit, Exit::Success);
     assert_eq!(plan["detections"]["personal-key"], "yes");
-    assert_eq!(
-        plan["warnings"],
-        json!([{
-            "code": "secure-boot-still-off",
-            "key": "secure-boot-key",
-            "not_ready": ["kernel-cachyos-signing"],
-        }])
-    );
+    assert_eq!(plan["warnings"], json!([still_off]));
+
+    let refused = &["--refuse", "kernel-cachyos-signing"];
+    let not_ready = json!({
+        "code": "not-ready-for-secure-boot",
+        "modifications": [{ "id": "kernel-cachyos-signing", "reason": "to-do" }],
+        "at_next_start": false,
+    });
+    let plan = plan_json(refused, &machine).1;
+    assert_eq!(plan["warnings"], json!([not_ready, still_off]));
 }
 
 #[test]

@@ -7,7 +7,7 @@ use crate::suitability::{
 };
 use crate::{
     Analysis, Answer, Catalogue, ChoiceError, Choices, Detection, Disposition, ExcludedReason,
-    Leftover, Mode, Modification, State, Warning,
+    Leftover, Mode, Modification, NotReady, NotReadyReason, State, Warning,
 };
 
 /// The group of the drivers for NVIDIA cards in the catalogue.
@@ -556,7 +556,9 @@ impl<'a, 'i> Resolution<'a, 'i> {
             let key = id();
             warnings.push(Warning::SetupModeNeeded { key, dependents });
         }
-        warnings.extend(self.secure_boot_reminder(selection));
+        let reminder = self.secure_boot_reminder(selection);
+        warnings.extend(self.not_ready_for_secure_boot(selection, reminder.as_ref()));
+        warnings.extend(reminder);
         if detected(Detection::GpuNvidiaTooOld) {
             warnings.push(Warning::NvidiaTooOld);
         }
@@ -633,24 +635,38 @@ impl<'a, 'i> Resolution<'a, 'i> {
             }),
             Some(key) => Some(Warning::SecureBootStillOff {
                 key: key.id.clone(),
-                not_ready: self.not_ready_for_secure_boot(key),
             }),
             None => None,
         }
     }
 
-    /// What is on the machine, needed to start it, and refused by Secure Boot: what
-    /// still lacks a signature by this key, and what no signature can help.
-    fn not_ready_for_secure_boot(&self, key: &Modification) -> Vec<String> {
-        let is_applied = |id: &String| {
-            let mut modifications = self.catalogue.modifications.iter();
-            modifications.any(|m| m.id == *id && self.analysis.state(m).is_applied())
+    /// What Secure Boot would refuse to start, and that this plan leaves so. Only with a
+    /// personal key, or in Setup Mode: Secure Boot is then on, or to be turned back on.
+    fn not_ready_for_secure_boot(
+        &self,
+        selection: &Selection<'a>,
+        reminder: Option<&Warning>,
+    ) -> Option<Warning> {
+        let modifications = || self.catalogue.modifications.iter();
+        let state = |m: &Modification| self.analysis.state(m);
+        let key = modifications().find(|m| m.needs_setup_mode)?;
+        if state(key) != State::Done
+            && !self.are_detected(&[Detection::SetupMode])
+            && !self.are_detected(&[Detection::PersonalKey])
+        {
+            return None;
+        }
+        // On the machine once the plan is applied.
+        let will_be_there = |id: &String| {
+            let is_applied = |m: &Modification| m.id == *id && state(m).is_applied();
+            selection.contains(id) || modifications().any(is_applied)
         };
         let lacks_signature = |m: &Modification| {
             m.requires.contains(&key.id)
                 && suits(m, self.analysis)
-                && self.analysis.state(m) != State::Done
-                && (m.requires_any.is_empty() || m.requires_any.iter().any(is_applied))
+                && state(m) != State::Done
+                && !selection.contains(&m.id)
+                && (m.requires_any.is_empty() || m.requires_any.iter().any(will_be_there))
         };
         let is_refused = |m: &Modification| {
             let refusing = |detection: &Detection| {
@@ -658,13 +674,37 @@ impl<'a, 'i> Resolution<'a, 'i> {
                     || *detection == Detection::NvidiaWithSecureBoot)
                     && self.analysis.detection(*detection) == Answer::Yes
             };
-            m.when_none.iter().any(refusing) && self.analysis.state(m).is_applied()
+            m.when_none.iter().any(refusing) && state(m).is_applied()
         };
-        let modifications = self.catalogue.modifications.iter();
-        modifications
-            .filter(|m| m.needed_to_start && (lacks_signature(m) || is_refused(m)))
-            .map(|m| m.id.clone())
-            .collect()
+        let reason = |m: &Modification| {
+            if lacks_signature(m) {
+                Some(NotReadyReason::ToDo)
+            } else if is_refused(m) {
+                Some(NotReadyReason::Incompatible)
+            } else if self.analysis.is_signed_by_another_key(m)
+                && !(selection.contains(&m.id) && state(m).to_run())
+            {
+                Some(NotReadyReason::OtherKey)
+            } else {
+                None
+            }
+        };
+        let not_ready: Vec<_> = modifications()
+            .filter(|m| m.needed_to_start)
+            .filter_map(|m| {
+                Some(NotReady {
+                    reason: reason(m)?,
+                    id: m.id.clone(),
+                })
+            })
+            .collect();
+        (!not_ready.is_empty()).then_some(Warning::NotReadyForSecureBoot {
+            modifications: not_ready,
+            at_next_start: !matches!(
+                reminder,
+                Some(Warning::SecureBootStillOff { .. } | Warning::TurnSecureBootBackOn { .. })
+            ),
+        })
     }
 
     /// The applied drivers that Secure Boot keeps from loading. Every key that

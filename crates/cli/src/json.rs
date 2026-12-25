@@ -297,6 +297,7 @@ fn modification(modification: &Modification, reason: Value, state: Value, to_run
         check_needs_root: _,
         check_reports_updates: _,
         check_pending: _,
+        check_signer: _,
         mok_request: _,
         check_extensions_off: _,
     } = modification;
@@ -446,9 +447,17 @@ fn warning(warning: &Warning) -> Value {
         Warning::CheckSecureBootAfterRestart { key } => {
             json!({ "code": "check-secure-boot-after-restart", "key": key })
         }
-        Warning::SecureBootStillOff { key, not_ready } => {
-            json!({ "code": "secure-boot-still-off", "key": key, "not_ready": not_ready })
+        Warning::SecureBootStillOff { key } => {
+            json!({ "code": "secure-boot-still-off", "key": key })
         }
+        Warning::NotReadyForSecureBoot {
+            modifications,
+            at_next_start,
+        } => json!({
+            "code": "not-ready-for-secure-boot",
+            "modifications": modifications,
+            "at_next_start": at_next_start,
+        }),
         Warning::NvidiaTooOld => json!({ "code": "nvidia-too-old" }),
         Warning::NvidiaTwoSeries => json!({ "code": "nvidia-two-series" }),
         Warning::NvidiaFreeDriver => json!({ "code": "nvidia-free-driver" }),
