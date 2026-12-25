@@ -5,7 +5,7 @@ use crate::states::Presence;
 use crate::suitability::is_relevant;
 use crate::{
     ActionKind, Analysis, Answer, Catalogue, Desktop, Detection, Disposition, ExpectedRestart,
-    Leftover, Mode, Modification, OwnAction, State, UndeterminedReason,
+    Leftover, Mode, Modification, OwnAction, SecureBoot, State, UndeterminedReason,
 };
 
 /// What the user decided, by identifier.
@@ -48,6 +48,8 @@ pub enum ChoiceError {
 /// What would be done, in the order of application.
 #[derive(Debug)]
 pub struct Plan<'a> {
+    /// What Secure Boot changes here: to show first. `None` without UEFI.
+    pub secure_boot: Option<SecureBoot>,
     pub warnings: Vec<Warning>,
     pub retained: Vec<Retained<'a>>,
     pub excluded: Vec<Excluded<'a>>,
@@ -112,6 +114,9 @@ pub enum Warning {
         /// it stays off until the user turns it on.
         at_next_start: bool,
     },
+    /// This plan installs these kernels, and Secure Boot is off: nothing signs them, so
+    /// they will not start if the user turns it on later. To say in the report too.
+    UnsignedKernels { kernels: Vec<String> },
     /// No driver of the catalogue suits an NVIDIA card of this machine.
     NvidiaTooOld,
     /// The machine has NVIDIA cards of the current series and of the series 580.
@@ -261,6 +266,11 @@ pub enum ExcludedReason {
     /// computer from starting. Only adding the key itself lifts this, which is its
     /// only reason.
     RiskySetupMode {
+        key: String,
+    },
+    /// It needs this personal key, and Secure Boot is on: enrolling the key takes the
+    /// Setup Mode, which nothing proposes unless the user asks for this modification.
+    KeyOnRequest {
         key: String,
     },
     /// The user refused it.
@@ -455,6 +465,7 @@ pub fn compute_plan<'a>(
         Some(Warning::UnsupportedReplacement { leftover, by })
     }));
     Ok(Plan {
+        secure_boot: SecureBoot::new(catalogue, analysis),
         warnings,
         retained,
         excluded,

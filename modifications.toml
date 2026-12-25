@@ -17,12 +17,20 @@
 # needs_setup_mode  ses commandes n'aboutissent qu'en Setup Mode : si Secure Boot
 #              est actif, elle est mise de côté avec ce qui en dépend, sauf si
 #              elle est déjà faite, et le plan explique l'étape
+# unsigned_kernel  installe un noyau qu'aucune clé du firmware n'a signé : Secure
+#              Boot, s'il est actif, le refuse tant que la clé personnelle ne le signe
+#              pas. Son état est vérifié même s'il ne convient plus à la machine
+# before_secure_boot  à appliquer avant que l'utilisateur active Secure Boot, si ce
+#              qui est sur la machine serait refusé : un noyau (unsigned_kernel), ou un
+#              autre pilote du même « choice ». Pixodrome le propose alors, seul
 # prefers      une fois cette modification appliquée, celles à retenir d'abord
 #              parmi requires_any et requires_if_secure_boot, même si elles ne
 #              viennent que sur demande ; un choix explicite l'emporte, et une
 #              autre déjà appliquée reste
 # prefers_when détections toutes nécessaires à cette préférence
 # conflicts    modifications incompatibles
+# undoes       parmi elles, celles que ses commandes annulent : si l'une est déjà
+#              appliquée, le plan ne dit pas qu'elle reste sur le système
 # choice       groupe dont une seule modification peut être retenue
 # default_when détections qui rendent ce choix prioritaire dans son groupe
 # on_demand    appliquée seulement si une modification retenue la requiert
@@ -327,12 +335,12 @@ printf '%s\n' "$code" | /usr/libexec/pixodrome/pixodrome-mok --enroll /etc/pki/a
 # demande ni code, d'où un mok_request qui n'en tient pas compte.
 # Avant l'installation, check-mok évite une demande inutile si une clé inconnue doit
 # empêcher de changer de pilote.
-# Seuls les pilotes signés la requièrent : la carte n'est donc pas répétée ici.
+# Seuls les pilotes signés la requièrent : la carte n'est donc pas répétée ici, ni
+# Secure Boot. Elle se demande aussi avant qu'il soit activé, s'il était inactif.
 [[modification]]
 id = "universal-blue-key"
 mode = "auto"
 category = "security"
-when_any = ["secure-boot", "setup-mode", "personal-key"]
 on_demand = true
 guided = true
 title = "Secure Boot Key of Universal Blue (MOK)"
@@ -469,6 +477,7 @@ removes = [
 id = "nvidia-signed"
 mode = "optional"
 default = false
+before_secure_boot = true
 default_when = ["secure-boot"]
 choice = "nvidia"
 category = "graphics"
@@ -514,6 +523,7 @@ removes = [
 id = "nvidia-signed-580xx"
 mode = "optional"
 default = false
+before_secure_boot = true
 default_when = ["secure-boot"]
 choice = "nvidia"
 category = "graphics"
@@ -746,11 +756,13 @@ id = "kernel-cachyos-lto"
 mode = "optional"
 default = true
 category = "kernel"
+unsigned_kernel = true
 when = ["cpu-x86-64-v3"]
 when_none = ["gpu-nvidia-current", "gpu-nvidia-580xx"]
 requires_if_secure_boot = ["secure-boot-key"]
 title = "CachyOS Kernel (BORE, ThinLTO)"
-windows = "No equivalent: a kernel tuned for responsiveness"
+windows = "No equivalent: Windows only has the kernel of Microsoft"
+notice = "May improve responsiveness when the processor is very busy. No gain in frames per second is demonstrated."
 summary = "Adds the software source of the CachyOS kernel, installs this other core of the system next to the one of Fedora, and lets the system load the drivers it needs."
 takes_effect = "restart"
 needed_to_start = true
@@ -769,12 +781,14 @@ id = "kernel-cachyos-gcc"
 mode = "optional"
 default = true
 category = "kernel"
+unsigned_kernel = true
 when = ["cpu-x86-64-v3"]
 when_any = ["gpu-nvidia-current", "gpu-nvidia-580xx"]
 when_none = ["secure-boot", "setup-mode", "personal-key"]
 conflicts = ["nvidia-signed", "nvidia-signed-580xx"]
 title = "CachyOS Kernel (BORE)"
-windows = "No equivalent: a kernel tuned for responsiveness"
+windows = "No equivalent: Windows only has the kernel of Microsoft"
+notice = "May improve responsiveness when the processor is very busy. No gain in frames per second is demonstrated."
 summary = "Adds the software source of the CachyOS kernel, installs this other core of the system next to the one of Fedora, and lets the system load the drivers it needs."
 takes_effect = "restart"
 needed_to_start = true
@@ -793,12 +807,14 @@ id = "kernel-cachyos-lts"
 mode = "optional"
 default = true
 category = "kernel"
+unsigned_kernel = true
 when = ["cpu-x86-64-v2-only"]
 when_none = ["nvidia-with-secure-boot"]
 requires_if_secure_boot = ["secure-boot-key"]
 conflicts = ["nvidia-signed", "nvidia-signed-580xx"]
 title = "CachyOS LTS Kernel for Older Processors (BORE)"
-windows = "No equivalent: a kernel tuned for responsiveness"
+windows = "No equivalent: Windows only has the kernel of Microsoft"
+notice = "May improve responsiveness when the processor is very busy. No gain in frames per second is demonstrated."
 summary = "Adds the software source of the CachyOS kernel, installs its long-term version for older processors next to the kernel of Fedora, and lets the system load the drivers it needs."
 takes_effect = "restart"
 needed_to_start = true
@@ -850,6 +866,8 @@ id = "kernel-cachyos-default"
 mode = "auto"
 category = "kernel"
 requires_any = ["kernel-cachyos-lto", "kernel-cachyos-gcc", "kernel-cachyos-lts"]
+conflicts = ["kernel-fedora-default"]
+undoes = ["kernel-fedora-default"]
 title = "Keep the CachyOS Kernel as Default"
 windows = "Default boot entry (msconfig)"
 summary = "Starts the computer with the newest CachyOS kernel by default, and keeps this choice after each update."
@@ -857,16 +875,43 @@ takes_effect = "restart"
 needed_to_start = true
 source = "https://github.com/CachyOS/copr-linux-cachyos"
 check = '''
-test -f /etc/dnf/libdnf5-plugins/actions.d/cachy-default.actions
+test -f /etc/dnf/libdnf5-plugins/actions.d/cachy-default.actions && ! test -e /etc/kernel/install.d/98-pixodrome-fedora-default.install
 '''
 commands = '''
 dnf install -y libdnf5-plugin-actions
+rm -f /etc/kernel/install.d/98-pixodrome-fedora-default.install
 mkdir -p /etc/dnf/libdnf5-plugins/actions.d
 cat > /etc/dnf/libdnf5-plugins/actions.d/cachy-default.actions <<'EOF'
 # After installing any kernel* package, set the latest CachyOS kernel as the default boot entry
 post_transaction:kernel*:in::/usr/bin/sh -c /usr/bin/grubby\ --set-default=/boot/$(ls\ /boot\ |\ grep\ vmlinuz.*cachy\ |\ sort\ -V\ |\ tail\ -1)
 EOF
 grubby --set-default="$(ls /boot/vmlinuz-*cachy* | sort -V | tail -1)"
+'''
+
+# L'inverse de la précédente : avant d'activer Secure Boot avec un noyau CachyOS que rien
+# ne signe, ou sur demande. Retirer cachy-default.actions ne suffit pas : Fedora met par
+# défaut le dernier noyau installé, d'où qu'il vienne (documentations/secure-boot-eac.md).
+# D'abord le noyau, puis le crochet : sans noyau Fedora utilisable, rien ne change.
+[[modification]]
+id = "kernel-fedora-default"
+mode = "optional"
+default = false
+before_secure_boot = true
+category = "kernel"
+conflicts = ["kernel-cachyos-default"]
+undoes = ["kernel-cachyos-default"]
+title = "Keep the Fedora Kernel as Default"
+windows = "Default boot entry (msconfig)"
+summary = "Starts the computer with the newest Fedora kernel by default, and keeps this choice after each update. Any other kernel stays installed, and in the startup menu."
+takes_effect = "restart"
+needed_to_start = true
+check = '''
+test -x /etc/kernel/install.d/98-pixodrome-fedora-default.install && ! test -e /etc/dnf/libdnf5-plugins/actions.d/cachy-default.actions
+'''
+commands = '''
+/usr/libexec/pixodrome/98-pixodrome-fedora-default.install refresh
+install -m 755 /usr/libexec/pixodrome/98-pixodrome-fedora-default.install /etc/kernel/install.d/
+rm -f /etc/dnf/libdnf5-plugins/actions.d/cachy-default.actions
 '''
 
 [[modification]]

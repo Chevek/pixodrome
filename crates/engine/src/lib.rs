@@ -26,8 +26,10 @@ mod detections;
 mod expected_restart;
 mod machine;
 mod plan;
+mod precautions;
 mod resolution;
 mod review;
+mod secure_boot;
 mod states;
 mod suitability;
 
@@ -43,5 +45,7 @@ pub use plan::{
     ChoiceError, Choices, Excluded, ExcludedReason, LeftInPlaceReason, LeftoverOutcome, NotReady,
     NotReadyReason, Plan, PlannedLeftover, Retained, RetainedReason, Warning, compute_plan,
 };
+pub use precautions::{Obstacle, Precautions, precautions};
 pub use review::{Objection, objections};
+pub use secure_boot::{SecureBoot, SecureBootEffect, SecureBootState};
 pub use states::{RunCheck, State, UndeterminedReason};

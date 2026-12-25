@@ -16,7 +16,7 @@ const OSTREE_BOOTED: &str = "/run/ostree-booted";
 pub const SUPPORTED_FEDORA: [u32; 2] = [44, 45];
 
 /// What the engine knows about a supported machine.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Analysis {
     /// Version of Fedora.
     pub fedora: u32,
@@ -51,6 +51,11 @@ impl Analysis {
 
     pub fn detection(&self, detection: Detection) -> Answer {
         self.detections.get(detection)
+    }
+
+    /// To know the plan of the same machine with another answer.
+    pub(crate) fn record(&mut self, detection: Detection, answer: Answer) {
+        self.detections.record(detection, answer);
     }
 
     /// Whether what depends on Secure Boot applies: it is on, or it is to be

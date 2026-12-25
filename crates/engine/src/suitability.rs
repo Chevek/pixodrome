@@ -25,7 +25,8 @@ pub(crate) fn lift_of<'a>(
 
 /// Whether the state of the modification matters: it suits the machine, at least
 /// on request, or it excludes one that does. In that case, what an older plan or
-/// another tool has applied must be seen even if it no longer suits the machine.
+/// another tool has applied must be seen even if it no longer suits the machine. So
+/// does a kernel that Secure Boot would refuse.
 pub(crate) fn is_relevant(
     modification: &Modification,
     catalogue: &Catalogue,
@@ -34,6 +35,7 @@ pub(crate) fn is_relevant(
     let can_come = |m| suits(m, analysis) || lift_of(m, catalogue, analysis).is_some();
     let mut others = catalogue.modifications.iter();
     can_come(modification)
+        || modification.unsigned_kernel
         || others.any(|other| exclude_each_other(modification, other) && can_come(other))
 }
 

@@ -48,11 +48,6 @@ impl<'a> Selection<'a> {
         self.rivals(modification).next().is_some()
     }
 
-    fn rival_ids(&self, modification: &Modification) -> Vec<String> {
-        let rivals = self.rivals(modification);
-        rivals.map(|rival| rival.modification.id.clone()).collect()
-    }
-
     /// Those that cannot be with this modification.
     fn rivals<'s>(
         &'s self,
@@ -188,6 +183,16 @@ impl<'a, 'i> Resolution<'a, 'i> {
         key.needs_setup_mode
             && self.analysis.state(key) != State::Done
             && self.analysis.is_setup_mode_risky()
+            && !self.choices.added.contains(&key.id)
+    }
+
+    /// Whether this key only comes if the user asks for it, or for what needs it: with
+    /// Secure Boot on, enrolling it takes the Setup Mode (docs/adr/0008).
+    fn is_key_on_request(&self, key: &Modification) -> bool {
+        key.needs_setup_mode
+            && self.analysis.state(key) != State::Done
+            && !self.are_detected(&[Detection::SetupMode])
+            && !self.are_detected(&[Detection::PersonalKey])
             && !self.choices.added.contains(&key.id)
     }
 
@@ -367,6 +372,7 @@ impl<'a, 'i> Resolution<'a, 'i> {
     ) -> Option<Selection<'a>> {
         if !suits(modification, self.analysis)
             || refused.contains(&modification.id)
+            || self.is_key_on_request(modification)
             || self
                 .leftovers_against(modification, selection)
                 .next()
@@ -559,6 +565,7 @@ impl<'a, 'i> Resolution<'a, 'i> {
         let reminder = self.secure_boot_reminder(selection);
         warnings.extend(self.not_ready_for_secure_boot(selection, reminder.as_ref()));
         warnings.extend(reminder);
+        warnings.extend(self.unsigned_kernels(selection));
         if detected(Detection::GpuNvidiaTooOld) {
             warnings.push(Warning::NvidiaTooOld);
         }
@@ -586,7 +593,9 @@ impl<'a, 'i> Resolution<'a, 'i> {
         {
             let id = &left_out.id;
             let refused = self.choices.refused.contains(id);
-            let with = selection.rival_ids(left_out);
+            let rivals = selection.rivals(left_out).map(|rival| rival.modification);
+            let staying = rivals.filter(|rival| !rival.undoes.contains(id));
+            let with: Vec<_> = staying.map(|rival| rival.id.clone()).collect();
             if !with.is_empty() {
                 let applied = id.clone();
                 warnings.push(Warning::AppliedIncompatible { applied, with });
@@ -638,6 +647,19 @@ impl<'a, 'i> Resolution<'a, 'i> {
             }),
             None => None,
         }
+    }
+
+    /// The kernels to install that nothing signs. Where Secure Boot already matters, they
+    /// come signed, or [`Self::not_ready_for_secure_boot`] tells.
+    fn unsigned_kernels(&self, selection: &Selection<'a>) -> Option<Warning> {
+        if !self.are_detected(&[Detection::Uefi]) || self.analysis.needs_signatures() != Answer::No
+        {
+            return None;
+        }
+        let selected = selection.0.iter().map(|selected| selected.modification);
+        let kernels = selected.filter(|m| m.unsigned_kernel && self.analysis.state(m).to_run());
+        let kernels: Vec<_> = kernels.map(|kernel| kernel.id.clone()).collect();
+        (!kernels.is_empty()).then_some(Warning::UnsignedKernels { kernels })
     }
 
     /// What Secure Boot would refuse to start, and that this plan leaves so. Only with a
@@ -826,7 +848,11 @@ impl<'a, 'i> Resolution<'a, 'i> {
             reasons.push(ExcludedReason::MissingPrerequisites { missing });
         }
         let available = |id: &str| self.is_available(id, selection, on_request);
-        reasons.extend(self.unmet_prerequisites(modification, &available));
+        let unmet = self.unmet_prerequisites(modification, &available);
+        reasons.extend(unmet.into_iter().map(|reason| match on_request {
+            true => reason,
+            false => self.with_its_key(reason),
+        }));
         if reasons.is_empty() && modification.on_demand {
             reasons.push(ExcludedReason::NotRequired);
         }
@@ -899,6 +925,23 @@ impl<'a, 'i> Resolution<'a, 'i> {
         reasons
     }
 
+    /// Says so if all that is missing is a key that only comes on request.
+    fn with_its_key(&self, unmet: ExcludedReason) -> ExcludedReason {
+        let (ExcludedReason::MissingPrerequisites { missing: ids }
+        | ExcludedReason::NoAlternativePrerequisite { candidates: ids }) = &unmet
+        else {
+            return unmet;
+        };
+        match &ids[..] {
+            [id] if self.possible(id).is_some_and(|m| self.is_key_on_request(m))
+                && !self.choices.refused.contains(id) =>
+            {
+                ExcludedReason::KeyOnRequest { key: id.clone() }
+            }
+            _ => unmet,
+        }
+    }
+
     /// Whether a prerequisite is selected, or would come with what needs it,
     /// retained by itself or on request.
     fn is_available(&self, id: &str, selection: &Selection<'a>, on_request: bool) -> bool {
@@ -907,7 +950,7 @@ impl<'a, 'i> Resolution<'a, 'i> {
         }
         self.possible(id).is_some_and(|prerequisite| {
             let automatic = is_preselected(prerequisite) && prerequisite.choice.is_none();
-            (automatic || on_request)
+            (on_request || automatic && !self.is_key_on_request(prerequisite))
                 && !self.choices.refused.contains(&prerequisite.id)
                 && !selection.has_rival_of(prerequisite)
                 && (on_request

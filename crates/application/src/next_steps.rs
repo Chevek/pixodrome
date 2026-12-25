@@ -28,6 +28,9 @@ pub struct NextSteps<'a> {
     /// [`Warning::NotReadyForSecureBoot`], if something is not: what Secure Boot would
     /// refuse, and whether that prevents any restart or only turning it back on.
     pub not_ready: Option<&'a Warning>,
+    /// The kernels that this application installed without a signature: to say that
+    /// Secure Boot would refuse them, as [`Warning::UnsignedKernels`] does.
+    pub unsigned_kernels: Option<Warning>,
     /// The restarts to propose, never to do without an answer. Empty if there is
     /// no reason to restart, or if it is not safe yet.
     pub restarts: Vec<Restart>,
@@ -107,6 +110,17 @@ impl<'a> NextSteps<'a> {
                 restarts.push(Restart::FirmwareSettings);
             }
         }
+        let is_installed = |kernel: &&String| {
+            let mut steps = report.steps.iter();
+            steps.any(|step| step.id == **kernel && waits(&step.outcome).is_some())
+        };
+        let unsigned_kernels = plan.warnings.iter().find_map(|warning| match warning {
+            Warning::UnsignedKernels { kernels } => {
+                let kernels: Vec<_> = kernels.iter().filter(is_installed).cloned().collect();
+                (!kernels.is_empty()).then_some(Warning::UnsignedKernels { kernels })
+            }
+            _ => None,
+        });
         let screen = expected.and_then(|expected| expected.mok_screen.as_ref());
         let earlier_mok_screen = screen.filter(|_| report.mok_screen.is_none());
         let gives_new_mok_code = plan.retained.iter().any(|retained| {
@@ -133,6 +147,7 @@ impl<'a> NextSteps<'a> {
             unfinished,
             firmware,
             not_ready,
+            unsigned_kernels,
             restarts,
             earlier_mok_screen,
             gives_new_mok_code,

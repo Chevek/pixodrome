@@ -146,8 +146,16 @@ pub struct Modification {
     pub prefers_when: Vec<Detection>,
     /// Whether its commands only work while the firmware is in Setup Mode.
     pub needs_setup_mode: bool,
+    /// It installs a kernel that no key of the firmware has signed: Secure Boot only
+    /// lets it start once the personal key has.
+    pub unsigned_kernel: bool,
+    /// To apply before the user turns Secure Boot on, if it would refuse what is there:
+    /// an installed kernel, or another driver of the same group.
+    pub before_secure_boot: bool,
     /// Modifications that cannot be applied with it.
     pub conflicts: Vec<String>,
+    /// Among them, those that its commands undo.
+    pub undoes: Vec<String>,
     pub title: String,
     /// What a Windows user knows it as.
     pub windows: String,
@@ -575,6 +583,9 @@ fn read_modification(index: usize, table: Table, violations: &mut Vec<Violation>
         prefers_when: fields.list("prefers_when"),
         needs_setup_mode: fields.optional("needs_setup_mode").unwrap_or_default(),
         conflicts: fields.list("conflicts"),
+        undoes: fields.list("undoes"),
+        before_secure_boot: fields.optional("before_secure_boot").unwrap_or_default(),
+        unsigned_kernel: fields.optional("unsigned_kernel").unwrap_or_default(),
         title: fields.required("title").unwrap_or_default(),
         windows: fields.required("windows").unwrap_or_default(),
         notice: fields.optional("notice"),
@@ -800,6 +811,12 @@ fn check_references(modifications: &[Modification], violations: &mut Vec<Violati
                         refuse(Rule::CannotLift { id });
                     }
                 }
+            }
+        }
+        for id in &modification.undoes {
+            if !exists_in(modifications, id) {
+                let (field, id) = ("undoes".into(), id.clone());
+                refuse(Rule::UnknownReference { field, id });
             }
         }
         for id in &modification.conflicts {

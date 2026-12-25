@@ -299,6 +299,20 @@ echo personal > "$certificate"
 rm "$lto"
 expect "no CachyOS kernel" $signing no
 
+# Two choices for the default kernel: each ends the other.
+actions="$root/etc/dnf/libdnf5-plugins/actions.d" keeper="$hooks/98-pixodrome-fedora-default.install"
+mkdir -p "$actions"
+expect "nothing keeps the CachyOS kernel as default" kernel-cachyos-default no
+expect "nothing keeps the Fedora kernel as default" kernel-fedora-default no
+touch "$actions/cachy-default.actions"
+expect "the CachyOS kernel is kept as default" kernel-cachyos-default yes
+install -m 755 /dev/null "$keeper"
+expect "both are there: not the CachyOS one" kernel-cachyos-default no
+expect "both are there: not the Fedora one" kernel-fedora-default no
+rm "$actions/cachy-default.actions"
+expect "the Fedora kernel is kept as default" kernel-fedora-default yes
+rm "$keeper"
+
 entry=eac-boot-entry
 expect "no boot entry for Easy Anti-Cheat" $entry no
 install -m 755 /dev/null "$hooks/97-pixodrome-eac.install"

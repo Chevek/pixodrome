@@ -147,6 +147,18 @@ fn gives_the_whole_plan() {
                 "unknown-mok": "undetermined",
                 "nvidia-with-secure-boot": "undetermined",
             },
+            "secure_boot": {
+                "state": "undetermined",
+                "on": [
+                    { "code": "startup-checked" },
+                    { "code": "eac-v2-possible", "missing": [], "unknown_key": false },
+                    { "code": "windows-games-possible" },
+                ],
+                "off": [
+                    { "code": "startup-not-checked" },
+                    { "code": "eac-v2-impossible" },
+                ],
+            },
             "warnings": [],
             "retained": [
                 {
@@ -1252,7 +1264,14 @@ fn gives_the_steps_of_the_setup_mode() {
         entries.find(|entry| entry["id"] == id).unwrap().clone()
     };
     let machine = || machine_for_the_cachyos_kernel();
+    // Only on request.
     let plan = plan_json(&[], &machine().secure_boot(true, None)).1;
+    assert_eq!(plan["warnings"], json!([]));
+    let kernel = entry(&plan, "excluded", "kernel-cachyos-lto");
+    let reason = json!({ "code": "key-on-request", "key": "secure-boot-key" });
+    assert_eq!(kernel["reason"], reason);
+    let added = &["--add", "kernel-cachyos-lto"];
+    let plan = plan_json(added, &machine().secure_boot(true, None)).1;
     assert_eq!(plan["detections"]["setup-mode"], "no");
     assert_eq!(
         plan["warnings"],
@@ -1365,7 +1384,7 @@ fn gives_the_risk_of_the_setup_mode_on_a_dell() {
     let machine = machine_for_the_cachyos_kernel()
         .secure_boot(true, None)
         .made_by("Dell Inc.", "Dell Inc.", 3, "");
-    let plan = plan_json(&[], &machine).1;
+    let plan = plan_json(&["--add", "kernel-cachyos-lto"], &machine).1;
     assert_eq!(plan["brand"], Value::Null);
     let warnings = plan["warnings"].as_array().unwrap();
     assert_eq!(warnings.len(), 1);
@@ -1403,4 +1422,57 @@ fn gives_the_brand_as_a_code() {
             .made_by(vendor, vendor, chassis, version);
         assert_eq!(plan_json(&[], &machine).1["brand"], code, "{vendor}");
     }
+}
+
+#[test]
+fn gives_what_secure_boot_changes_as_codes() {
+    let kernel = "rpm -q kernel-cachyos-lto";
+    let machine = machine_for_the_cachyos_kernel()
+        .secure_boot(false, None)
+        .command(kernel, 0, "");
+    let plan = plan_json(&[], &machine).1;
+    let part = &plan["secure_boot"];
+    assert_eq!(part["state"], "off");
+    let codes = |list: &str| -> Vec<Value> {
+        let effects = part[list].as_array().unwrap().iter();
+        effects.map(|effect| effect["code"].clone()).collect()
+    };
+    assert_eq!(
+        codes("on"),
+        [
+            "startup-checked",
+            "eac-v2-possible",
+            "windows-games-possible",
+            "cachyos-on-request",
+            "unsigned-kernels-refused",
+        ]
+    );
+    assert_eq!(part["on"][4]["kernels"], json!(["kernel-cachyos-lto"]));
+    let off = [
+        "startup-not-checked",
+        "eac-v2-impossible",
+        "cachyos-without-firmware-step",
+    ];
+    assert_eq!(codes("off"), off);
+
+    let nvidia = machine_for_the_cachyos_kernel()
+        .secure_boot(true, None)
+        .pci(&[("0x10de", "0x2b85", "0x030000")]);
+    let part = &plan_json(&[], &nvidia).1["secure_boot"];
+    assert_eq!(part["state"], "on");
+    assert_eq!(part["on"][3]["code"], "cachyos-impossible");
+    assert_eq!(part["on"][4]["code"], "protected-games");
+    assert_eq!(part["off"][3]["code"], "performance-driver");
+
+    let without_uefi = machine_for_the_cachyos_kernel().dir("/sys/firmware/efi", &[]);
+    assert_eq!(plan_json(&[], &without_uefi).1["secure_boot"], Value::Null);
+}
+
+#[test]
+fn gives_the_kernels_that_nothing_signs() {
+    let machine = machine_for_the_cachyos_kernel().secure_boot(false, None);
+    let plan = plan_json(&[], &machine).1;
+    let warning = json!({ "code": "unsigned-kernels", "kernels": ["kernel-cachyos-lto"] });
+    let warnings = plan["warnings"].as_array().unwrap();
+    assert!(warnings.contains(&warning), "{warnings:?}");
 }

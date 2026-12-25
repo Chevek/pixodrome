@@ -117,7 +117,7 @@ impl From<bool> for Answer {
 }
 
 /// The answers recorded for a machine.
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub(crate) struct Detections(BTreeMap<Detection, Answer>);
 
 impl Detections {

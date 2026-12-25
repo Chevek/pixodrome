@@ -3,9 +3,11 @@
 
 mod apply;
 mod bash;
+mod change;
 mod commands;
 mod firmware;
 mod json;
+mod secure_boot;
 mod style;
 mod text;
 
@@ -15,8 +17,8 @@ use commands::{Display, SCRIPTS};
 use pixodrome_application::SessionExecutor;
 use pixodrome_application::session::{Helper, Restarter};
 use pixodrome_engine::{
-    Analysis, CatalogueError, ChoiceError, Choices, INSTALLED_CATALOGUE, Machine, Plan, Refusal,
-    analyse, compute_plan, load_catalogue,
+    Analysis, Catalogue, CatalogueError, ChoiceError, Choices, INSTALLED_CATALOGUE, Machine, Plan,
+    Refusal, analyse, compute_plan, load_catalogue,
 };
 use style::{Style, Styles};
 use text::Purpose;
@@ -29,6 +31,8 @@ Usage: pixodrome-cli plan [--add ID]... [--refuse ID]... [--commands] [--json] [
 plan shows what Pixodrome would do on this machine, and why. Changes nothing.
 apply shows it with the exact commands, asks for confirmation, then for the
 password of an administrator, and does it. Then proposes to restart if needed.
+Before that, on a computer with Secure Boot, it asks whether to keep it as it
+is: only you can change it, and Pixodrome shows how instead of applying.
 
   --add ID          add this modification, with all it needs
   --refuse ID       leave out this modification, and those that need it, or
@@ -40,7 +44,8 @@ Only for plan:
   --catalogue FILE  read this catalogue instead of the installed one
 
 Only for apply:
-  --yes             do not ask for confirmation; the password is still asked
+  --yes             do not ask for confirmation, and keep Secure Boot as it is;
+                    the password is still asked
 
 script shows the whole text of a script of Pixodrome that the commands call.
 
@@ -56,8 +61,8 @@ pub enum Exit {
     IncompatibleChoices = 4,
     InvalidCatalogue = 5,
     UnreadableScript = 6,
-    /// `apply` did nothing: the user declined, the password was not given, or the
-    /// helper refused the list.
+    /// `apply` did nothing: the user declined or chose to change Secure Boot, the
+    /// password was not given, or the helper refused the list.
     NothingApplied = 7,
     /// `apply` started, but at least one modification is not confirmed, or a driver
     /// is not built.
@@ -127,7 +132,7 @@ pub fn run(
                 &options.catalogue,
                 &options.choices,
                 machine,
-                |analysis, plan| {
+                |_, analysis, plan| {
                     if options.json {
                         return json::write_plan(output, analysis, plan);
                     }
@@ -143,21 +148,39 @@ pub fn run(
         }
         // The helper only reads the installed catalogue.
         Request::Apply { choices, confirmed } => {
-            let result = with_plan(INSTALLED_CATALOGUE, &choices, machine, |analysis, plan| {
-                let display = Display::new(session.terminal, machine);
-                let styles = Styles::new(session.terminal.is_some(), machine);
-                let purpose = Purpose::Apply;
-                text::write_plan(output, styles, analysis, plan, purpose, Some(&display))?;
-                let situation = apply::Situation {
-                    plan,
-                    desktop: analysis.desktop,
-                    brand: analysis.brand(),
-                    machine,
-                    styles,
-                    error_styles: Styles::new(errors_in_terminal, machine),
-                };
-                apply::confirm_and_apply(&situation, confirmed, session, output, errors)
-            });
+            let result = with_plan(
+                INSTALLED_CATALOGUE,
+                &choices,
+                machine,
+                |catalogue, analysis, plan| {
+                    let display = Display::new(session.terminal, machine);
+                    let styles = Styles::new(session.terminal.is_some(), machine);
+                    let purpose = Purpose::Apply;
+                    text::write_plan(output, styles, analysis, plan, purpose, Some(&display))?;
+                    let situation = apply::Situation {
+                        plan,
+                        desktop: analysis.desktop,
+                        brand: analysis.brand(),
+                        machine,
+                        styles,
+                        error_styles: Styles::new(errors_in_terminal, machine),
+                        before_secure_boot: false,
+                    };
+                    if !confirmed
+                        && let Some(turn_on) = change::ask(&situation, session.input, output)?
+                    {
+                        let inputs = change::Inputs {
+                            catalogue,
+                            analysis,
+                            choices: &choices,
+                        };
+                        return change::prepare(
+                            &situation, &inputs, turn_on, &display, session, output, errors,
+                        );
+                    }
+                    apply::confirm_and_apply(&situation, confirmed, session, output, errors)
+                },
+            );
             (false, result)
         }
         Request::Script { name, directory } => {
@@ -221,7 +244,7 @@ fn with_plan<T>(
     catalogue: &str,
     choices: &Choices,
     machine: &dyn Machine,
-    then: impl FnOnce(&Analysis, &Plan) -> T,
+    then: impl FnOnce(&Catalogue, &Analysis, &Plan) -> T,
 ) -> Result<T, Failure> {
     let mut analysis = analyse(machine).map_err(Failure::Machine)?;
     let path = || catalogue.to_owned();
@@ -237,7 +260,7 @@ fn with_plan<T>(
     })?;
     analysis.check_states(machine, &catalogue);
     let plan = compute_plan(&catalogue, &analysis, choices).map_err(Failure::Choices)?;
-    Ok(then(&analysis, &plan))
+    Ok(then(&catalogue, &analysis, &plan))
 }
 
 fn parse(arguments: &[String]) -> Result<Request, String> {

@@ -4,6 +4,7 @@ use std::io::{self, Write};
 
 use crate::Failure;
 use crate::commands::{Display, Steps};
+use crate::secure_boot::write_secure_boot;
 use crate::style::{Style, Styles};
 
 use pixodrome_engine::{
@@ -48,6 +49,9 @@ pub fn write_plan(
         }
     )?;
 
+    if let Some(part) = &plan.secure_boot {
+        write_secure_boot(output, styles, part)?;
+    }
     writeln!(output, "\n{}", heading("Detected on this machine:"))?;
     for found in Detection::ALL {
         let answer = match analysis.detection(found) {
@@ -108,6 +112,21 @@ pub fn write_plan(
         writeln!(output, "\nAdd --commands to see the exact commands.")?;
     }
     Ok(())
+}
+
+/// One modification to apply, with its commands, outside the whole plan.
+pub fn write_retained(
+    output: &mut dyn Write,
+    styles: Styles,
+    number: usize,
+    retained: &Retained,
+    commands: &Display,
+) -> io::Result<()> {
+    Entry {
+        why: "Why: Secure Boot needs it on this computer".into(),
+        ..Entry::retained(format!("{number}."), retained, Some(commands))
+    }
+    .write(output, styles)
 }
 
 /// How the plan shows a modification, retained or not.
@@ -471,6 +490,14 @@ pub fn warning(warning: &Warning) -> String {
             modifications,
             at_next_start,
         } => not_ready(modifications, *at_next_start),
+        Warning::UnsignedKernels { kernels } => format!(
+            "nothing signs {} for Secure Boot, which is off. If you turn Secure Boot on later, it \
+             will not start any more. Before that, run pixodrome-cli apply and answer that you want \
+             to change Secure Boot: it first makes the kernel of Fedora the default one again. If \
+             Secure Boot is already on, choose the kernel of Fedora in the startup menu, or turn \
+             Secure Boot off again in the firmware settings",
+            kernels.join(", ")
+        ),
         Warning::NvidiaTooOld => {
             "the NVIDIA graphics card of this machine is too old for every driver that \
              Pixodrome can install. It keeps its present driver"
@@ -596,6 +623,10 @@ fn excluded_reason(reason: &ExcludedReason) -> String {
         ),
         ExcludedReason::RiskySetupMode { key } => format!(
             "enrolling {key} could keep this Dell computer from starting, see the warning above"
+        ),
+        ExcludedReason::KeyOnRequest { key } => format!(
+            "with Secure Boot on, it needs {key}, a step in the firmware settings. It only comes \
+             if you add it"
         ),
         ExcludedReason::Refused => "you refused it".into(),
         ExcludedReason::OtherChoice { retained } => {
