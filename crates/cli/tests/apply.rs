@@ -938,7 +938,7 @@ format = 1
 [[modification]]
 id = "key"
 mode = "auto"
-when_any = ["secure-boot", "setup-mode"]
+when_any = ["secure-boot", "setup-mode", "personal-key"]
 needs_setup_mode = true
 title = "Personal Key"
 windows = "Driver signature enforcement"
@@ -1180,20 +1180,207 @@ Your answer [y/f/N]: ";
     }
 }
 
+const NORMAL_QUESTION: &str = "
+Restart now?
+  y: restart normally, without opening the firmware settings
+  n, or Enter: do not restart now
+Your answer [y/N]: ";
+
 #[test]
-fn a_key_enrolled_in_setup_mode_reminds_to_turn_secure_boot_back_on() {
-    for (answer, restart) in [("y\n", Restart::Normal), ("f\n", Restart::FirmwareSettings)] {
-        let computer = with_firmware(|m| m.setup_mode(None), 1);
-        let (_, output, _) = apply(&computer, &["--yes"], answer);
-        assert!(report(&output).contains("turn Secure Boot back on in the firmware settings"));
-        assert_eq!(computer.restarts(), [restart]);
-    }
+fn a_key_just_enrolled_only_needs_a_normal_restart() {
+    let check = "
+Remaining step: restart normally, then run Pixodrome again. It checks whether Secure Boot is back on, and shows \
+what to do if it is not. There is nothing to do in the firmware settings for now.
+";
+    let computer = with_firmware(|m| m.setup_mode(None), 1);
+    let (exit, output, _) = apply(&computer, &["--yes"], "f\n");
+    assert_eq!(exit, Exit::Success);
+    assert!(report(&output).contains(check), "{output}");
+    assert!(output.ends_with(&format!(
+        "{NORMAL_QUESTION}\nNot restarted: do it when you are ready.\n"
+    )));
+    assert_eq!(computer.restarts(), []);
+
+    // The firmware has left the Setup Mode, and the restart is still to come.
+    let mut computer = computer;
+    computer.machine = std::mem::take(&mut computer.machine)
+        .secure_boot(false, None)
+        .personal_key();
+    let (_, output, _) = apply(&computer, &["--yes"], "y\n");
+    assert!(output.contains("Restart expected"), "{output}");
+    assert!(output.contains(check), "{output}");
+    assert!(output.contains(NORMAL_QUESTION), "{output}");
+    assert!(!output.contains("still off"), "{output}");
+    assert_eq!(computer.restarts(), [Restart::Normal]);
 
     let computer =
         with_firmware(|m| m.setup_mode(None), 1).when_run("enrol key", Execution::fails(1));
     let (_, output, _) = apply(&computer, &["--yes"], "f\n");
     assert!(report(&output).contains("Do not turn it back on yet"));
+    assert!(!report(&output).contains(check), "{output}");
     assert_eq!(computer.restarts(), []);
+}
+
+/// After the restart, with the key enrolled.
+fn restarted(secure_boot: bool, fonts: i32) -> FakeComputer {
+    let mut computer = with_firmware(|m| m.secure_boot(secure_boot, None).personal_key(), fonts);
+    computer.machine = std::mem::take(&mut computer.machine).command("check key", 0, "");
+    computer
+}
+
+#[test]
+fn asks_nothing_once_secure_boot_is_back_on() {
+    let (exit, output, _) = apply(&restarted(true, 0), &["--yes"], "");
+    assert_eq!(exit, Exit::Success);
+    assert!(output.ends_with("\nNothing to apply.\n"), "{output}");
+    assert!(!output.contains("Information"), "{output}");
+}
+
+#[test]
+fn shows_how_to_turn_secure_boot_back_on_if_the_firmware_did_not() {
+    let computer = restarted(false, 0);
+    let (exit, output, _) = apply(&computer, &["--yes"], "y\n");
+    assert_eq!(exit, Exit::Success);
+    let plan = "\nInformation: your personal key, key, is enrolled, but Secure Boot is off. ";
+    assert!(output.contains(plan), "{output}");
+    let (_, end) = output.split_once("\nNothing to apply.\n").unwrap();
+    assert_eq!(
+        end.split_once(FIRMWARE_QUESTION).unwrap().0,
+        "
+To turn Secure Boot back on: your personal key is enrolled, but this firmware did not turn Secure Boot back on by \
+itself. The computer works without it: do this when you like.
+
+Take a photo of the steps below, or write them down: you will not see them in the firmware settings.
+
+  1. Restart into the firmware settings, also called BIOS: answer the question below, or later run systemctl \
+reboot --firmware-setup.
+  2. Open \"Secure Boot\", often in \"Security\" or \"Boot\". You may first have to show the advanced settings, \
+often with F7.
+  3. Turn Secure Boot on. If there is a \"Secure Boot Mode\", leave it on \"Custom\".
+  4. Save and exit, often with F10. Back in Fedora, run Pixodrome again: it checks whether Secure Boot is on.
+
+Do not restore the factory keys, even if the firmware offers it: that would erase your personal key. This choice \
+may be called \"Restore Factory Keys\", \"Install Default Secure Boot Keys\", \"Enroll all Factory Default keys\" \
+or \"Restore Secure Boot to Factory Settings\".
+If you do not find these choices, or if Secure Boot is already on there, leave without saving: nothing changes, and \
+Fedora starts as before.
+"
+    );
+    assert_eq!(computer.restarts(), [Restart::FirmwareSettings]);
+
+    // It prevents nothing.
+    let computer = restarted(false, 1);
+    let (exit, output, _) = apply(&computer, &["--yes"], "");
+    assert_eq!(exit, Exit::Success);
+    assert!(computer.executed().contains(&"install fonts".into()));
+    assert!(report(&output).contains(FIRMWARE_QUESTION), "{output}");
+}
+
+#[test]
+fn turns_secure_boot_back_on_with_the_names_of_a_known_brand() {
+    for (vendor, chassis, version, names) in [
+        (
+            "ASUSTeK COMPUTER INC.",
+            3,
+            "",
+            &["\"Boot\"", "\"OS Type\"", "\"Windows UEFI mode\""][..],
+        ),
+        (
+            "ASUSTeK COMPUTER INC.",
+            10,
+            "",
+            &["\"Security\"", "\"Secure Boot Control\""],
+        ),
+        (
+            "Micro-Star International Co., Ltd.",
+            3,
+            "",
+            &["\"Settings\"", "\"Security\"", "\"Custom\""],
+        ),
+        ("LENOVO", 10, "ThinkPad T14 Gen 5", &["\"Security\""]),
+        (
+            "Framework",
+            10,
+            "",
+            &["\"Administer Secure Boot\"", "\"Enforce Secure Boot\""],
+        ),
+        // Without a source for this one, the general steps.
+        ("Gigabyte Technology Co., Ltd.", 3, "", &["often in"]),
+    ] {
+        let mut computer = restarted(false, 0);
+        computer.machine =
+            std::mem::take(&mut computer.machine).made_by(vendor, vendor, chassis, version);
+        let (_, output, _) = apply(&computer, &["--yes"], "");
+        let (_, mut rest) = output.split_once("  2. ").unwrap();
+        for name in names {
+            let found = rest.split_once(name);
+            rest = found.unwrap_or_else(|| panic!("{name}\n{output}")).1;
+        }
+        assert!(rest.contains("Do not restore the factory keys"), "{output}");
+        let general = names == ["often in"];
+        assert_eq!(output.contains("not tried"), !general, "{output}");
+    }
+}
+
+#[test]
+fn secure_boot_stays_off_until_the_kernel_is_signed() {
+    let signature = r#"
+[[modification]]
+id = "signature"
+mode = "auto"
+when_any = ["secure-boot", "setup-mode", "personal-key"]
+requires = ["key"]
+title = "Signature"
+windows = "Signed system files"
+summary = "Signs the kernel."
+check = "check signature"
+takes_effect = "restart"
+needed_to_start = true
+commands = "sign kernel"
+"#;
+    let unsigned = |result: Execution| {
+        let catalogue = format!("{PERSONAL_KEY}{signature}");
+        let firmware = |m: FakeMachine| m.secure_boot(false, None).personal_key();
+        let mut computer = with_firmware_and(&catalogue, firmware, 0);
+        computer.machine = std::mem::take(&mut computer.machine)
+            .command("check key", 0, "")
+            .command("check signature", 1, "");
+        computer.when_run("sign kernel", result)
+    };
+    let signed = || Execution::succeeds().changing("check signature", 0);
+    let not_yet = "Do not turn it back on yet: it would refuse to start what is not ready for it, \
+                   signature.";
+    let steps = "To turn Secure Boot back on: ";
+
+    let computer = unsigned(signed());
+    let (_, output, _) = apply(&computer, &["--yes"], "f\n");
+    assert!(output.contains(not_yet), "{output}");
+    assert!(report(&output).contains(steps), "{output}");
+    assert_eq!(computer.restarts(), [Restart::FirmwareSettings]);
+
+    let computer = unsigned(Execution::fails(1));
+    let (_, output, _) = apply(&computer, &["--yes"], "y\n");
+    assert!(report(&output).contains("Do not turn it back on yet"));
+    assert!(!report(&output).contains(steps), "{output}");
+    assert_eq!(computer.restarts(), []);
+
+    let refused = || unsigned(signed());
+    let (output, _) = styled(refused, &["--yes", "--refuse", "signature"], "y\n");
+    let (_, end) = output.split_once("Nothing to apply.").unwrap();
+    let still_off = format!("\n\u{1b}[33mSecure Boot is still off\u{1b}[0m. {not_yet}\n");
+    assert!(end.contains(&still_off), "{output}");
+    assert!(!end.contains(steps), "{output}");
+    assert!(!end.contains("Restart now"), "{output}");
+}
+
+#[test]
+fn without_a_personal_key_the_factory_keys_come_first() {
+    let computer = with_firmware(|m| m.setup_mode(None), 0);
+    let (_, output, _) = apply(&computer, &["--yes", "--refuse", "key"], "y\n");
+    let (_, end) = output.split_once("Nothing to apply.").unwrap();
+    assert!(end.contains("first restore the factory keys"), "{output}");
+    assert!(end.contains(FIRMWARE_QUESTION), "{output}");
+    assert_eq!(computer.restarts(), [Restart::FirmwareSettings]);
 }
 
 #[test]
@@ -1753,6 +1940,23 @@ fn tells_the_steps_to_follow_apart_at_a_glance() {
             "\n  \u{1b}[7m1.\u{1b}[0m Restart into the firmware settings",
             "\n\u{1b}[33mDo not choose\u{1b}[0m \"Restore Factory Keys\"",
             "\n\u{1b}[1mRestart now into the firmware settings?\u{1b}[0m\n  y: ",
+        ],
+    );
+    let (output, _) = styled(|| with_firmware(|m| m.setup_mode(None), 1), &["--yes"], "");
+    assert_shows(
+        &output,
+        &[
+            "\n\u{1b}[33mInformation\u{1b}[0m: Secure Boot stays off at least until",
+            "\n\u{1b}[7mRemaining step\u{1b}[0m: restart normally",
+        ],
+    );
+    let (output, _) = styled(|| restarted(false, 0), &["--yes"], "");
+    assert_shows(
+        &output,
+        &[
+            "\n\u{1b}[7mTo turn Secure Boot back on\u{1b}[0m: your personal key",
+            "\n  \u{1b}[7m1.\u{1b}[0m Restart into the firmware settings",
+            "\n\u{1b}[33mDo not restore\u{1b}[0m the factory keys",
         ],
     );
     let dell = || with_firmware(|m| m.secure_boot(true, None).made_by("Dell", "", 3, ""), 0);

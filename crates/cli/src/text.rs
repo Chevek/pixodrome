@@ -56,7 +56,13 @@ pub fn write_plan(
         writeln!(output, "   {}: {answer}", detection(found))?;
     }
     for warning in &plan.warnings {
-        let warning = format!("Warning: {}.", self::warning(warning));
+        let label = match warning {
+            Warning::CheckSecureBootAfterRestart { .. } | Warning::SecureBootStillOff { .. } => {
+                "Information"
+            }
+            _ => "Warning",
+        };
+        let warning = format!("{label}: {}.", self::warning(warning));
         let warning = styles.paint_label(Style::Warning, &warning);
         writeln!(output, "\n{warning}")?;
     }
@@ -352,6 +358,14 @@ pub fn not_yet(unfinished: &str) -> String {
     )
 }
 
+/// Why Secure Boot is to stay off for now.
+pub fn not_ready_yet(not_ready: &str) -> String {
+    format!(
+        "Do not turn it back on yet: it would refuse to start what is not ready for it, \
+         {not_ready}"
+    )
+}
+
 /// Why the Setup Mode is risky on a computer made by Dell. The sources are in
 /// `documentations/secure-boot-eac.md`.
 pub const SETUP_MODE_RISK: &str = "this computer is made by Dell, whose brands include Alienware. \
@@ -413,6 +427,26 @@ pub fn warning(warning: &Warning) -> String {
              personal key. To turn Secure Boot back on, first restore the factory keys in the \
              firmware settings (systemctl reboot --firmware-setup)"
                 .into()
+        }
+        Warning::CheckSecureBootAfterRestart { key } => format!(
+            "Secure Boot stays off at least until the computer restarts with your personal key, {key}. There \
+             is nothing to do in the firmware settings for now. Once this plan is applied, restart \
+             normally, then run Pixodrome again: it checks whether Secure Boot is back on, and \
+             shows what to do if it is not"
+        ),
+        Warning::SecureBootStillOff { key, not_ready } => {
+            let next = if not_ready.is_empty() {
+                "pixodrome-cli apply shows how to turn it back on in the firmware settings \
+                 (systemctl reboot --firmware-setup). Do not restore the factory keys there: that \
+                 would erase your personal key"
+                    .into()
+            } else {
+                not_ready_yet(&not_ready.join(", "))
+            };
+            format!(
+                "your personal key, {key}, is enrolled, but Secure Boot is off. The computer works \
+                 without it, and nothing is blocked. {next}"
+            )
         }
         Warning::NvidiaTooOld => {
             "the NVIDIA graphics card of this machine is too old for every driver that \
@@ -695,10 +729,13 @@ fn detection(detection: Detection) -> &'static str {
         Detection::Uefi => "UEFI firmware",
         Detection::SecureBoot => "Secure Boot",
         Detection::SetupMode => "firmware in Setup Mode",
+        Detection::PersonalKey => "personal Secure Boot key in the firmware",
         Detection::Tpm2 => "TPM 2.0",
         Detection::Iommu => "IOMMU",
         Detection::Btrfs => "Btrfs root file system",
         Detection::UnknownMok => "unknown MOK key",
-        Detection::NvidiaWithSecureBoot => "NVIDIA graphics card with Secure Boot or Setup Mode",
+        Detection::NvidiaWithSecureBoot => {
+            "NVIDIA graphics card with Secure Boot on, or to be turned back on"
+        }
     }
 }

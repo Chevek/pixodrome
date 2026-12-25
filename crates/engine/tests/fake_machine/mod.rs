@@ -124,6 +124,18 @@ impl FakeMachine {
         )
     }
 
+    /// The firmware has the personal key, after `secure_boot` or `setup_mode`.
+    pub fn personal_key(mut self) -> Self {
+        const EFIVARS: &str = "/sys/firmware/efi/efivars";
+        const DB: &str = "db-d719b2cb-3d3a-4596-a3bc-dad00e67656f";
+        let names = self.directories.get_mut(EFIVARS).unwrap();
+        names.as_mut().unwrap().push(DB.into());
+        self.bytes(
+            &format!("{EFIVARS}/{DB}"),
+            b"\x27\0\0\0...Microsoft...0\x17\x06\x03U\x04\x03\x13\x0cDatabase Key0",
+        )
+    }
+
     pub fn file(self, path: &str, content: &str) -> Self {
         self.bytes(path, content.as_bytes())
     }

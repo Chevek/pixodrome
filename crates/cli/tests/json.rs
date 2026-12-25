@@ -140,6 +140,7 @@ fn gives_the_whole_plan() {
                 "uefi": "yes",
                 "secure-boot": "undetermined",
                 "setup-mode": "undetermined",
+                "personal-key": "undetermined",
                 "tpm2": "undetermined",
                 "iommu": "undetermined",
                 "btrfs": "undetermined",
@@ -1279,12 +1280,37 @@ fn gives_the_steps_of_the_setup_mode() {
     let machine = machine().setup_mode(None);
     let plan = plan_json(&[], &machine).1;
     assert_eq!(plan["detections"]["setup-mode"], "yes");
-    let reminder = |key: Value| json!([{ "code": "turn-secure-boot-back-on", "key": key }]);
-    assert_eq!(plan["warnings"], reminder(json!("secure-boot-key")));
+    let check = |key: &str| json!([{ "code": "check-secure-boot-after-restart", "key": key }]);
+    assert_eq!(plan["warnings"], check("secure-boot-key"));
     let key = entry(&plan, "retained", "secure-boot-key");
     assert_eq!(key["to_run"], json!(true));
     let plan = plan_json(&["--refuse", "kernel-cachyos-lto"], &machine).1;
-    assert_eq!(plan["warnings"], reminder(Value::Null));
+    let reminder = json!([{ "code": "turn-secure-boot-back-on", "key": null }]);
+    assert_eq!(plan["warnings"], reminder);
+}
+
+#[test]
+fn tells_that_secure_boot_is_still_off() {
+    let catalogue = include_str!("../../../modifications.toml");
+    let (_, check) = catalogue.split_once("id = \"secure-boot-key\"").unwrap();
+    let (_, check) = check.split_once("check = '''\n").unwrap();
+    let (check, _) = check.split_once("'''").unwrap();
+    let machine = machine_for_the_cachyos_kernel()
+        .secure_boot(false, None)
+        .personal_key()
+        .command(check.trim(), 0, "")
+        .command("rpm -q kernel-cachyos-lto", 0, "");
+    let (exit, plan) = plan_json(&[], &machine);
+    assert_eq!(exit, Exit::Success);
+    assert_eq!(plan["detections"]["personal-key"], "yes");
+    assert_eq!(
+        plan["warnings"],
+        json!([{
+            "code": "secure-boot-still-off",
+            "key": "secure-boot-key",
+            "not_ready": ["kernel-cachyos-signing"],
+        }])
+    );
 }
 
 #[test]

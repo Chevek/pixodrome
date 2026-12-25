@@ -90,9 +90,23 @@ pub enum Warning {
     /// [`Warning::SetupModeNeeded`].
     RiskySetupMode { key: String },
     /// The firmware is in Setup Mode, so Secure Boot is off: to be turned back on
-    /// after the application. Without a personal key, retained or already done,
-    /// the firmware first needs its factory keys.
+    /// after the application. Without a personal key, which would then be already
+    /// done, the firmware first needs its factory keys.
     TurnSecureBootBackOn { key: Option<String> },
+    /// This plan enrols this personal key, or an earlier application has just done
+    /// it. Many firmwares then turn Secure Boot back on by themselves at the next
+    /// start: only a normal restart is needed, then a new analysis, which gives
+    /// [`Warning::SecureBootStillOff`] if this one did not.
+    CheckSecureBootAfterRestart { key: String },
+    /// This personal key is enrolled and the computer has restarted, but Secure
+    /// Boot is off: to be turned back on in the settings of the firmware. This is
+    /// an information, which prevents nothing.
+    SecureBootStillOff {
+        key: String,
+        /// Those that the next start needs and that Secure Boot would refuse, such
+        /// as a kernel to sign: it is to stay off until they are done.
+        not_ready: Vec<String>,
+    },
     /// No driver of the catalogue suits an NVIDIA card of this machine.
     NvidiaTooOld,
     /// The machine has NVIDIA cards of the current series and of the series 580.

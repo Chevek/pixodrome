@@ -9,6 +9,11 @@ const VARIABLES: &str = "/sys/firmware/efi/efivars";
 
 const SECURE_BOOT: &str = "SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c";
 const SETUP_MODE: &str = "SetupMode-8be4df61-93ca-11d2-aa0d-00e098032b8c";
+/// The keys whose signatures the firmware accepts.
+const DB: &str = "db-d719b2cb-3d3a-4596-a3bc-dad00e67656f";
+/// The name that sbctl gives to the certificate of a personal key. The check of the
+/// catalogue looks for the same one.
+const PERSONAL_KEY: &[u8] = b"Database Key";
 /// Set by shim when the user turned off its validation.
 const SHIM_INSECURE: &str = "MokSBStateRT-605dab50-e046-4300-abb6-3dd810dd8b23";
 
@@ -24,6 +29,7 @@ pub(super) fn detect(machine: &dyn Machine, detections: &mut Detections) {
     if !uefi {
         detections.record(Detection::SecureBoot, Answer::No);
         detections.record(Detection::SetupMode, Answer::No);
+        detections.record(Detection::PersonalKey, Answer::No);
         detections.record(Detection::UnknownMok, Answer::No);
         return;
     }
@@ -35,6 +41,7 @@ pub(super) fn detect(machine: &dyn Machine, detections: &mut Detections) {
     let variables = Variables { machine, names };
     detections.record(Detection::SecureBoot, secure_boot(&variables));
     detections.record(Detection::SetupMode, setup_mode(&variables));
+    detections.record(Detection::PersonalKey, personal_key(&variables));
     detections.record(Detection::UnknownMok, mok::unknown_mok(&variables));
 }
 
@@ -99,5 +106,16 @@ fn setup_mode(variables: &Variables) -> Answer {
             Variable::Absent => Answer::No,
             _ => Answer::Undetermined,
         },
+    }
+}
+
+fn personal_key(variables: &Variables) -> Answer {
+    match variables.read(DB) {
+        Variable::Absent => Answer::No,
+        Variable::Unreadable => Answer::Undetermined,
+        Variable::Present { value, .. } => {
+            let mut parts = value.windows(PERSONAL_KEY.len());
+            Answer::from(parts.any(|part| part == PERSONAL_KEY))
+        }
     }
 }

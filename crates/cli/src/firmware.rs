@@ -10,6 +10,11 @@ use crate::apply::write_numbered;
 use crate::style::{Style, Styles};
 use crate::text::{SETUP_MODE_RISK, with_dependents};
 
+const OPEN_SETTINGS: &str = "Restart into the firmware settings, also called BIOS: answer the \
+     question below, or later run systemctl reboot --firmware-setup.";
+const NOT_TRIED: &str = "This path comes from documentation about this brand. Pixodrome has not \
+     tried it on a real computer, and the names may differ on yours.";
+
 /// What the firmware menus of a brand call the way to the Setup Mode.
 struct Path {
     /// From the first screen to the choice that erases the PK.
@@ -54,8 +59,6 @@ pub fn write_setup_mode_steps(
         )?;
     }
     let path = path(brand);
-    let first = "Restart into the firmware settings, also called BIOS: answer the question below, \
-                 or later run systemctl reboot --firmware-setup.";
     let last = [
         "Expected result: the firmware shows \"Setup Mode\" or \"Setup\", or no PK any more. \
          Secure Boot is then off: this is normal.",
@@ -70,23 +73,101 @@ pub fn write_setup_mode_steps(
             }
         },
     ];
-    let steps = [first].into_iter().chain(path.steps.iter().copied());
+    let steps = [OPEN_SETTINGS]
+        .into_iter()
+        .chain(path.steps.iter().copied());
     let steps: Vec<_> = steps.chain(last).map(String::from).collect();
     write_numbered(output, styles, &steps)?;
     let avoid = styles.paint(Style::Warning, "Do not choose");
     writeln!(output, "\n{avoid} {}.", path.avoid)?;
     if brand.is_some() {
-        writeln!(
-            output,
-            "This path comes from documentation about this brand. Pixodrome has not tried it on a \
-             real computer, and the names may differ on yours."
-        )?;
+        writeln!(output, "{NOT_TRIED}")?;
     }
     writeln!(
         output,
         "If you do not find these choices, leave without saving: nothing changes, and Fedora \
          starts as before."
     )
+}
+
+/// How to turn Secure Boot back on without losing the personal key, to be read just
+/// before the restart.
+pub fn write_secure_boot_steps(
+    output: &mut dyn Write,
+    styles: Styles,
+    brand: Option<Brand>,
+) -> io::Result<()> {
+    writeln!(
+        output,
+        "\n{}: your personal key is enrolled, but this firmware did not turn Secure Boot back on by \
+         itself. The computer works without it: do this when you like.\n\n\
+         {}: you will not see them in the firmware settings.\n",
+        styles.paint(Style::Action, "To turn Secure Boot back on"),
+        styles.paint(
+            Style::Action,
+            "Take a photo of the steps below, or write them down"
+        )
+    )?;
+    let path = secure_boot_path(brand);
+    let last = "Save and exit, often with F10. Back in Fedora, run Pixodrome again: it checks \
+                whether Secure Boot is on.";
+    let steps = [OPEN_SETTINGS].into_iter();
+    let steps = steps.chain(path.unwrap_or(ANY_SECURE_BOOT_PATH).iter().copied());
+    let steps: Vec<_> = steps.chain([last]).map(String::from).collect();
+    write_numbered(output, styles, &steps)?;
+    writeln!(
+        output,
+        "\n{} the factory keys, even if the firmware offers it: that would erase your personal key. \
+         This choice may be called \"Restore Factory Keys\", \"Install Default Secure Boot Keys\", \
+         \"Enroll all Factory Default keys\" or \"Restore Secure Boot to Factory Settings\".",
+        styles.paint(Style::Warning, "Do not restore")
+    )?;
+    if path.is_some() {
+        writeln!(output, "{NOT_TRIED}")?;
+    }
+    writeln!(
+        output,
+        "If you do not find these choices, or if Secure Boot is already on there, leave without \
+         saving: nothing changes, and Fedora starts as before."
+    )
+}
+
+const ANY_SECURE_BOOT_PATH: &[&str] = &[
+    "Open \"Secure Boot\", often in \"Security\" or \"Boot\". You may first have to show the advanced \
+     settings, often with F7.",
+    "Turn Secure Boot on. If there is a \"Secure Boot Mode\", leave it on \"Custom\".",
+];
+
+/// From the first screen to the choice that turns Secure Boot on, if a source gives
+/// its name for this brand.
+fn secure_boot_path(brand: Option<Brand>) -> Option<&'static [&'static str]> {
+    Some(match brand? {
+        Brand::AsusDesktop => &[
+            "Press F7 for \"Advanced Mode\", then open \"Boot\" and \"Secure Boot\".",
+            "Set \"OS Type\" to \"Windows UEFI mode\", even for Fedora: \"Other OS\" turns Secure Boot \
+             off. Leave \"Secure Boot Mode\" on \"Custom\".",
+        ],
+        Brand::AsusLaptop => &[
+            "Press F7 for the advanced settings, then open \"Security\" and \"Secure Boot\".",
+            "Set \"Secure Boot Control\" to \"Enabled\".",
+        ],
+        Brand::MsiDesktop => &[
+            "Press F7 for the advanced mode, then open \"Settings\", \"Security\" and \"Secure \
+             Boot\".",
+            "Turn \"Secure Boot\" on. Leave \"Secure Boot Mode\" on \"Custom\": \"Standard\" loads the \
+             factory keys.",
+        ],
+        Brand::Thinkpad => &[
+            "Open \"Security\", then \"Secure Boot\".",
+            "Turn \"Secure Boot\" on.",
+        ],
+        Brand::FrameworkLaptop => &[
+            "Open \"Administer Secure Boot\".",
+            "Turn \"Enforce Secure Boot\" on.",
+        ],
+        // No source names the choice.
+        Brand::GigabyteDesktop => return None,
+    })
 }
 
 fn path(brand: Option<Brand>) -> Path {

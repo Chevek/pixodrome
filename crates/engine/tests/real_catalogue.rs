@@ -256,8 +256,10 @@ const CACHYOS: [&str; 6] = [
 fn the_setup_mode_brings_the_personal_key_and_the_signed_kernel() {
     let catalogue = catalogue();
     let turn_back_on = |key: Option<&str>| {
-        let key = key.map(str::to_owned);
-        [Warning::TurnSecureBootBackOn { key }]
+        [match key.map(str::to_owned) {
+            Some(key) => Warning::CheckSecureBootAfterRestart { key },
+            None => Warning::TurnSecureBootBackOn { key: None },
+        }]
     };
     let key = "secure-boot-key";
     for (flags, kernel) in [
@@ -452,6 +454,52 @@ fn an_enrolled_personal_key_does_not_ask_for_the_setup_mode_again() {
         ]
     );
     assert_eq!(set_aside(&plan), [""; 0]);
+    assert_eq!(plan.warnings, []);
+}
+
+/// After the restart, on a firmware that does not turn Secure Boot back on.
+#[test]
+fn an_enrolled_personal_key_without_secure_boot_is_an_information() {
+    let catalogue = catalogue();
+    let key = "secure-boot-key";
+    let still_off = |not_ready: &[&str]| Warning::SecureBootStillOff {
+        key: key.into(),
+        not_ready: not_ready.iter().map(|id| id.to_string()).collect(),
+    };
+    let enrolled = |card, secure_boot| {
+        machine(card, V3_FLAGS, secure_boot)
+            .personal_key()
+            .command(PERSONAL_KEY_CHECK, 0, "")
+    };
+    let amd = || enrolled(RADEON_RX_7900, false).command("rpm -q kernel-cachyos-lto", 0, "");
+    let signing = "kernel-cachyos-signing";
+    let check = catalogue.modifications.iter().find(|m| m.id == signing);
+    let check = check.unwrap().check.as_deref().unwrap().trim();
+
+    let ready = amd().command(check, 0, "");
+    let plan = plan_with(&catalogue, &ready, &[], &[]);
+    assert_eq!(plan.warnings, [still_off(&[])]);
+
+    // The kernel is still to sign: the plan does it, unless the user refuses.
+    let plan = plan_with(&catalogue, &amd(), &[], &[]);
+    assert_eq!(plan.warnings, [still_off(&[signing])]);
+    assert!(plan.ids_to_run().contains(&signing));
+    let plan = plan_with(&catalogue, &amd(), &[], &[signing]);
+    assert_eq!(plan.warnings, [still_off(&[signing])]);
+
+    // This one cannot be used with Secure Boot.
+    let nvidia = enrolled(RTX_5090, false).command("rpm -q kernel-cachyos", 0, "");
+    let plan = plan_with(&catalogue, &nvidia, &[], &["nvidia-driver"]);
+    assert!(plan.warnings.contains(&still_off(&["kernel-cachyos-gcc"])));
+
+    // Before the restart, only that is expected.
+    let expected = r#"{"modifications":["secure-boot-key"]}"#;
+    let machine = ready.file("/run/pixodrome-restart.json", expected);
+    let plan = plan_with(&catalogue, &machine, &[], &[]);
+    let check = Warning::CheckSecureBootAfterRestart { key: key.into() };
+    assert_eq!(plan.warnings[1..], [check]);
+
+    let plan = plan_with(&catalogue, &enrolled(RADEON_RX_7900, true), &[], &[]);
     assert_eq!(plan.warnings, []);
 }
 
@@ -1306,7 +1354,11 @@ fn no_command_escapes_the_control_of_the_transactions() {
 fn a_failed_alternative_says_enough_about_what_needs_it() {
     let catalogue = catalogue();
     let place = |id: &str| catalogue.modifications.iter().position(|m| m.id == id);
-    let signatures = [Detection::SecureBoot, Detection::SetupMode];
+    let signatures = [
+        Detection::SecureBoot,
+        Detection::SetupMode,
+        Detection::PersonalKey,
+    ];
     for (index, modification) in catalogue.modifications.iter().enumerate() {
         let keys = &modification.requires_if_secure_boot;
         for id in modification.requires_any.iter().chain(keys) {
@@ -1695,7 +1747,13 @@ fn simulate(random: &mut Random, catalogue: &[Entry], leftovers: &[Entry]) -> Si
             ),
         };
     }
+    // Rare, except where only this key says that Secure Boot is to be turned back on.
+    let personal_key = secure_boot.map(|on| uefi && random.one_in(if on { 8 } else { 2 }));
+    if personal_key == Some(true) {
+        machine = machine.personal_key();
+    }
     facts.extend([
+        ("personal-key", personal_key),
         ("uefi", Some(uefi)),
         ("secure-boot", secure_boot),
         ("setup-mode", setup_mode),
@@ -1709,7 +1767,7 @@ fn simulate(random: &mut Random, catalogue: &[Entry], leftovers: &[Entry]) -> Si
     let both = if setup_mode.is_none() || nvidia.contains(&None) {
         None
     } else {
-        let signed = secure_boot == Some(true) || setup_mode == Some(true);
+        let signed = [secure_boot, setup_mode, personal_key].contains(&Some(true));
         Some(signed && nvidia.contains(&Some(true)))
     };
     facts.insert("nvidia-with-secure-boot", both);
@@ -1742,7 +1800,8 @@ fn simulate(random: &mut Random, catalogue: &[Entry], leftovers: &[Entry]) -> Si
         let Some(check) = entry.text("check") else {
             continue;
         };
-        let succeeds = random.one_in(if mostly_done { 2 } else { 8 });
+        let succeeds = random.one_in(if mostly_done { 2 } else { 8 })
+            || entry.id == "secure-boot-key" && personal_key == Some(true);
         if succeeds && !entry.flag("check_needs_root") {
             done.insert(entry.id.clone());
         }
@@ -1835,6 +1894,18 @@ fn choose(random: &mut Random, catalogue: &[Entry], leftovers: &[Entry]) -> Choi
     Choices { added, refused }
 }
 
+/// Whether Secure Boot is on, or to be turned back on.
+fn needs_signatures(simulated: &Simulated) -> Option<bool> {
+    let facts = ["secure-boot", "setup-mode", "personal-key"].map(|name| simulated.facts[name]);
+    if facts.contains(&Some(true)) {
+        Some(true)
+    } else if facts.contains(&None) {
+        None
+    } else {
+        Some(false)
+    }
+}
+
 /// Whether the desktop and the facts allow it.
 fn suits(entry: &Entry, simulated: &Simulated) -> bool {
     let desktops = entry.list("desktops");
@@ -1845,7 +1916,7 @@ fn suits(entry: &Entry, simulated: &Simulated) -> bool {
         && entry.list("when").iter().all(|name| is(name, true))
         && entry.list("when_none").iter().all(|name| is(name, false))
         && (when_any.is_empty() || when_any.iter().any(|name| is(name, true)))
-        && !(depends_on_secure_boot && simulated.facts["setup-mode"].is_none())
+        && !(depends_on_secure_boot && needs_signatures(simulated).is_none())
 }
 
 /// The prerequisites: one of each of these lists is needed.
@@ -1856,8 +1927,7 @@ fn prerequisites<'e>(entry: &'e Entry, simulated: &Simulated) -> Vec<Vec<&'e str
         .map(|id| vec![id])
         .collect();
     lists.push(entry.list("requires_any"));
-    let is = |name| simulated.facts[name] == Some(true);
-    if is("secure-boot") || is("setup-mode") {
+    if needs_signatures(simulated) == Some(true) {
         lists.push(entry.list("requires_if_secure_boot"));
     }
     lists.retain(|list| !list.is_empty());
@@ -2091,14 +2161,25 @@ fn violations(
         .warnings
         .iter()
         .filter_map(|warning| match warning {
-            Warning::TurnSecureBootBackOn { key } => Some(key.as_deref()),
+            Warning::TurnSecureBootBackOn { key } => Some(("turn on", key.as_deref())),
+            Warning::CheckSecureBootAfterRestart { key } => Some(("check", Some(key.as_str()))),
+            Warning::SecureBootStillOff { key, .. } => Some(("still off", Some(key.as_str()))),
             _ => None,
         })
         .collect();
-    let key = Some("secure-boot-key");
-    let key = key.filter(|key| is_retained(key) || simulated.done.contains(*key));
-    let expected = if simulated.facts["setup-mode"] == Some(true) {
-        vec![key]
+    let key = "secure-boot-key";
+    let done = simulated.done.contains(key);
+    let fact = |name| simulated.facts[name];
+    let expected = if fact("setup-mode") == Some(true) {
+        vec![match (done, is_retained(key)) {
+            (true, _) => ("turn on", Some(key)),
+            (false, true) => ("check", Some(key)),
+            (false, false) => ("turn on", None),
+        }]
+    } else if fact("personal-key") == Some(true)
+        && [fact("secure-boot"), fact("setup-mode")] == [Some(false); 2]
+    {
+        vec![("still off", Some(key))]
     } else {
         Vec::new()
     };
@@ -2200,7 +2281,12 @@ fn violations(
                 detections.iter().all(|detection| {
                     answered(&[*detection], &["when", "when_any", "when_none"], None)
                         || on_secure_boot
-                            && [Detection::SecureBoot, Detection::SetupMode].contains(detection)
+                            && [
+                                Detection::SecureBoot,
+                                Detection::SetupMode,
+                                Detection::PersonalKey,
+                            ]
+                            .contains(detection)
                             && simulated.facts[name_of(*detection).as_str()].is_none()
                 })
             }

@@ -148,11 +148,12 @@ Detected on this machine:
    UEFI firmware: yes
    Secure Boot: undetermined
    firmware in Setup Mode: undetermined
+   personal Secure Boot key in the firmware: undetermined
    TPM 2.0: undetermined
    IOMMU: undetermined
    Btrfs root file system: undetermined
    unknown MOK key: undetermined
-   NVIDIA graphics card with Secure Boot or Setup Mode: undetermined
+   NVIDIA graphics card with Secure Boot on, or to be turned back on: undetermined
 
 Would be applied, in this order (2):
 
@@ -176,7 +177,7 @@ Would not be applied (1):
 -  Snapshots
    snapshots, optional
    On Windows: System Restore
-   Why not: Pixodrome could not determine: Btrfs root file system, Secure Boot, firmware in Setup Mode
+   Why not: Pixodrome could not determine: Btrfs root file system, Secure Boot, firmware in Setup Mode, personal Secure Boot key in the firmware
    With Secure Boot or in Setup Mode, after one of: key
    Warning: Needs free space.
 
@@ -1554,10 +1555,9 @@ fn explains_the_steps_of_the_setup_mode() {
     assert_eq!(exit, Exit::Success);
     let (before, _) = output.split_once("\nWould not be applied").unwrap();
     assert!(before.contains("secure-boot-key, automatic"), "{output}");
-    let reminder = "turn Secure Boot back on in the firmware settings";
-    assert_eq!(before.matches(reminder).count(), 1, "{output}");
-    assert!(
-        before.contains("Do not restore the factory keys"),
-        "{output}"
-    );
+    let nothing = "\nInformation: Secure Boot stays off at least until the computer restarts with your \
+                   personal key, secure-boot-key. There is nothing to do in the firmware settings";
+    assert!(before.contains(nothing), "{output}");
+    assert!(before.contains("run Pixodrome again"), "{output}");
+    assert!(!before.contains("--firmware-setup"), "{output}");
 }

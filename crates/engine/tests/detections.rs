@@ -369,6 +369,7 @@ fn a_machine_without_uefi_has_neither_secure_boot_nor_enrolled_keys() {
         Detection::Uefi,
         Detection::SecureBoot,
         Detection::SetupMode,
+        Detection::PersonalKey,
         Detection::UnknownMok,
     ] {
         assert_eq!(answer(&machine, detection), Answer::No, "{detection:?}");
@@ -444,6 +445,18 @@ fn an_old_processor_receives_no_cachyos_kernel() {
             Some(ExcludedReason::NotDetected { detections })
         );
     }
+}
+
+#[test]
+fn finds_the_personal_key_in_the_firmware() {
+    const DATABASE: &str = "d719b2cb-3d3a-4596-a3bc-dad00e67656f";
+    let personal_key = |variables: &[_]| answer(&with_variables(variables), Detection::PersonalKey);
+    let db = |content: &'static [u8]| ("db", DATABASE, 0x27, content);
+    assert_eq!(personal_key(&[db(b"..Database Key..")]), Answer::Yes);
+    assert_eq!(personal_key(&[db(b"Microsoft")]), Answer::No);
+    assert_eq!(personal_key(&[("BootOrder", GLOBAL, 7, &[0])]), Answer::No);
+    assert_eq!(personal_key(&[db(b"")]), Answer::Undetermined);
+    assert_eq!(personal_key(&[]), Answer::Undetermined);
 }
 
 #[test]

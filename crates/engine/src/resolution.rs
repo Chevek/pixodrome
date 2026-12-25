@@ -556,13 +556,7 @@ impl<'a, 'i> Resolution<'a, 'i> {
             let key = id();
             warnings.push(Warning::SetupModeNeeded { key, dependents });
         }
-        if detected(Detection::SetupMode) {
-            let mut keys = self.catalogue.modifications.iter();
-            let key = keys.find(|m| m.needs_setup_mode && self.is_ensured(&m.id, selection));
-            warnings.push(Warning::TurnSecureBootBackOn {
-                key: key.map(|key| key.id.clone()),
-            });
-        }
+        warnings.extend(self.secure_boot_reminder(selection));
         if detected(Detection::GpuNvidiaTooOld) {
             warnings.push(Warning::NvidiaTooOld);
         }
@@ -609,6 +603,68 @@ impl<'a, 'i> Resolution<'a, 'i> {
             }
         }
         warnings
+    }
+
+    /// What to do about Secure Boot, if it is off and has to be on again.
+    fn secure_boot_reminder(&self, selection: &Selection<'a>) -> Option<Warning> {
+        let is = |detection, answer| self.analysis.detection(detection) == answer;
+        let in_setup_mode = is(Detection::SetupMode, Answer::Yes);
+        let is_done = |m: &Modification| self.analysis.state(m) == State::Done;
+        let mut keys = self.catalogue.modifications.iter();
+        let key = keys.find(|m| {
+            m.needs_setup_mode && (is_done(m) || in_setup_mode && selection.contains(&m.id))
+        });
+        if !in_setup_mode
+            && !(is(Detection::SecureBoot, Answer::No) && is(Detection::SetupMode, Answer::No))
+        {
+            return None;
+        }
+        let expected = self.analysis.expected_restart.as_ref();
+        let awaits_restart = |key: &Modification| {
+            !is_done(key) || expected.is_some_and(|e| e.modifications.contains(&key.id))
+        };
+        match key {
+            Some(key) if awaits_restart(key) => {
+                let key = key.id.clone();
+                Some(Warning::CheckSecureBootAfterRestart { key })
+            }
+            _ if in_setup_mode => Some(Warning::TurnSecureBootBackOn {
+                key: key.map(|key| key.id.clone()),
+            }),
+            Some(key) => Some(Warning::SecureBootStillOff {
+                key: key.id.clone(),
+                not_ready: self.not_ready_for_secure_boot(key),
+            }),
+            None => None,
+        }
+    }
+
+    /// What is on the machine, needed to start it, and refused by Secure Boot: what
+    /// still lacks a signature by this key, and what no signature can help.
+    fn not_ready_for_secure_boot(&self, key: &Modification) -> Vec<String> {
+        let is_applied = |id: &String| {
+            let mut modifications = self.catalogue.modifications.iter();
+            modifications.any(|m| m.id == *id && self.analysis.state(m).is_applied())
+        };
+        let lacks_signature = |m: &Modification| {
+            m.requires.contains(&key.id)
+                && suits(m, self.analysis)
+                && self.analysis.state(m) != State::Done
+                && (m.requires_any.is_empty() || m.requires_any.iter().any(is_applied))
+        };
+        let is_refused = |m: &Modification| {
+            let refusing = |detection: &Detection| {
+                (Detection::SIGNATURES.contains(detection)
+                    || *detection == Detection::NvidiaWithSecureBoot)
+                    && self.analysis.detection(*detection) == Answer::Yes
+            };
+            m.when_none.iter().any(refusing) && self.analysis.state(m).is_applied()
+        };
+        let modifications = self.catalogue.modifications.iter();
+        modifications
+            .filter(|m| m.needed_to_start && (lacks_signature(m) || is_refused(m)))
+            .map(|m| m.id.clone())
+            .collect()
     }
 
     /// The applied drivers that Secure Boot keeps from loading. Every key that

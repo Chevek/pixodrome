@@ -109,6 +109,8 @@ L'interface :
 
 `applied` ne dit pas si l'effet est immédiat : c'est `takes_effect`, dans le plan. `pixodrome_application::NextSteps` croise le plan et le bilan, et dit ce qui attend un redémarrage ou une nouvelle session, ce qui reste à faire dans le firmware, et quels redémarrages proposer. La liste est vide si un redémarrage pourrait laisser la machine sans affichage ou incapable de démarrer : pilote non compilé (`driver_build`), ou modification marquée `needed_to_start` dans le catalogue (pilote, noyau, clé de signature) qui n'a pas abouti. L'échec d'une autre, un réglage de la mémoire par exemple, n'empêche rien. Toujours demander avant de redémarrer (`session::Restarter`).
 
+Pour Secure Boot, `firmware` reprend l'avertissement du plan (`plan-json.md`). Quand la clé personnelle vient d'être enrôlée, seul le redémarrage normal est proposé. `not_ready` nomme ce que Secure Boot refuserait encore au démarrage : tant que la liste n'est pas vide, le redémarrage dans les réglages du firmware n'est pas proposé, et l'interface dit de ne pas réactiver Secure Boot.
+
 ### Redémarrage refusé
 
 Après chaque étape, l'assistant note ce qui attend le redémarrage dans `/run/pixodrome-restart.json` : écrit par root, lisible par tous, sans le code MOK. Tout démarrage vide `/run`, donc le rappel disparaît de lui-même, même après une coupure de courant. Seul `systemctl soft-reboot` garde ce dossier, mais il ne change pas de noyau non plus : le redémarrage reste attendu.

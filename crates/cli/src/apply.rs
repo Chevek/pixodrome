@@ -12,9 +12,9 @@ use pixodrome_application::{
 };
 use pixodrome_engine::{Brand, Desktop, Machine, Objection, Plan, TakesEffect, Warning};
 
-use crate::firmware::write_setup_mode_steps;
+use crate::firmware::{write_secure_boot_steps, write_setup_mode_steps};
 use crate::style::{Style, Styles};
-use crate::text::{desktop, detection_names, not_yet, undetermined_reason, warning};
+use crate::text::{desktop, detection_names, not_ready_yet, not_yet, undetermined_reason, warning};
 use crate::{Exit, Session};
 
 /// What the user is about to apply, and where.
@@ -360,18 +360,32 @@ fn finish(
         writeln!(output, "\n{}", styles.paint_label(Style::Action, &expected))?;
     }
     // Only if this restart is proposed, and then as close to the question as possible.
-    let setup_mode = match steps.firmware {
-        Some(Warning::SetupModeNeeded { key, dependents })
-            if steps.restarts.contains(&Restart::FirmwareSettings) =>
-        {
-            Some((key, dependents))
-        }
-        _ => None,
-    };
-    if let (Some(firmware), None) = (steps.firmware, setup_mode) {
-        let too_early = matches!(firmware, Warning::TurnSecureBootBackOn { .. })
+    let guided = steps.firmware.filter(|firmware| {
+        let has_steps = matches!(
+            firmware,
+            Warning::SetupModeNeeded { .. } | Warning::SecureBootStillOff { .. }
+        );
+        has_steps && steps.restarts.contains(&Restart::FirmwareSettings)
+    });
+    if let (Some(firmware), None) = (steps.firmware, guided) {
+        let too_early = !matches!(firmware, Warning::SetupModeNeeded { .. })
             && (!steps.unfinished.is_empty() || report.driver_build.is_some());
-        if too_early {
+        if !too_early && !steps.not_ready.is_empty() {
+            let not_ready = not_ready_yet(&steps.not_ready.join(", "));
+            let still_off = styles.paint(Style::Warning, "Secure Boot is still off");
+            writeln!(output, "\n{still_off}. {not_ready}.")?;
+        } else if let (Warning::CheckSecureBootAfterRestart { .. }, false) = (firmware, too_early) {
+            // Without this restart, the key is not enrolled: nothing to check.
+            if steps.restarts.contains(&Restart::Normal) {
+                writeln!(
+                    output,
+                    "\n{}: restart normally, then run Pixodrome again. It checks whether Secure \
+                     Boot is back on, and shows what to do if it is not. There is nothing to do in \
+                     the firmware settings for now.",
+                    styles.paint(Style::Action, "Remaining step")
+                )?;
+            }
+        } else if too_early {
             writeln!(
                 output,
                 "\n{}: first run this command again, until what is above is finished.",
@@ -414,10 +428,14 @@ fn finish(
             steps.new_session.join(", ")
         )?;
     }
-    if let Some((key, dependents)) = setup_mode {
-        let mut warnings = situation.plan.warnings.iter();
-        let is_risky = warnings.any(|w| matches!(w, Warning::RiskySetupMode { .. }));
-        write_setup_mode_steps(output, styles, key, dependents, situation.brand, is_risky)?;
+    match guided {
+        Some(Warning::SetupModeNeeded { key, dependents }) => {
+            let mut warnings = situation.plan.warnings.iter();
+            let is_risky = warnings.any(|w| matches!(w, Warning::RiskySetupMode { .. }));
+            write_setup_mode_steps(output, styles, key, dependents, situation.brand, is_risky)?;
+        }
+        Some(_) => write_secure_boot_steps(output, styles, situation.brand)?,
+        None => {}
     }
     if let Some(code) = mok_code {
         match &report.mok_screen {

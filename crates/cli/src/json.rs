@@ -443,6 +443,12 @@ fn warning(warning: &Warning) -> Value {
         Warning::TurnSecureBootBackOn { key } => {
             json!({ "code": "turn-secure-boot-back-on", "key": key })
         }
+        Warning::CheckSecureBootAfterRestart { key } => {
+            json!({ "code": "check-secure-boot-after-restart", "key": key })
+        }
+        Warning::SecureBootStillOff { key, not_ready } => {
+            json!({ "code": "secure-boot-still-off", "key": key, "not_ready": not_ready })
+        }
         Warning::NvidiaTooOld => json!({ "code": "nvidia-too-old" }),
         Warning::NvidiaTwoSeries => json!({ "code": "nvidia-two-series" }),
         Warning::NvidiaFreeDriver => json!({ "code": "nvidia-free-driver" }),

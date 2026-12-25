@@ -29,6 +29,7 @@ Vérifié le 24/12/2026 sur Fedora 45 (noyau 7.3.9-300.fc45, AMD, UEFI, Secure B
 | UEFI | `/sys/firmware/efi` |
 | Secure Boot | `SecureBoot`, `SetupMode` et `MokSBStateRT` dans `/sys/firmware/efi/efivars`, avec la même règle que le noyau (`efi_get_secureboot`) |
 | Setup Mode | `SetupMode`, même dossier : 1 pour oui. Sans cette variable, non si `SecureBoot` manque aussi (firmware sans Secure Boot), sinon indéterminé |
+| Clé personnelle | `db-d719b2cb-3d3a-4596-a3bc-dad00e67656f`, même dossier : contient « Database Key », le nom que `sbctl` donne au certificat et que cherche aussi la vérification du catalogue. Vérifié le 25/12/2026 : la réponse non, sur le PC du mainteneur (Fedora 45) ; ce nom dans un certificat de `sbctl` 0.18-4, en conteneur Fedora 45. La réponse oui n'est essayée que sur machine simulée |
 | Clés MOK | `MokListRT`, `MokListRT1`… dans le même dossier ; la copie de `/sys/firmware/efi/mok-variables` n'est lisible que par root |
 | TPM 2.0 | `/sys/class/tpm/tpm*/tpm_version_major` |
 | IOMMU | `/sys/class/iommu`, sinon la table `DMAR` dans `/sys/firmware/acpi/tables` (son nom suffit) |
@@ -67,7 +68,7 @@ Les plans ci-dessous sont testés sur machine simulée (25/12/2026). Le même jo
 `sbctl enroll-keys` exige le Setup Mode, et le noyau considère alors Secure Boot comme inactif. Le plan suit donc deux passages :
 
 1. Secure Boot actif, hors Setup Mode, clé absente : la clé et ce qui en dépend et reste à faire (noyau CachyOS, signature, réglages) sont mis de côté, le reste est appliqué. Le plan annonce l'étape, et `pixodrome-cli apply` montre les gestes à suivre juste avant de proposer le redémarrage (voir plus bas).
-2. En Setup Mode : la clé, le noyau et sa signature sont retenus comme avec Secure Boot actif, et le plan rappelle de le réactiver. Ne pas restaurer alors les clés d'usine, ce qui effacerait la clé personnelle. À l'inverse, si le plan n'enrôle pas de clé, il faut les restaurer pour réactiver Secure Boot.
+2. En Setup Mode : la clé, le noyau et sa signature sont retenus comme avec Secure Boot actif. Une fois la clé enrôlée, seul le redémarrage normal est proposé, puis une nouvelle analyse vérifie Secure Boot (voir « Après l'enrôlement »). À l'inverse, si le plan n'enrôle pas de clé, il faut restaurer les clés d'usine pour réactiver Secure Boot.
 
 Une clé déjà dans la base « db » ne redemande pas le Setup Mode. Si sa vérification ne répond pas, elle est mise de côté : ses commandes échoueraient hors Setup Mode. Si le Setup Mode est indéterminé, ce qui en dépend est écarté, sans rien deviner. Pixodrome ne désactive jamais Secure Boot.
 
@@ -92,6 +93,27 @@ Le Setup Mode s'obtient en effaçant la clé PK, souvent dans un menu « Custom 
 
 La marque est celle de la carte mère (`board_vendor`). Si le fabricant de l'ordinateur (`sys_vendor`) est nommé et différent, il a pu changer le firmware : consigne générale. Le type de boîtier sépare fixes et portables, et « ThinkPad » se lit dans `product_version`. Noms de fabricants lus dans la base matérielle de systemd (Fedora 45) et le code du noyau ; que Framework se nomme aussi dans `board_vendor` reste à confirmer. Détection testée sur machine simulée seulement.
 
+### Après l'enrôlement : vérifier Secure Boot
+
+En machine virtuelle, Secure Boot se réactive seul au redémarrage. Certains vrais firmwares demandent de le faire à la main : Pixodrome le vérifie donc à l'analyse suivante, au lieu de le supposer.
+
+- **Secure Boot actif** : rien n'est demandé.
+- **Clé enrôlée, Secure Boot inactif, hors Setup Mode** : une information montre comment le réactiver et propose de redémarrer dans les réglages du firmware. Rien n'est bloqué. Elle s'affiche aussi si l'utilisateur l'a désactivé exprès, ou seulement dans shim (`mokutil --disable-validation`) ; dans ce dernier cas, il est déjà actif dans le firmware, et les étapes disent alors de ne rien changer.
+- **Un noyau CachyOS non signé, ou incompatible avec Secure Boot** : pas d'invitation, car il ne démarrerait plus. La clé enrôlée compte donc comme Secure Boot actif pour les règles du catalogue : la signature reste retenue, et le noyau CachyOS pour NVIDIA reste exclu.
+
+Ne pas restaurer les clés d'usine : cela effacerait la clé personnelle.
+
+| Code | Réactiver Secure Boot | Source, lue le 25/12/2026 |
+|---|---|---|
+| `asus-desktop` | `F7`, Boot, Secure Boot, « OS Type » = « Windows UEFI mode » (« Other OS » désactive) ; laisser « Secure Boot Mode » sur Custom | [ASUS](https://www.asus.com/support/faq/1049829/), [ASUS](https://www.asus.com/support/faq/1050047/) et [wiki CachyOS](https://wiki.cachyos.org/configuration/secure_boot_setup/) |
+| `asus-laptop` | `F7`, Security, Secure Boot, « Secure Boot Control » = Enabled | [ASUS](https://www.asus.com/support/faq/1050047/) |
+| `msi-desktop` | `F7`, Settings, Security, Secure Boot, « Secure Boot » ; laisser « Secure Boot Mode » sur Custom, car Standard charge les clés d'usine | [Manuel MSI des cartes AM5](https://download-2.msi.com/archive/mnu_exe/mb/AMDAM5BIOS.pdf) |
+| `thinkpad` | Security, Secure Boot, « Secure Boot » | [Lanzaboote](https://nix-community.github.io/lanzaboote/getting-started/enable-secure-boot.html) |
+| `framework-laptop` | « Administer Secure Boot », « Enforce Secure Boot » | Lanzaboote, même page |
+| `gigabyte-desktop`, `null` | Consigne générale : aucune source ne nomme ce réglage | |
+
+**Aucun de ces chemins n'est essayé sur un vrai PC**, et tout ce parcours n'est testé que sur machine simulée (25/12/2026).
+
 ### Dell : la clé personnelle seulement sur demande
 
 Certains ordinateurs Dell ne démarrent plus une fois leurs clés Secure Boot effacées. **Aucune page Dell n'a pu être lue en entier** (25/12/2026) : le site refuse la lecture automatique (erreur 403). Ce qui suit vient de résumés de recherche, à confirmer dans un navigateur :
@@ -111,7 +133,7 @@ Testé sur machine simulée seulement (25/12/2026), jamais sur un vrai Dell.
 
 ## Correctif des modules signés (ticket 101)
 
-Le noyau CachyOS du COPR refuse un module signé par une clé de la base « db », ce que Fedora accepte grâce à un correctif maison. Deux utilisateurs ont confirmé que ce correctif règle le problème (19 et 20/12/2026). Il n'est pas encore dans le COPR officiel : CachyOS avec NVIDIA et Secure Boot reste donc exclu du catalogue. Quand il arrive, retirer `when_none = ["secure-boot", "setup-mode"]` de `kernel-cachyos-gcc` et `nvidia-with-secure-boot` de `kernel-cachyos-lts`, et ajouter ces noyaux à `kernel-cachyos-signing`.
+Le noyau CachyOS du COPR refuse un module signé par une clé de la base « db », ce que Fedora accepte grâce à un correctif maison. Deux utilisateurs ont confirmé que ce correctif règle le problème (19 et 20/12/2026). Il n'est pas encore dans le COPR officiel : CachyOS avec NVIDIA et Secure Boot reste donc exclu du catalogue. Quand il arrive, retirer `when_none = ["secure-boot", "setup-mode", "personal-key"]` de `kernel-cachyos-gcc` et `nvidia-with-secure-boot` de `kernel-cachyos-lts`, et ajouter ces noyaux à `kernel-cachyos-signing`.
 
 ## NVIDIA et EAC v2
 

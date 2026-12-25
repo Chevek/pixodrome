@@ -54,9 +54,9 @@ impl Analysis {
     }
 
     /// Whether what depends on Secure Boot applies: it is on, or it is to be
-    /// turned back on once the firmware has left the Setup Mode.
+    /// turned back on, as the Setup Mode or an enrolled personal key tells.
     pub(crate) fn needs_signatures(&self) -> Answer {
-        let answers = [Detection::SecureBoot, Detection::SetupMode].map(|d| self.detection(d));
+        let answers = Detection::SIGNATURES.map(|d| self.detection(d));
         if answers.contains(&Answer::Yes) {
             Answer::Yes
         } else if answers.contains(&Answer::Undetermined) {
