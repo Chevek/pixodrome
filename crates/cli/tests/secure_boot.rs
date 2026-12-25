@@ -5,7 +5,8 @@
 mod fake_computer;
 
 use fake_computer::fake_machine::FakeMachine;
-use fake_computer::{Execution, FakeComputer};
+use fake_computer::{Build, Execution, FakeComputer};
+use pixodrome_application::session::Restart;
 use pixodrome_cli::{Exit, Session, run};
 use pixodrome_engine::INSTALLED_CATALOGUE;
 
@@ -35,23 +36,130 @@ check = "check fast-kernel"
 takes_effect = "restart"
 needed_to_start = true
 commands = "install fast-kernel"
+
+[[modification]]
+id = "driver-key"
+mode = "auto"
+on_demand = true
+title = "Driver Key"
+windows = "None"
+summary = "Asks for a key."
+check = "check driver-key"
+check_pending = "check pending driver-key"
+mok_request = "asks driver-key"
+takes_effect = "restart"
+needed_to_start = true
+commands = "ask driver-key"
+
+[[modification]]
+id = "fast-driver"
+mode = "optional"
+default = false
+choice = "nvidia"
+when = ["gpu-nvidia-current"]
+title = "Fast Driver"
+windows = "Driver"
+summary = "Installs a driver."
+check = "check fast-driver"
+takes_effect = "restart"
+needed_to_start = true
+commands = "install fast-driver"
+
+[[modification]]
+id = "signed-driver"
+mode = "optional"
+default = false
+choice = "nvidia"
+before_secure_boot = true
+when = ["gpu-nvidia-current"]
+requires_if_secure_boot = ["driver-key"]
+title = "Signed Driver"
+windows = "Driver"
+summary = "Installs a signed driver."
+check = "check signed-driver"
+takes_effect = "restart"
+needed_to_start = true
+commands = "install signed-driver"
+
+[[modification]]
+id = "fedora-default"
+mode = "optional"
+default = false
+before_secure_boot = true
+title = "Fedora by Default"
+windows = "msconfig"
+summary = "Starts the kernel of Fedora by default."
+check = "check fedora-default"
+takes_effect = "restart"
+needed_to_start = true
+commands = "set fedora-default"
 "#;
+
+const CHECKS: [&str; 7] = [
+    "check fonts",
+    "check fast-kernel",
+    "check driver-key",
+    "check pending driver-key",
+    "check fast-driver",
+    "check signed-driver",
+    "check fedora-default",
+];
 
 /// An AMD computer with all of it to do.
 fn computer(secure_boot: bool) -> FakeComputer {
-    let machine = FakeMachine::fedora("45", "GNOME")
-        .file(INSTALLED_CATALOGUE, CATALOGUE)
-        .secure_boot(secure_boot, None)
-        .command("check fonts", 1, "")
-        .command("check fast-kernel", 1, "");
-    let applied = |check| Execution::succeeds().changing(check, 0);
+    computer_with(|machine| machine.secure_boot(secure_boot, None), &[])
+}
+
+/// Where these checks succeed from the start.
+fn computer_with(
+    firmware: impl FnOnce(FakeMachine) -> FakeMachine,
+    applied: &[&str],
+) -> FakeComputer {
+    let mut machine = firmware(
+        FakeMachine::fedora("45", "GNOME")
+            .file(INSTALLED_CATALOGUE, CATALOGUE)
+            .pci(&[("0x1002", "0x744c", "0x030000")])
+            .command("asks driver-key", 0, ""),
+    );
+    for check in CHECKS {
+        machine = machine.command(check, i32::from(!applied.contains(&check)), "");
+    }
+    let done = |check| Execution::succeeds().changing(check, 0);
     FakeComputer::new(machine)
-        .when_run("install fonts", applied("check fonts"))
-        .when_run("install fast-kernel", applied("check fast-kernel"))
+        .when_run("install fonts", done("check fonts"))
+        .when_run("install fast-kernel", done("check fast-kernel"))
+        .when_run("ask driver-key", done("check pending driver-key"))
+        .when_run(
+            "install signed-driver",
+            done("check signed-driver").changing("check fast-driver", 1),
+        )
+        .when_run("set fedora-default", done("check fedora-default"))
+        .listing_mok_requests("[key 1]", "")
+}
+
+/// With an NVIDIA card and Secure Boot off.
+fn nvidia(machine: FakeMachine) -> FakeMachine {
+    let machine = machine.secure_boot(false, None);
+    machine.pci(&[("0x10de", "0x2b85", "0x030000")])
+}
+
+/// What comes after the plan.
+fn after_plan(output: &str) -> &str {
+    &output[output.find("\nKeep Secure Boot").unwrap()..]
 }
 
 /// The exit code and the output, with these answers.
 fn apply(computer: &FakeComputer, options: &[&str], answers: &str) -> (Exit, String) {
+    let (exit, output, errors) = apply_with_errors(computer, options, answers);
+    assert_eq!(errors, "");
+    (exit, output)
+}
+
+fn apply_with_errors(
+    computer: &FakeComputer,
+    options: &[&str],
+    answers: &str,
+) -> (Exit, String, String) {
     let arguments = ["apply"].iter().chain(options);
     let arguments: Vec<_> = arguments.map(|a| a.to_string()).collect();
     let (mut output, mut errors) = (Vec::new(), Vec::new());
@@ -71,8 +179,8 @@ fn apply(computer: &FakeComputer, options: &[&str], answers: &str) -> (Exit, Str
         &mut errors,
     )
     .unwrap();
-    assert_eq!(String::from_utf8(errors).unwrap(), "");
-    (exit, String::from_utf8(output).unwrap())
+    let text = |bytes| String::from_utf8(bytes).unwrap();
+    (exit, text(output), text(errors))
 }
 
 const UNSIGNED: &str = "nothing signs fast-kernel for Secure Boot, which is off. If you turn Secure Boot on \
@@ -96,4 +204,334 @@ fn the_plan_and_the_report_say_that_the_kernel_is_not_signed() {
     assert!(!report.contains(UNSIGNED), "{output}");
     let (_, output) = apply(&computer(true), &["--yes"], "");
     assert!(!output.contains(UNSIGNED), "{output}");
+}
+
+const QUESTION: &str = "
+Keep Secure Boot off, or turn it on?
+  k, or Enter: keep it off, and go on with this plan
+  c: turn it on yourself, in the firmware settings. This plan is not applied: Pixodrome first shows what to prepare
+Your answer [K/c]: ";
+const APPLY: &str = "Apply 2 changes to this machine? [y/N] ";
+
+#[test]
+fn keeping_secure_boot_as_it_is_goes_on_with_the_plan() {
+    for answer in ["", "\n", "k\n", "y\n", "what?\n"] {
+        let computer = computer(false);
+        let (exit, output) = apply(&computer, &[], answer);
+        assert!(after_plan(&output).starts_with(QUESTION), "{output}");
+        assert!(output.contains(APPLY), "{output}");
+        assert_eq!(exit, Exit::NothingApplied);
+        assert_eq!(computer.executed().len(), 0);
+    }
+    let on = computer(true);
+    let (exit, output) = apply(&on, &[], "\ny\n");
+    let question = "\nKeep Secure Boot on, or turn it off?\n  k, or Enter: keep it on, and go on";
+    assert!(after_plan(&output).starts_with(question), "{output}");
+    assert_eq!(exit, Exit::Success);
+    assert_eq!(on.restarts(), []);
+}
+
+#[test]
+fn the_question_only_comes_if_the_answer_can_be_followed() {
+    let silent = |computer: &FakeComputer, options: &[&str]| {
+        let (_, output) = apply(computer, options, "c\n");
+        assert!(!output.contains("Keep Secure Boot"), "{output}");
+    };
+    silent(&computer(false), &["--yes"]);
+    silent(&computer_with(|m| m.setup_mode(None), &[]), &[]);
+    silent(&computer_with(|m| m, &[]), &[]);
+    let without_uefi = |m: FakeMachine| m.dir("/sys/firmware/efi", &[]);
+    silent(&computer_with(without_uefi, &[]), &[]);
+    // A restart is expected.
+    let computer = computer(false);
+    apply(&computer, &["--yes"], "");
+    silent(&computer, &[]);
+}
+
+const FIRMWARE_QUESTION: &str = "
+Save your work before restarting.
+Restart now into the firmware settings?
+  y: restart into the firmware settings, for what is above
+  n, or Enter: do not restart now
+Your answer [y/N]: ";
+
+#[test]
+fn shows_how_to_turn_secure_boot_off_then_opens_the_firmware() {
+    let computer = computer(true);
+    let (exit, output) = apply(&computer, &[], "c\ny\n");
+    assert_eq!(exit, Exit::NothingApplied);
+    let (_, end) = output.split_once("Your answer [K/c]: ").unwrap();
+    let (steps, end) = end.split_once(FIRMWARE_QUESTION).unwrap();
+    assert_eq!(
+        steps,
+        "
+To turn Secure Boot off: this plan was not applied, and nothing was changed.
+
+Before that, if this computer also has Windows: have your BitLocker recovery key at hand, and suspend BitLocker \
+in Windows. Otherwise Windows may ask for that key. Have your LUKS recovery key at hand too, if an encrypted disk \
+opens without a password.
+
+Take a photo of the steps below, or write them down: you will not see them in the firmware settings.
+
+  1. Restart into the firmware settings, also called BIOS: answer the question below, or later run systemctl \
+reboot --firmware-setup.
+  2. Open \"Secure Boot\", often in \"Security\" or \"Boot\". You may first have to show the advanced settings, \
+often with F7.
+  3. Turn Secure Boot off. Change nothing else, and leave the keys as they are.
+  4. Save and exit, often with F10.
+  5. Back in Fedora, run Pixodrome again: it reads the new state, and its plan follows it.
+
+If you do not find these choices, leave without saving: nothing changes, and Fedora starts as before.
+"
+    );
+    assert_eq!(end, "\nRestarting.\n");
+    assert_eq!(computer.restarts(), [Restart::FirmwareSettings]);
+    assert_eq!(computer.executed().len(), 0);
+}
+
+#[test]
+fn shows_how_to_turn_secure_boot_on_if_nothing_comes_before() {
+    let computer = computer(false);
+    let (exit, output) = apply(&computer, &[], "c\nn\n");
+    assert_eq!(exit, Exit::NothingApplied);
+    for text in [
+        "\nTo turn Secure Boot on: this plan was not applied, and nothing was changed.\n",
+        "\n  3. Turn Secure Boot on. Change nothing else, and leave the keys as they are.\n",
+        "\nIf Fedora does not start any more, turn Secure Boot off again in the same place.\n",
+        "suspend BitLocker in Windows",
+        "run Pixodrome again",
+    ] {
+        assert!(output.contains(text), "{text}\n{output}");
+    }
+    assert!(!output.contains("Pixodrome has not tried it"), "{output}");
+    assert!(output.ends_with("\nNot restarted: do it when you are ready.\n"));
+    assert_eq!(computer.restarts(), []);
+}
+
+/// The step that changes the setting.
+fn step(output: &str) -> String {
+    let (_, end) = output.split_once("\n  2. ").unwrap();
+    let (steps, _) = end.split_once("\n  4. ").unwrap();
+    steps.replace(" Change nothing else, and leave the keys as they are.", "")
+}
+
+#[test]
+fn names_the_menus_that_a_source_gives() {
+    const ASUS: &str = "ASUSTeK COMPUTER INC.";
+    const MSI: &str = "Micro-Star International Co., Ltd.";
+    const LENOVO: &str = "LENOVO";
+    for (maker, chassis, family, on, off) in [
+        (
+            ASUS,
+            3,
+            "",
+            "Press F7 for \"Advanced Mode\", then open \"Boot\" and \"Secure Boot\".\n  3. Set \"OS Type\" to \
+             \"Windows UEFI mode\", even for Fedora.",
+            "Press F7 for \"Advanced Mode\", then open \"Boot\" and \"Secure Boot\".\n  3. Set \"OS Type\" to \
+             \"Other OS\".",
+        ),
+        (
+            ASUS,
+            10,
+            "",
+            "Press F7 for the advanced settings, then open \"Security\" and \"Secure Boot\".\n  3. Set \"Secure Boot \
+             Control\" to \"Enabled\".",
+            "Press F7 for the advanced settings, then open \"Security\" and \"Secure Boot\".\n  3. Turn \"Secure Boot \
+             Control\" off.",
+        ),
+        (
+            MSI,
+            3,
+            "",
+            "Press F7 for the advanced mode, then open \"Settings\", \"Security\" and \"Secure Boot\".\n  3. Turn \
+             \"Secure Boot\" on.",
+            "Press F7 for the advanced mode, then open \"Settings\", \"Security\" and \"Secure Boot\".\n  3. Turn \
+             \"Secure Boot\" off.",
+        ),
+        (
+            LENOVO,
+            10,
+            "ThinkPad X1 Carbon",
+            "Open \"Security\", then \"Secure Boot\".\n  3. Turn \"Secure Boot\" on.",
+            "Open \"Security\", then \"Secure Boot\".\n  3. Turn \"Secure Boot\" off.",
+        ),
+        (
+            "Framework",
+            10,
+            "",
+            "Open \"Administer Secure Boot\".\n  3. Turn \"Enforce Secure Boot\" on.",
+            "Open \"Administer Secure Boot\".\n  3. Turn \"Enforce Secure Boot\" off.",
+        ),
+    ] {
+        for (secure_boot, expected) in [(false, on), (true, off)] {
+            let firmware = |m: FakeMachine| {
+                m.secure_boot(secure_boot, None)
+                    .made_by(maker, maker, chassis, family)
+            };
+            let (_, output) = apply(&computer_with(firmware, &[]), &[], "c\n");
+            assert_eq!(step(&output), expected);
+            assert!(output.contains("Pixodrome has not tried it"), "{output}");
+        }
+    }
+}
+
+const KERNEL: &[&str] = &["check fonts", "check fast-kernel"];
+
+fn off(machine: FakeMachine) -> FakeMachine {
+    machine.secure_boot(false, None)
+}
+
+const FIRST: &str = "\nBefore you turn Secure Boot on, this must change on this computer:\n";
+const AGREE: &str = "to this machine first? [y/N] ";
+const NOT_ON: &str = "\nDo not turn Secure Boot on";
+
+#[test]
+fn makes_the_fedora_kernel_the_default_before_secure_boot() {
+    let computer = computer_with(off, KERNEL);
+    let (exit, output) = apply(&computer, &[], "c\ny\ny\n");
+    assert_eq!(exit, Exit::Success);
+    let (_, end) = output.split_once("Your answer [K/c]: ").unwrap();
+    let warning = "\nWarning: Secure Boot would not let this start: fast-kernel. No key of this computer signs \
+                   it. It stays installed.\n";
+    assert!(end.starts_with(warning), "{end}");
+    assert!(end.contains(FIRST), "{end}");
+    assert!(
+        end.contains("Starts the kernel of Fedora by default."),
+        "{end}"
+    );
+    assert!(end.contains("       set fedora-default\n"), "{end}");
+    let (_, end) = end.split_once(AGREE).unwrap();
+    assert!(
+        end.contains("\n- Fedora by Default (fedora-default): applied"),
+        "{end}"
+    );
+    assert!(end.contains("\nTo turn Secure Boot on:"), "{end}");
+    assert!(!end.contains("nothing was changed"), "{end}");
+    assert!(end.contains(FIRMWARE_QUESTION), "{end}");
+    assert_eq!(computer.executed(), ["set fedora-default"]);
+    assert_eq!(computer.restarts(), [Restart::FirmwareSettings]);
+
+    // Already done: the steps come at once.
+    let applied = [KERNEL, &["check fedora-default"]].concat();
+    let (_, output) = apply(&computer_with(off, &applied), &[], "c\n");
+    assert!(!output.contains(FIRST), "{output}");
+    assert!(output.contains(FIRMWARE_QUESTION), "{output}");
+}
+
+#[test]
+fn a_refused_or_failed_precaution_closes_the_way_to_the_firmware() {
+    let refused = computer_with(off, KERNEL);
+    let (exit, output) = apply(&refused, &[], "c\nn\ny\n");
+    assert_eq!(exit, Exit::NothingApplied);
+    let why = "\nDo not turn Secure Boot on: you did not accept what must come before. Nothing was changed.\n";
+    assert!(output.ends_with(why), "{output}");
+
+    let failed = computer_with(off, KERNEL).when_run("set fedora-default", Execution::fails(1));
+    let (exit, output) = apply(&failed, &[], "c\ny\ny\n");
+    assert_eq!(exit, Exit::Incomplete);
+    let why =
+        "\nDo not turn Secure Boot on: what must come before did not succeed, as the report says.";
+    assert!(output.contains(why), "{output}");
+
+    let ignored = ["--refuse", "fedora-default"];
+    let unavailable = computer_with(off, KERNEL);
+    let (exit, output) = apply(&unavailable, &ignored, "c\ny\ny\n");
+    assert_eq!(exit, Exit::NothingApplied);
+    let why = "\nDo not turn Secure Boot on: Pixodrome cannot apply fedora-default on this computer, or you \
+               refused it, and it must come before. Nothing was changed.\n";
+    assert!(output.ends_with(why), "{output}");
+
+    let unknown = computer_with(off, KERNEL);
+    unknown.machine.change_command("check fast-kernel", 126, "");
+    let (exit, output) = apply(&unknown, &[], "c\ny\ny\n");
+    assert_eq!(exit, Exit::NothingApplied);
+    let why = "\nDo not turn Secure Boot on: Pixodrome could not find out whether this is on this computer: \
+               fast-kernel. Nothing was changed.\n";
+    assert!(output.ends_with(why), "{output}");
+
+    // The password was not given.
+    let dismissed = computer_with(off, KERNEL).not_authorised(126);
+    let (exit, output, _) = apply_with_errors(&dismissed, &[], "c\ny\ny\n");
+    assert_eq!(exit, Exit::NothingApplied);
+    assert!(output.contains(NOT_ON), "{output}");
+
+    let mut computers = vec![refused, failed, unavailable, unknown, dismissed];
+    // A restart now could leave no display, whatever the direction.
+    for secure_boot in [false, true] {
+        let building = computer(secure_boot).building_a_driver(Build::Succeeds);
+        let (exit, output) = apply(&building, &[], "c\ny\ny\n");
+        assert_eq!(exit, Exit::NothingApplied);
+        assert!(
+            output.contains("\nDo not restart yet: the build of a driver"),
+            "{output}"
+        );
+        computers.push(building);
+    }
+    for computer in computers {
+        assert_eq!(computer.restarts(), []);
+    }
+}
+
+#[test]
+fn protected_games_then_its_key_come_before_secure_boot() {
+    let applied = ["check fonts", "check fast-kernel", "check fast-driver"];
+    let mut computer = computer_with(nvidia, &applied);
+    let (exit, output) = apply(&computer, &[], "c\ny\ny\ny\n");
+    assert_eq!(exit, Exit::Success);
+    let (_, end) = output.split_once("Your answer [K/c]: ").unwrap();
+    let (before, end) = end.split_once(AGREE).unwrap();
+    for text in [
+        FIRST,
+        "Signed Driver",
+        "Driver Key",
+        "Fedora by Default",
+        "\nThen, in this order:\n  1. Restart normally, not into the firmware settings.\n",
+        "accept the key on the blue screen",
+        "answer c again",
+    ] {
+        assert!(before.contains(text), "{text}\n{before}");
+    }
+    let order = [
+        "ask driver-key",
+        "install signed-driver",
+        "set fedora-default",
+    ];
+    assert_eq!(computer.executed(), order);
+    assert!(end.contains("Do not turn Secure Boot on yet"), "{end}");
+    assert!(end.contains("\"Enroll MOK\""), "{end}");
+    assert!(end.contains("answer c again"), "{end}");
+    assert!(!end.contains("Once Secure Boot is on, run"), "{end}");
+    assert!(!end.contains("firmware settings?"), "{end}");
+    assert_eq!(computer.restarts(), [Restart::Normal]);
+
+    // The key was not accepted: it is asked for again, and nothing else.
+    let mut again = computer_with(
+        nvidia,
+        &[
+            "check fonts",
+            "check fast-kernel",
+            "check signed-driver",
+            "check fedora-default",
+        ],
+    );
+    let (_, output) = apply(&again, &[], "c\ny\ny\ny\n");
+    assert_eq!(again.executed(), ["ask driver-key"], "{output}");
+    assert_eq!(again.restarts(), [Restart::Normal]);
+
+    // It was: Secure Boot can now be turned on.
+    for computer in [&mut computer, &mut again] {
+        computer.machine.change_command("check driver-key", 0, "");
+        computer
+            .machine
+            .change_command("check pending driver-key", 1, "");
+        let earlier = computer.executed().len();
+        let (exit, output) = apply(computer, &[], "c\ny\n");
+        assert_eq!(exit, Exit::NothingApplied);
+        assert!(output.contains("\nTo turn Secure Boot on:"), "{output}");
+        assert_eq!(computer.executed().len(), earlier);
+        assert_eq!(
+            computer.restarts(),
+            [Restart::Normal, Restart::FirmwareSettings]
+        );
+    }
 }

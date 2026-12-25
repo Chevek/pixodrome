@@ -28,7 +28,23 @@ struct Path {
     /// From the first screen to the choice that turns Secure Boot on, if a source
     /// names it.
     secure_boot: Option<&'static [&'static str]>,
+    /// The same way without a personal key, in both directions.
+    switch: Option<Switch>,
 }
+
+/// The setting that turns Secure Boot on or off.
+struct Switch {
+    open: &'static str,
+    on: &'static str,
+    off: &'static str,
+}
+
+const ANY_SWITCH: Switch = Switch {
+    open: "Open \"Secure Boot\", often in \"Security\" or \"Boot\". You may first have to show the \
+           advanced settings, often with F7.",
+    on: "Turn Secure Boot on.",
+    off: "Turn Secure Boot off.",
+};
 
 /// How to reach the Setup Mode, to be read just before the restart. `key` waits
 /// for it, with `dependents`. `is_risky` if this computer may then no longer start.
@@ -142,9 +158,7 @@ pub fn write_secure_boot_steps(
     write_numbered(output, styles, &steps)?;
     writeln!(
         output,
-        "\n{} the factory keys, even if the firmware offers it: that would erase your personal key. \
-         This choice may be called \"Restore Factory Keys\", \"Reset All Keys\", \"Install Default \
-         Secure Boot Keys\", \"Enroll all Factory Default keys\" or \"Restore Secure Boot to Factory Settings\".",
+        "\n{} {KEEP_KEY}",
         styles.paint(Style::Warning, "Do not restore")
     )?;
     if path.is_some() {
@@ -156,6 +170,85 @@ pub fn write_secure_boot_steps(
          saving: nothing changes, and Fedora starts as before."
     )
 }
+
+/// How the user turns Secure Boot on or off, to be read just before the restart.
+/// `changed` if Pixodrome has just prepared this computer for it. A personal key must
+/// stay in the firmware.
+pub fn write_change_steps(
+    output: &mut dyn Write,
+    styles: Styles,
+    brand: Option<Brand>,
+    turn_on: bool,
+    changed: bool,
+    has_personal_key: bool,
+) -> io::Result<()> {
+    let title = if turn_on {
+        "To turn Secure Boot on"
+    } else {
+        "To turn Secure Boot off"
+    };
+    let title = styles.paint(Style::Action, title);
+    if changed {
+        writeln!(output, "\n{title}: this computer is ready for it.")?;
+    } else {
+        writeln!(
+            output,
+            "\n{title}: this plan was not applied, and nothing was changed."
+        )?;
+    }
+    writeln!(
+        output,
+        "\n{}: have your BitLocker recovery key at hand, and suspend BitLocker in Windows. \
+         Otherwise Windows may ask for that key. Have your LUKS recovery key at hand too, if an \
+         encrypted disk opens without a password.\n\n\
+         {}: you will not see them in the firmware settings.\n",
+        styles.paint(
+            Style::Action,
+            "Before that, if this computer also has Windows"
+        ),
+        styles.paint(Style::Action, TAKE_A_PHOTO)
+    )?;
+    let path = path(brand);
+    let is_sourced = path.switch.is_some();
+    let switch = path.switch.unwrap_or(ANY_SWITCH);
+    let setting = if turn_on { switch.on } else { switch.off };
+    let steps = [
+        OPEN_SETTINGS.into(),
+        switch.open.into(),
+        format!("{setting} Change nothing else, and leave the keys as they are."),
+        "Save and exit, often with F10.".into(),
+        "Back in Fedora, run Pixodrome again: it reads the new state, and its plan follows it."
+            .into(),
+    ];
+    write_numbered(output, styles, &steps)?;
+    writeln!(output)?;
+    if has_personal_key {
+        writeln!(
+            output,
+            "{} {KEEP_KEY}",
+            styles.paint(Style::Warning, "Do not restore")
+        )?;
+    }
+    if turn_on {
+        writeln!(
+            output,
+            "If Fedora does not start any more, turn Secure Boot off again in the same place."
+        )?;
+    }
+    if is_sourced {
+        writeln!(output, "{NOT_TRIED}")?;
+    }
+    writeln!(
+        output,
+        "If you do not find these choices, leave without saving: nothing changes, and Fedora \
+         starts as before."
+    )
+}
+
+const KEEP_KEY: &str = "the factory keys, even if the firmware offers it: that would erase your \
+     personal key. This choice may be called \"Restore Factory Keys\", \"Reset All Keys\", \"Install \
+     Default Secure Boot Keys\", \"Enroll all Factory Default keys\" or \"Restore Secure Boot to \
+     Factory Settings\".";
 
 const ANY_SECURE_BOOT_PATH: &[&str] = &[
     "Open \"Secure Boot\", often in \"Security\" or \"Boot\". You may first have to show the advanced \
@@ -179,6 +272,11 @@ fn path(brand: Option<Brand>) -> Path {
                 "Set \"OS Type\" to \"Windows UEFI mode\", even for Fedora: \"Other OS\" turns Secure \
                  Boot off. Leave \"Secure Boot Mode\" on \"Custom\".",
             ]),
+            switch: Some(Switch {
+                open: "Press F7 for \"Advanced Mode\", then open \"Boot\" and \"Secure Boot\".",
+                on: "Set \"OS Type\" to \"Windows UEFI mode\", even for Fedora.",
+                off: "Set \"OS Type\" to \"Other OS\".",
+            }),
         },
         Some(Brand::AsusLaptop) => Path {
             steps: &[
@@ -193,6 +291,11 @@ fn path(brand: Option<Brand>) -> Path {
                 "Press F7 for the advanced settings, then open \"Security\" and \"Secure Boot\".",
                 "Set \"Secure Boot Control\" to \"Enabled\".",
             ]),
+            switch: Some(Switch {
+                open: "Press F7 for the advanced settings, then open \"Security\" and \"Secure Boot\".",
+                on: "Set \"Secure Boot Control\" to \"Enabled\".",
+                off: "Turn \"Secure Boot Control\" off.",
+            }),
         },
         Some(Brand::MsiDesktop) => Path {
             steps: &[
@@ -211,6 +314,11 @@ fn path(brand: Option<Brand>) -> Path {
                 "Turn \"Secure Boot\" on. Leave \"Secure Boot Mode\" on \"Custom\": \"Standard\" loads \
                  the factory keys.",
             ]),
+            switch: Some(Switch {
+                open: "Press F7 for the advanced mode, then open \"Settings\", \"Security\" and \"Secure Boot\".",
+                on: "Turn \"Secure Boot\" on.",
+                off: "Turn \"Secure Boot\" off.",
+            }),
         },
         Some(Brand::GigabyteDesktop) => Path {
             steps: &[
@@ -223,6 +331,7 @@ fn path(brand: Option<Brand>) -> Path {
                     and leaves Setup Mode",
             erases_dbx: None,
             secure_boot: None,
+            switch: None,
         },
         Some(Brand::Thinkpad) => Path {
             steps: &[
@@ -237,6 +346,11 @@ fn path(brand: Option<Brand>) -> Path {
                 "Open \"Security\", then \"Secure Boot\".",
                 "Turn \"Secure Boot\" on.",
             ]),
+            switch: Some(Switch {
+                open: "Open \"Security\", then \"Secure Boot\".",
+                on: "Turn \"Secure Boot\" on.",
+                off: "Turn \"Secure Boot\" off.",
+            }),
         },
         Some(Brand::FrameworkLaptop) => Path {
             steps: &[
@@ -253,6 +367,11 @@ fn path(brand: Option<Brand>) -> Path {
                 "Open \"Administer Secure Boot\".",
                 "Turn \"Enforce Secure Boot\" on.",
             ]),
+            switch: Some(Switch {
+                open: "Open \"Administer Secure Boot\".",
+                on: "Turn \"Enforce Secure Boot\" on.",
+                off: "Turn \"Enforce Secure Boot\" off.",
+            }),
         },
         None => Path {
             steps: &[
@@ -269,6 +388,7 @@ fn path(brand: Option<Brand>) -> Path {
                     that puts the PK back and leaves Setup Mode",
             erases_dbx: None,
             secure_boot: None,
+            switch: None,
         },
     }
 }

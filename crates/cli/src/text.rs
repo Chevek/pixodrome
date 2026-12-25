@@ -114,6 +114,21 @@ pub fn write_plan(
     Ok(())
 }
 
+/// One modification to apply, with its commands, outside the whole plan.
+pub fn write_retained(
+    output: &mut dyn Write,
+    styles: Styles,
+    number: usize,
+    retained: &Retained,
+    commands: &Display,
+) -> io::Result<()> {
+    Entry {
+        why: "Why: Secure Boot needs it on this computer".into(),
+        ..Entry::retained(format!("{number}."), retained, Some(commands))
+    }
+    .write(output, styles)
+}
+
 /// How the plan shows a modification, retained or not.
 struct Entry<'a> {
     bullet: String,

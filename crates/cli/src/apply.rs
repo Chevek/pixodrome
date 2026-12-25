@@ -27,6 +27,8 @@ pub struct Situation<'a> {
     /// Those of the standard output.
     pub styles: Styles,
     pub error_styles: Styles,
+    /// Whether the plan only prepares the computer for Secure Boot, off for now.
+    pub before_secure_boot: bool,
 }
 
 pub fn confirm_and_apply(
@@ -57,6 +59,26 @@ pub fn confirm_and_apply(
             return Ok(Exit::NothingApplied);
         }
     }
+    run_application(
+        situation,
+        session,
+        output,
+        errors,
+        |report, code, session, output| finish(situation, report, code, session, output),
+    )
+}
+
+/// Applies the plan, which the user has confirmed, then shows the report and the logs.
+/// `then` comes last, if there is a report: nothing can be read after a restart.
+pub fn run_application(
+    situation: &Situation,
+    session: Session,
+    output: &mut dyn Write,
+    errors: &mut dyn Write,
+    then: impl FnOnce(&Report, Option<&Secret>, Session, &mut dyn Write) -> io::Result<()>,
+) -> io::Result<Exit> {
+    let (plan, styles) = (situation.plan, situation.styles);
+    let ids = plan.ids_to_run();
     // Told before the password, which can still be refused.
     let copy = LogCopy::create(situation.machine);
     let copy_path = copy.as_ref().ok().map(|copy| copy.path().to_owned());
@@ -111,11 +133,8 @@ pub fn confirm_and_apply(
     });
     if matches!(ending, Ending::Finished(_) | Ending::Interrupted) {
         let told = write_logs(output, copy_path.as_deref());
-        // Last: nothing can be read after a restart.
         let _ = told.and_then(|()| match (&ending, &mok_code) {
-            (Ending::Finished(report), code) => {
-                finish(situation, report, code.as_ref(), session, output)
-            }
+            (Ending::Finished(report), code) => then(report, code.as_ref(), session, output),
             (_, Some(code)) => write_uncertain_code(output, styles, code),
             _ => Ok(()),
         });
@@ -136,7 +155,7 @@ fn write_logs(output: &mut dyn Write, copy: Option<&Path>) -> io::Result<()> {
     )
 }
 
-fn counted(count: usize) -> String {
+pub fn counted(count: usize) -> String {
     let plural = if count == 1 { "" } else { "s" };
     format!("{count} change{plural}")
 }
@@ -344,7 +363,7 @@ fn write_report(
 
 /// The last part: what waits, what to do in the firmware, then the proposal to
 /// restart. The user must know all that a restart needs before the question.
-fn finish(
+pub fn finish(
     situation: &Situation,
     report: &Report,
     mok_code: Option<&Secret>,
@@ -405,16 +424,7 @@ fn finish(
         writeln!(output, "\n{reminder}")?;
     }
     if let Some(build) = report.driver_build {
-        let state = match build {
-            DriverBuild::Unfinished => "may still be in progress in the background",
-            DriverBuild::Failed => "failed",
-        };
-        writeln!(
-            output,
-            "\n{}: the build of a driver for this computer {state}, and the \
-             display may not work without it. To follow it: systemctl status 'akmods@*'",
-            styles.paint(Style::Warning, "Do not restart yet")
-        )?;
+        write_driver_build(output, styles, build)?;
     }
     if !steps.unfinished.is_empty() && !(steps.after_restart.is_empty() && steps.firmware.is_none())
     {
@@ -442,6 +452,13 @@ fn finish(
         Some(_) => write_secure_boot_steps(output, styles, situation.brand)?,
         None => {}
     }
+    let lost = if situation.before_secure_boot {
+        LostCode::KeyBeforeSecureBoot
+    } else if steps.gives_new_mok_code {
+        LostCode::AskedAgain
+    } else {
+        LostCode::KeyLater
+    };
     if let Some(code) = mok_code {
         match &report.mok_screen {
             Some(screen) if screen.requests.is_empty() => writeln!(
@@ -451,7 +468,7 @@ fn finish(
                 styles.paint(Style::Code, code.reveal())
             )?,
             Some(screen) if screen.code_is_certain => {
-                write_mok_screen(output, styles, Some(code), screen, steps.gives_new_mok_code)?;
+                write_mok_screen(output, styles, Some(code), screen, lost)?;
                 if !steps.restarts.is_empty()
                     && !confirm_code(Some(code), session.input, output, styles)?
                 {
@@ -463,7 +480,7 @@ fn finish(
     }
     if let Some(screen) = steps.earlier_mok_screen {
         if screen.code_is_certain {
-            write_mok_screen(output, styles, None, screen, steps.gives_new_mok_code)?;
+            write_mok_screen(output, styles, None, screen, lost)?;
         } else {
             writeln!(
                 output,
@@ -480,6 +497,34 @@ fn finish(
     propose_restart(&steps.restarts, session, output, styles)
 }
 
+pub fn write_driver_build(
+    output: &mut dyn Write,
+    styles: Styles,
+    build: DriverBuild,
+) -> io::Result<()> {
+    let state = match build {
+        DriverBuild::Unfinished => "may still be in progress in the background",
+        DriverBuild::Failed => "failed",
+    };
+    writeln!(
+        output,
+        "\n{}: the build of a driver for this computer {state}, and the display may not work \
+         without it. To follow it: systemctl status 'akmods@*'",
+        styles.paint(Style::Warning, "Do not restart yet")
+    )
+}
+
+/// If the code is lost before the restart.
+#[derive(Clone, Copy)]
+enum LostCode {
+    /// The same options give a new one.
+    AskedAgain,
+    /// The key can wait for Secure Boot.
+    KeyLater,
+    /// The user is about to turn Secure Boot on: the key is asked for before.
+    KeyBeforeSecureBoot,
+}
+
 /// The code again, and what to do at the next start, when Pixodrome is no longer
 /// there to say it. `None` for the code of an earlier application, kept nowhere.
 fn write_mok_screen(
@@ -487,7 +532,7 @@ fn write_mok_screen(
     styles: Styles,
     code: Option<&Secret>,
     screen: &MokScreen,
-    gives_new_code: bool,
+    lost: LostCode,
 ) -> io::Result<()> {
     const TYPING: &str = "It only has lowercase letters: l is the letter L. Type it without Shift \
          nor Caps Lock, then press Enter. Nothing appears while you type. With a Dvorak, bépo or \
@@ -537,23 +582,30 @@ fn write_mok_screen(
         "If a countdown is shown first, press a key before its end. A request that you do not \
          confirm there is lost."
     )?;
-    if gives_new_code {
-        let options = match code {
-            Some(_) => "the same options",
-            None => "the options that you used then",
-        };
-        writeln!(
-            output,
-            "If you lose the code before restarting, run this command again with {options}: it \
+    match lost {
+        LostCode::AskedAgain => {
+            let options = match code {
+                Some(_) => "the same options",
+                None => "the options that you used then",
+            };
+            writeln!(
+                output,
+                "If you lose the code before restarting, run this command again with {options}: it \
              cancels these requests and makes them again with a new code."
-        )
-    } else {
-        writeln!(
+            )
+        }
+        LostCode::KeyLater => writeln!(
             output,
             "If you lose the code, choose \"Continue boot\" on that screen: the driver works \
              without its key while Secure Boot is off. Once Secure Boot is on, run this command \
              again to ask for the key with a new code."
-        )
+        ),
+        LostCode::KeyBeforeSecureBoot => writeln!(
+            output,
+            "If you lose the code, choose \"Continue boot\" on that screen: the driver works \
+             without its key while Secure Boot is off. Then run this command again and answer c \
+             again: it asks for the key with a new code, before anything else."
+        ),
     }
 }
 
@@ -618,18 +670,18 @@ fn confirm_code(
 }
 
 /// An empty one if nobody can answer.
-fn read_answer(input: &mut dyn BufRead) -> io::Result<String> {
+pub fn read_answer(input: &mut dyn BufRead) -> io::Result<String> {
     let mut answer = String::new();
     input.read_line(&mut answer)?;
     Ok(answer.trim().to_lowercase())
 }
 
-fn is_yes(answer: &str) -> bool {
+pub fn is_yes(answer: &str) -> bool {
     ["y", "yes"].contains(&answer)
 }
 
 /// Asks, even with `--yes`: that only answers the question before the application.
-fn propose_restart(
+pub fn propose_restart(
     restarts: &[Restart],
     session: Session,
     output: &mut dyn Write,
@@ -681,7 +733,7 @@ fn propose_restart(
 }
 
 /// Warns about the system updates to install first, without preventing anything.
-fn write_updates(output: &mut dyn Write, situation: &Situation) -> io::Result<()> {
+pub fn write_updates(output: &mut dyn Write, situation: &Situation) -> io::Result<()> {
     writeln!(output, "\nLooking for system updates...")?;
     output.flush()?;
     let tool = match situation.desktop {

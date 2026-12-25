@@ -1467,3 +1467,12 @@ fn gives_what_secure_boot_changes_as_codes() {
     let without_uefi = machine_for_the_cachyos_kernel().dir("/sys/firmware/efi", &[]);
     assert_eq!(plan_json(&[], &without_uefi).1["secure_boot"], Value::Null);
 }
+
+#[test]
+fn gives_the_kernels_that_nothing_signs() {
+    let machine = machine_for_the_cachyos_kernel().secure_boot(false, None);
+    let plan = plan_json(&[], &machine).1;
+    let warning = json!({ "code": "unsigned-kernels", "kernels": ["kernel-cachyos-lto"] });
+    let warnings = plan["warnings"].as_array().unwrap();
+    assert!(warnings.contains(&warning), "{warnings:?}");
+}
