@@ -45,6 +45,9 @@ pub trait Executor: Sync {
 
     /// Creates the log of this application, that only root can read.
     fn create_log(&self) -> io::Result<Box<dyn Write + Send>>;
+
+    /// Waits before trying again.
+    fn pause(&self, duration: Duration);
 }
 
 /// Something that lasts until it is dropped. The end of the process also ends it,
@@ -232,6 +235,10 @@ impl Executor for RootSystem {
         let log = LogFile::create(Path::new(LOGS))?;
         log.remove_older();
         Ok(Box::new(log))
+    }
+
+    fn pause(&self, duration: Duration) {
+        thread::sleep(duration);
     }
 
     fn be_alone(&self) -> io::Result<Option<Hold>> {
