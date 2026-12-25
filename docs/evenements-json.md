@@ -2,7 +2,7 @@
 
 L'assistant root, `/usr/libexec/pixodrome/pixodrome-helper`, écrit un objet JSON par ligne sur sa sortie standard, au fil de l'application. La source est `crates/application/src/event.rs`, et `crates/application/tests/events.rs` fixe le format.
 
-Une interface en Rust n'a pas à les lire elle-même : `pixodrome_application::session::apply` lance l'assistant, donne chaque événement, puis dit comment l'application s'est terminée.
+Une interface en Rust n'a pas à les lire elle-même : `pixodrome_application::session::apply` lance l'assistant, donne chaque événement, exécute les commandes de session, puis dit comment l'application s'est terminée.
 
 ## Appel
 
@@ -28,11 +28,23 @@ Codes de sortie de `pkexec` sans aucun événement : 126, l'utilisateur a fermé
 | `step-started` | `id`, `position` (à partir de 1), `total` | le tour de cette modification, ou de ce reste, commence : ses commandes, ou d'abord sa vérification si seul root peut la faire |
 | `output` | `id`, `line` | une ligne de leur sortie, erreurs comprises. Texte brut : retirer les caractères de contrôle avant de l'afficher |
 | `step-finished` | `id`, `outcome` | elles sont finies ou sautées, et la vérification est faite |
+| `session-step-started` | `id` | **donné par `session::apply`, jamais par l'assistant** : il a fini, et les commandes de session de cette modification commencent, sans root. Suivent leurs `output`, puis un second `step-finished`, avec son vrai résultat |
 | `stop-requested` | aucun | l'arrêt est demandé. La modification commencée et pas encore finie se termine, et aucune autre ne démarre. Au plus une fois, entre `started` et `report` |
 | `waiting-for-build` | | tout est fini, mais un pilote se compile encore en arrière-plan : le bilan attend sa fin, 20 minutes au plus. Dire de ne pas redémarrer |
 | `mok-code` | `code` | **secret** : le code à taper à l'écran MOK. À montrer à l'utilisateur, jamais à écrire dans un fichier. Aucune version de l'assistant ne l'envoie encore |
 | `log-incomplete` | aucun | un journal ne peut plus être écrit, par exemple parce que le disque est plein : la suite y manquera. L'application continue. `session::apply` le donne aussi quand il s'agit de la copie |
 | `report` | `steps` : `id` et `outcome` de chacune, dans l'ordre ; `driver_build`, absent si tout va bien : `unfinished`, la compilation n'a pas fini à temps ; `failed`, elle a échoué, ou une plus ancienne. Dans les deux cas, ne pas proposer de redémarrer | le bilan, toujours en dernier |
+
+## Commandes de session
+
+Certains réglages appartiennent à l'utilisateur, comme les extensions GNOME actives : l'assistant ne peut pas les changer. Il rend alors `session-pending`. Une fois terminé, `session::apply` exécute ces commandes (`user_commands`) sans root, dans l'ordre du bilan, puis la vérification, et remplace `session-pending` par le vrai résultat. Il ne donne `report` qu'ensuite : c'est toujours le dernier événement, et le seul bilan.
+
+- Seules les modifications en `session-pending` sont concernées : leurs commandes root ont réussi. Un arrêt demandé laisse un bilan, donc elles sont finies aussi.
+- Sans bilan (`Ending::Interrupted`), rien n'est exécuté dans la session. Rien n'est mémorisé non plus : la vérification répond encore « à faire », et relancer Pixodrome repasse les commandes root, sans effet, puis celles de session. Il en va de même si l'interface s'arrête entre les deux. Le mot de passe est redemandé.
+- `Stop::request` répond `false` pendant les commandes de session : l'assistant est fini. Dans le terminal, Ctrl+C interrompt alors la commande, et relancer termine. Une interface graphique n'a qu'à les laisser finir, elles sont brèves.
+- Un programme qui lit l'assistant sans `session::apply` doit les exécuter lui-même.
+
+## Résultats
 
 Une modification sautée ou non commencée n'a ni `step-started` ni `step-finished` : seul le bilan la cite.
 
@@ -48,7 +60,7 @@ Chaque code est dans `code`, avec ses paramètres à côté.
 
 | Où | Codes |
 |---|---|
-| `outcome` | `applied` : commandes réussies, et vérification qui le confirme s'il y en a une ; `already-done` : seul root pouvait le savoir, et ses commandes n'ont pas été lancées ; `awaiting-restart` : commandes réussies et demande enregistrée, mais rien n'est appliqué avant le redémarrage, où l'utilisateur confirme à l'écran MOK. Ni un échec, ni « appliquée » ; `unconfirmed` (`reason`) : commandes réussies, mais la vérification n'a pas répondu ; `session-pending` : commandes root réussies, restent celles de la session puis la vérification ; `failed` (`reason`, `messages`) ; `skipped` (`failed`, identifiants des échecs en cause) : pas lancée, car ce qu'elle requiert a échoué ; `not-started` : l'application s'est arrêtée avant, sur demande ou après l'échec d'une indispensable |
+| `outcome` | `applied` : commandes réussies, et vérification qui le confirme s'il y en a une ; `extensions-off` : appliquée, mais sans effet, car l'utilisateur a désactivé toutes les extensions GNOME ; Pixodrome ne change pas ce choix. Une réussite, à expliquer : elle sera active à la session qui suit leur réactivation ; seul `session::apply` le donne ; `already-done` : seul root pouvait le savoir, et ses commandes n'ont pas été lancées ; `awaiting-restart` : commandes réussies et demande enregistrée, mais rien n'est appliqué avant le redémarrage, où l'utilisateur confirme à l'écran MOK. Ni un échec, ni « appliquée » ; `unconfirmed` (`reason`) : commandes réussies, mais la vérification n'a pas répondu ; `session-pending` : commandes root réussies, restent celles de la session puis la vérification. Dans le bilan final, elles n'ont pas été lancées ; `failed` (`reason`, `messages`) ; `skipped` (`failed`, identifiants des échecs en cause) : pas lancée, car ce qu'elle requiert a échoué ; `not-started` : l'application s'est arrêtée avant, sur demande ou après l'échec d'une indispensable |
 | `reason` de `failed` | `command-failed` (`exit_code`, `null` si un signal les a tuées) ; `command-not-run` : impossibles à lancer ; `still-to-do` : commandes réussies, mais la vérification répond « à faire » ou « mise à jour disponible », ou le reste est toujours là |
 | `reason` de `unconfirmed` | les codes de `state.reason` du plan : voir `plan-json.md`. `tool` n'y est pas filtré |
 | `reasons` de `refused` | `no-session-user` : lancé par root, ou sans `pkexec` ; `already-running` : une autre application est en cours sur cette machine ; `lock-unavailable` : impossible de le savoir ; `invalid-catalogue` : le catalogue installé est illisible ou invalide ; `unsupported-machine` : ni Fedora 44 ni 45, ou système impossible à identifier ; `unsupported-desktop` : aucune session GNOME ou KDE ouverte pour l'utilisateur par le gestionnaire de connexion ; `empty-list` ; `log-not-writable` : le journal ne peut pas être créé ; puis les raisons propres à la liste, ci-dessous |
@@ -62,6 +74,7 @@ L'assistant écrit un fichier par application dans `/var/log/pixodrome/`, au fil
 
 - Nom : date et heure UTC, `2026-12-25_011211.042.log`. Les dix derniers sont gardés dans chaque dossier.
 - Texte : les secondes depuis le début, puis l'événement. `|` précède une ligne de sortie, `$` une commande. Un événement nouveau s'écrit de lui-même, avec ses champs en JSON.
+- La copie contient aussi les commandes de session et leur sortie, absentes du journal de root, que l'assistant a déjà terminé.
 - Un dossier qui est un lien symbolique, qui appartient à un autre utilisateur ou qu'un autre peut modifier est refusé.
 - Le retrait du RPM supprime `/var/log/pixodrome/`, une mise à jour non. Les copies restent : elles appartiennent aux utilisateurs.
 

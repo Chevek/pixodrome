@@ -1,4 +1,5 @@
 use std::collections::VecDeque;
+use std::io;
 
 use pixodrome_engine::{Catalogue, Machine, Modification, RunCheck, State};
 
@@ -92,8 +93,23 @@ fn run(
         script: step.commands(),
         user,
     };
+    run_script(
+        step.id(),
+        |on_line| executor.execute(&commands, on_line),
+        || verify(step, user, machine, executor),
+        listener,
+    )
+}
+
+/// Runs the commands of this step, then verifies them if they succeed.
+pub(crate) fn run_script(
+    id: &str,
+    execute: impl FnOnce(&mut dyn FnMut(&str)) -> io::Result<Option<i32>>,
+    verify: impl FnOnce() -> Result<Outcome, FailureReason>,
+    listener: &mut dyn FnMut(&Event),
+) -> Outcome {
     let mut messages = VecDeque::new();
-    let result = executor.execute(&commands, &mut |line| {
+    let result = execute(&mut |line| {
         if is_useful(line) {
             messages.push_back(line.to_owned());
             if messages.len() > LAST_MESSAGES {
@@ -101,12 +117,12 @@ fn run(
             }
         }
         listener(&Event::Output {
-            id: step.id().to_owned(),
+            id: id.to_owned(),
             line: line.to_owned(),
         });
     });
     let outcome = match result {
-        Ok(Some(0)) => verify(step, user, machine, executor),
+        Ok(Some(0)) => verify(),
         Ok(exit_code) => Err(FailureReason::CommandFailed { exit_code }),
         Err(_) => Err(FailureReason::CommandNotRun),
     };
@@ -145,9 +161,9 @@ fn verify(
     machine: &dyn Machine,
     executor: &dyn Executor,
 ) -> Result<Outcome, FailureReason> {
-    let (state, wanted) = match step {
+    match step {
         Step::Modification(modification) if modification.user_commands.is_some() => {
-            return Ok(Outcome::SessionPending);
+            Ok(Outcome::SessionPending)
         }
         Step::Modification(modification) => {
             let pending = with_its_rights(modification, user, machine, executor, |run| {
@@ -156,23 +172,31 @@ fn verify(
             if pending == Some(State::Done) {
                 return Ok(Outcome::AwaitingRestart);
             }
-            let state = match (state(modification, user, machine, executor), pending) {
+            outcome_of(match state(modification, user, machine, executor) {
                 // The check cannot tell a lost request from one that waits.
-                (None | Some(State::ToDo), Some(pending)) => pending,
-                (state, _) => state.unwrap_or(State::Done),
-            };
-            (state, State::Done)
+                None | Some(State::ToDo) if pending.is_some() => pending,
+                state => state,
+            })
         }
         // Its check succeeds as long as it is there.
         Step::Leftover(leftover, _) => {
             let as_user = |script: &str, limit| executor.run_as_user(user, script, limit);
-            (leftover.verify(&as_user), State::ToDo)
+            match leftover.verify(&as_user) {
+                State::Undetermined { reason } => Ok(Outcome::Unconfirmed { reason }),
+                State::ToDo => Ok(Outcome::Applied),
+                _ => Err(FailureReason::StillToDo),
+            }
         }
-    };
+    }
+}
+
+/// What the state of a modification says of its commands, which have succeeded.
+/// Without a check, they alone count.
+pub(crate) fn outcome_of(state: Option<State>) -> Result<Outcome, FailureReason> {
     match state {
-        State::Undetermined { reason } => Ok(Outcome::Unconfirmed { reason }),
-        state if state == wanted => Ok(Outcome::Applied),
-        _ => Err(FailureReason::StillToDo),
+        None | Some(State::Done) => Ok(Outcome::Applied),
+        Some(State::Undetermined { reason }) => Ok(Outcome::Unconfirmed { reason }),
+        Some(State::ToDo | State::UpdateAvailable) => Err(FailureReason::StillToDo),
     }
 }
 

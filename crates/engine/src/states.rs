@@ -133,6 +133,13 @@ impl Modification {
         let script = self.check_pending.as_deref()?;
         Some(interpret(run(script, LIMIT), false))
     }
+
+    /// Whether the user has turned off all the extensions of GNOME, this one
+    /// included. False without an answer: `verify` has said that it is applied.
+    pub fn extensions_are_off(&self, run: &RunCheck) -> bool {
+        let script = self.check_extensions_off.as_deref();
+        script.is_some_and(|script| interpret(run(script, LIMIT), false) == State::Done)
+    }
 }
 
 impl Leftover {

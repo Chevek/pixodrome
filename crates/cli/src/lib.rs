@@ -10,6 +10,7 @@ mod text;
 use std::io::{self, BufRead, Write};
 
 use commands::{Display, SCRIPTS};
+use pixodrome_application::SessionExecutor;
 use pixodrome_application::session::{Helper, Restarter};
 use pixodrome_engine::{
     Analysis, CatalogueError, ChoiceError, Choices, INSTALLED_CATALOGUE, Machine, Plan, Refusal,
@@ -67,6 +68,8 @@ pub struct Session<'a> {
     pub input: &'a mut dyn BufRead,
     /// Starts the root helper.
     pub helper: &'a dyn Helper,
+    /// Runs the commands that need no root, once the helper has ended.
+    pub executor: &'a dyn SessionExecutor,
     /// Restarts the computer, once the user has agreed.
     pub restarter: &'a dyn Restarter,
 }
