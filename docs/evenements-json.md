@@ -25,7 +25,11 @@ Codes de sortie de `pkexec` sans aucun événement : 126, l'utilisateur a fermé
 | `step-finished` | `id`, `outcome` | elles sont finies, et la vérification est faite |
 | `report` | `steps` : `id` et `outcome` de chacune, dans l'ordre | le bilan, toujours en dernier |
 
-Une modification qui n'a pas commencé n'a ni `step-started` ni `step-finished` : seul le bilan la cite.
+Une modification sautée ou non commencée n'a ni `step-started` ni `step-finished` : seul le bilan la cite.
+
+Un échec n'arrête que ce qui en dépend, et celui d'une modification indispensable arrête tout. `failed`, dans `skipped`, nomme l'échec de départ, même s'il a d'abord fait sauter une autre modification.
+
+`messages`, dans `failed`, reprend les dix dernières lignes non vides de `output`, la plus ancienne d'abord : aussi brutes ; la liste est vide si les commandes n'ont rien écrit.
 
 **Sans `report` ni `refused`, l'application a été interrompue** : son résultat est inconnu, et une nouvelle analyse est nécessaire.
 
@@ -35,11 +39,11 @@ Chaque code est dans `code`, avec ses paramètres à côté.
 
 | Où | Codes |
 |---|---|
-| `outcome` | `applied` : commandes réussies, et vérification qui le confirme s'il y en a une ; `unconfirmed` (`reason`) : commandes réussies, mais la vérification n'a pas répondu ; `session-pending` : commandes root réussies, restent celles de la session puis la vérification ; `failed` (`reason`) ; `not-started` : l'application s'est arrêtée avant |
+| `outcome` | `applied` : commandes réussies, et vérification qui le confirme s'il y en a une ; `unconfirmed` (`reason`) : commandes réussies, mais la vérification n'a pas répondu ; `session-pending` : commandes root réussies, restent celles de la session puis la vérification ; `failed` (`reason`, `messages`) ; `skipped` (`failed`, identifiants des échecs en cause) : pas lancée, car ce qu'elle requiert a échoué ; `not-started` : l'application s'est arrêtée avant |
 | `reason` de `failed` | `command-failed` (`exit_code`, `null` si un signal les a tuées) ; `command-not-run` : impossibles à lancer ; `still-to-do` : commandes réussies, mais la vérification répond « à faire » ou « mise à jour disponible », ou le reste est toujours là |
 | `reason` de `unconfirmed` | les codes de `state.reason` du plan : voir `plan-json.md`. `tool` n'y est pas filtré |
 | `reasons` de `refused` | `no-session-user` : lancé par root, ou sans `pkexec` ; `invalid-catalogue` : le catalogue installé est illisible ou invalide ; `empty-list` ; `unknown` (`id`) : le catalogue n'a pas cette modification, ni de reste avec ses propres commandes sous ce nom |
 
 ## Données personnelles
 
-`line` est la sortie brute des commandes : elle peut contenir le nom de l'utilisateur ou des détails du matériel.
+`line` et `messages` sont la sortie brute des commandes : elle peut contenir le nom de l'utilisateur ou des détails du matériel.
