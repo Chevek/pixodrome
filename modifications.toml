@@ -1098,6 +1098,51 @@ EOF
 '''
 
 [[modification]]
+id = "aptos-fonts"
+mode = "auto"
+category = "fonts"
+title = "Aptos (Default Font of Word)"
+windows = "Aptos"
+summary = "Downloads Aptos, the default font of recent versions of Word, from Microsoft, so that recent documents look as intended."
+notice = "Aptos is not free software: installing it means that you accept the license terms of Microsoft. They are in the archive at https://www.microsoft.com/download/details.aspx?id=106087. Refuse this modification if you do not accept them."
+# La licence permet l'installation sur ses propres appareils, pas la redistribution :
+# l'archive vient toujours de Microsoft, jamais de Pixodrome. Aucun paquet.
+# Aptos Display se déclare aussi « Aptos », de même graisse : sans la règle, un texte
+# normal la prend, plus étroite. fc-cache la lit : elle vient donc avant.
+# La vérification accepte une Aptos installée autrement, même sans cette règle. Une
+# seule police lui suffit : elles arrivent donc ensemble, par mv, depuis un dossier
+# hors de ceux que fontconfig lit, même cachés.
+check = '''
+fc-match -f '%{family[0]}\n' Aptos | grep -qx Aptos
+'''
+commands = '''
+dnf install -y curl unzip fontconfig
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+curl -fsSL --proto '=https' --retry 3 --connect-timeout 15 --max-time 120 -o "$work/aptos.zip" 'https://download.microsoft.com/download/8/6/0/860a94fa-7feb-44ef-ac79-c072d9113d69/Microsoft%20Aptos%20Fonts.zip'
+echo "6528fd120e719a9f985e94214eca6887d1653b88456916a792a630b02e95b025  $work/aptos.zip" | sha256sum -c -
+unzip -q "$work/aptos.zip" -d "$work"
+install -D -m 644 -t /usr/local/share/licenses/aptos-fonts "$work/Microsoft Aptos Fonts EULA.rtf"
+cat > /etc/fonts/conf.d/30-pixodrome-aptos.conf <<'EOF'
+<?xml version="1.0"?>
+<!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">
+<!-- Written by Pixodrome: otherwise Aptos Display, for titles, replaces Aptos. -->
+<fontconfig>
+  <match target="scan">
+    <test name="family"><string>Aptos Display</string></test>
+    <edit name="family" mode="assign_replace"><string>Aptos Display</string></edit>
+  </match>
+</fontconfig>
+EOF
+rm -rf /usr/local/share/.pixodrome-aptos
+install -D -m 644 -t /usr/local/share/.pixodrome-aptos "$work"/*.ttf
+rm -rf /usr/local/share/fonts/aptos
+mkdir -p /usr/local/share/fonts
+mv /usr/local/share/.pixodrome-aptos /usr/local/share/fonts/aptos
+fc-cache -f /usr/local/share/fonts
+'''
+
+[[modification]]
 id = "extra-fonts"
 mode = "auto"
 category = "fonts"
