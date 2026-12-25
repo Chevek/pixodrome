@@ -242,11 +242,17 @@ source = "https://onlineservices.epicgames.com/news/introducing-easy-anti-cheat-
 check = '''
 mokutil --db | grep -q 'Database Key'
 '''
+# Le Setup Mode n'efface parfois que la clé PK : le noyau protège alors les fichiers des
+# clés restantes, et sbctl s'arrête. --firmware-builtin reprend les clés d'usine, et
+# échoue si le firmware n'en garde pas. Constaté en machine virtuelle.
 commands = '''
 dnf install -y sbctl akmods mokutil openssl
 test -f /var/lib/sbctl/keys/db/db.key || sbctl create-keys
 sbctl status | grep -q 'Setup Mode:.*Enabled'
-sbctl enroll-keys --microsoft --firmware-builtin
+for file in /sys/firmware/efi/efivars/{KEK,db}-*; do if test -e "$file"; then chattr -i "$file"; fi; done
+builtin=--firmware-builtin
+for name in KEKDefault dbDefault; do compgen -G "/sys/firmware/efi/efivars/$name-*" > /dev/null || builtin=; done
+sbctl enroll-keys --microsoft $builtin
 dnf remove -y sbctl
 openssl x509 -in /var/lib/sbctl/keys/db/db.pem -outform DER -out /etc/pki/akmods/certs/pixodrome-db.der
 install -m 640 -g akmods /var/lib/sbctl/keys/db/db.key /etc/pki/akmods/private/pixodrome-db.priv
