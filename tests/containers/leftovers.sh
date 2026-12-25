@@ -463,7 +463,8 @@ case_cachyos_settings() {
     expect_plan "state cachyos-settings" "done"
 }
 
-# The firmware is fake: the real sbctl creates the keys, but enrols none.
+# The firmware is fake: the real sbctl creates the keys, but enrols none. No factory
+# keys in it, hence no --firmware-builtin.
 case_secure_boot_key() {
     start "$AMD"
     install_pixodrome
@@ -486,7 +487,7 @@ END
     # It would otherwise sign the kernel of Fedora too.
     expect_removed sbctl.x86_64
     expect "the keys were enrolled next to those of Microsoft" \
-        "[[ \$(cat /root/sbctl-enrolled) == 'enroll-keys --microsoft --firmware-builtin' ]]"
+        "[[ \$(cat /root/sbctl-enrolled) == 'enroll-keys --microsoft' ]]"
     # shellcheck disable=SC2016
     expect "the key stays once sbctl is gone, and akmods signs with it" \
         'cd /etc/pki/akmods

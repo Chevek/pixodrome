@@ -52,7 +52,16 @@ Shim ajoute lui-même la clé de Fedora à `MokListRT` : elle y figure même si 
 
 ## Enrôler la clé personnelle en Setup Mode
 
-**Non essayé sur un vrai firmware**, ni en machine virtuelle : aucune clé n'a été enrôlée. Les plans ci-dessous sont testés sur machine simulée (25/12/2026). Le même jour, sur un vrai PC en Setup Mode (Fedora 45), la détection a répondu oui sans root et le plan nº 2 s'est affiché, sans rien exécuter.
+**Non essayé sur un vrai firmware.** Essayé à la main le 25/12/2026 en machine virtuelle : Fedora 45, noyau 7.3.10-300.fc45, `sbctl` 0.18-4, OVMF `edk2-ovmf` 20261117-3. Les commandes `sbctl` du catalogue y échouaient de deux façons, corrigées depuis :
+
+- si seule la clé PK est effacée, le noyau protège les fichiers des clés restantes (KEK, db), et `sbctl` refuse : « File is immutable ». Il faut `chattr -i` sur ces fichiers ;
+- `--firmware-builtin` échoue si le firmware n'expose pas ses clés d'usine (`dbDefault`, `KEKDefault`), comme OVMF. L'option n'est donc donnée que si elles existent. Le cas où elles existent n'est pas essayé.
+
+Ainsi corrigées, elles enrôlent la clé à côté de celles de Microsoft, PK seule effacée ou toutes les clés absentes. Au redémarrage, ce firmware réactive Secure Boot de lui-même, et le noyau de Fedora démarre.
+
+Le même jour, le mainteneur a essayé l'application complète sur Fedora 45 en machine virtuelle : clé enrôlée, Secure Boot actif et noyau CachyOS signé démarré (essais A et B de `essai-machine-virtuelle.md`).
+
+Les plans ci-dessous sont testés sur machine simulée (25/12/2026). Le même jour, sur un vrai PC en Setup Mode (Fedora 45), la détection a répondu oui sans root et le plan nº 2 s'est affiché, sans rien exécuter.
 
 `sbctl enroll-keys` exige le Setup Mode, et le noyau considère alors Secure Boot comme inactif. Le plan suit donc deux passages :
 
