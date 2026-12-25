@@ -1041,15 +1041,16 @@ dnf install -y steam
 id = "microsoft-fonts"
 mode = "auto"
 category = "fonts"
+requires = ["terra"]
 title = "Microsoft Fonts"
 windows = "Arial, Times New Roman, Verdana…"
-summary = "Installs the tools needed to unpack fonts, then a package that downloads the Microsoft fonts, such as Arial and Times New Roman."
+summary = "Installs the Microsoft fonts, such as Arial and Times New Roman, so that documents and websites look as intended."
+# L'ancien paquet de SourceForge, déjà installé, suffit : RPM 6 n'en veut plus.
 check = '''
-rpm -q msttcore-fonts-installer
+rpm -q ms-core-fonts || rpm -q msttcore-fonts-installer
 '''
 commands = '''
-dnf install -y curl cabextract xorg-x11-font-utils fontconfig mkfontscale xset
-dnf install -y https://downloads.sourceforge.net/project/mscorefonts2/rpms/msttcore-fonts-installer-2.6-1.noarch.rpm
+dnf install -y ms-core-fonts
 '''
 
 [[modification]]
