@@ -3,7 +3,9 @@
 //! can be done. See docs/adr/0008.
 
 use crate::resolution::{NVIDIA_DRIVERS, Resolution, Selection};
-use crate::secure_boot::{fedora_default, refused_kernels, signed_driver, will_be_signed};
+use crate::secure_boot::{
+    driver_for_secure_boot, refused_kernels, way_back_to_fedora, will_be_signed,
+};
 use crate::{Detection, FedoraDefault, Modification, State, Warning, WayOut};
 
 impl<'a> Resolution<'a, '_> {
@@ -25,12 +27,12 @@ impl<'a> Resolution<'a, '_> {
     /// What brings the kernel of Fedora back by default. It comes once the selection is
     /// settled, and takes the place of what it undoes: that would make a kernel that is
     /// not signed yet the default one.
-    pub(crate) fn fedora_default(
+    pub(crate) fn repair(
         &self,
         refused_kernels: &[String],
         selection: &Selection<'a>,
     ) -> Option<&'a Modification> {
-        let repair = fedora_default(self.catalogue)?;
+        let repair = way_back_to_fedora(self.catalogue)?;
         (!refused_kernels.is_empty()
             && !selection.contains(&repair.id)
             && !self.choices.refused.contains(&repair.id)
@@ -49,7 +51,7 @@ impl<'a> Resolution<'a, '_> {
         if kernels.is_empty() {
             return None;
         }
-        let fedora_default = match fedora_default(self.catalogue) {
+        let fedora_default = match way_back_to_fedora(self.catalogue) {
             Some(repair) if self.analysis.state(repair) == State::Done => FedoraDefault::Done,
             Some(repair) if selection.contains(&repair.id) => FedoraDefault::ToRun,
             _ => FedoraDefault::LeftOut,
@@ -85,7 +87,7 @@ impl<'a> Resolution<'a, '_> {
         if is_there
             && !selection
                 .modifications()
-                .any(|m| is_driver(&m) && m.before_secure_boot)
+                .any(|m| m.is_driver_for_secure_boot())
         {
             ways.extend(self.protected_games_way(applied));
         }
@@ -101,7 +103,7 @@ impl<'a> Resolution<'a, '_> {
 
     fn protected_games_way(&self, applied: Option<&Modification>) -> Option<WayOut> {
         let is_possible = |m: &Modification| self.possible(&m.id).is_some();
-        let driver = signed_driver(self.catalogue, applied, is_possible)?;
+        let driver = driver_for_secure_boot(self.catalogue, applied, is_possible)?;
         let add = vec![driver.id.clone()];
         let with = self.with_additions(&add)?;
         with.contains(&driver.id)

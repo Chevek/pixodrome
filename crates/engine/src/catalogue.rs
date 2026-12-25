@@ -204,6 +204,20 @@ pub struct Modification {
 
 /// What an application can run: a modification or a leftover of the catalogue, with
 /// its commands.
+impl Modification {
+    /// Whether it is the driver that Secure Boot accepts, in a group of drivers. As
+    /// [`Self::before_secure_boot`], it comes before Secure Boot is turned on.
+    pub(crate) fn is_driver_for_secure_boot(&self) -> bool {
+        self.before_secure_boot && self.choice.is_some()
+    }
+
+    /// Whether it makes the kernel of Fedora the default one again: the other kind of
+    /// [`Self::before_secure_boot`].
+    pub(crate) fn is_way_back_to_fedora(&self) -> bool {
+        self.before_secure_boot && self.choice.is_none()
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 pub enum Step<'a> {
     Modification(&'a Modification),

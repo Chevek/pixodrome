@@ -3,8 +3,8 @@
 //! receives their identifiers, as for any plan.
 
 use crate::resolution::alternatives;
-use crate::secure_boot::{self, fedora_default, refused_kernels};
-use crate::states::Presence;
+use crate::secure_boot::{driver_for_secure_boot, refused_kernels, way_back_to_fedora};
+use crate::states::{Presence, Signer};
 use crate::suitability::{lift_of, may_have_its_hardware, suits};
 use crate::{
     Analysis, Answer, Catalogue, Choices, Detection, Modification, Plan, State, Warning,
@@ -45,15 +45,12 @@ pub fn precautions<'a>(
     let mut wanted = Vec::new();
     if has_key {
         not_ready(catalogue, analysis, plan)?;
-    } else {
-        wanted.extend(signed_driver(catalogue, analysis)?);
     }
-    wanted.extend(signed_kernel(catalogue, analysis)?);
+    wanted.extend(driver_to_prepare(catalogue, analysis)?);
+    wanted.extend(kernel_to_prepare(catalogue, analysis)?);
 
     // As if Secure Boot was already on: what it needs comes too.
-    let mut with_secure_boot = analysis.clone();
-    with_secure_boot.record(Detection::SecureBoot, Answer::Yes);
-    let analysis = &with_secure_boot;
+    let analysis = &analysis.if_secure_boot_was(true);
     let choices = Choices {
         added: wanted.iter().map(|m| m.id.clone()).collect(),
         refused: choices.refused.clone(),
@@ -101,7 +98,7 @@ pub fn precautions<'a>(
 }
 
 /// The kernel that starts by default has to be signed, if another one is installed.
-fn signed_kernel<'a>(
+fn kernel_to_prepare<'a>(
     catalogue: &'a Catalogue,
     analysis: &Analysis,
 ) -> Result<Option<&'a Modification>, Obstacle> {
@@ -111,19 +108,20 @@ fn signed_kernel<'a>(
     if ids.is_empty() {
         return Ok(None);
     }
-    let default = fedora_default(catalogue);
+    let default = way_back_to_fedora(catalogue);
     default.map(Some).ok_or(Obstacle::NotReady { ids })
 }
 
-/// The driver that Secure Boot accepts, if another one is there. The one of the kernel,
-/// which is always free, needs nothing.
-fn signed_driver<'a>(
+/// The driver that Secure Boot accepts, if another one is there, or if its key may be
+/// missing. Nothing for a driver that the personal key has signed, nor for the free one,
+/// which comes with the kernel.
+pub(crate) fn driver_to_prepare<'a>(
     catalogue: &'a Catalogue,
     analysis: &Analysis,
 ) -> Result<Option<&'a Modification>, Obstacle> {
     let modifications = || catalogue.modifications.iter();
-    let signed = || modifications().filter(|m| m.before_secure_boot && m.choice.is_some());
-    let Some(group) = signed().next().and_then(|m| m.choice.as_ref()) else {
+    let mut signed = modifications().filter(|m| m.is_driver_for_secure_boot());
+    let Some(group) = signed.next().and_then(|m| m.choice.as_ref()) else {
         return Ok(None);
     };
     let drivers = || {
@@ -148,10 +146,20 @@ fn signed_driver<'a>(
     if applied.is_none() && !found {
         return Ok(None);
     }
-    if let Some(applied) = applied.filter(|m| m.before_secure_boot && !found) {
-        return Ok(Some(applied));
+    if let Some(applied) = applied.filter(|_| !found) {
+        if applied.is_driver_for_secure_boot() {
+            return Ok(Some(applied));
+        }
+        if analysis.detection(Detection::PersonalKey) == Answer::Yes {
+            let ids = vec![applied.id.clone()];
+            return match analysis.signer(applied) {
+                Some(Signer::Accepted) => Ok(None),
+                Some(Signer::Another) => Err(Obstacle::NotReady { ids }),
+                Some(Signer::Undetermined) | None => Err(Obstacle::Undetermined { ids }),
+            };
+        }
     }
-    let first = secure_boot::signed_driver(catalogue, applied, |m| {
+    let first = driver_for_secure_boot(catalogue, applied, |m| {
         suits(m, analysis) || lift_of(m, catalogue, analysis).is_some()
     });
     let replaced = applied.map(|m| &m.id);
@@ -172,7 +180,7 @@ fn not_ready(catalogue: &Catalogue, analysis: &Analysis, plan: &Plan) -> Result<
     let modifications = catalogue.modifications.iter();
     ids.extend(
         modifications
-            .filter(|m| m.needed_to_start && analysis.is_signed_by_another_key(m))
+            .filter(|m| m.needed_to_start && analysis.signer(m) == Some(Signer::Another))
             .filter(|m| !ids.contains(&m.id))
             .map(|m| m.id.clone())
             .collect::<Vec<_>>(),

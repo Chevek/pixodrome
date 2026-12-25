@@ -1,8 +1,8 @@
 //! Which modifications are retained together: the choices of the user, what they
 //! need, then what comes by itself.
 
-use crate::secure_boot::fedora_default;
-use crate::states::Presence;
+use crate::secure_boot::way_back_to_fedora;
+use crate::states::{Presence, Signer};
 use crate::suitability::{
     exclude_each_other, lift_of, may_have_its_hardware, same_group, suits, unsuited_reasons,
 };
@@ -675,7 +675,7 @@ impl<'a, 'i> Resolution<'a, 'i> {
         {
             return None;
         }
-        let selected = selection.0.iter().map(|selected| selected.modification);
+        let selected = selection.modifications();
         let kernels = selected.filter(|m| m.unsigned_kernel && self.analysis.state(m).to_run());
         let kernels: Vec<_> = kernels.map(|kernel| kernel.id.clone()).collect();
         (!kernels.is_empty()).then_some(Warning::UnsignedKernels { kernels })
@@ -718,7 +718,7 @@ impl<'a, 'i> Resolution<'a, 'i> {
             m.when_none.iter().any(refusing) && state(m).is_applied()
         };
         // A kernel that is not the default one prevents nothing.
-        let starts_fedora = fedora_default(self.catalogue).is_some_and(|m| {
+        let starts_fedora = way_back_to_fedora(self.catalogue).is_some_and(|m| {
             selection.contains(&m.id) || state(m) == State::Done && !selection.has_rival_of(m)
         });
         let is_kernel = |id: &String| modifications().any(|m| m.unsigned_kernel && m.id == *id);
@@ -732,7 +732,7 @@ impl<'a, 'i> Resolution<'a, 'i> {
                 Some(NotReadyReason::ToDo)
             } else if is_refused(m) {
                 Some(NotReadyReason::Incompatible)
-            } else if self.analysis.is_signed_by_another_key(m)
+            } else if self.analysis.signer(m) == Some(Signer::Another)
                 && !(selection.contains(&m.id) && state(m).to_run())
             {
                 Some(NotReadyReason::OtherKey)

@@ -141,20 +141,20 @@ pub(crate) fn will_be_signed(
 }
 
 /// What makes the kernel of Fedora the default one again.
-pub(crate) fn fedora_default(catalogue: &Catalogue) -> Option<&Modification> {
+pub(crate) fn way_back_to_fedora(catalogue: &Catalogue) -> Option<&Modification> {
     let mut modifications = catalogue.modifications.iter();
-    modifications.find(|m| m.before_secure_boot && m.choice.is_none())
+    modifications.find(|m| m.is_way_back_to_fedora())
 }
 
 /// The driver that Secure Boot accepts: the one for the same card as this one, if there
 /// are two.
-pub(crate) fn signed_driver<'a>(
+pub(crate) fn driver_for_secure_boot<'a>(
     catalogue: &'a Catalogue,
     applied: Option<&Modification>,
     is_possible: impl Fn(&Modification) -> bool,
 ) -> Option<&'a Modification> {
     let signed = catalogue.modifications.iter();
-    let signed = signed.filter(|m| m.before_secure_boot && m.choice.is_some() && is_possible(m));
+    let signed = signed.filter(|m| m.is_driver_for_secure_boot() && is_possible(m));
     signed.min_by_key(|m| {
         !applied.is_some_and(|applied| applied.when.iter().any(|d| m.when.contains(d)))
     })

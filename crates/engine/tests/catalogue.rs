@@ -200,7 +200,11 @@ fn refuses_conflicts_declared_on_one_side() {
 fn undoes_only_what_it_conflicts_with() {
     let both = |undoes: &str| {
         catalogue(&[
-            ("some", "auto", &format!("conflicts = [\"other\"]\n{undoes}")),
+            (
+                "some",
+                "auto",
+                &format!("conflicts = [\"other\"]\n{undoes}"),
+            ),
             ("other", "auto", "conflicts = [\"some\"]"),
             ("third", "auto", ""),
         ])

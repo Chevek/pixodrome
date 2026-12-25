@@ -544,6 +544,47 @@ fn what_the_personal_key_has_not_signed_is_an_obstacle_before_secure_boot() {
     );
 }
 
+/// The personal key signs neither the driver of Universal Blue, nor one that another
+/// source brought: nothing says that Secure Boot would accept them.
+#[test]
+fn the_personal_key_does_not_make_every_driver_ready_for_secure_boot() {
+    let catalogue = catalogue();
+    let enrolled = |card| {
+        let machine = machine(card, V3_FLAGS, false).personal_key();
+        let machine = machine.command(PERSONAL_KEY_CHECK, 0, "");
+        machine.command(&check_of(&catalogue, "terra"), 0, "")
+    };
+    let undetermined = |id: &str| {
+        let ids = vec![id.to_owned()];
+        Err(Obstacle::Undetermined { ids })
+    };
+    for (card, performance, signed) in [
+        (RTX_5090, "nvidia-driver", "nvidia-signed"),
+        (GTX_1070, "nvidia-driver-580xx", "nvidia-signed-580xx"),
+    ] {
+        let check = |id: &str| check_of(&catalogue, id);
+        let before = |machine: &FakeMachine| before_secure_boot(&catalogue, machine);
+        // Protected Games is there without its own key.
+        let protected = enrolled(card).command(&check(signed), 0, "");
+        assert_eq!(before(&protected), first(&[SIGNED_KEY], true));
+        let protected = with_signed_key(&catalogue, protected, true);
+        assert_eq!(before(&protected), first(&[], false));
+
+        // The key that signed the driver of RPM Fusion is not known.
+        let rpm_fusion = with_rpm_fusion(&catalogue, enrolled(card));
+        assert_eq!(before(&rpm_fusion), first(&[SIGNED_KEY, signed], true));
+        let perhaps = with_rpm_fusion_answer(&catalogue, enrolled(card), 126);
+        assert_eq!(before(&perhaps), undetermined(RPM_FUSION));
+
+        // Performance: whether it is there, then which key signed it.
+        let perhaps = enrolled(card).command(&check(performance), 126, "");
+        assert_eq!(before(&perhaps), undetermined(performance));
+        let built = enrolled(card).command(&check(performance), 0, "");
+        let unread = built.command(DRIVER_KEY_CHECK, 126, "");
+        assert_eq!(before(&unread), undetermined(performance));
+    }
+}
+
 const DRIVER_KEY_CHECK: &str = "/usr/libexec/pixodrome/pixodrome-driver-key check";
 const PERSONAL_KEY_CHECK: &str = "/usr/libexec/pixodrome/pixodrome-personal-key";
 const CACHYOS: [&str; 6] = [
@@ -765,7 +806,8 @@ fn the_cachyos_kernel_is_the_default_one_again_only_once_signed() {
     // The key is in the firmware, and the kernel is not signed yet: this plan does it.
     let with_key = || {
         let machine = repaired(amd(true).personal_key());
-        machine.command(PERSONAL_KEY_CHECK, 0, "")
+        let machine = machine.command(PERSONAL_KEY_CHECK, 0, "");
+        machine.command(&check_of(&catalogue, "terra"), 0, "")
     };
     let signing = "kernel-cachyos-signing";
     let plan = plan_with(&catalogue, &with_key(), &[], &[]);

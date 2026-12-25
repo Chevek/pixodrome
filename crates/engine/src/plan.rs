@@ -454,7 +454,7 @@ pub fn compute_plan<'a>(
     let awaiting = resolution.awaiting_setup_mode(&selection);
     let ready = selection.without(&awaiting);
     let refused_kernels = resolution.kernels_left_refused(&ready);
-    let repair = resolution.fedora_default(&refused_kernels, &ready);
+    let repair = resolution.repair(&refused_kernels, &ready);
     let (selection, ready) = match repair {
         Some(repair) => (selection.with(repair), ready.with(repair)),
         None => (selection, ready),
