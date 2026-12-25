@@ -2,7 +2,7 @@
 
 Les commandes ajoutent des dépôts, puis y prennent des paquets : sur une machine neuve, une grande partie des transactions ne peut pas être calculée avant « Appliquer ». Le résumé montre donc les commandes exactes. Ensuite, chaque transaction est calculée, affichée et enregistrée juste avant son exécution, sans pause.
 
-La protection vient d'un contrôle, pas d'une relecture : le catalogue déclare les retraits prévus de chaque modification, et tout autre retrait bloque la transaction, sans moyen de forcer. Deux exceptions : l'ancienne version d'un paquet mis à jour, et les anciens noyaux que DNF retire d'habitude. Le nettoyage automatique des dépendances est désactivé pendant l'application.
+La protection vient d'un contrôle, pas d'une relecture : le catalogue déclare les retraits prévus de chaque modification, et tout autre retrait bloque la transaction, sans moyen de forcer. Deux exceptions : l'ancienne version d'un paquet mis à jour, et les anciens noyaux que DNF retire d'habitude. Un paquet remplacé par un autre d'un nom différent compte comme un retrait : il doit être déclaré (décision du mainteneur, 25/12/2026). Le nettoyage automatique des dépendances est désactivé pendant l'application.
 
 Le contrôle passe par le greffon officiel `libdnf5-plugin-actions`, qui peut refuser une transaction déjà calculée. S'il ne répond pas, rien n'est appliqué.
 
