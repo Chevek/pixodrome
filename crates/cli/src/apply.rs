@@ -2,11 +2,12 @@
 //! report.
 
 use std::io::{self, Write};
+use std::path::Path;
 
-use pixodrome_application::session::{self, Ending, Restart};
+use pixodrome_application::session::{self, Ending, LogCopy, Restart};
 use pixodrome_application::{
-    DriverBuild, Event, FailureReason, NextSteps, Outcome, RefusalReason, Report, SystemUpdates,
-    system_updates,
+    DriverBuild, Event, FailureReason, LOGS, NextSteps, Outcome, RefusalReason, Report,
+    SystemUpdates, system_updates,
 };
 use pixodrome_engine::{Desktop, Machine, Plan, TakesEffect, Warning};
 
@@ -47,12 +48,22 @@ pub fn confirm_and_apply(
             return Ok(Exit::NothingApplied);
         }
     }
+    // Told before the password, which can still be refused.
+    let copy = LogCopy::create(situation.machine);
+    let copy_path = copy.as_ref().ok().map(|copy| copy.path().to_owned());
+    if let Err(error) = &copy {
+        writeln!(
+            errors,
+            "Your copy of the log cannot be written: {error}. Only an administrator will be able \
+             to read the log."
+        )?;
+    }
     writeln!(output)?;
     output.flush()?;
 
     // Once started, the application goes on even if nobody reads the output.
     let mut written = Ok(());
-    let ending = session::apply(session.helper, &ids, &mut |event| {
+    let ending = session::apply(session.helper, &ids, copy.ok(), &mut |event| {
         if written.is_ok() {
             written = write_progress(output, plan, event).and_then(|()| output.flush());
         }
@@ -66,13 +77,30 @@ pub fn confirm_and_apply(
     };
     // The exit code matters more than an output that cannot be written.
     let _ = written.and_then(|()| match &ending {
-        Ending::Finished(report) => {
-            write_report(output, plan, report)?;
-            finish(plan, report, session, output)
-        }
+        Ending::Finished(report) => write_report(output, plan, report),
         other => writeln!(errors, "{}", no_report(other)),
     });
+    if matches!(ending, Ending::Finished(_) | Ending::Interrupted) {
+        let told = write_logs(output, copy_path.as_deref());
+        // Last: nothing can be read after a restart.
+        if let (Ok(()), Ending::Finished(report)) = (told, &ending) {
+            let _ = finish(plan, report, session, output);
+        }
+    }
     Ok(exit)
+}
+
+/// Where to find what was run. A log says more than the report: it helps to
+/// understand a failure, or to ask for help.
+fn write_logs(output: &mut dyn Write, copy: Option<&Path>) -> io::Result<()> {
+    writeln!(output)?;
+    if let Some(path) = copy {
+        writeln!(output, "Log of this application: {}", path.display())?;
+    }
+    writeln!(
+        output,
+        "Log with the commands, for an administrator: the last file of {LOGS}"
+    )
 }
 
 fn counted(count: usize) -> String {
@@ -119,6 +147,15 @@ fn write_progress(output: &mut dyn Write, plan: &Plan, event: &Event) -> io::Res
             "Waiting for a driver that is still being built in the background. This can take \
              several minutes: do not restart the computer.\n"
         ),
+        Event::MokCode { code } => writeln!(
+            output,
+            "   Write down this code for the blue screen of the next restart: {}",
+            code.reveal()
+        ),
+        Event::LogIncomplete => writeln!(
+            output,
+            "   A log of this application cannot be written any more: it will be incomplete."
+        ),
         // The report and the refusal come after, whole.
         Event::Started { .. } | Event::Refused { .. } | Event::Report(_) | Event::Unknown => Ok(()),
     }
@@ -139,6 +176,14 @@ fn write_report(output: &mut dyn Write, plan: &Plan, report: &Report) -> io::Res
         let title = title(plan, &step.id);
         let outcome = outcome(plan, &step.id, &step.outcome);
         writeln!(output, "- {title} ({}): {outcome}", step.id)?;
+        if let Outcome::Failed { messages, .. } = &step.outcome
+            && !messages.is_empty()
+        {
+            writeln!(output, "  Its last messages:")?;
+            for message in messages {
+                writeln!(output, "   | {}", printable(message))?;
+            }
+        }
     }
     if !report.is_complete() {
         writeln!(
@@ -281,7 +326,11 @@ fn outcome(plan: &Plan, id: &str, outcome: &Outcome) -> String {
         Outcome::SessionPending => "not finished: its administrator commands succeeded, but \
              Pixodrome does not run those of your session yet"
             .into(),
-        Outcome::Failed { reason } => format!("failed: {}", failure(reason)),
+        Outcome::Failed { reason, .. } => format!("failed: {}", failure(reason)),
+        Outcome::Skipped { failed } => {
+            let titles: Vec<_> = failed.iter().map(|id| title(plan, id)).collect();
+            format!("skipped, because this failed: {}", titles.join(", "))
+        }
         Outcome::NotStarted => "not started".into(),
     }
 }
@@ -334,6 +383,9 @@ fn refusal(reason: &RefusalReason) -> String {
             "the installed catalogue cannot be read or is invalid".into()
         }
         RefusalReason::EmptyList => "it is empty".into(),
+        RefusalReason::LogNotWritable => {
+            format!("its log cannot be written in {LOGS}, is the disk full?")
+        }
         RefusalReason::Unknown { id } => {
             format!("the installed catalogue has no commands for {id}")
         }

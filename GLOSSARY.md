@@ -116,6 +116,10 @@ _Avoid_: rapport, résultat
 Se dit d'une modification dont la demande est enregistrée, mais que seul le redémarrage applique, comme une clé à confirmer à l'écran MOK. Une modification appliquée dont l'effet vient au redémarrage n'en est pas une : elle est « appliquée, active après redémarrage ».
 _Avoid_: appliquée, en cours
 
+**Journal**:
+Texte complet d'une application, écrit au fil de l'eau et lisible par root seulement : commandes, sorties, durées, bilan. L'utilisateur en garde une copie, sans les commandes. Aucun secret n'y entre.
+_Avoid_: log, historique, trace
+
 **Retrait prévu**:
 Paquet qu'une modification déclare pouvoir retirer. Tout autre retrait bloque la transaction.
 _Avoid_: suppression autorisée, exception

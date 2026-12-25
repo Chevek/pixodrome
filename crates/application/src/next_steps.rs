@@ -81,6 +81,7 @@ fn waits(outcome: &Outcome) -> Option<bool> {
         Outcome::Unconfirmed { .. }
         | Outcome::SessionPending
         | Outcome::Failed { .. }
+        | Outcome::Skipped { .. }
         | Outcome::NotStarted => None,
     }
 }

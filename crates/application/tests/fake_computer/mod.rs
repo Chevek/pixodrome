@@ -6,14 +6,17 @@
 pub mod fake_machine;
 
 use std::collections::{HashMap, HashSet};
-use std::io;
+use std::fs;
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
 use fake_machine::FakeMachine;
 use pixodrome_application::background::{BUILD_FAILED, BUILDING, BUILDING_ENDS};
 use pixodrome_application::session::{Helper, Restart, Restarter};
-use pixodrome_application::{CHECK_UPDATES, Commands, Executor, User, helper};
+use pixodrome_application::{CHECK_UPDATES, Commands, Executor, LogFile, User, helper};
 use pixodrome_engine::{CommandOutput, Machine};
 
 /// How `pkexec` answers.
@@ -35,6 +38,52 @@ pub struct FakeComputer {
     killed_after: Option<usize>,
     restarts: Mutex<Vec<Restart>>,
     refuses_to_restart: bool,
+    root_log: RootLog,
+    /// The logs of root and the state directory of alice.
+    files: TestDirectory,
+}
+
+/// Whether the log of root can be written.
+enum RootLog {
+    Possible,
+    Impossible,
+    /// The disk is full after this many lines.
+    FullAfter(usize),
+}
+
+/// A real directory for one test, removed at its end.
+pub struct TestDirectory(PathBuf);
+
+impl TestDirectory {
+    pub fn new() -> Self {
+        static COUNT: AtomicU32 = AtomicU32::new(0);
+        let count = COUNT.fetch_add(1, Ordering::Relaxed);
+        let name = format!("pixodrome-{}-{count}", std::process::id());
+        let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+        fs::create_dir_all(&path).unwrap();
+        Self(path)
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for TestDirectory {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+/// The text of each log of this directory, the oldest first.
+fn logs(directory: &Path) -> Vec<String> {
+    let Ok(entries) = fs::read_dir(directory) else {
+        return Vec::new();
+    };
+    let mut paths: Vec<_> = entries.map(|entry| entry.unwrap().path()).collect();
+    paths.sort();
+    let texts = paths.iter().map(|path| fs::read_to_string(path).unwrap());
+    texts.collect()
 }
 
 /// What root commands do when they run.
@@ -90,9 +139,12 @@ impl FakeComputer {
     /// This machine, where alice asks for the application. No system update waits,
     /// and no driver is being built.
     pub fn new(machine: FakeMachine) -> Self {
+        let files = TestDirectory::new();
+        let state = files.path().join("state");
         Self {
             machine: machine
                 .env("PKEXEC_UID", Some("1000"))
+                .env("XDG_STATE_HOME", state.to_str())
                 .printing_command(
                     "getent passwd 1000",
                     "alice:x:1000:1001:Alice:/home/alice:/bin/bash\n",
@@ -107,6 +159,8 @@ impl FakeComputer {
             killed_after: None,
             restarts: Mutex::default(),
             refuses_to_restart: false,
+            root_log: RootLog::Possible,
+            files,
         }
     }
 
@@ -168,6 +222,28 @@ impl FakeComputer {
         self
     }
 
+    /// The log of root cannot be created.
+    pub fn without_root_log(mut self) -> Self {
+        self.root_log = RootLog::Impossible;
+        self
+    }
+
+    /// The log of root can only keep this many lines.
+    pub fn with_root_log_full_after(mut self, lines: usize) -> Self {
+        self.root_log = RootLog::FullAfter(lines);
+        self
+    }
+
+    /// The text of the logs that only root can read, the oldest first.
+    pub fn root_logs(&self) -> Vec<String> {
+        logs(&self.files.path().join("root"))
+    }
+
+    /// The text of the copies of the user, the oldest first.
+    pub fn copies(&self) -> Vec<String> {
+        logs(&self.files.path().join("state/pixodrome"))
+    }
+
     /// The root commands that have run, in order.
     pub fn executed(&self) -> Vec<String> {
         self.executed.lock().unwrap().clone()
@@ -205,6 +281,32 @@ impl Executor for FakeComputer {
             "only root can run {script}"
         );
         self.machine.run(script, limit)
+    }
+
+    fn create_log(&self) -> io::Result<Box<dyn Write>> {
+        match self.root_log {
+            RootLog::Possible => {
+                let log = LogFile::create(&self.files.path().join("root"))?;
+                log.remove_older();
+                Ok(Box::new(log))
+            }
+            RootLog::Impossible => Err(io::ErrorKind::ReadOnlyFilesystem.into()),
+            RootLog::FullAfter(lines) => Ok(Box::new(SmallDisk(lines))),
+        }
+    }
+}
+
+/// Has room for this many lines.
+struct SmallDisk(usize);
+
+impl io::Write for SmallDisk {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.0 = self.0.checked_sub(1).ok_or(io::ErrorKind::StorageFull)?;
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
     }
 }
 

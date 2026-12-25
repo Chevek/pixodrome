@@ -1,4 +1,5 @@
-use std::io::{self, BufRead, BufReader};
+use std::io::{self, BufRead, BufReader, Write};
+use std::path::Path;
 use std::process::{Command, ExitStatus, Stdio};
 use std::sync::mpsc;
 use std::thread;
@@ -6,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use pixodrome_engine::{CommandOutput, System};
 
-use crate::User;
+use crate::{LogFile, User};
 
 /// What only root can do. Apart from [`pixodrome_engine::Machine`], which only
 /// reads: computing a plan cannot change anything.
@@ -23,6 +24,9 @@ pub trait Executor {
     /// Runs a script that only reads the system, like
     /// [`pixodrome_engine::Machine::run`], with the rights of this user.
     fn run_as_user(&self, user: &User, script: &str, limit: Duration) -> io::Result<CommandOutput>;
+
+    /// Creates the log of this application, that only root can read.
+    fn create_log(&self) -> io::Result<Box<dyn Write>>;
 }
 
 /// Commands of the installed catalogue, and what they are given.
@@ -36,6 +40,9 @@ pub struct Commands<'a> {
 
 /// The real system, changed as root.
 pub struct RootSystem;
+
+/// The package owns it, and removes the logs with itself.
+pub const LOGS: &str = "/var/log/pixodrome";
 
 /// How long to wait for the last lines once the commands have ended. A program
 /// left in the background, as `akmods` is, may keep their output open.
@@ -117,5 +124,11 @@ impl Executor for RootSystem {
             .env("LOGNAME", &user.name)
             .current_dir("/");
         System::run_through(Some(launcher), script, limit)
+    }
+
+    fn create_log(&self) -> io::Result<Box<dyn Write>> {
+        let log = LogFile::create(Path::new(LOGS))?;
+        log.remove_older();
+        Ok(Box::new(log))
     }
 }

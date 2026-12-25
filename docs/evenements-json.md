@@ -24,9 +24,15 @@ Codes de sortie de `pkexec` sans aucun événement : 126, l'utilisateur a fermé
 | `output` | `id`, `line` | une ligne de leur sortie, erreurs comprises. Texte brut : retirer les caractères de contrôle avant de l'afficher |
 | `step-finished` | `id`, `outcome` | elles sont finies ou sautées, et la vérification est faite |
 | `waiting-for-build` | | tout est fini, mais un pilote se compile encore en arrière-plan : le bilan attend sa fin, 20 minutes au plus. Dire de ne pas redémarrer |
+| `mok-code` | `code` | **secret** : le code à taper à l'écran MOK. À montrer à l'utilisateur, jamais à écrire dans un fichier. Aucune version de l'assistant ne l'envoie encore |
+| `log-incomplete` | aucun | un journal ne peut plus être écrit, par exemple parce que le disque est plein : la suite y manquera. L'application continue. `session::apply` le donne aussi quand il s'agit de la copie |
 | `report` | `steps` : `id` et `outcome` de chacune, dans l'ordre ; `driver_build`, absent si tout va bien : `unfinished`, la compilation n'a pas fini à temps ; `failed`, elle a échoué, ou une plus ancienne. Dans les deux cas, ne pas proposer de redémarrer | le bilan, toujours en dernier |
 
-Une modification qui n'a pas commencé n'a ni `step-started` ni `step-finished` : seul le bilan la cite.
+Une modification sautée ou non commencée n'a ni `step-started` ni `step-finished` : seul le bilan la cite.
+
+Un échec n'arrête que ce qui en dépend, et celui d'une modification indispensable arrête tout. `failed`, dans `skipped`, nomme l'échec de départ, même s'il a d'abord fait sauter une autre modification.
+
+`messages`, dans `failed`, reprend les dix dernières lignes non vides de `output`, la plus ancienne d'abord : aussi brutes ; la liste est vide si les commandes n'ont rien écrit.
 
 **Sans `report` ni `refused`, l'application a été interrompue** : son résultat est inconnu, et une nouvelle analyse est nécessaire.
 
@@ -36,10 +42,23 @@ Chaque code est dans `code`, avec ses paramètres à côté.
 
 | Où | Codes |
 |---|---|
-| `outcome` | `applied` : commandes réussies, et vérification qui le confirme s'il y en a une ; `already-done` : seul root pouvait le savoir, et ses commandes n'ont pas été lancées ; `awaiting-restart` : commandes réussies et demande enregistrée, mais rien n'est appliqué avant le redémarrage, où l'utilisateur confirme à l'écran MOK. Ni un échec, ni « appliquée » ; `unconfirmed` (`reason`) : commandes réussies, mais la vérification n'a pas répondu ; `session-pending` : commandes root réussies, restent celles de la session puis la vérification ; `failed` (`reason`) ; `not-started` : l'application s'est arrêtée avant |
+| `outcome` | `applied` : commandes réussies, et vérification qui le confirme s'il y en a une ; `already-done` : seul root pouvait le savoir, et ses commandes n'ont pas été lancées ; `awaiting-restart` : commandes réussies et demande enregistrée, mais rien n'est appliqué avant le redémarrage, où l'utilisateur confirme à l'écran MOK. Ni un échec, ni « appliquée » ; `unconfirmed` (`reason`) : commandes réussies, mais la vérification n'a pas répondu ; `session-pending` : commandes root réussies, restent celles de la session puis la vérification ; `failed` (`reason`, `messages`) ; `skipped` (`failed`, identifiants des échecs en cause) : pas lancée, car ce qu'elle requiert a échoué ; `not-started` : l'application s'est arrêtée avant |
 | `reason` de `failed` | `command-failed` (`exit_code`, `null` si un signal les a tuées) ; `command-not-run` : impossibles à lancer ; `still-to-do` : commandes réussies, mais la vérification répond « à faire » ou « mise à jour disponible », ou le reste est toujours là |
 | `reason` de `unconfirmed` | les codes de `state.reason` du plan : voir `plan-json.md`. `tool` n'y est pas filtré |
-| `reasons` de `refused` | `no-session-user` : lancé par root, ou sans `pkexec` ; `invalid-catalogue` : le catalogue installé est illisible ou invalide ; `empty-list` ; `unknown` (`id`) : le catalogue n'a pas cette modification, ni de reste avec ses propres commandes sous ce nom |
+| `reasons` de `refused` | `no-session-user` : lancé par root, ou sans `pkexec` ; `invalid-catalogue` : le catalogue installé est illisible ou invalide ; `empty-list` ; `log-not-writable` : le journal ne peut pas être créé ; `unknown` (`id`) : le catalogue n'a pas cette modification, ni de reste avec ses propres commandes sous ce nom |
+
+## Journal
+
+L'assistant écrit un fichier par application dans `/var/log/pixodrome/`, au fil de l'eau : les événements, et les commandes root de chaque étape. Dossier `0700` et fichiers `0600`, à root. Une liste refusée n'en laisse pas. Si le fichier ne peut pas être créé, la liste est refusée avec `log-not-writable`.
+
+`session::LogCopy` garde ce que l'interface reçoit dans `$XDG_STATE_HOME/pixodrome/` (par défaut `~/.local/state/pixodrome/`), pour l'utilisateur seul. La créer avant `session::apply`, dire à l'utilisateur si c'est impossible, et donner son chemin (`path`) avec le bilan. Une application qui n'a pas commencé n'en laisse pas.
+
+- Nom : date et heure UTC, `2026-12-25_011211.042.log`. Les dix derniers sont gardés dans chaque dossier.
+- Texte : les secondes depuis le début, puis l'événement. `|` précède une ligne de sortie, `$` une commande. Un événement nouveau s'écrit de lui-même, avec ses champs en JSON.
+- Un dossier qui est un lien symbolique, qui appartient à un autre utilisateur ou qu'un autre peut modifier est refusé.
+- Le retrait du RPM supprime `/var/log/pixodrome/`, une mise à jour non. Les copies restent : elles appartiennent aux utilisateurs.
+
+**Secrets** : un texte secret a le type `Secret`, qui ne peut être ni sérialisé ni affiché. Un événement qui en contient un ne compile qu'avec `#[serde(skip_serializing)]`, et ne peut alors entrer dans aucun journal. Seul `Event::to_interface` l'écrit, pour l'interface. Le journal ne reconnaît pas un secret dans la sortie d'une commande : aucune ne doit l'afficher.
 
 ## Après le bilan
 
@@ -47,4 +66,4 @@ Chaque code est dans `code`, avec ses paramètres à côté.
 
 ## Données personnelles
 
-`line` est la sortie brute des commandes : elle peut contenir le nom de l'utilisateur ou des détails du matériel.
+`line` et `messages` sont la sortie brute des commandes : elle peut contenir le nom de l'utilisateur ou des détails du matériel. Les journaux aussi.
