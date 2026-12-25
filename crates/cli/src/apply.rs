@@ -6,7 +6,7 @@ use std::path::Path;
 
 use pixodrome_application::session::{self, Ending, LogCopy, Restart};
 use pixodrome_application::{
-    DriverBuild, Event, FailureReason, LOGS, MokRequest, MokScreen, NextSteps, Outcome,
+    DriverBuild, Event, FailureReason, InSession, LOGS, MokRequest, MokScreen, NextSteps, Outcome,
     RefusalReason, Report, Secret, SystemUpdates, system_updates,
 };
 use pixodrome_engine::{Desktop, Machine, Objection, Plan, TakesEffect, Warning};
@@ -59,9 +59,14 @@ pub fn confirm_and_apply(
     writeln!(output)?;
     output.flush()?;
 
+    let in_session = InSession {
+        modifications: plan.retained.iter().map(|r| r.modification).collect(),
+        machine: situation.machine,
+        executor: session.executor,
+    };
     // Once started, the application goes on even if nobody reads the output.
     let (mut written, mut in_progress, mut mok_code) = (Ok(()), None, None);
-    let ending = session::apply(session.helper, &ids, copy.ok(), &mut |event| {
+    let ending = session::apply(session.helper, &ids, copy.ok(), &in_session, &mut |event| {
         match event {
             Event::StepStarted { id, .. } => in_progress = Some(id.clone()),
             Event::StepFinished { .. } => in_progress = None,
@@ -171,6 +176,9 @@ fn write_progress(
         Event::Output { line, .. } => writeln!(output, "   | {}", printable(line)),
         Event::StepFinished { id, outcome } => {
             writeln!(output, "   Result: {}\n", self::outcome(plan, id, outcome))
+        }
+        Event::SessionStepStarted { id } => {
+            writeln!(output, "In your session: {}", title(plan, id))
         }
         Event::WaitingForBuild => writeln!(
             output,
@@ -467,6 +475,10 @@ fn outcome(plan: &Plan, id: &str, outcome: &Outcome) -> String {
             Some(TakesEffect::NewSession) => "applied, active at your next session",
         }
         .into(),
+        Outcome::ExtensionsOff => "applied, but not active: you have turned off all GNOME \
+             extensions, and Pixodrome does not change that choice. If you turn them on again, \
+             this one is active from your next session"
+            .into(),
         Outcome::AlreadyDone => "already done, nothing was run".into(),
         Outcome::AwaitingRestart => "requested, not active yet: it waits for the restart, where \
              you confirm it on the screen shown then"
@@ -475,9 +487,10 @@ fn outcome(plan: &Plan, id: &str, outcome: &Outcome) -> String {
             "not confirmed: its commands succeeded, but its result is undetermined, {}",
             undetermined_reason(reason)
         ),
-        Outcome::SessionPending => "not finished: its administrator commands succeeded, but \
-             Pixodrome does not run those of your session yet"
-            .into(),
+        Outcome::SessionPending => {
+            "not finished: its administrator commands succeeded, those of your session remain"
+                .into()
+        }
         Outcome::Failed { reason, .. } => format!("failed: {}", failure(reason)),
         Outcome::Skipped { failed } => {
             let titles: Vec<_> = failed.iter().map(|id| title(plan, id)).collect();

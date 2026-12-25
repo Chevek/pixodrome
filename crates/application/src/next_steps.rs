@@ -83,7 +83,7 @@ impl<'a> NextSteps<'a> {
 }
 
 /// Whether what this step changed waits to take effect: `None` if it did not
-/// succeed, `Some(false)` if it changed nothing.
+/// succeed, `Some(false)` if there is nothing to wait for.
 fn waits(outcome: &Outcome) -> Option<bool> {
     match outcome {
         Outcome::Applied | Outcome::AwaitingRestart => Some(true),
@@ -91,7 +91,8 @@ fn waits(outcome: &Outcome) -> Option<bool> {
         Outcome::Unconfirmed {
             reason: UndeterminedReason::NetworkUnavailable | UndeterminedReason::UpdateUnknown,
         } => Some(true),
-        Outcome::AlreadyDone => Some(false),
+        // The next session changes nothing for it.
+        Outcome::AlreadyDone | Outcome::ExtensionsOff => Some(false),
         Outcome::Unconfirmed { .. }
         | Outcome::SessionPending
         | Outcome::Failed { .. }

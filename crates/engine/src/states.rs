@@ -143,6 +143,13 @@ impl Modification {
             .map(answer)
             .is_some_and(|state| state != State::ToDo)
     }
+
+    /// Whether the user has turned off all the extensions of GNOME, this one
+    /// included. False without an answer: `verify` has said that it is applied.
+    pub fn extensions_are_off(&self, run: &RunCheck) -> bool {
+        let script = self.check_extensions_off.as_deref();
+        script.is_some_and(|script| interpret(run(script, LIMIT), false) == State::Done)
+    }
 }
 
 impl Leftover {

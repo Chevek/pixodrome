@@ -147,7 +147,7 @@ impl<'a> Channel<'a> {
         if self
             .log
             .as_mut()
-            .is_some_and(|log| log.write_commands(step))
+            .is_some_and(|log| log.write_commands(step.commands()))
         {
             self.tell(&Event::LogIncomplete);
         }

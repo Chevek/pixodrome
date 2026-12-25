@@ -63,7 +63,8 @@ fn apply(computer: &FakeComputer) -> (Vec<Event>, Report) {
     let mut events = Vec::new();
     let copy = LogCopy::create(&computer.machine).unwrap();
     let ids = ["fonts", "key", "driver"];
-    let ending = session::apply(computer, &ids, Some(copy), &mut |event| {
+    let in_session = computer.in_session(&[]);
+    let ending = session::apply(computer, &ids, Some(copy), &in_session, &mut |event| {
         events.push(event.clone());
     });
     let Ending::Finished(report) = ending else {

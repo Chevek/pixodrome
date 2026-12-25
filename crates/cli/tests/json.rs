@@ -7,6 +7,7 @@ mod fake_machine;
 use std::io::ErrorKind;
 
 use fake_machine::{FakeMachine, unknown_mok};
+use pixodrome_application::SessionExecutor;
 use pixodrome_application::session::{Helper, Restart, Restarter};
 use pixodrome_cli::{Exit, Session, Terminal, run};
 use serde_json::{Value, json};
@@ -17,6 +18,12 @@ struct NoHelper;
 impl Helper for NoHelper {
     fn run(&self, _: &[String], _: &mut dyn FnMut(&str)) -> std::io::Result<Option<i32>> {
         panic!("the root helper must not start");
+    }
+}
+
+impl SessionExecutor for NoHelper {
+    fn execute_in_session(&self, _: &str, _: &mut dyn FnMut(&str)) -> std::io::Result<Option<i32>> {
+        panic!("nothing must change in the session");
     }
 }
 
@@ -31,6 +38,7 @@ fn session(terminal: Option<Terminal>, input: &mut std::io::Empty) -> Session<'_
         terminal,
         input,
         helper: &NoHelper,
+        executor: &NoHelper,
         restarter: &NoHelper,
     }
 }
@@ -328,7 +336,7 @@ fn gives_all_the_errors_of_the_catalogue() {
 format = 2
 modification = [
     { id = "low", mode = "auto", title = "", windows = "", summary = "", commands = "", requires = ["high"], conflicts = ["high"] },
-    { id = "high", mode = "optional", title = "", windows = "", summary = "", commands = "", requires = ["none"], typo = 1, check_pending = "" },
+    { id = "high", mode = "optional", title = "", windows = "", summary = "", commands = "", requires = ["none"], typo = 1, check_pending = "", check_extensions_off = "" },
     { id = "high", mode = "wrong", windows = "", summary = "", commands = "", default = true, default_when = [] },
     { id = "last", mode = "auto", title = "", windows = "", summary = "", commands = "", default = true, ruled_out_unless = "base" },
     { id = "base", mode = "essential", title = "", windows = "", summary = "", commands = "", requires = ["last"], prefers = ["last"] },
@@ -365,6 +373,7 @@ leftover = [
                 { "modification": "high", "code": "missing-default" },
                 { "modification": "high", "code": "unknown-field", "field": "typo" },
                 { "modification": "high", "code": "check-pending-without-restart" },
+                { "modification": "high", "code": "check-extensions-off-without-user-commands" },
                 { "modification": "high", "code": "default-when-without-choice" },
                 { "modification": "high", "code": "invalid-value", "field": "mode" },
                 { "modification": "high", "code": "missing-field", "field": "title" },

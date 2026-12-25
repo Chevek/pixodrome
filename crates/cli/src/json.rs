@@ -178,6 +178,9 @@ fn violation(violation: &Violation) -> Value {
         Rule::CheckPendingWithoutRestart => {
             json!({ "code": "check-pending-without-restart" })
         }
+        Rule::CheckExtensionsOffWithoutUserCommands => {
+            json!({ "code": "check-extensions-off-without-user-commands" })
+        }
         Rule::DefaultWhenWithoutChoice => json!({ "code": "default-when-without-choice" }),
         Rule::SeveralOutcomes { fields } => {
             json!({ "code": "several-outcomes", "fields": fields })
@@ -286,6 +289,7 @@ fn modification(modification: &Modification, reason: Value, state: Value, to_run
         check_reports_updates: _,
         check_pending: _,
         mok_request: _,
+        check_extensions_off: _,
     } = modification;
     json!({
         "id": id,

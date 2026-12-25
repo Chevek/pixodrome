@@ -176,6 +176,10 @@ pub struct Modification {
     /// Succeeds, as root and just before the commands, if they will ask the MOK
     /// screen for something. They then read on their input the code to type there.
     pub mok_request: Option<String>,
+    /// Succeeds if the user has turned off all the extensions of GNOME: this one
+    /// is applied, but has no effect as long as that choice stays. Same rights as
+    /// `check`.
+    pub check_extensions_off: Option<String>,
 }
 
 /// What an applied modification waits for before it has an effect.
@@ -282,6 +286,8 @@ pub enum Rule {
     DefaultWhenWithoutChoice,
     /// Only what takes effect at the restart can wait for it.
     CheckPendingWithoutRestart,
+    /// An extension is turned on by the commands of the session.
+    CheckExtensionsOffWithoutUserCommands,
     /// Each of these fields of a leftover decides what becomes of it.
     SeveralOutcomes {
         fields: Vec<String>,
@@ -376,6 +382,9 @@ impl fmt::Display for Rule {
                     "`check_pending` is only for `takes_effect = \"restart\"`"
                 )
             }
+            Self::CheckExtensionsOffWithoutUserCommands => {
+                write!(f, "`check_extensions_off` is only with `user_commands`")
+            }
             Self::SeveralOutcomes { fields } => write!(
                 f,
                 "only one of these fields is possible: `{}`",
@@ -463,6 +472,11 @@ fn read_modification(index: usize, table: Table, violations: &mut Vec<Violation>
     if fields.table.contains_key("check_pending") && takes_effect != Some(TakesEffect::Restart) {
         fields.refuse(Rule::CheckPendingWithoutRestart);
     }
+    if fields.table.contains_key("check_extensions_off")
+        && !fields.table.contains_key("user_commands")
+    {
+        fields.refuse(Rule::CheckExtensionsOffWithoutUserCommands);
+    }
     let modification = Modification {
         id: name,
         mode: mode.unwrap_or(Mode::Auto),
@@ -497,6 +511,7 @@ fn read_modification(index: usize, table: Table, violations: &mut Vec<Violation>
         takes_effect,
         check_pending: fields.optional("check_pending"),
         mok_request: fields.optional("mok_request"),
+        check_extensions_off: fields.optional("check_extensions_off"),
     };
     fields.finish();
     modification

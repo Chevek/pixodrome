@@ -160,8 +160,15 @@ Constaté le 25 décembre 2026 en conteneur, avec l'extension Caffeine installé
 | Session suivante | Extension active |
 
 - GNOME Shell ne cherche les extensions du système qu'à son démarrage (lu dans `extensionSystem.js`, branches `gnome-50` et `gnome-51`).
-- `gnome-extensions enable` n'écrit lui-même le réglage que si GNOME Shell ne répond pas. Les `user_commands` actuelles du catalogue échoueraient donc juste après l'installation.
+- `gnome-extensions enable` n'écrit lui-même le réglage que si GNOME Shell ne répond pas. Elle échouerait donc juste après l'installation, d'où `system/pixodrome-gnome-extension`.
 - L'ajout doit garder la liste de l'utilisateur, et retirer l'extension de `disabled-extensions` si elle y est, comme le fait GNOME Shell.
+
+Vérifié le 25 décembre 2026 en conteneur, sur Fedora 44 (GNOME Shell 50.6) et Fedora 45 (51.2), par `tests/containers/gnome-extensions.sh` : application complète avec le RPM et `pkexec`, GNOME Shell sans écran, puis nouvelle session. Non essayé dans une vraie session.
+
+- `/usr/libexec/pixodrome/pixodrome-gnome-extension UUID`, sans root, garde les autres extensions et leur ordre. GSConnect, AppIndicator et Caffeine sont actives à la session suivante, avec l'extension que l'utilisateur avait déjà.
+- `gsettings get` écrit une liste vide `@as []`, et met entre guillemets doubles un texte qui contient une apostrophe. `gsettings set` accepte `[]`.
+- Sans bus de session, `gsettings set` avertit, n'écrit rien et **réussit** : seule la vérification qui suit le montre.
+- `disable-user-extensions` à `true` rend toutes les extensions inactives sans changer les listes. Pixodrome complète la liste, laisse ce réglage et le dit. Une fois remis à `false`, l'extension est active à la session suivante.
 
 ## Paquets installés depuis RPM Fusion
 
@@ -220,7 +227,7 @@ Puis mettre à jour le tableau ci-dessus. Si les séries de NVIDIA changent, le 
 ## À tester
 
 - Installateur des polices Microsoft.
-- Activation d'une extension GNOME par le réglage `enabled-extensions`, dans une vraie session.
+- Activation des extensions GNOME par `pixodrome-gnome-extension`, dans une vraie session.
 - Contrôle des transactions avec de vrais noyaux, sur une vraie machine.
 - `dnf config-manager setopt` pour `max_parallel_downloads` et `countme`, dont dépend `check` : documenté dans `/etc/dnf/dnf.conf` (page de manuel de DNF 5.4.10), jamais exécuté.
 
