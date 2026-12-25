@@ -498,7 +498,8 @@ case_secure_boot_key() {
     expect_plan "state secure-boot-key" "done"
 }
 
-# The real one, except for the firmware, which is in Setup Mode.
+# The real one, except for the firmware, which is in Setup Mode. mokutil does not show the
+# new key, as the real one to root until the next start.
 fake_sbctl() {
     # shellcheck disable=SC2016
     prepare 'dnf install -y sbctl openssl
@@ -507,8 +508,9 @@ fake_sbctl() {
 case $1 in
     status) echo "Setup Mode:	✗ Enabled" ;;
     enroll-keys)
-        echo "$*" >> /root/sbctl-enrolled; mkdir -p /var/lib/fake-firmware/db
-        openssl x509 -in /var/lib/sbctl/keys/db/db.pem -outform DER -out /var/lib/fake-firmware/db/key.der ;;
+        echo "$*" >> /root/sbctl-enrolled
+        { printf "\47\0\0\0"; openssl x509 -in /var/lib/sbctl/keys/db/db.pem -outform DER; } \
+            > /sys/firmware/efi/efivars/db-d719b2cb-3d3a-4596-a3bc-dad00e67656f ;;
     *) exec /usr/bin/sbctl "$@" ;;
 esac
 END
@@ -516,9 +518,12 @@ END
 }
 
 # In place of ours, as another installation of Linux would.
+# shellcheck disable=SC2016
 enrol_another_key() {
     inside 'openssl req -new -x509 -newkey rsa:2048 -nodes -subj "/CN=Database Key" -keyout /root/another.key \
-        -outform DER -out /var/lib/fake-firmware/db/key.der' || fail "another key cannot be enrolled"
+        -outform DER -out /root/another.der
+        { printf "\47\0\0\0"; cat /root/another.der; } \
+            > /sys/firmware/efi/efivars/db-d719b2cb-3d3a-4596-a3bc-dad00e67656f' || fail "another key cannot be enrolled"
 }
 
 # What the plan of an ordinary user says about the signature of the kernels and the entry

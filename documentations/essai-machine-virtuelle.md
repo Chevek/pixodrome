@@ -38,17 +38,17 @@ Depuis l'ADR 0008, CachyOS ne vient plus d'office avec Secure Boot actif : il fa
 
    Puis `pixodrome-cli apply --add kernel-cachyos-lto`. Avant de répondre `y` :
    - [x] les commandes et les phrases sont claires ;
-   - [ ] `secure-boot-key` et le noyau CachyOS sont dans « To come later », et non dans « Would not be applied » ; un avertissement explique pourquoi.
+   - [x] `secure-boot-key` et le noyau CachyOS sont dans « To come later », et non dans « Would not be applied » ; un avertissement explique pourquoi.
 2. - [x] La fenêtre de mot de passe de GNOME apparaît, une seule fois.
 3. - [x] Bilan : aucun échec. Le redémarrage est proposé, pas imposé.
-4. - [ ] Les étapes disent que le prochain passage enregistrera la clé, puis appliquera le noyau CachyOS.
+4. - [x] Les étapes disent que le prochain passage enregistrera la clé, puis appliquera le noyau CachyOS.
 
    Elles s'affichent juste avant la question, « Restart now into the firmware settings? ». Répondre `y`, puis les suivre, voir « Le firmware virtuel ». Si la question propose aussi un redémarrage normal, c'est `f` qui ouvre les réglages du firmware.
 5. De retour dans la session :
    - [x] les extensions GSConnect et AppIndicator sont actives ;
    - [x] `mokutil --sb-state` parle du Setup Mode.
 6. `pixodrome-cli apply` : la clé, le noyau CachyOS et sa signature sont retenus.
-   - [ ] Bilan sans échec.
+   - [x] Bilan sans échec.
    - [x] Il dit qu'il n'y a rien à faire dans le firmware pour l'instant, et de relancer Pixodrome après le redémarrage. Seul le redémarrage normal est proposé, sans réponse `f`. Répondre `y`.
 7. - [x] `mokutil --sb-state` : « SecureBoot enabled ».
    - [x] `uname -r` contient `cachyos`.
@@ -222,7 +222,9 @@ Le RPM essayé est `pixodrome-0.1.0-0.20261225031957` : le commit indiqué, plus
 | Essai | Date | Commit | Résultat |
 |---|---|---|---|
 | A | 25/12/2026 |commit 83a4ca82bcb3b0c8a74cd546c957c0357acd9a9e |OK, ancienne version |
-| A | 25/12/2026 |commit 0a98986944c846259e8093231323e2a8ef04299a |OK dans l'ensemble. Deux échecs au second passage, `kernel-cachyos-signing` et `cachyos-settings`, réussis en relançant ; deux textes à revoir. Corrigés depuis, à essayer de nouveau |
+| A | 25/12/2026 |commit 0a98986944c846259e8093231323e2a8ef04299a |OK dans l'ensemble. Deux échecs au second passage, `kernel-cachyos-signing` et `cachyos-settings`, réussis en relançant ; deux textes à revoir. Corrigés depuis |
+| A | 25/12/2026 |commit 15c595c |`kernel-cachyos-signing` encore noté en échec au second passage, alors que le noyau était signé : `mokutil` montrait à root les clés du démarrage. Corrigé depuis |
+| A | 25/12/2026 |commit 9d1e73370af4e19b3215b0e485b3591e91be1276 |OK, étapes 1 à 6 : aucun échec au second passage. Avant le redémarrage, `mokutil` ne montrait toujours pas la clé à root, et le nouveau contrôle la trouvait |
 | B |25/12/2026 |commit 83a4ca82bcb3b0c8a74cd546c957c0357acd9a9e |OK, ancienne version ; cases vides à essayer |
 | C |25/12/2026 |commit 83a4ca82bcb3b0c8a74cd546c957c0357acd9a9e |OK, ancienne version ; cases vides à essayer |
 | D |25/12/2026 |commit 83a4ca82bcb3b0c8a74cd546c957c0357acd9a9e |OK, ancienne version ; cases vides à essayer |
