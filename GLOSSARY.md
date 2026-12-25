@@ -109,7 +109,7 @@ Exécution, en une fois, des modifications retenues qui sont à faire. Le progra
 _Avoid_: installation, exécution du script
 
 **Bilan**:
-Ce que l'application a fait de chaque modification : appliquée, déjà faite, en attente du redémarrage, en échec, sautée, non commencée, ou non confirmée si la vérification n'a pas pu répondre.
+Ce que l'application a fait de chaque modification : appliquée, déjà faite, en attente du redémarrage, en échec, sautée, non commencée, ou non confirmée si la vérification n'a pas pu répondre. Une extension GNOME peut aussi être appliquée sans effet, tant que l'utilisateur a désactivé toutes les extensions, ou rester à activer si la partie qui s'exécute dans la session n'a pas eu lieu.
 _Avoid_: rapport, résultat
 
 **En attente du redémarrage**:

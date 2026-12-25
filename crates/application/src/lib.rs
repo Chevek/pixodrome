@@ -47,7 +47,7 @@ pub use log::Log;
 pub use log_file::LogFile;
 pub use mok::{MokRequest, MokScreen};
 pub use next_steps::NextSteps;
-pub use request::{Step, read_list};
+pub use request::read_list;
 pub use secret::Secret;
 pub use stop::{Stop, StopRequest};
 pub use updates::{CHECK_UPDATES, SystemUpdates, system_updates};

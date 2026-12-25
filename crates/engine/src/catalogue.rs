@@ -191,6 +191,51 @@ pub struct Modification {
     pub check_extensions_off: Option<String>,
 }
 
+/// What an application can run: a modification or a leftover of the catalogue, with
+/// its commands.
+#[derive(Debug, Clone, Copy)]
+pub enum Step<'a> {
+    Modification(&'a Modification),
+    /// A leftover with its own commands.
+    Leftover(&'a Leftover, &'a OwnAction),
+}
+
+impl<'a> Step<'a> {
+    pub fn id(&self) -> &'a str {
+        match self {
+            Self::Modification(modification) => &modification.id,
+            Self::Leftover(leftover, _) => &leftover.id,
+        }
+    }
+
+    /// Run as root.
+    pub fn commands(&self) -> &'a str {
+        match self {
+            Self::Modification(modification) => &modification.commands,
+            Self::Leftover(_, action) => &action.commands,
+        }
+    }
+
+    /// The packages that its commands may remove.
+    pub fn removes(&self) -> &'a [String] {
+        match self {
+            Self::Modification(modification) => &modification.removes,
+            Self::Leftover(_, action) => &action.removes,
+        }
+    }
+}
+
+impl Catalogue {
+    /// What this identifier names, unless it is a leftover without commands.
+    pub fn step(&self, id: &str) -> Option<Step<'_>> {
+        let modification = self.modifications.iter().find(|m| m.id == id);
+        modification.map(Step::Modification).or_else(|| {
+            let leftover = self.leftovers.iter().find(|l| l.id == id)?;
+            Some(Step::Leftover(leftover, leftover.own_action()?))
+        })
+    }
+}
+
 /// What an applied modification waits for before it has an effect.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]

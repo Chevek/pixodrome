@@ -12,7 +12,7 @@ use crate::states::Presence;
 use crate::suitability::{exclude_each_other, lift_of, unsuited_reasons};
 use crate::{
     Analysis, Answer, Catalogue, Desktop, Detection, ExcludedReason, Leftover, Modification,
-    OwnAction, RunCheck, UndeterminedReason,
+    OwnAction, RunCheck, Step, UndeterminedReason,
 };
 
 /// Why a list cannot be applied, with the codes of the JSON of the events.
@@ -80,12 +80,6 @@ pub enum Objection {
     },
 }
 
-#[derive(Clone, Copy)]
-enum Entry<'a> {
-    Modification(&'a Modification),
-    Leftover(&'a Leftover, &'a OwnAction),
-}
-
 /// All that is wrong with this list on this machine: empty for every
 /// [`crate::Plan::ids_to_run`] of the same machine. The analysis needs no states:
 /// the few checks that matter here are run again, with the rights of the user.
@@ -98,7 +92,7 @@ pub fn objections(
     let mut objections = Vec::new();
     let mut entries = Vec::new();
     for (index, id) in ids.iter().enumerate() {
-        let known = find(catalogue, id);
+        let known = catalogue.step(id);
         if ids[..index].contains(id) {
             objections.push(Objection::Duplicate { id: id.to_string() });
         } else if known.is_none() {
@@ -119,37 +113,29 @@ pub fn objections(
     for (index, entry) in entries.iter().enumerate() {
         let (earlier, later) = (&entries[..index], &entries[index + 1..]);
         match entry {
-            Entry::Modification(modification) => {
+            Step::Modification(modification) => {
                 review.modification(modification, index, &mut objections);
                 objections.extend(earlier.iter().filter_map(|other| match other {
-                    Entry::Modification(other) if exclude_each_other(modification, other) => {
+                    Step::Modification(other) if exclude_each_other(modification, other) => {
                         let ids = [other.id.clone(), modification.id.clone()];
                         Some(Objection::Incompatible { ids })
                     }
                     _ => None,
                 }));
             }
-            Entry::Leftover(leftover, action) => {
+            Step::Leftover(leftover, action) => {
                 review.leftover(leftover, action, &mut objections);
                 objections.extend(later.iter().filter_map(|other| match other {
-                    Entry::Modification(other) => Some(Objection::WrongOrder {
+                    Step::Modification(other) => Some(Objection::WrongOrder {
                         id: leftover.id.clone(),
                         after: vec![other.id.clone()],
                     }),
-                    Entry::Leftover(..) => None,
+                    Step::Leftover(..) => None,
                 }));
             }
         }
     }
     objections
-}
-
-fn find<'a>(catalogue: &'a Catalogue, id: &str) -> Option<Entry<'a>> {
-    let modification = catalogue.modifications.iter().find(|m| m.id == id);
-    modification.map(Entry::Modification).or_else(|| {
-        let leftover = catalogue.leftovers.iter().find(|l| l.id == id)?;
-        Some(Entry::Leftover(leftover, leftover.own_action()?))
-    })
 }
 
 struct Review<'a> {

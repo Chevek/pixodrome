@@ -6,12 +6,10 @@ use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 
-use pixodrome_engine::{INSTALLED_CATALOGUE, Machine, load_catalogue};
+use pixodrome_engine::{INSTALLED_CATALOGUE, Machine, Step, load_catalogue};
 
 use crate::control::Control;
-use crate::{
-    Event, Executor, FORMAT, Log, RefusalReason, Step, StopRequest, User, apply, read_list,
-};
+use crate::{Event, Executor, FORMAT, Log, RefusalReason, StopRequest, User, apply, read_list};
 
 /// Applies this list of identifiers and writes the events, one per line. The
 /// commands come from the installed catalogue, and the user from `pkexec`: the

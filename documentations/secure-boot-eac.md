@@ -96,9 +96,9 @@ Vérifié le 24/12/2026 en machine virtuelle : Fedora 45 (Cloud), noyau 7.2.11-3
 **Un seul redémarrage suffit.** `mokutil --delete` (clé d'`akmods`) et `mokutil --import` (clé d'Universal Blue) enregistrent deux demandes indépendantes, chacune avec son mot de passe. Étapes de l'écran MOK, dont le texte est en anglais :
 
 1. « Press any key to perform MOK management » : appuyer sur une touche dans les 10 secondes. Avec `mokutil --timeout -1`, que Pixodrome lance après chaque demande, cette étape disparaît (voir plus bas).
-2. « Enroll MOK », « Continue », « Yes », mot de passe de l'enrôlement.
+2. « Enroll MOK », « Continue », « Yes », code MOK.
 3. Le menu revient, avec « Reboot » présélectionné : **ne pas valider**, descendre sur « Delete MOK ».
-4. « Continue », « Yes », mot de passe de la suppression.
+4. « Continue », « Yes », code MOK.
 5. « Reboot ».
 
 | Confirmé | Clés enrôlées ensuite, en plus de celle de Fedora | Clé inconnue détectée |
@@ -117,7 +117,7 @@ Vérifié le 24/12/2026 en machine virtuelle : Fedora 45 (Cloud), noyau 7.2.11-3
 - `--revoke-delete` et `--revoke-import` annulent une demande avant le redémarrage.
 - **Clavier à l'écran MOK : presque toujours en QWERTY américain**, quelle que soit la langue de Fedora. Lu dans le code le 24/12/2026, non essayé sur un vrai clavier AZERTY : shim 16.1 reprend les caractères du firmware, et celui d'EDK2 utilise la disposition américaine par défaut. Certains firmwares ont leur propre réglage (Lenovo). RPM Fusion et le README d'`akmods` avertissent aussi du QWERTY.
 - Lettres sûres, les seules que Pixodrome tire pour son code : `b c d e f g h j k l n o p r s t u v x`, à la même place sur les dispositions par défaut de nos langues (calculé avec xkeyboard-config 2.48 ; ni bépo, ni Dvorak, ni turc F). À éviter : `a q z w m` (français), `y z` (allemand), `i` (turc), les chiffres (Maj en français) et le pavé numérique (souvent inactif).
-- En russe, passer d'abord à une disposition latine : shim réduit chaque caractère à un octet, donc un mot de passe en cyrillique ou avec accents n'est jamais accepté.
+- En russe, passer d'abord à une disposition latine : shim réduit chaque caractère à un octet, donc un code en cyrillique ou avec accents n'est jamais accepté.
 - Rien ne s'affiche pendant la frappe, pas même des étoiles. Trois essais, de 1 à 256 caractères.
 
 ### Donner le code à `mokutil` sans terminal
@@ -158,7 +158,7 @@ Non essayés : vrai firmware et vrai clavier, échec d'écriture des variables d
 
 `system/pixodrome-mok` est le seul à faire des demandes à `mokutil`. L'assistant root tire le code et le donne sur l'entrée des commandes, qui le passent à ce script. Pour chaque appel, il :
 
-1. ignore une clé déjà enrôlée ; s'il ne reste rien à demander, il n'annule rien ;
+1. ignore une clé déjà enrôlée ; s'il ne reste rien à demander, il n'annule rien. Exception : si cette clé attend d'être supprimée au redémarrage, il annule les suppressions en attente (`--revoke-delete`), sans code, car l'écran MOK n'a alors plus rien à demander. `--test-key` répond en effet encore « already enrolled » : la vérification (`pixodrome-mok --trusted`) lit donc aussi `--list-delete`, et compte une telle clé comme « à faire » (essayé le 25/12/2026 avec un faux `mokutil`, `tests/mok.sh`) ;
 2. annule toutes les demandes en attente, d'enrôlement et de suppression, puis refait les siennes. Sans cela, une demande ancienne garderait son code, peut-être perdu, et l'écran MOK en demanderait deux. Les demandes d'autres programmes sont annulées aussi : l'avertissement du catalogue le dit, et le script l'écrit quand il en trouve une ;
 3. vérifie dans `mokutil` que la demande est enregistrée : un code de retour 0 ne le prouve pas ;
 4. supprime le compte à rebours.

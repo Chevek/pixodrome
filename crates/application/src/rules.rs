@@ -2,9 +2,9 @@
 
 use std::collections::HashSet;
 
-use pixodrome_engine::{Mode, Modification};
+use pixodrome_engine::{Mode, Modification, Step};
 
-use crate::{Outcome, Step, StepReport};
+use crate::{Outcome, StepReport};
 
 /// What becomes of the next step without running anything, or `None` if it
 /// starts. `reports` says what became of every step before it, in order, and
