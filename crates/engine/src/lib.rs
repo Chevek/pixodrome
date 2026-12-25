@@ -27,6 +27,7 @@ mod expected_restart;
 mod machine;
 mod plan;
 mod precautions;
+mod refused_kernels;
 mod resolution;
 mod review;
 mod secure_boot;
@@ -42,8 +43,9 @@ pub use detections::{Answer, Brand, Detection};
 pub use expected_restart::{EXPECTED_RESTART, ExpectedRestart, MokRequest, MokScreen};
 pub use machine::{CommandOutput, Machine, System};
 pub use plan::{
-    ChoiceError, Choices, Excluded, ExcludedReason, LeftInPlaceReason, LeftoverOutcome, NotReady,
-    NotReadyReason, Plan, PlannedLeftover, Retained, RetainedReason, Warning, compute_plan,
+    ChoiceError, Choices, Excluded, ExcludedReason, FedoraDefault, LeftInPlaceReason,
+    LeftoverOutcome, NotReady, NotReadyReason, Plan, PlannedLeftover, Retained, RetainedReason,
+    Warning, WayOut, compute_plan,
 };
 pub use precautions::{Obstacle, Precautions, precautions};
 pub use review::{Objection, objections};

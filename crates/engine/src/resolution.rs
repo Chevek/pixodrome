@@ -1,6 +1,7 @@
 //! Which modifications are retained together: the choices of the user, what they
 //! need, then what comes by itself.
 
+use crate::secure_boot::fedora_default;
 use crate::states::Presence;
 use crate::suitability::{
     exclude_each_other, lift_of, may_have_its_hardware, same_group, suits, unsuited_reasons,
@@ -11,15 +12,15 @@ use crate::{
 };
 
 /// The group of the drivers for NVIDIA cards in the catalogue.
-const NVIDIA_DRIVERS: &str = "nvidia";
+pub(crate) const NVIDIA_DRIVERS: &str = "nvidia";
 
 /// The modifications retained so far, in the order of their arrival.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Selection<'a>(Vec<Selected<'a>>);
 
 #[derive(Debug, Clone, Copy)]
-struct Selected<'a> {
-    modification: &'a Modification,
+pub(crate) struct Selected<'a> {
+    pub(crate) modification: &'a Modification,
     /// The explicit choice that brought it: itself, or one that requires it.
     choice: Option<&'a str>,
 }
@@ -44,12 +45,28 @@ impl<'a> Selection<'a> {
         rest
     }
 
+    /// With this modification, that nobody asked for, and without what it undoes.
+    pub(crate) fn with(mut self, modification: &'a Modification) -> Self {
+        let undone = &modification.undoes;
+        self.0
+            .retain(|selected| !undone.contains(&selected.modification.id));
+        self.0.push(Selected {
+            modification,
+            choice: None,
+        });
+        self
+    }
+
+    pub(crate) fn modifications(&self) -> impl Iterator<Item = &'a Modification> {
+        self.0.iter().map(|selected| selected.modification)
+    }
+
     fn has_rival_of(&self, modification: &Modification) -> bool {
         self.rivals(modification).next().is_some()
     }
 
     /// Those that cannot be with this modification.
-    fn rivals<'s>(
+    pub(crate) fn rivals<'s>(
         &'s self,
         modification: &'s Modification,
     ) -> impl Iterator<Item = &'s Selected<'a>> {
@@ -419,14 +436,14 @@ impl<'a, 'i> Resolution<'a, 'i> {
     }
 
     /// Whether it is applied, and not for hardware that is gone.
-    fn is_in_place(&self, modification: &Modification) -> bool {
+    pub(crate) fn is_in_place(&self, modification: &Modification) -> bool {
         self.analysis.state(modification).is_applied()
             && may_have_its_hardware(modification, self.analysis)
     }
 
     /// The leftover that takes the place of a group of exclusive choices. One
     /// whose presence is undetermined does too: nothing is replaced on a guess.
-    fn leftover_in(&self, group: &str) -> Option<&'a Leftover> {
+    pub(crate) fn leftover_in(&self, group: &str) -> Option<&'a Leftover> {
         let mut leftovers = self.catalogue.leftovers.iter();
         leftovers.find(|leftover| {
             leftover.choice.as_deref() == Some(group)
@@ -515,12 +532,12 @@ impl<'a, 'i> Resolution<'a, 'i> {
         })
     }
 
-    fn are_detected(&self, detections: &[Detection]) -> bool {
+    pub(crate) fn are_detected(&self, detections: &[Detection]) -> bool {
         let mut detections = detections.iter();
         detections.all(|detection| self.analysis.detection(*detection) == Answer::Yes)
     }
 
-    fn is_found(&self, leftover: &Leftover) -> bool {
+    pub(crate) fn is_found(&self, leftover: &Leftover) -> bool {
         matches!(self.analysis.presence(leftover), Presence::Found)
     }
 
@@ -536,6 +553,7 @@ impl<'a, 'i> Resolution<'a, 'i> {
         &self,
         selection: &Selection<'a>,
         awaiting: &[Awaiting],
+        refused_kernels: Vec<String>,
     ) -> Vec<Warning> {
         let detected = |detection| self.analysis.detection(detection) == Answer::Yes;
         let mut warnings = Vec::new();
@@ -548,6 +566,7 @@ impl<'a, 'i> Resolution<'a, 'i> {
             expected.unfinished.retain(|id| !done(id));
             warnings.push(Warning::RestartExpected(expected));
         }
+        warnings.extend(self.refused_kernels_warning(refused_kernels, selection));
         for Awaiting { key, dependents } in awaiting {
             let dependents = dependents.iter().map(|m| m.id.clone()).collect();
             let id = || key.id.clone();
@@ -698,8 +717,18 @@ impl<'a, 'i> Resolution<'a, 'i> {
             };
             m.when_none.iter().any(refusing) && state(m).is_applied()
         };
+        // A kernel that is not the default one prevents nothing.
+        let starts_fedora = fedora_default(self.catalogue).is_some_and(|m| {
+            selection.contains(&m.id) || state(m) == State::Done && !selection.has_rival_of(m)
+        });
+        let is_kernel = |id: &String| modifications().any(|m| m.unsigned_kernel && m.id == *id);
+        let can_wait = |m: &Modification| {
+            starts_fedora && (m.unsigned_kernel || m.requires_any.iter().any(is_kernel))
+        };
         let reason = |m: &Modification| {
-            if lacks_signature(m) {
+            if can_wait(m) {
+                None
+            } else if lacks_signature(m) {
                 Some(NotReadyReason::ToDo)
             } else if is_refused(m) {
                 Some(NotReadyReason::Incompatible)

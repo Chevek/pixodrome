@@ -119,6 +119,7 @@ En machine virtuelle, Secure Boot se réactive seul au redémarrage. Certains vr
   - signature refusée par l'utilisateur : l'appliquer aussi ;
   - noyau CachyOS incompatible déjà installé, avec une carte NVIDIA : le retirer avec DNF, après avoir démarré sur le noyau Fedora s'il est en cours d'utilisation ;
   - pilote NVIDIA compilé avec une autre clé : voir plus bas.
+  - un noyau CachyOS refusé ne compte plus ici si le noyau Fedora est celui par défaut, ou va le devenir avec ce plan : l'ordinateur démarre alors sans lui.
 - La clé enrôlée compte comme Secure Boot actif pour les règles du catalogue : la signature reste retenue, et le noyau CachyOS pour NVIDIA reste exclu.
 
 Ne pas restaurer les clés d'usine : cela effacerait la clé personnelle.
@@ -165,7 +166,7 @@ Chaque précaution demande un accord. Si elle échoue, est refusée ou ne peut p
 
 Les noms de menus sont ceux du tableau ci-dessus, dans les deux sens. Pour désactiver, seule la valeur « Other OS » d'ASUS (fixes) est nommée par une source ; ailleurs, le texte dit de désactiver le réglage, sans inventer le nom de la valeur. Sans clé personnelle, il ne parle pas du mode « Custom ».
 
-Testé sur machine simulée le 25/12/2026 (`crates/cli/tests/secure_boot.rs`, `crates/engine/tests/real_catalogue.rs`). Non essayé : ce parcours entier en machine virtuelle ou sur un vrai PC (essais G, H et I de `essai-machine-virtuelle.md`), et le pilote NVIDIA, **non vérifié** sans vraie carte.
+Testé sur machine simulée le 25/12/2026 (`crates/cli/tests/secure_boot.rs`, `crates/engine/tests/real_catalogue.rs`). Non essayé : ce parcours entier en machine virtuelle ou sur un vrai PC (essais G, H, I et J de `essai-machine-virtuelle.md`), et le pilote NVIDIA, **non vérifié** sans vraie carte.
 
 #### Pilote NVIDIA compilé avant la clé personnelle
 
@@ -353,7 +354,38 @@ Essayé le 25/12/2026 dans des conteneurs Fedora 44 et 45 (`grubby` 8.40-88.fc44
 - sans noyau Fedora utilisable, la modification échoue et ne change rien ;
 - `kernel-cachyos-default` l'annule, et inversement.
 
-La modification échoue aussi, sans rien changer, si `/etc/default/grub` n'a pas `GRUB_DEFAULT=saved` : GRUB ne lirait pas ce choix. Essayé dans une fausse racine seulement (`tests/fedora-default.sh`). Non essayé : un vrai démarrage.
+La modification échoue aussi, sans rien changer, si `/etc/default/grub` n'a pas `GRUB_DEFAULT=saved` : GRUB ne lirait pas ce choix. Essayé dans une fausse racine seulement (`tests/fedora-default.sh`).
+
+Sans partition séparée pour `/boot`, `grubby --default-kernel` répond `/boot/boot/vmlinuz-…` : le crochet ne compare donc que le nom du fichier.
+
+## Secure Boot activé après CachyOS
+
+L'utilisateur installe le noyau CachyOS sans Secure Boot, puis active Secure Boot dans le firmware, sans Pixodrome. Vu le 25/12/2026 en machine virtuelle : Fedora Cloud 44 (noyau 7.3.11-200) et 45 (7.3.11-300), OVMF avec Secure Boot actif, vrais shim et GRUB réglé comme sur Fedora Workstation (menu caché, 5 secondes), noyau CachyOS LTO 7.4.0-3 par défaut. Même résultat sur les deux versions :
+
+1. L'écran affiche « bad shim signature », « you need to load the kernel first », puis « Press any key to continue... ». Viennent ensuite « Failed to boot both default and fallback entries. » et la même invitation.
+2. Sans rien toucher, le menu de démarrage apparaît après une vingtaine de secondes. Une touche l'affiche plus vite.
+3. Toutes les lignes commencent par « Fedora Linux ». Seule la version, entre parenthèses, distingue les noyaux : celle de CachyOS contient `cachyos`. Avec les flèches, choisir une ligne sans ce mot, puis Entrée : Fedora démarre, Secure Boot actif.
+4. Les commandes de `kernel-fedora-default` réussissent. Après `dnf reinstall kernel-cachyos-lto-core` puis un redémarrage, le noyau Fedora démarre seul.
+5. `dnf remove 'kernel-cachyos*-core' 'kernel-cachyos*-devel'`, depuis le noyau Fedora, retire le noyau CachyOS et ses entrées. Fedora reste par défaut et démarre seul.
+
+Le plan ne peut pas lire le noyau par défaut sans root. Il voit seulement qu'un noyau CachyOS est installé et que la clé personnelle ne le signe pas. Il retient alors d'office `kernel-fedora-default`, que l'utilisateur peut refuser, et montre les autres issues sans les retenir (ADR 0008) :
+
+| Machine | Issues, dans l'ordre |
+|---|---|
+| AMD, Intel | rester sur le noyau Fedora ; CachyOS signé, par le Setup Mode ; désactiver Secure Boot |
+| NVIDIA avec « Performance » | « Protected Games » ; signer « Performance », par le Setup Mode ; désactiver Secure Boot |
+| NVIDIA avec « Performance » déjà signé par une clé MOK | « Protected Games » ; rester sur le noyau Fedora ; désactiver Secure Boot |
+
+- Signer « Performance » ne fait pas démarrer le noyau CachyOS, qui reste écarté avec une carte NVIDIA.
+- Une fois CachyOS signé, `kernel-cachyos-default` revient dans le plan et retire le crochet de Fedora. Il revient aussi si Secure Boot est désactivé.
+- Le noyau CachyOS n'est pas désinstallé. `dnf remove kernel-cachyos-lto` ne retire que le paquet vide de ce nom. La commande montrée est `sudo dnf remove 'kernel-cachyos*-core' 'kernel-cachyos*-devel'`.
+- Sur une image de Fedora pas à jour, l'installation de CachyOS peut échouer : `dracut` s'est arrêté sur deux versions différentes de `zstd` et de `libzstd`. `dnf upgrade`, puis la réinstallation du noyau, ont suffi.
+
+Vérifié le 25/12/2026 dans des conteneurs Fedora 44 et 45 (`tests/containers/leftovers.sh`, cas `refused_kernel`), avec de vrais noyaux et un firmware simulé : retour retenu d'office, noyau Fedora gardé après les mises à jour des deux noyaux, échec sans rien changer faute de noyau Fedora puis réparation une fois `kernel-core` réinstallé, retrait de CachyOS, puis CachyOS signé de nouveau par défaut, mises à jour comprises.
+
+Installer la clé personnelle peut aussi mettre CachyOS à jour : `akmods` exige des en-têtes de noyau (`kernel-devel-matched`), que CachyOS fournit aussi.
+
+Non essayé : un vrai PC, une vraie carte NVIDIA, et le démarrage réel d'un noyau CachyOS signé après cette réparation (essai J de `essai-machine-virtuelle.md`).
 
 ## Vérifier sans root la signature et l'entrée EAC
 

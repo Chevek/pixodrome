@@ -460,6 +460,16 @@ fn warning(warning: &Warning) -> Value {
         Warning::UnsignedKernels { kernels } => {
             json!({ "code": "unsigned-kernels", "kernels": kernels })
         }
+        Warning::RefusedKernels {
+            kernels,
+            fedora_default,
+            ways,
+        } => json!({
+            "code": "refused-kernels",
+            "kernels": kernels,
+            "fedora_default": fedora_default,
+            "ways": ways,
+        }),
         Warning::SecureBootStillOff { key } => {
             json!({ "code": "secure-boot-still-off", "key": key })
         }
@@ -506,6 +516,9 @@ fn retained_reason(reason: &RetainedReason) -> Value {
             json!({ "code": "preferred-with", "detections": detections })
         }
         RetainedReason::FirstOfGroup => json!({ "code": "first-of-group" }),
+        RetainedReason::RefusedKernels { kernels } => {
+            json!({ "code": "refused-kernels", "kernels": kernels })
+        }
         RetainedReason::Chosen => json!({ "code": "chosen" }),
         RetainedReason::RequiredBy { choice } => {
             json!({ "code": "required-by", "choice": choice })

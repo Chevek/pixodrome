@@ -1476,3 +1476,46 @@ fn gives_the_kernels_that_nothing_signs() {
     let warnings = plan["warnings"].as_array().unwrap();
     assert!(warnings.contains(&warning), "{warnings:?}");
 }
+
+#[test]
+fn gives_the_ways_out_of_a_refused_kernel_as_codes() {
+    let amd = machine_for_the_cachyos_kernel()
+        .secure_boot(true, None)
+        .command("rpm -q kernel-cachyos-lto", 0, "");
+    let plan = plan_json(&[], &amd).1;
+    let kernels = json!(["kernel-cachyos-lto"]);
+    let ways = json!([
+        { "code": "stay-on-fedora" },
+        { "code": "sign-kernels", "add": kernels, "risky": false },
+        { "code": "turn-secure-boot-off" },
+    ]);
+    let warning = json!({
+        "code": "refused-kernels",
+        "kernels": kernels,
+        "fedora_default": "to-run",
+        "ways": ways,
+    });
+    assert_eq!(plan["warnings"], json!([warning]));
+    let mut retained = plan["retained"].as_array().unwrap().iter();
+    let fedora = retained
+        .find(|r| r["id"] == "kernel-fedora-default")
+        .unwrap();
+    let reason = json!({ "code": "refused-kernels", "kernels": kernels });
+    assert_eq!(fedora["reason"], reason);
+    assert_eq!(fedora["to_run"], true);
+    let plan = plan_json(&["--refuse", "kernel-fedora-default"], &amd).1;
+    assert_eq!(plan["warnings"][0]["fedora_default"], "left-out");
+
+    let nvidia = machine_for_the_cachyos_kernel()
+        .secure_boot(true, None)
+        .pci(&[("0x10de", "0x2b85", "0x030000")])
+        .command("rpm -q kernel-cachyos", 0, "")
+        .command("rpm -q akmod-nvidia nvidia-driver", 0, "");
+    let plan = plan_json(&[], &nvidia).1;
+    let ways = json!([
+        { "code": "protected-games", "add": ["nvidia-signed"] },
+        { "code": "sign-driver", "add": ["nvidia-driver"], "setup_mode": true },
+        { "code": "turn-secure-boot-off" },
+    ]);
+    assert_eq!(plan["warnings"][0]["ways"], ways);
+}

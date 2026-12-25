@@ -30,7 +30,7 @@ all_cases=(no_answer lact mesa_freeworld kernel_headers intel_drivers codecs_new
     nvidia_rpmfusion nvidia_rpmfusion_580xx
     signed_rpmfusion signed_rpmfusion_580xx signed_terra signed_terra_580xx
     signed_update signed_update_580xx cachyos_settings secure_boot_key
-    boot_states default_kernel flathub)
+    boot_states default_kernel refused_kernel flathub)
 
 # ───────────────────────────── The cases ─────────────────────────────
 
@@ -611,16 +611,9 @@ case_boot_states() {
     expect_plan "state $signing" "done"
 }
 
-# The kernel that starts by default, with the real grubby and the variables of GRUB:
-# what Fedora does by itself, then what each choice keeps after the updates.
-case_default_kernel() {
-    local cachyos=kernel-cachyos-default fedora=kernel-fedora-default kernel first last old new
-    local keeper=/etc/kernel/install.d/98-pixodrome-fedora-default.install
-    local actions=/etc/dnf/libdnf5-plugins/actions.d/cachy-default.actions
-    start "$AMD"
-    install_pixodrome
-    show_firmware 0
-    kernel="$(ask retained kernel-cachyos-lto kernel-cachyos-lts)" || fail "no plan"
+# The real grubby and variables of GRUB, the repository of $kernel, and two versions of
+# this kernel and of the one of Fedora, in $old, $newer, $first and $last.
+prepare_default_kernel() {
     # grub2-editenv looks for the device of its file, which it calls "overlay" here.
     prepare "rm /usr/bin/grubby; dnf reinstall -y grubby
         dnf install -y --setopt=install_weak_deps=False grub2-tools systemd-udev
@@ -630,18 +623,31 @@ case_default_kernel() {
         printf 'GRUB_DEFAULT=saved\nGRUB_ENABLE_BLSCFG=true\n' > /etc/default/grub
         touch /overlay; grub2-editenv /boot/grub2/grubenv create
         dnf copr enable -y bieszczaders/$([[ $kernel == *-lts ]] && echo kernel-cachyos || echo "$kernel")"
-    versions_of() {
-        podman exec "$container" dnf -q list --showduplicates "$1" 2>> "$work/log" | awk -v name="$1.x86_64" '$1 == name { print $2 }' | sort -Vu
-    }
-    install_kernel() { inside "dnf install -y --setopt=install_weak_deps=False $1" || fail "$1 cannot be installed"; }
-    # The entry of Easy Anti-Cheat has the same kernel, but it is never the default one.
-    expect_default() {
-        expect "$1: the default kernel is $2" "[[ \$(grubby --default-kernel) == '/boot/vmlinuz-$2.x86_64' ]]
-            grub2-editenv list | grep -Fx \"saved_entry=\$(cat /etc/machine-id)-$2.x86_64\""
-    }
-    old="$(versions_of "$kernel-core" | tail -n 2 | head -n 1)" new="$(versions_of "$kernel-core" | tail -n 1)"
+    old="$(versions_of "$kernel-core" | tail -n 2 | head -n 1)" newer="$(versions_of "$kernel-core" | tail -n 1)"
     first="$(versions_of kernel-core | head -n 1)" last="$(versions_of kernel-core | tail -n 1)"
-    [[ $old != "$new" && $first != "$last" ]] || fail "each kernel needs two versions: $old, $new, $first, $last"
+    [[ $old != "$newer" && $first != "$last" ]] || fail "each kernel needs two versions: $old, $newer, $first, $last"
+}
+versions_of() {
+    podman exec "$container" dnf -q list --showduplicates "$1" 2>> "$work/log" | awk -v name="$1.x86_64" '$1 == name { print $2 }' | sort -Vu
+}
+install_kernel() { inside "dnf install -y --setopt=install_weak_deps=False $1" || fail "$1 cannot be installed"; }
+# The entry of Easy Anti-Cheat has the same kernel, but it is never the default one.
+expect_default() {
+    expect "$1: the default kernel is $2" "[[ \$(grubby --default-kernel) == '/boot/vmlinuz-$2.x86_64' ]]
+        grub2-editenv list | grep -Fx \"saved_entry=\$(cat /etc/machine-id)-$2.x86_64\""
+}
+
+# The kernel that starts by default, with the real grubby and the variables of GRUB:
+# what Fedora does by itself, then what each choice keeps after the updates.
+case_default_kernel() {
+    local cachyos=kernel-cachyos-default fedora=kernel-fedora-default kernel first last old newer
+    local keeper=/etc/kernel/install.d/98-pixodrome-fedora-default.install
+    local actions=/etc/dnf/libdnf5-plugins/actions.d/cachy-default.actions
+    start "$AMD"
+    install_pixodrome
+    show_firmware 0
+    kernel="$(ask retained kernel-cachyos-lto kernel-cachyos-lts)" || fail "no plan"
+    prepare_default_kernel
 
     install_kernel "kernel-core-$first"
     expect_default "Fedora alone" "$first"
@@ -657,7 +663,7 @@ case_default_kernel() {
     apply $fedora
     expect_default "on request" "$first"
     expect_plan "state $fedora" "done"
-    install_kernel "$kernel-core-$new"
+    install_kernel "$kernel-core-$newer"
     expect_default "after an update of CachyOS" "$first"
     install_kernel "kernel-core-$last"
     expect_default "after an update of Fedora" "$last"
@@ -672,18 +678,92 @@ case_default_kernel() {
     # Only that the plan installs the kernel whole, unsigned: not that $fedora stays.
     expect_plan warnings unsigned-kernels
     apply $cachyos
-    expect_default "CachyOS again" "$new"
+    expect_default "CachyOS again" "$newer"
     expect_plan "state $cachyos" "done"
     expect "nothing keeps the Fedora kernel any more" "refute test -e $keeper"
     inside "dnf reinstall -y kernel-core-$last" || fail "$last cannot be installed again"
-    expect_default "after an update of Fedora" "$new"
+    expect_default "after an update of Fedora" "$newer"
 
     # Without a kernel of Fedora, everything stays as it is.
     inside "dnf remove -y --setopt=protect_running_kernel=False kernel-core" || fail "Fedora cannot be removed"
     choices=(--add "$fedora")
     apply_in_vain $fedora
-    expect_default "without a kernel of Fedora" "$new"
+    expect_default "without a kernel of Fedora" "$newer"
     expect "nothing else has changed" "test -e $actions; refute test -e $keeper"
+}
+
+# Secure Boot was turned on by hand after the CachyOS kernel: the plan gives the default
+# place back to the kernel of Fedora by itself, then to CachyOS once it is signed.
+# shellcheck disable=SC2016
+case_refused_kernel() {
+    local cachyos=kernel-cachyos-default fedora=kernel-fedora-default signing=kernel-cachyos-signing
+    local kernel first last old newer
+    local keeper=/etc/kernel/install.d/98-pixodrome-fedora-default.install
+    local actions=/etc/dnf/libdnf5-plugins/actions.d/cachy-default.actions
+    start "$AMD"
+    install_pixodrome
+    show_firmware 0
+    kernel="$(ask retained kernel-cachyos-lto kernel-cachyos-lts)" || fail "no plan"
+    prepare_default_kernel
+    install_kernel "kernel-core-$first"
+    install_kernel "$kernel-core-$old $kernel-$old"
+    expect_plan "retained $cachyos $fedora" "$cachyos"
+    apply $cachyos
+    expect_default "with Secure Boot off" "$old"
+
+    show_firmware 1
+    expect_plan warnings refused-kernels
+    expect_plan "retained $cachyos $fedora" "$fedora"
+    choices=(--refuse "$fedora")
+    expect_plan "retained $cachyos $fedora" ""
+    choices=()
+
+    # Without a kernel of Fedora, nothing changes. The message tells to install one.
+    inside "dnf remove -y --setopt=protect_running_kernel=False kernel-core" || fail "Fedora cannot be removed"
+    apply_in_vain $fedora
+    expect_default "without a kernel of Fedora" "$old"
+    expect "nothing else has changed" "test -e $actions; refute test -e $keeper"
+    expect "a kernel of Fedora comes back next to CachyOS" "dnf install -y --setopt=install_weak_deps=False kernel-core"
+    inside "dnf remove -y --setopt=protect_running_kernel=False kernel-core
+        dnf install -y --setopt=install_weak_deps=False kernel-core-$first" || fail "$first cannot come back"
+
+    apply $fedora
+    expect_default "repaired" "$first"
+    expect_plan "state $fedora" "done"
+    expect_plan warnings refused-kernels
+    install_kernel "$kernel-core-$newer"
+    expect_default "after an update of CachyOS" "$first"
+    install_kernel "kernel-core-$last"
+    expect_default "after an update of Fedora" "$last"
+
+    # The command that the warning gives.
+    expect "the CachyOS kernels can be removed" "dnf remove -y 'kernel-cachyos*-core' 'kernel-cachyos*-devel'
+        refute compgen -G '/boot/vmlinuz-*cachyos*'; refute compgen -G '/boot/loader/entries/*cachyos*'; dnf check"
+    expect_default "without CachyOS" "$last"
+    expect_plan warnings ""
+    install_kernel "$kernel-core-$old $kernel-$old"
+    expect_default "CachyOS installed again" "$last"
+    expect_plan warnings refused-kernels
+
+    # The way of the Setup Mode, which shows Secure Boot as off.
+    show_firmware 0 1
+    apply_needs secure-boot-key
+    fake_sbctl
+    expect_plan "retained $cachyos $fedora" "$cachyos"
+    apply $signing
+    apply $cachyos
+    # akmods, which the key needs, brings the last CachyOS kernel with its headers.
+    expect_default "once signed" "$newer"
+    show_firmware 1
+    expect_plan warnings ""
+    expect_plan "state $signing" "done"
+    expect_plan "state $cachyos" "done"
+    inside "dnf reinstall -y '$kernel-core-$newer'" || fail "$newer cannot be installed again"
+    expect_default "after an update of the signed CachyOS" "$newer"
+    expect "the update is signed" \
+        "sbverify --cert /var/lib/pixodrome/personal-key.pem '/boot/vmlinuz-$newer.x86_64'"
+    inside "dnf reinstall -y kernel-core-$last" || fail "$last cannot be installed again"
+    expect_default "after an update of Fedora" "$newer"
 }
 
 # Flathub alone among the sources that Fedora suggests, on a new machine, then on one

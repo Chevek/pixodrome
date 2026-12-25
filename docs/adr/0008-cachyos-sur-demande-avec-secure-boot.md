@@ -22,3 +22,5 @@ La règle porte sur la clé, pas sur le noyau : tout ce qui n'a pas d'autre moye
 ## Consequences
 
 - Un noyau CachyOS installé pendant que Secure Boot était inactif devient un noyau refusé si l'utilisateur l'active. Pixodrome rend donc le noyau Fedora à nouveau par défaut avant d'accompagner ce changement.
+- Si Secure Boot a été activé sans Pixodrome, le plan retient d'office ce retour au noyau Fedora, que l'utilisateur peut refuser. C'est la seule chose qu'il fait seul : le noyau CachyOS reste installé, et le signer, changer de pilote ou désactiver Secure Boot restent des demandes. Avec NVIDIA et « Performance », « Protected Games » est montré avant le Setup Mode, sans être retenu (ADR 0006).
+- Un noyau CachyOS ne redevient le noyau par défaut qu'une fois signé, ou Secure Boot désactivé. Tant que la clé attend le Setup Mode, le noyau Fedora garde cette place, même si l'utilisateur a ajouté CachyOS.

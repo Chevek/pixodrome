@@ -9,9 +9,9 @@ use fake_machine::{FakeMachine, unknown_mok};
 use pixodrome_engine::NotReadyReason::{Incompatible, OtherKey, ToDo};
 use pixodrome_engine::{
     ActionKind, Analysis, Answer, Catalogue, ChoiceError, Choices, Detection, ExcludedReason,
-    LeftInPlaceReason, LeftoverOutcome, Machine, NotReady, NotReadyReason, Obstacle, Plan,
-    RetainedReason, SecureBootEffect, SecureBootState, State, UndeterminedReason, Warning, analyse,
-    compute_plan, load_catalogue, objections, precautions,
+    FedoraDefault, LeftInPlaceReason, LeftoverOutcome, Machine, NotReady, NotReadyReason, Obstacle,
+    Plan, RetainedReason, SecureBootEffect, SecureBootState, State, UndeterminedReason, Warning,
+    WayOut, analyse, compute_plan, load_catalogue, objections, precautions,
 };
 
 const V2_FLAGS: &str = "cx16 lahf_lm pni popcnt sse4_1 sse4_2 ssse3";
@@ -634,6 +634,253 @@ fn with_secure_boot_the_cachyos_kernel_and_its_key_only_come_on_request() {
     }
 }
 
+const FEDORA: &str = "kernel-fedora-default";
+const ARC_B580: &str = "0xe20b";
+
+/// Secure Boot refuses this kernel, which is installed.
+fn refused_kernel(kernel: &str, fedora_default: FedoraDefault, ways: &[WayOut]) -> Warning {
+    Warning::RefusedKernels {
+        kernels: vec![kernel.into()],
+        fedora_default,
+        ways: ways.to_vec(),
+    }
+}
+
+fn sign_kernel(add: &[&str], risky: bool) -> WayOut {
+    let add = add.iter().map(|id| id.to_string()).collect();
+    WayOut::SignKernels { add, risky }
+}
+
+/// The user turned Secure Boot on after the CachyOS kernel, without Pixodrome.
+fn refusing(catalogue: &Catalogue, machine: FakeMachine, applied: &[&str]) -> FakeMachine {
+    let applied = applied.iter().chain(&["kernel-cachyos-default"]);
+    applied.fold(machine, |machine, id| {
+        machine.command(&check_of(catalogue, id), 0, "")
+    })
+}
+
+#[test]
+fn a_refused_kernel_gives_its_place_back_to_the_fedora_one() {
+    let catalogue = catalogue();
+    let intel = |flags| {
+        let machine = machine(RADEON_RX_7900, flags, true);
+        machine.pci(&[("0x8086", ARC_B580, "0x030000")])
+    };
+    for (machine, kernel) in [
+        (
+            machine(RADEON_RX_7900, V3_FLAGS, true),
+            "kernel-cachyos-lto",
+        ),
+        (
+            machine(RADEON_RX_7900, V2_FLAGS, true),
+            "kernel-cachyos-lts",
+        ),
+        (intel(V3_FLAGS), "kernel-cachyos-lto"),
+        (intel(V2_FLAGS), "kernel-cachyos-lts"),
+    ] {
+        let machine = refusing(&catalogue, machine, &[kernel]);
+        let plan = plan_with(&catalogue, &machine, &[], &[]);
+        let ways = [
+            WayOut::StayOnFedora,
+            sign_kernel(&[kernel], false),
+            WayOut::TurnSecureBootOff,
+        ];
+        let expected = refused_kernel(kernel, FedoraDefault::ToRun, &ways);
+        assert_eq!(plan.warnings, [expected]);
+        let RetainedReason::RefusedKernels { kernels } = retained_reason(&plan, FEDORA) else {
+            panic!("{:?}", retained_reason(&plan, FEDORA));
+        };
+        assert_eq!(kernels, &[kernel]);
+        assert!(plan.ids_to_run().contains(&FEDORA));
+        let with = vec![FEDORA.to_owned()];
+        let incompatible = ExcludedReason::Incompatible { with };
+        assert_eq!(*reason(&plan, "kernel-cachyos-default"), incompatible);
+        assert_eq!(blocked_by_the_key(&plan), [""; 0]);
+
+        // The user sees it and can refuse it.
+        let plan = plan_with(&catalogue, &machine, &[], &[FEDORA]);
+        assert_eq!(*reason(&plan, FEDORA), ExcludedReason::Refused);
+        let expected = refused_kernel(kernel, FedoraDefault::LeftOut, &ways);
+        assert_eq!(plan.warnings, [expected]);
+
+        // Once done, the kernel is still refused.
+        let done = machine.command(&check_of(&catalogue, FEDORA), 0, "");
+        let done = done.command(&check_of(&catalogue, "kernel-cachyos-default"), 1, "");
+        let plan = plan_with(&catalogue, &done, &[], &[]);
+        assert!(!plan.ids_to_run().contains(&FEDORA));
+        let expected = refused_kernel(kernel, FedoraDefault::Done, &ways);
+        assert_eq!(plan.warnings, [expected]);
+    }
+}
+
+/// What the plan says about a refused kernel, if it does.
+fn refusal<'p>(plan: &'p Plan) -> Option<(FedoraDefault, &'p [WayOut])> {
+    plan.warnings.iter().find_map(|warning| match warning {
+        Warning::RefusedKernels {
+            fedora_default,
+            ways,
+            ..
+        } => Some((*fedora_default, &ways[..])),
+        _ => None,
+    })
+}
+
+#[test]
+fn the_cachyos_kernel_is_the_default_one_again_only_once_signed() {
+    let catalogue = catalogue();
+    let (lto, cachyos) = ("kernel-cachyos-lto", "kernel-cachyos-default");
+    let check = |id| check_of(&catalogue, id);
+    let repaired = |machine: FakeMachine| {
+        let machine = machine.command(&check(lto), 0, "");
+        machine.command(&check(FEDORA), 0, "")
+    };
+    let amd = |secure_boot| machine(RADEON_RX_7900, V3_FLAGS, secure_boot);
+
+    // It waits for its signature, even if the user asks for it.
+    for added in [&[lto][..], &[cachyos], &[lto, cachyos]] {
+        for machine in [
+            refusing(&catalogue, amd(true), &[lto]),
+            amd(true).command(&check(lto), 0, ""),
+        ] {
+            let plan = plan_with(&catalogue, &machine, added, &[]);
+            let ran = plan.ids_to_run();
+            assert!(ran.contains(&FEDORA) && !ran.contains(&cachyos), "{ran:?}");
+            let (state, ways) = refusal(&plan).unwrap();
+            assert_eq!(state, FedoraDefault::ToRun);
+            assert_eq!(
+                ways.contains(&sign_kernel(&[lto], false)),
+                !added.contains(&lto)
+            );
+            assert!(blocked_by_the_key(&plan).contains(&"secure-boot-key".to_owned()));
+        }
+    }
+    // The Setup Mode: signed, then the default one.
+    let plan = plan_with(&catalogue, &repaired(amd(false).setup_mode(None)), &[], &[]);
+    let place = |id: &str| plan.ids_to_run().iter().position(|run| *run == id).unwrap();
+    assert!(place("secure-boot-key") < place("kernel-cachyos-signing"));
+    assert!(place("kernel-cachyos-signing") < place(cachyos));
+    assert_eq!(*reason(&plan, FEDORA), ExcludedReason::NotSelected);
+    assert_eq!(refusal(&plan), None);
+
+    // The key is in the firmware, and the kernel is not signed yet: this plan does it.
+    let with_key = || {
+        let machine = repaired(amd(true).personal_key());
+        machine.command(PERSONAL_KEY_CHECK, 0, "")
+    };
+    let signing = "kernel-cachyos-signing";
+    let plan = plan_with(&catalogue, &with_key(), &[], &[]);
+    let ran = plan.ids_to_run();
+    assert!(ran.contains(&signing) && ran.contains(&cachyos) && !ran.contains(&FEDORA));
+    assert_eq!(refusal(&plan), None);
+    let plan = plan_with(&catalogue, &with_key(), &[], &[signing]);
+    assert!(!plan.ids_to_run().contains(&cachyos));
+    let ways = [WayOut::StayOnFedora, WayOut::TurnSecureBootOff];
+    assert_eq!(refusal(&plan), Some((FedoraDefault::Done, &ways[..])));
+    let signed = with_key().command(&check(signing), 0, "");
+    let plan = plan_with(&catalogue, &signed, &[], &[]);
+    assert!(plan.ids_to_run().contains(&cachyos));
+    assert_eq!(refusal(&plan), None);
+
+    // Secure Boot is off again: back to what the computer was.
+    let plan = plan_with(&catalogue, &repaired(amd(false)), &[], &[]);
+    assert!(plan.ids_to_run().contains(&cachyos));
+    assert_eq!(refusal(&plan), None);
+}
+
+#[test]
+fn nothing_is_said_of_a_refused_kernel_on_a_guess() {
+    let catalogue = catalogue();
+    let lto = "kernel-cachyos-lto";
+    let amd = || machine(RADEON_RX_7900, V3_FLAGS, true);
+    let unreadable = amd().unreadable_dir("/sys/firmware/efi/efivars", ErrorKind::PermissionDenied);
+    let unreadable = refusing(&catalogue, unreadable, &[lto]);
+    let unanswered = amd().command(&check_of(&catalogue, lto), 126, "");
+    for machine in [amd(), unreadable, unanswered] {
+        let plan = plan_with(&catalogue, &machine, &[], &[]);
+        assert_eq!(refusal(&plan), None);
+        assert_eq!(*reason(&plan, FEDORA), ExcludedReason::NotSelected);
+    }
+}
+
+#[test]
+fn signing_the_kernel_of_a_dell_takes_its_key_and_tells_the_risk() {
+    let catalogue = catalogue();
+    let (key, lto) = ("secure-boot-key", "kernel-cachyos-lto");
+    let machine = dell(machine(RADEON_RX_7900, V3_FLAGS, true));
+    let machine = refusing(&catalogue, machine, &[lto]);
+    let plan = plan_with(&catalogue, &machine, &[], &[]);
+    let (_, ways) = refusal(&plan).unwrap();
+    assert_eq!(ways[1], sign_kernel(&[key, lto], true));
+    let plan = plan_with(&catalogue, &machine, &[key, lto], &[]);
+    assert!(set_aside(&plan).contains(&key.to_owned()));
+    assert!(plan.ids_to_run().contains(&FEDORA));
+}
+
+#[test]
+fn protected_games_comes_first_for_a_refused_kernel_with_performance() {
+    let catalogue = catalogue();
+    let list = unknown_mok();
+    for (card, performance, signed) in [
+        (RTX_5090, "nvidia-driver", "nvidia-signed"),
+        (GTX_1070, "nvidia-driver-580xx", "nvidia-signed-580xx"),
+    ] {
+        let gcc = "kernel-cachyos-gcc";
+        let nvidia = || refusing(&catalogue, machine(card, V3_FLAGS, true), &[gcc]);
+        let applied = || nvidia().command(&check_of(&catalogue, performance), 0, "");
+        let protected_games = WayOut::ProtectedGames {
+            add: vec![signed.into()],
+        };
+        let sign_driver = |setup_mode| WayOut::SignDriver {
+            add: vec![performance.into()],
+            setup_mode,
+        };
+        let (stay, off) = (WayOut::StayOnFedora, WayOut::TurnSecureBootOff);
+        let ways = |machine: &FakeMachine, added: &[&str]| {
+            let plan = plan_with(&catalogue, machine, added, &[]);
+            assert!(plan.ids_to_run().contains(&FEDORA));
+            refusal(&plan).unwrap().1.to_vec()
+        };
+
+        // Both only on request: the driver stays, and nothing invites to the Setup Mode.
+        let plan = plan_with(&catalogue, &applied(), &[], &[]);
+        let first = [protected_games.clone(), sign_driver(true), off.clone()];
+        let expected = refused_kernel(gcc, FedoraDefault::ToRun, &first);
+        assert_eq!(plan.warnings[0], expected);
+        assert!(
+            !plan
+                .retained
+                .iter()
+                .any(|r| r.modification.choice.is_some())
+        );
+        assert_eq!(blocked_by_the_key(&plan), [""; 0]);
+        assert!(plan.ids_to_run().contains(&FEDORA));
+
+        // The new driver brings its own kernel, which becomes the default one.
+        let plan = plan_with(&catalogue, &applied(), &[signed], &[]);
+        let place = |id: &str| plan.ids_to_run().iter().position(|run| *run == id).unwrap();
+        assert!(place(signed) < place(FEDORA));
+        assert_eq!(refusal(&plan).unwrap().1, [stay.clone(), off.clone()]);
+        // Signing the present one changes nothing for the kernel.
+        assert_eq!(
+            ways(&applied(), &[performance])[..],
+            [WayOut::TurnSecureBootOff]
+        );
+        let on_a_dell = [protected_games.clone(), sign_driver(false), off.clone()];
+        assert_eq!(ways(&dell(applied()), &[]), on_a_dell);
+        // A MOK key already lets the driver load.
+        let enrolled = applied().secure_boot(true, Some(&list));
+        let loaded = [protected_games.clone(), stay.clone(), off.clone()];
+        assert_eq!(ways(&enrolled, &[]), loaded);
+
+        let rpm_fusion = with_rpm_fusion(&catalogue, nvidia());
+        assert_eq!(ways(&rpm_fusion, &[]), [protected_games, off.clone()]);
+        // Without a driver to change, there is nothing else to do.
+        assert_eq!(ways(&nvidia(), &[]), [stay.clone(), off.clone()]);
+        let free = nvidia().command(&check_of(&catalogue, signed), 0, "");
+        assert_eq!(ways(&free, &[]), [stay, off]);
+    }
+}
+
 /// Without Secure Boot, with what this check finds already applied.
 fn machine_with(card: &str, check: &str) -> FakeMachine {
     machine(card, V3_FLAGS, false).command(check, 0, "")
@@ -701,7 +948,10 @@ fn outside_the_setup_mode_the_personal_key_waits_with_what_needs_it() {
     let machine = amd().command("rpm -q kernel-cachyos-lto", 0, "");
     let plan = plan_with(&catalogue, &machine, &["kernel-cachyos-lto"], &[]);
     assert_eq!(delicate(&plan), ["kernel-cachyos-lto", "eac-boot-entry"]);
-    assert_eq!(plan.warnings, [setup_mode_needed(&CACHYOS[1..])]);
+    // Its default place waits for its signature, and goes to the kernel of Fedora.
+    let ways = [WayOut::StayOnFedora, WayOut::TurnSecureBootOff];
+    let refused = refused_kernel("kernel-cachyos-lto", FedoraDefault::ToRun, &ways);
+    assert_eq!(plan.warnings, [refused, setup_mode_needed(&CACHYOS[1..])]);
 
     // Without an answer about the key, its commands would fail all the same.
     let machine = amd().failing_command(PERSONAL_KEY_CHECK, ErrorKind::TimedOut);
@@ -904,9 +1154,18 @@ fn tells_before_the_enrolment_what_secure_boot_would_refuse() {
     assert_eq!(told(driver(126), &[]), None);
 
     // Secure Boot is on, and the next start would be the first with this kernel.
-    let on = machine(RADEON_RX_7900, V3_FLAGS, true).personal_key();
-    let on = lto(on.command(PERSONAL_KEY_CHECK, 0, ""));
-    assert_eq!(told(on, &[signing]), to_sign);
+    let on = || machine(RADEON_RX_7900, V3_FLAGS, true).personal_key();
+    let on = || lto(on().command(PERSONAL_KEY_CHECK, 0, ""));
+    assert_eq!(told(on(), &[signing, FEDORA]), to_sign);
+    // Unless the kernel of Fedora starts instead: here, then once it is so.
+    assert_eq!(told(on(), &[signing]), None);
+    let fedora = check_of(&catalogue, FEDORA);
+    let repaired = nvidia().setup_mode(None).command(&fedora, 0, "");
+    assert_eq!(told(repaired, &[]), None);
+    let gcc_on = || gcc(machine(RTX_5090, V3_FLAGS, true)).personal_key();
+    let gcc_on = || gcc_on().command(PERSONAL_KEY_CHECK, 0, "");
+    assert_eq!(told(gcc_on(), &[]), None);
+    assert_eq!(told(gcc_on(), &[FEDORA]), refused);
     // Without a personal key, nothing leads to Secure Boot.
     assert_eq!(told(lto(amd()), &[signing]), None);
     assert_eq!(told(nvidia(), &[]), None);
@@ -1916,7 +2175,9 @@ fn reports_an_applied_kernel_that_secure_boot_rules_out() {
         applied: "kernel-cachyos-gcc".into(),
         with: vec!["nvidia-signed".into()],
     };
-    assert_eq!(plan.warnings, [warning]);
+    let ways = [WayOut::StayOnFedora, WayOut::TurnSecureBootOff];
+    let refused = refused_kernel("kernel-cachyos-gcc", FedoraDefault::ToRun, &ways);
+    assert_eq!(plan.warnings, [refused, warning]);
 }
 
 #[test]
@@ -2685,6 +2946,55 @@ fn violations(
     };
     check(reminders == expected, "setup mode", "wrong reminder");
 
+    // A kernel that Secure Boot refuses, and still will, is never the default one.
+    let will_be_done = |id: &str| is_retained(id) || simulated.done.contains(id);
+    let mut refused_kernels: Vec<_> = catalogue
+        .iter()
+        .filter(|one| one.flag("unsigned_kernel") && simulated.applied.contains(&one.id))
+        .filter(|one| {
+            let signing = entry("kernel-cachyos-signing");
+            let signs = signing.list("requires_any").contains(&one.id.as_str());
+            !(signs && will_be_done(key) && will_be_done(&signing.id))
+        })
+        .map(|one| one.id.clone())
+        .collect();
+    refused_kernels.retain(|_| fact("secure-boot") == Some(true));
+    let told = plan.warnings.iter().find_map(|warning| match warning {
+        Warning::RefusedKernels {
+            kernels,
+            fedora_default,
+            ways,
+        } => Some((kernels, *fedora_default, ways)),
+        _ => None,
+    });
+    let named = told.map(|(kernels, ..)| kernels.clone());
+    check(
+        named.unwrap_or_default() == refused_kernels,
+        FEDORA,
+        "wrong refused kernels",
+    );
+    if let Some((_, state, ways)) = told {
+        let expected = match (simulated.done.contains(FEDORA), is_retained(FEDORA)) {
+            (true, _) => FedoraDefault::Done,
+            (false, true) => FedoraDefault::ToRun,
+            (false, false) => FedoraDefault::LeftOut,
+        };
+        check(state == expected, FEDORA, "wrong state");
+        let left_out = !is_retained(FEDORA);
+        let rival = added("kernel-cachyos-default") && is_retained("kernel-cachyos-default");
+        check(!left_out || refused(FEDORA) || rival, FEDORA, "left out");
+        check(
+            !is_retained("kernel-cachyos-default") || refused_kernels.is_empty() || rival,
+            FEDORA,
+            "undone",
+        );
+        check(
+            ways.last() == Some(&WayOut::TurnSecureBootOff),
+            FEDORA,
+            "no way back",
+        );
+    }
+
     for (index, one) in retained.iter().enumerate() {
         let id = one.id.as_str();
         for other in &retained[index + 1..] {
@@ -2717,7 +3027,8 @@ fn violations(
                     && !lifted(other, catalogue, simulated).is_empty()
         };
         if one.only_on_request() {
-            let kept = id == "secure-boot-mok" && simulated.keeps_the_enrolled_key(plan);
+            let kept = id == "secure-boot-mok" && simulated.keeps_the_enrolled_key(plan)
+                || id == FEDORA && !refused_kernels.is_empty();
             let asked =
                 kept || added(id) || !choices.added.is_empty() && planned.iter().any(|o| needs(o));
             check(asked, id, "retained although nobody asked for it");
@@ -2883,6 +3194,8 @@ fn violations(
         let when_none = one.list("when_none").into_iter();
         let when_none = when_none.filter(|name| fact(name) != Some(false));
         let rivals = retained.iter().filter(|other| in_conflict(one, other));
+        // What waits for the Setup Mode has no other reason.
+        let rivals = rivals.filter(|other| other.id != FEDORA || !blocked.contains(id));
         let causes = when.chain(when_none).chain(rivals.map(|r| r.id.as_str()));
         let leftovers = simulated.leftovers_against(plan, id).into_iter();
         for leftover in leftovers.filter(|_| !added(id)) {
@@ -2917,7 +3230,8 @@ fn violations(
             .iter()
             .any(|id| !suits(entry(id), simulated));
             let waits = waiting.iter().any(|one| one.id == id);
-            let excused = one.flag("on_demand") || needs_the_unsuited || waits;
+            let undone = id == "kernel-cachyos-default" && !refused_kernels.is_empty();
+            let excused = one.flag("on_demand") || needs_the_unsuited || waits || undone;
             check(excused, id, "added by the user, but left out");
         }
     }

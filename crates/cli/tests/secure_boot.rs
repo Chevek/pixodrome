@@ -535,3 +535,121 @@ fn protected_games_then_its_key_come_before_secure_boot() {
         );
     }
 }
+
+const REAL_CATALOGUE: &str = include_str!("../../../modifications.toml");
+
+/// Secure Boot was turned on after the CachyOS kernel, on a computer with this card.
+fn refusing(card: (&str, &str), applied: &[&str]) -> FakeMachine {
+    let flags =
+        "cx16 lahf_lm pni popcnt sse4_1 sse4_2 ssse3 abm avx avx2 bmi1 bmi2 f16c fma movbe xsave";
+    let machine = FakeMachine::fedora("45", "GNOME")
+        .file(INSTALLED_CATALOGUE, REAL_CATALOGUE)
+        .file("/proc/cpuinfo", &format!("flags : {flags}\n"))
+        .pci(&[(card.0, card.1, "0x030000")])
+        .secure_boot(true, None)
+        .other_commands(1);
+    applied
+        .iter()
+        .fold(machine, |m, check| m.command(check, 0, ""))
+}
+
+/// What the plan says of the refused kernel.
+fn about_the_kernel(machine: FakeMachine, options: &[&str]) -> String {
+    let (_, output) = apply(&FakeComputer::new(machine), options, "");
+    let start = output
+        .find("Warning: Secure Boot is on, and refuses")
+        .expect(&output);
+    let text = &output[start..];
+    text[..text.find("\n\n").unwrap()].to_owned()
+}
+
+const SCREEN: &str = "Warning: Secure Boot is on, and refuses to start kernel-cachyos-lto, which is installed: no key \
+that it accepts signs it. If this kernel is the default one, the computer does not start by itself. The screen shows \
+\"bad shim signature\", then \"you need to load the kernel first\". Press a key, or wait: the startup menu comes. Its \
+lines look the same, except for the version: with the arrow keys, choose one without \"cachyos\", then press Enter. ";
+const OFF: &str = "
+   - turn Secure Boot off again, to find the computer as it was before: answer c at the start of pixodrome-cli \
+apply, which shows the steps. Pixodrome then proposes the CachyOS kernel as the default one again;";
+const LTO: &str = "rpm -q kernel-cachyos-lto";
+
+#[test]
+fn explains_a_refused_kernel_and_the_two_ways_on_amd_and_intel() {
+    for card in [("0x1002", "0x744c"), ("0x8086", "0xe20b")] {
+        assert_eq!(
+            about_the_kernel(refusing(card, &[LTO]), &[]),
+            [
+                SCREEN,
+                "This plan makes the kernel of Fedora the default one again, so that the computer starts by itself, \
+                 also after updates: see kernel-fedora-default below. Without a kernel of Fedora to start, it \
+                 changes nothing, and tells what to do. What you can do, as you prefer:
+   - stay on the kernel of Fedora: there is nothing else to do;
+   - use the CachyOS kernel with Secure Boot, signed with a key of your own, with --add kernel-cachyos-lto. It \
+takes a step in the firmware settings, the Setup Mode, which Pixodrome explains. Once signed, this kernel is the \
+default one again;",
+                OFF,
+                "
+   This plan does not uninstall kernel-cachyos-lto. To remove the CachyOS kernels yourself, once the kernel of \
+Fedora is in use: sudo dnf remove 'kernel-cachyos*-core' 'kernel-cachyos*-devel'.",
+            ]
+            .concat()
+        );
+    }
+    let amd = || refusing(("0x1002", "0x744c"), &[LTO]);
+    let refused = about_the_kernel(amd(), &["--refuse", "kernel-fedora-default"]);
+    let menu = "This plan does not change the default kernel: you may have to choose in this menu at each start.";
+    assert!(refused.contains(menu), "{refused}");
+    let dell = about_the_kernel(amd().made_by("Dell Inc.", "Dell Inc.", 3, ""), &[]);
+    let risk = "with --add secure-boot-key --add kernel-cachyos-lto. It takes a step in the firmware settings, the \
+                Setup Mode, which Pixodrome explains. This erases keys of the firmware, a risk on this computer";
+    assert!(dell.contains(risk), "{dell}");
+}
+
+#[test]
+fn proposes_protected_games_before_the_setup_mode_with_performance() {
+    let applied = ["rpm -q kernel-cachyos", "rpm -q akmod-nvidia nvidia-driver"];
+    let nvidia = || refusing(("0x10de", "0x2b85"), &applied);
+    let text = about_the_kernel(nvidia(), &[]);
+    let ways = [
+        "
+   - change the NVIDIA driver for the one made for Secure Boot and the kernel of Fedora, \"Protected Games\", with \
+--add nvidia-signed. Nothing replaces your driver unless you ask;
+   - keep the NVIDIA driver \"Performance\", and sign it with a key of your own, with --add nvidia-driver. It takes \
+a step in the firmware settings, the Setup Mode, which Pixodrome explains. Secure Boot still refuses \
+kernel-cachyos-gcc;",
+        OFF,
+    ];
+    assert!(text.contains(&ways.concat()), "{text}");
+    // Nothing invites to the Setup Mode, and the driver stays.
+    let computer = FakeComputer::new(nvidia());
+    let (_, output) = apply(&computer, &[], "\n\n");
+    assert!(!output.contains("is set aside"), "{output}");
+    assert!(!output.contains("firmware settings?"), "{output}");
+}
+
+fn on(machine: FakeMachine) -> FakeMachine {
+    machine.secure_boot(true, None)
+}
+
+#[test]
+fn repairs_the_default_kernel_then_proposes_a_normal_restart() {
+    let computer = computer_with(on, KERNEL);
+    let (exit, output) = apply(&computer, &[], "\ny\ny\n");
+    assert_eq!(exit, Exit::Success, "{output}");
+    assert_eq!(computer.executed(), ["set fedora-default"]);
+    assert_eq!(computer.restarts(), [Restart::Normal]);
+
+    // Without a kernel of Fedora, for example: no restart, and the report says why.
+    let failure = "pixodrome: the default kernel stays as it is: no Fedora kernel is installed.";
+    let failed = computer_with(on, KERNEL)
+        .when_run("set fedora-default", Execution::fails(1).printing(failure));
+    let (exit, output) = apply(&failed, &[], "\ny\ny\n");
+    assert_eq!(exit, Exit::Incomplete);
+    let (_, report) = output.split_once("Report:\n").unwrap();
+    assert!(report.contains(failure), "{report}");
+    assert_eq!(failed.restarts(), []);
+
+    let refused = computer_with(on, KERNEL);
+    let (_, output) = apply(&refused, &["--refuse", "fedora-default"], "\ny\n");
+    assert!(output.contains("Nothing to apply."), "{output}");
+    assert!(refused.executed().is_empty());
+}

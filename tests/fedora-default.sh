@@ -17,7 +17,8 @@ cat > "$PIXODROME_ROOT/bin/grubby" <<'STUB'
 #!/bin/bash
 case $1 in
     --set-default=*) [[ ! -e $PIXODROME_ROOT/broken ]] || exit 0; echo "${1#*=}" > "$PIXODROME_ROOT/default" ;;
-    --default-kernel) cat "$PIXODROME_ROOT/default" ;;
+    # Without a partition for /boot, the real one answers /boot/boot/vmlinuz-...
+    --default-kernel) echo "$(cat "$PIXODROME_ROOT/prefix" 2> /dev/null)$(cat "$PIXODROME_ROOT/default")" ;;
 esac
 STUB
 printf '#!/bin/bash\ncat "${@: -1}"\n' > "$PIXODROME_ROOT/bin/modinfo"
@@ -41,12 +42,18 @@ expect "follows a Fedora update" "$(cat "$default")" /boot/vmlinuz-7.3.11-300.fc
 "$hook" remove 7.3.11-300.fc45.x86_64
 expect "falls back when that kernel is removed" "$(cat "$default")" /boot/vmlinuz-7.3.10-300.fc45.x86_64
 
+echo /boot > "$PIXODROME_ROOT/prefix"
+expect "accepts the answer of grubby without a partition for /boot" "$(fails refresh)" succeeded
+rm "$PIXODROME_ROOT/prefix"
+
 # Protected Games: only a kernel with the signed module gives a display.
 mkdir -p "$PIXODROME_ROOT/var/lib/pixodrome" "$PIXODROME_ROOT/lib/modules/7.3.9-300.fc45.x86_64/extra"
 touch "$PIXODROME_ROOT/var/lib/pixodrome/nvidia-signed"
 echo "ublue kernel" > "$PIXODROME_ROOT/lib/modules/7.3.9-300.fc45.x86_64/extra/nvidia.ko.xz"
 "$hook" refresh
 expect "NVIDIA: takes the kernel of the signed driver" "$(cat "$default")" /boot/vmlinuz-7.3.9-300.fc45.x86_64
+rm "$PIXODROME_ROOT/lib/modules/7.3.9-300.fc45.x86_64/extra/nvidia.ko.xz"
+expect "NVIDIA: without that kernel, it says what to do" "$("$hook" refresh 2>&1 | grep -c 'run Pixodrome again')" 1
 rm -r "${PIXODROME_ROOT:?}"/{lib,var}
 
 # Nothing is claimed that is not so.
@@ -59,5 +66,6 @@ expect "nothing has changed" "$(cat "$default")" /boot/vmlinuz-7.4.1-1.cachyos1.
 echo 'GRUB_DEFAULT="saved"' > "$PIXODROME_ROOT/etc/default/grub"
 rm "$PIXODROME_ROOT"/boot/vmlinuz-*.fc45.x86_64; kernel 7.4.1-1.cachyos1.lto.fc45.x86_64
 expect "without a Fedora kernel, it fails" "$(fails refresh)" failed
+expect "and says what to do" "$("$hook" refresh 2>&1 | grep -c 'dnf install kernel-core')" 1
 expect "and changes nothing" "$(cat "$default")" /boot/vmlinuz-7.4.1-1.cachyos1.lto.fc45.x86_64
 expect "but it never blocks the installation of a kernel" "$(fails add 7.4.1-1.cachyos1.lto.fc45.x86_64)" succeeded
