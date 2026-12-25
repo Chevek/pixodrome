@@ -5,30 +5,32 @@
 # The keys that sbctl creates all have the same name: that of another installation of
 # Linux on this computer must not pass for ours. The certificate itself is compared.
 # The engine follows the same rules (crates/engine/src/detections/firmware.rs).
-set -u
+#
+# Not with "mokutil --db": to root, it shows the keys of the last start, without the one
+# just enrolled (documentations/secure-boot-eac.md).
+set -uo pipefail
 
 root="${PIXODROME_ROOT:-}"
 certificate="$root/var/lib/pixodrome/personal-key.pem"
+variables="$root/sys/firmware/efi/efivars"
+enrolled="$variables/db-d719b2cb-3d3a-4596-a3bc-dad00e67656f"
 no() { echo "pixodrome-personal-key: $*" >&2; exit 1; }
+hexadecimal() { od -An -v -t x1 | tr -d ' \n'; }
 
 # Only root can read it, but everyone can see that it is there.
 [[ -e $root/var/lib/sbctl/keys/db/db.key ]] || no "this installation has no private key"
+# Empty when the file system of the variables is not mounted.
+[[ -n "$(ls -A "$variables" 2> /dev/null)" ]] || exit 126
+[[ -e $enrolled ]] || no "the firmware has no key"
+keys="$(hexadecimal 2> /dev/null < "$enrolled")" && [[ -n $keys ]] || exit 126
+
 if [[ ! -e $certificate ]]; then
     # Prepared by the first version of Pixodrome, which left no copy: the next signature
     # leaves one. Until then, the name is all that anyone can read.
-    grep -q 'Database Key' <<< "$(mokutil --db)" || no "the firmware has no personal key"
+    [[ $keys == *"$(printf 'Database Key' | hexadecimal)"* ]] || no "the firmware has no personal key"
     exit 0
 fi
 [[ -r $certificate ]] || exit 126
-# As mokutil writes it: aa:bb:cc...
-fingerprint="$(sed '/^-----/d' "$certificate" | base64 -d | sha1sum | cut -c 1-40 | fold -w 2 | paste -sd :)"
-# Once, this key was not found just after it had been used, then it was there again
-# (documentations/secure-boot-eac.md). What mokutil said is for the log.
-for pause in 0.5 1 0; do
-    code=0
-    enrolled="$(mokutil --db)" || code=$?
-    if grep -qiF "$fingerprint" <<< "$enrolled"; then exit 0; fi
-    sleep "$pause"
-done
-no "the firmware does not have the key of this installation (mokutil: exit code $code," \
-    "$(grep -c 'SHA1 Fingerprint' <<< "$enrolled") keys)"
+key="$(sed '/^-----/d' "$certificate" | base64 -d | hexadecimal)" && [[ -n $key ]] ||
+    no "the certificate of this installation is damaged"
+[[ $keys == *"$key"* ]] || no "the firmware does not have the key of this installation"

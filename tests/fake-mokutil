@@ -2,15 +2,13 @@
 # Stands for mokutil in the tests and the containers: the real one writes in the
 # firmware. It answers as version 0.7.2 does (documentations/secure-boot-eac.md).
 #
-# In the directory $FAKE_MOKUTIL, /root by default, except for db/, which everyone can
-# read, in /var/lib/fake-firmware by default:
+# In the directory $FAKE_MOKUTIL, /root by default:
 #   enrolled/      the keys that the firmware trusts
 #   db/            the certificates of the "db" base of the firmware
 #   requests       what waits for the next start: "--import KEY" or "--delete KEY"
 #   import-code, delete-code    what the MOK screen would ask for, one for each kind
 #   timeout        the countdown of that screen
 #   broken         the options that must fail, if it exists
-#   hiccups        how many times --db must still answer nothing, if it exists
 #   leaks          the processes that show the code while it is given
 state="${FAKE_MOKUTIL:-/root}"
 requests="$state/requests"
@@ -64,10 +62,7 @@ case $1 in
         elif is_requested "--import $2"; then echo "$2 is already in the enrollment request"; exit 1
         else echo "$2 is not enrolled"; fi ;;
     --export) number=0; for key in "$state"/enrolled/*; do [[ ! -e $key ]] || cp "$key" "MOK-000$((number += 1)).der"; done ;;
-    --db)
-        left="$(cat "$state/hiccups" 2> /dev/null || echo 0)"
-        if ((left > 0)); then echo $((left - 1)) > "$state/hiccups"; exit 0; fi
-        show "${FAKE_MOKUTIL:-/var/lib/fake-firmware}/db" ;;
+    --db) show "$state/db" ;;
     --list-enrolled) show "$state/enrolled" ;;
     --list-new) list --import ;;
     --list-delete) list --delete ;;
