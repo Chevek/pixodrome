@@ -20,6 +20,9 @@
 # unsigned_kernel  installe un noyau qu'aucune clé du firmware n'a signé : Secure
 #              Boot, s'il est actif, le refuse tant que la clé personnelle ne le signe
 #              pas. Son état est vérifié même s'il ne convient plus à la machine
+# before_secure_boot  à appliquer avant que l'utilisateur active Secure Boot, si ce
+#              qui est sur la machine serait refusé : un noyau (unsigned_kernel), ou un
+#              autre pilote du même « choice ». Pixodrome le propose alors, seul
 # prefers      une fois cette modification appliquée, celles à retenir d'abord
 #              parmi requires_any et requires_if_secure_boot, même si elles ne
 #              viennent que sur demande ; un choix explicite l'emporte, et une
@@ -332,12 +335,12 @@ printf '%s\n' "$code" | /usr/libexec/pixodrome/pixodrome-mok --enroll /etc/pki/a
 # demande ni code, d'où un mok_request qui n'en tient pas compte.
 # Avant l'installation, check-mok évite une demande inutile si une clé inconnue doit
 # empêcher de changer de pilote.
-# Seuls les pilotes signés la requièrent : la carte n'est donc pas répétée ici.
+# Seuls les pilotes signés la requièrent : la carte n'est donc pas répétée ici, ni
+# Secure Boot. Elle se demande aussi avant qu'il soit activé, s'il était inactif.
 [[modification]]
 id = "universal-blue-key"
 mode = "auto"
 category = "security"
-when_any = ["secure-boot", "setup-mode", "personal-key"]
 on_demand = true
 guided = true
 title = "Secure Boot Key of Universal Blue (MOK)"
@@ -474,6 +477,7 @@ removes = [
 id = "nvidia-signed"
 mode = "optional"
 default = false
+before_secure_boot = true
 default_when = ["secure-boot"]
 choice = "nvidia"
 category = "graphics"
@@ -519,6 +523,7 @@ removes = [
 id = "nvidia-signed-580xx"
 mode = "optional"
 default = false
+before_secure_boot = true
 default_when = ["secure-boot"]
 choice = "nvidia"
 category = "graphics"
@@ -888,6 +893,7 @@ grubby --set-default="$(ls /boot/vmlinuz-*cachy* | sort -V | tail -1)"
 id = "kernel-fedora-default"
 mode = "optional"
 default = false
+before_secure_boot = true
 category = "kernel"
 conflicts = ["kernel-cachyos-default"]
 undoes = ["kernel-cachyos-default"]

@@ -64,7 +64,7 @@ pub enum UndeterminedReason {
 
 /// The answers of the checks, by identifier: a modification and a leftover
 /// never share one.
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub(crate) struct States {
     answers: BTreeMap<String, State>,
     /// Those that a key unknown to the firmware has signed.

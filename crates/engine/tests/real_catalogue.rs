@@ -9,9 +9,9 @@ use fake_machine::{FakeMachine, unknown_mok};
 use pixodrome_engine::NotReadyReason::{Incompatible, OtherKey, ToDo};
 use pixodrome_engine::{
     ActionKind, Analysis, Answer, Catalogue, ChoiceError, Choices, Detection, ExcludedReason,
-    LeftInPlaceReason, LeftoverOutcome, Machine, NotReady, NotReadyReason, Plan, RetainedReason,
-    SecureBootEffect, SecureBootState, State, UndeterminedReason, Warning, analyse, compute_plan,
-    load_catalogue, objections,
+    LeftInPlaceReason, LeftoverOutcome, Machine, NotReady, NotReadyReason, Obstacle, Plan,
+    RetainedReason, SecureBootEffect, SecureBootState, State, UndeterminedReason, Warning, analyse,
+    compute_plan, load_catalogue, objections, precautions,
 };
 
 const V2_FLAGS: &str = "cx16 lahf_lm pni popcnt sse4_1 sse4_2 ssse3";
@@ -393,6 +393,158 @@ fn says_which_installed_kernel_secure_boot_would_refuse() {
     assert_eq!(refused(&signed), None);
 }
 
+/// What to do before Secure Boot is turned on, and whether a restart comes first. The
+/// root helper accepts the list.
+fn before_secure_boot(
+    catalogue: &Catalogue,
+    machine: &FakeMachine,
+) -> Result<(Vec<String>, bool), Obstacle> {
+    let analysis = analysis(machine, catalogue);
+    let choices = Choices::default();
+    let plan = compute_plan(catalogue, &analysis, &choices).unwrap();
+    let precautions = precautions(catalogue, &analysis, &choices, &plan)?;
+    let ids = precautions.plan.ids_to_run();
+    let run = |script: &str, limit| machine.run(script, limit);
+    assert_eq!(objections(&ids, catalogue, &analysis, &run), []);
+    let ids = ids.into_iter().map(str::to_owned).collect();
+    Ok((ids, precautions.restart_first))
+}
+
+fn first(ids: &[&str], restart_first: bool) -> Result<(Vec<String>, bool), Obstacle> {
+    let ids = ids.iter().map(|id| id.to_string()).collect();
+    Ok((ids, restart_first))
+}
+
+#[test]
+fn nothing_comes_before_secure_boot_if_it_refuses_nothing() {
+    let catalogue = catalogue();
+    for card in [RADEON_RX_7900, RTX_5090, GTX_1070] {
+        let machine = machine(card, V3_FLAGS, false);
+        assert_eq!(before_secure_boot(&catalogue, &machine), first(&[], false));
+    }
+}
+
+#[test]
+fn the_fedora_kernel_becomes_the_default_before_secure_boot() {
+    let catalogue = catalogue();
+    let fedora = "kernel-fedora-default";
+    for (flags, kernel) in [
+        (V3_FLAGS, "kernel-cachyos-lto"),
+        (V2_FLAGS, "kernel-cachyos-lts"),
+    ] {
+        let check = check_of(&catalogue, kernel);
+        let installed = machine(RADEON_RX_7900, flags, false).command(&check, 0, "");
+        let before = before_secure_boot(&catalogue, &installed);
+        assert_eq!(before, first(&[fedora], false));
+        let done = installed.command(&check_of(&catalogue, fedora), 0, "");
+        assert_eq!(before_secure_boot(&catalogue, &done), first(&[], false));
+        // Whether it is there is unknown: nothing is assumed.
+        let unknown = machine(RADEON_RX_7900, flags, false).command(&check, 126, "");
+        let ids = vec![kernel.to_owned()];
+        assert_eq!(
+            before_secure_boot(&catalogue, &unknown),
+            Err(Obstacle::Undetermined { ids })
+        );
+    }
+}
+
+#[test]
+fn protected_games_and_its_key_come_before_secure_boot() {
+    let catalogue = catalogue();
+    let list = unknown_mok();
+    for (card, performance, signed) in [
+        (RTX_5090, "nvidia-driver", "nvidia-signed"),
+        (GTX_1070, "nvidia-driver-580xx", "nvidia-signed-580xx"),
+    ] {
+        let check = |id| check_of(&catalogue, id);
+        let terra = |machine: FakeMachine| machine.command(&check("terra"), 0, "");
+        let off = || terra(machine(card, V3_FLAGS, false));
+        let before = |machine: &FakeMachine| before_secure_boot(&catalogue, machine);
+        let all = [SIGNED_KEY, signed];
+        let installed = off().command(&check(performance), 0, "");
+        assert_eq!(before(&installed), first(&all, true));
+        let rpm_fusion = with_rpm_fusion(&catalogue, off());
+        assert_eq!(before(&rpm_fusion), first(&all, true));
+        // The key that keeps protected games out goes away with it.
+        let akmods = installed.secure_boot(false, Some(&list));
+        let with_removal = [SIGNED_KEY, signed, REMOVAL];
+        assert_eq!(before(&akmods), first(&with_removal, true));
+        // The kernel comes last, once the one of the driver is there.
+        let both =
+            off()
+                .command(&check(performance), 0, "")
+                .command(&check("kernel-cachyos-gcc"), 0, "");
+        let with_kernel = [SIGNED_KEY, signed, "kernel-fedora-default"];
+        assert_eq!(before(&both), first(&with_kernel, true));
+
+        // The user did not accept the key on the MOK screen: it is asked for again.
+        let applied = off().command(&check(signed), 0, "");
+        let without_key = with_signed_key(&catalogue, applied, false);
+        assert_eq!(before(&without_key), first(&[SIGNED_KEY], true));
+        let ready = with_signed_key(&catalogue, without_key, true);
+        assert_eq!(before(&ready), first(&[], false));
+
+        // Whether RPM Fusion is there is unknown.
+        let unknown = with_rpm_fusion_answer(&catalogue, off(), 126);
+        let ids = vec![RPM_FUSION.to_owned()];
+        assert_eq!(before(&unknown), Err(Obstacle::Undetermined { ids }));
+    }
+}
+
+#[test]
+fn a_refused_precaution_is_an_obstacle_before_secure_boot() {
+    let catalogue = catalogue();
+    let check = check_of(&catalogue, "nvidia-driver");
+    let machine = machine(RTX_5090, V3_FLAGS, false).command(&check, 0, "");
+    let analysis = analysis(&machine, &catalogue);
+    let choices = Choices {
+        refused: vec!["nvidia-signed".into()],
+        ..Choices::default()
+    };
+    let plan = compute_plan(&catalogue, &analysis, &choices).unwrap();
+    let id = "nvidia-signed".to_owned();
+    assert_eq!(
+        precautions(&catalogue, &analysis, &choices, &plan).unwrap_err(),
+        Obstacle::Unavailable { id }
+    );
+}
+
+#[test]
+fn what_the_personal_key_has_not_signed_is_an_obstacle_before_secure_boot() {
+    let catalogue = catalogue();
+    let key = |machine: FakeMachine| machine.personal_key().command(PERSONAL_KEY_CHECK, 0, "");
+    // Applied, then signed: nothing is left.
+    let lto = check_of(&catalogue, "kernel-cachyos-lto");
+    let amd = || key(machine(RADEON_RX_7900, V3_FLAGS, false)).command(&lto, 0, "");
+    let signing = check_of(&catalogue, "kernel-cachyos-signing");
+    let signed = amd().command(&signing, 0, "");
+    assert_eq!(before_secure_boot(&catalogue, &signed), first(&[], false));
+    let fedora = "kernel-fedora-default";
+    assert_eq!(
+        before_secure_boot(&catalogue, &amd()),
+        first(&[fedora], false)
+    );
+
+    // The driver works with this key: it stays, unless another key signed it.
+    let gcc = check_of(&catalogue, "kernel-cachyos-gcc");
+    let check = check_of(&catalogue, "nvidia-driver");
+    let nvidia = key(machine(RTX_5090, V3_FLAGS, false)).command(&check, 0, "");
+    let ids = vec!["nvidia-driver".to_owned()];
+    assert_eq!(
+        before_secure_boot(&catalogue, &nvidia),
+        Err(Obstacle::NotReady { ids })
+    );
+    let nvidia = nvidia.command(DRIVER_KEY_CHECK, 0, "");
+    assert_eq!(before_secure_boot(&catalogue, &nvidia), first(&[], false));
+    let with_kernel = nvidia.command(&gcc, 0, "");
+    let ids = vec!["kernel-cachyos-gcc".to_owned()];
+    assert_eq!(
+        before_secure_boot(&catalogue, &with_kernel),
+        Err(Obstacle::NotReady { ids })
+    );
+}
+
+const DRIVER_KEY_CHECK: &str = "/usr/libexec/pixodrome/pixodrome-driver-key check";
 const PERSONAL_KEY_CHECK: &str = "/usr/libexec/pixodrome/pixodrome-personal-key";
 const CACHYOS: [&str; 6] = [
     "kernel-cachyos-lto",
@@ -1685,14 +1837,17 @@ fn a_failed_alternative_says_enough_about_what_needs_it() {
         for id in modification.requires_any.iter().chain(keys) {
             assert!(place(id).unwrap() < index, "{id}, {}", modification.id);
         }
-        // They only suit a machine where one of them is needed.
+        // They only suit a machine where one of them is needed, or only come with what
+        // needs them: before Secure Boot is turned on, for example.
         for id in keys {
             let key = &catalogue.modifications[place(id).unwrap()];
             let only = |when: &[Detection]| {
                 !when.is_empty() && when.iter().all(|detection| signatures.contains(detection))
             };
             assert!(
-                key.when.iter().any(|d| signatures.contains(d)) || only(&key.when_any),
+                key.when.iter().any(|d| signatures.contains(d))
+                    || only(&key.when_any)
+                    || key.on_demand,
                 "{id}"
             );
         }

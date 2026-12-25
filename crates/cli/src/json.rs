@@ -301,6 +301,7 @@ fn modification(modification: &Modification, reason: Value, state: Value, to_run
         needs_setup_mode: _,
         undoes: _,
         unsigned_kernel: _,
+        before_secure_boot: _,
         needed_to_start: _,
         check: _,
         check_needs_root: _,
