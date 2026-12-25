@@ -41,19 +41,28 @@ removes = ["old-tool"]
 "#;
 
 fn computer() -> FakeComputer {
-    FakeComputer::new(FakeMachine::default().file(INSTALLED_CATALOGUE, CATALOGUE))
+    let machine = FakeMachine::fedora("45", "GNOME")
+        .file(INSTALLED_CATALOGUE, CATALOGUE)
+        .command("rpm -q old-tool", 0, "");
+    FakeComputer::new(machine)
 }
 
-/// Everything that the helper writes, one event per line.
+/// Everything that the helper writes, one event per line, without the last messages
+/// of the commands.
 fn events(computer: &FakeComputer, ids: &[&str]) -> Vec<Value> {
     let ids: Vec<_> = ids.iter().map(|id| id.to_string()).collect();
     let mut output = Vec::new();
     helper::run(&ids, &computer.machine, computer, &mut output);
     let output = String::from_utf8(output).unwrap();
     let lines = output.lines();
-    lines
+    let mut events: Vec<Value> = lines
         .map(|line| serde_json::from_str(line).unwrap())
-        .collect()
+        .collect();
+    let steps = events.last_mut().unwrap().get_mut("steps");
+    for step in steps.and_then(Value::as_array_mut).into_iter().flatten() {
+        step["outcome"].as_object_mut().unwrap().remove("messages");
+    }
+    events
 }
 
 /// What became of the codecs when their commands do this.

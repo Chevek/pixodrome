@@ -1,7 +1,7 @@
 use std::fs::{self, DirBuilder, File};
-use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom};
+use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::os::unix::fs::DirBuilderExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Mutex, PoisonError};
@@ -10,9 +10,9 @@ use std::time::{Duration, Instant};
 
 use pixodrome_engine::{CommandOutput, System};
 
-use crate::User;
 use crate::check;
 use crate::transaction::Record;
+use crate::{LogFile, User};
 
 /// What only root can do. Apart from [`pixodrome_engine::Machine`], which only
 /// reads: computing a plan cannot change anything.
@@ -30,6 +30,9 @@ pub trait Executor {
     /// Runs a script that only reads the system, like
     /// [`pixodrome_engine::Machine::run`], with the rights of this user.
     fn run_as_user(&self, user: &User, script: &str, limit: Duration) -> io::Result<CommandOutput>;
+
+    /// Creates the log of this application, that only root can read.
+    fn create_log(&self) -> io::Result<Box<dyn Write>>;
 }
 
 /// Commands of the installed catalogue, and what they are given.
@@ -120,6 +123,9 @@ impl Records {
 
 /// How often to look for a new transaction while the commands print nothing.
 const PAUSE: Duration = Duration::from_millis(100);
+
+/// The package owns it, and removes the logs with itself.
+pub const LOGS: &str = "/var/log/pixodrome";
 
 /// How long to wait for the last lines once the commands have ended. A program
 /// left in the background, as `akmods` is, may keep their output open.
@@ -223,5 +229,11 @@ impl Executor for RootSystem {
             .env("LOGNAME", &user.name)
             .current_dir("/");
         System::run_through(Some(launcher), script, limit)
+    }
+
+    fn create_log(&self) -> io::Result<Box<dyn Write>> {
+        let log = LogFile::create(Path::new(LOGS))?;
+        log.remove_older();
+        Ok(Box::new(log))
     }
 }

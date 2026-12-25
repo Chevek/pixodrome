@@ -4,10 +4,12 @@
 #[path = "../../application/tests/fake_computer/mod.rs"]
 mod fake_computer;
 
+use std::fs;
 use std::io;
 
 use fake_computer::fake_machine::FakeMachine;
-use fake_computer::{Control, Execution, FakeComputer};
+use fake_computer::{Build, Control, Execution, FakeComputer};
+use pixodrome_application::session::Restart;
 use pixodrome_cli::{Exit, Session, run};
 use pixodrome_engine::INSTALLED_CATALOGUE;
 
@@ -33,6 +35,17 @@ summary = "Installs the driver."
 check = "check driver"
 check_reports_updates = true
 commands = "install driver"
+
+[[modification]]
+id = "driver-tool"
+mode = "optional"
+default = false
+requires = ["driver"]
+title = "Driver Tool"
+windows = "None"
+summary = "Installs a tool for the driver."
+check = "check driver-tool"
+commands = "install driver-tool"
 
 [[modification]]
 id = "fonts"
@@ -71,6 +84,7 @@ fn computer() -> FakeComputer {
         .file(INSTALLED_CATALOGUE, CATALOGUE)
         .command("check terra", 0, "")
         .command("check driver", 10, "")
+        .command("check driver-tool", 1, "")
         .command("check fonts", 1, "")
         .command("check extra", 1, "")
         .command("check old-tool", 0, "");
@@ -80,6 +94,10 @@ fn computer() -> FakeComputer {
             Execution::succeeds()
                 .printing("Downloading 10%\rDownloading \u{1b}[1m100%\u{1b}[0m")
                 .changing("check driver", 0),
+        )
+        .when_run(
+            "install driver-tool",
+            Execution::succeeds().changing("check driver-tool", 0),
         )
         .when_run(
             "install fonts",
@@ -104,10 +122,12 @@ fn apply(computer: &FakeComputer, options: &[&str], answer: &str) -> (Exit, Stri
         .map(|a| a.to_string())
         .collect();
     let (mut output, mut errors) = (Vec::new(), Vec::new());
+    let earlier = computer.copies();
     let session = Session {
         terminal: None,
         input: &mut answer.as_bytes(),
         helper: computer,
+        restarter: computer,
     };
     let exit = run(
         &arguments,
@@ -117,7 +137,25 @@ fn apply(computer: &FakeComputer, options: &[&str], answer: &str) -> (Exit, Stri
         &mut errors,
     );
     let text = |bytes| String::from_utf8(bytes).unwrap();
-    (exit.unwrap(), text(output), text(errors))
+    let mut output = text(output);
+    // After the report, an application says where its logs are: checked here,
+    // for the other tests to compare the rest.
+    if let Some(at) = output.find("\nLog of this application: ") {
+        let (path, root) = output[at..].trim_start().split_once('\n').unwrap();
+        let path = path.strip_prefix("Log of this application: ").unwrap();
+        assert_eq!(
+            computer.copies().last(),
+            fs::read_to_string(path).ok().as_ref()
+        );
+        let expected = "Log with the commands, for an administrator: the last file of \
+            /var/log/pixodrome\n";
+        let next_steps = root.strip_prefix(expected).unwrap().to_owned();
+        output.truncate(at);
+        output.push_str(&next_steps);
+    } else {
+        assert_eq!(computer.copies(), earlier);
+    }
+    (exit.unwrap(), output, text(errors))
 }
 
 const QUESTION: &str = "\nApply 3 changes to this machine? [y/N] ";
@@ -225,10 +263,15 @@ fn takes_the_same_choices_as_the_plan() {
 }
 
 #[test]
-fn names_the_cause_of_a_failure_and_what_did_not_start() {
-    let computer = computer().when_run("install driver", Execution::fails(1));
+fn goes_on_after_a_failure_and_names_it_in_the_report() {
+    let computer = computer().when_run(
+        "install driver",
+        Execution::fails(1)
+            .printing("10%\rError: \u{1b}no such package")
+            .printing(""),
+    );
 
-    let (exit, output, _) = apply(&computer, &["--yes"], "");
+    let (exit, output, _) = apply(&computer, &["--add", "driver-tool", "--yes"], "");
 
     assert_eq!(exit, Exit::Incomplete);
     let (_, report) = output.split_once("Report:\n").unwrap();
@@ -236,12 +279,36 @@ fn names_the_cause_of_a_failure_and_what_did_not_start() {
         report,
         "\
 - Graphics Driver (driver): failed: one of its commands ended with the error 1
-- Fonts (fonts): not started
-- Old Tool (old-tool): not started
+  Its last messages:
+   | Error: no such package
+- Driver Tool (driver-tool): skipped, because this failed: Graphics Driver
+- Fonts (fonts): applied
+- Old Tool (old-tool): applied
 
 Not everything is applied. Run this command again to see what remains.
 "
     );
+}
+
+#[test]
+fn running_it_again_only_does_what_remains() {
+    let options = ["--add", "driver-tool", "--yes"];
+    let computer = computer().when_run("install driver", Execution::fails(1));
+    assert_eq!(apply(&computer, &options, "").0, Exit::Incomplete);
+    let before = computer.executed().len();
+
+    // The cause of the failure is gone.
+    let computer = computer.when_run(
+        "install driver",
+        Execution::succeeds().changing("check driver", 0),
+    );
+    assert_eq!(apply(&computer, &options, "").0, Exit::Success);
+    let again = &computer.executed()[before..];
+    assert_eq!(again, ["install driver", "install driver-tool"]);
+
+    let (exit, output, _) = apply(&computer, &options, "");
+    assert_eq!(exit, Exit::Success);
+    assert!(output.ends_with("\nNothing to apply.\n"));
 }
 
 #[test]
@@ -281,6 +348,20 @@ fn a_refused_list_says_why() {
 }
 
 #[test]
+fn a_list_that_no_longer_suits_the_machine_changes_nothing() {
+    // The interface believes that it runs in GNOME.
+    let computer = computer().logged_into(None);
+    let (exit, _, errors) = apply(&computer, &["--yes"], "");
+    assert_eq!(exit, Exit::NothingApplied);
+    assert_eq!(computer.executed(), [""; 0]);
+    assert_eq!(
+        errors,
+        "The administrator program refused this list: it found no GNOME or KDE Plasma session \
+         opened for you by the login screen. Nothing was changed.\n"
+    );
+}
+
+#[test]
 fn asks_nothing_when_there_is_nothing_to_apply() {
     let mut computer = computer().not_authorised(126);
     computer.machine = std::mem::take(&mut computer.machine)
@@ -313,6 +394,7 @@ fn goes_on_when_nobody_reads_the_output_any_more() {
         terminal: None,
         input: &mut io::empty(),
         helper: &computer,
+        restarter: &computer,
     };
     let exit = run(
         &["apply".to_owned(), "--yes".to_owned()],
@@ -384,4 +466,243 @@ fn applies_nothing_without_the_control_of_the_transactions() {
     assert!(errors.contains("libdnf5-plugin-actions"));
     assert!(errors.contains("Nothing was changed."));
     assert_eq!(computer.executed(), [""; 0]);
+}
+
+/// A machine where everything of this catalogue is to do.
+const EFFECTS: &str = r#"
+format = 1
+
+[[modification]]
+id = "mok"
+mode = "auto"
+title = "Key"
+windows = "Driver signature enforcement"
+summary = "Asks to trust a key."
+check = "check mok"
+check_needs_root = true
+takes_effect = "restart"
+check_pending = "check request"
+commands = "request mok"
+
+[[modification]]
+id = "kernel"
+mode = "auto"
+requires = ["mok"]
+title = "Kernel"
+windows = "None"
+summary = "Installs a kernel."
+check = "check kernel"
+takes_effect = "restart"
+commands = "install kernel"
+
+[[modification]]
+id = "groups"
+mode = "auto"
+title = "Groups"
+windows = "None"
+summary = "Changes groups."
+check = "check groups"
+takes_effect = "new-session"
+commands = "change groups"
+"#;
+
+fn effects() -> FakeComputer {
+    let machine = FakeMachine::fedora("45", "GNOME")
+        .file(INSTALLED_CATALOGUE, EFFECTS)
+        .command("check mok", 1, "")
+        .command("check request", 1, "")
+        .command("check kernel", 1, "")
+        .command("check groups", 1, "");
+    let applied = |check| Execution::succeeds().changing(check, 0);
+    FakeComputer::new(machine)
+        .checked_as_root("check mok")
+        .checked_as_root("check request")
+        .when_run("request mok", applied("check request"))
+        .when_run("install kernel", applied("check kernel"))
+        .when_run("change groups", applied("check groups"))
+}
+
+/// What comes after the title of the report.
+fn report(output: &str) -> &str {
+    output.split_once("Report:\n").unwrap().1
+}
+
+#[test]
+fn says_what_waits_and_proposes_to_restart() {
+    let computer = effects();
+    // --yes does not answer this question.
+    let (exit, output, _) = apply(&computer, &["--yes"], "");
+    assert_eq!(exit, Exit::Success);
+    assert_eq!(
+        report(&output),
+        "\
+- Key (mok): requested, not active yet: it waits for the restart, where you confirm it on the screen shown then
+- Kernel (kernel): applied, active after the restart
+- Groups (groups): applied, active at your next session
+
+Save your work before restarting.
+Restart now? [y/N]\x20
+Not restarted: do it when you are ready.
+"
+    );
+    assert_eq!(computer.restarts(), []);
+
+    for (answer, restarts) in [("n\n", &[][..]), ("f\n", &[]), ("y\n", &[Restart::Normal])] {
+        let computer = effects();
+        assert_eq!(apply(&computer, &["--yes"], answer).0, Exit::Success);
+        assert_eq!(computer.restarts(), restarts, "{answer}");
+    }
+
+    let computer = effects().refusing_to_restart();
+    let (exit, output, _) = apply(&computer, &["--yes"], "y\n");
+    assert_eq!(exit, Exit::Success);
+    assert!(output.contains("The computer did not restart (inhibited)."));
+}
+
+#[test]
+fn a_new_session_is_enough_for_what_only_needs_that() {
+    let computer = effects();
+    // The kernel needs the key.
+    let options = ["--refuse", "mok", "--yes"];
+    let (_, output, _) = apply(&computer, &options, "y\n");
+    assert!(output.ends_with("\nLog out, then in again, to use: groups.\n"));
+    assert_eq!(computer.restarts(), []);
+}
+
+#[test]
+fn does_not_propose_to_restart_before_what_it_needs_is_there() {
+    let failed = effects().when_run("install kernel", Execution::fails(1));
+    let unfinished = effects().building_a_driver(Build::NeverEnds);
+    let not_built = effects().building_a_driver(Build::Fails);
+    for (computer, exit, why) in [
+        (
+            failed,
+            Exit::Incomplete,
+            "restart yet: kernel did not succeed",
+        ),
+        (unfinished, Exit::Success, "may still be in progress"),
+        (not_built, Exit::Success, "for this computer failed"),
+    ] {
+        let (found, output, _) = apply(&computer, &["--yes"], "y\n");
+        assert_eq!(found, exit);
+        assert!(output.contains(why), "{output}");
+        assert!(!output.contains("Restart now"), "{output}");
+        assert_eq!(computer.restarts(), []);
+    }
+}
+
+#[test]
+fn waits_for_the_driver_then_proposes_to_restart() {
+    let computer = effects().building_a_driver(Build::Succeeds);
+    let (_, output, _) = apply(&computer, &["--yes"], "y\n");
+    let waiting = output.find("Waiting for a driver").unwrap();
+    assert!(waiting < output.find("Report:").unwrap());
+    assert_eq!(computer.restarts(), [Restart::Normal]);
+}
+
+#[test]
+fn warns_about_system_updates_before_the_question_without_preventing_anything() {
+    for (desktop, tool) in [("GNOME", "with Software,"), ("KDE", "with Discover,")] {
+        let mut computer = computer().checking_updates(100);
+        computer.machine =
+            std::mem::take(&mut computer.machine).env("XDG_CURRENT_DESKTOP", Some(desktop));
+        let (exit, output, _) = apply(&computer, &[], "y\n");
+        let (before, _) = output.split_once(QUESTION).unwrap();
+        assert!(before.contains("system updates are waiting"), "{before}");
+        assert!(before.contains(tool), "{before}");
+        assert_eq!(exit, Exit::Success);
+    }
+    let (_, output, _) = apply(&computer(), &[], "y\n");
+    assert!(!output.contains("updates are waiting"));
+    let (exit, output, _) = apply(&computer().checking_updates(1), &[], "y\n");
+    assert!(output.contains("could not find out whether system updates are waiting"));
+    assert_eq!(exit, Exit::Success);
+}
+
+/// The personal key of the catalogue, and a font that does not need it.
+const PERSONAL_KEY: &str = r#"
+format = 1
+
+[[modification]]
+id = "key"
+mode = "auto"
+when_any = ["secure-boot", "setup-mode"]
+needs_setup_mode = true
+title = "Personal Key"
+windows = "Driver signature enforcement"
+summary = "Creates a key."
+check = "check key"
+takes_effect = "restart"
+commands = "enrol key"
+
+[[modification]]
+id = "fonts"
+mode = "auto"
+title = "Fonts"
+windows = "Fonts"
+summary = "Installs fonts."
+check = "check fonts"
+commands = "install fonts"
+"#;
+
+fn with_firmware(firmware: impl Fn(FakeMachine) -> FakeMachine, fonts: i32) -> FakeComputer {
+    let machine = firmware(FakeMachine::fedora("45", "GNOME"))
+        .file(INSTALLED_CATALOGUE, PERSONAL_KEY)
+        .command("check key", 1, "")
+        .command("check fonts", fonts, "");
+    let applied = |check| Execution::succeeds().changing(check, 0);
+    FakeComputer::new(machine)
+        .when_run("enrol key", applied("check key"))
+        .when_run("install fonts", applied("check fonts"))
+}
+
+#[test]
+fn a_key_set_aside_is_explained_after_the_rest() {
+    // With and without something else to apply.
+    for (fonts, title) in [(1, "Report:"), (0, "Nothing to apply.")] {
+        let computer = with_firmware(|m| m.secure_boot(true, None), fonts);
+        let (exit, output, _) = apply(&computer, &["--yes"], "y\n");
+        assert_eq!(exit, Exit::Success);
+        let (_, end) = output.split_once(title).unwrap();
+        assert!(end.contains("Remaining step: key is set aside"), "{end}");
+        assert!(end.contains("Restart now into the firmware settings? [y/N]"));
+        assert_eq!(computer.restarts(), [Restart::FirmwareSettings]);
+        assert!(!computer.executed().contains(&"enrol key".into()));
+    }
+}
+
+#[test]
+fn a_key_enrolled_in_setup_mode_reminds_to_turn_secure_boot_back_on() {
+    for (answer, restart) in [("y\n", Restart::Normal), ("f\n", Restart::FirmwareSettings)] {
+        let computer = with_firmware(|m| m.setup_mode(None), 1);
+        let (_, output, _) = apply(&computer, &["--yes"], answer);
+        assert!(report(&output).contains("turn Secure Boot back on in the firmware settings"));
+        assert_eq!(computer.restarts(), [restart]);
+    }
+
+    let computer =
+        with_firmware(|m| m.setup_mode(None), 1).when_run("enrol key", Execution::fails(1));
+    let (_, output, _) = apply(&computer, &["--yes"], "f\n");
+    assert!(report(&output).contains("Do not turn it back on yet"));
+    assert_eq!(computer.restarts(), []);
+}
+
+#[test]
+fn a_log_that_cannot_be_written_is_told_before_the_start() {
+    let mut without_copy = computer();
+    without_copy.machine = std::mem::take(&mut without_copy.machine)
+        .env("XDG_STATE_HOME", None)
+        .env("HOME", Some("/proc/nowhere"));
+    // Nothing is lost for an administrator: the application goes on.
+    let (exit, output, errors) = apply(&without_copy, &["--yes"], "");
+    assert_eq!(exit, Exit::Success);
+    assert!(errors.contains("Your copy of the log cannot be written"));
+    assert!(output.contains("the last file of /var/log/pixodrome"));
+
+    let without_log = computer().without_root_log();
+    let (exit, _, errors) = apply(&without_log, &["--yes"], "");
+    assert_eq!(exit, Exit::NothingApplied);
+    assert!(errors.contains("its log cannot be written in /var/log/pixodrome"));
+    assert!(errors.contains("Nothing was changed."));
+    assert_eq!(without_log.executed(), [""; 0]);
 }

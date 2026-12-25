@@ -1,8 +1,10 @@
 //! What the helper accepts to apply.
 
-use pixodrome_engine::{Catalogue, Leftover, Modification, OwnAction};
+use pixodrome_engine::{
+    Catalogue, Leftover, Machine, Modification, OwnAction, Refusal, analyse_for, objections,
+};
 
-use crate::RefusalReason;
+use crate::{Executor, RefusalReason, User};
 
 /// One entry of the list, with its commands from the installed catalogue.
 #[derive(Debug, Clone, Copy)]
@@ -45,24 +47,31 @@ impl<'a> Step<'a> {
     }
 }
 
-/// Finds the whole list in the catalogue, or refuses it with every reason.
+/// Finds the whole list in the catalogue, or refuses it with every reason. The
+/// interface is not trusted: the machine is analysed again. `machine` reads with
+/// the rights of root, but the checks run with those of the user, as for the plan.
 pub fn read_list<'a>(
     ids: &[String],
     catalogue: &'a Catalogue,
+    user: &User,
+    machine: &dyn Machine,
+    executor: &dyn Executor,
 ) -> Result<Vec<Step<'a>>, Vec<RefusalReason>> {
     if ids.is_empty() {
         return Err(vec![RefusalReason::EmptyList]);
     }
-    let (mut steps, mut reasons) = (Vec::new(), Vec::new());
-    for id in ids {
-        match Step::find(catalogue, id) {
-            Some(step) => steps.push(step),
-            None => reasons.push(RefusalReason::Unknown { id: id.clone() }),
-        }
+    let analysis = analyse_for(machine, || user.desktop(machine)).map_err(|refusal| {
+        vec![match refusal {
+            Refusal::UnsupportedDesktop { .. } => RefusalReason::UnsupportedDesktop,
+            _ => RefusalReason::UnsupportedMachine,
+        }]
+    })?;
+    let ids: Vec<_> = ids.iter().map(String::as_str).collect();
+    let as_user = |script: &str, limit| executor.run_as_user(user, script, limit);
+    let objections = objections(&ids, catalogue, &analysis, &as_user);
+    if !objections.is_empty() {
+        return Err(objections.into_iter().map(RefusalReason::List).collect());
     }
-    if reasons.is_empty() {
-        Ok(steps)
-    } else {
-        Err(reasons)
-    }
+    let steps = ids.iter().filter_map(|id| Step::find(catalogue, id));
+    Ok(steps.collect())
 }

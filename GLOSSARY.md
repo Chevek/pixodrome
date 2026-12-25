@@ -109,8 +109,16 @@ Exécution, en une fois, des modifications retenues qui sont à faire. Le progra
 _Avoid_: installation, exécution du script
 
 **Bilan**:
-Ce que l'application a fait de chaque modification : appliquée, déjà faite, en échec, sautée, non commencée, ou non confirmée si la vérification n'a pas pu répondre.
+Ce que l'application a fait de chaque modification : appliquée, déjà faite, en attente du redémarrage, en échec, sautée, non commencée, ou non confirmée si la vérification n'a pas pu répondre.
 _Avoid_: rapport, résultat
+
+**En attente du redémarrage**:
+Se dit d'une modification dont la demande est enregistrée, mais que seul le redémarrage applique, comme une clé à confirmer à l'écran MOK. Une modification appliquée dont l'effet vient au redémarrage n'en est pas une : elle est « appliquée, active après redémarrage ».
+_Avoid_: appliquée, en cours
+
+**Journal**:
+Texte complet d'une application, écrit au fil de l'eau et lisible par root seulement : commandes, sorties, durées, bilan. L'utilisateur en garde une copie, sans les commandes. Aucun secret n'y entre.
+_Avoid_: log, historique, trace
 
 **Retrait prévu**:
 Paquet qu'une modification, ou un reste, déclare pouvoir retirer ou remplacer par un paquet d'un autre nom (champ `removes`). Tout autre retrait bloque la transaction.

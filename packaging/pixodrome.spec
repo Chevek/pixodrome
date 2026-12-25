@@ -26,6 +26,8 @@ BuildRequires:  gcc
 Requires:       libdnf5-plugin-actions
 # Starts the root helper, with the action of the policy file.
 Requires:       /usr/bin/pkexec
+# The helper finds the desktop of the session with it.
+Requires:       /usr/bin/loginctl
 # The helper runs the checks with the rights of the user.
 Requires:       /usr/bin/setpriv
 
@@ -65,6 +67,14 @@ find system -maxdepth 1 -type f -exec install -D -p -m 755 -t %{buildroot}%{_lib
 install -D -p -m 755 -t %{buildroot}%{_libexecdir}/pixodrome target/release/{pixodrome-helper,pixodrome-transaction-check}
 install -D -p -m 644 -t %{buildroot}%{_datadir}/polkit-1/actions packaging/io.github.chevek.pixodrome.policy
 install -D -p -m 644 -t %{buildroot}%{_sysconfdir}/dnf/libdnf5-plugins/actions.d packaging/pixodrome.actions
+install -d -m 700 %{buildroot}%{_localstatedir}/log/pixodrome
+
+# The logs of the applications go with the package, not when it is updated. The
+# copies in the home directories stay: they belong to the users.
+%preun
+if [ "$1" -eq 0 ]; then
+    rm -f %{_localstatedir}/log/pixodrome/*.log
+fi
 
 %files
 %license LICENSE CREDITS dependencies
@@ -74,3 +84,4 @@ install -D -p -m 644 -t %{buildroot}%{_sysconfdir}/dnf/libdnf5-plugins/actions.d
 %{_datadir}/polkit-1/actions/io.github.chevek.pixodrome.policy
 # Not a configuration file: an older or modified one could switch the control off.
 %{_sysconfdir}/dnf/libdnf5-plugins/actions.d/pixodrome.actions
+%dir %attr(0700, root, root) %{_localstatedir}/log/pixodrome
