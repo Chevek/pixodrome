@@ -472,17 +472,7 @@ case_secure_boot_key() {
     show_firmware 0 1
     choices=(--add secure-boot-key)
     apply_needs secure-boot-key
-    # shellcheck disable=SC2016
-    prepare 'dnf install -y sbctl
-        cat > /usr/local/bin/sbctl <<"END"
-#!/usr/bin/bash
-case $1 in
-    status) echo "Setup Mode:	✗ Enabled" ;;
-    enroll-keys) echo "$*" >> /root/sbctl-enrolled ;;
-    *) exec /usr/bin/sbctl "$@" ;;
-esac
-END
-        chmod +x /usr/local/bin/sbctl'
+    fake_sbctl
     expect_plan "state secure-boot-key" to-do
     apply secure-boot-key
     # It would otherwise sign the kernel of Fedora too.
@@ -494,6 +484,41 @@ END
         'cd /etc/pki/akmods
         cmp <(openssl x509 -inform DER -in certs/public_key.der -noout -pubkey) <(openssl pkey -in private/private_key.priv -pubout)
         [[ $(stat -Lc "%a %G" private/private_key.priv) == "640 akmods" ]]'
+    expect_plan "state secure-boot-key" "done"
+
+    # Every key of sbctl has the same name.
+    enrol_another_key
+    expect_plan "state secure-boot-key" to-do
+    apply secure-boot-key
+    expect_plan "state secure-boot-key" "done"
+    # sbctl creates nothing as long as its directory is there.
+    inside "rm /var/lib/sbctl/keys/db/db.key" || fail "the private key cannot be removed"
+    expect_plan "state secure-boot-key" to-do
+    apply secure-boot-key
+    expect_plan "state secure-boot-key" "done"
+}
+
+# The real one, except for the firmware, which is in Setup Mode.
+fake_sbctl() {
+    # shellcheck disable=SC2016
+    prepare 'dnf install -y sbctl openssl
+        cat > /usr/local/bin/sbctl <<"END"
+#!/usr/bin/bash
+case $1 in
+    status) echo "Setup Mode:	✗ Enabled" ;;
+    enroll-keys)
+        echo "$*" >> /root/sbctl-enrolled; mkdir -p /var/lib/fake-firmware/db
+        openssl x509 -in /var/lib/sbctl/keys/db/db.pem -outform DER -out /var/lib/fake-firmware/db/key.der ;;
+    *) exec /usr/bin/sbctl "$@" ;;
+esac
+END
+        chmod +x /usr/local/bin/sbctl'
+}
+
+# In place of ours, as another installation of Linux would.
+enrol_another_key() {
+    inside 'openssl req -new -x509 -newkey rsa:2048 -nodes -subj "/CN=Database Key" -keyout /root/another.key \
+        -outform DER -out /var/lib/fake-firmware/db/key.der' || fail "another key cannot be enrolled"
 }
 
 # What the plan of an ordinary user says about the signature of the kernels and the entry
@@ -501,19 +526,16 @@ END
 # of kernel-install, but no start. This computer must have a TPM 2.0 and an IOMMU.
 # shellcheck disable=SC2016
 case_boot_states() {
-    local kernel signing=kernel-cachyos-signing entry=eac-boot-entry
+    local kernel key=secure-boot-key signing=kernel-cachyos-signing entry=eac-boot-entry
     local entries=/boot/loader/entries public=/var/lib/pixodrome
     start "$AMD"
     install_pixodrome
-    podman cp "$here/system/96-pixodrome-sign.install" "$container:/usr/libexec/pixodrome/"
-    podman cp "$here/system/97-pixodrome-eac.install" "$container:/usr/libexec/pixodrome/"
     show_firmware 0 1
     # The repository of sbctl.
     apply_needs secure-boot-key
-    prepare "useradd alice; dnf install -y sbctl
+    fake_sbctl
+    prepare "useradd alice
         printf '#!/usr/bin/bash\n' > /usr/sbin/setsebool; chmod +x /usr/sbin/setsebool
-        printf '%s\n' '#!/usr/bin/bash' 'case \$1 in status) echo \"Setup Mode: Enabled\" ;; enroll-keys) ;; *) exec /usr/bin/sbctl \"\$@\" ;; esac' > /usr/local/bin/sbctl
-        chmod +x /usr/local/bin/sbctl
         mkdir -p /etc/dracut.conf.d /etc/kernel
         echo dracut_rescue_image=no > /etc/dracut.conf.d/99-no-rescue.conf
         systemd-machine-id-setup; echo 'root=UUID=test ro' > /etc/kernel/cmdline
@@ -564,6 +586,22 @@ case_boot_states() {
     apply $entry
     apply $signing
     expect_plan "state $entry" "done"
+    expect_plan "state $signing" "done"
+
+    # A new key: what the old one signed is to sign again.
+    inside "rm -r /var/lib/sbctl" || fail "the keys cannot be removed"
+    expect_plan "state $signing" to-do
+    apply $signing
+    expect_plan "state $signing" "done"
+    # The same without a public copy, if the firmware has the key of another installation:
+    # a single failure, then the plan asks for the right key.
+    inside "rm $public/personal-key.pem" || fail "the certificate cannot be removed"
+    enrol_another_key
+    expect_plan "state $key" "done"
+    apply_in_vain $signing
+    expect_plan "state $key" to-do
+    apply $signing
+    expect_plan "state $key" "done"
     expect_plan "state $signing" "done"
 
     expect "DNF removes the last kernel of Fedora, and the entry goes with it" \
@@ -775,10 +813,12 @@ make_package() {
 # The files of system/, where the package will put them, and three fake tools. The
 # images are checked and downloaded by the real skopeo, but only once.
 install_pixodrome() {
+    local file
     podman exec "$container" mkdir -p /usr/libexec/pixodrome /usr/share/pixodrome /root/enrolled
     podman cp "$here/system/keys" "$container:/usr/share/pixodrome/keys"
-    podman cp "$here/system/pixodrome-nvidia-signed" "$container:/usr/libexec/pixodrome/"
-    podman cp "$here/system/pixodrome-mok" "$container:/usr/libexec/pixodrome/"
+    for file in pixodrome-{nvidia-signed,mok,personal-key} 96-pixodrome-sign.install 97-pixodrome-eac.install; do
+        podman cp "$here/system/$file" "$container:/usr/libexec/pixodrome/"
+    done
     # shellcheck disable=SC2016
     inside 'dnf install -y skopeo mokutil grubby
         # In place of the real tools: the checks only look there.

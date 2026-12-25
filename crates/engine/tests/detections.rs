@@ -450,13 +450,56 @@ fn an_old_processor_receives_no_cachyos_kernel() {
 #[test]
 fn finds_the_personal_key_in_the_firmware() {
     const DATABASE: &str = "d719b2cb-3d3a-4596-a3bc-dad00e67656f";
-    let personal_key = |variables: &[_]| answer(&with_variables(variables), Detection::PersonalKey);
+    let personal_key = |variables: &[_]| {
+        let machine = with_variables(variables)
+            .dir("/var/lib/sbctl/keys/db", &["db.key", "db.pem"])
+            .unreadable(PUBLIC_COPY, ErrorKind::NotFound);
+        answer(&machine, Detection::PersonalKey)
+    };
     let db = |content: &'static [u8]| ("db", DATABASE, 0x27, content);
     assert_eq!(personal_key(&[db(b"..Database Key..")]), Answer::Yes);
     assert_eq!(personal_key(&[db(b"Microsoft")]), Answer::No);
     assert_eq!(personal_key(&[("BootOrder", GLOBAL, 7, &[0])]), Answer::No);
     assert_eq!(personal_key(&[db(b"")]), Answer::Undetermined);
     assert_eq!(personal_key(&[]), Answer::Undetermined);
+}
+
+const PUBLIC_COPY: &str = "/var/lib/pixodrome/personal-key.pem";
+
+/// Every key of sbctl has the same name: that of another installation must not pass
+/// for ours, as nothing here could sign with it.
+#[test]
+fn the_key_of_another_installation_is_not_the_personal_key() {
+    const DATABASE: &str = "d719b2cb-3d3a-4596-a3bc-dad00e67656f";
+    let machine = || {
+        let db = b"..Microsoft..\x30\x01\x02Database Key\xff..";
+        with_variables(&[("db", DATABASE, 0x27, db)])
+            .dir("/var/lib/sbctl/keys/db", &["db.key", "db.pem"])
+    };
+    let answer = |machine: FakeMachine| answer(&machine, Detection::PersonalKey);
+    let copy = |base64: &str| {
+        let pem = format!("-----BEGIN CERTIFICATE-----\n{base64}\n-----END CERTIFICATE-----\n");
+        machine().file(PUBLIC_COPY, &pem)
+    };
+    // The bytes from 0x30 to 0xff, on two lines, then others with the same name.
+    assert_eq!(answer(copy("MAECRGF0YWJh\nc2UgS2V5/w==")), Answer::Yes);
+    assert_eq!(answer(copy("MAEDRGF0YWJh\nc2UgS2V5/w==")), Answer::No);
+    assert_eq!(answer(machine().file(PUBLIC_COPY, "")), Answer::No);
+    let hidden = ErrorKind::PermissionDenied;
+    let unreadable = machine().unreadable(PUBLIC_COPY, hidden);
+    assert_eq!(answer(unreadable), Answer::Undetermined);
+
+    // The first version of Pixodrome left no copy.
+    let first = || machine().unreadable(PUBLIC_COPY, ErrorKind::NotFound);
+    assert_eq!(answer(first()), Answer::Yes);
+    // The private key is gone, or was never here.
+    let keys = "/var/lib/sbctl/keys/db";
+    let absent = first().unreadable_dir(keys, ErrorKind::NotFound);
+    assert_eq!(answer(absent), Answer::No);
+    let gone = copy("MAECRGF0YWJhc2UgS2V5/w==").dir(keys, &["db.pem"]);
+    assert_eq!(answer(gone), Answer::No);
+    let unknown = first().unreadable_dir(keys, hidden);
+    assert_eq!(answer(unknown), Answer::Undetermined);
 }
 
 #[test]

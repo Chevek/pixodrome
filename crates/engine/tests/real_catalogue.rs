@@ -242,7 +242,7 @@ fn gives_the_results_that_the_spec_expects() {
     }
 }
 
-const PERSONAL_KEY_CHECK: &str = "mokutil --db | grep -q 'Database Key'";
+const PERSONAL_KEY_CHECK: &str = "/usr/libexec/pixodrome/pixodrome-personal-key";
 const CACHYOS: [&str; 6] = [
     "kernel-cachyos-lto",
     "kernel-cachyos-signing",
@@ -907,7 +907,7 @@ fn performance_keeps_the_personal_key_already_in_the_firmware() {
         let with_key = || {
             machine(card, V3_FLAGS, true)
                 .secure_boot(true, Some(&list))
-                .command("mokutil --db | grep -q 'Database Key'", 0, "")
+                .command("/usr/libexec/pixodrome/pixodrome-personal-key", 0, "")
         };
         // While switching from RPM Fusion, then once it is done.
         let before = with_rpm_fusion(&catalogue, with_key());
