@@ -1,0 +1,53 @@
+#!/usr/bin/bash
+# Whether the firmware trusts the key that signed the NVIDIA driver which akmods built
+# on this computer. akmods signs what it builds with the key of that day, and never
+# signs again by itself what is already built when the key changes.
+#
+#   check      without root. Exit 0: yes, for every kernel; 1: no; 126: no answer
+#   rebuild    as root: builds again, with the current key, what "check" refuses
+set -u
+
+root="${PIXODROME_ROOT:-}"
+copy="$root/var/lib/pixodrome/personal-key.pem"
+
+# The kernels with a driver that is not signed by one of the keys in $trusted.
+refused() {
+    local directory kernel key
+    for directory in "$root"/lib/modules/*/; do
+        kernel="$(basename "$directory")"
+        # Else it is what an old kernel left.
+        [[ -e $directory/vmlinuz ]] || continue
+        key="$(modinfo -k "$kernel" -F sig_key nvidia 2> /dev/null)" || continue
+        # A number may start with a zero that one tool shows and not the other.
+        key="$(tr -d ': \t\n' <<< "${key,,}")" key="${key#00}"
+        [[ -n $key && $trusted == *"$key"* ]] || echo "$kernel"
+    done
+}
+
+# The serial numbers in the certificates of the firmware, as one text, without the
+# spaces, the colons and the ends of lines.
+read_trusted() {
+    trusted="$( { mokutil --db; mokutil --list-enrolled; } 2> /dev/null | tr -d ' :\n')"
+    # The personal key is about to be enrolled, or enrolled again.
+    if [[ -r $copy && -e $root/var/lib/sbctl/keys/db/db.key ]]; then
+        trusted+=" $(openssl x509 -in "$copy" -noout -text 2> /dev/null | tr -d ' :\n')"
+    fi
+}
+
+check() {
+    local kernels
+    kernels="$(refused)"
+    [[ -z $kernels ]] || { echo "pixodrome-driver-key: signed by another key, for: ${kernels//$'\n'/ }" >&2; return 1; }
+}
+
+command -v mokutil > /dev/null && command -v modinfo > /dev/null || exit 126
+read_trusted
+case "${1:-}" in
+    check) check ;;
+    rebuild)
+        for kernel in $(refused); do
+            akmods --force --rebuild --kernels "$kernel" || exit 1
+        done
+        check ;;
+    *) echo "Usage: pixodrome-driver-key check|rebuild" >&2; exit 2 ;;
+esac

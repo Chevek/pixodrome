@@ -8,13 +8,22 @@ export PIXODROME_ROOT; PIXODROME_ROOT="$(mktemp -d)"
 trap 'rm -rf "$PIXODROME_ROOT"' EXIT
 entries="$PIXODROME_ROOT/boot/loader/entries"; mkdir -p "$entries" "$PIXODROME_ROOT/bin"
 eac="$entries/00000000000000000000000000000000-pixodrome-eac.conf"
+witness="$PIXODROME_ROOT/var/lib/pixodrome/eac-boot-entry"
+# Even if the user hides the files that they create.
+umask 077
 id=0123456789abcdef0123456789abcdef
 
 kernel() {
     touch "$PIXODROME_ROOT/boot/vmlinuz-$1"
     printf 'title Fedora Linux (%s)\nversion %s\nlinux /vmlinuz-%s\ninitrd /initramfs-%s.img\noptions root=UUID=x ro quiet\ngrub_class fedora\n' "$1" "$1" "$1" "$1" > "$entries/$id-$1.conf"
 }
-expect() { if [[ $2 == "$3" ]]; then echo "ok   $1"; else echo "FAIL $1: expected '$3', got '$2'"; exit 1; fi; }
+expect() {
+    if [[ $2 == "$3" ]]; then echo "ok   $1"; else echo "FAIL $1: expected '$3', got '$2'"; exit 1; fi
+    # What everyone can read always says whether the entry is there.
+    if [[ -e $eac && $(stat -c %a "$witness" "${witness%/*}" 2>/dev/null | xargs) != "644 755" ]]; then
+        echo "FAIL $1: the entry has no public witness"; exit 1
+    elif [[ ! -e $eac && -e $witness ]]; then echo "FAIL $1: the witness of a missing entry"; exit 1; fi
+}
 target() { sed -n 's/^linux //p' "$eac" 2>/dev/null || true; }
 
 kernel 7.3.9-300.fc45.x86_64; kernel 7.4.0-1.cachyos1.lto.fc45.x86_64; kernel 0-rescue-abc
@@ -44,3 +53,10 @@ module 7.3.9-300.fc45.x86_64 "ublue kernel"; module 7.3.10-300.fc45.x86_64 "akmo
 expect "NVIDIA: skips a locally signed module" "$(target)" /vmlinuz-7.3.9-300.fc45.x86_64
 rm -r "$PIXODROME_ROOT/lib/modules"; "$hook" refresh 2>/dev/null
 expect "NVIDIA: removes the entry without a signed module" "$(target)" ""
+module 7.3.9-300.fc45.x86_64 "ublue kernel"; "$hook" refresh
+expect "NVIDIA: the entry comes back with a signed module" "$(target)" /vmlinuz-7.3.9-300.fc45.x86_64
+# An entry made before the witness existed.
+rm "$witness"; "$hook" refresh
+expect "an older entry gets its witness" "$(target)" /vmlinuz-7.3.9-300.fc45.x86_64
+rm "$PIXODROME_ROOT"/boot/vmlinuz-*.fc45.x86_64; "$hook" remove 7.3.9-300.fc45.x86_64 2>/dev/null
+expect "no Fedora kernel is left: no entry" "$(target)" ""

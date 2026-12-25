@@ -4,11 +4,13 @@ use std::io::{self, Write};
 
 use crate::Failure;
 use crate::commands::{Display, Steps};
+use crate::style::{Style, Styles};
 
 use pixodrome_engine::{
     ActionKind, Analysis, Answer, ChoiceError, Desktop, Detection, Excluded, ExcludedReason,
-    LeftInPlaceReason, LeftoverOutcome, Mode, Modification, Plan, PlannedLeftover, Refusal,
-    Retained, RetainedReason, SUPPORTED_FEDORA, State, UndeterminedReason, Warning,
+    LeftInPlaceReason, LeftoverOutcome, Mode, Modification, NotReady, NotReadyReason, Plan,
+    PlannedLeftover, Refusal, Retained, RetainedReason, SUPPORTED_FEDORA, State,
+    UndeterminedReason, Warning,
 };
 
 /// What the user reads the plan for.
@@ -23,17 +25,19 @@ pub enum Purpose {
 /// Shows the commands only if it is told how to display them.
 pub fn write_plan(
     output: &mut dyn Write,
+    styles: Styles,
     analysis: &Analysis,
     plan: &Plan,
     purpose: Purpose,
     commands: Option<&Display>,
 ) -> io::Result<()> {
-    writeln!(
-        output,
+    let heading = |text: &str| styles.paint(Style::Heading, text);
+    let title = format!(
         "Pixodrome plan for Fedora {} with {}",
         analysis.fedora,
         desktop(analysis.desktop)
-    )?;
+    );
+    writeln!(output, "{}", heading(&title))?;
     writeln!(
         output,
         "{}",
@@ -44,45 +48,60 @@ pub fn write_plan(
         }
     )?;
 
-    writeln!(output, "\nDetected on this machine:")?;
+    writeln!(output, "\n{}", heading("Detected on this machine:"))?;
     for found in Detection::ALL {
-        let answer = answer(analysis.detection(found));
+        let answer = match analysis.detection(found) {
+            found @ Answer::Undetermined => styles.paint(Style::Undetermined, answer(found)),
+            found => answer(found).into(),
+        };
         writeln!(output, "   {}: {answer}", detection(found))?;
     }
     for warning in &plan.warnings {
-        writeln!(output, "\nWarning: {}.", self::warning(warning))?;
+        let label = match warning {
+            Warning::CheckSecureBootAfterRestart { .. } | Warning::SecureBootStillOff { .. } => {
+                "Information"
+            }
+            _ => "Warning",
+        };
+        let warning = format!("{label}: {}.", self::warning(warning));
+        let warning = styles.paint_label(Style::Warning, &warning);
+        writeln!(output, "\n{warning}")?;
     }
 
     let (to_apply, done): (Vec<_>, Vec<_>) =
         plan.retained.iter().partition(|retained| retained.to_run());
     if !done.is_empty() {
         let count = done.len();
-        writeln!(output, "\nAlready done, nothing to run ({count}):")?;
+        let title = format!("Already done, nothing to run ({count}):");
+        writeln!(output, "\n{}", heading(&title))?;
     }
     for retained in done {
-        Entry::retained("- ".into(), retained, commands).write(output)?;
+        Entry::retained("- ".into(), retained, commands).write(output, styles)?;
     }
 
     let count = to_apply.len();
-    writeln!(output, "\nWould be applied, in this order ({count}):")?;
+    let title = format!("Would be applied, in this order ({count}):");
+    writeln!(output, "\n{}", heading(&title))?;
     for (index, retained) in to_apply.into_iter().enumerate() {
-        Entry::retained(format!("{}.", index + 1), retained, commands).write(output)?;
+        Entry::retained(format!("{}.", index + 1), retained, commands).write(output, styles)?;
     }
 
-    writeln!(output, "\nWould not be applied ({}):", plan.excluded.len())?;
+    let title = format!("Would not be applied ({}):", plan.excluded.len());
+    writeln!(output, "\n{}", heading(&title))?;
     for excluded in &plan.excluded {
         // The commands to read before confirming are those that would run.
         let commands = commands.filter(|_| purpose == Purpose::Read);
-        Entry::excluded(excluded, commands).write(output)?;
+        Entry::excluded(excluded, commands).write(output, styles)?;
     }
 
     if !plan.leftovers.is_empty() {
         let count = plan.leftovers.len();
-        writeln!(output, "\nLeftovers, found or undetermined ({count}):")?;
+        let title = format!("Leftovers, found or undetermined ({count}):");
+        writeln!(output, "\n{}", heading(&title))?;
     }
     for planned in &plan.leftovers {
         let commands = commands.filter(|_| purpose == Purpose::Read || planned.to_run());
-        write_leftover(output, planned, commands)?;
+        write_leftover(output, styles, planned, commands)?;
     }
 
     if commands.is_none() {
@@ -128,9 +147,10 @@ impl<'a> Entry<'a> {
         }
     }
 
-    fn write(&self, output: &mut dyn Write) -> io::Result<()> {
+    fn write(&self, output: &mut dyn Write, styles: Styles) -> io::Result<()> {
         let modification = self.modification;
-        writeln!(output, "\n{} {}", self.bullet, modification.title)?;
+        let title = format!("{} {}", self.bullet, modification.title);
+        writeln!(output, "\n{}", styles.paint(Style::Entry, &title))?;
         writeln!(
             output,
             "   {}, {}",
@@ -143,7 +163,8 @@ impl<'a> Entry<'a> {
             writeln!(output, "   Also: {reason}")?;
         }
         if let Some(state) = self.state {
-            writeln!(output, "   State: {}", state_text(state))?;
+            let state = styles.paint(state_style(state), &state_text(state));
+            writeln!(output, "   State: {state}")?;
         }
         if !modification.requires.is_empty() {
             writeln!(output, "   After: {}", modification.requires.join(", "))?;
@@ -160,13 +181,12 @@ impl<'a> Entry<'a> {
             )?;
         }
         if let Some(notice) = &modification.notice {
-            writeln!(output, "   Warning: {notice}")?;
+            let warning = styles.paint(Style::Warning, "Warning");
+            writeln!(output, "   {warning}: {notice}")?;
         }
         if modification.guided {
-            writeln!(
-                output,
-                "   Guided step: this one will need an action from you"
-            )?;
+            let guided = styles.paint(Style::Action, "Guided step");
+            writeln!(output, "   {guided}: this one will need an action from you")?;
         }
         if let Some(display) = self.commands {
             Steps::from(modification).write(output, display)?;
@@ -177,10 +197,18 @@ impl<'a> Entry<'a> {
 
 fn write_leftover(
     output: &mut dyn Write,
+    styles: Styles,
     planned: &PlannedLeftover,
     commands: Option<&Display>,
 ) -> io::Result<()> {
     let PlannedLeftover { leftover, outcome } = planned;
+    let style = match outcome {
+        LeftoverOutcome::Replaced { .. }
+        | LeftoverOutcome::ReplacedIfPresent { .. }
+        | LeftoverOutcome::OwnAction { .. } => Some(Style::ToDo),
+        LeftoverOutcome::Uncertain { .. } => Some(Style::Undetermined),
+        LeftoverOutcome::LeftInPlace(_) => None,
+    };
     let (outcome, why) = match outcome {
         LeftoverOutcome::Replaced { by } => (
             format!("replaced by {by}"),
@@ -224,7 +252,9 @@ fn write_leftover(
             ("left in place".into(), left_in_place_reason(reason))
         }
     };
-    writeln!(output, "\n- {}", leftover.title)?;
+    let outcome = style.map_or(outcome.clone(), |style| styles.paint(style, &outcome));
+    let title = format!("- {}", leftover.title);
+    writeln!(output, "\n{}", styles.paint(Style::Entry, &title))?;
     writeln!(output, "   {}", leftover.id)?;
     writeln!(output, "   {}", leftover.explanation)?;
     writeln!(output, "   Outcome: {outcome}")?;
@@ -321,23 +351,98 @@ fn quoted_or(found: &Option<String>, unknown: &str) -> String {
     }
 }
 
+/// Why a restart is not proposed after the failure of these modifications.
+pub fn not_yet(unfinished: &str) -> String {
+    format!(
+        "Better not restart yet: {unfinished} did not succeed, and the next start may depend on \
+         it. Run pixodrome-cli apply again first, without refusing it. If it fails each time, only \
+         restart if you can choose the kernel of Fedora in the startup menu"
+    )
+}
+
+/// What Secure Boot would refuse to start, and what to do about it.
+fn not_ready(modifications: &[NotReady], at_next_start: bool) -> String {
+    let mut text = String::from(if at_next_start {
+        "Do not restart yet: Secure Boot is on, or may turn itself back on at the next start, and \
+         would refuse what is not ready for it"
+    } else {
+        "Do not turn Secure Boot back on yet: it would refuse to start what is not ready for it"
+    });
+    for NotReady { id, reason } in modifications {
+        text.push_str(&match reason {
+            NotReadyReason::ToDo => format!(
+                ". {id} is still to do, and this plan leaves it out: apply it too, without \
+                 refusing it nor what it needs"
+            ),
+            NotReadyReason::Incompatible => format!(
+                ". {id} is installed, and cannot start with Secure Boot: remove this kernel with \
+                 DNF (dnf list --installed 'kernel*' shows its packages). DNF keeps the kernel in \
+                 use: if it is this one, first restart and choose the kernel of Fedora in the \
+                 startup menu, which Secure Boot accepts"
+            ),
+            NotReadyReason::OtherKey => format!(
+                ". {id} was built on this computer with another key: once nothing is left to \
+                 apply, build it again with your personal key, which takes a few minutes, with \
+                 sudo /usr/libexec/pixodrome/pixodrome-driver-key rebuild"
+            ),
+        });
+    }
+    text.push_str(". Then run pixodrome-cli apply again");
+    text
+}
+
+/// Why the Setup Mode is risky on a computer made by Dell. The sources are in
+/// `documentations/secure-boot-eac.md`.
+pub const SETUP_MODE_RISK: &str = "this computer is made by Dell, whose brands include Alienware. \
+     Some Dell computers no longer start once their Secure Boot keys are erased. An XPS 8950 or \
+     8960 then shows a black screen, with the monitor on the graphics card. Some Dell 14, 15 and \
+     16, Inspiron and Vostro laptops stop after certain BIOS updates. Pixodrome cannot tell \
+     whether yours is one of them";
+
 pub fn warning(warning: &Warning) -> String {
     const NO_UNDO: &str = "Pixodrome cannot undo a modification yet: it stays on the system";
     match warning {
+        Warning::RestartExpected(expected) => {
+            let mut text = format!(
+                "a restart is still expected, for: {}",
+                expected.modifications.join(", ")
+            );
+            if expected.unfinished.is_empty() {
+                text.push_str(". pixodrome-cli apply proposes it, as soon as it is safe");
+            } else {
+                text.push_str(&format!(". {}", not_yet(&expected.unfinished.join(", "))));
+            }
+            if expected.mok_screen.is_some() {
+                text.push_str(
+                    ". At that start, a blue screen in English will ask for the code that \
+                     Pixodrome gave you: pixodrome-cli apply recalls the steps to follow there",
+                );
+            }
+            text
+        }
         Warning::SetupModeNeeded { key, dependents } => {
-            let with = match dependents.as_slice() {
-                [] => String::new(),
-                dependents => format!(", with what needs it: {}", dependents.join(", ")),
-            };
+            let with = with_dependents(dependents);
             format!(
                 "{key} is set aside{with}. Its key can only be enrolled while the firmware is in \
-                 Setup Mode. Apply the rest of the plan first. Then have your BitLocker and LUKS \
-                 recovery keys at hand, restart into the firmware settings (systemctl reboot \
-                 --firmware-setup), and in the Secure Boot section choose Setup Mode, or erase \
-                 the Secure Boot keys. Back in Fedora, run Pixodrome again. Pixodrome never turns \
-                 Secure Boot off itself"
+                 Setup Mode, which erasing its platform key (PK) gives. Apply the rest of the plan \
+                 first: at the end, pixodrome-cli apply shows the steps to follow in the firmware \
+                 settings (systemctl reboot --firmware-setup). Have your BitLocker and LUKS \
+                 recovery keys at hand for them. Back in Fedora, run Pixodrome again. Pixodrome \
+                 never turns Secure Boot off itself"
             )
         }
+        Warning::RiskySetupModeAvoided { key, dependents } => format!(
+            "{key} is left out{}. Enrolling this key means erasing Secure Boot keys of the \
+             firmware first, and {SETUP_MODE_RISK}. Leave these keys as they are: the rest of the \
+             plan does not need this. If you know that your model is safe, or accept the risk, \
+             ask for it with --add {key}",
+            with_dependents(dependents)
+        ),
+        Warning::RiskySetupMode { key } => format!(
+            "you added {key}, which means erasing Secure Boot keys of the firmware, and \
+             {SETUP_MODE_RISK}. Look for your model on the support site of Dell first. \
+             pixodrome-cli apply shows how Dell repairs both: note it before you restart"
+        ),
         Warning::TurnSecureBootBackOn { key: Some(_) } => {
             "the firmware is in Setup Mode, so Secure Boot is off. Once this plan is applied, turn \
              Secure Boot back on in the firmware settings (systemctl reboot --firmware-setup). \
@@ -350,6 +455,22 @@ pub fn warning(warning: &Warning) -> String {
              firmware settings (systemctl reboot --firmware-setup)"
                 .into()
         }
+        Warning::CheckSecureBootAfterRestart { key } => format!(
+            "Secure Boot stays off at least until the computer restarts with your personal key, \
+             {key}. There is nothing to do in the firmware settings for now. Once this plan is \
+             applied, and if nothing above asks to wait, restart normally, then run Pixodrome \
+             again: it checks whether Secure Boot is back on, and shows what to do if it is not"
+        ),
+        Warning::SecureBootStillOff { key } => format!(
+            "your personal key, {key}, is enrolled, but Secure Boot is off. The computer starts \
+             without it. Once nothing is left to apply, pixodrome-cli apply shows how to turn it \
+             back on in the firmware settings. Do not restore the factory keys there: that would \
+             erase your personal key"
+        ),
+        Warning::NotReadyForSecureBoot {
+            modifications,
+            at_next_start,
+        } => not_ready(modifications, *at_next_start),
         Warning::NvidiaTooOld => {
             "the NVIDIA graphics card of this machine is too old for every driver that \
              Pixodrome can install. It keeps its present driver"
@@ -396,6 +517,13 @@ pub fn warning(warning: &Warning) -> String {
         Warning::AppliedRefused { id } => {
             format!("you refused {id}, which is already applied. {NO_UNDO}")
         }
+    }
+}
+
+pub fn with_dependents(dependents: &[String]) -> String {
+    match dependents {
+        [] => String::new(),
+        dependents => format!(", with what needs it: {}", dependents.join(", ")),
     }
 }
 
@@ -465,6 +593,9 @@ fn excluded_reason(reason: &ExcludedReason) -> String {
         ExcludedReason::AwaitingSetupMode { key } => format!(
             "set aside: {key} can only be enrolled while the firmware is in Setup Mode, see the \
              warning above"
+        ),
+        ExcludedReason::RiskySetupMode { key } => format!(
+            "enrolling {key} could keep this Dell computer from starting, see the warning above"
         ),
         ExcludedReason::Refused => "you refused it".into(),
         ExcludedReason::OtherChoice { retained } => {
@@ -536,6 +667,14 @@ fn left_in_place_reason(reason: &LeftInPlaceReason) -> String {
             "this machine may use it, Pixodrome could not determine: {}",
             detection_names(detections)
         ),
+    }
+}
+
+fn state_style(state: &State) -> Style {
+    match state {
+        State::ToDo | State::UpdateAvailable => Style::ToDo,
+        State::Done => Style::Done,
+        State::Undetermined { .. } => Style::Undetermined,
     }
 }
 
@@ -613,10 +752,13 @@ fn detection(detection: Detection) -> &'static str {
         Detection::Uefi => "UEFI firmware",
         Detection::SecureBoot => "Secure Boot",
         Detection::SetupMode => "firmware in Setup Mode",
+        Detection::PersonalKey => "personal Secure Boot key in the firmware",
         Detection::Tpm2 => "TPM 2.0",
         Detection::Iommu => "IOMMU",
         Detection::Btrfs => "Btrfs root file system",
         Detection::UnknownMok => "unknown MOK key",
-        Detection::NvidiaWithSecureBoot => "NVIDIA graphics card with Secure Boot or Setup Mode",
+        Detection::NvidiaWithSecureBoot => {
+            "NVIDIA graphics card with Secure Boot on, or to be turned back on"
+        }
     }
 }

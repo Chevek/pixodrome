@@ -36,19 +36,25 @@ Le ticket demande quatre applications complètes. Les six machines ci-dessous co
    - [x] un avertissement explique que `secure-boot-key` et le noyau CachyOS sont mis de côté.
 2. - [x] La fenêtre de mot de passe de GNOME apparaît, une seule fois.
 3. - [x] Bilan : aucun échec. Le redémarrage est proposé, pas imposé.
-4. Répondre `f` (réglages du firmware), puis passer en Setup Mode, voir « Le firmware virtuel ».
+4. Les étapes numérées vers le Setup Mode s'affichent juste avant la question, « Restart now into the firmware settings? ». Répondre `y`, puis les suivre, voir « Le firmware virtuel ». Si la question propose aussi un redémarrage normal, c'est `f` qui ouvre les réglages du firmware.
 5. De retour dans la session :
    - [x] les extensions GSConnect et AppIndicator sont actives ;
    - [x] `mokutil --sb-state` parle du Setup Mode.
 6. `pixodrome-cli apply` : la clé, le noyau CachyOS et sa signature sont retenus.
-   - [x] Bilan sans échec, et rappel de réactiver Secure Boot. Redémarrer.
+   - [x] Bilan sans échec.
+   - [ ] Il dit qu'il n'y a rien à faire dans le firmware pour l'instant, et de relancer Pixodrome après le redémarrage. Seul le redémarrage normal est proposé, sans réponse `f`. Répondre `y`.
 7. - [x] `mokutil --sb-state` : « SecureBoot enabled ».
    - [x] `uname -r` contient `cachyos`.
 8. - [x] `pixodrome-cli plan` : plus rien à faire.
+   - [ ] `pixodrome-cli apply` ne demande rien sur Secure Boot.
+9. Secure Boot resté inactif : dans le firmware virtuel, « Device Manager », « Secure Boot Configuration », décocher « Attempt Secure Boot », puis démarrer Fedora et lancer `pixodrome-cli apply`.
+   - [ ] « Nothing to apply », puis les étapes pour réactiver Secure Boot, sans parler d'échec. Répondre `y`, et recocher « Attempt Secure Boot ».
+   - [ ] De retour dans Fedora, `pixodrome-cli apply` ne demande plus rien.
 
 ### B. `45-kde-setup-mode` : KDE, clé dès le premier passage
 
-1. - [x] `pixodrome-cli apply` : la fenêtre de mot de passe de KDE apparaît, bilan sans échec. Redémarrer.
+1. - [x] `pixodrome-cli apply` : la fenêtre de mot de passe de KDE apparaît, bilan sans échec.
+   - [ ] Seul le redémarrage normal est proposé, sans réponse `f`. Répondre `y`.
 2. - [x] Secure Boot actif, noyau `cachyos`, `pixodrome-cli plan` n'a plus rien à faire.
 3. - [x] Relire le plan et le bilan sur fond clair, puis sur fond sombre.
 
@@ -67,8 +73,11 @@ Le ticket demande quatre applications complètes. Les six machines ci-dessous co
    - [x] Ce qui est fait n'est pas refait.
    - [x] `selawik-fonts` échoue ; le bilan montre les derniers messages, et le reste continue.
    - [x] Le journal l'a aussi : `sudo less` sur le dernier fichier de `/var/log/pixodrome/`.
-4. Réparer : `sudo sed -i '/github.com/d' /etc/hosts`, puis `pixodrome-cli apply`. Redémarrer.
+4. Réparer : `sudo sed -i '/github.com/d' /etc/hosts`, puis `pixodrome-cli apply`. Refuser le redémarrage.
+5. `pixodrome-cli plan`, puis `pixodrome-cli apply`.
+   - [ ] Les deux rappellent le redémarrage attendu, et `apply` le propose de nouveau. Redémarrer.
    - [x] Plus rien à faire.
+   - [ ] Plus aucun rappel.
 
 ### E. `45-kde-secure-boot` : le code à l'écran MOK
 
@@ -107,7 +116,7 @@ Passer en Setup Mode, vérifié le 25/12/2026 avec OVMF (`edk2-ovmf` 20261117-3)
 4. « Custom Secure Boot Options », « PK Options », « Delete Pk », puis `Y`.
 5. `Échap` jusqu'au premier écran, puis « Reset ».
 
-Ne pas décocher « Attempt Secure Boot » : Secure Boot se réactive alors seul au redémarrage qui suit l'enrôlement de la clé. Un vrai firmware peut demander de le réactiver à la main.
+Ne pas décocher « Attempt Secure Boot » : Secure Boot se réactive alors seul au redémarrage qui suit l'enrôlement de la clé. Un vrai firmware peut demander de le réactiver à la main : Pixodrome le vérifie quand on le relance, voir l'étape 9 de l'essai A.
 
 ## Si quelque chose échoue
 
@@ -135,6 +144,8 @@ Ensuite seulement : l'essai sur le PC AMD du mainteneur, avec son accord ce jour
 Essais du mainteneur. La version de Fedora est le premier nombre du nom de la machine.
 
 Le RPM essayé est `pixodrome-0.1.0-0.20261225031957` : le commit indiqué, plus la correction de l'enrôlement de la clé personnelle, validée dans git après les essais. Son catalogue est identique à celui validé.
+
+Les cases encore vides viennent de textes changés depuis : elles restent à essayer.
 
 | Essai | Date | Commit | Résultat |
 |---|---|---|---|

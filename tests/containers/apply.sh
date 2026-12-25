@@ -307,7 +307,7 @@ if child == 0:
     os.setuid(1000)
     os.environ.update(XDG_CURRENT_DESKTOP="GNOME", HOME="/home/alice", USER="alice")
     os.execvp("pixodrome-cli", ["pixodrome-cli", "apply", "--yes"])
-output, asked = b"", 0
+output, asked, refused = b"", 0, False
 while True:
     try:
         output += os.read(terminal, 4096)
@@ -316,6 +316,10 @@ while True:
     if output.count(b"Password:") > asked:
         asked += 1
         os.write(terminal, b"the-password\n")
+    # The request of an earlier application still waits for a restart.
+    if not refused and b"Your answer [y/N]:" in output:
+        refused = True
+        os.write(terminal, b"n\n")
 print(output.decode())
 code = os.waitstatus_to_exitcode(os.waitpid(child, 0)[1])
 assert (code, asked) == (0, 1), (code, asked)
@@ -517,7 +521,8 @@ END
     apply 0 --add request --yes
     shown "- Request (request): requested, not active yet"
     shown "Waiting for a driver"
-    shown "Restart now? [y/N]"
+    shown "Restart now?"
+    shown "y: restart normally"
     expect "no restart without an answer, and the build was over before the question" \
         "test -e /built; refute test -e /tmp/restarts"
     answer=y
@@ -549,6 +554,23 @@ END
     expect "each application has its code, and the restart waits until it is noted" '
         [[ $(sort -u /root/codes | wc -l) == 2 && $(xargs < /tmp/restarts) == "reboot reboot" ]]'
 
+    # Recalled to anyone, without the code.
+    recalls() {
+        podman exec --user alice --env XDG_CURRENT_DESKTOP=GNOME "$container" pixodrome-cli plan \
+            > "$work/output" 2>&1 < /dev/null || fail "no plan"
+        cat "$work/output" >> "$work/log"
+        shown "Warning: a restart is still expected, for: $1."
+    }
+    recalls "request, key"
+    shown "a blue screen in English will ask for the code that Pixodrome gave you"
+    expect "a refused restart is recalled without root, by a file that only root can write" '
+        [[ $(stat -c "%U:%G %a" /run/pixodrome-restart.json) == "root:root 644" ]]
+        ! grep -F -f <(cat /root/codes) /run/pixodrome-restart.json'
+
+    inside "rm /run/pixodrome-restart.json" || fail "nothing was recorded"
+    apply 8 --add request --add crash --yes
+    recalls request
+    ok "even if the administrator program is killed before its report"
     apply 8 --add crash --yes
     shown "The administrator program ended without a report"
     expect "a crash leaves both logs, up to its last line" '
@@ -582,6 +604,13 @@ END
         refute test -e /injected"
 
     try_transactions
+    # Everything there is optional. The package has just put the real catalogue back.
+    podman cp "$work/transactions.toml" "$container:/usr/share/pixodrome/modifications.toml"
+    apply 0 --yes
+    shown "Nothing to apply."
+    shown "Restart expected: it is still needed for request."
+    shown "Restart now?"
+    ok "the restart is proposed again when nothing is left to apply"
 
     podman cp "$work/catalogue.toml" "$container:/usr/share/pixodrome/modifications.toml"
     podman cp "$work/type-password.py" "$container:/root/type-password.py"
@@ -597,6 +626,13 @@ END
         PKEXEC_UID=1000 /usr/libexec/pixodrome/pixodrome-helper package | grep -x '{.*log-not-writable.*}'
         [[ \$(find /root/logs -type f | wc -l) == 10 ]]
         rm /var/log/pixodrome; mv /root/logs /var/log/pixodrome"
+    recalls request
+    podman restart --time 0 "$container" >> "$work/log" 2>&1 || fail "the container cannot restart"
+    podman exec --user alice --env XDG_CURRENT_DESKTOP=GNOME "$container" pixodrome-cli plan \
+        > "$work/output" 2>&1 < /dev/null || fail "no plan after the restart"
+    ! grep -F "restart is still expected" "$work/output" || fail "the restart is recalled after it"
+    ok "nothing is recalled any more once the container has restarted"
+
     expect "the package removes its logs, but not the copies of alice" "
         dnf remove -y pixodrome
         refute test -e /var/log/pixodrome; ls /home/alice/.local/state/pixodrome/*.log"

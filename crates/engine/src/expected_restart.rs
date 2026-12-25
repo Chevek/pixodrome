@@ -1,0 +1,52 @@
+//! The restart that earlier applications wait for. The root helper records it in a
+//! file, which this module reads: the user may refuse the restart, and forget it.
+
+use serde::{Deserialize, Serialize};
+
+use crate::Machine;
+
+/// Only root can write there, and everyone can read it. Every start of the computer
+/// empties `/run`: whatever restarted it, nothing is expected any more.
+pub const EXPECTED_RESTART: &str = "/run/pixodrome-restart.json";
+
+/// What waits for the restart, by identifier.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
+pub struct ExpectedRestart {
+    /// The modifications that only take effect then, in the order in which they were
+    /// applied.
+    pub modifications: Vec<String>,
+    /// Those that this start needs, but that did not succeed.
+    #[serde(default)]
+    pub unfinished: Vec<String>,
+    /// What waits for the MOK screen. The code itself is kept nowhere.
+    #[serde(default)]
+    pub mok_screen: Option<MokScreen>,
+}
+
+impl ExpectedRestart {
+    /// `None` if no restart is expected, or if nothing can tell.
+    pub fn read(machine: &dyn Machine) -> Option<Self> {
+        let text = machine.read_file(EXPECTED_RESTART).ok()?;
+        let expected: Self = serde_json::from_str(&text).ok()?;
+        (!expected.modifications.is_empty()).then_some(expected)
+    }
+}
+
+/// What the MOK screen will ask to confirm, in the order to follow there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum MokRequest {
+    Enroll,
+    Delete,
+}
+
+/// What waits for the MOK screen once the application has ended.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+pub struct MokScreen {
+    /// Empty if nothing was recorded: that screen will not come.
+    pub requests: Vec<MokRequest>,
+    /// Whether they all have the code of this application. If not, everything
+    /// that needed it failed, perhaps before cancelling an older request, which
+    /// keeps its own code.
+    pub code_is_certain: bool,
+}

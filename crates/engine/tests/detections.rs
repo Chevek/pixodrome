@@ -6,7 +6,7 @@ use std::io::ErrorKind;
 
 use fake_machine::FakeMachine;
 use pixodrome_engine::{
-    Answer, Choices, Detection, ExcludedReason, analyse, compute_plan, load_catalogue,
+    Answer, Brand, Choices, Detection, ExcludedReason, analyse, compute_plan, load_catalogue,
 };
 
 fn answer(machine: &FakeMachine, detection: Detection) -> Answer {
@@ -369,6 +369,7 @@ fn a_machine_without_uefi_has_neither_secure_boot_nor_enrolled_keys() {
         Detection::Uefi,
         Detection::SecureBoot,
         Detection::SetupMode,
+        Detection::PersonalKey,
         Detection::UnknownMok,
     ] {
         assert_eq!(answer(&machine, detection), Answer::No, "{detection:?}");
@@ -447,6 +448,61 @@ fn an_old_processor_receives_no_cachyos_kernel() {
 }
 
 #[test]
+fn finds_the_personal_key_in_the_firmware() {
+    const DATABASE: &str = "d719b2cb-3d3a-4596-a3bc-dad00e67656f";
+    let personal_key = |variables: &[_]| {
+        let machine = with_variables(variables)
+            .dir("/var/lib/sbctl/keys/db", &["db.key", "db.pem"])
+            .unreadable(PUBLIC_COPY, ErrorKind::NotFound);
+        answer(&machine, Detection::PersonalKey)
+    };
+    let db = |content: &'static [u8]| ("db", DATABASE, 0x27, content);
+    assert_eq!(personal_key(&[db(b"..Database Key..")]), Answer::Yes);
+    assert_eq!(personal_key(&[db(b"Microsoft")]), Answer::No);
+    assert_eq!(personal_key(&[("BootOrder", GLOBAL, 7, &[0])]), Answer::No);
+    assert_eq!(personal_key(&[db(b"")]), Answer::Undetermined);
+    assert_eq!(personal_key(&[]), Answer::Undetermined);
+}
+
+const PUBLIC_COPY: &str = "/var/lib/pixodrome/personal-key.pem";
+
+/// Every key of sbctl has the same name: that of another installation must not pass
+/// for ours, as nothing here could sign with it.
+#[test]
+fn the_key_of_another_installation_is_not_the_personal_key() {
+    const DATABASE: &str = "d719b2cb-3d3a-4596-a3bc-dad00e67656f";
+    let machine = || {
+        let db = b"..Microsoft..\x30\x01\x02Database Key\xff..";
+        with_variables(&[("db", DATABASE, 0x27, db)])
+            .dir("/var/lib/sbctl/keys/db", &["db.key", "db.pem"])
+    };
+    let answer = |machine: FakeMachine| answer(&machine, Detection::PersonalKey);
+    let copy = |base64: &str| {
+        let pem = format!("-----BEGIN CERTIFICATE-----\n{base64}\n-----END CERTIFICATE-----\n");
+        machine().file(PUBLIC_COPY, &pem)
+    };
+    // The bytes from 0x30 to 0xff, on two lines, then others with the same name.
+    assert_eq!(answer(copy("MAECRGF0YWJh\nc2UgS2V5/w==")), Answer::Yes);
+    assert_eq!(answer(copy("MAEDRGF0YWJh\nc2UgS2V5/w==")), Answer::No);
+    assert_eq!(answer(machine().file(PUBLIC_COPY, "")), Answer::No);
+    let hidden = ErrorKind::PermissionDenied;
+    let unreadable = machine().unreadable(PUBLIC_COPY, hidden);
+    assert_eq!(answer(unreadable), Answer::Undetermined);
+
+    // The first version of Pixodrome left no copy.
+    let first = || machine().unreadable(PUBLIC_COPY, ErrorKind::NotFound);
+    assert_eq!(answer(first()), Answer::Yes);
+    // The private key is gone, or was never here.
+    let keys = "/var/lib/sbctl/keys/db";
+    let absent = first().unreadable_dir(keys, ErrorKind::NotFound);
+    assert_eq!(answer(absent), Answer::No);
+    let gone = copy("MAECRGF0YWJhc2UgS2V5/w==").dir(keys, &["db.pem"]);
+    assert_eq!(answer(gone), Answer::No);
+    let unknown = first().unreadable_dir(keys, hidden);
+    assert_eq!(answer(unknown), Answer::Undetermined);
+}
+
+#[test]
 fn combines_the_graphics_card_with_secure_boot() {
     let combined = |card: &str, secure_boot: u8, setup_mode: u8| {
         let machine = with_variables(&[
@@ -464,4 +520,79 @@ fn combines_the_graphics_card_with_secure_boot() {
     // Secure Boot is to be turned back on.
     assert_eq!(combined("0x2b85", 0, 1), Answer::Yes);
     assert_eq!(combined("0x1004", 0, 1), Answer::No);
+}
+
+/// The names that computers give themselves, as in the hardware database of
+/// systemd and the quirks of the kernel.
+#[test]
+fn finds_the_brand_whose_firmware_menus_are_known() {
+    let brand = |system: &str, board: &str, chassis: u32, version: &str| {
+        let machine = fedora().made_by(system, board, chassis, version);
+        analyse(&machine).unwrap().brand()
+    };
+    const ASUS: &str = "ASUSTeK COMPUTER INC.";
+    const MSI: &str = "Micro-Star International Co., Ltd.";
+    const GIGABYTE: &str = "Gigabyte Technology Co., Ltd.";
+    const FRAMEWORK: &str = "Framework";
+    const LENOVO: &str = "LENOVO";
+    for (system, board, chassis, version, expected) in [
+        ("ASUS", ASUS, 3, "System Version", Some(Brand::AsusDesktop)),
+        // A motherboard bought alone, whose computer has no name.
+        ("System manufacturer", ASUS, 3, "", Some(Brand::AsusDesktop)),
+        ("Default string", MSI, 3, "", Some(Brand::MsiDesktop)),
+        (
+            "To Be Filled By O.E.M.",
+            GIGABYTE,
+            3,
+            "",
+            Some(Brand::GigabyteDesktop),
+        ),
+        ("", GIGABYTE, 7, "", Some(Brand::GigabyteDesktop)),
+        (ASUS, ASUS, 10, "1.0", Some(Brand::AsusLaptop)),
+        (
+            "Micro-Star International Co., Ltd",
+            MSI,
+            3,
+            "1.0",
+            Some(Brand::MsiDesktop),
+        ),
+        (GIGABYTE, GIGABYTE, 3, "-CF", Some(Brand::GigabyteDesktop)),
+        (
+            LENOVO,
+            LENOVO,
+            10,
+            "ThinkPad X1 Carbon Gen 9",
+            Some(Brand::Thinkpad),
+        ),
+        (FRAMEWORK, FRAMEWORK, 10, "A7", Some(Brand::FrameworkLaptop)),
+        // Their menus are not known: a wrong path is worse than none.
+        (LENOVO, LENOVO, 10, "IdeaPad 5 Pro 14ACN6", None),
+        (LENOVO, LENOVO, 3, "ThinkStation P3", None),
+        (MSI, MSI, 10, "REV:1.0", None),
+        ("GIGABYTE", "GIGABYTE", 10, "", None),
+        (FRAMEWORK, FRAMEWORK, 3, "", None),
+        (ASUS, ASUS, 35, "", None),
+        (ASUS, ASUS, 2, "", None),
+        // Another maker may have changed the firmware of this motherboard.
+        ("HP-Pavilion", ASUS, 3, "", None),
+        ("ASUS", MSI, 3, "", None),
+        ("ASRock", "ASRock", 3, "Default string", None),
+        ("QEMU", "", 1, "pc-q35-10.1", None),
+    ] {
+        let found = brand(system, board, chassis, version);
+        assert_eq!(found, expected, "{system}, {board}, {chassis}, {version}");
+    }
+}
+
+#[test]
+fn an_unreadable_brand_is_unknown() {
+    assert_eq!(analyse(&fedora()).unwrap().brand(), None);
+    for name in ["sys_vendor", "board_vendor", "chassis_type"] {
+        for error in [ErrorKind::NotFound, ErrorKind::PermissionDenied] {
+            let machine = fedora()
+                .made_by("ASUS", "ASUSTeK COMPUTER INC.", 3, "")
+                .unreadable(&format!("/sys/class/dmi/id/{name}"), error);
+            assert_eq!(analyse(&machine).unwrap().brand(), None, "{name}");
+        }
+    }
 }

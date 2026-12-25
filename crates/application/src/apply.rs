@@ -4,6 +4,7 @@ use pixodrome_engine::{Catalogue, Machine, Modification, RunCheck, State, Step};
 
 use crate::control::{Control, Problem};
 use crate::mok::MokCode;
+use crate::restart::RestartRecord;
 use crate::rules::outcome_without_running;
 use crate::{
     Commands, Event, Executor, FORMAT, FailureReason, Outcome, Output, Report, Secret, StepReport,
@@ -50,6 +51,8 @@ pub fn apply(
     };
     let mut reports: Vec<StepReport> = Vec::new();
     let mut mok_code = MokCode::default();
+    let mut restart = RestartRecord::new(steps, machine, executor);
+    let mut remembered = true;
     for (index, step) in steps.iter().enumerate() {
         let id = step.id().to_owned();
         let known = if stop.is_received() {
@@ -74,6 +77,13 @@ pub fn apply(
                 id: id.clone(),
                 outcome: outcome.clone(),
             });
+            let asks = matches!(step, Step::Modification(m) if m.mok_request.is_some());
+            let screen = asks.then(|| mok_code.screen(machine)).flatten();
+            let recorded = restart.step_finished(step, &outcome, screen);
+            if !recorded && remembered {
+                remembered = false;
+                listener(&Event::RestartNotRemembered);
+            }
             outcome
         });
         reports.push(StepReport { id, outcome });

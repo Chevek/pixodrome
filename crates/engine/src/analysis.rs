@@ -2,9 +2,11 @@ use std::io::ErrorKind;
 
 use serde::{Deserialize, Serialize};
 
-use crate::detections::{Detections, detect};
+use crate::detections::{Detections, detect, detect_brand, is_made_by_dell};
 use crate::states::{Presence, States, check_states};
-use crate::{Answer, Catalogue, Detection, Leftover, Machine, Modification, State};
+use crate::{
+    Answer, Brand, Catalogue, Detection, ExpectedRestart, Leftover, Machine, Modification, State,
+};
 
 const OS_RELEASE: &str = "/etc/os-release";
 /// Present only on Fedora Atomic, whose system files `dnf` cannot change.
@@ -19,7 +21,11 @@ pub struct Analysis {
     /// Version of Fedora.
     pub fedora: u32,
     pub desktop: Desktop,
+    brand: Option<Brand>,
+    made_by_dell: bool,
     detections: Detections,
+    /// By earlier applications.
+    pub(crate) expected_restart: Option<ExpectedRestart>,
     states: States,
 }
 
@@ -31,14 +37,26 @@ pub enum Desktop {
 }
 
 impl Analysis {
+    /// Whose firmware menus this computer has, if they are documented.
+    pub fn brand(&self) -> Option<Brand> {
+        self.brand
+    }
+
+    /// Whether this computer, once its Secure Boot keys are erased to reach the
+    /// Setup Mode, may no longer start. True of some models of Dell only, but no
+    /// complete list exists. Of no use once the firmware is in Setup Mode.
+    pub(crate) fn is_setup_mode_risky(&self) -> bool {
+        self.made_by_dell && self.detection(Detection::SetupMode) != Answer::Yes
+    }
+
     pub fn detection(&self, detection: Detection) -> Answer {
         self.detections.get(detection)
     }
 
     /// Whether what depends on Secure Boot applies: it is on, or it is to be
-    /// turned back on once the firmware has left the Setup Mode.
+    /// turned back on, as the Setup Mode or an enrolled personal key tells.
     pub(crate) fn needs_signatures(&self) -> Answer {
-        let answers = [Detection::SecureBoot, Detection::SetupMode].map(|d| self.detection(d));
+        let answers = Detection::SIGNATURES.map(|d| self.detection(d));
         if answers.contains(&Answer::Yes) {
             Answer::Yes
         } else if answers.contains(&Answer::Undetermined) {
@@ -61,6 +79,11 @@ impl Analysis {
 
     pub(crate) fn presence(&self, leftover: &Leftover) -> Presence {
         self.states.get(&leftover.id).into()
+    }
+
+    /// Whether Secure Boot would refuse it, because of the key that signed it.
+    pub(crate) fn is_signed_by_another_key(&self, modification: &Modification) -> bool {
+        self.states.is_signed_by_another_key(&modification.id)
     }
 }
 
@@ -120,7 +143,10 @@ pub fn analyse_for(
     Ok(Analysis {
         fedora,
         desktop,
+        brand: detect_brand(machine),
+        made_by_dell: is_made_by_dell(machine),
         detections: detect(machine),
+        expected_restart: ExpectedRestart::read(machine),
         states: States::default(),
     })
 }

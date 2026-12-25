@@ -1,7 +1,7 @@
 //! Whether each modification is already applied, and each leftover present,
 //! according to its check. The checks only read the system: they never change it and never run as root.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, ErrorKind};
 use std::panic::resume_unwind;
 use std::sync::Mutex;
@@ -65,7 +65,11 @@ pub enum UndeterminedReason {
 /// The answers of the checks, by identifier: a modification and a leftover
 /// never share one.
 #[derive(Debug, Default)]
-pub(crate) struct States(BTreeMap<String, State>);
+pub(crate) struct States {
+    answers: BTreeMap<String, State>,
+    /// Those that a key unknown to the firmware has signed.
+    signed_by_another_key: BTreeSet<String>,
+}
 
 /// Whether a leftover is on the machine.
 pub(crate) enum Presence {
@@ -109,10 +113,35 @@ impl State {
 
 impl States {
     pub(crate) fn get(&self, id: &str) -> State {
-        let state = self.0.get(id).cloned();
+        let state = self.answers.get(id).cloned();
         state.unwrap_or(State::Undetermined {
             reason: UndeterminedReason::NotChecked,
         })
+    }
+
+    pub(crate) fn is_signed_by_another_key(&self, id: &str) -> bool {
+        self.signed_by_another_key.contains(id)
+    }
+
+    /// A check compares signatures with the last known certificate. If its key is to
+    /// enrol, it may be created again, and all that it signs is to sign again.
+    fn forget_what_an_absent_key_signed(&mut self, catalogue: &Catalogue) {
+        for key in catalogue
+            .modifications
+            .iter()
+            .filter(|m| m.needs_setup_mode)
+        {
+            if self.get(&key.id) == State::Done {
+                continue;
+            }
+            for signed in &catalogue.modifications {
+                if signed.requires.contains(&key.id)
+                    && let Some(state) = self.answers.get_mut(&signed.id)
+                {
+                    *state = State::ToDo;
+                }
+            }
+        }
     }
 }
 
@@ -166,6 +195,7 @@ struct Check<'a> {
     script: Option<&'a str>,
     needs_root: bool,
     reports_updates: bool,
+    signer: Option<&'a str>,
 }
 
 impl<'a> From<&'a Modification> for Check<'a> {
@@ -175,6 +205,7 @@ impl<'a> From<&'a Modification> for Check<'a> {
             script: modification.check.as_deref(),
             needs_root: modification.check_needs_root,
             reports_updates: modification.check_reports_updates,
+            signer: modification.check_signer.as_deref(),
         }
     }
 }
@@ -186,6 +217,7 @@ impl<'a> From<&'a Leftover> for Check<'a> {
             script: Some(&leftover.check),
             needs_root: false,
             reports_updates: false,
+            signer: None,
         }
     }
 }
@@ -207,17 +239,31 @@ pub(crate) fn check_states(
     let next = || queue.lock().ok()?.next();
     let work = || -> Vec<_> {
         std::iter::from_fn(next)
-            .map(|check| (check.id.to_owned(), run(machine, &check)))
+            .map(|check| {
+                let state = run(machine, &check);
+                let signer = check.signer.filter(|_| state.is_applied());
+                let is_refused =
+                    |script| interpret(machine.run(script, LIMIT), false) == State::ToDo;
+                (check.id.to_owned(), state, signer.is_some_and(is_refused))
+            })
             .collect()
     };
-    let states = thread::scope(|scope| {
+    let results: Vec<_> = thread::scope(|scope| {
         let workers: Vec<_> = (0..WORKERS).map(|_| scope.spawn(work)).collect();
         workers
             .into_iter()
             .flat_map(|worker| worker.join().unwrap_or_else(|panic| resume_unwind(panic)))
             .collect()
     });
-    States(states)
+    let mut states = States::default();
+    for (id, state, is_signed_by_another_key) in results {
+        if is_signed_by_another_key {
+            states.signed_by_another_key.insert(id.clone());
+        }
+        states.answers.insert(id, state);
+    }
+    states.forget_what_an_absent_key_signed(catalogue);
+    states
 }
 
 fn run(machine: &dyn Machine, check: &Check) -> State {

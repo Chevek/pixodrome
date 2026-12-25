@@ -1,0 +1,26 @@
+#!/usr/bin/bash
+# Whether the firmware has the personal key of this installation, and the private key
+# to sign with is still here. Without root. Exit 0: yes; 1: no; 126: no answer.
+#
+# The keys that sbctl creates all have the same name: that of another installation of
+# Linux on this computer must not pass for ours. The certificate itself is compared.
+# The engine follows the same rules (crates/engine/src/detections/firmware.rs).
+set -u
+
+root="${PIXODROME_ROOT:-}"
+certificate="$root/var/lib/pixodrome/personal-key.pem"
+no() { echo "pixodrome-personal-key: $*" >&2; exit 1; }
+
+# Only root can read it, but everyone can see that it is there.
+[[ -e $root/var/lib/sbctl/keys/db/db.key ]] || no "this installation has no private key"
+enrolled="$(mokutil --db)"
+if [[ ! -e $certificate ]]; then
+    # Prepared by the first version of Pixodrome, which left no copy: the next signature
+    # leaves one. Until then, the name is all that anyone can read.
+    grep -q 'Database Key' <<< "$enrolled" || no "the firmware has no personal key"
+    exit 0
+fi
+[[ -r $certificate ]] || exit 126
+# As mokutil writes it: aa:bb:cc...
+fingerprint="$(sed '/^-----/d' "$certificate" | base64 -d | sha1sum | cut -c 1-40 | fold -w 2 | paste -sd :)"
+grep -qiF "$fingerprint" <<< "$enrolled" || no "the firmware does not have the key of this installation"

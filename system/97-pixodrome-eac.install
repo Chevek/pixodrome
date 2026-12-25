@@ -13,6 +13,8 @@ version="${2:-}"
 root="${PIXODROME_ROOT:-}"
 entries="$root/boot/loader/entries"
 target="$entries/00000000000000000000000000000000-pixodrome-eac.conf"
+# Only root can list the entries: this empty file tells everyone that ours is there.
+witness="$root/var/lib/pixodrome/eac-boot-entry"
 eac_args="lockdown=integrity iommu.passthrough=0 intel_iommu=on module.sig_enforce=1 sysctl.kernel.kexec_load_disabled=1"
 
 # With an NVIDIA card, only a kernel that has the Universal Blue module is usable.
@@ -37,7 +39,7 @@ for entry in "$entries"/*.conf; do
 done
 
 if [[ -z $newest ]]; then
-    rm -f "$target"
+    rm -f "$witness" "$target"
     echo "pixodrome: no kernel fits Easy Anti-Cheat v2, boot entry removed" >&2
     exit 0
 fi
@@ -50,3 +52,5 @@ sed -e "s/^title.*/title Fedora (Easy Anti-Cheat) $newest/" \
 chmod 644 "$new"
 mv -f "$new" "$target"
 [[ -n $root ]] || restorecon "$target" 2>/dev/null || true
+install -d -m 755 "${witness%/*}"
+install -m 644 /dev/null "$witness"

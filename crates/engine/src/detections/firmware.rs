@@ -1,5 +1,7 @@
 //! UEFI and Secure Boot.
 
+use std::io::ErrorKind;
+
 use super::{Answer, Detection, Detections, mok, names_in};
 use crate::Machine;
 
@@ -9,6 +11,15 @@ const VARIABLES: &str = "/sys/firmware/efi/efivars";
 
 const SECURE_BOOT: &str = "SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c";
 const SETUP_MODE: &str = "SetupMode-8be4df61-93ca-11d2-aa0d-00e098032b8c";
+/// The keys whose signatures the firmware accepts.
+const DB: &str = "db-d719b2cb-3d3a-4596-a3bc-dad00e67656f";
+/// Where sbctl keeps the personal key. Everyone can list this directory, but only root
+/// can read the files.
+const KEYS: &str = "/var/lib/sbctl/keys/db";
+/// The copy of its certificate that everyone can read, in PEM.
+const PUBLIC_COPY: &str = "/var/lib/pixodrome/personal-key.pem";
+/// The name that sbctl gives to the certificate of every personal key.
+const PERSONAL_KEY: &[u8] = b"Database Key";
 /// Set by shim when the user turned off its validation.
 const SHIM_INSECURE: &str = "MokSBStateRT-605dab50-e046-4300-abb6-3dd810dd8b23";
 
@@ -24,6 +35,7 @@ pub(super) fn detect(machine: &dyn Machine, detections: &mut Detections) {
     if !uefi {
         detections.record(Detection::SecureBoot, Answer::No);
         detections.record(Detection::SetupMode, Answer::No);
+        detections.record(Detection::PersonalKey, Answer::No);
         detections.record(Detection::UnknownMok, Answer::No);
         return;
     }
@@ -35,6 +47,7 @@ pub(super) fn detect(machine: &dyn Machine, detections: &mut Detections) {
     let variables = Variables { machine, names };
     detections.record(Detection::SecureBoot, secure_boot(&variables));
     detections.record(Detection::SetupMode, setup_mode(&variables));
+    detections.record(Detection::PersonalKey, personal_key(&variables));
     detections.record(Detection::UnknownMok, mok::unknown_mok(&variables));
 }
 
@@ -100,4 +113,46 @@ fn setup_mode(variables: &Variables) -> Answer {
             _ => Answer::Undetermined,
         },
     }
+}
+
+/// Follows `system/pixodrome-personal-key`, the check of the catalogue. The key of
+/// another installation of Linux has the same name, but nothing here can sign with it.
+fn personal_key(variables: &Variables) -> Answer {
+    let enrolled = match variables.read(DB) {
+        Variable::Absent => return Answer::No,
+        Variable::Unreadable => return Answer::Undetermined,
+        Variable::Present { value, .. } => value,
+    };
+    let has = |part: &[u8]| enrolled.windows(part.len()).any(|window| window == part);
+    match names_in(variables.machine, KEYS) {
+        None => return Answer::Undetermined,
+        Some(names) if !names.iter().any(|name| name == "db.key") => return Answer::No,
+        Some(_) => {}
+    }
+    match variables.machine.read_file(PUBLIC_COPY) {
+        Ok(pem) => {
+            let certificate = decode_pem(&pem);
+            Answer::from(!certificate.is_empty() && has(&certificate))
+        }
+        // The first version of Pixodrome left none: the next signature does.
+        Err(error) if error.kind() == ErrorKind::NotFound => Answer::from(has(PERSONAL_KEY)),
+        Err(_) => Answer::Undetermined,
+    }
+}
+
+/// The bytes of a file with a single PEM block, whose base64 is taken as valid: they
+/// are only compared.
+fn decode_pem(pem: &str) -> Vec<u8> {
+    const LETTERS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let lines = pem.lines().filter(|line| !line.starts_with("-----"));
+    let digits = lines.flat_map(str::bytes);
+    let digits = digits.filter_map(|byte| LETTERS.iter().position(|letter| *letter == byte));
+    let digits: Vec<_> = digits.map(|digit| digit as u32).collect();
+    let bytes = digits.chunks(4).flat_map(|group| {
+        let bits = group.iter().fold(0, |bits, digit| bits << 6 | digit);
+        let bits = bits << (6 * (4 - group.len()));
+        let [_, bytes @ ..] = bits.to_be_bytes();
+        bytes.into_iter().take(group.len() - 1)
+    });
+    bytes.collect()
 }

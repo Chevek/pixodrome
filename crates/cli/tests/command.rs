@@ -33,6 +33,7 @@ impl Restarter for NoHelper {
 
 fn session(terminal: Option<Terminal>, input: &mut std::io::Empty) -> Session<'_> {
     Session {
+        errors_in_terminal: terminal.is_some(),
         terminal,
         input,
         helper: &NoHelper,
@@ -147,11 +148,12 @@ Detected on this machine:
    UEFI firmware: yes
    Secure Boot: undetermined
    firmware in Setup Mode: undetermined
+   personal Secure Boot key in the firmware: undetermined
    TPM 2.0: undetermined
    IOMMU: undetermined
    Btrfs root file system: undetermined
    unknown MOK key: undetermined
-   NVIDIA graphics card with Secure Boot or Setup Mode: undetermined
+   NVIDIA graphics card with Secure Boot on, or to be turned back on: undetermined
 
 Would be applied, in this order (2):
 
@@ -175,7 +177,7 @@ Would not be applied (1):
 -  Snapshots
    snapshots, optional
    On Windows: System Restore
-   Why not: Pixodrome could not determine: Btrfs root file system, Secure Boot, firmware in Setup Mode
+   Why not: Pixodrome could not determine: Btrfs root file system, Secure Boot, firmware in Setup Mode, personal Secure Boot key in the firmware
    With Secure Boot or in Setup Mode, after one of: key
    Warning: Needs free space.
 
@@ -241,8 +243,10 @@ fn commands_in_terminal(commands: &str, columns: usize, no_color: Option<&str>) 
     let terminal = Some(Terminal { columns });
     let output = command_in(terminal, &["plan", "--commands"], &machine).1;
     let (_, view) = output.split_once("   What the commands do: ").unwrap();
-    let (view, _) = view.split_once("\n\nWould not be applied").unwrap();
-    view.to_owned()
+    let (view, _) = view.split_once("Would not be applied").unwrap();
+    // The style of this title.
+    let view = view.trim_end_matches("\u{1b}[1;4m");
+    view.strip_suffix("\n\n").unwrap().to_owned()
 }
 
 const QUOTES: &str = "'''";
@@ -362,6 +366,82 @@ Does several
     assert_eq!(commands_in_terminal(source, 40, Some("1")), expected);
     // The codes take no place.
     assert_eq!(unstyled(&commands_in_terminal(source, 40, None)), expected);
+}
+
+#[test]
+fn tells_titles_states_and_warnings_apart_at_a_glance() {
+    let modification = |id: &str, mode: &str, more: &str| {
+        format!(
+            "[[modification]]\nid = \"{id}\"\nmode = \"{mode}\"\ntitle = \"The {id}\"\n\
+             windows = \"\"\nsummary = \"\"\ncommands = \"install {id}\"\n\
+             check = \"check {id}\"\n{more}\n"
+        )
+    };
+    let catalogue = [
+        "format = 1\n".to_owned(),
+        modification("overlay", "auto", ""),
+        modification("fonts", "auto", "guided = true\nnotice = \"Takes: time.\""),
+        modification("driver", "auto", "check_reports_updates = true"),
+        modification("entry", "auto", "check_needs_root = true"),
+    ]
+    .concat();
+    let machine = |no_color| {
+        FakeMachine::fedora("45", "GNOME")
+            .file(INSTALLED, &catalogue)
+            .command("check overlay", 0, "")
+            .command("check fonts", 1, "")
+            .command("check driver", 10, "")
+            .pci(&[("0x10de", "0x1004", "0x030000")])
+            .env("NO_COLOR", no_color)
+    };
+    let terminal = || Some(Terminal { columns: 80 });
+
+    let (_, styled, _) = command_in(terminal(), &["plan"], &machine(None));
+
+    for expected in [
+        "\u{1b}[1;4mPixodrome plan for Fedora 45 with GNOME\u{1b}[0m\n",
+        "\n\u{1b}[1;4mAlready done, nothing to run (1):\u{1b}[0m\n",
+        "\n\u{1b}[1;4mWould be applied, in this order (3):\u{1b}[0m\n",
+        "\n\u{1b}[1m1. The fonts\u{1b}[0m\n",
+        "   TPM 2.0: \u{1b}[35mundetermined\u{1b}[0m\n",
+        "\n\u{1b}[33mWarning\u{1b}[0m: the NVIDIA graphics card of this machine is too old",
+        "   \u{1b}[33mWarning\u{1b}[0m: Takes: time.\n",
+        "   \u{1b}[7mGuided step\u{1b}[0m: this one",
+        "   State: \u{1b}[32malready done\u{1b}[0m\n",
+        "   State: \u{1b}[36mto do\u{1b}[0m\n",
+        "   State: \u{1b}[36mapplied, an update is available\u{1b}[0m\n",
+        "   State: \u{1b}[35mundetermined, only root can check it\u{1b}[0m\n",
+    ] {
+        assert!(styled.contains(expected), "{expected:?} in {styled}");
+    }
+    // Without the colours, the words are the same.
+    let plain = command(&["plan"], &machine(None)).1;
+    assert!(!plain.contains('\u{1b}'));
+    assert_eq!(unstyled(&styled), plain);
+    let refused = command_in(terminal(), &["plan"], &machine(Some("1"))).1;
+    assert_eq!(refused, plain);
+}
+
+#[test]
+fn styles_an_error_only_in_a_terminal_and_never_the_json() {
+    let machine = FakeMachine::fedora("43", "GNOME").env("NO_COLOR", None);
+    let terminal = || Some(Terminal { columns: 80 });
+    let (_, _, plain) = command(&["plan"], &machine);
+    let (_, _, styled) = command_in(terminal(), &["plan"], &machine);
+    assert!(
+        styled.starts_with("\u{1b}[31mNo plan for this machine\u{1b}[0m: "),
+        "{styled}"
+    );
+    assert_eq!(unstyled(&styled), plain);
+
+    let machine = FakeMachine::fedora("45", "GNOME")
+        .file(INSTALLED, SMALL_CATALOGUE)
+        .env("NO_COLOR", None);
+    let json = command(&["plan", "--json"], &machine).1;
+    assert_eq!(
+        command_in(terminal(), &["plan", "--json"], &machine).1,
+        json
+    );
 }
 
 const SCRIPT: &str = "\
@@ -874,7 +954,7 @@ fn exit_codes_are_stable() {
 
 #[test]
 fn shows_the_real_catalogue_without_mixing_the_desktops() {
-    let gnome_only = ["gsconnect", "goverlay-theme", "gnome-tweaks"];
+    let gnome_only = ["gsconnect", "gnome-tweaks"];
     let kde_only = ["kde-connect"];
     for (desktop, present, absent) in [
         ("GNOME", &gnome_only[..], &kde_only[..]),
@@ -1403,6 +1483,44 @@ Add --commands to see the exact commands.
 }
 
 #[test]
+fn explains_the_risk_of_the_setup_mode_on_a_dell() {
+    let flags = "cx16 lahf_lm pni popcnt sse4_1 sse4_2 ssse3 abm avx avx2 bmi1 bmi2 f16c fma \
+                 movbe xsave";
+    let machine = FakeMachine::fedora("45", "GNOME")
+        .file(INSTALLED, include_str!("../../../modifications.toml"))
+        .pci(&[("0x1002", "0x744c", "0x030000")])
+        .file("/proc/cpuinfo", &format!("flags : {flags}\n"))
+        .other_commands(1)
+        .secure_boot(true, None)
+        .made_by("Dell Inc.", "Dell Inc.", 3, "");
+    let (_, output, _) = command(&["plan"], &machine);
+    let (before, left_out) = output.split_once("\nWould not be applied").unwrap();
+    for text in [
+        "\nWarning: secure-boot-key is left out, with what needs it: kernel-cachyos-lto, ",
+        "black screen",
+        "--add secure-boot-key",
+    ] {
+        assert!(before.contains(text), "{text}\n{output}");
+    }
+    assert!(!before.contains("--firmware-setup"), "{output}");
+    let (_, kernel) = left_out.split_once("kernel-cachyos-lto, optional").unwrap();
+    let why = "   Why not: enrolling secure-boot-key could keep this Dell computer from starting";
+    assert!(
+        kernel.split_once("\n\n").unwrap().0.contains(why),
+        "{kernel}"
+    );
+
+    let (_, output, _) = command(&["plan", "--add", "secure-boot-key"], &machine);
+    let (_, risk) = output
+        .split_once("\nWarning: you added secure-boot-key")
+        .unwrap();
+    let (risk, _) = risk
+        .split_once("\nWarning: secure-boot-key is set aside")
+        .unwrap();
+    assert!(risk.contains("black screen"), "{output}");
+}
+
+#[test]
 fn explains_the_steps_of_the_setup_mode() {
     let flags = "cx16 lahf_lm pni popcnt sse4_1 sse4_2 ssse3 abm avx avx2 bmi1 bmi2 f16c fma \
                  movbe xsave";
@@ -1437,10 +1555,9 @@ fn explains_the_steps_of_the_setup_mode() {
     assert_eq!(exit, Exit::Success);
     let (before, _) = output.split_once("\nWould not be applied").unwrap();
     assert!(before.contains("secure-boot-key, automatic"), "{output}");
-    let reminder = "turn Secure Boot back on in the firmware settings";
-    assert_eq!(before.matches(reminder).count(), 1, "{output}");
-    assert!(
-        before.contains("Do not restore the factory keys"),
-        "{output}"
-    );
+    let nothing = "\nInformation: Secure Boot stays off at least until the computer restarts with your \
+                   personal key, secure-boot-key. There is nothing to do in the firmware settings";
+    assert!(before.contains(nothing), "{output}");
+    assert!(before.contains("run Pixodrome again"), "{output}");
+    assert!(!before.contains("--firmware-setup"), "{output}");
 }

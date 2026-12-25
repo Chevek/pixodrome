@@ -2,8 +2,10 @@
 # Stands for mokutil in the tests and the containers: the real one writes in the
 # firmware. It answers as version 0.7.2 does (documentations/secure-boot-eac.md).
 #
-# In the directory $FAKE_MOKUTIL, /root by default:
+# In the directory $FAKE_MOKUTIL, /root by default, except for db/, which everyone can
+# read, in /var/lib/fake-firmware by default:
 #   enrolled/      the keys that the firmware trusts
+#   db/            the certificates of the "db" base of the firmware
 #   requests       what waits for the next start: "--import KEY" or "--delete KEY"
 #   import-code, delete-code    what the MOK screen would ask for, one for each kind
 #   timeout        the countdown of that screen
@@ -11,7 +13,7 @@
 #   leaks          the processes that show the code while it is given
 state="${FAKE_MOKUTIL:-/root}"
 requests="$state/requests"
-touch "$requests"
+[[ ${1:-} == --db ]] || touch "$requests"
 if [[ -e $state/broken && $1 != --test-key && " $(< "$state/broken") " == *" $1 "* ]]; then exit 255; fi
 
 is_enrolled() {
@@ -22,6 +24,14 @@ is_enrolled() {
     return 1
 }
 is_requested() { grep -qxF -- "$1" "$requests"; }
+show() {
+    local key number=0
+    for key in "$1"/*; do
+        [[ -e $key ]] || continue
+        printf '[key %s]\nSHA1 Fingerprint: %s\n' $((number += 1)) "$(sha1sum < "$key" | cut -c 1-40 | fold -w 2 | paste -sd :)"
+        openssl x509 -inform DER -in "$key" -noout -text
+    done
+}
 list() {
     local kind key number=0
     while read -r kind key; do
@@ -53,6 +63,8 @@ case $1 in
         elif is_requested "--import $2"; then echo "$2 is already in the enrollment request"; exit 1
         else echo "$2 is not enrolled"; fi ;;
     --export) number=0; for key in "$state"/enrolled/*; do [[ ! -e $key ]] || cp "$key" "MOK-000$((number += 1)).der"; done ;;
+    --db) show "${FAKE_MOKUTIL:-/var/lib/fake-firmware}/db" ;;
+    --list-enrolled) show "$state/enrolled" ;;
     --list-new) list --import ;;
     --list-delete) list --delete ;;
     --revoke-import) revoke --import ;;

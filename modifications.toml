@@ -12,8 +12,8 @@
 # desktops     bureaux concernés (absent = tous)
 # requires     modifications à appliquer avant ; requires_any : au moins une ;
 #              une indispensable ne peut dépendre que d'indispensables
-# requires_if_secure_boot  si Secure Boot est actif, ou en Setup Mode, au moins
-#              une de celles-ci
+# requires_if_secure_boot  si Secure Boot est actif ou doit être réactivé (Setup
+#              Mode, ou clé personnelle déjà enrôlée), au moins une de celles-ci
 # needs_setup_mode  ses commandes n'aboutissent qu'en Setup Mode : si Secure Boot
 #              est actif, elle est mise de côté avec ce qui en dépend, sauf si
 #              elle est déjà faite, et le plan explique l'étape
@@ -70,6 +70,9 @@
 #              réussir avant le redémarrage ou s'il n'y en a pas : mêmes règles et
 #              mêmes droits que check, mais réussit si la demande est enregistrée
 #              et n'attend plus que lui. Lancé après les commandes, avant check
+# check_signer  mêmes règles et mêmes droits que check, lancé si elle est appliquée :
+#              échoue si elle est signée par une clé que le firmware n'accepte pas.
+#              N'en change pas l'état : le plan prévient, sans rien recompiler
 # check_extensions_off  seulement avec user_commands : mêmes règles que check, mais
 #              réussit si l'utilisateur a désactivé toutes les extensions GNOME.
 #              Lancé après check : le bilan le dit, et ce choix ne change pas
@@ -158,16 +161,27 @@ dnf config-manager setopt max_parallel_downloads=20
 id = "third-party-repositories"
 mode = "auto"
 category = "base"
-title = "Flathub and Fedora Third-Party Repositories"
-windows = "Microsoft Store and vendor websites"
-summary = "Turns on Flathub, the main app store for Linux, and the other software sources that Fedora suggests, except two that would duplicate Terra."
+title = "Flathub App Store (Flatpak)"
+windows = "Microsoft Store"
+summary = "Turns on Flathub, the main app store for Linux."
+# Les deux dépôts RPM Fusion que propose Fedora feraient doublon avec Terra (voir
+# docs/adr/0004). Les autres, comme Google Chrome, sont laissés tels quels.
 check = '''
+repositories="$(dnf -q repo list --enabled)" || exit 126
+! grep -qE '^rpmfusion-nonfree-(nvidia-driver|steam) ' <<< "$repositories" || exit 1
 flatpak remotes --system --columns=name | grep -qx flathub
 '''
+# setopt échoue si le dépôt est absent. Flathub peut être là, mais désactivé et
+# filtré par Fedora : remote-add retire le filtre, remote-modify l'active.
 commands = '''
-fedora-third-party enable
-# Ces deux dépôts RPM Fusion feraient doublon avec Terra.
-dnf config-manager setopt rpmfusion-nonfree-nvidia-driver.enabled=0 rpmfusion-nonfree-steam.enabled=0
+repositories="$(dnf -q repo list --enabled)"
+for repository in rpmfusion-nonfree-nvidia-driver rpmfusion-nonfree-steam; do
+    if grep -q "^$repository " <<< "$repositories"; then dnf config-manager setopt "$repository.enabled=0"; fi
+done
+if ! flatpak remotes --system --columns=name | grep -qx flathub; then
+    flatpak remote-add --system --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+    flatpak remote-modify --system --enable flathub
+fi
 '''
 
 [[modification]]
@@ -226,7 +240,7 @@ id = "secure-boot-key"
 mode = "auto"
 category = "security"
 when = ["uefi"]
-when_any = ["secure-boot", "setup-mode"]
+when_any = ["secure-boot", "setup-mode", "personal-key"]
 on_demand = true
 needs_setup_mode = true
 requires = ["terra"]
@@ -239,15 +253,23 @@ summary = "Creates a Secure Boot key that belongs to this computer, saves it in 
 takes_effect = "restart"
 needed_to_start = true
 source = "https://onlineservices.epicgames.com/news/introducing-easy-anti-cheat-linux-v2"
+# Le nom ne suffit pas : toute clé de sbctl s'appelle « Database Key », même celle d'une
+# autre installation de Linux sur cet ordinateur.
 check = '''
-mokutil --db | grep -q 'Database Key'
+/usr/libexec/pixodrome/pixodrome-personal-key
 '''
 # Le Setup Mode n'efface parfois que la clé PK : le noyau protège alors les fichiers des
 # clés restantes, et sbctl s'arrête. --firmware-builtin reprend les clés d'usine, et
 # échoue si le firmware n'en garde pas. Constaté en machine virtuelle.
+# sbctl ne recrée rien tant que son dossier existe, même s'il y manque la clé privée.
+# L'ancien dossier est gardé : il peut contenir d'autres clés de l'utilisateur.
 commands = '''
 dnf install -y sbctl akmods mokutil openssl
-test -f /var/lib/sbctl/keys/db/db.key || sbctl create-keys
+if ! test -f /var/lib/sbctl/keys/db/db.key; then
+    if test -e /var/lib/sbctl/keys; then mv /var/lib/sbctl/keys "/var/lib/sbctl/keys-before-$(date +%Y%m%d-%H%M%S)"; fi
+    sbctl create-keys
+fi
+install -D -m 644 /var/lib/sbctl/keys/db/db.pem /var/lib/pixodrome/personal-key.pem # the public part, for everyone
 sbctl status | grep -q 'Setup Mode:.*Enabled'
 for file in /sys/firmware/efi/efivars/{KEK,db}-*; do if test -e "$file"; then chattr -i "$file"; fi; done
 builtin=--firmware-builtin
@@ -310,7 +332,7 @@ printf '%s\n' "$code" | /usr/libexec/pixodrome/pixodrome-mok --enroll /etc/pki/a
 id = "universal-blue-key"
 mode = "auto"
 category = "security"
-when_any = ["secure-boot", "setup-mode"]
+when_any = ["secure-boot", "setup-mode", "personal-key"]
 on_demand = true
 guided = true
 title = "Secure Boot Key of Universal Blue (MOK)"
@@ -374,6 +396,9 @@ source = "https://docs.terrapkg.com/usage/installing"
 check = '''
 rpm -q akmod-nvidia nvidia-driver
 '''
+check_signer = '''
+/usr/libexec/pixodrome/pixodrome-driver-key check
+'''
 commands = '''
 dnf install -y terra-release-nvidia
 dnf config-manager setopt terra-nvidia.includepkgs=
@@ -409,6 +434,9 @@ needed_to_start = true
 source = "https://docs.terrapkg.com/usage/installing"
 check = '''
 rpm -q akmod-nvidia-580xx nvidia-driver-580xx
+'''
+check_signer = '''
+/usr/libexec/pixodrome/pixodrome-driver-key check
 '''
 commands = '''
 dnf install -y terra-release-nvidia
@@ -708,7 +736,8 @@ removes = ["lact-libadwaita"]
 # ───────────────────────── Noyau CachyOS ──────────────────────────
 #
 # Le noyau Fedora reste installé : secours, et seul accepté par EAC v2.
-# En Setup Mode, Secure Boot doit être réactivé : les mêmes règles s'appliquent.
+# En Setup Mode, ou avec la clé personnelle enrôlée, Secure Boot doit être
+# réactivé : les mêmes règles s'appliquent.
 # NVIDIA avec Secure Boot est exclu tant que le correctif du ticket
 # CachyOS/copr-linux-cachyos#101 n'est pas dans le COPR.
 
@@ -742,7 +771,7 @@ default = true
 category = "kernel"
 when = ["cpu-x86-64-v3"]
 when_any = ["gpu-nvidia-current", "gpu-nvidia-580xx"]
-when_none = ["secure-boot", "setup-mode"]
+when_none = ["secure-boot", "setup-mode", "personal-key"]
 conflicts = ["nvidia-signed", "nvidia-signed-580xx"]
 title = "CachyOS Kernel (BORE)"
 windows = "No equivalent: a kernel tuned for responsiveness"
@@ -789,7 +818,7 @@ setsebool -P domain_kernel_load_modules on
 id = "kernel-cachyos-signing"
 mode = "auto"
 category = "kernel"
-when_any = ["secure-boot", "setup-mode"]
+when_any = ["secure-boot", "setup-mode", "personal-key"]
 requires = ["secure-boot-key"]
 requires_any = ["kernel-cachyos-lto", "kernel-cachyos-lts"]
 title = "Sign the CachyOS Kernel for Secure Boot"
@@ -797,15 +826,23 @@ windows = "Signed system files"
 summary = "Signs the installed CachyOS kernels with your personal key so that Secure Boot accepts them, and does the same for each new version."
 takes_effect = "restart"
 needed_to_start = true
-# sbctl réserve son certificat à root (mode 0400).
+# sbctl réserve son certificat à root (mode 0400) : le crochet en publie une copie.
+# Chaque noyau est vérifié : une mise à jour a pu en installer un non signé.
+# La clé est vérifiée en dernier, une fois la copie publiée : signer avec une clé que le
+# firmware n'a pas ne sert à rien, et l'analyse suivante demande alors de l'enrôler.
 check = '''
-test -x /etc/kernel/install.d/96-pixodrome-sign.install && for k in /boot/vmlinuz-*cachyos*; do sbverify --cert /var/lib/sbctl/keys/db/db.pem "$k" || exit 1; done
+test -x /etc/kernel/install.d/96-pixodrome-sign.install && test -f /var/lib/pixodrome/personal-key.pem && command -v sbverify || exit 1
+for k in /boot/vmlinuz-*cachyos*; do
+    test -e "$k" || exit 1
+    test -r "$k" || exit 126
+    sbverify --cert /var/lib/pixodrome/personal-key.pem "$k" || exit 1
+done
 '''
-check_needs_root = true
 commands = '''
 dnf install -y sbsigntools
 install -m 755 /usr/libexec/pixodrome/96-pixodrome-sign.install /etc/kernel/install.d/
 for k in /boot/vmlinuz-*cachyos*; do /etc/kernel/install.d/96-pixodrome-sign.install add "${k#/boot/vmlinuz-}"; done
+/usr/libexec/pixodrome/pixodrome-personal-key
 '''
 
 [[modification]]
@@ -929,11 +966,11 @@ windows = "Secure Boot and TPM 2.0 requirement of protected games"
 summary = "Adds a choice to the startup menu that starts the Fedora kernel with the settings required by Easy Anti-Cheat v2, and keeps it up to date."
 takes_effect = "restart"
 source = "https://onlineservices.epicgames.com/news/introducing-easy-anti-cheat-linux-v2"
-# Le dossier des entrées de démarrage est réservé à root.
+# Le dossier des entrées de démarrage est réservé à root : le crochet tient à jour un
+# témoin lisible par tous, présent seulement avec l'entrée.
 check = '''
-test -x /etc/kernel/install.d/97-pixodrome-eac.install && test -f /boot/loader/entries/00000000000000000000000000000000-pixodrome-eac.conf
+test -x /etc/kernel/install.d/97-pixodrome-eac.install && test -f /var/lib/pixodrome/eac-boot-entry
 '''
-check_needs_root = true
 commands = '''
 install -m 755 /usr/libexec/pixodrome/97-pixodrome-eac.install /etc/kernel/install.d/
 /etc/kernel/install.d/97-pixodrome-eac.install refresh
@@ -953,22 +990,6 @@ rpm -q mangohud goverlay
 '''
 commands = '''
 dnf install -y mangohud goverlay
-'''
-
-[[modification]]
-id = "goverlay-theme"
-mode = "auto"
-category = "gaming"
-desktops = ["gnome"]
-requires = ["mangohud"]
-title = "Qt Theme for GOverlay (Breeze, qt6ct)"
-windows = "No equivalent"
-summary = "Installs the theme and the settings tool that make GOverlay look right on the GNOME desktop."
-check = '''
-rpm -q plasma-breeze-qt6 qt6ct
-'''
-commands = '''
-dnf install -y plasma-breeze-qt6 qt6ct
 '''
 
 [[modification]]

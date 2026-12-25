@@ -41,8 +41,8 @@ Se dit d'une modification écartée pour une seule raison : elle est la clé per
 _Avoid_: reportée, bloquée, en échec
 
 **Setup Mode**:
-État du firmware qui accepte de nouvelles clés Secure Boot, nécessaire pour enrôler la clé personnelle. Secure Boot est alors inactif, à réactiver ensuite.
-_Avoid_: mode configuration, mode installation
+État du firmware qui accepte de nouvelles clés Secure Boot, nécessaire pour enrôler la clé personnelle. On l'obtient en effaçant la clé PK, souvent dans un menu « Custom Mode », qui n'est pas cet état. Secure Boot est alors inactif ; enrôler la clé personnelle met fin au Setup Mode.
+_Avoid_: mode configuration, mode installation, Custom Mode
 
 **Présélectionnée**:
 Se dit d'une modification optionnelle retenue sans que l'utilisateur l'ait demandée : cochée au départ, ou première possible de son groupe de choix exclusifs. Elle s'efface devant un choix explicite incompatible.
@@ -115,6 +115,10 @@ _Avoid_: rapport, résultat
 **En attente du redémarrage**:
 Se dit d'une modification dont la demande est enregistrée, mais que seul le redémarrage applique, comme une clé à confirmer à l'écran MOK. Une modification appliquée dont l'effet vient au redémarrage n'en est pas une : elle est « appliquée, active après redémarrage ».
 _Avoid_: appliquée, en cours
+
+**Redémarrage attendu**:
+Se dit de l'ordinateur, tant qu'il n'a pas redémarré depuis une application dont une modification ne prend effet qu'au redémarrage. Il concerne aussi bien celles qui sont « appliquées, actives après redémarrage » que celles « en attente du redémarrage ». Pixodrome le rappelle à chaque analyse si l'utilisateur l'a refusé.
+_Avoid_: redémarrage en attente, redémarrage nécessaire
 
 **Code MOK**:
 Six lettres tirées par Pixodrome pour une application, à retaper à l'écran bleu du redémarrage pour confirmer ses demandes de clés. Il est secret, et remplacé à chaque application.

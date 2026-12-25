@@ -7,7 +7,7 @@ use crate::suitability::{
 };
 use crate::{
     Analysis, Answer, Catalogue, ChoiceError, Choices, Detection, Disposition, ExcludedReason,
-    Leftover, Mode, Modification, State, Warning,
+    Leftover, Mode, Modification, NotReady, NotReadyReason, State, Warning,
 };
 
 /// The group of the drivers for NVIDIA cards in the catalogue.
@@ -182,6 +182,15 @@ impl<'a, 'i> Resolution<'a, 'i> {
         awaiting
     }
 
+    /// Whether this key is left out rather than set aside: it is not enrolled yet, the
+    /// user did not add it, and reaching the Setup Mode could keep this computer from starting.
+    pub(crate) fn is_risk_avoided(&self, key: &Modification) -> bool {
+        key.needs_setup_mode
+            && self.analysis.state(key) != State::Done
+            && self.analysis.is_setup_mode_risky()
+            && !self.choices.added.contains(&key.id)
+    }
+
     /// The essentials, the possible additions of the user and all they need.
     /// What is applied on demand only comes with what needs it.
     pub(crate) fn follow_choices(&self) -> Result<Selection<'a>, ChoiceError> {
@@ -236,7 +245,8 @@ impl<'a, 'i> Resolution<'a, 'i> {
         candidates.sort_by_key(|candidate| {
             let added = self.choices.added.contains(&candidate.id);
             let preferred = self.is_preferred_by_a_leftover(candidate);
-            (!added, !preferred, !anyway.contains(&candidate.id))
+            let risky = self.is_risk_avoided(candidate);
+            (!added, risky, !preferred, !anyway.contains(&candidate.id))
         });
         Some((candidates, choice))
     }
@@ -523,19 +533,32 @@ impl<'a, 'i> Resolution<'a, 'i> {
     ) -> Vec<Warning> {
         let detected = |detection| self.analysis.detection(detection) == Answer::Yes;
         let mut warnings = Vec::new();
+        if let Some(mut expected) = self.analysis.expected_restart.clone() {
+            // Done since then, by the user for example.
+            let done = |id: &String| {
+                let mut modifications = self.catalogue.modifications.iter();
+                modifications.any(|m| m.id == *id && self.analysis.state(m) == State::Done)
+            };
+            expected.unfinished.retain(|id| !done(id));
+            warnings.push(Warning::RestartExpected(expected));
+        }
         for Awaiting { key, dependents } in awaiting {
-            warnings.push(Warning::SetupModeNeeded {
-                key: key.id.clone(),
-                dependents: dependents.iter().map(|m| m.id.clone()).collect(),
-            });
+            let dependents = dependents.iter().map(|m| m.id.clone()).collect();
+            let id = || key.id.clone();
+            if self.is_risk_avoided(key) {
+                let key = id();
+                warnings.push(Warning::RiskySetupModeAvoided { key, dependents });
+                continue;
+            }
+            if self.analysis.is_setup_mode_risky() {
+                warnings.push(Warning::RiskySetupMode { key: id() });
+            }
+            let key = id();
+            warnings.push(Warning::SetupModeNeeded { key, dependents });
         }
-        if detected(Detection::SetupMode) {
-            let mut keys = self.catalogue.modifications.iter();
-            let key = keys.find(|m| m.needs_setup_mode && self.is_ensured(&m.id, selection));
-            warnings.push(Warning::TurnSecureBootBackOn {
-                key: key.map(|key| key.id.clone()),
-            });
-        }
+        let reminder = self.secure_boot_reminder(selection);
+        warnings.extend(self.not_ready_for_secure_boot(selection, reminder.as_ref()));
+        warnings.extend(reminder);
         if detected(Detection::GpuNvidiaTooOld) {
             warnings.push(Warning::NvidiaTooOld);
         }
@@ -582,6 +605,106 @@ impl<'a, 'i> Resolution<'a, 'i> {
             }
         }
         warnings
+    }
+
+    /// What to do about Secure Boot, if it is off and has to be on again.
+    fn secure_boot_reminder(&self, selection: &Selection<'a>) -> Option<Warning> {
+        let is = |detection, answer| self.analysis.detection(detection) == answer;
+        let in_setup_mode = is(Detection::SetupMode, Answer::Yes);
+        let is_done = |m: &Modification| self.analysis.state(m) == State::Done;
+        let mut keys = self.catalogue.modifications.iter();
+        let key = keys.find(|m| {
+            m.needs_setup_mode && (is_done(m) || in_setup_mode && selection.contains(&m.id))
+        });
+        if !in_setup_mode
+            && !(is(Detection::SecureBoot, Answer::No) && is(Detection::SetupMode, Answer::No))
+        {
+            return None;
+        }
+        let expected = self.analysis.expected_restart.as_ref();
+        let awaits_restart = |key: &Modification| {
+            !is_done(key) || expected.is_some_and(|e| e.modifications.contains(&key.id))
+        };
+        match key {
+            Some(key) if awaits_restart(key) => {
+                let key = key.id.clone();
+                Some(Warning::CheckSecureBootAfterRestart { key })
+            }
+            _ if in_setup_mode => Some(Warning::TurnSecureBootBackOn {
+                key: key.map(|key| key.id.clone()),
+            }),
+            Some(key) => Some(Warning::SecureBootStillOff {
+                key: key.id.clone(),
+            }),
+            None => None,
+        }
+    }
+
+    /// What Secure Boot would refuse to start, and that this plan leaves so. Only with a
+    /// personal key, or in Setup Mode: Secure Boot is then on, or to be turned back on.
+    fn not_ready_for_secure_boot(
+        &self,
+        selection: &Selection<'a>,
+        reminder: Option<&Warning>,
+    ) -> Option<Warning> {
+        let modifications = || self.catalogue.modifications.iter();
+        let state = |m: &Modification| self.analysis.state(m);
+        let key = modifications().find(|m| m.needs_setup_mode)?;
+        if state(key) != State::Done
+            && !self.are_detected(&[Detection::SetupMode])
+            && !self.are_detected(&[Detection::PersonalKey])
+        {
+            return None;
+        }
+        // On the machine once the plan is applied.
+        let will_be_there = |id: &String| {
+            let is_applied = |m: &Modification| m.id == *id && state(m).is_applied();
+            selection.contains(id) || modifications().any(is_applied)
+        };
+        let lacks_signature = |m: &Modification| {
+            m.requires.contains(&key.id)
+                && suits(m, self.analysis)
+                && state(m) != State::Done
+                && !selection.contains(&m.id)
+                && (m.requires_any.is_empty() || m.requires_any.iter().any(will_be_there))
+        };
+        let is_refused = |m: &Modification| {
+            let refusing = |detection: &Detection| {
+                (Detection::SIGNATURES.contains(detection)
+                    || *detection == Detection::NvidiaWithSecureBoot)
+                    && self.analysis.detection(*detection) == Answer::Yes
+            };
+            m.when_none.iter().any(refusing) && state(m).is_applied()
+        };
+        let reason = |m: &Modification| {
+            if lacks_signature(m) {
+                Some(NotReadyReason::ToDo)
+            } else if is_refused(m) {
+                Some(NotReadyReason::Incompatible)
+            } else if self.analysis.is_signed_by_another_key(m)
+                && !(selection.contains(&m.id) && state(m).to_run())
+            {
+                Some(NotReadyReason::OtherKey)
+            } else {
+                None
+            }
+        };
+        let not_ready: Vec<_> = modifications()
+            .filter(|m| m.needed_to_start)
+            .filter_map(|m| {
+                Some(NotReady {
+                    reason: reason(m)?,
+                    id: m.id.clone(),
+                })
+            })
+            .collect();
+        (!not_ready.is_empty()).then_some(Warning::NotReadyForSecureBoot {
+            modifications: not_ready,
+            at_next_start: !matches!(
+                reminder,
+                Some(Warning::SecureBootStillOff { .. } | Warning::TurnSecureBootBackOn { .. })
+            ),
+        })
     }
 
     /// The applied drivers that Secure Boot keeps from loading. Every key that

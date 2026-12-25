@@ -1,0 +1,72 @@
+#!/usr/bin/bash
+# Tests that a driver built before the personal key is recognised, and built again. Uses
+# real certificates, with a fake firmware, fake modules and a fake akmods.
+set -eu
+here="$(cd "$(dirname "$0")/.." && pwd)"
+export PIXODROME_ROOT; PIXODROME_ROOT="$(mktemp -d)"
+trap 'rm -rf "$PIXODROME_ROOT"' EXIT
+export FAKE_MOKUTIL="$PIXODROME_ROOT/firmware"
+sbctl="$PIXODROME_ROOT/var/lib/sbctl/keys/db" public="$PIXODROME_ROOT/var/lib/pixodrome"
+modules="$PIXODROME_ROOT/lib/modules"
+mkdir -p "$PIXODROME_ROOT/bin" "$FAKE_MOKUTIL"/{db,enrolled} "$sbctl" "$public" "$modules"/{1,2,3,4}
+cp "$here/tests/fake-mokutil" "$PIXODROME_ROOT/bin/mokutil"
+# The number of the key, as the real modinfo shows it: in capitals, twenty bytes a line.
+cat > "$PIXODROME_ROOT/bin/modinfo" <<'END'
+#!/usr/bin/bash
+[[ "$1 $3 $4 $5" == "-k -F sig_key nvidia" ]] || exit 2
+module="$PIXODROME_ROOT/lib/modules/$2/nvidia"
+[[ -e $module ]] || exit 1
+fold -w 2 "$module" | paste -sd : | fold -w 60
+END
+cat > "$PIXODROME_ROOT/bin/akmods" <<'END'
+#!/usr/bin/bash
+[[ "$1 $2 $3" == "--force --rebuild --kernels" ]] || exit 2
+echo "$4" >> "$PIXODROME_ROOT/rebuilt"
+[[ ! -e $PIXODROME_ROOT/cannot-build ]] || exit 1
+cp "$PIXODROME_ROOT/new.serial" "$PIXODROME_ROOT/lib/modules/$4/nvidia"
+END
+chmod +x "$PIXODROME_ROOT"/bin/*
+export PATH="$PIXODROME_ROOT/bin:$PATH"
+
+expect() {
+    local code=0
+    "$here/system/pixodrome-driver-key" "$2" > /dev/null 2>&1 || code=$?
+    if [[ $code == "$3" ]]; then echo "ok   $1"; else echo "FAIL $1: expected $3, got $code"; exit 1; fi
+}
+create() {
+    openssl req -new -x509 -newkey rsa:2048 -nodes -subj "/CN=$1" -set_serial "$2" \
+        -keyout "$PIXODROME_ROOT/$1.key" -out "$PIXODROME_ROOT/$1.pem" 2> /dev/null
+    openssl x509 -in "$PIXODROME_ROOT/$1.pem" -noout -serial | cut -d = -f 2 | tr -d '\n' > "$PIXODROME_ROOT/$1.serial"
+}
+enrol() { openssl x509 -in "$PIXODROME_ROOT/$1.pem" -outform DER -out "$FAKE_MOKUTIL/$2/$1.der"; }
+create old 0x481DE8891E3B0FEE09B7261BD8506C36DE0ECDD9
+# Its first bit is one: openssl shows a zero before it.
+create new 0xD11C83243AC35ABDC2857F0423DD30B0
+
+touch "$modules"/{1,2,3}/vmlinuz
+expect "no driver built here" check 0
+cp "$PIXODROME_ROOT/old.serial" "$modules/1/nvidia"
+# The kernel 4 was removed.
+cp "$PIXODROME_ROOT/old.serial" "$modules/4/nvidia"
+expect "a key that nothing trusts" check 1
+enrol old enrolled
+expect "the key of the MOK list" check 0
+rm "$FAKE_MOKUTIL"/enrolled/*
+enrol new db
+expect "a driver built before the personal key" check 1
+cp "$PIXODROME_ROOT/new.serial" "$modules/2/nvidia"
+expect "a single kernel of two" check 1
+touch "$PIXODROME_ROOT/cannot-build"
+expect "a build that fails" rebuild 1
+rm "$PIXODROME_ROOT/cannot-build" "$PIXODROME_ROOT/rebuilt"
+expect "built again" rebuild 0
+[[ $(cat "$PIXODROME_ROOT/rebuilt") == 1 ]] || { echo "FAIL only the kernel 1 is to build again"; exit 1; }
+expect "the personal key signed it" check 0
+: > "$modules/2/nvidia"
+expect "no signature" check 1
+rm "$FAKE_MOKUTIL"/db/* "$modules/2/nvidia"
+expect "a personal key that left the firmware" check 1
+cp "$PIXODROME_ROOT/new.pem" "$public/personal-key.pem"
+expect "without its private key, it cannot come back" check 1
+touch "$sbctl/db.key"
+expect "it will be enrolled again" check 0

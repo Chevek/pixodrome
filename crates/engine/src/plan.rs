@@ -1,9 +1,11 @@
+use serde::Serialize;
+
 use crate::resolution::{Awaiting, Resolution, Selection, Takeover, is_preferred, is_preselected};
 use crate::states::Presence;
 use crate::suitability::is_relevant;
 use crate::{
-    ActionKind, Analysis, Answer, Catalogue, Desktop, Detection, Disposition, Leftover, Mode,
-    Modification, OwnAction, State, UndeterminedReason,
+    ActionKind, Analysis, Answer, Catalogue, Desktop, Detection, Disposition, ExpectedRestart,
+    Leftover, Mode, Modification, OwnAction, State, UndeterminedReason,
 };
 
 /// What the user decided, by identifier.
@@ -69,6 +71,9 @@ impl Plan<'_> {
 /// What the user must know before reading the plan.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Warning {
+    /// Earlier applications wait for a restart, which has not happened. Whether it
+    /// is safe also depends on the drivers being built, which the plan does not know.
+    RestartExpected(ExpectedRestart),
     /// This key can only be enrolled while the firmware is in Setup Mode, and
     /// Secure Boot is on. It is set aside with these modifications, which depend
     /// on it, until the user has changed that in the settings of the firmware.
@@ -76,10 +81,37 @@ pub enum Warning {
         key: String,
         dependents: Vec<String>,
     },
+    /// Reaching the Setup Mode could keep this computer from starting, because of
+    /// its maker. This key is left out with these modifications, which depend on
+    /// it, unless the user adds the key itself.
+    RiskySetupModeAvoided {
+        key: String,
+        dependents: Vec<String>,
+    },
+    /// The same risk, but the user added this key. Always before
+    /// [`Warning::SetupModeNeeded`].
+    RiskySetupMode { key: String },
     /// The firmware is in Setup Mode, so Secure Boot is off: to be turned back on
-    /// after the application. Without a personal key, retained or already done,
-    /// the firmware first needs its factory keys.
+    /// after the application. Without a personal key, which would then be already
+    /// done, the firmware first needs its factory keys.
     TurnSecureBootBackOn { key: Option<String> },
+    /// This plan enrols this personal key, or an earlier application has just done
+    /// it. Many firmwares then turn Secure Boot back on by themselves at the next
+    /// start: only a normal restart is needed, then a new analysis, which gives
+    /// [`Warning::SecureBootStillOff`] if this one did not.
+    CheckSecureBootAfterRestart { key: String },
+    /// This personal key is enrolled and the computer has restarted, but Secure
+    /// Boot is off: to be turned back on in the settings of the firmware. This is
+    /// an information, which prevents nothing.
+    SecureBootStillOff { key: String },
+    /// Secure Boot would refuse to start these, which this plan leaves so. Always
+    /// just before what to do about Secure Boot, which has to wait.
+    NotReadyForSecureBoot {
+        modifications: Vec<NotReady>,
+        /// Secure Boot is on, or may turn itself back on: not to restart yet. If not,
+        /// it stays off until the user turns it on.
+        at_next_start: bool,
+    },
     /// No driver of the catalogue suits an NVIDIA card of this machine.
     NvidiaTooOld,
     /// The machine has NVIDIA cards of the current series and of the series 580.
@@ -113,6 +145,26 @@ pub enum Warning {
     },
     /// The user refused it, but it is applied. It stays on the system too.
     AppliedRefused { id: String },
+}
+
+/// What is on the machine, or will be once the plan is applied, is needed to start it,
+/// and would be refused by Secure Boot.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct NotReady {
+    pub id: String,
+    pub reason: NotReadyReason,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum NotReadyReason {
+    /// It signs what is installed, and is not done.
+    ToDo,
+    /// It is applied, but cannot be used with Secure Boot.
+    Incompatible,
+    /// This driver was built here before the personal key: the firmware has no key that
+    /// signs it.
+    OtherKey,
 }
 
 #[derive(Debug)]
@@ -203,6 +255,12 @@ pub enum ExcludedReason {
     /// is in Setup Mode, and it is this key or depends on it. It is set aside, and
     /// this is its only reason.
     AwaitingSetupMode {
+        key: String,
+    },
+    /// It is this key or depends on it, and reaching the Setup Mode could keep this
+    /// computer from starting. Only adding the key itself lifts this, which is its
+    /// only reason.
+    RiskySetupMode {
         key: String,
     },
     /// The user refused it.
@@ -367,9 +425,14 @@ pub fn compute_plan<'a>(
         .filter_map(|modification| {
             let mut keys = awaiting.iter().filter(|a| a.contains(&modification.id));
             let reasons = match keys.next() {
-                Some(Awaiting { key, .. }) => vec![ExcludedReason::AwaitingSetupMode {
-                    key: key.id.clone(),
-                }],
+                Some(Awaiting { key, .. }) => {
+                    let id = key.id.clone();
+                    vec![if resolution.is_risk_avoided(key) {
+                        ExcludedReason::RiskySetupMode { key: id }
+                    } else {
+                        ExcludedReason::AwaitingSetupMode { key: id }
+                    }]
+                }
                 None => resolution.excluded_reasons(modification, &selection, &ready, &given_up),
             };
             let mut reasons = reasons.into_iter();
@@ -461,7 +524,11 @@ fn found_outcome<'a>(
             (Disposition::ReplacedOnRequestBy(ids), None) => {
                 let mut waiting = excluded.iter().filter(|e| {
                     ids.contains(&e.modification.id)
-                        && matches!(e.reason, ExcludedReason::AwaitingSetupMode { .. })
+                        && matches!(
+                            e.reason,
+                            ExcludedReason::AwaitingSetupMode { .. }
+                                | ExcludedReason::RiskySetupMode { .. }
+                        )
                 });
                 if let Some(by) = ids.iter().find(|id| selection.contains(id)) {
                     LeftInPlaceReason::ReplacementDone { by: by.clone() }

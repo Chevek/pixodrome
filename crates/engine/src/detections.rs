@@ -1,6 +1,7 @@
 //! What the machine is made of. Each family of detections is one function that
 //! records its answers; a detection without a recorded answer is undetermined.
 
+mod brand;
 mod firmware;
 mod gpu;
 mod gpu_ids;
@@ -15,6 +16,9 @@ use std::io::ErrorKind;
 use serde::{Deserialize, Serialize};
 
 use crate::Machine;
+
+pub use brand::Brand;
+pub(crate) use brand::{detect as detect_brand, is_dell as is_made_by_dell};
 
 /// A finding about the machine that makes a modification relevant.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
@@ -50,6 +54,10 @@ pub enum Detection {
     /// back on once they are enrolled.
     #[serde(rename = "setup-mode")]
     SetupMode,
+    /// The firmware has the personal key. If Secure Boot is off, it is to be
+    /// turned back on.
+    #[serde(rename = "personal-key")]
+    PersonalKey,
     #[serde(rename = "tpm2")]
     Tpm2,
     #[serde(rename = "iommu")]
@@ -59,12 +67,16 @@ pub enum Detection {
     /// At least one enrolled MOK is not a recognised key.
     #[serde(rename = "unknown-mok")]
     UnknownMok,
-    /// With Secure Boot on, or to be turned back on after the Setup Mode.
+    /// With Secure Boot on, or to be turned back on.
     #[serde(rename = "nvidia-with-secure-boot")]
     NvidiaWithSecureBoot,
 }
 
 impl Detection {
+    /// With one of them, what starts the computer needs its signatures: Secure
+    /// Boot is on, or to be turned back on.
+    pub(crate) const SIGNATURES: [Self; 3] = [Self::SecureBoot, Self::SetupMode, Self::PersonalKey];
+
     /// Every detection, in the order of display. The size refers to the last
     /// variant, so that a forgotten one does not compile.
     pub const ALL: [Self; Self::NvidiaWithSecureBoot as usize + 1] = [
@@ -80,6 +92,7 @@ impl Detection {
         Self::Uefi,
         Self::SecureBoot,
         Self::SetupMode,
+        Self::PersonalKey,
         Self::Tpm2,
         Self::Iommu,
         Self::Btrfs,

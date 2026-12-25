@@ -22,7 +22,7 @@ use pixodrome_application::{
     CHECK_UPDATES, Commands, Executor, HISTORY, Hold, InSession, LogFile, Output, PROOF, Secret,
     SessionExecutor, Stop, User, helper,
 };
-use pixodrome_engine::{CommandOutput, Machine, Modification};
+use pixodrome_engine::{CommandOutput, EXPECTED_RESTART, Machine, Modification};
 use serde_json::{Value, json};
 
 /// Finds the processes that the display manager started for the session of alice.
@@ -65,6 +65,7 @@ pub struct FakeComputer {
     awake: Arc<AtomicBool>,
     restarts: Mutex<Vec<Restart>>,
     refuses_to_restart: bool,
+    forgets_restarts: bool,
     root_log: RootLog,
     /// The logs of root and the state directory of alice.
     files: TestDirectory,
@@ -313,6 +314,7 @@ impl FakeComputer {
             awake: Arc::default(),
             restarts: Mutex::default(),
             refuses_to_restart: false,
+            forgets_restarts: false,
             root_log: RootLog::Possible,
             files,
         };
@@ -397,6 +399,18 @@ impl FakeComputer {
     pub fn refusing_to_restart(mut self) -> Self {
         self.refuses_to_restart = true;
         self
+    }
+
+    /// `/run` is full: what an application leaves there is lost.
+    pub fn forgetting_restarts(mut self) -> Self {
+        self.forgets_restarts = true;
+        self
+    }
+
+    /// The computer starts again, whatever restarted it: `/run` is empty then.
+    pub fn start_again(&self) {
+        let error = io::ErrorKind::NotFound;
+        self.machine.change_file(EXPECTED_RESTART, Err(error));
     }
 
     /// The restarts that were asked for, in order.
@@ -633,6 +647,15 @@ impl Executor for FakeComputer {
         Ok(Box::new(Awake(Arc::clone(&self.awake))))
     }
 
+    fn remember_restart(&self, expected: &str) -> io::Result<()> {
+        if self.forgets_restarts {
+            return Err(io::ErrorKind::StorageFull.into());
+        }
+        let expected = Ok(expected.as_bytes());
+        self.machine.change_file(EXPECTED_RESTART, expected);
+        Ok(())
+    }
+
     fn create_log(&self) -> io::Result<Box<dyn Write + Send>> {
         match self.root_log {
             RootLog::Possible => {
@@ -704,6 +727,7 @@ impl Restarter for FakeComputer {
         if self.refuses_to_restart {
             return Err(io::Error::other("inhibited"));
         }
+        self.start_again();
         Ok(())
     }
 }

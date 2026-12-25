@@ -29,7 +29,8 @@ all_versions=(44 45)
 all_cases=(no_answer lact mesa_freeworld kernel_headers intel_drivers codecs_new codecs_rpmfusion codecs_mesa
     nvidia_rpmfusion nvidia_rpmfusion_580xx
     signed_rpmfusion signed_rpmfusion_580xx signed_terra signed_terra_580xx
-    signed_update signed_update_580xx cachyos_settings secure_boot_key)
+    signed_update signed_update_580xx cachyos_settings secure_boot_key
+    boot_states flathub)
 
 # ───────────────────────────── The cases ─────────────────────────────
 
@@ -471,17 +472,7 @@ case_secure_boot_key() {
     show_firmware 0 1
     choices=(--add secure-boot-key)
     apply_needs secure-boot-key
-    # shellcheck disable=SC2016
-    prepare 'dnf install -y sbctl
-        cat > /usr/local/bin/sbctl <<"END"
-#!/usr/bin/bash
-case $1 in
-    status) echo "Setup Mode:	✗ Enabled" ;;
-    enroll-keys) echo "$*" >> /root/sbctl-enrolled ;;
-    *) exec /usr/bin/sbctl "$@" ;;
-esac
-END
-        chmod +x /usr/local/bin/sbctl'
+    fake_sbctl
     expect_plan "state secure-boot-key" to-do
     apply secure-boot-key
     # It would otherwise sign the kernel of Fedora too.
@@ -493,6 +484,179 @@ END
         'cd /etc/pki/akmods
         cmp <(openssl x509 -inform DER -in certs/public_key.der -noout -pubkey) <(openssl pkey -in private/private_key.priv -pubout)
         [[ $(stat -Lc "%a %G" private/private_key.priv) == "640 akmods" ]]'
+    expect_plan "state secure-boot-key" "done"
+
+    # Every key of sbctl has the same name.
+    enrol_another_key
+    expect_plan "state secure-boot-key" to-do
+    apply secure-boot-key
+    expect_plan "state secure-boot-key" "done"
+    # sbctl creates nothing as long as its directory is there.
+    inside "rm /var/lib/sbctl/keys/db/db.key" || fail "the private key cannot be removed"
+    expect_plan "state secure-boot-key" to-do
+    apply secure-boot-key
+    expect_plan "state secure-boot-key" "done"
+}
+
+# The real one, except for the firmware, which is in Setup Mode.
+fake_sbctl() {
+    # shellcheck disable=SC2016
+    prepare 'dnf install -y sbctl openssl
+        cat > /usr/local/bin/sbctl <<"END"
+#!/usr/bin/bash
+case $1 in
+    status) echo "Setup Mode:	✗ Enabled" ;;
+    enroll-keys)
+        echo "$*" >> /root/sbctl-enrolled; mkdir -p /var/lib/fake-firmware/db
+        openssl x509 -in /var/lib/sbctl/keys/db/db.pem -outform DER -out /var/lib/fake-firmware/db/key.der ;;
+    *) exec /usr/bin/sbctl "$@" ;;
+esac
+END
+        chmod +x /usr/local/bin/sbctl'
+}
+
+# In place of ours, as another installation of Linux would.
+enrol_another_key() {
+    inside 'openssl req -new -x509 -newkey rsa:2048 -nodes -subj "/CN=Database Key" -keyout /root/another.key \
+        -outform DER -out /var/lib/fake-firmware/db/key.der' || fail "another key cannot be enrolled"
+}
+
+# What the plan of an ordinary user says about the signature of the kernels and the entry
+# for Easy Anti-Cheat: real CachyOS and Fedora kernels, real signatures and real plugins
+# of kernel-install, but no start. This computer must have a TPM 2.0 and an IOMMU.
+# shellcheck disable=SC2016
+case_boot_states() {
+    local kernel key=secure-boot-key signing=kernel-cachyos-signing entry=eac-boot-entry
+    local entries=/boot/loader/entries public=/var/lib/pixodrome
+    start "$AMD"
+    install_pixodrome
+    show_firmware 0 1
+    # The repository of sbctl.
+    apply_needs secure-boot-key
+    fake_sbctl
+    prepare "useradd alice
+        printf '#!/usr/bin/bash\n' > /usr/sbin/setsebool; chmod +x /usr/sbin/setsebool
+        mkdir -p /etc/dracut.conf.d /etc/kernel
+        echo dracut_rescue_image=no > /etc/dracut.conf.d/99-no-rescue.conf
+        systemd-machine-id-setup; echo 'root=UUID=test ro' > /etc/kernel/cmdline
+        install -d -m 700 $entries
+        dnf install -y --setopt=install_weak_deps=False kernel-core"
+    expect "an ordinary user cannot list the boot entries" "refute runuser -u alice -- ls $entries"
+    asker=alice
+    expect_plan "state $entry" to-do
+    expect_plan "state $signing" to-do
+    apply $entry
+    expect "the entry is there" "grep -E '^linux.*fc$version' $entries/*-pixodrome-eac.conf"
+    expect_plan "state $entry" "done"
+
+    kernel="$(ask retained kernel-cachyos-lto kernel-cachyos-lts)" || fail "no plan"
+    apply "$kernel"
+    expect_plan "state $signing" to-do
+    apply $signing
+    expect_plan "state $signing" "done"
+    expect "the certificate is public, and the private key is not" \
+        "runuser -u alice -- cat $public/personal-key.pem | cmp - /var/lib/sbctl/keys/db/db.pem
+        refute grep -r PRIVATE $public
+        refute runuser -u alice -- cat /var/lib/sbctl/keys/db/db.key
+        refute runuser -u alice -- cat /etc/pki/akmods/private/pixodrome-db.priv"
+    expect "the kernel of Fedora is not signed again" \
+        "for k in /boot/vmlinuz-*; do [[ \$k == *cachyos* ]] || refute sbverify --cert $public/personal-key.pem \"\$k\"; done"
+
+    # A second kernel, as an update would leave it.
+    expect "a kernel comes without the personal signature" 'cp /lib/modules/*cachyos*/vmlinuz /boot/vmlinuz-9.9.9-cachyos.test
+        refute sbverify --cert /var/lib/pixodrome/personal-key.pem /boot/vmlinuz-9.9.9-cachyos.test'
+    expect_plan "state $signing" to-do
+    expect "another key signs it" 'cd /root
+        openssl req -new -x509 -newkey rsa:2048 -nodes -subj /CN=other -keyout other.key -out other.pem
+        sbsign --key other.key --cert other.pem --output /boot/vmlinuz-9.9.9-cachyos.test /boot/vmlinuz-9.9.9-cachyos.test'
+    expect_plan "state $signing" to-do
+    apply $signing
+    expect_plan "state $signing" "done"
+    inside 'rm /boot/vmlinuz-9.9.9-cachyos.test' || fail "the second kernel cannot be removed"
+    inside 'for k in /boot/vmlinuz-*cachyos*; do cp "/lib/modules/${k#/boot/vmlinuz-}/vmlinuz" "$k"; done' ||
+        fail "the signature cannot be removed"
+    expect_plan "state $signing" to-do
+    expect "DNF installs the kernel again" "dnf reinstall -y '${kernel}-core'"
+    expect_plan "state $signing" "done"
+
+    # What the first version of Pixodrome left: neither the certificate nor the witness.
+    inside "rm -r $public" || fail "the public files cannot be removed"
+    expect_plan "state $entry" to-do
+    expect_plan "state $signing" to-do
+    apply $entry
+    apply $signing
+    expect_plan "state $entry" "done"
+    expect_plan "state $signing" "done"
+
+    # A new key: what the old one signed is to sign again.
+    inside "rm -r /var/lib/sbctl" || fail "the keys cannot be removed"
+    expect_plan "state $signing" to-do
+    apply $signing
+    expect_plan "state $signing" "done"
+    # The same without a public copy, if the firmware has the key of another installation:
+    # a single failure, then the plan asks for the right key.
+    inside "rm $public/personal-key.pem" || fail "the certificate cannot be removed"
+    enrol_another_key
+    expect_plan "state $key" "done"
+    apply_in_vain $signing
+    expect_plan "state $key" to-do
+    apply $signing
+    expect_plan "state $key" "done"
+    expect_plan "state $signing" "done"
+
+    expect "DNF removes the last kernel of Fedora, and the entry goes with it" \
+        "dnf remove -y --setopt=protect_running_kernel=False kernel-core
+        refute compgen -G '$entries/*-pixodrome-eac.conf'"
+    expect_plan "state $entry" to-do
+    expect_plan "state $signing" "done"
+}
+
+# Flathub alone among the sources that Fedora suggests, on a new machine, then on one
+# where all of them were turned on.
+case_flathub() {
+    local flathub=third-party-repositories
+    local enabled="dnf -q repo list --enabled | awk 'NR > 1 { print \$1 }' | sort > /tmp/enabled"
+    local cut="$enabled; refute grep -E 'rpmfusion-nonfree-(nvidia-driver|steam)' /tmp/enabled"
+    local remote="flatpak remotes --system --columns=name,filter | grep -xP 'flathub\t-'"
+    start "$AMD"
+    prepare "dnf install -y --setopt=install_weak_deps=False flatpak fedora-flathub-remote"
+    expect "the repositories of RPM Fusion are absent" "refute eval 'dnf repo list --all | grep rpmfusion'"
+    expect_plan "state $flathub" to-do
+    apply $flathub
+    expect "Flathub is there, whole" "$remote"
+    expect_plan "state $flathub" "done"
+
+    # What Fedora leaves if its suggestions are declined: Flathub, but turned off.
+    prepare "flatpak remote-delete --system --force flathub
+        dnf install -y fedora-workstation-repositories
+        fedora-third-party disable
+        flatpak remotes --system --show-disabled --columns=name,options | grep -P 'flathub\t.*disabled'"
+    expect_plan "state $flathub" to-do
+    prepare "$enabled; cp /tmp/enabled /root/enabled"
+    apply $flathub
+    expect "Flathub is there, whole" "$remote"
+    expect "no repository is turned on nor off" "$enabled; cmp /tmp/enabled /root/enabled"
+    expect_plan "state $flathub" "done"
+
+    prepare "fedora-third-party enable; $enabled; grep -x google-chrome /tmp/enabled
+        [[ \$(grep -cE 'rpmfusion-nonfree-(nvidia-driver|steam)' /tmp/enabled) == 2 ]]
+        grep -v rpmfusion-nonfree- /tmp/enabled > /root/enabled"
+    expect "Flathub is already there" "$remote"
+    expect_plan "state $flathub" to-do
+    apply $flathub
+    expect "both repositories of RPM Fusion are off" "$cut"
+    expect "the others stay on" "cmp /tmp/enabled /root/enabled"
+    [[ $version != 44 ]] || expect "PyCharm too" "grep PyCharm /tmp/enabled"
+    expect_plan "state $flathub" "done"
+
+    prepare "dnf config-manager setopt rpmfusion-nonfree-steam.enabled=1"
+    expect_plan "state $flathub" to-do
+    apply $flathub
+    expect "both repositories of RPM Fusion are off" "$cut"
+    expect "a user without rights gets the same answer" \
+        "useradd someone; su someone -c 'dnf -q repo list --enabled' | grep google-chrome"
+    run_again $flathub
+    expect_plan "state $flathub" "done"
 }
 
 rpmfusion() { echo "dnf install -y https://mirrors.rpmfusion.org/$1/fedora/rpmfusion-$1-release-$version.noarch.rpm"; }
@@ -616,7 +780,7 @@ start() {
         --security-opt unmask=/sys/firmware --tmpfs /sys/firmware:rw,notmpcopyup \
         --tmpfs /sys/bus/pci/devices:rw,notmpcopyup "$base" sleep infinity > "$work/log"
     podman cp "$cli" "$container:/usr/local/bin/pixodrome-cli"
-    podman cp "$here/modifications.toml" "$container:/root/modifications.toml"
+    podman cp "$here/modifications.toml" "$container:/opt/modifications.toml"
     podman cp "$control" "$container:/usr/libexec/pixodrome/"
     podman cp "$here/packaging/pixodrome.actions" "$container:/etc/dnf/libdnf5-plugins/actions.d/"
     show_card "$1"
@@ -649,10 +813,12 @@ make_package() {
 # The files of system/, where the package will put them, and three fake tools. The
 # images are checked and downloaded by the real skopeo, but only once.
 install_pixodrome() {
+    local file
     podman exec "$container" mkdir -p /usr/libexec/pixodrome /usr/share/pixodrome /root/enrolled
     podman cp "$here/system/keys" "$container:/usr/share/pixodrome/keys"
-    podman cp "$here/system/pixodrome-nvidia-signed" "$container:/usr/libexec/pixodrome/"
-    podman cp "$here/system/pixodrome-mok" "$container:/usr/libexec/pixodrome/"
+    for file in pixodrome-{nvidia-signed,mok,personal-key} 96-pixodrome-sign.install 97-pixodrome-eac.install; do
+        podman cp "$here/system/$file" "$container:/usr/libexec/pixodrome/"
+    done
     # shellcheck disable=SC2016
     inside 'dnf install -y skopeo mokutil grubby
         # In place of the real tools: the checks only look there.
@@ -768,8 +934,8 @@ prepare() {
 
 # Asks the plan, through the command, for one fact.
 ask() {
-    podman exec --env XDG_CURRENT_DESKTOP=GNOME "$container" \
-        pixodrome-cli plan --json --catalogue /root/modifications.toml "${choices[@]}" > "$work/plan.json"
+    podman exec --user "$asker" --env XDG_CURRENT_DESKTOP=GNOME "$container" \
+        pixodrome-cli plan --json --catalogue /opt/modifications.toml "${choices[@]}" > "$work/plan.json"
     python3 -I - "$work/plan.json" "$@" <<'END'
 import json, sys
 plan = json.load(open(sys.argv[1]))
@@ -922,7 +1088,7 @@ clean() {
 
 # The cases of one version, in a subshell.
 try_version() {
-    version="$1" name=base pulled=() choices=() not_tried=()
+    version="$1" name=base pulled=() choices=() not_tried=() asker=root
     work="$(mktemp -d)" container="pixodrome-leftovers-$$-$version" base="localhost/pixodrome-leftovers-$$:$version"
     trap clean EXIT
     trap 'exit 130' INT TERM
@@ -940,7 +1106,7 @@ try_version() {
     fi
     make_base
     for name in "${cases[@]}"; do
-        choices=()
+        choices=() asker=root
         "case_$name"
         podman rm --force --time 0 "$container" > /dev/null
     done

@@ -36,6 +36,7 @@ impl Restarter for NoHelper {
 fn session(terminal: Option<Terminal>, input: &mut std::io::Empty) -> Session<'_> {
     Session {
         terminal,
+        errors_in_terminal: false,
         input,
         helper: &NoHelper,
         executor: &NoHelper,
@@ -125,6 +126,7 @@ fn gives_the_whole_plan() {
             "result": "plan",
             "fedora": 45,
             "desktop": "gnome",
+            "brand": null,
             "detections": {
                 "gpu-amd": "undetermined",
                 "gpu-intel": "undetermined",
@@ -138,6 +140,7 @@ fn gives_the_whole_plan() {
                 "uefi": "yes",
                 "secure-boot": "undetermined",
                 "setup-mode": "undetermined",
+                "personal-key": "undetermined",
                 "tpm2": "undetermined",
                 "iommu": "undetermined",
                 "btrfs": "undetermined",
@@ -981,6 +984,7 @@ fn never_gives_what_identifies_a_person_or_a_machine() {
                 "/etc/os-release",
                 "ID=fedora\nVERSION_ID=45\nPRETTY_NAME=\"alice-laptop SN-12345\"\n",
             )
+            .made_by("alice", "alice-laptop", 10, "SN-12345")
             .file("/proc/cpuinfo", "Serial : SN-12345\nflags : avx2\n")
             .file(
                 "/proc/self/mounts",
@@ -1276,10 +1280,127 @@ fn gives_the_steps_of_the_setup_mode() {
     let machine = machine().setup_mode(None);
     let plan = plan_json(&[], &machine).1;
     assert_eq!(plan["detections"]["setup-mode"], "yes");
-    let reminder = |key: Value| json!([{ "code": "turn-secure-boot-back-on", "key": key }]);
-    assert_eq!(plan["warnings"], reminder(json!("secure-boot-key")));
+    let check = |key: &str| json!([{ "code": "check-secure-boot-after-restart", "key": key }]);
+    assert_eq!(plan["warnings"], check("secure-boot-key"));
     let key = entry(&plan, "retained", "secure-boot-key");
     assert_eq!(key["to_run"], json!(true));
     let plan = plan_json(&["--refuse", "kernel-cachyos-lto"], &machine).1;
-    assert_eq!(plan["warnings"], reminder(Value::Null));
+    let reminder = json!([{ "code": "turn-secure-boot-back-on", "key": null }]);
+    assert_eq!(plan["warnings"], reminder);
+}
+
+#[test]
+fn tells_that_secure_boot_is_still_off() {
+    let catalogue = include_str!("../../../modifications.toml");
+    let (_, check) = catalogue.split_once("id = \"secure-boot-key\"").unwrap();
+    let (_, check) = check.split_once("check = '''\n").unwrap();
+    let (check, _) = check.split_once("'''").unwrap();
+    let machine = machine_for_the_cachyos_kernel()
+        .secure_boot(false, None)
+        .personal_key()
+        .command(check.trim(), 0, "")
+        .command("rpm -q kernel-cachyos-lto", 0, "");
+    let still_off = json!({ "code": "secure-boot-still-off", "key": "secure-boot-key" });
+    let (exit, plan) = plan_json(&[], &machine);
+    assert_eq!(exit, Exit::Success);
+    assert_eq!(plan["detections"]["personal-key"], "yes");
+    assert_eq!(plan["warnings"], json!([still_off]));
+
+    let refused = &["--refuse", "kernel-cachyos-signing"];
+    let not_ready = json!({
+        "code": "not-ready-for-secure-boot",
+        "modifications": [{ "id": "kernel-cachyos-signing", "reason": "to-do" }],
+        "at_next_start": false,
+    });
+    let plan = plan_json(refused, &machine).1;
+    assert_eq!(plan["warnings"], json!([not_ready, still_off]));
+}
+
+#[test]
+fn an_expected_restart_is_a_warning_with_its_details() {
+    let with_file = |text: &str| {
+        let machine = FakeMachine::fedora("45", "GNOME")
+            .file(INSTALLED, CATALOGUE)
+            .file("/run/pixodrome-restart.json", text)
+            .command("check key", 0, "")
+            .command("check phone", 1, "");
+        let (exit, plan) = plan_json(&[], &machine);
+        assert_eq!(exit, Exit::Success);
+        let warnings = plan["warnings"].as_array().unwrap();
+        let mut warnings = warnings.iter();
+        warnings.find(|w| w["code"] == "restart-expected").cloned()
+    };
+    let recorded = r#"{"modifications":["kernel","driver"],"unfinished":["signature"],
+        "mok_screen":{"requests":["enroll","delete"],"code_is_certain":true}}"#;
+    assert_eq!(
+        with_file(recorded),
+        Some(json!({
+            "code": "restart-expected",
+            "modifications": ["kernel", "driver"],
+            "unfinished": ["signature"],
+            "mok_screen": { "requests": ["enroll", "delete"], "code_is_certain": true },
+        }))
+    );
+    assert_eq!(
+        with_file(r#"{"modifications":["kernel"]}"#),
+        Some(json!({
+            "code": "restart-expected",
+            "modifications": ["kernel"],
+            "unfinished": [],
+            "mok_screen": null,
+        }))
+    );
+    // Nothing waits, or nothing can tell.
+    for nothing in [
+        r#"{"modifications":[],"unfinished":["signature"]}"#,
+        "",
+        "{",
+    ] {
+        assert_eq!(with_file(nothing), None);
+    }
+}
+
+#[test]
+fn gives_the_risk_of_the_setup_mode_on_a_dell() {
+    let machine = machine_for_the_cachyos_kernel()
+        .secure_boot(true, None)
+        .made_by("Dell Inc.", "Dell Inc.", 3, "");
+    let plan = plan_json(&[], &machine).1;
+    assert_eq!(plan["brand"], Value::Null);
+    let warnings = plan["warnings"].as_array().unwrap();
+    assert_eq!(warnings.len(), 1);
+    assert_eq!(warnings[0]["code"], "risky-setup-mode-avoided");
+    assert_eq!(warnings[0]["key"], "secure-boot-key");
+    assert_eq!(warnings[0]["dependents"][0], "kernel-cachyos-lto");
+    let mut excluded = plan["excluded"].as_array().unwrap().iter();
+    let kernel = excluded.find(|e| e["id"] == "kernel-cachyos-lto").unwrap();
+    let reason = json!({ "code": "risky-setup-mode", "key": "secure-boot-key" });
+    assert_eq!(kernel["reason"], reason);
+    assert_eq!(kernel["other_reasons"], json!([]));
+
+    let plan = plan_json(&["--add", "secure-boot-key"], &machine).1;
+    assert_eq!(plan["warnings"][0], reason);
+    assert_eq!(plan["warnings"][1]["code"], "setup-mode-needed");
+}
+
+#[test]
+fn gives_the_brand_as_a_code() {
+    const ASUS: &str = "ASUSTeK COMPUTER INC.";
+    const MSI: &str = "Micro-Star International Co., Ltd.";
+    const GIGABYTE: &str = "Gigabyte Technology Co., Ltd.";
+    for (vendor, chassis, version, code) in [
+        (ASUS, 3, "", json!("asus-desktop")),
+        (ASUS, 10, "", json!("asus-laptop")),
+        (MSI, 3, "", json!("msi-desktop")),
+        (GIGABYTE, 3, "", json!("gigabyte-desktop")),
+        ("LENOVO", 10, "ThinkPad T14 Gen 5", json!("thinkpad")),
+        ("Framework", 10, "", json!("framework-laptop")),
+        ("ASRock", 3, "", Value::Null),
+    ] {
+        let machine = FakeMachine::fedora("45", "GNOME")
+            .file(INSTALLED, CATALOGUE)
+            .other_commands(1)
+            .made_by(vendor, vendor, chassis, version);
+        assert_eq!(plan_json(&[], &machine).1["brand"], code, "{vendor}");
+    }
 }

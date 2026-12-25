@@ -5,13 +5,14 @@ use std::io;
 use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 
-use pixodrome_engine::{CommandOutput, Machine};
+use pixodrome_engine::{CommandOutput, EXPECTED_RESTART, Machine};
 
 /// A simulated machine. Any access that the test did not describe panics, so a
 /// forgotten one is noticed at once.
 #[derive(Default)]
 pub struct FakeMachine {
-    files: HashMap<String, Result<Vec<u8>, io::ErrorKind>>,
+    /// Behind a lock: an application writes one.
+    files: Mutex<HashMap<String, Result<Vec<u8>, io::ErrorKind>>>,
     directories: HashMap<String, Result<Vec<String>, io::ErrorKind>>,
     environment: HashMap<String, Option<String>>,
     /// Behind a lock: applying a modification changes their answers.
@@ -31,6 +32,7 @@ impl FakeMachine {
                 &format!("NAME=\"Fedora Linux\"\nID=fedora\nVERSION_ID={version}\n"),
             )
             .unreadable("/run/ostree-booted", io::ErrorKind::NotFound)
+            .unreadable(EXPECTED_RESTART, io::ErrorKind::NotFound)
             .env("XDG_CURRENT_DESKTOP", Some(desktop))
             .dir("/sys/firmware/efi", &["efivars"])
             .unreadable_dir("/sys/firmware/efi/efivars", io::ErrorKind::PermissionDenied)
@@ -43,8 +45,34 @@ impl FakeMachine {
             .unreadable_dir("/sys/class/tpm", io::ErrorKind::PermissionDenied)
             .unreadable_dir("/sys/class/iommu", io::ErrorKind::PermissionDenied)
             .unreadable_dir("/sys/firmware/acpi/tables", io::ErrorKind::PermissionDenied)
+            // A test about the brand describes the computer with `made_by`.
+            .without_brand()
             // A test about graphics cards describes them with `pci`.
             .unreadable_dir("/sys/bus/pci/devices", io::ErrorKind::PermissionDenied)
+    }
+
+    fn without_brand(self) -> Self {
+        [
+            "sys_vendor",
+            "board_vendor",
+            "chassis_type",
+            "product_version",
+        ]
+        .iter()
+        .fold(self, |machine, name| {
+            let path = format!("/sys/class/dmi/id/{name}");
+            machine.unreadable(&path, io::ErrorKind::PermissionDenied)
+        })
+    }
+
+    /// Who made the computer and its motherboard, the type of its case as SMBIOS
+    /// numbers it (3 is a desktop, 10 a notebook), and its version.
+    pub fn made_by(self, system: &str, board: &str, chassis: u32, version: &str) -> Self {
+        let file = |name| format!("/sys/class/dmi/id/{name}");
+        self.file(&file("sys_vendor"), &format!("{system}\n"))
+            .file(&file("board_vendor"), &format!("{board}\n"))
+            .file(&file("chassis_type"), &format!("{chassis}\n"))
+            .file(&file("product_version"), &format!("{version}\n"))
     }
 
     /// The PCI devices: vendor, device and class, as the kernel writes them.
@@ -96,18 +124,39 @@ impl FakeMachine {
         )
     }
 
+    /// The firmware has the personal key of this installation, after `secure_boot` or `setup_mode`.
+    pub fn personal_key(mut self) -> Self {
+        const EFIVARS: &str = "/sys/firmware/efi/efivars";
+        const DB: &str = "db-d719b2cb-3d3a-4596-a3bc-dad00e67656f";
+        let names = self.directories.get_mut(EFIVARS).unwrap();
+        names.as_mut().unwrap().push(DB.into());
+        self.bytes(
+            &format!("{EFIVARS}/{DB}"),
+            b"\x27\0\0\0...Microsoft...Database Key...",
+        )
+        .dir("/var/lib/sbctl/keys/db", &["db.key", "db.pem"])
+        // "Database Key"
+        .file("/var/lib/pixodrome/personal-key.pem", "RGF0YWJhc2UgS2V5\n")
+    }
+
     pub fn file(self, path: &str, content: &str) -> Self {
         self.bytes(path, content.as_bytes())
     }
 
-    pub fn bytes(mut self, path: &str, content: &[u8]) -> Self {
-        self.files.insert(path.into(), Ok(content.into()));
+    pub fn bytes(self, path: &str, content: &[u8]) -> Self {
+        self.change_file(path, Ok(content));
         self
     }
 
-    pub fn unreadable(mut self, path: &str, error: io::ErrorKind) -> Self {
-        self.files.insert(path.into(), Err(error));
+    pub fn unreadable(self, path: &str, error: io::ErrorKind) -> Self {
+        self.change_file(path, Err(error));
         self
+    }
+
+    /// The same, on a machine already in use.
+    pub fn change_file(&self, path: &str, content: Result<&[u8], io::ErrorKind>) {
+        let content = content.map(<[u8]>::to_vec);
+        self.files.lock().unwrap().insert(path.into(), content);
     }
 
     pub fn dir(mut self, path: &str, names: &[&str]) -> Self {
@@ -207,7 +256,7 @@ impl Machine for FakeMachine {
     }
 
     fn read_bytes(&self, path: &str) -> io::Result<Vec<u8>> {
-        match self.files.get(path) {
+        match self.files.lock().unwrap().get(path) {
             Some(Ok(content)) => Ok(content.clone()),
             Some(Err(kind)) => Err((*kind).into()),
             None => panic!("unexpected access to the file {path}"),

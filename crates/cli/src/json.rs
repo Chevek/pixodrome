@@ -10,9 +10,9 @@ use crate::Failure;
 
 use pixodrome_engine::{
     ActionKind, Analysis, Answer, CatalogueError, ChoiceError, Detection, Excluded, ExcludedReason,
-    LeftInPlaceReason, Leftover, LeftoverOutcome, Modification, Place, Plan, PlannedLeftover,
-    Refusal, Retained, RetainedReason, Rule, SUPPORTED_FEDORA, State, UndeterminedReason,
-    Violation, Warning,
+    ExpectedRestart, LeftInPlaceReason, Leftover, LeftoverOutcome, Modification, Place, Plan,
+    PlannedLeftover, Refusal, Retained, RetainedReason, Rule, SUPPORTED_FEDORA, State,
+    UndeterminedReason, Violation, Warning,
 };
 use serde_json::{Map, Value, json};
 
@@ -64,6 +64,7 @@ pub fn write_plan(output: &mut dyn Write, analysis: &Analysis, plan: &Plan) -> i
         "result": "plan",
         "fedora": analysis.fedora,
         "desktop": analysis.desktop,
+        "brand": analysis.brand(),
         "detections": detections,
         "warnings": Vec::from_iter(warnings.iter().map(warning)),
         "retained": Vec::from_iter(retained.iter().map(self::retained)),
@@ -296,6 +297,7 @@ fn modification(modification: &Modification, reason: Value, state: Value, to_run
         check_needs_root: _,
         check_reports_updates: _,
         check_pending: _,
+        check_signer: _,
         mok_request: _,
         check_extensions_off: _,
     } = modification;
@@ -422,12 +424,40 @@ fn left_in_place_reason(reason: &LeftInPlaceReason, check: &str) -> Value {
 
 fn warning(warning: &Warning) -> Value {
     match warning {
+        Warning::RestartExpected(ExpectedRestart {
+            modifications,
+            unfinished,
+            mok_screen,
+        }) => json!({
+            "code": "restart-expected",
+            "modifications": modifications,
+            "unfinished": unfinished,
+            "mok_screen": mok_screen,
+        }),
         Warning::SetupModeNeeded { key, dependents } => {
             json!({ "code": "setup-mode-needed", "key": key, "dependents": dependents })
         }
+        Warning::RiskySetupModeAvoided { key, dependents } => {
+            json!({ "code": "risky-setup-mode-avoided", "key": key, "dependents": dependents })
+        }
+        Warning::RiskySetupMode { key } => json!({ "code": "risky-setup-mode", "key": key }),
         Warning::TurnSecureBootBackOn { key } => {
             json!({ "code": "turn-secure-boot-back-on", "key": key })
         }
+        Warning::CheckSecureBootAfterRestart { key } => {
+            json!({ "code": "check-secure-boot-after-restart", "key": key })
+        }
+        Warning::SecureBootStillOff { key } => {
+            json!({ "code": "secure-boot-still-off", "key": key })
+        }
+        Warning::NotReadyForSecureBoot {
+            modifications,
+            at_next_start,
+        } => json!({
+            "code": "not-ready-for-secure-boot",
+            "modifications": modifications,
+            "at_next_start": at_next_start,
+        }),
         Warning::NvidiaTooOld => json!({ "code": "nvidia-too-old" }),
         Warning::NvidiaTwoSeries => json!({ "code": "nvidia-two-series" }),
         Warning::NvidiaFreeDriver => json!({ "code": "nvidia-free-driver" }),
@@ -507,6 +537,9 @@ fn excluded_reason(reason: &ExcludedReason) -> Value {
         ExcludedReason::NotRequired => json!({ "code": "not-required" }),
         ExcludedReason::AwaitingSetupMode { key } => {
             json!({ "code": "awaiting-setup-mode", "key": key })
+        }
+        ExcludedReason::RiskySetupMode { key } => {
+            json!({ "code": "risky-setup-mode", "key": key })
         }
         ExcludedReason::Refused => json!({ "code": "refused" }),
         ExcludedReason::OtherChoice { retained } => {

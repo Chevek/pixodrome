@@ -18,6 +18,8 @@ Quand le pilote de Terra est déjà appliqué, avec Secure Boot actif et une cl�
 
 En Setup Mode, Secure Boot est inactif mais doit être réactivé. « Performance » reste donc présélectionné, comme sans Secure Boot, mais avec la clé personnelle, enrôlable aussitôt, même si une clé MOK inconnue est là (décision du mainteneur, 25/12/2026). Les noyaux CachyOS restent écartés avec une carte NVIDIA. Hors Setup Mode, les choix ne changent pas : si « Performance » attend la clé personnelle, le plan le met de côté avec elle, sans passer à la clé MOK, à l'autre pilote ni à l'entrée EAC. Rien n'est remplacé en attendant.
 
+Exception : sur un ordinateur Dell ou Alienware, la clé personnelle est écartée, car effacer les clés du firmware peut l'empêcher de démarrer. Si l'utilisateur ajoute « Performance » sans la demander, c'est la clé MOK qui signe le pilote : elle n'efface aucune clé (voir `documentations/secure-boot-eac.md`).
+
 Avec deux cartes de séries différentes (actuelle et 580), un seul pilote est possible : le plan avertit que l'autre carte n'en reçoit pas.
 
 ## Considered Options
