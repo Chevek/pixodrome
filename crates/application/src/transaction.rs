@@ -1,5 +1,6 @@
 //! A DNF transaction, and which packages it may remove (docs/adr/0007).
 
+use std::cmp::Ordering;
 use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
@@ -86,6 +87,13 @@ pub enum Action {
     ReasonChange,
 }
 
+impl Action {
+    fn brings_a_package(self) -> bool {
+        use Action::{Downgrade, Install, Reinstall, Upgrade};
+        matches!(self, Install | Upgrade | Downgrade | Reinstall)
+    }
+}
+
 /// A package of a transaction, as the plugin gives it.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -108,16 +116,19 @@ impl PlannedPackage {
     }
 
     fn is_coming(&self) -> bool {
-        use Action::{Downgrade, Install, Reinstall, Upgrade};
-        matches!(self.action, Install | Upgrade | Downgrade | Reinstall)
+        self.action.brings_a_package()
     }
 
     /// Whether this one, which leaves, is another version of that one.
     fn is_other_version_of(&self, coming: &Self) -> bool {
-        let same_arch =
-            self.arch == coming.arch || self.arch == "noarch" || coming.arch == "noarch";
-        self.name == coming.name && same_arch
+        is_other_version((&self.name, &self.arch), (&coming.name, &coming.arch))
     }
+}
+
+/// Whether these names and architectures are those of one package, that may have
+/// become `noarch` or no longer be.
+fn is_other_version(one: (&str, &str), other: (&str, &str)) -> bool {
+    one.0 == other.0 && (one.1 == other.1 || one.1 == "noarch" || other.1 == "noarch")
 }
 
 /// An installed package of which DNF keeps several versions, as the kernel.
@@ -129,9 +140,20 @@ pub struct InstallOnly {
     pub full_nevra: String,
 }
 
+impl InstallOnly {
+    fn evr(&self) -> Option<&str> {
+        let evr = self.full_nevra.strip_prefix(&self.name)?;
+        evr.strip_prefix('-')?
+            .strip_suffix(&self.arch)?
+            .strip_suffix('.')
+    }
+}
+
 /// The kernels of the machine, for the exception about the old ones.
 pub struct Kernels<'a> {
     pub installed: &'a [InstallOnly],
+    /// As `uname -r` gives it.
+    pub running: &'a str,
     /// How many versions DNF keeps, 0 for all.
     pub limit: usize,
     /// What an installed package requires, one line each.
@@ -153,6 +175,30 @@ pub struct Change {
     pub action: Action,
     /// With the epoch.
     pub nevra: String,
+}
+
+impl Change {
+    /// Its name and its architecture. Neither the version nor the release has a `-`.
+    fn package(&self) -> Option<(&str, &str)> {
+        let (rest, arch) = self.nevra.rsplit_once('.')?;
+        Some((rest.rsplitn(3, '-').nth(2)?, arch))
+    }
+}
+
+/// Whether a transaction done removed a package, or replaced it by one of another
+/// name.
+pub fn removes_a_package(changes: &BTreeSet<Change>) -> bool {
+    changes.iter().any(|change| match change.action {
+        Action::Remove => true,
+        Action::Replaced => !changes.iter().any(|other| {
+            other.action.brings_a_package()
+                && change
+                    .package()
+                    .zip(other.package())
+                    .is_some_and(|(old, new)| is_other_version(old, new))
+        }),
+        _ => false,
+    })
 }
 
 impl Record {
@@ -251,8 +297,8 @@ fn replaced_version(update: &PlannedPackage, packages: &[PlannedPackage]) -> Opt
 }
 
 /// DNF does not say why it removes a kernel. It is an old one if a newer version
-/// comes in its place, and if as many stay as DNF keeps: any other removal of a
-/// kernel must be declared.
+/// comes in its place, and if as many stay as DNF keeps. Never the newest one
+/// installed, nor the running one: any other removal of a kernel must be declared.
 fn is_old_kernel(package: &PlannedPackage, all: &[PlannedPackage], kernels: &Kernels) -> bool {
     let is_install_only = |installed: &InstallOnly| installed.full_nevra == package.full_nevra;
     if package.action != Action::Remove
@@ -262,6 +308,16 @@ fn is_old_kernel(package: &PlannedPackage, all: &[PlannedPackage], kernels: &Ker
         return false;
     }
     let same = |name: &str, arch: &str| name == package.name && arch == package.arch;
+    let (_, version) = split_epoch(&package.evr);
+    let is_running = kernels.running == format!("{version}.{}", package.arch);
+    let is_newer = |k: &InstallOnly| {
+        same(&k.name, &k.arch)
+            && k.evr()
+                .is_some_and(|evr| compare_evr(evr, &package.evr).is_gt())
+    };
+    if is_running || !kernels.installed.iter().any(is_newer) {
+        return false;
+    }
     let count = |matches: fn(&PlannedPackage) -> bool| {
         let same = all.iter().filter(|other| same(&other.name, &other.arch));
         same.filter(|other| matches(other)).count()
@@ -290,8 +346,68 @@ fn leaves_with(
     }
     let requires = (kernels.requires)(&package.full_nevra);
     old_kernels.iter().any(|kernel| {
-        let version = kernel.evr.rsplit(':').next().unwrap_or(&kernel.evr);
+        let (_, version) = split_epoch(&kernel.evr);
         let needed = format!("kernel-uname-r = {version}.{}", kernel.arch);
         requires.contains(&needed)
     })
+}
+
+/// Without an epoch, it is 0.
+fn split_epoch(evr: &str) -> (&str, &str) {
+    evr.split_once(':').unwrap_or(("0", evr))
+}
+
+/// Which one is newer, as RPM orders them.
+fn compare_evr(one: &str, other: &str) -> Ordering {
+    let ((epoch, one), (other_epoch, other)) = (split_epoch(one), split_epoch(other));
+    let (version, release) = one.split_once('-').unwrap_or((one, ""));
+    let (other_version, other_release) = other.split_once('-').unwrap_or((other, ""));
+    compare_versions(epoch, other_epoch)
+        .then_with(|| compare_versions(version, other_version))
+        .then_with(|| compare_versions(release, other_release))
+}
+
+/// The algorithm of `rpmvercmp`: number by number and word by word. `~` comes
+/// before the end, `^` after it but before anything else.
+fn compare_versions(mut one: &str, mut other: &str) -> Ordering {
+    let ignored = |c: char| !c.is_ascii_alphanumeric() && c != '~' && c != '^';
+    loop {
+        one = one.trim_start_matches(ignored);
+        other = other.trim_start_matches(ignored);
+        let (first, second) = (part(one), part(other));
+        let order = rank(first).cmp(&rank(second)).then_with(|| {
+            let is_number = first.starts_with(|c: char| c.is_ascii_digit());
+            if !is_number {
+                return first.cmp(second);
+            }
+            let [first, second] = [first, second].map(|part| part.trim_start_matches('0'));
+            first.len().cmp(&second.len()).then(first.cmp(second))
+        });
+        if order.is_ne() || first.is_empty() {
+            return order;
+        }
+        one = &one[first.len()..];
+        other = &other[second.len()..];
+    }
+}
+
+/// The first number, word or sign of a version.
+fn part(version: &str) -> &str {
+    let length = |same: fn(&char) -> bool| version.chars().take_while(same).count();
+    let end = match version.chars().next() {
+        Some('~' | '^') => 1,
+        Some(c) if c.is_ascii_digit() => length(char::is_ascii_digit),
+        _ => length(char::is_ascii_alphabetic),
+    };
+    &version[..end]
+}
+
+fn rank(part: &str) -> u8 {
+    match part.chars().next() {
+        Some('~') => 0,
+        None => 1,
+        Some('^') => 2,
+        Some(c) if c.is_ascii_alphabetic() => 3,
+        Some(_) => 4,
+    }
 }
