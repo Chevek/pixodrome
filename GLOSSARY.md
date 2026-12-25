@@ -41,8 +41,8 @@ Se dit d'une modification écartée pour une seule raison : elle est la clé per
 _Avoid_: reportée, bloquée, en échec
 
 **Setup Mode**:
-État du firmware qui accepte de nouvelles clés Secure Boot, nécessaire pour enrôler la clé personnelle. Secure Boot est alors inactif, à réactiver ensuite.
-_Avoid_: mode configuration, mode installation
+État du firmware qui accepte de nouvelles clés Secure Boot, nécessaire pour enrôler la clé personnelle. On l'obtient en effaçant la clé PK, souvent dans un menu « Custom Mode », qui n'est pas cet état. Secure Boot est alors inactif ; enrôler la clé personnelle met fin au Setup Mode.
+_Avoid_: mode configuration, mode installation, Custom Mode
 
 **Présélectionnée**:
 Se dit d'une modification optionnelle retenue sans que l'utilisateur l'ait demandée : cochée au départ, ou première possible de son groupe de choix exclusifs. Elle s'efface devant un choix explicite incompatible.
