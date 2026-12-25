@@ -24,7 +24,7 @@ Une ligne de commande mal écrite reste en texte sur la sortie d'erreur, avec le
 - `excluded` : modifications écartées, dans l'ordre du catalogue. Une modification `on_demand` dont rien n'a besoin n'apparaît pas.
 - `leftovers` : restes trouvés sur la machine, ou dont la présence est indéterminée, dans l'ordre du catalogue. Un reste absent n'y figure pas ; la liste est vide sur une machine neuve.
 
-Une modification reprend les champs du catalogue (`id`, `mode`, `title`, `windows`, `notice`, `guided`, `requires`, `commands` en root, `user_commands` dans la session…), avec en plus :
+Une modification reprend les champs du catalogue (`id`, `mode`, `title`, `windows`, `notice`, `guided`, `requires`, `summary` : une phrase en anglais qui dit ce que font toutes ses commandes, `commands` en root, `user_commands` dans la session…), avec en plus :
 
 - `reason` : pourquoi elle est retenue ou écartée ; pour une modification écartée, la raison principale ;
 - `other_reasons`, écartée seulement : toutes les autres raisons, avec les mêmes codes. Liste souvent vide. À montrer aussi : corriger la première ne suffirait pas ;
@@ -35,6 +35,7 @@ Une modification reprend les champs du catalogue (`id`, `mode`, `title`, `window
 Un reste reprend `id`, `title` et `explanation` du catalogue, sans dire d'où il vient, avec en plus :
 
 - `outcome` : ce qu'il devient. Avec une modification dans `by`, `replaced` ne vaut que si elle est retenue et à exécuter. `replaced-if-present` et `uncertain` ne disent pas que le reste demeure : à montrer comme tels ;
+- `summary` : une phrase en anglais qui dit ce que font ses propres commandes, ou `null` s'il n'en a pas ;
 - `commands` : ses propres commandes, à exécuter en root, ou `null` s'il n'en a pas ;
 - `to_run` : si ces commandes seraient exécutées, après celles des modifications retenues. L'utilisateur les refuse par l'`id` du reste, comme une modification. Celles qui retirent un reste échouent d'elles-mêmes, sans rien changer, si un autre paquet en a besoin ;
 - `reason` : pourquoi. Pour un reste indéterminé, `code` vaut `undetermined` : ses propres commandes ne sont jamais exécutées, mais celles d'une modification retenue le remplacent s'il est là. `reason.reason` dit pourquoi sa vérification n'a pas répondu, avec les codes de `state.reason`.

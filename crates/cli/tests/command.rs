@@ -6,16 +6,25 @@ mod fake_machine;
 use std::io::ErrorKind;
 
 use fake_machine::{FakeMachine, unknown_mok};
-use pixodrome_cli::{Exit, run};
+use pixodrome_cli::{Exit, Terminal, run};
 
 const INSTALLED: &str = "/usr/share/pixodrome/modifications.toml";
 const REAL_CATALOGUE: &str = include_str!("../../../modifications.toml");
 
 /// The exit code, the standard output and the error output.
 fn command(arguments: &[&str], machine: &FakeMachine) -> (Exit, String, String) {
+    command_in(None, arguments, machine)
+}
+
+/// The same in a terminal, if there is one.
+fn command_in(
+    terminal: Option<Terminal>,
+    arguments: &[&str],
+    machine: &FakeMachine,
+) -> (Exit, String, String) {
     let arguments: Vec<_> = arguments.iter().map(|a| a.to_string()).collect();
     let (mut output, mut errors) = (Vec::new(), Vec::new());
-    let exit = run(&arguments, machine, &mut output, &mut errors).unwrap();
+    let exit = run(&arguments, machine, terminal, &mut output, &mut errors).unwrap();
     let text = |bytes| String::from_utf8(bytes).unwrap();
     (exit, text(output), text(errors))
 }
@@ -33,6 +42,7 @@ guided = true
 title = "Personal Key"
 notice = "Have your recovery keys at hand."
 windows = "Driver signature enforcement"
+summary = ""
 commands = '''
 dnf install -y sbctl
 sbctl create-keys
@@ -45,6 +55,7 @@ desktops = ["gnome"]
 requires = ["key"]
 title = "Phone Integration"
 windows = "Phone Link"
+summary = "Links your phone to the desktop."
 commands = '''
 dnf install -y gsconnect
 '''
@@ -61,6 +72,7 @@ requires_if_secure_boot = ["key"]
 title = "Snapshots"
 notice = "Needs free space."
 windows = "System Restore"
+summary = ""
 commands = '''
 dnf install -y btrfs-assistant
 '''
@@ -161,24 +173,269 @@ fn separates_the_commands_of_root_from_those_of_the_session() {
         output.contains(
             "\
    After: key
-   Commands run as root:
+   What the commands do: Links your phone to the desktop.
+   As administrator:
        dnf install -y gsconnect
-   Commands run in your session:
+   In your session:
        gnome-extensions enable gsconnect
 "
         ),
         "{output}"
     );
-    assert!(output.contains(
-        "   Commands run as root:\n       dnf install -y sbctl\n       sbctl create-keys\n"
-    ));
+    assert!(
+        output.contains(
+            "   As administrator:\n       dnf install -y sbctl\n       sbctl create-keys\n"
+        )
+    );
+}
+
+/// A plan of one modification with these commands, in a terminal.
+fn commands_in_terminal(commands: &str, columns: usize, no_color: Option<&str>) -> String {
+    let catalogue = format!(
+        "format = 1\n[[modification]]\nid = \"some\"\nmode = \"auto\"\ntitle = \"\"\nwindows = \"\"\n\
+         summary = \"Does several things, one after the other.\"\ncommands = {QUOTES}\n{commands}\n{QUOTES}\n"
+    );
+    let machine = FakeMachine::fedora("45", "GNOME")
+        .file(INSTALLED, &catalogue)
+        .env("NO_COLOR", no_color);
+    let terminal = Some(Terminal { columns });
+    let output = command_in(terminal, &["plan", "--commands"], &machine).1;
+    let (_, view) = output.split_once("   What the commands do: ").unwrap();
+    let (view, _) = view.split_once("\n\nWould not be applied").unwrap();
+    view.to_owned()
+}
+
+const QUOTES: &str = "'''";
+
+/// The text without the codes that style it, which all end with `m`.
+fn unstyled(text: &str) -> String {
+    let mut parts = text.split("\u{1b}[");
+    let first = parts.next().unwrap().to_owned();
+    parts.fold(first, |text, part| text + part.split_once('m').unwrap().1)
+}
+
+#[test]
+fn styles_the_commands_in_a_terminal() {
+    let command = |text: &str| format!("\u{1b}[1m{text}\u{1b}[0m");
+    let comment = |text: &str| format!("\u{1b}[3m{text}\u{1b}[0m");
+    let option = |text: &str| format!("\u{1b}[38;5;32m{text}\u{1b}[0m");
+    let string = |text: &str| format!("\u{1b}[38;5;166m{text}\u{1b}[0m");
+    for (source, expected) in [
+        (
+            "dnf install -y 'google-roboto*' # Fonts",
+            format!(
+                "{} install {} {} {}",
+                command("dnf"),
+                option("-y"),
+                string("'google-roboto*'"),
+                comment("# Fonts")
+            ),
+        ),
+        (
+            "if ! rpm -q lact; then lact=1 dnf swap a#b lact; fi",
+            format!(
+                "if ! {} {} lact; then lact=1 {} swap a#b lact; fi",
+                command("rpm"),
+                option("-q"),
+                command("dnf")
+            ),
+        ),
+        (
+            "old=\"$(rpm -qa 'nvidia*') #\" && [[ -n $old || a ]] 2>&1 | grep x",
+            format!(
+                "old={}$({} {} {}){} && [[ {} $old || a ]] 2>&1 | {} x",
+                string("\""),
+                command("rpm"),
+                option("-qa"),
+                string("'nvidia*'"),
+                string(" #\""),
+                option("-n"),
+                command("grep")
+            ),
+        ),
+        (
+            "case $a in one | two) true ;; *) exit 1 ;; esac; ls",
+            format!(
+                "case $a in one | two) {} ;; *) {} 1 ;; esac; {}",
+                command("true"),
+                command("exit"),
+                command("ls")
+            ),
+        ),
+        (
+            "read a < <(ls)\nlocal b=() c\n{ ls; } 3>&1",
+            format!(
+                "{} a < <({})\n       {} b=() c\n       {{ {}; }} 3>&1",
+                command("read"),
+                command("ls"),
+                command("local"),
+                command("ls")
+            ),
+        ),
+        (
+            "cat > file <<'EOF'\n# dnf install\nEOF\nls",
+            format!(
+                "{} > file <<{}\n       {}\n       EOF\n       {}",
+                command("cat"),
+                string("'EOF'"),
+                string("# dnf install"),
+                command("ls")
+            ),
+        ),
+    ] {
+        let view = commands_in_terminal(source, 200, None);
+        let (_, commands) = view.split_once("As administrator:\n       ").unwrap();
+        assert_eq!(commands, expected);
+    }
+}
+
+#[test]
+fn styles_nothing_with_no_color_nor_outside_a_terminal() {
+    let source = "dnf install -y 'google-roboto*' # Fonts";
+    let plain = commands_in_terminal(source, 200, Some("1"));
+    assert!(!plain.contains('\u{1b}'), "{plain}");
+    // An empty value does not count: https://no-color.org
+    let styled = commands_in_terminal(source, 200, Some(""));
+    assert!(styled.contains('\u{1b}'));
+    assert_eq!(unstyled(&styled), plain);
+
+    let machine = FakeMachine::fedora("45", "GNOME").file(INSTALLED, SMALL_CATALOGUE);
+    let (_, output, _) = command(&["plan", "--commands"], &machine);
+    assert!(!output.contains('\u{1b}'), "{output}");
+}
+
+#[test]
+fn cuts_long_lines_at_the_width_of_the_terminal() {
+    let source = "dnf install -y first-font second-font third-font\nif true; then\n    \
+                  echo https://example.org/a/very/long/address\nfi";
+    let expected = "\
+Does several
+           things, one after the other.
+   As administrator:
+       dnf install -y first-font
+               second-font third-font
+       if true; then
+           echo
+                   https://example.org/a
+                   /very/long/address
+       fi";
+    assert_eq!(commands_in_terminal(source, 40, Some("1")), expected);
+    // The codes take no place.
+    assert_eq!(unstyled(&commands_in_terminal(source, 40, None)), expected);
+}
+
+const SCRIPT: &str = "\
+#!/usr/bin/bash
+# Installs a signed driver, from an image that is also signed.
+
+dnf install -y driver
+";
+
+#[test]
+fn names_the_scripts_that_the_commands_call_and_shows_them_whole() {
+    const PATH: &str = "/usr/libexec/pixodrome/signed-driver";
+    let catalogue = SMALL_CATALOGUE.replace(
+        "sbctl create-keys\n",
+        &format!("{PATH} install\n{PATH} check || exit 1\n"),
+    );
+    let machine = FakeMachine::fedora("45", "GNOME")
+        .file(INSTALLED, &catalogue)
+        .file(PATH, SCRIPT)
+        .file("system/signed-driver", "# Mine\n")
+        .env("NO_COLOR", None);
+    let (_, output, _) = command(&["plan", "--commands"], &machine);
+    assert!(
+        output.contains(
+            "check || exit 1
+   To read this script of Pixodrome: pixodrome-cli script signed-driver
+
+"
+        ),
+        "{output}"
+    );
+
+    let (exit, output, errors) = command(&["script", "signed-driver"], &machine);
+    assert_eq!((exit, errors.as_str()), (Exit::Success, ""));
+    assert_eq!(output, SCRIPT);
+
+    let terminal = Some(Terminal { columns: 40 });
+    let (_, output, _) = command_in(terminal, &["script", "signed-driver"], &machine);
+    assert!(
+        output.contains("\n\u{1b}[1mdnf\u{1b}[0m install"),
+        "{output}"
+    );
+    assert_eq!(
+        unstyled(&output),
+        SCRIPT.replace("an image", "an\n        image")
+    );
+
+    let other = ["script", "signed-driver", "--directory", "system"];
+    assert_eq!(command(&other, &machine).1, "# Mine\n");
+}
+
+#[test]
+fn explains_why_it_cannot_show_a_script() {
+    let path = "/usr/libexec/pixodrome/none";
+    let machine = FakeMachine::fedora("45", "GNOME").unreadable(path, ErrorKind::NotFound);
+    let (exit, output, errors) = command(&["script", "none"], &machine);
+    assert_eq!((exit, output.as_str()), (Exit::UnreadableScript, ""));
+    assert!(
+        errors.contains(&format!("Cannot read the script {path}")),
+        "{errors}"
+    );
+
+    for wrong in [
+        &["script"][..],
+        &["script", "../../../etc/passwd"],
+        &["script", "none", "other"],
+        &["script", "none", "--directory"],
+    ] {
+        let (exit, _, errors) = command(wrong, &machine);
+        assert_eq!(exit, Exit::WrongUsage, "{wrong:?}");
+        assert!(errors.contains("Usage:"), "{errors}");
+    }
+}
+
+#[test]
+fn every_command_and_script_keeps_its_text_once_styled() {
+    let system = concat!(env!("CARGO_MANIFEST_DIR"), "/../../system");
+    let mut machine = FakeMachine::fedora("45", "GNOME")
+        .file(INSTALLED, REAL_CATALOGUE)
+        .env("NO_COLOR", None)
+        .other_commands(1);
+    let mut scripts = Vec::new();
+    for entry in std::fs::read_dir(system).unwrap() {
+        let entry = entry.unwrap();
+        if entry.file_type().unwrap().is_file() {
+            let name = entry.file_name().into_string().unwrap();
+            let content = std::fs::read_to_string(entry.path()).unwrap();
+            machine = machine.file(&format!("/usr/libexec/pixodrome/{name}"), &content);
+            scripts.push(name);
+        }
+    }
+    let wide = || Some(Terminal { columns: 10_000 });
+    let (_, plan, _) = command(&["plan", "--commands"], &machine);
+    for line in plan.lines() {
+        if let Some((_, name)) = line.split_once("pixodrome-cli script ") {
+            assert!(scripts.iter().any(|script| script == name), "{name}");
+        }
+    }
+    let (_, styled, _) = command_in(wide(), &["plan", "--commands"], &machine);
+    assert_ne!(styled, plan);
+    assert_eq!(unstyled(&styled), plan);
+    for name in &scripts {
+        let plain = command(&["script", name], &machine).1;
+        let styled = command_in(wide(), &["script", name], &machine).1;
+        assert_ne!(styled, plain, "{name}");
+        assert_eq!(unstyled(&styled), plain, "{name}");
+    }
 }
 
 #[test]
 fn shows_what_is_already_done_without_commands_to_run() {
     let modification = |id: &str, fields: &str| {
         format!(
-            "[[modification]]\nid = \"{id}\"\ntitle = \"The {id}\"\nwindows = \"None\"\ncommands = \"install {id}\"\ncheck = \"check {id}\"\n{fields}\n"
+            "[[modification]]\nid = \"{id}\"\ntitle = \"The {id}\"\nwindows = \"None\"\nsummary = \"Installs {id}.\"\ncommands = \"install {id}\"\ncheck = \"check {id}\"\n{fields}\n"
         )
     };
     let auto = "mode = \"auto\"";
@@ -220,7 +477,8 @@ Would be applied, in this order (3):
    On Windows: None
    Why: useful on every machine
    State: to do
-   Commands run as root:
+   What the commands do: Installs fonts.
+   As administrator:
        install fonts
 
 2. The driver
@@ -228,7 +486,8 @@ Would be applied, in this order (3):
    On Windows: None
    Why: useful on every machine
    State: undetermined, applied, but the network or the update server cannot be reached
-   Commands run as root:
+   What the commands do: Installs driver.
+   As administrator:
        install driver
 
 3. The entry
@@ -236,7 +495,8 @@ Would be applied, in this order (3):
    On Windows: None
    Why: useful on every machine
    State: undetermined, only root can check it
-   Commands run as root:
+   What the commands do: Installs entry.
+   As administrator:
        install entry
 
 Would not be applied (1):
@@ -307,6 +567,7 @@ id = "update"
 mode = "essential"
 title = "Updates"
 windows = "Windows Update"
+summary = ""
 commands = ""
 
 [[modification]]
@@ -316,6 +577,7 @@ default = false
 conflicts = ["entry"]
 title = "Driver"
 windows = "Driver"
+summary = ""
 commands = ""
 
 [[modification]]
@@ -325,6 +587,7 @@ default = false
 requires = ["driver"]
 title = "Compute"
 windows = "CUDA"
+summary = ""
 commands = ""
 
 [[modification]]
@@ -333,6 +596,7 @@ mode = "auto"
 conflicts = ["driver"]
 title = "Boot Entry"
 windows = "Boot menu"
+summary = ""
 commands = ""
 
 [[modification]]
@@ -340,6 +604,7 @@ id = "fonts"
 mode = "auto"
 title = "Fonts"
 windows = "Fonts"
+summary = ""
 commands = ""
 "#;
 
@@ -368,7 +633,7 @@ fn follows_the_choices_and_explains_their_consequences() {
 fn explains_exclusive_choices_and_what_cannot_be_undone() {
     let modification = |id: &str, fields: &str| {
         format!(
-            "[[modification]]\nid = \"{id}\"\ntitle = \"\"\nwindows = \"\"\ncommands = \"\"\n{fields}\n"
+            "[[modification]]\nid = \"{id}\"\ntitle = \"\"\nwindows = \"\"\nsummary = \"\"\ncommands = \"\"\n{fields}\n"
         )
     };
     let member = "mode = \"optional\"\ndefault = false\nchoice = \"driver\"";
@@ -419,7 +684,7 @@ fn explains_exclusive_choices_and_what_cannot_be_undone() {
 fn explains_every_reason_and_an_applied_member_that_stays() {
     let modification = |id: &str, fields: &str| {
         format!(
-            "[[modification]]\nid = \"{id}\"\ntitle = \"\"\nwindows = \"\"\ncommands = \"install {id}\"\n{fields}\n"
+            "[[modification]]\nid = \"{id}\"\ntitle = \"\"\nwindows = \"\"\nsummary = \"\"\ncommands = \"install {id}\"\n{fields}\n"
         )
     };
     let optional = "mode = \"optional\"\ndefault = false";
@@ -860,6 +1125,7 @@ mode = "auto"
 title = ""
 windows = ""
 check = "test -e entry"
+summary = ""
 commands = ""
 
 [[leftover]]
@@ -966,6 +1232,7 @@ title = "Old Headers"
 explanation = "Headers of an older version."
 check = "rpm -q old-headers"
 action = "replace"
+summary = "Installs the current headers."
 commands = "dnf swap -y old-headers headers"
 
 [[leftover]]
@@ -975,6 +1242,7 @@ explanation = "A driver for Intel cards."
 check = "rpm -q intel-driver"
 action = "remove"
 when_none = ["gpu-intel"]
+summary = "Removes the driver and its tools."
 commands = """
 rpm -e intel-driver
 rpm -e intel-tools"""
@@ -1004,7 +1272,8 @@ found or undetermined (2):
    Headers of an older version.
    Outcome: replaced
    Why: its own commands would replace it
-   Commands run as root:
+   What the commands do: Installs the current headers.
+   As administrator:
        dnf swap -y old-headers headers
 
 - Intel Driver
@@ -1012,7 +1281,8 @@ found or undetermined (2):
    A driver for Intel cards.
    Outcome: removed
    Why: not found on this machine: Intel graphics card; its own commands would remove it
-   Commands run as root:
+   What the commands do: Removes the driver and its tools.
+   As administrator:
        rpm -e intel-driver
        rpm -e intel-tools
 "
@@ -1046,6 +1316,7 @@ mode = "auto"
 title = "Codecs"
 windows = "Codecs"
 check = "check codecs"
+summary = ""
 commands = "install codecs"
 
 [[leftover]]

@@ -1037,6 +1037,24 @@ fn every_request_for_the_mok_screen_says_which_password_can_be_typed_there() {
 }
 
 #[test]
+fn says_what_all_the_commands_do_in_one_plain_sentence() {
+    let catalogue = catalogue();
+    let modifications = catalogue.modifications.iter().map(|m| (&m.id, &m.summary));
+    let actions = catalogue.leftovers.iter().filter_map(|leftover| {
+        let action = leftover.own_action()?;
+        Some((&leftover.id, &action.summary))
+    });
+    for (id, summary) in modifications.chain(actions) {
+        assert!(summary.ends_with('.'), "{id}: {summary}");
+        assert!(!summary.contains('\n'), "{id}: {summary}");
+        // Neither the syntax nor the tools that the reader would have to know.
+        for word in ["`", "$", " --", "dnf", "bash", "sudo", "COPR"] {
+            assert!(!summary.contains(word), "{id}: {summary}");
+        }
+    }
+}
+
+#[test]
 fn the_akmods_key_is_never_removed_on_a_guess() {
     let catalogue = catalogue();
     let hidden = machine(RTX_5090, V3_FLAGS, true)

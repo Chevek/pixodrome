@@ -263,6 +263,7 @@ fn modification(modification: &Modification, reason: Value, state: Value, to_run
         notice,
         source,
         guided,
+        summary,
         commands,
         user_commands,
         // What the engine alone needs: the reason and the state tell the result.
@@ -295,6 +296,7 @@ fn modification(modification: &Modification, reason: Value, state: Value, to_run
         "requires_any": requires_any,
         "requires_if_secure_boot": requires_if_secure_boot,
         "conflicts": conflicts,
+        "summary": summary,
         "commands": commands,
         "user_commands": user_commands,
         "reason": reason,
@@ -353,6 +355,7 @@ fn leftover(planned: &PlannedLeftover) -> Value {
         "explanation": explanation,
         "outcome": outcome,
         "reason": reason,
+        "summary": leftover.own_action().map(|action| &action.summary),
         "commands": leftover.own_action().map(|action| &action.commands),
         "to_run": planned.to_run(),
     })

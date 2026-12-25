@@ -28,6 +28,8 @@
 # on_demand    appliquée seulement si une modification retenue la requiert
 # notice       avertissement affiché avant le choix
 # windows      équivalent dans l'univers Windows
+# summary      une phrase simple qui dit ce que font toutes les commandes, à la
+#              fois root et session, pour quelqu'un qui vient de Windows
 # check        bash, exécuté dans la session, sans root, en 15 s au plus ; ne
 #              modifie rien ; réussit si la modification est déjà faite
 # check_needs_root  check lit ce que seul root peut lire : l'état est
@@ -70,6 +72,7 @@
 #              sur une machine neuve, et le retire si le reste est arrivé après
 # commands     ses propres commandes : bash -e, en root. Prévues d'office ;
 #              l'utilisateur les refuse par l'id du reste
+# summary      obligatoire avec commands : mêmes règles que pour une modification
 # action       ce qu'elles font, obligatoire avec commands : "replace" ou
 #              "remove". Un retrait doit échouer de lui-même s'il emporte un
 #              autre paquet : rpm -e, jamais dnf remove
@@ -93,6 +96,7 @@ mode = "essential"
 category = "base"
 title = "Check for System Updates"
 windows = "Windows Update"
+summary = "Looks for available system updates and lists them, without installing them."
 # DNF rend 100 si des mises à jour existent : ce n'est pas une erreur.
 commands = '''
 dnf check-upgrade --refresh || [[ $? -eq 100 ]]
@@ -105,6 +109,7 @@ category = "base"
 requires = ["system-up-to-date"]
 title = "Terra Repository and OpenH264"
 windows = "Additional software sources"
+summary = "Adds Terra, a software source with drivers and apps that Fedora does not include, turns on the one of the OpenH264 video codec, and updates the basic system tools."
 source = "https://docs.terrapkg.com/usage/installing"
 check = '''
 rpm -q terra-release
@@ -123,6 +128,7 @@ mode = "auto"
 category = "base"
 title = "Faster Package Downloads (DNF)"
 windows = "Microsoft Store download settings"
+summary = "Lets the system download up to 20 packages at the same time."
 # Au-dessus de 3, la valeur par défaut de DNF : un choix de l'utilisateur est gardé.
 check = '''
 grep -qE '^max_parallel_downloads *= *([4-9]|[1-9][0-9])' /etc/dnf/dnf.conf
@@ -137,6 +143,7 @@ mode = "auto"
 category = "base"
 title = "Flathub and Fedora Third-Party Repositories"
 windows = "Microsoft Store and vendor websites"
+summary = "Turns on Flathub, the main app store for Linux, and the other software sources that Fedora suggests, except two that would duplicate Terra."
 check = '''
 flatpak remotes --system --columns=name | grep -qx flathub
 '''
@@ -153,6 +160,7 @@ category = "multimedia"
 requires = ["terra"]
 title = "Audio and Video Codecs (FFmpeg, GStreamer)"
 windows = "K-Lite Codec Pack"
+summary = "Adds the RPM Fusion software source and installs the codecs needed to play and convert most audio and video files."
 source = "https://rpmfusion.org/Howto/Multimedia"
 # RPM Fusion est limité à FFmpeg (voir docs/adr/0004), sauf si un autre paquet
 # installé vient de son dépôt free : le filtre bloquerait ses mises à jour.
@@ -206,6 +214,7 @@ guided = true
 title = "Personal Secure Boot Key (UEFI db)"
 notice = "Needs the firmware Setup Mode. Have your BitLocker and LUKS recovery keys at hand: Windows or an encrypted disk may ask for them once."
 windows = "Driver signature enforcement"
+summary = "Creates a Secure Boot key that belongs to this computer, saves it in the firmware next to those of Microsoft, and uses it to sign the drivers built here."
 source = "https://onlineservices.epicgames.com/news/introducing-easy-anti-cheat-linux-v2"
 check = '''
 mokutil --db | grep -q 'Database Key'
@@ -234,6 +243,7 @@ guided = true
 title = "Secure Boot Key for NVIDIA without Setup Mode (MOK)"
 notice = "Games that use Easy Anti-Cheat v2 refuse to start while this key is enrolled. You choose a password, asked at the next start on the MOK screen: use only the letters b c d e f g h j k l n o p r s t u v x, as this screen usually reads a US keyboard. Nothing appears while you type."
 windows = "Driver signature enforcement"
+summary = "Creates a key to sign the drivers built on this computer, and asks Secure Boot to trust it at the next start."
 source = "https://rpmfusion.org/Howto/Secure%20Boot"
 # Le dossier des certificats d'akmods est réservé à root et au groupe akmods.
 check = '''
@@ -262,6 +272,7 @@ guided = true
 title = "Secure Boot Key of Universal Blue (MOK)"
 notice = "The NVIDIA driver for protected games cannot load with Secure Boot until this key is enrolled. You choose a password, asked at the next start on the MOK screen: use only the letters b c d e f g h j k l n o p r s t u v x, as this screen usually reads a US keyboard. Nothing appears while you type. Then choose \"Enroll MOK\"."
 windows = "Driver signature enforcement"
+summary = "Asks Secure Boot to trust, at the next start, the key that signs the NVIDIA driver of the Universal Blue project."
 source = "https://github.com/ublue-os/akmods"
 check = '''
 answer="$(mokutil --test-key /usr/share/pixodrome/keys/ublue-secure-boot.der)" || true
@@ -307,6 +318,7 @@ conflicts = ["eac-boot-entry"]
 title = "NVIDIA Driver: Performance"
 notice = "Works with the CachyOS kernel. Games that use Easy Anti-Cheat v2 refuse to start."
 windows = "GeForce driver"
+summary = "Replaces any other NVIDIA driver with the current one from Terra, then waits until it is built for the Linux kernel, the core of the system."
 source = "https://docs.terrapkg.com/usage/installing"
 check = '''
 rpm -q akmod-nvidia nvidia-driver
@@ -339,6 +351,7 @@ conflicts = ["eac-boot-entry"]
 title = "NVIDIA Driver for GTX 800, 900 and 10 Series: Performance"
 notice = "Works with the CachyOS kernel. Games that use Easy Anti-Cheat v2 refuse to start."
 windows = "GeForce driver (legacy)"
+summary = "Replaces any other NVIDIA driver with the 580 series from Terra, made for older cards, then waits until it is built for the Linux kernel, the core of the system."
 source = "https://docs.terrapkg.com/usage/installing"
 check = '''
 rpm -q akmod-nvidia-580xx nvidia-driver-580xx
@@ -379,6 +392,7 @@ guided = true
 title = "NVIDIA Driver: Protected Games"
 notice = "Works with Easy Anti-Cheat v2. Keeps the Fedora kernel; kernel and driver updates arrive together, a little later. Downloads about 800 MB. You choose a password, asked at the next start on the MOK screen: use only the letters b c d e f g h j k l n o p r s t u v x, as this screen usually reads a US keyboard. Nothing appears while you type."
 windows = "GeForce driver"
+summary = "Replaces any other NVIDIA driver with the current one signed by Universal Blue, keeps it together with the Fedora kernel it was made for, and asks Secure Boot to trust its key at the next start."
 source = "https://github.com/ublue-os/akmods"
 check = '''
 /usr/libexec/pixodrome/pixodrome-nvidia-signed check open
@@ -410,6 +424,7 @@ guided = true
 title = "NVIDIA Driver for GTX 900 and 10 Series: Protected Games"
 notice = "Works with Easy Anti-Cheat v2. Keeps the Fedora kernel; kernel and driver updates arrive together, a little later. Downloads about 800 MB. You choose a password, asked at the next start on the MOK screen: use only the letters b c d e f g h j k l n o p r s t u v x, as this screen usually reads a US keyboard. Nothing appears while you type."
 windows = "GeForce driver (legacy)"
+summary = "Replaces any other NVIDIA driver with the one for older cards signed by Universal Blue, keeps it together with the Fedora kernel it was made for, and asks Secure Boot to trust its key at the next start."
 source = "https://github.com/ublue-os/akmods"
 check = '''
 /usr/libexec/pixodrome/pixodrome-nvidia-signed check lts
@@ -451,6 +466,7 @@ the MOK screen usually reads a US keyboard. Nothing appears while you type. At t
 lost. If only the deletion is confirmed, the NVIDIA driver cannot load with Secure Boot. Other modules built on \
 this machine stop loading with Secure Boot."""
 windows = "Driver signature enforcement"
+summary = "Checks that the signed NVIDIA driver is installed, then asks Secure Boot to trust its key and to forget the key made on this computer at the next start."
 source = "https://onlineservices.epicgames.com/news/introducing-easy-anti-cheat-linux-v2"
 commands = '''
 status=0; /usr/libexec/pixodrome/pixodrome-nvidia-signed check || status=$?
@@ -471,6 +487,7 @@ when = ["gpu-nvidia-current"]
 requires = ["nvidia-driver"]
 title = "GPU Computing for NVIDIA (CUDA)"
 windows = "CUDA support in the GeForce driver"
+summary = "Installs the part of the NVIDIA driver that lets apps compute on the graphics card."
 check = '''
 rpm -q nvidia-driver-cuda
 '''
@@ -486,6 +503,7 @@ when = ["gpu-nvidia-580xx"]
 requires = ["nvidia-driver-580xx"]
 title = "GPU Computing for GTX 800, 900 and 10 Series (CUDA)"
 windows = "CUDA support in the GeForce driver"
+summary = "Installs the part of the NVIDIA 580 driver that lets apps compute on the graphics card."
 check = '''
 rpm -q nvidia-driver-580xx-cuda
 '''
@@ -502,6 +520,7 @@ when = ["gpu-amd"]
 requires = ["terra"]
 title = "Video Acceleration for AMD (Mesa VA-API, Vulkan)"
 windows = "AMD Adrenalin driver (video part)"
+summary = "Replaces the graphics drivers of Fedora with those of Terra, which also use the AMD card to play and record more video formats."
 source = "https://docs.terrapkg.com/usage/installing"
 # rpm et non dnf, qui écrit un journal à chaque lancement.
 check = '''
@@ -519,6 +538,7 @@ category = "graphics"
 when = ["gpu-amd"]
 title = "GPU Computing for AMD (ROCm, HIP, OpenCL)"
 windows = "AMD HIP SDK"
+summary = "Installs the AMD tools that let apps compute on the graphics card, and allows your account to use them."
 check = '''
 rpm -q rocm-opencl rocminfo rocm-clinfo rocm-hip rocm-runtime rocm-smi rocm-hip-devel && id -nG "$(id -un)" | grep -w render | grep -qw video
 '''
@@ -535,6 +555,7 @@ when = ["gpu-intel-recent"]
 requires = ["terra"]
 title = "Video Acceleration for Intel (VA-API)"
 windows = "Intel Graphics driver (video part)"
+summary = "Installs the driver that uses the Intel graphics card to play and record video."
 source = "https://rpmfusion.org/Howto/Multimedia"
 check = '''
 rpm -q libva-intel-media-driver
@@ -550,6 +571,7 @@ category = "graphics"
 when = ["gpu-intel-opencl"]
 title = "GPU Computing for Intel (OpenCL)"
 windows = "Intel OpenCL runtime"
+summary = "Installs the driver that lets apps compute on the Intel graphics card."
 check = '''
 rpm -q intel-opencl
 '''
@@ -564,6 +586,7 @@ category = "graphics"
 when_any = ["gpu-amd", "gpu-nvidia-current", "gpu-nvidia-580xx"]
 title = "Graphics Card Tuning (LACT)"
 windows = "MSI Afterburner"
+summary = "Adds the software source of LACT, installs this tool that tunes the graphics card, and starts its background service now and at every startup."
 source = "https://copr.fedorainfracloud.org/coprs/ilyaz/LACT/"
 # lact-libadwaita fournit « lact » et l'exclut, mais aucun dépôt ne le met à
 # jour : il ne compte pas, et les commandes le remplacent.
@@ -595,6 +618,7 @@ when_none = ["gpu-nvidia-current", "gpu-nvidia-580xx"]
 requires_if_secure_boot = ["secure-boot-key"]
 title = "CachyOS Kernel (BORE, ThinLTO)"
 windows = "No equivalent: a kernel tuned for responsiveness"
+summary = "Adds the software source of the CachyOS kernel, installs this other core of the system next to the one of Fedora, and lets the system load the drivers it needs."
 source = "https://github.com/CachyOS/copr-linux-cachyos"
 check = '''
 rpm -q kernel-cachyos-lto
@@ -616,6 +640,7 @@ when_none = ["secure-boot", "setup-mode"]
 conflicts = ["nvidia-signed", "nvidia-signed-580xx"]
 title = "CachyOS Kernel (BORE)"
 windows = "No equivalent: a kernel tuned for responsiveness"
+summary = "Adds the software source of the CachyOS kernel, installs this other core of the system next to the one of Fedora, and lets the system load the drivers it needs."
 source = "https://github.com/CachyOS/copr-linux-cachyos"
 check = '''
 rpm -q kernel-cachyos
@@ -637,6 +662,7 @@ requires_if_secure_boot = ["secure-boot-key"]
 conflicts = ["nvidia-signed", "nvidia-signed-580xx"]
 title = "CachyOS LTS Kernel for Older Processors (BORE)"
 windows = "No equivalent: a kernel tuned for responsiveness"
+summary = "Adds the software source of the CachyOS kernel, installs its long-term version for older processors next to the kernel of Fedora, and lets the system load the drivers it needs."
 source = "https://github.com/CachyOS/copr-linux-cachyos"
 check = '''
 rpm -q kernel-cachyos-lts
@@ -658,6 +684,7 @@ requires = ["secure-boot-key"]
 requires_any = ["kernel-cachyos-lto", "kernel-cachyos-lts"]
 title = "Sign the CachyOS Kernel for Secure Boot"
 windows = "Signed system files"
+summary = "Signs the installed CachyOS kernels with your personal key so that Secure Boot accepts them, and does the same for each new version."
 # sbctl réserve son certificat à root (mode 0400).
 check = '''
 test -x /etc/kernel/install.d/96-pixodrome-sign.install && for k in /boot/vmlinuz-*cachyos*; do sbverify --cert /var/lib/sbctl/keys/db/db.pem "$k" || exit 1; done
@@ -676,6 +703,7 @@ category = "kernel"
 requires_any = ["kernel-cachyos-lto", "kernel-cachyos-gcc", "kernel-cachyos-lts"]
 title = "Keep the CachyOS Kernel as Default"
 windows = "Default boot entry (msconfig)"
+summary = "Starts the computer with the newest CachyOS kernel by default, and keeps this choice after each update."
 source = "https://github.com/CachyOS/copr-linux-cachyos"
 check = '''
 test -f /etc/dnf/libdnf5-plugins/actions.d/cachy-default.actions
@@ -699,6 +727,7 @@ requires_any = ["kernel-cachyos-lto", "kernel-cachyos-gcc", "kernel-cachyos-lts"
 title = "CachyOS System Settings (zram, udev, sysctl)"
 notice = "Replaces the zram and systemd-oomd defaults of Fedora."
 windows = "Performance options, virtual memory"
+summary = "Replaces the memory settings of Fedora with the performance settings of CachyOS, then rebuilds the files needed to start the computer."
 source = "https://github.com/CachyOS/copr-linux-cachyos"
 check = '''
 rpm -q cachyos-settings
@@ -717,6 +746,7 @@ category = "kernel"
 requires_any = ["kernel-cachyos-lto", "kernel-cachyos-gcc", "kernel-cachyos-lts"]
 title = "Automatic Process Priorities (ananicy-cpp)"
 windows = "Process Lasso, Task Manager priorities"
+summary = "Installs a background service that gives each app a suitable priority, and starts it now and at every startup."
 check = '''
 rpm -q ananicy-cpp cachyos-ananicy-rules && systemctl is-enabled ananicy-cpp
 '''
@@ -735,6 +765,7 @@ category = "kernel"
 requires_any = ["kernel-cachyos-lto", "kernel-cachyos-gcc"]
 title = "Alternative CPU Schedulers (sched-ext, scx-manager)"
 windows = "Processor scheduling options"
+summary = "Installs other ways to share the processor between apps, and an app to choose one, without changing the current one."
 check = '''
 rpm -q scx-scheds scx-tools scx-manager
 '''
@@ -752,6 +783,7 @@ requires_any = ["kernel-cachyos-lto", "kernel-cachyos-gcc", "kernel-cachyos-lts"
 title = "Memory Deduplication (KSM)"
 notice = "Saves memory, but uses CPU time and weakens isolation between programs."
 windows = "Memory combining"
+summary = "Installs settings that let the system keep a single copy of identical data in memory."
 check = '''
 rpm -q cachyos-ksm-settings
 '''
@@ -777,6 +809,7 @@ conflicts = ["secure-boot-mok", "nvidia-driver", "nvidia-driver-580xx"]
 title = "Boot Entry for Easy Anti-Cheat v2"
 notice = "Choose this entry at startup to play. Secure Boot must be enabled in the firmware."
 windows = "Secure Boot and TPM 2.0 requirement of protected games"
+summary = "Adds a choice to the startup menu that starts the Fedora kernel with the settings required by Easy Anti-Cheat v2, and keeps it up to date."
 source = "https://onlineservices.epicgames.com/news/introducing-easy-anti-cheat-linux-v2"
 # Le dossier des entrées de démarrage est réservé à root.
 check = '''
@@ -796,6 +829,7 @@ mode = "auto"
 category = "gaming"
 title = "In-Game FPS Overlay (MangoHud, GOverlay)"
 windows = "RivaTuner Statistics Server"
+summary = "Installs MangoHud, which shows the frame rate and temperatures in games, and GOverlay, the app to set it up."
 check = '''
 rpm -q mangohud goverlay
 '''
@@ -811,6 +845,7 @@ desktops = ["gnome"]
 requires = ["mangohud"]
 title = "Qt Theme for GOverlay (Breeze, qt6ct)"
 windows = "No equivalent"
+summary = "Installs the theme and the settings tool that make GOverlay look right on the GNOME desktop."
 check = '''
 rpm -q plasma-breeze-qt6 qt6ct
 '''
@@ -824,6 +859,7 @@ mode = "auto"
 category = "gaming"
 title = "Visual Effects for Games (vkBasalt)"
 windows = "ReShade"
+summary = "Installs vkBasalt, which adds visual effects such as sharpening to games."
 check = '''
 rpm -q vkBasalt
 '''
@@ -838,6 +874,7 @@ category = "gaming"
 requires = ["third-party-repositories"]
 title = "Windows Games Compatibility Manager (ProtonPlus)"
 windows = "No equivalent: helps run Windows games"
+summary = "Installs ProtonPlus from Flathub, to download and manage the tools that run Windows games."
 check = '''
 flatpak info --system com.vysp3r.ProtonPlus
 '''
@@ -851,6 +888,7 @@ mode = "auto"
 category = "gaming"
 title = "Mouse, Keyboard and Gamepad Remapping (Input Remapper)"
 windows = "reWASD, X-Mouse Button Control"
+summary = "Installs Input Remapper, to change what the buttons and keys do, and starts its background service now and at every startup."
 check = '''
 rpm -q input-remapper && systemctl is-enabled input-remapper
 '''
@@ -865,6 +903,7 @@ mode = "auto"
 category = "gaming"
 title = "TV Control over HDMI (libcec)"
 windows = "HDMI-CEC support"
+summary = "Installs the component that lets apps and the TV control each other over the HDMI cable, if the hardware supports it."
 check = '''
 rpm -q libcec
 '''
@@ -880,6 +919,7 @@ category = "gaming"
 requires = ["terra"]
 title = "Steam"
 windows = "Steam"
+summary = "Installs Steam from the software sources already added."
 check = '''
 rpm -q steam
 '''
@@ -895,6 +935,7 @@ mode = "auto"
 category = "fonts"
 title = "Microsoft Fonts"
 windows = "Arial, Times New Roman, Verdana…"
+summary = "Installs the tools needed to unpack fonts, then a package that downloads the Microsoft fonts, such as Arial and Times New Roman."
 check = '''
 rpm -q msttcore-fonts-installer
 '''
@@ -909,6 +950,7 @@ mode = "auto"
 category = "fonts"
 title = "Extra Fonts (Roboto, Noto, Source…)"
 windows = "Optional Windows fonts"
+summary = "Installs common fonts, including emoji and icons, so that documents and websites look as intended."
 check = '''
 rpm -q dejavu-fonts-all liberation-fonts-all google-noto-emoji-fonts fontawesome-fonts-all overpass-fonts redhat-text-fonts
 '''
@@ -922,6 +964,7 @@ mode = "auto"
 category = "fonts"
 title = "Coding Fonts (Cascadia, Fira Code, Intel One Mono…)"
 windows = "Windows Terminal font (Cascadia)"
+summary = "Installs fonts whose letters all have the same width, made for code and the terminal."
 check = '''
 rpm -q cascadia-fonts-all fira-code-fonts adobe-source-code-pro-fonts intel-one-mono-fonts redhat-mono-fonts overpass-mono-fonts
 '''
@@ -936,6 +979,7 @@ category = "fonts"
 requires = ["third-party-repositories"]
 title = "Online Font Installer (Sitra)"
 windows = "Fonts from the Microsoft Store"
+summary = "Installs Sitra from Flathub, an app to find and install fonts from the web."
 source = "https://github.com/sitraorg/sitra"
 check = '''
 flatpak info --system io.github.sitraorg.sitra
@@ -951,6 +995,7 @@ category = "fonts"
 requires = ["third-party-repositories"]
 title = "Nerd Fonts Installer (Embellish)"
 windows = "Fonts with icons for the terminal"
+summary = "Installs Embellish from Flathub, an app to install fonts that include icons for the terminal."
 source = "https://github.com/getnf/embellish"
 check = '''
 flatpak info --system io.github.getnf.embellish
@@ -968,6 +1013,7 @@ category = "tools"
 requires = ["third-party-repositories"]
 title = "Flatpak App Manager (Warehouse)"
 windows = "Installed apps settings"
+summary = "Installs Warehouse from Flathub, an app to manage the apps installed from there and their data."
 check = '''
 flatpak info --system io.github.flattool.Warehouse
 '''
@@ -982,6 +1028,7 @@ category = "tools"
 when = ["btrfs"]
 title = "Btrfs Snapshots and Maintenance (Btrfs Assistant)"
 windows = "System Restore"
+summary = "Installs Btrfs Assistant, an app to manage the snapshots and the maintenance of the system disk."
 check = '''
 rpm -q btrfs-assistant
 '''
@@ -997,6 +1044,7 @@ category = "tools"
 requires = ["terra"]
 title = "More Archive Formats (7z, RAR)"
 windows = "7-Zip, WinRAR"
+summary = "Installs the tools that open 7z and RAR archives, after adding the software source that provides the one for RAR."
 check = '''
 rpm -q 7zip unrar
 '''
@@ -1014,6 +1062,7 @@ category = "tools"
 desktops = ["gnome"]
 title = "Device Firmware Updates (GNOME Firmware)"
 windows = "BIOS/UEFI and device updates"
+summary = "Installs GNOME Firmware, an app that updates the built-in software of the computer and its devices."
 check = '''
 rpm -q gnome-firmware
 '''
@@ -1028,6 +1077,7 @@ default = true
 category = "tools"
 title = "Ad Blocker for Firefox (uBlock Origin)"
 windows = "uBlock Origin"
+summary = "Installs the uBlock Origin ad blocker in Firefox for every user of this computer."
 check = '''
 rpm -q mozilla-ublock-origin
 '''
@@ -1043,6 +1093,7 @@ category = "tools"
 requires = ["third-party-repositories"]
 title = "Flatpak App Permissions (Flatseal)"
 windows = "App permissions settings"
+summary = "Installs Flatseal from Flathub, an app to see and change what the apps installed from there may access."
 check = '''
 flatpak info --system com.github.tchx84.Flatseal
 '''
@@ -1057,6 +1108,7 @@ default = false
 category = "tools"
 title = "RGB Lighting Control (OpenRGB)"
 windows = "iCUE, Aura Sync"
+summary = "Installs OpenRGB, an app to control the lights of the computer and its devices."
 check = '''
 rpm -q openrgb
 '''
@@ -1071,6 +1123,7 @@ default = false
 category = "tools"
 title = "System Information in the Terminal (Fastfetch)"
 windows = "dxdiag, msinfo32"
+summary = "Installs Fastfetch, a command that shows a summary of the computer in the terminal."
 check = '''
 rpm -q fastfetch
 '''
@@ -1085,6 +1138,7 @@ default = false
 category = "tools"
 title = "Screen Sharing for Older Apps (XWayland Video Bridge)"
 windows = "Screen sharing"
+summary = "Installs a small tool that lets older apps share the screen or a window."
 check = '''
 rpm -q xwaylandvideobridge
 '''
@@ -1101,6 +1155,7 @@ category = "desktop"
 desktops = ["gnome"]
 title = "Phone Integration (GSConnect)"
 windows = "Phone Link"
+summary = "Installs GSConnect, which links your phone to the desktop, the file manager and the web browser, then turns it on for your account."
 check = '''
 rpm -q gnome-shell-extension-gsconnect nautilus-gsconnect webextension-gsconnect && gnome-extensions list --enabled | grep -qx gsconnect@andyholmes.github.io
 '''
@@ -1118,6 +1173,7 @@ category = "desktop"
 desktops = ["kde"]
 title = "Phone Integration (KDE Connect)"
 windows = "Phone Link"
+summary = "Installs KDE Connect, which links your phone to the desktop."
 check = '''
 rpm -q kde-connect
 '''
@@ -1133,6 +1189,7 @@ category = "desktop"
 desktops = ["gnome"]
 title = "More Desktop Settings (GNOME Tweaks)"
 windows = "Personalization settings, PowerToys"
+summary = "Installs GNOME Tweaks, an app with more settings for the desktop."
 check = '''
 rpm -q gnome-tweaks
 '''
@@ -1149,6 +1206,7 @@ desktops = ["gnome"]
 requires = ["third-party-repositories"]
 title = "GNOME Extensions Manager (Extension Manager)"
 windows = "Add-ons manager"
+summary = "Installs Extension Manager from Flathub, an app to find, install and set up desktop add-ons."
 check = '''
 flatpak info --system com.mattjakeman.ExtensionManager
 '''
@@ -1164,6 +1222,7 @@ category = "desktop"
 desktops = ["gnome"]
 title = "Status Icons in the Top Bar (AppIndicator)"
 windows = "Notification area"
+summary = "Installs the add-on that shows the icons of running apps in the top bar, then turns it on for your account."
 check = '''
 rpm -q gnome-shell-extension-appindicator && gnome-extensions list --enabled | grep -qx appindicatorsupport@rgcjonas.gmail.com
 '''
@@ -1183,6 +1242,7 @@ desktops = ["gnome"]
 requires = ["third-party-repositories"]
 title = "Experimental Desktop Settings (Refine)"
 windows = "Advanced display settings, VRR"
+summary = "Installs Refine from Flathub, an app with advanced and experimental settings for the desktop."
 check = '''
 flatpak info --system page.tesk.Refine
 '''
@@ -1198,6 +1258,7 @@ category = "desktop"
 desktops = ["gnome"]
 title = "Keep the Screen Awake (Caffeine)"
 windows = "PowerToys Awake"
+summary = "Installs the add-on that can keep the screen from turning off, then turns it on for your account."
 check = '''
 rpm -q gnome-shell-extension-caffeine && gnome-extensions list --enabled | grep -qx caffeine@patapon.info
 '''
@@ -1217,6 +1278,7 @@ default = true
 category = "privacy"
 title = "Anonymous Fedora Usage Count (countme)"
 windows = "Diagnostic data"
+summary = "Lets Fedora count this computer in its anonymous statistics when it looks for updates."
 check = '''
 grep -qiE '^countme *= *(1|true|yes|on) *$' /etc/dnf/dnf.conf
 '''
@@ -1262,6 +1324,7 @@ replaced_by = "amd-codecs"
 id = "kernel-cachyos-headers"
 title = "CachyOS Kernel Headers for an Older Fedora"
 explanation = "Files needed to compile programs, made for a version of Fedora older than this one. They take the place of those of Fedora, and no repository updates them."
+summary = "Replaces these outdated files with those of the current version of Fedora, without removing anything else."
 check = '''
 rpm -q rpm || exit 126
 releases="$(rpm -qa --qf '%{release}\n' kernel-cachyos-headers)" || exit 126
@@ -1282,6 +1345,7 @@ dnf swap -y --setopt=clean_requirements_on_remove=0 kernel-cachyos-headers kerne
 id = "intel-media-driver"
 title = "Intel Video Driver (intel-media-driver)"
 explanation = "Speeds up video playback and recording on Intel graphics cards since Broadwell (2014). Without an Intel card, it is useless."
+summary = "Removes this driver, or changes nothing if another package needs it."
 check = '''
 rpm -q rpm || exit 126
 rpm -q intel-media-driver
@@ -1296,6 +1360,7 @@ rpm -e --allmatches intel-media-driver
 id = "libva-intel-driver"
 title = "Video Driver for Older Intel Cards (libva-intel-driver)"
 explanation = "Speeds up video playback on older Intel graphics cards. Without an Intel card, it is useless."
+summary = "Removes this driver, or changes nothing if another package needs it."
 check = '''
 rpm -q rpm || exit 126
 rpm -q libva-intel-driver

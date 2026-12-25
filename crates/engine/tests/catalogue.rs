@@ -8,7 +8,7 @@ fn catalogue(modifications: &[(&str, &str, &str)]) -> String {
     let mut source = String::from("format = 1\n");
     for (id, mode, fields) in modifications {
         source.push_str(&format!(
-            "[[modification]]\nid = \"{id}\"\nmode = \"{mode}\"\ntitle = \"\"\nwindows = \"\"\ncommands = \"\"\n{fields}\n"
+            "[[modification]]\nid = \"{id}\"\nmode = \"{mode}\"\ntitle = \"\"\nwindows = \"\"\nsummary = \"\"\ncommands = \"\"\n{fields}\n"
         ));
     }
     source
@@ -89,16 +89,26 @@ fn refuses_unknown_modes_desktops_and_detections() {
 
 #[test]
 fn refuses_missing_fields() {
-    let source = "format = 1\n[[modification]]\nid = \"some\"\nmode = \"auto\"\ntitle = \"\"\nwindows = \"\"\n";
+    let source = "format = 1\n[[modification]]\nid = \"some\"\nmode = \"auto\"\ntitle = \"\"\nwindows = \"\"\nsummary = \"\"\n";
     let field = "commands".into();
     assert_eq!(
         violations(source),
         [of("some", Rule::MissingField { field })]
     );
 
+    // What its commands do, in plain words.
+    let source = catalogue(&[("some", "auto", "")]).replace("summary = \"\"\n", "");
+    let field = "summary".into();
+    assert_eq!(
+        violations(&source),
+        [of("some", Rule::MissingField { field })]
+    );
+    let message = load_catalogue(&source).unwrap_err().to_string();
+    assert_eq!(message, "1 error\n- some: missing field `summary`");
+
     // Without an identifier, the modification is named by its place.
     let source = catalogue(&[("first", "auto", "")])
-        + "[[modification]]\nmode = \"auto\"\ntitle = \"\"\nwindows = \"\"\ncommands = \"\"\n";
+        + "[[modification]]\nmode = \"auto\"\ntitle = \"\"\nwindows = \"\"\nsummary = \"\"\ncommands = \"\"\n";
     let field = "id".into();
     assert_eq!(
         violations(&source),
@@ -448,7 +458,7 @@ fn bare(id: &str) -> String {
 /// This leftover after `steam` and `fast`, the only member of its group.
 fn in_group(fields: &str) -> String {
     let fast = "[[modification]]\nid = \"fast\"\nmode = \"auto\"\nchoice = \"nvidia\"\n\
-                title = \"\"\nwindows = \"\"\ncommands = \"\"\n";
+                title = \"\"\nwindows = \"\"\nsummary = \"\"\ncommands = \"\"\n";
     with_leftovers(&[]) + fast + &format!("[[leftover]]\n{fields}\n")
 }
 
@@ -464,7 +474,7 @@ fn a_leftover_has_only_one_way_to_end() {
     let ways = [
         (
             "commands",
-            "action = \"remove\"\ncommands = \"\"\nwhen_none = [\"gpu-intel\"]",
+            "action = \"remove\"\nsummary = \"\"\ncommands = \"\"\nwhen_none = [\"gpu-intel\"]",
         ),
         ("replaced_by", "replaced_by = \"fast\""),
         (
@@ -534,10 +544,12 @@ fn a_repository_kept_whole_comes_with_what_filters_it() {
 #[test]
 fn the_commands_of_a_leftover_come_with_what_they_do() {
     for (fields, missing) in [
-        ("commands = \"\"", &["action"][..]),
-        ("action = \"remove\"", &["commands"]),
-        // A condition of nothing.
-        ("when_none = []", &["action", "commands"]),
+        ("summary = \"\"\ncommands = \"\"", &["action"][..]),
+        ("action = \"remove\"\ncommands = \"\"", &["summary"]),
+        ("action = \"remove\"", &["summary", "commands"]),
+        // A sentence about nothing, then a condition of nothing.
+        ("summary = \"\"", &["action", "commands"]),
+        ("when_none = []", &["action", "summary", "commands"]),
     ] {
         let missing = missing.iter().map(|field| {
             let field = field.to_string();
@@ -560,7 +572,7 @@ fn refuses_an_unknown_action_or_detection_of_a_leftover() {
             "when_none",
         ),
     ] {
-        let source = lha(&format!("commands = \"\"\n{fields}"));
+        let source = lha(&format!("summary = \"\"\ncommands = \"\"\n{fields}"));
         let message = load_catalogue(&source).unwrap_err().to_string();
         let expected = format!("1 error\n- leftover lha: invalid `{field}`: unknown variant");
         assert!(message.starts_with(&expected), "{message}");

@@ -3,6 +3,7 @@
 use std::io::{self, Write};
 
 use crate::Failure;
+use crate::commands::{Display, Steps};
 
 use pixodrome_engine::{
     ActionKind, Analysis, Answer, ChoiceError, Desktop, Detection, Excluded, ExcludedReason,
@@ -10,11 +11,12 @@ use pixodrome_engine::{
     Retained, RetainedReason, SUPPORTED_FEDORA, State, UndeterminedReason, Warning,
 };
 
+/// Shows the commands only if it is told how to display them.
 pub fn write_plan(
     output: &mut dyn Write,
     analysis: &Analysis,
     plan: &Plan,
-    commands: bool,
+    commands: Option<&Display>,
 ) -> io::Result<()> {
     writeln!(
         output,
@@ -65,7 +67,7 @@ pub fn write_plan(
         write_leftover(output, planned, commands)?;
     }
 
-    if !commands {
+    if commands.is_none() {
         writeln!(output, "\nAdd --commands to see the exact commands.")?;
     }
     Ok(())
@@ -80,23 +82,23 @@ struct Entry<'a> {
     also: Vec<String>,
     /// Absent if it was not checked.
     state: Option<&'a State>,
-    /// Whether to show the commands.
-    commands: bool,
+    /// How to show the commands, if they are to show.
+    commands: Option<&'a Display>,
 }
 
 impl<'a> Entry<'a> {
-    fn retained(bullet: String, retained: &'a Retained, commands: bool) -> Self {
+    fn retained(bullet: String, retained: &'a Retained, commands: Option<&'a Display>) -> Self {
         Self {
             bullet,
             modification: retained.modification,
             why: format!("Why: {}", retained_reason(&retained.reason)),
             also: Vec::new(),
             state: Some(&retained.state),
-            commands: commands && retained.to_run(),
+            commands: commands.filter(|_| retained.to_run()),
         }
     }
 
-    fn excluded(excluded: &'a Excluded, commands: bool) -> Self {
+    fn excluded(excluded: &'a Excluded, commands: Option<&'a Display>) -> Self {
         let state = excluded.state.as_ref();
         Self {
             bullet: "- ".into(),
@@ -104,7 +106,7 @@ impl<'a> Entry<'a> {
             why: format!("Why not: {}", excluded_reason(&excluded.reason)),
             also: excluded.other_reasons.iter().map(excluded_reason).collect(),
             state,
-            commands: commands && state.is_none_or(State::to_run),
+            commands: commands.filter(|_| state.is_none_or(State::to_run)),
         }
     }
 
@@ -148,11 +150,8 @@ impl<'a> Entry<'a> {
                 "   Guided step: this one will need an action from you"
             )?;
         }
-        if self.commands {
-            write_commands(output, "as root", &modification.commands)?;
-            if let Some(user_commands) = &modification.user_commands {
-                write_commands(output, "in your session", user_commands)?;
-            }
+        if let Some(display) = self.commands {
+            Steps::from(modification).write(output, display)?;
         }
         Ok(())
     }
@@ -161,7 +160,7 @@ impl<'a> Entry<'a> {
 fn write_leftover(
     output: &mut dyn Write,
     planned: &PlannedLeftover,
-    commands: bool,
+    commands: Option<&Display>,
 ) -> io::Result<()> {
     let PlannedLeftover { leftover, outcome } = planned;
     let (outcome, why) = match outcome {
@@ -212,16 +211,8 @@ fn write_leftover(
     writeln!(output, "   {}", leftover.explanation)?;
     writeln!(output, "   Outcome: {outcome}")?;
     writeln!(output, "   Why: {why}")?;
-    if let Some(action) = leftover.own_action().filter(|_| commands) {
-        write_commands(output, "as root", &action.commands)?;
-    }
-    Ok(())
-}
-
-fn write_commands(output: &mut dyn Write, place: &str, commands: &str) -> io::Result<()> {
-    writeln!(output, "   Commands run {place}:")?;
-    for line in commands.lines() {
-        writeln!(output, "       {line}")?;
+    if let (Some(action), Some(display)) = (leftover.own_action(), commands) {
+        Steps::from(action).write(output, display)?;
     }
     Ok(())
 }

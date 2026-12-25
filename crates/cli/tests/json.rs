@@ -20,7 +20,7 @@ fn plan_json(arguments: &[&str], machine: &FakeMachine) -> (Exit, Value) {
         .map(|a| a.to_string())
         .collect();
     let (mut output, mut errors) = (Vec::new(), Vec::new());
-    let exit = run(&arguments, machine, &mut output, &mut errors).unwrap();
+    let exit = run(&arguments, machine, None, &mut output, &mut errors).unwrap();
     assert_eq!(String::from_utf8(errors).unwrap(), "");
     (exit, serde_json::from_slice(&output).unwrap())
 }
@@ -36,6 +36,7 @@ title = "Personal Key"
 notice = "Have your recovery keys at hand."
 windows = "Driver signature enforcement"
 check = "check key"
+summary = "Creates a key."
 commands = "sbctl create-keys"
 
 [[modification]]
@@ -49,6 +50,7 @@ title = "Phone Integration"
 windows = "Phone Link"
 source = "https://example.org/phone"
 check = "check phone"
+summary = ""
 commands = "dnf install -y gsconnect"
 user_commands = "gnome-extensions enable gsconnect"
 
@@ -60,6 +62,7 @@ when = ["btrfs", "cpu-x86-64-v3"]
 conflicts = ["phone"]
 title = "Snapshots"
 windows = "System Restore"
+summary = ""
 commands = "dnf install -y btrfs-assistant"
 "#;
 
@@ -116,6 +119,7 @@ fn gives_the_whole_plan() {
                     "requires_any": [],
                     "requires_if_secure_boot": [],
                     "conflicts": [],
+                    "summary": "Creates a key.",
                     "commands": "sbctl create-keys",
                     "user_commands": null,
                     "reason": { "code": "essential" },
@@ -137,6 +141,7 @@ fn gives_the_whole_plan() {
                     "requires_any": [],
                     "requires_if_secure_boot": [],
                     "conflicts": ["snapshots"],
+                    "summary": "",
                     "commands": "dnf install -y gsconnect",
                     "user_commands": "gnome-extensions enable gsconnect",
                     "reason": { "code": "made-for-desktop", "desktop": "gnome" },
@@ -160,6 +165,7 @@ fn gives_the_whole_plan() {
                     "requires_any": [],
                     "requires_if_secure_boot": [],
                     "conflicts": ["phone"],
+                    "summary": "",
                     "commands": "dnf install -y btrfs-assistant",
                     "user_commands": null,
                     "reason": {
@@ -219,7 +225,7 @@ fn gives_the_choices_that_it_cannot_follow() {
     let optional = |id: &str, fields: &str| {
         format!(
             "[[modification]]\nid = \"{id}\"\nmode = \"optional\"\ndefault = false\n\
-             title = \"\"\nwindows = \"\"\ncommands = \"\"\n{fields}\n"
+             title = \"\"\nwindows = \"\"\nsummary = \"\"\ncommands = \"\"\n{fields}\n"
         )
     };
     let catalogue = [
@@ -285,16 +291,16 @@ fn gives_all_the_errors_of_the_catalogue() {
     let inconsistent = r#"
 format = 2
 modification = [
-    { id = "low", mode = "auto", title = "", windows = "", commands = "", requires = ["high"], conflicts = ["high"] },
-    { id = "high", mode = "optional", title = "", windows = "", commands = "", requires = ["none"], typo = 1 },
-    { id = "high", mode = "wrong", windows = "", commands = "", default = true, default_when = [] },
-    { id = "last", mode = "auto", title = "", windows = "", commands = "", default = true, ruled_out_unless = "base" },
-    { id = "base", mode = "essential", title = "", windows = "", commands = "", requires = ["last"], prefers = ["last"] },
+    { id = "low", mode = "auto", title = "", windows = "", summary = "", commands = "", requires = ["high"], conflicts = ["high"] },
+    { id = "high", mode = "optional", title = "", windows = "", summary = "", commands = "", requires = ["none"], typo = 1 },
+    { id = "high", mode = "wrong", windows = "", summary = "", commands = "", default = true, default_when = [] },
+    { id = "last", mode = "auto", title = "", windows = "", summary = "", commands = "", default = true, ruled_out_unless = "base" },
+    { id = "base", mode = "essential", title = "", windows = "", summary = "", commands = "", requires = ["last"], prefers = ["last"] },
 ]
 leftover = [
     { id = "low", title = "", explanation = "", check = "", windows = "" },
     { title = "", explanation = "" },
-    { id = "both", title = "", explanation = "", check = "", action = "remove", commands = "", replaced_by = "low" },
+    { id = "both", title = "", explanation = "", check = "", action = "remove", summary = "", commands = "", replaced_by = "low" },
     { id = "alone", title = "", explanation = "", check = "", replaced_on_request_by = ["low"] },
 ]
 "#;
@@ -366,6 +372,7 @@ fn leaves_a_wrong_usage_in_text() {
     let exit = run(
         &arguments,
         &FakeMachine::default(),
+        None,
         &mut output,
         &mut errors,
     );
@@ -380,7 +387,7 @@ fn gives_each_reason_and_state_with_its_parameters() {
     let modification = |id: &str, fields: &str| {
         format!(
             "[[modification]]\nid = \"{id}\"\ntitle = \"\"\nwindows = \"\"\n\
-             commands = \"\"\ncheck = \"check {id}\"\n{fields}\n"
+             summary = \"\"\ncommands = \"\"\ncheck = \"check {id}\"\n{fields}\n"
         )
     };
     let auto = |id: &str, fields: &str| modification(id, &format!("mode = \"auto\"\n{fields}"));
@@ -493,7 +500,7 @@ fn names_what_is_applied_and_every_reason() {
     let modification = |id: &str, fields: &str| {
         format!(
             "[[modification]]\nid = \"{id}\"\nmode = \"optional\"\ndefault = false\ntitle = \"\"\n\
-             windows = \"\"\ncommands = \"\"\ncheck = \"check {id}\"\ncheck_reports_updates = true\n{fields}\n"
+             windows = \"\"\nsummary = \"\"\ncommands = \"\"\ncheck = \"check {id}\"\ncheck_reports_updates = true\n{fields}\n"
         )
     };
     let catalogue = [
@@ -588,6 +595,7 @@ fn gives_the_leftovers_with_their_outcome_and_its_reason() {
                 "explanation": "Downloads fonts from the web.",
                 "outcome": { "code": "left-in-place" },
                 "reason": { "code": "undetermined", "reason": { "code": "timed-out" } },
+                "summary": null,
                 "commands": null,
                 "to_run": false,
             },
@@ -597,6 +605,7 @@ fn gives_the_leftovers_with_their_outcome_and_its_reason() {
                 "explanation": "Extracts ACE archives.",
                 "outcome": { "code": "left-in-place" },
                 "reason": { "code": "only-reported" },
+                "summary": null,
                 "commands": null,
                 "to_run": false,
             },
@@ -628,6 +637,7 @@ choice = "nvidia"
 title = ""
 windows = ""
 check = "rpm -q driver"
+summary = ""
 commands = ""
 
 [[modification]]
@@ -638,6 +648,7 @@ choice = "nvidia"
 title = ""
 windows = ""
 check = "rpm -q signed"
+summary = ""
 commands = ""
 
 [[leftover]]
@@ -672,6 +683,7 @@ replaced_on_request_by = ["driver"]
             "explanation": "A driver from elsewhere.",
             "outcome": { "code": "left-in-place" },
             "reason": { "code": "only-on-request", "candidates": ["driver"] },
+            "summary": null,
             "commands": null,
             "to_run": false,
         }])
@@ -782,6 +794,7 @@ mode = "auto"
 title = ""
 windows = ""
 check = "test -e entry"
+summary = ""
 commands = ""
 
 [[leftover]]
@@ -830,7 +843,7 @@ fn gives_the_modification_that_replaces_a_leftover_or_why_none_does() {
     let modification = |id: &str, fields: &str| {
         format!(
             "[[modification]]\nid = \"{id}\"\nmode = \"auto\"\ntitle = \"\"\nwindows = \"\"\n\
-             commands = \"\"\ncheck = \"check {id}\"\n{fields}\n"
+             summary = \"\"\ncommands = \"\"\ncheck = \"check {id}\"\n{fields}\n"
         )
     };
     let catalogue = [
@@ -988,7 +1001,14 @@ fn text_and_json_show_the_same_plan() {
         .other_commands(1);
     let (_, plan) = plan_json(&[], &machine);
     let mut text = Vec::new();
-    run(&["plan".to_owned()], &machine, &mut text, &mut Vec::new()).unwrap();
+    run(
+        &["plan".to_owned()],
+        &machine,
+        None,
+        &mut text,
+        &mut Vec::new(),
+    )
+    .unwrap();
     let text = String::from_utf8(text).unwrap();
 
     let mut position = 0;
@@ -1031,6 +1051,7 @@ title = "Old Headers"
 explanation = "Headers of an older version."
 check = "rpm -q old-headers"
 action = "replace"
+summary = "Installs the current headers."
 commands = "dnf swap -y old-headers headers"
 
 [[leftover]]
@@ -1040,6 +1061,7 @@ explanation = "A driver for Intel cards."
 check = "rpm -q intel-driver"
 action = "remove"
 when_none = ["gpu-intel"]
+summary = ""
 commands = "rpm -e intel-driver"
 "#;
     let machine = |vendor| {
@@ -1060,6 +1082,7 @@ commands = "rpm -e intel-driver"
                 "explanation": "Headers of an older version.",
                 "outcome": { "code": "replaced", "by": null },
                 "reason": { "code": "own-commands-to-run", "absent": [] },
+                "summary": "Installs the current headers.",
                 "commands": "dnf swap -y old-headers headers",
                 "to_run": true,
             },
@@ -1069,6 +1092,7 @@ commands = "rpm -e intel-driver"
                 "explanation": "A driver for Intel cards.",
                 "outcome": { "code": "removed" },
                 "reason": { "code": "own-commands-to-run", "absent": ["gpu-intel"] },
+                "summary": "",
                 "commands": "rpm -e intel-driver",
                 "to_run": true,
             },
@@ -1120,6 +1144,7 @@ fn gives_the_repository_that_stays_whole_for_a_leftover() {
             "explanation": "Packages of another repository.",
             "outcome": { "code": "left-in-place" },
             "reason": { "code": "repository-kept-whole", "repository": "Elsewhere" },
+            "summary": null,
             "commands": null,
             "to_run": false,
         }])
@@ -1135,6 +1160,7 @@ mode = "auto"
 title = "Codecs"
 windows = "Codecs"
 check = "check codecs"
+summary = ""
 commands = "install codecs"
 
 [[leftover]]

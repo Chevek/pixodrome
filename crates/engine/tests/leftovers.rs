@@ -19,6 +19,7 @@ mode = "auto"
 title = "Steam"
 windows = "Steam"
 check = "rpm -q steam"
+summary = ""
 commands = "dnf install -y steam"
 
 [[leftover]]
@@ -122,6 +123,7 @@ conflicts = ["entry"]
 title = "Fast"
 windows = "Driver"
 check = "rpm -q fast"
+summary = ""
 commands = "dnf install -y fast"
 
 [[modification]]
@@ -134,6 +136,7 @@ when_none = ["secure-boot"]
 title = "Signed"
 windows = "Driver"
 check = "rpm -q signed"
+summary = ""
 commands = "dnf install -y signed"
 
 [[modification]]
@@ -143,6 +146,7 @@ requires = ["fast"]
 title = "CUDA"
 windows = "CUDA"
 check = "rpm -q cuda"
+summary = ""
 commands = "dnf install -y cuda"
 
 [[modification]]
@@ -153,6 +157,7 @@ conflicts = ["fast"]
 title = "Entry"
 windows = "Entry"
 check = "test -e entry"
+summary = ""
 commands = "touch entry"
 
 [[modification]]
@@ -162,6 +167,7 @@ requires = ["entry"]
 title = "Tuning"
 windows = "Tuning"
 check = "rpm -q tuning"
+summary = ""
 commands = "dnf install -y tuning"
 
 [[modification]]
@@ -173,6 +179,7 @@ when = ["gpu-nvidia-580xx"]
 title = "Free"
 windows = "Driver"
 check = "rpm -q free"
+summary = ""
 commands = "dnf install -y free"
 
 [[leftover]]
@@ -518,6 +525,7 @@ mode = "auto"
 title = "Graphics Card Tuning"
 windows = "MSI Afterburner"
 check = "rpm -q tuning"
+summary = ""
 commands = "dnf swap -y old-tuning tuning"
 
 [[modification]]
@@ -527,6 +535,7 @@ when = ["gpu-amd"]
 title = "Video Acceleration"
 windows = "AMD Adrenalin driver"
 check = "rpm -q codecs"
+summary = ""
 commands = "dnf install -y --allowerasing codecs"
 
 [[modification]]
@@ -536,6 +545,7 @@ on_demand = true
 title = "Key"
 windows = "Key"
 check = "rpm -q key"
+summary = ""
 commands = "dnf swap -y old-key key"
 
 [[leftover]]
@@ -656,6 +666,7 @@ title = "Old Headers"
 explanation = "Headers of an older version."
 check = "rpm -q old-headers"
 action = "replace"
+summary = ""
 commands = "dnf swap -y old-headers headers"
 
 [[leftover]]
@@ -665,6 +676,7 @@ explanation = "A driver for Intel cards."
 check = "rpm -q intel-driver"
 action = "remove"
 when_none = ["gpu-intel"]
+summary = ""
 commands = "rpm -e intel-driver"
 
 [[leftover]]
@@ -780,6 +792,7 @@ mode = "auto"
 title = "Codecs"
 windows = "Codecs"
 check = "check codecs"
+summary = ""
 commands = "install codecs"
 
 [[leftover]]
