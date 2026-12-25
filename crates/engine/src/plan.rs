@@ -1,6 +1,4 @@
-use crate::resolution::{
-    Awaiting, Resolution, Selection, Takeover, is_applied, is_preferred, is_preselected,
-};
+use crate::resolution::{Awaiting, Resolution, Selection, Takeover, is_preferred, is_preselected};
 use crate::states::Presence;
 use crate::suitability::is_relevant;
 use crate::{
@@ -584,7 +582,7 @@ fn only_as_a_prerequisite(modification: &Modification) -> bool {
 /// Why it is retained without being asked for.
 fn preselection_reason(modification: &Modification, analysis: &Analysis) -> RetainedReason {
     if modification.choice.is_some() {
-        if is_applied(&analysis.state(modification)) {
+        if analysis.state(modification).is_applied() {
             return RetainedReason::AlreadyApplied;
         }
         if is_preferred(modification, analysis) {

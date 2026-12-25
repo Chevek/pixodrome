@@ -1054,6 +1054,32 @@ fn says_what_all_the_commands_do_in_one_plain_sentence() {
     }
 }
 
+/// What the application relies on when a prerequisite fails: it knows neither the
+/// detections, nor an alternative that comes after what needs it.
+#[test]
+fn a_failed_alternative_says_enough_about_what_needs_it() {
+    let catalogue = catalogue();
+    let place = |id: &str| catalogue.modifications.iter().position(|m| m.id == id);
+    let signatures = [Detection::SecureBoot, Detection::SetupMode];
+    for (index, modification) in catalogue.modifications.iter().enumerate() {
+        let keys = &modification.requires_if_secure_boot;
+        for id in modification.requires_any.iter().chain(keys) {
+            assert!(place(id).unwrap() < index, "{id}, {}", modification.id);
+        }
+        // They only suit a machine where one of them is needed.
+        for id in keys {
+            let key = &catalogue.modifications[place(id).unwrap()];
+            let only = |when: &[Detection]| {
+                !when.is_empty() && when.iter().all(|detection| signatures.contains(detection))
+            };
+            assert!(
+                key.when.iter().any(|d| signatures.contains(d)) || only(&key.when_any),
+                "{id}"
+            );
+        }
+    }
+}
+
 #[test]
 fn the_akmods_key_is_never_removed_on_a_guess() {
     let catalogue = catalogue();

@@ -38,6 +38,6 @@ fn accept(
         .and_then(|source| load_catalogue(&source).ok())
         .ok_or(vec![RefusalReason::InvalidCatalogue])?;
     let steps = read_list(ids, &catalogue)?;
-    apply(&steps, &user, machine, executor, send);
+    apply(&steps, &catalogue, &user, machine, executor, send);
     Ok(())
 }

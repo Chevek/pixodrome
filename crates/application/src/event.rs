@@ -85,15 +85,18 @@ pub enum Outcome {
     /// Its commands succeeded and its check confirms it, if it has one.
     Applied,
     /// Its commands succeeded, but its check gave no answer.
-    Unconfirmed {
-        reason: UndeterminedReason,
-    },
+    Unconfirmed { reason: UndeterminedReason },
     /// Its root commands succeeded. Its commands in the session of the user, and
     /// then its check, remain.
     SessionPending,
     Failed {
         reason: FailureReason,
+        /// The last useful lines of the output of its commands, the oldest
+        /// first. Raw, like [`Event::Output`], and empty if they said nothing.
+        messages: Vec<String>,
     },
+    /// Not run, because it needs what these failures left undone.
+    Skipped { failed: Vec<String> },
     /// The application ended before it.
     NotStarted,
 }
