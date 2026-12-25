@@ -32,7 +32,7 @@ Codes de sortie de `pkexec` sans aucun événement : 126, l'utilisateur a fermé
 
 Une modification sautée ou non commencée n'a ni `step-started` ni `step-finished` : seul le bilan la cite.
 
-Un échec n'arrête que ce qui en dépend, et celui d'une modification indispensable arrête tout. `failed`, dans `skipped`, nomme l'échec de départ, même s'il a d'abord fait sauter une autre modification.
+Un échec n'arrête que ce qui en dépend, et celui d'une modification indispensable arrête tout. `failed`, dans `skipped`, nomme l'échec de départ, même s'il a d'abord fait sauter une autre modification. Quand une modification requise parmi plusieurs suffit, celle qui vient d'échouer ne compte pas, même si une ancienne version reste installée (décision du mainteneur, 25/12/2026).
 
 `messages`, dans `failed`, reprend les dix dernières lignes non vides de `output`, la plus ancienne d'abord : aussi brutes ; la liste est vide si les commandes n'ont rien écrit.
 
