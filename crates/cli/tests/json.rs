@@ -20,7 +20,7 @@ fn plan_json(arguments: &[&str], machine: &FakeMachine) -> (Exit, Value) {
         .map(|a| a.to_string())
         .collect();
     let (mut output, mut errors) = (Vec::new(), Vec::new());
-    let exit = run(&arguments, machine, &mut output, &mut errors).unwrap();
+    let exit = run(&arguments, machine, None, &mut output, &mut errors).unwrap();
     assert_eq!(String::from_utf8(errors).unwrap(), "");
     (exit, serde_json::from_slice(&output).unwrap())
 }
@@ -371,6 +371,7 @@ fn leaves_a_wrong_usage_in_text() {
     let exit = run(
         &arguments,
         &FakeMachine::default(),
+        None,
         &mut output,
         &mut errors,
     );
@@ -999,7 +1000,14 @@ fn text_and_json_show_the_same_plan() {
         .other_commands(1);
     let (_, plan) = plan_json(&[], &machine);
     let mut text = Vec::new();
-    run(&["plan".to_owned()], &machine, &mut text, &mut Vec::new()).unwrap();
+    run(
+        &["plan".to_owned()],
+        &machine,
+        None,
+        &mut text,
+        &mut Vec::new(),
+    )
+    .unwrap();
     let text = String::from_utf8(text).unwrap();
 
     let mut position = 0;
