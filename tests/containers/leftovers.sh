@@ -359,7 +359,7 @@ update_signed() {
     inside "rm /root/requests"
     expect_plan "state $key" to-do
     expect_plan warnings nvidia-key-missing
-    expect_plan "to-run $signed" "system-up-to-date $key"
+    expect_plan "to-run $signed" "$key"
     apply_needs_only "$signed"
     expect "the key is asked for again" "[[ \$(cat /root/requests) == '--import /usr/share/pixodrome/keys/ublue-secure-boot.der' ]]"
     inside "rm /root/requests; cp /usr/share/pixodrome/keys/ublue-secure-boot.der /root/enrolled/"

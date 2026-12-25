@@ -19,7 +19,7 @@ Le mainteneur a confirmé les 14 détections affichées ce jour-là. `gpu-intel-
 | État annoncé | Nombre | Réalité |
 |---|---|---|
 | Déjà faite | 29 | D'accord, avec les réserves ci-dessous |
-| À faire | 13 | D'accord. `system-up-to-date` n'a pas de vérification ; à `extra-fonts` et `coding-fonts` ne manquent qu'Overpass et Red Hat Mono |
+| À faire | 13 | D'accord. `system-up-to-date`, sans vérification, a été retirée depuis : l'avertissement avant la confirmation dit mieux la même chose ; à `extra-fonts` et `coding-fonts` ne manquent qu'Overpass et Red Hat Mono |
 | Indéterminée | 1 | `eac-boot-entry` : root nécessaire. À faire en réalité : le mainteneur a constaté en root que le fichier de l'entrée n'existe pas |
 
 Un état était faux avant correction : **LACT**, annoncé « à faire » alors qu'il est installé et actif. L'ancien script installe `lact-libadwaita`, qui fournit `lact` mais entre en conflit avec le paquet du même nom : la commande du catalogue échouerait sans doute (déduit des métadonnées du paquet, non exécuté). Depuis le ticket 13, ce paquet ne compte plus comme « déjà faite » : c'est un reste, que LACT remplace. L'échec de l'ancienne commande est confirmé en conteneur (Fedora 45, 24/12/2026).

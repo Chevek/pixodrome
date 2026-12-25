@@ -121,22 +121,9 @@ format = 1
 # ───────────────────────────── Socle ─────────────────────────────
 
 [[modification]]
-id = "system-up-to-date"
-mode = "essential"
-category = "base"
-title = "Check for System Updates"
-windows = "Windows Update"
-summary = "Looks for available system updates and lists them, without installing them."
-# DNF rend 100 si des mises à jour existent : ce n'est pas une erreur.
-commands = '''
-dnf check-upgrade --refresh || [[ $? -eq 100 ]]
-'''
-
-[[modification]]
 id = "terra"
 mode = "essential"
 category = "base"
-requires = ["system-up-to-date"]
 title = "Terra Repository and OpenH264"
 windows = "Additional software sources"
 summary = "Adds Terra, a software source with drivers and apps that Fedora does not include, turns on the one of the OpenH264 video codec, and updates the basic system tools."
@@ -374,7 +361,7 @@ conflicts = ["eac-boot-entry"]
 title = "NVIDIA Driver: Performance"
 notice = "Works with the CachyOS kernel. Games that use Easy Anti-Cheat v2 refuse to start."
 windows = "GeForce driver"
-summary = "Replaces any other NVIDIA driver with the current one from Terra, then waits until it is built for the Linux kernel, the core of the system."
+summary = "Replaces any other NVIDIA driver with the current one from Terra, waits until it is built for the Linux kernel, the core of the system, and makes the newest kernel the default one at startup if the driver cannot be built for the one in use."
 takes_effect = "restart"
 needed_to_start = true
 source = "https://docs.terrapkg.com/usage/installing"
@@ -410,7 +397,7 @@ conflicts = ["eac-boot-entry"]
 title = "NVIDIA Driver for GTX 800, 900 and 10 Series: Performance"
 notice = "Works with the CachyOS kernel. Games that use Easy Anti-Cheat v2 refuse to start."
 windows = "GeForce driver (legacy)"
-summary = "Replaces any other NVIDIA driver with the 580 series from Terra, made for older cards, then waits until it is built for the Linux kernel, the core of the system."
+summary = "Replaces any other NVIDIA driver with the 580 series from Terra, made for older cards, waits until it is built for the Linux kernel, the core of the system, and makes the newest kernel the default one at startup if the driver cannot be built for the one in use."
 takes_effect = "restart"
 needed_to_start = true
 source = "https://docs.terrapkg.com/usage/installing"
@@ -848,7 +835,7 @@ requires_any = ["kernel-cachyos-lto", "kernel-cachyos-gcc", "kernel-cachyos-lts"
 title = "CachyOS System Settings (zram, udev, sysctl)"
 notice = "Replaces the zram and systemd-oomd defaults of Fedora."
 windows = "Performance options, virtual memory"
-summary = "Replaces the memory settings of Fedora with the performance settings of CachyOS, then rebuilds the files needed to start the computer."
+summary = "Adds the software source of the CachyOS tools, replaces the memory settings of Fedora with the performance settings of CachyOS, then rebuilds the files needed to start the computer."
 takes_effect = "restart"
 source = "https://github.com/CachyOS/copr-linux-cachyos"
 check = '''
@@ -869,7 +856,7 @@ category = "kernel"
 requires_any = ["kernel-cachyos-lto", "kernel-cachyos-gcc", "kernel-cachyos-lts"]
 title = "Automatic Process Priorities (ananicy-cpp)"
 windows = "Process Lasso, Task Manager priorities"
-summary = "Installs a background service that gives each app a suitable priority, and starts it now and at every startup."
+summary = "Adds the software source of the CachyOS tools, installs a background service that gives each app a suitable priority, and starts it now and at every startup."
 check = '''
 rpm -q ananicy-cpp cachyos-ananicy-rules && systemctl is-enabled ananicy-cpp
 '''
@@ -888,7 +875,7 @@ category = "kernel"
 requires_any = ["kernel-cachyos-lto", "kernel-cachyos-gcc"]
 title = "Alternative CPU Schedulers (sched-ext, scx-manager)"
 windows = "Processor scheduling options"
-summary = "Installs other ways to share the processor between apps, and an app to choose one, without changing the current one."
+summary = "Adds the software source of the CachyOS tools, then installs other ways to share the processor between apps and an app to choose one, without changing the current one."
 check = '''
 rpm -q scx-scheds scx-tools scx-manager
 '''
@@ -906,7 +893,7 @@ requires_any = ["kernel-cachyos-lto", "kernel-cachyos-gcc", "kernel-cachyos-lts"
 title = "Memory Deduplication (KSM)"
 notice = "Saves memory, but uses CPU time and weakens isolation between programs."
 windows = "Memory combining"
-summary = "Installs settings that let the system keep a single copy of identical data in memory."
+summary = "Adds the software source of the CachyOS tools, then installs settings that let the system keep a single copy of identical data in memory."
 takes_effect = "restart"
 check = '''
 rpm -q cachyos-ksm-settings
