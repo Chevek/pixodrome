@@ -1043,14 +1043,15 @@ mode = "auto"
 category = "fonts"
 requires = ["terra"]
 title = "Microsoft Fonts"
-windows = "Arial, Times New Roman, Verdana…"
-summary = "Installs the Microsoft fonts, such as Arial and Times New Roman, so that documents and websites look as intended."
-# L'ancien paquet de SourceForge, déjà installé, suffit : RPM 6 n'en veut plus.
+windows = "Arial, Times New Roman, Calibri…"
+summary = "Installs the Microsoft fonts, such as Arial, Times New Roman and Calibri, so that documents and websites look as intended."
+# Les trois paquets donnent les mêmes 54 polices que l'ancien, de SourceForge. Déjà
+# installé, celui-ci suffit : RPM 6 n'en veut plus.
 check = '''
-rpm -q ms-core-fonts || rpm -q msttcore-fonts-installer
+rpm -q ms-core-fonts ms-core-tahoma-fonts cleartype-fonts || rpm -q msttcore-fonts-installer
 '''
 commands = '''
-dnf install -y ms-core-fonts
+dnf install -y ms-core-fonts ms-core-tahoma-fonts cleartype-fonts
 '''
 
 [[modification]]

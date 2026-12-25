@@ -238,7 +238,7 @@ Puis mettre à jour le tableau ci-dessus. Si les séries de NVIDIA changent, le 
 
 ## Polices Microsoft
 
-Vérifié le 25 décembre 2026 en conteneur, sur Fedora 44 (RPM 6.0.2) et 45 (RPM 6.1.0), en lançant à la main les commandes du catalogue : `ms-core-fonts` 2.2-2, de Terra, s'installe, et `fc-match` trouve Arial et Times New Roman.
+Vérifié le 25 décembre 2026 en conteneur, sur Fedora 44 (RPM 6.0.2) et 45 (RPM 6.1.0), en lançant à la main les commandes du catalogue : `ms-core-fonts` 2.2-2, `ms-core-tahoma-fonts` 1.0-2 et `cleartype-fonts` 1.0-2, de Terra, s'installent, et `fc-match` trouve Arial, Times New Roman, Tahoma et Calibri. Ils donnent les mêmes 54 polices que l'ancien paquet : familles, styles et versions comparés avec `fc-scan`. `ms-core-fonts` seul n'en a que 30, sans Tahoma, Calibri, Cambria, Candara, Consolas, Constantia ni Corbel.
 
 L'ancien paquet de SourceForge, `msttcore-fonts-installer-2.6-1`, date de 2013 et ne contient aucune empreinte : RPM 6 le refuse, « does not verify: no digest ». Déjà installé, il compte toujours comme « déjà faite » (simulé par une inscription dans la base RPM).
 
