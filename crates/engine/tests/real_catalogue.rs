@@ -338,6 +338,45 @@ fn with_secure_boot_the_cachyos_kernel_and_its_key_only_come_on_request() {
     }
 }
 
+/// Without Secure Boot, with what this check finds already applied.
+fn machine_with(card: &str, check: &str) -> FakeMachine {
+    machine(card, V3_FLAGS, false).command(check, 0, "")
+}
+
+#[test]
+fn the_fedora_kernel_becomes_the_default_again_only_on_request() {
+    let catalogue = catalogue();
+    let (fedora, cachyos) = ("kernel-fedora-default", "kernel-cachyos-default");
+    for (card, kernel) in [
+        (RADEON_RX_7900, "kernel-cachyos-lto"),
+        (RTX_5090, "kernel-cachyos-gcc"),
+    ] {
+        let machine = machine(card, V3_FLAGS, false);
+        let plan = plan_with(&catalogue, &machine, &[], &[]);
+        assert_eq!(*reason(&plan, fedora), ExcludedReason::NotSelected);
+        retained_reason(&plan, cachyos);
+        // The CachyOS kernel stays, in the startup menu.
+        let plan = plan_with(&catalogue, &machine, &[fedora], &[]);
+        assert_eq!(*retained_reason(&plan, fedora), RetainedReason::Chosen);
+        retained_reason(&plan, kernel);
+        let with = vec![fedora.to_owned()];
+        let incompatible = ExcludedReason::Incompatible { with };
+        assert_eq!(*reason(&plan, cachyos), incompatible);
+        // Each undoes the other: none is said to stay on the system.
+        let applied = |id| machine_with(card, &check_of(&catalogue, id));
+        let plan = plan_with(&catalogue, &applied(cachyos), &[fedora], &[]);
+        assert_eq!(plan.warnings, []);
+        let plan = plan_with(&catalogue, &applied(fedora), &[], &[]);
+        retained_reason(&plan, cachyos);
+        assert_eq!(plan.warnings, []);
+    }
+    // After the driver that brings its own kernel, which then stays the default one.
+    let machine = machine(RTX_5090, V3_FLAGS, false);
+    let plan = plan_with(&catalogue, &machine, &["nvidia-signed", fedora], &[]);
+    let place = |id: &str| plan.ids_to_run().iter().position(|run| *run == id);
+    assert!(place("nvidia-signed").unwrap() < place(fedora).unwrap());
+}
+
 #[test]
 fn outside_the_setup_mode_the_personal_key_waits_with_what_needs_it() {
     let catalogue = catalogue();
@@ -2580,7 +2619,7 @@ fn violations(
     let is_applied = |one: &Entry| simulated.applied.contains(&one.id);
     for one in catalogue.iter().filter(|one| is_applied(one)) {
         let id = one.id.as_str();
-        let rivals: Vec<_> = retained
+        let mut rivals: Vec<_> = retained
             .iter()
             .filter(|other| !is_retained(id) && in_conflict(one, other))
             .collect();
@@ -2602,6 +2641,8 @@ fn violations(
             })
             .flatten()
             .collect();
+        // Except by one whose commands end what is applied.
+        rivals.retain(|rival| !rival.list("undoes").contains(&id));
         let as_expected =
             reported.len() == rivals.len() && rivals.iter().all(|r| reported.contains(&&r.id));
         check(as_expected, id, "conflict of what is applied not reported");

@@ -292,6 +292,7 @@ fn modification(modification: &Modification, reason: Value, state: Value, to_run
         prefers: _,
         prefers_when: _,
         needs_setup_mode: _,
+        undoes: _,
         needed_to_start: _,
         check: _,
         check_needs_root: _,

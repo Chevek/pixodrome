@@ -290,6 +290,7 @@ fn the_real_catalogue_declares_what_its_checks_need() {
             "kernel-cachyos-lts",
             "kernel-cachyos-signing",
             "kernel-cachyos-default",
+            "kernel-fedora-default",
             "cachyos-settings",
             "ksm",
             "eac-boot-entry",

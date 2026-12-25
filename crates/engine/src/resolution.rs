@@ -48,11 +48,6 @@ impl<'a> Selection<'a> {
         self.rivals(modification).next().is_some()
     }
 
-    fn rival_ids(&self, modification: &Modification) -> Vec<String> {
-        let rivals = self.rivals(modification);
-        rivals.map(|rival| rival.modification.id.clone()).collect()
-    }
-
     /// Those that cannot be with this modification.
     fn rivals<'s>(
         &'s self,
@@ -597,7 +592,9 @@ impl<'a, 'i> Resolution<'a, 'i> {
         {
             let id = &left_out.id;
             let refused = self.choices.refused.contains(id);
-            let with = selection.rival_ids(left_out);
+            let rivals = selection.rivals(left_out).map(|rival| rival.modification);
+            let staying = rivals.filter(|rival| !rival.undoes.contains(id));
+            let with: Vec<_> = staying.map(|rival| rival.id.clone()).collect();
             if !with.is_empty() {
                 let applied = id.clone();
                 warnings.push(Warning::AppliedIncompatible { applied, with });

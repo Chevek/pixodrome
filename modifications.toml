@@ -23,6 +23,8 @@
 #              autre déjà appliquée reste
 # prefers_when détections toutes nécessaires à cette préférence
 # conflicts    modifications incompatibles
+# undoes       parmi elles, celles que ses commandes annulent : si l'une est déjà
+#              appliquée, le plan ne dit pas qu'elle reste sur le système
 # choice       groupe dont une seule modification peut être retenue
 # default_when détections qui rendent ce choix prioritaire dans son groupe
 # on_demand    appliquée seulement si une modification retenue la requiert
@@ -850,6 +852,8 @@ id = "kernel-cachyos-default"
 mode = "auto"
 category = "kernel"
 requires_any = ["kernel-cachyos-lto", "kernel-cachyos-gcc", "kernel-cachyos-lts"]
+conflicts = ["kernel-fedora-default"]
+undoes = ["kernel-fedora-default"]
 title = "Keep the CachyOS Kernel as Default"
 windows = "Default boot entry (msconfig)"
 summary = "Starts the computer with the newest CachyOS kernel by default, and keeps this choice after each update."
@@ -857,16 +861,42 @@ takes_effect = "restart"
 needed_to_start = true
 source = "https://github.com/CachyOS/copr-linux-cachyos"
 check = '''
-test -f /etc/dnf/libdnf5-plugins/actions.d/cachy-default.actions
+test -f /etc/dnf/libdnf5-plugins/actions.d/cachy-default.actions && ! test -e /etc/kernel/install.d/98-pixodrome-fedora-default.install
 '''
 commands = '''
 dnf install -y libdnf5-plugin-actions
+rm -f /etc/kernel/install.d/98-pixodrome-fedora-default.install
 mkdir -p /etc/dnf/libdnf5-plugins/actions.d
 cat > /etc/dnf/libdnf5-plugins/actions.d/cachy-default.actions <<'EOF'
 # After installing any kernel* package, set the latest CachyOS kernel as the default boot entry
 post_transaction:kernel*:in::/usr/bin/sh -c /usr/bin/grubby\ --set-default=/boot/$(ls\ /boot\ |\ grep\ vmlinuz.*cachy\ |\ sort\ -V\ |\ tail\ -1)
 EOF
 grubby --set-default="$(ls /boot/vmlinuz-*cachy* | sort -V | tail -1)"
+'''
+
+# L'inverse de la précédente : avant d'activer Secure Boot avec un noyau CachyOS que rien
+# ne signe, ou sur demande. Retirer cachy-default.actions ne suffit pas : Fedora met par
+# défaut le dernier noyau installé, d'où qu'il vienne (documentations/secure-boot-eac.md).
+# D'abord le noyau, puis le crochet : sans noyau Fedora utilisable, rien ne change.
+[[modification]]
+id = "kernel-fedora-default"
+mode = "optional"
+default = false
+category = "kernel"
+conflicts = ["kernel-cachyos-default"]
+undoes = ["kernel-cachyos-default"]
+title = "Keep the Fedora Kernel as Default"
+windows = "Default boot entry (msconfig)"
+summary = "Starts the computer with the newest Fedora kernel by default, and keeps this choice after each update. Any other kernel stays installed, and in the startup menu."
+takes_effect = "restart"
+needed_to_start = true
+check = '''
+test -x /etc/kernel/install.d/98-pixodrome-fedora-default.install && ! test -e /etc/dnf/libdnf5-plugins/actions.d/cachy-default.actions
+'''
+commands = '''
+/usr/libexec/pixodrome/98-pixodrome-fedora-default.install refresh
+install -m 755 /usr/libexec/pixodrome/98-pixodrome-fedora-default.install /etc/kernel/install.d/
+rm -f /etc/dnf/libdnf5-plugins/actions.d/cachy-default.actions
 '''
 
 [[modification]]

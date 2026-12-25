@@ -148,6 +148,8 @@ pub struct Modification {
     pub needs_setup_mode: bool,
     /// Modifications that cannot be applied with it.
     pub conflicts: Vec<String>,
+    /// Among them, those that its commands undo.
+    pub undoes: Vec<String>,
     pub title: String,
     /// What a Windows user knows it as.
     pub windows: String,
@@ -575,6 +577,7 @@ fn read_modification(index: usize, table: Table, violations: &mut Vec<Violation>
         prefers_when: fields.list("prefers_when"),
         needs_setup_mode: fields.optional("needs_setup_mode").unwrap_or_default(),
         conflicts: fields.list("conflicts"),
+        undoes: fields.list("undoes"),
         title: fields.required("title").unwrap_or_default(),
         windows: fields.required("windows").unwrap_or_default(),
         notice: fields.optional("notice"),
@@ -800,6 +803,12 @@ fn check_references(modifications: &[Modification], violations: &mut Vec<Violati
                         refuse(Rule::CannotLift { id });
                     }
                 }
+            }
+        }
+        for id in &modification.undoes {
+            if !exists_in(modifications, id) {
+                let (field, id) = ("undoes".into(), id.clone());
+                refuse(Rule::UnknownReference { field, id });
             }
         }
         for id in &modification.conflicts {
