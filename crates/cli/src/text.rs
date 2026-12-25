@@ -90,12 +90,26 @@ pub fn write_plan(
         Entry::retained(format!("{}.", index + 1), retained, commands).write(output, styles)?;
     }
 
-    let title = format!("Would not be applied ({}):", plan.excluded.len());
+    // The commands to read before confirming are those that would run.
+    let not_now = commands.filter(|_| purpose == Purpose::Read);
+    let is_later =
+        |excluded: &&Excluded| matches!(excluded.reason, ExcludedReason::AwaitingSetupMode { .. });
+    let (later, excluded): (Vec<_>, Vec<_>) = plan.excluded.iter().partition(is_later);
+    if !later.is_empty() {
+        let count = later.len();
+        let title = format!("To come later, once the firmware is in Setup Mode ({count}):");
+        writeln!(output, "\n{}", heading(&title))?;
+    }
+    for excluded in later {
+        let mut entry = Entry::excluded(excluded, not_now);
+        entry.why = format!("Why later: {}", excluded_reason(&excluded.reason));
+        entry.write(output, styles)?;
+    }
+
+    let title = format!("Would not be applied ({}):", excluded.len());
     writeln!(output, "\n{}", heading(&title))?;
-    for excluded in &plan.excluded {
-        // The commands to read before confirming are those that would run.
-        let commands = commands.filter(|_| purpose == Purpose::Read);
-        Entry::excluded(excluded, commands).write(output, styles)?;
+    for excluded in excluded {
+        Entry::excluded(excluded, not_now).write(output, styles)?;
     }
 
     if !plan.leftovers.is_empty() {
@@ -536,7 +550,7 @@ pub fn warning(warning: &Warning) -> String {
         Warning::SetupModeNeeded { key, dependents } => {
             let with = with_dependents(dependents);
             format!(
-                "{key} is set aside{with}. Its key can only be enrolled while the firmware is in \
+                "{key} is to come later{with}. Its key can only be enrolled while the firmware is in \
                  Setup Mode, which erasing its platform key (PK) gives. Apply the rest of the plan \
                  first: at the end, pixodrome-cli apply shows the steps to follow in the firmware \
                  settings (systemctl reboot --firmware-setup). Have your BitLocker and LUKS \
@@ -721,8 +735,7 @@ fn excluded_reason(reason: &ExcludedReason) -> String {
         ExcludedReason::NotSelected => "optional, not selected at first".into(),
         ExcludedReason::NotRequired => "nothing in this plan needs it".into(),
         ExcludedReason::AwaitingSetupMode { key } => format!(
-            "set aside: {key} can only be enrolled while the firmware is in Setup Mode, see the \
-             warning above"
+            "{key} can only be enrolled while the firmware is in Setup Mode, see the warning above"
         ),
         ExcludedReason::RiskySetupMode { key } => format!(
             "enrolling {key} could keep this Dell computer from starting, see the warning above"

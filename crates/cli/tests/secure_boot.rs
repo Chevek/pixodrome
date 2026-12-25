@@ -594,7 +594,7 @@ kernel-cachyos-gcc;",
     // Nothing invites to the Setup Mode, and the driver stays.
     let computer = FakeComputer::new(nvidia());
     let (_, output) = apply(&computer, &[], "\n\n");
-    assert!(!output.contains("is set aside"), "{output}");
+    assert!(!output.contains("is to come later"), "{output}");
     assert!(!output.contains("firmware settings?"), "{output}");
 }
 

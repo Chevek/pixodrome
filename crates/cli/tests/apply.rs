@@ -986,7 +986,10 @@ fn a_key_set_aside_is_explained_after_the_rest() {
         let (exit, output, _) = apply(&computer, &["--yes", "--add", "key"], "y\n");
         assert_eq!(exit, Exit::Success);
         let (_, end) = output.split_once(title).unwrap();
-        assert!(end.contains("Remaining step: key is set aside"), "{end}");
+        assert!(
+            end.contains("Remaining step: key is to come later"),
+            "{end}"
+        );
         assert!(end.contains(FIRMWARE_QUESTION), "{end}");
         assert_eq!(computer.restarts(), [Restart::FirmwareSettings]);
         assert!(!computer.executed().contains(&"enrol key".into()));
@@ -1006,7 +1009,7 @@ fn guides_to_the_setup_mode_just_before_the_question() {
     assert_eq!(
         setup_mode_steps(|m| m),
         "
-Remaining step: key is set aside. Its key can only be enrolled while the firmware is in Setup Mode. The \
+Remaining step: key is to come later. Its key can only be enrolled while the firmware is in Setup Mode. The \
 firmware enters it when its platform key, called PK, is erased, often from a menu called \"Custom Mode\". \
 Custom Mode alone is not Setup Mode.
 
@@ -1029,6 +1032,18 @@ all Factory Default keys\", even if the firmware offers it: that puts the PK bac
 If you do not find these choices, leave without saving: nothing changes, and Fedora starts as before.
 "
     );
+}
+
+#[test]
+fn what_waits_for_the_key_is_promised_for_the_next_run() {
+    let computer = with_firmware(|m| m.secure_boot(true, None), 0);
+    let (_, output, _) = apply(&computer, &["--yes", "--add", "kernel"], "");
+    for text in [
+        "Remaining step: key is to come later, with what needs it: kernel. ",
+        "run Pixodrome again: it will offer to enrol the key, then to apply what needs it: kernel.",
+    ] {
+        assert!(output.contains(text), "{text}\n{output}");
+    }
 }
 
 #[test]
@@ -2046,7 +2061,7 @@ fn tells_the_steps_to_follow_apart_at_a_glance() {
         &output,
         &[
             "\n\u{1b}[32mNothing to apply.\u{1b}[0m\n",
-            "\n\u{1b}[7mRemaining step\u{1b}[0m: key is set aside",
+            "\n\u{1b}[7mRemaining step\u{1b}[0m: key is to come later",
             "\n\u{1b}[7mTake a photo of the steps below, or write them down\u{1b}[0m: ",
             "\n  \u{1b}[7m1.\u{1b}[0m Restart into the firmware settings",
             "\n\u{1b}[33mDo not choose\u{1b}[0m \"Restore Factory Keys\"",
