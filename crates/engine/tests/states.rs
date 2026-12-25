@@ -255,12 +255,7 @@ fn the_real_catalogue_declares_what_its_checks_need() {
     };
     assert_eq!(
         having(|m| m.check_needs_root),
-        [
-            "secure-boot-mok",
-            "akmods-key-removal",
-            "kernel-cachyos-signing",
-            "eac-boot-entry"
-        ]
+        ["secure-boot-mok", "akmods-key-removal"]
     );
     assert_eq!(
         having(|m| m.check_reports_updates),
