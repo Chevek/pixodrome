@@ -35,7 +35,7 @@ pub use catalogue::{
     ActionKind, Catalogue, CatalogueError, Disposition, Leftover, Mode, Modification, OwnAction,
     Place, Rule, Step, TakesEffect, Violation, load_catalogue,
 };
-pub use detections::{Answer, Detection};
+pub use detections::{Answer, Brand, Detection};
 pub use machine::{CommandOutput, Machine, System};
 pub use plan::{
     ChoiceError, Choices, Excluded, ExcludedReason, LeftInPlaceReason, LeftoverOutcome, Plan,

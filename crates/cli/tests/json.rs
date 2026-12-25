@@ -125,6 +125,7 @@ fn gives_the_whole_plan() {
             "result": "plan",
             "fedora": 45,
             "desktop": "gnome",
+            "brand": null,
             "detections": {
                 "gpu-amd": "undetermined",
                 "gpu-intel": "undetermined",
@@ -981,6 +982,7 @@ fn never_gives_what_identifies_a_person_or_a_machine() {
                 "/etc/os-release",
                 "ID=fedora\nVERSION_ID=45\nPRETTY_NAME=\"alice-laptop SN-12345\"\n",
             )
+            .made_by("alice", "alice-laptop", 10, "SN-12345")
             .file("/proc/cpuinfo", "Serial : SN-12345\nflags : avx2\n")
             .file(
                 "/proc/self/mounts",
@@ -1282,4 +1284,26 @@ fn gives_the_steps_of_the_setup_mode() {
     assert_eq!(key["to_run"], json!(true));
     let plan = plan_json(&["--refuse", "kernel-cachyos-lto"], &machine).1;
     assert_eq!(plan["warnings"], reminder(Value::Null));
+}
+
+#[test]
+fn gives_the_brand_as_a_code() {
+    const ASUS: &str = "ASUSTeK COMPUTER INC.";
+    const MSI: &str = "Micro-Star International Co., Ltd.";
+    const GIGABYTE: &str = "Gigabyte Technology Co., Ltd.";
+    for (vendor, chassis, version, code) in [
+        (ASUS, 3, "", json!("asus-desktop")),
+        (ASUS, 10, "", json!("asus-laptop")),
+        (MSI, 3, "", json!("msi-desktop")),
+        (GIGABYTE, 3, "", json!("gigabyte-desktop")),
+        ("LENOVO", 10, "ThinkPad T14 Gen 5", json!("thinkpad")),
+        ("Framework", 10, "", json!("framework-laptop")),
+        ("ASRock", 3, "", Value::Null),
+    ] {
+        let machine = FakeMachine::fedora("45", "GNOME")
+            .file(INSTALLED, CATALOGUE)
+            .other_commands(1)
+            .made_by(vendor, vendor, chassis, version);
+        assert_eq!(plan_json(&[], &machine).1["brand"], code, "{vendor}");
+    }
 }

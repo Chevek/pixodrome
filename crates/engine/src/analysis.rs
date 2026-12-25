@@ -2,9 +2,9 @@ use std::io::ErrorKind;
 
 use serde::{Deserialize, Serialize};
 
-use crate::detections::{Detections, detect};
+use crate::detections::{Detections, detect, detect_brand};
 use crate::states::{Presence, States, check_states};
-use crate::{Answer, Catalogue, Detection, Leftover, Machine, Modification, State};
+use crate::{Answer, Brand, Catalogue, Detection, Leftover, Machine, Modification, State};
 
 const OS_RELEASE: &str = "/etc/os-release";
 /// Present only on Fedora Atomic, whose system files `dnf` cannot change.
@@ -19,6 +19,7 @@ pub struct Analysis {
     /// Version of Fedora.
     pub fedora: u32,
     pub desktop: Desktop,
+    brand: Option<Brand>,
     detections: Detections,
     states: States,
 }
@@ -31,6 +32,11 @@ pub enum Desktop {
 }
 
 impl Analysis {
+    /// Whose firmware menus this computer has, if they are documented.
+    pub fn brand(&self) -> Option<Brand> {
+        self.brand
+    }
+
     pub fn detection(&self, detection: Detection) -> Answer {
         self.detections.get(detection)
     }
@@ -120,6 +126,7 @@ pub fn analyse_for(
     Ok(Analysis {
         fedora,
         desktop,
+        brand: detect_brand(machine),
         detections: detect(machine),
         states: States::default(),
     })

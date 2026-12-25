@@ -331,11 +331,11 @@ pub fn warning(warning: &Warning) -> String {
             };
             format!(
                 "{key} is set aside{with}. Its key can only be enrolled while the firmware is in \
-                 Setup Mode. Apply the rest of the plan first. Then have your BitLocker and LUKS \
-                 recovery keys at hand, restart into the firmware settings (systemctl reboot \
-                 --firmware-setup), and in the Secure Boot section choose Setup Mode, or erase \
-                 the Secure Boot keys. Back in Fedora, run Pixodrome again. Pixodrome never turns \
-                 Secure Boot off itself"
+                 Setup Mode, which erasing its platform key (PK) gives. Apply the rest of the plan \
+                 first: at the end, pixodrome-cli apply shows the steps to follow in the firmware \
+                 settings (systemctl reboot --firmware-setup). Have your BitLocker and LUKS \
+                 recovery keys at hand for them. Back in Fedora, run Pixodrome again. Pixodrome \
+                 never turns Secure Boot off itself"
             )
         }
         Warning::TurnSecureBootBackOn { key: Some(_) } => {

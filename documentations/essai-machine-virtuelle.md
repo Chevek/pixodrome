@@ -36,7 +36,7 @@ Le ticket demande quatre applications complètes. Les six machines ci-dessous co
    - [x] un avertissement explique que `secure-boot-key` et le noyau CachyOS sont mis de côté.
 2. - [x] La fenêtre de mot de passe de GNOME apparaît, une seule fois.
 3. - [x] Bilan : aucun échec. Le redémarrage est proposé, pas imposé.
-4. Répondre `f` (réglages du firmware), puis passer en Setup Mode, voir « Le firmware virtuel ».
+4. Les étapes numérées vers le Setup Mode s'affichent juste avant la question, qui dit où mène chaque réponse. Répondre `f` (réglages du firmware), puis les suivre, voir « Le firmware virtuel ».
 5. De retour dans la session :
    - [x] les extensions GSConnect et AppIndicator sont actives ;
    - [x] `mokutil --sb-state` parle du Setup Mode.

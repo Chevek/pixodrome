@@ -517,7 +517,8 @@ END
     apply 0 --add request --yes
     shown "- Request (request): requested, not active yet"
     shown "Waiting for a driver"
-    shown "Restart now? [y/N]"
+    shown "Restart now?"
+    shown "y: restart normally"
     expect "no restart without an answer, and the build was over before the question" \
         "test -e /built; refute test -e /tmp/restarts"
     answer=y

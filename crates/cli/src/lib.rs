@@ -4,6 +4,7 @@
 mod apply;
 mod bash;
 mod commands;
+mod firmware;
 mod json;
 mod text;
 
@@ -142,6 +143,7 @@ pub fn run(
                 let situation = apply::Situation {
                     plan,
                     desktop: analysis.desktop,
+                    brand: analysis.brand(),
                     machine,
                 };
                 apply::confirm_and_apply(&situation, confirmed, session, output, errors)

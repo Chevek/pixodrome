@@ -595,7 +595,10 @@ fn says_what_waits_and_proposes_to_restart() {
 - Groups (groups): applied, active at your next session
 
 Save your work before restarting.
-Restart now? [y/N]\x20
+Restart now?
+  y: restart normally, without opening the firmware settings
+  n, or Enter: do not restart now
+Your answer [y/N]:\x20
 Not restarted: do it when you are ready.
 "
     );
@@ -719,8 +722,16 @@ commands = "install fonts"
 "#;
 
 fn with_firmware(firmware: impl Fn(FakeMachine) -> FakeMachine, fonts: i32) -> FakeComputer {
+    with_firmware_and(PERSONAL_KEY, firmware, fonts)
+}
+
+fn with_firmware_and(
+    catalogue: &str,
+    firmware: impl Fn(FakeMachine) -> FakeMachine,
+    fonts: i32,
+) -> FakeComputer {
     let machine = firmware(FakeMachine::fedora("45", "GNOME"))
-        .file(INSTALLED_CATALOGUE, PERSONAL_KEY)
+        .file(INSTALLED_CATALOGUE, catalogue)
         .command("check key", 1, "")
         .command("check fonts", fonts, "");
     let applied = |check| Execution::succeeds().changing(check, 0);
@@ -728,6 +739,13 @@ fn with_firmware(firmware: impl Fn(FakeMachine) -> FakeMachine, fonts: i32) -> F
         .when_run("enrol key", applied("check key"))
         .when_run("install fonts", applied("check fonts"))
 }
+
+const FIRMWARE_QUESTION: &str = "
+Save your work before restarting.
+Restart now into the firmware settings?
+  y: restart into the firmware settings, for what is above
+  n, or Enter: do not restart now
+Your answer [y/N]: ";
 
 #[test]
 fn a_key_set_aside_is_explained_after_the_rest() {
@@ -738,9 +756,162 @@ fn a_key_set_aside_is_explained_after_the_rest() {
         assert_eq!(exit, Exit::Success);
         let (_, end) = output.split_once(title).unwrap();
         assert!(end.contains("Remaining step: key is set aside"), "{end}");
-        assert!(end.contains("Restart now into the firmware settings? [y/N]"));
+        assert!(end.contains(FIRMWARE_QUESTION), "{end}");
         assert_eq!(computer.restarts(), [Restart::FirmwareSettings]);
         assert!(!computer.executed().contains(&"enrol key".into()));
+    }
+}
+
+/// What is shown between the report and the question.
+fn setup_mode_steps(machine: impl Fn(FakeMachine) -> FakeMachine) -> String {
+    let computer = with_firmware(|m| machine(m).secure_boot(true, None), 0);
+    let (_, output, _) = apply(&computer, &["--yes"], "");
+    let (_, end) = output.split_once("\nNothing to apply.\n").unwrap();
+    end.split_once(FIRMWARE_QUESTION).unwrap().0.into()
+}
+
+#[test]
+fn guides_to_the_setup_mode_just_before_the_question() {
+    assert_eq!(
+        setup_mode_steps(|m| m),
+        "
+Remaining step: key is set aside. Its key can only be enrolled while the firmware is in Setup Mode. The \
+firmware enters it when its platform key, called PK, is erased, often from a menu called \"Custom Mode\". \
+Custom Mode alone is not Setup Mode.
+
+Take a photo of the steps below, or write them down: you will not see them in the firmware settings. Have your \
+BitLocker and LUKS recovery keys at hand too: Windows or an encrypted disk may ask for them.
+
+  1. Restart into the firmware settings, also called BIOS: answer the question below, or later run systemctl \
+reboot --firmware-setup.
+  2. Open \"Secure Boot\", often in \"Security\" or \"Boot\". You may first have to show the advanced settings, \
+often with F7.
+  3. If there is a \"Secure Boot Mode\", set it to \"Custom\". The next choice may then be in \"Key Management\".
+  4. Choose what erases the PK, and confirm. Its name varies: \"Reset to Setup Mode\", \"Delete PK\" in \"PK \
+Options\", \"Clear Secure Boot Keys\" or \"Delete all Secure Boot variables\".
+  5. Expected result: the firmware shows \"Setup Mode\" or \"Setup\", or no PK any more. Secure Boot is then off: \
+this is normal.
+  6. Save and exit, often with F10. Back in Fedora, run Pixodrome again: it will offer to enrol the key.
+
+Do not choose \"Restore Factory Keys\", \"Install Default Secure Boot Keys\" or \"Enroll all Factory Default \
+keys\", even if the firmware offers it: that puts the PK back and leaves Setup Mode.
+If you do not find these choices, leave without saving: nothing changes, and Fedora starts as before.
+"
+    );
+}
+
+#[test]
+fn gives_the_path_of_a_known_brand() {
+    const ASUS: &str = "ASUSTeK COMPUTER INC.";
+    const MSI: &str = "Micro-Star International Co., Ltd.";
+    const GIGABYTE: &str = "Gigabyte Technology Co., Ltd.";
+    for (vendor, chassis, version, path, avoid) in [
+        (
+            ASUS,
+            3,
+            "",
+            &[
+                "\"Boot\"",
+                "\"Custom\"",
+                "\"Key Management\"",
+                "\"Clear Secure Boot Keys\"",
+            ][..],
+            "\"Install Default Secure Boot Keys\"",
+        ),
+        (
+            ASUS,
+            10,
+            "",
+            &[
+                "\"Security\"",
+                "\"Key Management\"",
+                "\"Reset To Setup Mode\"",
+            ],
+            "\"Restore Factory Keys\"",
+        ),
+        (
+            MSI,
+            3,
+            "",
+            &[
+                "\"Security\"",
+                "\"Custom\"",
+                "\"Delete all Secure Boot variables\"",
+            ],
+            "\"Enroll all Factory Default keys\"",
+        ),
+        (
+            GIGABYTE,
+            3,
+            "",
+            &[
+                "\"Boot\"",
+                "\"Custom\"",
+                "\"Reset To Setup Mode\"",
+                "without saving",
+            ],
+            "\"Restore Factory Keys\"",
+        ),
+        (
+            "LENOVO",
+            10,
+            "ThinkPad T14 Gen 5",
+            &["\"Security\"", "\"Reset to Setup Mode\""],
+            "\"Clear All Secure Boot Keys\"",
+        ),
+        (
+            "Framework",
+            10,
+            "",
+            &[
+                "\"Administer Secure Boot\"",
+                "\"PK Options\"",
+                "\"KEK Options\"",
+                "\"DB Options\"",
+            ],
+            "\"Erase all Secure Boot Settings\"",
+        ),
+    ] {
+        let text = setup_mode_steps(|m| m.made_by(vendor, vendor, chassis, version));
+        let (steps, after) = text.split_once("\nDo not choose ").unwrap();
+        let (_, mut rest) = steps.split_once("  2. ").unwrap();
+        for name in path {
+            let found = rest.split_once(name);
+            rest = found
+                .unwrap_or_else(|| panic!("{name} missing or misplaced\n{text}"))
+                .1;
+        }
+        assert!(!steps.contains(avoid), "{text}");
+        assert!(after.contains(avoid), "{text}");
+        assert!(after.contains("not tried"), "{text}");
+        assert!(rest.contains("Expected result:"), "{text}");
+        assert!(rest.contains("run Pixodrome again"), "{text}");
+        assert!(!text.contains("Its name varies"), "{text}");
+    }
+}
+
+#[test]
+fn a_restart_can_open_the_firmware_settings_or_not() {
+    let catalogue = PERSONAL_KEY.replace(
+        "check = \"check fonts\"",
+        "check = \"check fonts\"\ntakes_effect = \"restart\"",
+    );
+    for (answer, restarts) in [
+        ("y\n", &[Restart::Normal][..]),
+        ("f\n", &[Restart::FirmwareSettings]),
+        ("\n", &[]),
+    ] {
+        let machine = |m: FakeMachine| m.secure_boot(true, None);
+        let computer = with_firmware_and(&catalogue, machine, 1);
+        let (_, output, _) = apply(&computer, &["--yes"], answer);
+        let question = "
+Restart now?
+  y: restart normally, without opening the firmware settings
+  f: restart into the firmware settings, for what is above
+  n, or Enter: do not restart now
+Your answer [y/f/N]: ";
+        assert!(output.contains(question), "{output}");
+        assert_eq!(computer.restarts(), restarts, "{answer}");
     }
 }
 
@@ -1038,7 +1209,10 @@ and makes them again with a new code.
 
 Have you written down or photographed this code? [y/N]\x20
 Save your work before restarting.
-Restart now? [y/N]\x20
+Restart now?
+  y: restart normally, without opening the firmware settings
+  n, or Enter: do not restart now
+Your answer [y/N]:\x20
 Restarting.
 "
         )
