@@ -1085,6 +1085,41 @@ fn says_what_all_the_commands_do_in_one_plain_sentence() {
     }
 }
 
+/// Otherwise each application would do again what is already there.
+#[test]
+fn a_machine_where_everything_is_done_has_nothing_to_run() {
+    let catalogue = catalogue();
+    let all = || catalogue.modifications.iter();
+    // Without a check, a modification is always to do. This one only comes with the
+    // signed driver, when an unknown key is enrolled: no longer once it is done.
+    let unchecked: Vec<_> = all().filter(|m| m.check.is_none()).collect();
+    assert!(unchecked.iter().all(|m| m.id == REMOVAL && m.on_demand));
+
+    for (card, secure_boot) in [
+        (RADEON_RX_7900, true),
+        (RADEON_RX_7900, false),
+        (RTX_5090, true),
+        (RTX_5090, false),
+        (GTX_1070, true),
+        (GTX_1070, false),
+    ] {
+        for desktop in ["GNOME", "KDE"] {
+            let machine =
+                machine(card, V3_FLAGS, secure_boot).env("XDG_CURRENT_DESKTOP", Some(desktop));
+            let checks = all().filter_map(|m| m.check.as_ref());
+            let done = checks.fold(machine, |machine, check| {
+                machine.command(check.trim(), 0, "")
+            });
+            let plan = plan_with(&catalogue, &done, &[], &[]);
+            assert!(plan.retained.len() > 20, "{card}");
+            // The helper checks these as root, then leaves them alone.
+            let mut to_run = plan.ids_to_run();
+            to_run.retain(|id| all().any(|m| m.id == *id && !m.check_needs_root));
+            assert_eq!(to_run, [""; 0], "{card} {secure_boot} {desktop}");
+        }
+    }
+}
+
 /// Every identifier with its root commands and the removals that it declares.
 fn removals(catalogue: &Catalogue) -> Vec<(&str, &str, &[String])> {
     let modifications = catalogue.modifications.iter();
@@ -1611,7 +1646,7 @@ fn simulate(random: &mut Random, catalogue: &[Entry], leftovers: &[Entry]) -> Si
         let check = leftover.text("check").unwrap().trim();
         let reason = match random.below(6) {
             0 => {
-                machine = machine.command(check, 0, "");
+                machine = machine.command(check.trim(), 0, "");
                 None
             }
             1 => {

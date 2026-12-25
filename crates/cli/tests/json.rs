@@ -340,7 +340,7 @@ fn gives_all_the_errors_of_the_catalogue() {
 format = 2
 modification = [
     { id = "low", mode = "auto", title = "", windows = "", summary = "", commands = "", requires = ["high"], conflicts = ["high"] },
-    { id = "high", mode = "optional", title = "", windows = "", summary = "", commands = "", requires = ["none"], typo = 1, check_pending = "", check_extensions_off = "" },
+    { id = "high", mode = "optional", title = "", windows = "", summary = "", commands = "", requires = ["none"], typo = 1, check_pending = "", needed_to_start = true, check_extensions_off = "" },
     { id = "high", mode = "wrong", windows = "", summary = "", commands = "", default = true, default_when = [] },
     { id = "last", mode = "auto", title = "", windows = "", summary = "", commands = "", default = true, ruled_out_unless = "base" },
     { id = "base", mode = "essential", title = "", windows = "", summary = "", commands = "", requires = ["last"], prefers = ["last"] },
@@ -377,6 +377,7 @@ leftover = [
                 { "modification": "high", "code": "missing-default" },
                 { "modification": "high", "code": "unknown-field", "field": "typo" },
                 { "modification": "high", "code": "check-pending-without-restart" },
+                { "modification": "high", "code": "needed-to-start-without-restart" },
                 { "modification": "high", "code": "check-extensions-off-without-user-commands" },
                 { "modification": "high", "code": "default-when-without-choice" },
                 { "modification": "high", "code": "invalid-value", "field": "mode" },

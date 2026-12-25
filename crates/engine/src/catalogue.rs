@@ -176,6 +176,9 @@ pub struct Modification {
     pub user_commands: Option<String>,
     /// When its effect starts. Absent: at once.
     pub takes_effect: Option<TakesEffect>,
+    /// Left undone or half done, it could leave the machine without a display or
+    /// unable to start: no restart is proposed then.
+    pub needed_to_start: bool,
     /// Succeeds if what the commands asked for is recorded and only waits for the
     /// restart, which `check` cannot confirm before. Same rights as `check`.
     pub check_pending: Option<String>,
@@ -186,6 +189,51 @@ pub struct Modification {
     /// is applied, but has no effect as long as that choice stays. Same rights as
     /// `check`.
     pub check_extensions_off: Option<String>,
+}
+
+/// What an application can run: a modification or a leftover of the catalogue, with
+/// its commands.
+#[derive(Debug, Clone, Copy)]
+pub enum Step<'a> {
+    Modification(&'a Modification),
+    /// A leftover with its own commands.
+    Leftover(&'a Leftover, &'a OwnAction),
+}
+
+impl<'a> Step<'a> {
+    pub fn id(&self) -> &'a str {
+        match self {
+            Self::Modification(modification) => &modification.id,
+            Self::Leftover(leftover, _) => &leftover.id,
+        }
+    }
+
+    /// Run as root.
+    pub fn commands(&self) -> &'a str {
+        match self {
+            Self::Modification(modification) => &modification.commands,
+            Self::Leftover(_, action) => &action.commands,
+        }
+    }
+
+    /// The packages that its commands may remove.
+    pub fn removes(&self) -> &'a [String] {
+        match self {
+            Self::Modification(modification) => &modification.removes,
+            Self::Leftover(_, action) => &action.removes,
+        }
+    }
+}
+
+impl Catalogue {
+    /// What this identifier names, unless it is a leftover without commands.
+    pub fn step(&self, id: &str) -> Option<Step<'_>> {
+        let modification = self.modifications.iter().find(|m| m.id == id);
+        modification.map(Step::Modification).or_else(|| {
+            let leftover = self.leftovers.iter().find(|l| l.id == id)?;
+            Some(Step::Leftover(leftover, leftover.own_action()?))
+        })
+    }
 }
 
 /// What an applied modification waits for before it has an effect.
@@ -292,6 +340,8 @@ pub enum Rule {
     DefaultWhenWithoutChoice,
     /// Only what takes effect at the restart can wait for it.
     CheckPendingWithoutRestart,
+    /// Only what the next start uses can prevent it.
+    NeededToStartWithoutRestart,
     /// An extension is turned on by the commands of the session.
     CheckExtensionsOffWithoutUserCommands,
     /// Each of these fields of a leftover decides what becomes of it.
@@ -393,6 +443,12 @@ impl fmt::Display for Rule {
                     "`check_pending` is only for `takes_effect = \"restart\"`"
                 )
             }
+            Self::NeededToStartWithoutRestart => {
+                write!(
+                    f,
+                    "`needed_to_start` is only for `takes_effect = \"restart\"`"
+                )
+            }
             Self::CheckExtensionsOffWithoutUserCommands => {
                 write!(f, "`check_extensions_off` is only with `user_commands`")
             }
@@ -488,6 +544,9 @@ fn read_modification(index: usize, table: Table, violations: &mut Vec<Violation>
     if fields.table.contains_key("check_pending") && takes_effect != Some(TakesEffect::Restart) {
         fields.refuse(Rule::CheckPendingWithoutRestart);
     }
+    if fields.table.contains_key("needed_to_start") && takes_effect != Some(TakesEffect::Restart) {
+        fields.refuse(Rule::NeededToStartWithoutRestart);
+    }
     if fields.table.contains_key("check_extensions_off")
         && !fields.table.contains_key("user_commands")
     {
@@ -526,6 +585,7 @@ fn read_modification(index: usize, table: Table, violations: &mut Vec<Violation>
         removes: fields.package_names("removes"),
         user_commands: fields.optional("user_commands"),
         takes_effect,
+        needed_to_start: fields.optional("needed_to_start").unwrap_or_default(),
         check_pending: fields.optional("check_pending"),
         mok_request: fields.optional("mok_request"),
         check_extensions_off: fields.optional("check_extensions_off"),

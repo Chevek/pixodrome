@@ -3,6 +3,8 @@
 # computer: a blue screen, the MOK screen, then asks for a code to confirm it.
 #
 #   pixodrome-mok [--enroll KEY]... [--delete KEY]...     KEY: a certificate, in DER
+#   pixodrome-mok --trusted KEY     exit 0: Secure Boot trusts it, and still will after
+#                                   the restart; 1: no; 126: no answer. Without root
 #
 # The code comes on the input, one line, never as an argument: anyone could read it
 # in the list of the processes. It is never written on the output.
@@ -10,7 +12,8 @@
 # A request that is already waiting would keep its own code, and that screen would
 # ask for several. So every request that waits is cancelled first, those of other
 # programs too: ask for all the keys in one call. Nothing is cancelled if there is
-# nothing to ask for.
+# nothing to ask for, except the deletions if one of them is about a key to enroll:
+# that needs no code.
 set -euo pipefail
 
 die() { echo "pixodrome-mok: $*" >&2; exit 1; }
@@ -21,18 +24,39 @@ answer() { mokutil --test-key "$1" || true; }
 # As mokutil writes the fingerprint of a certificate: aa:bb:cc...
 fingerprint() { sha1sum < "$1" | cut -c 1-40 | fold -w 2 | paste -sd :; }
 
+# Whether the next restart could forget it: mokutil still says that it is enrolled.
+waits_for_deletion() {
+    local waiting
+    waiting="$(mokutil --list-delete)" || return 126
+    grep -qiF "$(fingerprint "$1")" <<< "$waiting"
+}
+
 # Records a request, for which mokutil asks for the code twice.
 request() {
     printf '%s\n%s\n' "$code" "$code" | mokutil "$1" "$2" || die "mokutil refused the request for $2"
 }
 
-enroll=() delete=() fingerprints=()
+if [[ ${1:-} == --trusted ]]; then
+    [[ -r ${2:-} ]] || exit 126
+    case "$(answer "$2")" in
+        *"already in db"*) exit 0 ;;
+        *"already enrolled"*)
+            status=0; waits_for_deletion "$2" || status=$?
+            case $status in 0) exit 1 ;; 1) exit 0 ;; *) exit 126 ;; esac ;;
+        *"is not enrolled"* | *"already in the enrollment request"*) exit 1 ;;
+        *) exit 126 ;;
+    esac
+fi
+
+enroll=() delete=() fingerprints=() kept=()
 while [[ $# -gt 0 ]]; do
     [[ $# -ge 2 && -r $2 ]] || die "cannot read the key ${2:-}"
     case $1 in
         --enroll)
             case "$(answer "$2")" in
-                *"already enrolled"* | *"already in db"*) echo "Secure Boot already trusts $2" ;;
+                *"already enrolled"* | *"already in db"*)
+                    echo "Secure Boot already trusts $2"
+                    if waits_for_deletion "$2"; then kept+=("$2"); fi ;;
                 *) enroll+=("$2") ;;
             esac ;;
         --delete)
@@ -43,6 +67,13 @@ while [[ $# -gt 0 ]]; do
     fingerprints+=(-e "$(fingerprint "$2")")
     shift 2
 done
+if [[ ${#kept[@]} -gt 0 ]]; then
+    mokutil --revoke-delete
+    for key in "${kept[@]}"; do
+        if waits_for_deletion "$key"; then die "the deletion of $key is not cancelled"; fi
+        echo "The deletion of $key is cancelled"
+    done
+fi
 [[ ${#enroll[@]} -gt 0 || ${#delete[@]} -gt 0 ]] || exit 0
 
 # Never exported, whatever the environment has.
@@ -63,8 +94,7 @@ for key in "${enroll[@]}"; do
 done
 for key in "${delete[@]}"; do
     request --delete "$key"
-    waiting="$(mokutil --list-delete)"
-    grep -qiF "$(fingerprint "$key")" <<< "$waiting" || die "the request to forget $key is not recorded"
+    waits_for_deletion "$key" || die "the request to forget $key is not recorded"
 done
 # Without a countdown, the menu of that screen opens and waits.
 mokutil --timeout -1 || echo "The MOK screen will keep its countdown: press a key within 10 seconds." >&2

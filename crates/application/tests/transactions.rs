@@ -267,6 +267,10 @@ fn a_service_may_use_dnf_at_the_same_time_unless_it_removes_something() {
     assert_eq!(outcome_of_codecs(computer(), install), applied());
     let removal = || Execution::succeeds().uncontrolled_transaction(0, &["E game 1-1"]);
     assert_eq!(outcome_of_codecs(computer(), removal()), uncontrolled());
+    // A package of another name takes its place.
+    let replaced = Execution::succeeds()
+        .uncontrolled_transaction(0, &["O game 1-1", "I rival 1-1", "U vim 9-2", "O vim 9-1"]);
+    assert_eq!(outcome_of_codecs(computer(), replaced), uncontrolled());
 
     // Without a login of our own, nothing tells them apart.
     for login in ["4294967295", ""] {

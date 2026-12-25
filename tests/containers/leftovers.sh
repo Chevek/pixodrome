@@ -13,7 +13,8 @@
 #
 # The commands of the catalogue run under the control of the DNF transactions, as in
 # an application: it only accepts the removals that the catalogue declares, and DNF
-# must run nothing else than what it accepted.
+# must run nothing else than what it accepted. as_pixodrome only imitates the root
+# helper, which would refuse these fake machines: apply.sh tries the real one.
 #
 # Both versions of Fedora are tried at the same time, one case at a time in each.
 # What is downloaded is kept for the next cases and the next runs, two weeks at
@@ -28,7 +29,7 @@ all_versions=(44 45)
 all_cases=(no_answer lact mesa_freeworld kernel_headers intel_drivers codecs_new codecs_rpmfusion codecs_mesa
     nvidia_rpmfusion nvidia_rpmfusion_580xx
     signed_rpmfusion signed_rpmfusion_580xx signed_terra signed_terra_580xx
-    signed_update signed_update_580xx)
+    signed_update signed_update_580xx cachyos_settings secure_boot_key)
 
 # ───────────────────────────── The cases ─────────────────────────────
 
@@ -240,6 +241,7 @@ replace_by_signed() {
         commands="$(ask commands "nvidia-driver$series")"
         # The packages for 32 bits may lag behind. They do not matter here.
         if ! same_version_in_terra "nvidia-driver$series-libs"; then
+            echo "     Without the packages for 32 bits, late in Terra"
             commands="${commands//" nvidia-driver$series-libs.i686"/}"
             commands="${commands//"-cuda-libs.{x86_64,i686}"/-cuda-libs}"
         fi
@@ -277,11 +279,11 @@ replace_by_signed() {
     expect_removed
     expect "the old module is there" "$old_module"
     expect "nothing is locked nor noted" "[[ ! -s /etc/dnf/versionlock.toml && ! -e /var/lib/pixodrome/nvidia-signed ]]"
-    if [[ $source == terra ]]; then expect "Terra still updates the old driver" "! $repository"
+    if [[ $source == terra ]]; then expect "Terra still updates the old driver" "refute $repository"
     else expect "Terra cannot replace the old driver" "$repository"; fi
     commands="$(ask commands $removal)"
     if as_pixodrome $removal "$commands"; then fail "the key is deleted before the driver"; fi
-    expect "no deletion of a key is requested" "! grep -e --delete /root/requests"
+    expect "no deletion of a key is requested" "refute grep -e --delete /root/requests"
 
     prepare "rpm -e needs-the-leftover"
     mapfile -t modules < <(grep '^kmod-nvidia-' "$work/before")
@@ -359,7 +361,7 @@ update_signed() {
     inside "rm /root/requests"
     expect_plan "state $key" to-do
     expect_plan warnings nvidia-key-missing
-    expect_plan "to-run $signed" "system-up-to-date $key"
+    expect_plan "to-run $signed" "$key"
     apply_needs_only "$signed"
     expect "the key is asked for again" "[[ \$(cat /root/requests) == '--import /usr/share/pixodrome/keys/ublue-secure-boot.der' ]]"
     inside "rm /root/requests; cp /usr/share/pixodrome/keys/ublue-secure-boot.der /root/enrolled/"
@@ -378,9 +380,9 @@ update_signed() {
         ". /var/lib/pixodrome/nvidia-signed; [[ \$kernel != $old_kernel ]]
         [[ \$(modinfo -k \$kernel -F signer nvidia) == 'ublue kernel' ]]
         [[ \$(modinfo -k \$kernel -F version nvidia) == \$(rpm -q --qf '%{version}' nvidia-driver) ]]
-        dnf versionlock list | grep -x \"evr = \${kernel%.*}\"; ! dnf versionlock list | grep 7.0.0"
+        dnf versionlock list | grep -x \"evr = \${kernel%.*}\"; refute eval 'dnf versionlock list | grep 7.0.0'"
     expect "the lock of the user stays, and no lock is left behind" \
-        "$names > /tmp/names; grep -x bash /tmp/names; ! grep -x -e nvidia-gpu-firmware -e libnvidia-gone /tmp/names"
+        "$names > /tmp/names; grep -x bash /tmp/names; refute grep -x -e nvidia-gpu-firmware -e libnvidia-gone /tmp/names"
     expect_plan "state $signed" "done"
 
     # Then the driver of Terra. Secure Boot would need another key. The running
@@ -392,6 +394,7 @@ update_signed() {
     apply_needs "$driver"
     commands="$(ask commands "$driver")"
     if ! same_version_in_terra "$driver-libs"; then
+        echo "     Without the packages for 32 bits, late in Terra"
         commands="${commands//" $driver-libs.i686"/}"
         commands="${commands//"-cuda-libs.{x86_64,i686}"/-cuda-libs}"
     fi
@@ -412,7 +415,7 @@ update_signed() {
     expect "the module is built on this machine, for this driver" \
         "[[ \$(modinfo -F signer nvidia) != 'ublue kernel' ]]
         [[ \$(modinfo -F version nvidia) == \$(rpm -q --qf '%{version}' $driver) ]]"
-    expect "the driver of Universal Blue is gone" "! rpm -q kmod-nvidia; [[ ! -e /var/lib/pixodrome/nvidia-signed ]]"
+    expect "the driver of Universal Blue is gone" "refute rpm -q kmod-nvidia; [[ ! -e /var/lib/pixodrome/nvidia-signed ]]"
     expect_plan "state $driver" "done"
     echo "     Gone: $(packages | comm -23 "$work/before" - | xargs)"
 }
@@ -446,6 +449,51 @@ same_version_in_terra() {
     inside "[[ \$(wc -l < /tmp/versions) == 1 ]]"
 }
 
+# A Fedora machine has the memory settings that the ones of CachyOS replace.
+case_cachyos_settings() {
+    start "$AMD"
+    use_installed_kernel
+    prepare "dnf install -y zram-generator-defaults systemd-oomd-defaults"
+    expect_plan "state cachyos-settings" to-do
+    apply cachyos-settings
+    expect_installed cachyos-settings
+    expect_removed zram-generator-defaults.noarch systemd-oomd-defaults.noarch
+    # shellcheck disable=SC2016
+    expect "the files needed to start are rebuilt" 'test -s "/boot/initramfs-$(uname -r).img" || test -s "/lib/modules/$(uname -r)/initrd"'
+    expect_plan "state cachyos-settings" "done"
+}
+
+# The firmware is fake: the real sbctl creates the keys, but enrols none.
+case_secure_boot_key() {
+    start "$AMD"
+    install_pixodrome
+    show_firmware 0 1
+    choices=(--add secure-boot-key)
+    apply_needs secure-boot-key
+    # shellcheck disable=SC2016
+    prepare 'dnf install -y sbctl
+        cat > /usr/local/bin/sbctl <<"END"
+#!/usr/bin/bash
+case $1 in
+    status) echo "Setup Mode:	✗ Enabled" ;;
+    enroll-keys) echo "$*" >> /root/sbctl-enrolled ;;
+    *) exec /usr/bin/sbctl "$@" ;;
+esac
+END
+        chmod +x /usr/local/bin/sbctl'
+    expect_plan "state secure-boot-key" to-do
+    apply secure-boot-key
+    # It would otherwise sign the kernel of Fedora too.
+    expect_removed sbctl.x86_64
+    expect "the keys were enrolled next to those of Microsoft" \
+        "[[ \$(cat /root/sbctl-enrolled) == 'enroll-keys --microsoft --firmware-builtin' ]]"
+    # shellcheck disable=SC2016
+    expect "the key stays once sbctl is gone, and akmods signs with it" \
+        'cd /etc/pki/akmods
+        cmp <(openssl x509 -inform DER -in certs/public_key.der -noout -pubkey) <(openssl pkey -in private/private_key.priv -pubout)
+        [[ $(stat -Lc "%a %G" private/private_key.priv) == "640 akmods" ]]'
+}
+
 rpmfusion() { echo "dnf install -y https://mirrors.rpmfusion.org/$1/fedora/rpmfusion-$1-release-$version.noarch.rpm"; }
 # A package outside the filter, not in the group of the codecs either, in its first
 # version: an update exists in both versions of Fedora. Only files, without the
@@ -461,7 +509,7 @@ old_other() {
 }
 update_of_other="dnf repoquery --upgrades --refresh $OTHER | grep ."
 filter_set="[[ \$(grep -c '^includepkgs=rpmfusion-free-release,ffmpeg,' /etc/dnf/repos.override.d/99-config_manager.repo) == 2 ]]"
-no_filter="! grep '^includepkgs=.*ffmpeg' /etc/dnf/repos.override.d/99-config_manager.repo"
+no_filter="refute grep '^includepkgs=.*ffmpeg' /etc/dnf/repos.override.d/99-config_manager.repo"
 
 # A new machine, then the same with a package of RPM Fusion added in between.
 case_codecs_new() {
@@ -480,7 +528,7 @@ case_codecs_new() {
     expect_plan "state multimedia-codecs" "done"
 
     inside "$(old_other)" || fail "$OTHER cannot be installed"
-    expect "the filter hides the update of $OTHER" "! { $update_of_other; }"
+    expect "the filter hides the update of $OTHER" "refute eval '$update_of_other'"
     expect_whole
     expect_plan "state multimedia-codecs" to-do
     # The filter stays if the user refuses what lifts it.
@@ -495,7 +543,7 @@ case_codecs_new() {
 case_codecs_rpmfusion() {
     start "$AMD"
     prepare "$(old_other)"
-    expect "dnf does not know RPM Fusion" "! dnf repo list --all | grep rpmfusion-free"
+    expect "dnf does not know RPM Fusion" "refute eval 'dnf repo list --all | grep rpmfusion-free'"
     expect_whole
     expect_plan "state multimedia-codecs" to-do
     apply multimedia-codecs
@@ -628,13 +676,14 @@ END
     podman cp "$here/tests/fake-mokutil" "$container:/usr/bin/mokutil"
 }
 
-# UEFI, with Secure Boot (1) or without it (0), and no enrolled key.
+# UEFI, with Secure Boot (1) or without it (0), no enrolled key, and perhaps in
+# Setup Mode (1).
 show_firmware() {
     # shellcheck disable=SC2016
     inside 'cd "$(mkdir -p /sys/firmware/efi/{efivars,mok-variables} && echo /sys/firmware/efi/efivars)"
         global=8be4df61-93ca-11d2-aa0d-00e098032b8c
         printf "\6\0\0\0\\$1" > "SecureBoot-$global"
-        printf "\6\0\0\0\0" > "SetupMode-$global"' "$1" || fail "the firmware cannot be shown"
+        printf "\6\0\0\0\\$2" > "SetupMode-$global"' "$1" "${2:-0}" || fail "the firmware cannot be shown"
 }
 
 # Secure Boot is on, the key of akmods is enrolled, and the firmware lists the
@@ -671,9 +720,11 @@ use_installed_kernel() {
         install -m 755 /tmp/modinfo /usr/local/bin/modinfo' "$@" || fail "the kernel cannot be installed"
 }
 
+# "! command" would not end a script run with "bash -e".
+refute='refute() { if "$@"; then echo "succeeds: $*"; return 1; fi; }'
 # Runs a script as root in the container, as the commands of the catalogue: with a
 # code for the MOK screen on the input.
-inside() { podman exec --interactive --env TARGET_USER=root "$container" bash -e -c "$1" bash "${@:2}" >> "$work/log" 2>&1 <<< bcdfgh; }
+inside() { podman exec --interactive --env TARGET_USER=root "$container" bash -e -c "$refute; $1" bash "${@:2}" >> "$work/log" 2>&1 <<< bcdfgh; }
 
 # The same for the commands of the catalogue: the identifier that declares what may be
 # removed, then the commands.

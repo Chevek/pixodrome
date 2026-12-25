@@ -124,6 +124,7 @@ dependencies = [
  "rustix",
  "serde",
  "serde_json",
+ "signal-hook",
 ]
 
 [[package]]
@@ -141,6 +142,7 @@ dependencies = [
 name = "pixodrome-engine"
 version = "0.1.0"
 dependencies = [
+ "rustix",
  "serde",
  "sha2",
  "toml",

@@ -497,6 +497,7 @@ impl FakeComputer {
         on_output: &mut dyn FnMut(Output),
     ) -> Option<BTreeSet<Change>> {
         let kernels = Kernels {
+            running: "7.0-1.x86_64",
             installed: &[],
             limit: 3,
             requires: &|_| Vec::new(),

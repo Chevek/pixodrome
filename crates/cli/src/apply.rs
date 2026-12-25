@@ -274,7 +274,7 @@ fn write_report(output: &mut dyn Write, plan: &Plan, report: &Report) -> io::Res
             }
         }
     }
-    if !report.is_complete() {
+    if !report.confirms_every_step() {
         writeln!(
             output,
             "\nNot everything is applied. Run this command again to see what remains."

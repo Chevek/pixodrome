@@ -8,7 +8,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use pixodrome_application::check::check;
-use pixodrome_application::transaction::{Record, RemovalCause};
+use pixodrome_application::transaction::{
+    Action, InstallOnly, Kernels, PlannedPackage, Record, RemovalCause,
+};
 
 /// What the control wrote for the plugin.
 #[derive(Clone, Default)]
@@ -124,6 +126,44 @@ fn only_the_oldest_kernels_may_leave_when_a_newer_one_comes() {
     refused(&[new, old], "4");
     refused(&[new, old], "0"); // DNF keeps them all
     refused(&[("I", "other", "4-1"), old], "3");
+    refused(&[new, ("E", "kernel", "3-1")], "3"); // the newest one
+}
+
+#[test]
+fn neither_the_running_kernel_nor_the_newest_one_is_an_old_one() {
+    let nevra = |evr: &str| format!("kernel-core-0:{evr}.x86_64");
+    // 10 comes after 9, and a release candidate before its version.
+    let versions = ["7.9-300.fc45", "7.10~rc1-1.fc45", "7.10-300.fc45"];
+    let installed = versions.map(|evr| InstallOnly {
+        name: "kernel-core".into(),
+        arch: "x86_64".into(),
+        full_nevra: nevra(evr),
+    });
+    let is_old = |evr: &str, running: &str| {
+        let package = |action, evr: &str| PlannedPackage {
+            action,
+            name: "kernel-core".into(),
+            arch: "x86_64".into(),
+            evr: evr.into(),
+            full_nevra: nevra(evr),
+        };
+        let packages = [
+            package(Action::Install, "7.11-300.fc45"),
+            package(Action::Remove, evr),
+        ];
+        let kernels = Kernels {
+            installed: &installed,
+            running,
+            limit: 3,
+            requires: &|_| Vec::new(),
+        };
+        let record = Record::judge(&packages, &kernels, &[], "token");
+        record.refusal.is_none()
+    };
+    let old = versions.map(|evr| is_old(evr, "7.8-300.fc45.x86_64"));
+    assert_eq!(old, [true, true, false]);
+    let old = versions.map(|evr| is_old(evr, "7.9-300.fc45.x86_64"));
+    assert_eq!(old, [false, true, false]);
 }
 
 #[test]

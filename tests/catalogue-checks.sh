@@ -318,17 +318,6 @@ if [[ $EUID -ne 0 ]]; then
     chmod 755 "${setting%/*}"
 fi
 
-# dnf returns 100 when updates are available, which is no failure, and 1 on an error.
-# Only the fake dnf can be found: nothing real can run.
-update="$(field system-up-to-date commands)"
-for code in 0 100 1; do
-    fake dnf "exit $code"
-    result=yes
-    PATH="$root/bin" /usr/bin/bash -e -c "$update" >/dev/null 2>&1 || result=no
-    expected=$([[ $code == 1 ]] && echo no || echo yes)
-    if [[ $result == "$expected" ]]; then echo "ok   dnf check-upgrade returns $code"; else echo "FAIL dnf check-upgrade returns $code: expected $expected, got $result"; exit 1; fi
-done
-
 # The keys and their requests are in mok.sh.
 
 # The repository of Terra is only closed in advance if its driver is not there, and

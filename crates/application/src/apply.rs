@@ -1,13 +1,13 @@
 use std::collections::VecDeque;
 
-use pixodrome_engine::{Catalogue, Machine, Modification, RunCheck, State};
+use pixodrome_engine::{Catalogue, Machine, Modification, RunCheck, State, Step};
 
 use crate::control::{Control, Problem};
 use crate::mok::MokCode;
 use crate::rules::outcome_without_running;
 use crate::{
-    Commands, Event, Executor, FORMAT, FailureReason, Outcome, Output, Report, Secret, Step,
-    StepReport, StopRequest, User, background,
+    Commands, Event, Executor, FORMAT, FailureReason, Outcome, Output, Report, Secret, StepReport,
+    StopRequest, User, background,
 };
 
 /// Enough for an error of DNF with its explanations.
@@ -36,11 +36,16 @@ pub fn apply(
         let detail = error.to_string();
         listener(&Event::SleepNotBlocked { detail });
     });
+    let checks = Checks {
+        user,
+        machine,
+        executor,
+    };
     // For the modifications of the catalogue that are not in the list.
     let is_applied = |id: &str| {
         let mut modifications = catalogue.modifications.iter();
         let modification = modifications.find(|modification| modification.id == id);
-        let state = modification.and_then(|m| state(m, user, machine, executor));
+        let state = modification.and_then(|m| checks.state(m));
         state.is_some_and(|state| state.is_applied())
     };
     let mut reports: Vec<StepReport> = Vec::new();
@@ -64,7 +69,7 @@ pub fn apply(
                 return Outcome::NotStarted;
             }
             let (control, mok_code) = (&mut control, &mut mok_code);
-            let outcome = run(step, user, machine, executor, control, mok_code, listener);
+            let outcome = run(step, &checks, control, mok_code, listener);
             listener(&Event::StepFinished {
                 id: id.clone(),
                 outcome: outcome.clone(),
@@ -86,18 +91,16 @@ pub fn apply(
 
 fn run(
     step: &Step,
-    user: &User,
-    machine: &dyn Machine,
-    executor: &dyn Executor,
+    checks: &Checks,
     control: &mut Control,
     mok_code: &mut MokCode,
     listener: &mut dyn FnMut(&Event),
 ) -> Outcome {
-    if is_already_done(step, user, machine, executor) {
+    if checks.is_already_done(step) {
         return Outcome::AlreadyDone;
     }
     let needs_code = matches!(step, Step::Modification(modification)
-        if modification.needs_mok_code(&|script, limit| machine.run(script, limit)));
+        if modification.needs_mok_code(&|script, limit| checks.machine.run(script, limit)));
     if needs_code {
         let send = |code: &Secret| listener(&Event::MokCode { code: code.clone() });
         if mok_code.require(send).is_err() {
@@ -110,7 +113,7 @@ fn run(
     let code = mok_code.get().filter(|_| needs_code);
     let commands = Commands {
         script: step.commands(),
-        user,
+        user: checks.user,
         removes: step.removes(),
         mok_code: code,
     };
@@ -126,7 +129,7 @@ fn run(
             was_used = needs_code && matches!(result, Ok(Some(0)));
             result
         },
-        || verify(step, user, machine, executor),
+        || checks.verify(step),
         listener,
     );
     if was_used {
@@ -189,54 +192,73 @@ fn is_useful(line: &str) -> bool {
     last.chars().any(|c| !c.is_control() && !c.is_whitespace())
 }
 
-/// Whether a modification that only root can check was done before. The plan
-/// already knows the others.
-fn is_already_done(
-    step: &Step,
-    user: &User,
-    machine: &dyn Machine,
-    executor: &dyn Executor,
-) -> bool {
-    let Step::Modification(modification) = step else {
-        return false;
-    };
-    modification.check_needs_root
-        && state(modification, user, machine, executor) == Some(State::Done)
+/// What reads the machine again during the application.
+struct Checks<'a> {
+    user: &'a User,
+    /// With the rights of root.
+    machine: &'a dyn Machine,
+    executor: &'a dyn Executor,
 }
 
-/// What the check of the step says once its commands have succeeded. An available
-/// update counts as to do: the commands had to bring it.
-fn verify(
-    step: &Step,
-    user: &User,
-    machine: &dyn Machine,
-    executor: &dyn Executor,
-) -> Result<Outcome, FailureReason> {
-    match step {
-        Step::Modification(modification) if modification.user_commands.is_some() => {
-            Ok(Outcome::SessionPending)
-        }
-        Step::Modification(modification) => {
-            let pending = with_its_rights(modification, user, machine, executor, |run| {
-                modification.verify_pending(run)
-            });
-            if pending == Some(State::Done) {
-                return Ok(Outcome::AwaitingRestart);
+impl Checks<'_> {
+    /// Whether a modification that only root can check was done before. The plan
+    /// already knows the others.
+    fn is_already_done(&self, step: &Step) -> bool {
+        let Step::Modification(modification) = step else {
+            return false;
+        };
+        modification.check_needs_root && self.state(modification) == Some(State::Done)
+    }
+
+    /// What the check of the step says once its commands have succeeded. An available
+    /// update counts as to do: the commands had to bring it.
+    fn verify(&self, step: &Step) -> Result<Outcome, FailureReason> {
+        match step {
+            Step::Modification(modification) if modification.user_commands.is_some() => {
+                Ok(Outcome::SessionPending)
             }
-            outcome_of(match state(modification, user, machine, executor) {
-                // The check cannot tell a lost request from one that waits.
-                None | Some(State::ToDo) if pending.is_some() => pending,
-                state => state,
-            })
-        }
-        // Its check succeeds as long as it is there.
-        Step::Leftover(leftover, _) => {
-            let as_user = |script: &str, limit| executor.run_as_user(user, script, limit);
-            match leftover.verify(&as_user) {
-                State::Undetermined { reason } => Ok(Outcome::Unconfirmed { reason }),
-                State::ToDo => Ok(Outcome::Applied),
-                _ => Err(FailureReason::StillToDo),
+            Step::Modification(modification) => {
+                let pending =
+                    self.with_its_rights(modification, |run| modification.verify_pending(run));
+                if pending == Some(State::Done) {
+                    return Ok(Outcome::AwaitingRestart);
+                }
+                outcome_of(match self.state(modification) {
+                    // The check cannot tell a lost request from one that waits.
+                    None | Some(State::ToDo) if pending.is_some() => pending,
+                    state => state,
+                })
             }
+            // Its check succeeds as long as it is there.
+            Step::Leftover(leftover, _) => {
+                let as_user =
+                    |script: &str, limit| self.executor.run_as_user(self.user, script, limit);
+                match leftover.verify(&as_user) {
+                    State::Undetermined { reason } => Ok(Outcome::Unconfirmed { reason }),
+                    State::ToDo => Ok(Outcome::Applied),
+                    _ => Err(FailureReason::StillToDo),
+                }
+            }
+        }
+    }
+
+    /// The state of this modification now, or `None` without a check.
+    fn state(&self, modification: &Modification) -> Option<State> {
+        self.with_its_rights(modification, |run| modification.verify(run))
+    }
+
+    /// Gives what runs the checks of this modification.
+    fn with_its_rights<T>(
+        &self,
+        modification: &Modification,
+        check: impl FnOnce(&RunCheck) -> T,
+    ) -> T {
+        if modification.check_needs_root {
+            check(&|script, limit| self.machine.run(script, limit))
+        } else {
+            // Made for the session: as root, some would look at the groups or the
+            // settings of root.
+            check(&|script, limit| self.executor.run_as_user(self.user, script, limit))
         }
     }
 }
@@ -248,34 +270,5 @@ pub(crate) fn outcome_of(state: Option<State>) -> Result<Outcome, FailureReason>
         None | Some(State::Done) => Ok(Outcome::Applied),
         Some(State::Undetermined { reason }) => Ok(Outcome::Unconfirmed { reason }),
         Some(State::ToDo | State::UpdateAvailable) => Err(FailureReason::StillToDo),
-    }
-}
-
-/// The state of this modification now, or `None` without a check.
-fn state(
-    modification: &Modification,
-    user: &User,
-    machine: &dyn Machine,
-    executor: &dyn Executor,
-) -> Option<State> {
-    with_its_rights(modification, user, machine, executor, |run| {
-        modification.verify(run)
-    })
-}
-
-/// Gives what runs the checks of this modification.
-fn with_its_rights<T>(
-    modification: &Modification,
-    user: &User,
-    machine: &dyn Machine,
-    executor: &dyn Executor,
-    check: impl FnOnce(&RunCheck) -> T,
-) -> T {
-    if modification.check_needs_root {
-        check(&|script, limit| machine.run(script, limit))
-    } else {
-        // Made for the session: as root, some would look at the groups or the
-        // settings of root.
-        check(&|script, limit| executor.run_as_user(user, script, limit))
     }
 }

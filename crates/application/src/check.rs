@@ -69,8 +69,11 @@ fn judge<R: BufRead, W: Write>(directory: &Path, mut plugin: Plugin<R, W>) -> Re
             "params": [{ "key": "IGNORE_EXCLUDES" }],
         }),
     )?;
+    let running = std::fs::read_to_string("/proc/sys/kernel/osrelease")
+        .map_err(|error| format!("cannot tell the running kernel: {error}"))?;
     let kernels = Kernels {
         installed: &installed,
+        running: running.trim(),
         limit: plugin.installonly_limit()?,
         requires: &requires,
     };

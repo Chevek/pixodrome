@@ -120,6 +120,14 @@ for id in secure-boot-mok universal-blue-key nvidia-signed nvidia-signed-580xx; 
     enrolled "$key"
     expect "$id: no code is needed for an enrolled key" '[[ $(answer $id mok_request) == 1 ]]'
     expect_requests "key already enrolled" $id ""
+    # It would be gone after the restart, and the driver could not load.
+    printf '%s\n' "--import $other" "--delete $key" > "$FAKE_MOKUTIL/requests"
+    [[ $id == nvidia-* ]] || expect "$id: a key that waits to be deleted is to do" '[[ $(answer $id check) == 1 ]]'
+    expect "$id: no code is needed to cancel a deletion" '[[ $(answer $id mok_request) == 1 ]]'
+    run $id < /dev/null || fail "$id: the deletion cannot be cancelled"
+    expect "$id: its deletion is cancelled, and nothing else" '[[ $(requested) == "--import other.der" ]]'
+    expect "$id: it is said" 'grep -q "The deletion of $key is cancelled" "$root/log"'
+    [[ $id == nvidia-* ]] || expect "$id: then it is done" '[[ $(answer $id check) == 0 ]]'
 done
 
 # mokutil can succeed without recording anything.
@@ -159,7 +167,7 @@ fake pixodrome-nvidia-signed 'exit 0'
 # or nothing could replace a code that is lost.
 answers() {
     local found
-    fake mokutil "$2"
+    fake mokutil "[[ \$1 == --test-key ]] || exit 0; $2"
     found="$(answer universal-blue-key "$1")"
     [[ $found == "$3" ]] || fail "$1, $2: expected $3, got $found"
     ok "$1, $2"
@@ -172,6 +180,9 @@ answers mok_request 'echo "$2 is already in db"; exit 1' 1
 for text in 'echo "$2 is blocked in dbx"; exit 1' 'echo "EFI variables are not supported on this system" >&2; exit 1' 'exit 0'; do
     answers check "$text" 126
 done
+
+fake mokutil '[[ $1 == --test-key ]] || exit 1; echo "$2 is already enrolled"; exit 1'
+expect "check, deletions that cannot be read" '[[ $(answer universal-blue-key check) == 126 ]]'
 
 # What only waits for the restart.
 pending() {

@@ -19,7 +19,7 @@ Le mainteneur a confirmé les 14 détections affichées ce jour-là. `gpu-intel-
 | État annoncé | Nombre | Réalité |
 |---|---|---|
 | Déjà faite | 29 | D'accord, avec les réserves ci-dessous |
-| À faire | 13 | D'accord. `system-up-to-date` n'a pas de vérification ; à `extra-fonts` et `coding-fonts` ne manquent qu'Overpass et Red Hat Mono |
+| À faire | 13 | D'accord. `system-up-to-date`, sans vérification, a été retirée depuis : l'avertissement avant la confirmation dit mieux la même chose ; à `extra-fonts` et `coding-fonts` ne manquent qu'Overpass et Red Hat Mono |
 | Indéterminée | 1 | `eac-boot-entry` : root nécessaire. À faire en réalité : le mainteneur a constaté en root que le fichier de l'entrée n'existe pas |
 
 Un état était faux avant correction : **LACT**, annoncé « à faire » alors qu'il est installé et actif. L'ancien script installe `lact-libadwaita`, qui fournit `lact` mais entre en conflit avec le paquet du même nom : la commande du catalogue échouerait sans doute (déduit des métadonnées du paquet, non exécuté). Depuis le ticket 13, ce paquet ne compte plus comme « déjà faite » : c'est un reste, que LACT remplace. L'échec de l'ancienne commande est confirmé en conteneur (Fedora 45, 24/12/2026).
@@ -57,7 +57,7 @@ Noms contrôlés le 24/12/2026 avec `dnf repoquery` pour Fedora 44 et 45. Les pa
 - `akmod-nvidia` et `akmod-nvidia-580xx` portent le même nom chez Terra ;
 - `xorg-x11-drv-nvidia-cuda`, de RPM Fusion, fournit `nvidia-driver`, le nom du pilote de Terra : une recherche par `--whatprovides` les confondrait.
 
-Vérifié le même jour dans des conteneurs Fedora 44 et 45, avec la vraie base RPM : la vérification `nvidia-rpmfusion` répond oui avec les paquets de RPM Fusion des quatre séries, non avec ceux de Terra des deux séries et non sans pilote. Les paquets étaient seulement inscrits dans la base (`rpm --justdb`), et le plan n'a pas été lancé avec eux. Non vérifié sur une vraie carte. Depuis, le plan a été lancé dans ces conteneurs avec les vrais paquets, séries actuelle et 580, avant et après leur remplacement : voir `fedora.md`.
+Vérifié le même jour dans des conteneurs Fedora 44 et 45, avec la vraie base RPM : la vérification `nvidia-rpmfusion` répond oui avec les paquets de RPM Fusion des quatre séries, non avec ceux de Terra des deux séries et non sans pilote. Les paquets étaient seulement inscrits dans la base (`rpm --justdb`), à la main, sans script dans le dépôt, et le plan n'a pas été lancé avec eux. Non vérifié sur une vraie carte. Depuis, le plan a été lancé dans ces conteneurs avec les vrais paquets, séries actuelle et 580, avant et après leur remplacement : voir `fedora.md`.
 
 ## Rien n'a été modifié
 
@@ -110,9 +110,10 @@ Ajouté le même jour, sur les deux versions :
 - la recherche des mises à jour système répond pour un utilisateur ordinaire (`dnf -q -y check-upgrade`) ;
 - une demande que seul le redémarrage applique est annoncée comme telle, et un processus `akmods` factice resté en arrière-plan finit avant le bilan ;
 - le redémarrage n'est demandé à `systemctl`, remplacé par un faux, qu'après une réponse ;
+- l'umask, les limites, la minuterie, les signaux ignorés ou bloqués et les processeurs imposés par l'utilisateur n'atteignent pas les commandes root (cas `inherited`). Sans cela, l'assistant recevait tout, et un `SIGCHLD` ignoré suffisait à le faire refuser la liste. Un conteneur sans root interdit de rétablir une limite « hard », la priorité, l'ordonnancement ou le score OOM : essayé à la main, sans script dans le dépôt, en machine virtuelle Fedora 44 et 45 (Cloud, SELinux actif) avec le vrai `pkexec`, tout est rétabli ;
 - le code MOK, avec un faux `mokutil` : voir « Le code tiré par Pixodrome » dans `secure-boot-eac.md`.
 
-L'attente de la compilation est aussi essayée le même jour avec un vrai systemd en conteneur (44 et 45) et un faux service `akmods@` : elle voit la tâche dès sa mise en file, attend sa fin et reconnaît un échec. `akmods` 0.6.2 lance ce service sans attendre à chaque nouveau noyau. Non essayé : une vraie compilation, un vrai redémarrage.
+L'attente de la compilation est aussi essayée le même jour avec un vrai systemd en conteneur (44 et 45) et un faux service `akmods@` : elle voit la tâche dès sa mise en file, attend sa fin et reconnaît un échec (à la main, sans script dans le dépôt). `akmods` 0.6.2 lance ce service sans attendre à chaque nouveau noyau. Non essayé : une vraie compilation, un vrai redémarrage.
 
 `pkexec` efface `XDG_CURRENT_DESKTOP`. L'assistant le lit dans l'environnement du premier processus de la session graphique, l'enfant du processus « leader » de `logind`, lancé par le gestionnaire de connexion. La propriété `Desktop` de `logind` ne suffit pas : elle est vide avec GDM 51.2 (constaté sur Fedora 45 le 25/12/2026, où cet environnement contient bien `GNOME`). Plasma Login Manager 6.8.4 procède de la même façon, lu dans son code et non essayé. Un shell de connexion peut y passer : un fichier de démarrage de l'utilisateur qui changerait cette variable serait cru.
 
@@ -124,7 +125,7 @@ Un disque plein pour les journaux est simulé seulement.
 
 Un second catalogue y essaie le contrôle des transactions DNF : voir `fedora.md`.
 
-Non essayé : la fenêtre de mot de passe de GNOME et de KDE, SELinux (il pourrait aussi gêner la lecture du bureau), une vraie session, et toute commande du vrai catalogue par `apply`.
+Non essayé : la fenêtre de mot de passe de GNOME et de KDE, SELinux (il pourrait aussi gêner la lecture du bureau), une vraie session, et la plupart des commandes du vrai catalogue par `apply`. Seules y passent celles de `gsconnect`, `appindicator` et `caffeine` (`tests/containers/gnome-extensions.sh`, voir `fedora.md`). `tests/containers/leftovers.sh` en exécute d'autres pour de vrai, mais imite l'assistant : mêmes commandes, même entrée et même contrôle de DNF, sans `pkexec`, ni validation de la liste, ni bilan.
 
 ### Arrêt en cours d'application
 

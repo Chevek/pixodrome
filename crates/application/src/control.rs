@@ -8,7 +8,7 @@ use pixodrome_engine::Machine;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
-use crate::transaction::{Action, Change, Record};
+use crate::transaction::{Change, Record, removes_a_package};
 use crate::{Commands, Executor, Output, User};
 
 /// Asks for a removal that is never declared. `--assumeno` answers no in place of
@@ -139,14 +139,13 @@ impl<'a> Control<'a> {
 
     /// Whether another program than the commands did it, such as the service of an
     /// app store or `akmods@.service`: it does not come from the session of the
-    /// user. A service that removes a package is not excused, as commands could
-    /// have started it.
+    /// user. A service that removes a package, or replaces it by one of another name,
+    /// is not excused, as commands could have started it.
     fn is_from_a_service(&self, done: &Done, changes: &BTreeSet<Change>) -> bool {
         let login = self.machine.read_file("/proc/self/loginuid").ok();
         let login = login.and_then(|login| login.trim().parse().ok());
         let login = login.filter(|login| *login != NO_LOGIN);
-        let removes = changes.iter().any(|change| change.action == Action::Remove);
-        login.is_some_and(|login: u32| login != done.user_id) && !removes
+        login.is_some_and(|login: u32| login != done.user_id) && !removes_a_package(changes)
     }
 
     fn read<T: DeserializeOwned>(&self, script: &str) -> Option<T> {

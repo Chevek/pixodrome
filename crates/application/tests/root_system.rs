@@ -3,9 +3,15 @@
 //! `tests/containers/apply.sh`.
 
 use std::fs;
+use std::os::unix::fs::symlink;
 use std::path::PathBuf;
+use std::process::Command;
+use std::time::Duration;
 
+use pixodrome_application::background::BUILDING;
 use pixodrome_application::{Commands, Executor, Output, RootSystem, Secret, User, check};
+
+use pixodrome_engine::{Machine, System};
 
 /// What the control writes of a transaction that would remove "old", which is
 /// not declared.
@@ -175,4 +181,18 @@ fn the_mok_code_is_on_the_input_and_in_no_process() {
         )
     );
     assert_eq!(found[0], (true, false));
+}
+
+/// Otherwise any user could hold back the end of the application.
+#[test]
+fn only_root_builds_drivers() {
+    let directory = PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
+    let program = directory.join("akmods");
+    let _ = fs::remove_file(&program);
+    symlink("/usr/bin/sleep", &program).unwrap();
+    let mut other = Command::new(&program).arg("20").spawn().unwrap();
+    let building = System.run(BUILDING, Duration::from_secs(10)).unwrap();
+    other.kill().unwrap();
+    other.wait().unwrap();
+    assert_eq!(building.code, Some(1), "{}", building.stdout);
 }

@@ -300,6 +300,11 @@ fn the_real_catalogue_declares_what_its_checks_need() {
             "eac-boot-entry",
         ]
     );
+    // The machine starts and shows something without these ones.
+    assert_eq!(
+        having(|m| m.takes_effect == Some(TakesEffect::Restart) && !m.needed_to_start),
+        ["cachyos-settings", "ksm", "eac-boot-entry"]
+    );
     assert_eq!(
         having(|m| m.takes_effect == Some(TakesEffect::NewSession)),
         [

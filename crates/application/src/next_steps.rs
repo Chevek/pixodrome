@@ -12,8 +12,8 @@ pub struct NextSteps<'a> {
     pub after_restart: Vec<&'a str>,
     /// Those that wait for the next session. A restart opens one too.
     pub new_session: Vec<&'a str>,
-    /// Those that would take effect at the restart, but did not succeed: a kernel
-    /// without its signature or a driver without its key may not start.
+    /// Those that the next start needs, but that did not succeed: a kernel without
+    /// its signature or a driver without its key may not start.
     pub unfinished: Vec<&'a str>,
     /// What to do in the settings of the firmware: [`Warning::SetupModeNeeded`]
     /// or [`Warning::TurnSecureBootBackOn`]. The latter only once nothing is
@@ -39,12 +39,12 @@ impl<'a> NextSteps<'a> {
             let Some(step) = report.steps.iter().find(|step| step.id == id) else {
                 continue;
             };
-            let effect = match (retained.modification.takes_effect, waits(&step.outcome)) {
-                (None, _) | (_, Some(false)) => continue,
+            let modification = retained.modification;
+            let effect = match (modification.takes_effect, waits(&step.outcome)) {
                 (Some(TakesEffect::Restart), Some(true)) => &mut after_restart,
-                (Some(TakesEffect::Restart), None) => &mut unfinished,
                 (Some(TakesEffect::NewSession), Some(true)) => &mut new_session,
-                (Some(TakesEffect::NewSession), None) => continue,
+                (_, None) if modification.needed_to_start => &mut unfinished,
+                _ => continue,
             };
             effect.push(id);
         }
