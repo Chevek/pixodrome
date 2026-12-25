@@ -134,13 +134,16 @@ pub struct Modification {
     pub requires: Vec<String>,
     /// At least one of these must be applied before.
     pub requires_any: Vec<String>,
-    /// With Secure Boot, at least one of these must be applied before.
+    /// With Secure Boot or in Setup Mode, at least one of these must be applied
+    /// before.
     pub requires_if_secure_boot: Vec<String>,
     /// Those of its alternative prerequisites to take first once it is applied,
     /// even if they are only retained on request. The user can add another one.
     pub prefers: Vec<String>,
     /// Detections that are all necessary for this preference.
     pub prefers_when: Vec<Detection>,
+    /// Whether its commands only work while the firmware is in Setup Mode.
+    pub needs_setup_mode: bool,
     /// Modifications that cannot be applied with it.
     pub conflicts: Vec<String>,
     pub title: String,
@@ -449,6 +452,7 @@ fn read_modification(index: usize, table: Table, violations: &mut Vec<Violation>
         requires_if_secure_boot: fields.list("requires_if_secure_boot"),
         prefers: fields.list("prefers"),
         prefers_when: fields.list("prefers_when"),
+        needs_setup_mode: fields.optional("needs_setup_mode").unwrap_or_default(),
         conflicts: fields.list("conflicts"),
         title: fields.required("title").unwrap_or_default(),
         windows: fields.required("windows").unwrap_or_default(),

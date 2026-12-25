@@ -95,6 +95,7 @@ fn gives_the_whole_plan() {
                 "cpu-x86-64-v2-only": "undetermined",
                 "uefi": "yes",
                 "secure-boot": "undetermined",
+                "setup-mode": "undetermined",
                 "tpm2": "undetermined",
                 "iommu": "undetermined",
                 "btrfs": "undetermined",
@@ -1170,3 +1171,57 @@ check = "check foreign-packages"
 keeps_whole = "Elsewhere"
 filtered_by = "codecs"
 "#;
+
+/// An AMD card and a recent processor, with the real catalogue.
+fn machine_for_the_cachyos_kernel() -> FakeMachine {
+    let flags = "cx16 lahf_lm pni popcnt sse4_1 sse4_2 ssse3 abm avx avx2 bmi1 bmi2 f16c fma \
+                 movbe xsave";
+    FakeMachine::fedora("45", "GNOME")
+        .file(INSTALLED, include_str!("../../../modifications.toml"))
+        .pci(&[("0x1002", "0x744c", "0x030000")])
+        .file("/proc/cpuinfo", &format!("flags : {flags}\n"))
+        .other_commands(1)
+}
+
+#[test]
+fn gives_the_steps_of_the_setup_mode() {
+    let entry = |plan: &Value, list: &str, id: &str| {
+        let mut entries = plan[list].as_array().unwrap().iter();
+        entries.find(|entry| entry["id"] == id).unwrap().clone()
+    };
+    let machine = || machine_for_the_cachyos_kernel();
+    let plan = plan_json(&[], &machine().secure_boot(true, None)).1;
+    assert_eq!(plan["detections"]["setup-mode"], "no");
+    assert_eq!(
+        plan["warnings"],
+        json!([{
+            "code": "setup-mode-needed",
+            "key": "secure-boot-key",
+            "dependents": [
+                "kernel-cachyos-lto",
+                "kernel-cachyos-signing",
+                "kernel-cachyos-default",
+                "cachyos-settings",
+                "ananicy-cpp",
+                "sched-ext",
+            ],
+        }])
+    );
+    for id in ["secure-boot-key", "kernel-cachyos-lto"] {
+        let entry = entry(&plan, "excluded", id);
+        let reason = json!({ "code": "awaiting-setup-mode", "key": "secure-boot-key" });
+        assert_eq!(entry["reason"], reason);
+        assert_eq!(entry["other_reasons"], json!([]));
+        assert_eq!(entry["to_run"], json!(false));
+    }
+
+    let machine = machine().setup_mode(None);
+    let plan = plan_json(&[], &machine).1;
+    assert_eq!(plan["detections"]["setup-mode"], "yes");
+    let reminder = |key: Value| json!([{ "code": "turn-secure-boot-back-on", "key": key }]);
+    assert_eq!(plan["warnings"], reminder(json!("secure-boot-key")));
+    let key = entry(&plan, "retained", "secure-boot-key");
+    assert_eq!(key["to_run"], json!(true));
+    let plan = plan_json(&["--refuse", "kernel-cachyos-lto"], &machine).1;
+    assert_eq!(plan["warnings"], reminder(Value::Null));
+}

@@ -106,11 +106,12 @@ Detected on this machine:
    x86-64-v2 processor without v3: no
    UEFI firmware: yes
    Secure Boot: undetermined
+   firmware in Setup Mode: undetermined
    TPM 2.0: undetermined
    IOMMU: undetermined
    Btrfs root file system: undetermined
    unknown MOK key: undetermined
-   NVIDIA graphics card with Secure Boot: undetermined
+   NVIDIA graphics card with Secure Boot or Setup Mode: undetermined
 
 Would be applied, in this order (2):
 
@@ -134,8 +135,8 @@ Would not be applied (1):
 -  Snapshots
    snapshots, optional
    On Windows: System Restore
-   Why not: Pixodrome could not determine: Btrfs root file system, Secure Boot
-   With Secure Boot, after one of: key
+   Why not: Pixodrome could not determine: Btrfs root file system, Secure Boot, firmware in Setup Mode
+   With Secure Boot or in Setup Mode, after one of: key
    Warning: Needs free space.
 
 Add --commands to see the exact commands.
@@ -622,7 +623,7 @@ fn follows_the_choices_and_explains_their_consequences() {
             "   Why: essential, Pixodrome cannot work without it",
             "   Why: needed by cuda, which you added",
             "   Why: you added it",
-            "   Why not: incompatible with driver, retained above",
+            "   Why not: incompatible with driver, which this plan takes first",
             "   Why not: you refused it",
         ]
     );
@@ -659,7 +660,7 @@ fn explains_exclusive_choices_and_what_cannot_be_undone() {
     for line in [
         "Why: already applied, so it stays the one retained of its group",
         "Why: needed by signing",
-        "Why not: only one of its group can be retained, and fast is",
+        "Why not: only one of its group is possible, and this plan takes fast",
     ] {
         assert!(kept.contains(&format!("   {line}\n")), "{line}\n{kept}");
     }
@@ -1353,5 +1354,48 @@ found or undetermined (1):
 
 Add --commands to see the exact commands.
 "
+    );
+}
+
+#[test]
+fn explains_the_steps_of_the_setup_mode() {
+    let flags = "cx16 lahf_lm pni popcnt sse4_1 sse4_2 ssse3 abm avx avx2 bmi1 bmi2 f16c fma \
+                 movbe xsave";
+    let machine = || {
+        FakeMachine::fedora("45", "GNOME")
+            .file(INSTALLED, include_str!("../../../modifications.toml"))
+            .pci(&[("0x1002", "0x744c", "0x030000")])
+            .file("/proc/cpuinfo", &format!("flags : {flags}\n"))
+            .other_commands(1)
+    };
+    let (exit, output, _) = command(&["plan"], &machine().secure_boot(true, None));
+    assert_eq!(exit, Exit::Success);
+    let (before, left_out) = output.split_once("\nWould not be applied").unwrap();
+    let warning = "\nWarning: secure-boot-key is set aside, with what needs it: \
+                   kernel-cachyos-lto, kernel-cachyos-signing, ";
+    assert!(before.contains(warning), "{output}");
+    for step in [
+        "BitLocker",
+        "systemctl reboot --firmware-setup",
+        "run Pixodrome again",
+    ] {
+        assert!(before.contains(step), "{step}\n{output}");
+    }
+    for id in ["secure-boot-key, automatic", "kernel-cachyos-lto, optional"] {
+        assert!(!before.contains(id), "{output}");
+        let (_, entry) = left_out.split_once(id).unwrap();
+        let (entry, _) = entry.split_once("\n\n").unwrap();
+        assert!(entry.contains("   Why not: set aside: "), "{entry}");
+    }
+
+    let (exit, output, _) = command(&["plan"], &machine().setup_mode(None));
+    assert_eq!(exit, Exit::Success);
+    let (before, _) = output.split_once("\nWould not be applied").unwrap();
+    assert!(before.contains("secure-boot-key, automatic"), "{output}");
+    let reminder = "turn Secure Boot back on in the firmware settings";
+    assert_eq!(before.matches(reminder).count(), 1, "{output}");
+    assert!(
+        before.contains("Do not restore the factory keys"),
+        "{output}"
     );
 }

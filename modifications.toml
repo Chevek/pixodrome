@@ -12,7 +12,11 @@
 # desktops     bureaux concernés (absent = tous)
 # requires     modifications à appliquer avant ; requires_any : au moins une ;
 #              une indispensable ne peut dépendre que d'indispensables
-# requires_if_secure_boot  si Secure Boot est actif, au moins une de celles-ci
+# requires_if_secure_boot  si Secure Boot est actif, ou en Setup Mode, au moins
+#              une de celles-ci
+# needs_setup_mode  ses commandes n'aboutissent qu'en Setup Mode : si Secure Boot
+#              est actif, elle est mise de côté avec ce qui en dépend, sauf si
+#              elle est déjà faite, et le plan explique l'étape
 # prefers      une fois cette modification appliquée, celles à retenir d'abord
 #              parmi requires_any et requires_if_secure_boot, même si elles ne
 #              viennent que sur demande ; un choix explicite l'emporte, et une
@@ -200,8 +204,10 @@ dnf install -y gstreamer1-plugin-libav gstreamer1-plugin-openh264
 id = "secure-boot-key"
 mode = "auto"
 category = "security"
-when = ["uefi", "secure-boot"]
+when = ["uefi"]
+when_any = ["secure-boot", "setup-mode"]
 on_demand = true
+needs_setup_mode = true
 requires = ["terra"]
 conflicts = ["secure-boot-mok"]
 guided = true
@@ -254,13 +260,13 @@ mokutil --test-key /etc/pki/akmods/certs/public_key.der | grep -q 'already enrol
 # confirmée à l'écran MOK est perdue : elle se refait ainsi seule, sans télécharger
 # le pilote. mokutil répond sans root, et seul son texte compte : une autre réponse
 # laisse l'état indéterminé. Avant l'installation, check-mok évite une demande
-# inutile si une clé inconnue doit empêcher de changer de pilote.
+# inutile si une clé inconnue doit empêcher de changer de pilote. Seuls les pilotes
+# signés la requièrent : la carte n'est donc pas répétée ici.
 [[modification]]
 id = "universal-blue-key"
 mode = "auto"
 category = "security"
-when = ["secure-boot"]
-when_any = ["gpu-nvidia-current", "gpu-nvidia-580xx"]
+when_any = ["secure-boot", "setup-mode"]
 on_demand = true
 guided = true
 title = "Secure Boot Key of Universal Blue (MOK)"
@@ -598,6 +604,7 @@ systemctl restart lactd
 # ───────────────────────── Noyau CachyOS ──────────────────────────
 #
 # Le noyau Fedora reste installé : secours, et seul accepté par EAC v2.
+# En Setup Mode, Secure Boot doit être réactivé : les mêmes règles s'appliquent.
 # NVIDIA avec Secure Boot est exclu tant que le correctif du ticket
 # CachyOS/copr-linux-cachyos#101 n'est pas dans le COPR.
 
@@ -629,7 +636,7 @@ default = true
 category = "kernel"
 when = ["cpu-x86-64-v3"]
 when_any = ["gpu-nvidia-current", "gpu-nvidia-580xx"]
-when_none = ["secure-boot"]
+when_none = ["secure-boot", "setup-mode"]
 conflicts = ["nvidia-signed", "nvidia-signed-580xx"]
 title = "CachyOS Kernel (BORE)"
 windows = "No equivalent: a kernel tuned for responsiveness"
@@ -672,7 +679,7 @@ setsebool -P domain_kernel_load_modules on
 id = "kernel-cachyos-signing"
 mode = "auto"
 category = "kernel"
-when = ["secure-boot"]
+when_any = ["secure-boot", "setup-mode"]
 requires = ["secure-boot-key"]
 requires_any = ["kernel-cachyos-lto", "kernel-cachyos-lts"]
 title = "Sign the CachyOS Kernel for Secure Boot"
