@@ -27,11 +27,16 @@ Utilisateur `test`, mot de passe `pixodrome`. Ouvrir la session dans la fenêtre
 
 ## Les essais
 
-Le ticket demande quatre applications complètes. Les six machines ci-dessous couvrent chaque critère une fois.
+Le ticket demande quatre applications complètes. Les six premiers essais couvrent chaque critère une fois. Les essais G, H et I viennent du ticket #54 : le changement de Secure Boot, dans les deux sens.
 
 ### A. `45-gnome-secure-boot` : clé personnelle, noyau signé, extensions
 
-1. `pixodrome-cli apply`. Avant de répondre `y` :
+Depuis l'ADR 0008, CachyOS ne vient plus d'office avec Secure Boot actif : il faut l'ajouter. À « Keep Secure Boot on, or turn it off? », répondre Entrée.
+
+1. `pixodrome-cli plan` :
+   - [ ] il commence par « Secure Boot is on », et ne retient ni le noyau CachyOS, ni `secure-boot-key`.
+
+   Puis `pixodrome-cli apply --add kernel-cachyos-lto`. Avant de répondre `y` :
    - [x] les commandes et les phrases sont claires ;
    - [x] un avertissement explique que `secure-boot-key` et le noyau CachyOS sont mis de côté.
 2. - [x] La fenêtre de mot de passe de GNOME apparaît, une seule fois.
@@ -106,7 +111,51 @@ Aucune carte NVIDIA n'est nécessaire : `card` en montre une fausse, jusqu'au re
 3. - [x] `rpm -q lact lact-libadwaita` : seul `lact` reste. `systemctl is-active lactd` : `active`.
 4. - [x] Après le redémarrage, `systemctl is-active lactd` répond encore `active`.
 
+### G. `45-gnome-secure-boot` : de « actif » à « inactif »
+
+À refaire sur `44-kde-secure-boot`. Remettre d'abord la machine à neuf. Une machine `off` ne convient pas : son firmware n'a pas Secure Boot.
+
+1. `pixodrome-cli apply`, répondre `c` à « Keep Secure Boot on, or turn it off? ».
+   - [ ] Le plan commence par « Secure Boot is on » et dit ce que changerait l'autre état, sans conseiller.
+   - [ ] Le plan n'est pas appliqué et aucun mot de passe n'est demandé. Le texte parle de BitLocker, puis donne les étapes numérées. Répondre `y`.
+2. Décocher « Attempt Secure Boot » (voir « Le firmware virtuel »), puis « Reset ».
+   - [ ] `mokutil --sb-state` : « SecureBoot disabled ».
+   - [ ] `pixodrome-cli plan` commence par « Secure Boot is off » et retient le noyau CachyOS, sans étape dans le firmware.
+
+### H. La même machine : de « inactif » à « actif », avec le noyau CachyOS
+
+1. `pixodrome-cli apply`, Entrée à la question, puis `y`.
+   - [ ] Le plan **et** le bilan disent que rien ne signe le noyau CachyOS, et quoi faire. Redémarrer.
+2. `uname -r` contient `cachyos`. Relancer `pixodrome-cli apply`, répondre `c`.
+   - [ ] Il avertit que ce noyau ne démarrerait pas, et propose de remettre d'abord le noyau Fedora par défaut. Répondre `n`.
+   - [ ] Rien n'est changé, le firmware n'est pas proposé, et le texte dit pourquoi.
+3. Recommencer, répondre `c` puis `y`.
+   - [ ] Bilan sans échec, puis les étapes numérées et « Restart now into the firmware settings? ». Avant de répondre, dans un autre terminal, `sudo grubby --default-kernel` donne un noyau de Fedora (`fc45`).
+4. Répondre `y`, cocher « Attempt Secure Boot », puis « Reset ».
+   - [ ] Fedora démarre. `mokutil --sb-state` : « SecureBoot enabled », `uname -r` sans `cachyos`.
+   - [ ] `pixodrome-cli plan` commence par « Secure Boot is on » et cite le noyau CachyOS, qui ne peut pas démarrer.
+5. Réinstaller le noyau CachyOS, comme le ferait une mise à jour : `sudo dnf reinstall -y kernel-cachyos-lto-core`, puis redémarrer.
+   - [ ] C'est encore le noyau Fedora qui démarre.
+
+### I. `45-kde-secure-boot` : l'ordre des clés NVIDIA
+
+La fausse carte ne dure que jusqu'au redémarrage : relancer `card` après chacun. Cet essai montre l'ordre des étapes et l'écran MOK. **Le pilote reste « non vérifié »** : sans vraie carte, rien ne dit qu'il affiche une image.
+
+1. Remettre la machine à neuf, puis désactiver Secure Boot comme dans l'essai G.
+2. Sur l'ordinateur : `tests/vm/machine.sh card 45-kde-secure-boot nvidia`. Dans la machine : `pixodrome-cli apply`, Entrée, `y`. « Performance » et le noyau CachyOS sont installés. Redémarrer, puis relancer `card`.
+3. `pixodrome-cli apply`, répondre `c`.
+   - [ ] Il propose, dans cet ordre, la clé d'Universal Blue, « Protected Games » et le noyau Fedora par défaut, puis annonce la suite : redémarrer, accepter la clé, relancer. Répondre `y`.
+   - [ ] Le code s'affiche. À la fin, seul le redémarrage **normal** est proposé. Noter le code, répondre `y` deux fois.
+4. À l'écran bleu, choisir « Continue boot » : la clé est perdue exprès. Relancer `card`, puis `pixodrome-cli apply` et `c`.
+   - [ ] Seule la clé est redemandée, avec un nouveau code. Redémarrer.
+5. À l'écran bleu : « Enroll MOK », « Continue », « Yes », le code, « Reboot ». Relancer `card`, puis `pixodrome-cli apply` et `c`.
+   - [ ] Plus rien n'est à appliquer : les étapes vers le firmware s'affichent aussitôt. Répondre `y` et cocher « Attempt Secure Boot ».
+   - [ ] Fedora démarre avec Secure Boot actif, et `modinfo -F signer nvidia` répond « ublue kernel ».
+
 ## Le firmware virtuel
+
+Activer ou désactiver Secure Boot (essais G, H et I) : « Device Manager », « Secure Boot Configuration », « Attempt Secure Boot », sans toucher aux clés. Non vérifié : à confirmer pendant ces essais.
+
 
 Passer en Setup Mode, vérifié le 25/12/2026 avec OVMF (`edk2-ovmf` 20261117-3), au clavier :
 
@@ -155,3 +204,6 @@ Les cases encore vides viennent de textes changés depuis : elles restent à ess
 | D |25/12/2026 |commit 83a4ca82bcb3b0c8a74cd546c957c0357acd9a9e |OK |
 | E |25/12/2026 |commit 83a4ca82bcb3b0c8a74cd546c957c0357acd9a9e |OK |
 | F |25/12/2026 |commit 83a4ca82bcb3b0c8a74cd546c957c0357acd9a9e |OK |
+| G | | | à faire |
+| H | | | à faire |
+| I | | | à faire |

@@ -64,6 +64,10 @@ _Avoid_: MOK, clé akmods
 Clé de signature acceptée par Epic pour Easy Anti-Cheat v2, comme celles de Fedora et d'Universal Blue. Une clé personnelle n'en est jamais une.
 _Avoid_: clé officielle, clé de confiance
 
+**Noyau refusé**:
+Noyau installé que Secure Boot, s'il est actif, ne laisse pas démarrer, parce qu'aucune clé acceptée ne le signe.
+_Avoid_: noyau bloqué, noyau non signé, noyau incompatible
+
 **Entrée EAC**:
 Entrée de démarrage séparée, avec le noyau Fedora, à choisir pour jouer aux jeux protégés par Easy Anti-Cheat v2.
 _Avoid_: mode jeu, noyau EAC
