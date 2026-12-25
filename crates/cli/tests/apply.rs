@@ -280,6 +280,20 @@ fn a_refused_list_says_why() {
 }
 
 #[test]
+fn a_list_that_no_longer_suits_the_machine_changes_nothing() {
+    // The interface believes that it runs in GNOME.
+    let computer = computer().logged_into(None);
+    let (exit, _, errors) = apply(&computer, &["--yes"], "");
+    assert_eq!(exit, Exit::NothingApplied);
+    assert_eq!(computer.executed(), [""; 0]);
+    assert_eq!(
+        errors,
+        "The administrator program refused this list: it found no GNOME or KDE Plasma session \
+         opened for you by the login screen. Nothing was changed.\n"
+    );
+}
+
+#[test]
 fn asks_nothing_when_there_is_nothing_to_apply() {
     let mut computer = computer().not_authorised(126);
     computer.machine = std::mem::take(&mut computer.machine)

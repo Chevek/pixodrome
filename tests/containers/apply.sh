@@ -5,6 +5,9 @@
 #
 #   tests/containers/apply.sh [44|45]...     default: both
 #
+# systemd runs there for logind, and runuser plays the display manager: like GDM or
+# SDDM, it opens the session as root and gives its desktop to its child.
+#
 # No desktop here, so no password dialog: a polkit rule of the container answers
 # for the administrator, then a last run types the password in a terminal, where
 # pkexec asks for it itself.
@@ -39,6 +42,21 @@ apply() {
         pixodrome-cli apply "$@" > "$work/output" 2>&1 < /dev/null || code=$?
     cat "$work/output" >> "$work/log"
     [[ $code == "$expected" ]] || fail "apply $* ends with $code instead of $expected"
+}
+# Opens the graphical session of alice on this desktop, instead of any other one.
+log_into() {
+    inside "systemctl stop display-manager-test || true
+        systemd-run --unit=display-manager-test --collect --setenv=XDG_CURRENT_DESKTOP=$1 \
+            --setenv=XDG_SESSION_TYPE=wayland --setenv=XDG_SESSION_CLASS=user \
+            runuser --login --whitelist-environment=XDG_CURRENT_DESKTOP alice \
+            --command 'sleep infinity'
+        for _ in {1..50}; do
+            session=\$(loginctl show-user alice --property=Display --value) && [[ \$session ]] &&
+                [[ \$(loginctl show-session \$session --property=State --value) != closing ]] &&
+                exit
+            sleep 0.2
+        done
+        exit 1" || fail "no $1 session"
 }
 shown() { grep -qF -- "$1" "$work/output" || fail "not shown: $1"; }
 
@@ -100,6 +118,26 @@ windows = "None"
 summary = "Would come after the broken one."
 commands = "touch /last"
 
+[[modification]]
+id = "gnome-only"
+mode = "optional"
+default = false
+desktops = ["gnome"]
+title = "For GNOME"
+windows = "None"
+summary = "Would come on GNOME only."
+check = "test -e /gnome-only"
+commands = "touch /gnome-only"
+
+[[modification]]
+id = "no-such-machine"
+mode = "auto"
+when = ["cpu-x86-64-v2-only", "cpu-x86-64-v3"]
+title = "For No Machine"
+windows = "None"
+summary = "Needs two levels of processor that exclude each other."
+commands = "touch /no-such-machine"
+
 [[leftover]]
 id = "old-file"
 title = "Old File"
@@ -138,20 +176,27 @@ END
 try_version() {
     version="$1"
     : > "$work/log"
-    podman run --detach --rm --init --name "$container" "registry.fedoraproject.org/fedora:$version" \
-        sleep infinity >> "$work/log" 2>&1 || fail "the container cannot start"
+    # systemd takes over once everything is installed. Outside of a container, root
+    # may always read the environment of a process of alice.
+    podman run --detach --rm --systemd=always --cap-add=SYS_PTRACE --name "$container" \
+        "registry.fedoraproject.org/fedora:$version" \
+        bash -c 'until [[ -e /ready ]]; do sleep 0.1; done; exec /sbin/init' \
+        >> "$work/log" 2>&1 || fail "the container cannot start"
     podman cp "$rpm" "$container:/root/pixodrome.rpm"
-    inside "dnf install -y /root/pixodrome.rpm dbus-daemon python3
+    # polkit.service asks for more isolation than this container can give.
+    inside "dnf install -y /root/pixodrome.rpm systemd dbus-daemon python3
+        ln -s /dev/null /etc/systemd/system/polkit.service
         useradd -G wheel alice; echo alice:the-password | chpasswd; touch /old-file" ||
         fail "the container cannot be prepared"
     # Only root can put it there: the helper reads no other catalogue.
     podman cp "$work/catalogue.toml" "$container:/usr/share/pixodrome/modifications.toml"
-    inside 'mkdir -p /run/dbus; dbus-daemon --system --fork
-        (/usr/lib/polkit-1/polkitd --no-debug > /root/polkitd.log 2>&1 &)
+    inside 'touch /ready
+        for _ in {1..100}; do busctl status org.freedesktop.login1 && break; sleep 0.2; done
+        systemd-run --unit=polkitd-test /usr/lib/polkit-1/polkitd --no-debug
         for _ in {1..50}; do
             pkaction --action-id io.github.chevek.pixodrome.apply && exit; sleep 0.2
         done
-        cat /root/polkitd.log; exit 1' || fail "polkit does not know the action"
+        journalctl --no-pager --unit=polkitd-test; exit 1' || fail "polkit does not know the action"
     expect "an administrator must authenticate each time" '
         shown="$(pkaction --verbose --action-id io.github.chevek.pixodrome.apply)"
         echo "$shown"
@@ -171,6 +216,27 @@ polkit.addRule(function(action, subject) {
 });
 END
         sleep 2' || fail "the rule cannot be written"
+    apply 7 --yes
+    shown "it found no GNOME or KDE Plasma session opened for you by the login screen"
+    log_into KDE
+    # The interface still announces GNOME.
+    apply 7 --add gnome-only --yes
+    shown "gnome-only is made for another desktop: GNOME"
+    expect "the desktop comes from the display manager, and a refusal runs nothing" "
+        test -e /old-file; ! rpm -q tree; ! test -e /gnome-only; ! test -e /var/lib/pixodrome-test"
+    log_into GNOME
+    expect "the helper refuses what an interface should not send" "
+        refuses() {
+            PKEXEC_UID=1000 /usr/libexec/pixodrome/pixodrome-helper \"\${@:2}\" | tee /dev/stderr |
+                grep -x \"{.*\\\"refused\\\".*\\\"\$1\\\".*}\"
+        }
+        refuses not-detected no-such-machine
+        refuses duplicate context context
+        refuses missing-prerequisite group
+        refuses wrong-order group context
+        refuses wrong-order context old-file package
+        test -e /old-file; ! rpm -q tree; ! test -e /var/lib/pixodrome-test"
+
     apply 0 --yes
     for line in "[1/4] Context of the Commands (3 left after it)" "Complete!" \
         "- Context of the Commands (context): applied" "- Group of the User (group): applied" \

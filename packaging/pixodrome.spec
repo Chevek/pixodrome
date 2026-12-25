@@ -26,6 +26,8 @@ BuildRequires:  gcc
 Requires:       libdnf5-plugin-actions
 # Starts the root helper, with the action of the policy file.
 Requires:       /usr/bin/pkexec
+# The helper finds the desktop of the session with it.
+Requires:       /usr/bin/loginctl
 # The helper runs the checks with the rights of the user.
 Requires:       /usr/bin/setpriv
 

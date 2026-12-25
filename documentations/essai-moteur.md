@@ -95,8 +95,14 @@ Vérifié le 25/12/2026 dans des conteneurs Fedora 44 et 45 (`tests/containers/a
 - les vérifications ont les droits de l'utilisateur, sauf celles qui demandent root ;
 - dans un terminal, `pkexec` demande lui-même le mot de passe : une fois par application, et de nouveau à la suivante ;
 - un échec arrête la suite, et le code de sortie le dit ;
-- lancé par root, ou avec autre chose qu'un identifiant, l'assistant refuse sans rien exécuter.
+- lancé par root, ou avec autre chose qu'un identifiant, l'assistant refuse sans rien exécuter ;
+- il refuse aussi, avant toute commande, une liste en double, dans le mauvais ordre, sans un prérequis, ou qui ne convient pas à la machine ;
+- le bureau vient de la session : si elle est ouverte sur KDE, une modification pour GNOME est refusée, même quand l'interface annonce GNOME.
+
+`pkexec` efface `XDG_CURRENT_DESKTOP`. L'assistant le lit dans l'environnement du premier processus de la session graphique, l'enfant du processus « leader » de `logind`, lancé par le gestionnaire de connexion. La propriété `Desktop` de `logind` ne suffit pas : elle est vide avec GDM 51.2 (constaté sur Fedora 45 le 25/12/2026, où cet environnement contient bien `GNOME`). Plasma Login Manager 6.8.4 procède de la même façon, lu dans son code et non essayé. Un shell de connexion peut y passer : un fichier de démarrage de l'utilisateur qui changerait cette variable serait cru.
+
+Dans le conteneur, `runuser` joue le gestionnaire de connexion. Une session ouverte dans une console, sans gestionnaire de connexion, est refusée : `unsupported-desktop`.
 
 `setpriv` vient du paquet `util-linux`, absent des images de base : le RPM l'exige.
 
-Non essayé : la fenêtre de mot de passe de GNOME et de KDE, SELinux, une vraie session, et toute commande du vrai catalogue par `apply`.
+Non essayé : la fenêtre de mot de passe de GNOME et de KDE, SELinux (il pourrait aussi gêner la lecture du bureau), une vraie session, et toute commande du vrai catalogue par `apply`.

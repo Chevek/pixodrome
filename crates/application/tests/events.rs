@@ -7,7 +7,7 @@ use std::io::ErrorKind;
 
 use fake_computer::fake_machine::FakeMachine;
 use fake_computer::{Execution, FakeComputer};
-use pixodrome_application::helper;
+use pixodrome_application::session::Helper;
 use pixodrome_engine::INSTALLED_CATALOGUE;
 use serde_json::{Value, json};
 
@@ -77,21 +77,22 @@ explanation = "Another tool."
 check = "rpm -q other"
 "#;
 
+/// Everything is to do.
 fn computer() -> FakeComputer {
-    FakeComputer::new(FakeMachine::default().file(INSTALLED_CATALOGUE, CATALOGUE))
+    let machine = FakeMachine::fedora("45", "GNOME")
+        .file(INSTALLED_CATALOGUE, CATALOGUE)
+        .other_commands(1)
+        .command("rpm -q old-tool", 0, "");
+    FakeComputer::new(machine)
 }
 
 /// Everything that the helper writes, one event per line.
 fn events(computer: &FakeComputer, ids: &[&str]) -> Vec<Value> {
     let ids: Vec<_> = ids.iter().map(|id| id.to_string()).collect();
-    let mut output = Vec::new();
-    helper::run(&ids, &computer.machine, computer, &mut output);
-    let output = String::from_utf8(output).unwrap();
-    assert!(output.ends_with('\n'));
-    output
-        .lines()
-        .map(|line| serde_json::from_str(line).unwrap())
-        .collect()
+    let mut events = Vec::new();
+    let mut on_line = |line: &str| events.push(serde_json::from_str(line).unwrap());
+    computer.run(&ids, &mut on_line).unwrap();
+    events
 }
 
 /// The outcome of each step in the report, the last event.
