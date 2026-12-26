@@ -169,7 +169,7 @@ Chaque précaution demande un accord. Si elle échoue, est refusée ou ne peut p
 
 Les noms de menus sont ceux du tableau ci-dessus, dans les deux sens. Pour désactiver, seule la valeur « Other OS » d'ASUS (fixes) est nommée par une source ; ailleurs, le texte dit de désactiver le réglage, sans inventer le nom de la valeur. Sans clé personnelle, il ne parle pas du mode « Custom ».
 
-Testé sur machine simulée le 25/12/2026 (`crates/cli/tests/secure_boot.rs`, `crates/engine/tests/real_catalogue.rs`). Non essayé : ce parcours entier en machine virtuelle ou sur un vrai PC (essais G, H, I et J de `essai-machine-virtuelle.md`), et le pilote NVIDIA, **non vérifié** sans vraie carte.
+Testé sur machine simulée le 25/12/2026 (`crates/cli/tests/secure_boot.rs`, `crates/engine/tests/real_catalogue.rs`). Vérifié le 26/12/2026 en machine virtuelle Fedora 45 GNOME, sans carte NVIDIA : les deux sens du changement (essais G et H de `essai-machine-virtuelle.md`). Non essayé : les essais I et J, un vrai PC, et le pilote NVIDIA, **non vérifié** sans vraie carte.
 
 #### Pilote NVIDIA compilé avant la clé personnelle
 
