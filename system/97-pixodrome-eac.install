@@ -21,10 +21,10 @@ witness="$root/var/lib/pixodrome/eac-boot-entry"
 # The startup options that prevent the entry, one on each line, for everyone too. Then comes
 # "tuned" if TuneD gives it. An option that is there twice has two lines.
 reason="$witness-blocked"
-# What Epic asks for on Fedora, plus module.sig_enforce=1. intel_iommu=on does nothing on
-# AMD, but it stays there too: the guide of Epic makes no exception, and players report
-# that Easy Anti-Cheat looks for the text of each argument.
-eac_args="lockdown=integrity iommu.passthrough=0 intel_iommu=on module.sig_enforce=1 sysctl.kernel.kexec_load_disabled=1"
+# What Epic asks for on Fedora. intel_iommu=on does nothing on AMD, but it stays there too:
+# the guide of Epic makes no exception, and a game refused to start without it on an AMD
+# computer.
+eac_args="lockdown=integrity iommu.passthrough=0 intel_iommu=on sysctl.kernel.kexec_load_disabled=1"
 # Options that contradict them: this entry does without them, the usual ones keep them.
 # iommu=pt is one too, alone or in a list such as iommu=soft,pt.
 contrary_args="iommu.passthrough=1 lockdown=confidentiality"

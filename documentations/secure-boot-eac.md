@@ -1,6 +1,6 @@
 # Noyau, Secure Boot et Easy Anti-Cheat v2
 
-État au 24/12/2026. « Constaté » : vérifié sur les fichiers ou par simulation. L'entrée EAC a démarré le 27/12/2026 en machine virtuelle, Fedora 44 et 45 (essais K à N de `essai-machine-virtuelle.md`). Aucun jeu n'a encore été essayé par le projet, ni cette entrée sur un vrai PC.
+État au 24/12/2026. « Constaté » : vérifié sur les fichiers ou par simulation. L'entrée EAC a démarré le 27/12/2026 en machine virtuelle, Fedora 44 et 45 (essais K à N de `essai-machine-virtuelle.md`). Le même jour, Fortnite a marché avec elle sur un vrai PC AMD, Fedora 45, pendant trois parties entières (résultats dans `recherche-eac-v2.md`).
 
 ## Ce qui démarre, ce qui joue
 
@@ -20,7 +20,7 @@ Guide du joueur d'Epic (https://www.easy.ac/support/articles#linux-setup), lu pa
 - Fedora : ajouter `lockdown=integrity iommu.passthrough=0 intel_iommu=on sysctl.kernel.kexec_load_disabled=1`, puis redémarrer. **Aucun cas particulier pour AMD.** Pas de `lsm=` ni de `module.sig_enforce=1`.
 - Lanceur en Flatpak : installer en plus le service d'EAC sur le système.
 
-`intel_iommu=on` reste donc dans l'entrée EAC sur AMD. Il n'a aucun effet technique : l'IOMMU AMD s'active seule, et `amd_iommu=on` n'est pas une valeur valide. Mais des utilisateurs rapportent qu'EAC cherche le texte même de l'argument. Preuves, avis contraires et protocole d'essai : `recherche-eac-v2.md`.
+`intel_iommu=on` reste donc dans l'entrée EAC sur AMD. Il n'a aucun effet technique : l'IOMMU AMD s'active seule, et `amd_iommu=on` n'est pas une valeur valide. Mais EAC cherche le texte même de l'argument : sans lui, le jeu a refusé de démarrer sur un PC AMD (Fedora 45, 27/12/2026). `module.sig_enforce=1`, repris de la liste de CachyOS, est retiré de l'entrée : le jeu marche sans lui, et le lockdown refuse déjà un module non signé. Preuves et avis contraires : `recherche-eac-v2.md`.
 
 **À éclaircir** : la phrase d'Epic sur les clés créées soi-même vise peut-être aussi une clé personnelle présente dans « db », même si elle ne sert pas à démarrer Fedora. C'est notre organisation (ADR 0005) ; à essayer.
 
@@ -68,7 +68,7 @@ Vérifié le 24/12/2026 sur un PC AMD, Fedora 45, avec `pixodrome-cli plan` lanc
 | Signature du noyau démarré | les signatures à la fin de `/boot/vmlinuz-VERSION`, avec la version de `/proc/sys/kernel/osrelease` |
 | Signature des modules chargés | `modinfo`, pour chaque nom de `/proc/modules` |
 
-Lancé le 27/12/2026 sur un PC AMD, Fedora 45 : tout se lit sans root. Le même jour, en machine virtuelle Fedora 44 et 45 avec TPM 2.0 et IOMMU : 5 conditions manquent sur l'entrée habituelle, les 15 sont remplies sur l'entrée EAC, et chaque ligne concorde avec l'état lu séparément en root. Non essayé : l'entrée EAC sur un vrai PC, et un PC Intel.
+Lancé le 27/12/2026 sur un PC AMD, Fedora 45 : tout se lit sans root. Le même jour, en machine virtuelle Fedora 44 et 45 avec TPM 2.0 et IOMMU : 5 conditions manquent sur l'entrée habituelle, les 15 sont remplies sur l'entrée EAC, et chaque ligne concorde avec l'état lu séparément en root. Mêmes résultats ce jour-là sur un vrai PC AMD, Fedora 45. Non essayé : un PC Intel.
 
 Signatures du noyau et des modules :
 
@@ -517,7 +517,7 @@ Les deux recettes du COPR ne diffèrent que par l'option LTO. Phoronix (Linux 6.
 
 ## À tester
 
-- L'entrée EAC dans un vrai jeu. Avec et sans `intel_iommu=on` sur AMD, sans `module.sig_enforce=1`, et avec une clé personnelle dans « db ».
+- Un jeu protégé sur un PC Intel, après une mise à jour du noyau, et avec une clé personnelle dans « db ».
 - Le pilote signé sur de vraies cartes, en 620 et en 580.
 - Le verrouillage du noyau sur la durée. En conteneur, il suit un vrai changement de version, revient après un échec, et part avec le pilote (voir `fedora.md`).
 - L'enrôlement en Setup Mode sur plusieurs firmwares. Le wiki CachyOS signale des échecs avec `--firmware-builtin` sur des cartes ASUS et Gigabyte.

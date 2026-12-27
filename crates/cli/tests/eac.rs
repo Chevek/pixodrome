@@ -91,7 +91,7 @@ const WITNESS: &str = "/var/lib/pixodrome/eac-boot-entry";
 const TUNED: &str = "/etc/tuned/bootcmdline";
 
 const ARGUMENTS: &str = "lockdown=integrity iommu.passthrough=0 intel_iommu=on \
-    module.sig_enforce=1 sysctl.kernel.kexec_load_disabled=1";
+    sysctl.kernel.kexec_load_disabled=1";
 const NOT_ZERO: &str = "65CAF8DD1E0EA7A6347B635D2B379C93B9A1351EDC2AFC3ECDA700E234EB3068\n";
 const ZERO: &str = "0000000000000000000000000000000000000000000000000000000000000000\n";
 
@@ -934,9 +934,9 @@ fn a_startup_with_some_of_the_options_can_be_the_eac_entry() {
             "{output}"
         );
     }
-    // What is left of it once all those of Epic are gone.
-    let last = ready().file(CMDLINE, &started_with("module.sig_enforce=1"));
-    assert_eq!(eac_json(&last).1["startup"], "incomplete");
+    // Not an option of the EAC entry: only the user can have added it.
+    let signed_modules = usual_startup().file(CMDLINE, &started_with("module.sig_enforce=1"));
+    assert_eq!(eac_json(&signed_modules).1["startup"], "other");
     assert_eq!(eac_json(&usual_startup()).1["startup"], "other");
     let unreadable = ready().unreadable(CMDLINE, ErrorKind::PermissionDenied);
     assert_eq!(eac_json(&unreadable).1["startup"], "undetermined");
@@ -984,7 +984,7 @@ fn only_says_to_answer_a_question_that_apply_asks() {
 
 #[test]
 fn does_not_ask_for_signed_modules_by_an_option() {
-    let options = ARGUMENTS.replace("module.sig_enforce=1", "");
+    let options = format!("{ARGUMENTS} module.sig_enforce=1");
     let (_, document) = eac_json(&ready().file(CMDLINE, &started_with(&options)));
     assert_eq!(document, eac_json(&ready()).1);
     assert!(!document.to_string().contains("sig_enforce"));

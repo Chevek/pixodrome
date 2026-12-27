@@ -1,8 +1,24 @@
 # Easy Anti-Cheat v2 : recherche, spécification et protocole d'essai
 
-État au 27/12/2026. Rien n'a été modifié ni essayé en jeu : ce fichier prépare l'essai. Chaque point porte son niveau de preuve :
+État au 27/12/2026. Écrit avant l'essai en jeu, dont voici les résultats. Chaque point porte son niveau de preuve :
 
 **[code]** : lu dans le noyau 7.3, le correctif de Fedora 45 ou `/boot/config-7.3.9-300.fc45.x86_64`. **[constaté]** : lu sans root sur un PC AMD. **[rapporté]** : écrit par un tiers, non reproduit ici. **[supposé]** : déduction, à vérifier.
+
+## Résultats de l'essai, 27/12/2026
+
+Un PC AMD, Fedora 45 KDE Plasma, Secure Boot actif, noyau Fedora. Rapporté par le mainteneur, qui a suivi `essai-eac-pas-a-pas.md` ; les deux contrôles ont été relus.
+
+| Essai | Résultat |
+|---|---|
+| Contrôle, entrée habituelle | 5 conditions manquent : les quatre arguments et kexec |
+| Contrôle, entrée EAC | Les 15 conditions sont réunies |
+| A. Entrée EAC | **Fortnite marche** : trois parties entières, avec le lanceur d'Epic Games |
+| B. Entrée habituelle | Refusé : « This game requires sysctl.kernel.kexec_load_disabled set to at boot. » (la valeur manque dans le message d'EAC) |
+| C. Sans `intel_iommu=on` | **Refusé : l'argument est exigé, même sur AMD** |
+| D. Sans `module.sig_enforce=1` | **Le jeu marche : l'argument est inutile**, il est retiré de l'entrée |
+| E. Après une mise à jour du noyau | Pas encore essayé |
+
+L'essai C prouve que la ligne de commande est contrôlée, pas seulement l'état : cet argument ne change rien d'autre sur AMD. Le message de B ne nomme que kexec, alors que trois autres arguments manquaient aussi : EAC ne donne donc pas toute la liste.
 
 ## Sources et limites
 
@@ -69,7 +85,7 @@ Précisions :
 | **Contraire** : [Lemmy](https://lemmy.zip/post/76652632), Mint, « intel » remplacé par « amd » et le jeu marche | Un utilisateur, qui réparait aussi son BIOS |
 | **Contraire** : deandark n'indique pas `intel_iommu=on` sur AMD | Script destiné à NVIDIA, sans résultat AMD |
 
-Aucune source ne montre le code d'EAC. Les témoignages contraires peuvent venir d'une autre version. Le protocole tranche ce point (essai C).
+Aucune source ne montre le code d'EAC. Les témoignages contraires peuvent venir d'une autre version. Notre essai C a tranché : exigé sur AMD.
 
 ## Les autres arguments
 
@@ -79,7 +95,7 @@ Aucune source ne montre le code d'EAC. Les témoignages contraires peuvent venir
 | `iommu.passthrough=0` | Redondant avec le défaut de Fedora [code] | Oui, cité par l'erreur | Garder |
 | `intel_iommu=on` | Utile sur Intel, nul sur AMD [code] | Oui, cité par l'erreur | Garder partout |
 | `sysctl.kernel.kexec_load_disabled=1` | **Pas redondant** : lockdown bloque `kexec_load`, mais `kexec_file_load` accepte encore un noyau signé [code]. Désactive aussi kdump | Oui, guide d'Epic | Garder |
-| `module.sig_enforce=1` | Redondant : Secure Boot l'active par la règle IMA, et lockdown refuse aussi un module non signé [code] | **Non** : seulement dans la liste de CachyOS | Facultatif, voir essai D |
+| `module.sig_enforce=1` | Redondant : Secure Boot l'active par la règle IMA, et lockdown refuse aussi un module non signé [code] | **Non** : seulement dans la liste de CachyOS | Retiré après l'essai D |
 
 Pas de `lsm=` : BPF est déjà dans la liste active, avec SELinux [constaté].
 
@@ -93,7 +109,7 @@ Pas de `lsm=` : BPF est déjà dans la liste active, avec SELinux [constaté].
 | NV Guardian | Fedora, version de l'image | MOK Universal Blue | Les quatre | Cherche l'ancien noyau jusque dans Koji ; garde l'ancien pilote ; essayé sur un seul vrai PC |
 | Bazzite | OGC | Universal Blue | Les quatre, sur demande | Refuse d'agir si Secure Boot est inactif ou si l'IOMMU a été coupée exprès |
 | CachyOS | `linux-cachyos-eac` | CA EAC de CachyOS dans db | Les quatre, plus `lsm=` et `module.sig_enforce=1` | Entrée séparée ; GRUB expérimental, sans disque chiffré |
-| **Pixodrome** | Fedora | Fedora ; Universal Blue pour NVIDIA | Les quatre, plus `module.sig_enforce=1` | Entrée séparée qui suit les mises à jour |
+| **Pixodrome** | Fedora | Fedora ; Universal Blue pour NVIDIA | Les quatre | Entrée séparée qui suit les mises à jour |
 
 Notre approche est la plus simple pour AMD : ni clé à enrôler, ni dépôt tiers, et les réglages habituels restent intacts au quotidien.
 
@@ -161,12 +177,10 @@ Journal du lanceur : `~/.local/share/com.epicgames.eglv2/logs/`. **Ne pas publie
 
 - Il ne dit pas que les arguments sont contrôlés **littéralement**, ni pourquoi `intel_iommu=on` reste sur AMD.
 - « Une clé reconnue » : ajouter que la chaîne de démarrage compte aussi (rEFInd, ticket 6510).
-- `module.sig_enforce=1`, dans notre crochet, n'y est pas expliqué : il vient de la liste de CachyOS, pas du guide d'Epic.
 - Les images du 24/12 (7.3.10) sont dépassées : 7.3.11-300 depuis le 25/12/2026.
 
 ## Ce qui reste incertain
 
 - Le texte actuel d'Epic, à relire dans un navigateur, et toute évolution depuis le 02/12/2026.
-- `intel_iommu=on` sur AMD : très probable, mais pas prouvé ici avant l'essai C.
 - L'effet sur EAC de GPU en `identity`, d'un noyau `tainted` et d'une clé personnelle dans db. L'erreur « Machine Owner Key » vue sur un Fedora AMD sans clé ajoutée (Lemmy) : cause inconnue. À surveiller ici.
-- Aucune partie entière sur Fedora Workstation, 100 % AMD, noyau Fedora, n'a été trouvée : l'essai serait une première pour nous.
+- Aucun autre témoignage de jeu réussi sur un PC 100 % AMD avec le noyau Fedora n'a été trouvé.

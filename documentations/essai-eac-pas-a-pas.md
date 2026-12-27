@@ -141,7 +141,7 @@ Pixodrome propose d'habitude beaucoup de changements. Pour cet essai, on n'en ve
 
 **Le jeu marche-t-il avec le démarrage habituel ?** Redémarrer sur le choix habituel et lancer le jeu. Il devrait refuser : noter le message exact.
 
-**Un réglage est-il vraiment utile ?** À faire deux fois, avec un réglage différent à chaque fois : d'abord `intel_iommu=on`, puis `module.sig_enforce=1`.
+**Un réglage est-il vraiment utile ?** Essayé le 27/12/2026 sur un PC AMD : `intel_iommu=on` est exigé, `module.sig_enforce=1` est inutile. Pour essayer un autre réglage :
 
 1. Redémarrer. Dans le menu, aller sur « Fedora (Easy Anti-Cheat) » avec les flèches, **sans appuyer sur Entrée**.
 2. Appuyer sur `e`. Un texte s'affiche.
@@ -170,4 +170,4 @@ Ce changement disparaît au démarrage suivant : aucun risque de l'oublier.
 
 ---
 
-Écrit le 27/12/2026. Déjà vérifié : l'installation du RPM en conteneur, et le choix pour les jeux en machine virtuelle, sur Fedora 44 et 45. **Pas encore essayé :** un vrai PC, un vrai jeu, un disque chiffré, et la liste de refus de l'étape 5 jusqu'au bout. Les raisons et les sources sont dans `recherche-eac-v2.md`.
+Écrit le 27/12/2026. Déjà vérifié : l'installation du RPM en conteneur, et le choix pour les jeux en machine virtuelle, sur Fedora 44 et 45. Le même jour, les étapes 1 à 7 ont réussi sur un vrai PC AMD, Fedora 45 KDE Plasma : trois parties entières de Fortnite. **Pas encore essayé :** un disque chiffré, et le jeu après une mise à jour du noyau. Les raisons et les sources sont dans `recherche-eac-v2.md`.

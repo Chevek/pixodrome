@@ -639,7 +639,7 @@ case_eac_options() {
     local entry=eac-boot-entry entries=/boot/loader/entries first last
     local hook=/etc/kernel/install.d/97-pixodrome-eac.install
     local usual="root=UUID=test iommu=pt ro lockdown=confidentiality intel_iommu=on iommu=pt2 iommu.passthrough=1 iommu=soft,pt quiet"
-    local wanted="root=UUID=test ro iommu=pt2 iommu=soft quiet lockdown=integrity iommu.passthrough=0 intel_iommu=on module.sig_enforce=1 sysctl.kernel.kexec_load_disabled=1"
+    local wanted="root=UUID=test ro iommu=pt2 iommu=soft quiet lockdown=integrity iommu.passthrough=0 intel_iommu=on sysctl.kernel.kexec_load_disabled=1"
     start "$AMD"
     install_pixodrome
     show_firmware 0
