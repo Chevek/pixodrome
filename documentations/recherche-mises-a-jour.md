@@ -215,6 +215,7 @@ Ajouté le même jour, sur les deux versions :
 - un dépôt de Fedora en panne bloque, avec son nom ; un dépôt tiers en panne est nommé, et la préparation réussit même si son fichier interdit de l'ignorer ;
 - `apply --yes` s'arrête avec le code 10, sans lancer l'assistant ;
 - un script de paquet qui échoue au démarrage : l'échec et les messages de DNF sont montrés ensuite, sans root, puis un nouvel essai nettoie et réussit ;
+- un paquet retiré avec `rpm -e` après la préparation empêche l'installation au démarrage : c'est dit ensuite ;
 - un paquet annoncé sans fin n'empêche pas l'application.
 
 L'identifiant de démarrage d'un conteneur est celui de son hôte : l'essai le remplace dans la note de l'assistant.
