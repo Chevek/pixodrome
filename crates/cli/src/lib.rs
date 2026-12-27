@@ -5,6 +5,7 @@ mod apply;
 mod bash;
 mod change;
 mod commands;
+mod eac;
 mod firmware;
 mod json;
 mod secure_boot;
@@ -18,8 +19,8 @@ use commands::{Display, SCRIPTS};
 use pixodrome_application::SessionExecutor;
 use pixodrome_application::session::{Helper, Restarter};
 use pixodrome_engine::{
-    Analysis, Catalogue, CatalogueError, ChoiceError, Choices, INSTALLED_CATALOGUE, Machine, Plan,
-    Refusal, analyse, compute_plan, load_catalogue,
+    Analysis, Answer, Catalogue, CatalogueError, ChoiceError, Choices, INSTALLED_CATALOGUE,
+    Machine, Plan, Refusal, analyse, check_eac, compute_plan, load_catalogue,
 };
 use style::{Style, Styles};
 use text::Purpose;
@@ -28,6 +29,7 @@ use wrap::Wrapped;
 const USAGE: &str = "\
 Usage: pixodrome-cli plan [--add ID]... [--refuse ID]... [--commands] [--json] [--catalogue FILE]
        pixodrome-cli apply [--add ID]... [--refuse ID]... [--yes]
+       pixodrome-cli eac [--json]
        pixodrome-cli script NAME [--directory DIR]
 
 plan shows what Pixodrome would do on this machine, and why. Changes nothing.
@@ -49,6 +51,13 @@ Only for apply:
   --yes             do not ask for confirmation, and keep Secure Boot as it is;
                     the password is still asked
 
+eac tells whether the startup in progress has the known conditions of Easy
+Anti-Cheat v2, which games like Fortnite need, and how to correct the others.
+Needs no password and changes nothing. It never promises that a game starts.
+The exit code is 0 if they are all met, 9 if one is not or is undetermined.
+
+  --json            write the same in JSON
+
 script shows the whole text of a script of Pixodrome that the commands call.
 
   --directory DIR   read the script here instead of where it is installed
@@ -69,6 +78,8 @@ pub enum Exit {
     /// `apply` started, but at least one modification is not confirmed, or a driver
     /// is not built.
     Incomplete = 8,
+    /// `eac` found that a condition is missing or undetermined.
+    EacNotReady = 9,
 }
 
 /// Where the command runs.
@@ -97,6 +108,7 @@ pub struct Terminal {
 enum Request {
     Plan(Options),
     Apply { choices: Choices, confirmed: bool },
+    Eac { json: bool },
     Script { name: String, directory: String },
 }
 
@@ -206,6 +218,34 @@ fn run_unwrapped(
             );
             (false, result)
         }
+        Request::Eac { json } => {
+            let styles = Styles::new(session.terminal.is_some(), machine);
+            let analysis = match analyse(machine) {
+                Ok(analysis) => analysis,
+                Err(refusal) if json => {
+                    let failure = Failure::Machine(refusal);
+                    json::write_failure(output, json::EAC_FORMAT, &failure)?;
+                    return Ok(failure.exit());
+                }
+                Err(refusal) => {
+                    let styles = Styles::new(errors_in_terminal, machine);
+                    let why = text::refusal(&refusal);
+                    let failure = format!("No EAC check for this machine: {why}.");
+                    writeln!(errors, "{}", styles.paint_label(Style::Failed, &failure))?;
+                    return Ok(Exit::UnsupportedMachine);
+                }
+            };
+            let check = check_eac(machine, &analysis);
+            if json {
+                json::write_eac(output, &check)?;
+            } else {
+                eac::write_check(output, styles, &analysis, &check)?;
+            }
+            return Ok(match check.overall() {
+                Answer::Yes => Exit::Success,
+                Answer::No | Answer::Undetermined => Exit::EacNotReady,
+            });
+        }
         Request::Script { name, directory } => {
             let path = format!("{directory}/{name}");
             return match machine.read_file(&path) {
@@ -225,7 +265,7 @@ fn run_unwrapped(
         Ok(result) => result,
         Err(failure) => {
             if json {
-                json::write_failure(output, &failure)?;
+                json::write_failure(output, json::PLAN_FORMAT, &failure)?;
             } else {
                 let styles = Styles::new(errors_in_terminal, machine);
                 let failure = text::failure(&failure);
@@ -290,9 +330,20 @@ fn parse(arguments: &[String]) -> Result<Request, String> {
     match arguments {
         [command, rest @ ..] if command == "plan" => parse_plan(rest).map(Request::Plan),
         [command, rest @ ..] if command == "apply" => parse_apply(rest),
+        [command, rest @ ..] if command == "eac" => parse_eac(rest),
         [command, rest @ ..] if command == "script" => parse_script(rest),
         [other, ..] => Err(format!("unknown command {other:?}")),
         [] => Err("a command is needed".into()),
+    }
+}
+
+fn parse_eac(arguments: &[String]) -> Result<Request, String> {
+    let other = arguments.iter().find(|argument| *argument != "--json");
+    match other {
+        Some(other) => Err(format!("unknown option {other:?} for eac")),
+        None => Ok(Request::Eac {
+            json: !arguments.is_empty(),
+        }),
     }
 }
 
