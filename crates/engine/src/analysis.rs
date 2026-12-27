@@ -77,6 +77,13 @@ impl Analysis {
         other.if_secure_boot_was(true)
     }
 
+    /// The same machine, once its unknown MOK keys are gone.
+    pub(crate) fn without_unknown_mok(&self) -> Self {
+        let mut other = self.clone();
+        other.detections.record(Detection::UnknownMok, Answer::No);
+        other
+    }
+
     /// Whether what depends on Secure Boot applies: it is on, or it is to be
     /// turned back on, as the Setup Mode or an enrolled personal key tells.
     pub(crate) fn needs_signatures(&self) -> Answer {

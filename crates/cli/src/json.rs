@@ -10,9 +10,9 @@ use crate::Failure;
 
 use pixodrome_engine::{
     ActionKind, Analysis, Answer, CatalogueError, ChoiceError, ContraryOption, Detection, EacCheck,
-    EacCondition, EacState, EacSubject, EacUnknown, Excluded, ExcludedReason, ExpectedRestart,
-    LeftInPlaceReason, Leftover, LeftoverOutcome, Modification, NotReadyReason, Place, Plan,
-    PlannedLeftover, REMOVE_REFUSED_KERNELS, Refusal, Retained, RetainedReason, Rule,
+    EacCondition, EacState, EacSubject, Excluded, ExcludedReason, ExpectedRestart, FaultyModule,
+    LeftInPlaceReason, Leftover, LeftoverOutcome, Modification, ModuleSignature, NotReadyReason,
+    Place, Plan, PlannedLeftover, REMOVE_REFUSED_KERNELS, Refusal, Retained, RetainedReason, Rule,
     SUPPORTED_FEDORA, SecureBoot, State, UndeterminedReason, Violation, Warning,
 };
 use serde_json::{Map, Value, json};
@@ -94,6 +94,7 @@ pub fn write_eac(output: &mut dyn Write, check: &EacCheck) -> io::Result<()> {
     };
     let EacCheck {
         entry_installed,
+        personal_key,
         conditions,
     } = check;
     let document = json!({
@@ -102,6 +103,7 @@ pub fn write_eac(output: &mut dyn Write, check: &EacCheck) -> io::Result<()> {
         "overall": overall,
         "is_other_startup": check.is_other_startup(),
         "entry_installed": answer(*entry_installed),
+        "personal_key": answer(*personal_key),
         "conditions": Vec::from_iter(conditions.iter().map(eac_condition)),
     });
     write(output, &document)
@@ -139,18 +141,32 @@ fn eac_condition(condition: &EacCondition) -> Value {
             json!({ "code": "iommu", "announced": answer(*announced) })
         }
         EacSubject::BpfLsm => json!({ "code": "bpf-lsm" }),
-        EacSubject::ModuleSignatures => json!({ "code": "module-signatures" }),
+        EacSubject::ModuleSignatures {
+            faulty,
+            modification,
+        } => {
+            let modules = faulty.iter().map(|module| {
+                let FaultyModule { name, signature } = module;
+                let signature = match signature {
+                    ModuleSignature::None => "none",
+                    ModuleSignature::UnknownKey => "unknown-key",
+                    ModuleSignature::Unreadable => "unreadable",
+                };
+                json!({ "name": name, "signature": signature })
+            });
+            json!({
+                "code": "module-signatures",
+                "modules": Vec::from_iter(modules),
+                "modification": modification,
+            })
+        }
     };
-    let (state, reason) = match state {
-        EacState::Met => ("met", None),
-        EacState::Missing => ("missing", None),
-        EacState::Undetermined(EacUnknown::Unreadable) => ("undetermined", Some("unreadable")),
-        EacState::Undetermined(EacUnknown::NotChecked) => ("undetermined", Some("not-checked")),
-    };
-    value["state"] = state.into();
-    if let Some(reason) = reason {
-        value["reason"] = reason.into();
+    value["state"] = match state {
+        EacState::Met => "met",
+        EacState::Missing => "missing",
+        EacState::Undetermined => "undetermined",
     }
+    .into();
     value
 }
 
@@ -532,6 +548,9 @@ fn warning(warning: &Warning) -> Value {
         Warning::RiskySetupMode { key } => json!({ "code": "risky-setup-mode", "key": key }),
         Warning::UsageToChoose { usages } => {
             json!({ "code": "usage-to-choose", "usages": usages })
+        }
+        Warning::EacEntryLater { id, after, add } => {
+            json!({ "code": "eac-entry-later", "id": id, "after": after, "add": add })
         }
         Warning::TurnSecureBootBackOn { key } => {
             json!({ "code": "turn-secure-boot-back-on", "key": key })

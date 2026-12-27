@@ -1654,6 +1654,34 @@ fn says_in_setup_mode_that_no_cachyos_kernel_comes_with_an_nvidia_card() {
     }
 }
 
+#[test]
+fn says_in_setup_mode_that_an_unknown_key_puts_the_protected_games_in_two_passes() {
+    let list = fake_machine::unknown_mok();
+    let nvidia = modern_machine().pci(&[("0x10de", "0x2b85", "0x030000")]);
+    let machine = nvidia.setup_mode(Some(&list));
+    let (_, output, _) = command(&["plan"], &machine);
+    let play = "- play the games that need Easy Anti-Cheat v2, like Fortnite, with --add nvidia-signed. It takes \
+                two passes, because these games refuse the unknown MOK key of this computer. The first one \
+                brings the NVIDIA driver \"Protected Games\", and asks to remove the key of akmods. If the \
+                unknown key is another one, this driver is not downloaded, and the present one stays. Then \
+                restart, confirm the requests on the MOK screen, and run Pixodrome again: if no unknown key is \
+                left, it can add the startup entry for these games. No key of your own is needed: after that, \
+                restore the factory keys in the firmware settings, then turn Secure Boot on;\n";
+    assert!(output.contains(play), "{output}");
+    assert!(!output.contains("does not come yet"), "{output}");
+
+    let (_, output, _) = command(&["plan", "--add", "nvidia-signed"], &machine);
+    assert!(!output.contains("depends on what you want"), "{output}");
+    let later = "\nInformation: eac-boot-entry, the startup entry for the games that need Easy Anti-Cheat v2, does \
+                 not come yet: ";
+    assert!(output.contains(later), "{output}");
+
+    // Nothing removes this key without an NVIDIA card.
+    let (_, output, _) = command(&["plan"], &modern_machine().setup_mode(Some(&list)));
+    assert!(output.contains("depends on what you want"), "{output}");
+    assert!(!output.contains("- play the games"), "{output}");
+}
+
 /// An AMD card, a recent processor and all that Easy Anti-Cheat v2 needs.
 fn modern_machine() -> FakeMachine {
     let flags = "cx16 lahf_lm pni popcnt sse4_1 sse4_2 ssse3 abm avx avx2 bmi1 bmi2 f16c fma \

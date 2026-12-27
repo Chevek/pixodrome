@@ -2,11 +2,15 @@
 //! Anti-Cheat v2. It only reads the machine, and never promises that a game starts.
 //! Sources: `documentations/recherche-eac-v2.md`.
 
+mod signatures;
+
 use std::io::ErrorKind;
 
 use crate::detections::{active_iommu, names_in};
 use crate::secure_boot::state_of_secure_boot;
 use crate::{Analysis, Answer, Detection, Machine, SecureBootState};
+
+pub use signatures::{FaultyModule, ModuleSignature};
 
 const CMDLINE: &str = "/proc/cmdline";
 const CPUINFO: &str = "/proc/cpuinfo";
@@ -32,11 +36,23 @@ const ARGUMENTS: [&str; 4] = [
     "sysctl.kernel.kexec_load_disabled=1",
 ];
 
+/// The modules of the driver of NVIDIA. One of Fedora has a name that starts the same.
+const NVIDIA_MODULES: [&str; 5] = [
+    "nvidia",
+    "nvidia_drm",
+    "nvidia_modeset",
+    "nvidia_peermem",
+    "nvidia_uvm",
+];
+
 /// The result for the startup in progress.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EacCheck {
     /// Whether Pixodrome has made the EAC entry on this computer.
     pub entry_installed: Answer,
+    /// Whether the firmware has the personal key. Only a remark: Epic refuses the keys
+    /// that the user creates, but whether having one is enough is not known.
+    pub personal_key: Answer,
     /// In the order of display.
     pub conditions: Vec<EacCondition>,
 }
@@ -51,15 +67,8 @@ pub struct EacCondition {
 pub enum EacState {
     Met,
     Missing,
-    /// Never a no.
-    Undetermined(EacUnknown),
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum EacUnknown {
-    Unreadable,
-    /// Pixodrome does not look at it yet.
-    NotChecked,
+    /// It could not be read. Never a no.
+    Undetermined,
 }
 
 /// What a condition is about, with what helps to correct it.
@@ -97,7 +106,11 @@ pub enum EacSubject {
     },
     BpfLsm,
     /// A recognised key signed every loaded module.
-    ModuleSignatures,
+    ModuleSignatures {
+        faulty: Vec<FaultyModule>,
+        /// The modification that replaces those of the driver of NVIDIA by signed ones.
+        modification: Option<&'static str>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -114,7 +127,7 @@ impl EacCheck {
         let has = |is: fn(&EacState) -> bool| self.conditions.iter().any(|c| is(&c.state));
         if has(|state| *state == EacState::Missing) {
             Answer::No
-        } else if has(|state| matches!(state, EacState::Undetermined(_))) {
+        } else if has(|state| *state == EacState::Undetermined) {
             Answer::Undetermined
         } else {
             Answer::Yes
@@ -130,12 +143,19 @@ impl EacCheck {
     }
 }
 
+impl FaultyModule {
+    /// Whether it is a part of the driver of NVIDIA.
+    pub fn is_of_nvidia(&self) -> bool {
+        NVIDIA_MODULES.contains(&self.name.as_str())
+    }
+}
+
 impl From<Answer> for EacState {
     fn from(is_met: Answer) -> Self {
         match is_met {
             Answer::Yes => Self::Met,
             Answer::No => Self::Missing,
-            Answer::Undetermined => Self::Undetermined(EacUnknown::Unreadable),
+            Answer::Undetermined => Self::Undetermined,
         }
     }
 }
@@ -149,10 +169,6 @@ pub fn check_eac(machine: &dyn Machine, analysis: &Analysis) -> EacCheck {
         subject,
         state: is_met.into(),
     };
-    let not_checked = |subject| EacCondition {
-        subject,
-        state: EacState::Undetermined(EacUnknown::NotChecked),
-    };
 
     let mut conditions = vec![
         condition(
@@ -165,7 +181,7 @@ pub fn check_eac(machine: &dyn Machine, analysis: &Analysis) -> EacCheck {
             EacSubject::MokKeys,
             not(analysis.detection(Detection::UnknownMok)),
         ),
-        not_checked(EacSubject::KernelSignature),
+        condition(EacSubject::KernelSignature, signatures::kernel(machine)),
         condition(EacSubject::Tpm2, analysis.detection(Detection::Tpm2)),
         condition(EacSubject::MeasuredBoot, measured_boot(machine)),
     ];
@@ -180,6 +196,14 @@ pub fn check_eac(machine: &dyn Machine, analysis: &Analysis) -> EacCheck {
     let found = options.map(contrary_options);
     let has_none = known(found.as_ref().map(Vec::is_empty));
     let found = found.unwrap_or_default();
+    let (state, faulty) = signatures::modules(machine);
+    let modules = EacCondition {
+        subject: EacSubject::ModuleSignatures {
+            modification: signed_driver(analysis, &faulty),
+            faulty,
+        },
+        state,
+    };
     conditions.extend([
         condition(EacSubject::ContraryOptions { found }, has_none),
         condition(EacSubject::Lockdown, lockdown(machine)),
@@ -191,10 +215,11 @@ pub fn check_eac(machine: &dyn Machine, analysis: &Analysis) -> EacCheck {
             active_iommu(machine),
         ),
         condition(EacSubject::BpfLsm, bpf_lsm(machine)),
-        not_checked(EacSubject::ModuleSignatures),
+        modules,
     ]);
     EacCheck {
         entry_installed: entry_installed(machine),
+        personal_key: analysis.detection(Detection::PersonalKey),
         conditions,
     }
 }
@@ -216,6 +241,23 @@ fn entry_installed(machine: &dyn Machine) -> Answer {
         Ok(_) => Answer::Yes,
         Err(error) if error.kind() == ErrorKind::NotFound => Answer::No,
         Err(_) => Answer::Undetermined,
+    }
+}
+
+/// "Protected Games" for the card, if the driver of NVIDIA is at fault.
+fn signed_driver(analysis: &Analysis, faulty: &[FaultyModule]) -> Option<&'static str> {
+    let is_refused = |module: &FaultyModule| {
+        module.signature != ModuleSignature::Unreadable && module.is_of_nvidia()
+    };
+    let has = |card| analysis.detection(card) == Answer::Yes;
+    if !faulty.iter().any(is_refused) {
+        None
+    } else if has(Detection::GpuNvidiaCurrent) {
+        Some("nvidia-signed")
+    } else if has(Detection::GpuNvidia580xx) {
+        Some("nvidia-signed-580xx")
+    } else {
+        None
     }
 }
 

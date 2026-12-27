@@ -3,8 +3,8 @@
 use std::io::{self, Write};
 
 use pixodrome_engine::{
-    Analysis, Answer, ContraryOption, EacCheck, EacCondition, EacState, EacSubject, EacUnknown,
-    SecureBootState,
+    Analysis, Answer, ContraryOption, EacCheck, EacCondition, EacState, EacSubject, FaultyModule,
+    ModuleSignature, SecureBootState,
 };
 
 use crate::style::{Style, Styles};
@@ -36,13 +36,21 @@ pub fn write_check(
         let (style, state) = match condition.state {
             EacState::Met => (Style::Done, "met"),
             EacState::Missing => (Style::Failed, "not met"),
-            EacState::Undetermined(_) => (Style::Undetermined, "undetermined"),
+            EacState::Undetermined => (Style::Undetermined, "undetermined"),
         };
         let state = styles.paint(style, state);
         writeln!(output, "- {}: {state}", name(&condition.subject))?;
-        for line in explanation(condition) {
+        for line in explanation(check, condition) {
             writeln!(output, "   {line}")?;
         }
+    }
+    if check.personal_key == Answer::Yes {
+        writeln!(
+            output,
+            "\nRemark: the firmware has your personal key. Epic refuses the keys that you \
+             create yourself, but does not say whether having one is enough: if a game does not \
+             start, this may be why."
+        )?;
     }
     writeln!(output, "\n{}", result(check))
 }
@@ -86,28 +94,92 @@ fn name(subject: &EacSubject) -> String {
         EacSubject::KexecDisabled => "Kexec disabled".into(),
         EacSubject::Iommu { .. } => "IOMMU active".into(),
         EacSubject::BpfLsm => "BPF among the active security modules".into(),
-        EacSubject::ModuleSignatures => "Loaded modules signed by a recognised key".into(),
+        EacSubject::ModuleSignatures { .. } => "Loaded modules signed by a recognised key".into(),
     }
 }
 
 /// Why it is undetermined, or how to correct it. Nothing if it is met.
-fn explanation(condition: &EacCondition) -> Vec<String> {
-    let text = match condition.state {
-        EacState::Met => return Vec::new(),
-        EacState::Undetermined(EacUnknown::Unreadable) => {
-            "Pixodrome could not read this.".to_owned()
+fn explanation(check: &EacCheck, condition: &EacCondition) -> Vec<String> {
+    match (condition.state, &condition.subject) {
+        (EacState::Met, _) => Vec::new(),
+        (
+            _,
+            EacSubject::ModuleSignatures {
+                faulty,
+                modification,
+            },
+        ) if !faulty.is_empty() => faulty_modules(check, faulty, *modification),
+        (EacState::Undetermined, _) => vec!["Pixodrome could not read this.".into()],
+        (EacState::Missing, EacSubject::ContraryOptions { found }) => {
+            found.iter().map(contrary_option).collect()
         }
-        EacState::Undetermined(EacUnknown::NotChecked) => {
-            "Pixodrome does not check this yet.".into()
+        (EacState::Missing, subject) => vec![correction(subject)],
+    }
+}
+
+/// The names, by what is wrong, then how to correct it.
+fn faulty_modules(
+    check: &EacCheck,
+    faulty: &[FaultyModule],
+    modification: Option<&str>,
+) -> Vec<String> {
+    let mut lines = Vec::new();
+    for (signature, label) in [
+        (
+            ModuleSignature::UnknownKey,
+            "Signed by a key that is not recognised",
+        ),
+        (ModuleSignature::None, "Not signed"),
+        (
+            ModuleSignature::Unreadable,
+            "Pixodrome could not read who signed",
+        ),
+    ] {
+        let modules = faulty.iter().filter(|m| m.signature == signature);
+        let names: Vec<_> = modules.map(|m| m.name.as_str()).collect();
+        if !names.is_empty() {
+            lines.push(format!("{label}: {}.", some_of(&names)));
         }
-        EacState::Missing => match &condition.subject {
-            EacSubject::ContraryOptions { found } => {
-                return found.iter().map(contrary_option).collect();
-            }
-            subject => correction(subject),
-        },
-    };
-    vec![text]
+    }
+    let kernel_is_refused = check.conditions.iter().any(|condition| {
+        condition.subject == EacSubject::KernelSignature && condition.state == EacState::Missing
+    });
+    let mut refused = faulty
+        .iter()
+        .filter(|m| m.signature != ModuleSignature::Unreadable);
+    if kernel_is_refused && refused.clone().next().is_some() {
+        lines.push(
+            "This kernel is not signed by a recognised key either, and most modules come with \
+             it: first restart on the EAC entry, then run this check again."
+                .into(),
+        );
+        return lines;
+    }
+    if let Some(id) = modification {
+        lines.push(format!(
+            "For the NVIDIA driver, choose \"Protected Games\", which has a recognised key: run \
+             pixodrome-cli apply --add {id}"
+        ));
+    }
+    if refused.any(|module| modification.is_none() || !module.is_of_nvidia()) {
+        lines.push(
+            "Easy Anti-Cheat v2 refuses the drivers built on this computer, such as those of \
+             DisplayLink (evdi) or of some capture cards. To play, remove the program that \
+             installed them, then restart."
+                .into(),
+        );
+    }
+    lines
+}
+
+/// The first names: another kernel can have more than a hundred modules.
+fn some_of(names: &[&str]) -> String {
+    const SHOWN: usize = 10;
+    match names.len().saturating_sub(SHOWN) {
+        // As long as its name.
+        0 | 1 => names.join(", "),
+        others => format!("{} and {others} others", names[..SHOWN].join(", ")),
+    }
 }
 
 fn correction(subject: &EacSubject) -> String {
@@ -172,9 +244,11 @@ fn correction(subject: &EacSubject) -> String {
             "Fedora has it by default: check that the startup option lsm= does not leave it out."
         }
         .into(),
-        EacSubject::ContraryOptions { .. }
-        | EacSubject::KernelSignature
-        | EacSubject::ModuleSignatures => String::new(),
+        EacSubject::KernelSignature => {
+            "The EAC entry starts the kernel of Fedora, which is.".into()
+        }
+        // They name what they found.
+        EacSubject::ContraryOptions { .. } | EacSubject::ModuleSignatures { .. } => String::new(),
     }
 }
 
@@ -217,7 +291,7 @@ fn result(check: &EacCheck) -> String {
         states.filter(|state| is(state)).count()
     };
     let missing = count(|state| *state == EacState::Missing);
-    let undetermined = count(|state| matches!(state, EacState::Undetermined(_)));
+    let undetermined = count(|state| *state == EacState::Undetermined);
     let are = |count| if count == 1 { "is" } else { "are" };
     let no_promise = "Epic may change its rules: this does not promise that a game starts.";
     match (missing, undetermined) {

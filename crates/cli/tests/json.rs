@@ -1329,7 +1329,7 @@ fn gives_the_usages_and_what_to_add_in_setup_mode() {
     let amd = machine("0x1002", "0x744c");
     let plan = plan_json(&[], &amd).1;
     let usages = json!([
-        { "code": "protected-games", "add": ["eac-boot-entry"] },
+        { "code": "protected-games", "add": ["eac-boot-entry"], "entry": true },
         { "code": "cachyos", "add": ["kernel-cachyos-lto"], "kernel": true },
     ]);
     let to_choose = json!({ "code": "usage-to-choose", "usages": usages });
@@ -1345,7 +1345,7 @@ fn gives_the_usages_and_what_to_add_in_setup_mode() {
         let nvidia = machine("0x10de", card);
         let plan = plan_json(&[], &nvidia).1;
         let usages = json!([
-            { "code": "protected-games", "add": ["eac-boot-entry", protected] },
+            { "code": "protected-games", "add": ["eac-boot-entry", protected], "entry": true },
             { "code": "cachyos", "add": [performance], "kernel": false },
         ]);
         let to_choose = json!({ "code": "usage-to-choose", "usages": usages });
@@ -1355,6 +1355,21 @@ fn gives_the_usages_and_what_to_add_in_setup_mode() {
         let added = ["--add", "eac-boot-entry", "--add", protected];
         let plan = plan_json(&added, &nvidia).1;
         assert_eq!(plan["warnings"], json!([factory_keys]));
+
+        // With the key of akmods, the entry only comes with the next plan.
+        let list = fake_machine::unknown_mok();
+        let nvidia = nvidia.setup_mode(Some(&list));
+        let plan = plan_json(&[], &nvidia).1;
+        let to_play = json!({ "code": "protected-games", "add": [protected], "entry": false });
+        assert_eq!(plan["warnings"][0]["usages"][0], to_play);
+        let plan = plan_json(&["--add", protected], &nvidia).1;
+        let later = json!({
+            "code": "eac-entry-later",
+            "id": "eac-boot-entry",
+            "after": "akmods-key-removal",
+            "add": [protected],
+        });
+        assert_eq!(plan["warnings"], json!([later, factory_keys]));
     }
 }
 

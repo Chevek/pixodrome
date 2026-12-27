@@ -10,6 +10,14 @@ use crate::secure_boot::{
 use crate::suitability::may_have_its_hardware;
 use crate::{Detection, Modification, State, Usage, Warning};
 
+/// What the games that need Easy Anti-Cheat v2 take on this computer.
+struct ToPlay<'a> {
+    add: Vec<String>,
+    /// What has to remove an unknown MOK key before the EAC entry can come. Nothing if
+    /// this entry comes at once.
+    first: Option<&'a Modification>,
+}
+
 impl<'a> Resolution<'a, '_> {
     /// The personal key, if the firmware is ready for it but the user did not add it: what
     /// this computer is for is then to ask, unless another choice tells it.
@@ -26,35 +34,63 @@ impl<'a> Resolution<'a, '_> {
         let key = self.key_to_ask_for()?;
         let to_play = self.to_play_protected_games();
         let is_chosen = |id: &String| selection.choice_behind(id).is_some();
-        let plays = to_play.as_ref().is_some_and(|add| {
+        let plays = to_play.as_ref().is_some_and(|ToPlay { add, .. }| {
             add.iter().all(|id| selection.contains(id)) && add.iter().any(is_chosen)
         });
         if plays || selection.contains(&key.id) {
             return None;
         }
-        let to_play = to_play.filter(|add| {
+        let to_play = to_play.filter(|ToPlay { add, .. }| {
             self.with_additions(add).is_some_and(|with| {
                 add.iter().all(|id| with.contains(id)) && !with.contains(&key.id)
             })
         });
-        let to_play = to_play.map(|add| Usage::ProtectedGames { add });
+        let to_play = to_play.map(|ToPlay { add, first }| Usage::ProtectedGames {
+            add,
+            entry: first.is_none(),
+        });
         let usages: Vec<_> = to_play.into_iter().chain(self.cachyos_usage(key)).collect();
         (!usages.is_empty()).then_some(Warning::UsageToChoose { usages })
     }
 
+    /// The EAC entry, if it can only come once the computer has restarted without the
+    /// unknown MOK key that this selection, or an earlier application, asks to remove.
+    pub(crate) fn eac_entry_later(&self, selection: &Selection<'a>) -> Option<Warning> {
+        self.key_to_ask_for()?;
+        let ToPlay { add, first } = self.to_play_protected_games()?;
+        let after = &first?.id;
+        let expected = self.analysis.expected_restart.as_ref();
+        let is_asked = expected.is_some_and(|expected| expected.modifications.contains(after));
+        (is_asked || selection.contains(after)).then(|| Warning::EacEntryLater {
+            id: EAC_ENTRY.into(),
+            after: after.clone(),
+            add,
+        })
+    }
+
     /// What to add for the games that need Easy Anti-Cheat v2: the keys of the factory are
-    /// enough for them.
-    fn to_play_protected_games(&self) -> Option<Vec<String>> {
-        let mut add = vec![EAC_ENTRY.to_owned()];
+    /// enough for them. They refuse an unknown MOK key, which only a driver for an NVIDIA
+    /// card brings the removal of.
+    fn to_play_protected_games(&self) -> Option<ToPlay<'a>> {
+        let mut driver = None;
         if self.may_have_nvidia() {
             let is_possible = |m: &Modification| self.possible(&m.id).is_some();
             let applied = self.nvidia_drivers().find(|m| self.is_in_place(m));
-            add.push(
-                driver_for_secure_boot(self.catalogue, applied, is_possible)?
-                    .id
-                    .clone(),
-            );
+            driver = Some(driver_for_secure_boot(
+                self.catalogue,
+                applied,
+                is_possible,
+            )?);
         }
+        let mut add = Vec::from_iter(driver.map(|driver| driver.id.clone()));
+        let first = if self.possible(EAC_ENTRY).is_some() {
+            add.insert(0, EAC_ENTRY.into());
+            None
+        } else {
+            let first = self.lift_of(driver?)?;
+            self.has_eac_entry_without_unknown_key(&add)
+                .then_some(Some(first))?
+        };
         // With the keys of the factory, nothing signs a CachyOS kernel that is there.
         if !refused_kernels(self.catalogue, self.analysis).is_empty() {
             let default = way_back_to_fedora(self.catalogue);
@@ -65,7 +101,19 @@ impl<'a> Resolution<'a, '_> {
             });
             add.extend(default.map(|m| m.id.clone()));
         }
-        Some(add)
+        Some(ToPlay { add, first })
+    }
+
+    /// Whether the EAC entry can come with these once the unknown MOK key is gone. A missing
+    /// TPM, for example, or a refusal still keeps it out.
+    fn has_eac_entry_without_unknown_key(&self, with: &[String]) -> bool {
+        let analysis = self.analysis.without_unknown_mok();
+        let mut choices = self.choices.clone();
+        choices.added.push(EAC_ENTRY.into());
+        choices.added.extend_from_slice(with);
+        let next = Resolution::new(self.catalogue, &analysis, &choices);
+        let selection = next.follow_choices();
+        selection.is_ok_and(|selection| selection.contains(EAC_ENTRY))
     }
 
     /// With an NVIDIA card, only its driver can be signed with the personal key.

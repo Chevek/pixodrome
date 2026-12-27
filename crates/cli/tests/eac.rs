@@ -85,6 +85,8 @@ const LSM: &str = "/sys/kernel/security/lsm";
 const PCR_7: &str = "/sys/class/tpm/tpm0/pcr-sha256/7";
 const TPM: &str = "/sys/class/tpm";
 const TPM_VERSION: &str = "/sys/class/tpm/tpm0/tpm_version_major";
+const KERNEL: &str = "/boot/vmlinuz-7.3.9-300.fc45.x86_64";
+const LOADED: &str = "/proc/modules";
 const WITNESS: &str = "/var/lib/pixodrome/eac-boot-entry";
 
 const ARGUMENTS: &str = "lockdown=integrity iommu.passthrough=0 intel_iommu=on \
@@ -92,9 +94,66 @@ const ARGUMENTS: &str = "lockdown=integrity iommu.passthrough=0 intel_iommu=on \
 const NOT_ZERO: &str = "65CAF8DD1E0EA7A6347B635D2B379C93B9A1351EDC2AFC3ECDA700E234EB3068\n";
 const ZERO: &str = "0000000000000000000000000000000000000000000000000000000000000000\n";
 
+/// Prints who signed each loaded module.
+const SIGNERS: &str = "cut -d' ' -f1 /proc/modules | xargs -r modinfo 2>/dev/null | \
+    grep -E '^(filename|name|sig_id|signer):'";
+/// What the certificates of two real kernels say: Fedora signs with a key that its
+/// authority certifies, and Universal Blue with the authority itself.
+const BY_FEDORA: &[u8] = b"0\x25Fedora Secure Boot CA 202007091\x0ffedoraca...kernel-signer";
+const BY_UNIVERSAL_BLUE: &[u8] = b"Universal Blue...kernel signing...ublue kernel";
+
+/// The file of a kernel, a PE32+ program with these signatures at the end.
+fn kernel(signatures: &[&[u8]]) -> Vec<u8> {
+    let mut table = Vec::new();
+    for signature in signatures {
+        let size = signature.len() + 8;
+        table.extend((size as u32).to_le_bytes());
+        table.extend([0, 2, 2, 0]); // revision 2.0, PKCS#7
+        table.extend(*signature);
+        table.resize(table.len().next_multiple_of(8), 0);
+    }
+    let mut file = vec![0; 512];
+    file[..2].copy_from_slice(b"MZ");
+    file[0x3c] = 64;
+    file[64..68].copy_from_slice(b"PE\0\0");
+    file[88..90].copy_from_slice(&[0x0b, 0x02]);
+    if !table.is_empty() {
+        file[232..236].copy_from_slice(&512_u32.to_le_bytes());
+        file[236..240].copy_from_slice(&(table.len() as u32).to_le_bytes());
+    }
+    file.extend(table);
+    file
+}
+
+/// These modules are loaded, each with its signer: "" for one that cannot be read, none
+/// for a module without signature.
+fn with_modules(machine: FakeMachine, modules: &[(&str, Option<&str>)]) -> FakeMachine {
+    let loaded = modules
+        .iter()
+        .map(|(name, _)| format!("{name} 16384 1 - Live 0x0000000000000000\n"));
+    let described = modules.iter().map(|(name, signer)| {
+        let file = format!("filename:       /lib/modules/x/{name}.ko.xz\nname:           {name}\n");
+        match signer {
+            Some(signer) => {
+                format!("{file}sig_id:         PKCS#7\nsigner:         {signer}\n")
+            }
+            None => file,
+        }
+    });
+    machine
+        .file(LOADED, &loaded.collect::<String>())
+        .printing_command(SIGNERS, &described.collect::<String>())
+}
+
+const FEDORA: Option<&str> = Some("Fedora kernel signing key");
+const LOCAL: Option<&str> = Some("alice-pc-1735300000");
+
 /// A computer with an AMD processor, started on the EAC entry, that has everything.
 fn ready() -> FakeMachine {
-    FakeMachine::fedora("45", "GNOME")
+    let modules = [("tun", FEDORA), ("nvidia", Some("ublue kernel"))];
+    with_modules(FakeMachine::fedora("45", "GNOME"), &modules)
+        .file("/proc/sys/kernel/osrelease", "7.3.9-300.fc45.x86_64\n")
+        .bytes(KERNEL, &kernel(&[BY_FEDORA]))
         .secure_boot(true, None)
         .dir(TPM, &["tpm0"])
         .file(TPM_VERSION, "2\n")
@@ -138,14 +197,14 @@ fn the_json_has_every_condition_in_order() {
         json!({
             "format": 1,
             "result": "eac",
-            // Nothing is said of the signatures yet, so not everything can be met.
-            "overall": "undetermined",
+            "overall": "met",
             "is_other_startup": false,
             "entry_installed": "yes",
+            "personal_key": "no",
             "conditions": [
                 { "code": "secure-boot", "state": "met", "secure_boot": "on" },
                 { "code": "mok-keys", "state": "met" },
-                { "code": "kernel-signature", "state": "undetermined", "reason": "not-checked" },
+                { "code": "kernel-signature", "state": "met" },
                 { "code": "tpm2", "state": "met" },
                 { "code": "measured-boot", "state": "met" },
                 argument("lockdown=integrity", false),
@@ -157,11 +216,16 @@ fn the_json_has_every_condition_in_order() {
                 { "code": "kexec-disabled", "state": "met" },
                 { "code": "iommu", "state": "met", "announced": "yes" },
                 { "code": "bpf-lsm", "state": "met" },
-                { "code": "module-signatures", "state": "undetermined", "reason": "not-checked" },
+                {
+                    "code": "module-signatures",
+                    "state": "met",
+                    "modules": [],
+                    "modification": null,
+                },
             ],
         })
     );
-    assert_eq!(exit, Exit::EacNotReady);
+    assert_eq!(exit, Exit::Success);
 }
 
 #[test]
@@ -180,8 +244,7 @@ This startup is not the EAC entry. It is installed: restart, choose \"Fedora (Ea
 Known conditions of Easy Anti-Cheat v2:
 - Secure Boot on, outside Setup Mode: met
 - Only recognised MOK keys: met
-- Kernel signed by a recognised key: undetermined
-   Pixodrome does not check this yet.
+- Kernel signed by a recognised key: met
 - TPM 2.0: met
 - Startup measured in the TPM: met
 - Startup option lockdown=integrity: not met
@@ -197,10 +260,9 @@ Known conditions of Easy Anti-Cheat v2:
 - Kexec disabled: met
 - IOMMU active: met
 - BPF among the active security modules: met
-- Loaded modules signed by a recognised key: undetermined
-   Pixodrome does not check this yet.
+- Loaded modules signed by a recognised key: met
 
-Result: 4 known conditions are not met, and 2 are undetermined.
+Result: 4 known conditions are not met.
 "
     );
 }
@@ -273,10 +335,20 @@ fn never_says_compatible() {
         let (_, output) = eac(&machine);
         assert!(!output.to_lowercase().contains("compatib"), "{output}");
     }
-    let (_, output) = eac(&ready());
+    let (exit, output) = eac(&ready());
+    assert_eq!(exit, Exit::Success);
     assert!(
         output.ends_with(
-            "\nResult: no known condition is missing, but 2 are undetermined. Epic may change its \
+            "\nResult: the known conditions are met. Epic may change its rules: this does not \
+             promise that a game starts.\n"
+        ),
+        "{output}"
+    );
+    let (exit, output) = eac(&ready().unreadable(KERNEL, ErrorKind::NotFound));
+    assert_eq!(exit, Exit::EacNotReady);
+    assert!(
+        output.ends_with(
+            "\nResult: no known condition is missing, but 1 is undetermined. Epic may change its \
              rules: this does not promise that a game starts.\n"
         ),
         "{output}"
@@ -303,6 +375,11 @@ fn each_condition_can_be_missing_or_unreadable() {
             ready().secure_boot(true, Some(&unknown_mok())),
             // Cut in the middle.
             ready().secure_boot(true, Some(&unknown_mok()[..20])),
+        ),
+        (
+            "kernel-signature",
+            ready().bytes(KERNEL, &kernel(&[])),
+            ready().unreadable(KERNEL, denied),
         ),
         (
             "tpm2",
@@ -361,6 +438,11 @@ fn each_condition_can_be_missing_or_unreadable() {
             ready().file(LSM, "lockdown,capability,yama,selinux"),
             ready().unreadable(LSM, ErrorKind::NotFound),
         ),
+        (
+            "module-signatures",
+            with_modules(ready(), &[("evdi", None)]),
+            ready().unreadable(LOADED, denied),
+        ),
     ];
     for (code, missing, unreadable) in cases {
         assert_eq!(condition(&ready(), code)["state"], "met", "{code}");
@@ -372,7 +454,6 @@ fn each_condition_can_be_missing_or_unreadable() {
 
         let unknown = condition(&unreadable, code);
         assert_eq!(unknown["state"], "undetermined", "{code}");
-        assert_eq!(unknown["reason"], "unreadable", "{code}");
         let (exit, document) = eac_json(&unreadable);
         assert_eq!(document["overall"], "undetermined", "{code}");
         assert_eq!(exit, Exit::EacNotReady);
@@ -415,6 +496,184 @@ fn tells_how_to_turn_on_secure_boot_in_each_case() {
         let (_, output) = eac(&machine);
         assert!(output.contains(advice), "{advice}: {output}");
     }
+}
+
+#[test]
+fn a_recognised_key_must_have_signed_the_kernel() {
+    let personal: &[u8] = b"0\x0cDatabase Key";
+    let whole = kernel(&[BY_FEDORA]);
+    for (file, state) in [
+        (kernel(&[BY_UNIVERSAL_BLUE]), "met"),
+        // Signed again on this computer: the first signature is still there.
+        (kernel(&[BY_FEDORA, personal]), "met"),
+        (kernel(&[personal]), "missing"),
+        (whole[..whole.len() - 20].to_vec(), "undetermined"),
+        (whole[..80].to_vec(), "undetermined"),
+        (b"not a program".to_vec(), "undetermined"),
+        (Vec::new(), "undetermined"),
+    ] {
+        let machine = ready().bytes(KERNEL, &file);
+        assert_eq!(condition(&machine, "kernel-signature")["state"], state);
+    }
+
+    let (_, output) = eac(&ready().bytes(KERNEL, &kernel(&[personal])));
+    assert!(
+        output.contains(
+            "- Kernel signed by a recognised key: not met\n   \
+             The EAC entry starts the kernel of Fedora, which is.\n"
+        ),
+        "{output}"
+    );
+}
+
+#[test]
+fn names_the_modules_without_a_recognised_key() {
+    let modules = [
+        ("tun", FEDORA),
+        ("evdi", LOCAL),
+        ("capture", None),
+        ("unclear", Some("")),
+    ];
+    let machine = with_modules(ready(), &modules);
+
+    assert_eq!(
+        condition(&machine, "module-signatures"),
+        json!({
+            "code": "module-signatures",
+            "state": "missing",
+            "modules": [
+                { "name": "evdi", "signature": "unknown-key" },
+                { "name": "capture", "signature": "none" },
+                { "name": "unclear", "signature": "unreadable" },
+            ],
+            "modification": null,
+        })
+    );
+    let (exit, output) = eac(&machine);
+    assert_eq!(exit, Exit::EacNotReady);
+    assert!(
+        output.contains(
+            "- Loaded modules signed by a recognised key: not met\n   \
+             Signed by a key that is not recognised: evdi.\n   \
+             Not signed: capture.\n   \
+             Pixodrome could not read who signed: unclear.\n   \
+             Easy Anti-Cheat v2 refuses the drivers built on this computer, such as those of \
+             DisplayLink (evdi) or of some capture cards. To play, remove the program that \
+             installed them, then restart.\n"
+        ),
+        "{output}"
+    );
+    // The name of a local key often has the name of the computer.
+    let text = eac_json(&machine).1.to_string();
+    assert!(!text.contains("alice") && !output.contains("alice"));
+}
+
+#[test]
+fn a_module_that_cannot_be_read_is_undetermined() {
+    let unclear = json!([{ "name": "unclear", "signature": "unreadable" }]);
+    let signed = with_modules(ready(), &[("tun", FEDORA), ("unclear", Some(""))]);
+    // It is loaded, but its file is no longer there.
+    let without_file = ready().file(LOADED, "tun 1 0 - Live 0x0\nunclear 1 0 - Live 0x0\n");
+    for machine in [signed, without_file] {
+        let found = condition(&machine, "module-signatures");
+        assert_eq!(found["state"], "undetermined");
+        assert_eq!(found["modules"], unclear);
+        let (_, output) = eac(&machine);
+        assert!(
+            output.contains(
+                "undetermined\n   Pixodrome could not read who signed: unclear.\n\nResult"
+            ),
+            "{output}"
+        );
+    }
+
+    // Without modinfo, nothing is known: naming every module would not help.
+    for machine in [
+        ready().command(SIGNERS, 1, ""),
+        ready().failing_command(SIGNERS, ErrorKind::TimedOut),
+    ] {
+        let found = condition(&machine, "module-signatures");
+        assert_eq!(found["state"], "undetermined");
+        assert_eq!(found["modules"], json!([]));
+        let (_, output) = eac(&machine);
+        assert!(
+            output.contains("undetermined\n   Pixodrome could not read this.\n\nResult"),
+            "{output}"
+        );
+    }
+}
+
+#[test]
+fn proposes_protected_games_for_the_driver_of_nvidia() {
+    let catalogue = include_str!("../../../modifications.toml");
+    for (card, id) in [
+        ("0x2684", "nvidia-signed"),
+        ("0x1b80", "nvidia-signed-580xx"),
+    ] {
+        assert!(catalogue.contains(&format!("id = \"{id}\"")));
+        let machine = ready().pci(&[("0x10de", card, "0x030000")]);
+        let local = with_modules(machine, &[("nvidia", LOCAL), ("nvidia_drm", LOCAL)]);
+        assert_eq!(condition(&local, "module-signatures")["modification"], id);
+        let (_, output) = eac(&local);
+        assert!(
+            output.contains(&format!(
+                "Signed by a key that is not recognised: nvidia, nvidia_drm.\n   \
+                 For the NVIDIA driver, choose \"Protected Games\", which has a recognised key: \
+                 run pixodrome-cli apply --add {id}\n\nResult"
+            )),
+            "{output}"
+        );
+
+        // The driver of NVIDIA is not the cause of this one.
+        let machine = ready().pci(&[("0x10de", card, "0x030000")]);
+        let other = with_modules(machine, &[("nvidia", Some("ublue kernel")), ("evdi", None)]);
+        let found = condition(&other, "module-signatures");
+        assert_eq!(found["modification"], Value::Null);
+    }
+}
+
+/// All its modules have the key of its build: the drivers are not to blame.
+#[test]
+fn an_unrecognised_kernel_explains_its_modules() {
+    let names: Vec<_> = (0..12).map(|number| format!("module{number}")).collect();
+    let key = Some("Build time autogenerated kernel key");
+    let modules: Vec<_> = names.iter().map(|name| (name.as_str(), key)).collect();
+    let machine = with_modules(ready(), &modules).bytes(KERNEL, &kernel(&[]));
+
+    let (_, output) = eac(&machine);
+
+    assert!(
+        output.contains(
+            "Signed by a key that is not recognised: module0, module1, module2, module3, \
+             module4, module5, module6, module7, module8, module9 and 2 others.\n   \
+             This kernel is not signed by a recognised key either, and most modules come with \
+             it: first restart on the EAC entry, then run this check again.\n\nResult"
+        ),
+        "{output}"
+    );
+    let found = condition(&machine, "module-signatures");
+    assert_eq!(found["modules"].as_array().unwrap().len(), 12);
+}
+
+#[test]
+fn a_personal_key_is_only_a_remark() {
+    let machine = ready().personal_key();
+
+    let (exit, document) = eac_json(&machine);
+    assert_eq!(exit, Exit::Success);
+    assert_eq!(document["overall"], "met");
+    assert_eq!(document["personal_key"], "yes");
+    let (_, output) = eac(&machine);
+    assert!(
+        output.contains(
+            "\n\nRemark: the firmware has your personal key. Epic refuses the keys that you \
+             create yourself, but does not say whether having one is enough: if a game does not \
+             start, this may be why.\n\nResult: the known conditions are met."
+        ),
+        "{output}"
+    );
+    let (_, output) = eac(&ready());
+    assert!(!output.contains("Remark"), "{output}");
 }
 
 /// The options that contradict those of Epic, in this startup, and whether each one
