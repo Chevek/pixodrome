@@ -9,6 +9,9 @@ mod flatpaks;
 mod offline;
 pub mod restarts;
 
+#[allow(unused_imports)]
+pub use offline::Start;
+
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::io::{self, Write};
@@ -25,9 +28,10 @@ use pixodrome_application::transaction::{
     Change, InstallOnly, Kernels, PlannedPackage, Record, Removals,
 };
 use pixodrome_application::update::flatpaks::{HAS_SYSTEM, HAS_USER};
+use pixodrome_application::update::last::{ARMED_UPDATE, STATE};
 use pixodrome_application::{
-    CHECK_UPDATES, Commands, Executor, FIRMWARE_UPDATES, HISTORY, Hold, InSession, LogFile, Output,
-    PROOF, Secret, SessionExecutor, Stop, User, helper,
+    CHANGED_SINCE_START, CHECK_UPDATES, Commands, Executor, FIRMWARE_UPDATES, HISTORY, Hold,
+    InSession, LogFile, Output, PROOF, Secret, SessionExecutor, Stop, User, helper,
 };
 use pixodrome_engine::{CommandOutput, EXPECTED_RESTART, Machine, Modification};
 use restarts::Restarts;
@@ -333,6 +337,9 @@ impl FakeComputer {
                 .file(BOOT_ID, "the-first-start\n")
                 .printing_command(HISTORY, "[]")
                 .command(CHECK_UPDATES, 0, "")
+                .command(CHANGED_SINCE_START, 1, "")
+                .unreadable(ARMED_UPDATE, io::ErrorKind::NotFound)
+                .unreadable(STATE, io::ErrorKind::NotFound)
                 .command(FIRMWARE_UPDATES, 127, "")
                 .command(HAS_SYSTEM, 1, "")
                 .command(HAS_USER, 1, "")
@@ -702,6 +709,11 @@ impl Executor for FakeComputer {
         }
         let expected = Ok(expected.as_bytes());
         self.machine.change_file(EXPECTED_RESTART, expected);
+        Ok(())
+    }
+
+    fn remember_update(&self, armed: &str) -> io::Result<()> {
+        self.machine.change_file(ARMED_UPDATE, Ok(armed.as_bytes()));
         Ok(())
     }
 

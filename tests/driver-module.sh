@@ -66,9 +66,35 @@ expect "a second time" yes build $new
 touch "$PIXODROME_ROOT/broken"
 expect "akmods succeeds even if it built nothing" no build $old
 
+# What the plan and pixodrome-nouveau ask.
+code() {
+    local what="$1" wanted="$2" status=0; shift 2
+    "$script" "$@" > /dev/null 2>&1 || status=$?
+    [[ $status == "$wanted" ]] || { echo "FAIL $what: expected $wanted, got $status"; exit 1; }
+    echo "ok   $what"
+}
+mkdir -p "$PIXODROME_ROOT/boot"; touch "$PIXODROME_ROOT/boot/vmlinuz-"{$old,$new,0-rescue-1234}
+module $old 620.85.02
+[[ $("$script" kernels | xargs) == "$new $old" ]] || { echo "FAIL the kernels that have the module"; exit 1; }
+no_module $new
+[[ $("$script" kernels) == "$old" ]] || { echo "FAIL the only kernel that has the module"; exit 1; }
+no_module $old
+[[ -z $("$script" kernels) ]] || { echo "FAIL no kernel has the module"; exit 1; }
+echo "ok   names the kernels that have the module, the newest first"
+module $new 620.85.02
+code "an NVIDIA card and its driver" 0 expected
+driver
+code "no driver" 10 expected
+driver nvidia-driver 620.85.02; card 0x1002
+code "no NVIDIA card" 11 expected
+card 0x10de
+cp "$PIXODROME_ROOT/bin/rpm" "$PIXODROME_ROOT/rpm"; fake rpm 'exit 1'
+code "without an answer of rpm, nothing is known" 1 expected
+code "and no module is said to be missing" 126 check $old
+mv "$PIXODROME_ROOT/rpm" "$PIXODROME_ROOT/bin/rpm"
+
 # What is left for the next start.
 waiting() { [[ $(units) == "$2" ]] || { echo "FAIL $1: $(units)"; exit 1; }; echo "ok   $1"; }
-mkdir -p "$PIXODROME_ROOT/boot"; touch "$PIXODROME_ROOT/boot/vmlinuz-"{$old,$new}
 expect "asks for a kernel that has it" yes at-startup $new
 waiting "nothing to build at startup" ""
 expect "asks for a kernel without it" yes at-startup $old

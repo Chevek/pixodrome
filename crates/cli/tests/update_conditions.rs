@@ -127,9 +127,11 @@ fn a_metered_connection_needs_an_agreement() {
         assert!(output.contains(METERED), "{output}");
         assert_eq!(accepted.restarts(), [Restart::Normal]);
 
-        // As refusing the updates themselves.
+        // As refusing the updates themselves: nothing is applied either.
         let refused = computer().metered(Some(answer));
-        let (_, output) = apply(&refused, "y\nn\nn\n");
+        let (exit, output) = apply(&refused, "y\nn\ny\n");
+        assert_eq!(exit, Exit::NothingApplied);
+        assert!(output.contains("\nNothing was changed."), "{output}");
         assert!(output.contains(METERED), "{output}");
         assert!(!output.contains(RESTART), "{output}");
         assert_eq!(refused.executed(), [""; 0]);

@@ -8,6 +8,7 @@ use pixodrome_engine::Machine;
 
 use super::answers::Answers;
 use super::flatpaks::{self, Installation, Told};
+use super::last::{Armed, is_unfinished};
 use super::prepared::Prepared;
 use super::{ARM, CLEAN, IS_ARMED, PREPARE, STEP, UpdateOutcome, UpdatePhase, UpdateReport};
 use crate::apply::run_script;
@@ -87,6 +88,10 @@ impl Update<'_, '_> {
         self.update_flatpaks();
         if answers.is_stopped() {
             return UpdateReport::NOT_PREPARED;
+        }
+        // What failed at the last start would stay if nothing is prepared now.
+        if is_unfinished(self.machine) {
+            self.clean();
         }
         let mut awake = awake.ok();
         let outcome = loop {
@@ -179,6 +184,13 @@ impl Update<'_, '_> {
 
     fn arm(&self) -> UpdateOutcome {
         self.start(UpdatePhase::Arming, ARM);
+        // Without it, the next analysis cannot tell the result, but still finds what waits.
+        if let Some(last) = self.control.last_transaction() {
+            let armed = Armed::now(self.machine, last);
+            let _ = serde_json::to_string(&armed)
+                .map_err(Into::into)
+                .and_then(|armed| self.executor.remember_update(&armed));
+        }
         let outcome = run_script(
             STEP,
             |on_output| self.execute(ARM, on_output),

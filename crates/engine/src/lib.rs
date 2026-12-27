@@ -26,6 +26,7 @@ pub const INSTALLED_CATALOGUE: &str = "/usr/share/pixodrome/modifications.toml";
 mod analysis;
 mod catalogue;
 mod detections;
+mod driver_module;
 mod eac;
 mod expected_restart;
 mod machine;
@@ -45,6 +46,7 @@ pub use catalogue::{
     Place, Rule, Step, TakesEffect, Violation, load_catalogue,
 };
 pub use detections::{Answer, Brand, Detection};
+pub use driver_module::{DRIVER_MODULE_CHECK, DRIVER_MODULE_KERNELS};
 pub use eac::{
     ContraryOption, EacCheck, EacCondition, EacState, EacSubject, FaultyModule, ModuleSignature,
     Startup, check_eac,

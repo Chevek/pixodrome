@@ -20,7 +20,9 @@ use pixodrome_engine::Machine;
 pub const NEEDS: &str = r#"set -o pipefail
 work="$(mktemp -d)" || exit 1
 trap 'rm -rf -- "$work"' EXIT
-dnf upgrade --refresh --assumeno > "$work/plan" 2> "$work/errors" ||
+# As for the search, a repository that is down is only left out.
+skip='--setopt=*.skip_if_unavailable=1'
+dnf upgrade --refresh --assumeno "$skip" > "$work/plan" 2> "$work/errors" ||
     grep -qx 'Operation aborted by the user.' "$work/errors" || exit 1
 
 # The packages that are skipped are listed too, under another title.
@@ -41,7 +43,7 @@ awk '
 awk '$1 == "in" { print $2 "-" $3 }' "$work/packages" | sort -u > "$work/coming"
 : > "$work/found"
 if [[ -s $work/coming ]]; then
-    xargs -a "$work/coming" -d '\n' dnf -q repoquery --available \
+    xargs -a "$work/coming" -d '\n' dnf -q repoquery --available "$skip" \
         --queryformat '%{full_nevra} %{downloadsize} %{installsize}\n' > "$work/found" || exit 1
 fi
 # Several repositories may have the same package.

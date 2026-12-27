@@ -80,11 +80,12 @@ install -D -p -m 644 -t %{buildroot}%{_sysconfdir}/dnf/libdnf5-plugins/actions.d
 install -D -p -m 644 -t %{buildroot}%{_sysconfdir}/profile.d packaging/pixodrome.sh
 install -d -m 700 %{buildroot}%{_localstatedir}/log/pixodrome
 
-# The logs of the applications go with the package, not when it is updated. The
+# The logs of the applications go with the package, not when it is updated, and so does
+# what tells the result of the last system update. The
 # copies in the home directories stay: they belong to the users.
 %preun
 if [ "$1" -eq 0 ]; then
-    rm -f %{_localstatedir}/log/pixodrome/*.log
+    rm -f %{_localstatedir}/log/pixodrome/*.log %{_localstatedir}/lib/pixodrome/update.json
 fi
 
 %files
