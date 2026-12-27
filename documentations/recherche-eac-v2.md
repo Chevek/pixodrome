@@ -69,7 +69,7 @@ Précisions :
 | **Contraire** : [Lemmy](https://lemmy.zip/post/76652632), Mint, « intel » remplacé par « amd » et le jeu marche | Un utilisateur, qui réparait aussi son BIOS |
 | **Contraire** : deandark n'indique pas `intel_iommu=on` sur AMD | Script destiné à NVIDIA, sans résultat AMD |
 
-Aucune source ne montre le code d'EAC. Les témoignages contraires peuvent venir d'une autre version. Le protocole tranche ce point (essai 3).
+Aucune source ne montre le code d'EAC. Les témoignages contraires peuvent venir d'une autre version. Le protocole tranche ce point (essai C).
 
 ## Les autres arguments
 
@@ -79,7 +79,7 @@ Aucune source ne montre le code d'EAC. Les témoignages contraires peuvent venir
 | `iommu.passthrough=0` | Redondant avec le défaut de Fedora [code] | Oui, cité par l'erreur | Garder |
 | `intel_iommu=on` | Utile sur Intel, nul sur AMD [code] | Oui, cité par l'erreur | Garder partout |
 | `sysctl.kernel.kexec_load_disabled=1` | **Pas redondant** : lockdown bloque `kexec_load`, mais `kexec_file_load` accepte encore un noyau signé [code]. Désactive aussi kdump | Oui, guide d'Epic | Garder |
-| `module.sig_enforce=1` | Redondant : Secure Boot l'active par la règle IMA, et lockdown refuse aussi un module non signé [code] | **Non** : seulement dans la liste de CachyOS | Facultatif, voir essai 4 |
+| `module.sig_enforce=1` | Redondant : Secure Boot l'active par la règle IMA, et lockdown refuse aussi un module non signé [code] | **Non** : seulement dans la liste de CachyOS | Facultatif, voir essai D |
 
 Pas de `lsm=` : BPF est déjà dans la liste active, avec SELinux [constaté].
 
@@ -124,67 +124,110 @@ Notre approche est la plus simple pour AMD : ni clé à enrôler, ni dépôt tie
 
 ## Protocole d'essai sur la machine AMD
 
-PC 100 % AMD, sous Fedora 45 GNOME, avec le noyau de Fedora. **À faire par le mainteneur : rien n'est lancé par un agent.** Changer une seule chose à la fois. Le détail du PC et ses relevés ne sont jamais publiés.
+PC 100 % AMD, sur une installation fraîche de Fedora 45 GNOME, avec le noyau de Fedora. **À faire par le mainteneur : rien n'est lancé par un agent.** Changer une seule chose à la fois. Le détail du PC et ses relevés ne sont jamais publiés.
+
+Ce qui modifie le système est marqué **[modifie]**. Écrit le 27/12/2026 ; la fonction de relevé et le filtre du plan ont été essayés ce jour-là en lecture seule, `apply` avec ce filtre non.
 
 ### Ce qu'il faut savoir avant
 
-- **Disque chiffré et PCR 7.** Activer Secure Boot change la PCR 7. L'entrée EAC change aussi les mesures de GRUB (PCR 8 et 9). Une phrase de passe LUKS n'en dépend pas, mais un déverrouillage lié au TPM échouerait et redemanderait la phrase : le vérifier dans `/etc/crypttab`, en root. **Ne pas vider le TPM** (« Clear TPM ») : cela détruit ses clés.
-- **Windows.** Si BitLocker est actif : sauvegarder la clé et le suspendre.
-- **Autres systèmes.** Un système qui lance GRUB directement, ou un ancien shim, peut être refusé avec Secure Boot [supposé].
-- **Clés d'usine.** Vérifier qu'elles contiennent les CA UEFI Microsoft et la CA Option ROM, pour que le shim de Fedora et la carte graphique soient acceptés.
-- **Outils matériels.** Lockdown bloque l'accès direct à la mémoire et aux MSR : noter ce qui cesse de marcher. L'hibernation est bloquée aussi.
+**BitLocker**, si Windows est sur ce PC, même sur un autre disque :
 
-### 0. Sauvegardes (root)
+- Il peut être actif sans avoir été demandé, même sur Windows Famille, si un compte Microsoft a servi à la configuration ([Microsoft](https://support.microsoft.com/en-us/windows/device-encryption-in-windows-cf7e2b6f-3e70-4882-9532-18633605b7df)). Le vérifier, en administrateur : `manage-bde -status`.
+- Récupérer la clé sur [aka.ms/myrecoverykey](https://aka.ms/myrecoverykey) et la garder hors du PC. Microsoft ne peut pas la recréer.
+- Le suspendre avant de toucher au BIOS ou d'installer Fedora : `manage-bde -protectors -disable C: -rc 0`. Les données restent chiffrées, mais ne sont plus protégées pendant ce temps. À la fin, depuis Windows : `manage-bde -protectors -enable C:` ([syntaxe](https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/manage-bde-protectors)).
+- L'installateur de Fedora ne sait pas réduire une partition BitLocker ([Fedora](https://pagure.io/fedora-workstation/issue/278)) : le faire depuis Windows.
+- Lancer Windows par le menu du BIOS : depuis GRUB, il peut demander la clé ([Red Hat](https://bugzilla.redhat.com/show_bug.cgi?id=2049849)).
 
-1. Sauvegarde des données sur un autre disque, vérifiée, et clé USB Fedora 45 prête.
-2. Si le disque est chiffré avec LUKS : phrase de passe tapée une fois avec succès. `cryptsetup luksDump` : noter la présence ou non d'un jeton `systemd-tpm2`. `cryptsetup luksHeaderBackup` vers un support **externe et chiffré**.
-3. Copies de `/boot/loader/entries`, de `/boot/efi` et de `/etc/default/grub` hors de la machine. Sortie d'`efibootmgr`, photos du BIOS. Garder un ancien noyau Fedora.
+**LUKS** :
 
-### 1. Relevé « avant », sans root
+- La phrase de passe ne dépend ni de Secure Boot ni du TPM. Un déverrouillage lié au TPM échoue si la PCR 7 change, donc avec Secure Boot ou ses clés ([systemd](https://www.freedesktop.org/software/systemd/man/latest/systemd-cryptenroll.html)). L'entrée EAC change aussi les mesures de GRUB (PCR 8 et 9). Ne pas l'activer avant la fin de l'essai.
+- Taper la phrase avec succès dès le premier redémarrage, surtout avec des caractères sensibles à la disposition du clavier.
+- L'entrée EAC garde les options de déverrouillage : vérifié dans une fausse racine seulement. **Non essayé sur un disque chiffré.** Pour isoler les problèmes, installer sans LUKS s'il n'y a rien de sensible.
+- Avec LUKS, une fois Fedora installé : `cryptsetup luksHeaderBackup` vers un support **externe et chiffré** (root).
 
-Enregistrer les sorties, et refaire **exactement** le même relevé après chaque étape :
+**Le reste** :
 
-- `uname -r`, `/proc/cmdline`, `/proc/sys/kernel/{tainted,kexec_load_disabled}`, `/sys/kernel/security/{lockdown,lsm}`, `/sys/module/module/parameters/sig_enforce` ;
-- `mokutil --sb-state`, `mokutil --list-enrolled`, `fwupdmgr security`, `/sys/class/tpm/tpm0/tpm_version_major` et `pcr-sha256/{0,4,7,8,9,14}` ;
-- `/sys/class/iommu`, `/sys/kernel/iommu_groups/*/type`, `journalctl -k -b`, filtré sur `iommu`, `AMD-Vi`, `secureboot`, `lockdown`, `Loading of`.
+- **Ne pas vider le TPM** (« Clear TPM ») : cela détruit ses clés.
+- **Clés d'usine** : vérifier qu'elles contiennent les CA UEFI Microsoft et la CA Option ROM, pour que le shim de Fedora et la carte graphique soient acceptés.
+- **Autres systèmes** : un système qui lance GRUB directement, ou un ancien shim, peut être refusé avec Secure Boot [supposé].
+- **Lockdown** bloque l'accès direct à la mémoire et aux MSR, et l'hibernation : noter les outils matériels qui cessent de marcher.
 
-Garder ces relevés hors du dépôt.
+### 0. Préparer
 
-### 2. L'entrée EAC, Secure Boot encore inactif
+1. Sauvegarder les données sur un autre disque et vérifier la copie. Préparer une clé USB Fedora 45.
+2. Si Windows reste : clé BitLocker récupérée et BitLocker suspendu.
+3. **[modifie]** Dans le BIOS, chemins **à confirmer à l'écran** avec la notice de la carte mère. Photographier les réglages, puis :
+   - restaurer les clés d'usine de Secure Boot, **puis** activer Secure Boot ;
+   - TPM du processeur (fTPM) actif ;
+   - IOMMU sur **Enabled** plutôt qu'Auto ;
+   - CSM inactif. SVM n'est pas exigé par Epic.
 
-1. Mettre Fedora à jour, redémarrer, refaire le relevé. Appliquer **uniquement** `eac-boot-entry`, en refusant la clé personnelle et le noyau CachyOS. Vérifier le plan avant. Essayer d'abord en machine virtuelle.
-2. Redémarrer, choisir « Fedora (Easy Anti-Cheat) ». Attendu : `[integrity]`, kexec à 1, `sig_enforce` à Y, et les mêmes groupes IOMMU.
-3. Vérifier écran, son, réseau, Bluetooth, veille, outils matériels. En cas d'échec : redémarrer sur l'entrée normale.
+**Écran noir** : brancher l'écran à la carte mère si le processeur a un GPU intégré, puis désactiver Secure Boot. En dernier recours, vider le CMOS, ce qui remet aussi les autres réglages du BIOS.
 
-### 3. Activer Secure Boot
+### 1. Installer Fedora et Pixodrome
 
-Chemin **à confirmer à l'écran**, avec la notice de la carte mère.
+1. **[modifie]** Installer Fedora 45, le mettre à jour et redémarrer.
+2. Coller cette fonction dans le terminal, et de nouveau après chaque redémarrage. Elle ne fait que lire, sans root, et garde le relevé dans `~/essai-eac` :
 
-1. Ouvrir le BIOS. Vérifier : TPM du processeur (fTPM) actif, CSM inactif, IOMMU **Enabled** plutôt qu'Auto. SVM n'est pas exigé par Epic.
-2. Installer les clés d'usine de Secure Boot, sans quitter avant d'enregistrer. Puis Secure Boot sur Enabled, et enregistrer.
-3. Démarrer l'entrée Fedora **normale**, déverrouiller le disque s'il est chiffré. Attendu : `SecureBoot enabled`, plus de Setup Mode, `[integrity]` sans argument, PCR 7 changée.
-4. Démarrer l'entrée EAC, refaire le relevé. Puis tester les autres systèmes installés.
-5. **Écran noir** : brancher l'écran à la carte mère si le processeur a un GPU intégré, puis désactiver Secure Boot. En dernier recours, vider le CMOS, ce qui remet aussi les autres réglages du BIOS.
+```bash
+releve() { mkdir -p ~/essai-eac; { date; uname -r; cat /proc/cmdline; mokutil --sb-state; mokutil --list-enrolled | grep Subject:; head /sys/kernel/security/{lockdown,lsm} /proc/sys/kernel/{tainted,kexec_load_disabled} /sys/class/tpm/tpm0/pcr-sha256/{4,7,8,9,14}; ls /sys/class/iommu; pixodrome-cli eac; } > ~/essai-eac/"$1".txt 2>&1; tail -n 70 ~/essai-eac/"$1".txt; }
+```
+
+3. **[modifie]** Installer la [version d'essai](https://github.com/Chevek/pixodrome/releases/tag/v0.1.0-test.1), puis lancer `releve 1-avant` :
+
+```bash
+sudo dnf install https://github.com/Chevek/pixodrome/releases/download/v0.1.0-test.1/pixodrome-0.1.0-0.20261227162810.x86_64.rpm
+```
+
+Attendu : « SecureBoot enabled », `[integrity]` sans argument, et des conditions manquantes, car l'entrée EAC n'existe pas encore.
+
+### 2. Ajouter l'entrée EAC
+
+1. **[modifie]** Appliquer seulement cette entrée. Le dépôt Terra vient avec elle, car le plan ne permet pas de le refuser. À la question sur Secure Boot, répondre Entrée :
+
+```bash
+R=$(pixodrome-cli plan --json | python3 -c 'import json,sys; print(*("--refuse "+m["id"] for m in json.load(sys.stdin)["retained"] if m["mode"]!="essential" and m["id"]!="eac-boot-entry"))')
+pixodrome-cli apply --add eac-boot-entry $R
+```
+
+2. Avant de confirmer, vérifier que seuls `terra` et `eac-boot-entry` sont retenus. Sinon, s'arrêter.
+3. Redémarrer sur **l'entrée habituelle** et lancer `releve 2-habituelle`. Attendu : tout marche comme avant.
+
+### 3. Démarrer l'entrée EAC
+
+1. Redémarrer et choisir « Fedora (Easy Anti-Cheat) », en bas du menu. Si le menu n'apparaît pas, appuyer sur Échap au démarrage.
+2. Lancer `releve 3-eac`. Attendu : toutes les conditions connues sont réunies. Sinon, suivre la correction affichée avant de lancer le jeu.
+3. Vérifier écran, son, réseau, Bluetooth, veille et outils matériels. En cas d'échec, redémarrer sur l'entrée habituelle.
 
 ### 4. Le jeu
 
-Lanceur AppImage d'Epic, jamais en root. Accepter le service d'EAC. Une vraie partie entière, pas seulement le salon. Pour les essais 2 à 4, modifier la ligne dans GRUB avec `e` : cela ne vaut que pour un démarrage.
+Lanceur AppImage d'Epic, **jamais en root**. Accepter le service d'EAC. À chaque essai, une vraie partie entière, pas seulement le salon. Lancer `releve` avant, par exemple `releve 4-A`.
 
-| Essai | Arguments | Question |
+| Essai | Démarrage | Question |
 |---|---|---|
-| 1 | Entrée complète | Le jeu marche-t-il ? |
-| 2 | Entrée Fedora normale | Texte exact du refus |
-| 3 | Sans `intel_iommu=on` | **Exigé sur AMD ?** S'il est refusé, essayer aussi `amd_iommu=on` à la place |
-| 4 | Sans `module.sig_enforce=1` | Peut-on le retirer du crochet ? |
-| 5 | Entrée complète, après une mise à jour du noyau | L'entrée suit-elle ? |
+| A | Entrée EAC | Le jeu marche-t-il ? |
+| B | Entrée habituelle | Texte exact du refus |
+| C | Entrée EAC sans `intel_iommu=on` | **Exigé sur AMD ?** S'il est refusé, essayer aussi `amd_iommu=on` à la place |
+| D | Entrée EAC sans `module.sig_enforce=1` | Peut-on le retirer du crochet ? |
+| E | Entrée EAC, après une mise à jour du noyau | L'entrée suit-elle ? |
 
-Noter date, versions du jeu, du lanceur et du noyau, et message exact. Journal du lanceur : `~/.local/share/com.epicgames.eglv2/logs/`. **Ne pas publier `coredumpctl info` ni la ligne de commande du jeu** : elles contiennent des jetons de connexion [rapporté].
+- **Si A échoue, s'arrêter là** et noter le message : C et D n'apprendraient rien.
+- **C et D** : dans le menu, sélectionner l'entrée EAC, appuyer sur `e`, effacer seulement ce texte, puis `Ctrl+X`. Cela ne vaut que pour un démarrage. Le clavier y est sans doute en QWERTY. Le contrôle EAC signale un manque pour C, pas pour D.
+- **E** : **[modifie]** `sudo dnf upgrade` quand un nouveau noyau sort, puis redémarrer sur l'entrée EAC. `uname -r` doit donner la nouvelle version.
 
-### 5. Retour arrière
+Noter date, versions du jeu, du lanceur et du noyau, et message exact. Journal du lanceur : `~/.local/share/com.epicgames.eglv2/logs/`. **Ne pas publier les relevés, `coredumpctl info` ni la ligne de commande du jeu** : les deux derniers contiennent des jetons de connexion [rapporté].
 
-1. Désactiver Secure Boot dans le BIOS suffit pour revenir au fonctionnement d'avant. Les clés d'usine peuvent rester.
-2. Retirer `/etc/kernel/install.d/97-pixodrome-eac.install`, l'entrée `…-pixodrome-eac.conf` et son témoin `/var/lib/pixodrome/eac-boot-entry`. Ne pas utiliser `grubby --remove-kernel`.
-3. Désinstaller le jeu et le service d'EAC, puis refaire le relevé et le comparer à celui de l'étape 1.
+### 5. Terminer
+
+1. L'entrée habituelle n'a pas changé : démarrer dessus suffit pour revenir au fonctionnement d'avant. Secure Boot et les clés d'usine peuvent rester.
+2. **[modifie]** Pour retirer l'entrée EAC, sans utiliser `grubby --remove-kernel` :
+
+```bash
+sudo rm /etc/kernel/install.d/97-pixodrome-eac.install /boot/loader/entries/Fedora-pixodrome-eac.conf /var/lib/pixodrome/eac-boot-entry
+```
+
+3. Démarrer Windows par le menu du BIOS, puis réactiver BitLocker.
+4. Désinstaller le jeu et le service d'EAC s'ils ne servent plus, puis refaire le relevé et le comparer à `1-avant`.
 
 ## Écarts avec `secure-boot-eac.md`
 
@@ -196,6 +239,6 @@ Noter date, versions du jeu, du lanceur et du noyau, et message exact. Journal d
 ## Ce qui reste incertain
 
 - Le texte actuel d'Epic, à relire dans un navigateur, et toute évolution depuis le 02/12/2026.
-- `intel_iommu=on` sur AMD : très probable, mais pas prouvé ici avant l'essai 3.
+- `intel_iommu=on` sur AMD : très probable, mais pas prouvé ici avant l'essai C.
 - L'effet sur EAC de GPU en `identity`, d'un noyau `tainted` et d'une clé personnelle dans db. L'erreur « Machine Owner Key » vue sur un Fedora AMD sans clé ajoutée (Lemmy) : cause inconnue. À surveiller ici.
 - Aucune partie entière sur Fedora Workstation, 100 % AMD, noyau Fedora, n'a été trouvée : l'essai serait une première pour nous.
