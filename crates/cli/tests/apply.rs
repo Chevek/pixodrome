@@ -623,11 +623,7 @@ fn does_not_propose_to_restart_before_what_it_needs_is_there() {
     let unfinished = effects().building_a_driver(Build::NeverEnds);
     let not_built = effects().building_a_driver(Build::Fails);
     for (computer, exit, why) in [
-        (
-            failed,
-            Exit::Incomplete,
-            "restart yet: kernel did not succeed",
-        ),
+        (failed, Exit::Incomplete, "restart yet: kernel is not done"),
         (unfinished, Exit::Incomplete, "may still be in progress"),
         (not_built, Exit::Incomplete, "for this computer failed"),
     ] {
@@ -846,12 +842,12 @@ fn a_recalled_restart_is_not_proposed_before_it_is_safe() {
     // The kernel is there, but not its signature.
     let computer = with_kernel().when_run("sign kernel", Execution::fails(1));
     apply(&computer, &["--add", "signature", "--yes"], "");
-    assert!(plan(&computer, &[]).contains("Better not restart yet: signature did not succeed"));
+    assert!(plan(&computer, &[]).contains("Better not restart yet: signature is not done"));
     // Even if the user no longer asks for it, or refuses it: that is told, with the way out.
     let refused = ["--refuse", "signature", "--yes"];
     for options in [&["--yes"][..], &["--add", "fonts", "--yes"], &refused] {
         let output = again(&computer, options);
-        assert!(output.contains("\nBetter not restart yet: signature did not"));
+        assert!(output.contains("\nBetter not restart yet: signature is not"));
         assert!(output.contains("Run pixodrome-cli apply again first, without refusing it"));
         assert!(output.contains("the kernel of Fedora in the startup menu"));
     }
@@ -1485,7 +1481,7 @@ fn secure_boot_stays_off_until_the_kernel_is_signed() {
 
     let computer = unsigned(Execution::fails(1));
     let (_, output, _) = apply(&computer, &["--yes"], "y\n");
-    assert!(report(&output).contains("Better not restart yet: signature did not succeed"));
+    assert!(report(&output).contains("Better not restart yet: signature is not done"));
     assert!(!report(&output).contains(steps), "{output}");
     assert_eq!(computer.restarts(), []);
 
@@ -2109,7 +2105,7 @@ fn the_recall_of_a_restart_stands_out() {
         &[
             "\n\u{1b}[33mWarning\u{1b}[0m: a restart is still expected, for: kernel, settings. ",
             "\n\u{1b}[7mRestart expected\u{1b}[0m: it is still needed for kernel, settings.\n",
-            "\n\u{1b}[33mBetter not restart yet\u{1b}[0m: signature did not succeed",
+            "\n\u{1b}[33mBetter not restart yet\u{1b}[0m: signature is not done",
         ],
     );
     let requested = || after(with_mok_screen(false, ""), &["--yes"]);
