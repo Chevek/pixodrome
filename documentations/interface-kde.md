@@ -1,6 +1,6 @@
 # Interface KDE
 
-Les règles communes aux deux bureaux sont dans `AGENTS.md`.
+Les règles communes aux trois interfaces sont dans `AGENTS.md`.
 
 ## Règles
 

@@ -7,5 +7,5 @@ Un crochet `kernel-install` tient l'entrée à jour. Pour NVIDIA, voir l'ADR 000
 ## Considered Options
 
 - **Signer le noyau CachyOS** : utile pour Secure Boot, sans effet pour EAC v2.
-- **`linux-cachyos-eac`** : reconnu, mais publié pour CachyOS et absent de ses COPR pour Fedora.
+- **`linux-cachyos-eac`** : voir l'ADR 0009, qui l'écarte et prévoit le noyau OGC.
 - **Clé MOK** : EAC v2 refuse toute MOK inconnue, même inutilisée. La clé personnelle va donc dans la base « db » du firmware, au prix d'un passage par le Setup Mode.

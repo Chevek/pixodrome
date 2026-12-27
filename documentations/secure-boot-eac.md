@@ -14,6 +14,16 @@
 
 ## Exigences d'EAC v2
 
+Guide du joueur d'Epic (https://www.easy.ac/support/articles#linux-setup), lu par capture d'écran du mainteneur le 27/12/2026, car il refuse la lecture automatique :
+
+- Toutes distributions : Secure Boot, TPM 2.0 et IOMMU activés dans le BIOS. « Secure Boot must use keys managed by your distribution, not self-signed keys that you generate on your own machine. »
+- Fedora : ajouter `lockdown=integrity iommu.passthrough=0 intel_iommu=on sysctl.kernel.kexec_load_disabled=1`, puis redémarrer. **Aucun cas particulier pour AMD.** Pas de `lsm=` ni de `module.sig_enforce=1`.
+- Lanceur en Flatpak : installer en plus le service d'EAC sur le système.
+
+`intel_iommu=on` reste donc dans l'entrée EAC sur AMD. Il n'a aucun effet technique : l'IOMMU AMD s'active seule, et `amd_iommu=on` n'est pas une valeur valide. Mais des utilisateurs rapportent qu'EAC cherche le texte même de l'argument. Preuves, avis contraires et protocole d'essai : `recherche-eac-v2.md`.
+
+**À éclaircir** : la phrase d'Epic sur les clés créées soi-même vise peut-être aussi une clé personnelle présente dans « db », même si elle ne sert pas à démarrer Fedora. C'est notre organisation (ADR 0005) ; à essayer.
+
 Noyau et modules signés par une clé reconnue, TPM 2.0, Secure Boot, démarrage mesuré, IOMMU sans passthrough, lockdown *integrity*, kexec désactivé, LSM BPF. « Fedora Secure Boot CA » et « Universal Blue » sont dans la liste d'Epic. Sans ces conditions, le jeu affiche une erreur ; Epic annonce qu'il n'y a pas de bannissement.
 
 - Constaté sur Fedora 45 : BPF est déjà dans `CONFIG_LSM` et GRUB est signé par Fedora.
@@ -422,7 +432,7 @@ Les deux recettes du COPR ne diffèrent que par l'option LTO. Phoronix (Linux 6.
 
 ## À tester
 
-- L'entrée EAC dans un vrai jeu, puis après une vraie mise à jour du noyau.
+- L'entrée EAC dans un vrai jeu, puis après une vraie mise à jour du noyau. Avec et sans `intel_iommu=on` sur AMD, sans `module.sig_enforce=1`, et avec une clé personnelle dans « db ».
 - Le pilote signé sur de vraies cartes, en 620 et en 580.
 - Le verrouillage du noyau sur la durée. En conteneur, il suit un vrai changement de version, revient après un échec, et part avec le pilote (voir `fedora.md`).
 - L'enrôlement en Setup Mode sur plusieurs firmwares. Le wiki CachyOS signale des échecs avec `--firmware-builtin` sur des cartes ASUS et Gigabyte.
@@ -436,6 +446,7 @@ Les deux recettes du COPR ne diffèrent que par l'option LTO. Phoronix (Linux 6.
 - Secure Boot vu par le noyau : `drivers/firmware/efi/libstub/secureboot.c`
 - Niveaux x86-64 : https://gitlab.com/x86-psABIs/x86-64-ABI
 - https://onlineservices.epicgames.com/news/introducing-easy-anti-cheat-linux-v2
+- https://www.easy.ac/support/articles#linux-setup
 - https://github.com/CachyOS/copr-linux-cachyos et son ticket 101
 - https://wiki.cachyos.org/configuration/easy_anti_cheat/
 - https://github.com/ublue-os/akmods

@@ -11,7 +11,7 @@ Application qui prépare Fedora pour le jeu, le multimédia et la création de c
 - `modifications.toml` est la seule source des commandes système ; les scripts trop longs pour lui sont dans `system/`, testés par `tests/*.sh` et `shellcheck`. Vérifie chaque paquet avec `dnf repoquery` sur Fedora 44 et 45 avant de l'ajouter.
 - Commandes qui remplacent un reste : `tests/containers/leftovers.sh [44|45] [CAS]` les exécute vraiment, dans des conteneurs podman sans root (réseau nécessaire, à lancer à part). Un nouveau cas est une fonction `case_…` de ce script.
 - Contrôle des transactions DNF (ADR 0007) : `tests/containers/dnf-actions.sh [44|45]` l'essaie de même. Une commande qui retire ou remplace un paquet le déclare dans `removes`, d'après ce que `leftovers.sh` affiche.
-- Appliquer un plan : `pixodrome-cli apply`, jamais sur cette machine. Tout ce qui modifie le système est dans `crates/application`, derrière `Executor` ; les tests le simulent avec `crates/application/tests/fake_computer`. `tests/containers/apply.sh [44|45]` l'essaie vraiment, avec le RPM, `pkexec` et un petit catalogue sans danger.
+- Appliquer un plan : `pixodrome-cli apply`, jamais sur cette machine. Seule exception : l'essai EAC v2 de `documentations/recherche-eac-v2.md`, après la machine virtuelle. Le mainteneur y lance lui-même chaque commande qui modifie le système ; un agent ne fait que des relevés en lecture seule. Tout ce qui modifie le système est dans `crates/application`, derrière `Executor` ; les tests le simulent avec `crates/application/tests/fake_computer`. `tests/containers/apply.sh [44|45]` l'essaie vraiment, avec le RPM, `pkexec` et un petit catalogue sans danger.
 - Extensions GNOME : `tests/containers/gnome-extensions.sh [44|45]` les active vraiment, avec GNOME Shell sans écran. Ne jamais lancer `system/pixodrome-gnome-extension` ici : il change la session.
 - Paquet RPM local : `packaging/build-rpm.sh [DOSSIER]` le construit avec les versions de `Cargo.lock`, dans un conteneur Fedora 44, et le met dans `target/rpm/`. Il contient aussi les changements non validés dans git. Une image avec les outils reste sur la machine (`localhost/pixodrome-rpm-builder:44`). `tests/containers/package.sh [44|45]` le construit, l'installe et le retire dans des conteneurs. Pour ajouter un fichier au paquet : `packaging/pixodrome.spec` ; ceux de `system/` et `system/keys/` y entrent seuls.
 - Vraies sessions : `tests/vm/machine.sh` crée des machines virtuelles Fedora 44 et 45, GNOME et KDE, sans root ; `type`, `key` et `screenshot` pilotent leur fenêtre. Étapes et résultats : `documentations/essai-machine-virtuelle.md`.
@@ -27,6 +27,8 @@ Application qui prépare Fedora pour le jeu, le multimédia et la création de c
 - Détections, vérifications (`check`), ce qui reste à essayer : `documentations/essai-moteur.md`
 - Avant d'écrire, de changer ou de relire un écran ou un texte de l'interface GNOME, ses règles : `documentations/interface-gnome.md`
 - Avant d'écrire, de changer ou de relire un écran ou un texte de l'interface KDE, ses règles : `documentations/interface-kde.md`
+- Avant d'écrire, de changer ou de relire un écran ou un texte de la TUI, ses règles, à modifier dans la même PR que le code et ses tests : `documentations/interface-tui.md`
+- EAC v2, noyaux signés, mises à jour, relance après redémarrage, sources des règles TUI : les fichiers `documentations/recherche-*.md`, qui gardent les preuves ; les décisions sont dans la feuille de route et les ADR
 - Relecture d'une branche ou d'une PR : `CODING_STANDARDS.md`
 
 Quand un essai apprend quelque chose que la documentation officielle ne dit pas, ajoute-le au fichier concerné.
@@ -39,7 +41,7 @@ Quand un essai apprend quelque chose que la documentation officielle ne dit pas,
 
 ## Interfaces
 
-L'intégration à chaque bureau est prioritaire : le moteur est commun, l'UX peut différer. En cas de conflit, la HIG du bureau l'emporte sur la symétrie entre les deux interfaces.
+L'intégration à chaque bureau est prioritaire : le moteur est commun, l'UX peut différer. En cas de conflit, la HIG du bureau l'emporte sur la symétrie entre les interfaces. La TUI a le même statut que GNOME et KDE.
 
 **Commun** : clavier seul, lecteur d'écran, grand texte ; jamais la couleur seule. Chaque modification montre le terme Linux et son équivalent Windows. Les textes doivent supporter l'allongement dû à la traduction.
 

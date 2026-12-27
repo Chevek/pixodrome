@@ -18,6 +18,8 @@ Quand le pilote de Terra est déjà appliqué, avec Secure Boot actif et une cl�
 
 En Setup Mode, Secure Boot est inactif mais doit être réactivé. « Performance » reste donc présélectionné, comme sans Secure Boot, mais avec la clé personnelle, enrôlable aussitôt, même si une clé MOK inconnue est là (décision du mainteneur, 25/12/2026). Les noyaux CachyOS restent écartés avec une carte NVIDIA. Hors Setup Mode, les choix ne changent pas : si l'utilisateur ajoute « Performance » et que ce pilote attend la clé personnelle, le plan le met de côté avec elle, sans passer à la clé MOK, à l'autre pilote ni à l'entrée EAC. Rien n'est remplacé en attendant. Sans demande, ce pilote n'est pas retenu quand il lui faudrait la clé personnelle (ADR 0008) : avec Secure Boot actif et une clé MOK inconnue, la carte garde nouveau tant que l'utilisateur ne choisit pas (décision du mainteneur, 25/12/2026).
 
+Ce choix en Setup Mode change (décision du mainteneur, 27/12/2026, pas encore dans le code) : Pixodrome demande d'abord l'usage (ADR 0008). Jouer aux jeux protégés retient « Protected Games », utiliser CachyOS retient « Performance » avec la clé personnelle. Sans réponse, aucun pilote n'est présélectionné, et un pilote déjà appliqué reste en place.
+
 Exception : sur un ordinateur Dell ou Alienware, la clé personnelle est écartée, car effacer les clés du firmware peut l'empêcher de démarrer. Si l'utilisateur ajoute « Performance » sans la demander, c'est la clé MOK qui signe le pilote : elle n'efface aucune clé (voir `documentations/secure-boot-eac.md`).
 
 Avec deux cartes de séries différentes (actuelle et 580), un seul pilote est possible : le plan avertit que l'autre carte n'en reçoit pas.
@@ -32,5 +34,5 @@ Avec deux cartes de séries différentes (actuelle et 580), un seul pilote est p
 
 ## Consequences
 
-- Le noyau Fedora est verrouillé : l'application devient responsable de proposer ses mises à jour, y compris de sécurité. Seuls le noyau et les paquets de l'image sont verrouillés, et passer à « Performance » lève ces verrous.
+- Le noyau Fedora est verrouillé : l'application devient responsable de proposer ses mises à jour, y compris de sécurité (ADR 0010). Seuls le noyau et les paquets de l'image sont verrouillés, et passer à « Performance » lève ces verrous.
 - La confiance repose sur la clé cosign d'Universal Blue, livrée dans `system/keys/`.
