@@ -595,7 +595,8 @@ pub fn warning(warning: &Warning) -> String {
                  Setup Mode, which erasing its platform key (PK) gives. Apply the rest of the plan \
                  first: at the end, pixodrome-cli apply shows the steps to follow in the firmware \
                  settings (systemctl reboot --firmware-setup). Have your BitLocker and LUKS \
-                 recovery keys at hand for them. Back in Fedora, run Pixodrome again. Pixodrome \
+                 recovery keys at hand for them. Back in Fedora, run pixodrome-cli apply again with \
+                 the same options, or choose \"CachyOS\" when it asks what you want to do. Pixodrome \
                  never turns Secure Boot off itself"
             )
         }
