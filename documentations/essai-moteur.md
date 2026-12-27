@@ -1,6 +1,6 @@
 # Essai du moteur sur un vrai PC
 
-Un seul essai à ce jour, le 24/12/2026 : Fedora 45 Workstation (noyau 7.3.9-300.fc45), GNOME, carte AMD, processeur x86-64-v3, Secure Boot inactif, sans root.
+Un seul essai sur un vrai PC à ce jour, le 24/12/2026 : Fedora 45 Workstation (noyau 7.3.9-300.fc45), GNOME, carte AMD, processeur x86-64-v3, Secure Boot inactif, sans root.
 
 ```bash
 cargo run --locked -q -p pixodrome-cli -- plan --catalogue modifications.toml
@@ -70,11 +70,12 @@ Relevé juste avant et juste après deux lancements (texte et JSON) : identique.
 ## Reste à vérifier
 
 - **Restes** : DaVinci Helper présent : simulé seulement.
-- **Fedora 44** : tout, dont la lecture des clés MOK sans root.
+- **Fedora 44** : essayé en machine virtuelle avec KDE et GNOME, voir `essai-machine-virtuelle.md`. Reste un vrai PC, et la lecture de clés MOK ajoutées, sans root.
 - **NVIDIA** : séries, pilotes installés, dont celui de RPM Fusion, `pixodrome-nvidia-signed check` avec un pilote en place, ordinateur portable à deux cartes, deux cartes NVIDIA de séries différentes.
 - **Intel** : `gpu-intel`, `gpu-intel-recent`, `gpu-intel-opencl`, IOMMU inactive.
-- **KDE** : bureau reconnu, `kde-connect`.
-- **Secure Boot actif**, clé MOK inconnue (dont le choix de « Protected Games » avec elle), processeur x86-64-v2, système sans Btrfs : simulés seulement.
+- **KDE** : essayé en machine virtuelle, sur Fedora 44 et 45. Reste l'installation de `kde-connect`, que ces essais n'ont pas eu à faire.
+- **Secure Boot actif** : essayé en machine virtuelle, pas avec un vrai firmware.
+- **Simulés seulement** : clé MOK inconnue (dont le choix de « Protected Games » avec elle), processeur x86-64-v2, système sans Btrfs.
 
 ## Paquet RPM local
 
@@ -84,7 +85,13 @@ Vérifié le 25/12/2026 dans des conteneurs Fedora 44 et 45 (`tests/containers/p
 - ses fichiers appartiennent à root et ne sont modifiables que par root ;
 - son retrait ne laisse aucun de ses fichiers.
 
-Le bureau était simulé par `XDG_CURRENT_DESKTOP`. Non essayé : l'installation sur un vrai système, la mise à jour d'une version du paquet à la suivante. Le paquet n'est pas signé : DNF avertit qu'il n'a pas vérifié sa signature.
+Mise à jour vérifiée le 27/12/2026 de la même façon, avec `dnf upgrade`. L'ancien paquet est construit pour l'essai à partir des mêmes sources, avec un autre catalogue et un script de plus ; son numéro de version est le même, seule sa date de construction est plus ancienne :
+
+- il ne reste que les fichiers du nouveau paquet, sans ancien script ni copie `.rpmsave` ou `.rpmnew` ;
+- `pixodrome.actions`, qui contrôle les transactions DNF, est remplacé même s'il a été modifié à la main ;
+- les journaux de `/var/log/pixodrome` sont gardés, et le plan fonctionne encore.
+
+Le bureau était simulé par `XDG_CURRENT_DESKTOP`. L'installation est aussi essayée dans de vraies sessions en machine virtuelle. Non essayé : une mise à jour pendant une application, ou depuis un dépôt. Le paquet n'est pas signé : DNF avertit qu'il n'a pas vérifié sa signature.
 
 ## Application d'un plan
 

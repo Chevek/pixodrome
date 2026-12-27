@@ -226,9 +226,9 @@ Ensuite seulement : l'essai sur le PC AMD du mainteneur, avec son accord ce jour
 
 Essais du mainteneur, sauf mention « par Claude » : touches envoyées à la fenêtre de la machine, dans une vraie session, et captures de son écran. La version de Fedora est le premier nombre du nom de la machine.
 
-Le RPM essayé est `pixodrome-0.1.0-0.20261225031957` : le commit indiqué, plus la correction de l'enrôlement de la clé personnelle, validée dans git après les essais. Son catalogue est identique à celui validé.
+Pour les lignes du commit 83a4ca8, le RPM essayé est `pixodrome-0.1.0-0.20261225031957` : le commit indiqué, plus la correction de l'enrôlement de la clé personnelle, validée dans git après les essais. Son catalogue est identique à celui validé.
 
-**La version actuelle n'a pas été essayée en entier.** « OK » ne vaut que pour le commit indiqué. Depuis, les tickets #54 et #55 ont changé la commande de l'étape 1 de l'essai A, le début du plan, le bilan et la question sur Secure Boot. Les cases que ces changements concernent sont de nouveau vides : elles restent à essayer. Les cases cochées viennent de l'ancienne version, et leur étape n'a pas changé.
+**Tous les essais, de A à J, sont faits et réussis** depuis les changements des tickets #54 et #55, au 27/12/2026. « OK » ne vaut que pour le commit indiqué : aucun essai n'a été refait en entier après les petites corrections qui l'ont suivi. Un changement d'une étape vide ses cases, à essayer de nouveau.
 
 | Essai | Date | Commit | Résultat |
 |---|---|---|---|
@@ -236,15 +236,15 @@ Le RPM essayé est `pixodrome-0.1.0-0.20261225031957` : le commit indiqué, plus
 | A | 25/12/2026 |commit 0a98986944c846259e8093231323e2a8ef04299a |OK dans l'ensemble. Deux échecs au second passage, `kernel-cachyos-signing` et `cachyos-settings`, réussis en relançant ; deux textes à revoir. Corrigés depuis |
 | A | 25/12/2026 |commit 15c595c |`kernel-cachyos-signing` encore noté en échec au second passage, alors que le noyau était signé : `mokutil` montrait à root les clés du démarrage. Corrigé depuis |
 | A | 25/12/2026 |commit 9d1e73370af4e19b3215b0e485b3591e91be1276 |OK, essai complet : aucun échec au second passage. Avant le redémarrage, `mokutil` ne montrait toujours pas la clé à root, et le nouveau contrôle la trouvait |
-| B |25/12/2026 |commit 83a4ca82bcb3b0c8a74cd546c957c0357acd9a9e |OK, ancienne version ; cases vides à essayer |
+| B |25/12/2026 |commit 83a4ca82bcb3b0c8a74cd546c957c0357acd9a9e |OK, ancienne version |
 | B | 25/12/2026 |commit 9d1e73370af4e19b3215b0e485b3591e91be1276 |29 modifications appliquées en un passage, aucun échec. Après le redémarrage : Secure Boot actif, noyau CachyOS signé et démarré |
-| C |25/12/2026 |commit 83a4ca82bcb3b0c8a74cd546c957c0357acd9a9e |OK, ancienne version ; cases vides à essayer |
+| C |25/12/2026 |commit 83a4ca82bcb3b0c8a74cd546c957c0357acd9a9e |OK, ancienne version |
 | C | 27/12/2026 |commit 3982813 |OK, par Claude : 32 modifications en un passage, aucun échec, noyau CachyOS démarré, extensions actives, plus rien à faire. Lisibilité sur fond clair et sombre confirmée par le mainteneur sur les captures. Deux défauts, corrigés depuis : Secure Boot proposé alors que ce firmware ne l'a pas, et lignes coupées au milieu des mots. Étape 4 essayée avec ces corrections |
-| D |25/12/2026 |commit 83a4ca82bcb3b0c8a74cd546c957c0357acd9a9e |OK, ancienne version ; cases vides à essayer |
+| D |25/12/2026 |commit 83a4ca82bcb3b0c8a74cd546c957c0357acd9a9e |OK, ancienne version |
 | D | 27/12/2026 |commit 5fcff08 |OK, par Claude. `Ctrl+C` pendant l'installation du noyau CachyOS : 5 modifications appliquées, 22 non commencées, redémarrage déconseillé. Reprise : les 22 seulement, `selawik-fonts` échoue comme prévu, puis réussit seule. Redémarrage refusé deux fois, rappelé par `plan` et `apply`, puis accepté : plus rien à faire, plus de rappel |
-| E |25/12/2026 |commit 83a4ca82bcb3b0c8a74cd546c957c0357acd9a9e |OK, ancienne version ; cases vides à essayer |
+| E |25/12/2026 |commit 83a4ca82bcb3b0c8a74cd546c957c0357acd9a9e |OK, ancienne version |
 | E | 27/12/2026 |commit 41db419 |OK, par Claude : 23 modifications appliquées et la clé en attente, code accepté, clé enrôlée. Demande perdue avec « Continue boot » : la même commande la refait, avec un nouveau code. À revoir : la création de la clé écrit des lignes de points et de « + », et des restes de codes couleur, comme « [1;34m ». Corrigé depuis, et vérifié dans la même machine remise à neuf |
-| F |25/12/2026 |commit 83a4ca82bcb3b0c8a74cd546c957c0357acd9a9e |OK, ancienne version ; cases vides à essayer |
+| F |25/12/2026 |commit 83a4ca82bcb3b0c8a74cd546c957c0357acd9a9e |OK, ancienne version |
 | F | 27/12/2026 |commit 41db419 |OK, par Claude, avec `--add extension-manager --add refine` : 36 modifications sans échec, `lact` 0.10.2 seul et actif, aussi après le redémarrage. Les 7 applications Flatpak s'installent avec une ligne par paquet |
 | G | 26/12/2026 |commit 9d1e73370af4e19b3215b0e485b3591e91be1276 |OK avec `45-gnome-secure-boot` ; reste `44-kde-secure-boot` |
 | G | 27/12/2026 |commit 103fa09 |OK avec `44-kde-secure-boot`, par Claude, firmware compris |
