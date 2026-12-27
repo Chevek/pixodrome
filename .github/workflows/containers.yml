@@ -1,21 +1,51 @@
-# The trials that install packages for real. Slow, and they depend on mirrors: they run
-# every night and on demand, never for a pull request, which must not wait for them.
+# The trials that install packages for real. Slow, and they depend on mirrors: never for
+# a pull request, which must not wait for them. They run:
+# - at night, if something else than the documentation changed since they last passed;
+# - every Sunday in any case, as the packages of others change without us;
+# - on demand.
 name: Containers
 
 on:
   schedule:
-    - cron: "17 2 * * *"
+    - cron: "17 2 * * 1-6"
+    - cron: "17 2 * * 0"
   workflow_dispatch:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: containers-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      needed: ${{ steps.compare.outputs.needed }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - id: compare
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ALWAYS: ${{ github.event.schedule != '17 2 * * 1-6' }}
+        run: |
+          # A night without trials passes too: nothing had changed since the one before.
+          last="$(gh run list --workflow containers.yml --branch main --status success --limit 1 --json headSha --jq '.[].headSha')"
+          needed=true
+          if [[ $ALWAYS == false && -n $last ]] &&
+              git diff --quiet "$last" HEAD -- . ':!*.md' ':!docs' ':!documentations' ':!tests/vm'; then
+              needed=false
+          fi
+          echo "Last passed: ${last:-never}. Needed: $needed" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "needed=$needed" >> "$GITHUB_OUTPUT"
+
   containers:
+    needs: changes
+    if: needs.changes.outputs.needed == 'true'
     name: ${{ matrix.trial }} ${{ matrix.fedora }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
