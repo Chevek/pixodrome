@@ -62,6 +62,17 @@ expect() {
     if [[ $2 == "$3" ]]; then echo "ok   $1"; else echo "FAIL $1: expected '$3', got '$2'"; exit 1; fi
 }
 asked() { if grep -q -e "$1" "$CALLS/qemu"; then echo yes; else echo no; fi; }
+# Gives a process that was just killed the time to stop. In a container, nothing may collect
+# it afterwards: it then stays as a zombie, which kill -0 finds as if it still ran.
+state_of() {
+    local state
+    for _ in {1..30}; do
+        state="$(sed -n 's/^State:[[:space:]]*//p' "/proc/$1/status" 2> /dev/null || true)"
+        if [[ -z $state || $state == [ZX]* ]]; then echo stopped; return; fi
+        sleep 0.1
+    done
+    echo running
+}
 name=45-gnome-secure-boot
 files="$PIXODROME_VM_DIRECTORY/machines/$name"
 
@@ -88,7 +99,7 @@ stop
 
 touch "$CALLS/QEMU_FAILS"
 expect "a machine that does not start says why" "$(machine start $name --hidden | grep -c 'no KVM here')" 1
-expect "it leaves no TPM behind" "$(kill -0 "$(< "$CALLS/swtpm.pid")" 2> /dev/null && echo running)" ""
+expect "it leaves no TPM behind" "$(state_of "$(< "$CALLS/swtpm.pid")")" stopped
 rm "$CALLS/QEMU_FAILS"
 
 touch "$CALLS/SWTPM_FAILS"
