@@ -116,9 +116,9 @@ Liste complète, relue fichier par fichier le 27/12/2026. « Suit le noyau » : 
 | `ntsync` chargé | Synchronisation rapide pour Wine et Proton | Paquet `ntsync-autoload` à part | **Chargé aussi** | À part, tous noyaux |
 | **Limites et délais** | | | | |
 | `fs.file-max=2097152` | Nombre total de fichiers ouverts | Presque illimité : **le paquet le réduit** | — | Oui |
-| `DefaultLimitNOFILE` : 2 097 152 (système), 1 048 576 (session) | Fichiers ouverts par programme, au plus | 1 048 576 dans les deux | — | Non |
+| `DefaultLimitNOFILE` : 2 097 152 (système), 1 048 576 (session) | Fichiers ouverts par programme, au plus | 524 288 ; 1 048 576 une fois le paquet `steam` installé | — | Non |
 | `DefaultTimeoutStopSec=10s` | Arrêt forcé d'un service après 10 s | 45 s | **15 s** | Non |
-| `Delegate=cpu cpuset io memory pids` | Limiter processeur et disque dans la session | `cpu io memory pids`, sans `cpuset` | — | Non |
+| `Delegate=cpu cpuset io memory pids` | Limiter processeur et disque dans la session | `cpu io memory pids` avec `uresourced`, sans `cpuset` | — | Non |
 | **Réseau** | | | | |
 | `net.core.netdev_max_backlog=4096` | File d'attente des paquets reçus | 1000 | — (BBR à la place) | Oui |
 | DNS par systemd-resolved | Choix du résolveur | Déjà le défaut de Fedora | — | Sans objet |
