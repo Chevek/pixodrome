@@ -1,0 +1,95 @@
+#!/usr/bin/bash
+# shellcheck disable=SC2016
+# Tests what tests/vm/machine.sh asks of QEMU and of swtpm, with false ones: no virtual
+# machine starts, and nothing changes on the system.
+set -euo pipefail
+here="$(cd "$(dirname "$0")/.." && pwd)"
+work="$(mktemp -d)"
+export PIXODROME_VM_DIRECTORY="$work/vm" PIXODROME_VM_FIRMWARE="$work/firmware" CALLS="$work/calls"
+# Turns the machine off: the real TPM then stops by itself.
+stop() {
+    local pid
+    for pid in "$CALLS"/*.pid; do
+        [[ ! -e $pid ]] || kill "$(< "$pid")" 2> /dev/null || true
+        rm -f "$pid"
+    done
+}
+trap 'stop; rm -rf "$work"' EXIT
+mkdir -p "$work/bin" "$CALLS" "$PIXODROME_VM_DIRECTORY/base" "$PIXODROME_VM_FIRMWARE"
+touch "$PIXODROME_VM_DIRECTORY/base/45-gnome.qcow2"
+touch "$PIXODROME_VM_FIRMWARE"/OVMF_{CODE,VARS}_4M{,.secboot}.qcow2
+
+# It answers on its monitor until it is stopped, or fails at once if QEMU_FAILS is there.
+cat > "$work/bin/qemu-system-x86_64" <<'END'
+#!/usr/bin/python3 -I
+import os, socket, sys
+calls = os.environ["CALLS"]
+open(f"{calls}/qemu", "w").write("\n".join(sys.argv[1:]))
+if os.path.exists(f"{calls}/QEMU_FAILS"):
+    sys.exit("no KVM here")
+open(f"{calls}/qemu.pid", "w").write(str(os.getpid()))
+path = next(a for a in sys.argv if a.startswith("unix:")).removeprefix("unix:").split(",")[0]
+server = socket.socket(socket.AF_UNIX)
+server.bind(path)
+server.listen()
+while True:
+    client = server.accept()[0]
+    client.sendall(b"(qemu) ")
+    if client.recv(4096):
+        client.sendall(b"VM status: running\r\n(qemu) ")
+END
+# It keeps its state as the real one does, and stays until it is stopped.
+cat > "$work/bin/swtpm" <<'END'
+#!/usr/bin/bash
+printf '%s\n' "$@" > "$CALLS/swtpm"
+for argument; do
+    case $argument in
+        dir=*) state="${argument#dir=}" state="${state%%,*}" ;;
+        file=*/pid) pid="${argument#file=}" ;;
+    esac
+done
+[[ ! -e $CALLS/SWTPM_FAILS ]] || exit 1
+[[ -e $state/tpm2-00.permall ]] || echo "$RANDOM$RANDOM" > "$state/tpm2-00.permall"
+setsid sleep 60 > /dev/null 2>&1 < /dev/null &
+echo $! | tee "$CALLS/swtpm.pid" > "$pid"
+END
+printf '#!/usr/bin/bash\ntouch "${@: -1}"\n' > "$work/bin/qemu-img"
+chmod +x "$work/bin"/*
+export PATH="$work/bin:$PATH"
+
+machine() { "$here/tests/vm/machine.sh" "$@" 2>&1; }
+expect() {
+    if [[ $2 == "$3" ]]; then echo "ok   $1"; else echo "FAIL $1: expected '$3', got '$2'"; exit 1; fi
+}
+asked() { if grep -q -e "$1" "$CALLS/qemu"; then echo yes; else echo no; fi; }
+name=45-gnome-secure-boot
+files="$PIXODROME_VM_DIRECTORY/machines/$name"
+
+machine start $name --hidden > /dev/null
+expect "the machine has a TPM 2.0" "$(asked '^tpm-crb') $(grep -c '^--tpm2$' "$CALLS/swtpm")" "yes 1"
+expect "the machine has an IOMMU" "$(asked '^\(amd\|intel\)-iommu')" yes
+identity="$(< "$files/tpm/tpm2-00.permall")"
+stop
+
+rm "$CALLS/swtpm"
+machine start $name --no-tpm --hidden > /dev/null
+expect "--no-tpm leaves only the TPM out" "$(asked tpm) $(asked iommu) $(asked '^none$')" "no yes yes"
+expect "--no-tpm starts no TPM" "$([[ -e $CALLS/swtpm ]] && echo started)" ""
+stop
+machine start $name --hidden --no-iommu > /dev/null
+expect "--no-iommu leaves only the IOMMU out" "$(asked '^tpm-crb') $(asked iommu)" "yes no"
+expect "the machine keeps its TPM" "$(< "$files/tpm/tpm2-00.permall")" "$identity"
+stop
+
+machine reset $name > /dev/null
+machine start $name --hidden > /dev/null
+expect "reset gives the machine another TPM" "$([[ $(< "$files/tpm/tpm2-00.permall") != "$identity" ]] && echo another)" another
+stop
+
+touch "$CALLS/QEMU_FAILS"
+expect "a machine that does not start says why" "$(machine start $name --hidden | grep -c 'no KVM here')" 1
+expect "it leaves no TPM behind" "$(kill -0 "$(< "$CALLS/swtpm.pid")" 2> /dev/null && echo running)" ""
+rm "$CALLS/QEMU_FAILS"
+
+touch "$CALLS/SWTPM_FAILS"
+expect "without swtpm, it says how to do without" "$(machine start $name --hidden | grep -c -e '--no-tpm')" 1
