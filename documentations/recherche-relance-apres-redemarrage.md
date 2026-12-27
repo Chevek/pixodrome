@@ -96,9 +96,15 @@ Une seule fenêtre par session (`GtkApplication`, `KDBusService`). Un lancement 
 
 ## Demander le redémarrage
 
-- Aujourd'hui, `systemctl reboot` : autorisé sans mot de passe dans une session active, sauf si un programme le bloque. Il ne laisse pas le bureau demander d'enregistrer les documents ouverts.
-- GNOME : `org.gnome.SessionManager.Reboot`, avec `SetRebootToFirmwareSetup` avant pour le firmware ([interface](https://gitlab.gnome.org/GNOME/gnome-session/-/blob/51.0/gnome-session/org.gnome.SessionManager.xml)). `Logout` existe aussi. Lu.
-- KDE : `org.kde.Shutdown.logoutAndReboot` et `logout`. Ils vérifient les blocages et ferment les fenêtres, mais ne demandent pas confirmation : Pixodrome doit le faire. Firmware : `SetRebootToFirmwareSetup` de logind d'abord. Lu.
+Fait dans le ticket nº 93 (`crates/application/src/desktop_restart.rs`). Essayé le 27/12/2026 en machine virtuelle : GNOME 50 (Fedora 44), GNOME 51 et Plasma 6.8.4 (Fedora 45). KDE sur Fedora 44 n'a pas été essayé.
+
+- `systemctl reboot` : autorisé sans mot de passe dans une session active, sauf si un programme le bloque. Il ne laisse pas le bureau demander d'enregistrer les documents ouverts. Il ne sert plus que si le bureau ne peut pas recevoir la demande.
+- GNOME : `org.gnome.SessionManager.Reboot` ouvre une fenêtre qui nomme les applications ayant un document non enregistré, et ne répond qu'après elle. Annuler donne l'erreur `org.gtk.GDBus.UnmappedGError.Quark._g_2dio_2derror_2dquark.Code19` (`G_IO_ERROR_CANCELLED`), au message traduit. **Sans réponse, il redémarre après 60 secondes**, document enregistré ou non.
+- Si Logiciels a préparé des mises à jour, cette fenêtre propose de les installer, case cochée au départ : le délai écoulé les installe. Si DNF en a déjà armé, elle devient « Redémarrer et installer les mises à jour », sans case, et l'annuler les laisse armées.
+- KDE : `org.kde.Shutdown.logoutAndReboot` répond aussitôt, puis ferme les fenêtres ; chaque application peut demander d'enregistrer. Le résultat n'est jamais donné : le nom `org.kde.Shutdown` quitte le bus si l'utilisateur annule, et reste jusqu'au redémarrage sinon.
+- KDE, après quelques secondes, montre une notification avec les applications encore ouvertes. **Sans réponse, il redémarre après 2 minutes et perd les documents**, même si l'utilisateur a répondu « Annuler » dans l'application : seule la notification annule.
+- Konsole demande s'il faut fermer la fenêtre où `pixodrome-cli` attend le résultat. C'est le prix pour pouvoir dire qu'un redémarrage a été annulé ; le texte affiché avant prévient l'utilisateur. Ptyxis ne demande rien.
+- Firmware : `SetRebootToFirmwareSetup` de logind d'abord, sans mot de passe dans une session active, puis la demande au bureau. logind garde ce choix : il faut l'effacer après une annulation, sinon un redémarrage ultérieur ouvrirait le firmware. Interrompre `pixodrome-cli` par `Ctrl+C` pendant l'attente ne l'efface pas (déduit du code, non essayé).
 - Redémarrage hors ligne : `dnf offline reboot`, en root, donc par l'assistant. Il prépare le lien `/system-update`, puis redémarre. Un redémarrage ordinaire ne lance pas cette transaction. PackageKit permet de déclencher sa propre mise à jour sans mot de passe dans une session active (`trigger-offline-update`), mais pas une montée de version.
 - Écrire les fichiers de reprise **avant** de demander le redémarrage, et les garder s'il est refusé.
 
@@ -116,6 +122,6 @@ Une seule fenêtre par session (`GtkApplication`, `KDBusService`). Un lancement 
 - [ ] Mise à jour DNF hors ligne réussie, puis en échec : une seule relance, après le second redémarrage.
 - [ ] Écran MOK accepté puis ignoré, et passage par le Setup Mode.
 - [ ] Redémarrage refusé, puis session fermée et rouverte : rien ne s'ouvre et les fichiers restent.
-- [ ] Boutons de redémarrage de GNOME et KDE avec un document non enregistré, et vers le firmware.
+- [x] Redémarrage demandé à GNOME et KDE avec un document non enregistré, et vers le firmware : essai P de `essai-machine-virtuelle.md`.
 - [ ] Connexion automatique, second utilisateur, changement de bureau, entrée EAC.
 - [ ] TUI : ouverture dans Ptyxis et Konsole, puis ligne affichée en tty et SSH, sans effet sur `scp`.

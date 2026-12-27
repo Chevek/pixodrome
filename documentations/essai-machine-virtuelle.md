@@ -39,7 +39,7 @@ Pour lire des écrans entiers, taper d'abord dans ce terminal `kscreen-doctor ou
 
 ## Les essais
 
-Le ticket demande quatre applications complètes. Les six premiers essais couvrent chaque critère une fois. Les essais G, H et I viennent du ticket #54 : le changement de Secure Boot, dans les deux sens. L'essai J vient du ticket #55 : Secure Boot activé sans Pixodrome. Les essais K, L, M et N viennent du ticket #81 : l'entrée EAC et son contrôle. L'essai O vient de la relecture finale de la spec #74.
+Le ticket demande quatre applications complètes. Les six premiers essais couvrent chaque critère une fois. Les essais G, H et I viennent du ticket #54 : le changement de Secure Boot, dans les deux sens. L'essai J vient du ticket #55 : Secure Boot activé sans Pixodrome. Les essais K, L, M et N viennent du ticket #81 : l'entrée EAC et son contrôle. L'essai O vient de la relecture finale de la spec #74. L'essai P vient du ticket #93.
 
 ### A. `45-gnome-secure-boot` : clé personnelle, noyau signé, extensions
 
@@ -267,6 +267,19 @@ La fausse carte ne dure que jusqu'au redémarrage : relancer `card` après chacu
 7. Lancer la première seulement, et redémarrer sur l'entrée ; puis la seconde, et redémarrer.
    - [x] Une condition manque encore et le contrôle redonne la seconde commande, puis les 15 sont remplies.
 
+### P. `45-gnome-secure-boot`, `45-kde-secure-boot` et `44-gnome-secure-boot` : redémarrer par le bureau
+
+Pour aller vite, remplacer dans la machine `/usr/share/pixodrome/modifications.toml` par un catalogue d'une seule modification sans danger, avec `takes_effect = "restart"`. Ouvrir LibreOffice Writer (GNOME) ou KWrite (KDE), y taper un texte et ne pas l'enregistrer.
+
+1. `pixodrome-cli apply`, `c`, puis accepter de redémarrer dans le firmware :
+   - [x] GNOME nomme LibreOffice et son document non enregistré ; KWrite demande d'enregistrer.
+   - [x] Annuler, dans la fenêtre de GNOME ou dans la **notification** de KDE : « Not restarted: it was cancelled in… », sans parler d'échec.
+   - [x] `busctl get-property org.freedesktop.login1 /org/freedesktop/login1 org.freedesktop.login1.Manager RebootToFirmwareSetup` : `b false`.
+2. - [x] Appliquer, puis accepter le redémarrage normal et ne plus répondre : GNOME redémarre après une minute, KDE après deux.
+3. - [x] De nouveau vers le firmware, en acceptant. Sous KDE, enregistrer le document dans KWrite, puis fermer Konsole : le document est sur le disque, et le menu du firmware s'ouvre.
+4. - [x] Avec des mises à jour en attente, les installer d'abord. Annuler dans GNOME : le texte dit qu'elles restent prêtes, et `/system-update` est toujours là. Accepter dans KDE : elles sont installées au redémarrage.
+5. - [x] `DBUS_SESSION_BUS_ADDRESS=unix:path=/nope pixodrome-cli apply`, vers le firmware : `systemctl` prend le relais.
+
 ## Le firmware virtuel
 
 Activer ou désactiver Secure Boot (essais G, H, I et J) : « Device Manager », « Secure Boot Configuration », « Attempt Secure Boot », sans toucher aux clés. Vérifié le 26/12/2026 (essais G et H).
@@ -355,3 +368,4 @@ Pour les lignes du commit 83a4ca8, le RPM essayé est `pixodrome-0.1.0-0.2026122
 | J | 27/12/2026 |commit d5749da |Étapes 1 à 3 et 7 OK avec `45-gnome-secure-boot`, par Claude. À l'étape 1, sans `dnf upgrade` |
 | N | 27/12/2026 |commit d5749da |OK, par Claude, sauf la case vide : pilote 620.85.02 signé « ublue kernel » |
 | O | 27/12/2026 |branche `review-fixes`, avant son premier commit |OK sur Fedora 44 et 45, par Claude, noyaux 7.3.11-200 et 7.3.11-300, `tuned` 2.29.0-1. L'entrée est posée avec le script du RPM, pas avec `apply`. Sur Fedora 45, un redémarrage à chaud sur l'entrée habituelle s'est arrêté une fois sur « Booting », avant le noyau, sans cause établie ; elle a démarré après extinction |
+| P | 27/12/2026 |branche `spec-89-ticket-93`, avant sa fusion |OK, par Claude. Étapes 1 à 3 sur Fedora 45, GNOME et KDE ; étape 4 en annulant dans GNOME et en acceptant dans KDE ; étape 5 sous GNOME seulement. Sur Fedora 44, GNOME seulement, sans document ouvert : annulation, puis firmware. KDE sur Fedora 44 non essayé. Un premier démarrage de `45-kde-secure-boot` arrêté sur « Booting », réussi en relançant la machine |
