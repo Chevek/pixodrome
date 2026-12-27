@@ -10,6 +10,7 @@ mod json;
 mod secure_boot;
 mod style;
 mod text;
+mod wrap;
 
 use std::io::{self, BufRead, Write};
 
@@ -22,6 +23,7 @@ use pixodrome_engine::{
 };
 use style::{Style, Styles};
 use text::Purpose;
+use wrap::Wrapped;
 
 const USAGE: &str = "\
 Usage: pixodrome-cli plan [--add ID]... [--refuse ID]... [--commands] [--json] [--catalogue FILE]
@@ -108,6 +110,27 @@ struct Options {
 /// Runs the command. Without a terminal, as in a file, the output has no style
 /// and its lines are not cut. Fails only if the output cannot be written.
 pub fn run(
+    arguments: &[String],
+    machine: &dyn Machine,
+    session: Session,
+    output: &mut dyn Write,
+    errors: &mut dyn Write,
+) -> io::Result<Exit> {
+    let Some(Terminal { columns }) = session.terminal else {
+        return run_unwrapped(arguments, machine, session, output, errors);
+    };
+    let mut output = Wrapped::new(output, columns);
+    if !session.errors_in_terminal {
+        let exit = run_unwrapped(arguments, machine, session, &mut output, errors)?;
+        return output.write_rest().map(|()| exit);
+    }
+    let mut errors = Wrapped::new(errors, columns);
+    let exit = run_unwrapped(arguments, machine, session, &mut output, &mut errors)?;
+    errors.write_rest()?;
+    output.write_rest().map(|()| exit)
+}
+
+fn run_unwrapped(
     arguments: &[String],
     machine: &dyn Machine,
     session: Session,

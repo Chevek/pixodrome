@@ -37,9 +37,15 @@ pub fn write_secure_boot(
             ("If it is on", on, false),
             ("If it is off", off, false),
         ),
+        SecureBootState::Unsupported => (
+            "The firmware of this computer does not have Secure Boot.",
+            ("Without it", off, false),
+            ("", on, false),
+        ),
     };
     writeln!(output, "\n{}", styles.paint(Style::Heading, title))?;
-    for (when, effects, is_change) in [now, other] {
+    let sides = [now, other].into_iter();
+    for (when, effects, is_change) in sides.filter(|(_, effects, _)| !effects.is_empty()) {
         writeln!(output, "   {when}:")?;
         for effect in effects {
             writeln!(output, "   - {}.", sentence(effect, is_change))?;
@@ -53,6 +59,9 @@ pub fn write_secure_boot(
             "   About the CachyOS kernel: it may improve responsiveness when the processor is \
              very busy. No gain in frames per second is demonstrated."
         )?;
+    }
+    if *state == SecureBootState::Unsupported {
+        return Ok(());
     }
     writeln!(
         output,

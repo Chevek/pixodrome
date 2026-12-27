@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::detections::{
     Detections, deduce_nvidia_with_secure_boot, detect, detect_brand, is_made_by_dell,
+    lacks_secure_boot,
 };
 use crate::states::{Presence, Signer, States, check_states};
 use crate::{
@@ -25,6 +26,8 @@ pub struct Analysis {
     pub desktop: Desktop,
     brand: Option<Brand>,
     made_by_dell: bool,
+    /// This firmware is UEFI, but does not know Secure Boot.
+    pub(crate) lacks_secure_boot: bool,
     detections: Detections,
     /// By earlier applications.
     pub(crate) expected_restart: Option<ExpectedRestart>,
@@ -156,6 +159,7 @@ pub fn analyse_for(
         desktop,
         brand: detect_brand(machine),
         made_by_dell: is_made_by_dell(machine),
+        lacks_secure_boot: lacks_secure_boot(machine),
         detections: detect(machine),
         expected_restart: ExpectedRestart::read(machine),
         states: States::default(),

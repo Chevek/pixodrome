@@ -30,7 +30,7 @@ pub struct Inputs<'a> {
 
 /// Whether the user wants to change the state of Secure Boot rather than to apply the
 /// plan. Not asked if the answer could not be followed: the
-/// state is not known, the firmware is in Setup Mode, or a restart is expected. Except to
+/// state is not known, the firmware is in Setup Mode or has no Secure Boot, or a restart is expected. Except to
 /// resume what failed before Secure Boot is turned on: only this answer tries it again.
 pub fn ask(
     situation: &Situation,
@@ -42,7 +42,12 @@ pub fn ask(
     let (now, other, turn) = match state {
         Some(SecureBootState::On) => ("on", "off", Turn::Off),
         Some(SecureBootState::Off) => ("off", "on", Turn::On),
-        Some(SecureBootState::SetupMode | SecureBootState::Undetermined) | None => return Ok(None),
+        Some(
+            SecureBootState::SetupMode
+            | SecureBootState::Undetermined
+            | SecureBootState::Unsupported,
+        )
+        | None => return Ok(None),
     };
     let mut warnings = plan.warnings.iter();
     if warnings.any(|warning| match warning {

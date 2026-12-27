@@ -404,7 +404,7 @@ fn tells_titles_states_and_warnings_apart_at_a_glance() {
             .pci(&[("0x10de", "0x1004", "0x030000")])
             .env("NO_COLOR", no_color)
     };
-    let terminal = || Some(Terminal { columns: 80 });
+    let terminal = || Some(Terminal { columns: 10_000 });
 
     let (_, styled, _) = command_in(terminal(), &["plan"], &machine(None));
 
@@ -435,7 +435,7 @@ fn tells_titles_states_and_warnings_apart_at_a_glance() {
 #[test]
 fn styles_an_error_only_in_a_terminal_and_never_the_json() {
     let machine = FakeMachine::fedora("43", "GNOME").env("NO_COLOR", None);
-    let terminal = || Some(Terminal { columns: 80 });
+    let terminal = || Some(Terminal { columns: 10_000 });
     let (_, _, plain) = command(&["plan"], &machine);
     let (_, _, styled) = command_in(terminal(), &["plan"], &machine);
     assert!(
@@ -1687,4 +1687,42 @@ fn says_what_secure_boot_would_change_without_assuming_its_state() {
     assert!(setup.starts_with(start), "{setup}");
     let without_uefi = modern_machine().dir("/sys/firmware/efi", &[]);
     assert_eq!(secure_boot_part(&without_uefi), "");
+}
+
+#[test]
+fn does_not_say_what_secure_boot_would_change_if_the_firmware_does_not_have_it() {
+    let machine = modern_machine().without_secure_boot();
+    assert_eq!(
+        secure_boot_part(&machine),
+        "
+The firmware of this computer does not have Secure Boot.
+   Without it:
+   - This computer does not check what starts: that removes a protection.
+   - Games that need Easy Anti-Cheat v2, like Fortnite, do not start under Linux.
+   - The CachyOS kernel is installed without a step in the firmware settings.
+   About the CachyOS kernel: it may improve responsiveness when the processor is very busy. No gain in frames \
+per second is demonstrated.
+"
+    );
+    let (_, output, _) = command(&["plan"], &machine);
+    assert!(!output.contains("turn Secure Boot on"), "{output}");
+}
+
+#[test]
+fn a_terminal_gets_the_same_words_on_lines_that_fit() {
+    let machine = modern_machine()
+        .secure_boot(false, None)
+        .env("NO_COLOR", Some("1"));
+    let (_, whole, _) = command(&["plan"], &machine);
+    let terminal = Some(Terminal { columns: 60 });
+    let (_, output, _) = command_in(terminal, &["plan"], &machine);
+    let words = |text: &str| -> Vec<String> { text.split_whitespace().map(Into::into).collect() };
+    assert_eq!(words(&output), words(&whole));
+    for line in output.lines() {
+        // An address is not cut.
+        let is_one_word = line.trim_start().split(' ').count() == 1;
+        assert!(is_one_word || line.chars().count() <= 60, "{line}");
+    }
+    let cut = "\n   - This computer does not check what starts: that removes\n     a protection.\n";
+    assert!(output.contains(cut), "{output}");
 }

@@ -51,6 +51,14 @@ pub(super) fn detect(machine: &dyn Machine, detections: &mut Detections) {
     detections.record(Detection::UnknownMok, mok::unknown_mok(&variables));
 }
 
+/// Whether this firmware does not know Secure Boot: it would have both variables, on or
+/// off. Never true if its variables cannot be listed.
+pub(crate) fn lacks_secure_boot(machine: &dyn Machine) -> bool {
+    let names = names_in(machine, VARIABLES).unwrap_or_default();
+    let is_known = |name: &String| [SECURE_BOOT, SETUP_MODE].contains(&name.as_str());
+    !names.is_empty() && !names.iter().any(is_known)
+}
+
 /// The variables of the firmware that the kernel exposes.
 pub(super) struct Variables<'a> {
     pub(super) machine: &'a dyn Machine,

@@ -1504,6 +1504,19 @@ fn gives_what_secure_boot_changes_as_codes() {
 
     let without_uefi = machine_for_the_cachyos_kernel().dir("/sys/firmware/efi", &[]);
     assert_eq!(plan_json(&[], &without_uefi).1["secure_boot"], Value::Null);
+
+    let plan = plan_json(&[], &machine_for_the_cachyos_kernel().without_secure_boot()).1;
+    let part = &plan["secure_boot"];
+    assert_eq!(
+        (&part["state"], &part["on"]),
+        (&json!("unsupported"), &json!([]))
+    );
+    assert_eq!(part["off"].as_array().unwrap().len(), 3);
+    let warnings = plan["warnings"].as_array().unwrap();
+    assert!(
+        warnings.iter().all(|w| w["code"] != "unsigned-kernels"),
+        "{warnings:?}"
+    );
 }
 
 #[test]

@@ -69,7 +69,8 @@ Depuis l'ADR 0008, CachyOS ne vient plus d'office avec Secure Boot actif : il fa
 
 1. - [x] `pixodrome-cli apply`, bilan sans échec. Redémarrer.
 2. - [x] Noyau `cachyos`, extensions actives, plus rien à faire.
-3. - [ ] Relire le plan et le bilan sur fond clair, puis sur fond sombre.
+3. - [x] Relire le plan et le bilan sur fond clair, puis sur fond sombre.
+4. - [x] Le plan dit que ce firmware n'a pas Secure Boot, et la question « garder ou changer » n'est pas posée.
 
 ### D. `44-kde-off` : échec, arrêt et reprise
 
@@ -213,7 +214,7 @@ Ensuite seulement : l'essai sur le PC AMD du mainteneur, avec son accord ce jour
 
 ## Résultats
 
-Essais du mainteneur. La version de Fedora est le premier nombre du nom de la machine.
+Essais du mainteneur, sauf mention « par Claude » : touches envoyées à la fenêtre de la machine, dans une vraie session, et captures de son écran. La version de Fedora est le premier nombre du nom de la machine.
 
 Le RPM essayé est `pixodrome-0.1.0-0.20261225031957` : le commit indiqué, plus la correction de l'enrôlement de la clé personnelle, validée dans git après les essais. Son catalogue est identique à celui validé.
 
@@ -228,6 +229,7 @@ Le RPM essayé est `pixodrome-0.1.0-0.20261225031957` : le commit indiqué, plus
 | B |25/12/2026 |commit 83a4ca82bcb3b0c8a74cd546c957c0357acd9a9e |OK, ancienne version ; cases vides à essayer |
 | B | 25/12/2026 |commit 9d1e73370af4e19b3215b0e485b3591e91be1276 |29 modifications appliquées en un passage, aucun échec. Après le redémarrage : Secure Boot actif, noyau CachyOS signé et démarré |
 | C |25/12/2026 |commit 83a4ca82bcb3b0c8a74cd546c957c0357acd9a9e |OK, ancienne version ; cases vides à essayer |
+| C | 27/12/2026 |commit 3982813 |OK, par Claude : 32 modifications en un passage, aucun échec, noyau CachyOS démarré, extensions actives, plus rien à faire. Lisibilité sur fond clair et sombre confirmée par le mainteneur sur les captures. Deux défauts, corrigés depuis : Secure Boot proposé alors que ce firmware ne l'a pas, et lignes coupées au milieu des mots. Étape 4 essayée avec ces corrections |
 | D |25/12/2026 |commit 83a4ca82bcb3b0c8a74cd546c957c0357acd9a9e |OK, ancienne version ; cases vides à essayer |
 | E |25/12/2026 |commit 83a4ca82bcb3b0c8a74cd546c957c0357acd9a9e |OK, ancienne version ; cases vides à essayer |
 | F |25/12/2026 |commit 83a4ca82bcb3b0c8a74cd546c957c0357acd9a9e |OK, ancienne version ; cases vides à essayer |
