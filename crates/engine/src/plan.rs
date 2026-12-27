@@ -167,6 +167,16 @@ pub enum Warning {
         id: String,
         options: Vec<ContraryOption>,
     },
+    /// The kernel that this modification of the plan brings is older than `current`, the
+    /// newest that this computer can start now. It becomes the default one.
+    OlderKernel {
+        id: String,
+        kernel: String,
+        current: String,
+    },
+    /// This modification of the plan brings its kernel, whose version is unknown: it may be
+    /// older than those of this computer.
+    UnknownKernel { id: String },
     /// No driver of the catalogue suits an NVIDIA card of this machine.
     NvidiaTooOld,
     /// The machine has NVIDIA cards of the current series and of the series 580.

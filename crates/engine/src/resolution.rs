@@ -3,7 +3,7 @@
 
 use crate::eac::EAC_ENTRY;
 use crate::secure_boot::{way_back_to_fedora, will_be_signed};
-use crate::states::{Presence, Signer};
+use crate::states::{OlderKernel, Presence, Signer};
 use crate::suitability::{
     exclude_each_other, lift_of, may_have_its_hardware, same_group, suits, unsuited_reasons,
 };
@@ -624,6 +624,18 @@ impl<'a, 'i> Resolution<'a, 'i> {
             warnings.push(Warning::EacEntryBlocked {
                 id: EAC_ENTRY.into(),
                 options: blocked_by.clone(),
+            });
+        }
+        for modification in selection.modifications() {
+            let id = modification.id.clone();
+            warnings.extend(match self.analysis.older_kernel(modification) {
+                Some(OlderKernel::Older { kernel, current }) => Some(Warning::OlderKernel {
+                    id,
+                    kernel: kernel.clone(),
+                    current: current.clone(),
+                }),
+                Some(OlderKernel::Unknown) => Some(Warning::UnknownKernel { id }),
+                None => None,
             });
         }
         if detected(Detection::GpuNvidiaTooOld) {

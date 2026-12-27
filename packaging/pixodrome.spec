@@ -38,6 +38,8 @@ Requires:       /usr/bin/chrt
 Requires:       /usr/bin/ionice
 # Asks the desktop to restart.
 Requires:       /usr/bin/gdbus
+# Reads the versions of the driver signed by Universal Blue, before its installation.
+Requires:       /usr/bin/skopeo
 # Waits for the drivers that are being built.
 Requires:       /usr/bin/pgrep
 
