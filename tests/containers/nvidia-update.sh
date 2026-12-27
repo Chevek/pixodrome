@@ -254,7 +254,7 @@ try() {
         find . -name "nvidia.ko*" | sort | xargs sha256sum | sed -E "s, [^ ]*/modules/([^/]*)/.*, \1," | tee /root/sums
         if [[ -e /etc/fake/leaves ]]; then ! grep -F "$(< /etc/fake/leaves)" /root/sums; fi'
     # The next one that starts is the newest of the same kind.
-    case "$flavour" in fedora) kind='^[^c]*$' ;; cachyos) kind='\.cachyos' ;; cachyos-lts) kind='\.cachylts' ;; esac
+    case "$flavour" in fedora) kind='-[0-9]*\.fc' ;; cachyos) kind='\.cachyos' ;; cachyos-lts) kind='\.cachylts' ;; esac
     prepare "awk '{ print \$2 }' /root/sums | grep '$kind' | sort -V | tail -n 1 | tee /etc/fake/running; [[ -s /etc/fake/running ]]"
     podman stop --time 10 "$container" >> "$work/log" 2>&1
     podman start "$container" >> "$work/log" 2>&1 || fail "the container does not start again"
