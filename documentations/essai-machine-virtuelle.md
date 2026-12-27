@@ -243,7 +243,9 @@ Le RPM essayé est `pixodrome-0.1.0-0.20261225031957` : le commit indiqué, plus
 | D |25/12/2026 |commit 83a4ca82bcb3b0c8a74cd546c957c0357acd9a9e |OK, ancienne version ; cases vides à essayer |
 | D | 27/12/2026 |commit 5fcff08 |OK, par Claude. `Ctrl+C` pendant l'installation du noyau CachyOS : 5 modifications appliquées, 22 non commencées, redémarrage déconseillé. Reprise : les 22 seulement, `selawik-fonts` échoue comme prévu, puis réussit seule. Redémarrage refusé deux fois, rappelé par `plan` et `apply`, puis accepté : plus rien à faire, plus de rappel |
 | E |25/12/2026 |commit 83a4ca82bcb3b0c8a74cd546c957c0357acd9a9e |OK, ancienne version ; cases vides à essayer |
+| E | 27/12/2026 |commit 41db419 |OK, par Claude : 23 modifications appliquées et la clé en attente, code accepté, clé enrôlée. Demande perdue avec « Continue boot » : la même commande la refait, avec un nouveau code. À revoir : la création de la clé écrit des lignes de points et de « + », et des restes de codes couleur, comme « [1;34m ». Corrigé depuis, et vérifié dans la même machine remise à neuf |
 | F |25/12/2026 |commit 83a4ca82bcb3b0c8a74cd546c957c0357acd9a9e |OK, ancienne version ; cases vides à essayer |
+| F | 27/12/2026 |commit 41db419 |OK, par Claude, avec `--add extension-manager --add refine` : 36 modifications sans échec, `lact` 0.10.2 seul et actif, aussi après le redémarrage. Les 7 applications Flatpak s'installent avec une ligne par paquet |
 | G | 26/12/2026 |commit 9d1e73370af4e19b3215b0e485b3591e91be1276 |OK avec `45-gnome-secure-boot` ; reste `44-kde-secure-boot` |
 | G | 27/12/2026 |commit 103fa09 |OK avec `44-kde-secure-boot`, par Claude, firmware compris |
 | H | 26/12/2026 |commit 9d1e73370af4e19b3215b0e485b3591e91be1276 |OK avec `45-gnome-secure-boot`. Après `dnf reinstall` du noyau CachyOS, le noyau Fedora démarre toujours, Secure Boot actif |
