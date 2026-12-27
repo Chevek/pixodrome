@@ -298,7 +298,7 @@ END
 
 # apply in a terminal of alice, who types her password when asked.
 cat > "$work/type-password.py" <<'END'
-import os, pty
+import os, pty, time
 
 child, terminal = pty.fork()
 if child == 0:
@@ -315,6 +315,8 @@ while True:
         break
     if output.count(b"Password:") > asked:
         asked += 1
+        # The agent of polkit then turns the echo off, and forgets what was typed before.
+        time.sleep(1)
         os.write(terminal, b"the-password\n")
     if not offered and b"to resume them after the restart? [Y/n]" in output:
         offered = True
