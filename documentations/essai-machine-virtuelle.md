@@ -43,6 +43,8 @@ Le ticket demande quatre applications complètes. Les six premiers essais couvre
 
 Depuis l'ADR 0008, CachyOS ne vient plus d'office avec Secure Boot actif : il faut l'ajouter. À « Keep Secure Boot on, or turn it off? », répondre Entrée.
 
+Depuis le 27/12/2026, il faut l'ajouter en Setup Mode aussi : les essais A, B et J ont été faits avant, sans `--add` à cette étape, et sont à refaire avec.
+
 1. `pixodrome-cli plan` :
    - [x] il commence par « Secure Boot is on », et ne retient ni le noyau CachyOS, ni `secure-boot-key`.
 
@@ -57,7 +59,7 @@ Depuis l'ADR 0008, CachyOS ne vient plus d'office avec Secure Boot actif : il fa
 5. De retour dans la session :
    - [x] les extensions GSConnect et AppIndicator sont actives ;
    - [x] `mokutil --sb-state` parle du Setup Mode.
-6. `pixodrome-cli apply` : la clé, le noyau CachyOS et sa signature sont retenus.
+6. `pixodrome-cli apply --add kernel-cachyos-lto` : la clé, le noyau CachyOS et sa signature sont retenus.
    - [x] Bilan sans échec.
    - [x] Il dit qu'il n'y a rien à faire dans le firmware pour l'instant, et de relancer Pixodrome après le redémarrage. Seul le redémarrage normal est proposé, sans réponse `f`. Répondre `y`.
 7. - [x] `mokutil --sb-state` : « SecureBoot enabled ».
@@ -70,7 +72,7 @@ Depuis l'ADR 0008, CachyOS ne vient plus d'office avec Secure Boot actif : il fa
 
 ### B. `45-kde-setup-mode` : KDE, clé dès le premier passage
 
-1. - [x] `pixodrome-cli apply` : la fenêtre de mot de passe de KDE apparaît, bilan sans échec.
+1. - [x] `pixodrome-cli apply --add kernel-cachyos-lto` : la fenêtre de mot de passe de KDE apparaît, bilan sans échec.
    - [x] Seul le redémarrage normal est proposé, sans réponse `f`. Répondre `y`.
 2. - [x] Secure Boot actif, noyau `cachyos`, `pixodrome-cli plan` n'a plus rien à faire.
 3. - [x] Relire le plan et le bilan sur fond clair, puis sur fond sombre.
@@ -184,7 +186,7 @@ Essayé aussi sur `44-kde-secure-boot`. Remettre d'abord la machine à neuf.
    - [x] Fedora démarre seul, sans message d'erreur.
 6. `sudo dnf reinstall -y kernel-cachyos-lto-core`, puis redémarrer.
    - [x] C'est encore le noyau Fedora qui démarre.
-7. Suite facultative : `pixodrome-cli apply --add kernel-cachyos-lto`, passer en Setup Mode, puis relancer `pixodrome-cli apply` et redémarrer, comme dans l'essai A.
+7. Suite facultative : `pixodrome-cli apply --add kernel-cachyos-lto`, passer en Setup Mode, puis relancer la même commande et redémarrer, comme dans l'essai A.
    - [x] Le noyau CachyOS démarre seul, et `mokutil --sb-state` répond « SecureBoot enabled ».
 
 ## Le firmware virtuel

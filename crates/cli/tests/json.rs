@@ -1298,7 +1298,7 @@ fn gives_the_steps_of_the_setup_mode() {
     }
 
     let machine = machine().setup_mode(None);
-    let plan = plan_json(&[], &machine).1;
+    let plan = plan_json(added, &machine).1;
     assert_eq!(plan["detections"]["setup-mode"], "yes");
     let check = |key: &str| json!([{ "code": "check-secure-boot-after-restart", "key": key }]);
     assert_eq!(plan["warnings"], check("secure-boot-key"));
@@ -1307,6 +1307,55 @@ fn gives_the_steps_of_the_setup_mode() {
     let plan = plan_json(&["--refuse", "kernel-cachyos-lto"], &machine).1;
     let reminder = json!([{ "code": "turn-secure-boot-back-on", "key": null }]);
     assert_eq!(plan["warnings"], reminder);
+}
+
+#[test]
+fn gives_the_usages_and_what_to_add_in_setup_mode() {
+    let machine = |vendor: &str, card: &str| {
+        machine_for_the_cachyos_kernel()
+            .pci(&[(vendor, card, "0x030000")])
+            .dir("/sys/class/tpm", &["tpm0"])
+            .file("/sys/class/tpm/tpm0/tpm_version_major", "2\n")
+            .dir("/sys/class/iommu", &["ivhd0"])
+            .setup_mode(None)
+    };
+    let reason = |plan: &Value, id: &str| {
+        let mut entries = plan["excluded"].as_array().unwrap().iter();
+        entries.find(|entry| entry["id"] == id).unwrap()["reason"].clone()
+    };
+    let on_request = json!({ "code": "key-on-request", "key": "secure-boot-key" });
+    let factory_keys = json!({ "code": "turn-secure-boot-back-on", "key": null });
+
+    let amd = machine("0x1002", "0x744c");
+    let plan = plan_json(&[], &amd).1;
+    let usages = json!([
+        { "code": "protected-games", "add": ["eac-boot-entry"] },
+        { "code": "cachyos", "add": ["kernel-cachyos-lto"], "kernel": true },
+    ]);
+    let to_choose = json!({ "code": "usage-to-choose", "usages": usages });
+    assert_eq!(plan["warnings"], json!([to_choose, factory_keys]));
+    assert_eq!(reason(&plan, "kernel-cachyos-lto"), on_request);
+    let plan = plan_json(&["--add", "eac-boot-entry"], &amd).1;
+    assert_eq!(plan["warnings"], json!([factory_keys]));
+
+    for (card, performance, protected) in [
+        ("0x2b85", "nvidia-driver", "nvidia-signed"),
+        ("0x1b81", "nvidia-driver-580xx", "nvidia-signed-580xx"),
+    ] {
+        let nvidia = machine("0x10de", card);
+        let plan = plan_json(&[], &nvidia).1;
+        let usages = json!([
+            { "code": "protected-games", "add": ["eac-boot-entry", protected] },
+            { "code": "cachyos", "add": [performance], "kernel": false },
+        ]);
+        let to_choose = json!({ "code": "usage-to-choose", "usages": usages });
+        assert_eq!(plan["warnings"][0], to_choose);
+        assert_eq!(reason(&plan, performance), on_request);
+        assert_eq!(reason(&plan, protected), json!({ "code": "not-selected" }));
+        let added = ["--add", "eac-boot-entry", "--add", protected];
+        let plan = plan_json(&added, &nvidia).1;
+        assert_eq!(plan["warnings"], json!([factory_keys]));
+    }
 }
 
 #[test]

@@ -33,6 +33,7 @@ mod review;
 mod secure_boot;
 mod states;
 mod suitability;
+mod usages;
 
 pub use analysis::{Analysis, Desktop, Refusal, SUPPORTED_FEDORA, analyse, analyse_for};
 pub use catalogue::{
@@ -45,7 +46,7 @@ pub use machine::{CommandOutput, Machine, System};
 pub use plan::{
     ChoiceError, Choices, Excluded, ExcludedReason, FedoraDefault, LeftInPlaceReason,
     LeftoverOutcome, NotReady, NotReadyReason, Plan, PlannedLeftover, Retained, RetainedReason,
-    Warning, WayOut, compute_plan,
+    Usage, Warning, WayOut, compute_plan,
 };
 pub use precautions::{Obstacle, Precautions, precautions};
 pub use review::{Objection, objections};

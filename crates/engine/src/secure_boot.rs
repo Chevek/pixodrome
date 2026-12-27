@@ -116,10 +116,17 @@ impl SecureBoot {
         ];
         let mut off = vec![StartupNotChecked, EacV2Impossible];
 
-        let (if_on, if_off) = (
-            analysis.if_secure_boot_was(true),
-            analysis.if_secure_boot_was(false),
-        );
+        let if_off = analysis.if_secure_boot_was(false);
+        // Without a personal key in the plan, the Setup Mode only leads to the factory keys.
+        let lacks_key = Prospect::new(catalogue, &if_off, choices).is_some_and(|now| {
+            let key = now.resolution.key_to_ask_for();
+            key.is_some_and(|key| !now.selection.contains(&key.id))
+        });
+        let if_on = if lacks_key {
+            analysis.with_factory_keys()
+        } else {
+            analysis.if_secure_boot_was(true)
+        };
         if let Some(with) = Prospect::new(catalogue, &if_on, choices) {
             on.extend(with.kernel_if_on());
             on.extend(if state == SecureBootState::Off {

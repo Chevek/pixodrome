@@ -204,11 +204,11 @@ impl<'a, 'i> Resolution<'a, 'i> {
     }
 
     /// Whether this key only comes if the user asks for it, or for what needs it: with
-    /// Secure Boot on, enrolling it takes the Setup Mode (docs/adr/0008).
-    fn is_key_on_request(&self, key: &Modification) -> bool {
+    /// Secure Boot on, enrolling it takes the Setup Mode, and in Setup Mode, the factory
+    /// keys may be enough (docs/adr/0008).
+    pub(crate) fn is_key_on_request(&self, key: &Modification) -> bool {
         key.needs_setup_mode
             && self.analysis.state(key) != State::Done
-            && !self.are_detected(&[Detection::SetupMode])
             && !self.are_detected(&[Detection::PersonalKey])
             && !self.choices.added.contains(&key.id)
     }
@@ -367,7 +367,7 @@ impl<'a, 'i> Resolution<'a, 'i> {
             // cannot be retained: no other member is then considered.
             if members.iter().any(|m| self.is_in_place(m)) {
                 members.retain(|m| self.is_in_place(m));
-            } else if self.leftover_in(group).is_some() {
+            } else if self.leftover_in(group).is_some() || self.waits_for_a_usage(group) {
                 continue;
             }
             // The refusals come second: they never bring another member.
@@ -391,6 +391,11 @@ impl<'a, 'i> Resolution<'a, 'i> {
             }
         }
         (selection, given_up)
+    }
+
+    /// Whether the usage that the user has still to choose decides of this group.
+    fn waits_for_a_usage(&self, group: &str) -> bool {
+        group == NVIDIA_DRIVERS && self.key_to_ask_for().is_some()
     }
 
     /// The selection with this modification, that nobody asked for, and what it
@@ -602,6 +607,7 @@ impl<'a, 'i> Resolution<'a, 'i> {
             let key = id();
             warnings.push(Warning::SetupModeNeeded { key, dependents });
         }
+        warnings.extend(self.usage_to_choose(selection));
         let reminder = self.secure_boot_reminder(selection);
         warnings.extend(self.not_ready_for_secure_boot(selection, reminder.as_ref()));
         warnings.extend(reminder);
@@ -990,6 +996,17 @@ impl<'a, 'i> Resolution<'a, 'i> {
             true => reason,
             false => self.with_its_key(reason),
         }));
+        let group = modification.choice.as_deref();
+        if suited
+            && same_group.is_empty()
+            && group.is_some_and(|group| self.waits_for_a_usage(group))
+        {
+            if reasons.is_empty() {
+                reasons.push(ExcludedReason::NotSelected);
+            }
+            // The key comes before what the plan retains in the meantime.
+            reasons.sort_by_key(|r| !matches!(r, ExcludedReason::KeyOnRequest { .. }));
+        }
         if reasons.is_empty() && modification.on_demand {
             reasons.push(ExcludedReason::NotRequired);
         }
@@ -1069,11 +1086,14 @@ impl<'a, 'i> Resolution<'a, 'i> {
         else {
             return unmet;
         };
-        match &ids[..] {
-            [id] if self.possible(id).is_some_and(|m| self.is_key_on_request(m))
-                && !self.choices.refused.contains(id) =>
+        let mut possible = ids.iter().filter_map(|id| self.possible(id));
+        match (possible.next(), possible.next()) {
+            (Some(key), None)
+                if self.is_key_on_request(key) && !self.choices.refused.contains(&key.id) =>
             {
-                ExcludedReason::KeyOnRequest { key: id.clone() }
+                ExcludedReason::KeyOnRequest {
+                    key: key.id.clone(),
+                }
             }
             _ => unmet,
         }
