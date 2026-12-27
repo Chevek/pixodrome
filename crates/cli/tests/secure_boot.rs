@@ -137,6 +137,16 @@ fn computer_with(
         .listing_mok_requests("[key 1]", "")
 }
 
+#[test]
+fn asks_nothing_of_a_firmware_without_secure_boot() {
+    let computer = computer_with(FakeMachine::without_secure_boot, &[]);
+    let (exit, output) = apply(&computer, &[], "y\n");
+    assert_eq!(exit, Exit::Success, "{output}");
+    assert!(computer.executed().contains(&"install fast-kernel".into()));
+    assert!(!output.contains("Keep Secure Boot"), "{output}");
+    assert!(!output.contains("nothing signs"), "{output}");
+}
+
 /// With an NVIDIA card and Secure Boot off.
 fn nvidia(machine: FakeMachine) -> FakeMachine {
     let machine = machine.secure_boot(false, None);

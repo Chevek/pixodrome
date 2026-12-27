@@ -19,6 +19,7 @@ use crate::Machine;
 
 pub use brand::Brand;
 pub(crate) use brand::{detect as detect_brand, is_dell as is_made_by_dell};
+pub(crate) use firmware::lacks_secure_boot;
 pub(crate) use gpu::deduce_nvidia_with_secure_boot;
 
 /// A finding about the machine that makes a modification relevant.

@@ -65,7 +65,7 @@ Chaque code est dans `code`, avec ses paramètres à côté.
 
 `secure_boot` contient :
 
-- `state` : `on`, `off`, `setup-mode` (inactif, le firmware attend des clés) ou `undetermined`. Pour ce dernier, le dire et ne rien supposer : montrer `on` et `off` au conditionnel ;
+- `state` : `on`, `off`, `setup-mode` (inactif, le firmware attend des clés), `undetermined` ou `unsupported`. `undetermined` : le dire et ne rien supposer, montrer `on` et `off` au conditionnel. `unsupported` : ce firmware ne connaît pas Secure Boot. Le dire, ne montrer que `off`, car `on` est vide, et ne pas poser la question « garder ou changer » ;
 - `on` et `off` : ce que vaut chaque état ici, dans l'ordre d'affichage. Montrer d'abord l'état actuel, puis ce que l'autre changerait. Ce qui est dit du noyau et du pilote tient compte des choix de l'utilisateur : c'est ce que fait ce plan pour l'état actuel, et ce qu'il ferait dans l'autre. Rien n'en est dit si Pixodrome ne peut pas l'établir, ou si le noyau CachyOS est possible mais écarté.
 
 | Code | Sens |

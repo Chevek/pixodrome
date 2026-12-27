@@ -135,6 +135,12 @@ impl FakeMachine {
         )
     }
 
+    /// The firmware is UEFI, but does not know Secure Boot.
+    pub fn without_secure_boot(self) -> Self {
+        let boot_order = "BootOrder-8be4df61-93ca-11d2-aa0d-00e098032b8c";
+        self.dir("/sys/firmware/efi/efivars", &[boot_order])
+    }
+
     /// The firmware has the personal key of this installation, after `secure_boot` or `setup_mode`.
     pub fn personal_key(mut self) -> Self {
         const EFIVARS: &str = "/sys/firmware/efi/efivars";

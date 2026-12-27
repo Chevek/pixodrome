@@ -692,7 +692,9 @@ impl<'a, 'i> Resolution<'a, 'i> {
     /// The kernels to install that nothing signs. Where Secure Boot already matters, they
     /// come signed, or [`Self::not_ready_for_secure_boot`] tells.
     fn unsigned_kernels(&self, selection: &Selection<'a>) -> Option<Warning> {
-        if !self.are_detected(&[Detection::Uefi]) || self.analysis.needs_signatures() != Answer::No
+        if !self.are_detected(&[Detection::Uefi])
+            || self.analysis.lacks_secure_boot
+            || self.analysis.needs_signatures() != Answer::No
         {
             return None;
         }

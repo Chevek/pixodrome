@@ -15,6 +15,7 @@ pub const REMOVE_REFUSED_KERNELS: &str =
     "sudo dnf remove 'kernel-cachyos*-core' 'kernel-cachyos*-devel'";
 
 /// What it allows and prevents here, on and off. Absent from the plan without UEFI.
+/// `on` is empty if it cannot be turned on.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SecureBoot {
     pub state: SecureBootState,
@@ -31,6 +32,8 @@ pub enum SecureBootState {
     SetupMode,
     /// The firmware could not be read: nothing is assumed.
     Undetermined,
+    /// This firmware does not have it: it is off, and nobody can turn it on.
+    Unsupported,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -97,6 +100,7 @@ impl SecureBoot {
         ) {
             (Answer::Yes, _) => SecureBootState::SetupMode,
             (_, Answer::Yes) => SecureBootState::On,
+            (Answer::No, Answer::No) if analysis.lacks_secure_boot => SecureBootState::Unsupported,
             (Answer::No, Answer::No) => SecureBootState::Off,
             _ => SecureBootState::Undetermined,
         };
@@ -131,6 +135,9 @@ impl SecureBoot {
         let kernels = refused_kernels(catalogue, analysis);
         if !kernels.is_empty() {
             on.push(RefusedKernelsInstalled { kernels });
+        }
+        if state == SecureBootState::Unsupported {
+            on.clear();
         }
         Some(Self { state, on, off })
     }
