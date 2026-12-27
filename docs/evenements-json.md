@@ -50,12 +50,15 @@ Dans `transaction`, chaque paquet a `name`, `arch` et `version`, avec en plus :
 
 `--update-system` prépare les mises à jour DNF, attend l'accord de l'utilisateur, puis les arme : le prochain démarrage les installe. L'assistant ne redémarre pas. En Rust, `pixodrome_application::update::session::update` s'en charge, et pose la question par `Interface::agrees`.
 
+Les Flatpak sont mis à jour d'abord, sans attendre le redémarrage. Ceux de l'utilisateur le sont dans sa session, avant le mot de passe et jamais par l'assistant ; ceux du système le sont par l'assistant. Sans Flatpak, aucun événement. Un échec est seulement signalé, et la suite continue. **Un refus ou une annulation ne les défait pas** : après une phase `user-flatpaks` ou `system-flatpaks`, ne pas dire que rien n'a changé. Des Flatpak en attente n'exigent jamais à eux seuls une mise à jour.
+
 | `event` | Champs | Sens |
 |---|---|---|
 | `refused` | comme plus haut | `no-session-user`, `already-running`, `lock-unavailable`, `unsupported-machine`, `unsupported-desktop`, `transactions-not-controlled` ou `log-not-writable`. Rien ne suit |
 | `update-started` | `format` | acceptée |
-| `update-phase` | `phase` | ce qui commence : `preparing`, DNF télécharge et vérifie, sans rien installer ; `arming`, après l'accord ; `cleaning`, ce qui était préparé est supprimé. Ignorer une phase inconnue |
+| `update-phase` | `phase` | ce qui commence : `user-flatpaks`, **donnée par `update::session::update`, jamais par l'assistant**, avant `update-started` ou `refused` ; `system-flatpaks` ; `preparing`, DNF télécharge et vérifie, sans rien installer ; `arming`, après l'accord ; `cleaning`, ce qui était préparé est supprimé. Ignorer une phase inconnue |
 | `output`, `transaction` | `id` vaut `system-update` | comme pour une application, sauf les retraits : voir plus bas |
+| `flatpaks-not-updated` | `installation` (`user` ou `system`), `names` | Flatpak n'a pas pu mettre à jour ceux-ci, ou leur dépôt n'a pas répondu. Liste vide : il n'a pas dit lesquels. Au plus une fois par installation. À rappeler avant la question ou avec le bilan |
 | `update-ready` | aucun | tout est prêt, rien n'est armé. L'assistant attend la réponse |
 | `update-changed` | aucun | l'utilisateur a accepté, mais ce qui est préparé n'est plus ce qui lui a été montré. Rien n'est armé : la préparation est supprimée puis refaite, avec un nouveau `transaction`, et `update-ready` revient si tout va bien. Poser de nouveau la question |
 | `update-report` | `outcome` ; `left_behind`, présent seulement s'il vaut `true` | toujours en dernier |

@@ -192,7 +192,7 @@ impl Receiver<'_> {
     }
 
     /// The log of root has the other commands, but not those of the session.
-    fn keep_commands(&mut self, script: &str) {
+    pub(crate) fn keep_commands(&mut self, script: &str) {
         let copy = self.copy.as_mut();
         let failed = copy.is_some_and(|copy| copy.0.write_commands(script));
         self.tell_if(failed);
