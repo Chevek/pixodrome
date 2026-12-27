@@ -1,3 +1,5 @@
+# A safety net: the same checks run before, on the computer of the developer, and
+# nobody waits for these ones.
 name: Checks
 
 on:
