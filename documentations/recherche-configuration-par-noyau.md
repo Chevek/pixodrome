@@ -221,11 +221,12 @@ Ordre au démarrage : initramfs (udev, modules, sysctl), générateurs (dont zra
 |---|---|---|
 | OGC | `kernel.split_lock_mitigate=0` | Garder : seul gain documenté |
 | OGC | `vm.max_map_count=2147483642` | Garder : valeur de SteamOS, risque faible |
-| OGC | zram zstd, `max(min(ram, 8192), min(ram / 2, 16384))` | Garder, sans descendre sous Fedora ; écart assumé avec Bazzite |
+| OGC | zram zstd, `min(ram / 2, 16384)` | Garder la valeur de Bazzite (décision 1). Moins que Fedora si la machine a moins de 16 Gio de RAM |
 | OGC | kyber pour SSD et NVMe, bfq pour disques durs et microSD | Garder par fidélité à Bazzite ; gain non démontré, à dire |
 | OGC, selon le matériel | `tsc=directsync` ; `mt7921e.disable_aspm=Y` ; `bluetooth.disable_ertm=1` | Pas dans la première version : seulement après un cas constaté |
-| OGC | BBR, IPv6, inotify, mémoire verrouillable, « GPU reset » | Écarter |
-| CachyOS | sysctl de mémoire, zram, disques, plafond d'écriture, THP `defrag` | Garder les valeurs du paquet |
+| OGC | BBR et `tcp_mtu_probing`, inotify, récupération Btrfs | Garder (décision 7) |
+| OGC | IPv6 temporaire, mémoire verrouillable, « GPU reset », délai d'arrêt de 15 s | Écarter |
+| CachyOS | sysctl de mémoire, zram, disques, plafond d'écriture, THP `defrag`, son sur secteur | Garder les valeurs du paquet |
 | CachyOS | `sysrq=1`, option NVIDIA, watchdogs bloqués, `hdparm`, délais, journal, DNS, NTP, région Wi-Fi | Écarter : sécurité, ou sans rapport avec le noyau |
 | CachyOS | `ananicy-cpp`, `scx_loader` | Condition `*cachyos*`. Pour KSM, remplacer le paquet par une ligne du profil et des `MemoryKSM` : à étudier |
 | Tous | `ntsync-autoload` | Modification séparée, sans condition |
@@ -248,4 +249,5 @@ Ordre au démarrage : initramfs (udev, modules, sysctl), générateurs (dont zra
 4. `setsebool` est retiré des trois modifications CachyOS ; `ntsync-autoload` est ajouté pour tous les noyaux.
 5. Outils pour consoles portables, volants et adaptateur Xbox : dans la v1.
 
-**Encore ouvertes** : contenu exact du profil CachyOS, d'après la liste de la partie C, et étendue du profil OGC.
+6. **Profil CachyOS**, à la place du paquet, avec ses valeurs : swappiness, `page-cluster`, zram, `vfs_cache_pressure`, `dirty_*`, THP `defrag`, ordonnanceur des disques, plafond d'écriture, son sans économie d'énergie sur secteur. Tout le reste de la liste est écarté, sauf l'énergie NVIDIA, à traiter avec le pilote.
+7. **Profil OGC**, avec les valeurs de Bazzite : `split_lock_mitigate`, `vm.max_map_count`, zram, ordonnanceur des disques, BBR et `tcp_mtu_probing`, inotify, récupération Btrfs. Écartés : la règle « GPU reset » et le délai d'arrêt de 15 s.
