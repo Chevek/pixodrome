@@ -68,6 +68,7 @@ files="$PIXODROME_VM_DIRECTORY/machines/$name"
 machine start $name --hidden > /dev/null
 expect "the machine has a TPM 2.0" "$(asked '^tpm-crb') $(grep -c '^--tpm2$' "$CALLS/swtpm")" "yes 1"
 expect "the machine has an IOMMU" "$(asked '^\(amd\|intel\)-iommu')" yes
+expect "it has no serial port, on which its start may stop" "$(grep -A 1 -x -e -serial "$CALLS/qemu" | tail -n 1)" none
 identity="$(< "$files/tpm/tpm2-00.permall")"
 stop
 

@@ -84,6 +84,9 @@ END
 }
 
 # Common to the installation and to the machines.
+#
+# Once installed, no serial port: the installer leaves "console=ttyS0" in the startup
+# options, and the start of Fedora sometimes stopped there, until a key came from that port.
 hardware() {
     qemu=(qemu-system-x86_64 -name "$1" -machine "q35,smm=on,accel=kvm" -cpu host
         -global "driver=cfi.pflash01,property=secure,value=on"
@@ -197,7 +200,7 @@ update() {
     cp "$firmware/$keys" "$files/keys.qcow2"
     hardware "update-$version-$desktop" "$files/keys.qcow2" "$base" 4G
     echo "Updating Fedora $version $desktop"
-    timeout 3600 "${qemu[@]}" -display none -monitor none \
+    timeout 3600 "${qemu[@]}" -display none -monitor none -serial none \
         -nic "user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:$port-:22" > "$files/log" 2>&1 < /dev/null &
     process=$!
     for _ in {1..60}; do
@@ -263,7 +266,7 @@ start() {
     fi
     rm -f "$files/monitor"
     setsid "${qemu[@]}" "${display[@]}" -device virtio-vga,xres=1280,yres=800 \
-        -device qemu-xhci -device usb-tablet \
+        -serial none -device qemu-xhci -device usb-tablet \
         -nic "user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:$port-:22" \
         -monitor "unix:$files/monitor,server=on,wait=off" > "$files/log" 2>&1 < /dev/null &
     sleep 2
