@@ -124,110 +124,38 @@ Notre approche est la plus simple pour AMD : ni clé à enrôler, ni dépôt tie
 
 ## Protocole d'essai sur la machine AMD
 
-PC 100 % AMD, sur une installation fraîche de Fedora 45 GNOME, avec le noyau de Fedora. **À faire par le mainteneur : rien n'est lancé par un agent.** Changer une seule chose à la fois. Le détail du PC et ses relevés ne sont jamais publiés.
+**Les étapes à suivre sont dans [`essai-eac-pas-a-pas.md`](essai-eac-pas-a-pas.md).** Ici, seulement ce qui sert à interpréter l'essai. À faire par le mainteneur : rien n'est lancé par un agent. Le détail du PC et ses relevés ne sont jamais publiés.
 
-Ce qui modifie le système est marqué **[modifie]**. Écrit le 27/12/2026 ; la fonction de relevé et le filtre du plan ont été essayés ce jour-là en lecture seule, `apply` avec ce filtre non.
-
-### Ce qu'il faut savoir avant
-
-**BitLocker**, si Windows est sur ce PC, même sur un autre disque :
-
-- Il peut être actif sans avoir été demandé, même sur Windows Famille, si un compte Microsoft a servi à la configuration ([Microsoft](https://support.microsoft.com/en-us/windows/device-encryption-in-windows-cf7e2b6f-3e70-4882-9532-18633605b7df)). Le vérifier, en administrateur : `manage-bde -status`.
-- Récupérer la clé sur [aka.ms/myrecoverykey](https://aka.ms/myrecoverykey) et la garder hors du PC. Microsoft ne peut pas la recréer.
-- Le suspendre avant de toucher au BIOS ou d'installer Fedora : `manage-bde -protectors -disable C: -rc 0`. Les données restent chiffrées, mais ne sont plus protégées pendant ce temps. À la fin, depuis Windows : `manage-bde -protectors -enable C:` ([syntaxe](https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/manage-bde-protectors)).
-- L'installateur de Fedora ne sait pas réduire une partition BitLocker ([Fedora](https://pagure.io/fedora-workstation/issue/278)) : le faire depuis Windows.
-- Lancer Windows par le menu du BIOS : depuis GRUB, il peut demander la clé ([Red Hat](https://bugzilla.redhat.com/show_bug.cgi?id=2049849)).
-
-**LUKS** :
-
-- La phrase de passe ne dépend ni de Secure Boot ni du TPM. Un déverrouillage lié au TPM échoue si la PCR 7 change, donc avec Secure Boot ou ses clés ([systemd](https://www.freedesktop.org/software/systemd/man/latest/systemd-cryptenroll.html)). L'entrée EAC change aussi les mesures de GRUB (PCR 8 et 9). Ne pas l'activer avant la fin de l'essai.
-- Taper la phrase avec succès dès le premier redémarrage, surtout avec des caractères sensibles à la disposition du clavier.
-- L'entrée EAC garde les options de déverrouillage : vérifié dans une fausse racine seulement. **Non essayé sur un disque chiffré.** Pour isoler les problèmes, installer sans LUKS s'il n'y a rien de sensible.
-- Avec LUKS, une fois Fedora installé : `cryptsetup luksHeaderBackup` vers un support **externe et chiffré** (root).
-
-**Le reste** :
-
-- **Ne pas vider le TPM** (« Clear TPM ») : cela détruit ses clés.
-- **Clés d'usine** : vérifier qu'elles contiennent les CA UEFI Microsoft et la CA Option ROM, pour que le shim de Fedora et la carte graphique soient acceptés.
-- **Autres systèmes** : un système qui lance GRUB directement, ou un ancien shim, peut être refusé avec Secure Boot [supposé].
-- **Lockdown** bloque l'accès direct à la mémoire et aux MSR, et l'hibernation : noter les outils matériels qui cessent de marcher.
-
-### 0. Préparer
-
-1. Sauvegarder les données sur un autre disque et vérifier la copie. Préparer une clé USB Fedora 45.
-2. Si Windows reste : clé BitLocker récupérée et BitLocker suspendu.
-3. **[modifie]** Dans le BIOS, chemins **à confirmer à l'écran** avec la notice de la carte mère. Photographier les réglages, puis :
-   - restaurer les clés d'usine de Secure Boot, **puis** activer Secure Boot ;
-   - TPM du processeur (fTPM) actif ;
-   - IOMMU sur **Enabled** plutôt qu'Auto ;
-   - CSM inactif. SVM n'est pas exigé par Epic.
-
-**Écran noir** : brancher l'écran à la carte mère si le processeur a un GPU intégré, puis désactiver Secure Boot. En dernier recours, vider le CMOS, ce qui remet aussi les autres réglages du BIOS.
-
-### 1. Installer Fedora et Pixodrome
-
-1. **[modifie]** Installer Fedora 45, le mettre à jour et redémarrer.
-2. Coller cette fonction dans le terminal, et de nouveau après chaque redémarrage. Elle ne fait que lire, sans root, et garde le relevé dans `~/essai-eac` :
-
-```bash
-releve() { mkdir -p ~/essai-eac; { date; uname -r; cat /proc/cmdline; mokutil --sb-state; mokutil --list-enrolled | grep Subject:; head /sys/kernel/security/{lockdown,lsm} /proc/sys/kernel/{tainted,kexec_load_disabled} /sys/class/tpm/tpm0/pcr-sha256/{4,7,8,9,14}; ls /sys/class/iommu; pixodrome-cli eac; } > ~/essai-eac/"$1".txt 2>&1; tail -n 70 ~/essai-eac/"$1".txt; }
-```
-
-3. **[modifie]** Installer la [version d'essai](https://github.com/Chevek/pixodrome/releases/tag/v0.1.0-test.1), puis lancer `releve 1-avant` :
-
-```bash
-sudo dnf install https://github.com/Chevek/pixodrome/releases/download/v0.1.0-test.1/pixodrome-0.1.0-0.20261227162810.x86_64.rpm
-```
-
-Attendu : « SecureBoot enabled », `[integrity]` sans argument, et des conditions manquantes, car l'entrée EAC n'existe pas encore.
-
-### 2. Ajouter l'entrée EAC
-
-1. **[modifie]** Appliquer seulement cette entrée. Le dépôt Terra vient avec elle, car le plan ne permet pas de le refuser. À la question sur Secure Boot, répondre Entrée :
-
-```bash
-R=$(pixodrome-cli plan --json | python3 -c 'import json,sys; print(*("--refuse "+m["id"] for m in json.load(sys.stdin)["retained"] if m["mode"]!="essential" and m["id"]!="eac-boot-entry"))')
-pixodrome-cli apply --add eac-boot-entry $R
-```
-
-2. Avant de confirmer, vérifier que seuls `terra` et `eac-boot-entry` sont retenus. Sinon, s'arrêter.
-3. Redémarrer sur **l'entrée habituelle** et lancer `releve 2-habituelle`. Attendu : tout marche comme avant.
-
-### 3. Démarrer l'entrée EAC
-
-1. Redémarrer et choisir « Fedora (Easy Anti-Cheat) », en bas du menu. Si le menu n'apparaît pas, appuyer sur Échap au démarrage.
-2. Lancer `releve 3-eac`. Attendu : toutes les conditions connues sont réunies. Sinon, suivre la correction affichée avant de lancer le jeu.
-3. Vérifier écran, son, réseau, Bluetooth, veille et outils matériels. En cas d'échec, redémarrer sur l'entrée habituelle.
-
-### 4. Le jeu
-
-Lanceur AppImage d'Epic, **jamais en root**. Accepter le service d'EAC. À chaque essai, une vraie partie entière, pas seulement le salon. Lancer `releve` avant, par exemple `releve 4-A`.
+### Ce que chaque essai tranche
 
 | Essai | Démarrage | Question |
 |---|---|---|
-| A | Entrée EAC | Le jeu marche-t-il ? |
+| A | Entrée EAC | Le jeu marche-t-il ? Sinon, C et D n'apprennent rien |
 | B | Entrée habituelle | Texte exact du refus |
 | C | Entrée EAC sans `intel_iommu=on` | **Exigé sur AMD ?** S'il est refusé, essayer aussi `amd_iommu=on` à la place |
 | D | Entrée EAC sans `module.sig_enforce=1` | Peut-on le retirer du crochet ? |
 | E | Entrée EAC, après une mise à jour du noyau | L'entrée suit-elle ? |
 
-- **Si A échoue, s'arrêter là** et noter le message : C et D n'apprendraient rien.
-- **C et D** : dans le menu, sélectionner l'entrée EAC, appuyer sur `e`, effacer seulement ce texte, puis `Ctrl+X`. Cela ne vaut que pour un démarrage. Le clavier y est sans doute en QWERTY. Le contrôle EAC signale un manque pour C, pas pour D.
-- **E** : **[modifie]** `sudo dnf upgrade` quand un nouveau noyau sort, puis redémarrer sur l'entrée EAC. `uname -r` doit donner la nouvelle version.
+Le contrôle EAC signale un manque pour C, pas pour D.
 
-Noter date, versions du jeu, du lanceur et du noyau, et message exact. Journal du lanceur : `~/.local/share/com.epicgames.eglv2/logs/`. **Ne pas publier les relevés, `coredumpctl info` ni la ligne de commande du jeu** : les deux derniers contiennent des jetons de connexion [rapporté].
+### En cas de problème
 
-### 5. Terminer
-
-1. L'entrée habituelle n'a pas changé : démarrer dessus suffit pour revenir au fonctionnement d'avant. Secure Boot et les clés d'usine peuvent rester.
-2. **[modifie]** Pour retirer l'entrée EAC, sans utiliser `grubby --remove-kernel` :
+Relevé détaillé, sans root, à comparer entre deux démarrages (essayé le 27/12/2026) :
 
 ```bash
-sudo rm /etc/kernel/install.d/97-pixodrome-eac.install /boot/loader/entries/Fedora-pixodrome-eac.conf /var/lib/pixodrome/eac-boot-entry
+releve() { mkdir -p ~/essai-eac; { date; uname -r; cat /proc/cmdline; mokutil --sb-state; mokutil --list-enrolled | grep Subject:; head /sys/kernel/security/{lockdown,lsm} /proc/sys/kernel/{tainted,kexec_load_disabled} /sys/class/tpm/tpm0/pcr-sha256/{4,7,8,9,14}; ls /sys/class/iommu; pixodrome-cli eac; } > ~/essai-eac/"$1".txt 2>&1; }
+releve nom-du-releve
 ```
 
-3. Démarrer Windows par le menu du BIOS, puis réactiver BitLocker.
-4. Désinstaller le jeu et le service d'EAC s'ils ne servent plus, puis refaire le relevé et le comparer à `1-avant`.
+Journal du lanceur : `~/.local/share/com.epicgames.eglv2/logs/`. **Ne pas publier `coredumpctl info` ni la ligne de commande du jeu** : elles contiennent des jetons de connexion [rapporté].
+
+### Chiffrement et Secure Boot
+
+- **BitLocker** peut être actif d'office, même sur Windows Famille, avec un compte Microsoft ([Microsoft](https://support.microsoft.com/en-us/windows/device-encryption-in-windows-cf7e2b6f-3e70-4882-9532-18633605b7df)). `-rc 0` le suspend sans limite de redémarrages : les données restent chiffrées, mais la clé est lisible sur le disque ([syntaxe](https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/manage-bde-protectors)). Anaconda ne réduit pas ses partitions ([Fedora](https://pagure.io/fedora-workstation/issue/278)). Depuis GRUB, Windows peut demander la clé ([Red Hat](https://bugzilla.redhat.com/show_bug.cgi?id=2049849)).
+- **LUKS** : la phrase de passe ne dépend ni de Secure Boot ni du TPM. Un déverrouillage lié au TPM échoue si la PCR 7 change, donc avec Secure Boot ou ses clés ([systemd](https://www.freedesktop.org/software/systemd/man/latest/systemd-cryptenroll.html)). L'entrée EAC change aussi les PCR 8 et 9. Avec un disque chiffré, garder une copie de l'en-tête (`cryptsetup luksHeaderBackup`) sur un support **externe et chiffré**.
+- L'entrée EAC garde les options de déverrouillage : vérifié dans une fausse racine seulement.
+- **Clés d'usine** : elles doivent contenir les CA UEFI Microsoft et la CA Option ROM, pour que le shim de Fedora et la carte graphique soient acceptés.
+- Un autre système qui lance GRUB directement, ou un ancien shim, peut être refusé avec Secure Boot [supposé].
 
 ## Écarts avec `secure-boot-eac.md`
 
