@@ -103,6 +103,21 @@ Constaté dans ces conteneurs :
 - `dnf versionlock delete` (DNF 5.4.10) n'accepte que des noms exacts. Avec un motif comme `'nvidia-*'` ou un nom complet avec version, il ne supprime rien, ne dit rien et réussit.
 - `akmods` ne compile de lui-même que pour le noyau en cours et celui par défaut (lu dans son code). Avec un noyau en cours sans `kernel-devel`, et sans noyau par défaut connu, il n'a rien compilé. Ce peut être le cas d'un noyau resté verrouillé longtemps : les commandes demandent alors le module du plus récent, qui devient celui par défaut.
 
+### D'une série NVIDIA à l'autre
+
+Vérifié le 27 décembre 2026 en conteneur, sur Fedora 44 et 45 (cas `series_*`) : la fausse carte change, puis les commandes du catalogue essaient de remplacer le pilote. Sans Secure Boot. **Non vérifié sur une vraie carte.**
+
+| Pilote en place | Vers | Résultat |
+|---|---|---|
+| Terra, série 580 | signé, série actuelle | Remplacé |
+| Terra, série 580 | Terra, série actuelle | Échec : mêmes fichiers dans les deux pilotes, sans conflit déclaré |
+| signé, série 580 | signé ou Terra, série actuelle | Échec : le contrôle des transactions bloque des retraits absents de `removes`, dont `libnvidia-ml` |
+| Terra, série actuelle | Terra, série 580 | Échec : mêmes fichiers |
+| signé ou Terra, série actuelle | signé, série 580 | Échec : DNF ne trouve pas de solution, car `nvidia-driver-common` rend obsolètes des paquets de l'image |
+| signé, série actuelle | Terra, série 580 | Échec : retraits absents de `removes`, dont `nvidia-driver-common` |
+
+Chaque échec laisse l'ancien pilote en place, sans rien retirer. Le champ `replaces` du catalogue suit ce tableau. **Défaut connu, non corrigé** : après un changement de carte vers l'autre série, le plan retient quand même un pilote dont les commandes échouent, sauf dans le premier cas.
+
 ### Retirer un paquet sans en emporter d'autre
 
 Constaté le même jour, dans les mêmes conteneurs (DNF 5.4.10) :

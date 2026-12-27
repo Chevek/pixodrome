@@ -1368,8 +1368,22 @@ fn gives_the_usages_and_what_to_add_in_setup_mode() {
             "id": "eac-boot-entry",
             "after": "akmods-key-removal",
             "add": [protected],
+            "setup_mode": true,
         });
         assert_eq!(plan["warnings"], json!([later, factory_keys]));
+
+        // The same with Secure Boot on, where this driver replaces the one of Terra.
+        let check = format!(
+            "rpm -q akmod-{} {performance}",
+            performance.replace("-driver", "")
+        );
+        let nvidia = nvidia.secure_boot(true, Some(&list)).command(&check, 0, "");
+        let plan = plan_json(&["--add", protected], &nvidia).1;
+        let mut later = later;
+        later["setup_mode"] = json!(false);
+        let replaced =
+            json!({ "code": "applied-replaced", "applied": performance, "by": protected });
+        assert_eq!(plan["warnings"], json!([later, replaced]));
     }
 }
 
