@@ -23,6 +23,7 @@ Application qui prépare Fedora pour le jeu, le multimédia et la création de c
 - Paquets, dépôts, pilotes, codecs : `documentations/fedora.md`
 - Noyau, signature, Secure Boot, anti-triche : `documentations/secure-boot-eac.md`
 - Interface ou programme qui lit le plan en JSON : `docs/plan-json.md`
+- Contrôle EAC (`pixodrome-cli eac`), en texte ou en JSON : `docs/eac-json.md`
 - Assistant root, application, événements en JSON : `docs/evenements-json.md`
 - Détections, vérifications (`check`), ce qui reste à essayer : `documentations/essai-moteur.md`
 - Avant d'écrire, de changer ou de relire un écran ou un texte de l'interface GNOME, ses règles : `documentations/interface-gnome.md`
