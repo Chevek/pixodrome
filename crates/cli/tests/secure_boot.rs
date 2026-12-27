@@ -882,7 +882,7 @@ fn plan_with_yes(machine: FakeMachine) -> String {
 }
 
 fn until_the_updates(output: &str) -> &str {
-    let updates = "\nLooking for system updates...";
+    let updates = "\nLooking for system updates.";
     output.split_once(updates).unwrap().0
 }
 

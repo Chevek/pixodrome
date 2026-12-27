@@ -212,7 +212,14 @@ impl FakeMachine {
             stdout: String::new(),
             stderr: stderr.into(),
         };
-        self.commands().insert(script.into(), Ok(output));
+        self.commands().insert(script.trim().into(), Ok(output));
+    }
+
+    /// What this known command prints, whatever its exit code.
+    pub fn print_also(&self, script: &str, stdout: &str) {
+        let mut commands = self.commands();
+        let output = commands.get_mut(script.trim()).unwrap().as_mut().unwrap();
+        output.stdout = stdout.into();
     }
 
     /// A command that succeeds and prints this.
@@ -228,11 +235,11 @@ impl FakeMachine {
             stdout: stdout.into(),
             stderr: String::new(),
         };
-        self.commands().insert(script.into(), Ok(output));
+        self.commands().insert(script.trim().into(), Ok(output));
     }
 
     pub fn failing_command(self, script: &str, error: io::ErrorKind) -> Self {
-        self.commands().insert(script.into(), Err(error));
+        self.commands().insert(script.trim().into(), Err(error));
         self
     }
 

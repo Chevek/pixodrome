@@ -60,5 +60,8 @@ pub use saved_choices::{Awaited, SavedChoices};
 pub use secret::Secret;
 pub use stop::{Stop, StopRequest};
 pub use update::{UpdateOutcome, UpdatePhase, UpdateReport};
-pub use updates::{CHECK_UPDATES, SystemUpdates, system_updates};
+pub use updates::{
+    CHANGED_SINCE_START, CHECK_UPDATES, SystemUpdates, UnknownUpdates, UpdateSearch,
+    changed_since_start, system_updates,
+};
 pub use user::User;

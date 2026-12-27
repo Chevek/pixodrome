@@ -150,8 +150,9 @@ try_version() {
     podman cp "$rpm" "$container:/root/pixodrome.rpm"
     podman cp "$work/lib.sh" "$container:/root/lib.sh"
     podman cp "$work/terminal.py" "$container:/root/terminal.py"
-    # The unit of polkit has a sandbox that a rootless container cannot set up.
-    inside 'dnf install -y /root/pixodrome.rpm systemd dbus-broker python3 procps-ng util-linux
+    # The unit of polkit has a sandbox that a rootless container cannot set up. Nothing is
+    # applied before the updates of the system.
+    inside 'dnf upgrade -y --refresh; dnf install -y /root/pixodrome.rpm systemd dbus-broker python3 procps-ng util-linux
         useradd -G wheel alice; echo alice:the-password | chpasswd
         cat > /etc/systemd/system/polkit.service <<END
 [Service]

@@ -100,7 +100,8 @@ print("format = 1\n\n" + "".join(re.split(r"(?m)^# ──", e)[0] for e in wante
     podman cp "$rpm" "$container:/root/pixodrome.rpm"
     # The first ones ask for more than this container can give. The others would
     # take inotify instances, whose number is limited for all the containers of a user.
-    inside "dnf install -y --setopt=install_weak_deps=False /root/pixodrome.rpm systemd systemd-pam dbus-daemon \
+    # Nothing is applied before the updates of the system.
+    inside "dnf upgrade -y --refresh; dnf install -y --setopt=install_weak_deps=False /root/pixodrome.rpm systemd systemd-pam dbus-daemon \
             diffutils gnome-shell gnome-shell-extension-user-theme
         for unit in polkit gdm systemd-oomd upower udisks2 accounts-daemon systemd-homed rtkit-daemon; do
             ln -s /dev/null /etc/systemd/system/\$unit.service

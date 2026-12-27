@@ -23,14 +23,16 @@ inside() { podman exec "$container" bash -euo pipefail -c "source /root/lib.sh; 
 prepare() { inside "$1" || fail "cannot prepare: $1"; }
 expect() { if inside "$2"; then ok "$1"; else fail "not true: $1"; fi; }
 
-# Runs apply in the session of alice with these answers, and expects this exit code.
+# Runs apply in the session of alice with these answers, then these options, and expects this
+# exit code.
 apply() {
     local expected="$1" code=0
     podman exec --interactive --user alice --env XDG_CURRENT_DESKTOP=GNOME "$container" \
-        pixodrome-cli apply > "$work/output" 2>&1 <<< "$2" || code=$?
+        pixodrome-cli apply "${@:3}" > "$work/output" 2>&1 <<< "$2" || code=$?
     cat "$work/output" >> "$work/log"
     [[ $code == "$expected" ]] || fail "apply ends with $code instead of $expected"
 }
+not_shown() { ! grep -qF -- "$1" "$work/output" || fail "shown: $1"; }
 shown() { grep -qF -- "$1" "$work/output" || fail "not shown: $1"; }
 
 library() {
@@ -169,16 +171,40 @@ restart() {
     podman start "$container" >> "$work/log" 2>&1 || fail "the container does not start again"
 }
 
+# The start installs what is armed, then asks for another one, whatever happened.
+# A container has the identifier of the start of its host, which does not change.
+restart_twice() {
+    prepare 'sed -i "s/\"boot_id\":\"[^\"]*\"/\"boot_id\":\"an-earlier-start\"/" /var/lib/pixodrome/update.json
+        grep an-earlier-start /var/lib/pixodrome/update.json
+        [[ $(stat --format=%a /var/lib/pixodrome/update.json) == 644 ]]'
+    restart
+    for _ in {1..60}; do
+        [[ $(podman inspect --format '{{.State.Running}}' "$container") == true ]] || break
+        sleep 1
+    done
+    [[ $(podman inspect --format '{{.State.Running}}' "$container") == false ]] || fail "the update does not restart the computer"
+    podman start "$container" >> "$work/log" 2>&1
+}
+
 try() {
     local bytes
     prepare "dnf install -y --setopt=install_weak_deps=False systemd systemd-pam dbus-daemon polkit util-linux procps-ng \
             python3 rpm-build createrepo_c libdnf5-plugin-actions flatpak ostree fwupd fwupd-tests
         ln -s /dev/null /etc/systemd/system/polkit.service
-        useradd alice
+        useradd --groups systemd-journal alice
         mkdir -p /usr/libexec/pixodrome /usr/share/pixodrome /srv/repo /srv/repos /etc/dnf/libdnf5.conf.d
         install -d -m 700 /var/log/pixodrome
-        make app 1; make old-name 1; dnf install -y /srv/repo/*/*.rpm; make app 2
-        printf '%s\n' '[local]' 'name=local' 'baseurl=file:///srv/repo' 'gpgcheck=0' > /srv/repos/local.repo
+        make app 1; make old-name 1; make stuck 1; dnf install -y /srv/repo/*/*.rpm
+        make app 2 %pre '[ ! -e /fails ]'
+        # Announced without end, as DNF cannot install it.
+        make stuck 2 'Requires: absent'
+        mkdir /srv/updates; createrepo_c --quiet /srv/updates
+        for repo in fedora:repo updates:updates; do
+            printf '%s\n' \"[\${repo%:*}]\" 'name=Test' \"baseurl=file:///srv/\${repo#*:}\" 'gpgcheck=0'
+        done > /srv/repos/fedora.repo
+        # Its own file asks DNF to fail without it.
+        printf '%s\n' '[third]' 'name=Third' 'baseurl=file:///srv/third' 'gpgcheck=0' \
+            'skip_if_unavailable=0' > /root/third.repo
         printf '[main]\nreposdir=/srv/repos\n' > /etc/dnf/libdnf5.conf.d/90-tests.conf"
     podman cp "$programs/pixodrome-cli" "$container:/usr/bin/"
     podman cp "$programs/pixodrome-helper" "$container:/usr/libexec/pixodrome/"
@@ -200,6 +226,18 @@ END
         rpm -q dnf5 systemd; touch /ready; for _ in {1..600}; do [[ $(< /proc/1/comm) != systemd ]] || exit 0; sleep 0.1; done
         exit 1'
     prepare log_into_gnome
+
+    # Whether updates wait, before any password.
+    prepare "cp /root/third.repo /srv/repos/; mv /srv/updates /srv/away"
+    apply 7 n
+    shown "do not answer: updates."
+    apply 10 "" --yes
+    prepare "mv /srv/away /srv/updates"
+    apply 10 "" --yes
+    shown "system updates are waiting, and must be installed first."
+    shown "may not be up to date: third."
+    expect "neither unknown updates nor --yes start the helper" "[[ -z \$(ls /var/log/pixodrome) && ! -e /change ]]"
+    prepare "rm /srv/repos/third.repo"
 
     # The new kernel would take more than what is left on /boot, a small disk of its own.
     prepare 'kernel="Provides: installonlypkg(kernel)"
@@ -286,26 +324,44 @@ END
         [[ $(readlink /system-update) == /var/lib/PackageKit/prepared-update && -z $(ls $offline) ]]
         rm /system-update; [[ ! -e /var/tmp/restarts ]]'
 
+    # A change that DNF did not make itself: only the start can tell, and refuses the update.
+    apply 7 $'y\ny\nn'
+    shown "Restarting."
+    prepare "rpm -e other; rm /var/tmp/restarts"
+    restart_twice
+    expect "a package removed after the preparation prevents the updates" "log_into_gnome; rpm -q app-1; ls -l / \$offline"
+    apply 10 "" --yes
+    shown " were not installed by the restart: "
+
+    # A failure in the middle of the start.
+    prepare "touch /fails; cp /root/third.repo /srv/repos/"
+    apply 7 $'y\ny\nn'
+    shown "Restarting."
+    restart_twice
+    expect "a failure of the start leaves the old version" "log_into_gnome; rpm -q app-1; rm /fails /var/tmp/restarts
+        [[ ! -L /system-update && \$(state) == 'status = \"transaction-incomplete\"' ]]"
+    apply 10 "" --yes
+    shown " failed during the restart."
+    shown "Transaction failed"
+
     # Accepted, and the choices kept.
     apply 7 $'y\ny\ny'
+    shown "Removing what was prepared"
     shown "Saved for 30 days."
     shown "Restarting."
     expect "the update is armed, and the restart asked for" '
         [[ $(readlink /system-update) == "$offline" && $(state) == "status = \"ready\"" ]]
         [[ $(< /var/tmp/restarts) == reboot ]]; rpm -q app-1; ls -l /var/log/pixodrome'
-    restart
-    for _ in {1..60}; do
-        [[ $(podman inspect --format '{{.State.Running}}' "$container") == true ]] || break
-        sleep 1
-    done
-    [[ $(podman inspect --format '{{.State.Running}}' "$container") == false ]] || fail "the update does not restart the computer"
-    podman start "$container" >> "$work/log" 2>&1
+    restart_twice
     expect "the start installs it with the replacement, then restarts" '
         rpm -q app-2 new-name; refute rpm -q old-name; nothing_waits; dnf history list | tee /dev/stderr | grep -F "dnf upgrade --offline"
         log_into_gnome'
     apply 0 y
-    ! grep -qF "system updates are waiting" "$work/output" || fail "updates still wait"
-    expect "then the application follows" "test -e /change"
+    shown " are installed."
+    # Neither the one that cannot be installed, nor the repository that is down.
+    not_shown "updates are waiting"
+    not_shown "came out since"
+    expect "then the application follows, even if a package stays announced" "test -e /change"
 }
 
 # ───────────────────────────────── The runs ──────────────────────────────────
@@ -344,7 +400,9 @@ try_version() {
     fi
     # systemd takes over once everything is installed. Outside of a container, root may
     # always read the environment of a process of alice.
-    podman run --detach --systemd=always --tmpfs /boot:size=20M --cap-add=SYS_PTRACE --name "$container" "$image:$version" \
+    # Podman would empty the journal at each start.
+    mkdir "$work/journal"
+    podman run --detach --volume "$work/journal:/var/log/journal:Z" --systemd=always --tmpfs /boot:size=20M --cap-add=SYS_PTRACE --name "$container" "$image:$version" \
         bash -c 'until [[ -e /ready ]]; do sleep 0.1; done; exec /sbin/init' > "$work/log" 2>&1 ||
         fail "the container cannot start"
     podman cp "$work/lib.sh" "$container:/root/lib.sh"

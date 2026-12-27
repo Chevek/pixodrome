@@ -3,11 +3,15 @@
 
 mod harness;
 
+use std::io::ErrorKind;
+
 use harness::fake_computer::fake_machine::FakeMachine;
 use harness::fake_computer::restarts::DesktopAnswer;
-use harness::fake_computer::{Control, Execution, FakeComputer};
+use harness::fake_computer::{Control, Execution, FakeComputer, Start};
 use harness::run_apply;
+use pixodrome_application::CHECK_UPDATES;
 use pixodrome_application::session::Restart;
+use pixodrome_application::update::{ARM, CLEAN, PREPARE};
 use pixodrome_cli::Exit;
 use pixodrome_engine::INSTALLED_CATALOGUE;
 
@@ -84,6 +88,7 @@ fn installs_the_updates_during_the_restart_then_applies() {
         !output.contains(FIRST) && output.contains(APPLY),
         "{output}"
     );
+    assert!(output.contains(" are installed.\n"), "{output}");
     assert_eq!(exit, Exit::Success);
 }
 
@@ -95,24 +100,201 @@ fn assert_nothing_waits(computer: &FakeComputer) {
 }
 
 #[test]
-fn refusing_the_updates_leaves_the_usual_question() {
-    for answers in ["n\ny\n", "\ny\n"] {
+fn nothing_is_applied_without_the_updates() {
+    for answers in ["n\ny\n", "\ny\n", ""] {
         let computer = computer(updates());
         let (exit, output, _) = apply(&computer, &[], answers);
-        assert!(output.contains(APPLY), "{output}");
-        assert_eq!(exit, Exit::Success);
-        assert_eq!(computer.executed(), ["install fonts"]);
+        let (_, after) = output.split_once(FIRST).unwrap();
+        assert!(after.starts_with("\nNothing was changed."), "{after}");
+        assert_eq!(exit, Exit::NothingApplied);
+        assert_eq!(computer.executed(), [""; 0]);
     }
 }
 
 #[test]
-fn yes_does_not_accept_the_updates() {
-    let computer = computer(updates());
-    let (exit, output, _) = apply(&computer, &["--yes"], "");
+fn yes_stops_before_the_updates_with_its_own_exit_code() {
+    // The password would never be asked for.
+    let computer = computer(updates()).not_authorised(127);
+    let (exit, output, errors) = apply(&computer, &["--yes"], "y\ny\n");
     assert!(output.contains("system updates are waiting"), "{output}");
+    assert!(output.contains("install them with Software."), "{output}");
     assert!(!output.contains(FIRST));
+    assert_eq!((exit, exit as u8), (Exit::UpdatesFirst, 10));
+    assert_eq!((errors.as_str(), computer.executed()), ("", vec![]));
+}
+
+#[test]
+fn nothing_is_required_without_anything_to_apply() {
+    let computer = computer(updates());
+    computer.machine.change_command("check fonts", 0, "");
+    for options in [&[][..], &["--yes"]] {
+        let (exit, output, _) = apply(&computer, options, "");
+        assert!(output.contains("Nothing to apply."), "{output}");
+        assert!(!output.contains("system updates"), "{output}");
+        assert_eq!(exit, Exit::Success);
+    }
+}
+
+#[test]
+fn an_unknown_state_blocks_and_can_be_tried_again() {
+    let without_network = || {
+        let ids = ["fedora", "fedora-cisco-openh264", "updates"];
+        computer(updates()).with_unreachable_repositories(&ids, 0)
+    };
+    let cause = "could not find out whether system updates are waiting: these repositories of \
+                 Fedora do not answer: fedora, updates.\n";
+    let computer = without_network();
+    let (exit, output, _) = apply(&computer, &[], "y\ny\nn\ny\n");
+    assert_eq!(output.matches(cause).count(), 3, "{output}");
+    assert_eq!(output.matches("\nTry again? [y/N] ").count(), 3);
+    assert!(
+        !output.contains(APPLY) && !output.contains(FIRST),
+        "{output}"
+    );
+    assert_eq!(exit, Exit::NothingApplied);
+
+    let (exit, output, _) = apply(&without_network(), &["--yes"], "y\n");
+    assert!(
+        output.contains(cause) && !output.contains("Try again?"),
+        "{output}"
+    );
+    assert_eq!(exit, Exit::UpdatesFirst);
+
+    // DNF itself fails, or never ends.
+    let failing = self::computer(updates());
+    let error = "Loading.\nCannot parse the configuration.\n";
+    failing.machine.change_command(CHECK_UPDATES, 1, error);
+    let mut endless = self::computer(updates());
+    let machine = std::mem::take(&mut endless.machine);
+    endless.machine = machine.failing_command(CHECK_UPDATES, ErrorKind::TimedOut);
+    for (computer, cause) in [
+        (
+            failing,
+            "waiting: DNF failed (Cannot parse the configuration).\n",
+        ),
+        (endless, "waiting: DNF did not answer in time.\n"),
+    ] {
+        let (exit, output, _) = apply(&computer, &[], "");
+        assert!(output.contains(cause), "{output}");
+        assert_eq!(exit, Exit::NothingApplied);
+    }
+}
+
+#[test]
+fn another_repository_that_does_not_answer_is_only_named() {
+    let named = "these repositories do not answer, so what comes from them may not be up to date: \
+                 copr:someone:games, fedora-cisco-openh264.";
+    let ids = ["copr:someone:games", "fedora-cisco-openh264"];
+    let up_to_date = computer(updates()).with_unreachable_repositories(&ids, 0);
+    let (exit, output, _) = apply(&up_to_date, &[], "y\n");
+    assert!(output.contains(named), "{output}");
     assert_eq!(exit, Exit::Success);
-    assert_eq!(computer.executed(), ["install fonts"]);
+
+    let waiting = computer(updates()).with_unreachable_repositories(&ids, 100);
+    let (_, output, _) = apply(&waiting, &[], "n\n");
+    assert!(output.contains(named) && output.contains(FIRST), "{output}");
+}
+
+#[test]
+fn a_successful_update_is_enough_for_a_day() {
+    let later = |hours| {
+        let computer = computer(updates()).installing_the_updates_hours_ago(hours);
+        apply(&computer, &[], "y\ny\ny\n");
+        assert!(computer.has_installed_the_updates());
+        computer.publish_updates(updates());
+        computer
+    };
+    for (options, answers) in [(&[][..], "y\n"), (&["--yes"], "")] {
+        let (exit, output, _) = apply(&later(23), options, answers);
+        assert!(output.contains("are installed.\n"), "{output}");
+        assert!(
+            output.contains("other system updates came out since"),
+            "{output}"
+        );
+        assert!(!output.contains(FIRST), "{output}");
+        assert_eq!(exit, Exit::Success);
+    }
+    let without_network = later(23).with_unreachable_repositories(&["fedora"], 0);
+    let (exit, output, _) = apply(&without_network, &[], "y\n");
+    assert!(output.contains("could not find out"), "{output}");
+    assert_eq!(exit, Exit::Success);
+
+    let (exit, output, _) = apply(&later(25), &[], "n\ny\n");
+    assert!(!output.contains("are installed."), "{output}");
+    assert!(output.contains(FIRST), "{output}");
+    assert_eq!(exit, Exit::NothingApplied);
+}
+
+#[test]
+fn a_failure_during_the_restart_is_told_and_can_be_tried_again() {
+    for start in [Start::Fails, Start::IsCut] {
+        let computer = computer(updates()).when_the_update_starts(start);
+        apply(&computer, &[], "y\ny\ny\n");
+        assert!(!computer.has_installed_the_updates());
+
+        let (exit, output, _) = apply(&computer, &["--yes"], "");
+        assert!(output.contains(" failed during the restart."), "{output}");
+        assert!(
+            output.contains("   | Transaction failed: Rpm transaction failed.\n"),
+            "{output}"
+        );
+        assert_eq!(exit, Exit::UpdatesFirst);
+
+        // What is left is removed first.
+        let before = computer.executed().len();
+        let (_, output, _) = apply(&computer, &[], "y\ny\ny\n");
+        assert!(output.contains(" failed during the restart."), "{output}");
+        let again: Vec<_> = computer.executed().split_off(before);
+        assert_eq!(again, [CLEAN.trim(), PREPARE.trim(), ARM]);
+        assert!(computer.has_installed_the_updates());
+        let (exit, output, _) = apply(&computer, &[], "y\n");
+        assert!(!output.contains("failed"), "{output}");
+        assert_eq!(exit, Exit::Success);
+    }
+}
+
+#[test]
+fn updates_that_the_restart_did_not_run_are_never_a_success() {
+    let computer = computer(updates()).when_the_update_starts(Start::RunsNothing);
+    apply(&computer, &[], "y\ny\ny\n");
+    let (exit, output, _) = apply(&computer, &[], "n\n");
+    assert!(
+        output.contains(" were not installed by the restart: "),
+        "{output}"
+    );
+    assert!(output.contains(FIRST), "{output}");
+    assert_eq!(exit, Exit::NothingApplied);
+}
+
+#[test]
+fn an_updated_system_that_has_not_restarted_only_proposes_it() {
+    let changed = || {
+        let computer = computer(updates()).checking_updates(0);
+        computer.having_changed_since_the_start(&["systemd", "glibc", "glibc"])
+    };
+    let warning = "has not restarted since these packages changed: glibc, systemd.";
+    let question = "\nRestart now? Save your work before. [y/N] ";
+
+    let computer = changed();
+    let (exit, output, _) = apply(&computer, &[], "n\ny\n");
+    assert!(output.contains(warning), "{output}");
+    assert!(output.contains(question), "{output}");
+    assert_eq!((exit, computer.restarts()), (Exit::Success, vec![]));
+
+    let computer = changed();
+    let (exit, output, _) = apply(&computer, &["--yes"], "");
+    assert!(
+        output.contains(warning) && !output.contains(question),
+        "{output}"
+    );
+    assert_eq!(exit, Exit::Success);
+
+    let computer = changed();
+    let (exit, output, _) = apply(&computer, &[], "y\ny\n");
+    assert!(!output.contains(APPLY), "{output}");
+    assert_eq!(exit, Exit::NothingApplied);
+    assert_eq!(computer.restarts(), [Restart::Normal]);
+    assert!(computer.saved_choices().exists());
 }
 
 #[test]

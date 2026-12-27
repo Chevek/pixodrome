@@ -9,24 +9,23 @@ use pixodrome_application::update::conditions::is_on_battery;
 use pixodrome_application::update::flatpaks::UserFlatpaks;
 use pixodrome_application::update::session::{Interface, UpdateEnding, update};
 use pixodrome_application::{
-    Awaited, Event, FailureReason, SystemUpdates, UpdateOutcome, UpdatePhase, UpdateReport,
-    system_updates,
+    Awaited, Event, FailureReason, UpdateOutcome, UpdatePhase, UpdateReport,
 };
-use pixodrome_engine::Desktop;
 
 use crate::apply::{
     Situation, create_copy, is_yes, printable, read_answer, refusal, write_logs, write_progress,
     write_removed, write_transaction,
 };
 use crate::flatpaks::{self, Flatpaks};
+use crate::requirement::{self, Requirement};
 use crate::restart::{self, Notes};
 use crate::resume;
 use crate::style::{Style, Styles};
 use crate::update_conditions::{show_needs, warn_if_metered};
 use crate::{Exit, Session, firmware_updates};
 
-/// Looks for system updates, and proposes to install them first. Returns how the command
-/// ends if the application must not follow. With `--yes`, only warns: that accepts
+/// Proposes to install the system updates that must come first. Returns how the command
+/// ends if the application must not follow. With `--yes`, only says so: that accepts
 /// nothing more than the application.
 pub fn come_first(
     situation: &Situation,
@@ -36,57 +35,39 @@ pub fn come_first(
     errors: &mut dyn Write,
 ) -> io::Result<Option<Exit>> {
     firmware_updates::announce(situation, output)?;
-    writeln!(output, "\nLooking for system updates...")?;
-    output.flush()?;
-    let tool = match situation.desktop {
-        Desktop::Gnome => "Software",
-        Desktop::Kde => "Discover",
-    };
-    let styles = situation.styles;
-    let warning = styles.paint(Style::Warning, "Warning");
-    match system_updates(situation.machine) {
-        SystemUpdates::None => return Ok(None),
-        SystemUpdates::Unknown => {
-            writeln!(
-                output,
-                "{warning}: Pixodrome could not find out whether system updates are waiting. If \
-                 {tool} shows some, it is better to install them first."
-            )?;
-            return Ok(None);
-        }
-        SystemUpdates::Available if confirmed => {
-            writeln!(
-                output,
-                "{warning}: system updates are waiting. It is better to install them first with \
-                 {tool}, or by running this command without --yes."
-            )?;
-            return Ok(None);
-        }
-        SystemUpdates::Available => writeln!(
-            output,
-            "{warning}: system updates are waiting. It is better to install them first. Pixodrome \
-             can download them now with the password of an administrator, then proposes to \
-             restart: they are installed during this restart. Then run this command again."
-        )?,
+    match requirement::check(situation, confirmed, session, output)? {
+        Requirement::Met => return Ok(None),
+        Requirement::Ends(exit) => return Ok(Some(exit)),
+        Requirement::UpdatesFirst => {}
     }
+    let styles = situation.styles;
+    writeln!(
+        output,
+        "{}: system updates are waiting, and must be installed first. Pixodrome can download them \
+         now with the password of an administrator, then proposes to restart: they are installed \
+         during this restart. Then run this command again.",
+        styles.paint(Style::Warning, "Warning")
+    )?;
     if !show_needs(situation.machine, styles, output)? {
         return Ok(Some(Exit::NothingApplied));
     }
     flatpaks::announce(situation.machine, output)?;
     let question = "Install the system updates first? [y/N]";
-    if !asks(output, styles, question, session.input)? {
-        return Ok(None);
-    }
-    let question = "Download on this connection anyway? [y/N]";
-    if warn_if_metered(situation.machine, styles, output)?
-        && !asks(output, styles, question, session.input)?
-    {
-        return Ok(None);
+    let on_metered = "Download on this connection anyway? [y/N]";
+    let agrees = asks(output, styles, question, session.input)?
+        && (!warn_if_metered(situation.machine, styles, output)?
+            || asks(output, styles, on_metered, session.input)?);
+    if !agrees {
+        writeln!(
+            output,
+            "\nNothing was changed. Your changes can be applied once the system is up to date."
+        )?;
+        return Ok(Some(Exit::NothingApplied));
     }
     install(situation, session, output, errors)
 }
 
-fn asks(
+pub fn asks(
     output: &mut dyn Write,
     styles: Styles,
     question: &str,
@@ -336,7 +317,8 @@ fn write_report(
             }
             writeln!(
                 output,
-                "To apply your changes without the updates, run this command again and refuse them."
+                "Your changes can only be applied once the system is up to date. To try again, run \
+                 this command again."
             )?;
         }
     }

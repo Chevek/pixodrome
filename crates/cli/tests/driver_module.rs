@@ -135,6 +135,23 @@ fn only_the_repair_is_applied_and_before_the_system_updates() {
 }
 
 #[test]
+fn the_repair_does_not_need_an_up_to_date_system() {
+    // Each of them stops any other application.
+    let waiting = computer(machine(OLD)).checking_updates(100);
+    let unknown = computer(machine(OLD)).with_unreachable_repositories(&["fedora"], 0);
+    for computer in [waiting, unknown] {
+        let (exit, output) = apply(&computer, &["--yes"], "");
+        assert_eq!(exit, Exit::Success, "{output}");
+        assert_eq!(computer.executed(), ["install performance"]);
+
+        // Once the driver works, the requirement is back.
+        let (exit, output) = apply(&computer, &["--yes"], "");
+        assert_eq!(exit, Exit::UpdatesFirst, "{output}");
+        assert_eq!(computer.executed(), ["install performance"]);
+    }
+}
+
+#[test]
 fn the_plan_says_it_first_and_names_the_kernel_to_start() {
     let computer = computer(machine(&format!("{OLD}\n7.3.8-300.fc45.x86_64\n")));
     let (exit, output, _) = run_command(None, &computer, &["plan"], "");

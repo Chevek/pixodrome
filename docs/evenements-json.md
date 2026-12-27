@@ -76,6 +76,10 @@ Les Flatpak sont mis à jour d'abord, sans attendre le redémarrage. Ceux de l'u
 | `cancelled` | pas d'accord, ou arrêt demandé |
 | `failed` (`reason`, `messages`) | les codes de `failed` plus bas, sauf `still-to-do`, et `not-armed` : le prochain démarrage n'installerait pas cette mise à jour, par exemple parce que Discover a déjà armé la sienne, qui reste en place |
 
+**L'exigence** n'est pas contrôlée par l'assistant : c'est à l'interface de ne rien appliquer avant. `pixodrome_application::system_updates` dit, sans root, si DNF a quelque chose à installer : `None`, `Available`, ou `Unknown` avec sa cause, qui bloque aussi. `unreachable` nomme les dépôts tiers sans réponse, à montrer sans bloquer. `update::last::last_update` dit ce qu'est devenue la dernière mise à jour armée, après le redémarrage : `Installed` (`is_recent` : moins de 24 heures, ce qui suffit pour appliquer), `Failed` ou `NotRun`. `changed_since_start` nomme les paquets du système changés depuis le démarrage : proposer alors de redémarrer. Exemple complet : `crates/cli/src/requirement.rs`.
+
+Juste avant d'armer, l'assistant écrit `/var/lib/pixodrome/update.json`, lisible par tous : `at` (date), `boot_id` et `last_transaction`, le dernier numéro de l'historique de DNF. S'il reste une mise à jour en échec, il la supprime (`cleaning`) avant `preparing`.
+
 Après `cancelled` et `failed`, ce qui était préparé est supprimé. `left_behind` dit que cela a échoué : conseiller `sudo dnf offline clean`.
 
 **Avant de lancer l'assistant**, l'interface se renseigne elle-même, sans root et sans télécharger de paquet, avec `pixodrome_application::update::conditions`. Rien de cela ne passe par les événements.
