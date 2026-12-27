@@ -240,6 +240,15 @@ END
     expect "neither unknown updates nor --yes start the helper" "[[ -z \$(ls /var/log/pixodrome) && ! -e /change ]]"
     prepare "rm /srv/repos/third.repo"
 
+    # Without lists of her own, alice would get those of root, from before the update.
+    prepare "mkdir /root/away; mv /srv/repo/*/app-2-*.rpm /root/away/; createrepo_c --quiet /srv/repo
+        dnf makecache --refresh; sleep 1; mv /root/away/* /srv/repo/\$(uname -m)/; createrepo_c --quiet /srv/repo
+        rm -rf /home/alice/.cache/libdnf5"
+    apply 10 "" --yes
+    shown "system updates are waiting, and must be installed first."
+    ok "the first search of a user does not trust the old lists of root"
+    prepare "rm -rf /var/cache/libdnf5"
+
     # The new kernel would take more than what is left on /boot, a small disk of its own.
     prepare 'kernel="Provides: installonlypkg(kernel)"
         make kernel-core 1 "$kernel"; dnf install -y kernel-core; make kernel-core 2 "$kernel"
