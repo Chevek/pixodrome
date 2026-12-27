@@ -40,8 +40,6 @@ const ARGUMENTS: [&str; 4] = [
     INTEL_IOMMU,
     "sysctl.kernel.kexec_load_disabled=1",
 ];
-/// The EAC entry has it too, but this is no condition.
-const SIGNED_MODULES: &str = "module.sig_enforce=1";
 
 /// The modules of the driver of NVIDIA. One of Fedora has a name that starts the same.
 const NVIDIA_MODULES: [&str; 5] = [
@@ -248,7 +246,7 @@ fn startup(options: &[&str]) -> Startup {
     let has = |argument: &&str| options.contains(argument);
     if ARGUMENTS.iter().all(has) {
         Startup::Complete
-    } else if ARGUMENTS.iter().chain([&SIGNED_MODULES]).any(has) {
+    } else if ARGUMENTS.iter().any(has) {
         Startup::Incomplete
     } else {
         Startup::Other

@@ -2,7 +2,7 @@
 
 Décisions validées pour les étapes qui n'ont pas encore de spec. Quand une étape est spécifiée dans un ticket GitHub, retirer d'ici ce que la spec reprend, pour garder une seule source.
 
-Terminé : moteur en lecture seule ([ticket nº 1](https://github.com/Chevek/pixodrome/issues/1)), reprise de l'ancien script ([ticket nº 11](https://github.com/Chevek/pixodrome/issues/11)). En cours : application des modifications ([ticket nº 23](https://github.com/Chevek/pixodrome/issues/23)).
+Terminé : moteur en lecture seule ([ticket nº 1](https://github.com/Chevek/pixodrome/issues/1)), reprise de l'ancien script ([ticket nº 11](https://github.com/Chevek/pixodrome/issues/11)), corrections EAC v2 ([ticket nº 74](https://github.com/Chevek/pixodrome/issues/74)). En cours : application des modifications ([ticket nº 23](https://github.com/Chevek/pixodrome/issues/23)).
 
 Ordre des étapes suivantes (décisions du mainteneur, 27/12/2026) :
 
@@ -19,14 +19,14 @@ La v1 demande GNOME et KDE. Elle peut sortir sans la TUI si celle-ci prend du re
 
 ## 1. Corrections EAC v2
 
-Spécifié dans le [ticket nº 74](https://github.com/Chevek/pixodrome/issues/74).
+Terminé : [ticket nº 74](https://github.com/Chevek/pixodrome/issues/74).
 
 ## 2. Essai EAC v2 sur la machine AMD
 
-- Étapes dans `documentations/essai-eac-pas-a-pas.md`, après un passage en machine virtuelle. Avec `pixodrome-cli`, sans attendre les interfaces.
-- Décider ensuite de `module.sig_enforce=1` : le retirer de l'entrée EAC si le jeu fonctionne sans lui.
-- Le mainteneur lance lui-même ce qui modifie le système, après une sauvegarde, phrase de passe du disque vérifiée s'il est chiffré.
-- Vérifier d'abord qu'aucune carte n'a un firmware signé par « Microsoft Option ROM UEFI CA 2023 » : EAC a refusé un PC pour cela.
+Réussi le 27/12/2026 : résultats dans `documentations/recherche-eac-v2.md`.
+
+- Décidé : `module.sig_enforce=1` sort de l'entrée EAC, `intel_iommu=on` y reste, même sur AMD.
+- Reste à voir : jouer après une mise à jour du noyau (essai E).
 
 ## 3. Mise à jour préalable et relance
 

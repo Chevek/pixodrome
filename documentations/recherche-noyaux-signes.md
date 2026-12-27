@@ -104,7 +104,7 @@ Constaté sur `akmods-nvidia-open:ogc-45` (`sha256:deabd786…`, 24/12/2026) :
 ### Reconnu par Epic
 
 - « Universal Blue » est dans la liste publiée, pour « db » **et pour les MOK**. Pas de Setup Mode : l'écran MOK suffit, parcours déjà écrit et essayé en machine virtuelle.
-- Epic dit avoir essayé Bazzite avec succès. Bazzite ajoute les mêmes options que notre entrée, sauf `module.sig_enforce=1`, et sans `lsm=`.
+- Epic dit avoir essayé Bazzite avec succès. Bazzite ajoute les mêmes options que notre entrée, sans `lsm=`.
 - Contrairement au noyau Fedora, il demande cette clé **aussi sur AMD et Intel**.
 
 ### Publication et rythme

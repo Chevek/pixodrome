@@ -44,7 +44,7 @@ expect "does not override lsm=, which would drop SELinux" "$(grep -c 'lsm=' "$ea
 
 # The options of the user, then what the entry has before the ones that it adds.
 usual="$entries/$id-7.3.9-300.fc45.x86_64.conf"
-added="lockdown=integrity iommu.passthrough=0 intel_iommu=on module.sig_enforce=1 sysctl.kernel.kexec_load_disabled=1"
+added="lockdown=integrity iommu.passthrough=0 intel_iommu=on sysctl.kernel.kexec_load_disabled=1"
 expect_options() {
     local before
     sed -i "s/^options.*/options $2/" "$usual"
@@ -70,10 +70,11 @@ done
 expect_options "drops them all, and keeps the others in their order" \
     "zswap.enabled=1 iommu=pt root=UUID=x lockdown=confidentiality intel_iommu=on ro iommu.passthrough=1 rd.luks.uuid=y iommu=pt quiet \$tuned_params" \
     "zswap.enabled=1 root=UUID=x ro rd.luks.uuid=y quiet \$tuned_params"
-expect_options "keeps another value of an option that it adds" "module.sig_enforce=0 ro" "module.sig_enforce=0 ro"
-# An entry made before these options were sorted.
-sed -i 's/^options.*/& iommu=pt/' "$eac"
+expect_options "keeps another value of an option that it adds" "sysctl.kernel.kexec_load_disabled=0 ro" "sysctl.kernel.kexec_load_disabled=0 ro"
+# An entry made before these options were sorted, when it also had module.sig_enforce=1.
+sed -i 's/^options.*/& iommu=pt module.sig_enforce=1/' "$eac"
 expect_options "corrects an older entry" "ro iommu=pt" "ro"
+expect_options "keeps module.sig_enforce=1 from the user" "ro module.sig_enforce=1" "ro module.sig_enforce=1"
 expect_options "back to the usual options" "root=UUID=x ro quiet" "root=UUID=x ro quiet"
 # The specification of the boot entries allows several lines of options.
 printf 'options iommu=pt\noptions\tdebug\tintel_iommu=on' >> "$usual"; "$hook" refresh
