@@ -33,6 +33,7 @@ La mise à jour hors ligne suit la [convention de systemd](https://www.freedeskt
 `dnf check-upgrade` rend 100 (oui), 0 (non) ou 1 (erreur). Le moteur l'utilise déjà (`crates/application/src/updates.rs`). Limites constatées **[essai]** :
 
 - **Cache périmé** : sans `--refresh`, une version publiée depuis reste invisible, avec le code 0 ou une ancienne liste. Le cache vaut 6 h pour `updates` [PC]. Sans cache à lui, l'utilisateur reçoit celui de root. Il faut donc `--refresh`.
+- **Première recherche d'un utilisateur** : sans listes à lui, DNF copie celles de root, quel que soit leur âge et **malgré `--refresh`**. Le code est 0 alors que des mises à jour attendent ; la deuxième recherche les voit. `--setopt=system_cachedir=/nonexistent` évite la copie [essai, Fedora 44 et 45, dnf5 5.4.10.0, 28/12/2026].
 - **Réseau absent** : avec `--refresh`, code 1. Sans `--refresh` et avec un cache valide, DNF répond comme si de rien n'était.
 - **Dépôt tiers en panne** : avec `skip_if_unavailable=True`, présent dans les fichiers COPR [PC], le dépôt est ignoré et le code reste 0 ; avec `-q`, aucun message. `--setopt='*.skip_if_unavailable=0'` rend alors 1. Les dépôts Fedora sont stricts.
 - **`--json` rend 0 même s'il y a des mises à jour** : lire la liste, pas le code.
@@ -83,7 +84,16 @@ Le fichier absent ne suffit pas : `dnf offline clean` le supprime aussi. Avant d
 | Discover (PackageKit) a **armé**, puis `dnf upgrade --offline` et `dnf offline reboot` | Code 0, mais le lien reste à PackageKit. Au redémarrage, dnf5 dit « Another offline transaction tool is running » et rend 0 : **la nôtre n'a jamais lieu, sans erreur** |
 | Discover a armé, puis transaction DNF en ligne | PackageKit retire son lien quelques secondes après |
 
-Le premier cas a été constaté avec GNOME Software. Pour Discover, deux solutions : proposer de redémarrer pour sa mise à jour, ou l'annuler par `org.freedesktop.PackageKit.Offline.Cancel`. L'annulation par root d'une mise à jour réellement armée n'a pas été essayée. Dans tous les cas, relire le lien après l'étape 3.
+Le premier cas a été constaté avec GNOME Software. Pour Discover, Pixodrome propose de redémarrer pour sa mise à jour ; il ne l'annule pas. Dans tous les cas, il relit le lien après l'étape 3.
+
+Vérifié le 28/12/2026 avec le vrai Discover 6.8.4, dans des machines virtuelles Fedora 44 et 45 KDE (essai Q de `essai-machine-virtuelle.md`) :
+
+- « Tout mettre à jour » arme aussitôt, sans mot de passe : `/system-update` désigne `/var/lib/PackageKit/prepared-update` ;
+- une installation avec `dnf` retire ce lien en quelques secondes, mais **la fenêtre de Discover, restée ouverte, dit encore que les mises à jour seront installées au redémarrage**. Il faut la rouvrir ;
+- Discover peut armer la sienne pendant que la nôtre est préparée et attend l'accord. Notre armement échoue alors, et son lien reste ;
+- après le redémarrage, l'historique de DNF contient cette mise à jour, sans ligne de commande.
+
+**Changement de version de Fedora** : `dnf system-upgrade` utilise le même dossier et le même lien que `dnf upgrade --offline`. Seul le fichier d'état les distingue : `target_releasever` diffère de `system_releasever` [essai, conteneurs Fedora 44 et 45, 28/12/2026]. S'il est armé, Pixodrome le laisse et propose de redémarrer. S'il est seulement téléchargé, notre préparation le remplace. `dnf5daemon-client upgrade --offline`, le service de GNOME Software, arme aussitôt [même essai].
 
 ### Flatpak
 
@@ -205,7 +215,7 @@ Vérifié le 27/12/2026 dans des conteneurs Fedora 44 (systemd 259.10) et 45 (sy
 - un paquet remplacé par un autre nom est montré ; un refus ne laisse rien, un accord le remplace au démarrage ;
 - le retrait du noyau en cours, ici par un paquet qui le rend obsolète, bloque la préparation ;
 - pendant la question, un autre `dnf upgrade --offline` ou une installation annule la préparation, et la question revient ;
-- le lien de PackageKit (un faux, créé à la main) est reconnu et reste en place ;
+- le lien de PackageKit (un faux, créé à la main) est reconnu et reste en place, qu'il soit là d'abord ou arrive pendant la question ;
 - de petits Flatpak, du système et de l'utilisateur, sont mis à jour ; celui qui est abîmé est nommé et n'arrête ni les autres ni DNF, et un dépôt absent est signalé ;
 - la mise à jour du firmware d'un appareil de test est annoncée et pas installée ;
 - **systemd exécute vraiment la mise à jour armée au démarrage du conteneur**, puis demande le redémarrage : le conteneur s'arrête, et le suivant démarre avec la nouvelle version.
@@ -234,12 +244,12 @@ Une préparation refaite sur une mise à jour déjà armée la remplace, mais le
 
 La connexion limitée (`Metered` de NetworkManager) et la batterie (`OnBattery` d'UPower) ne sont essayées que sur l'ordinateur simulé. Sur un PC AMD, Fedora 45 GNOME, les deux propriétés se lisent sans root (réponses `u 4` et `b false`).
 
-Non essayé : un vrai redémarrage de machine, de vrais Flatpak de Flathub, un vrai appareil dont le firmware attend une mise à jour, le vrai Discover, une coupure de courant, une vraie mise à jour complète de Fedora.
+Non essayé : un vrai redémarrage de machine, de vrais Flatpak de Flathub, un vrai appareil dont le firmware attend une mise à jour, une coupure de courant, une vraie mise à jour complète de Fedora.
 
 ## Reste à essayer
 
 1. Le vrai redémarrage en machine virtuelle : F44 et F45, GNOME et KDE, avec succès, échec et coupure.
-2. Sur KDE : Discover armé, puis Pixodrome ; annulation par `Offline.Cancel` ; ce que DiscoverNotifier affiche ensuite.
+2. Sur KDE : le changement de version de Fedora par Discover, puis Pixodrome. Un échec de la mise à jour de Discover au redémarrage.
 3. Les fenêtres de Software et de Discover avec un noyau verrouillé, et avec un paquet qui l'exige.
 4. Une mise à jour hors ligne complète de Fedora, avec un vrai paquet remplacé par un autre nom.
 5. Un vrai noyau avec les paquets verrouillés d'Universal Blue, sur une carte NVIDIA.
