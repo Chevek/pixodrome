@@ -1242,7 +1242,7 @@ Remaining step: restart normally, then run Pixodrome again. It checks whether Se
 what to do if it is not. There is nothing to do in the firmware settings for now.
 ";
     let computer = with_firmware(|m| m.setup_mode(None), 1);
-    let (exit, output, _) = apply(&computer, &["--yes"], "f\n");
+    let (exit, output, _) = apply(&computer, &["--yes", "--add", "key"], "f\n");
     assert_eq!(exit, Exit::Success);
     assert!(report(&output).contains(check), "{output}");
     assert!(output.ends_with(&format!(
@@ -1255,7 +1255,7 @@ what to do if it is not. There is nothing to do in the firmware settings for now
     computer.machine = std::mem::take(&mut computer.machine)
         .secure_boot(false, None)
         .personal_key();
-    let (_, output, _) = apply(&computer, &["--yes"], "y\n");
+    let (_, output, _) = apply(&computer, &["--yes", "--add", "key"], "y\n");
     assert!(output.contains("Restart expected"), "{output}");
     assert!(output.contains(check), "{output}");
     assert!(output.contains(NORMAL_QUESTION), "{output}");
@@ -1264,7 +1264,7 @@ what to do if it is not. There is nothing to do in the firmware settings for now
 
     let computer =
         with_firmware(|m| m.setup_mode(None), 1).when_run("enrol key", Execution::fails(1));
-    let (_, output, _) = apply(&computer, &["--yes"], "f\n");
+    let (_, output, _) = apply(&computer, &["--yes", "--add", "key"], "f\n");
     assert!(report(&output).contains("Do not turn it back on yet"));
     assert!(!report(&output).contains(check), "{output}");
     assert_eq!(computer.restarts(), []);
@@ -1429,15 +1429,19 @@ fn does_not_restart_into_a_secure_boot_that_would_refuse_a_kernel() {
     let not_yet = "Do not restart yet: ";
 
     let ready = computer(1);
-    let (_, output, _) = apply(&ready, &["--yes"], "y\n");
+    let (_, output, _) = apply(&ready, &["--yes", "--add", "key"], "y\n");
     assert!(!output.contains(not_yet), "{output}");
     assert_eq!(ready.restarts(), [Restart::Normal]);
 
     let sign = "signature is still to do, and this plan leaves it out";
     let remove = "other-kernel is installed, and cannot start with Secure Boot";
     for (options, other_kernel, why) in [
-        (&["--yes", "--refuse", "signature"][..], 1, sign),
-        (&["--yes"], 0, remove),
+        (
+            &["--yes", "--add", "key", "--refuse", "signature"][..],
+            1,
+            sign,
+        ),
+        (&["--yes", "--add", "key"], 0, remove),
     ] {
         let computer = computer(other_kernel);
         // The same once the key is enrolled, when only the restart is left.
@@ -1454,9 +1458,9 @@ fn does_not_restart_into_a_secure_boot_that_would_refuse_a_kernel() {
 
     // Repaired: the restart is proposed again.
     let computer = computer(0);
-    apply(&computer, &["--yes"], "");
+    apply(&computer, &["--yes", "--add", "key"], "");
     computer.machine.change_command("check other-kernel", 1, "");
-    let (_, output, _) = apply(&computer, &["--yes"], "y\n");
+    let (_, output, _) = apply(&computer, &["--yes", "--add", "key"], "y\n");
     assert!(!output.contains(not_yet), "{output}");
     assert_eq!(computer.restarts(), [Restart::Normal]);
 }
@@ -1502,7 +1506,9 @@ fn secure_boot_stays_off_until_the_kernel_is_signed() {
 #[test]
 fn without_a_personal_key_the_factory_keys_come_first() {
     let computer = with_firmware(|m| m.setup_mode(None), 0);
-    let (_, output, _) = apply(&computer, &["--yes", "--refuse", "key"], "y\n");
+    // No key comes without a request, even with --yes.
+    let (_, output, _) = apply(&computer, &["--yes"], "y\n");
+    assert_eq!(computer.executed(), [""; 0]);
     let (_, end) = output.split_once("Nothing to apply.").unwrap();
     assert!(end.contains("first restore the factory keys"), "{output}");
     assert!(end.contains(FIRMWARE_QUESTION), "{output}");
@@ -2068,7 +2074,8 @@ fn tells_the_steps_to_follow_apart_at_a_glance() {
             "\n\u{1b}[1mRestart now into the firmware settings?\u{1b}[0m\n  y: ",
         ],
     );
-    let (output, _) = styled(|| with_firmware(|m| m.setup_mode(None), 1), &["--yes"], "");
+    let key = ["--yes", "--add", "key"];
+    let (output, _) = styled(|| with_firmware(|m| m.setup_mode(None), 1), &key, "");
     assert_shows(
         &output,
         &[

@@ -91,12 +91,12 @@ Ainsi corrigées, elles enrôlent la clé à côté de celles de Microsoft, PK s
 
 Le même jour, le mainteneur a essayé l'application complète sur Fedora 45 en machine virtuelle : clé enrôlée, Secure Boot actif et noyau CachyOS signé démarré (essais A et B de `essai-machine-virtuelle.md`).
 
-Les plans ci-dessous sont testés sur machine simulée (25/12/2026). Le même jour, sur un vrai PC en Setup Mode (Fedora 45), la détection a répondu oui sans root et le plan nº 2 s'est affiché, sans rien exécuter.
+Les plans ci-dessous sont testés sur machine simulée (25/12/2026). Le même jour, sur un vrai PC en Setup Mode (Fedora 45), la détection a répondu oui sans root et le plan nº 2 s'est affiché, sans rien exécuter. Depuis le 27/12/2026, ce plan attend un choix : essayé sur machine simulée seulement.
 
 `sbctl enroll-keys` exige le Setup Mode, et le noyau considère alors Secure Boot comme inactif. Le plan suit donc deux passages :
 
 1. Secure Boot actif, hors Setup Mode, clé absente : le noyau CachyOS et cette clé ne viennent que si l'utilisateur les ajoute (ADR 0008). La clé et ce qui en dépend et reste à faire (noyau CachyOS, signature, réglages) sont alors mis de côté, le reste est appliqué. Le plan annonce l'étape, et `pixodrome-cli apply` montre les gestes à suivre juste avant de proposer le redémarrage (voir plus bas).
-2. En Setup Mode : la clé, le noyau et sa signature sont retenus comme avec Secure Boot actif. Une fois la clé enrôlée, seul le redémarrage normal est proposé, puis une nouvelle analyse vérifie Secure Boot (voir « Après l'enrôlement »). À l'inverse, si le plan n'enrôle pas de clé, il faut restaurer les clés d'usine pour réactiver Secure Boot.
+2. En Setup Mode : la clé, le noyau et sa signature ne sont retenus que si l'utilisateur ajoute CachyOS, comme avec Secure Boot actif. Sans choix, le plan montre les deux usages, jeux protégés ou CachyOS, et les options `--add` de chacun (ADR 0008). Une fois la clé enrôlée, seul le redémarrage normal est proposé, puis une nouvelle analyse vérifie Secure Boot (voir « Après l'enrôlement »). À l'inverse, si le plan n'enrôle pas de clé, il faut restaurer les clés d'usine pour réactiver Secure Boot.
 
 Une clé déjà dans la base « db » ne redemande pas le Setup Mode. Si sa vérification ne répond pas, elle est mise de côté : ses commandes échoueraient hors Setup Mode. Si le Setup Mode est indéterminé, ce qui en dépend est écarté, sans rien deviner. Pixodrome ne désactive jamais Secure Boot.
 

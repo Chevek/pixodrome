@@ -530,6 +530,9 @@ fn warning(warning: &Warning) -> Value {
             json!({ "code": "risky-setup-mode-avoided", "key": key, "dependents": dependents })
         }
         Warning::RiskySetupMode { key } => json!({ "code": "risky-setup-mode", "key": key }),
+        Warning::UsageToChoose { usages } => {
+            json!({ "code": "usage-to-choose", "usages": usages })
+        }
         Warning::TurnSecureBootBackOn { key } => {
             json!({ "code": "turn-secure-boot-back-on", "key": key })
         }
