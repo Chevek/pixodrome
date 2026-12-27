@@ -70,6 +70,13 @@ impl Analysis {
         other
     }
 
+    /// The same machine in Setup Mode, once its factory keys are back and Secure Boot is on.
+    pub(crate) fn with_factory_keys(&self) -> Self {
+        let mut other = self.clone();
+        other.detections.record(Detection::SetupMode, Answer::No);
+        other.if_secure_boot_was(true)
+    }
+
     /// Whether what depends on Secure Boot applies: it is on, or it is to be
     /// turned back on, as the Setup Mode or an enrolled personal key tells.
     pub(crate) fn needs_signatures(&self) -> Answer {

@@ -43,6 +43,8 @@ Le ticket demande quatre applications complètes. Les six premiers essais couvre
 
 Depuis l'ADR 0008, CachyOS ne vient plus d'office avec Secure Boot actif : il faut l'ajouter. À « Keep Secure Boot on, or turn it off? », répondre Entrée.
 
+Depuis le 27/12/2026, CachyOS ne vient plus d'office en Setup Mode non plus : `pixodrome-cli apply` demande l'usage avant le plan, sauf si `--add` y répond déjà. Les essais A, B et J ont été faits avant : leurs cases vides sont à essayer.
+
 1. `pixodrome-cli plan` :
    - [x] il commence par « Secure Boot is on », et ne retient ni le noyau CachyOS, ni `secure-boot-key`.
 
@@ -51,15 +53,16 @@ Depuis l'ADR 0008, CachyOS ne vient plus d'office avec Secure Boot actif : il fa
    - [x] `secure-boot-key` et le noyau CachyOS sont dans « To come later », et non dans « Would not be applied » ; un avertissement explique pourquoi.
 2. - [x] La fenêtre de mot de passe de GNOME apparaît, une seule fois.
 3. - [x] Bilan : aucun échec. Le redémarrage est proposé, pas imposé.
-4. - [x] Les étapes disent que le prochain passage enregistrera la clé, puis appliquera le noyau CachyOS.
+4. - [ ] Les étapes disent de relancer la même commande, ou de choisir « CachyOS » au retour, et que ce passage enregistrera la clé, puis appliquera le noyau CachyOS.
 
    Elles s'affichent juste avant la question, « Restart now into the firmware settings? ». Répondre `y`, puis les suivre, voir « Le firmware virtuel ». Si la question propose aussi un redémarrage normal, c'est `f` qui ouvre les réglages du firmware.
 5. De retour dans la session :
    - [x] les extensions GSConnect et AppIndicator sont actives ;
    - [x] `mokutil --sb-state` parle du Setup Mode.
-6. `pixodrome-cli apply` : la clé, le noyau CachyOS et sa signature sont retenus.
-   - [x] Bilan sans échec.
-   - [x] Il dit qu'il n'y a rien à faire dans le firmware pour l'instant, et de relancer Pixodrome après le redémarrage. Seul le redémarrage normal est proposé, sans réponse `f`. Répondre `y`.
+6. `pixodrome-cli apply`, sans option :
+   - [ ] avant le plan, « What do you want to do with this computer? » propose `c` ou Entrée. `p` manque ici : ces machines n'ont pas de TPM 2.0. Répondre `c`.
+   - [ ] La clé, le noyau CachyOS et sa signature sont retenus. Bilan sans échec.
+   - [ ] Il dit qu'il n'y a rien à faire dans le firmware pour l'instant, et de relancer Pixodrome après le redémarrage. Seul le redémarrage normal est proposé, sans réponse `f`. Répondre `y`.
 7. - [x] `mokutil --sb-state` : « SecureBoot enabled ».
    - [x] `uname -r` contient `cachyos`.
 8. - [x] `pixodrome-cli plan` : plus rien à faire.
@@ -70,10 +73,13 @@ Depuis l'ADR 0008, CachyOS ne vient plus d'office avec Secure Boot actif : il fa
 
 ### B. `45-kde-setup-mode` : KDE, clé dès le premier passage
 
-1. - [x] `pixodrome-cli apply` : la fenêtre de mot de passe de KDE apparaît, bilan sans échec.
-   - [x] Seul le redémarrage normal est proposé, sans réponse `f`. Répondre `y`.
-2. - [x] Secure Boot actif, noyau `cachyos`, `pixodrome-cli plan` n'a plus rien à faire.
-3. - [x] Relire le plan et le bilan sur fond clair, puis sur fond sombre.
+1. `pixodrome-cli apply`, Entrée à la question sur l'usage :
+   - [ ] le plan ne retient ni `secure-boot-key`, ni le noyau CachyOS. Répondre `n`.
+2. Relancer `pixodrome-cli apply`, répondre `c`.
+   - [ ] La fenêtre de mot de passe de KDE apparaît, bilan sans échec.
+   - [ ] Seul le redémarrage normal est proposé, sans réponse `f`. Répondre `y`.
+3. - [x] Secure Boot actif, noyau `cachyos`, `pixodrome-cli plan` n'a plus rien à faire.
+4. - [x] Relire le plan et le bilan sur fond clair, puis sur fond sombre.
 
 ### C. `44-gnome-off` : Fedora 44, sans Secure Boot
 
@@ -184,8 +190,9 @@ Essayé aussi sur `44-kde-secure-boot`. Remettre d'abord la machine à neuf.
    - [x] Fedora démarre seul, sans message d'erreur.
 6. `sudo dnf reinstall -y kernel-cachyos-lto-core`, puis redémarrer.
    - [x] C'est encore le noyau Fedora qui démarre.
-7. Suite facultative : `pixodrome-cli apply --add kernel-cachyos-lto`, passer en Setup Mode, puis relancer `pixodrome-cli apply` et redémarrer, comme dans l'essai A.
-   - [x] Le noyau CachyOS démarre seul, et `mokutil --sb-state` répond « SecureBoot enabled ».
+7. Suite facultative : `pixodrome-cli apply --add kernel-cachyos-lto`, passer en Setup Mode, puis relancer la même commande et redémarrer, comme dans l'essai A.
+   - [ ] La question sur l'usage n'est pas posée : `--add` y répond.
+   - [ ] Le noyau CachyOS démarre seul, et `mokutil --sb-state` répond « SecureBoot enabled ».
 
 ## Le firmware virtuel
 
@@ -228,7 +235,7 @@ Essais du mainteneur, sauf mention « par Claude » : touches envoyées à la fe
 
 Pour les lignes du commit 83a4ca8, le RPM essayé est `pixodrome-0.1.0-0.20261225031957` : le commit indiqué, plus la correction de l'enrôlement de la clé personnelle, validée dans git après les essais. Son catalogue est identique à celui validé.
 
-**Tous les essais, de A à J, sont faits et réussis** depuis les changements des tickets #54 et #55, au 27/12/2026. « OK » ne vaut que pour le commit indiqué : aucun essai n'a été refait en entier après les petites corrections qui l'ont suivi. Un changement d'une étape vide ses cases, à essayer de nouveau.
+**Tous les essais, de A à J, ont été faits et réussis** depuis les changements des tickets #54 et #55, au 27/12/2026. La question sur l'usage en Setup Mode (ticket #80) est venue ensuite : ce qu'elle change dans A, B et J n'est pas essayé. « OK » ne vaut que pour le commit indiqué : aucun essai n'a été refait en entier après les petites corrections qui l'ont suivi. Un changement d'une étape vide ses cases, à essayer de nouveau.
 
 | Essai | Date | Commit | Résultat |
 |---|---|---|---|

@@ -109,7 +109,9 @@ pub fn write_setup_mode_steps(
          Secure Boot is then off: this is normal."
             .into(),
         format!(
-            "{leave} Back in Fedora, run Pixodrome again: it will offer to enrol the key{then}."
+            "{leave} Back in Fedora, run the same command again, or run pixodrome-cli apply and \
+             choose \"CachyOS\" when it asks what you want to do: it will offer to enrol the \
+             key{then}."
         ),
     ];
     let steps = [OPEN_SETTINGS]

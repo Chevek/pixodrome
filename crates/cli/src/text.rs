@@ -12,7 +12,7 @@ use pixodrome_engine::{
     ActionKind, Analysis, Answer, ChoiceError, Desktop, Detection, Excluded, ExcludedReason,
     FedoraDefault, LeftInPlaceReason, LeftoverOutcome, Mode, Modification, NotReady,
     NotReadyReason, Plan, PlannedLeftover, REMOVE_REFUSED_KERNELS, Refusal, Retained,
-    RetainedReason, SUPPORTED_FEDORA, State, UndeterminedReason, Warning, WayOut,
+    RetainedReason, SUPPORTED_FEDORA, State, UndeterminedReason, Usage, Warning, WayOut,
 };
 
 /// What the user reads the plan for.
@@ -63,9 +63,9 @@ pub fn write_plan(
     }
     for warning in &plan.warnings {
         let label = match warning {
-            Warning::CheckSecureBootAfterRestart { .. } | Warning::SecureBootStillOff { .. } => {
-                "Information"
-            }
+            Warning::UsageToChoose { .. }
+            | Warning::CheckSecureBootAfterRestart { .. }
+            | Warning::SecureBootStillOff { .. } => "Information",
             _ => "Warning",
         };
         let warning = format!("{label}: {}.", self::warning(warning));
@@ -411,8 +411,8 @@ fn not_ready(modifications: &[NotReady], at_next_start: bool) -> String {
     for NotReady { id, reason } in modifications {
         text.push_str(&match reason {
             NotReadyReason::ToDo => format!(
-                ". {id} is still to do, and this plan leaves it out: apply it too, without \
-                 refusing it nor what it needs"
+                ". {id} is still to do, and this plan leaves it out: apply it too, with --add {id}, \
+                 and without refusing it nor what it needs"
             ),
             NotReadyReason::Incompatible => format!(
                 ". {id} is installed, and cannot start with Secure Boot: remove the CachyOS \
@@ -427,7 +427,7 @@ fn not_ready(modifications: &[NotReady], at_next_start: bool) -> String {
             ),
             NotReadyReason::MissingKey => format!(
                 ". {id} is installed, but the firmware does not have its key, and this plan \
-                 leaves this key out: apply it too, without refusing it"
+                 leaves this key out: apply it too, with --add {id}, and without refusing it"
             ),
             NotReadyReason::UnknownSigner => format!(
                 ". {id} is installed, and Pixodrome does not know which key signed it: choose an \
@@ -520,6 +520,41 @@ fn refused_kernels(kernels: &[String], fedora: FedoraDefault, ways: &[WayOut]) -
     text
 }
 
+/// What the user can do in Setup Mode. Neither usage is recommended.
+fn usage_to_choose(usages: &[Usage]) -> String {
+    let mut text = String::from(
+        "the firmware is in Setup Mode, and what comes next depends on what you want to do. Until \
+         you choose, Pixodrome does not create a key of your own, and brings neither the CachyOS \
+         kernel nor another NVIDIA driver. What you can do, as you prefer:",
+    );
+    for usage in usages {
+        let usage = match usage {
+            Usage::ProtectedGames { add } => format!(
+                "play the games that need Easy Anti-Cheat v2, like Fortnite, with {}. No key of \
+                 your own is needed: once this is applied, restore the factory keys in the \
+                 firmware settings, then turn Secure Boot on",
+                additions(add)
+            ),
+            Usage::Cachyos { add, kernel: true } => format!(
+                "use the CachyOS kernel, signed with a key of your own, with {}. Keep the \
+                 firmware as it is until then: restoring the factory keys would leave the Setup \
+                 Mode",
+                additions(add)
+            ),
+            Usage::Cachyos { add, kernel: false } => format!(
+                "use the NVIDIA driver \"Performance\", signed with a key of your own, with {}. \
+                 The CachyOS kernel does not come with it: with an NVIDIA card, it is not \
+                 possible once Secure Boot is on. Games that need Easy Anti-Cheat v2 refuse to \
+                 start with this driver",
+                additions(add)
+            ),
+        };
+        text.push_str(&format!("\n   - {usage};"));
+    }
+    text.push_str("\n   Pixodrome recommends neither");
+    text
+}
+
 fn additions(ids: &[String]) -> String {
     let ids: Vec<_> = ids.iter().map(|id| format!("--add {id}")).collect();
     ids.join(" ")
@@ -561,7 +596,8 @@ pub fn warning(warning: &Warning) -> String {
                  Setup Mode, which erasing its platform key (PK) gives. Apply the rest of the plan \
                  first: at the end, pixodrome-cli apply shows the steps to follow in the firmware \
                  settings (systemctl reboot --firmware-setup). Have your BitLocker and LUKS \
-                 recovery keys at hand for them. Back in Fedora, run Pixodrome again. Pixodrome \
+                 recovery keys at hand for them. Back in Fedora, run pixodrome-cli apply again with \
+                 the same options, or choose \"CachyOS\" when it asks what you want to do. Pixodrome \
                  never turns Secure Boot off itself"
             )
         }
@@ -577,6 +613,7 @@ pub fn warning(warning: &Warning) -> String {
              {SETUP_MODE_RISK}. Look for your model on the support site of Dell first. \
              pixodrome-cli apply shows how Dell repairs both: note it before you restart"
         ),
+        Warning::UsageToChoose { usages } => usage_to_choose(usages),
         Warning::TurnSecureBootBackOn { key: Some(_) } => {
             "the firmware is in Setup Mode, so Secure Boot is off. Once this plan is applied, turn \
              Secure Boot back on in the firmware settings (systemctl reboot --firmware-setup). \
@@ -756,8 +793,8 @@ fn excluded_reason(reason: &ExcludedReason) -> String {
             "enrolling {key} could keep this Dell computer from starting, see the warning above"
         ),
         ExcludedReason::KeyOnRequest { key } => format!(
-            "with Secure Boot on, it needs {key}, a step in the firmware settings. It only comes \
-             if you add it"
+            "with Secure Boot, it needs {key}, which the firmware only accepts in Setup Mode. It \
+             only comes if you add it"
         ),
         ExcludedReason::UndoesBeforeRestart { undone } => format!(
             "it would undo {}, just applied, before the restart that it waits for. Until then, it \

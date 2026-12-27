@@ -92,12 +92,12 @@ Ainsi corrigées, elles enrôlent la clé à côté de celles de Microsoft, PK s
 
 Le même jour, le mainteneur a essayé l'application complète sur Fedora 45 en machine virtuelle : clé enrôlée, Secure Boot actif et noyau CachyOS signé démarré (essais A et B de `essai-machine-virtuelle.md`).
 
-Les plans ci-dessous sont testés sur machine simulée (25/12/2026). Le même jour, sur un vrai PC en Setup Mode (Fedora 45), la détection a répondu oui sans root et le plan nº 2 s'est affiché, sans rien exécuter.
+Les plans ci-dessous sont testés sur machine simulée (25/12/2026). Le même jour, sur un vrai PC en Setup Mode (Fedora 45), la détection a répondu oui sans root et le plan nº 2 s'est affiché, sans rien exécuter. Depuis le 27/12/2026, ce plan attend un choix : essayé sur machine simulée seulement.
 
 `sbctl enroll-keys` exige le Setup Mode, et le noyau considère alors Secure Boot comme inactif. Le plan suit donc deux passages :
 
 1. Secure Boot actif, hors Setup Mode, clé absente : le noyau CachyOS et cette clé ne viennent que si l'utilisateur les ajoute (ADR 0008). La clé et ce qui en dépend et reste à faire (noyau CachyOS, signature, réglages) sont alors mis de côté, le reste est appliqué. Le plan annonce l'étape, et `pixodrome-cli apply` montre les gestes à suivre juste avant de proposer le redémarrage (voir plus bas).
-2. En Setup Mode : la clé, le noyau et sa signature sont retenus comme avec Secure Boot actif. Une fois la clé enrôlée, seul le redémarrage normal est proposé, puis une nouvelle analyse vérifie Secure Boot (voir « Après l'enrôlement »). À l'inverse, si le plan n'enrôle pas de clé, il faut restaurer les clés d'usine pour réactiver Secure Boot.
+2. En Setup Mode : la clé, le noyau et sa signature ne sont retenus que si l'utilisateur ajoute CachyOS, comme avec Secure Boot actif. Sans choix, le plan montre les deux usages, jeux protégés ou CachyOS, et les options `--add` de chacun (ADR 0008) ; `pixodrome-cli apply` le demande avant de montrer le plan (voir « L'usage en Setup Mode »). Une fois la clé enrôlée, seul le redémarrage normal est proposé, puis une nouvelle analyse vérifie Secure Boot (voir « Après l'enrôlement »). À l'inverse, si le plan n'enrôle pas de clé, il faut restaurer les clés d'usine pour réactiver Secure Boot.
 
 Une clé déjà dans la base « db » ne redemande pas le Setup Mode. Si sa vérification ne répond pas, elle est mise de côté : ses commandes échoueraient hors Setup Mode. Si le Setup Mode est indéterminé, ce qui en dépend est écarté, sans rien deviner. Pixodrome ne désactive jamais Secure Boot.
 
@@ -185,6 +185,14 @@ Ce que disent les textes, et d'où cela vient (sources lues le 25/12/2026) :
 | CachyOS peut améliorer la réactivité quand le processeur est très occupé ; aucun gain d'images par seconde n'est démontré | [margine.dev](https://margine.dev/docs/kernel-performance/), dont l'auteur teste son propre produit |
 
 `pixodrome-cli apply` demande, avant la confirmation du plan, de garder l'état ou de le changer. « Garder » est la réponse par défaut. La question n'est pas posée sans UEFI, si le firmware ne connaît pas Secure Boot, avec `--yes`, en Setup Mode, si un redémarrage est attendu ou si l'état est illisible. Exception : Secure Boot est inactif et une application précédente n'a pas abouti (`unfinished`). « Changer » reprend alors la préparation.
+
+#### L'usage en Setup Mode
+
+En Setup Mode, `pixodrome-cli apply` pose une autre question, avant le plan, car la réponse le change : jouer aux jeux protégés (`p`), utiliser CachyOS (`c`), ou ne rien choisir (Entrée). Avec NVIDIA, « CachyOS » n'apporte que « Performance », et la question le dit. Un usage impossible n'est pas proposé. La réponse ajoute les mêmes modifications que `--add`.
+
+Elle n'est pas posée avec `--yes`, si les options `--add` y répondent déjà, si un redémarrage est attendu, avec une clé personnelle déjà enrôlée ou hors Setup Mode. Les étapes vers le Setup Mode disent de choisir « CachyOS » au retour, ou de relancer la même commande. Testé sur machine simulée seulement (27/12/2026).
+
+#### Changer l'état
 
 « Changer » n'applique pas le plan. Vers « inactif », rien n'est à préparer : les étapes s'affichent, puis le redémarrage dans le firmware est proposé. Vers « actif », le moteur (`precautions`) cherche ce que Secure Boot refuserait :
 
