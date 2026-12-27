@@ -360,7 +360,7 @@ impl<'a, 'i> Resolution<'a, 'i> {
                 .collect();
             // The sort is stable: the order of the file settles the rest.
             members.sort_by_key(|m| {
-                let applied = self.analysis.state(m).is_applied();
+                let applied = self.analysis.is_applied(m);
                 let preferred = is_preferred(m, self.analysis);
                 (!applied, !preferred, !m.default)
             });
@@ -459,8 +459,7 @@ impl<'a, 'i> Resolution<'a, 'i> {
 
     /// Whether it is applied, and not for hardware that is gone.
     pub(crate) fn is_in_place(&self, modification: &Modification) -> bool {
-        self.analysis.state(modification).is_applied()
-            && may_have_its_hardware(modification, self.analysis)
+        self.analysis.is_applied(modification) && may_have_its_hardware(modification, self.analysis)
     }
 
     /// The leftover that takes the place of a group of exclusive choices. One
@@ -534,7 +533,7 @@ impl<'a, 'i> Resolution<'a, 'i> {
     /// alternative prerequisites. Never on a guess either.
     fn is_preferred_by(&self, dependent: &Modification, id: &String) -> bool {
         dependent.prefers.contains(id)
-            && self.analysis.state(dependent).is_applied()
+            && self.analysis.is_applied(dependent)
             && self.are_detected(&dependent.prefers_when)
             && !self.has_applied_alternative(id)
     }
@@ -545,7 +544,7 @@ impl<'a, 'i> Resolution<'a, 'i> {
         let mut modifications = self.catalogue.modifications.iter();
         modifications.any(|other| {
             other.id != *id
-                && self.analysis.state(other).is_applied()
+                && self.analysis.is_applied(other)
                 && !self.choices.refused.contains(&other.id)
                 && self.catalogue.modifications.iter().any(|dependent| {
                     alternatives(dependent, self.analysis)
@@ -643,8 +642,8 @@ impl<'a, 'i> Resolution<'a, 'i> {
             }
         }
         let modifications = self.catalogue.modifications.iter();
-        for left_out in modifications
-            .filter(|m| !selection.contains(&m.id) && self.analysis.state(m).is_applied())
+        for left_out in
+            modifications.filter(|m| !selection.contains(&m.id) && self.analysis.is_applied(m))
         {
             let id = &left_out.id;
             let refused = self.choices.refused.contains(id);
@@ -934,7 +933,7 @@ impl<'a, 'i> Resolution<'a, 'i> {
         drivers.iter().any(|m| suits(m, self.analysis))
             && !drivers
                 .iter()
-                .any(|m| selection.contains(&m.id) || self.analysis.state(m).is_applied())
+                .any(|m| selection.contains(&m.id) || self.analysis.is_applied(m))
     }
 
     /// The selected modifications that need this one.
