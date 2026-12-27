@@ -65,6 +65,8 @@ import os, pty, signal, sys, termios, time
 action, command = sys.argv[1], sys.argv[2:]
 child, terminal = pty.fork()
 if child == 0:
+    # Wide enough for the lines not to be cut: their text is searched.
+    termios.tcsetwinsize(0, (40, 200))
     os.execvp(command[0], command)
 output = b""
 
@@ -106,7 +108,7 @@ print("ended with", code)
 END
 
 cat > "$work/lib.sh" <<'END'
-as_alice=(runuser -u alice -- env HOME=/home/alice XDG_CURRENT_DESKTOP=GNOME XDG_RUNTIME_DIR=/run/user/1000)
+as_alice=(runuser -u alice -- env NO_COLOR=1 HOME=/home/alice XDG_CURRENT_DESKTOP=GNOME XDG_RUNTIME_DIR=/run/user/1000)
 apply=("${as_alice[@]}" pixodrome-cli apply --yes)
 in_terminal() { timeout 60 python3 /root/terminal.py "$@" 2>&1 | tee /root/output; }
 # pgrep only knows the first 15 characters of a name.
