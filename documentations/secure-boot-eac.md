@@ -111,7 +111,7 @@ Ainsi corrigées, elles enrôlent la clé à côté de celles de Microsoft, PK s
 
 Le même jour, le mainteneur a essayé l'application complète sur Fedora 45 en machine virtuelle : clé enrôlée, Secure Boot actif et noyau CachyOS signé démarré (essais A et B de `essai-machine-virtuelle.md`).
 
-Les plans ci-dessous sont testés sur machine simulée (25/12/2026). Le même jour, sur un vrai PC en Setup Mode (Fedora 45), la détection a répondu oui sans root et le plan nº 2 s'est affiché, sans rien exécuter. Depuis le 27/12/2026, ce plan attend un choix : essayé sur machine simulée seulement.
+Les plans ci-dessous sont testés sur machine simulée (25/12/2026). La détection du Setup Mode se lit sans root, sur Fedora 45 aussi. Depuis le 27/12/2026, ce plan attend un choix : essayé sur machine simulée seulement.
 
 `sbctl enroll-keys` exige le Setup Mode, et le noyau considère alors Secure Boot comme inactif. Le plan suit donc deux passages :
 
