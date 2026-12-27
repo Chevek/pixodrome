@@ -16,7 +16,7 @@ concurrency:
 
 jobs:
   containers:
-    name: ${{ matrix.trial }} ${{ matrix.fedora }}
+    name: ${{ matrix.trial }} ${{ matrix.fedora }} ${{ matrix.case }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
     strategy:
@@ -24,6 +24,17 @@ jobs:
       matrix:
         trial: [apply, dnf-actions, gnome-extensions, leftovers, package, stop, update]
         fedora: [44, 45]
+        case: [""]
+        include:
+          # Each case builds many modules.
+          - { trial: nvidia-update, fedora: 44, case: current-fedora }
+          - { trial: nvidia-update, fedora: 44, case: 580xx-fedora }
+          - { trial: nvidia-update, fedora: 44, case: current-cachyos }
+          - { trial: nvidia-update, fedora: 44, case: 580xx-cachyos-lts }
+          - { trial: nvidia-update, fedora: 45, case: current-fedora }
+          - { trial: nvidia-update, fedora: 45, case: 580xx-fedora }
+          - { trial: nvidia-update, fedora: 45, case: current-cachyos }
+          - { trial: nvidia-update, fedora: 45, case: 580xx-cachyos-lts }
     steps:
       - uses: actions/checkout@v7
-      - run: tests/containers/${{ matrix.trial }}.sh ${{ matrix.fedora }}
+      - run: tests/containers/${{ matrix.trial }}.sh ${{ matrix.fedora }} ${{ matrix.case }}
