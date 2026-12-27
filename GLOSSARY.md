@@ -97,7 +97,7 @@ Situation d'une modification sur la machine : à faire, déjà faite, mise à jo
 _Avoid_: statut, résultat
 
 **À faire**:
-État d'une modification dont la vérification a répondu non, ou qui n'en a pas.
+État d'une modification dont la vérification a répondu non, ou qui n'en a pas. Elle peut être là, mais incomplète, comme un pilote sans son module : ses commandes la réparent, et rien ne la remplace sans demande.
 _Avoid_: absente, manquante
 
 **Déjà faite**:

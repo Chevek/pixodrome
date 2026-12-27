@@ -103,6 +103,9 @@ Constaté dans ces conteneurs :
 - `dnf versionlock delete` (DNF 5.4.10) n'accepte que des noms exacts. Avec un motif comme `'nvidia-*'` ou un nom complet avec version, il ne supprime rien, ne dit rien et réussit.
 - `akmods` ne compile de lui-même que pour le noyau en cours et celui par défaut (lu dans son code). Avec un noyau en cours sans `kernel-devel`, et sans noyau par défaut connu, il n'a rien compilé. Ce peut être le cas d'un noyau resté verrouillé longtemps : les commandes demandent alors le module du plus récent, qui devient celui par défaut.
 
+- Un appel à `akmods` rend 0 même si la compilation a échoué : seul le module compte. Le crochet d'`akmods` lance `akmods@NOYAU.service` à l'installation d'un noyau, sauf pendant une mise à jour hors ligne (lu dans son code le 27/12/2026, version 0.6.2-14).
+- « Performance » n'est « déjà faite » que si le noyau en cours a le module à la version du pilote, ou, sans ses en-têtes, si le noyau qui va démarrer l'a. Sinon ses commandes le compilent de nouveau.
+
 ### D'une série NVIDIA à l'autre
 
 Vérifié le 27 décembre 2026 en conteneur, sur Fedora 44 et 45 (cas `series_*`) : la fausse carte change, puis les commandes du catalogue essaient de remplacer le pilote. Sans Secure Boot. **Non vérifié sur une vraie carte.**
