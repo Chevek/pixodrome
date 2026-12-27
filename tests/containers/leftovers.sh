@@ -329,11 +329,11 @@ replace_by_signed() {
     expect_plan "retained $signed eac-boot-entry $removal" "$signed eac-boot-entry"
     [[ $source != rpmfusion ]] || expect_plan "usage protected-games" "eac-boot-entry $signed"
 
-    # An update to the same image: the locks are lifted, then put back.
+    # The image was built again with the same versions: its real labels say so.
     packages > "$work/before"
     expect "an update changes no package" \
         "sed -i 's/^digest=.*/digest=old/' /var/lib/pixodrome/nvidia-signed
-        /usr/libexec/pixodrome/pixodrome-nvidia-signed update; /usr/libexec/pixodrome/pixodrome-nvidia-signed check $flavour
+        /usr/libexec/pixodrome/pixodrome-nvidia-signed update | grep -x 'up to date'; /usr/libexec/pixodrome/pixodrome-nvidia-signed check $flavour
         dnf versionlock list | grep kernel-core; dnf check"
     expect_removed
 }
@@ -347,9 +347,13 @@ update_signed() {
     local series="$2" signed="nvidia-signed$2" driver="nvidia-driver$2" flavour=open commands key=universal-blue-key
     local names="dnf versionlock list | sed -n 's/^Package name: //p' | sort"
     local old_kernel="7.0.0-1.fc$version.x86_64"
+    local entries=/boot/loader/entries new mark="[no NVIDIA driver] "
     [[ -z $series ]] || flavour=lts
     start "$1"
+    # Fedora then makes the entry of its kernel in the startup menu.
+    prepare "mkdir -p /etc/kernel $entries; systemd-machine-id-setup; echo 'root=UUID=test ro' > /etc/kernel/cmdline"
     use_installed_kernel
+    new="$(podman exec "$container" ls /usr/src/kernels)"
     install_pixodrome
     show_firmware 1
     make_old_image "$old_kernel"
@@ -357,12 +361,26 @@ update_signed() {
     prepare "dnf install -y nvidia-gpu-firmware; dnf versionlock add bash"
 
     expect_plan "retained $key $signed" "$key $signed"
-    expect_plan warnings ""
+    expect_plan warnings older-kernel
+    # The small packages of this kernel make no entry.
+    inside "sed 's/$new/$old_kernel/g' $entries/*-$new.conf > $entries/test-$old_kernel.conf" || fail "no usual entry"
     apply "$signed"
     expect "the old image is installed" "[[ \$(rpm -q --qf '%{version}' nvidia-driver) == 100 ]]
         grep -x 'kernel=$old_kernel' /var/lib/pixodrome/nvidia-signed"
     expect "only its packages and the kernel are locked" \
         "[[ \$($names | xargs) == 'bash kernel kernel-core kernel-modules kernel-modules-core kernel-modules-extra kmod-nvidia libnvidia-gone nvidia-driver nvidia-driver-libs' ]]"
+    expect_title "the new kernel has no driver" "$new" "$mark"
+    expect_title "the old one has it" "$old_kernel" ""
+    expect "the title follows when the entry is made again" \
+        "kernel-install add $new /lib/modules/$new/vmlinuz"
+    expect_title "made again" "$new" "$mark"
+    expect "DNF does not offer the newer kernel, nor another driver" \
+        "dnf upgrade --assumeno > /tmp/upgrade 2>&1 || true; dnf -q check-upgrade >> /tmp/upgrade || [[ \$? == 100 ]]
+        refute grep -E '^ *(kernel(-core|-modules.*)?|kmod-nvidia|nvidia-driver.*)[. ]' /tmp/upgrade"
+    expect "the module is removed by hand" "cp /etc/dnf/versionlock.toml /root/locks; dnf remove -y kmod-nvidia"
+    expect_title "without the module, the usual title is back" "$new" ""
+    expect "it comes back" "dnf install -y /root/layer/rpms/kmods/kmod-nvidia-*.rpm; cmp /root/locks /etc/dnf/versionlock.toml"
+    expect_title "with the module" "$new" "$mark"
     expect "the key is asked for once, with the code" "[[ \$(cat /root/import-code) == bcdfgh && ! -s /root/leaks && \$(cat /root/requests) == '--import /usr/share/pixodrome/keys/ublue-secure-boot.der' ]]"
 
     # The request was not confirmed at the restart, then it is.
@@ -389,6 +407,8 @@ update_signed() {
         [[ \$(modinfo -k \$kernel -F signer nvidia) == 'ublue kernel' ]]
         [[ \$(modinfo -k \$kernel -F version nvidia) == \$(rpm -q --qf '%{version}' nvidia-driver) ]]
         dnf versionlock list | grep -x \"evr = \${kernel%.*}\"; refute eval 'dnf versionlock list | grep 7.0.0'"
+    expect_title "the new kernel has the driver" "$new" ""
+    expect_title "the old one has lost it" "$old_kernel" "$mark"
     expect "the lock of the user stays, and no lock is left behind" \
         "$names > /tmp/names; grep -x bash /tmp/names; refute grep -x -e nvidia-gpu-firmware -e libnvidia-gone /tmp/names"
     expect_plan "state $signed" "done"
@@ -420,9 +440,13 @@ update_signed() {
         "[[ \$(modinfo -F signer nvidia) != 'ublue kernel' ]]
         [[ \$(modinfo -F version nvidia) == \$(rpm -q --qf '%{version}' $driver) ]]"
     expect "the driver of Universal Blue is gone" "refute rpm -q kmod-nvidia; [[ ! -e /var/lib/pixodrome/nvidia-signed ]]"
+    expect "and nothing changes the titles any more" \
+        "refute grep -rF '$mark' $entries; refute ls /etc/kernel/install.d/96-pixodrome-nvidia-titles.install"
     expect_plan "state $driver" "done"
     echo "     Gone: $(packages | comm -23 "$work/before" - | xargs)"
 }
+
+expect_title() { expect "$1: the title of $2" "grep -E '^title ' $entries/*-$2.conf | grep -F 'title $3Fedora'"; }
 
 # An image as those of Universal Blue, with an older version, for this kernel. Its
 # module is only the name of its signer, that the fake modinfo reads.
@@ -1293,8 +1317,8 @@ install_pixodrome() {
     local file
     podman exec "$container" mkdir -p /usr/libexec/pixodrome /usr/share/pixodrome /root/enrolled
     podman cp "$here/system/keys" "$container:/usr/share/pixodrome/keys"
-    for file in pixodrome-{nvidia-signed,mok,personal-key,driver-kernel,driver-module,default-kernel,nouveau} 96-pixodrome-sign.install 97-pixodrome-eac.install \
-        98-pixodrome-fedora-default.install; do
+    for file in pixodrome-{nvidia-signed,mok,personal-key,driver-kernel,driver-module,default-kernel,nouveau} 96-pixodrome-sign.install \
+        96-pixodrome-nvidia-titles.install 97-pixodrome-eac.install 98-pixodrome-fedora-default.install; do
         podman cp "$here/system/$file" "$container:/usr/libexec/pixodrome/"
     done
     # shellcheck disable=SC2016
@@ -1304,7 +1328,11 @@ install_pixodrome() {
         cat > /usr/bin/skopeo <<"END"
 #!/usr/bin/bash
 if [[ -e /root/old-image ]]; then
-    if [[ " $* " == *" copy "* ]]; then target="${*: -1}"; exec cp -r /root/old-image "${target#dir:}"; else echo sha256:old; exit; fi
+    if [[ " $* " == *" copy "* ]]; then target="${*: -1}"; exec cp -r /root/old-image "${target#dir:}"; fi
+    # Its digest and its labels, as they are asked for.
+    . /root/layer/rpms/kmods/nvidia-vars
+    printf "%s\n" sha256:old "$KERNEL_VERSION" "{\"nvidia_akmod_evr\":\"3:100-1\"}"
+    exit
 fi
 [[ " $* " == *" copy "* ]] || exec /usr/bin/skopeo.real "$@"
 source="${*: -2:1}" target="${*: -1}"

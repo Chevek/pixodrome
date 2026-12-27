@@ -716,6 +716,20 @@ pub fn warning(warning: &Warning) -> String {
                 options.join(" ")
             )
         }
+        Warning::OlderKernel {
+            id,
+            kernel,
+            current,
+        } => format!(
+            "{id} brings the Linux kernel {kernel}, older than {current}, which this computer \
+             has now. This computer will start with the older one, without the latest fixes, \
+             security fixes included, until this driver has an update. The newer one stays in \
+             the startup menu, without the NVIDIA driver"
+        ),
+        Warning::UnknownKernel { id } => format!(
+            "Pixodrome could not find out which Linux kernel {id} brings. It may be older than \
+             the one that this computer has now, and lack the latest security fixes"
+        ),
         Warning::NvidiaTooOld => {
             "the NVIDIA graphics card of this machine is too old for every driver that \
              Pixodrome can install. It keeps its present driver"

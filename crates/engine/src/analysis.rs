@@ -8,7 +8,7 @@ use crate::detections::{
 };
 use crate::driver_module::MissingModule;
 use crate::eac::blocking_options;
-use crate::states::{Presence, Signer, States, check_states};
+use crate::states::{OlderKernel, Presence, Signer, States, check_states};
 use crate::{
     Answer, Brand, Catalogue, ContraryOption, Detection, ExpectedRestart, Leftover, Machine,
     Modification, State,
@@ -125,6 +125,11 @@ impl Analysis {
     /// place without being asked.
     pub(crate) fn is_applied(&self, modification: &Modification) -> bool {
         self.states.is_applied(&modification.id)
+    }
+
+    /// What the kernel that it would bring is, if it is not at least as new as the others.
+    pub(crate) fn older_kernel(&self, modification: &Modification) -> Option<&OlderKernel> {
+        self.states.older_kernel(&modification.id)
     }
 
     pub(crate) fn presence(&self, leftover: &Leftover) -> Presence {
