@@ -119,6 +119,7 @@ restart() {
 }
 
 try() {
+    local bytes
     prepare "dnf install -y --setopt=install_weak_deps=False systemd systemd-pam dbus-daemon polkit util-linux procps-ng \
             python3 rpm-build createrepo_c libdnf5-plugin-actions
         ln -s /dev/null /etc/systemd/system/polkit.service
@@ -149,8 +150,25 @@ END
         exit 1'
     prepare log_into_gnome
 
+    # The new kernel would take more than what is left on /boot, a small disk of its own.
+    prepare 'kernel="Provides: installonlypkg(kernel)"
+        make kernel-core 1 "$kernel"; dnf install -y kernel-core; make kernel-core 2 "$kernel"
+        mkdir -p "/lib/modules/1-1.$(uname -m)"
+        head -c 12M /dev/zero > "/boot/vmlinuz-1-1.$(uname -m)"'
+    apply 7 $'y\ny'
+    shown "Not enough space on /boot: 13.2 MiB needed, 8.0 MiB free, 5.2 MiB missing."
+    ! grep -qF "Install the system updates first?" "$work/output" || fail "the updates are proposed without space"
+    expect "without space on /boot, nothing is downloaded" "[[ ! -L /system-update && ! -e \$offline && ! -e /var/lib/dnf/offline ]]"
+    prepare 'dnf remove -y kernel-core; rm -r /srv/repo/*/kernel-core-*.rpm /lib/modules/1-1.* /boot/vmlinuz-1-1.*
+        createrepo_c --quiet /srv/repo'
+
     # Refused before the restart, in every way.
     apply 7 $'y\nn'
+    # The size of the file, and what DNF itself says when it prepares it.
+    bytes="$(podman exec "$container" bash -c 'stat --format=%s /srv/repo/*/app-2-1.*.rpm')"
+    shown "To download: $(awk -v bytes="$bytes" 'BEGIN { printf "%.1f", bytes / 1024 }') KiB."
+    shown "Total size of inbound packages is $(awk -v bytes="$bytes" 'BEGIN { printf "%.0f", bytes / 1024 }') KiB."
+    ok "the size shown before is that of the real DNF"
     shown "1 package to update, 0 to install, none to remove"
     shown "The updates are cancelled. Nothing was installed."
     expect "a refusal leaves nothing prepared" "nothing_waits; [[ ! -e /var/tmp/restarts ]]"
@@ -241,7 +259,7 @@ try_version() {
     fi
     # systemd takes over once everything is installed. Outside of a container, root may
     # always read the environment of a process of alice.
-    podman run --detach --systemd=always --cap-add=SYS_PTRACE --name "$container" "$image:$version" \
+    podman run --detach --systemd=always --tmpfs /boot:size=20M --cap-add=SYS_PTRACE --name "$container" "$image:$version" \
         bash -c 'until [[ -e /ready ]]; do sleep 0.1; done; exec /sbin/init' > "$work/log" 2>&1 ||
         fail "the container cannot start"
     podman cp "$work/lib.sh" "$container:/root/lib.sh"

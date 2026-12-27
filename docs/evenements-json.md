@@ -72,6 +72,14 @@ Dans `transaction`, chaque paquet a `name`, `arch` et `version`, avec en plus :
 
 Après `cancelled` et `failed`, ce qui était préparé est supprimé. `left_behind` dit que cela a échoué : conseiller `sudo dnf offline clean`.
 
+**Avant de lancer l'assistant**, l'interface se renseigne elle-même, sans root et sans télécharger de paquet, avec `pixodrome_application::update::conditions`. Rien de cela ne passe par les événements.
+
+| Fonction | À faire |
+|---|---|
+| `update_needs` | montrer `download`, en octets, avant l'accord. Si `shortages` n'est pas vide, dire où (`mount`), combien il faut (`needed`) et ce qui est libre (`free`), et ne pas lancer l'assistant. `None` : taille inconnue, le dire et continuer |
+| `is_metered` | demander l'accord de télécharger sur cette connexion. Un état inconnu rend `false` : pas de question |
+| `is_on_battery` | à `update-ready` : conseiller de brancher l'ordinateur, sans bloquer |
+
 ## Commandes de session
 
 Certains réglages appartiennent à l'utilisateur, comme les extensions GNOME actives : l'assistant ne peut pas les changer. Il rend alors `session-pending`. Une fois terminé, `session::apply` exécute ces commandes (`user_commands`) sans root, dans l'ordre du bilan, puis la vérification, et remplace `session-pending` par le vrai résultat. Il ne donne `report` qu'ensuite : c'est toujours le dernier événement, et le seul bilan.

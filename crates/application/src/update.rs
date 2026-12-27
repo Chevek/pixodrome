@@ -4,9 +4,11 @@
 //! earlier leaves a start like any other.
 //!
 //! - [`helper`] is the root side, started with [`ARGUMENT`];
-//! - [`session`] is the side of the interface.
+//! - [`session`] is the side of the interface;
+//! - [`conditions`] is what the interface shows before: size, space, connection, battery.
 
 mod answers;
+pub mod conditions;
 pub(crate) mod helper;
 pub mod session;
 
