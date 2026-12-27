@@ -222,7 +222,7 @@ fn show_steps(
     let remaining = prepared.unwrap_or_else(|| to_run(situation));
     let firmware = Awaited::Firmware;
     resume::offer(situation, firmware, &remaining, session.input, output)?;
-    propose_restart(&[Restart::FirmwareSettings], session, output, styles)
+    propose_restart(situation, &[Restart::FirmwareSettings], session, output)
 }
 
 fn write_refused_kernels(situation: &Situation, output: &mut dyn Write) -> io::Result<()> {
