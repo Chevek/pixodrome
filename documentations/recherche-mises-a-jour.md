@@ -188,9 +188,13 @@ Projet privé du mainteneur, lu le 27/12/2026, jamais lancé.
 Vérifié le 27/12/2026 dans des conteneurs Fedora 44 (systemd 259.10) et 45 (systemd 262.2), dnf5 5.4.10.0, avec le vrai assistant lancé par `pkexec`, le vrai contrôle des transactions et de petits paquets (`tests/containers/update.sh`) :
 
 - un refus, une interface tuée ou Ctrl+C à la question du redémarrage ne laissent rien de préparé, et le démarrage suivant n'installe rien ;
-- un paquet remplacé par un autre nom bloque la préparation ;
+- un paquet remplacé par un autre nom est montré ; un refus ne laisse rien, un accord le remplace au démarrage ;
+- le retrait du noyau en cours, ici par un paquet qui le rend obsolète, bloque la préparation ;
+- pendant la question, un autre `dnf upgrade --offline` ou une installation annule la préparation, et la question revient ;
 - le lien de PackageKit (un faux, créé à la main) est reconnu et reste en place ;
 - **systemd exécute vraiment la mise à jour armée au démarrage du conteneur**, puis demande le redémarrage : le conteneur s'arrête, et le suivant démarre avec la nouvelle version.
+
+DNF garde la transaction préparée dans `/usr/lib/sysimage/libdnf5/offline/transaction.json` [essai] : la liste `rpms`, avec les mêmes actions que son historique (`Install`, `Upgrade`, `Replaced`, `Remove`), anciennes versions comprises. L'époque 0 n'y est pas écrite, alors que le greffon la donne.
 
 Une préparation refaite sur une mise à jour déjà armée la remplace, mais le lien reste [essai] : l'assistant l'enlève donc d'abord.
 

@@ -7,11 +7,13 @@ use std::thread;
 use pixodrome_engine::Machine;
 
 use super::answers::Answers;
+use super::prepared::Prepared;
 use super::{ARM, CLEAN, IS_ARMED, PREPARE, STEP, UpdateOutcome, UpdatePhase, UpdateReport};
 use crate::apply::run_script;
 use crate::control::{Control, LIMIT, Problem};
 use crate::helper::{Channel, authorise, lock, open_log, serve};
 use crate::request::analyse_session;
+use crate::transaction::Removals;
 use crate::{
     Commands, Event, Executor, FORMAT, FailureReason, Outcome, Output, RefusalReason, User,
 };
@@ -84,15 +86,32 @@ impl Update<'_, '_> {
                 left_behind: false,
             };
         }
-        let prepared = self.prepare();
-        // The user may take time to answer, and shutting down cancels as well.
-        drop(awake);
-        let agreed = prepared.is_none() && answers.ask(|| self.send(&Event::UpdateReady));
-        let _awake = self.executor.keep_awake();
-        let outcome = match prepared {
-            Some(outcome) => outcome,
-            None if agreed => self.arm(),
-            None => UpdateOutcome::Cancelled,
+        let mut awake = awake.ok();
+        let outcome = loop {
+            let prepared = match self.prepare() {
+                Ok(prepared) => prepared,
+                Err(outcome) => break outcome,
+            };
+            // The user may take time to answer, and shutting down cancels as well.
+            drop(awake.take());
+            let agrees = answers.ask(|| self.send(&Event::UpdateReady));
+            awake = self.executor.keep_awake().ok();
+            if !agrees {
+                break UpdateOutcome::Cancelled;
+            }
+            let last_done = self.control.last_transaction();
+            if prepared.is_kept(self.machine) && prepared.is_current(last_done) {
+                break self.arm();
+            }
+            self.send(&Event::UpdateChanged);
+            answers.withdraw(|| lock(self.channel).request_stop());
+            if !answers.is_stopped() {
+                // If it fails, the next preparation takes its place all the same.
+                self.clean();
+            }
+            if answers.is_stopped() {
+                break UpdateOutcome::Cancelled;
+            }
         };
         let is_left = match outcome {
             UpdateOutcome::Armed | UpdateOutcome::NothingToDo => false,
@@ -104,19 +123,19 @@ impl Update<'_, '_> {
         }
     }
 
-    /// `None` if updates are ready.
-    fn prepare(&mut self) -> Option<UpdateOutcome> {
+    /// What the user has to agree to, or why there is nothing.
+    fn prepare(&mut self) -> Result<Prepared, UpdateOutcome> {
         self.start(UpdatePhase::Preparing, PREPARE);
-        let (mut is_recorded, mut is_empty) = (false, true);
-        let commands = commands(PREPARE, self.user);
+        let last_done = self.control.last_transaction();
+        let mut shown = None;
+        let commands = commands(PREPARE, self.user, Removals::ToConfirm);
         let channel = self.channel;
         let outcome = run_script(
             STEP,
             |on_output| {
                 self.control.execute(&commands, &mut |output| {
                     if let Output::Transaction(record) = &output {
-                        is_recorded = true;
-                        is_empty &= record.transaction.is_empty();
+                        shown = Some(record.clone());
                     }
                     on_output(output);
                 })
@@ -124,15 +143,23 @@ impl Update<'_, '_> {
             || Ok(Outcome::Applied),
             &mut |event| lock(channel).send(event),
         );
-        match failure(outcome) {
-            Some(failed) => Some(failed),
-            // It is not in the history of DNF yet, where the control would miss it.
-            None if !is_recorded => Some(UpdateOutcome::Failed {
+        if let Some(failed) = failure(outcome) {
+            return Err(failed);
+        }
+        if shown
+            .as_ref()
+            .is_some_and(|record| record.transaction.is_empty())
+        {
+            return Err(UpdateOutcome::NothingToDo);
+        }
+        // It is not in the history of DNF yet, where the control would miss it.
+        let prepared = shown.map(|record| Prepared::new(&record, last_done));
+        prepared
+            .filter(|prepared| prepared.is_kept(self.machine))
+            .ok_or(UpdateOutcome::Failed {
                 reason: FailureReason::UncontrolledTransaction,
                 messages: Vec::new(),
-            }),
-            None => is_empty.then_some(UpdateOutcome::NothingToDo),
-        }
+            })
     }
 
     fn arm(&self) -> UpdateOutcome {
@@ -170,9 +197,8 @@ impl Update<'_, '_> {
         script: &str,
         on_output: &mut dyn FnMut(Output),
     ) -> Result<Option<i32>, Problem> {
-        let result = self
-            .executor
-            .execute(&commands(script, self.user), on_output);
+        let commands = commands(script, self.user, Removals::Declared(&[]));
+        let result = self.executor.execute(&commands, on_output);
         result.map_err(|_| Problem::NotRun)
     }
 
@@ -187,12 +213,11 @@ impl Update<'_, '_> {
     }
 }
 
-/// Any removal that DNF plans is unexpected, apart from the old kernels.
-fn commands<'a>(script: &'a str, user: &'a User) -> Commands<'a> {
+fn commands<'a>(script: &'a str, user: &'a User, removes: Removals<'a>) -> Commands<'a> {
     Commands {
         script,
         user,
-        removes: &[],
+        removes,
         mok_code: None,
     }
 }
