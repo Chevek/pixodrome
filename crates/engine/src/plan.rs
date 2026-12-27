@@ -98,6 +98,16 @@ pub enum Warning {
     /// nor a new driver for an NVIDIA card. Never empty: a usage that is not possible here
     /// is left out.
     UsageToChoose { usages: Vec<Usage> },
+    /// In Setup Mode, the EAC entry `id` cannot come yet, because of an unknown MOK key.
+    /// `after`, in this plan or in an earlier application, asks to remove the one of akmods:
+    /// the computer has to restart, the user to confirm it on the MOK screen, then a new
+    /// analysis retains the entry, if no other unknown key is left. The factory keys come
+    /// after that. `add` makes the same requests again, with a new code.
+    EacEntryLater {
+        id: String,
+        after: String,
+        add: Vec<String>,
+    },
     /// The firmware is in Setup Mode, so Secure Boot is off: to be turned back on
     /// after the application. Without a personal key, which would then be already
     /// done, the firmware first needs its factory keys.
@@ -214,7 +224,12 @@ pub enum WayOut {
 pub enum Usage {
     /// Play the games that need Easy Anti-Cheat v2. Then come the factory keys, and
     /// Secure Boot: no personal key.
-    ProtectedGames { add: Vec<String> },
+    ProtectedGames {
+        add: Vec<String>,
+        /// Whether the EAC entry comes with this plan. If not, because of an unknown MOK
+        /// key: the plan asks to remove the one of akmods, see [`Warning::EacEntryLater`].
+        entry: bool,
+    },
     /// Enrol the personal key, which signs the CachyOS kernel.
     Cachyos {
         add: Vec<String>,

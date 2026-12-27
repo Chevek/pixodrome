@@ -138,7 +138,7 @@ impl<'a, 'i> Resolution<'a, 'i> {
         resolution
     }
 
-    fn lift_of(&self, modification: &Modification) -> Option<&'a Modification> {
+    pub(crate) fn lift_of(&self, modification: &Modification) -> Option<&'a Modification> {
         lift_of(modification, self.catalogue, self.analysis)
     }
 
@@ -609,6 +609,7 @@ impl<'a, 'i> Resolution<'a, 'i> {
             warnings.push(Warning::SetupModeNeeded { key, dependents });
         }
         warnings.extend(self.usage_to_choose(selection));
+        warnings.extend(self.eac_entry_later(selection));
         let reminder = self.secure_boot_reminder(selection);
         warnings.extend(self.not_ready_for_secure_boot(selection, reminder.as_ref()));
         warnings.extend(reminder);

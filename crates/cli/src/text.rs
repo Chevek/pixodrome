@@ -64,6 +64,7 @@ pub fn write_plan(
     for warning in &plan.warnings {
         let label = match warning {
             Warning::UsageToChoose { .. }
+            | Warning::EacEntryLater { .. }
             | Warning::CheckSecureBootAfterRestart { .. }
             | Warning::SecureBootStillOff { .. } => "Information",
             _ => "Warning",
@@ -529,7 +530,18 @@ fn usage_to_choose(usages: &[Usage]) -> String {
     );
     for usage in usages {
         let usage = match usage {
-            Usage::ProtectedGames { add } => format!(
+            Usage::ProtectedGames { add, entry: false } => format!(
+                "play the games that need Easy Anti-Cheat v2, like Fortnite, with {}. It takes two \
+                 passes, because these games refuse the unknown MOK key of this computer. The first \
+                 one brings the NVIDIA driver \"Protected Games\", and asks to remove the key of \
+                 akmods. If the unknown key is another one, this driver is not downloaded, and the \
+                 present one stays. Then restart, confirm the requests on the MOK screen, and run \
+                 Pixodrome again: if no unknown key is left, it can add the startup entry for these \
+                 games. No key of your own is needed: after that, restore the factory keys in the \
+                 firmware settings, then turn Secure Boot on",
+                additions(add)
+            ),
+            Usage::ProtectedGames { add, entry: true } => format!(
                 "play the games that need Easy Anti-Cheat v2, like Fortnite, with {}. No key of \
                  your own is needed: once this is applied, restore the factory keys in the \
                  firmware settings, then turn Secure Boot on",
@@ -555,7 +567,7 @@ fn usage_to_choose(usages: &[Usage]) -> String {
     text
 }
 
-fn additions(ids: &[String]) -> String {
+pub fn additions(ids: &[String]) -> String {
     let ids: Vec<_> = ids.iter().map(|id| format!("--add {id}")).collect();
     ids.join(" ")
 }
@@ -614,6 +626,13 @@ pub fn warning(warning: &Warning) -> String {
              pixodrome-cli apply shows how Dell repairs both: note it before you restart"
         ),
         Warning::UsageToChoose { usages } => usage_to_choose(usages),
+        Warning::EacEntryLater { id, after, .. } => format!(
+            "{id}, the startup entry for the games that need Easy Anti-Cheat v2, does not come yet: \
+             these games refuse the unknown MOK key of this computer. {after} asks to remove the \
+             key of akmods, which only the next start does, once you confirm it on the MOK screen. \
+             After that start, run Pixodrome again: if no unknown key is left, it can add this \
+             entry. Only then, restore the factory keys and turn Secure Boot on"
+        ),
         Warning::TurnSecureBootBackOn { key: Some(_) } => {
             "the firmware is in Setup Mode, so Secure Boot is off. Once this plan is applied, turn \
              Secure Boot back on in the firmware settings (systemctl reboot --firmware-setup). \

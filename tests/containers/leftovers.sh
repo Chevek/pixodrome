@@ -261,7 +261,15 @@ replace_by_signed() {
     choices=()
     ! ask state "$signed" > /dev/null 2>&1 || fail "$signed is retained by itself"
     choices=(--add "$signed")
-    [[ $source != rpmfusion ]] || expect_plan "leftover nvidia-rpmfusion" "replaced by $signed"
+    if [[ $source == rpmfusion ]]; then
+        # The way of the Setup Mode, in two passes: this usage adds the driver alone first.
+        choices=()
+        show_firmware 0 1
+        expect_plan "usage protected-games" "$signed"
+        choices=(--add "$signed")
+        expect_plan "leftover nvidia-rpmfusion" "replaced by $signed"
+        expect_plan "retained universal-blue-key eac-boot-entry" universal-blue-key
+    fi
     expect_plan "retained $signed $removal" "$signed $removal"
 
     # The unknown key is not the one of akmods: the driver is not even downloaded.
@@ -322,6 +330,7 @@ replace_by_signed() {
     inside 'rm /sys/firmware/efi/efivars/MokListRT-*' || fail "the key cannot be forgotten"
     choices=()
     expect_plan "retained $signed eac-boot-entry $removal" "$signed eac-boot-entry"
+    [[ $source != rpmfusion ]] || expect_plan "usage protected-games" "eac-boot-entry $signed"
 
     # An update to the same image: the locks are lifted, then put back.
     packages > "$work/before"

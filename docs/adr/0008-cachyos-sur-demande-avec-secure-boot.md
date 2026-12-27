@@ -11,7 +11,7 @@ L'état de Secure Boot est donc un fait que le plan explique, sans recommander l
 
 Rien ne change quand la clé personnelle est déjà enrôlée, ou quand Secure Boot est inactif hors Setup Mode : CachyOS n'y demande aucune étape dans le firmware.
 
-En Setup Mode, Pixodrome demande d'abord l'usage (décision du mainteneur, 27/12/2026) : jouer aux jeux protégés, avec les clés d'usine et sans clé personnelle, ou utiliser CachyOS, avec la clé personnelle. Sans réponse, il ne retient ni l'une ni l'autre. Avant, il retenait les deux d'office, alors que restaurer les clés d'usine suffit pour jouer.
+En Setup Mode, Pixodrome demande d'abord l'usage (décision du mainteneur, 27/12/2026) : jouer aux jeux protégés, avec les clés d'usine et sans clé personnelle, ou utiliser CachyOS, avec la clé personnelle. Sans réponse, il ne retient ni l'une ni l'autre. Avant, il retenait les deux d'office, alors que restaurer les clés d'usine suffit pour jouer. Avec une carte NVIDIA et une clé MOK inconnue, jouer demande deux passages, et Pixodrome le dit (ADR 0006). Sans carte NVIDIA, cette clé écarte toujours cet usage.
 
 La règle porte sur la clé, pas sur le noyau : tout ce qui n'a pas d'autre moyen d'être signé attend la même demande. C'est le cas de « Performance » quand une clé MOK inconnue écarte « Protected Games » (ADR 0006).
 
