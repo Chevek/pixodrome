@@ -606,6 +606,7 @@ case_boot_states() {
     start "$AMD"
     install_pixodrome
     show_firmware 0 1
+    choose_cachyos
     # The repository of sbctl.
     apply_needs secure-boot-key
     fake_sbctl
@@ -829,10 +830,13 @@ case_refused_kernel() {
 
     # The way of the Setup Mode, which shows Secure Boot as off.
     show_firmware 0 1
+    choose_cachyos
     apply_needs secure-boot-key
     fake_sbctl
     expect_plan "retained $cachyos $fedora" "$cachyos"
     apply $signing
+    # Once the key is enrolled, the plan needs no choice any more.
+    choices=()
     apply $cachyos
     # akmods, which the key needs, brings the last CachyOS kernel with its headers.
     expect_default "once signed" "$newer"
@@ -1231,6 +1235,9 @@ elif kind == "retained":
 elif kind == "blocked":
     blocked = [w for w in plan["warnings"] if w["code"] == "eac-entry-blocked"]
     print(*(word for w in blocked for word in [w["id"], *w["options"]]))
+elif kind == "usage":
+    usages = [u for w in plan["warnings"] if w["code"] == "usage-to-choose" for u in w["usages"]]
+    print(*(id for usage in usages if usage["code"] == wanted for id in usage["add"]))
 elif kind == "state":
     print(retained[wanted]["state"]["code"])
 elif kind == "to-run":
@@ -1258,6 +1265,17 @@ expect_plan() {
     answer="$(ask "${question[@]}")" || fail "no plan"
     [[ $answer == "$2" ]] || fail "$1: expected $2, got $answer"
     ok "$1: $2"
+}
+
+# In Setup Mode, the plan retains neither the personal key nor what it signs by itself: adds
+# what the plan names for CachyOS.
+choose_cachyos() {
+    local add id
+    expect_plan "retained secure-boot-key kernel-cachyos-signing" ""
+    add="$(ask usage cachyos)" || fail "no plan"
+    [[ -n $add ]] || fail "the plan does not offer CachyOS"
+    for id in $add; do choices+=(--add "$id"); done
+    expect_plan "retained secure-boot-key kernel-cachyos-signing" "secure-boot-key kernel-cachyos-signing"
 }
 
 # Runs the commands of a modification, after those of what it needs.
