@@ -174,7 +174,7 @@ fn applies_a_plan_from_the_question_to_the_report() {
         progress,
         "
 [1/3] Graphics Driver (2 left after it)
-   | Downloading [1m100%[0m
+   | Downloading 100%
    Result: applied
 
 [2/3] Fonts (1 left after it)
@@ -259,6 +259,8 @@ fn goes_on_after_a_failure_and_names_it_in_the_report() {
         "install driver",
         Execution::fails(1)
             .printing("10%\rError: \u{1b}no such package")
+            .printing("\u{1b}[1;34mINFO:\u{1b}[0m [1/2] é\u{1b}[2K\u{1b}(B done")
+            .printing("\u{1b}]0;title\u{7}Still \u{1b}[31")
             .printing(""),
     );
 
@@ -272,6 +274,8 @@ fn goes_on_after_a_failure_and_names_it_in_the_report() {
 - Graphics Driver (driver): failed: one of its commands ended with the error 1
   Its last messages:
    | Error: no such package
+   | INFO: [1/2] é done
+   | Still [31
 - Driver Tool (driver-tool): skipped, because this failed: Graphics Driver
 - Fonts (fonts): applied
 - Old Tool (old-tool): applied

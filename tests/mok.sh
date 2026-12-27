@@ -11,7 +11,7 @@ export PIXODROME_ROOT="$root"
 variables="$root/sys/firmware/efi/efivars"
 mkdir -p "$root"/{bin,etc/pki/akmods/certs,share/keys} "$variables"
 # Only the fake tools and these few real ones can be found.
-for tool in bash cat cut fold grep paste sha1sum touch; do ln -s "/usr/bin/$tool" "$root/bin/$tool"; done
+for tool in bash cat cut fold grep paste sed sha1sum touch; do ln -s "/usr/bin/$tool" "$root/bin/$tool"; done
 ln -s "$here/system/pixodrome-mok" "$root/bin/pixodrome-mok"
 real_mokutil() { ln -sf "$here/tests/fake-mokutil" "$root/bin/mokutil"; }
 real_mokutil
@@ -273,3 +273,14 @@ mv "$akmods" "$root/kept"
 enrolled "$other"
 expect_failure "no key of akmods" $removal ""
 expect "it says why" 'grep -q "was not found on this machine" "$root/log"'
+
+# The key is not there yet: what openssl writes while it creates one is not shown.
+dots='printf "%s\n" "CREATING NEW KEY PAIR..." "..+...+++++*.+" "-----" "a message" >&2'
+fake kmodgenca "$dots; /usr/bin/cp '$root/kept' '$akmods'"
+enrolled
+expect_requests "key created" secure-boot-mok "--import $(basename "$akmods")"
+expect "the messages stay, without the dots" '[[ $(grep -c "KEY PAIR\.\.\.\|a message" "$root/log") == 2 ]] && ! grep -q "^[-.+*]*$" "$root/log"'
+rm "$akmods"
+fake kmodgenca "$dots; exit 1"
+enrolled
+expect_failure "key not created" secure-boot-mok ""
