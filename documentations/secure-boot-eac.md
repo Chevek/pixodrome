@@ -1,6 +1,6 @@
 # Noyau, Secure Boot et Easy Anti-Cheat v2
 
-État au 24/12/2026. « Constaté » : vérifié sur les fichiers ou par simulation. Aucun démarrage ni jeu n'a encore été essayé par le projet.
+État au 24/12/2026. « Constaté » : vérifié sur les fichiers ou par simulation. L'entrée EAC a démarré le 27/12/2026 en machine virtuelle, Fedora 44 et 45 (essais K à N de `essai-machine-virtuelle.md`). Aucun jeu n'a encore été essayé par le projet, ni cette entrée sur un vrai PC.
 
 ## Ce qui démarre, ce qui joue
 
@@ -49,7 +49,7 @@ Vérifié le 24/12/2026 sur Fedora 45 (noyau 7.3.9-300.fc45, AMD, UEFI), avec `p
 | Marque | `board_vendor`, `sys_vendor`, `chassis_type` et `product_version` dans `/sys/class/dmi/id`. Le numéro de série n'est jamais lu |
 
 - Le noyau Fedora 45 laisse l'IOMMU d'Intel inactive (`CONFIG_INTEL_IOMMU_DEFAULT_ON` absent). L'entrée EAC l'active avec `intel_iommu=on` : la détection répond donc oui dès que le firmware l'annonce.
-- Sur AMD, `/sys/class/iommu` est vide si une option coupe l'IOMMU. La table `IVRS` évite alors d'écarter l'entrée EAC sans nommer l'option : c'est son crochet qui l'explique. D'après le code ; non essayé sur un vrai démarrage avec `amd_iommu=off`.
+- Sur AMD, `/sys/class/iommu` est vide si une option coupe l'IOMMU. La table `IVRS` évite alors d'écarter l'entrée EAC sans nommer l'option : c'est son crochet qui l'explique. Vérifié le 27/12/2026 en machine virtuelle Fedora 45, démarrée avec `amd_iommu=off`.
 - Shim découpe une liste de clés trop longue en plusieurs variables : toutes sont lues.
 - Une empreinte de programme enrôlée (sans certificat) compte comme une clé inconnue, par prudence.
 
@@ -68,7 +68,7 @@ Vérifié le 24/12/2026 sur Fedora 45 (noyau 7.3.9-300.fc45, AMD, UEFI), avec `p
 | Signature du noyau démarré | les signatures à la fin de `/boot/vmlinuz-VERSION`, avec la version de `/proc/sys/kernel/osrelease` |
 | Signature des modules chargés | `modinfo`, pour chaque nom de `/proc/modules` |
 
-Lancé le 27/12/2026 sur un PC AMD, Fedora 45 : tout se lit sans root. Non essayé : l'entrée EAC elle-même, et un PC Intel.
+Lancé le 27/12/2026 sur un PC AMD, Fedora 45 : tout se lit sans root. Le même jour, en machine virtuelle Fedora 44 et 45 avec TPM 2.0 et IOMMU : 5 conditions manquent sur l'entrée habituelle, les 15 sont remplies sur l'entrée EAC, et chaque ligne concorde avec l'état lu séparément en root. Non essayé : l'entrée EAC sur un vrai PC, et un PC Intel.
 
 Signatures du noyau et des modules :
 
@@ -84,7 +84,8 @@ Vérifié le 27/12/2026, sans root :
 - PC AMD, Fedora 45, noyau 7.3.9-300.fc45, `kmod` 34.2-6 : noyau et modules reconnus, contrôle complet en 0,4 s.
 - Machines virtuelles avec Secure Boot actif, Fedora 44 (noyau 7.3.11-200.fc44, `kmod` 34.2-4) et 45 (7.3.11-300.fc45, 34.2-6) : noyau et modules reconnus, contrôle complet en moins de 0,2 s.
 - Les mêmes en Setup Mode, avec trois modules de Fedora modifiés et chargés : signé par une clé locale, sans signature, et fichier retiré après le chargement. Chacun est nommé avec le bon résultat.
-- Non essayé : un vrai pilote NVIDIA, DisplayLink ou une carte de capture, un noyau CachyOS, et une clé personnelle dans « db ». Ces cas sont testés sur machine simulée seulement.
+- Machine virtuelle Fedora 45, noyau CachyOS 7.4.0-5 signé par la clé personnelle : noyau et 74 modules non reconnus, comme attendu. Sur l'entrée EAC, avec cette clé dans « db », les 15 conditions sont remplies et la clé fait l'objet d'une remarque. Ce qu'en pense EAC n'est pas connu.
+- Non essayé : un vrai pilote NVIDIA, DisplayLink ou une carte de capture. Ces cas sont testés sur machine simulée seulement.
 
 
 Le contrôle donne `sudo grubby --update-kernel=ALL --remove-args=iommu` (ou `amd_iommu`, `intel_iommu`, `lsm`) pour retirer une option bloquante. Vérifié le 27/12/2026 en conteneur, Fedora 44 (`grubby` 8.40-88) et 45 (8.40-91), avec une entrée de démarrage factice : avec le nom seul, toutes les valeurs et tous les doublons de l'option partent de l'entrée, de `/etc/kernel/cmdline` et de `/etc/default/grub`, et `iommu.passthrough=` reste.
@@ -111,7 +112,7 @@ Ainsi corrigées, elles enrôlent la clé à côté de celles de Microsoft, PK s
 
 Le même jour, le mainteneur a essayé l'application complète sur Fedora 45 en machine virtuelle : clé enrôlée, Secure Boot actif et noyau CachyOS signé démarré (essais A et B de `essai-machine-virtuelle.md`).
 
-Les plans ci-dessous sont testés sur machine simulée (25/12/2026). La détection du Setup Mode se lit sans root, sur Fedora 45 aussi. Depuis le 27/12/2026, ce plan attend un choix : essayé sur machine simulée seulement.
+Les plans ci-dessous sont testés sur machine simulée (25/12/2026). La détection du Setup Mode se lit sans root, sur Fedora 45 aussi. Depuis le 27/12/2026, ce plan attend un choix : essayé le même jour en machine virtuelle Fedora 45, GNOME et KDE (essais A, B et K).
 
 `sbctl enroll-keys` exige le Setup Mode, et le noyau considère alors Secure Boot comme inactif. Le plan suit donc deux passages :
 
@@ -216,9 +217,9 @@ Avec NVIDIA et une clé MOK inconnue, celle d'`akmods` si le pilote vient de RPM
 
 Si seule la suppression a été confirmée, le second passage redemande la clé d'Universal Blue. Si elle ne l'a pas été, l'usage est proposé de nouveau, en deux passages. Avant le redémarrage, la question n'est pas reposée : pour un code perdu, relancer avec l'option `--add` que le texte nomme.
 
-Secure Boot est inactif pendant ces deux passages, mais les demandes MOK sont les mêmes. Shim ouvre l'écran MOK dès qu'une demande existe, sans regarder l'état de Secure Boot (`check_mok_request`, appelé par `import_mok_state`, shim 16.1, lu le 27/12/2026). La clé enrôlée est gardée à part des clés du firmware : elle devrait donc rester après la restauration des clés d'usine, et le pilote se charger une fois Secure Boot actif. **Non essayé** : l'écran MOK en Setup Mode, un firmware réel, une vraie carte. Les deux passages sont testés sur machine simulée (27/12/2026). Le même jour, dans des conteneurs Fedora 44 et 45 qui annoncent le Setup Mode, avec de faux `mokutil` et firmware (`tests/containers/leftovers.sh`, cas `signed_rpmfusion`) : le plan nomme le pilote, celui de RPM Fusion est vraiment remplacé, les deux demandes sont faites dans l'ordre, puis l'entrée EAC est retenue une fois la clé inconnue partie. Une clé inconnue autre que celle d'`akmods` arrête tout avant le téléchargement.
+Secure Boot est inactif pendant ces deux passages, mais les demandes MOK sont les mêmes. Shim ouvre l'écran MOK dès qu'une demande existe, sans regarder l'état de Secure Boot (`check_mok_request`, appelé par `import_mok_state`, shim 16.1, lu le 27/12/2026). La clé enrôlée est gardée à part des clés du firmware : elle devrait donc rester après la restauration des clés d'usine, et le pilote se charger une fois Secure Boot actif. Vérifié le 27/12/2026 en machine virtuelle Fedora 45, avec une fausse carte et une vraie clé d'`akmods` (essai N) : l'écran MOK en Setup Mode, les deux passages, la clé gardée après le retour aux clés d'usine, et le module `nvidia` accepté par le noyau, Secure Boot actif. **Non essayé** : un firmware réel, une vraie carte. Le même jour, dans des conteneurs Fedora 44 et 45 qui annoncent le Setup Mode, avec de faux `mokutil` et firmware (`tests/containers/leftovers.sh`, cas `signed_rpmfusion`) : le plan nomme le pilote, celui de RPM Fusion est vraiment remplacé, les deux demandes sont faites dans l'ordre, puis l'entrée EAC est retenue une fois la clé inconnue partie. Une clé inconnue autre que celle d'`akmods` arrête tout avant le téléchargement.
 
-Elle n'est pas posée avec `--yes`, si les options `--add` y répondent déjà, si un redémarrage est attendu, avec une clé personnelle déjà enrôlée ou hors Setup Mode. Les étapes vers le Setup Mode disent de choisir « CachyOS » au retour, ou de relancer la même commande. Testé sur machine simulée seulement (27/12/2026).
+Elle n'est pas posée avec `--yes`, si les options `--add` y répondent déjà, si un redémarrage est attendu, avec une clé personnelle déjà enrôlée ou hors Setup Mode. Les étapes vers le Setup Mode disent de choisir « CachyOS » au retour, ou de relancer la même commande. Vérifié le 27/12/2026 en machine virtuelle : la question en Setup Mode, `--add` qui y répond, et ces étapes (essais A, B, J et K). Le reste est testé sur machine simulée.
 
 #### Deux passages avec Secure Boot actif
 
@@ -410,9 +411,13 @@ L'entrée copie les options de démarrage habituelles, puis ajoute celles d'EAC 
 
 Quatre options empêchent l'entrée : `iommu=off`, `amd_iommu=off` et `intel_iommu=off`, seules ou dans une liste (`iommu=soft,off`), et une dernière liste `lsm=` sans `bpf`. Quelqu'un les a mises exprès, souvent pour contourner un défaut du matériel : le crochet ne les retire jamais. Il ne crée pas l'entrée, retire celle qui existe avec son témoin, et nomme l'option. Lancé par Pixodrome (`refresh`), il rend 1, et la modification est en échec dans le bilan ; lancé par `kernel-install`, il rend 0, pour qu'une mise à jour de noyau n'échoue jamais pour cela. Le contrôle EAC a les mêmes règles.
 
-Vérifié le 27/12/2026 dans des conteneurs Fedora 44 et 45 (`tests/containers/leftovers.sh`, cas `eac_options`), avec de vrais noyaux Fedora (6.19.10-300.fc44, 7.3.11-200.fc44, 7.2.11-300.fc45, 7.3.11-300.fc45) et leur mise à jour par DNF : le contenu des entrées, et une entrée d'un ancien crochet refaite. Aucun démarrage n'a été essayé.
+Vérifié le 27/12/2026 dans des conteneurs Fedora 44 et 45 (`tests/containers/leftovers.sh`, cas `eac_options`), avec de vrais noyaux Fedora (6.19.10-300.fc44, 7.3.11-200.fc44, 7.2.11-300.fc45, 7.3.11-300.fc45) et leur mise à jour par DNF : le contenu des entrées, et une entrée d'un ancien crochet refaite. Vérifié ensuite en machine virtuelle, Fedora 44 et 45 : l'entrée démarre (essais K et M).
 
-Vérifié le même jour, dans le même cas et avec les mêmes noyaux : `amd_iommu=off` ajouté par le vrai `grubby`, retrait puis installation d'un noyau par DNF, qui réussissent, entrée retirée et raison écrite, échec des commandes de la modification avec l'option nommée, puis option retirée par la commande conseillée, entrée refaite et raison effacée. Les autres options ne sont essayées que dans une fausse racine (`tests/eac-entry.sh`).
+Ce démarrage a montré un défaut que les conteneurs ne voyaient pas. `20-grub.install` finit chaque entrée par une ligne vide, et GRUB arrête de lire une entrée à sa première ligne vide. Les options ajoutées après elle étaient perdues, `root=` compris : Fedora s'arrêtait dans la console de secours. Le crochet retire donc les lignes vides.
+
+`grubby --update-kernel=ALL --args=…` modifie aussi l'entrée EAC. Une option contraire ajoutée ainsi y reste jusqu'au prochain ajout ou retrait de noyau, et la modification reste « déjà faite ». Le contrôle le dit et donne la commande qui refait l'entrée : `sudo /etc/kernel/install.d/97-pixodrome-eac.install refresh`. Vérifié le 27/12/2026 en machine virtuelle Fedora 45 (essai L).
+
+Vérifié le même jour, dans le même cas et avec les mêmes noyaux : `amd_iommu=off` ajouté par le vrai `grubby`, retrait puis installation d'un noyau par DNF, qui réussissent, entrée retirée et raison écrite, échec des commandes de la modification avec l'option nommée, puis option retirée par la commande conseillée, entrée refaite et raison effacée. Vérifié aussi en machine virtuelle Fedora 45, redémarrages compris (essai L). Les autres options bloquantes ne sont essayées que dans une fausse racine (`tests/eac-entry.sh`).
 
 Limite : une option bloquante ajoutée après l'entrée ne la retire qu'au prochain ajout ou retrait de noyau. D'ici là, la modification reste « déjà faite », et seul le contrôle EAC nomme l'option.
 
@@ -502,7 +507,7 @@ Les deux recettes du COPR ne diffèrent que par l'option LTO. Phoronix (Linux 6.
 
 ## À tester
 
-- L'entrée EAC dans un vrai jeu, puis après une vraie mise à jour du noyau. Avec et sans `intel_iommu=on` sur AMD, sans `module.sig_enforce=1`, et avec une clé personnelle dans « db ».
+- L'entrée EAC dans un vrai jeu. Avec et sans `intel_iommu=on` sur AMD, sans `module.sig_enforce=1`, et avec une clé personnelle dans « db ».
 - Le pilote signé sur de vraies cartes, en 620 et en 580.
 - Le verrouillage du noyau sur la durée. En conteneur, il suit un vrai changement de version, revient après un échec, et part avec le pilote (voir `fedora.md`).
 - L'enrôlement en Setup Mode sur plusieurs firmwares. Le wiki CachyOS signale des échecs avec `--firmware-builtin` sur des cartes ASUS et Gigabyte.

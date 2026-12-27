@@ -4,7 +4,7 @@ Guide du ticket #39 : l'application complète, du mot de passe au redémarrage, 
 
 ## Préparer
 
-Il faut QEMU, le firmware `edk2-ovmf`, `xorriso` et KVM.
+Il faut QEMU, le firmware `edk2-ovmf`, `swtpm`, `xorriso` et KVM.
 
 ```bash
 packaging/build-rpm.sh                      # le RPM du code actuel
@@ -13,6 +13,8 @@ tests/vm/machine.sh list
 ```
 
 L'installation est automatique et dure quelques minutes. Prévoir environ 10 Go par Fedora neuve, autant par machine essayée, et 6 Go de mémoire par machine ouverte.
+
+Chaque machine a un TPM 2.0 (`swtpm`) et une IOMMU, comme un PC récent. `start MACHINE --no-tpm` ou `--no-iommu` la démarre sans l'un ou l'autre. Vérifié le 27/12/2026 sur un PC AMD, avec Fedora 44 et 45 ; l'IOMMU d'Intel, choisie sur un PC Intel, n'est pas essayée.
 
 Pour chaque essai, la même entrée en matière :
 
@@ -37,13 +39,13 @@ Pour lire des écrans entiers, taper d'abord dans ce terminal `kscreen-doctor ou
 
 ## Les essais
 
-Le ticket demande quatre applications complètes. Les six premiers essais couvrent chaque critère une fois. Les essais G, H et I viennent du ticket #54 : le changement de Secure Boot, dans les deux sens. L'essai J vient du ticket #55 : Secure Boot activé sans Pixodrome.
+Le ticket demande quatre applications complètes. Les six premiers essais couvrent chaque critère une fois. Les essais G, H et I viennent du ticket #54 : le changement de Secure Boot, dans les deux sens. L'essai J vient du ticket #55 : Secure Boot activé sans Pixodrome. Les essais K, L, M et N viennent du ticket #81 : l'entrée EAC et son contrôle.
 
 ### A. `45-gnome-secure-boot` : clé personnelle, noyau signé, extensions
 
 Depuis l'ADR 0008, CachyOS ne vient plus d'office avec Secure Boot actif : il faut l'ajouter. À « Keep Secure Boot on, or turn it off? », répondre Entrée.
 
-Depuis le 27/12/2026, CachyOS ne vient plus d'office en Setup Mode non plus : `pixodrome-cli apply` demande l'usage avant le plan, sauf si `--add` y répond déjà. Les essais A, B et J ont été faits avant : leurs cases vides sont à essayer.
+Depuis le 27/12/2026, CachyOS ne vient plus d'office en Setup Mode non plus : `pixodrome-cli apply` demande l'usage avant le plan, sauf si `--add` y répond déjà. Ce que cela change dans A, B et J a été essayé le même jour.
 
 1. `pixodrome-cli plan` :
    - [x] il commence par « Secure Boot is on », et ne retient ni le noyau CachyOS, ni `secure-boot-key`.
@@ -53,16 +55,16 @@ Depuis le 27/12/2026, CachyOS ne vient plus d'office en Setup Mode non plus : `p
    - [x] `secure-boot-key` et le noyau CachyOS sont dans « To come later », et non dans « Would not be applied » ; un avertissement explique pourquoi.
 2. - [x] La fenêtre de mot de passe de GNOME apparaît, une seule fois.
 3. - [x] Bilan : aucun échec. Le redémarrage est proposé, pas imposé.
-4. - [ ] Les étapes disent de relancer la même commande, ou de choisir « CachyOS » au retour, et que ce passage enregistrera la clé, puis appliquera le noyau CachyOS.
+4. - [x] Les étapes disent de relancer la même commande, ou de choisir « CachyOS » au retour, et que ce passage enregistrera la clé, puis appliquera le noyau CachyOS.
 
    Elles s'affichent juste avant la question, « Restart now into the firmware settings? ». Répondre `y`, puis les suivre, voir « Le firmware virtuel ». Si la question propose aussi un redémarrage normal, c'est `f` qui ouvre les réglages du firmware.
 5. De retour dans la session :
    - [x] les extensions GSConnect et AppIndicator sont actives ;
    - [x] `mokutil --sb-state` parle du Setup Mode.
 6. `pixodrome-cli apply`, sans option :
-   - [ ] avant le plan, « What do you want to do with this computer? » propose `c` ou Entrée. `p` manque ici : ces machines n'ont pas de TPM 2.0. Répondre `c`.
-   - [ ] La clé, le noyau CachyOS et sa signature sont retenus. Bilan sans échec.
-   - [ ] Il dit qu'il n'y a rien à faire dans le firmware pour l'instant, et de relancer Pixodrome après le redémarrage. Seul le redémarrage normal est proposé, sans réponse `f`. Répondre `y`.
+   - [x] avant le plan, « What do you want to do with this computer? » propose `p`, `c` ou Entrée. Répondre `c`.
+   - [x] La clé, le noyau CachyOS et sa signature sont retenus. Bilan sans échec.
+   - [x] Il dit qu'il n'y a rien à faire dans le firmware pour l'instant, et de relancer Pixodrome après le redémarrage. Seul le redémarrage normal est proposé, sans réponse `f`. Répondre `y`.
 7. - [x] `mokutil --sb-state` : « SecureBoot enabled ».
    - [x] `uname -r` contient `cachyos`.
 8. - [x] `pixodrome-cli plan` : plus rien à faire.
@@ -74,10 +76,10 @@ Depuis le 27/12/2026, CachyOS ne vient plus d'office en Setup Mode non plus : `p
 ### B. `45-kde-setup-mode` : KDE, clé dès le premier passage
 
 1. `pixodrome-cli apply`, Entrée à la question sur l'usage :
-   - [ ] le plan ne retient ni `secure-boot-key`, ni le noyau CachyOS. Répondre `n`.
+   - [x] le plan ne retient ni `secure-boot-key`, ni le noyau CachyOS. Répondre `n`.
 2. Relancer `pixodrome-cli apply`, répondre `c`.
-   - [ ] La fenêtre de mot de passe de KDE apparaît, bilan sans échec.
-   - [ ] Seul le redémarrage normal est proposé, sans réponse `f`. Répondre `y`.
+   - [x] La fenêtre de mot de passe de KDE apparaît, bilan sans échec.
+   - [x] Seul le redémarrage normal est proposé, sans réponse `f`. Répondre `y`.
 3. - [x] Secure Boot actif, noyau `cachyos`, `pixodrome-cli plan` n'a plus rien à faire.
 4. - [x] Relire le plan et le bilan sur fond clair, puis sur fond sombre.
 
@@ -191,8 +193,61 @@ Essayé aussi sur `44-kde-secure-boot`. Remettre d'abord la machine à neuf.
 6. `sudo dnf reinstall -y kernel-cachyos-lto-core`, puis redémarrer.
    - [x] C'est encore le noyau Fedora qui démarre.
 7. Suite facultative : `pixodrome-cli apply --add kernel-cachyos-lto`, passer en Setup Mode, puis relancer la même commande et redémarrer, comme dans l'essai A.
-   - [ ] La question sur l'usage n'est pas posée : `--add` y répond.
-   - [ ] Le noyau CachyOS démarre seul, et `mokutil --sb-state` répond « SecureBoot enabled ».
+   - [x] La question sur l'usage n'est pas posée : `--add` y répond.
+   - [x] Le noyau CachyOS démarre seul, et `mokutil --sb-state` répond « SecureBoot enabled ».
+
+### K. `45-gnome-secure-boot` : jeux protégés, du Setup Mode à l'entrée EAC
+
+1. Copier le certificat PK, puis passer en Setup Mode (voir « Le firmware virtuel »).
+2. `pixodrome-cli apply`, répondre `p`.
+   - [x] Bilan sans échec, `eac-boot-entry` appliqué. Ni clé personnelle, ni `sbctl`, ni noyau CachyOS.
+   - [x] Le texte dit de restaurer les clés d'usine. Répondre `f` : les réglages du firmware s'ouvrent.
+3. Remettre la clé PK, puis démarrer sans rien toucher.
+   - [x] L'entrée habituelle démarre, `mokutil --sb-state` : « SecureBoot enabled ».
+   - [x] `pixodrome-cli eac` dit que ce n'est pas l'entrée EAC, 5 conditions manquent, code 9.
+4. Redémarrer et choisir « Fedora (Easy Anti-Cheat) », la dernière ligne avant « UEFI Firmware Settings ».
+   - [x] Elle démarre. `pixodrome-cli eac` : les 15 conditions sont remplies, code 0.
+5. Comparer chaque ligne du contrôle avec l'état réel, lu séparément en root : `mokutil`, `pesign -S`, `tpm2` dans `/sys/class/tpm`, `/proc/cmdline`, `/sys/kernel/security`, `/sys/class/iommu`, `modinfo -F signer`.
+   - [x] Tout concorde, sur les deux entrées.
+6. Éteindre, puis `start` avec `--no-tpm`, et de même avec `--no-iommu`.
+   - [x] Le contrôle nomme ce qui manque, code 9, et le plan écarte `eac-boot-entry` pour cette raison.
+
+### L. La même machine : options contraires
+
+1. `sudo grubby --update-kernel=ALL --args=iommu=pt`, puis redémarrer sur l'entrée EAC.
+   - [x] `grubby` a modifié cette entrée aussi. Le contrôle nomme `iommu=pt` et la commande qui refait l'entrée.
+2. Lancer cette commande, puis redémarrer sur l'entrée EAC.
+   - [x] Les 15 conditions sont remplies. Les entrées habituelles gardent `iommu=pt`.
+3. Même départ, mais retirer puis réinstaller un noyau avec DNF au lieu de lancer la commande.
+   - [x] L'entrée EAC est refaite sans `iommu=pt`.
+4. `sudo grubby --update-kernel=ALL --args=amd_iommu=off`, puis retirer et réinstaller un noyau avec DNF.
+   - [x] DNF réussit, l'entrée EAC est retirée, et le message nomme l'option.
+5. **Éteindre** la machine, puis la démarrer. Un redémarrage à chaud s'est arrêté une fois sur un écran noir, sans cause établie.
+   - [x] L'IOMMU est inactive. Le contrôle nomme `amd_iommu=off` et dit que l'ordinateur a une IOMMU, code 9.
+   - [x] `pixodrome-cli apply` échoue sur `eac-boot-entry`, en nommant l'option.
+6. Lancer la commande `grubby --remove-args` conseillée, puis `pixodrome-cli apply`, et redémarrer sur l'entrée EAC.
+   - [x] Les 15 conditions sont remplies.
+
+### M. `44-gnome-secure-boot` : l'entrée EAC sur Fedora 44
+
+1. `pixodrome-cli apply`, Entrée, `y`, puis `pixodrome-cli eac` sur l'entrée habituelle et sur l'entrée EAC.
+   - [x] 5 conditions manquent, code 9 ; puis les 15 sont remplies, code 0. Tout concorde avec l'état réel, lu comme dans l'essai K.
+
+### N. `45-gnome-secure-boot` : NVIDIA et une clé MOK inconnue, en Setup Mode
+
+La fausse carte ne dure que jusqu'au redémarrage : relancer `card` après chacun.
+
+1. Installer `akmods`, créer sa clé (`kmodgenca -a`), l'enrôler (`mokutil --import`, puis l'écran MOK). Copier le certificat PK, passer en Setup Mode, puis lancer `card … nvidia`.
+2. `pixodrome-cli apply`, répondre `p`.
+   - [x] La question annonce les deux passages. Le plan retient « Protected Games », la clé d'Universal Blue et le retrait de celle d'`akmods`, pas encore l'entrée EAC.
+   - [x] Bilan sans échec, un code, les gestes à faire à l'écran MOK, et le redémarrage normal seulement.
+3. Suivre ces gestes à la lettre : « Enroll MOK », puis « Delete MOK », puis « Reboot ».
+   - [x] L'écran MOK s'ouvre en Setup Mode et suit les étapes affichées. La clé d'`akmods` n'est plus là, celle d'Universal Blue y est.
+4. Relancer `card`, puis `pixodrome-cli apply` et `p`.
+   - [x] Seule l'entrée EAC est retenue. Ensuite, les clés d'usine à restaurer.
+5. Remettre la clé PK et redémarrer.
+   - [x] Secure Boot est actif, la clé d'Universal Blue est toujours enrôlée, et le noyau accepte de charger le module `nvidia`, qui s'arrête faute de vraie carte.
+   - [ ] L'entrée EAC de cette machine démarre avec ce pilote. Essayé seulement sans le pilote, sur une machine neuve où la clé d'Universal Blue était enrôlée à la main : les 15 conditions sont remplies.
 
 ## Le firmware virtuel
 
@@ -205,6 +260,14 @@ Passer en Setup Mode, vérifié le 25/12/2026 avec OVMF (`edk2-ovmf` 20261117-3)
 3. « Secure Boot Mode » : choisir « Custom Mode ».
 4. « Custom Secure Boot Options », « PK Options », « Delete Pk », puis `Y`.
 5. `Échap` jusqu'au premier écran, puis « Reset ».
+
+Revenir aux clés d'usine, vérifié le 27/12/2026. **Ne pas utiliser « Reset Secure Boot Keys »** : ce firmware n'a pas de clés d'usine en réserve, et cette commande efface PK, KEK, db et dbx sans rien remettre. Il faut donc copier le certificat PK **avant** de l'effacer, en root dans la machine :
+
+```bash
+tail -c +49 /sys/firmware/efi/efivars/PK-8be4df61-93ca-11d2-aa0d-00e098032b8c > /boot/efi/PK.cer
+```
+
+Puis, dans « Secure Boot Configuration » : « Custom Mode », « Custom Secure Boot Options », « PK Options », « Enroll PK », « Enroll PK Using File », le volume, `PK.cer`, « Commit Changes and Exit ». `Échap` jusqu'au premier écran, puis « Reset ». Secure Boot est de nouveau actif, avec les mêmes certificats. Seul l'identifiant du propriétaire de PK diffère, donc le PCR 7 aussi.
 
 Ne pas décocher « Attempt Secure Boot » : Secure Boot se réactive alors seul au redémarrage qui suit l'enrôlement de la clé. Un vrai firmware peut demander de le réactiver à la main : Pixodrome le vérifie quand on le relance, voir l'étape 9 de l'essai A.
 
@@ -221,8 +284,11 @@ tests/vm/machine.sh screenshot $M echec.png
 
 « unsupported-desktop » pour toute la liste veut dire que l'assistant n'a pas pu lire le bureau de la session : regarder d'abord les refus de SELinux.
 
+Démarrage arrêté sur « Booting … », sans rien au clavier : vu deux fois le 27/12/2026, au premier démarrage d'une machine neuve (`45-gnome-secure-boot`, `44-gnome-secure-boot`), et pas pendant une vingtaine de démarrages faits exprès pour le revoir. Cause inconnue. La seconde fois, éteindre la machine et la relancer a suffi.
+
 ## Ce que ces essais ne prouvent pas
 
+- Qu'un jeu protégé démarre : seules les conditions connues sont contrôlées.
 - Une vraie carte graphique : la fausse carte n'existe que dans `/sys`, sans pilote.
 - Un vrai firmware et un vrai clavier : ceux-ci sont OVMF et QEMU.
 - Les pilotes NVIDIA et Intel, qui restent « non vérifiés ».
@@ -235,7 +301,7 @@ Essais du mainteneur, sauf mention « par Claude » : touches envoyées à la fe
 
 Pour les lignes du commit 83a4ca8, le RPM essayé est `pixodrome-0.1.0-0.20261225031957` : le commit indiqué, plus la correction de l'enrôlement de la clé personnelle, validée dans git après les essais. Son catalogue est identique à celui validé.
 
-**Tous les essais, de A à J, ont été faits et réussis** depuis les changements des tickets #54 et #55, au 27/12/2026. La question sur l'usage en Setup Mode (ticket #80) est venue ensuite : ce qu'elle change dans A, B et J n'est pas essayé. « OK » ne vaut que pour le commit indiqué : aucun essai n'a été refait en entier après les petites corrections qui l'ont suivi. Un changement d'une étape vide ses cases, à essayer de nouveau.
+**Tous les essais, de A à J, ont été faits et réussis** depuis les changements des tickets #54 et #55, au 27/12/2026. La question sur l'usage en Setup Mode (ticket #80) est venue ensuite : ce qu'elle change dans A, B et J a été essayé le 27/12/2026. Les essais K à N aussi, sauf la case vide de N. « OK » ne vaut que pour le commit indiqué : aucun essai n'a été refait en entier après les petites corrections qui l'ont suivi. Un changement d'une étape vide ses cases, à essayer de nouveau.
 
 | Essai | Date | Commit | Résultat |
 |---|---|---|---|
@@ -261,3 +327,12 @@ Pour les lignes du commit 83a4ca8, le RPM essayé est `pixodrome-0.1.0-0.2026122
 | I | 26 et 27/12/2026 |commit e33148f |OK. Étape 3 essayée avec la première correction seulement, étapes 4 et 5 avec les trois. Seule la clé est redemandée, avec un nouveau code. Secure Boot actif, noyau Fedora 7.3.11-300 et module `nvidia` 620.85.02 signé « ublue kernel ». Les deux autres corrections n'ont pas été mises à l'épreuve ici : la situation ne s'est pas reproduite |
 | J | 26/12/2026 |commit 9d1e73370af4e19b3215b0e485b3591e91be1276 |OK avec `45-gnome-secure-boot`, étape 7 comprise ; reste `44-kde-secure-boot`. Le noyau Fedora démarre seul, même après `dnf reinstall` du noyau CachyOS. Une fois CachyOS signé, il démarre seul, Secure Boot actif |
 | J | 27/12/2026 |commit 103fa09, plus `flatpak install --noninteractive` |OK avec `44-kde-secure-boot`, par Claude, étape 7 comprise. Flatpak n'écrit plus qu'une ligne par paquet. Le menu de démarrage est venu seul entre 24 et 27 secondes après la sortie du firmware |
+| A | 27/12/2026 |commit a6ded5c |Étapes 4, 6 et 7 OK, par Claude : clé, noyau CachyOS 7.4.0-5 et signature en un passage, aucun échec. L'entrée EAC remplit aussi les 15 conditions avec la clé personnelle dans « db », et le contrôle le signale |
+| B | 27/12/2026 |commit a6ded5c |Étapes 1 à 3 OK, par Claude : 30 modifications avec `c`, aucun échec, noyau CachyOS démarré avec Secure Boot actif |
+| K | 27/12/2026 |commit d890391 |Échec, par Claude : l'entrée EAC ne démarrait pas. GRUB s'arrête à la première ligne vide d'une entrée, et les options venaient après. Elle était aussi en tête du menu. Corrigés depuis |
+| K | 27/12/2026 |commit a6ded5c |OK, par Claude, noyau 7.3.11-300 : 28 modifications sans échec, puis l'entrée refaite par le RPM corrigé |
+| L | 27/12/2026 |commit a6ded5c |OK, par Claude, étapes 3 à 6. À l'étape 1, le contrôle disait que l'entrée EAC laissait l'option de côté, sans issue. Corrigé depuis |
+| L | 27/12/2026 |commit 01c2ecd |Étapes 1 et 2 OK, par Claude |
+| M | 27/12/2026 |commit a6ded5c |OK, par Claude, noyau 7.3.11-200 : 28 modifications sans échec |
+| J | 27/12/2026 |commit d5749da |Étapes 1 à 3 et 7 OK avec `45-gnome-secure-boot`, par Claude. À l'étape 1, sans `dnf upgrade` |
+| N | 27/12/2026 |commit d5749da |OK, par Claude, sauf la case vide : pilote 620.85.02 signé « ublue kernel » |
