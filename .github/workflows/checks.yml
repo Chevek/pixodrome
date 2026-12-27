@@ -1,0 +1,37 @@
+name: Checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    name: Fedora ${{ matrix.fedora }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        fedora: [44, 45]
+    container: registry.fedoraproject.org/fedora:${{ matrix.fedora }}
+    steps:
+      - name: Install the tools
+        run: >-
+          dnf install -y --setopt=install_weak_deps=False
+          cargo clippy rustfmt gcc git-core ShellCheck openssl python3 diffutils findutils
+          procps-ng util-linux
+      - uses: actions/checkout@v7
+      # As a developer does: some tests check what a user other than root is refused.
+      - name: Run the checks
+        run: |
+          useradd checks
+          chown -R checks: .
+          runuser -u checks -- env HOME=/home/checks tools/check.sh

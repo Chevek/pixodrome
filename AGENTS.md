@@ -6,7 +6,7 @@ Application qui prépare Fedora pour le jeu, le multimédia et la création de c
 
 - Pour Rust, lis la source dans `~/.cargo/registry/src` ou lance `cargo doc` ; vérifie la version dans `Cargo.lock`.
 - Versions épinglées : `Cargo.lock` est versionné, et les commandes cargo utilisent `--locked`.
-- Oracles avant de conclure : `cargo fmt --check`, `cargo check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`.
+- Oracle avant de conclure : `tools/check.sh` (format, clippy, tests Rust, `tests/*.sh`, `shellcheck`), environ 30 s. GitHub le lance sur chaque PR, et `tests/containers/` chaque nuit : `gh run list --workflow containers.yml`.
 - Voir le plan de cette machine, sans root et sans rien modifier : `cargo run --locked -q -p pixodrome-cli -- plan --catalogue modifications.toml` (`--json`, `--commands`, `--add ID`, `--refuse ID`). Sans `--catalogue`, la commande lit le catalogue installé, absent en développement. `script NOM --directory system` montre en entier un script appelé par ces commandes.
 - `modifications.toml` est la seule source des commandes système ; les scripts trop longs pour lui sont dans `system/`, testés par `tests/*.sh` et `shellcheck`. Vérifie chaque paquet avec `dnf repoquery` sur Fedora 44 et 45 avant de l'ajouter.
 - Commandes qui remplacent un reste : `tests/containers/leftovers.sh [44|45] [CAS]` les exécute vraiment, dans des conteneurs podman sans root (réseau nécessaire, à lancer à part). Un nouveau cas est une fonction `case_…` de ce script.
@@ -14,7 +14,7 @@ Application qui prépare Fedora pour le jeu, le multimédia et la création de c
 - Appliquer un plan : `pixodrome-cli apply`, jamais sur cette machine. Tout ce qui modifie le système est dans `crates/application`, derrière `Executor` ; les tests le simulent avec `crates/application/tests/fake_computer`. `tests/containers/apply.sh [44|45]` l'essaie vraiment, avec le RPM, `pkexec` et un petit catalogue sans danger.
 - Extensions GNOME : `tests/containers/gnome-extensions.sh [44|45]` les active vraiment, avec GNOME Shell sans écran. Ne jamais lancer `system/pixodrome-gnome-extension` ici : il change la session.
 - Paquet RPM local : `packaging/build-rpm.sh [DOSSIER]` le construit avec les versions de `Cargo.lock`, dans un conteneur Fedora 44, et le met dans `target/rpm/`. Il contient aussi les changements non validés dans git. Une image avec les outils reste sur la machine (`localhost/pixodrome-rpm-builder:44`). `tests/containers/package.sh [44|45]` le construit, l'installe et le retire dans des conteneurs. Pour ajouter un fichier au paquet : `packaging/pixodrome.spec` ; ceux de `system/` et `system/keys/` y entrent seuls.
-- Vraies sessions : `tests/vm/machine.sh` crée des machines virtuelles Fedora 44 et 45, GNOME et KDE, sans root. Étapes et résultats : `documentations/essai-machine-virtuelle.md`.
+- Vraies sessions : `tests/vm/machine.sh` crée des machines virtuelles Fedora 44 et 45, GNOME et KDE, sans root ; `type`, `key` et `screenshot` pilotent leur fenêtre. Étapes et résultats : `documentations/essai-machine-virtuelle.md`.
 - Une commande n'est notée « vérifiée » dans `documentations/` qu'après exécution réelle, avec sa date et sa version de Fedora.
 
 ## Documentation, à lire selon la tâche
@@ -33,6 +33,7 @@ Quand un essai apprend quelque chose que la documentation officielle ne dit pas,
 ## Dépôt
 
 - `origin` est GitHub (`Chevek/pixodrome`), où se fait le travail. `codeberg` est l'ancien dépôt : ne rien y pousser, il n'accepte pas le code écrit avec une IA.
+- GitHub supprime la branche d'une PR fusionnée ; supprimer aussi la branche locale.
 - `Chevek/Fedora-GLF` est un autre projet : ne pas y toucher.
 
 ## Interfaces
