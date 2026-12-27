@@ -186,16 +186,28 @@ fn contrary_option(contrary: &ContraryOption) -> String {
     if !blocks_entry {
         return format!("{option} contradicts what Epic asks for. The EAC entry leaves it out.");
     }
+    blocking_option(option)
+}
+
+/// What this option prevents, and what removing it allows and risks: the user decides.
+pub fn blocking_option(option: &str) -> String {
     // By its name only, this removes every value of the option.
     let name = option.split('=').next().unwrap_or_default();
-    let why = if name == "lsm" {
-        ", because it leaves BPF out. Pixodrome does not remove it."
+    let (why, risk) = if name == "lsm" {
+        (
+            ", because it leaves BPF out.",
+            "the security modules that it turns off may come back",
+        )
     } else {
-        ". It often works around a hardware fault: Pixodrome does not remove it."
+        (
+            ". It often works around a hardware fault:",
+            "that fault may come back",
+        )
     };
     format!(
-        "{option} prevents the EAC entry{why} If you no longer need it, run \
-         sudo grubby --update-kernel=ALL --remove-args={name}"
+        "{option} prevents the EAC entry{why} Pixodrome does not remove it. Without it, the entry \
+         can be made, but {risk}. If you no longer need it, \
+         sudo grubby --update-kernel=ALL --remove-args={name} removes it."
     )
 }
 

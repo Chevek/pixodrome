@@ -7,6 +7,9 @@ use std::time::Duration;
 
 use pixodrome_engine::{CommandOutput, EXPECTED_RESTART, Machine};
 
+/// Where the hook of the EAC entry says which startup options prevent it.
+pub const EAC_ENTRY_BLOCKED: &str = "/var/lib/pixodrome/eac-boot-entry-blocked";
+
 /// A simulated machine. Any access that the test did not describe panics, so a
 /// forgotten one is noticed at once.
 #[derive(Default)]
@@ -33,6 +36,7 @@ impl FakeMachine {
             )
             .unreadable("/run/ostree-booted", io::ErrorKind::NotFound)
             .unreadable(EXPECTED_RESTART, io::ErrorKind::NotFound)
+            .unreadable(EAC_ENTRY_BLOCKED, io::ErrorKind::NotFound)
             .env("XDG_CURRENT_DESKTOP", Some(desktop))
             .dir("/sys/firmware/efi", &["efivars"])
             .unreadable_dir("/sys/firmware/efi/efivars", io::ErrorKind::PermissionDenied)

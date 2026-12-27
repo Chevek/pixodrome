@@ -4,6 +4,7 @@ use std::io::{self, Write};
 
 use crate::Failure;
 use crate::commands::{Display, Steps};
+use crate::eac::blocking_option;
 use crate::secure_boot::write_secure_boot;
 use crate::style::{Style, Styles};
 
@@ -617,6 +618,14 @@ pub fn warning(warning: &Warning) -> String {
             fedora_default,
             ways,
         } => refused_kernels(kernels, *fedora_default, ways),
+        Warning::EacEntryBlocked { id, options } => {
+            let options: Vec<_> = options.iter().map(|o| blocking_option(o)).collect();
+            format!(
+                "a startup option prevented the EAC entry the last time that Pixodrome looked. {} \
+                 This may have changed since: applying {id} looks again",
+                options.join(" ")
+            )
+        }
         Warning::NvidiaTooOld => {
             "the NVIDIA graphics card of this machine is too old for every driver that \
              Pixodrome can install. It keeps its present driver"

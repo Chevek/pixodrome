@@ -6,6 +6,7 @@ use crate::detections::{
     Detections, deduce_nvidia_with_secure_boot, detect, detect_brand, is_made_by_dell,
     lacks_secure_boot,
 };
+use crate::eac::blocking_options;
 use crate::states::{Presence, Signer, States, check_states};
 use crate::{
     Answer, Brand, Catalogue, Detection, ExpectedRestart, Leftover, Machine, Modification, State,
@@ -31,6 +32,8 @@ pub struct Analysis {
     detections: Detections,
     /// By earlier applications.
     pub(crate) expected_restart: Option<ExpectedRestart>,
+    /// The startup options that prevented the EAC entry. They may have changed since.
+    pub(crate) eac_entry_blocked_by: Vec<String>,
     states: States,
 }
 
@@ -162,6 +165,7 @@ pub fn analyse_for(
         lacks_secure_boot: lacks_secure_boot(machine),
         detections: detect(machine),
         expected_restart: ExpectedRestart::read(machine),
+        eac_entry_blocked_by: blocking_options(machine),
         states: States::default(),
     })
 }

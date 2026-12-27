@@ -5,7 +5,7 @@ mod fake_machine;
 
 use std::io::ErrorKind;
 
-use fake_machine::{FakeMachine, unknown_mok};
+use fake_machine::{EAC_ENTRY_BLOCKED, FakeMachine, unknown_mok};
 use pixodrome_application::SessionExecutor;
 use pixodrome_application::session::{Helper, Restart, Restarter};
 use pixodrome_cli::{Exit, Session, Terminal, run};
@@ -1725,4 +1725,32 @@ fn a_terminal_gets_the_same_words_on_lines_that_fit() {
     }
     let cut = "\n   - This computer does not check what starts: that removes\n     a protection.\n";
     assert!(output.contains(cut), "{output}");
+}
+
+#[test]
+fn says_which_option_prevents_the_eac_entry_and_what_is_at_stake() {
+    let machine = modern_machine()
+        .secure_boot(true, None)
+        .file(EAC_ENTRY_BLOCKED, "iommu=off\nlsm=yama\n");
+
+    let (exit, output, _) = command(&["plan"], &machine);
+
+    assert_eq!(exit, Exit::Success);
+    assert!(
+        output.contains(
+            "\nWarning: a startup option prevented the EAC entry the last time that Pixodrome \
+             looked. iommu=off prevents the EAC entry. It often works around a hardware fault: \
+             Pixodrome does not remove it. Without it, the entry can be made, but that fault may \
+             come back. If you no longer need it, \
+             sudo grubby --update-kernel=ALL --remove-args=iommu removes it. \
+             lsm=yama prevents the EAC entry, because it leaves BPF out. Pixodrome does not \
+             remove it. Without it, the entry can be made, but the security modules that it turns \
+             off may come back. If you no longer need it, \
+             sudo grubby --update-kernel=ALL --remove-args=lsm removes it. This may have changed \
+             since: applying eac-boot-entry looks again.\n"
+        ),
+        "{output}"
+    );
+    let (_, commands) = output.split_once("Would be applied").unwrap();
+    assert!(commands.contains("eac-boot-entry"), "{output}");
 }
