@@ -17,6 +17,7 @@ use crate::apply::{
     Situation, create_copy, is_yes, printable, read_answer, refusal, write_logs, write_progress,
     write_removed, write_transaction,
 };
+use crate::restart::{self, Notes};
 use crate::resume;
 use crate::style::{Style, Styles};
 use crate::update_conditions::{show_needs, warn_if_metered};
@@ -150,24 +151,13 @@ fn restart(situation: &Situation, session: &mut Session, output: &mut dyn Write)
     let ids: Vec<_> = ids.iter().map(|id| id.to_string()).collect();
     let awaited = Awaited::OfflineUpdate;
     resume::offer(situation, awaited, &ids, session.input, output)?;
-    writeln!(
-        output,
-        "\nRestarting. The updates are installed before the login screen: do not turn off this \
-         computer."
-    )?;
-    output.flush()?;
-    if let Err(error) = session.restarter.restart(Restart::Normal) {
-        writeln!(
-            output,
-            "{} ({error}). The updates stay ready: the next restart installs them. Close your \
-             applications, then restart it from the menu of your desktop, or with systemctl \
-             reboot. To cancel them instead: sudo dnf offline clean",
-            situation
-                .styles
-                .paint(Style::Failed, "The computer did not restart")
-        )?;
-    }
-    Ok(())
+    let notes = Notes {
+        during: "The updates are installed before the login screen: do not turn off this computer.",
+        waiting: "The updates stay ready: the next restart installs them.",
+        undo: "To cancel them instead: sudo dnf offline clean",
+    };
+    let restart = Restart::Normal;
+    restart::restart(situation, session.restarter, restart, &notes, output)
 }
 
 /// Shows the update as it goes, and asks the last question.
