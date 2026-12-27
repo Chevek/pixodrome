@@ -24,6 +24,10 @@ _Avoid_: prérequis, système
 Modification qui dépend des usages et que l'utilisateur choisit, qu'elle soit cochée ou non au départ.
 _Avoid_: extra, bonus
 
+**Logiciel**:
+Modification optionnelle qui installe une application choisie par l'utilisateur, comme un magasin de jeux ou un outil de création. Elle n'est jamais cochée au départ. Pixodrome l'installe, sans la mettre à jour ni la désinstaller.
+_Avoid_: application, app, programme, paquet
+
 **Groupe de choix exclusifs**:
 Modifications dont une seule peut être retenue, comme les pilotes NVIDIA. Le champ `choice` du catalogue nomme le groupe.
 _Avoid_: alternative, variante
@@ -72,6 +76,10 @@ _Avoid_: noyau bloqué, noyau non signé, noyau incompatible
 Entrée de démarrage séparée, avec le noyau Fedora, à choisir pour jouer aux jeux protégés par Easy Anti-Cheat v2.
 _Avoid_: mode jeu, noyau EAC
 
+**Contrôle EAC**:
+Constat, sans rien changer, de ce que le démarrage en cours réunit ou non parmi les conditions connues d'Easy Anti-Cheat v2. Il ne promet jamais qu'un jeu fonctionnera.
+_Avoid_: vérification, test de compatibilité
+
 **Étape guidée**:
 Partie d'une modification que seul l'utilisateur peut accomplir, comme l'enrôlement de la clé Secure Boot.
 _Avoid_: étape manuelle
@@ -108,6 +116,10 @@ _Avoid_: test, contrôle, scan
 Élément déjà présent sur la machine, que le catalogue n'installerait pas sous cette forme, comme un paquet d'une autre source. Pixodrome le remplace, le retire ou le laisse en place, et le dit toujours. Son origine n'est pas affirmée : il vient de l'ancien script, de l'utilisateur ou d'ailleurs.
 _Avoid_: résidu, vestige, paquet obsolète
 
+**Mise à jour préalable**:
+Mise à jour des paquets du système et des Flatpak, exigée avant l'application. Elle ne comprend ni les firmwares ni le passage à une nouvelle version de Fedora.
+_Avoid_: mise à niveau, mise à jour disponible
+
 **Application**:
 Exécution, en une fois, des modifications retenues qui sont à faire. Le programme, lui, s'appelle Pixodrome.
 _Avoid_: installation, exécution du script
@@ -123,6 +135,14 @@ _Avoid_: appliquée, en cours
 **Redémarrage attendu**:
 Se dit de l'ordinateur, tant qu'il n'a pas redémarré depuis une application dont une modification ne prend effet qu'au redémarrage. Il concerne aussi bien celles qui sont « appliquées, actives après redémarrage » que celles « en attente du redémarrage ». Pixodrome le rappelle à chaque analyse si l'utilisateur l'a refusé.
 _Avoid_: redémarrage en attente, redémarrage nécessaire
+
+**Relance**:
+Ouverture de Pixodrome, une seule fois et sans action de l'utilisateur, après un redémarrage ou une fermeture de session qu'il a demandés. Elle montre où l'on en est ; elle n'applique rien d'elle-même.
+_Avoid_: reprise automatique, démarrage automatique
+
+**TUI**:
+Interface de Pixodrome en plein écran dans un terminal, avec les mêmes possibilités que celles de GNOME et de KDE. La commande `pixodrome-cli`, qui répond sans écran interactif, n'en est pas une.
+_Avoid_: ligne de commande, CLI, mode texte
 
 **Code MOK**:
 Six lettres tirées par Pixodrome pour une application, à retaper à l'écran bleu du redémarrage pour confirmer ses demandes de clés. Il est secret, et remplacé à chaque application.

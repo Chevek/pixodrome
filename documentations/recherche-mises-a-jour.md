@@ -1,0 +1,188 @@
+# Mises à jour : système complet, noyau et pilote reconnus par EAC v2
+
+Recherche du 27/12/2026. Chaque point porte son niveau de preuve :
+
+- **[essai]** : exécuté le 27/12/2026 dans des conteneurs Fedora 44 et 45 (podman sans root, systemd actif, petits paquets et dépôts HTTP locaux, faux paquet `kernel-core`). Même résultat sur les deux versions. Le redémarrage était remplacé par `DNF_SYSTEM_UPGRADE_NO_REBOOT=1` et `dnf offline _execute`.
+- **[PC]** : lu sans root sur ce PC, Fedora 45 GNOME, le 27/12/2026.
+- **[code]** : lu dans le code source de la version livrée, non exécuté.
+- **[déduit]** : conclusion tirée des points précédents.
+
+Versions, identiques sur Fedora 44 et 45 sauf mention : dnf5 5.4.10.0, PackageKit 1.4.1, Plasma Discover 6.8.4, Flatpak 1.18.6 ; GNOME Software 50.4 (F44) et 51.1 (F45).
+
+## Réponses courtes
+
+- **A.** Faisable avec `dnf5 upgrade --offline`, préparé par l'assistant root. Quatre pièges : une préparation PackageKit bloque la nôtre sans erreur, `check-upgrade` peut répondre 100 sans fin, un COPR en panne est ignoré en silence, et l'échec au redémarrage n'est annoncé par personne sur GNOME.
+- **B.** L'affirmation est **vraie pour ce que Pixodrome installe aujourd'hui** (noyau verrouillé, module d'une image OCI), **fausse en général** : un noyau d'un dépôt RPM activé est bien proposé et installé par Software et par Discover. KDE est dans le même cas : ce n'est pas un défaut de GNOME Software.
+- **Recommandation** : laisser les outils du bureau faire leur travail, et ajouter une vérification quotidienne avec notification pour le seul pilote signé. Ne pas reprendre `maj-hors-ligne` en entier.
+
+## A. Mettre le système à jour avant toute modification
+
+### Quel moyen
+
+| Moyen | Pour | Contre |
+|---|---|---|
+| `dnf5 upgrade --offline`, puis `dnf5 offline reboot` | Même outil et même contrôle que le reste de Pixodrome ; journal et historique | root, déjà acquis par l'assistant |
+| D-Bus `dnf5daemon-server` (`do_transaction`, `offline=true`) | Sans mot de passe pour le groupe `wheel` ; utilisé par GNOME Software | Absent d'office sur KDE [déduit] ; écrit dans le même dossier que la commande |
+| PackageKit | Présent sur KDE | GNOME Software de Fedora ne s'en sert plus ; état séparé |
+| `dnf5 system-upgrade` | — | Change de version de Fedora : hors sujet |
+
+La mise à jour hors ligne suit la [convention de systemd](https://www.freedesktop.org/software/systemd/man/latest/systemd.offline-updates.html) : un lien `/system-update` désigne l'outil qui doit agir, et les autres doivent s'arrêter sans erreur. **Un seul outil peut donc être armé à la fois.**
+
+### Savoir s'il y a des mises à jour, sans root
+
+`dnf check-upgrade` rend 100 (oui), 0 (non) ou 1 (erreur). Le moteur l'utilise déjà (`crates/application/src/updates.rs`), sans `--refresh`, et la CLI ne fait qu'avertir. Limites constatées **[essai]** :
+
+- **Cache périmé** : sans `--refresh`, une version publiée depuis reste invisible, avec le code 0 ou une ancienne liste. Le cache vaut 6 h pour `updates` [PC]. Sans cache à lui, l'utilisateur reçoit celui de root. Il faut donc `--refresh`.
+- **Réseau absent** : avec `--refresh`, code 1. Sans `--refresh` et avec un cache valide, DNF répond comme si de rien n'était.
+- **Dépôt tiers en panne** : avec `skip_if_unavailable=True`, présent dans les 7 fichiers COPR de ce PC [PC], le dépôt est ignoré et le code reste 0 ; avec `-q`, aucun message. `--setopt='*.skip_if_unavailable=0'` rend alors 1. Les dépôts Fedora sont stricts.
+- **`--json` rend 0 même s'il y a des mises à jour** : lire la liste, pas le code.
+- **Réponse 100 sans fin** : un paquet dont la mise à jour exige une dépendance bloquée (par exemple un noyau verrouillé) est annoncé par `check-upgrade`, mais sauté par `upgrade`. Exiger « code 0 » enfermerait l'utilisateur. Quand il n'y a rien à faire, `dnf upgrade --offline -y` rend 0 sans créer d'état : c'est ce signal qui doit lever l'exigence.
+- **Paquets verrouillés** : invisibles (voir B). `--setopt=disable_excludes='*'` les montre.
+
+### Préparer, armer, redémarrer
+
+1. Lire `/system-update`. S'il désigne `/var/lib/PackageKit/…`, traiter ce cas d'abord (voir plus bas).
+2. `dnf upgrade --offline --refresh -y`, sous le contrôle des transactions. Les paquets sont téléchargés, leur signature vérifiée et la transaction testée.
+3. `DNF_SYSTEM_UPGRADE_NO_REBOOT=1 dnf offline reboot -y` : crée le lien et passe l'état à `ready` sans redémarrer **[essai]** ([variable documentée](https://github.com/rpm-software-management/dnf5/blob/5.4.10.0/doc/commands/offline.8.rst)).
+4. Demander le redémarrage au bureau, qui laisse enregistrer les documents. La commande seule attend au plus 5 minutes les programmes qui bloquent l'arrêt, puis redémarre ([code](https://github.com/rpm-software-management/dnf5/blob/5.4.10.0/dnf5/commands/offline/offline.cpp)).
+
+Ne rien installer entre 2 et 4 : toute transaction en ligne, et même `rpm -e`, rend la préparation invalide **[essai]**. `dnf offline reboot` refuse alors avec le code 1.
+
+### Savoir ensuite si elle a réussi
+
+`/usr/lib/sysimage/libdnf5/offline/offline-transaction-state.toml` et l'historique se lisent sans root [PC] ; `dnf offline status` exige root. **[essai]** :
+
+| État après le redémarrage | Sens |
+|---|---|
+| Fichier absent, et `dnf history list --json` montre notre commande avec `Ok` | Réussie |
+| `status = "transaction-incomplete"`, historique `Error` | Échec, **parfois partiel** : avec un script de paquet en échec, un paquet sur deux était mis à jour |
+| `download-complete` ou `ready`, sans lien `/system-update` | Non exécutée, ou invalidée |
+
+Le fichier absent ne suffit pas : `dnf offline clean` le supprime aussi. Avant de redémarrer, noter l'identifiant de démarrage et le dernier numéro d'historique. Ne pas se fier à `download-complete` : l'état garde cette valeur après une invalidation. Coupure de courant : non essayée ; d'après le code, l'état reste `transaction-incomplete`.
+
+### Verrous, dépôts tiers et contrôle des transactions (ADR 0007)
+
+- Les verrous et `excludepkgs` s'appliquent à la préparation. Au redémarrage, DNF rejoue la liste enregistrée, sans charger les dépôts.
+- **Le greffon `actions` est chargé dans les deux phases** [essai]. À la préparation, `PIXODROME_TRANSACTIONS` est transmise et le contrôle agit. Au redémarrage, les crochets se déclenchent sans la variable : le contrôle de Pixodrome ne fait rien.
+- C'est acceptable [déduit] : la liste contrôlée est celle qui s'exécute, le dossier appartient à root, et DNF refuse si la base RPM a changé. Les signatures ne sont pas revérifiées au redémarrage (choix de dnf5, [code](https://github.com/rpm-software-management/dnf5/blob/5.4.10.0/dnf5/commands/offline/offline.cpp)).
+- **À décider** : une mise à jour complète peut remplacer un paquet par un autre nom, ce que l'ADR 0007 bloque sans déclaration. Celle préparée sur ce PC (251 paquets) n'en contient pas : elle ne retire que l'ancien noyau 7.3.6, déjà permis. Mais le cas arrivera.
+
+### Mise à jour déjà préparée par le bureau
+
+| Situation [essai] | Résultat |
+|---|---|
+| GNOME Software a préparé (même dossier que dnf5), puis `dnf upgrade --offline -y` | La nôtre la remplace, sans conflit |
+| GNOME Software a préparé, puis transaction DNF en ligne | Sa préparation est invalidée. Il la refera |
+| Discover (PackageKit) a **armé**, puis `dnf upgrade --offline` et `dnf offline reboot` | Code 0, mais le lien reste à PackageKit. Au redémarrage, dnf5 dit « Another offline transaction tool is running » et rend 0 : **la nôtre n'a jamais lieu, sans erreur** |
+| Discover a armé, puis transaction DNF en ligne | PackageKit retire son lien quelques secondes après |
+
+Ce PC est dans le premier cas : GNOME Software a préparé 251 paquets le matin même. Pour Discover, deux solutions : proposer de redémarrer pour sa mise à jour, ou l'annuler par `org.freedesktop.PackageKit.Offline.Cancel`. L'annulation par root d'une mise à jour réellement armée n'a pas été essayée. Dans tous les cas, relire le lien après l'étape 3.
+
+### Flatpak
+
+- Installation système : `flatpak update --system --noninteractive` marche sans root ni mot de passe dans une session active ([règles polkit](https://github.com/flatpak/flatpak/blob/1.18.6/system-helper/org.freedesktop.Flatpak.policy.in)). Une nouvelle dépendance demande le groupe `wheel`.
+- Installation utilisateur : `flatpak update --user --noninteractive`, **dans la session, jamais en root**.
+- Ne pas s'en servir pour bloquer : `remote-ls --updates` annonce de fausses mises à jour pour le dépôt OCI `fedora` (noté dans `maj-hors-ligne`, liste comparable vue ici sans la confirmer), et un seul dépôt cassé fait rendre 1 [PC]. Lancer la mise à jour, montrer le résultat, continuer même en échec.
+
+### Échecs et sortie de secours
+
+- Hors ligne ou dépôt Fedora injoignable : état « inconnu », à distinguer de « à jour ».
+- Espace insuffisant, conflit de fichiers, clé refusée : vus à la préparation, rien n'est changé.
+- Échec au redémarrage : `dnf5-offline-transaction-cleanup.service` retire le lien et redémarre, sans boucle [PC, lecture de l'unité]. Montrer `dnf offline log`, puis proposer `dnf offline clean` et une nouvelle préparation. `clean` fonctionne [essai].
+- Noyau qui ne démarre plus : l'ancien reste dans GRUB (3 versions gardées).
+- Il faut une sortie explicite, « Continuer sans mettre à jour », au moins après un échec ou sans réseau.
+
+## B. Que voient GNOME Software et Discover ?
+
+### GNOME Software
+
+**Il n'utilise plus PackageKit sur Fedora.** Le paquet est construit avec `packagekit 0` et `dnf5 1`, sur F44 comme sur F45 ([spec](https://src.fedoraproject.org/rpms/gnome-software/blob/f45/f/gnome-software.spec)), avec un [greffon ajouté par Fedora](https://src.fedoraproject.org/rpms/gnome-software/blob/f45/f/0001-dnf5-plugin.patch), identique dans les deux versions, qui parle à `dnf5daemon-server`.
+
+- **Dépôts** : tous ceux qui sont activés, COPR et RPM Fusion compris. Sa préparation sur ce PC contient deux paquets de RPM Fusion et le noyau 7.3.11 [PC].
+- **Mise à jour** : tout ou rien, hors ligne ; la liste choisie est ignorée [code]. Il autorise le retrait de paquets pour résoudre un conflit (`allow_erasing`), contrairement à `dnf upgrade` [code].
+- **Rythme** ([code](https://gitlab.gnome.org/GNOME/gnome-software/-/blob/gnome-51/src/gs-update-monitor.c)) : une vérification par jour, sauf batterie faible. Les paquets sont téléchargés d'office s'il y a une mise à jour critique, ou après 14 jours. Notification au plus quotidienne si elle est critique, tous les 3 jours sinon. L'installation demande toujours l'utilisateur ; les Flatpak s'installent seuls.
+- **Échec au redémarrage** : le greffon ne traite pas `transaction-incomplete`. L'utilisateur n'est pas prévenu [déduit du code].
+
+### Discover
+
+Il passe par PackageKit, dont le moteur est maintenant libdnf5 : mêmes dépôts, mêmes verrous.
+
+- **Aucune différence entre F44 et F45** : même version, mêmes réglages et mêmes correctifs de Fedora ([spec](https://src.fedoraproject.org/rpms/plasma-discover/blob/f45/f/plasma-discover.spec)).
+- **Hors ligne par défaut** : `/etc/xdg/discoverrc` contient `UseOfflineUpdates=true`. L'utilisateur peut choisir « Immédiatement » dans Configuration du système.
+- **DiscoverNotifier** : actualise 5 minutes après l'ouverture de session, puis toutes les 12 h (24 h avant le correctif de Fedora). Notification quotidienne, hebdomadaire, mensuelle ou jamais. Mode automatique désactivé par défaut ; il prépare après une minute d'inactivité ([code](https://invent.kde.org/plasma/discover/-/blob/v6.8.4/notifier/DiscoverNotifier.cpp)).
+- **Échec au redémarrage** : une notification permanente propose « Réparer » ([code](https://invent.kde.org/plasma/discover/-/blob/v6.8.4/libdiscover/backends/PackageKitBackend/PackageKitNotifier.cpp)). Elle ne concerne que PackageKit, **pas une mise à jour lancée par Pixodrome**.
+
+### Ce que l'utilisateur voit
+
+| Cas | DNF | GNOME Software (dnf5daemon) | Discover (PackageKit) |
+|---|---|---|---|
+| Noyau d'un dépôt activé (Fedora, COPR CachyOS) | Proposé | Proposé, noyé dans « Mises à jour du système » | Proposé, noyé dans « Mise à niveau du système » |
+| Noyau verrouillé | **Rien** | **Rien** | **Rien** |
+| Paquet exclu par `excludepkgs` | Rien | Rien | Rien |
+| Paquet qui exige le noyau verrouillé | Annoncé puis sauté, avec explication | Non vérifié | Sauté sans explication |
+| Module et pilote d'une image OCI | Rien | Rien | Rien |
+
+Les colonnes viennent de `check-upgrade`, `dnf5daemon-client` et `pkcon` **[essai]** ; les fenêtres elles-mêmes n'ont pas été ouvertes. Les libellés sont traduits du code. La cause est dans [libdnf5](https://github.com/rpm-software-management/dnf5/blob/5.4.10.0/libdnf5/rpm/package_sack.cpp), commune aux trois : un verrou exclut les autres versions, sans que rien ne le dise.
+
+**Conséquence de sécurité** : entre le 27/11 et le 25/12/2026, Fedora 45 a publié six noyaux stables, dont cinq mises à jour de sécurité ([Bodhi](https://bodhi.fedoraproject.org/updates/?packages=kernel&releases=F45)). Avec le verrou, l'utilisateur voit « Le système est à jour » alors qu'il manque ces correctifs. L'image suit vite : 7.3.11 stable le 25/12 à 1 h UTC, image créée le même jour à 15 h 54 UTC (un seul relevé).
+
+### Un dépôt RPM suffirait-il ?
+
+Techniquement oui, dans les deux bureaux. Mais pas un COPR :
+
+- COPR construit depuis les sources et n'accepte que les [licences admises par Fedora](https://docs.copr.fedorainfracloud.org/user_documentation.html) : le pilote NVIDIA complet en est exclu. Et la clé reconnue est celle d'Universal Blue : un module reconstruit ailleurs ne la porterait pas.
+- Aucun paquet NVIDIA ni noyau dans les COPR `ublue-os/akmods`, `bazzite` et `staging` ; le noyau OGC est aussi publié en [images OCI](https://github.com/OpenGamingCollective/kernel-packages) et dans les images `akmods:ogc-44` et `ogc-45`.
+- Il faudrait héberger soi-même une copie des RPM : droit de redistribuer le pilote à vérifier, clé de signature à protéger, reconstruction quotidienne. Et sans verrou, Fedora livrerait un noyau avant le module correspondant : la carte perdrait son pilote.
+
+À rouvrir seulement si Universal Blue ou OGC publie un vrai dépôt DNF.
+
+## `maj-hors-ligne` : ce qu'il fait, ce qu'il vaut
+
+Projet du mainteneur, lu en entier le 27/12/2026, jamais lancé. Environ 900 lignes de Bash et Python, sans dépôt git, licence ni test.
+
+**Architecture** : une minuterie système quotidienne lance `maj-preparer` (root), qui prépare les RPM hors ligne, met à jour les Flatpak système, compte les firmwares et les avis de sécurité, puis écrit `/var/lib/maj-hors-ligne/etat`. Une unité `.path` de session relance la notification. Une fenêtre GTK montre la liste, les avis et les changements, puis appelle `pkexec maj-redemarrer`. GNOME Software est masqué.
+
+**À reprendre (idées, à réécrire en Rust)** : root ne fait que préparer et la session ne lit qu'un état ; script élevé fixe et sans argument ; code 75 et nouvel essai sans réseau ; rien sur une connexion limitée ; notification remplacée plutôt qu'empilée ; avis de sécurité en tête ; lecture directe de `transaction.json`.
+
+**Défauts** :
+
+| Où | Problème |
+|---|---|
+| `maj-installer.py:71`, `:274-283`, `maj-notifier.sh:11` | Un échec au redémarrage (`transaction-incomplete`) n'est pas reconnu : la fenêtre affiche **« Le système est à jour »** |
+| `maj-installer.py:69-72`, `maj-notifier.sh:10-12` | Après une transaction en ligne, l'état reste `download-complete` : « prêt » est affiché, mais le redémarrage échoue (code 1). `maj-rafraichir` ne corrige qu'au démarrage suivant |
+| `maj-redemarrer.sh:4` | Ne regarde pas `/system-update` : sur KDE, une préparation armée par Discover l'emporte sans erreur |
+| `maj-preparer.sh:16-23` | Exige `connectivity = full` de NetworkManager : si ce contrôle est désactivé, il n'y a jamais de mise à jour |
+| `maj-preparer.sh:35` | Erreurs cachées et dépôts tiers en panne ignorés : « 0 mise à jour » peut être faux |
+| `maj-notifier.sh:28` | Repli sur un nom prévisible dans `/tmp` ; sans gravité si `XDG_RUNTIME_DIR` existe |
+| `installer-session.sh:22-46` | Masque GNOME Software et change la recherche : acceptable chez soi, pas dans une application distribuée |
+
+**Sécurité** : l'état appartient à root et l'utilisateur ne fait que le lire ; aucune donnée de l'utilisateur n'arrive en root. `pkexec` sans fichier de politique affiche un message générique.
+
+**Manques pour Pixodrome** : KDE, verrous, images OCI, clés, traductions, Flatpak utilisateur, bilan après redémarrage, paquet RPM. Fedora 44 devrait convenir (même dnf5), non essayé.
+
+## Options pour les mises à jour du pilote signé
+
+| Option | Avis |
+|---|---|
+| 1. Ne rien ajouter | **Non.** Noyau figé sans correctifs, et le système se dit à jour |
+| 2. S'appuyer sur Software et Discover | **Non pour le pilote signé** (invisible). **Oui pour tout le reste**, noyaux CachyOS compris |
+| 3. Vérification quotidienne et notification, limitées à ce que ces outils ne voient pas | **Recommandée** |
+| 4. Reprendre `maj-hors-ligne` en entier | **Non.** Doublon avec Software et Discover, conflit sur `/system-update` avec KDE, deux fenêtres de plus à traduire et à maintenir |
+
+### Forme proposée pour l'option 3
+
+- Minuterie systemd **de session**, sans root : `pixodrome-nvidia-signed check` répond déjà sans root (0, 10, 11, 12). `ConditionPathExists=/var/lib/pixodrome/nvidia-signed` la rend muette pour les autres.
+- Codes 11 et 12 : silence, puis avertissement si aucune vérification n'aboutit pendant une semaine environ.
+- Notification seulement si l'image est plus récente. Elle ouvre Pixodrome, qui applique `update` par l'assistant : un seul chemin d'élévation (ADR 0002). Aucune installation sans l'utilisateur.
+- Le noyau de l'image se lit sans la télécharger, dans l'étiquette `ostree.linux` (vérifié sur les images `open` et `lts`, 44 et 45). On peut donc nommer la version, et dire si l'écart contient un correctif de sécurité.
+- Séparer deux cas : « nouveau noyau prêt » et « Fedora a un noyau plus récent, l'image pas encore ».
+- La même vérification servira à un noyau OGC, s'il est retenu.
+
+## Reste à essayer
+
+1. Le vrai redémarrage en machine virtuelle : F44 et F45, GNOME et KDE, avec succès, échec et coupure.
+2. Sur KDE : Discover armé, puis Pixodrome ; annulation par `Offline.Cancel` ; ce que DiscoverNotifier affiche ensuite.
+3. Les fenêtres de Software et de Discover avec un noyau verrouillé, et avec un paquet qui l'exige.
+4. Une mise à jour hors ligne avec le vrai contrôle des transactions, dont un paquet remplacé par un autre nom.
+5. Un vrai noyau avec les paquets verrouillés d'Universal Blue, sur une carte NVIDIA.
+6. La durée de `check-upgrade --refresh` sur une connexion lente : la limite actuelle est de 60 s.
