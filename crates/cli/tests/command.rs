@@ -1561,7 +1561,7 @@ fn explains_the_steps_of_the_setup_mode() {
     for step in [
         "BitLocker",
         "systemctl reboot --firmware-setup",
-        "run Pixodrome again",
+        "with the same options, or choose \"CachyOS\" when it asks what you want to do",
     ] {
         assert!(before.contains(step), "{step}\n{output}");
     }

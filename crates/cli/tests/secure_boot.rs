@@ -7,7 +7,7 @@ use harness::fake_computer::fake_machine::FakeMachine;
 use harness::fake_computer::{Build, Execution, FakeComputer};
 use harness::run_apply;
 use pixodrome_application::session::Restart;
-use pixodrome_cli::Exit;
+use pixodrome_cli::{Exit, Terminal};
 use pixodrome_engine::INSTALLED_CATALOGUE;
 
 /// The kernels and the drivers of the real catalogue, in short.
@@ -785,4 +785,151 @@ fn a_second_application_before_the_restart_does_not_undo_the_first() {
     computer.start_again();
     apply(&computer, &["--yes"], "");
     assert_eq!(computer.executed(), [set, "set fast-default"]);
+}
+
+/// In Setup Mode with the real catalogue, all that the protected games and the CachyOS
+/// kernel need, and this card.
+fn in_setup_mode(card: (&str, &str)) -> FakeMachine {
+    refusing(card, &[])
+        .setup_mode(None)
+        .dir("/sys/class/tpm", &["tpm0"])
+        .file("/sys/class/tpm/tpm0/tpm_version_major", "2\n")
+        .dir("/sys/class/iommu", &["ivhd0"])
+}
+
+const AMD: (&str, &str) = ("0x1002", "0x744c");
+const NVIDIA: (&str, &str) = ("0x10de", "0x2b85");
+
+const USAGE: &str = "The firmware is in Setup Mode. What do you want to do with this computer?\n";
+const PLAY: &str = "  p: play protected games, those that need Easy Anti-Cheat v2, like Fortnite. No key of your own is \
+created: after this plan, you restore the factory keys in the firmware settings, then turn Secure Boot on\n";
+const CACHYOS: &str = "  c: use CachyOS. This plan creates a key of your own, and installs the CachyOS kernel, signed \
+with it\n";
+const PERFORMANCE: &str = "  c: use CachyOS. With your NVIDIA card, this only brings the driver \"Performance\", signed \
+with a key of your own, without the CachyOS kernel: with this card, it is not possible once Secure Boot is on\n";
+const NEITHER: &str = "  n, or Enter: choose nothing for now. This plan creates no key, and brings neither the CachyOS \
+kernel nor another NVIDIA driver\n";
+
+/// The plan and what follows, for these choices and a "no" to the confirmation.
+fn declined(machine: FakeMachine, options: &[&str], answers: &str) -> String {
+    let computer = FakeComputer::new(machine);
+    let (exit, output) = apply(&computer, options, answers);
+    assert_eq!(exit, Exit::NothingApplied, "{output}");
+    assert_eq!(computer.executed(), [""; 0]);
+    output
+}
+
+#[test]
+fn asks_for_the_usage_before_the_plan_which_follows_the_answer() {
+    let answers = "Your answer [p/c/N]: \n";
+    for (card, cachyos, play, performance) in [
+        (
+            AMD,
+            CACHYOS,
+            &["--add", "eac-boot-entry"][..],
+            ["--add", "kernel-cachyos-lto"],
+        ),
+        (
+            NVIDIA,
+            PERFORMANCE,
+            &["--add", "eac-boot-entry", "--add", "nvidia-signed"],
+            ["--add", "nvidia-driver"],
+        ),
+    ] {
+        let question = [USAGE, PLAY, cachyos, NEITHER, answers].concat();
+        for (answer, options) in [
+            ("p", play),
+            ("P", play),
+            ("c", &performance),
+            ("CachyOS", &performance),
+        ] {
+            let asked = declined(in_setup_mode(card), &[], &format!("{answer}\nn\n"));
+            let (before, plan) = asked.split_once(&question).expect(&asked);
+            assert_eq!(before, "");
+            assert_eq!(plan, declined(in_setup_mode(card), options, "n\n"));
+        }
+    }
+}
+
+/// The plan of `apply --yes`, stopped at the password.
+fn plan_with_yes(machine: FakeMachine) -> String {
+    let computer = FakeComputer::new(machine).not_authorised(126);
+    let (exit, output, _) = run_apply(None, &computer, &["--yes"], "c\n");
+    assert_eq!(exit, Exit::NothingApplied, "{output}");
+    until_the_updates(&output).into()
+}
+
+fn until_the_updates(output: &str) -> &str {
+    let updates = "\nLooking for system updates...";
+    output.split_once(updates).unwrap().0
+}
+
+#[test]
+fn without_a_usage_neither_a_key_nor_cachyos_nor_a_driver_comes() {
+    for card in [AMD, NVIDIA] {
+        let plan = plan_with_yes(in_setup_mode(card));
+        assert!(!plan.contains(USAGE), "{plan}");
+        let (retained, _) = plan.split_once("\nWould not be applied").unwrap();
+        for id in ["secure-boot-key", "kernel-cachyos", "nvidia-"] {
+            let entry = format!("\n   {id}");
+            assert!(!retained.contains(&entry), "{id}\n{plan}");
+        }
+        for answer in ["", "\n", "n\n", "y\n", "what?\n"] {
+            let output = declined(in_setup_mode(card), &[], answer);
+            let (question, asked) = output.split_once("Your answer [p/c/N]: \n").unwrap();
+            assert!(question.starts_with(USAGE), "{output}");
+            assert_eq!(until_the_updates(asked), plan);
+        }
+    }
+}
+
+#[test]
+fn a_usage_that_is_not_possible_is_not_proposed() {
+    let without_tpm = in_setup_mode(AMD).dir("/sys/class/tpm", &[]);
+    let output = declined(without_tpm, &[], "p\n");
+    let question = [USAGE, CACHYOS, NEITHER, "Your answer [c/N]: \n"].concat();
+    assert!(output.starts_with(&question), "{output}");
+    assert!(!output.contains("eac-boot-entry, optional, added"));
+
+    let refused = ["--refuse", "secure-boot-key"];
+    let output = declined(in_setup_mode(AMD), &refused, "c\n");
+    assert!(!output.contains("  c: use CachyOS"), "{output}");
+}
+
+#[test]
+fn the_usage_is_only_asked_when_it_is_to_choose() {
+    let silent = |machine: FakeMachine, options: &[&str]| {
+        let (_, output) = apply(&FakeComputer::new(machine), options, "c\n");
+        assert!(!output.contains(USAGE), "{output}");
+        output
+    };
+    let setup_mode = || in_setup_mode(AMD);
+    assert!(!plan_with_yes(setup_mode()).contains(USAGE));
+    silent(setup_mode(), &["--add", "eac-boot-entry"]);
+    silent(setup_mode(), &["--add", "kernel-cachyos-lto"]);
+    silent(setup_mode(), &["--add", "secure-boot-key"]);
+    silent(setup_mode().personal_key(), &[]);
+    silent(setup_mode().secure_boot(true, None), &[]);
+    silent(refusing(AMD, &[]).secure_boot(false, None), &[]);
+
+    let restart = r#"{"modifications":["kernel-cachyos-lto"],"unfinished":[]}"#;
+    let expected = setup_mode()
+        .command(LTO, 0, "")
+        .file(pixodrome_engine::EXPECTED_RESTART, restart);
+    let output = silent(expected, &[]);
+    // The plan still tells the two usages.
+    for text in ["a restart is still expected", "depends on what you want"] {
+        assert!(output.contains(text), "{text}\n{output}");
+    }
+}
+
+#[test]
+fn the_usage_question_stands_out_in_a_terminal() {
+    let computer = FakeComputer::new(in_setup_mode(AMD).env("NO_COLOR", None));
+    let terminal = Some(Terminal { columns: 10_000 });
+    let (_, output, _) = run_apply(terminal, &computer, &[], "\n");
+    let question = format!("\u{1b}[1m{}\u{1b}[0m\n{PLAY}", USAGE.trim_end());
+    assert!(output.starts_with(&question), "{output}");
+    let prompt = "\u{1b}[1mYour answer [p/c/N]:\u{1b}[0m ";
+    assert!(output.contains(prompt), "{output}");
 }

@@ -1025,7 +1025,8 @@ often with F7.
 Options\", \"Clear Secure Boot Keys\" or \"Delete all Secure Boot variables\".
   5. Expected result: the firmware shows \"Setup Mode\" or \"Setup\", or no PK any more. Secure Boot is then off: \
 this is normal.
-  6. Save and exit, often with F10. Back in Fedora, run Pixodrome again: it will offer to enrol the key.
+  6. Save and exit, often with F10. Back in Fedora, run the same command again, or run pixodrome-cli apply and \
+choose \"CachyOS\" when it asks what you want to do: it will offer to enrol the key.
 
 Do not choose \"Restore Factory Keys\", \"Reset All Keys\", \"Install Default Secure Boot Keys\" or \"Enroll \
 all Factory Default keys\", even if the firmware offers it: that puts the PK back and leaves Setup Mode.
@@ -1040,7 +1041,7 @@ fn what_waits_for_the_key_is_promised_for_the_next_run() {
     let (_, output, _) = apply(&computer, &["--yes", "--add", "kernel"], "");
     for text in [
         "Remaining step: key is to come later, with what needs it: kernel. ",
-        "run Pixodrome again: it will offer to enrol the key, then to apply what needs it: kernel.",
+        "choose \"CachyOS\" when it asks what you want to do: it will offer to enrol the key, then to apply what needs it: kernel.",
     ] {
         assert!(output.contains(text), "{text}\n{output}");
     }
@@ -1171,7 +1172,7 @@ fn gives_the_path_of_a_known_brand() {
         assert!(after.contains(avoid), "{text}");
         assert!(after.contains("not tried"), "{text}");
         assert!(rest.contains("Expected result:"), "{text}");
-        assert!(rest.contains("run Pixodrome again"), "{text}");
+        assert!(rest.contains("choose \"CachyOS\""), "{text}");
         assert!(!text.contains("Its name varies"), "{text}");
     }
 }
