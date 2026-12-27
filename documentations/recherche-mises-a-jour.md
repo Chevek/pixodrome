@@ -92,6 +92,25 @@ Le premier cas a été constaté avec GNOME Software. Pour Discover, deux soluti
 - Noyau qui ne démarre plus : l'ancien reste dans GRUB (3 versions gardées).
 - Il faut une sortie explicite, « Continuer sans mettre à jour », au moins après un échec ou sans réseau.
 
+### Pilote NVIDIA de Terra : compiler une seule fois, avant le redémarrage
+
+Essayé le 27/12/2026 en conteneur Fedora 45 : `akmods` 0.6.2-14, `akmod-nvidia` 620.85.02-1, passage du noyau 7.2.11 à 7.3.11. Exécution hors ligne lancée à la main, sans vrai redémarrage ni carte NVIDIA.
+
+Sans rien faire, le crochet d'`akmods` ne compile pas pendant une mise à jour hors ligne [code] : `akmods.service` compile au démarrage suivant, avant l'écran de connexion. Un échec est noté et n'est pas retenté pour ce couple pilote et noyau.
+
+Ce qui marche [essai] :
+
+1. installer `kernel-devel-VERSION` du futur noyau. La recette l'exige comme paquet : des en-têtes seulement extraits sont refusés ;
+2. créer le lien `/lib/modules/VERSION/build` vers `/usr/src/kernels/VERSION`, que seul le noyau fournit, et le retirer après ;
+3. compiler avec `akmodsbuild --kernels VERSION`, sous l'utilisateur `akmods`. `akmods` lui-même refuse un noyau non installé. 25 s avec 32 processeurs logiques ;
+4. `dnf do --offline --action=upgrade … --action=install kmod-nvidia-….rpm` : DNF copie le module dans sa préparation.
+
+Le module installé est identique, octet par octet, à celui compilé avant. Il est signé avec la clé d'`akmods`, et `akmods` ne recompile rien ensuite.
+
+Non essayé : un nouveau pilote en même temps (il faut alors compiler pour chaque noyau gardé, car la version du module doit être celle du pilote), un échec de compilation, la série 580, CachyOS, Fedora 44, et un vrai redémarrage.
+
+**Si le module manque**, Terra ne prévoit aucun secours [code] : `nvidia-boot-update` bloque nouveau et nova-core dans toutes les entrées, `modprobe.d` aussi, et aucun service ne les réactive. Il retire par contre `nomodeset` et ce qui désactive `simpledrm` : un affichage de base, sans accélération, est probable [déduit]. RPM Fusion a un secours : `nvidia-fallback.service` charge nouveau après `akmods` et avant l'écran de connexion, si `/sys/module/nvidia` manque (lu dans `xorg-x11-drv-nvidia` 620.85.02-1, Fedora 45).
+
 ## B. Que voient GNOME Software et Discover ?
 
 ### GNOME Software

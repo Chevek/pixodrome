@@ -32,6 +32,7 @@ Avec deux cartes de séries différentes (actuelle et 580), un seul pilote est p
 
 - **RPM Fusion ou Terra seuls** : le module est signé localement, donc refusé par EAC v2.
 - **Les deux pilotes ensemble** : ils partagent les mêmes paquets, et chaque décalage de version casserait l'affichage.
+- **CachyOS avec le pilote de Terra, et le noyau Fedora avec le module signé** : les paquets semblent compatibles à version égale (27/12/2026), mais il faudrait changer Secure Boot dans le firmware avant chaque jeu protégé et garder les deux pilotes à la même version. Écarté pour la v1 (décision du mainteneur, 27/12/2026).
 - **Dépendre de NV Guardian** : limité à KDE et à Fedora 45, projet très récent.
 - **Passer à l'autre pilote quand le premier est refusé** : ce serait changer de pilote sans demande, alors que « Protected Games » verrouille le noyau et fait enregistrer une clé.
 - **Remplacer un pilote appliqué qui ne convient plus** : même objection, et l'écran pourrait être perdu pour une détection passagère.
