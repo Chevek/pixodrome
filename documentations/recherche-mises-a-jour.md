@@ -103,7 +103,7 @@ Le premier cas a été constaté avec GNOME Software. Pour Discover, deux soluti
 
 Essayé le 27/12/2026 en conteneur Fedora 45 : `akmods` 0.6.2-14, `akmod-nvidia` 620.85.02-1, passage du noyau 7.2.11 à 7.3.11. Exécution hors ligne lancée à la main, sans vrai redémarrage ni carte NVIDIA.
 
-Sans rien faire, le crochet d'`akmods` ne compile pas pendant une mise à jour hors ligne [code] : `akmods.service` compile au démarrage suivant, avant l'écran de connexion. Un échec est noté et n'est pas retenté pour ce couple pilote et noyau.
+Sans rien faire, le crochet d'`akmods` ne compile pas pendant une mise à jour hors ligne [code] : `akmods.service` compile au démarrage suivant, avant l'écran de connexion. Un échec est noté, mais retenté à chaque appel : `alwaystry=1` dans `akmods` 0.6.2-14 [code, Fedora 44].
 
 Ce qui marche [essai] :
 

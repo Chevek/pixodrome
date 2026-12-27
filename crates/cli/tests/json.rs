@@ -1479,8 +1479,11 @@ fn an_expected_restart_is_a_warning_with_its_details() {
 
 #[test]
 fn names_what_a_modification_would_undo_before_the_restart() {
-    let default = "test -x /etc/kernel/install.d/98-pixodrome-fedora-default.install && ! test -e \
-                   /etc/dnf/libdnf5-plugins/actions.d/cachy-default.actions";
+    let catalogue = include_str!("../../../modifications.toml");
+    let catalogue = pixodrome_engine::load_catalogue(catalogue).unwrap();
+    let mut modifications = catalogue.modifications.iter();
+    let default = modifications.find(|m| m.id == "kernel-fedora-default");
+    let default = default.unwrap().check.as_deref().unwrap().trim();
     let machine = machine_for_the_cachyos_kernel()
         .secure_boot(false, None)
         .command(default, 0, "")
@@ -1641,7 +1644,7 @@ fn gives_the_ways_out_of_a_refused_kernel_as_codes() {
         .secure_boot(true, None)
         .pci(&[("0x10de", "0x2b85", "0x030000")])
         .command("rpm -q kernel-cachyos", 0, "")
-        .command("rpm -q akmod-nvidia nvidia-driver", 0, "");
+        .command("rpm -q akmod-nvidia nvidia-driver && /usr/libexec/pixodrome/pixodrome-driver-kernel check", 0, "");
     let plan = plan_json(&[], &nvidia).1;
     let ways = json!([
         { "code": "protected-games", "add": ["nvidia-signed"] },

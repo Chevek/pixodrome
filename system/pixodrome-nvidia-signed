@@ -177,7 +177,7 @@ deploy() {
     mkdir -p "$(dirname "$state")"
     printf "series=%s\ndigest=%s\nkernel=%s\nlocked='%s'\n" "$series" "$digest" "$kernel" \
         "${kernel_packages[*]} ${names[*]}" > "$state"
-    grubby --set-default="/boot/vmlinuz-$kernel"
+    "${0%/*}/pixodrome-default-kernel" set "$kernel"
     if [[ -x /etc/kernel/install.d/97-pixodrome-eac.install ]]; then /etc/kernel/install.d/97-pixodrome-eac.install refresh; fi
 }
 

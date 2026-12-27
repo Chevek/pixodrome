@@ -1,7 +1,7 @@
 //! Whether each modification is already applied, and each leftover present,
 //! according to its check. The checks only read the system: they never change it and never run as root.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, ErrorKind};
 use std::panic::resume_unwind;
 use std::sync::Mutex;
@@ -69,6 +69,8 @@ pub(crate) struct States {
     answers: BTreeMap<String, State>,
     /// For those that are applied and declare a `check_signer`.
     signers: BTreeMap<String, Signer>,
+    /// Those that are to do, but whose `check_in_place` finds them.
+    incomplete: BTreeSet<String>,
 }
 
 /// The key that signed what is applied, as its `check_signer` answers.
@@ -130,6 +132,11 @@ impl States {
 
     pub(crate) fn signer(&self, id: &str) -> Option<Signer> {
         self.signers.get(id).copied()
+    }
+
+    /// Whether the machine has it, even in an older version or incomplete.
+    pub(crate) fn is_applied(&self, id: &str) -> bool {
+        self.get(id).is_applied() || self.incomplete.contains(id)
     }
 
     /// A check compares signatures with the last known certificate. If its key is to
@@ -205,6 +212,7 @@ struct Check<'a> {
     needs_root: bool,
     reports_updates: bool,
     signer: Option<&'a str>,
+    in_place: Option<&'a str>,
 }
 
 impl<'a> From<&'a Modification> for Check<'a> {
@@ -215,6 +223,7 @@ impl<'a> From<&'a Modification> for Check<'a> {
             needs_root: modification.check_needs_root,
             reports_updates: modification.check_reports_updates,
             signer: modification.check_signer.as_deref(),
+            in_place: modification.check_in_place.as_deref(),
         }
     }
 }
@@ -227,6 +236,7 @@ impl<'a> From<&'a Leftover> for Check<'a> {
             needs_root: false,
             reports_updates: false,
             signer: None,
+            in_place: None,
         }
     }
 }
@@ -250,7 +260,12 @@ pub(crate) fn check_states(
         std::iter::from_fn(next)
             .map(|check| {
                 let state = run(machine, &check);
-                let signer = check.signer.filter(|_| state.is_applied());
+                let in_place = check.in_place.filter(|_| state == State::ToDo);
+                let is_incomplete = in_place.is_some_and(|script| {
+                    interpret(machine.run(script, LIMIT), false) == State::Done
+                });
+                let is_there = state.is_applied() || is_incomplete;
+                let signer = check.signer.filter(|_| is_there);
                 let signer =
                     signer.map(
                         |script| match interpret(machine.run(script, LIMIT), false) {
@@ -259,7 +274,7 @@ pub(crate) fn check_states(
                             _ => Signer::Undetermined,
                         },
                     );
-                (check.id.to_owned(), state, signer)
+                (check.id.to_owned(), state, signer, is_incomplete)
             })
             .collect()
     };
@@ -271,7 +286,10 @@ pub(crate) fn check_states(
             .collect()
     });
     let mut states = States::default();
-    for (id, state, signer) in results {
+    for (id, state, signer, is_incomplete) in results {
+        if is_incomplete {
+            states.incomplete.insert(id.clone());
+        }
         if let Some(signer) = signer {
             states.signers.insert(id.clone(), signer);
         }

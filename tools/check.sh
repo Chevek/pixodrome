@@ -25,7 +25,7 @@ check() {
     fi
 }
 
-scripts() { shellcheck system/pixodrome-* system/*.install tests/*.sh tests/fake-mokutil tests/*/*.sh packaging/*.sh tools/*.sh; }
+scripts() { shellcheck -x system/pixodrome-* system/*.install tests/*.sh tests/fake-* tests/*/*.sh packaging/*.sh tools/*.sh; }
 
 # cargo already uses every processor, and its commands wait for each other.
 check format cargo fmt --check
