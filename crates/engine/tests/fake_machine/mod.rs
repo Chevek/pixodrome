@@ -10,6 +10,8 @@ use pixodrome_engine::{CommandOutput, DRIVER_MODULE_CHECK, EXPECTED_RESTART, Mac
 /// Where the hook of the EAC entry says which startup options prevent it.
 pub const EAC_ENTRY_BLOCKED: &str = "/var/lib/pixodrome/eac-boot-entry-blocked";
 
+const SIGNED_DRIVER: &str = "/usr/libexec/pixodrome/pixodrome-nvidia-signed";
+
 /// A simulated machine. Any access that the test did not describe panics, so a
 /// forgotten one is noticed at once.
 #[derive(Default)]
@@ -38,6 +40,8 @@ impl FakeMachine {
             .unreadable(EXPECTED_RESTART, io::ErrorKind::NotFound)
             .unreadable(EAC_ENTRY_BLOCKED, io::ErrorKind::NotFound)
             .command(DRIVER_MODULE_CHECK, 0, "")
+            .command(&format!("{SIGNED_DRIVER} older-kernel open"), 0, "")
+            .command(&format!("{SIGNED_DRIVER} older-kernel lts"), 0, "")
             .env("XDG_CURRENT_DESKTOP", Some(desktop))
             .dir("/sys/firmware/efi", &["efivars"])
             .unreadable_dir("/sys/firmware/efi/efivars", io::ErrorKind::PermissionDenied)

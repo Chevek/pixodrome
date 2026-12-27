@@ -296,6 +296,16 @@ Module, pilote et noyau doivent correspondre : `system/pixodrome-nvidia-signed` 
 
 NV Guardian (GPL-3.0, KDE, Fedora 45) fait un travail proche. Aucun code n'en a été repris.
 
+**Quand une mise à jour est annoncée.** `check` compare les versions, sans télécharger l'image : le noyau dans l'étiquette `ostree.linux`, et le module (`nvidia_akmod_evr`, par exemple `3:620.85.02-3.fc45`) dans `io.github.ublue-os.akmods.fingerprint-inputs`, la même que celle du paquet `kmod-nvidia`. Étiquettes lues le 27/12/2026 sur les images `open` et `lts`, 44 et 45. Universal Blue reconstruit souvent une image à l'identique, et l'empreinte seule faisait alors télécharger 800 Mo pour rien.
+
+- Noyau plus récent, ou même noyau et pilote plus récent : mise à jour disponible. Un noyau plus ancien n'en est jamais une, même avec un pilote plus récent.
+- Étiquette absente ou illisible : réponse indéterminée (12). Le pilote en place reste.
+- Relancer les commandes de la modification ne télécharge rien si rien n'est plus récent.
+- Avant la première installation, `older-kernel` compare le noyau de l'image au plus récent parmi celui en cours et les noyaux Fedora installés. Le plan prévient s'il est plus ancien ou inconnu (`docs/plan-json.md`). `skopeo` vient donc avec le paquet de Pixodrome.
+
+**Dans GRUB**, le titre des noyaux sans ce module commence par `[no NVIDIA driver]`, au début, car GRUB coupe les titres longs. `system/96-pixodrome-nvidia-titles.install`, copié dans `/etc/kernel/install.d` avec `pixodrome-driver-module`, suit les ajouts et retraits de noyaux ; le greffon `actions` de DNF le relance quand `kmod-nvidia` arrive ou part. Sans carte NVIDIA, sans ce pilote, ou si aucun noyau n'a son module, les titres sont ceux de Fedora. L'entrée EAC garde le sien. Une installation faite par un Pixodrome plus ancien n'a ces titres qu'à la prochaine exécution des commandes du pilote.
+
+Vérifié le 28/12/2026 en conteneur, Fedora 44 et 45 (`tests/containers/leftovers.sh`, cas `signed_update`), avec une image factice plus ancienne, puis la vraie : noyau plus ancien annoncé, mise à jour annoncée puis faite, titres après chaque étape, y compris un `dnf remove kmod-nvidia` à la main et une entrée refaite par `kernel-install`, puis titres d'origine avec le pilote de Terra. DNF n'y propose ni noyau ni pilote plus récents tant qu'ils sont verrouillés : le retard d'Universal Blue ne bloque pas la mise à jour préalable. Non vérifié : le menu de GRUB à l'écran, une vraie carte.
 ### Garder la clé MOK en passant à « Performance »
 
 Avec Secure Boot actif, une clé MOK inconnue et le pilote de RPM Fusion, le plan retient la clé MOK au lieu de la clé personnelle, qui demande le Setup Mode, sauf si cette clé est déjà dans le firmware. Les deux pilotes signent avec la même clé, `/etc/pki/akmods/certs/public_key.der` : vérifié en conteneur le 24/12/2026, sur Fedora 44 et 45, pour les remplacements réussis (voir `fedora.md`). Les commandes n'enrôlent la clé que si `mokutil --test-key` ne la dit pas « already enrolled » : essayé avec un faux `mokutil` seulement. Non vérifié sur une vraie carte ni avec Secure Boot actif.

@@ -412,6 +412,7 @@ fn modification(modification: &Modification, reason: Value, state: Value, to_run
         check_pending: _,
         check_signer: _,
         check_in_place: _,
+        check_older_kernel: _,
         mok_request: _,
         check_extensions_off: _,
     } = modification;
@@ -622,6 +623,12 @@ fn warning(warning: &Warning) -> Value {
             let options = Vec::from_iter(options.iter().map(startup_option));
             json!({ "code": "eac-entry-blocked", "id": id, "options": options })
         }
+        Warning::OlderKernel {
+            id,
+            kernel,
+            current,
+        } => json!({ "code": "older-kernel", "id": id, "kernel": kernel, "current": current }),
+        Warning::UnknownKernel { id } => json!({ "code": "unknown-kernel", "id": id }),
         Warning::NvidiaTooOld => json!({ "code": "nvidia-too-old" }),
         Warning::NvidiaTwoSeries => json!({ "code": "nvidia-two-series" }),
         Warning::NvidiaFreeDriver => json!({ "code": "nvidia-free-driver" }),

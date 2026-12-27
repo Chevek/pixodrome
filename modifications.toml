@@ -89,6 +89,10 @@
 #              réussit si elle est là quand même, mais incomplète, comme un pilote sans
 #              son module. Ses commandes la réparent : le plan ne la remplace pas sans
 #              demande, et garde la clé qui la signe déjà
+# check_older_kernel  mêmes règles et mêmes droits que check, lancé si elle n'est pas là :
+#              dit si elle apporte un noyau plus ancien que ceux de la machine. 0 : non ;
+#              10 : oui, et elle écrit les deux versions, la sienne d'abord ; 11 ou 12 :
+#              inconnu. Le plan prévient, avant l'accord
 # check_extensions_off  seulement avec user_commands : mêmes règles que check, mais
 #              réussit si l'utilisateur a désactivé toutes les extensions GNOME.
 #              Lancé après check : le bilan le dit, et ce choix ne change pas
@@ -528,6 +532,9 @@ check = '''
 /usr/libexec/pixodrome/pixodrome-nvidia-signed check open
 '''
 check_reports_updates = true
+check_older_kernel = '''
+/usr/libexec/pixodrome/pixodrome-nvidia-signed older-kernel open
+'''
 mok_request = '''
 ! mokutil --test-key /usr/share/pixodrome/keys/ublue-secure-boot.der | grep -qE 'already (enrolled|in db)'
 '''
@@ -576,6 +583,9 @@ check = '''
 /usr/libexec/pixodrome/pixodrome-nvidia-signed check lts
 '''
 check_reports_updates = true
+check_older_kernel = '''
+/usr/libexec/pixodrome/pixodrome-nvidia-signed older-kernel lts
+'''
 mok_request = '''
 ! mokutil --test-key /usr/share/pixodrome/keys/ublue-secure-boot.der | grep -qE 'already (enrolled|in db)'
 '''
