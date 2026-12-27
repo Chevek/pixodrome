@@ -15,6 +15,7 @@ use pixodrome_application::{
 use pixodrome_engine::{Brand, Choices, Desktop, Machine, Objection, Plan, TakesEffect, Warning};
 
 use crate::firmware::{write_secure_boot_steps, write_setup_mode_steps};
+use crate::restart::{self, Notes};
 use crate::resume;
 use crate::style::{Style, Styles};
 use crate::text::{additions, desktop, detection_names, not_yet, undetermined_reason, warning};
@@ -570,7 +571,7 @@ pub fn finish(
         };
         resume::offer(situation, awaited, remaining, session.input, output)?;
     }
-    propose_restart(&steps.restarts, session, output, styles)
+    propose_restart(situation, &steps.restarts, session, output)
 }
 
 pub fn write_driver_build(
@@ -778,11 +779,12 @@ pub fn is_yes(answer: &str) -> bool {
 
 /// Asks, even with `--yes`: that only answers the question before the application.
 pub fn propose_restart(
+    situation: &Situation,
     restarts: &[Restart],
     session: Session,
     output: &mut dyn Write,
-    styles: Styles,
 ) -> io::Result<()> {
+    let styles = situation.styles;
     const NORMAL: &str = "restart normally, without opening the firmware settings";
     const FIRMWARE: &str = "restart into the firmware settings, for what is above";
     let (question, choices, answers) = match restarts {
@@ -815,17 +817,13 @@ pub fn propose_restart(
     let Some(restart) = restart else {
         return writeln!(output, "\nNot restarted: do it when you are ready.");
     };
-    writeln!(output, "\nRestarting.")?;
-    output.flush()?;
-    if let Err(error) = session.restarter.restart(*restart) {
-        writeln!(
-            output,
-            "{} ({error}). Close your applications, then restart it \
-             from the menu of your desktop, or with systemctl reboot.",
-            styles.paint(Style::Failed, "The computer did not restart")
-        )?;
-    }
-    Ok(())
+    restart::restart(
+        situation,
+        session.restarter,
+        *restart,
+        &Notes::default(),
+        output,
+    )
 }
 
 /// Its first words tell the outcome, and the rest explains it.

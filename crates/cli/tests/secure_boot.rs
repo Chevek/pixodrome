@@ -269,7 +269,7 @@ often with F7.
 If you do not find these choices, leave without saving: nothing changes, and Fedora starts as before.
 "
     );
-    assert_eq!(end, "\nRestarting.\n");
+    assert!(end.starts_with("\nRestarting. "), "{end}");
     assert_eq!(computer.restarts(), [Restart::FirmwareSettings]);
     assert_eq!(computer.executed().len(), 0);
 }

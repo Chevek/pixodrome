@@ -6,6 +6,7 @@ mod harness;
 use std::io::ErrorKind;
 
 use harness::fake_computer::fake_machine::FakeMachine;
+use harness::fake_computer::restarts::DesktopAnswer;
 use harness::fake_computer::{Control, Execution, FakeComputer, Start};
 use harness::run_apply;
 use pixodrome_application::CHECK_UPDATES;
@@ -491,13 +492,36 @@ fn updates_that_were_agreed_to_wait_for_a_restart_that_did_not_come() {
     let (_, output, _) = apply(&computer, &[], "y\ny\nn\n");
     assert!(
         output.contains(
-            "The computer did not restart (inhibited). The updates stay ready: the next restart \
+            "The computer did not restart (Operation inhibited by \"alice\"). The updates stay ready: the next restart \
              installs them."
         ),
         "{output}"
     );
     computer.start_again();
     assert!(computer.has_installed_the_updates());
+}
+
+#[test]
+fn updates_stay_ready_after_a_restart_cancelled_in_the_desktop() {
+    for desktop in ["GNOME", "KDE"] {
+        let mut computer = computer(updates()).desktop_answering(DesktopAnswer::Cancelled);
+        computer.machine =
+            std::mem::take(&mut computer.machine).env("XDG_CURRENT_DESKTOP", Some(desktop));
+        let (exit, output, _) = apply(&computer, &[], "y\ny\nn\n");
+        assert!(
+            output.contains(
+                "or an application prevented it. The updates stay ready: the next restart \
+                 installs them. Do it when you are ready. To cancel them instead: sudo dnf offline \
+                 clean\n"
+            ),
+            "{output}"
+        );
+        assert_eq!(exit, Exit::NothingApplied);
+        assert_eq!(computer.asked_to_restart(), [desktop]);
+        assert_eq!(computer.restarts(), []);
+        computer.start_again();
+        assert!(computer.has_installed_the_updates());
+    }
 }
 
 #[test]

@@ -272,6 +272,15 @@ END
         [[ $(readlink /system-update) == /var/lib/PackageKit/prepared-update && -z $(ls $offline) ]]
         rm /system-update; [[ ! -e /var/tmp/restarts ]]'
 
+    # A change that DNF did not make itself: only the start can tell, and refuses the update.
+    apply 7 $'y\ny\nn'
+    shown "Restarting."
+    prepare "rpm -e other; rm /var/tmp/restarts"
+    restart_twice
+    expect "a package removed after the preparation prevents the updates" "log_into_gnome; rpm -q app-1; ls -l / \$offline"
+    apply 10 "" --yes
+    shown " were not installed by the restart: "
+
     # A failure in the middle of the start.
     prepare "touch /fails; cp /root/third.repo /srv/repos/"
     apply 7 $'y\ny\nn'

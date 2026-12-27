@@ -11,6 +11,7 @@ use pixodrome_application::{
 use pixodrome_engine::{Desktop, Warning};
 
 use crate::apply::{Situation, printable};
+use crate::restart::{self, Notes};
 use crate::resume;
 use crate::style::Style;
 use crate::update::asks;
@@ -215,15 +216,8 @@ fn propose_restart(
     let ids: Vec<_> = situation.plan.ids_to_run();
     let ids: Vec<_> = ids.iter().map(|id| id.to_string()).collect();
     resume::offer(situation, Awaited::Restart, &ids, session.input, output)?;
-    writeln!(output, "\nRestarting.")?;
-    output.flush()?;
-    if let Err(error) = session.restarter.restart(Restart::Normal) {
-        writeln!(
-            output,
-            "{} ({error}). Close your applications, then restart it from the menu of your \
-             desktop, or with systemctl reboot.",
-            styles.paint(Style::Failed, "The computer did not restart")
-        )?;
-    }
+    let normal = Restart::Normal;
+    let notes = Notes::default();
+    restart::restart(situation, session.restarter, normal, &notes, output)?;
     Ok(Requirement::Ends(Exit::NothingApplied))
 }

@@ -616,7 +616,7 @@ Not restarted: do it when you are ready.
     let computer = effects().refusing_to_restart();
     let (exit, output, _) = apply(&computer, &["--yes"], "n\ny\n");
     assert_eq!(exit, Exit::Success);
-    assert!(output.contains("The computer did not restart (inhibited)."));
+    assert!(output.contains("The computer did not restart (Operation inhibited by \"alice\")."));
 }
 
 #[test]
@@ -793,7 +793,9 @@ fn a_refused_restart_is_recalled_until_it_happens() {
                 "\nRestart expected: it is still needed for kernel, signature, settings.\n\n\
                  Save your work before restarting.\nRestart now?\n  \
                  y: restart normally, without opening the firmware settings\n  \
-                 n, or Enter: do not restart now\nYour answer [y/N]: \nRestarting.\n"
+                 n, or Enter: do not restart now\nYour answer [y/N]: \nRestarting. GNOME may name the \
+                 applications that have unsaved work, and ask you to confirm. Without an answer, it \
+                 restarts after a minute.\n"
             );
             assert_eq!(computer.restarts(), [Restart::Normal]);
         },
@@ -1809,7 +1811,8 @@ Restart now?
   y: restart normally, without opening the firmware settings
   n, or Enter: do not restart now
 Your answer [y/N]:\x20
-Restarting.
+Restarting. GNOME may name the applications that have unsaved work, and ask you to confirm. Without an answer, \
+it restarts after a minute.
 "
         )
     );
@@ -2070,7 +2073,7 @@ fn tells_the_steps_to_follow_apart_at_a_glance() {
     let (output, _) = styled(|| effects().refusing_to_restart(), &["--yes"], "n\ny\n");
     assert_shows(
         &output,
-        &["\u{1b}[31mThe computer did not restart\u{1b}[0m (inhibited)."],
+        &["\u{1b}[31mThe computer did not restart\u{1b}[0m (Operation inhibited"],
     );
 
     let set_aside = || with_firmware(|m| m.secure_boot(true, None), 0);

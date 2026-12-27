@@ -9,6 +9,7 @@ mod eac;
 mod firmware;
 mod json;
 mod requirement;
+mod restart;
 mod resume;
 mod secure_boot;
 mod style;
@@ -115,7 +116,7 @@ pub struct Session<'a> {
     pub helper: &'a dyn Helper,
     /// Runs the commands that need no root, once the helper has ended.
     pub executor: &'a dyn SessionExecutor,
-    /// Restarts the computer, once the user has agreed.
+    /// Asks for the restart, once the user has agreed.
     pub restarter: &'a dyn Restarter,
 }
 
