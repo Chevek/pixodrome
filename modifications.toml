@@ -75,8 +75,8 @@
 #              de démarrer (pilote, noyau, clé de signature). Si elle n'aboutit
 #              pas, Pixodrome ne propose aucun redémarrage, et dit pourquoi
 # check_pending  seulement avec takes_effect = "restart", si check ne peut pas
-#              réussir avant le redémarrage ou s'il n'y en a pas : mêmes règles et
-#              mêmes droits que check, mais réussit si la demande est enregistrée
+#              réussir avant le redémarrage ou s'il n'y en a pas : mêmes règles que
+#              check, mais toujours en root, et réussit si la demande est enregistrée
 #              et n'attend plus que lui. Lancé après les commandes, avant check
 # check_signer  mêmes règles et mêmes droits que check, lancé si elle est appliquée :
 #              échoue si elle est signée par une clé que le firmware n'accepte pas.

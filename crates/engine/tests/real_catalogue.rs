@@ -8,10 +8,11 @@ use std::io::ErrorKind;
 use fake_machine::{FakeMachine, unknown_mok};
 use pixodrome_engine::NotReadyReason::{Incompatible, OtherKey, ToDo};
 use pixodrome_engine::{
-    ActionKind, Analysis, Answer, Catalogue, ChoiceError, Choices, Detection, ExcludedReason,
-    FedoraDefault, LeftInPlaceReason, LeftoverOutcome, Machine, NotReady, NotReadyReason, Obstacle,
-    Plan, RetainedReason, SecureBootEffect, SecureBootState, State, UndeterminedReason, Warning,
-    WayOut, analyse, compute_plan, load_catalogue, objections, precautions,
+    ActionKind, Analysis, Answer, Catalogue, ChoiceError, Choices, Detection, EXPECTED_RESTART,
+    ExcludedReason, FedoraDefault, LeftInPlaceReason, LeftoverOutcome, Machine, NotReady,
+    NotReadyReason, Obstacle, Plan, RetainedReason, SecureBootEffect, SecureBootState, State,
+    UndeterminedReason, Warning, WayOut, analyse, compute_plan, load_catalogue, objections,
+    precautions,
 };
 
 const V2_FLAGS: &str = "cx16 lahf_lm pni popcnt sse4_1 sse4_2 ssse3";
@@ -1176,6 +1177,84 @@ fn the_fedora_kernel_becomes_the_default_again_only_on_request() {
     let plan = plan_with(&catalogue, &machine, &["nvidia-signed", fedora], &[]);
     let place = |id: &str| plan.ids_to_run().iter().position(|run| *run == id);
     assert!(place("nvidia-signed").unwrap() < place(fedora).unwrap());
+}
+
+/// Earlier applications wait for a restart.
+fn expecting(machine: FakeMachine, modifications: &[&str], unfinished: &[&str]) -> FakeMachine {
+    let expected = format!(r#"{{"modifications":{modifications:?},"unfinished":{unfinished:?}}}"#);
+    machine.file(EXPECTED_RESTART, &expected)
+}
+
+#[test]
+fn what_was_just_applied_is_not_undone_before_its_restart() {
+    let catalogue = catalogue();
+    let cachyos = "kernel-cachyos-default";
+    let applied = |id| machine_with(RADEON_RX_7900, &check_of(&catalogue, id));
+    let waiting = || expecting(applied(FEDORA), &[FEDORA], &[]);
+    let plan = plan_with(&catalogue, &waiting(), &[], &[]);
+    assert!(!plan.ids_to_run().contains(&cachyos));
+    let undone = vec![FEDORA.to_owned()];
+    let left_out = ExcludedReason::UndoesBeforeRestart { undone };
+    assert_eq!(*reason(&plan, cachyos), left_out);
+
+    // The user can ask for it, and the root helper accepts it.
+    let machine = waiting();
+    let plan = plan_with(&catalogue, &machine, &[cachyos], &[]);
+    assert_eq!(*retained_reason(&plan, cachyos), RetainedReason::Chosen);
+    let run = |script: &str, limit| machine.run(script, limit);
+    let analysis = analysis(&machine, &catalogue);
+    assert_eq!(
+        objections(&plan.ids_to_run(), &catalogue, &analysis, &run),
+        []
+    );
+
+    // Already undone, or without a restart to wait for: nothing to protect.
+    let undone = expecting(applied(cachyos), &[FEDORA, cachyos], &[]);
+    for machine in [undone, applied(FEDORA)] {
+        retained_reason(&plan_with(&catalogue, &machine, &[], &[]), cachyos);
+    }
+
+    // What it left unfinished does not count any more: it would never be tried again.
+    let machine = expecting(applied(FEDORA), &[FEDORA], &[cachyos, "kernel-cachyos-lto"]);
+    let plan = plan_with(&catalogue, &machine, &[], &[]);
+    let Some(Warning::RestartExpected(expected)) = plan.warnings.first() else {
+        panic!("{:?}", plan.warnings);
+    };
+    assert_eq!(expected.unfinished, ["kernel-cachyos-lto"]);
+}
+
+#[test]
+fn a_resumed_preparation_says_whether_a_restart_comes_first() {
+    let catalogue = catalogue();
+    let check = |id| check_of(&catalogue, id);
+    let kernel = "kernel-cachyos-gcc";
+    let signed = "nvidia-signed";
+    let nvidia = || {
+        let machine = machine_with(RTX_5090, &check(kernel));
+        machine.command(&check("terra"), 0, "")
+    };
+    // The driver was replaced, and its key was already there.
+    let replaced = with_signed_key(&catalogue, nvidia().command(&check(signed), 0, ""), true);
+    let waiting = expecting(replaced, &[signed], &[FEDORA]);
+    let before = before_secure_boot(&catalogue, &waiting);
+    assert_eq!(before, first(&[FEDORA], true));
+
+    // The failure removed the other driver: this one is still to install.
+    let removed = expecting(nvidia(), &[FEDORA], &[signed]).command(&check(FEDORA), 0, "");
+    let before = before_secure_boot(&catalogue, &removed);
+    assert_eq!(before, first(&[SIGNED_KEY, signed], true));
+
+    // What it undoes is not to finish first, but the rest is.
+    let amd = || machine_with(RADEON_RX_7900, &check("kernel-cachyos-lto"));
+    let default = expecting(amd(), &["countme"], &["kernel-cachyos-default"]);
+    let before = before_secure_boot(&catalogue, &default);
+    assert_eq!(before, first(&[FEDORA], true));
+    let other = expecting(amd(), &["countme"], &["kernel-cachyos-lts"]);
+    let ids = vec!["kernel-cachyos-lts".to_owned()];
+    assert_eq!(
+        before_secure_boot(&catalogue, &other),
+        Err(Obstacle::Unfinished { ids })
+    );
 }
 
 #[test]
@@ -3398,6 +3477,8 @@ fn violations(
                     && !added(id)
                     && prerequisites(one, simulated).iter().any(only_this)
             }
+            // No restart is expected here.
+            ExcludedReason::UndoesBeforeRestart { .. } => false,
             ExcludedReason::Refused => refused(id),
             ExcludedReason::NotSelected => one.only_on_request() && !added(id) && !refused(id),
             ExcludedReason::OtherApplied { applied } => {

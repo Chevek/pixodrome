@@ -258,8 +258,9 @@ impl Checks<'_> {
                 Ok(Outcome::SessionPending)
             }
             Step::Modification(modification) => {
+                // Always as root: to anyone else, mokutil says that nothing waits.
                 let pending =
-                    self.with_its_rights(modification, |run| modification.verify_pending(run));
+                    modification.verify_pending(&|script, limit| self.machine.run(script, limit));
                 if pending == Some(State::Done) {
                     return Ok(Outcome::AwaitingRestart);
                 }

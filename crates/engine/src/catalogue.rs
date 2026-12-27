@@ -190,7 +190,7 @@ pub struct Modification {
     /// unable to start: no restart is proposed then.
     pub needed_to_start: bool,
     /// Succeeds if what the commands asked for is recorded and only waits for the
-    /// restart, which `check` cannot confirm before. Same rights as `check`.
+    /// restart, which `check` cannot confirm before. Always run as root.
     pub check_pending: Option<String>,
     /// Fails if it is applied, but signed by a key that the firmware does not trust:
     /// Secure Boot would refuse it. Same rights as `check`.

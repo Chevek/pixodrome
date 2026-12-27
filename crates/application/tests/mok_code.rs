@@ -50,6 +50,8 @@ fn computer() -> FakeComputer {
         .command("is driver key missing", 0, "");
     FakeComputer::new(machine)
         .checked_as_root("is key missing")
+        // To the user, mokutil says that nothing waits.
+        .checked_as_root("is requested")
         .when_run("install fonts", Execution::succeeds())
         .when_run(
             "request key",

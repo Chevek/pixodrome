@@ -625,3 +625,154 @@ fn repairs_the_default_kernel_then_proposes_a_normal_restart() {
     assert!(output.contains("Nothing to apply."), "{output}");
     assert!(refused.executed().is_empty());
 }
+
+/// With what starts the fast kernel by default. It and the way back to Fedora undo each other.
+fn with_defaults(machine: FakeMachine) -> FakeMachine {
+    let undoes = |id: &str| format!("conflicts = [\"{id}\"]\nundoes = [\"{id}\"]\n");
+    let fedora = "title = \"Fedora by Default\"\n";
+    let catalogue = CATALOGUE.replace(fedora, &format!("{}{fedora}", undoes("fast-default")));
+    let fast = format!(
+        r#"
+[[modification]]
+id = "fast-default"
+mode = "auto"
+requires_any = ["fast-kernel"]
+{}title = "Fast by Default"
+windows = "msconfig"
+summary = "Starts the fast kernel by default."
+check = "check fast-default"
+takes_effect = "restart"
+needed_to_start = true
+commands = "set fast-default"
+"#,
+        undoes("fedora-default")
+    );
+    machine.file(INSTALLED_CATALOGUE, &(catalogue + &fast))
+}
+
+/// The fast kernel is the default one, and Secure Boot is off.
+fn starting_the_fast_kernel(
+    firmware: impl FnOnce(FakeMachine) -> FakeMachine,
+    applied: &[&str],
+) -> FakeComputer {
+    let applied = [KERNEL, applied].concat();
+    let firmware = |machine| with_defaults(firmware(machine)).command("check fast-default", 0, "");
+    let default = |id, other| {
+        let done = Execution::succeeds().changing(id, 0);
+        done.changing(other, 1)
+    };
+    computer_with(firmware, &applied)
+        .when_run(
+            "set fedora-default",
+            default("check fedora-default", "check fast-default"),
+        )
+        .when_run(
+            "set fast-default",
+            default("check fast-default", "check fedora-default"),
+        )
+}
+
+const LEFT_OUT: &str =
+    "it would undo fedora-default, just applied, before the restart that it waits for";
+
+#[test]
+fn answering_c_again_resumes_a_preparation_that_failed() {
+    let key = "ask driver-key";
+    let computer =
+        starting_the_fast_kernel(nvidia, &["check fast-driver"]).when_run(key, Execution::fails(1));
+    let (exit, output) = apply(&computer, &[], "c\ny\n");
+    assert_eq!(exit, Exit::Incomplete, "{output}");
+    assert_eq!(computer.executed(), [key, "set fedora-default"]);
+    assert_eq!(computer.restarts(), []);
+
+    // Without a restart: the question comes again, and the ordinary plan undoes nothing.
+    let (exit, output) = apply(&computer, &[], "k\ny\n");
+    assert!(after_plan(&output).starts_with(QUESTION), "{output}");
+    assert!(output.contains(LEFT_OUT), "{output}");
+    assert_eq!(exit, Exit::Success);
+    assert_eq!(computer.executed(), [key, "set fedora-default"]);
+
+    let done = Execution::succeeds().changing("check pending driver-key", 0);
+    let computer = computer.when_run(key, done);
+    let (exit, output) = apply(&computer, &[], "c\ny\ny\ny\n");
+    assert_eq!(exit, Exit::Success, "{output}");
+    let resumed = [key, "set fedora-default", key, "install signed-driver"];
+    assert_eq!(computer.executed(), resumed);
+    assert!(
+        output.contains("Do not turn Secure Boot on yet"),
+        "{output}"
+    );
+    assert!(!output.contains("firmware settings?"), "{output}");
+    assert_eq!(computer.restarts(), [Restart::Normal]);
+}
+
+#[test]
+fn resuming_does_not_open_the_firmware_before_the_restart_of_a_new_driver() {
+    // The key is already enrolled: only the driver waits for the restart.
+    let computer = starting_the_fast_kernel(nvidia, &["check fast-driver", "check driver-key"])
+        .when_run("set fedora-default", Execution::fails(1));
+    let (exit, output) = apply(&computer, &[], "c\ny\ny\n");
+    assert_eq!(exit, Exit::Incomplete, "{output}");
+    let first = ["install signed-driver", "set fedora-default"];
+    assert_eq!(computer.executed(), first);
+
+    let done = Execution::succeeds()
+        .changing("check fedora-default", 0)
+        .changing("check fast-default", 1);
+    let computer = computer.when_run("set fedora-default", done);
+    let (exit, output) = apply(&computer, &[], "c\ny\ny\n");
+    assert_eq!(exit, Exit::Success, "{output}");
+    assert_eq!(computer.executed()[2..], ["set fedora-default"]);
+    let steps = "What remains, in this order:\n  1. Restart normally, not into the firmware settings.\n  \
+                 2. Back in Fedora, run pixodrome-cli apply again";
+    assert!(output.contains(steps), "{output}");
+    assert!(
+        output.contains("still needed for signed-driver"),
+        "{output}"
+    );
+    assert!(!output.contains("firmware settings?"), "{output}");
+    assert_eq!(computer.restarts(), [Restart::Normal]);
+}
+
+#[test]
+fn what_another_plan_left_unfinished_closes_the_way_to_the_firmware() {
+    let computer = computer(false).when_run("install fast-kernel", Execution::fails(1));
+    let restart = r#"{"modifications":["fedora-default"],"unfinished":["fast-kernel"]}"#;
+    let restart = Ok(restart.as_bytes());
+    computer
+        .machine
+        .change_file(pixodrome_engine::EXPECTED_RESTART, restart);
+    let (exit, output) = apply(&computer, &[], "c\ny\ny\n");
+    assert_eq!(exit, Exit::NothingApplied);
+    let why = "\nDo not turn Secure Boot on: an earlier application did not finish this, and the next start may \
+               depend on it: fast-kernel. ";
+    assert!(output.contains(why), "{output}");
+    assert_eq!(computer.restarts(), []);
+}
+
+#[test]
+fn a_second_application_before_the_restart_does_not_undo_the_first() {
+    let set = "set fedora-default";
+    let computer = starting_the_fast_kernel(off, &[]);
+    let (exit, _) = apply(&computer, &[], "c\ny\nn\n");
+    assert_eq!(exit, Exit::Success);
+    for options in [&[][..], &["--yes"]] {
+        let (_, output) = apply(&computer, options, "\n");
+        assert!(!output.contains("Keep Secure Boot"), "{output}");
+        assert!(output.contains(LEFT_OUT), "{output}");
+        assert_eq!(computer.executed(), [set]);
+    }
+    // Only if the user asks for it. It then stays.
+    let (exit, _) = apply(&computer, &["--yes", "--add", "fast-default"], "");
+    assert_eq!(exit, Exit::Success);
+    let (_, output) = apply(&computer, &["--yes"], "");
+    assert!(!output.contains(LEFT_OUT), "{output}");
+    assert_eq!(computer.executed(), [set, "set fast-default"]);
+
+    // After the restart, the plan is the usual one.
+    let computer = starting_the_fast_kernel(off, &[]);
+    apply(&computer, &[], "c\ny\nn\n");
+    computer.start_again();
+    apply(&computer, &["--yes"], "");
+    assert_eq!(computer.executed(), [set, "set fast-default"]);
+}

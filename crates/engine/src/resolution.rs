@@ -213,6 +213,21 @@ impl<'a, 'i> Resolution<'a, 'i> {
             && !self.choices.added.contains(&key.id)
     }
 
+    /// What this modification would undo although it was just applied, and waits for a
+    /// restart. Nothing for what is not there any more.
+    fn undone_before_restart(&self, modification: &Modification) -> Vec<String> {
+        let Some(expected) = &self.analysis.expected_restart else {
+            return Vec::new();
+        };
+        let modifications = self.catalogue.modifications.iter();
+        modifications
+            .filter(|m| modification.undoes.contains(&m.id))
+            .filter(|m| expected.modifications.contains(&m.id))
+            .filter(|m| self.analysis.state(m) != State::ToDo)
+            .map(|m| m.id.clone())
+            .collect()
+    }
+
     /// The essentials, the possible additions of the user and all they need.
     /// What is applied on demand only comes with what needs it.
     pub(crate) fn follow_choices(&self) -> Result<Selection<'a>, ChoiceError> {
@@ -390,6 +405,7 @@ impl<'a, 'i> Resolution<'a, 'i> {
         if !suits(modification, self.analysis)
             || refused.contains(&modification.id)
             || self.is_key_on_request(modification)
+            || !self.undone_before_restart(modification).is_empty()
             || self
                 .leftovers_against(modification, selection)
                 .next()
@@ -558,12 +574,17 @@ impl<'a, 'i> Resolution<'a, 'i> {
         let detected = |detection| self.analysis.detection(detection) == Answer::Yes;
         let mut warnings = Vec::new();
         if let Some(mut expected) = self.analysis.expected_restart.clone() {
-            // Done since then, by the user for example.
-            let done = |id: &String| {
+            // Done since then, by the user for example, or given up for what undoes it: the
+            // plan would not try it again.
+            let settled = |id: &String| {
                 let mut modifications = self.catalogue.modifications.iter();
-                modifications.any(|m| m.id == *id && self.analysis.state(m) == State::Done)
+                modifications.any(|m| {
+                    m.id == *id
+                        && (self.analysis.state(m) == State::Done
+                            || !self.undone_before_restart(m).is_empty())
+                })
             };
-            expected.unfinished.retain(|id| !done(id));
+            expected.unfinished.retain(|id| !settled(id));
             warnings.push(Warning::RestartExpected(expected));
         }
         warnings.extend(self.refused_kernels_warning(refused_kernels, selection));
@@ -926,6 +947,11 @@ impl<'a, 'i> Resolution<'a, 'i> {
         if refused {
             reasons.push(ExcludedReason::Refused);
         }
+        let undone = self.undone_before_restart(modification);
+        let comes_by_itself = is_preselected(modification) || modification.choice.is_some();
+        if comes_by_itself && !added && !undone.is_empty() {
+            reasons.push(ExcludedReason::UndoesBeforeRestart { undone });
+        }
         let rivals = selection.rivals(modification).map(|s| s.modification);
         let (same_group, incompatible): (Vec<_>, Vec<_>) =
             rivals.partition(|rival| same_group(modification, rival));
@@ -936,9 +962,8 @@ impl<'a, 'i> Resolution<'a, 'i> {
         } else if suited {
             reasons.extend(self.vacancy_reason(modification, selection, given_up));
         }
-        let selected_at_first = is_preselected(modification) || modification.choice.is_some();
-        let on_request = added || !selected_at_first;
-        if !selected_at_first && !added && !refused {
+        let on_request = added || !comes_by_itself;
+        if !comes_by_itself && !added && !refused {
             reasons.push(ExcludedReason::NotSelected);
         }
         if !incompatible.is_empty() {
@@ -1068,6 +1093,7 @@ impl<'a, 'i> Resolution<'a, 'i> {
                         .leftovers_against(prerequisite, selection)
                         .next()
                         .is_none())
+                && (on_request || self.undone_before_restart(prerequisite).is_empty())
                 && self
                     .unmet_prerequisites(prerequisite, &|id| {
                         self.is_available(id, selection, on_request)
