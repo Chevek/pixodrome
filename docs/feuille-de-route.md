@@ -64,7 +64,11 @@ Preuves : `documentations/recherche-mises-a-jour.md` et `documentations/recherch
 - Noyau OGC proposé dès la v1 (ADR 0009) : noyau par défaut et noyau de l'entrée EAC. Le noyau Fedora reste installé, en secours.
 - Jamais coché au départ. Recommandé, avec sa raison, si un matériel qu'il est seul à gérer est détecté : liste dans `documentations/recherche-configuration-par-noyau.md`.
 - Groupe de choix exclusifs avec les noyaux CachyOS. Avec une carte limitée au pilote 580, seule sa version LTS est proposée.
-- **Réglages du système par noyau.** Chaque noyau vient avec les siens : `cachyos-settings` pour CachyOS, ceux de Bazzite pour OGC, ceux de Fedora pour le noyau Fedora. Ils suivent le noyau démarré, et ceux de Fedora reviennent quand ces noyaux sont retirés. Aujourd'hui, `cachyos-settings` s'applique quel que soit le noyau démarré, et rien ne le défait. Faisable, d'après des essais en conteneur ; décisions à prendre avant la spec : `documentations/recherche-configuration-par-noyau.md`.
+- **Réglages du système par noyau.** Chaque noyau vient avec les siens : `cachyos-settings` pour CachyOS, ceux de Bazzite pour OGC, ceux de Fedora pour le noyau Fedora. Ils suivent le noyau démarré, et ceux de Fedora reviennent quand ces noyaux sont retirés. Aujourd'hui, `cachyos-settings` s'applique quel que soit le noyau démarré, et rien ne le défait. Preuves, liste complète des réglages et décisions : `documentations/recherche-configuration-par-noyau.md`.
+  - Bazzite fait autorité pour le jeu. *Lockdown* n'est pas ajouté au quotidien avec OGC. En mode « Performances », `tuned` garde la main sur la mémoire, et Pixodrome le signale.
+  - À fixer avant la spec : le contenu exact du profil CachyOS, qui remplacerait le paquet, et l'étendue du profil OGC.
+- Outils pour consoles portables, volants et adaptateur Xbox : dans la v1. Les modules viennent déjà signés des images d'Universal Blue, car un module compilé ici empêcherait EAC.
+- Catalogue : retirer `setsebool` des trois noyaux CachyOS, déjà actif dans Fedora ; ajouter `ntsync-autoload` pour tous les noyaux.
 - Vérification quotidienne et notification, pour les noyaux et pilotes que le bureau ne voit pas (ADR 0010). Condition de la première version publique.
 
 ## 7. Interfaces

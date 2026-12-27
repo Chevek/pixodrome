@@ -36,6 +36,7 @@ Source : [ublue-os/bazzite](https://github.com/ublue-os/bazzite/tree/7f9bea07279
 
 - THP : Bazzite ne change rien. `cachyos-settings` règle seulement `defrag` sur `defer+madvise`.
 - Ordonnanceurs `scx` : installés, mais `scx_loader` est **désactivé**. Les profils `tuned` de Bazzite ne font guère que choisir le mode `scx` s'il est actif, et ajustent un peu l'économie d'énergie.
+- Délai d'arrêt des services : 15 s (Fedora : 45 s). Watchdogs et `sysrq` : inchangés, proposés en option.
 - systemd-oomd : aucun changement trouvé. Mesa, Xwayland, WirePlumber, BlueZ : paquets de Terra, hors sujet pour un profil de noyau.
 - `cardwire` (choix du GPU) et `dmemcg-booster` (priorité de mémoire vidéo) sont actifs. Ils viennent de Terra et ne dépendent pas d'OGC : Fedora 7.3.11 a aussi `CGROUP_DMEM`. À étudier à part.
 
@@ -88,13 +89,62 @@ Constaté en comparant `7.3.9-ogc2.1.fc45` (image `akmods:ogc-45`, `sha256:fcd66
 
 RPM 1.4.9-2, identique pour 44 et 45 (GPL-3.0-or-later) : 12 commandes dans `/usr/bin`, le reste dans `/usr/lib`, **aucun script d'installation, rien dans `/etc`**. Source : [CachyOS-Settings](https://github.com/CachyOS/CachyOS-Settings), [recette](https://github.com/CachyOS/copr-linux-cachyos/blob/190e52817f085ce0a31552ea32670272455d5f28/sources/cachyos-settings/cachyos-settings.spec).
 
-| Sujet | Contenu |
-|---|---|
-| sysctl | swappiness 100 (150 une fois zram prêt), `vfs_cache_pressure=50`, `dirty_ratio=10`, `dirty_background_ratio=3`, `page-cluster=0`, `nmi_watchdog=0`, `kptr_restrict=2`, `netdev_max_backlog=4096`, `file-max`, **`sysrq=1`** (toutes les touches ; Fedora : 16) |
-| modprobe | `amdgpu` pour les GCN 1 et 2, watchdogs bloqués, **NVIDIA sans effacement de la mémoire allouée** (risque annoncé par CachyOS) |
-| udev | Disques, SATA sans économie d'énergie, `hdparm`, plafond d'écriture des disques lents, audio, énergie NVIDIA, région Wi-Fi |
-| systemd | Arrêt forcé après 10 s (Fedora : 45 s), limites de fichiers, journal limité à 50 Mo, oomd aussi sur le swap |
-| Divers | zram, THP `defrag`, `ntsync` chargé, DNS par systemd-resolved, vidages mémoire gardés 3 jours |
+Liste complète, relue fichier par fichier le 27/12/2026. « Suit le noyau » : le mécanisme de la partie D peut-il l'appliquer selon le noyau démarré ? « Bazzite » : ce qu'il fait du même élément (commit `7f9bea0`).
+
+| Réglage | Ce qu'il fait | Fedora 45 | Bazzite | Suit le noyau |
+|---|---|---|---|---|
+| **Mémoire** | | | | |
+| `vm.swappiness=100`, puis 150 avec zram ; zswap coupé | Utiliser volontiers la mémoire compressée | 60 (10 en « Performances ») | Rien sur PC de bureau ; 180 sur console | Oui |
+| `vm.vfs_cache_pressure=50` | Garder plus longtemps la liste des fichiers en mémoire | 100 | — | Oui |
+| `vm.dirty_ratio=10`, `vm.dirty_background_ratio=3` | Écrire sur le disque plus tôt, par petites quantités | 20 et 10 (40 et 10 en « Performances ») | Console seulement | Oui |
+| `vm.page-cluster=0` | Relire la mémoire compressée page par page | 3 | — | Oui |
+| zram : zstd, taille = toute la RAM, priorité 100 | Mémoire compressée | lzo-rle, 8 Gio au plus | **zstd, moitié de la RAM, 16 Gio au plus** | Oui |
+| `xswap-generator` et sa condition | Utiliser xswap à la place de zram, si le noyau l'a | Absent | — | Inutile hors CachyOS |
+| THP `defrag=defer+madvise` | Préparer les grandes pages en arrière-plan | `madvise` | — | Oui |
+| oomd : tue un groupe si le swap est plein ou la mémoire sous pression à 80 % ; épargne la session | Éviter le blocage complet | Pression seulement, à 80 %, après 20 s | — | Non |
+| **Disques** | | | | |
+| Ordonnanceur | bfq (disque dur), mq-deadline (SSD, SD), aucun (NVMe) | bfq (SATA, SD), aucun (NVMe) | **kyber (SSD, NVMe), bfq (disque dur, SD)** | Oui |
+| Plafond d'écriture en attente : 256 Mio (disque dur, SD, amovible), 16 Mio (USB) | Copies vers une clé USB qui finissent vraiment | Aucun | — | Oui |
+| `hdparm -B 254 -S 0` | Disque dur jamais en veille | Réglage du disque | — | Oui, mais garde l'effet jusqu'à l'arrêt |
+| SATA `max_performance` | Pas d'économie d'énergie du lien SATA | Choix du noyau | — | Oui |
+| **Noyau et sécurité** | | | | |
+| `kernel.nmi_watchdog=0` ; modules watchdog Intel, AMD et ACPI bloqués | Moins d'interruptions ; plus de redémarrage automatique d'une machine figée | Actifs | **Actifs ; proposé en option** | Le premier seulement |
+| `kernel.sysrq=1` | Toutes les touches de secours du clavier, sans être connecté | 16 (synchroniser) | **Proposé en option** | Oui |
+| `kernel.kptr_restrict=2` | Cacher les adresses du noyau, même à root | 0 | — | Oui |
+| `kernel.printk=3 3 3 3` | Moins de messages dans la console | 3 4 1 7 | — | Oui |
+| `kernel.unprivileged_userns_clone=1` | Conteneurs sans root | N'existe pas : déjà permis | — | Sans objet |
+| `ntsync` chargé | Synchronisation rapide pour Wine et Proton | Paquet `ntsync-autoload` à part | **Chargé aussi** | À part, tous noyaux |
+| **Limites et délais** | | | | |
+| `fs.file-max=2097152` | Nombre total de fichiers ouverts | Presque illimité : **le paquet le réduit** | — | Oui |
+| `DefaultLimitNOFILE` : 2 097 152 (système), 1 048 576 (session) | Fichiers ouverts par programme, au plus | 1 048 576 dans les deux | — | Non |
+| `DefaultTimeoutStopSec=10s` | Arrêt forcé d'un service après 10 s | 45 s | **15 s** | Non |
+| `Delegate=cpu cpuset io memory pids` | Limiter processeur et disque dans la session | `cpu io memory pids`, sans `cpuset` | — | Non |
+| **Réseau** | | | | |
+| `net.core.netdev_max_backlog=4096` | File d'attente des paquets reçus | 1000 | — (BBR à la place) | Oui |
+| DNS par systemd-resolved | Choix du résolveur | Déjà le défaut de Fedora | — | Sans objet |
+| NTP Cloudflare, Google et Arch | Serveurs de l'heure, pour systemd-timesyncd | chrony, donc sans effet sauf si timesyncd est actif | — | Non |
+| Région Wi-Fi d'après le fuseau horaire | Canaux et puissance permis | `iw` ou NetworkManager | — | Non |
+| **Graphique** | | | | |
+| `amdgpu` pour GCN 1 et 2 (`si_support`, `cik_support`) | Pilote moderne pour les Radeon de 2012 à 2015 | Compilé dans le noyau ; choix automatique (`-1`) | — | Non : option de module |
+| `NVreg_InitializeSystemMemoryAllocations=0` | Ne pas effacer la mémoire donnée au GPU. **CachyOS annonce lui-même un risque de sécurité** | 1 | — | Non : option de module |
+| Énergie NVIDIA automatique (`power/control`) | Laisser la carte s'endormir | Selon le pilote | **`NVreg_DynamicPowerManagement=0x02`** | Oui |
+| **Son** | | | | |
+| Pas d'économie d'énergie du son sur secteur | Éviter craquements et coupures | Après 1 s | **Coupée aussi, sur Framework 13 AMD** | Oui |
+| `rtc0`, `hpet`, `cpu_dma_latency` ouverts au groupe `audio` | Musique en temps réel | root seulement | — | Oui, sans lien avec le jeu |
+| `rtkit` moins bavard | Journal plus court | Tout est noté | — | Non |
+| `pci-latency` | Délais des cartes PCI ; **service fourni mais non activé** | — | — | Sans objet |
+| **Journal** | | | | |
+| 50 Mo au plus ; vidages mémoire gardés 3 jours | Moins de place, moins d'historique pour chercher une panne | 10 % du disque, 4 Go au plus ; 14 jours | — | Non |
+
+Les 12 commandes ne règlent rien d'elles-mêmes : rapport de bogue et envoi de texte à CachyOS (`cachyos-bugreport.sh`, `paste-cachyos`), DLSS (`dlss-swapper`, `dlss-swapper-dll`), OpenGL par Vulkan (`zink-run`), mode performances pendant un jeu (`game-performance`), informations (`kerver`, `topmem`), EAC et signatures pour CachyOS (`eac-setup`, `eac-status`, `sbctl-batch-sign-cachyos`), `pci-latency`.
+
+### Comparaison avec Bazzite
+
+- **Touchés par les deux, avec des valeurs différentes** : zram, ordonnanceur des disques, délai d'arrêt des services, énergie NVIDIA, son. Avec le même choix : `ntsync`.
+- **Laissés en option par Bazzite, imposés par CachyOS** : watchdogs et `sysrq`.
+- **Seulement CachyOS** : `vfs_cache_pressure`, `dirty_*` et swappiness sur un PC de bureau, `page-cluster`, THP, oomd, plafond d'écriture.
+- **Seulement Bazzite** : `split_lock_mitigate`, `vm.max_map_count`, BBR, inotify, mémoire verrouillable, récupération Btrfs.
+- Les deux profils ne s'appliquent jamais ensemble, car le noyau démarré n'en choisit qu'un. Aucun conflit n'est donc possible.
 
 **Il remplace** `zram-generator-defaults` (zram de 8 Gio au plus) et `systemd-oomd-defaults` (pression mémoire 80 %, délai de 20 s).
 
@@ -190,11 +240,12 @@ Ordre au démarrage : initramfs (udev, modules, sysctl), générateurs (dont zra
 6. Fortnite par l'entrée EAC avec le profil OGC.
 7. kyber contre le réglage de Fedora sur NVMe : installation d'un jeu pendant une partie.
 
-## Décisions à prendre
+## Décisions du mainteneur, 27/12/2026
 
-1. **Remplacer le paquet `cachyos-settings` par notre profil** (recommandé), ou garder le paquet sans suivi du noyau.
-2. **Étendue du profil OGC** : les quatre réglages ci-dessus (recommandé), ou tout Bazzite.
-3. **`lockdown=integrity` aussi au quotidien avec OGC** quand Secure Boot est actif (recommandé : c'est la protection de Fedora), au prix de `ryzenadj` sur console.
-4. **Mode « Performances »** : laisser `tuned` décider de la mémoire (recommandé), ou fournir un profil `tuned` par noyau.
-5. **Retirer `setsebool`** des trois modifications CachyOS (recommandé).
-6. **Matériel** : recommander OGC si un matériel du tableau est détecté. InputPlumber, `steamos-manager` et modules signés des images `akmods` (`xone`, volants) : hors de la v1 ?
+1. Bazzite fait autorité pour le jeu : sur un élément que les deux règlent, le profil OGC prend sa valeur.
+2. *Lockdown* n'est pas ajouté au quotidien avec OGC. L'entrée EAC l'a toujours.
+3. En mode « Performances », `tuned` garde la main sur la mémoire. Pixodrome le signale.
+4. `setsebool` est retiré des trois modifications CachyOS ; `ntsync-autoload` est ajouté pour tous les noyaux.
+5. Outils pour consoles portables, volants et adaptateur Xbox : dans la v1.
+
+**Encore ouvertes** : contenu exact du profil CachyOS, d'après la liste de la partie C, et étendue du profil OGC.
