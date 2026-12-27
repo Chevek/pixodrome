@@ -111,7 +111,8 @@ fn explanation(check: &EacCheck, condition: &EacCondition) -> Vec<String> {
         ) if !faulty.is_empty() => faulty_modules(check, faulty, *modification),
         (EacState::Undetermined, _) => vec!["Pixodrome could not read this.".into()],
         (EacState::Missing, EacSubject::ContraryOptions { found }) => {
-            found.iter().map(contrary_option).collect()
+            let on_entry = !check.is_other_startup();
+            found.iter().map(|o| contrary_option(o, on_entry)).collect()
         }
         (EacState::Missing, subject) => vec![correction(subject)],
     }
@@ -252,15 +253,21 @@ fn correction(subject: &EacSubject) -> String {
     }
 }
 
-fn contrary_option(contrary: &ContraryOption) -> String {
+fn contrary_option(contrary: &ContraryOption, on_entry: bool) -> String {
     let ContraryOption {
         option,
         blocks_entry,
     } = contrary;
-    if !blocks_entry {
-        return format!("{option} contradicts what Epic asks for. The EAC entry leaves it out.");
+    if *blocks_entry {
+        return blocking_option(option);
     }
-    blocking_option(option)
+    let entry = if on_entry {
+        "is made without it: it was added since, as grubby does in every entry. To make the entry \
+         again, run sudo /etc/kernel/install.d/97-pixodrome-eac.install refresh, then restart on it."
+    } else {
+        "leaves it out."
+    };
+    format!("{option} contradicts what Epic asks for. The EAC entry {entry}")
 }
 
 /// What this option prevents, and what removing it allows and risks: the user decides.
