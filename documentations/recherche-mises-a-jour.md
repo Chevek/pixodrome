@@ -108,20 +108,59 @@ Le premier cas a été constaté avec GNOME Software. Pour Discover, deux soluti
 
 ### Pilote NVIDIA de Terra : compiler une seule fois, avant le redémarrage
 
-Essayé le 27/12/2026 en conteneur Fedora 45 : `akmods` 0.6.2-14, `akmod-nvidia` 620.85.02-1, passage du noyau 7.2.11 à 7.3.11. Exécution hors ligne lancée à la main, sans vrai redémarrage ni carte NVIDIA.
+Essayé le 27/12/2026 dans des conteneurs Fedora 44 et 45, avec `akmods` 0.6.2-14. **Rien n'est vérifié sur une vraie carte NVIDIA**, ni avec un vrai redémarrage : systemd démarrait vraiment deux fois dans le conteneur, d'abord pour la mise à jour hors ligne, puis normalement. `uname -r` et le noyau par défaut de `grubby` étaient simulés. L'ancien pilote était fait de paquets vides aux noms de Terra, mais son module était vrai et compilé par `akmods`. Tout ce qui est nouveau (noyaux, pilote, sources du module) venait des vrais dépôts.
 
-Sans rien faire, le crochet d'`akmods` ne compile pas pendant une mise à jour hors ligne [code] : `akmods.service` compile au démarrage suivant, avant l'écran de connexion. Un échec est noté, mais retenté à chaque appel : `alwaystry=1` dans `akmods` 0.6.2-14 [code, Fedora 44].
+Sans rien faire, le crochet d'`akmods` ne compile pas pendant une mise à jour hors ligne [code] : `akmods.service` compile au démarrage suivant, avant l'écran de connexion (87 s dans l'essai).
 
-Ce qui marche [essai] :
+**Résultat : le pilote et le noyau peuvent changer dans la même transaction hors ligne, avec une seule compilation par noyau** [essai] :
 
-1. installer `kernel-devel-VERSION` du futur noyau. La recette l'exige comme paquet : des en-têtes seulement extraits sont refusés ;
-2. créer le lien `/lib/modules/VERSION/build` vers `/usr/src/kernels/VERSION`, que seul le noyau fournit, et le retirer après ;
-3. compiler avec `akmodsbuild --kernels VERSION`, sous l'utilisateur `akmods`. `akmods` lui-même refuse un noyau non installé. 25 s avec 32 processeurs logiques ;
-4. `dnf do --offline --action=upgrade … --action=install kmod-nvidia-….rpm` : DNF copie le module dans sa préparation.
+| Pilote | Noyau par défaut | Fedora 44 | Fedora 45 |
+| --- | --- | --- | --- |
+| 620.73.04 vers 620.85.02 | Fedora, 6.19.10 ou 7.2.11 vers 7.3.11 | Réussi | Réussi |
+| 620.73.04 vers 620.85.02 | CachyOS, 7.3.10 vers 7.4.0 | Réussi | Réussi |
+| 580.196.07 vers 580.196.11 | Fedora, mêmes versions | Réussi | Réussi |
+| 580.196.07 vers 580.196.11 | CachyOS LTS, 6.18.69 vers 6.18.70 | Réussi | Réussi |
+| 580.196.07 vers 580.196.11 | CachyOS, 7.3.10 vers 7.4.0 | Ne compile pas pour 7.4.0 ; réussi sans ce noyau | De même |
 
-Le module installé est identique, octet par octet, à celui compilé avant. Il est signé avec la clé d'`akmods`, et `akmods` ne recompile rien ensuite.
+Avec CachyOS, le noyau Fedora change aussi : quatre modules sont compilés, pour les deux anciens noyaux et les deux nouveaux.
 
-Non essayé : un nouveau pilote en même temps (il faut alors compiler pour chaque noyau gardé, car la version du module doit être celle du pilote), un échec de compilation, la série 580, CachyOS, Fedora 44, et un vrai redémarrage.
+Marche à suivre [essai] :
+
+1. Installer en ligne `kernel-devel-VERSION` de chaque nouveau noyau (`kernel-cachyos-devel`…), avec `--setopt=installonly_limit=0`. Sinon, à partir de trois noyaux, DNF retire tout de suite les en-têtes du plus ancien. La recette exige le paquet : des en-têtes sans lui sont refusés (code 11).
+2. Si le pilote change, `dnf download` de son `akmod-nvidia…`, puis `rpmkeys --checksig` : `dnf download` accepte une signature inconnue sans rien dire. Le paquet source est dedans, à extraire avec `rpm2cpio` et `cpio`. Rien n'est installé.
+3. Pour un noyau pas encore installé, créer le lien `/lib/modules/VERSION/build` vers `/usr/src/kernels/VERSION`, et le retirer après.
+4. Compiler avec `akmodsbuild --kernels VERSION`, sous l'utilisateur `akmods`, une fois par noyau : un échec ne perd pas les autres modules. `akmods` lui-même refuse un noyau non installé.
+5. `dnf do --offline -y --action=upgrade '*' --action=install kmod-….rpm…` : une seule transaction. `--action=upgrade '*'` fait la même chose que `dnf upgrade`, y compris remplacer un paquet par un autre nom et retirer l'ancien noyau. DNF copie les modules dans sa préparation et prévient seulement qu'ils ne sont pas signés.
+
+**Noyaux à compiler** : si seul le noyau change, les nouveaux. Si le pilote change, tous ceux qui restent après la transaction. Un noyau oublié garde l'ancien module, sans erreur de DNF, et ne va plus avec le pilote.
+
+**`akmods` ensuite** [essai] :
+
+- Il ne recompile rien, ni pendant la mise à jour hors ligne ni au démarrage normal. Les modules installés sont identiques, octet par octet, à ceux compilés avant, et signés avec la clé d'`akmods`.
+- Un nouveau pilote lance `akmods` en arrière-plan à la fin de la transaction hors ligne, même là. Si tous les modules sont fournis, il s'arrête aussitôt. Sinon, il commence une compilation que le redémarrage coupe : cela ne gêne pas la mise à jour, mais le module n'est pas fait.
+
+**Échec de compilation** [essai] :
+
+- `akmodsbuild` rend un code non nul et ne produit pas de paquet : 1 si le code ne se compile pas, 2 sans en-têtes, 11 s'il manque un paquet pour compiler. La raison est dans son journal (`--logfile`), aux lignes `error:`.
+- `akmods`, lui, rend 0 même en échec, et `akmods.service` finit en `success`. Seul le module compte (`modinfo -k`). Il réessaie à chaque démarrage, donc chaque démarrage attend de nouveau (20 à 40 s dans l'essai).
+- Préparer sans le noyau, ou sans le pilote : `--setopt=excludepkgs=NOMS`. **Exclure par nom, pas par version** : le COPR de CachyOS garde ses anciennes versions, et DNF a pris 7.4.0-4 quand seul 7.4.0-5 était exclu. `do` n'a pas d'option `--exclude`, et ce réglage s'ajoute à celui de `dnf.conf`.
+- Retirer aussi les en-têtes du noyau retenu.
+- Pilote retenu : le nouveau noyau peut quand même venir, avec un module de l'**ancien** pilote, compilé depuis `/usr/src/akmods`. Réussi pour les deux séries.
+- Avec les mêmes exclusions, DNF répond ensuite « Nothing to do », mais `check-upgrade` rend toujours 100.
+- **Cas réel** : le pilote 580.196.11 ne se compile pas pour le noyau 7.4 de CachyOS (`drm/drm_fb_helper.h` absent, fonctions `reset` retirées). Le noyau Fedora aura sans doute le même problème en passant à 7.4 [déduit].
+
+**Durée et place**, sur un PC à 32 processeurs logiques occupé par d'autres essais :
+
+| | Série actuelle | Série 580 |
+| --- | --- | --- |
+| Par noyau, 32 processeurs | 29 à 36 s | 33 à 37 s |
+| Par noyau, limité à 4 processeurs | 85 s | 50 s |
+| Place dans `/tmp` pendant la compilation | environ 0,8 Go | environ 2,8 Go |
+| Paquet du module, par noyau | 10 Mo | 86 Mo |
+
+`akmodsbuild` écrit toujours dans `/tmp`, souvent en mémoire. Les en-têtes d'un noyau Fedora prennent 250 Mo.
+
+**Arrêt en cours** [essai] : tuer `runuser` laisse les compilateurs tourner et leurs fichiers dans `/tmp`. Dans un service temporaire (`systemd-run -p User=akmods`), `systemctl stop` arrête tout, mais laisse les fichiers. `PrivateTmp=yes` devrait les supprimer [déduit] ; un conteneur sans root ne permet pas de l'essayer.
 
 **Si le module manque**, Terra ne prévoit aucun secours [code] : `nvidia-boot-update` bloque nouveau et nova-core dans toutes les entrées, `modprobe.d` aussi, et aucun service ne les réactive. Il retire par contre `nomodeset` et ce qui désactive `simpledrm` : un affichage de base, sans accélération, est probable [déduit]. RPM Fusion a un secours : `nvidia-fallback.service` charge nouveau après `akmods` et avant l'écran de connexion, si `/sys/module/nvidia` manque (lu dans `xorg-x11-drv-nvidia` 620.85.02-1, Fedora 45). Pixodrome apporte depuis le sien pour Terra et Universal Blue : `secure-boot-eac.md`, « Module NVIDIA absent au démarrage ».
 
@@ -244,3 +283,4 @@ Non essayé : un vrai redémarrage de machine, de vrais Flatpak de Flathub, un v
 4. Une mise à jour hors ligne complète de Fedora, avec un vrai paquet remplacé par un autre nom.
 5. Un vrai noyau avec les paquets verrouillés d'Universal Blue, sur une carte NVIDIA.
 6. La durée de `check-upgrade --refresh` sur une connexion lente : la limite est de 5 minutes.
+7. La compilation d'avance du module NVIDIA : un vrai redémarrage, une vraie carte, trois noyaux déjà installés avec de vrais paquets, les paquets 32 bits du pilote, et `PrivateTmp=yes`.
