@@ -319,6 +319,8 @@ replace_by_signed() {
     expect_plan "leftover nvidia-rpmfusion" absent
     expect_plan "state $signed" "done"
 
+    # The plan would only repair the driver while a kernel without its module runs.
+    restart_with "$(podman exec "$container" sed -n 's/^kernel=//p' /var/lib/pixodrome/nvidia-signed)"
     # The request for the new key is not asked for twice.
     commands="$(ask commands $removal)"
     as_pixodrome $removal "$commands" || fail "the commands of $removal failed"
