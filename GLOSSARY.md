@@ -148,6 +148,14 @@ _Avoid_: redémarrage en attente, redémarrage nécessaire
 Ouverture de Pixodrome, une seule fois et sans action de l'utilisateur, après un redémarrage ou une fermeture de session qu'il a demandés. Elle montre où l'on en est ; elle n'applique rien d'elle-même.
 _Avoid_: reprise automatique, démarrage automatique
 
+**Choix retenus**:
+Modifications ajoutées et refusées que Pixodrome garde avant un redémarrage, avec l'accord de l'utilisateur et pour 30 jours, s'il reste quelque chose à faire ou à confirmer.
+_Avoid_: session, sauvegarde, plan enregistré
+
+**Reprise**:
+Application que l'utilisateur lance lui-même après un redémarrage, avec ses choix retenus. Elle refait l'analyse, dit ce qui a changé, puis pose la question habituelle. La relance, elle, ne fait qu'ouvrir Pixodrome.
+_Avoid_: relance, continuation
+
 **TUI**:
 Interface de Pixodrome en plein écran dans un terminal, avec les mêmes possibilités que celles de GNOME et de KDE. La commande `pixodrome-cli`, qui répond sans écran interactif, n'en est pas une.
 _Avoid_: ligne de commande, CLI, mode texte

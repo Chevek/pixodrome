@@ -8,17 +8,19 @@ mod commands;
 mod eac;
 mod firmware;
 mod json;
+mod resume;
 mod secure_boot;
 mod style;
 mod text;
+mod update;
 mod usage;
 mod wrap;
 
 use std::io::{self, BufRead, Write};
 
 use commands::{Display, SCRIPTS};
-use pixodrome_application::SessionExecutor;
 use pixodrome_application::session::{Helper, Restarter};
+use pixodrome_application::{SavedChoices, SessionExecutor};
 use pixodrome_engine::{
     Analysis, Answer, Catalogue, CatalogueError, ChoiceError, Choices, INSTALLED_CATALOGUE,
     Machine, Refusal, analyse, check_eac, compute_plan, load_catalogue,
@@ -30,16 +32,20 @@ use wrap::Wrapped;
 const USAGE: &str = "\
 Usage: pixodrome-cli plan [--add ID]... [--refuse ID]... [--commands] [--json] [--catalogue FILE]
        pixodrome-cli apply [--add ID]... [--refuse ID]... [--yes]
+       pixodrome-cli apply --resume | --forget
        pixodrome-cli eac [--json]
        pixodrome-cli script NAME [--directory DIR]
 
 plan shows what Pixodrome would do on this machine, and why. Changes nothing.
 apply shows it with the exact commands, asks for confirmation, then for the
 password of an administrator, and does it. Then proposes to restart if needed.
+If system updates are waiting, it first proposes to prepare them and to restart,
+which installs them. Without your agreement to restart, they are cancelled.
 Before that, on a computer with Secure Boot, it asks whether to keep it as it
 is: only you can change it, and Pixodrome shows how instead of applying.
 With the firmware in Setup Mode, it asks before the plan what you want to do:
 play protected games, use CachyOS, or choose nothing.
+Before a restart, if something remains, it offers to remember your choices.
 
   --add ID          add this modification, with all it needs
   --refuse ID       leave out this modification, and those that need it, or
@@ -53,6 +59,9 @@ Only for plan:
 Only for apply:
   --yes             do not ask for confirmation, keep Secure Boot as it is, and
                     choose nothing in Setup Mode; the password is still asked
+  --resume          take the choices saved before a restart, show what has
+                    changed since, then ask as usual. Goes alone
+  --forget          only forget these choices. Goes alone
 
 eac tells whether the startup in progress has the known conditions of Easy
 Anti-Cheat v2, which games like Fortnite need, and how to correct the others.
@@ -75,8 +84,9 @@ pub enum Exit {
     IncompatibleChoices = 4,
     InvalidCatalogue = 5,
     UnreadableScript = 6,
-    /// `apply` did nothing: the user declined or chose to change Secure Boot, the
-    /// password was not given, or the helper refused the list.
+    /// `apply` did nothing: the user declined, chose to change Secure Boot or to
+    /// install the system updates first, the password was not given, or the helper
+    /// refused the list.
     NothingApplied = 7,
     /// `apply` started, but at least one modification is not confirmed, or a driver
     /// is not built.
@@ -110,9 +120,27 @@ pub struct Terminal {
 
 enum Request {
     Plan(Options),
-    Apply { choices: Choices, confirmed: bool },
-    Eac { json: bool },
-    Script { name: String, directory: String },
+    Apply {
+        choices: ApplyChoices,
+        confirmed: bool,
+    },
+    /// Forgets the saved choices.
+    Forget,
+    /// Not in the help: only the file of the package for the new terminals uses it.
+    Reminder,
+    Eac {
+        json: bool,
+    },
+    Script {
+        name: String,
+        directory: String,
+    },
+}
+
+enum ApplyChoices {
+    Given(Choices),
+    /// Those saved before a restart.
+    Saved,
 }
 
 struct Options {
@@ -193,6 +221,14 @@ fn run_unwrapped(
             false,
             show_and_apply(choices, confirmed, machine, session, output, errors)?.map(Ok),
         ),
+        Request::Forget => {
+            let styles = Styles::new(errors_in_terminal, machine);
+            return resume::forget(machine, styles, output, errors);
+        }
+        Request::Reminder => {
+            resume::write_reminder(machine, output)?;
+            return Ok(Exit::Success);
+        }
         Request::Eac { json } => {
             let styles = Styles::new(session.terminal.is_some(), machine);
             let analysis = match analyse(machine) {
@@ -278,23 +314,48 @@ impl Failure {
 
 /// `apply`: the questions, the plan, then its application.
 fn show_and_apply(
-    mut choices: Choices,
+    choices: ApplyChoices,
     confirmed: bool,
     machine: &dyn Machine,
     session: Session,
     output: &mut dyn Write,
     errors: &mut dyn Write,
 ) -> io::Result<Result<Exit, Failure>> {
+    let styles = Styles::new(session.terminal.is_some(), machine);
+    let saved = SavedChoices::read(machine);
+    let (mut choices, resumed) = match (choices, &saved) {
+        (ApplyChoices::Given(choices), Some(saved)) => {
+            resume::write_unused(saved, styles, output)?;
+            (choices, None)
+        }
+        (ApplyChoices::Given(choices), None) => (choices, None),
+        (ApplyChoices::Saved, Some(saved)) => (saved.choices.clone(), Some(saved)),
+        (ApplyChoices::Saved, None) => {
+            writeln!(
+                errors,
+                "There is nothing to resume: no choices are saved, they are more than 30 days \
+                 old, or they cannot be read. Nothing was changed. To start again: pixodrome-cli \
+                 apply"
+            )?;
+            return Ok(Ok(Exit::NothingApplied));
+        }
+    };
     // The helper only reads the installed catalogue.
     let (catalogue, analysis) = match read_machine(INSTALLED_CATALOGUE, machine) {
         Ok(read) => read,
         Err(failure) => return Ok(Err(failure)),
     };
+    let mut left_out = Vec::new();
+    if let Some(saved) = resumed {
+        (choices, left_out) = resume::still_valid(saved, &catalogue, &analysis);
+    }
     let mut plan = match compute_plan(&catalogue, &analysis, &choices) {
         Ok(plan) => plan,
         Err(error) => return Ok(Err(Failure::Choices(error))),
     };
-    let styles = Styles::new(session.terminal.is_some(), machine);
+    if let Some(saved) = resumed {
+        resume::write_changes(saved, &left_out, &plan, styles, output)?;
+    }
     if !confirmed && let Some(add) = usage::ask(&plan, styles, session.input, output)? {
         choices.added.extend(add);
         plan = match compute_plan(&catalogue, &analysis, &choices) {
@@ -307,6 +368,8 @@ fn show_and_apply(
     text::write_plan(output, styles, &analysis, &plan, purpose, Some(&display))?;
     let situation = apply::Situation {
         plan: &plan,
+        choices: &choices,
+        is_resumed: resumed.is_some(),
         desktop: analysis.desktop,
         brand: analysis.brand(),
         machine,
@@ -351,6 +414,7 @@ fn parse(arguments: &[String]) -> Result<Request, String> {
         [command, rest @ ..] if command == "apply" => parse_apply(rest),
         [command, rest @ ..] if command == "eac" => parse_eac(rest),
         [command, rest @ ..] if command == "script" => parse_script(rest),
+        [command] if command == "reminder" => Ok(Request::Reminder),
         [other, ..] => Err(format!("unknown command {other:?}")),
         [] => Err("a command is needed".into()),
     }
@@ -387,6 +451,23 @@ fn parse_script(arguments: &[String]) -> Result<Request, String> {
 
 /// The choices are those of `plan`.
 fn parse_apply(arguments: &[String]) -> Result<Request, String> {
+    for (option, request) in [
+        (
+            "--resume",
+            Request::Apply {
+                choices: ApplyChoices::Saved,
+                confirmed: false,
+            },
+        ),
+        ("--forget", Request::Forget),
+    ] {
+        if arguments.iter().any(|argument| argument == option) {
+            return match arguments {
+                [_] => Ok(request),
+                _ => Err(format!("{option} goes alone, without another option")),
+            };
+        }
+    }
     let mut choices = Choices::default();
     let mut confirmed = false;
     let mut arguments = arguments.iter();
@@ -397,7 +478,10 @@ fn parse_apply(arguments: &[String]) -> Result<Request, String> {
             return Err(format!("unknown option {argument:?} for apply"));
         }
     }
-    Ok(Request::Apply { choices, confirmed })
+    Ok(Request::Apply {
+        choices: ApplyChoices::Given(choices),
+        confirmed,
+    })
 }
 
 /// Whether this option is a choice, which is then recorded.

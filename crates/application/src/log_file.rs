@@ -24,21 +24,9 @@ pub struct LogFile {
 }
 
 impl LogFile {
-    /// Creates a file in this directory, itself created if it is missing. Follows
-    /// no symbolic link there, and refuses a directory that another user owns or
-    /// can change: a file could be put there to be overwritten.
+    /// Creates a file in this directory, opened as [`open_directory`] says.
     pub fn create(directory: &Path) -> io::Result<Self> {
-        let mut builder = DirBuilder::new();
-        builder.recursive(true).mode(0o700).create(directory)?;
-        let flags = OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::RDONLY;
-        let opened = open(directory, flags, Mode::empty())?;
-        let status = fstat(&opened)?;
-        if status.st_uid != geteuid().as_raw() || status.st_mode & 0o022 != 0 {
-            return Err(io::Error::new(
-                ErrorKind::PermissionDenied,
-                "another user can change its directory",
-            ));
-        }
+        let opened = open_directory(directory)?;
         // CLOEXEC: the commands must not inherit it. EXCL: never an existing file.
         let flags = OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::CLOEXEC;
         let (file, name) = loop {
@@ -93,6 +81,24 @@ impl Write for LogFile {
     fn flush(&mut self) -> io::Result<()> {
         self.file.sync_data()
     }
+}
+
+/// Opens this directory, itself created if it is missing. Follows no symbolic link
+/// there, and refuses a directory that another user owns or can change: a file could
+/// be put there to be overwritten.
+pub(crate) fn open_directory(directory: &Path) -> io::Result<OwnedFd> {
+    let mut builder = DirBuilder::new();
+    builder.recursive(true).mode(0o700).create(directory)?;
+    let flags = OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::RDONLY;
+    let opened = open(directory, flags, Mode::empty())?;
+    let status = fstat(&opened)?;
+    if status.st_uid != geteuid().as_raw() || status.st_mode & 0o022 != 0 {
+        return Err(io::Error::new(
+            ErrorKind::PermissionDenied,
+            "another user can change its directory",
+        ));
+    }
+    Ok(opened)
 }
 
 /// `2026-12-25_013211.042.log`: in UTC, so that their order is that of time.

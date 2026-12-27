@@ -589,6 +589,10 @@ fn says_what_waits_and_proposes_to_restart() {
 - Kernel (kernel): applied, active after the restart
 - Groups (groups): applied, active at your next session
 
+After the restart, still to do or to confirm: mok.
+Remember your choices, to resume them after the restart? [Y/n]\x20
+Not saved: nobody answered.
+
 Save your work before restarting.
 Restart now?
   y: restart normally, without opening the firmware settings
@@ -599,14 +603,18 @@ Not restarted: do it when you are ready.
     );
     assert_eq!(computer.restarts(), []);
 
-    for (answer, restarts) in [("n\n", &[][..]), ("f\n", &[]), ("y\n", &[Restart::Normal])] {
+    for (answer, restarts) in [
+        ("n\nn\n", &[][..]),
+        ("n\nf\n", &[]),
+        ("n\ny\n", &[Restart::Normal]),
+    ] {
         let computer = effects();
         assert_eq!(apply(&computer, &["--yes"], answer).0, Exit::Success);
         assert_eq!(computer.restarts(), restarts, "{answer}");
     }
 
     let computer = effects().refusing_to_restart();
-    let (exit, output, _) = apply(&computer, &["--yes"], "y\n");
+    let (exit, output, _) = apply(&computer, &["--yes"], "n\ny\n");
     assert_eq!(exit, Exit::Success);
     assert!(output.contains("The computer did not restart (inhibited)."));
 }
@@ -650,7 +658,7 @@ fn a_failure_that_cannot_prevent_the_start_does_not_prevent_the_restart() {
     let kernel = kernel.replace("needed_to_start = true\n", "");
     let catalogue = format!("{before}title = \"Kernel\"{kernel}");
     computer.machine = std::mem::take(&mut computer.machine).file(INSTALLED_CATALOGUE, &catalogue);
-    let (exit, output, _) = apply(&computer, &["--yes"], "y\n");
+    let (exit, output, _) = apply(&computer, &["--yes"], "n\ny\n");
     assert_eq!(exit, Exit::Incomplete);
     assert!(output.contains("Kernel (kernel): failed"), "{output}");
     assert!(!output.contains("restart yet"), "{output}");
@@ -660,20 +668,20 @@ fn a_failure_that_cannot_prevent_the_start_does_not_prevent_the_restart() {
 #[test]
 fn waits_for_the_driver_then_proposes_to_restart() {
     let computer = effects().building_a_driver(Build::Succeeds);
-    let (_, output, _) = apply(&computer, &["--yes"], "y\n");
+    let (_, output, _) = apply(&computer, &["--yes"], "n\ny\n");
     let waiting = output.find("Waiting for a driver").unwrap();
     assert!(waiting < output.find("Report:").unwrap());
     assert_eq!(computer.restarts(), [Restart::Normal]);
 }
 
 #[test]
-fn warns_about_system_updates_before_the_question_without_preventing_anything() {
+fn warns_about_system_updates_without_preventing_anything() {
     for (desktop, tool) in [("GNOME", "with Software,"), ("KDE", "with Discover,")] {
         let mut computer = computer().checking_updates(100);
         computer.machine =
             std::mem::take(&mut computer.machine).env("XDG_CURRENT_DESKTOP", Some(desktop));
-        let (exit, output, _) = apply(&computer, &[], "y\n");
-        let (before, _) = output.split_once(QUESTION).unwrap();
+        let (exit, output, _) = apply(&computer, &["--yes"], "");
+        let (before, _) = output.split_once("[1/3]").unwrap();
         assert!(before.contains("system updates are waiting"), "{before}");
         assert!(before.contains(tool), "{before}");
         assert_eq!(exit, Exit::Success);
@@ -971,6 +979,9 @@ fn with_firmware_and(
         .when_run("install fonts", applied("check fonts"))
 }
 
+/// Comes just before the question about the restart.
+const OFFER: &str = "\nRemember your choices, ";
+
 const FIRMWARE_QUESTION: &str = "
 Save your work before restarting.
 Restart now into the firmware settings?
@@ -983,7 +994,7 @@ fn a_key_set_aside_is_explained_after_the_rest() {
     // With and without something else to apply.
     for (fonts, title) in [(1, "Report:"), (0, "Nothing to apply.")] {
         let computer = with_firmware(|m| m.secure_boot(true, None), fonts);
-        let (exit, output, _) = apply(&computer, &["--yes", "--add", "key"], "y\n");
+        let (exit, output, _) = apply(&computer, &["--yes", "--add", "key"], "n\ny\n");
         assert_eq!(exit, Exit::Success);
         let (_, end) = output.split_once(title).unwrap();
         assert!(
@@ -1001,7 +1012,8 @@ fn setup_mode_steps(machine: impl Fn(FakeMachine) -> FakeMachine) -> String {
     let computer = with_firmware(|m| machine(m).secure_boot(true, None), 0);
     let (_, output, _) = apply(&computer, &["--yes", "--add", "key"], "");
     let (_, end) = output.split_once("\nNothing to apply.\n").unwrap();
-    end.split_once(FIRMWARE_QUESTION).unwrap().0.into()
+    assert!(end.contains(FIRMWARE_QUESTION), "{end}");
+    end.split_once(OFFER).unwrap().0.into()
 }
 
 #[test]
@@ -1063,7 +1075,7 @@ fn a_dell_is_only_guided_to_the_setup_mode_on_request() {
     assert!(computer.executed().contains(&"install fonts".into()));
 
     let computer = with_firmware(dell, 1);
-    let (_, output, _) = apply(&computer, &["--yes", "--add", "key"], "y\n");
+    let (_, output, _) = apply(&computer, &["--yes", "--add", "key"], "n\ny\n");
     let (_, end) = output.split_once("Report:").unwrap();
     let (before, steps) = end.split_once("\n  1. ").unwrap();
     assert!(
@@ -1212,9 +1224,9 @@ fn a_restart_can_open_the_firmware_settings_or_not() {
         "check = \"check fonts\"\ntakes_effect = \"restart\"",
     );
     for (answer, restarts) in [
-        ("y\n", &[Restart::Normal][..]),
-        ("f\n", &[Restart::FirmwareSettings]),
-        ("\n", &[]),
+        ("n\ny\n", &[Restart::Normal][..]),
+        ("n\nf\n", &[Restart::FirmwareSettings]),
+        ("n\n\n", &[]),
     ] {
         let machine = |m: FakeMachine| m.secure_boot(true, None);
         let computer = with_firmware_and(&catalogue, machine, 1);
@@ -1243,7 +1255,7 @@ Remaining step: restart normally, then run Pixodrome again. It checks whether Se
 what to do if it is not. There is nothing to do in the firmware settings for now.
 ";
     let computer = with_firmware(|m| m.setup_mode(None), 1);
-    let (exit, output, _) = apply(&computer, &["--yes", "--add", "key"], "f\n");
+    let (exit, output, _) = apply(&computer, &["--yes", "--add", "key"], "n\nf\n");
     assert_eq!(exit, Exit::Success);
     assert!(report(&output).contains(check), "{output}");
     assert!(output.ends_with(&format!(
@@ -1256,7 +1268,7 @@ what to do if it is not. There is nothing to do in the firmware settings for now
     computer.machine = std::mem::take(&mut computer.machine)
         .secure_boot(false, None)
         .personal_key();
-    let (_, output, _) = apply(&computer, &["--yes", "--add", "key"], "y\n");
+    let (_, output, _) = apply(&computer, &["--yes", "--add", "key"], "n\ny\n");
     assert!(output.contains("Restart expected"), "{output}");
     assert!(output.contains(check), "{output}");
     assert!(output.contains(NORMAL_QUESTION), "{output}");
@@ -1289,13 +1301,13 @@ fn asks_nothing_once_secure_boot_is_back_on() {
 #[test]
 fn shows_how_to_turn_secure_boot_back_on_if_the_firmware_did_not() {
     let computer = restarted(false, 0);
-    let (exit, output, _) = apply(&computer, &["--yes"], "y\n");
+    let (exit, output, _) = apply(&computer, &["--yes"], "n\ny\n");
     assert_eq!(exit, Exit::Success);
     let plan = "\nInformation: your personal key, key, is enrolled, but Secure Boot is off. ";
     assert!(output.contains(plan), "{output}");
     let (_, end) = output.split_once("\nNothing to apply.\n").unwrap();
     assert_eq!(
-        end.split_once(FIRMWARE_QUESTION).unwrap().0,
+        end.split_once(OFFER).unwrap().0,
         "
 To turn Secure Boot back on: your personal key is enrolled, but this firmware did not turn Secure Boot back on by \
 itself. The computer works without it: do this when you like.
@@ -1430,7 +1442,7 @@ fn does_not_restart_into_a_secure_boot_that_would_refuse_a_kernel() {
     let not_yet = "Do not restart yet: ";
 
     let ready = computer(1);
-    let (_, output, _) = apply(&ready, &["--yes", "--add", "key"], "y\n");
+    let (_, output, _) = apply(&ready, &["--yes", "--add", "key"], "n\ny\n");
     assert!(!output.contains(not_yet), "{output}");
     assert_eq!(ready.restarts(), [Restart::Normal]);
 
@@ -1461,7 +1473,7 @@ fn does_not_restart_into_a_secure_boot_that_would_refuse_a_kernel() {
     let computer = computer(0);
     apply(&computer, &["--yes", "--add", "key"], "");
     computer.machine.change_command("check other-kernel", 1, "");
-    let (_, output, _) = apply(&computer, &["--yes", "--add", "key"], "y\n");
+    let (_, output, _) = apply(&computer, &["--yes", "--add", "key"], "n\ny\n");
     assert!(!output.contains(not_yet), "{output}");
     assert_eq!(computer.restarts(), [Restart::Normal]);
 }
@@ -1482,7 +1494,7 @@ fn secure_boot_stays_off_until_the_kernel_is_signed() {
     let steps = "To turn Secure Boot back on: ";
 
     let computer = unsigned(signed());
-    let (_, output, _) = apply(&computer, &["--yes"], "f\n");
+    let (_, output, _) = apply(&computer, &["--yes"], "n\nf\n");
     // The plan signs it.
     assert!(!output.contains(not_yet), "{output}");
     assert!(report(&output).contains(steps), "{output}");
@@ -1508,7 +1520,7 @@ fn secure_boot_stays_off_until_the_kernel_is_signed() {
 fn without_a_personal_key_the_factory_keys_come_first() {
     let computer = with_firmware(|m| m.setup_mode(None), 0);
     // No key comes without a request, even with --yes.
-    let (_, output, _) = apply(&computer, &["--yes"], "y\n");
+    let (_, output, _) = apply(&computer, &["--yes"], "n\ny\n");
     assert_eq!(computer.executed(), [""; 0]);
     let (_, end) = output.split_once("Nothing to apply.").unwrap();
     assert!(end.contains("first restore the factory keys"), "{output}");
@@ -1760,7 +1772,7 @@ fn mok_code(computer: &FakeComputer) -> String {
 #[test]
 fn shows_the_mok_code_at_once_then_again_with_the_steps_of_the_blue_screen() {
     let computer = with_mok_screen(true, "[key 1]");
-    let (exit, output, errors) = apply(&computer, &["--yes"], "y\ny\n");
+    let (exit, output, errors) = apply(&computer, &["--yes"], "y\nn\ny\n");
     let code = mok_code(&computer);
     assert_eq!((exit, errors.as_str()), (Exit::Success, ""));
     // The plan was shown before the code existed.
@@ -1793,6 +1805,10 @@ If you lose the code before restarting, run this command again with the same opt
 and makes them again with a new code.
 
 Have you written down or photographed this code? [y/N]\x20
+After the restart, still to do or to confirm: key.
+Remember your choices, to resume them after the restart? [Y/n]\x20
+Not saved.
+
 Save your work before restarting.
 Restart now?
   y: restart normally, without opening the firmware settings
@@ -1884,7 +1900,7 @@ fn a_recalled_restart_keeps_the_instructions_of_the_blue_screen() {
     let shown = plan(&computer, &[]);
     assert!(shown.contains("a blue screen in English will ask for the code"));
     assert!(!shown.contains(&mok_code(&computer)));
-    let (_, output, _) = apply(&computer, &["--yes"], "y\ny\n");
+    let (_, output, _) = apply(&computer, &["--yes"], "y\nn\ny\n");
     let (_, end) = output.split_once("Nothing to apply.").unwrap();
     for shown in [
         "will ask for the code that Pixodrome gave you: ",
@@ -1907,7 +1923,7 @@ fn a_recalled_restart_keeps_the_instructions_of_the_blue_screen() {
     // A new application of the request replaces the code: only the new one counts.
     let computer = with_mok_screen(true, "");
     apply(&computer, &["--yes"], "");
-    let (_, output, _) = apply(&computer, &["--yes"], "y\ny\n");
+    let (_, output, _) = apply(&computer, &["--yes"], "y\nn\ny\n");
     assert!(!output.contains(HAS_CODE));
     assert_eq!(computer.restarts(), [Restart::Normal]);
 
@@ -1980,7 +1996,7 @@ fn tells_the_progress_and_the_results_apart_at_a_glance() {
             )
             .when_run("remove old-tool", removal)
     };
-    let (output, _) = styled(failing, &["--add", "driver-tool"], "y\n");
+    let (output, _) = styled(failing, &["--add", "driver-tool"], "n\ny\n");
     assert_shows(
         &output,
         &[
@@ -2022,7 +2038,7 @@ fn tells_the_progress_and_the_results_apart_at_a_glance() {
 #[test]
 fn tells_the_steps_to_follow_apart_at_a_glance() {
     let mok = || with_mok_screen(true, "[key 1]");
-    let (output, _) = styled(mok, &["--yes"], "y\ny\n");
+    let (output, _) = styled(mok, &["--yes"], "y\nn\ny\n");
     assert_shows(
         &output,
         &[
@@ -2056,7 +2072,7 @@ fn tells_the_steps_to_follow_apart_at_a_glance() {
     let building = || effects().building_a_driver(Build::NeverEnds);
     let (output, _) = styled(building, &["--yes"], "");
     assert_shows(&output, &["\n\u{1b}[33mDo not restart yet\u{1b}[0m: "]);
-    let (output, _) = styled(|| effects().refusing_to_restart(), &["--yes"], "y\n");
+    let (output, _) = styled(|| effects().refusing_to_restart(), &["--yes"], "n\ny\n");
     assert_shows(
         &output,
         &["\u{1b}[31mThe computer did not restart\u{1b}[0m (inhibited)."],

@@ -11,6 +11,9 @@ use serde::de::DeserializeOwned;
 use crate::transaction::{Change, Record, removes_a_package};
 use crate::{Commands, Executor, Output, User};
 
+/// For what DNF only has to read.
+pub(crate) const LIMIT: Duration = Duration::from_secs(60);
+
 /// Asks for a removal that is never declared. `--assumeno` answers no in place of
 /// the control if it does not block, so that nothing is ever removed.
 pub const PROOF: &str = "timeout 60 dnf remove --assumeno libdnf5-plugin-actions";
@@ -149,7 +152,7 @@ impl<'a> Control<'a> {
     }
 
     fn read<T: DeserializeOwned>(&self, script: &str) -> Option<T> {
-        let output = self.machine.run(script, Duration::from_secs(60)).ok()?;
+        let output = self.machine.run(script, LIMIT).ok()?;
         (output.code == Some(0)).then_some(())?;
         serde_json::from_str(&output.stdout).ok()
     }

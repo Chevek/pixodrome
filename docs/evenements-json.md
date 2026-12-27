@@ -12,6 +12,8 @@ L'assistant refait les détections et refuse toute la liste si elle ne convient 
 
 L'entrée standard ne sert qu'à demander l'arrêt : la fermer suffit, et la fin de l'interface, même tuée, a donc le même effet. La garder ouverte jusqu'au bilan ; lancé avec `< /dev/null`, l'assistant n'applique rien. La modification en cours se termine, les suivantes ne démarrent pas. En Rust, `Pkexec::stop` s'en charge.
 
+`pkexec /usr/libexec/pixodrome/pixodrome-helper --update-system`, sans rien d'autre, lance la mise à jour préalable au lieu d'une application : voir plus bas.
+
 L'assistant quitte la session du terminal : ni Ctrl+C ni la fermeture du terminal ne l'atteignent, ni ses commandes. L'interface doit donc transmettre Ctrl+C elle-même.
 
 Codes de sortie de `pkexec` sans aucun événement : 126, l'utilisateur a fermé la demande de mot de passe ; 127, il n'est pas autorisé, ou l'assistant n'a pas pu démarrer. Dans les deux cas, rien n'a été exécuté.
@@ -43,6 +45,33 @@ Dans `transaction`, chaque paquet a `name`, `arch` et `version`, avec en plus :
 - `updated` : `change`, qui vaut `upgrade`, `downgrade` ou `reinstall`, et `from`, l'ancienne version, parfois `null`.
 
 `unexpected` donne les noms des paquets dont le retrait n'est pas déclaré : si la liste n'est pas vide, la transaction est bloquée et rien de ce qu'elle montre n'est fait. Sinon, DNF continue, mais peut encore échouer. Une transaction peut venir d'un programme laissé en arrière-plan par une étape précédente, comme `akmods` : `id` est l'étape en cours.
+
+## Mise à jour préalable
+
+`--update-system` prépare les mises à jour DNF, attend l'accord de l'utilisateur, puis les arme : le prochain démarrage les installe. L'assistant ne redémarre pas. En Rust, `pixodrome_application::update::session::update` s'en charge, et pose la question par `Interface::agrees`.
+
+| `event` | Champs | Sens |
+|---|---|---|
+| `refused` | comme plus haut | `no-session-user`, `already-running`, `lock-unavailable`, `unsupported-machine`, `unsupported-desktop`, `transactions-not-controlled` ou `log-not-writable`. Rien ne suit |
+| `update-started` | `format` | acceptée |
+| `update-phase` | `phase` | ce qui commence : `preparing`, DNF télécharge et vérifie, sans rien installer ; `arming`, après l'accord ; `cleaning`, ce qui était préparé est supprimé. Ignorer une phase inconnue |
+| `output`, `transaction` | `id` vaut `system-update` | comme pour une application. Un retrait imprévu bloque la préparation |
+| `update-ready` | aucun | tout est prêt, rien n'est armé. L'assistant attend la réponse |
+| `update-report` | `outcome` ; `left_behind`, présent seulement s'il vaut `true` | toujours en dernier |
+
+`sleep-not-blocked`, `stop-requested` et `log-incomplete` gardent leur sens. La veille et l'extinction ne sont pas bloquées pendant l'attente de la réponse.
+
+**La réponse** est une ligne sur l'entrée de l'assistant, `accept`, et seulement après `update-ready`. Toute autre ligne, `accept` envoyé trop tôt ou la fin de l'entrée annulent. Une commande DNF commencée se termine d'abord. Une fois l'accord donné, l'entrée ne compte plus. Tant que rien n'est armé, même un assistant tué ne laisse rien s'installer.
+
+| `outcome` | Sens |
+|---|---|
+| `armed` | le lien `/system-update` a été relu : le prochain démarrage installe les mises à jour. L'interface demande alors le redémarrage |
+| `nothing-to-do` | DNF n'a rien à préparer, même s'il annonçait quelque chose |
+| `cancelled` | pas d'accord, ou arrêt demandé |
+| `failed` (`reason`, `messages`) | les codes de `failed` plus bas, sauf `still-to-do`, et `not-armed` : le prochain démarrage n'installerait pas cette mise à jour, par exemple parce que Discover a déjà armé la sienne, qui reste en place |
+
+Après `cancelled` et `failed`, ce qui était préparé est supprimé. `left_behind` dit que cela a échoué : conseiller `sudo dnf offline clean`.
+
 ## Commandes de session
 
 Certains réglages appartiennent à l'utilisateur, comme les extensions GNOME actives : l'assistant ne peut pas les changer. Il rend alors `session-pending`. Une fois terminé, `session::apply` exécute ces commandes (`user_commands`) sans root, dans l'ordre du bilan, puis la vérification, et remplace `session-pending` par le vrai résultat. Il ne donne `report` qu'ensuite : c'est toujours le dernier événement, et le seul bilan.
@@ -69,7 +98,7 @@ Chaque code est dans `code`, avec ses paramètres à côté.
 | Où | Codes |
 |---|---|
 | `outcome` | `applied` : commandes réussies, et vérification qui le confirme s'il y en a une ; `extensions-off` : appliquée, mais sans effet, car l'utilisateur a désactivé toutes les extensions GNOME ; Pixodrome ne change pas ce choix. Une réussite, à expliquer : elle sera active à la session qui suit leur réactivation ; seul `session::apply` le donne ; `already-done` : seul root pouvait le savoir, et ses commandes n'ont pas été lancées ; `awaiting-restart` : commandes réussies et demande enregistrée, mais rien n'est appliqué avant le redémarrage, où l'utilisateur confirme à l'écran MOK. Ni un échec, ni « appliquée » ; `unconfirmed` (`reason`) : commandes réussies, mais la vérification n'a pas répondu ; `session-pending` : commandes root réussies, restent celles de la session puis la vérification. Dans le bilan final, elles n'ont pas été lancées ; `failed` (`reason`, `messages`) ; `skipped` (`failed`, identifiants des échecs en cause) : pas lancée, car ce qu'elle requiert a échoué ; `not-started` : l'application s'est arrêtée avant, sur demande ou après l'échec d'une indispensable |
-| `reason` de `failed` | `command-failed` (`exit_code`, `null` si un signal les a tuées) ; `command-not-run` : impossibles à lancer ; `still-to-do` : commandes réussies, mais la vérification répond « à faire » ou « mise à jour disponible », ou le reste est toujours là ; `unexpected-removal` (`packages`) : DNF aurait retiré ces paquets, que la modification ne déclare pas. Transaction bloquée, mais les précédentes de la même modification ont pu être faites ; `transactions-not-controlled` : le contrôle des transactions ne fonctionne plus, commandes non lancées ; `uncontrolled-transaction` : DNF a modifié des paquets pendant les commandes, sans passer par le contrôle. Un `dnf` lancé en même temps par l'utilisateur donne le même résultat ; celui d'un service (logithèque, `akmods`) est ignoré, sauf s'il retire un paquet ou le remplace par un autre d'un nom différent |
+| `reason` de `failed` | `command-failed` (`exit_code`, `null` si un signal les a tuées) ; `command-not-run` : impossibles à lancer ; `still-to-do` : commandes réussies, mais la vérification répond « à faire » ou « mise à jour disponible », ou le reste est toujours là ; `unexpected-removal` (`packages`) : DNF aurait retiré ces paquets, que la modification ne déclare pas. Transaction bloquée, mais les précédentes de la même modification ont pu être faites ; `transactions-not-controlled` : le contrôle des transactions ne fonctionne plus, commandes non lancées ; `uncontrolled-transaction` : DNF a modifié des paquets pendant les commandes, sans passer par le contrôle. Un `dnf` lancé en même temps par l'utilisateur donne le même résultat ; celui d'un service (logithèque, `akmods`) est ignoré, sauf s'il retire un paquet ou le remplace par un autre d'un nom différent ; `not-armed` : seulement pour la mise à jour préalable |
 | `reason` de `unconfirmed` | les codes de `state.reason` du plan : voir `plan-json.md`. `tool` n'y est pas filtré |
 | `reasons` de `refused` | `no-session-user` : lancé par root, ou sans `pkexec` ; `already-running` : une autre application est en cours sur cette machine ; `lock-unavailable` : impossible de le savoir ; `invalid-catalogue` : le catalogue installé est illisible ou invalide ; `unsupported-machine` : ni Fedora 44 ni 45, ou système impossible à identifier ; `unsupported-desktop` : aucune session GNOME ou KDE ouverte pour l'utilisateur par le gestionnaire de connexion ; `empty-list` ; `transactions-not-controlled` : le contrôle des transactions ne bloque pas un retrait imprévu (greffon `libdnf5-plugin-actions` absent, désactivé ou sans réponse) ; `log-not-writable` : le journal ne peut pas être créé ; puis les raisons propres à la liste, ci-dessous |
 | `reasons` de `refused`, liste | `unknown` (`id`) : le catalogue n'a pas cette modification, ni de reste avec ses propres commandes sous ce nom ; `duplicate` (`id`) ; `other-desktop` (`id`, `desktops`), `not-detected`, `none-detected`, `ruled-out`, `undetermined` (`id`, `detections`) : ne convient pas à la machine, avec le sens de `plan-json.md` ; `ruled-out` et `undetermined` valent aussi pour les conditions d'un reste ; `awaiting-setup-mode` (`id`) : ses commandes exigent le Setup Mode ; `incompatible` (`ids`, deux) ; `missing-prerequisite` (`id`, `candidates`) : il lui faut une de ces modifications, ni appliquée ni dans la liste ; `wrong-order` (`id`, `after`) : doit venir après une de celles-ci ; `leftover-absent` (`id`) : ce reste n'est pas sur la machine ; `leftover-undetermined` (`id`, `reason`) : sa vérification n'a pas répondu. `unknown` et `duplicate` cachent les autres raisons |
@@ -87,6 +116,28 @@ L'assistant écrit un fichier par application dans `/var/log/pixodrome/`, au fil
 - Le retrait du RPM supprime `/var/log/pixodrome/`, une mise à jour non. Les copies restent : elles appartiennent aux utilisateurs.
 
 **Secrets** : un texte secret a le type `Secret`, qui ne peut être ni sérialisé ni affiché. Un événement qui en contient un ne compile qu'avec `#[serde(skip_serializing)]`, et ne peut alors entrer dans aucun journal. Seul `Event::to_interface` l'écrit, pour l'interface. Le journal ne reconnaît pas un secret dans la sortie d'une commande : aucune ne doit l'afficher.
+
+## Choix retenus
+
+`SavedChoices` garde les choix de l'utilisateur avant un redémarrage, dans `resume.json`, à côté des copies du journal. La source est `crates/application/src/saved_choices.rs`.
+
+- `saved_choices::remaining` dit, d'après `NextSteps` et le bilan, ce qui reste à faire ou à confirmer. `None` : ne rien proposer. Avant une application, donner `Plan::ids_to_run`.
+- `SavedChoices::save` remplace les choix précédents. L'appeler avant de demander le redémarrage, seulement si l'utilisateur est d'accord. Un échec est à dire, sans rien empêcher.
+- `SavedChoices::read` rend `None` si le fichier manque, a plus de 30 jours, ou n'est pas exactement ce que `save` écrit. Refaire l'analyse : ce fichier ne prouve rien.
+- `SavedChoices::forget` : à l'abandon, ou quand la reprise n'a plus rien à faire. Les garder si l'utilisateur refuse le plan, ou si l'application échoue.
+
+| Champ | Contenu |
+|---|---|
+| `format` | 1. Un autre nombre, ou un champ inconnu, fait ignorer le fichier |
+| `saved_at` | secondes depuis 1970 |
+| `boot_id` | identifiant du démarrage : le rappel ne s'affiche que s'il a changé |
+| `awaited` | `restart`, `firmware` ou `offline-update` |
+| `remaining` | identifiants de ce qui restait à faire ou à confirmer. Vide s'il ne restait que les réglages du firmware |
+| `added`, `refused` | les choix, par identifiant |
+
+Ni commande ni code MOK. L'utilisateur, ou un programme à lui, peut modifier ce fichier : seuls des identifiants de forme simple sont acceptés, et l'assistant juge la liste comme d'habitude.
+
+Le rappel vient de `/etc/profile.d/pixodrome.sh`, qui lance `pixodrome-cli reminder` dans un terminal interactif si le fichier existe et appartient à l'utilisateur. bash et zsh le lisent, pas fish.
 
 ## Le code MOK
 

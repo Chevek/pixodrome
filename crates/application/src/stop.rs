@@ -2,7 +2,10 @@
 //! [`StopRequest`] receives it in the helper. The step in progress always ends;
 //! the next ones do not start.
 
+use std::io::Write;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use crate::update::AGREEMENT;
 
 /// Lets an interface stop its application, from any thread. Clones share the
 /// same application.
@@ -16,8 +19,11 @@ pub struct Stop(Arc<Mutex<Helper>>);
 enum Helper {
     #[default]
     NotRunning,
-    /// With its input.
-    Running(#[expect(dead_code, reason = "only kept open")] Box<dyn Send>),
+    Running {
+        input: Box<dyn Write + Send>,
+        /// The user is asked something, see [`crate::update`].
+        is_asking: bool,
+    },
     AskedToStop,
 }
 
@@ -29,15 +35,46 @@ impl Stop {
     /// [`Event::StopRequested`]: crate::Event::StopRequested
     pub fn request(&self) -> bool {
         let mut helper = lock(&self.0);
-        if let Helper::Running(_) = *helper {
+        if let Helper::Running { .. } = *helper {
             *helper = Helper::AskedToStop;
         }
         !matches!(*helper, Helper::NotRunning)
     }
 
     /// Keeps the input of the helper open until the request.
-    pub fn keep_open(&self, input: impl Send + 'static) {
-        *lock(&self.0) = Helper::Running(Box::new(input));
+    pub fn keep_open(&self, input: impl Write + Send + 'static) {
+        *lock(&self.0) = Helper::Running {
+            input: Box::new(input),
+            is_asking: false,
+        };
+    }
+
+    /// Whether the helper only waits for the user. Ending this process then cancels.
+    pub fn is_asking(&self) -> bool {
+        matches!(
+            *lock(&self.0),
+            Helper::Running {
+                is_asking: true,
+                ..
+            }
+        )
+    }
+
+    pub fn set_asking(&self, asking: bool) {
+        if let Helper::Running { is_asking, .. } = &mut *lock(&self.0) {
+            *is_asking = asking;
+        }
+    }
+
+    /// Tells the helper that the user agrees. Returns false if it cannot know it.
+    pub fn agree(&self) -> bool {
+        match &mut *lock(&self.0) {
+            Helper::Running { input, .. } => {
+                let written = writeln!(input, "{AGREEMENT}").and_then(|()| input.flush());
+                written.is_ok()
+            }
+            Helper::NotRunning | Helper::AskedToStop => false,
+        }
     }
 
     /// The helper has ended, or can no longer be followed.

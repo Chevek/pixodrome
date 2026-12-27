@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::transaction::Transaction;
-use crate::{DriverBuild, MokScreen, Secret};
+use crate::{DriverBuild, MokScreen, Secret, UpdatePhase, UpdateReport};
 
 /// To increase when an interface that reads the events would no longer
 /// understand them. A new event, code or field does not increase it.
@@ -81,8 +81,21 @@ pub enum Event {
     /// A log cannot be written any more, and lacks what follows. The application
     /// goes on.
     LogIncomplete,
-    /// Always the last one.
+    /// The last one of an application.
     Report(Report),
+    /// The first one of the preliminary update, which is accepted: see
+    /// [`crate::update`].
+    UpdateStarted {
+        format: u32,
+    },
+    UpdatePhase {
+        phase: UpdatePhase,
+    },
+    /// The updates are prepared, and nothing is armed. The helper waits for the
+    /// agreement of the user on its input.
+    UpdateReady,
+    /// The last one of the preliminary update.
+    UpdateReport(UpdateReport),
     /// An event of a newer helper: to ignore.
     #[serde(other)]
     Unknown,
@@ -218,4 +231,7 @@ pub enum FailureReason {
     TransactionsNotControlled,
     /// DNF changed packages during the commands, without any record of the control.
     UncontrolledTransaction,
+    /// Only for the preliminary update: DNF succeeded, but the next start will not
+    /// install it. Another tool may have its own update for that start.
+    NotArmed,
 }

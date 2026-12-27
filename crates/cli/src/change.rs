@@ -4,8 +4,8 @@
 
 use std::io::{self, BufRead, Write};
 
-use pixodrome_application::background;
 use pixodrome_application::session::Restart;
+use pixodrome_application::{Awaited, background};
 use pixodrome_engine::{
     Analysis, Answer, Catalogue, Choices, Detection, Obstacle, Precautions, SecureBootEffect,
     SecureBootState, Warning, precautions,
@@ -13,12 +13,14 @@ use pixodrome_engine::{
 
 use crate::apply::{
     Situation, counted, finish, is_yes, propose_restart, read_answer, run_application,
-    write_driver_build, write_numbered, write_updates,
+    write_driver_build, write_numbered,
 };
 use crate::commands::Display;
 use crate::firmware::{ChangeSteps, Turn, write_change_steps};
+use crate::resume;
 use crate::style::Style;
 use crate::text::write_retained;
+use crate::update::come_first;
 use crate::{Exit, Session};
 
 /// What the plan was computed from.
@@ -78,7 +80,7 @@ pub fn prepare(
     inputs: &Inputs,
     turn: Turn,
     display: &Display,
-    session: Session,
+    mut session: Session,
     output: &mut dyn Write,
     errors: &mut dyn Write,
 ) -> io::Result<Exit> {
@@ -88,7 +90,7 @@ pub fn prepare(
         return Ok(Exit::NothingApplied);
     }
     if turn == Turn::Off {
-        show_steps(situation, inputs, Turn::Off, false, session, output)?;
+        show_steps(situation, inputs, Turn::Off, None, session, output)?;
         return Ok(Exit::NothingApplied);
     }
     write_refused_kernels(situation, output)?;
@@ -107,10 +109,13 @@ pub fn prepare(
         }
     };
     if before.plan.ids_to_run().is_empty() {
-        show_steps(situation, inputs, Turn::On, false, session, output)?;
+        show_steps(situation, inputs, Turn::On, None, session, output)?;
         return Ok(Exit::NothingApplied);
     }
 
+    // What only comes once Secure Boot is on.
+    let mut later = to_run(situation);
+    later.retain(|id| !before.plan.ids_to_run().contains(&id.as_str()));
     let situation = &Situation {
         plan: &before.plan,
         before_secure_boot: true,
@@ -127,7 +132,9 @@ pub fn prepare(
         writeln!(output, "\nThen, in this order:")?;
         write_numbered(output, styles, &after_restart)?;
     }
-    write_updates(output, situation)?;
+    if let Some(exit) = come_first(situation, false, &mut session, output, errors)? {
+        return Ok(exit);
+    }
     let count = counted(before.plan.ids_to_run().len());
     let question = format!("Apply {count} to this machine first? [y/N]");
     write!(output, "\n{} ", styles.paint(Style::Question, &question))?;
@@ -159,7 +166,7 @@ pub fn prepare(
                 write_numbered(output, styles, &after_restart)?;
                 return finish(situation, report, code, session, output);
             }
-            show_steps(situation, inputs, Turn::On, true, session, output)
+            show_steps(situation, inputs, Turn::On, Some(later), session, output)
         },
     )?;
     if !told {
@@ -189,11 +196,18 @@ fn after_restart(before: &Precautions) -> Vec<String> {
     steps
 }
 
+fn to_run(situation: &Situation) -> Vec<String> {
+    let ids = situation.plan.ids_to_run();
+    ids.iter().map(|id| id.to_string()).collect()
+}
+
+/// `prepared` is what remains of the plan, once what comes first is applied. `None` if
+/// nothing was applied.
 fn show_steps(
     situation: &Situation,
     inputs: &Inputs,
     turn: Turn,
-    is_prepared: bool,
+    prepared: Option<Vec<String>>,
     session: Session,
     output: &mut dyn Write,
 ) -> io::Result<()> {
@@ -201,10 +215,13 @@ fn show_steps(
     let has_key = inputs.analysis.detection(Detection::PersonalKey) == Answer::Yes;
     let change = ChangeSteps {
         turn,
-        is_prepared,
+        is_prepared: prepared.is_some(),
         has_personal_key: has_key,
     };
     write_change_steps(output, styles, situation.brand, &change)?;
+    let remaining = prepared.unwrap_or_else(|| to_run(situation));
+    let firmware = Awaited::Firmware;
+    resume::offer(situation, firmware, &remaining, session.input, output)?;
     propose_restart(&[Restart::FirmwareSettings], session, output, styles)
 }
 

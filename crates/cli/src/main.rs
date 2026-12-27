@@ -67,7 +67,8 @@ fn stop_on_interrupt(stop: Stop) -> io::Result<()> {
     let mut signals = Signals::new([SIGINT])?;
     thread::spawn(move || {
         for signal in signals.forever() {
-            if !stop.request() {
+            // Nothing runs while the user is asked: the end of this command says no.
+            if stop.is_asking() || !stop.request() {
                 let _ = emulate_default_handler(signal);
             }
         }
