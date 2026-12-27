@@ -18,7 +18,8 @@ target="$entries/Fedora-pixodrome-eac.conf"
 old="$entries/00000000000000000000000000000000-pixodrome-eac.conf"
 # Only root can list the entries: this empty file tells everyone that ours is there.
 witness="$root/var/lib/pixodrome/eac-boot-entry"
-# The startup options that prevent the entry, one on each line, for everyone too.
+# The startup options that prevent the entry, one on each line, for everyone too. Then comes
+# "tuned" if TuneD gives it. An option that is there twice has two lines.
 reason="$witness-blocked"
 # What Epic asks for on Fedora, plus module.sig_enforce=1. intel_iommu=on does nothing on
 # AMD, but it stays there too: the guide of Epic makes no exception, and players report
@@ -28,21 +29,59 @@ eac_args="lockdown=integrity iommu.passthrough=0 intel_iommu=on module.sig_enfor
 # iommu=pt is one too, alone or in a list such as iommu=soft,pt.
 contrary_args="iommu.passthrough=1 lockdown=confidentiality"
 
+# The options of the TuneD profile. TuneD does not write them in the usual entries of Fedora,
+# which only name its variable of GRUB, but in grub.cfg, which GRUB reads last, and grubenv.
+# Only read as text: nothing of it runs.
+tuned_options() {
+    local value grub="$root/boot/grub2"
+    value="$(sed -n 's/^[[:space:]]*set[[:space:]]\+tuned_params=//p' "$grub/grub.cfg" 2>/dev/null | tail -n 1)"
+    [[ -n $value ]] || value="$(sed -n 's/^tuned_params=//p' "$grub/grubenv" 2>/dev/null || true)"
+    value="${value#\"}"
+    printf '%s\n' "${value%\"}"
+}
+
 # The options that someone has set on purpose, often to work around a hardware fault, and
 # that make this entry useless: iommu=off, alone or in a list, the same for amd_iommu= and
-# intel_iommu=, and the last lsm=, the only one in force, without bpf. The EAC check of
-# Pixodrome has the same rules (crates/engine/src/eac.rs).
+# intel_iommu=, and the last lsm=, the only one in force, without bpf. $1 has the options of
+# the entry, $2 those of TuneD. The EAC check of Pixodrome has the same rules
+# (crates/engine/src/eac.rs).
 blocking_options() {
-    local words word lsm=""
+    local words profile word lsm=""
+    local -a all=() found=()
     read -ra words <<< "$1"
+    read -ra profile <<< "$2"
     for word in "${words[@]}"; do
+        # shellcheck disable=SC2016  # the name of a variable of GRUB
+        if [[ $word == '$tuned_params' ]]; then all+=("${profile[@]/%/ tuned}"); else all+=("$word"); fi
+    done
+    for word in "${all[@]}"; do
         case "$word" in
             iommu=* | amd_iommu=* | intel_iommu=*)
-                if [[ ",${word#*=}," == *,off,* ]]; then echo "$word"; fi ;;
+                if has_value "$word" off; then found+=("$word"); fi ;;
             lsm=*) lsm="$word" ;;
         esac
     done
-    if [[ -n $lsm && ",${lsm#*=}," != *,bpf,* ]]; then echo "$lsm"; fi
+    if [[ -n $lsm ]] && ! has_value "$lsm" bpf; then
+        for word in "${all[@]}"; do
+            if [[ $word == "$lsm" ]]; then found+=("$word"); fi
+        done
+    fi
+    if [[ ${#found[@]} -gt 0 ]]; then printf '%s\n' "${found[@]}"; fi
+}
+has_value() {
+    local values="${1%% *}"
+    [[ ",${values#*=}," == *,"$2",* ]]
+}
+
+# Whether one of these options contradicts those of Epic, and can be left out.
+has_contrary() {
+    local words word
+    read -ra words <<< "$1"
+    for word in "${words[@]}"; do
+        if [[ " $contrary_args " == *" $word "* ]]; then return 0; fi
+        if [[ $word == iommu=* ]] && has_value "$word" pt; then return 0; fi
+    done
+    return 1
 }
 
 # With an NVIDIA card, only a kernel that has the Universal Blue module is usable.
@@ -75,22 +114,38 @@ fi
 
 options=" $(sed -n 's/^options[[:space:]]\+//p' "$source_entry" | tr '\t\n' '  ') "
 
-blocking="$(blocking_options "$options" | awk '!seen[$0]++')"
+tuned="$(tuned_options)"
+
+blocking="$(blocking_options "$options" "$tuned")"
 if [[ -n $blocking ]]; then
     rm -f "$witness" "$target"
-    while read -r option; do
+    while read -r times option source; do
         if [[ $option == lsm=* ]]; then
             why="It leaves BPF out. Without it, the entry can be made, but the security modules that it turns off may come back."
         else
             why="It often works around a hardware fault. Without it, the entry can be made, but that fault may come back."
         fi
-        echo "pixodrome: $option prevents the boot entry for Easy Anti-Cheat v2. $why" \
-            "If you no longer need it: sudo grubby --update-kernel=ALL --remove-args=${option%%=*}" >&2
-    done <<< "$blocking"
+        # This text only: another value of the same option can be right, such as
+        # intel_iommu=on. grubby removes it once each time that it is named.
+        removed="$option"
+        for ((; times > 1; times--)); do removed+=" $option"; done
+        if [[ $removed == *" "* ]]; then removed="'$removed'"; fi
+        advice="If you no longer need it: sudo grubby --update-kernel=ALL --remove-args=$removed"
+        if [[ $source == tuned ]]; then
+            advice="A TuneD profile gives it. If you no longer need it, take it out of the profile that \"tuned-adm active\" names, then apply this profile again: sudo tuned-adm profile NAME"
+        fi
+        echo "pixodrome: $option prevents the boot entry for Easy Anti-Cheat v2. $why $advice" >&2
+    done < <(awk '!count[$0]++ { order[++last] = $0 } END { for (i = 1; i <= last; i++) print count[order[i]], order[i] }' <<< "$blocking")
     # An update of the kernel never fails for this, even if the reason cannot be kept.
     { install -d -m 755 "${reason%/*}" && install -m 644 /dev/stdin "$reason" <<< "$blocking"; } || true
     if [[ $command == refresh ]]; then exit 1; fi
     exit 0
+fi
+
+# TuneD changes its variable without calling this hook: the entry keeps it, unless something
+# has to be left out. With quotes or dollars, GRUB would read the text in another way here.
+if has_contrary "$tuned" && [[ $tuned != *[\"\'\`\\\$]* ]]; then
+    options="${options/" \$tuned_params "/" $tuned "}"
 fi
 
 # Only whole options or values are dropped. The others stay, in the same order.

@@ -770,9 +770,10 @@ impl<'a, 'i> Resolution<'a, 'i> {
             m.when_none.iter().any(refusing) && state(m).is_applied()
         };
         // A kernel that is not the default one prevents nothing.
+        let lacks_fedora = self.fedora_default_to_play(selection);
         let starts_fedora = way_back_to_fedora(self.catalogue).is_some_and(|m| {
             selection.contains(&m.id) || state(m) == State::Done && !selection.has_rival_of(m)
-        });
+        }) || lacks_fedora.is_some();
         let is_kernel = |id: &String| modifications().any(|m| m.unsigned_kernel && m.id == *id);
         let can_wait = |m: &Modification| {
             starts_fedora && (m.unsigned_kernel || m.requires_any.iter().any(is_kernel))
@@ -802,6 +803,12 @@ impl<'a, 'i> Resolution<'a, 'i> {
                 })
             })
             .collect();
+        // For the protected games, it is all that the kernels lack: signing one would bring
+        // the personal key.
+        not_ready.extend(lacks_fedora.map(|m| NotReady {
+            reason: NotReadyReason::ToDo,
+            id: m.id.clone(),
+        }));
         let is_signed = |kernel: &String| {
             will_be_signed(kernel, self.catalogue, |m| {
                 self.is_ensured(&m.id, selection)

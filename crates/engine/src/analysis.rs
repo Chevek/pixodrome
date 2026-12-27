@@ -9,7 +9,8 @@ use crate::detections::{
 use crate::eac::blocking_options;
 use crate::states::{Presence, Signer, States, check_states};
 use crate::{
-    Answer, Brand, Catalogue, Detection, ExpectedRestart, Leftover, Machine, Modification, State,
+    Answer, Brand, Catalogue, ContraryOption, Detection, ExpectedRestart, Leftover, Machine,
+    Modification, State,
 };
 
 const OS_RELEASE: &str = "/etc/os-release";
@@ -31,9 +32,9 @@ pub struct Analysis {
     pub(crate) lacks_secure_boot: bool,
     detections: Detections,
     /// By earlier applications.
-    pub(crate) expected_restart: Option<ExpectedRestart>,
+    pub expected_restart: Option<ExpectedRestart>,
     /// The startup options that prevented the EAC entry. They may have changed since.
-    pub(crate) eac_entry_blocked_by: Vec<String>,
+    pub(crate) eac_entry_blocked_by: Vec<ContraryOption>,
     states: States,
 }
 

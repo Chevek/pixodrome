@@ -88,6 +88,7 @@ const TPM_VERSION: &str = "/sys/class/tpm/tpm0/tpm_version_major";
 const KERNEL: &str = "/boot/vmlinuz-7.3.9-300.fc45.x86_64";
 const LOADED: &str = "/proc/modules";
 const WITNESS: &str = "/var/lib/pixodrome/eac-boot-entry";
+const TUNED: &str = "/etc/tuned/bootcmdline";
 
 const ARGUMENTS: &str = "lockdown=integrity iommu.passthrough=0 intel_iommu=on \
     module.sig_enforce=1 sysctl.kernel.kexec_load_disabled=1";
@@ -169,6 +170,10 @@ fn ready() -> FakeMachine {
             "lockdown,capability,yama,selinux,bpf,landlock,ipe,ima,evm",
         )
         .file(WITNESS, "")
+        .file(
+            TUNED,
+            "# TuneD\nTUNED_BOOT_CMDLINE=\nTUNED_BOOT_INITRD_ADD=\n",
+        )
 }
 
 fn started_with(options: &str) -> String {
@@ -198,7 +203,7 @@ fn the_json_has_every_condition_in_order() {
             "format": 1,
             "result": "eac",
             "overall": "met",
-            "is_other_startup": false,
+            "startup": "complete",
             "entry_installed": "yes",
             "personal_key": "no",
             "conditions": [
@@ -248,13 +253,13 @@ Known conditions of Easy Anti-Cheat v2:
 - TPM 2.0: met
 - Startup measured in the TPM: met
 - Startup option lockdown=integrity: not met
-   The EAC entry has it.
+   The EAC entry is made with it.
 - Startup option iommu.passthrough=0: not met
-   The EAC entry has it.
+   The EAC entry is made with it.
 - Startup option intel_iommu=on: not met
-   It has no effect on this computer, whose processor is from AMD, but the guide of Epic asks for it. The EAC entry has it.
+   It has no effect on this computer, whose processor is from AMD, but the guide of Epic asks for it. The EAC entry is made with it.
 - Startup option sysctl.kernel.kexec_load_disabled=1: not met
-   The EAC entry has it.
+   The EAC entry is made with it.
 - No contrary startup option: met
 - Kernel lockdown at the integrity level: met
 - Kexec disabled: met
@@ -317,12 +322,12 @@ fn an_option_that_blocks_the_entry_comes_before_adding_it() {
             "- No contrary startup option: not met\n   \
              iommu=off prevents the EAC entry. It often works around a hardware fault: Pixodrome \
              does not remove it. Without it, the entry can be made, but that fault may come back. \
-             If you no longer need it, sudo grubby --update-kernel=ALL --remove-args=iommu \
-             removes it.\n   \
+             If you no longer need it, sudo grubby --update-kernel=ALL --remove-args=iommu=off \
+             removes it from every entry.\n   \
              lsm=lockdown,yama prevents the EAC entry, because it leaves BPF out. Pixodrome does \
              not remove it. Without it, the entry can be made, but the security modules that it \
              turns off may come back. If you no longer need it, \
-             sudo grubby --update-kernel=ALL --remove-args=lsm removes it.\n"
+             sudo grubby --update-kernel=ALL --remove-args=lsm=lockdown,yama removes it from every entry.\n"
         ),
         "{output}"
     );
@@ -472,7 +477,7 @@ fn tells_how_to_turn_on_secure_boot_in_each_case() {
         (
             ready().secure_boot(false, None),
             json!("off"),
-            "Run pixodrome-cli apply and answer c",
+            "Run pixodrome-cli apply and answer c when it asks",
         ),
         (
             ready().setup_mode(None),
@@ -516,11 +521,21 @@ fn a_recognised_key_must_have_signed_the_kernel() {
         assert_eq!(condition(&machine, "kernel-signature")["state"], state);
     }
 
-    let (_, output) = eac(&ready().bytes(KERNEL, &kernel(&[personal])));
+    let (_, output) = eac(&usual_startup().bytes(KERNEL, &kernel(&[personal])));
     assert!(
         output.contains(
             "- Kernel signed by a recognised key: not met\n   \
              The EAC entry starts the kernel of Fedora, which is.\n"
+        ),
+        "{output}"
+    );
+    // A restart on the entry in use would change nothing.
+    let (_, output) = eac(&ready().bytes(KERNEL, &kernel(&[personal])));
+    assert!(
+        output.contains(
+            "- Kernel signed by a recognised key: not met\n   \
+             This startup has the options of the EAC entry, which starts the newest kernel whose \
+             name is like those of Fedora. If you installed one from elsewhere, remove it.\n"
         ),
         "{output}"
     );
@@ -647,7 +662,7 @@ fn an_unrecognised_kernel_explains_its_modules() {
             "Signed by a key that is not recognised: module0, module1, module2, module3, \
              module4, module5, module6, module7, module8, module9 and 2 others.\n   \
              This kernel is not signed by a recognised key either, and most modules come with \
-             it: first restart on the EAC entry, then run this check again.\n\nResult"
+             it: first correct that, as said above, then run this check again.\n\nResult"
         ),
         "{output}"
     );
@@ -707,9 +722,7 @@ fn names_the_contrary_options() {
             contrary_options(&format!("mitigations=auto {option} nosmt")),
             found
         );
-        let expected = if option.starts_with("lsm=") { 1 } else { 2 };
-        let twice = contrary_options(&format!("{option} {option}"));
-        assert_eq!(twice.len(), expected, "{option}");
+        assert_eq!(contrary_options(&format!("{option} {option}")), found);
     }
     for option in [
         "iommu=pt2",
@@ -752,21 +765,221 @@ fn explains_intel_iommu_on_an_amd_computer_only() {
     );
 }
 
-/// grubby adds an option to every entry, ours included.
-#[test]
-fn a_contrary_option_in_the_eac_entry_says_how_to_make_it_again() {
-    let usual = usual_startup().file(CMDLINE, &started_with("iommu=pt"));
-    let (_, output) = eac(&usual);
-    let left_out = "   iommu=pt contradicts what Epic asks for. The EAC entry leaves it out.\n";
-    assert!(output.contains(left_out), "{output}");
+const AGAIN: &str = "sudo /etc/kernel/install.d/97-pixodrome-eac.install refresh";
 
+/// The lines about the contrary options.
+fn about_options(machine: &FakeMachine) -> String {
+    let (_, output) = eac(machine);
+    let (_, rest) = output
+        .split_once("- No contrary startup option: not met\n")
+        .expect(&output);
+    rest.split_once("\n- ").unwrap().0.into()
+}
+
+/// grubby adds an option to every entry, ours included, and only root can read the entries.
+#[test]
+fn a_contrary_option_says_only_what_is_known_of_the_eac_entry() {
+    let without = "   iommu=pt contradicts what Epic asks for. The EAC entry is made without it";
+    let usual = usual_startup().file(CMDLINE, &started_with("iommu=pt"));
+    assert_eq!(
+        about_options(&usual),
+        format!(
+            "{without}. It can have received it since, for example from grubby, which changes \
+             every entry: once on it, run this check again."
+        )
+    );
     let options = format!("{ARGUMENTS} iommu=pt");
-    let (_, output) = eac(&ready().file(CMDLINE, &started_with(&options)));
-    let made_again = "   iommu=pt contradicts what Epic asks for. The EAC entry is made without \
-                      it: it was added since, as grubby does in every entry. To make the entry \
-                      again, run sudo /etc/kernel/install.d/97-pixodrome-eac.install refresh, \
-                      then restart on it.\n";
-    assert!(output.contains(made_again), "{output}");
+    let entry = ready().file(CMDLINE, &started_with(&options));
+    assert_eq!(
+        about_options(&entry),
+        format!(
+            "{without}. If this startup is that entry, it was added since, for example by grubby, \
+             which changes every entry, or by a TuneD profile: {AGAIN} makes the entry again without it, then restart on it. If iommu=pt is \
+             still there, it comes from another setting of GRUB, which Pixodrome does not read."
+        )
+    );
+    // Its hook may not be there either.
+    for machine in [usual, entry] {
+        let machine = machine.unreadable(WITNESS, ErrorKind::NotFound);
+        assert_eq!(about_options(&machine), format!("{without}."));
+    }
+}
+
+/// These options reach the startup through a variable of GRUB: grubby neither adds nor
+/// removes them.
+#[test]
+fn an_option_of_tuned_is_not_said_to_come_from_grubby() {
+    let tuned = |options: &str| {
+        format!(
+            "# TUNED_BOOT_CMDLINE=\"iommu=off\"\nTUNED_BOOT_CMDLINE=\"{options}\"\nTUNED_BOOT_INITRD_ADD=\"\"\n"
+        )
+    };
+    let entry = |options: &str, given: &str| {
+        let options = started_with(&format!("{options} {ARGUMENTS}"));
+        ready().file(CMDLINE, &options).file(TUNED, &tuned(given))
+    };
+
+    let machine = entry("skew_tick=1 iommu=pt", "skew_tick=1 iommu=pt");
+    assert_eq!(
+        about_options(&machine),
+        format!(
+            "   iommu=pt contradicts what Epic asks for. The EAC entry is made without it. If this \
+             startup is that entry, the TuneD profile gives it: {AGAIN} makes the entry again \
+             without it, then restart on it. If iommu=pt is still there, take it out of this \
+             profile."
+        )
+    );
+
+    let blocked = entry("amd_iommu=off", "amd_iommu=off");
+    let remove = "A TuneD profile gives it. If you no longer need it, take it out of the profile \
+                  that \"tuned-adm active\" names, then apply this profile again with \"sudo \
+                  tuned-adm profile\" and its name.";
+    let text = about_options(&blocked);
+    assert!(text.contains(remove), "{text}");
+    assert!(!text.contains("grubby"), "{text}");
+    let not_made = blocked.unreadable(WITNESS, ErrorKind::NotFound);
+    let text = about_options(&not_made);
+    assert!(text.ends_with(remove), "{text}");
+
+    // The entries have it too: each source has its own correction.
+    let options = |machine: &FakeMachine| condition(machine, "contrary-options")["options"].clone();
+    let option = |from_tuned, times| {
+        json!({
+            "option": "amd_iommu=off",
+            "blocks_entry": true,
+            "from_tuned": from_tuned,
+            "times": times,
+        })
+    };
+    let both = entry("amd_iommu=off amd_iommu=off amd_iommu=off", "amd_iommu=off");
+    assert_eq!(options(&both), json!([option(true, 1), option(false, 2)]));
+    let text = about_options(&both);
+    assert!(text.contains(remove), "{text}");
+    let twice = "--remove-args='amd_iommu=off amd_iommu=off' removes it from every entry";
+    assert!(text.contains(twice), "{text}");
+
+    // Without TuneD, or once its profile has changed.
+    let gone = entry("amd_iommu=off", "").unreadable(TUNED, ErrorKind::NotFound);
+    for machine in [gone, entry("amd_iommu=off", "amd_iommu=off2")] {
+        assert_eq!(options(&machine), json!([option(false, 1)]));
+    }
+}
+
+/// grubby changes every entry: this can take intel_iommu=on out of the EAC entry, when it
+/// adds intel_iommu=off. The option named alone would take every value out of it.
+#[test]
+fn removing_a_blocking_option_leaves_a_right_entry() {
+    for (option, why, risk) in [
+        (
+            "intel_iommu=off",
+            ". It often works around a hardware fault: Pixodrome does not remove it",
+            "that fault may come back",
+        ),
+        (
+            "iommu=soft,off",
+            ". It often works around a hardware fault: Pixodrome does not remove it",
+            "that fault may come back",
+        ),
+        (
+            "lsm=lockdown,yama",
+            ", because it leaves BPF out. Pixodrome does not remove it",
+            "the security modules that it turns off may come back",
+        ),
+    ] {
+        let usual = usual_startup().file(CMDLINE, &started_with(option));
+        // The same words on the EAC entry itself, which is there all the same.
+        let entry = ready().file(CMDLINE, &started_with(&format!("{ARGUMENTS} {option}")));
+        for machine in [usual, entry] {
+            assert_eq!(
+                about_options(&machine),
+                format!(
+                    "   {option} contradicts what Epic asks for, and the EAC entry cannot be made \
+                     again with it{why}. Without it, {risk}. If you no longer need it, \
+                     sudo grubby --update-kernel=ALL --remove-args={option} removes it from every entry. After \
+                     that, {AGAIN} makes the entry again: restart on it."
+                )
+            );
+        }
+    }
+    let usual = usual_startup().file(CMDLINE, &started_with("iommu=off"));
+    let (_, output) = eac(&usual);
+    assert!(
+        output.contains(
+            "\n\nThis startup is not the EAC entry. It is installed, but this startup has an option \
+             that prevents making it again: first see below. Then restart, choose \"Fedora (Easy \
+             Anti-Cheat)\" in the startup menu, and run this check again.\n\n"
+        ),
+        "{output}"
+    );
+}
+
+/// The EAC entry itself can lose one of its options: a restart on it would change nothing.
+#[test]
+fn a_startup_with_some_of_the_options_can_be_the_eac_entry() {
+    for lost in ARGUMENTS.split(' ').filter(|a| !a.starts_with("module.")) {
+        let options = ARGUMENTS.replace(lost, "");
+        let machine = ready().file(CMDLINE, &started_with(&options));
+        assert_eq!(eac_json(&machine).1["startup"], "incomplete");
+        let (_, output) = eac(&machine);
+        let first = format!(
+            "\n\nThis startup lacks startup options that the EAC entry is made with. If you did not \
+             choose \"Fedora (Easy Anti-Cheat)\" in the startup menu, restart and choose it. If \
+             you did, it has lost these options since, as grubby changes every entry: make it \
+             again with {AGAIN} then restart on it.\n\n"
+        );
+        assert!(output.contains(&first), "{output}");
+        assert!(!output.contains("is not the EAC entry"), "{output}");
+        assert!(
+            output.contains("The EAC entry is made with it."),
+            "{output}"
+        );
+    }
+    // What is left of it once all those of Epic are gone.
+    let last = ready().file(CMDLINE, &started_with("module.sig_enforce=1"));
+    assert_eq!(eac_json(&last).1["startup"], "incomplete");
+    assert_eq!(eac_json(&usual_startup()).1["startup"], "other");
+    let unreadable = ready().unreadable(CMDLINE, ErrorKind::PermissionDenied);
+    assert_eq!(eac_json(&unreadable).1["startup"], "undetermined");
+
+    let some = ready().file(CMDLINE, &started_with("intel_iommu=on"));
+    let blocked = some.file(CMDLINE, &started_with("intel_iommu=on amd_iommu=off"));
+    let (_, output) = eac(&blocked);
+    let see = "then restart on it. A startup option prevents that: first see below.\n\n";
+    assert!(output.contains(see), "{output}");
+    let (_, output) = eac(&blocked.unreadable(WITNESS, ErrorKind::NotFound));
+    let add = "\n\nThis startup lacks startup options that the EAC entry is made with, and this entry \
+               is not installed. A startup option prevents it: see below. Without that option, to \
+               add the entry, run pixodrome-cli apply --add eac-boot-entry\n\n";
+    assert!(output.contains(add), "{output}");
+}
+
+/// `apply` asks about Secure Boot neither before an expected restart nor on a guess.
+#[test]
+fn only_says_to_answer_a_question_that_apply_asks() {
+    let restart = r#"{"modifications":["codecs"],"unfinished":[]}"#;
+    let machine = ready().secure_boot(false, None);
+    let (_, output) = eac(&machine.file(pixodrome_engine::EXPECTED_RESTART, restart));
+    assert!(
+        output.contains(
+            "outside Setup Mode: not met\n   A restart is still expected, and Pixodrome does not \
+             change Secure Boot before it: run pixodrome-cli apply, which proposes it as soon as \
+             it is safe. After it, run this check again.\n"
+        ),
+        "{output}"
+    );
+
+    let setup_mode = format!("{EFIVARS}/SetupMode-8be4df61-93ca-11d2-aa0d-00e098032b8c");
+    let machine = ready().secure_boot(false, None);
+    let machine = machine.unreadable(&setup_mode, ErrorKind::PermissionDenied);
+    let found = condition(&machine, "secure-boot");
+    assert_eq!(found["state"], "missing");
+    assert_eq!(found["secure_boot"], "undetermined");
+    let (_, output) = eac(&machine);
+    assert!(
+        output.contains("could not read whether the firmware is in Setup Mode"),
+        "{output}"
+    );
+    assert!(!output.contains("answer c"), "{output}");
 }
 
 #[test]

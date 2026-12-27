@@ -39,7 +39,7 @@ Pour lire des écrans entiers, taper d'abord dans ce terminal `kscreen-doctor ou
 
 ## Les essais
 
-Le ticket demande quatre applications complètes. Les six premiers essais couvrent chaque critère une fois. Les essais G, H et I viennent du ticket #54 : le changement de Secure Boot, dans les deux sens. L'essai J vient du ticket #55 : Secure Boot activé sans Pixodrome. Les essais K, L, M et N viennent du ticket #81 : l'entrée EAC et son contrôle.
+Le ticket demande quatre applications complètes. Les six premiers essais couvrent chaque critère une fois. Les essais G, H et I viennent du ticket #54 : le changement de Secure Boot, dans les deux sens. L'essai J vient du ticket #55 : Secure Boot activé sans Pixodrome. Les essais K, L, M et N viennent du ticket #81 : l'entrée EAC et son contrôle. L'essai O vient de la relecture finale de la spec #74.
 
 ### A. `45-gnome-secure-boot` : clé personnelle, noyau signé, extensions
 
@@ -249,6 +249,22 @@ La fausse carte ne dure que jusqu'au redémarrage : relancer `card` après chacu
    - [x] Secure Boot est actif, la clé d'Universal Blue est toujours enrôlée, et le noyau accepte de charger le module `nvidia`, qui s'arrête faute de vraie carte.
    - [ ] L'entrée EAC de cette machine démarre avec ce pilote. Essayé seulement sans le pilote, sur une machine neuve où la clé d'Universal Blue était enrôlée à la main : les 15 conditions sont remplies.
 
+### O. `44-gnome-secure-boot` et `45-gnome-secure-boot` : options de TuneD, entrée abîmée par `grubby`
+
+1. Créer un profil dans `/etc/tuned/profiles/`, avec `include=balanced` et `cmdline=+skew_tick=1`, le mettre en face de `balanced` dans `/etc/tuned/ppd.conf`, puis `sudo tuned-adm profile` et son nom. Appliquer `eac-boot-entry`.
+2. Ajouter `iommu=pt` au profil, l'appliquer de nouveau, et démarrer sur l'entrée EAC.
+   - [x] Le contrôle nomme `iommu=pt`, dit qu'il vient de TuneD, et donne la commande qui refait l'entrée.
+3. Lancer cette commande, puis redémarrer sur l'entrée EAC.
+   - [x] Elle démarre, avec `skew_tick=1` et sans `iommu=pt`. Les 15 conditions sont remplies.
+4. Remplacer `iommu=pt` par `intel_iommu=off` dans le profil, l'appliquer, et redémarrer sur l'entrée habituelle.
+   - [x] Le contrôle ne parle pas de `grubby` pour cette option. Refaire l'entrée échoue, avec le même conseil, et le plan aussi le donne.
+5. Suivre ce conseil, refaire l'entrée, puis démarrer dessus.
+   - [x] Les 15 conditions sont remplies.
+6. `sudo grubby --update-kernel=ALL --args=intel_iommu=off`, puis démarrer sur l'entrée EAC.
+   - [x] `intel_iommu=on` n'y est plus. Le contrôle dit que c'est peut-être l'entrée EAC, et donne les deux commandes, dans l'ordre.
+7. Lancer la première seulement, et redémarrer sur l'entrée ; puis la seconde, et redémarrer.
+   - [x] Une condition manque encore et le contrôle redonne la seconde commande, puis les 15 sont remplies.
+
 ## Le firmware virtuel
 
 Activer ou désactiver Secure Boot (essais G, H, I et J) : « Device Manager », « Secure Boot Configuration », « Attempt Secure Boot », sans toucher aux clés. Vérifié le 26/12/2026 (essais G et H).
@@ -336,3 +352,4 @@ Pour les lignes du commit 83a4ca8, le RPM essayé est `pixodrome-0.1.0-0.2026122
 | M | 27/12/2026 |commit a6ded5c |OK, par Claude, noyau 7.3.11-200 : 28 modifications sans échec |
 | J | 27/12/2026 |commit d5749da |Étapes 1 à 3 et 7 OK avec `45-gnome-secure-boot`, par Claude. À l'étape 1, sans `dnf upgrade` |
 | N | 27/12/2026 |commit d5749da |OK, par Claude, sauf la case vide : pilote 620.85.02 signé « ublue kernel » |
+| O | 27/12/2026 |branche `review-fixes`, avant son premier commit |OK sur Fedora 44 et 45, par Claude, noyaux 7.3.11-200 et 7.3.11-300, `tuned` 2.29.0-1. L'entrée est posée avec le script du RPM, pas avec `apply`. Sur Fedora 45, un redémarrage à chaud sur l'entrée habituelle s'est arrêté une fois sur « Booting », avant le noyau, sans cause établie ; elle a démarré après extinction |

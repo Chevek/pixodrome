@@ -1329,7 +1329,7 @@ fn gives_the_usages_and_what_to_add_in_setup_mode() {
     let amd = machine("0x1002", "0x744c");
     let plan = plan_json(&[], &amd).1;
     let usages = json!([
-        { "code": "protected-games", "add": ["eac-boot-entry"], "entry": true },
+        { "code": "protected-games", "add": ["eac-boot-entry"], "entry": true, "fedora_default": false },
         { "code": "cachyos", "add": ["kernel-cachyos-lto"], "kernel": true },
     ]);
     let to_choose = json!({ "code": "usage-to-choose", "usages": usages });
@@ -1345,7 +1345,7 @@ fn gives_the_usages_and_what_to_add_in_setup_mode() {
         let nvidia = machine("0x10de", card);
         let plan = plan_json(&[], &nvidia).1;
         let usages = json!([
-            { "code": "protected-games", "add": ["eac-boot-entry", protected], "entry": true },
+            { "code": "protected-games", "add": ["eac-boot-entry", protected], "entry": true, "fedora_default": false },
             { "code": "cachyos", "add": [performance], "kernel": false },
         ]);
         let to_choose = json!({ "code": "usage-to-choose", "usages": usages });
@@ -1360,7 +1360,7 @@ fn gives_the_usages_and_what_to_add_in_setup_mode() {
         let list = fake_machine::unknown_mok();
         let nvidia = nvidia.setup_mode(Some(&list));
         let plan = plan_json(&[], &nvidia).1;
-        let to_play = json!({ "code": "protected-games", "add": [protected], "entry": false });
+        let to_play = json!({ "code": "protected-games", "add": [protected], "entry": false, "fedora_default": false });
         assert_eq!(plan["warnings"][0]["usages"][0], to_play);
         let plan = plan_json(&["--add", protected], &nvidia).1;
         let later = json!({
@@ -1671,13 +1671,19 @@ fn entry_blocked(plan: &Value) -> Option<&Value> {
 
 #[test]
 fn names_the_options_that_prevent_the_eac_entry_and_still_retains_it() {
-    let (_, plan) = plan_json(&[], &blocked_by("amd_iommu=off\nlsm=lockdown,yama\n"));
+    // One line for each time that it is there, and "tuned" if TuneD gives it.
+    let reason = "amd_iommu=off\namd_iommu=off\namd_iommu=off tuned\nlsm=lockdown,yama\n";
+    let (_, plan) = plan_json(&[], &blocked_by(reason));
     assert_eq!(
         entry_blocked(&plan),
         Some(&json!({
             "code": "eac-entry-blocked",
             "id": "eac-boot-entry",
-            "options": ["amd_iommu=off", "lsm=lockdown,yama"],
+            "options": [
+                { "option": "amd_iommu=off", "from_tuned": false, "times": 2 },
+                { "option": "amd_iommu=off", "from_tuned": true, "times": 1 },
+                { "option": "lsm=lockdown,yama", "from_tuned": false, "times": 1 },
+            ],
         }))
     );
     // What was found may be old: applying it looks again.

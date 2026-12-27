@@ -4,8 +4,9 @@ use crate::resolution::{Awaiting, Resolution, Selection, Takeover, is_preferred,
 use crate::states::Presence;
 use crate::suitability::is_relevant;
 use crate::{
-    ActionKind, Analysis, Answer, Catalogue, Desktop, Detection, Disposition, ExpectedRestart,
-    Leftover, Mode, Modification, OwnAction, SecureBoot, State, UndeterminedReason,
+    ActionKind, Analysis, Answer, Catalogue, ContraryOption, Desktop, Detection, Disposition,
+    ExpectedRestart, Leftover, Mode, Modification, OwnAction, SecureBoot, State,
+    UndeterminedReason,
 };
 
 /// What the user decided, by identifier.
@@ -149,7 +150,10 @@ pub enum Warning {
     /// The last time that the EAC entry was to be made, these startup options, which only
     /// the user can remove, prevented it. This modification is retained all the same: they
     /// may have changed since, and applying it looks again.
-    EacEntryBlocked { id: String, options: Vec<String> },
+    EacEntryBlocked {
+        id: String,
+        options: Vec<ContraryOption>,
+    },
     /// No driver of the catalogue suits an NVIDIA card of this machine.
     NvidiaTooOld,
     /// The machine has NVIDIA cards of the current series and of the series 580.
@@ -236,6 +240,9 @@ pub enum Usage {
         /// Whether the EAC entry comes with this plan. If not, because of an unknown MOK
         /// key: the plan asks to remove the one of akmods, see [`Warning::EacEntryLater`].
         entry: bool,
+        /// Whether the kernel of Fedora also becomes the default one again: the factory keys
+        /// sign no CachyOS kernel, and one is installed.
+        fedora_default: bool,
     },
     /// Enrol the personal key, which signs the CachyOS kernel.
     Cachyos {
@@ -244,6 +251,15 @@ pub enum Usage {
         /// its driver "Performance".
         kernel: bool,
     },
+}
+
+impl Usage {
+    /// What to add to the choices.
+    pub fn add(&self) -> &[String] {
+        match self {
+            Self::ProtectedGames { add, .. } | Self::Cachyos { add, .. } => add,
+        }
+    }
 }
 
 /// What is on the machine, or will be once the plan is applied, is needed to start it,

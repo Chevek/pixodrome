@@ -93,6 +93,7 @@ pub fn write_eac(output: &mut dyn Write, check: &EacCheck) -> io::Result<()> {
         Answer::Undetermined => "undetermined",
     };
     let EacCheck {
+        startup,
         entry_installed,
         personal_key,
         conditions,
@@ -101,7 +102,7 @@ pub fn write_eac(output: &mut dyn Write, check: &EacCheck) -> io::Result<()> {
         "format": EAC_FORMAT,
         "result": "eac",
         "overall": overall,
-        "is_other_startup": check.is_other_startup(),
+        "startup": startup,
         "entry_installed": answer(*entry_installed),
         "personal_key": answer(*personal_key),
         "conditions": Vec::from_iter(conditions.iter().map(eac_condition)),
@@ -127,11 +128,9 @@ fn eac_condition(condition: &EacCondition) -> Value {
         }),
         EacSubject::ContraryOptions { found } => {
             let options = found.iter().map(|contrary| {
-                let ContraryOption {
-                    option,
-                    blocks_entry,
-                } = contrary;
-                json!({ "option": option, "blocks_entry": blocks_entry })
+                let mut option = startup_option(contrary);
+                option["blocks_entry"] = contrary.blocks_entry.into();
+                option
             });
             json!({ "code": "contrary-options", "options": Vec::from_iter(options) })
         }
@@ -168,6 +167,16 @@ fn eac_condition(condition: &EacCondition) -> Value {
     }
     .into();
     value
+}
+
+fn startup_option(contrary: &ContraryOption) -> Value {
+    let ContraryOption {
+        option,
+        from_tuned,
+        times,
+        blocks_entry: _,
+    } = contrary;
+    json!({ "option": option, "from_tuned": from_tuned, "times": times })
 }
 
 /// `format` is the one of the document that could not be made.
@@ -598,6 +607,7 @@ fn warning(warning: &Warning) -> Value {
                 .then_some(REMOVE_REFUSED_KERNELS),
         }),
         Warning::EacEntryBlocked { id, options } => {
+            let options = Vec::from_iter(options.iter().map(startup_option));
             json!({ "code": "eac-entry-blocked", "id": id, "options": options })
         }
         Warning::NvidiaTooOld => json!({ "code": "nvidia-too-old" }),

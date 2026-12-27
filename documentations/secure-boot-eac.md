@@ -32,7 +32,7 @@ Noyau et modules signés par une clé reconnue, TPM 2.0, Secure Boot, démarrage
 
 ## Ce que le moteur lit sans root
 
-Vérifié le 24/12/2026 sur Fedora 45 (noyau 7.3.9-300.fc45, AMD, UEFI), avec `pixodrome-cli plan` lancé sans root. À confirmer sur Fedora 44 et sur Intel.
+Vérifié le 24/12/2026 sur un PC AMD, Fedora 45, avec `pixodrome-cli plan` lancé sans root. À confirmer sur Fedora 44 et sur Intel.
 
 | Détection | Source |
 |---|---|
@@ -81,14 +81,14 @@ Signatures du noyau et des modules :
 
 Vérifié le 27/12/2026, sans root :
 
-- PC AMD, Fedora 45, noyau 7.3.9-300.fc45, `kmod` 34.2-6 : noyau et modules reconnus, contrôle complet en 0,4 s.
+- Un PC AMD, Fedora 45 : noyau et modules reconnus, contrôle complet en 0,4 s.
 - Machines virtuelles avec Secure Boot actif, Fedora 44 (noyau 7.3.11-200.fc44, `kmod` 34.2-4) et 45 (7.3.11-300.fc45, 34.2-6) : noyau et modules reconnus, contrôle complet en moins de 0,2 s.
 - Les mêmes en Setup Mode, avec trois modules de Fedora modifiés et chargés : signé par une clé locale, sans signature, et fichier retiré après le chargement. Chacun est nommé avec le bon résultat.
 - Machine virtuelle Fedora 45, noyau CachyOS 7.4.0-5 signé par la clé personnelle : noyau et 74 modules non reconnus, comme attendu. Sur l'entrée EAC, avec cette clé dans « db », les 15 conditions sont remplies et la clé fait l'objet d'une remarque. Ce qu'en pense EAC n'est pas connu.
 - Non essayé : un vrai pilote NVIDIA, DisplayLink ou une carte de capture. Ces cas sont testés sur machine simulée seulement.
 
 
-Le contrôle donne `sudo grubby --update-kernel=ALL --remove-args=iommu` (ou `amd_iommu`, `intel_iommu`, `lsm`) pour retirer une option bloquante. Vérifié le 27/12/2026 en conteneur, Fedora 44 (`grubby` 8.40-88) et 45 (8.40-91), avec une entrée de démarrage factice : avec le nom seul, toutes les valeurs et tous les doublons de l'option partent de l'entrée, de `/etc/kernel/cmdline` et de `/etc/default/grub`, et `iommu.passthrough=` reste.
+Pour retirer une option bloquante, le contrôle donne `sudo grubby --update-kernel=ALL --remove-args=intel_iommu=off`, avec le texte entier de l'option, puis la commande qui refait l'entrée EAC. Avec le nom seul, `grubby` retire toutes les valeurs : `intel_iommu=on` partait donc aussi de l'entrée EAC, et le contrôle renvoyait sans fin vers elle. `--args=intel_iommu=off` a le même effet. Avec le texte entier, `grubby` ne retire qu'un exemplaire à chaque fois qu'il est nommé : un doublon est donc nommé deux fois. Vérifié le 27/12/2026 en conteneur (cas `eac_options`), Fedora 44 (`grubby` 8.40-88) et 45 (8.40-91), pour `intel_iommu=off`, `iommu=soft,off`, `lsm=lockdown,yama` et `amd_iommu=off` en double : l'option part des entrées et de `/etc/kernel/cmdline`, les autres valeurs restent, et l'entrée se refait.
 
 ### Empreintes des clés reconnues
 
@@ -415,7 +415,17 @@ Vérifié le 27/12/2026 dans des conteneurs Fedora 44 et 45 (`tests/containers/l
 
 Ce démarrage a montré un défaut que les conteneurs ne voyaient pas. `20-grub.install` finit chaque entrée par une ligne vide, et GRUB arrête de lire une entrée à sa première ligne vide. Les options ajoutées après elle étaient perdues, `root=` compris : Fedora s'arrêtait dans la console de secours. Le crochet retire donc les lignes vides.
 
-`grubby --update-kernel=ALL --args=…` modifie aussi l'entrée EAC. Une option contraire ajoutée ainsi y reste jusqu'au prochain ajout ou retrait de noyau, et la modification reste « déjà faite ». Le contrôle le dit et donne la commande qui refait l'entrée : `sudo /etc/kernel/install.d/97-pixodrome-eac.install refresh`. Vérifié le 27/12/2026 en machine virtuelle Fedora 45 (essai L).
+`grubby --update-kernel=ALL --args=…` modifie aussi l'entrée EAC. Une option contraire ajoutée ainsi y reste jusqu'au prochain ajout ou retrait de noyau, et la modification reste « déjà faite ». Le contrôle le dit et donne la commande qui refait l'entrée : `sudo /etc/kernel/install.d/97-pixodrome-eac.install refresh`. Vérifié le 27/12/2026 en machine virtuelle Fedora 45 (essai L). `grubby` peut aussi lui ôter une option : si l'une des siennes manque, le contrôle ne dit plus que ce n'est pas l'entrée EAC, mais donne aussi cette commande (essai O, Fedora 44 et 45).
+
+**Options de TuneD.** Chaque entrée habituelle de Fedora contient la variable de GRUB `$tuned_params`, que copie l'entrée EAC. TuneD y met le `cmdline` de son profil sans appeler le crochet. Relevé le 27/12/2026 en machine virtuelle, Fedora 44 et 45, `tuned` 2.29.0-1 :
+
+- il écrit la même valeur dans `/boot/grub2/grub.cfg` (`set tuned_params="…"`, que GRUB lit en dernier), dans `grubenv` et dans `/etc/tuned/bootcmdline`, lisible par tous ;
+- `tuned-ppd`, installé d'origine, remet à chaque démarrage le profil de son mode d'énergie. Un profil choisi avec `tuned-adm profile` ne dure donc que jusque-là, et ses options ne servent qu'à un démarrage, sauf si `/etc/tuned/ppd.conf` le nomme. Dans ce cas, `tuned-adm profile balanced` ne les retire que jusqu'au prochain démarrage ;
+- retirer l'option du profil, puis `sudo tuned-adm profile NOM` avec le même nom, la retire partout. C'est ce que conseillent le crochet et le contrôle.
+
+Le crochet lit donc `grub.cfg`, sinon `grubenv`, sans rien en exécuter. Une option bloquante y empêche l'entrée comme les autres. Si une option contraire y est, l'entrée reçoit les autres options du profil à la place de la variable : elle ne suit alors plus le profil jusqu'à ce qu'elle soit refaite. Sinon, elle garde la variable. Le contrôle reconnaît ces options avec `/etc/tuned/bootcmdline`. Vérifié le même jour avec le vrai TuneD, Fedora 44 et 45, démarrages compris (essai O).
+
+Limites : une option contraire reste dans l'entrée si la valeur de TuneD contient des guillemets, une barre oblique inverse ou un dollar ; une autre variable de GRUB n'est pas lue. Le contrôle nomme quand même l'option.
 
 Vérifié le même jour, dans le même cas et avec les mêmes noyaux : `amd_iommu=off` ajouté par le vrai `grubby`, retrait puis installation d'un noyau par DNF, qui réussissent, entrée retirée et raison écrite, échec des commandes de la modification avec l'option nommée, puis option retirée par la commande conseillée, entrée refaite et raison effacée. Vérifié aussi en machine virtuelle Fedora 45, redémarrages compris (essai L). Les autres options bloquantes ne sont essayées que dans une fausse racine (`tests/eac-entry.sh`).
 
@@ -493,7 +503,7 @@ Le certificat de `sbctl` et le dossier des entrées de démarrage sont réservé
 |---|---|---|
 | `personal-key.pem` | Les commandes de la clé personnelle, avant l'enrôlement, et `96-pixodrome-sign.install` | Copie du certificat, jamais de la clé privée. `sbverify` contrôle avec elle **chaque** noyau CachyOS de `/boot` : un seul non signé, ou signé par une autre clé, et la signature est à faire |
 | `eac-boot-entry` | `97-pixodrome-eac.install` | Vide. Présent tant que l'entrée existe, retiré avec elle faute de noyau utilisable, ou si une option l'empêche |
-| `eac-boot-entry-blocked` | `97-pixodrome-eac.install` | Les options de démarrage qui empêchent l'entrée, une par ligne. Retiré dès que l'entrée est faite, ou s'il n'y a plus de noyau utilisable. Le plan avertit, mais retient la modification : le constat peut dater |
+| `eac-boot-entry-blocked` | `97-pixodrome-eac.install` | Les options de démarrage qui empêchent l'entrée, une ligne par exemplaire, suivie de `tuned` si le profil TuneD la donne. Retiré dès que l'entrée est faite, ou s'il n'y a plus de noyau utilisable. Le plan avertit, mais retient la modification : le constat peut dater |
 
 - Une machine préparée avant ces fichiers voit les deux modifications « à faire » une fois ; les appliquer de nouveau suffit.
 - L'entrée EAC est aussi « à faire » si le crochet installé diffère de celui du paquet : il vient d'une autre version de Pixodrome. L'appliquer de nouveau remplace le crochet et refait l'entrée.

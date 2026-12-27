@@ -1596,12 +1596,12 @@ fn shows_both_usages_in_setup_mode() {
     let start = "\nInformation: the firmware is in Setup Mode, and what comes next depends on what you \
                  want to do. Until you choose, Pixodrome does not create a key of your own, and brings \
                  neither the CachyOS kernel nor another NVIDIA driver. What you can do, as you prefer:\n   ";
-    let play = "- play the games that need Easy Anti-Cheat v2, like Fortnite, with --add \
-                eac-boot-entry. No key of your own is needed: once this is applied, restore the \
-                factory keys in the firmware settings, then turn Secure Boot on;\n   ";
-    let cachyos = "- use the CachyOS kernel, signed with a key of your own, with --add \
-                   kernel-cachyos-lto. Keep the firmware as it is until then: restoring the factory \
-                   keys would leave the Setup Mode;\n   ";
+    let play = "- play the games that need Easy Anti-Cheat v2, like Fortnite. No key of your own is \
+                created. Once this plan is applied, restore the factory keys in the firmware \
+                settings, then turn Secure Boot on. To choose this: --add eac-boot-entry;\n   ";
+    let cachyos = "- use CachyOS. This plan creates a key of your own, and installs the CachyOS \
+                   kernel, signed with it. Do not restore the factory keys: that would leave the \
+                   Setup Mode. To choose this: --add kernel-cachyos-lto;\n   ";
     let end = "Pixodrome recommends neither.\n";
     let expected = format!("{start}{play}{cachyos}{end}");
     assert!(output.contains(&expected), "{output}");
@@ -1639,15 +1639,16 @@ fn says_in_setup_mode_that_no_cachyos_kernel_comes_with_an_nvidia_card() {
         .setup_mode(None);
     let (_, output, _) = command(&["plan"], &machine);
     for text in [
-        "like Fortnite, with --add eac-boot-entry --add nvidia-signed. ",
-        "- use the NVIDIA driver \"Performance\", signed with a key of your own, with --add \
-         nvidia-driver. The CachyOS kernel does not come with it: with an NVIDIA card, it is not \
-         possible once Secure Boot is on. ",
+        "To choose this: --add eac-boot-entry --add nvidia-signed;",
+        "- use CachyOS. With your NVIDIA card, this only brings the driver \"Performance\", signed \
+         with a key of your own, without the CachyOS kernel: with this card, it is not possible \
+         once Secure Boot is on. Games that need Easy Anti-Cheat v2 refuse to start with this \
+         driver. To choose this: --add nvidia-driver;",
         "this plan has no NVIDIA driver",
     ] {
         assert!(output.contains(text), "{text}\n{output}");
     }
-    assert!(!output.contains("use the CachyOS kernel"), "{output}");
+    assert!(!output.contains("installs the CachyOS kernel"), "{output}");
     let (before, _) = output.split_once("\nWould not be applied").unwrap();
     for id in ["secure-boot-key, ", "nvidia-driver, ", "nvidia-signed, "] {
         assert!(!before.contains(id), "{id}\n{output}");
@@ -1660,14 +1661,14 @@ fn says_in_setup_mode_that_an_unknown_key_puts_the_protected_games_in_two_passes
     let nvidia = modern_machine().pci(&[("0x10de", "0x2b85", "0x030000")]);
     let machine = nvidia.setup_mode(Some(&list));
     let (_, output, _) = command(&["plan"], &machine);
-    let play = "- play the games that need Easy Anti-Cheat v2, like Fortnite, with --add nvidia-signed. It takes \
-                two passes, because these games refuse the unknown MOK key of this computer. The first one \
-                brings the NVIDIA driver \"Protected Games\", and asks to remove the key of akmods. If the \
-                unknown key is another one, this driver is not downloaded, and the present one stays. Then \
-                restart, confirm the requests on the MOK screen, and run Pixodrome again: if no unknown key is \
-                left, it can add the startup entry for these games. No key of your own is needed: after that, \
-                restore the factory keys in the firmware settings, then turn Secure Boot on;\n";
-    assert!(output.contains(play), "{output}");
+    for play in [
+        "- play the games that need Easy Anti-Cheat v2, like Fortnite. No key of your own is \
+         created. It takes two passes, because these games refuse the unknown MOK key of this \
+         computer. ",
+        "turn Secure Boot on. To choose this: --add nvidia-signed;\n",
+    ] {
+        assert!(output.contains(play), "{output}");
+    }
     assert!(!output.contains("does not come yet"), "{output}");
 
     let (_, output, _) = command(&["plan", "--add", "nvidia-signed"], &machine);
@@ -1837,11 +1838,11 @@ fn says_which_option_prevents_the_eac_entry_and_what_is_at_stake() {
              looked. iommu=off prevents the EAC entry. It often works around a hardware fault: \
              Pixodrome does not remove it. Without it, the entry can be made, but that fault may \
              come back. If you no longer need it, \
-             sudo grubby --update-kernel=ALL --remove-args=iommu removes it. \
+             sudo grubby --update-kernel=ALL --remove-args=iommu=off removes it from every entry. \
              lsm=yama prevents the EAC entry, because it leaves BPF out. Pixodrome does not \
              remove it. Without it, the entry can be made, but the security modules that it turns \
              off may come back. If you no longer need it, \
-             sudo grubby --update-kernel=ALL --remove-args=lsm removes it. This may have changed \
+             sudo grubby --update-kernel=ALL --remove-args=lsm=yama removes it from every entry. This may have changed \
              since: applying eac-boot-entry looks again.\n"
         ),
         "{output}"

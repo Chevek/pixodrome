@@ -7,6 +7,7 @@ use pixodrome_engine::{Plan, Usage, Warning};
 
 use crate::apply::read_answer;
 use crate::style::{Style, Styles};
+use crate::text::usage_effect;
 
 /// What the answer adds to the choices, if this is still to ask: the plan has then to be
 /// computed again. Without an answer, the plan stays as it is. Not asked if a restart is
@@ -32,8 +33,8 @@ pub fn ask(
     writeln!(output, "{}", styles.paint(Style::Question, question))?;
     let mut keys = String::new();
     for usage in usages {
-        let ([key, _], effect) = answers_and_effect(usage);
-        writeln!(output, "  {key}: {effect}")?;
+        let [key, _] = answers(usage);
+        writeln!(output, "  {key}: {}", usage_effect(usage))?;
         keys.push_str(&format!("{key}/"));
     }
     let prompt = styles.paint(Style::Question, &format!("Your answer [{keys}N]:"));
@@ -46,42 +47,14 @@ pub fn ask(
     let answer = read_answer(input)?;
     writeln!(output)?;
     let mut usages = usages.iter();
-    let chosen = usages.find(|usage| answers_and_effect(usage).0.contains(&answer.as_str()));
-    Ok(chosen.map(|usage| match usage {
-        Usage::ProtectedGames { add, .. } | Usage::Cachyos { add, .. } => add.clone(),
-    }))
+    let chosen = usages.find(|usage| answers(usage).contains(&answer.as_str()));
+    Ok(chosen.map(|usage| usage.add().to_vec()))
 }
 
-/// The key to type, or the word, and where it leads.
-fn answers_and_effect(usage: &Usage) -> ([&'static str; 2], &'static str) {
+/// The key to type, or the word.
+fn answers(usage: &Usage) -> [&'static str; 2] {
     match usage {
-        Usage::ProtectedGames { entry: false, .. } => (
-            ["p", "play"],
-            "play protected games, those that need Easy Anti-Cheat v2, like Fortnite. It takes two \
-             passes, because they refuse the unknown MOK key of this computer. No key of your own \
-             is created. This plan has the NVIDIA driver \"Protected Games\", and asks to remove \
-             the key of akmods. If the unknown key is another one, this driver is not downloaded, \
-             and the present one stays. After this plan, you restart, confirm the requests on the \
-             MOK screen, then run Pixodrome again: it can then add the startup entry for these \
-             games, if no unknown key is left. Only after that, you restore the factory keys in \
-             the firmware settings, then turn Secure Boot on",
-        ),
-        Usage::ProtectedGames { entry: true, .. } => (
-            ["p", "play"],
-            "play protected games, those that need Easy Anti-Cheat v2, like Fortnite. No key of \
-             your own is created: after this plan, you restore the factory keys in the firmware \
-             settings, then turn Secure Boot on",
-        ),
-        Usage::Cachyos { kernel: true, .. } => (
-            ["c", "cachyos"],
-            "use CachyOS. This plan creates a key of your own, and installs the CachyOS kernel, \
-             signed with it",
-        ),
-        Usage::Cachyos { kernel: false, .. } => (
-            ["c", "cachyos"],
-            "use CachyOS. With your NVIDIA card, this only brings the driver \"Performance\", \
-             signed with a key of your own, without the CachyOS kernel: with this card, it is not \
-             possible once Secure Boot is on",
-        ),
+        Usage::ProtectedGames { .. } => ["p", "play"],
+        Usage::Cachyos { .. } => ["c", "cachyos"],
     }
 }

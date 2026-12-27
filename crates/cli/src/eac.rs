@@ -4,11 +4,17 @@ use std::io::{self, Write};
 
 use pixodrome_engine::{
     Analysis, Answer, ContraryOption, EacCheck, EacCondition, EacState, EacSubject, FaultyModule,
-    ModuleSignature, SecureBootState,
+    ModuleSignature, SecureBootState, Startup,
 };
 
 use crate::style::{Style, Styles};
 use crate::text::desktop;
+
+/// Makes the EAC entry again. The commands of the modification have installed this hook. They
+/// do not run again while the entry is there, even if grubby has changed it since.
+pub const MAKE_ENTRY_AGAIN: &str = "sudo /etc/kernel/install.d/97-pixodrome-eac.install refresh";
+/// Followed by the options to remove, between quotes if there are several.
+pub const REMOVE_OPTIONS: &str = "sudo grubby --update-kernel=ALL --remove-args=";
 
 pub fn write_check(
     output: &mut dyn Write,
@@ -27,8 +33,8 @@ pub fn write_check(
         output,
         "This only reads the startup in progress: nothing is changed on the system."
     )?;
-    if check.is_other_startup() {
-        writeln!(output, "\n{}", other_startup(check))?;
+    if let Some(text) = not_the_entry(check) {
+        writeln!(output, "\n{text}")?;
     }
     let title = "Known conditions of Easy Anti-Cheat v2:";
     writeln!(output, "\n{}", heading(title))?;
@@ -40,7 +46,7 @@ pub fn write_check(
         };
         let state = styles.paint(style, state);
         writeln!(output, "- {}: {state}", name(&condition.subject))?;
-        for line in explanation(check, condition) {
+        for line in explanation(analysis, check, condition) {
             writeln!(output, "   {line}")?;
         }
     }
@@ -55,29 +61,64 @@ pub fn write_check(
     writeln!(output, "\n{}", result(check))
 }
 
-fn other_startup(check: &EacCheck) -> String {
+/// What to do first, if this startup lacks options that the EAC entry is made with. Nothing
+/// names the entry in use: with some of the options, this may be the EAC entry all the same.
+fn not_the_entry(check: &EacCheck) -> Option<String> {
     let is_blocked = check.conditions.iter().any(|condition| {
         matches!(&condition.subject, EacSubject::ContraryOptions { found }
             if found.iter().any(|contrary| contrary.blocks_entry))
     });
     let add = "run pixodrome-cli apply --add eac-boot-entry";
-    match check.entry_installed {
-        Answer::Yes => "This startup is not the EAC entry. It is installed: restart, choose \
-                        \"Fedora (Easy Anti-Cheat)\" in the startup menu, then run this check \
-                        again."
-            .into(),
-        Answer::No if is_blocked => format!(
-            "This startup is not the EAC entry, which is not installed. A startup option prevents \
-             it: see below. Without that option, to add the entry, {add}"
-        ),
-        Answer::No => {
-            format!("This startup is not the EAC entry, which is not installed. To add it, {add}")
+    let choose = "choose \"Fedora (Easy Anti-Cheat)\" in the startup menu";
+    let not_it = match check.startup {
+        Startup::Complete | Startup::Undetermined => return None,
+        Startup::Other => "This startup is not the EAC entry",
+        Startup::Incomplete => "This startup lacks startup options that the EAC entry is made with",
+    };
+    Some(match (check.entry_installed, check.startup) {
+        (Answer::No, startup) => {
+            let missing = match startup {
+                Startup::Other => ", which is not installed",
+                _ => ", and this entry is not installed",
+            };
+            let add = if is_blocked {
+                format!(
+                    "A startup option prevents it: see below. Without that option, to add the \
+                     entry, {add}"
+                )
+            } else {
+                format!("To add it, {add}")
+            };
+            format!("{not_it}{missing}. {add}")
         }
-        Answer::Undetermined => format!(
-            "This startup is not the EAC entry. Pixodrome could not find out whether it is \
-             installed: look for \"Fedora (Easy Anti-Cheat)\" in the startup menu. To add it, {add}"
+        (installed, Startup::Incomplete) => {
+            let first = if is_blocked {
+                " A startup option prevents that: first see below."
+            } else {
+                ""
+            };
+            let add = match installed {
+                Answer::Undetermined => format!(" If the menu does not have it, {add}"),
+                _ => String::new(),
+            };
+            format!(
+                "{not_it}. If you did not {choose}, restart and choose it. If you did, it has lost \
+                 these options since, as grubby changes every entry: make it again with \
+                 {MAKE_ENTRY_AGAIN} then restart on it.{first}{add}"
+            )
+        }
+        (Answer::Undetermined, _) => format!(
+            "{not_it}. Pixodrome could not find out whether it is installed: look for \"Fedora \
+             (Easy Anti-Cheat)\" in the startup menu. To add it, {add}"
         ),
-    }
+        (Answer::Yes, _) if is_blocked => format!(
+            "{not_it}. It is installed, but this startup has an option that prevents making it \
+             again: first see below. Then restart, {choose}, and run this check again."
+        ),
+        (Answer::Yes, _) => {
+            format!("{not_it}. It is installed: restart, {choose}, then run this check again.")
+        }
+    })
 }
 
 /// What is expected, so that "met" is always good.
@@ -99,7 +140,7 @@ fn name(subject: &EacSubject) -> String {
 }
 
 /// Why it is undetermined, or how to correct it. Nothing if it is met.
-fn explanation(check: &EacCheck, condition: &EacCondition) -> Vec<String> {
+fn explanation(analysis: &Analysis, check: &EacCheck, condition: &EacCondition) -> Vec<String> {
     match (condition.state, &condition.subject) {
         (EacState::Met, _) => Vec::new(),
         (
@@ -111,10 +152,9 @@ fn explanation(check: &EacCheck, condition: &EacCondition) -> Vec<String> {
         ) if !faulty.is_empty() => faulty_modules(check, faulty, *modification),
         (EacState::Undetermined, _) => vec!["Pixodrome could not read this.".into()],
         (EacState::Missing, EacSubject::ContraryOptions { found }) => {
-            let on_entry = !check.is_other_startup();
-            found.iter().map(|o| contrary_option(o, on_entry)).collect()
+            found.iter().map(|o| contrary_option(o, check)).collect()
         }
-        (EacState::Missing, subject) => vec![correction(subject)],
+        (EacState::Missing, subject) => vec![correction(analysis, check, subject)],
     }
 }
 
@@ -151,7 +191,7 @@ fn faulty_modules(
     if kernel_is_refused && refused.clone().next().is_some() {
         lines.push(
             "This kernel is not signed by a recognised key either, and most modules come with \
-             it: first restart on the EAC entry, then run this check again."
+             it: first correct that, as said above, then run this check again."
                 .into(),
         );
         return lines;
@@ -183,7 +223,7 @@ fn some_of(names: &[&str]) -> String {
     }
 }
 
-fn correction(subject: &EacSubject) -> String {
+fn correction(analysis: &Analysis, check: &EacCheck, subject: &EacSubject) -> String {
     match subject {
         EacSubject::SecureBoot { state } => match state {
             None => "This system did not start in UEFI mode, which Secure Boot needs.",
@@ -194,10 +234,26 @@ fn correction(subject: &EacSubject) -> String {
                 "In the firmware settings, restore the factory keys, then turn Secure Boot on. \
                  Restoring them erases your personal key, if you have one."
             }
-            Some(SecureBootState::On | SecureBootState::Off | SecureBootState::Undetermined) => {
-                "Run pixodrome-cli apply and answer c: Pixodrome shows what to prepare, then how \
-                 to turn Secure Boot on. If it is already on in the firmware, its checks are \
-                 turned off after it: sudo mokutil --enable-validation turns them back on."
+            // Pixodrome does not ask about it until the computer has restarted.
+            Some(SecureBootState::On | SecureBootState::Off)
+                if analysis.expected_restart.is_some() =>
+            {
+                "A restart is still expected, and Pixodrome does not change Secure Boot before it: \
+                 run pixodrome-cli apply, which proposes it as soon as it is safe. After it, run \
+                 this check again."
+            }
+            Some(SecureBootState::On | SecureBootState::Off) => {
+                "Run pixodrome-cli apply and answer c when it asks about Secure Boot: Pixodrome \
+                 shows what to prepare, then how to turn it on. If it is already on in the \
+                 firmware, its checks are turned off after it: sudo mokutil --enable-validation \
+                 turns them back on."
+            }
+            // Nor does it ask then.
+            Some(SecureBootState::Undetermined) => {
+                "Pixodrome could not read whether the firmware is in Setup Mode, so it cannot \
+                 prepare this. Before you turn Secure Boot on in the firmware settings, start on \
+                 the kernel of Fedora: Secure Boot refuses a kernel or a driver that no enrolled \
+                 key signs."
             }
         }
         .into(),
@@ -225,12 +281,22 @@ fn correction(subject: &EacSubject) -> String {
             } else {
                 ""
             };
-            format!("{without_effect}The EAC entry has it.")
+            format!("{without_effect}The EAC entry is made with it.")
         }
         EacSubject::Lockdown => {
             "The EAC entry sets it, unless another startup option prevents it.".into()
         }
-        EacSubject::KexecDisabled => "The EAC entry disables it.".into(),
+        EacSubject::KexecDisabled => {
+            "The EAC entry is made with the startup option that disables it.".into()
+        }
+        EacSubject::Iommu {
+            announced: Answer::Yes,
+        } if check.startup == Startup::Complete => {
+            "This computer has one, but it is not in use, even with the startup options of the EAC \
+             entry. Look above for a contrary startup option, then in the firmware settings for \
+             IOMMU, AMD-Vi or Intel VT-d."
+                .into()
+        }
         EacSubject::Iommu {
             announced: Answer::Yes,
         } => "This computer has one, but it is not in use. The EAC entry turns it on, unless \
@@ -245,6 +311,12 @@ fn correction(subject: &EacSubject) -> String {
             "Fedora has it by default: check that the startup option lsm= does not leave it out."
         }
         .into(),
+        // This entry takes a kernel by its name.
+        EacSubject::KernelSignature if check.startup == Startup::Complete => {
+            "This startup has the options of the EAC entry, which starts the newest kernel whose \
+             name is like those of Fedora. If you installed one from elsewhere, remove it."
+                .into()
+        }
         EacSubject::KernelSignature => {
             "The EAC entry starts the kernel of Fedora, which is.".into()
         }
@@ -253,28 +325,49 @@ fn correction(subject: &EacSubject) -> String {
     }
 }
 
-fn contrary_option(contrary: &ContraryOption, on_entry: bool) -> String {
-    let ContraryOption {
-        option,
-        blocks_entry,
-    } = contrary;
-    if *blocks_entry {
-        return blocking_option(option);
+fn contrary_option(contrary: &ContraryOption, check: &EacCheck) -> String {
+    let option = &contrary.option;
+    if contrary.blocks_entry {
+        return blocking_option(contrary, check.entry_installed != Answer::No);
     }
-    let entry = if on_entry {
-        "is made without it: it was added since, as grubby does in every entry. To make the entry \
-         again, run sudo /etc/kernel/install.d/97-pixodrome-eac.install refresh, then restart on it."
-    } else {
-        "leaves it out."
-    };
-    format!("{option} contradicts what Epic asks for. The EAC entry {entry}")
+    let without =
+        format!("{option} contradicts what Epic asks for. The EAC entry is made without it");
+    // Without root, what this entry has become cannot be read.
+    match (check.entry_installed, check.startup) {
+        (Answer::No, _) => format!("{without}."),
+        (_, Startup::Other | Startup::Undetermined) => format!(
+            "{without}. It can have received it since, for example from grubby, which changes \
+             every entry: once on it, run this check again."
+        ),
+        (_, Startup::Complete | Startup::Incomplete) => {
+            let (source, rest) = if contrary.from_tuned {
+                ("the TuneD profile gives it", "take it out of this profile")
+            } else {
+                (
+                    "it was added since, for example by grubby, which changes every entry, or by a \
+                     TuneD profile",
+                    "it comes from another setting of GRUB, which Pixodrome does not read",
+                )
+            };
+            format!(
+                "{without}. If this startup is that entry, {source}: {MAKE_ENTRY_AGAIN} makes the \
+                 entry again without it, then restart on it. If {option} is still there, {rest}."
+            )
+        }
+    }
 }
 
-/// What this option prevents, and what removing it allows and risks: the user decides.
-pub fn blocking_option(option: &str) -> String {
-    // By its name only, this removes every value of the option.
-    let name = option.split('=').next().unwrap_or_default();
-    let (why, risk) = if name == "lsm" {
+/// What this option prevents, and what removing it allows and risks: the user decides. With
+/// `is_made`, the EAC entry is there, or perhaps there: what removes the option can leave it
+/// wrong, as grubby changes every entry, and only its hook puts it right.
+pub fn blocking_option(contrary: &ContraryOption, is_made: bool) -> String {
+    let ContraryOption {
+        option,
+        from_tuned,
+        times,
+        ..
+    } = contrary;
+    let (why, risk) = if option.starts_with("lsm=") {
         (
             ", because it leaves BPF out.",
             "the security modules that it turns off may come back",
@@ -285,11 +378,33 @@ pub fn blocking_option(option: &str) -> String {
             "that fault may come back",
         )
     };
-    format!(
-        "{option} prevents the EAC entry{why} Pixodrome does not remove it. Without it, the entry \
-         can be made, but {risk}. If you no longer need it, \
-         sudo grubby --update-kernel=ALL --remove-args={name} removes it."
-    )
+    let remove = if *from_tuned {
+        "A TuneD profile gives it. If you no longer need it, take it out of the profile that \
+         \"tuned-adm active\" names, then apply this profile again with \"sudo tuned-adm profile\" \
+         and its name."
+            .into()
+    } else {
+        // This text only: another value can be right, such as intel_iommu=on. grubby removes
+        // it once each time that it is named.
+        let options = vec![option.as_str(); *times].join(" ");
+        let quote = if *times > 1 { "'" } else { "" };
+        format!(
+            "If you no longer need it, {REMOVE_OPTIONS}{quote}{options}{quote} removes it from every \
+             entry."
+        )
+    };
+    if is_made {
+        format!(
+            "{option} contradicts what Epic asks for, and the EAC entry cannot be made again with \
+             it{why} Pixodrome does not remove it. Without it, {risk}. {remove} After that, \
+             {MAKE_ENTRY_AGAIN} makes the entry again: restart on it."
+        )
+    } else {
+        format!(
+            "{option} prevents the EAC entry{why} Pixodrome does not remove it. Without it, the \
+             entry can be made, but {risk}. {remove}"
+        )
+    }
 }
 
 fn result(check: &EacCheck) -> String {

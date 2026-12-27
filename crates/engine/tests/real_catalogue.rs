@@ -837,14 +837,20 @@ fn usages(plan: &Plan) -> Option<Vec<Usage>> {
 }
 
 fn protected_games(add: &[&str]) -> Usage {
-    let add = add.iter().map(|id| id.to_string()).collect();
-    Usage::ProtectedGames { add, entry: true }
+    Usage::ProtectedGames {
+        fedora_default: add.contains(&FEDORA),
+        add: add.iter().map(|id| id.to_string()).collect(),
+        entry: true,
+    }
 }
 
 /// The key of akmods has to go first: the EAC entry comes with the next plan.
 fn protected_games_in_two_passes(driver: &str) -> Usage {
-    let add = vec![driver.to_owned()];
-    Usage::ProtectedGames { add, entry: false }
+    Usage::ProtectedGames {
+        add: vec![driver.to_owned()],
+        entry: false,
+        fedora_default: false,
+    }
 }
 
 fn entry_later(driver: &str) -> Warning {
@@ -1193,11 +1199,17 @@ fn the_first_pass_brings_the_kernel_of_fedora_back_too() {
     let to_play = Usage::ProtectedGames {
         add: add.map(String::from).to_vec(),
         entry: false,
+        fedora_default: true,
     };
     assert_eq!(usages(&plan).unwrap()[0], to_play);
     let plan = plan_with(&catalogue, &machine, &add, &[]);
     assert_eq!(usages(&plan), None);
     assert!(plan.ids_to_run().contains(&FEDORA));
+
+    // The driver alone tells enough what this computer is for.
+    let plan = plan_with(&catalogue, &machine, &["nvidia-signed"], &[]);
+    assert_eq!(usages(&plan), None);
+    assert!(plan.warnings.contains(&not_ready(FEDORA, ToDo, false)));
 }
 
 #[test]
@@ -1258,6 +1270,17 @@ fn an_unsigned_kernel_stays_in_setup_mode_until_the_user_chooses() {
     assert!(plan.ids_to_run().contains(&FEDORA));
     assert_eq!(plan.warnings, [Warning::TurnSecureBootBackOn { key: None }]);
 
+    // The entry alone answers too. What is missing is named, and this is not the signature,
+    // which would bring the personal key. Refused, the kernel of Fedora is missing all the same.
+    for refused in [&[][..], &[FEDORA]] {
+        let plan = plan_with(&catalogue, &machine(), &[EAC], refused);
+        let expected = [
+            not_ready(FEDORA, ToDo, false),
+            Warning::TurnSecureBootBackOn { key: None },
+        ];
+        assert_eq!(plan.warnings, expected);
+    }
+
     let plan = plan_with(&catalogue, &machine(), &[lto], &[]);
     assert!(plan.ids_to_run().contains(&signing));
     assert_eq!(usages(&plan), None);
@@ -1282,8 +1305,7 @@ fn the_root_helper_accepts_each_usage_and_refuses_what_contradicts_it() {
         let plan = plan_with(&catalogue, &machine, &[], &[]);
         assert_eq!(review(&plan.ids_to_run()), []);
         for usage in usages(&plan).unwrap() {
-            let (Usage::ProtectedGames { add, .. } | Usage::Cachyos { add, .. }) = usage;
-            let add: Vec<_> = add.iter().map(String::as_str).collect();
+            let add: Vec<_> = usage.add().iter().map(String::as_str).collect();
             let plan = plan_with(&catalogue, &machine, &add, &[]);
             let ids = plan.ids_to_run();
             assert!(add.iter().all(|id| ids.contains(id)), "{ids:?}");
@@ -4508,7 +4530,7 @@ fn respects_every_rule_on_many_machines() {
             // Each usage gives its plan once added, and only the possible ones are shown.
             let shown = usages(&plan);
             for usage in shown.iter().flatten() {
-                let (Usage::ProtectedGames { add, .. } | Usage::Cachyos { add, .. }) = usage;
+                let add = usage.add();
                 let mut chosen = choices.clone();
                 chosen.added.extend(add.iter().cloned());
                 let plan = compute_plan(&catalogue, &analysis, &chosen).unwrap();
