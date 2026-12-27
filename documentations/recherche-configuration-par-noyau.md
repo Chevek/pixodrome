@@ -251,3 +251,4 @@ Ordre au démarrage : initramfs (udev, modules, sysctl), générateurs (dont zra
 
 6. **Profil CachyOS**, à la place du paquet, avec ses valeurs : swappiness, `page-cluster`, zram, `vfs_cache_pressure`, `dirty_*`, THP `defrag`, ordonnanceur des disques, plafond d'écriture, son sans économie d'énergie sur secteur. Tout le reste de la liste est écarté, sauf l'énergie NVIDIA, à traiter avec le pilote.
 7. **Profil OGC**, avec les valeurs de Bazzite : `split_lock_mitigate`, `vm.max_map_count`, zram, ordonnanceur des disques, BBR et `tcp_mtu_probing`, inotify, récupération Btrfs. Écartés : la règle « GPU reset » et le délai d'arrêt de 15 s.
+8. Aucun équivalent de `game-performance` (mode « Performances » pendant un jeu) n'est ajouté.
