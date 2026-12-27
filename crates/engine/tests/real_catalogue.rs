@@ -852,6 +852,73 @@ fn entry_later(driver: &str) -> Warning {
         id: EAC.into(),
         after: REMOVAL.into(),
         add: vec![driver.into()],
+        setup_mode: true,
+    }
+}
+
+/// Either driver would do, but the choices must name the one that the user took: with the
+/// other one, they would contradict each other.
+#[test]
+fn with_two_cards_the_second_pass_keeps_the_chosen_driver() {
+    let catalogue = catalogue();
+    let cards = [RTX_5090, GTX_1070].map(|card| ("0x10de", card, "0x030000"));
+    let list = unknown_mok();
+    let machine = || machine(RTX_5090, V3_FLAGS, true).pci(&cards);
+    for driver in ["nvidia-signed", "nvidia-signed-580xx"] {
+        for (machine, setup_mode) in [
+            (machine().secure_boot(true, Some(&list)), false),
+            (machine().setup_mode(Some(&list)), true),
+        ] {
+            let mut expected = entry_later(driver);
+            if let Warning::EacEntryLater { setup_mode: is, .. } = &mut expected {
+                *is = setup_mode;
+            }
+            let plan = plan_with(&catalogue, &machine, &[driver], &[]);
+            assert!(plan.warnings.contains(&expected), "{:?}", plan.warnings);
+            assert_eq!(usages(&plan), None);
+            // Once it is applied, until the restart.
+            let applied = machine.command(&check_of(&catalogue, driver), 0, "").file(
+                EXPECTED_RESTART,
+                r#"{"modifications":["akmods-key-removal"]}"#,
+            );
+            let plan = plan_with(&catalogue, &applied, &[], &[]);
+            assert!(plan.warnings.contains(&expected), "{:?}", plan.warnings);
+        }
+    }
+}
+
+/// The two drivers of Terra have the same files: the commands of one fail while the other is
+/// there. With another key, that one still counts.
+#[test]
+fn only_a_driver_that_can_be_replaced_no_longer_counts() {
+    let catalogue = catalogue();
+    let (current, old) = ("nvidia-driver", "nvidia-driver-580xx");
+    let cards = [RTX_5090, GTX_1070].map(|card| ("0x10de", card, "0x030000"));
+    let machine = machine(RTX_5090, V3_FLAGS, false)
+        .pci(&cards)
+        .setup_mode(None)
+        .command(&check_of(&catalogue, old), 0, "")
+        .command(DRIVER_KEY_CHECK, 1, "");
+    let told = |added: &str| plan_with(&catalogue, &machine, &[added], &[]).warnings;
+    let stays = Warning::AppliedIncompatible {
+        applied: old.into(),
+        with: vec![current.into()],
+    };
+    let warnings = told(current);
+    assert!(warnings.contains(&stays), "{warnings:?}");
+    assert!(
+        warnings.contains(&not_ready(old, OtherKey, true)),
+        "{warnings:?}"
+    );
+    for signed in ["nvidia-signed", "nvidia-signed-580xx"] {
+        let warnings = told(signed);
+        let replaced = Warning::AppliedReplaced {
+            applied: old.into(),
+            by: signed.into(),
+        };
+        assert!(warnings.contains(&replaced), "{warnings:?}");
+        let is_told = |w: &Warning| matches!(w, Warning::NotReadyForSecureBoot { .. });
+        assert!(!warnings.iter().any(is_told), "{warnings:?}");
     }
 }
 
@@ -2066,13 +2133,13 @@ fn never_changes_an_applied_driver_by_itself() {
         assert_eq!((ids, applied), (protected.map(String::from).into(), 1));
     }
 
-    // Changing on request leaves the first one in place, and the plan says so.
+    // Changing on request replaces the first one, and the plan says so.
     let applied = || "nvidia-driver".to_owned();
     assert_eq!(
         with(driver, 0, true, &["nvidia-signed"], &[]).2,
-        [Warning::AppliedIncompatible {
+        [Warning::AppliedReplaced {
             applied: applied(),
-            with: vec!["nvidia-signed".into(), "eac-boot-entry".into()],
+            by: "nvidia-signed".into(),
         }]
     );
     let both = ["nvidia-driver", "nvidia-signed"];
@@ -4025,8 +4092,29 @@ fn violations(
             })
             .flatten()
             .collect();
-        // Except by one whose commands end what is applied.
+        // Except by one whose commands end what is applied, or replace it.
         rivals.retain(|rival| !rival.list("undoes").contains(&id));
+        let to_run = plan.ids_to_run();
+        let mut replacing = rivals.iter().filter(|rival| {
+            rival.list("replaces").contains(&id) && to_run.contains(&rival.id.as_str())
+        });
+        let replaced: Vec<_> = plan
+            .warnings
+            .iter()
+            .filter_map(|warning| match warning {
+                Warning::AppliedReplaced { applied, by } if applied == id => Some(by),
+                _ => None,
+            })
+            .collect();
+        let expected = replacing.next().map(|rival| &rival.id);
+        check(
+            replaced == Vec::from_iter(expected),
+            id,
+            "replacement not reported",
+        );
+        if expected.is_some() {
+            rivals.clear();
+        }
         let as_expected =
             reported.len() == rivals.len() && rivals.iter().all(|r| reported.contains(&&r.id));
         check(as_expected, id, "conflict of what is applied not reported");
@@ -4314,6 +4402,7 @@ fn respects_every_rule_on_many_machines() {
     let mut precautions_seen = BTreeMap::new();
     let mut tampered = BTreeMap::new();
     let mut usages_seen = BTreeSet::new();
+    let mut later_seen = BTreeSet::new();
 
     for number in 0..MACHINES {
         let simulated = simulate(&mut random, &raw, &raw_leftovers);
@@ -4398,6 +4487,24 @@ fn respects_every_rule_on_many_machines() {
             }
             let wrong = violations(&plan, &raw, &simulated, &choices);
             assert!(wrong.is_empty(), "{wrong:#?}\n{}", case());
+            // The EAC entry is only promised if nothing else than the unknown key keeps it out.
+            let mut warnings = plan.warnings.iter();
+            let is_later = |w: &&Warning| matches!(w, Warning::EacEntryLater { .. });
+            if let Some(Warning::EacEntryLater { setup_mode, .. }) = warnings.find(is_later) {
+                let fact = if *setup_mode {
+                    "setup-mode"
+                } else {
+                    "secure-boot"
+                };
+                let mut needed = vec![fact, "unknown-mok"];
+                let entry = raw.iter().find(|entry| entry.id == EAC).unwrap();
+                needed.extend(entry.list("when"));
+                let is_true = |name: &&str| simulated.facts[*name] == Some(true);
+                assert!(needed.iter().all(is_true), "{}", case());
+                assert!(plan.retained.iter().any(|r| r.modification.id == REMOVAL));
+                assert!(!choices.refused.iter().any(|id| id == EAC), "{}", case());
+                later_seen.insert(*setup_mode);
+            }
             // Each usage gives its plan once added, and only the possible ones are shown.
             let shown = usages(&plan);
             for usage in shown.iter().flatten() {
@@ -4728,6 +4835,7 @@ fn respects_every_rule_on_many_machines() {
     assert!(plans > MACHINES * CHOICES / 2, "only {plans} plans");
     // Each usage, with each driver, kernel and default kernel.
     assert!(usages_seen.len() >= 8, "{usages_seen:?}");
+    assert_eq!(later_seen.len(), 2);
     // Every objection and lists still right.
     assert_eq!(precautions_seen.len(), 8, "{precautions_seen:?}");
     println!("{precautions_seen:?}");

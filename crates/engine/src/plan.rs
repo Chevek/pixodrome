@@ -98,15 +98,19 @@ pub enum Warning {
     /// nor a new driver for an NVIDIA card. Never empty: a usage that is not possible here
     /// is left out.
     UsageToChoose { usages: Vec<Usage> },
-    /// In Setup Mode, the EAC entry `id` cannot come yet, because of an unknown MOK key.
+    /// In Setup Mode or with Secure Boot on, the EAC entry `id` cannot come yet, because of
+    /// an unknown MOK key.
     /// `after`, in this plan or in an earlier application, asks to remove the one of akmods:
     /// the computer has to restart, the user to confirm it on the MOK screen, then a new
-    /// analysis retains the entry, if no other unknown key is left. The factory keys come
-    /// after that. `add` makes the same requests again, with a new code.
+    /// analysis retains the entry, if no other unknown key is left. `add` makes the same
+    /// requests again, with a new code.
     EacEntryLater {
         id: String,
         after: String,
         add: Vec<String>,
+        /// The factory keys, then Secure Boot, come after that. If not, Secure Boot is
+        /// already on, and nothing remains to do in the firmware.
+        setup_mode: bool,
     },
     /// The firmware is in Setup Mode, so Secure Boot is off: to be turned back on
     /// after the application. Without a personal key, which would then be already
@@ -161,6 +165,9 @@ pub enum Warning {
     /// It is applied and cannot be with these retained modifications. It stays
     /// on the system: nothing can be undone yet.
     AppliedIncompatible { applied: String, with: Vec<String> },
+    /// It is applied, and the commands of this retained modification of its group are to
+    /// run: they replace it, if they succeed.
+    AppliedReplaced { applied: String, by: String },
     /// It is applied, in a group of exclusive choices, but the plan cannot
     /// retain it. It stays on the system, and only the user can replace it.
     AppliedKept { id: String },

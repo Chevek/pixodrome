@@ -22,14 +22,17 @@ pub struct NextSteps<'a> {
     pub unfinished: Vec<&'a str>,
     /// What to say about the settings of the firmware: [`Warning::SetupModeNeeded`],
     /// [`Warning::TurnSecureBootBackOn`], [`Warning::SecureBootStillOff`], or
-    /// [`Warning::CheckSecureBootAfterRestart`] and [`Warning::EacEntryLater`], where
-    /// nothing is to be done yet. To turn Secure Boot back on, only once nothing is
+    /// [`Warning::CheckSecureBootAfterRestart`] and, in Setup Mode,
+    /// [`Warning::EacEntryLater`], where nothing is to be done yet. To turn Secure Boot back on, only once nothing is
     /// unfinished and without `not_ready`.
     pub firmware: Option<&'a Warning>,
     /// [`Warning::NotReadyForSecureBoot`], if something is not: what Secure Boot would
     /// refuse, and whether that prevents any restart or only turning it back on. `None` if
-    /// the EAC entry waits for this restart: the next analysis tells it then.
+    /// the EAC entry waits for this restart in Setup Mode: the next analysis tells it then.
     pub not_ready: Option<&'a Warning>,
+    /// [`Warning::EacEntryLater`] with Secure Boot on, if it waits for this restart: to say
+    /// that Pixodrome is to run again after it. It changes nothing to the restarts.
+    pub eac_entry_later: Option<&'a Warning>,
     /// The kernels that this application installed without a signature: to say that
     /// Secure Boot would refuse them, as [`Warning::UnsignedKernels`] does.
     pub unsigned_kernels: Option<Warning>,
@@ -95,11 +98,20 @@ impl<'a> NextSteps<'a> {
                     | Warning::SecureBootStillOff { .. }
             )
         });
-        let firmware = entry_later.or(firmware);
+        let before_factory_keys = entry_later.filter(|warning| {
+            matches!(
+                warning,
+                Warning::EacEntryLater {
+                    setup_mode: true,
+                    ..
+                }
+            )
+        });
+        let firmware = before_factory_keys.or(firmware);
         let mut warnings = plan.warnings.iter();
         let not_ready = warnings.find(|w| matches!(w, Warning::NotReadyForSecureBoot { .. }));
         // Judged again after this restart: only then is Secure Boot to be turned on.
-        let not_ready = not_ready.filter(|_| entry_later.is_none());
+        let not_ready = not_ready.filter(|_| before_factory_keys.is_none());
         let opens_firmware = !matches!(
             firmware,
             None | Some(
@@ -161,6 +173,7 @@ impl<'a> NextSteps<'a> {
             unfinished,
             firmware,
             not_ready,
+            eac_entry_later: entry_later.filter(|_| before_factory_keys.is_none()),
             unsigned_kernels,
             restarts,
             earlier_mok_screen,

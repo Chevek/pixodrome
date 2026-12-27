@@ -220,6 +220,10 @@ Secure Boot est inactif pendant ces deux passages, mais les demandes MOK sont le
 
 Elle n'est pas posée avec `--yes`, si les options `--add` y répondent déjà, si un redémarrage est attendu, avec une clé personnelle déjà enrôlée ou hors Setup Mode. Les étapes vers le Setup Mode disent de choisir « CachyOS » au retour, ou de relancer la même commande. Testé sur machine simulée seulement (27/12/2026).
 
+#### Deux passages avec Secure Boot actif
+
+Avec NVIDIA et une clé MOK inconnue, ajouter « Protected Games » demande aussi deux passages : redémarrer, confirmer les deux demandes à l'écran MOK, puis relancer Pixodrome, qui retient l'entrée EAC s'il ne reste aucune clé inconnue. Le plan et le bilan l'annoncent, sans parler du firmware, où rien n'est à faire. Rien n'est annoncé si l'entrée ne viendrait pas : TPM 2.0 ou IOMMU absents, entrée refusée. Testé sur machine simulée (27/12/2026).
+
 #### Changer l'état
 
 « Changer » n'applique pas le plan. Vers « inactif », rien n'est à préparer : les étapes s'affichent, puis le redémarrage dans le firmware est proposé. Vers « actif », le moteur (`precautions`) cherche ce que Secure Boot refuserait :
@@ -228,7 +232,7 @@ Elle n'est pas posée avec `--yes`, si les options `--add` y répondent déjà, 
 2. un pilote NVIDIA autre que « Protected Games », ou celui de RPM Fusion : la clé d'Universal Blue et « Protected Games » d'abord, avec le retrait de la clé d'`akmods` si une clé inconnue est enrôlée. Il faut alors **redémarrer normalement, accepter la clé à l'écran MOK, puis relancer Pixodrome** : le firmware n'est proposé qu'à ce second passage, une fois la clé acceptée. Une clé manquée est redemandée ;
 3. la clé personnelle est déjà dans le firmware : ce qu'elle n'a pas signé est un obstacle, et le plan dit quoi faire. Elle ne signe ni « Protected Games », ni le pilote de RPM Fusion : le point 2 vaut alors aussi. « Performance » reste s'il est signé par une clé acceptée.
 
-Une réponse manquante, sur la présence d'un noyau, d'un pilote ou sur sa signature, est un obstacle. Le rappel de réactiver Secure Boot (`turn-secure-boot-back-on`, `secure-boot-still-off`) suit les mêmes règles : `not-ready-for-secure-boot` retient alors le redémarrage dans le firmware.
+Une réponse manquante, sur la présence d'un noyau, d'un pilote ou sur sa signature, est un obstacle. Le rappel de réactiver Secure Boot (`turn-secure-boot-back-on`, `secure-boot-still-off`) suit les mêmes règles : `not-ready-for-secure-boot` retient alors le redémarrage dans le firmware. Un pilote que le plan remplace ne compte plus, même signé par une autre clé. Si son remplacement échoue ou ne commence pas, aucun redémarrage n'est proposé, et le plan suivant le nomme de nouveau (testé sur machine simulée, 27/12/2026).
 
 Chaque précaution demande un accord. Si elle échoue, est refusée ou ne peut pas être établie, le redémarrage dans le firmware n'est pas proposé, et le texte dit pourquoi. De même pendant la compilation d'un pilote.
 
