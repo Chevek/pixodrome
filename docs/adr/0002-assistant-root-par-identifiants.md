@@ -8,6 +8,8 @@ Un identifiant valide ne suffit pas : l'assistant refait les détections et refu
 
 Il tire lui-même le code MOK et l'envoie à l'interface, qui l'affiche : il ne reçoit ainsi toujours que des identifiants. Ce code n'est jamais écrit dans le journal.
 
+La mise à jour préalable est une action fixe, sans paramètre : ni nom de paquet ni option ne viennent de l'interface. L'assistant prépare la mise à jour, montre ce qu'elle retire, puis attend sur son entrée l'accord de l'utilisateur, avec le même mot de passe. Un refus, ou la fermeture de l'interface, annule la préparation (décision du mainteneur, 27/12/2026).
+
 `pkexec` vide l'environnement, mais transmet le reste de la session : umask, limites de ressources, signaux ignorés ou bloqués, minuterie, priorité, ordonnancement, processeurs autorisés, score OOM (mesuré le 25/12/2026 sur Fedora 44 et 45). Un script de l'utilisateur pourrait ainsi rendre modifiables par tous les fichiers créés en root, ou interrompre une transaction. L'assistant rétablit donc des valeurs normales avant toute autre action.
 
 ## Considered Options

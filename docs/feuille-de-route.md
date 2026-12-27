@@ -30,24 +30,13 @@ Réussi le 27/12/2026 : résultats dans `documentations/recherche-eac-v2.md`.
 
 ## 3. Mise à jour préalable et relance
 
-Preuves : `documentations/recherche-mises-a-jour.md` et `documentations/recherche-relance-apres-redemarrage.md`.
+Spécifié dans le [ticket nº 89](https://github.com/Chevek/pixodrome/issues/89), avec le pilote NVIDIA en retard sur le noyau. Preuves : `documentations/recherche-mises-a-jour.md` et `documentations/recherche-relance-apres-redemarrage.md`.
 
-**Mise à jour préalable**
+Reste pour la TUI (étape 7), l'ouverture automatique :
 
-- Paquets DNF hors ligne, au redémarrage ; Flatpak en ligne. Ni firmwares ni nouvelle version de Fedora : les firmwares en attente sont signalés, avec renvoi vers l'outil du bureau.
-- L'analyse et les choix restent accessibles. « Appliquer » est bloqué tant que des mises à jour DNF attendent, ou si la vérification ou la mise à jour échoue. Pixodrome explique et propose de réessayer, sans « continuer quand même ».
-- L'exigence se lève quand DNF n'a plus rien à préparer, pas quand `check-upgrade` rend 0 : un paquet qui dépend d'un noyau verrouillé y reste annoncé sans fin.
-- Avertir sans bloquer : échec d'un Flatpak, dépôt tiers en panne (le nommer). Un dépôt de Fedora en panne bloque.
-- Si Discover a déjà programmé sa mise à jour, proposer de redémarrer pour elle, puis vérifier ce qui reste.
-- Retraits montrés et confirmés (ADR 0007).
-
-**Relance**
-
-- Fichier de démarrage dans `~/.config/autostart`, à usage unique, avec les choix dans `~/.local/state/pixodrome/` : ni commande ni code MOK.
-- Annoncée avant le redémarrage par une case, cochée au départ. Oubliée après 30 jours.
+- Fichier de démarrage dans `~/.config/autostart`, à usage unique, annoncé avant le redémarrage par une case, cochée au départ.
 - Elle refait l'analyse, retrouve les choix et propose « Continuer ». Rien ne s'applique sans clic ni mot de passe.
-- Démarrage sur l'entrée EAC : une notification, pas de fenêtre. Console et SSH : une ligne de rappel à la connexion.
-- GNOME et KDE redémarrent par leur propre demande, qui laisse enregistrer les documents ; `systemctl reboot` reste pour la console.
+- Démarrage sur l'entrée EAC : une notification, pas de fenêtre. La ligne de rappel ne reste alors qu'en console et en SSH.
 
 ## 4. Moteur ouvert aux autres bureaux, à la console et à SSH
 
@@ -63,6 +52,9 @@ Preuves : `documentations/recherche-mises-a-jour.md` et `documentations/recherch
 
 - Noyau OGC proposé dès la v1 (ADR 0009) : noyau par défaut et noyau de l'entrée EAC. Le noyau Fedora reste installé, en secours.
 - Jamais coché au départ. Recommandé, avec sa raison, si un matériel qu'il est seul à gérer est détecté : liste dans `documentations/recherche-configuration-par-noyau.md`.
+- Avec une carte NVIDIA, seulement avec le pilote signé par Universal Blue, jamais celui de Terra. Le noyau Fedora avec ce pilote reste le choix d'office ; OGC n'est que recommandé, si le matériel en a besoin.
+- Proposer les noyaux d'après l'usage ; l'utilisateur en choisit un, qui reçoit le pilote, et Fedora reste en secours. Jeux EAC v2 ou Secure Boot actif : Fedora ou OGC. Sans Secure Boot : Fedora, OGC ou CachyOS. Avec NVIDIA, les modules d'Universal Blue pour Fedora et pour OGC ont les mêmes nom et version de paquet : un seul peut être installé (images `main-45` et `ogc-45` lues le 27/12/2026).
+- Prévenir quand Universal Blue a plus de 7 jours de retard sur le noyau de Fedora.
 - Groupe de choix exclusifs avec les noyaux CachyOS. Avec une carte limitée au pilote 580, seule sa version LTS est proposée.
 - **Réglages du système par noyau.** Chaque noyau vient avec les siens : ceux de CachyOS pour CachyOS, ceux de Bazzite pour OGC, ceux de Fedora pour le noyau Fedora. Ils suivent le noyau démarré, et ceux de Fedora reviennent quand ces noyaux sont retirés. Aujourd'hui, `cachyos-settings` s'applique quel que soit le noyau démarré, et rien ne le défait. Preuves, liste complète des réglages et décisions : `documentations/recherche-configuration-par-noyau.md`.
   - Bazzite fait autorité pour le jeu. *Lockdown* n'est pas ajouté au quotidien avec OGC. En mode « Performances », `tuned` garde la main sur la mémoire, et Pixodrome le signale.

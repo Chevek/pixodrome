@@ -76,6 +76,10 @@ _Avoid_: clé officielle, clé de confiance
 Noyau installé que Secure Boot, s'il est actif, ne laisse pas démarrer, parce qu'aucune clé acceptée ne le signe.
 _Avoid_: noyau bloqué, noyau non signé, noyau incompatible
 
+**Noyau de secours**:
+Noyau Fedora gardé pour démarrer si le noyau habituel ne convient plus. Avec une carte NVIDIA, il n'a pas toujours le module du pilote : l'affichage passe alors par nouveau.
+_Avoid_: noyau de récupération, entrée « rescue »
+
 **Entrée EAC**:
 Entrée de démarrage séparée, avec le noyau Fedora, à choisir pour jouer aux jeux protégés par Easy Anti-Cheat v2.
 _Avoid_: mode jeu, noyau EAC
