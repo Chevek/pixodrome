@@ -1,6 +1,7 @@
 //! Which modifications are retained together: the choices of the user, what they
 //! need, then what comes by itself.
 
+use crate::eac::EAC_ENTRY;
 use crate::secure_boot::{way_back_to_fedora, will_be_signed};
 use crate::states::{Presence, Signer};
 use crate::suitability::{
@@ -612,6 +613,13 @@ impl<'a, 'i> Resolution<'a, 'i> {
         warnings.extend(self.not_ready_for_secure_boot(selection, reminder.as_ref()));
         warnings.extend(reminder);
         warnings.extend(self.unsigned_kernels(selection));
+        let blocked_by = &self.analysis.eac_entry_blocked_by;
+        if !blocked_by.is_empty() && selection.contains(EAC_ENTRY) {
+            warnings.push(Warning::EacEntryBlocked {
+                id: EAC_ENTRY.into(),
+                options: blocked_by.clone(),
+            });
+        }
         if detected(Detection::GpuNvidiaTooOld) {
             warnings.push(Warning::NvidiaTooOld);
         }

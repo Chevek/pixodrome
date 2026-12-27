@@ -6,7 +6,7 @@ mod fake_machine;
 
 use std::io::ErrorKind;
 
-use fake_machine::{FakeMachine, unknown_mok};
+use fake_machine::{EAC_ENTRY_BLOCKED, FakeMachine, unknown_mok};
 use pixodrome_application::SessionExecutor;
 use pixodrome_application::session::{Helper, Restart, Restarter};
 use pixodrome_cli::{Exit, Session, Terminal, run};
@@ -1619,4 +1619,56 @@ fn gives_the_ways_out_of_a_refused_kernel_as_codes() {
         { "code": "turn-secure-boot-off" },
     ]);
     assert_eq!(plan["warnings"][0]["ways"], ways);
+}
+
+/// An AMD computer without an IOMMU in use, and what the hook of the EAC entry has found.
+fn blocked_by(options: &str) -> FakeMachine {
+    FakeMachine::fedora("45", "GNOME")
+        .file(INSTALLED, include_str!("../../../modifications.toml"))
+        .pci(&[("0x1002", "0x744c", "0x030000")])
+        .secure_boot(true, None)
+        .dir("/sys/class/tpm", &["tpm0"])
+        .file("/sys/class/tpm/tpm0/tpm_version_major", "2\n")
+        .dir("/sys/class/iommu", &[])
+        .dir("/sys/firmware/acpi/tables", &["DSDT", "IVRS"])
+        .file(EAC_ENTRY_BLOCKED, options)
+        .other_commands(1)
+}
+
+fn entry_blocked(plan: &Value) -> Option<&Value> {
+    let mut warnings = plan["warnings"].as_array().unwrap().iter();
+    warnings.find(|w| w["code"] == "eac-entry-blocked")
+}
+
+#[test]
+fn names_the_options_that_prevent_the_eac_entry_and_still_retains_it() {
+    let (_, plan) = plan_json(&[], &blocked_by("amd_iommu=off\nlsm=lockdown,yama\n"));
+    assert_eq!(
+        entry_blocked(&plan),
+        Some(&json!({
+            "code": "eac-entry-blocked",
+            "id": "eac-boot-entry",
+            "options": ["amd_iommu=off", "lsm=lockdown,yama"],
+        }))
+    );
+    // What was found may be old: applying it looks again.
+    let retained = plan["retained"].as_array().unwrap();
+    let entry = retained.iter().find(|m| m["id"] == "eac-boot-entry");
+    assert_eq!(entry.unwrap()["to_run"], true);
+}
+
+#[test]
+fn does_not_speak_of_the_eac_entry_without_a_reason() {
+    for machine in [
+        blocked_by(""),
+        // Never something else than the options that prevent it.
+        blocked_by("root=UUID=x iommu=pt quiet\n"),
+        blocked_by("").unreadable(EAC_ENTRY_BLOCKED, ErrorKind::PermissionDenied),
+        blocked_by("").unreadable(EAC_ENTRY_BLOCKED, ErrorKind::NotFound),
+    ] {
+        assert_eq!(entry_blocked(&plan_json(&[], &machine).1), None);
+    }
+    let refused = ["--refuse", "eac-boot-entry"];
+    let (_, plan) = plan_json(&refused, &blocked_by("iommu=off\n"));
+    assert_eq!(entry_blocked(&plan), None);
 }

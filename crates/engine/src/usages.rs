@@ -2,15 +2,13 @@
 //! which one depends on what the user does with this computer. Until the user tells it,
 //! the plan retains nothing for either. See docs/adr/0008.
 
+use crate::eac::EAC_ENTRY;
 use crate::resolution::{NVIDIA_DRIVERS, Resolution, Selection};
 use crate::secure_boot::{
     driver_for_secure_boot, refused_kernels, way_back_to_fedora, will_be_signed,
 };
 use crate::suitability::may_have_its_hardware;
 use crate::{Detection, Modification, State, Usage, Warning};
-
-/// The startup entry for Easy Anti-Cheat v2 in the catalogue.
-const EAC_ENTRY: &str = "eac-boot-entry";
 
 impl<'a> Resolution<'a, '_> {
     /// The personal key, if the firmware is ready for it but the user did not add it: what

@@ -568,6 +568,9 @@ fn warning(warning: &Warning) -> Value {
                 .any(|one| one.reason == NotReadyReason::Incompatible)
                 .then_some(REMOVE_REFUSED_KERNELS),
         }),
+        Warning::EacEntryBlocked { id, options } => {
+            json!({ "code": "eac-entry-blocked", "id": id, "options": options })
+        }
         Warning::NvidiaTooOld => json!({ "code": "nvidia-too-old" }),
         Warning::NvidiaTwoSeries => json!({ "code": "nvidia-two-series" }),
         Warning::NvidiaFreeDriver => json!({ "code": "nvidia-free-driver" }),

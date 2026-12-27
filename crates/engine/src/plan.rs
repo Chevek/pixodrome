@@ -132,6 +132,10 @@ pub enum Warning {
         /// What the user can do next, in the order to show. None is retained by itself.
         ways: Vec<WayOut>,
     },
+    /// The last time that the EAC entry was to be made, these startup options, which only
+    /// the user can remove, prevented it. This modification is retained all the same: they
+    /// may have changed since, and applying it looks again.
+    EacEntryBlocked { id: String, options: Vec<String> },
     /// No driver of the catalogue suits an NVIDIA card of this machine.
     NvidiaTooOld,
     /// The machine has NVIDIA cards of the current series and of the series 580.

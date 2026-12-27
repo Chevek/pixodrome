@@ -254,11 +254,13 @@ fn an_option_that_blocks_the_entry_comes_before_adding_it() {
         output.contains(
             "- No contrary startup option: not met\n   \
              iommu=off prevents the EAC entry. It often works around a hardware fault: Pixodrome \
-             does not remove it. If you no longer need it, run \
-             sudo grubby --update-kernel=ALL --remove-args=iommu\n   \
+             does not remove it. Without it, the entry can be made, but that fault may come back. \
+             If you no longer need it, sudo grubby --update-kernel=ALL --remove-args=iommu \
+             removes it.\n   \
              lsm=lockdown,yama prevents the EAC entry, because it leaves BPF out. Pixodrome does \
-             not remove it. If you no longer need it, run \
-             sudo grubby --update-kernel=ALL --remove-args=lsm\n"
+             not remove it. Without it, the entry can be made, but the security modules that it \
+             turns off may come back. If you no longer need it, \
+             sudo grubby --update-kernel=ALL --remove-args=lsm removes it.\n"
         ),
         "{output}"
     );

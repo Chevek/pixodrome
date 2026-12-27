@@ -43,12 +43,13 @@ Vérifié le 24/12/2026 sur Fedora 45 (noyau 7.3.9-300.fc45, AMD, UEFI, Secure B
 | Clé personnelle | `db-d719b2cb-3d3a-4596-a3bc-dad00e67656f`, même dossier : contient le certificat de cette installation, lu dans `/var/lib/pixodrome/personal-key.pem`, et `/var/lib/sbctl/keys/db/db.key` existe. Voir « Reconnaître la clé personnelle » |
 | Clés MOK | `MokListRT`, `MokListRT1`… dans le même dossier ; la copie de `/sys/firmware/efi/mok-variables` n'est lisible que par root |
 | TPM 2.0 | `/sys/class/tpm/tpm*/tpm_version_major` |
-| IOMMU | `/sys/class/iommu`, sinon la table `DMAR` dans `/sys/firmware/acpi/tables` (son nom suffit) |
+| IOMMU | `/sys/class/iommu`, sinon la table `DMAR` (Intel) ou `IVRS` (AMD) dans `/sys/firmware/acpi/tables` (son nom suffit) |
 | Niveau x86-64 | `flags` de `/proc/cpuinfo` ; LZCNT y est nommé `abm` et SSE3 `pni` |
 | Btrfs | `/proc/self/mounts` |
 | Marque | `board_vendor`, `sys_vendor`, `chassis_type` et `product_version` dans `/sys/class/dmi/id`. Le numéro de série n'est jamais lu |
 
 - Le noyau Fedora 45 laisse l'IOMMU d'Intel inactive (`CONFIG_INTEL_IOMMU_DEFAULT_ON` absent). L'entrée EAC l'active avec `intel_iommu=on` : la détection répond donc oui dès que le firmware l'annonce.
+- Sur AMD, `/sys/class/iommu` est vide si une option coupe l'IOMMU. La table `IVRS` évite alors d'écarter l'entrée EAC sans nommer l'option : c'est son crochet qui l'explique. D'après le code ; non essayé sur un vrai démarrage avec `amd_iommu=off`.
 - Shim découpe une liste de clés trop longue en plusieurs variables : toutes sont lues.
 - Une empreinte de programme enrôlée (sans certificat) compte comme une clé inconnue, par prudence.
 
@@ -62,7 +63,7 @@ Vérifié le 24/12/2026 sur Fedora 45 (noyau 7.3.9-300.fc45, AMD, UEFI, Secure B
 | Arguments et options contraires | `/proc/cmdline` |
 | Lockdown et LSM en vigueur | `/sys/kernel/security/lockdown` (le niveau entre crochets) et `lsm` |
 | Kexec | `/proc/sys/kernel/kexec_load_disabled` |
-| IOMMU en service | une unité dans `/sys/class/iommu` ; la table `DMAR` ne suffit pas |
+| IOMMU en service | une unité dans `/sys/class/iommu` ; les tables `DMAR` et `IVRS` ne suffisent pas |
 | Entrée EAC installée | le témoin `/var/lib/pixodrome/eac-boot-entry` |
 
 Lancé le 27/12/2026 sur un PC AMD, Fedora 45 : tout se lit sans root. Non essayé : un démarrage avec le noyau de Fedora 44, l'entrée EAC elle-même, et un PC Intel.
@@ -375,7 +376,13 @@ Essayé le 24/12/2026 en conteneur, sur Fedora 44 et 45, avec de faux `mokutil` 
 
 L'entrée copie les options de démarrage habituelles, puis ajoute celles d'EAC à la fin, une seule fois chacune. Elle laisse de côté celles qui les contredisent : `iommu=pt`, `iommu.passthrough=1` et `lockdown=confidentiality`. Seul le texte exact compte : `iommu=pt2` reste. Le noyau lit `iommu=` comme une liste : `iommu=soft,pt` devient `iommu=soft`. Les entrées habituelles ne changent pas.
 
+Quatre options empêchent l'entrée : `iommu=off`, `amd_iommu=off` et `intel_iommu=off`, seules ou dans une liste (`iommu=soft,off`), et une dernière liste `lsm=` sans `bpf`. Quelqu'un les a mises exprès, souvent pour contourner un défaut du matériel : le crochet ne les retire jamais. Il ne crée pas l'entrée, retire celle qui existe avec son témoin, et nomme l'option. Lancé par Pixodrome (`refresh`), il rend 1, et la modification est en échec dans le bilan ; lancé par `kernel-install`, il rend 0, pour qu'une mise à jour de noyau n'échoue jamais pour cela. Le contrôle EAC a les mêmes règles.
+
 Vérifié le 27/12/2026 dans des conteneurs Fedora 44 et 45 (`tests/containers/leftovers.sh`, cas `eac_options`), avec de vrais noyaux Fedora (6.19.10-300.fc44, 7.3.11-200.fc44, 7.2.11-300.fc45, 7.3.11-300.fc45) et leur mise à jour par DNF : le contenu des entrées, et une entrée d'un ancien crochet refaite. Aucun démarrage n'a été essayé.
+
+Vérifié le même jour, dans le même cas et avec les mêmes noyaux : `amd_iommu=off` ajouté par le vrai `grubby`, retrait puis installation d'un noyau par DNF, qui réussissent, entrée retirée et raison écrite, échec des commandes de la modification avec l'option nommée, puis option retirée par la commande conseillée, entrée refaite et raison effacée. Les autres options ne sont essayées que dans une fausse racine (`tests/eac-entry.sh`).
+
+Limite : une option bloquante ajoutée après l'entrée ne la retire qu'au prochain ajout ou retrait de noyau. D'ici là, la modification reste « déjà faite », et seul le contrôle EAC nomme l'option.
 
 Ne pas utiliser `grubby --remove-kernel` pour cette entrée : il retire toutes les entrées du même noyau.
 
@@ -443,12 +450,13 @@ Non essayé : un vrai PC, une vraie carte NVIDIA, et le démarrage réel d'un no
 
 ## Vérifier sans root la signature et l'entrée EAC
 
-Le certificat de `sbctl` et le dossier des entrées de démarrage sont réservés à root. Les crochets `kernel-install` laissent donc dans `/var/lib/pixodrome/` deux fichiers lisibles par tous, que lit le plan :
+Le certificat de `sbctl` et le dossier des entrées de démarrage sont réservés à root. Les crochets `kernel-install` laissent donc dans `/var/lib/pixodrome/` trois fichiers lisibles par tous, que lit le plan :
 
 | Fichier | Écrit par | Sens |
 |---|---|---|
 | `personal-key.pem` | Les commandes de la clé personnelle, avant l'enrôlement, et `96-pixodrome-sign.install` | Copie du certificat, jamais de la clé privée. `sbverify` contrôle avec elle **chaque** noyau CachyOS de `/boot` : un seul non signé, ou signé par une autre clé, et la signature est à faire |
-| `eac-boot-entry` | `97-pixodrome-eac.install` | Vide. Présent tant que l'entrée existe, retiré avec elle faute de noyau utilisable |
+| `eac-boot-entry` | `97-pixodrome-eac.install` | Vide. Présent tant que l'entrée existe, retiré avec elle faute de noyau utilisable, ou si une option l'empêche |
+| `eac-boot-entry-blocked` | `97-pixodrome-eac.install` | Les options de démarrage qui empêchent l'entrée, une par ligne. Retiré dès que l'entrée est faite, ou s'il n'y a plus de noyau utilisable. Le plan avertit, mais retient la modification : le constat peut dater |
 
 - Une machine préparée avant ces fichiers voit les deux modifications « à faire » une fois ; les appliquer de nouveau suffit.
 - L'entrée EAC est aussi « à faire » si le crochet installé diffère de celui du paquet : il vient d'une autre version de Pixodrome. L'appliquer de nouveau remplace le crochet et refait l'entrée.
