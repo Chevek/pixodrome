@@ -172,11 +172,20 @@ L'interface :
 
 ## Après le bilan
 
-`applied` ne dit pas si l'effet est immédiat : c'est `takes_effect`, dans le plan. `pixodrome_application::NextSteps` croise le plan et le bilan, et dit ce qui attend un redémarrage ou une nouvelle session, ce qui reste à faire dans le firmware, et quels redémarrages proposer. La liste est vide si un redémarrage pourrait laisser la machine sans affichage ou incapable de démarrer : pilote non compilé (`driver_build`), ou modification marquée `needed_to_start` dans le catalogue (pilote, noyau, clé de signature) qui n'a pas abouti. L'échec d'une autre, un réglage de la mémoire par exemple, n'empêche rien. Toujours demander avant de redémarrer (`session::Restarter`).
+`applied` ne dit pas si l'effet est immédiat : c'est `takes_effect`, dans le plan. `pixodrome_application::NextSteps` croise le plan et le bilan, et dit ce qui attend un redémarrage ou une nouvelle session, ce qui reste à faire dans le firmware, et quels redémarrages proposer. La liste est vide si un redémarrage pourrait laisser la machine sans affichage ou incapable de démarrer : pilote non compilé (`driver_build`), ou modification marquée `needed_to_start` dans le catalogue (pilote, noyau, clé de signature) qui n'a pas abouti. L'échec d'une autre, un réglage de la mémoire par exemple, n'empêche rien. Toujours demander avant de redémarrer, puis appeler `session::restart` : voir « Demander le redémarrage ».
 
 Si l'application a installé un noyau que rien ne signe, `unsigned_kernels` reprend l'avertissement `unsigned-kernels` du plan, avec les seuls noyaux installés : le bilan doit le répéter.
 
 Pour Secure Boot, `firmware` reprend l'avertissement du plan (`plan-json.md`). Quand la clé personnelle vient d'être enrôlée, seul le redémarrage normal est proposé. De même quand le retrait de la clé d'`akmods` attend l'écran MOK en Setup Mode : `firmware` vaut alors `eac-entry-later`, et `not_ready` attend l'analyse suivante. Avec Secure Boot actif, le même avertissement est dans `eac_entry_later` : dire de relancer Pixodrome après le redémarrage, sans rien changer au reste. `not_ready` y compte toujours, car le prochain démarrage refuserait déjà ce qu'il nomme. `not_ready` reprend l'avertissement `not-ready-for-secure-boot` : tant qu'il est là, le redémarrage dans les réglages du firmware n'est pas proposé, ni le redémarrage normal si `at_next_start` vaut `true`. Dire quoi faire pour chaque élément. Pour `unfinished`, dire d'appliquer de nouveau sans refuser la modification : la refuser ne lève pas la prudence.
+
+### Demander le redémarrage
+
+`session::restart(restarter, bureau, redémarrage)` est la seule façon de redémarrer, vers le firmware comprise. Elle s'adresse à GNOME ou à KDE, qui laissent enregistrer les documents, et à `systemctl reboot` seulement si le bureau ne peut pas recevoir la demande. Un refus du bureau n'est jamais contourné.
+
+- Elle ne rend la main qu'une fois le résultat connu, parfois après plusieurs minutes : l'appeler hors du fil de l'interface. Le bureau peut fermer l'interface avant.
+- `NotRestarted::Cancelled` : annulé dans le bureau, ou empêché par une application. Ce n'est pas un échec : le dire comme tel. `NotRestarted::Failed` donne la raison, non traduite.
+- Prévenir avant l'appel : sans réponse, GNOME redémarre après 60 secondes et KDE après 2 minutes, même avec un document non enregistré.
+- `pixodrome-cli` passe par `restart::restart` (`crates/cli/src/restart.rs`), avec ses textes.
 
 ### Redémarrage refusé
 
