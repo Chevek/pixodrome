@@ -19,17 +19,12 @@ La v1 demande GNOME et KDE. Elle peut sortir sans la TUI si celle-ci prend du re
 
 ## 1. Corrections EAC v2
 
-Preuves : `documentations/recherche-eac-v2.md`.
-
-- `96-pixodrome-sign.install` ne signe plus les noyaux `cachyos-eac` : EAC refuse une signature ajoutée. Petit ticket séparé, avec son test.
-- L'entrée EAC retire de sa copie les options contraires (`iommu=pt`, `iommu.passthrough=1`, `lockdown=confidentiality`). Si l'IOMMU est coupée (`iommu=off`, `amd_iommu=off`, `intel_iommu=off`), ou si `lsm=` omet `bpf`, elle n'est pas créée et Pixodrome dit pourquoi.
-- `intel_iommu=on` reste sur AMD. `module.sig_enforce=1` reste jusqu'à l'essai.
-- En Setup Mode, demander l'usage avant le plan (ADR 0008). L'usage décide aussi du pilote NVIDIA : jeux protégés, « Protected Games » ; CachyOS, « Performance ». Sans réponse, aucun des deux, et un pilote déjà appliqué ne change pas (ADR 0006).
-- Contrôle EAC : une page, et une commande de `pixodrome-cli`, disent sans root si le démarrage en cours réunit les conditions connues, une ligne par condition, avec la correction. Jamais « compatible ».
+Spécifié dans le [ticket nº 74](https://github.com/Chevek/pixodrome/issues/74).
 
 ## 2. Essai EAC v2 sur la machine AMD
 
 - Protocole dans `documentations/recherche-eac-v2.md`, après un passage en machine virtuelle. Avec `pixodrome-cli`, sans attendre les interfaces.
+- Décider ensuite de `module.sig_enforce=1` : le retirer de l'entrée EAC si le jeu fonctionne sans lui.
 - Le mainteneur lance lui-même ce qui modifie le système, après une sauvegarde, phrase de passe LUKS vérifiée.
 - Vérifier d'abord qu'aucune carte n'a un firmware signé par « Microsoft Option ROM UEFI CA 2023 » : EAC a refusé un PC pour cela.
 

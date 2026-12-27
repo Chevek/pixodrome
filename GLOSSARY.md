@@ -76,6 +76,10 @@ _Avoid_: noyau bloqué, noyau non signé, noyau incompatible
 Entrée de démarrage séparée, avec le noyau Fedora, à choisir pour jouer aux jeux protégés par Easy Anti-Cheat v2.
 _Avoid_: mode jeu, noyau EAC
 
+**Contrôle EAC**:
+Constat, sans rien changer, de ce que le démarrage en cours réunit ou non parmi les conditions connues d'Easy Anti-Cheat v2. Il ne promet jamais qu'un jeu fonctionnera.
+_Avoid_: vérification, test de compatibilité
+
 **Étape guidée**:
 Partie d'une modification que seul l'utilisateur peut accomplir, comme l'enrôlement de la clé Secure Boot.
 _Avoid_: étape manuelle
