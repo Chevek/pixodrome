@@ -46,6 +46,12 @@ impl<'a> Selection<'a> {
         rest
     }
 
+    pub(crate) fn keeping(&self, is_kept: impl Fn(&Modification) -> bool) -> Self {
+        let mut rest = self.clone();
+        rest.0.retain(|selected| is_kept(selected.modification));
+        rest
+    }
+
     /// With this modification, that nobody asked for, and without what it undoes.
     pub(crate) fn with(mut self, modification: &'a Modification) -> Self {
         let undone = &modification.undoes;

@@ -123,7 +123,7 @@ Le module installé est identique, octet par octet, à celui compilé avant. Il 
 
 Non essayé : un nouveau pilote en même temps (il faut alors compiler pour chaque noyau gardé, car la version du module doit être celle du pilote), un échec de compilation, la série 580, CachyOS, Fedora 44, et un vrai redémarrage.
 
-**Si le module manque**, Terra ne prévoit aucun secours [code] : `nvidia-boot-update` bloque nouveau et nova-core dans toutes les entrées, `modprobe.d` aussi, et aucun service ne les réactive. Il retire par contre `nomodeset` et ce qui désactive `simpledrm` : un affichage de base, sans accélération, est probable [déduit]. RPM Fusion a un secours : `nvidia-fallback.service` charge nouveau après `akmods` et avant l'écran de connexion, si `/sys/module/nvidia` manque (lu dans `xorg-x11-drv-nvidia` 620.85.02-1, Fedora 45).
+**Si le module manque**, Terra ne prévoit aucun secours [code] : `nvidia-boot-update` bloque nouveau et nova-core dans toutes les entrées, `modprobe.d` aussi, et aucun service ne les réactive. Il retire par contre `nomodeset` et ce qui désactive `simpledrm` : un affichage de base, sans accélération, est probable [déduit]. RPM Fusion a un secours : `nvidia-fallback.service` charge nouveau après `akmods` et avant l'écran de connexion, si `/sys/module/nvidia` manque (lu dans `xorg-x11-drv-nvidia` 620.85.02-1, Fedora 45). Pixodrome apporte depuis le sien pour Terra et Universal Blue : `secure-boot-eac.md`, « Module NVIDIA absent au démarrage ».
 
 ## B. Que voient GNOME Software et Discover ?
 

@@ -14,7 +14,7 @@ use crate::suitability::is_relevant;
 use crate::{Analysis, Catalogue, CommandOutput, Leftover, Machine, Modification};
 
 /// Enough for a check that asks a registry over a slow network.
-const LIMIT: Duration = Duration::from_secs(15);
+pub(crate) const LIMIT: Duration = Duration::from_secs(15);
 
 /// How many checks run at the same time.
 const WORKERS: usize = 8;
@@ -311,7 +311,7 @@ fn run(machine: &dyn Machine, check: &Check) -> State {
     interpret(machine.run(script, LIMIT), check.reports_updates)
 }
 
-fn interpret(result: io::Result<CommandOutput>, reports_updates: bool) -> State {
+pub(crate) fn interpret(result: io::Result<CommandOutput>, reports_updates: bool) -> State {
     let undetermined = |reason| State::Undetermined { reason };
     let output = match result {
         Ok(output) => output,

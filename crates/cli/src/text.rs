@@ -4,6 +4,7 @@ use std::io::{self, Write};
 
 use crate::Failure;
 use crate::commands::{Display, Steps};
+use crate::driver_module;
 use crate::eac::blocking_option;
 use crate::secure_boot::write_secure_boot;
 use crate::style::{Style, Styles};
@@ -601,6 +602,11 @@ pub const SETUP_MODE_RISK: &str = "this computer is made by Dell, whose brands i
 pub fn warning(warning: &Warning) -> String {
     const NO_UNDO: &str = "Pixodrome cannot undo a modification yet: it stays on the system";
     match warning {
+        Warning::DriverModuleMissing {
+            kernels,
+            repair,
+            drivers,
+        } => driver_module::explanation(kernels.as_deref(), repair.as_deref(), drivers),
         Warning::RestartExpected(expected) => {
             let mut text = format!(
                 "a restart is still expected, for: {}",
@@ -852,6 +858,9 @@ fn excluded_reason(reason: &ExcludedReason) -> String {
              only comes if you add it",
             undone.join(", ")
         ),
+        ExcludedReason::DriverModuleMissing => {
+            "the NVIDIA driver must work first, see the first warning above".into()
+        }
         ExcludedReason::Refused => "you refused it".into(),
         ExcludedReason::OtherChoice { retained } => {
             format!("only one of its group is possible, and this plan takes {retained}")
@@ -912,6 +921,9 @@ fn left_in_place_reason(reason: &LeftInPlaceReason) -> String {
         ),
         LeftInPlaceReason::Undetermined(reason) => {
             format!("undetermined, {}", undetermined_reason(reason))
+        }
+        LeftInPlaceReason::DriverModuleMissing => {
+            "the NVIDIA driver must work first, see the first warning above".into()
         }
         LeftInPlaceReason::Refused => "you refused its own commands".into(),
         LeftInPlaceReason::RuledOut { detections } => format!(

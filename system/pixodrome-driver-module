@@ -6,6 +6,11 @@
 #                                                default the one in use, needs the module
 #                                                and does not have it. Succeeds without an
 #                                                NVIDIA card or without its driver
+#   pixodrome-driver-module kernels              without root: the installed kernels that have
+#                                                it, the newest first
+#   pixodrome-driver-module expected             without root: whether this computer has an
+#                                                NVIDIA card and its driver. 10: no driver,
+#                                                11: no card, another code: unknown
 #   pixodrome-driver-module build KERNEL         as root: builds it now if it is missing.
 #                                                Fails if it is still missing afterwards
 #   pixodrome-driver-module at-startup KERNEL    as root: if it is missing, has akmods build
@@ -15,6 +20,7 @@
 #
 # A copy is next to the kernel-install plugins that use it, in /etc/kernel/install.d, where
 # they go on working without Pixodrome. kernel-install only runs the files in .install.
+# pixodrome-nouveau has its own, for the same reason.
 set -euo pipefail
 
 root="${PIXODROME_ROOT:-}"
@@ -48,13 +54,33 @@ has_module() {
         [[ "$(modinfo -k "$1" -F signer nvidia 2> /dev/null)" == "ublue kernel" ]]
         return
     fi
-    versions="$(driver_versions)"
+    # Without an answer, nothing says that the module is missing.
+    versions="$(driver_versions)" || exit 126
     [[ -n $versions ]] || return 0
     version="$(modinfo -k "$1" -F version nvidia 2> /dev/null)" || return 1
     [[ -n $version ]] && grep -qFx -- "$version" <<< "$versions"
 }
 
 die() { echo "pixodrome-driver-module: $*" >&2; exit 1; }
+
+# The rescue entry of Fedora is another name for a kernel.
+kernels() {
+    local file version
+    for file in "$root"/boot/vmlinuz-*; do
+        version="${file##*/vmlinuz-}"
+        [[ $version != "*" && $version != 0-rescue-* ]] || continue
+        if has_module "$version"; then echo "$version"; fi
+    done | sort -rV
+}
+
+expected() {
+    local versions
+    # rpm -qa succeeds without its database, and names nothing.
+    rpm -q rpm > /dev/null || exit 1
+    versions="$(driver_versions)" || exit 1
+    [[ -n $versions ]] || exit 10
+    may_have_card || exit 11
+}
 
 build() {
     # The installation of the driver starts one in the background. Only that of root: anyone
@@ -84,7 +110,9 @@ at_startup() {
 
 case "${1:-}" in
     check) has_module "${2:-$(uname -r)}" ;;
+    kernels) kernels ;;
+    expected) expected ;;
     build) build "${2:?a kernel}" ;;
     at-startup) at_startup "${2:?a kernel}" ;;
-    *) die "usage: check [KERNEL], build KERNEL, at-startup KERNEL" ;;
+    *) die "usage: check [KERNEL], kernels, expected, build KERNEL, at-startup KERNEL" ;;
 esac
