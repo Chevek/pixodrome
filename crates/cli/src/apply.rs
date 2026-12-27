@@ -326,9 +326,31 @@ fn write_transaction(
 /// state of a progress bar, without the characters that command the terminal.
 fn printable(line: &str) -> String {
     let last = line.rsplit('\r').next().unwrap_or(line);
-    last.chars()
-        .filter(|c| *c == '\t' || !c.is_control())
-        .collect()
+    let mut parts = last.split('\x1b');
+    let mut text = parts.next().unwrap_or_default().to_owned();
+    text.extend(parts.map(|part| &part[sequence_length(part)..]));
+    text.retain(|c| c == '\t' || !c.is_control());
+    text
+}
+
+/// The length of the rest of an escape sequence, such as the `[1;34m` of a color:
+/// without its first character, the terminal would show it. Zero if it does not end
+/// there, to hide no text.
+fn sequence_length(after_escape: &str) -> usize {
+    let parameters = |from: usize, last: char| {
+        let rest = &after_escape[from..];
+        let end = rest.find(|c| !(' '..=last).contains(&c))?;
+        let ends = matches!(rest[end..].chars().next(), Some('0'..='~'));
+        ends.then_some(from + end + 1)
+    };
+    match after_escape.chars().next() {
+        Some('[') => parameters(1, '?'),
+        // The title of the window, or a link.
+        Some(']') => after_escape.find('\x07').map(|end| end + 1),
+        Some(' '..='/') => parameters(0, '/'),
+        _ => None,
+    }
+    .unwrap_or(0)
 }
 
 fn write_report(

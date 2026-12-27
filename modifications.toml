@@ -325,7 +325,8 @@ mok_request = '''
 commands = '''
 read -r code || true # given by Pixodrome, which shows it to you: the MOK screen asks for it
 dnf install -y kmodtool akmods mokutil openssl
-test -f /etc/pki/akmods/certs/public_key.der || kmodgenca -a
+# openssl writes a dot or a plus for each number that it tries: not shown.
+test -f /etc/pki/akmods/certs/public_key.der || (set -o pipefail; kmodgenca -a 2>&1 | sed -E '/^[-.+*]+$/d')
 printf '%s\n' "$code" | /usr/libexec/pixodrome/pixodrome-mok --enroll /etc/pki/akmods/certs/public_key.der
 '''
 
