@@ -28,8 +28,8 @@ image=registry.fedoraproject.org/fedora
 all_versions=(44 45)
 all_cases=(no_answer lact mesa_freeworld kernel_headers intel_drivers codecs_new codecs_rpmfusion codecs_mesa
     nvidia_rpmfusion nvidia_rpmfusion_580xx
-    signed_rpmfusion signed_rpmfusion_580xx signed_terra signed_terra_580xx
-    signed_update signed_update_580xx cachyos_settings secure_boot_key
+    signed_rpmfusion signed_terra signed_terra_580xx
+    signed_update cachyos_settings secure_boot_key
     boot_states default_kernel refused_kernel driver_kernel flathub)
 
 # ───────────────────────────── The cases ─────────────────────────────
@@ -214,8 +214,9 @@ rpmfusion_driver() {
         timeout 900 bash -c 'until modinfo -F version nvidia; do sleep 5; done'"
 }
 
+# The 580 series is only tried with the driver of Terra: these cases are slow, and the rest
+# is the same.
 case_signed_rpmfusion() { replace_by_signed "0x10de 0x2b85" "" rpmfusion; }
-case_signed_rpmfusion_580xx() { replace_by_signed "0x10de 0x1b81" -580xx rpmfusion; }
 case_signed_terra() { replace_by_signed "0x10de 0x2b85" "" terra; }
 case_signed_terra_580xx() { replace_by_signed "0x10de 0x1b81" -580xx terra; }
 
@@ -331,8 +332,8 @@ replace_by_signed() {
     expect_removed
 }
 
+# For one series only, as this is slow.
 case_signed_update() { update_signed "0x10de 0x2b85" ""; }
-case_signed_update_580xx() { update_signed "0x10de 0x1b81" -580xx; }
 
 # The signed driver changes its version, asks for its key again, then makes way for
 # the one of Terra. The first version is an image of small packages.
@@ -528,7 +529,7 @@ enrol_another_key() {
 
 # What the plan of an ordinary user says about the signature of the kernels and the entry
 # for Easy Anti-Cheat: real CachyOS and Fedora kernels, real signatures and real plugins
-# of kernel-install, but no start. This computer must have a TPM 2.0 and an IOMMU.
+# of kernel-install, but no start.
 # shellcheck disable=SC2016
 case_boot_states() {
     local kernel key=secure-boot-key signing=kernel-cachyos-signing entry=eac-boot-entry
@@ -967,15 +968,19 @@ END
 # A new container whose only graphics card is this one: "VENDOR DEVICE".
 start() {
     # --init: something must reap akmods, or it would seem to run for ever.
-    # Neither the graphics cards nor the firmware of this machine can be seen.
+    # Neither the graphics cards, the firmware, the TPM nor the IOMMU of this machine can be
+    # seen: the results must not depend on it.
     podman run --detach --rm --init --name "$container" --volume "$cache/images:/var/cache/images:z" \
         --volume "$cache/packages-$version:/var/cache/libdnf5:z" \
         --security-opt unmask=/sys/firmware --tmpfs /sys/firmware:rw,notmpcopyup \
+        --tmpfs /sys/class/tpm:rw,notmpcopyup --tmpfs /sys/class/iommu:rw,notmpcopyup \
         --tmpfs /sys/bus/pci/devices:rw,notmpcopyup "$base" sleep infinity > "$work/log"
     podman cp "$cli" "$container:/usr/local/bin/pixodrome-cli"
     podman cp "$here/modifications.toml" "$container:/opt/modifications.toml"
     podman cp "$control" "$container:/usr/libexec/pixodrome/"
     podman cp "$here/packaging/pixodrome.actions" "$container:/etc/dnf/libdnf5-plugins/actions.d/"
+    inside 'mkdir /sys/class/tpm/tpm0 /sys/class/iommu/ivhd0
+        echo 2 > /sys/class/tpm/tpm0/tpm_version_major' || fail "the TPM and the IOMMU cannot be shown"
     show_card "$1"
 }
 
