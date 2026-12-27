@@ -84,9 +84,9 @@ Preuves : `documentations/recherche-mises-a-jour.md` et `documentations/recherch
 **Première liste de logiciels**
 
 - Seulement des logiciels entièrement automatisables, choisis à ce moment-là.
-- Epic Games Store : le lanceur officiel, une AppImage en préversion pour Fedora 43 et plus, téléchargée depuis le site d'Epic. Aucune somme de contrôle publiée. Si les conditions d'Epic interdisent le téléchargement par un programme, étape guidée.
+- Epic Games Store : le lanceur officiel, une AppImage en préversion pour Fedora 43 et plus, en étape guidée (décision du mainteneur, 27/12/2026). Pixodrome ouvre la page officielle, l'utilisateur télécharge et accepte les conditions lui-même, puis Pixodrome peut ajouter l'icône au menu. Epic ne publie aucune somme de contrôle.
   - Conditions d'utilisation pour l'UE, version du 10/09/2026, lues le 27/12/2026 : aucune clause n'interdit nommément ce téléchargement. La licence est personnelle, limitée et sans droit de redistribution : l'AppImage n'entre donc jamais dans notre paquet ni sur nos serveurs. L'utilisateur accepte lui-même les conditions, avec un parent s'il est mineur.
-  - Elles couvrent « les lanceurs », mais renvoient l'Epic Games Store à son propre contrat, illisible sans connexion : **encore à lire**.
+  - Elles couvrent « les lanceurs », mais renvoient l'Epic Games Store à son propre contrat, illisible sans connexion et non lu. L'étape guidée n'en dépend pas.
 
 **Traductions**
 
