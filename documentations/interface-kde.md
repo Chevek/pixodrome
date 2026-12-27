@@ -1,6 +1,18 @@
 # Interface KDE
 
-La synthèse est dans `AGENTS.md`. Ici : quelle page lire, et ce que la pratique nous apprend.
+Les règles communes aux deux bureaux sont dans `AGENTS.md`.
+
+## Règles
+
+KDE HIG (Qt 6 + Kirigami) — https://develop.kde.org/hig/
+
+- Simple par défaut, puissant au besoin ; l'action principale est visible au lancement.
+- Pas d'assistant pour demander des préférences, pas de page « Avancé » : montrer les détails sur une sous-page ou un volet au nom explicite.
+- `Kirigami.FormLayout`, `InlineMessage`, `PlaceholderMessage` ; unités et couleurs de `Kirigami.Units` et `Kirigami.Theme`.
+- Toute erreur dit ce qui s'est passé et propose une action ; aucun échec silencieux.
+- Respecter thème, polices et raccourcis du système (`KStandardShortcut`).
+
+## Pages officielles
 
 | Besoin | Page officielle |
 |---|---|
