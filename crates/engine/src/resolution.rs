@@ -1,6 +1,7 @@
 //! Which modifications are retained together: the choices of the user, what they
 //! need, then what comes by itself.
 
+use crate::eac::EAC_ENTRY;
 use crate::secure_boot::{way_back_to_fedora, will_be_signed};
 use crate::states::{Presence, Signer};
 use crate::suitability::{
@@ -137,7 +138,7 @@ impl<'a, 'i> Resolution<'a, 'i> {
         resolution
     }
 
-    fn lift_of(&self, modification: &Modification) -> Option<&'a Modification> {
+    pub(crate) fn lift_of(&self, modification: &Modification) -> Option<&'a Modification> {
         lift_of(modification, self.catalogue, self.analysis)
     }
 
@@ -204,11 +205,11 @@ impl<'a, 'i> Resolution<'a, 'i> {
     }
 
     /// Whether this key only comes if the user asks for it, or for what needs it: with
-    /// Secure Boot on, enrolling it takes the Setup Mode (docs/adr/0008).
-    fn is_key_on_request(&self, key: &Modification) -> bool {
+    /// Secure Boot on, enrolling it takes the Setup Mode, and in Setup Mode, the factory
+    /// keys may be enough (docs/adr/0008).
+    pub(crate) fn is_key_on_request(&self, key: &Modification) -> bool {
         key.needs_setup_mode
             && self.analysis.state(key) != State::Done
-            && !self.are_detected(&[Detection::SetupMode])
             && !self.are_detected(&[Detection::PersonalKey])
             && !self.choices.added.contains(&key.id)
     }
@@ -367,7 +368,7 @@ impl<'a, 'i> Resolution<'a, 'i> {
             // cannot be retained: no other member is then considered.
             if members.iter().any(|m| self.is_in_place(m)) {
                 members.retain(|m| self.is_in_place(m));
-            } else if self.leftover_in(group).is_some() {
+            } else if self.leftover_in(group).is_some() || self.waits_for_a_usage(group) {
                 continue;
             }
             // The refusals come second: they never bring another member.
@@ -391,6 +392,11 @@ impl<'a, 'i> Resolution<'a, 'i> {
             }
         }
         (selection, given_up)
+    }
+
+    /// Whether the usage that the user has still to choose decides of this group.
+    fn waits_for_a_usage(&self, group: &str) -> bool {
+        group == NVIDIA_DRIVERS && self.key_to_ask_for().is_some()
     }
 
     /// The selection with this modification, that nobody asked for, and what it
@@ -602,10 +608,19 @@ impl<'a, 'i> Resolution<'a, 'i> {
             let key = id();
             warnings.push(Warning::SetupModeNeeded { key, dependents });
         }
+        warnings.extend(self.usage_to_choose(selection));
+        warnings.extend(self.eac_entry_later(selection));
         let reminder = self.secure_boot_reminder(selection);
         warnings.extend(self.not_ready_for_secure_boot(selection, reminder.as_ref()));
         warnings.extend(reminder);
         warnings.extend(self.unsigned_kernels(selection));
+        let blocked_by = &self.analysis.eac_entry_blocked_by;
+        if !blocked_by.is_empty() && selection.contains(EAC_ENTRY) {
+            warnings.push(Warning::EacEntryBlocked {
+                id: EAC_ENTRY.into(),
+                options: blocked_by.clone(),
+            });
+        }
         if detected(Detection::GpuNvidiaTooOld) {
             warnings.push(Warning::NvidiaTooOld);
         }
@@ -636,7 +651,10 @@ impl<'a, 'i> Resolution<'a, 'i> {
             let rivals = selection.rivals(left_out).map(|rival| rival.modification);
             let staying = rivals.filter(|rival| !rival.undoes.contains(id));
             let with: Vec<_> = staying.map(|rival| rival.id.clone()).collect();
-            if !with.is_empty() {
+            if let Some(by) = self.replacement_of(left_out, selection) {
+                let (applied, by) = (id.clone(), by.id.clone());
+                warnings.push(Warning::AppliedReplaced { applied, by });
+            } else if !with.is_empty() {
                 let applied = id.clone();
                 warnings.push(Warning::AppliedIncompatible { applied, with });
             } else if !refused && left_out.choice.is_some() && self.is_in_place(left_out) {
@@ -654,6 +672,17 @@ impl<'a, 'i> Resolution<'a, 'i> {
             }
         }
         warnings
+    }
+
+    /// What this selection replaces this modification with, if that succeeds. If not, no
+    /// restart is proposed: see `needed_to_start`.
+    fn replacement_of(
+        &self,
+        modification: &Modification,
+        selection: &Selection<'a>,
+    ) -> Option<&'a Modification> {
+        let mut selected = selection.modifications();
+        selected.find(|m| m.replaces.contains(&modification.id) && self.analysis.state(m).to_run())
     }
 
     /// What to do about Secure Boot, if it is off and has to be on again.
@@ -741,9 +770,10 @@ impl<'a, 'i> Resolution<'a, 'i> {
             m.when_none.iter().any(refusing) && state(m).is_applied()
         };
         // A kernel that is not the default one prevents nothing.
+        let lacks_fedora = self.fedora_default_to_play(selection);
         let starts_fedora = way_back_to_fedora(self.catalogue).is_some_and(|m| {
             selection.contains(&m.id) || state(m) == State::Done && !selection.has_rival_of(m)
-        });
+        }) || lacks_fedora.is_some();
         let is_kernel = |id: &String| modifications().any(|m| m.unsigned_kernel && m.id == *id);
         let can_wait = |m: &Modification| {
             starts_fedora && (m.unsigned_kernel || m.requires_any.iter().any(is_kernel))
@@ -757,6 +787,7 @@ impl<'a, 'i> Resolution<'a, 'i> {
                 Some(NotReadyReason::Incompatible)
             } else if self.analysis.signer(m) == Some(Signer::Another)
                 && !(selection.contains(&m.id) && state(m).to_run())
+                && self.replacement_of(m, selection).is_none()
             {
                 Some(NotReadyReason::OtherKey)
             } else {
@@ -772,6 +803,12 @@ impl<'a, 'i> Resolution<'a, 'i> {
                 })
             })
             .collect();
+        // For the protected games, it is all that the kernels lack: signing one would bring
+        // the personal key.
+        not_ready.extend(lacks_fedora.map(|m| NotReady {
+            reason: NotReadyReason::ToDo,
+            id: m.id.clone(),
+        }));
         let is_signed = |kernel: &String| {
             will_be_signed(kernel, self.catalogue, |m| {
                 self.is_ensured(&m.id, selection)
@@ -990,6 +1027,17 @@ impl<'a, 'i> Resolution<'a, 'i> {
             true => reason,
             false => self.with_its_key(reason),
         }));
+        let group = modification.choice.as_deref();
+        if suited
+            && same_group.is_empty()
+            && group.is_some_and(|group| self.waits_for_a_usage(group))
+        {
+            if reasons.is_empty() {
+                reasons.push(ExcludedReason::NotSelected);
+            }
+            // The key comes before what the plan retains in the meantime.
+            reasons.sort_by_key(|r| !matches!(r, ExcludedReason::KeyOnRequest { .. }));
+        }
         if reasons.is_empty() && modification.on_demand {
             reasons.push(ExcludedReason::NotRequired);
         }
@@ -1069,11 +1117,14 @@ impl<'a, 'i> Resolution<'a, 'i> {
         else {
             return unmet;
         };
-        match &ids[..] {
-            [id] if self.possible(id).is_some_and(|m| self.is_key_on_request(m))
-                && !self.choices.refused.contains(id) =>
+        let mut possible = ids.iter().filter_map(|id| self.possible(id));
+        match (possible.next(), possible.next()) {
+            (Some(key), None)
+                if self.is_key_on_request(key) && !self.choices.refused.contains(&key.id) =>
             {
-                ExcludedReason::KeyOnRequest { key: id.clone() }
+                ExcludedReason::KeyOnRequest {
+                    key: key.id.clone(),
+                }
             }
             _ => unmet,
         }

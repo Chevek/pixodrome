@@ -48,6 +48,10 @@ _Avoid_: reportée, bloquée, en échec
 État du firmware qui accepte de nouvelles clés Secure Boot, nécessaire pour enrôler la clé personnelle. On l'obtient en effaçant la clé PK, souvent dans un menu « Custom Mode », qui n'est pas cet état. Secure Boot est alors inactif ; enrôler la clé personnelle met fin au Setup Mode.
 _Avoid_: mode configuration, mode installation, Custom Mode
 
+**Usage** (en Setup Mode):
+Ce que l'utilisateur veut faire de l'ordinateur quand le firmware est en Setup Mode sans clé personnelle : jouer aux jeux protégés, ou utiliser CachyOS. Pixodrome le demande, car l'un mène aux clés d'usine et l'autre à la clé personnelle. Sans réponse, le plan ne retient ni l'un ni l'autre. La réponse n'est qu'une liste de modifications à ajouter.
+_Avoid_: profil, mode, scénario
+
 **Présélectionnée**:
 Se dit d'une modification optionnelle retenue sans que l'utilisateur l'ait demandée : cochée au départ, ou première possible de son groupe de choix exclusifs. Elle s'efface devant un choix explicite incompatible.
 _Avoid_: par défaut, recommandée

@@ -4,6 +4,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use toml::{Table, Value};
 
+use crate::suitability::same_group;
 use crate::{Desktop, Detection};
 
 /// The only version of the file format that is understood.
@@ -158,6 +159,9 @@ pub struct Modification {
     pub conflicts: Vec<String>,
     /// Among them, those that its commands undo.
     pub undoes: Vec<String>,
+    /// The members of its group that its commands replace, if they succeed. The others
+    /// make them fail, or it is not known.
+    pub replaces: Vec<String>,
     pub title: String,
     /// What a Windows user knows it as.
     pub windows: String,
@@ -384,7 +388,8 @@ pub enum Rule {
     InvalidPackageName {
         name: String,
     },
-    /// A leftover is only replaced on request by a modification of its group.
+    /// Only another modification of the same group replaces a modification, or a leftover
+    /// on request.
     OutsideGroup {
         field: String,
         id: String,
@@ -498,7 +503,7 @@ impl fmt::Display for Rule {
             ),
             Self::OutsideGroup { field, id } => write!(
                 f,
-                "`{field}` names `{id}`, which is not in the `choice` group of this leftover"
+                "`{field}` names `{id}`, which is not another member of the same `choice` group"
             ),
         }
     }
@@ -607,6 +612,7 @@ fn read_modification(index: usize, table: Table, violations: &mut Vec<Violation>
         needs_setup_mode: fields.optional("needs_setup_mode").unwrap_or_default(),
         conflicts: fields.list("conflicts"),
         undoes: fields.list("undoes"),
+        replaces: fields.list("replaces"),
         before_secure_boot: fields.optional("before_secure_boot").unwrap_or_default(),
         unsigned_kernel: fields.optional("unsigned_kernel").unwrap_or_default(),
         title: fields.required("title").unwrap_or_default(),
@@ -843,6 +849,16 @@ fn check_references(modifications: &[Modification], violations: &mut Vec<Violati
                 refuse(Rule::UnknownReference { field, id });
             } else if !modification.conflicts.contains(id) {
                 refuse(Rule::UndoneWithoutConflict { id: id.clone() });
+            }
+        }
+        for id in &modification.replaces {
+            let (field, id) = ("replaces".into(), id.clone());
+            match modifications.iter().find(|other| other.id == id) {
+                None => refuse(Rule::UnknownReference { field, id }),
+                Some(other) if !same_group(modification, other) => {
+                    refuse(Rule::OutsideGroup { field, id });
+                }
+                Some(_) => {}
             }
         }
         for id in &modification.conflicts {

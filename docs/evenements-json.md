@@ -102,7 +102,7 @@ L'interface :
 1. montre le code dès `mok-code`, avec le conseil de le noter ou de le photographier, en minuscules, sans Maj ni Verr. Maj ;
 2. le montre de nouveau avec le bilan, et les étapes de l'écran MOK ;
 3. fait confirmer qu'il est noté avant de proposer le redémarrage, et ne le propose pas sinon ;
-4. dit quoi faire s'il est perdu : `NextSteps::gives_new_mok_code` dit si relancer la même application, avec les mêmes choix, refait les demandes avec un nouveau code. Sinon, Secure Boot est inactif : « Continue boot » à l'écran MOK, et la clé sera redemandée une fois Secure Boot actif ;
+4. dit quoi faire s'il est perdu : `NextSteps::gives_new_mok_code` dit si relancer la même application, avec les mêmes choix, refait les demandes avec un nouveau code. Avec `eac-entry-later`, nommer les choix de son `add` : la question sur l'usage n'est pas reposée avant le redémarrage. Sinon, Secure Boot est inactif : « Continue boot » à l'écran MOK, et la clé sera redemandée une fois Secure Boot actif ;
 5. sans bilan (application interrompue), montre aussi le code, comme incertain.
 
 ## Après le bilan
@@ -111,7 +111,7 @@ L'interface :
 
 Si l'application a installé un noyau que rien ne signe, `unsigned_kernels` reprend l'avertissement `unsigned-kernels` du plan, avec les seuls noyaux installés : le bilan doit le répéter.
 
-Pour Secure Boot, `firmware` reprend l'avertissement du plan (`plan-json.md`). Quand la clé personnelle vient d'être enrôlée, seul le redémarrage normal est proposé. `not_ready` reprend l'avertissement `not-ready-for-secure-boot` : tant qu'il est là, le redémarrage dans les réglages du firmware n'est pas proposé, ni le redémarrage normal si `at_next_start` vaut `true`. Dire quoi faire pour chaque élément. Pour `unfinished`, dire d'appliquer de nouveau sans refuser la modification : la refuser ne lève pas la prudence.
+Pour Secure Boot, `firmware` reprend l'avertissement du plan (`plan-json.md`). Quand la clé personnelle vient d'être enrôlée, seul le redémarrage normal est proposé. De même quand le retrait de la clé d'`akmods` attend l'écran MOK en Setup Mode : `firmware` vaut alors `eac-entry-later`, et `not_ready` attend l'analyse suivante. Avec Secure Boot actif, le même avertissement est dans `eac_entry_later` : dire de relancer Pixodrome après le redémarrage, sans rien changer au reste. `not_ready` y compte toujours, car le prochain démarrage refuserait déjà ce qu'il nomme. `not_ready` reprend l'avertissement `not-ready-for-secure-boot` : tant qu'il est là, le redémarrage dans les réglages du firmware n'est pas proposé, ni le redémarrage normal si `at_next_start` vaut `true`. Dire quoi faire pour chaque élément. Pour `unfinished`, dire d'appliquer de nouveau sans refuser la modification : la refuser ne lève pas la prudence.
 
 ### Redémarrage refusé
 

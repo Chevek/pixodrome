@@ -1,6 +1,6 @@
 # Essai du moteur sur un vrai PC
 
-Un seul essai sur un vrai PC à ce jour, le 24/12/2026 : Fedora 45 Workstation (noyau 7.3.9-300.fc45), GNOME, carte AMD, sans root.
+Un seul essai sur un vrai PC à ce jour, le 24/12/2026 : un PC AMD, Fedora 45 GNOME, sans root.
 
 ```bash
 cargo run --locked -q -p pixodrome-cli -- plan --catalogue modifications.toml

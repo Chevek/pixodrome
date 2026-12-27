@@ -5,13 +5,21 @@ use std::ops::Range;
 
 use pixodrome_engine::REMOVE_REFUSED_KERNELS;
 
+use crate::eac::{MAKE_ENTRY_AGAIN, REMOVE_OPTIONS};
+
 /// The commands that a text tells to run. Pasted in two parts, they would do something
 /// else: they stay whole, even if the terminal then cuts them, which a copy ignores.
-const WHOLE: [&str; 4] = [
+const WHOLE: [&str; 10] = [
     REMOVE_REFUSED_KERNELS,
     "systemctl reboot --firmware-setup",
     "systemctl status 'akmods@*'",
     "sudo /usr/libexec/pixodrome/pixodrome-driver-key rebuild",
+    "pixodrome-cli apply --add eac-boot-entry",
+    "pixodrome-cli apply --add nvidia-signed",
+    "pixodrome-cli apply --add nvidia-signed-580xx",
+    "mokutil --list-enrolled",
+    "sudo mokutil --enable-validation",
+    MAKE_ENTRY_AGAIN,
 ];
 
 /// An output that fits its lines in these columns. What fits goes out as it is.
@@ -165,7 +173,7 @@ fn lines(text: &[char], first: usize, columns: usize, next_columns: usize) -> Ve
     lines
 }
 
-/// Where the commands of [`WHOLE`] are.
+/// Where the commands of [`WHOLE`] are, and those that end with the options of this computer.
 fn whole(text: &[char]) -> Vec<Range<usize>> {
     let commands = WHOLE.map(|command| command.chars().collect::<Vec<_>>());
     let mut found = Vec::new();
@@ -174,6 +182,17 @@ fn whole(text: &[char]) -> Vec<Range<usize>> {
             if part == command {
                 found.push(at..at + command.len());
             }
+        }
+    }
+    let start: Vec<_> = REMOVE_OPTIONS.chars().collect();
+    for (at, part) in text.windows(start.len()).enumerate() {
+        if part == start {
+            let options = &text[at + start.len()..];
+            let length = match options.split_first() {
+                Some(('\'', quoted)) => quoted.iter().position(|c| *c == '\'').map(|end| end + 2),
+                _ => options.iter().position(|c| *c == ' '),
+            };
+            found.push(at..at + start.len() + length.unwrap_or(options.len()));
         }
     }
     found
@@ -226,7 +245,9 @@ mod tests {
             wrapped(&format!("{path} is it\n"), 10),
             format!("{path}\nis it\n")
         );
-        for command in WHOLE {
+        let options = ["iommu=off", "'iommu=off iommu=off'"];
+        let remove = options.map(|options| format!("{REMOVE_OPTIONS}{options}"));
+        for command in WHOLE.into_iter().chain(remove.iter().map(String::as_str)) {
             let expected = format!("Run\n{command}\nnow.\n");
             assert_eq!(wrapped(&format!("Run {command} now.\n"), 10), expected);
         }

@@ -5,7 +5,7 @@ mod fake_machine;
 
 use std::io::ErrorKind;
 
-use fake_machine::{FakeMachine, unknown_mok};
+use fake_machine::{EAC_ENTRY_BLOCKED, FakeMachine, unknown_mok};
 use pixodrome_application::SessionExecutor;
 use pixodrome_application::session::{Helper, Restart, Restarter};
 use pixodrome_cli::{Exit, Session, Terminal, run};
@@ -1544,8 +1544,8 @@ fn explains_the_steps_of_the_setup_mode() {
     // Nothing invites to these steps before a request.
     let (_, output, _) = command(&["plan"], &machine().secure_boot(true, None));
     assert!(!output.contains("erasing its platform key"), "{output}");
-    let why = "Why not: with Secure Boot on, it needs secure-boot-key, a step in the firmware \
-               settings. It only comes if you add it";
+    let why = "Why not: with Secure Boot, it needs secure-boot-key, which the firmware only accepts \
+               in Setup Mode. It only comes if you add it";
     assert!(output.contains(why), "{output}");
 
     let added = ["plan", "--add", "kernel-cachyos-lto"];
@@ -1561,7 +1561,7 @@ fn explains_the_steps_of_the_setup_mode() {
     for step in [
         "BitLocker",
         "systemctl reboot --firmware-setup",
-        "run Pixodrome again",
+        "with the same options, or choose \"CachyOS\" when it asks what you want to do",
     ] {
         assert!(before.contains(step), "{step}\n{output}");
     }
@@ -1575,9 +1575,10 @@ fn explains_the_steps_of_the_setup_mode() {
         assert!(entry.contains(why), "{entry}");
     }
 
-    let (exit, output, _) = command(&["plan"], &machine().setup_mode(None));
+    let (exit, output, _) = command(&added, &machine().setup_mode(None));
     assert_eq!(exit, Exit::Success);
     assert!(!output.contains(title), "{output}");
+    assert!(!output.contains("depends on what you want"), "{output}");
     let (before, _) = output.split_once("\nWould not be applied").unwrap();
     assert!(before.contains("secure-boot-key, automatic"), "{output}");
     let nothing = "\nInformation: Secure Boot stays off at least until the computer restarts with your \
@@ -1585,6 +1586,101 @@ fn explains_the_steps_of_the_setup_mode() {
     assert!(before.contains(nothing), "{output}");
     assert!(before.contains("run Pixodrome again"), "{output}");
     assert!(!before.contains("--firmware-setup"), "{output}");
+}
+
+#[test]
+fn shows_both_usages_in_setup_mode() {
+    let setup_mode = || modern_machine().setup_mode(None);
+    let (exit, output, _) = command(&["plan"], &setup_mode());
+    assert_eq!(exit, Exit::Success);
+    let start = "\nInformation: the firmware is in Setup Mode, and what comes next depends on what you \
+                 want to do. Until you choose, Pixodrome does not create a key of your own, and brings \
+                 neither the CachyOS kernel nor another NVIDIA driver. What you can do, as you prefer:\n   ";
+    let play = "- play the games that need Easy Anti-Cheat v2, like Fortnite. No key of your own is \
+                created. Once this plan is applied, restore the factory keys in the firmware \
+                settings, then turn Secure Boot on. To choose this: --add eac-boot-entry;\n   ";
+    let cachyos = "- use CachyOS. This plan creates a key of your own, and installs the CachyOS \
+                   kernel, signed with it. Do not restore the factory keys: that would leave the \
+                   Setup Mode. To choose this: --add kernel-cachyos-lto;\n   ";
+    let end = "Pixodrome recommends neither.\n";
+    let expected = format!("{start}{play}{cachyos}{end}");
+    assert!(output.contains(&expected), "{output}");
+    let (before, left_out) = output.split_once("\nWould not be applied").unwrap();
+    assert!(before.contains("eac-boot-entry, optional"), "{output}");
+    assert!(
+        before.contains("first restore the factory keys"),
+        "{output}"
+    );
+    let (_, kernel) = left_out.split_once("kernel-cachyos-lto, optional").unwrap();
+    let why =
+        "Why not: with Secure Boot, it needs secure-boot-key, which the firmware only accepts";
+    assert!(
+        kernel.split_once("\n\n").unwrap().0.contains(why),
+        "{kernel}"
+    );
+    // Once chosen, the usual steps are left alone.
+    let (_, output, _) = command(&["plan", "--add", "eac-boot-entry"], &setup_mode());
+    assert!(!output.contains("depends on what you want"), "{output}");
+    assert!(
+        output.contains("first restore the factory keys"),
+        "{output}"
+    );
+
+    // A usage that is not possible is not proposed.
+    let without_tpm = setup_mode().dir("/sys/class/tpm", &[]);
+    let (_, output, _) = command(&["plan"], &without_tpm);
+    assert!(output.contains(&format!("{start}{cachyos}")), "{output}");
+}
+
+#[test]
+fn says_in_setup_mode_that_no_cachyos_kernel_comes_with_an_nvidia_card() {
+    let machine = modern_machine()
+        .pci(&[("0x10de", "0x2b85", "0x030000")])
+        .setup_mode(None);
+    let (_, output, _) = command(&["plan"], &machine);
+    for text in [
+        "To choose this: --add eac-boot-entry --add nvidia-signed;",
+        "- use CachyOS. With your NVIDIA card, this only brings the driver \"Performance\", signed \
+         with a key of your own, without the CachyOS kernel: with this card, it is not possible \
+         once Secure Boot is on. Games that need Easy Anti-Cheat v2 refuse to start with this \
+         driver. To choose this: --add nvidia-driver;",
+        "this plan has no NVIDIA driver",
+    ] {
+        assert!(output.contains(text), "{text}\n{output}");
+    }
+    assert!(!output.contains("installs the CachyOS kernel"), "{output}");
+    let (before, _) = output.split_once("\nWould not be applied").unwrap();
+    for id in ["secure-boot-key, ", "nvidia-driver, ", "nvidia-signed, "] {
+        assert!(!before.contains(id), "{id}\n{output}");
+    }
+}
+
+#[test]
+fn says_in_setup_mode_that_an_unknown_key_puts_the_protected_games_in_two_passes() {
+    let list = fake_machine::unknown_mok();
+    let nvidia = modern_machine().pci(&[("0x10de", "0x2b85", "0x030000")]);
+    let machine = nvidia.setup_mode(Some(&list));
+    let (_, output, _) = command(&["plan"], &machine);
+    for play in [
+        "- play the games that need Easy Anti-Cheat v2, like Fortnite. No key of your own is \
+         created. It takes two passes, because these games refuse the unknown MOK key of this \
+         computer. ",
+        "turn Secure Boot on. To choose this: --add nvidia-signed;\n",
+    ] {
+        assert!(output.contains(play), "{output}");
+    }
+    assert!(!output.contains("does not come yet"), "{output}");
+
+    let (_, output, _) = command(&["plan", "--add", "nvidia-signed"], &machine);
+    assert!(!output.contains("depends on what you want"), "{output}");
+    let later = "\nInformation: eac-boot-entry, the startup entry for the games that need Easy Anti-Cheat v2, does \
+                 not come yet: ";
+    assert!(output.contains(later), "{output}");
+
+    // Nothing removes this key without an NVIDIA card.
+    let (_, output, _) = command(&["plan"], &modern_machine().setup_mode(Some(&list)));
+    assert!(output.contains("depends on what you want"), "{output}");
+    assert!(!output.contains("- play the games"), "{output}");
 }
 
 /// An AMD card, a recent processor and all that Easy Anti-Cheat v2 needs.
@@ -1725,4 +1821,32 @@ fn a_terminal_gets_the_same_words_on_lines_that_fit() {
     }
     let cut = "\n   - This computer does not check what starts: that removes\n     a protection.\n";
     assert!(output.contains(cut), "{output}");
+}
+
+#[test]
+fn says_which_option_prevents_the_eac_entry_and_what_is_at_stake() {
+    let machine = modern_machine()
+        .secure_boot(true, None)
+        .file(EAC_ENTRY_BLOCKED, "iommu=off\nlsm=yama\n");
+
+    let (exit, output, _) = command(&["plan"], &machine);
+
+    assert_eq!(exit, Exit::Success);
+    assert!(
+        output.contains(
+            "\nWarning: a startup option prevented the EAC entry the last time that Pixodrome \
+             looked. iommu=off prevents the EAC entry. It often works around a hardware fault: \
+             Pixodrome does not remove it. Without it, the entry can be made, but that fault may \
+             come back. If you no longer need it, \
+             sudo grubby --update-kernel=ALL --remove-args=iommu=off removes it from every entry. \
+             lsm=yama prevents the EAC entry, because it leaves BPF out. Pixodrome does not \
+             remove it. Without it, the entry can be made, but the security modules that it turns \
+             off may come back. If you no longer need it, \
+             sudo grubby --update-kernel=ALL --remove-args=lsm=yama removes it from every entry. This may have changed \
+             since: applying eac-boot-entry looks again.\n"
+        ),
+        "{output}"
+    );
+    let (_, commands) = output.split_once("Would be applied").unwrap();
+    assert!(commands.contains("eac-boot-entry"), "{output}");
 }

@@ -6,6 +6,7 @@ use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::PathBuf;
 use std::process::Command;
+use std::thread;
 use std::time::Duration;
 
 use pixodrome_application::background::BUILDING;
@@ -104,12 +105,20 @@ fn gives_the_control_what_may_be_removed_and_reads_what_it_writes() {
         check::VARIABLE
     );
     let removes = ["old-tool".to_owned(), "lib-*".to_owned()];
-    let (code, lines) = execute_with(&root_system(), &script, &removes, None, &mut || ());
-    assert_eq!(code, Some(0));
-    let position = |line: &str| lines.iter().position(|found| found == line).unwrap();
-    assert_eq!(lines[..3], ["700", "old-tool", "lib-*"]);
-    // It is shown before what DNF prints next.
-    assert!(position("[\"old\"]") < position("after"));
+    let record = "[\"old\"]";
+    // A slow listener, as on a busy computer, still has lines to read when the record
+    // is there: it may then come before them.
+    for pause in [0, 50].map(Duration::from_millis) {
+        let (code, lines) = execute_with(&root_system(), &script, &removes, None, &mut || {
+            thread::sleep(pause);
+        });
+        assert_eq!(code, Some(0));
+        let printed: Vec<_> = lines.iter().filter(|line| *line != record).collect();
+        assert_eq!(printed, ["700", "old-tool", "lib-*", "after"]);
+        // It is shown before what DNF prints next.
+        let position = |line: &str| lines.iter().position(|found| found == line).unwrap();
+        assert!(position(record) < position("after"), "{lines:?}");
+    }
 }
 
 #[test]

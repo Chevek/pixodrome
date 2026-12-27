@@ -32,6 +32,10 @@
 # undoes       parmi elles, celles que ses commandes annulent : si l'une est déjà
 #              appliquée, le plan ne dit pas qu'elle reste sur le système
 # choice       groupe dont une seule modification peut être retenue
+# replaces     celles du même choice que ses commandes remplacent, si elles aboutissent :
+#              le plan le dit, et ne compte plus la clé de l'ancienne. Seulement ce que
+#              tests/containers/leftovers.sh a montré. Pour une autre du groupe, le plan
+#              dit qu'elle reste
 # default_when détections qui rendent ce choix prioritaire dans son groupe
 # on_demand    appliquée seulement si une modification retenue la requiert
 # notice       avertissement affiché avant le choix
@@ -385,6 +389,9 @@ printf '%s\n' "$code" | /usr/libexec/pixodrome/pixodrome-mok --enroll /usr/share
 # Le pilote signé a pu garder longtemps un noyau dont le kernel-devel n'est plus
 # publié : pixodrome-driver-kernel le compile alors pour un autre, qui démarre par
 # défaut, mais jamais pour un noyau que Secure Boot refuse.
+# replaces : d'une série à l'autre, un seul remplacement aboutit, de Terra 580 au pilote
+# signé actuel. Les autres échouent et laissent l'ancien (constaté le 27/12/2026 en
+# conteneur, Fedora 44 et 45 : voir documentations/fedora.md).
 # prefers : une fois ce pilote en place, la clé inconnue est sans doute celle
 # d'akmods, qui signe déjà le module. La garder évite le Setup Mode (docs/adr/0006).
 [[modification]]
@@ -392,6 +399,7 @@ id = "nvidia-driver"
 mode = "optional"
 default = true
 choice = "nvidia"
+replaces = ["nvidia-signed"]
 category = "graphics"
 when = ["gpu-nvidia-current"]
 requires = ["terra"]
@@ -430,6 +438,7 @@ id = "nvidia-driver-580xx"
 mode = "optional"
 default = true
 choice = "nvidia"
+replaces = ["nvidia-signed-580xx"]
 category = "graphics"
 when = ["gpu-nvidia-580xx"]
 requires = ["terra"]
@@ -483,6 +492,7 @@ default = false
 before_secure_boot = true
 default_when = ["secure-boot"]
 choice = "nvidia"
+replaces = ["nvidia-driver", "nvidia-driver-580xx"]
 category = "graphics"
 when = ["gpu-nvidia-current", "uefi"]
 when_none = ["unknown-mok"]
@@ -529,6 +539,7 @@ default = false
 before_secure_boot = true
 default_when = ["secure-boot"]
 choice = "nvidia"
+replaces = ["nvidia-driver-580xx"]
 category = "graphics"
 when = ["gpu-nvidia-580xx", "uefi"]
 when_none = ["unknown-mok"]
@@ -1017,9 +1028,10 @@ summary = "Adds a choice to the startup menu that starts the Fedora kernel with 
 takes_effect = "restart"
 source = "https://onlineservices.epicgames.com/news/introducing-easy-anti-cheat-linux-v2"
 # Le dossier des entrées de démarrage est réservé à root : le crochet tient à jour un
-# témoin lisible par tous, présent seulement avec l'entrée.
+# témoin lisible par tous, présent seulement avec l'entrée. Un crochet différent de celui
+# du paquet vient d'une autre version de Pixodrome : l'entrée est à refaire.
 check = '''
-test -x /etc/kernel/install.d/97-pixodrome-eac.install && test -f /var/lib/pixodrome/eac-boot-entry
+test -x /etc/kernel/install.d/97-pixodrome-eac.install && test -f /var/lib/pixodrome/eac-boot-entry && cmp -s /usr/libexec/pixodrome/97-pixodrome-eac.install /etc/kernel/install.d/97-pixodrome-eac.install
 '''
 commands = '''
 install -m 755 /usr/libexec/pixodrome/97-pixodrome-eac.install /etc/kernel/install.d/

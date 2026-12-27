@@ -112,7 +112,7 @@ Notre approche est la plus simple pour AMD : ni clé à enrôler, ni dépôt tie
 ### AMD ou Intel, sans NVIDIA
 
 - Noyau Fedora, aucune clé à enrôler. Le parcours est : entrée EAC, puis Secure Boot dans le firmware avec les **clés d'usine**, puis contrôle.
-- **En Setup Mode**, le plan retient aujourd'hui la clé personnelle et le noyau CachyOS d'office [constaté]. Pour qui veut seulement jouer, restaurer les clés d'usine suffit et évite tout enrôlement : proposer ce choix avant le plan.
+- **En Setup Mode**, le plan retenait la clé personnelle et le noyau CachyOS d'office [constaté]. Pour qui veut seulement jouer, restaurer les clés d'usine suffit et évite tout enrôlement : le plan montre donc les deux usages, sans rien retenir (ADR 0008).
 - La clé personnelle dans db ne devrait pas gêner, puisqu'elle ne sert pas à démarrer Fedora ; CachyOS procède ainsi. **Non essayé** sur Fedora.
 
 ### NVIDIA

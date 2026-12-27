@@ -4,8 +4,9 @@ use crate::resolution::{Awaiting, Resolution, Selection, Takeover, is_preferred,
 use crate::states::Presence;
 use crate::suitability::is_relevant;
 use crate::{
-    ActionKind, Analysis, Answer, Catalogue, Desktop, Detection, Disposition, ExpectedRestart,
-    Leftover, Mode, Modification, OwnAction, SecureBoot, State, UndeterminedReason,
+    ActionKind, Analysis, Answer, Catalogue, ContraryOption, Desktop, Detection, Disposition,
+    ExpectedRestart, Leftover, Mode, Modification, OwnAction, SecureBoot, State,
+    UndeterminedReason,
 };
 
 /// What the user decided, by identifier.
@@ -93,6 +94,25 @@ pub enum Warning {
     /// The same risk, but the user added this key. Always before
     /// [`Warning::SetupModeNeeded`].
     RiskySetupMode { key: String },
+    /// The firmware is in Setup Mode without a personal key, and the user did not say what
+    /// this computer is for. The plan retains neither this key, nor what depends on it,
+    /// nor a new driver for an NVIDIA card. Never empty: a usage that is not possible here
+    /// is left out.
+    UsageToChoose { usages: Vec<Usage> },
+    /// In Setup Mode or with Secure Boot on, the EAC entry `id` cannot come yet, because of
+    /// an unknown MOK key.
+    /// `after`, in this plan or in an earlier application, asks to remove the one of akmods:
+    /// the computer has to restart, the user to confirm it on the MOK screen, then a new
+    /// analysis retains the entry, if no other unknown key is left. `add` makes the same
+    /// requests again, with a new code.
+    EacEntryLater {
+        id: String,
+        after: String,
+        add: Vec<String>,
+        /// The factory keys, then Secure Boot, come after that. If not, Secure Boot is
+        /// already on, and nothing remains to do in the firmware.
+        setup_mode: bool,
+    },
     /// The firmware is in Setup Mode, so Secure Boot is off: to be turned back on
     /// after the application. Without a personal key, which would then be already
     /// done, the firmware first needs its factory keys.
@@ -127,6 +147,13 @@ pub enum Warning {
         /// What the user can do next, in the order to show. None is retained by itself.
         ways: Vec<WayOut>,
     },
+    /// The last time that the EAC entry was to be made, these startup options, which only
+    /// the user can remove, prevented it. This modification is retained all the same: they
+    /// may have changed since, and applying it looks again.
+    EacEntryBlocked {
+        id: String,
+        options: Vec<ContraryOption>,
+    },
     /// No driver of the catalogue suits an NVIDIA card of this machine.
     NvidiaTooOld,
     /// The machine has NVIDIA cards of the current series and of the series 580.
@@ -142,6 +169,9 @@ pub enum Warning {
     /// It is applied and cannot be with these retained modifications. It stays
     /// on the system: nothing can be undone yet.
     AppliedIncompatible { applied: String, with: Vec<String> },
+    /// It is applied, and the commands of this retained modification of its group are to
+    /// run: they replace it, if they succeed.
+    AppliedReplaced { applied: String, by: String },
     /// It is applied, in a group of exclusive choices, but the plan cannot
     /// retain it. It stays on the system, and only the user can replace it.
     AppliedKept { id: String },
@@ -195,6 +225,41 @@ pub enum WayOut {
     },
     /// Back to what the computer was before.
     TurnSecureBootOff,
+}
+
+/// What the user can do with a computer in Setup Mode, in the order to show. `add` names
+/// what to add to the choices: this is the whole answer, which the root helper receives
+/// like any other plan.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "code", rename_all = "kebab-case")]
+pub enum Usage {
+    /// Play the games that need Easy Anti-Cheat v2. Then come the factory keys, and
+    /// Secure Boot: no personal key.
+    ProtectedGames {
+        add: Vec<String>,
+        /// Whether the EAC entry comes with this plan. If not, because of an unknown MOK
+        /// key: the plan asks to remove the one of akmods, see [`Warning::EacEntryLater`].
+        entry: bool,
+        /// Whether the kernel of Fedora also becomes the default one again: the factory keys
+        /// sign no CachyOS kernel, and one is installed.
+        fedora_default: bool,
+    },
+    /// Enrol the personal key, which signs the CachyOS kernel.
+    Cachyos {
+        add: Vec<String>,
+        /// Whether this kernel comes. If not, because of the NVIDIA card, the key signs
+        /// its driver "Performance".
+        kernel: bool,
+    },
+}
+
+impl Usage {
+    /// What to add to the choices.
+    pub fn add(&self) -> &[String] {
+        match self {
+            Self::ProtectedGames { add, .. } | Self::Cachyos { add, .. } => add,
+        }
+    }
 }
 
 /// What is on the machine, or will be once the plan is applied, is needed to start it,
@@ -325,8 +390,9 @@ pub enum ExcludedReason {
     RiskySetupMode {
         key: String,
     },
-    /// It needs this personal key, and Secure Boot is on: enrolling the key takes the
-    /// Setup Mode, which nothing proposes unless the user asks for this modification.
+    /// It needs this personal key, which nothing enrols unless the user asks for this
+    /// modification. Secure Boot is on, and the key takes the Setup Mode, or the firmware
+    /// is in Setup Mode, see [`Warning::UsageToChoose`].
     KeyOnRequest {
         key: String,
     },

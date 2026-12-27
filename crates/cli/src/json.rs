@@ -1,5 +1,5 @@
 //! Puts the plan into JSON, for other programs and for bug reports. The format
-//! is described in `docs/plan-json.md`.
+//! is described in `docs/plan-json.md`. The EAC check has its own, in `docs/eac-json.md`.
 //!
 //! The matches and the patterns name everything on purpose: a new variant or
 //! field of the engine does not compile until its place here is decided.
@@ -9,15 +9,18 @@ use std::io::{self, ErrorKind, Write};
 use crate::Failure;
 
 use pixodrome_engine::{
-    ActionKind, Analysis, Answer, CatalogueError, ChoiceError, Detection, Excluded, ExcludedReason,
-    ExpectedRestart, LeftInPlaceReason, Leftover, LeftoverOutcome, Modification, NotReadyReason,
+    ActionKind, Analysis, Answer, CatalogueError, ChoiceError, ContraryOption, Detection, EacCheck,
+    EacCondition, EacState, EacSubject, Excluded, ExcludedReason, ExpectedRestart, FaultyModule,
+    LeftInPlaceReason, Leftover, LeftoverOutcome, Modification, ModuleSignature, NotReadyReason,
     Place, Plan, PlannedLeftover, REMOVE_REFUSED_KERNELS, Refusal, Retained, RetainedReason, Rule,
     SUPPORTED_FEDORA, SecureBoot, State, UndeterminedReason, Violation, Warning,
 };
 use serde_json::{Map, Value, json};
 
 /// To increase when a program that reads the JSON would no longer understand it.
-const FORMAT: u32 = 1;
+pub const PLAN_FORMAT: u32 = 1;
+/// The same, for the EAC check.
+pub const EAC_FORMAT: u32 = 1;
 
 /// The desktops that `XDG_CURRENT_DESKTOP` may name in the JSON. Anyone can
 /// write anything in this variable: other names are left out, for privacy.
@@ -61,7 +64,7 @@ pub fn write_plan(output: &mut dyn Write, analysis: &Analysis, plan: &Plan) -> i
         .map(|found| (id(found), answer(analysis.detection(found)).into()))
         .collect();
     let document = json!({
-        "format": FORMAT,
+        "format": PLAN_FORMAT,
         "result": "plan",
         "fedora": analysis.fedora,
         "desktop": analysis.desktop,
@@ -81,7 +84,103 @@ fn secure_boot(part: &SecureBoot) -> Value {
     json!({ "state": state, "on": on, "off": off })
 }
 
-pub fn write_failure(output: &mut dyn Write, failure: &Failure) -> io::Result<()> {
+/// Neither the whole startup line nor what it says of the machine: only the options in
+/// question.
+pub fn write_eac(output: &mut dyn Write, check: &EacCheck) -> io::Result<()> {
+    let overall = match check.overall() {
+        Answer::Yes => "met",
+        Answer::No => "missing",
+        Answer::Undetermined => "undetermined",
+    };
+    let EacCheck {
+        startup,
+        entry_installed,
+        personal_key,
+        conditions,
+    } = check;
+    let document = json!({
+        "format": EAC_FORMAT,
+        "result": "eac",
+        "overall": overall,
+        "startup": startup,
+        "entry_installed": answer(*entry_installed),
+        "personal_key": answer(*personal_key),
+        "conditions": Vec::from_iter(conditions.iter().map(eac_condition)),
+    });
+    write(output, &document)
+}
+
+fn eac_condition(condition: &EacCondition) -> Value {
+    let EacCondition { subject, state } = condition;
+    let mut value = match subject {
+        EacSubject::SecureBoot { state } => json!({ "code": "secure-boot", "secure_boot": state }),
+        EacSubject::MokKeys => json!({ "code": "mok-keys" }),
+        EacSubject::KernelSignature => json!({ "code": "kernel-signature" }),
+        EacSubject::Tpm2 => json!({ "code": "tpm2" }),
+        EacSubject::MeasuredBoot => json!({ "code": "measured-boot" }),
+        EacSubject::Argument {
+            argument,
+            without_effect,
+        } => json!({
+            "code": "argument",
+            "argument": argument,
+            "without_effect": without_effect,
+        }),
+        EacSubject::ContraryOptions { found } => {
+            let options = found.iter().map(|contrary| {
+                let mut option = startup_option(contrary);
+                option["blocks_entry"] = contrary.blocks_entry.into();
+                option
+            });
+            json!({ "code": "contrary-options", "options": Vec::from_iter(options) })
+        }
+        EacSubject::Lockdown => json!({ "code": "lockdown" }),
+        EacSubject::KexecDisabled => json!({ "code": "kexec-disabled" }),
+        EacSubject::Iommu { announced } => {
+            json!({ "code": "iommu", "announced": answer(*announced) })
+        }
+        EacSubject::BpfLsm => json!({ "code": "bpf-lsm" }),
+        EacSubject::ModuleSignatures {
+            faulty,
+            modification,
+        } => {
+            let modules = faulty.iter().map(|module| {
+                let FaultyModule { name, signature } = module;
+                let signature = match signature {
+                    ModuleSignature::None => "none",
+                    ModuleSignature::UnknownKey => "unknown-key",
+                    ModuleSignature::Unreadable => "unreadable",
+                };
+                json!({ "name": name, "signature": signature })
+            });
+            json!({
+                "code": "module-signatures",
+                "modules": Vec::from_iter(modules),
+                "modification": modification,
+            })
+        }
+    };
+    value["state"] = match state {
+        EacState::Met => "met",
+        EacState::Missing => "missing",
+        EacState::Undetermined => "undetermined",
+    }
+    .into();
+    value
+}
+
+fn startup_option(contrary: &ContraryOption) -> Value {
+    let ContraryOption {
+        option,
+        from_tuned,
+        times,
+        blocks_entry: _,
+    } = contrary;
+    json!({ "option": option, "from_tuned": from_tuned, "times": times })
+}
+
+/// `format` is the one of the document that could not be made.
+pub fn write_failure(output: &mut dyn Write, format: u32, failure: &Failure) -> io::Result<()> {
     let (result, errors) = match failure {
         Failure::Machine(refusal) => ("unsupported-machine", vec![self::refusal(refusal)]),
         // Neither the path nor the message: the file may be in a home directory.
@@ -99,7 +198,7 @@ pub fn write_failure(output: &mut dyn Write, failure: &Failure) -> io::Result<()
     };
     write(
         output,
-        &json!({ "format": FORMAT, "result": result, "errors": errors }),
+        &json!({ "format": format, "result": result, "errors": errors }),
     )
 }
 
@@ -303,6 +402,7 @@ fn modification(modification: &Modification, reason: Value, state: Value, to_run
         prefers_when: _,
         needs_setup_mode: _,
         undoes: _,
+        replaces: _,
         unsigned_kernel: _,
         before_secure_boot: _,
         needed_to_start: _,
@@ -456,6 +556,21 @@ fn warning(warning: &Warning) -> Value {
             json!({ "code": "risky-setup-mode-avoided", "key": key, "dependents": dependents })
         }
         Warning::RiskySetupMode { key } => json!({ "code": "risky-setup-mode", "key": key }),
+        Warning::UsageToChoose { usages } => {
+            json!({ "code": "usage-to-choose", "usages": usages })
+        }
+        Warning::EacEntryLater {
+            id,
+            after,
+            add,
+            setup_mode,
+        } => json!({
+            "code": "eac-entry-later",
+            "id": id,
+            "after": after,
+            "add": add,
+            "setup_mode": setup_mode,
+        }),
         Warning::TurnSecureBootBackOn { key } => {
             json!({ "code": "turn-secure-boot-back-on", "key": key })
         }
@@ -491,6 +606,10 @@ fn warning(warning: &Warning) -> Value {
                 .any(|one| one.reason == NotReadyReason::Incompatible)
                 .then_some(REMOVE_REFUSED_KERNELS),
         }),
+        Warning::EacEntryBlocked { id, options } => {
+            let options = Vec::from_iter(options.iter().map(startup_option));
+            json!({ "code": "eac-entry-blocked", "id": id, "options": options })
+        }
         Warning::NvidiaTooOld => json!({ "code": "nvidia-too-old" }),
         Warning::NvidiaTwoSeries => json!({ "code": "nvidia-two-series" }),
         Warning::NvidiaFreeDriver => json!({ "code": "nvidia-free-driver" }),
@@ -499,6 +618,9 @@ fn warning(warning: &Warning) -> Value {
         }
         Warning::AppliedIncompatible { applied, with } => {
             json!({ "code": "applied-incompatible", "applied": applied, "with": with })
+        }
+        Warning::AppliedReplaced { applied, by } => {
+            json!({ "code": "applied-replaced", "applied": applied, "by": by })
         }
         Warning::AppliedKept { id } => json!({ "code": "applied-kept", "id": id }),
         Warning::LeftoverIncompatible { leftover, with } => {

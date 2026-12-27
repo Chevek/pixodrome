@@ -91,19 +91,7 @@ impl SecureBoot {
     ) -> Option<Self> {
         use SecureBootEffect::*;
         let is = |detection| analysis.detection(detection) == Answer::Yes;
-        if !is(Detection::Uefi) {
-            return None;
-        }
-        let state = match (
-            analysis.detection(Detection::SetupMode),
-            analysis.detection(Detection::SecureBoot),
-        ) {
-            (Answer::Yes, _) => SecureBootState::SetupMode,
-            (_, Answer::Yes) => SecureBootState::On,
-            (Answer::No, Answer::No) if analysis.lacks_secure_boot => SecureBootState::Unsupported,
-            (Answer::No, Answer::No) => SecureBootState::Off,
-            _ => SecureBootState::Undetermined,
-        };
+        let state = state_of_secure_boot(analysis)?;
         let mut missing = vec![Detection::Tpm2, Detection::Iommu];
         missing.retain(|detection| analysis.detection(*detection) == Answer::No);
         let mut on = vec![
@@ -116,10 +104,17 @@ impl SecureBoot {
         ];
         let mut off = vec![StartupNotChecked, EacV2Impossible];
 
-        let (if_on, if_off) = (
-            analysis.if_secure_boot_was(true),
-            analysis.if_secure_boot_was(false),
-        );
+        let if_off = analysis.if_secure_boot_was(false);
+        // Without a personal key in the plan, the Setup Mode only leads to the factory keys.
+        let lacks_key = Prospect::new(catalogue, &if_off, choices).is_some_and(|now| {
+            let key = now.resolution.key_to_ask_for();
+            key.is_some_and(|key| !now.selection.contains(&key.id))
+        });
+        let if_on = if lacks_key {
+            analysis.with_factory_keys()
+        } else {
+            analysis.if_secure_boot_was(true)
+        };
         if let Some(with) = Prospect::new(catalogue, &if_on, choices) {
             on.extend(with.kernel_if_on());
             on.extend(if state == SecureBootState::Off {
@@ -141,6 +136,25 @@ impl SecureBoot {
         }
         Some(Self { state, on, off })
     }
+}
+
+/// Nothing without UEFI.
+pub(crate) fn state_of_secure_boot(analysis: &Analysis) -> Option<SecureBootState> {
+    if analysis.detection(Detection::Uefi) != Answer::Yes {
+        return None;
+    }
+    Some(
+        match (
+            analysis.detection(Detection::SetupMode),
+            analysis.detection(Detection::SecureBoot),
+        ) {
+            (Answer::Yes, _) => SecureBootState::SetupMode,
+            (_, Answer::Yes) => SecureBootState::On,
+            (Answer::No, Answer::No) if analysis.lacks_secure_boot => SecureBootState::Unsupported,
+            (Answer::No, Answer::No) => SecureBootState::Off,
+            _ => SecureBootState::Undetermined,
+        },
+    )
 }
 
 /// What the plan would come to with Secure Boot on, or off.

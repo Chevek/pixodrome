@@ -20,7 +20,7 @@ print(next(e[sys.argv[3]] for e in entries if e["id"] == sys.argv[2]))
 }
 
 # The check of a modification or of a leftover, which reads the fake root.
-check() { field "$1" check | sed -E "s#/(etc|boot|var/lib)/#$root/\1/#g"; }
+check() { field "$1" check | sed -E "s#/(etc|boot|var/lib|usr/libexec)/#$root/\1/#g"; }
 
 expect() {
     local script result=no
@@ -313,12 +313,16 @@ rm "$actions/cachy-default.actions"
 expect "the Fedora kernel is kept as default" kernel-fedora-default yes
 rm "$keeper"
 
-entry=eac-boot-entry
+entry=eac-boot-entry shipped="$root/usr/libexec/pixodrome/97-pixodrome-eac.install"
+mkdir -p "${shipped%/*}"
+echo new > "$shipped"
 expect "no boot entry for Easy Anti-Cheat" $entry no
-install -m 755 /dev/null "$hooks/97-pixodrome-eac.install"
+install -m 755 "$shipped" "$hooks/97-pixodrome-eac.install"
 expect "its entry was removed, or never had a public witness" $entry no
 touch "$public/eac-boot-entry"
 expect "the boot entry for Easy Anti-Cheat" $entry yes
+echo old > "$hooks/97-pixodrome-eac.install"
+expect "its entry comes from an older Pixodrome" $entry no
 rm "$hooks/97-pixodrome-eac.install"
 expect "nothing keeps this entry up to date" $entry no
 

@@ -22,12 +22,17 @@ pub struct NextSteps<'a> {
     pub unfinished: Vec<&'a str>,
     /// What to say about the settings of the firmware: [`Warning::SetupModeNeeded`],
     /// [`Warning::TurnSecureBootBackOn`], [`Warning::SecureBootStillOff`], or
-    /// [`Warning::CheckSecureBootAfterRestart`], where nothing is to be done yet. To
-    /// turn Secure Boot back on, only once nothing is unfinished and without `not_ready`.
+    /// [`Warning::CheckSecureBootAfterRestart`] and, in Setup Mode,
+    /// [`Warning::EacEntryLater`], where nothing is to be done yet. To turn Secure Boot back on, only once nothing is
+    /// unfinished and without `not_ready`.
     pub firmware: Option<&'a Warning>,
     /// [`Warning::NotReadyForSecureBoot`], if something is not: what Secure Boot would
-    /// refuse, and whether that prevents any restart or only turning it back on.
+    /// refuse, and whether that prevents any restart or only turning it back on. `None` if
+    /// the EAC entry waits for this restart in Setup Mode: the next analysis tells it then.
     pub not_ready: Option<&'a Warning>,
+    /// [`Warning::EacEntryLater`] with Secure Boot on, if it waits for this restart: to say
+    /// that Pixodrome is to run again after it. It changes nothing to the restarts.
+    pub eac_entry_later: Option<&'a Warning>,
     /// The kernels that this application installed without a signature: to say that
     /// Secure Boot would refuse them, as [`Warning::UnsignedKernels`] does.
     pub unsigned_kernels: Option<Warning>,
@@ -79,6 +84,11 @@ impl<'a> NextSteps<'a> {
                 effect.push(id);
             }
         }
+        // The EAC entry comes before the factory keys, and the MOK screen before both.
+        let entry_later = plan.warnings.iter().find(|warning| match warning {
+            Warning::EacEntryLater { after, .. } => after_restart.contains(&after.as_str()),
+            _ => false,
+        });
         let firmware = plan.warnings.iter().find(|warning| {
             matches!(
                 warning,
@@ -88,11 +98,25 @@ impl<'a> NextSteps<'a> {
                     | Warning::SecureBootStillOff { .. }
             )
         });
+        let before_factory_keys = entry_later.filter(|warning| {
+            matches!(
+                warning,
+                Warning::EacEntryLater {
+                    setup_mode: true,
+                    ..
+                }
+            )
+        });
+        let firmware = before_factory_keys.or(firmware);
         let mut warnings = plan.warnings.iter();
         let not_ready = warnings.find(|w| matches!(w, Warning::NotReadyForSecureBoot { .. }));
+        // Judged again after this restart: only then is Secure Boot to be turned on.
+        let not_ready = not_ready.filter(|_| before_factory_keys.is_none());
         let opens_firmware = !matches!(
             firmware,
-            None | Some(Warning::CheckSecureBootAfterRestart { .. })
+            None | Some(
+                Warning::CheckSecureBootAfterRestart { .. } | Warning::EacEntryLater { .. }
+            )
         );
         let refused_at_next_start = matches!(
             not_ready,
@@ -139,6 +163,8 @@ impl<'a> NextSteps<'a> {
                 && excluded.state != Some(State::Done)
                 && expected.is_some_and(|e| e.modifications.contains(&modification.id))
         });
+        // The answer or the options of this other plan are to give again.
+        let asks_again = asks_again || entry_later.is_some();
         let gives_new_mok_code = gives_new_mok_code || (earlier_mok_screen.is_some() && asks_again);
         Self {
             expected,
@@ -147,6 +173,7 @@ impl<'a> NextSteps<'a> {
             unfinished,
             firmware,
             not_ready,
+            eac_entry_later: entry_later.filter(|_| before_factory_keys.is_none()),
             unsigned_kernels,
             restarts,
             earlier_mok_screen,

@@ -29,8 +29,9 @@ all_versions=(44 45)
 all_cases=(no_answer lact mesa_freeworld kernel_headers intel_drivers codecs_new codecs_rpmfusion codecs_mesa
     nvidia_rpmfusion nvidia_rpmfusion_580xx
     signed_rpmfusion signed_terra signed_terra_580xx
-    signed_update cachyos_settings secure_boot_key
-    boot_states default_kernel refused_kernel driver_kernel flathub)
+    signed_update series_580xx_first series_580xx_signed_first series_current_first
+    cachyos_settings secure_boot_key
+    eac_options boot_states default_kernel refused_kernel driver_kernel flathub)
 
 # ───────────────────────────── The cases ─────────────────────────────
 
@@ -240,13 +241,7 @@ replace_by_signed() {
         use_installed_kernel "--setopt=updates.excludepkgs=kernel*"
         choices=(--add "nvidia-driver$series")
         apply_needs "nvidia-driver$series"
-        commands="$(ask commands "nvidia-driver$series")"
-        # The packages for 32 bits may lag behind. They do not matter here.
-        if ! same_version_in_terra "nvidia-driver$series-libs"; then
-            echo "     Without the packages for 32 bits, late in Terra"
-            commands="${commands//" nvidia-driver$series-libs.i686"/}"
-            commands="${commands//"-cuda-libs.{x86_64,i686}"/-cuda-libs}"
-        fi
+        commands="$(terra_commands "$series")"
         install_pixodrome
         prepare "dnf install -y akmods; kmodgenca --auto; $commands"
         # For the current series, the image has packages of the other names.
@@ -261,8 +256,18 @@ replace_by_signed() {
     choices=()
     ! ask state "$signed" > /dev/null 2>&1 || fail "$signed is retained by itself"
     choices=(--add "$signed")
-    [[ $source != rpmfusion ]] || expect_plan "leftover nvidia-rpmfusion" "replaced by $signed"
+    if [[ $source == rpmfusion ]]; then
+        # The way of the Setup Mode, in two passes: this usage adds the driver alone first.
+        choices=()
+        show_firmware 0 1
+        expect_plan "usage protected-games" "$signed"
+        choices=(--add "$signed")
+        expect_plan "leftover nvidia-rpmfusion" "replaced by $signed"
+        expect_plan "retained universal-blue-key eac-boot-entry" universal-blue-key
+    fi
     expect_plan "retained $signed $removal" "$signed $removal"
+    [[ $source != terra ]] || expect_plan "replaced nvidia-driver$series" "$signed"
+    expect_plan "later" "$removal"
 
     # The unknown key is not the one of akmods: the driver is not even downloaded.
     inside "mv /root/enrolled/akmods.der /root/; echo another > /root/enrolled/another.der" || fail "no other key"
@@ -322,6 +327,7 @@ replace_by_signed() {
     inside 'rm /sys/firmware/efi/efivars/MokListRT-*' || fail "the key cannot be forgotten"
     choices=()
     expect_plan "retained $signed eac-boot-entry $removal" "$signed eac-boot-entry"
+    [[ $source != rpmfusion ]] || expect_plan "usage protected-games" "eac-boot-entry $signed"
 
     # An update to the same image: the locks are lifted, then put back.
     packages > "$work/before"
@@ -394,12 +400,8 @@ update_signed() {
         fail "the old kernel cannot be shown"
     choices=(--add "$driver")
     apply_needs "$driver"
-    commands="$(ask commands "$driver")"
-    if ! same_version_in_terra "$driver-libs"; then
-        echo "     Without the packages for 32 bits, late in Terra"
-        commands="${commands//" $driver-libs.i686"/}"
-        commands="${commands//"-cuda-libs.{x86_64,i686}"/-cuda-libs}"
-    fi
+    expect_plan "replaced $signed" "$driver"
+    commands="$(terra_commands "$series")"
     make_package needs-the-leftover 1 1 "Requires: kmod-nvidia"
     prepare "dnf install -y /root/rpms/needs-the-leftover-*.rpm; cp /etc/dnf/versionlock.toml /root/locks"
     if as_pixodrome "$driver" "$commands"; then fail "the commands of $driver succeeded"; fi
@@ -441,6 +443,109 @@ make_old_image() {
         mv /root/rpms/kernel*.rpm kernel-rpms/
         tar -cf "$image/abc" rpms kernel-rpms
         echo "{\"layers\": [{\"digest\": \"sha256:abc\"}]}" > "$image/manifest.json"' "$1" || fail "no old image"
+}
+
+# The computer changes its card for one of the other series. Without Secure Boot: the keys do
+# not depend on the series. Only the signed driver of the current series takes the place of
+# the one of Terra for the series 580. The others fail, and change nothing.
+case_series_580xx_first() {
+    local current="0x10de 0x2b85" old="0x10de 0x1b81"
+    with_terra_driver "$old" -580xx
+    show_card "$current"
+    fail_to_replace nvidia-driver-580xx nvidia-driver
+    take_the_place nvidia-driver-580xx nvidia-signed
+    show_card "$old"
+    fail_to_replace nvidia-signed nvidia-signed-580xx
+    # Nor can the kernel that comes with it be with the signed driver.
+    blocked=1 fail_to_replace nvidia-signed nvidia-driver-580xx kernel-cachyos-gcc
+}
+case_series_580xx_signed_first() {
+    with_terra_driver "0x10de 0x1b81" -580xx
+    take_the_place nvidia-driver-580xx nvidia-signed-580xx
+    show_card "0x10de 0x2b85"
+    blocked=1 fail_to_replace nvidia-signed-580xx nvidia-signed
+    blocked=1 fail_to_replace nvidia-signed-580xx nvidia-driver kernel-cachyos-gcc
+}
+case_series_current_first() {
+    with_terra_driver "0x10de 0x2b85" ""
+    show_card "0x10de 0x1b81"
+    fail_to_replace nvidia-driver nvidia-driver-580xx
+    # The entry that comes with it cannot be with the driver of Terra either.
+    fail_to_replace nvidia-driver nvidia-signed-580xx eac-boot-entry
+}
+
+# A computer with this card and the driver of Terra: the end of the names of its series.
+with_terra_driver() {
+    local commands
+    start "$1"
+    use_installed_kernel "--setopt=updates.excludepkgs=kernel*"
+    choices=(--add "nvidia-driver$2")
+    apply_needs "nvidia-driver$2"
+    commands="$(terra_commands "$2")"
+    install_pixodrome
+    prepare "dnf install -y akmods; kmodgenca --auto; $commands"
+    inside "timeout 900 bash -c 'while pgrep -x akmods; do sleep 5; done'" || fail "akmods does not end"
+    # The signed driver needs UEFI.
+    show_firmware 0
+}
+
+# The driver that is there, the one whose commands fail without changing anything, and what
+# else in the plan cannot be with the first one. With blocked=1, by the control of the
+# transactions.
+fail_to_replace() {
+    local present="$1" next="$2" commands
+    choices=(--add "$next")
+    expect_plan "replaced $present" ""
+    expect_plan "staying $present" "$next${3:+ $3}"
+    commands="$(driver_commands "$next")" || fail "no plan"
+    apply_needs "$next"
+    packages > "$work/before"
+    if as_pixodrome "$next" "$commands"; then fail "the commands of $next succeeded"; fi
+    ok "the commands of $next fail"
+    expect_removed
+    if [[ $present == nvidia-signed* ]]; then
+        expect_plan "applied $present" yes
+    else
+        expect "$present is still there" "rpm -q akmod-${present/-driver/} $present; modinfo nvidia"
+    fi
+}
+
+driver_commands() {
+    if [[ $1 == nvidia-driver* ]]; then terra_commands "${1#nvidia-driver}"; else ask commands "$1"; fi
+}
+
+# The driver that is there, and the one that replaces it.
+take_the_place() {
+    local present="$1" next="$2" commands package
+    choices=(--add "$next")
+    expect_plan "replaced $present" "$next"
+    expect_plan "staying $present" ""
+    commands="$(driver_commands "$next")" || fail "no plan"
+    apply_needs "$next"
+    as_pixodrome "$next" "$commands" || fail "the commands of $next failed"
+    ok "the commands of $next succeed"
+    expect "dnf check finds no problem" "dnf check"
+    package=akmod-nvidia
+    case $present in
+        nvidia-signed*) [[ $next == nvidia-signed* ]] || expect "$present is gone" "refute rpm -q kmod-nvidia; [[ ! -e /var/lib/pixodrome/nvidia-signed ]]" ;;
+        *-580xx) package+=-580xx ;;&
+        *) expect "$present is gone" "refute rpm -q $package" ;;
+    esac
+    expect_plan "state $next" "done"
+}
+
+# The commands of the driver of Terra for a series, which the plan retains. The packages for
+# 32 bits may lag behind: they do not matter here.
+terra_commands() {
+    local driver="nvidia-driver$1" commands
+    choices=(--add "$driver")
+    commands="$(ask commands "$driver")" || return
+    if ! same_version_in_terra "$driver-libs"; then
+        echo "     Without the packages for 32 bits, late in Terra" >&2
+        commands="${commands//" $driver-libs.i686"/}"
+        commands="${commands//"-cuda-libs.{x86_64,i686}"/-cuda-libs}"
+    fi
+    echo "$commands"
 }
 
 # Whether Terra has this package in the same version for both architectures.
@@ -527,6 +632,101 @@ enrol_another_key() {
             > /sys/firmware/efi/efivars/db-d719b2cb-3d3a-4596-a3bc-dad00e67656f' || fail "another key cannot be enrolled"
 }
 
+# The entry for Easy Anti-Cheat without the options that contradict it: real kernels of
+# Fedora, whose usual entries keep them, but no start.
+# shellcheck disable=SC2016
+case_eac_options() {
+    local entry=eac-boot-entry entries=/boot/loader/entries first last
+    local hook=/etc/kernel/install.d/97-pixodrome-eac.install
+    local usual="root=UUID=test iommu=pt ro lockdown=confidentiality intel_iommu=on iommu=pt2 iommu.passthrough=1 iommu=soft,pt quiet"
+    local wanted="root=UUID=test ro iommu=pt2 iommu=soft quiet lockdown=integrity iommu.passthrough=0 intel_iommu=on module.sig_enforce=1 sysctl.kernel.kexec_load_disabled=1"
+    start "$AMD"
+    install_pixodrome
+    show_firmware 0
+    first="$(versions_of kernel-core | head -n 1)" last="$(versions_of kernel-core | tail -n 1)"
+    [[ $first != "$last" ]] || fail "the kernel needs two versions: $first"
+    prepare "mkdir -p /etc/dracut.conf.d /etc/kernel $entries
+        echo dracut_rescue_image=no > /etc/dracut.conf.d/99-no-rescue.conf
+        systemd-machine-id-setup; echo '$usual' > /etc/kernel/cmdline"
+    install_kernel "kernel-core-$first"
+    expect_plan "state $entry" to-do
+    inside "cp $entries/*-$first.x86_64.conf /root/usual" || fail "no usual entry"
+    apply $entry
+    expect_eac_options "the entry" "$first"
+    expect "the usual entry does not change" "cmp /root/usual $entries/*-$first.x86_64.conf; grep ' iommu=pt ' /root/usual"
+    expect_plan "state $entry" "done"
+
+    install_kernel "kernel-core-$last"
+    expect_eac_options "after an update of the kernel" "$last"
+    expect "the usual entries keep their options" "[[ \$(grep -l ' iommu=pt .* iommu.passthrough=1 ' $entries/*.x86_64.conf | wc -l) == 2 ]]
+        cmp /root/usual $entries/*-$first.x86_64.conf"
+
+    # What an older Pixodrome left.
+    inside "echo '# older' >> $hook; sed -i 's/^options.*/& iommu=pt/' $entries/*-pixodrome-eac.conf" ||
+        fail "the older entry cannot be made"
+    expect_plan "state $entry" to-do
+    apply $entry
+    expect_eac_options "made again" "$last"
+    expect_plan "state $entry" "done"
+
+    # An option set on purpose, with grubby as a user would: no entry, but the updates go on.
+    local reason=/var/lib/pixodrome/eac-boot-entry-blocked grubby="grubby --update-kernel=ALL"
+    inside "rm /usr/bin/grubby; dnf reinstall -y grubby" || fail "grubby cannot be installed"
+    expect "an option turns the IOMMU off" "$grubby --args=amd_iommu=off; grep amd_iommu=off $entries/*-$last.x86_64.conf"
+    expect_plan "state $entry" "done"
+    expect "DNF removes a kernel all the same" "dnf remove -y kernel-core-$first; ! rpm -q kernel-core-$first"
+    expect_eac_prevented "after the removal"
+    install_kernel "kernel-core-$first"
+    expect_eac_prevented "after the installation of a kernel"
+    expect_plan "state $entry" to-do
+    expect_plan "blocked" "$entry amd_iommu=off"
+    apply_in_vain $entry
+    tail -n 5 "$work/log" | grep -q "^pixodrome: amd_iommu=off prevents .*--remove-args=amd_iommu=off$" || fail "no option is named"
+    expect_eac_prevented "after the failure"
+    expect "the advice removes the option" "$grubby --remove-args=amd_iommu=off; ! grep -r amd_iommu $entries /etc/kernel/cmdline"
+    apply $entry
+    expect_eac_options "without the option" "$last"
+    expect "the reason is gone" "[[ ! -e $reason ]]"
+    expect_plan "blocked" ""
+    expect_plan "state $entry" "done"
+
+    # The same options, added while the entry is there. grubby changes it too, and can take
+    # out of it what it needs: --args=intel_iommu=off drops intel_iommu=on everywhere.
+    # What the hook advises then has to leave a right entry, and the other values.
+    local option options advice
+    expect "an entry loses an option that it needs" \
+        "$grubby --args=intel_iommu=off; ! grep intel_iommu=on $entries/*-pixodrome-eac.conf"
+    inside "$grubby --remove-args=intel_iommu=off" || fail "grubby fails"
+    expect "removing the other value does not give it back" \
+        "! grep intel_iommu $entries/*-pixodrome-eac.conf"
+    expect "the hook does" "$hook refresh"
+    expect_eac_options "with intel_iommu=on again" "$last"
+    for options in intel_iommu=off iommu=soft,off lsm=lockdown,yama "amd_iommu=off amd_iommu=off"; do
+        option="${options%% *}"
+        # By hand, as grubby would only leave one value of an option.
+        inside "sed -i 's/^options.*/& intel_iommu=on $options/' $entries/*.x86_64.conf $entries/*-pixodrome-eac.conf
+            sed -i 's/$/ intel_iommu=on $options/' /etc/kernel/cmdline" || fail "$options cannot be added"
+        inside "refute $hook refresh" || fail "$options: the entry is made"
+        advice="$(tail -n 5 "$work/log" | sed -n "s/^pixodrome: $option prevents .*: sudo //p")"
+        [[ $advice == "grubby --update-kernel=ALL --remove-args="* ]] || fail "$options: no advice: $advice"
+        expect "$options: the advice removes it, and nothing else" "$advice
+            refute grep -r -e ' $option' $entries /etc/kernel/cmdline
+            [[ \$(grep -l ' iommu=pt .*iommu=pt2 .* intel_iommu=on' $entries/*.x86_64.conf | wc -l) == 2 ]]"
+        expect "$options: the entry can be made again" "$hook refresh"
+        expect_eac_options "$options: made again" "$last"
+    done
+}
+
+expect_eac_prevented() {
+    expect "$1: no entry, and the reason" "[[ -z \$(compgen -G '$entries/*-pixodrome-eac.conf') ]]
+        [[ ! -e /var/lib/pixodrome/$entry && \$(cat $reason) == amd_iommu=off ]]"
+}
+
+expect_eac_options() {
+    expect "$1: starts $2, without the contrary options" "grep '^linux.*$2' $entries/*-pixodrome-eac.conf
+        [[ \$(grep '^options' $entries/*-pixodrome-eac.conf) == 'options $wanted' ]]"
+}
+
 # What the plan of an ordinary user says about the signature of the kernels and the entry
 # for Easy Anti-Cheat: real CachyOS and Fedora kernels, real signatures and real plugins
 # of kernel-install, but no start.
@@ -537,6 +737,7 @@ case_boot_states() {
     start "$AMD"
     install_pixodrome
     show_firmware 0 1
+    choose_cachyos
     # The repository of sbctl.
     apply_needs secure-boot-key
     fake_sbctl
@@ -760,10 +961,13 @@ case_refused_kernel() {
 
     # The way of the Setup Mode, which shows Secure Boot as off.
     show_firmware 0 1
+    choose_cachyos
     apply_needs secure-boot-key
     fake_sbctl
     expect_plan "retained $cachyos $fedora" "$cachyos"
     apply $signing
+    # Once the key is enrolled, the plan needs no choice any more.
+    choices=()
     apply $cachyos
     # akmods, which the key needs, brings the last CachyOS kernel with its headers.
     expect_default "once signed" "$newer"
@@ -1109,7 +1313,7 @@ as_pixodrome() {
         PIXODROME_TRANSACTIONS=/run/control exec bash -e -c "$2"' "$removes" "$2" || status=$?
     podman exec "$container" sh -c 'cat /run/control/transactions.jsonl 2> /dev/null || true' > "$work/transactions"
     podman exec "$container" sh -c 'dnf history info --json 1..last' > "$work/history"
-    python3 -I - "$work/transactions" "$work/history" "$last" "$1" <<'END' || fail "the control of $1"
+    python3 -I - "$work/transactions" "$work/history" "$last" "$1" "${blocked:-}" <<'END' || fail "the control of $1"
 import json, sys
 records = [json.loads(line) for line in open(sys.argv[1])]
 last = max((done["id"] for done in json.loads(sys.argv[3])), default=0)
@@ -1121,7 +1325,7 @@ for record in records:
     if names: print(f"     {sys.argv[4]}, removals:", *names, f"({'refused' if record['refusal'] else 'accepted'})")
 wrong = [d for d in json.load(open(sys.argv[2])) if d["id"] > last and changes(d["packages"]) not in allowed]
 for done in wrong: print("     not recorded:", done["description"])
-sys.exit(bool(wrong) or any(record["refusal"] for record in records))
+sys.exit(bool(wrong) or any(record["refusal"] for record in records) != bool(sys.argv[5]))
 END
     return "$status"
 }
@@ -1159,6 +1363,12 @@ elif kind == "leftover-commands":
 elif kind == "retained":
     # Those that are retained among these, in the order of the plan.
     print(*(id for id in retained if id in sys.argv[3:]))
+elif kind == "blocked":
+    blocked = [w for w in plan["warnings"] if w["code"] == "eac-entry-blocked"]
+    print(*(word for w in blocked for word in [w["id"], *(o["option"] for o in w["options"])]))
+elif kind == "usage":
+    usages = [u for w in plan["warnings"] if w["code"] == "usage-to-choose" for u in w["usages"]]
+    print(*(id for usage in usages if usage["code"] == wanted for id in usage["add"]))
 elif kind == "state":
     print(retained[wanted]["state"]["code"])
 elif kind == "to-run":
@@ -1170,6 +1380,15 @@ elif kind == "to-run":
         # One of several is enough: those that are retained.
         left += [other for other in retained[id].get("requires_if_secure_boot", []) if other in retained]
     print(*(id for id, entry in retained.items() if id in needed and entry["to_run"]))
+elif kind == "later":
+    print(*(w["after"] for w in plan["warnings"] if w["code"] == "eac-entry-later"))
+elif kind == "applied":
+    excluded = {entry["id"]: entry for entry in plan["excluded"]}
+    print("yes" if (excluded[wanted]["state"] or {}).get("code") in ("done", "update-available") else "no")
+elif kind == "replaced":
+    print(*(w["by"] for w in plan["warnings"] if w["code"] == "applied-replaced" and w["applied"] == wanted))
+elif kind == "staying":
+    print(*(id for w in plan["warnings"] if w["code"] == "applied-incompatible" and w["applied"] == wanted for id in w["with"]))
 elif kind == "warnings":
     print(*(warning["code"] for warning in plan["warnings"]))
 elif kind == "commands":
@@ -1186,6 +1405,17 @@ expect_plan() {
     answer="$(ask "${question[@]}")" || fail "no plan"
     [[ $answer == "$2" ]] || fail "$1: expected $2, got $answer"
     ok "$1: $2"
+}
+
+# In Setup Mode, the plan retains neither the personal key nor what it signs by itself: adds
+# what the plan names for CachyOS.
+choose_cachyos() {
+    local add id
+    expect_plan "retained secure-boot-key kernel-cachyos-signing" ""
+    add="$(ask usage cachyos)" || fail "no plan"
+    [[ -n $add ]] || fail "the plan does not offer CachyOS"
+    for id in $add; do choices+=(--add "$id"); done
+    expect_plan "retained secure-boot-key kernel-cachyos-signing" "secure-boot-key kernel-cachyos-signing"
 }
 
 # Runs the commands of a modification, after those of what it needs.

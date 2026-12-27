@@ -4,6 +4,7 @@ use std::io::{self, Write};
 
 use crate::Failure;
 use crate::commands::{Display, Steps};
+use crate::eac::blocking_option;
 use crate::secure_boot::write_secure_boot;
 use crate::style::{Style, Styles};
 
@@ -11,7 +12,7 @@ use pixodrome_engine::{
     ActionKind, Analysis, Answer, ChoiceError, Desktop, Detection, Excluded, ExcludedReason,
     FedoraDefault, LeftInPlaceReason, LeftoverOutcome, Mode, Modification, NotReady,
     NotReadyReason, Plan, PlannedLeftover, REMOVE_REFUSED_KERNELS, Refusal, Retained,
-    RetainedReason, SUPPORTED_FEDORA, State, UndeterminedReason, Warning, WayOut,
+    RetainedReason, SUPPORTED_FEDORA, State, UndeterminedReason, Usage, Warning, WayOut,
 };
 
 /// What the user reads the plan for.
@@ -62,9 +63,11 @@ pub fn write_plan(
     }
     for warning in &plan.warnings {
         let label = match warning {
-            Warning::CheckSecureBootAfterRestart { .. } | Warning::SecureBootStillOff { .. } => {
-                "Information"
-            }
+            Warning::UsageToChoose { .. }
+            | Warning::EacEntryLater { .. }
+            | Warning::AppliedReplaced { .. }
+            | Warning::CheckSecureBootAfterRestart { .. }
+            | Warning::SecureBootStillOff { .. } => "Information",
             _ => "Warning",
         };
         let warning = format!("{label}: {}.", self::warning(warning));
@@ -315,7 +318,7 @@ pub fn failure(failure: &Failure) -> String {
     }
 }
 
-fn refusal(refusal: &Refusal) -> String {
+pub fn refusal(refusal: &Refusal) -> String {
     match refusal {
         Refusal::NotFedora { found } => {
             let found = quoted_or(found, "this system");
@@ -410,8 +413,8 @@ fn not_ready(modifications: &[NotReady], at_next_start: bool) -> String {
     for NotReady { id, reason } in modifications {
         text.push_str(&match reason {
             NotReadyReason::ToDo => format!(
-                ". {id} is still to do, and this plan leaves it out: apply it too, without \
-                 refusing it nor what it needs"
+                ". {id} is still to do, and this plan leaves it out: apply it too, with --add {id}, \
+                 and without refusing it nor what it needs"
             ),
             NotReadyReason::Incompatible => format!(
                 ". {id} is installed, and cannot start with Secure Boot: remove the CachyOS \
@@ -426,7 +429,7 @@ fn not_ready(modifications: &[NotReady], at_next_start: bool) -> String {
             ),
             NotReadyReason::MissingKey => format!(
                 ". {id} is installed, but the firmware does not have its key, and this plan \
-                 leaves this key out: apply it too, without refusing it"
+                 leaves this key out: apply it too, with --add {id}, and without refusing it"
             ),
             NotReadyReason::UnknownSigner => format!(
                 ". {id} is installed, and Pixodrome does not know which key signed it: choose an \
@@ -506,8 +509,8 @@ fn refused_kernels(kernels: &[String], fedora: FedoraDefault, ways: &[WayOut]) -
                 )
             }
             WayOut::TurnSecureBootOff => "turn Secure Boot off again, to find the computer as it \
-                 was before: answer c at the start of pixodrome-cli apply, which shows the steps. \
-                 Pixodrome then proposes the CachyOS kernel as the default one again"
+                 was before: answer c when pixodrome-cli apply asks about Secure Boot, which it \
+                 does once no restart is expected. It shows the steps. Pixodrome then proposes the CachyOS kernel as the default one again"
                 .into(),
         };
         text.push_str(&format!("\n   - {way};"));
@@ -519,7 +522,70 @@ fn refused_kernels(kernels: &[String], fedora: FedoraDefault, ways: &[WayOut]) -
     text
 }
 
-fn additions(ids: &[String]) -> String {
+/// Where a usage leads. The question of `apply` says the same.
+pub fn usage_effect(usage: &Usage) -> String {
+    match usage {
+        Usage::ProtectedGames {
+            entry,
+            fedora_default,
+            ..
+        } => {
+            let mut text = String::from(
+                "play the games that need Easy Anti-Cheat v2, like Fortnite. No key of your own is \
+                 created",
+            );
+            if *fedora_default {
+                text.push_str(
+                    ". This plan also makes the kernel of Fedora the default one again: the \
+                     CachyOS kernel stays installed, but once Secure Boot is on, it no longer \
+                     starts",
+                );
+            }
+            text.push_str(if *entry {
+                ". Once this plan is applied, restore the factory keys in the firmware settings, \
+                 then turn Secure Boot on"
+            } else {
+                ". It takes two passes, because these games refuse the unknown MOK key of this \
+                 computer. This plan has the NVIDIA driver \"Protected Games\", and asks to remove \
+                 the key of akmods. If the unknown key is another one, this driver is not \
+                 downloaded, and the present one stays. After this plan, restart, confirm the \
+                 requests on the MOK screen, then run Pixodrome again: if no unknown key is left, \
+                 it can add the startup entry for these games. Only after that, restore the \
+                 factory keys in the firmware settings, then turn Secure Boot on"
+            });
+            text
+        }
+        Usage::Cachyos { kernel: true, .. } => {
+            "use CachyOS. This plan creates a key of your own, and installs the CachyOS kernel, \
+             signed with it. Do not restore the factory keys: that would leave the Setup Mode"
+        }
+        .into(),
+        Usage::Cachyos { kernel: false, .. } => {
+            "use CachyOS. With your NVIDIA card, this only brings the driver \"Performance\", \
+             signed with a key of your own, without the CachyOS kernel: with this card, it is not \
+             possible once Secure Boot is on. Games that need Easy Anti-Cheat v2 refuse to start \
+             with this driver"
+        }
+        .into(),
+    }
+}
+
+/// What the user can do in Setup Mode. Neither usage is recommended.
+fn usage_to_choose(usages: &[Usage]) -> String {
+    let mut text = String::from(
+        "the firmware is in Setup Mode, and what comes next depends on what you want to do. Until \
+         you choose, Pixodrome does not create a key of your own, and brings neither the CachyOS \
+         kernel nor another NVIDIA driver. What you can do, as you prefer:",
+    );
+    for usage in usages {
+        let (add, usage) = (additions(usage.add()), usage_effect(usage));
+        text.push_str(&format!("\n   - {usage}. To choose this: {add};"));
+    }
+    text.push_str("\n   Pixodrome recommends neither");
+    text
+}
+
+pub fn additions(ids: &[String]) -> String {
     let ids: Vec<_> = ids.iter().map(|id| format!("--add {id}")).collect();
     ids.join(" ")
 }
@@ -560,7 +626,8 @@ pub fn warning(warning: &Warning) -> String {
                  Setup Mode, which erasing its platform key (PK) gives. Apply the rest of the plan \
                  first: at the end, pixodrome-cli apply shows the steps to follow in the firmware \
                  settings (systemctl reboot --firmware-setup). Have your BitLocker and LUKS \
-                 recovery keys at hand for them. Back in Fedora, run Pixodrome again. Pixodrome \
+                 recovery keys at hand for them. Back in Fedora, run pixodrome-cli apply again with \
+                 the same options, or choose \"CachyOS\" when it asks what you want to do. Pixodrome \
                  never turns Secure Boot off itself"
             )
         }
@@ -575,6 +642,24 @@ pub fn warning(warning: &Warning) -> String {
             "you added {key}, which means erasing Secure Boot keys of the firmware, and \
              {SETUP_MODE_RISK}. Look for your model on the support site of Dell first. \
              pixodrome-cli apply shows how Dell repairs both: note it before you restart"
+        ),
+        Warning::UsageToChoose { usages } => usage_to_choose(usages),
+        Warning::EacEntryLater {
+            id,
+            after,
+            setup_mode,
+            ..
+        } => format!(
+            "{id}, the startup entry for the games that need Easy Anti-Cheat v2, does not come yet: \
+             these games refuse the unknown MOK key of this computer. {after} asks to remove the \
+             key of akmods, which only the next start does, once you confirm it on the MOK screen. \
+             After that start, run Pixodrome again: if no unknown key is left, it can add this \
+             entry{}",
+            if *setup_mode {
+                ". Only then, restore the factory keys and turn Secure Boot on"
+            } else {
+                ""
+            }
         ),
         Warning::TurnSecureBootBackOn { key: Some(_) } => {
             "the firmware is in Setup Mode, so Secure Boot is off. Once this plan is applied, turn \
@@ -617,6 +702,14 @@ pub fn warning(warning: &Warning) -> String {
             fedora_default,
             ways,
         } => refused_kernels(kernels, *fedora_default, ways),
+        Warning::EacEntryBlocked { id, options } => {
+            let options: Vec<_> = options.iter().map(|o| blocking_option(o, false)).collect();
+            format!(
+                "a startup option prevented the EAC entry the last time that Pixodrome looked. {} \
+                 This may have changed since: applying {id} looks again",
+                options.join(" ")
+            )
+        }
         Warning::NvidiaTooOld => {
             "the NVIDIA graphics card of this machine is too old for every driver that \
              Pixodrome can install. It keeps its present driver"
@@ -641,6 +734,10 @@ pub fn warning(warning: &Warning) -> String {
         Warning::AppliedIncompatible { applied, with } => format!(
             "{applied} is already applied and incompatible with {}, retained below. {NO_UNDO}",
             with.join(", ")
+        ),
+        Warning::AppliedReplaced { applied, by } => format!(
+            "{applied} is already applied, and the commands of {by}, retained below, replace it. \
+             If they fail, or do not start, it may still be there"
         ),
         Warning::AppliedKept { id } => format!(
             "{id} is already applied, but this plan cannot retain it: see why below. It stays on \
@@ -747,8 +844,8 @@ fn excluded_reason(reason: &ExcludedReason) -> String {
             "enrolling {key} could keep this Dell computer from starting, see the warning above"
         ),
         ExcludedReason::KeyOnRequest { key } => format!(
-            "with Secure Boot on, it needs {key}, a step in the firmware settings. It only comes \
-             if you add it"
+            "with Secure Boot, it needs {key}, which the firmware only accepts in Setup Mode. It \
+             only comes if you add it"
         ),
         ExcludedReason::UndoesBeforeRestart { undone } => format!(
             "it would undo {}, just applied, before the restart that it waits for. Until then, it \

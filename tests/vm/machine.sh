@@ -4,7 +4,8 @@
 #
 #   machine.sh install VERSION DESKTOP      a clean Fedora, without any question
 #   machine.sh update VERSION DESKTOP       updates the clean one; install does it
-#   machine.sh start MACHINE [--hidden]     opens it, created from the clean one
+#   machine.sh start MACHINE [--hidden] [--no-tpm] [--no-iommu]
+#                                           opens it, created from the clean one
 #   machine.sh pixodrome MACHINE [RPM]      installs this RPM, default: the last built
 #   machine.sh card MACHINE amd|nvidia      shows a false graphics card, until restart
 #   machine.sh ssh MACHINE [COMMAND]        as the user; root@MACHINE for root
@@ -27,12 +28,16 @@
 # installed on this computer, and nothing here needs root. The machines reach the
 # network, and only this computer reaches them, by SSH.
 #
+# Each machine has a TPM 2.0, from swtpm, and an IOMMU of the brand of this processor:
+# Easy Anti-Cheat asks for both. --no-tpm and --no-iommu leave one out until the machine is
+# turned off. The TPM keeps its content between two starts, and "reset" forgets it.
+#
 # "key" takes the names of QEMU, which are places on a US keyboard: on a French one,
 # ctrl-q presses Ctrl+A. "type" finds the keys of each character by itself.
 set -euo pipefail
 here="$(cd "$(dirname "$0")/../.." && pwd)"
 directory="${PIXODROME_VM_DIRECTORY:-${XDG_CACHE_HOME:-$HOME/.cache}/pixodrome-vm}"
-firmware=/usr/share/edk2/ovmf
+firmware="${PIXODROME_VM_FIRMWARE:-/usr/share/edk2/ovmf}"
 password=pixodrome
 
 die() { echo "machine.sh: $*" >&2; exit 1; }
@@ -213,8 +218,33 @@ update() {
     echo "Fedora $version $desktop is ready"
 }
 
+# A TPM 2.0, which the firmware measures into as on a real computer. Its state stays with
+# the machine, and it stops when QEMU does.
+start_tpm() {
+    mkdir -p "$files/tpm"
+    swtpm socket --tpm2 --tpmstate "dir=$files/tpm" --pid "file=$files/tpm/pid" --daemon \
+        --ctrl "type=unixio,path=$files/tpm/socket,terminate" --log "file=$files/tpm/log,truncate" \
+        || die "the TPM does not start: is swtpm installed? --no-tpm does without it"
+}
+
+# The IOMMU that goes with this processor, which the machine also has. Without dma-remap, the
+# kernel of Fedora does not start: the disk controller is refused its own memory.
+iommu() {
+    if grep -q AuthenticAMD /proc/cpuinfo; then echo amd-iommu,dma-remap=on; else echo intel-iommu; fi
+}
+
 start() {
     parse "${1:-}"
+    shift
+    local display=(-display "gtk,zoom-to-fit=on") tpm=yes iommu=yes option
+    for option; do
+        case $option in
+            --hidden) display=(-display none) ;;
+            --no-tpm) tpm=no ;;
+            --no-iommu) iommu=no ;;
+            *) usage ;;
+        esac
+    done
     [[ -e $base ]] || die "first: machine.sh install $version $desktop"
     ! is_running || die "$machine is already running"
     if [[ ! -e $files/disk.qcow2 ]]; then
@@ -223,16 +253,25 @@ start() {
         cp "$firmware/$keys" "$files/keys.qcow2"
         qemu-img create -q -f qcow2 -F qcow2 -b "$base" "$files/disk.qcow2"
     fi
-    local display=(-display "gtk,zoom-to-fit=on")
-    [[ ${2:-} != --hidden ]] || display=(-display none)
     hardware "$machine" "$files/keys.qcow2" "$files/disk.qcow2" 6G
+    [[ $iommu == no ]] || qemu+=(-device "$(iommu)")
+    if [[ $tpm == yes ]]; then
+        start_tpm
+        # shellcheck disable=SC2054  # the commas are for QEMU
+        qemu+=(-chardev "socket,id=tpm,path=$files/tpm/socket"
+            -tpmdev emulator,id=tpm0,chardev=tpm -device tpm-crb,tpmdev=tpm0)
+    fi
     rm -f "$files/monitor"
     setsid "${qemu[@]}" "${display[@]}" -device virtio-vga,xres=1280,yres=800 \
         -device qemu-xhci -device usb-tablet \
         -nic "user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:$port-:22" \
         -monitor "unix:$files/monitor,server=on,wait=off" > "$files/log" 2>&1 < /dev/null &
     sleep 2
-    is_running || die "it does not start: $(< "$files/log")"
+    if ! is_running; then
+        # The TPM would wait for QEMU without end.
+        [[ $tpm == no || ! -e $files/tpm/pid ]] || kill "$(< "$files/tpm/pid")" 2> /dev/null || true
+        die "it does not start: $(< "$files/log")"
+    fi
     echo "$machine is running. User test, password $password"
 }
 

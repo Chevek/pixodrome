@@ -197,6 +197,31 @@ fn refuses_conflicts_declared_on_one_side() {
 }
 
 #[test]
+fn replaces_only_another_member_of_its_group() {
+    let group = |replaces: &str| {
+        catalogue(&[
+            ("some", "auto", &format!("choice = \"g\"\n{replaces}")),
+            ("other", "auto", "choice = \"g\""),
+            ("third", "auto", ""),
+        ])
+    };
+    let field = || "replaces".to_owned();
+    assert_eq!(violations(&group("replaces = [\"other\"]")), []);
+    for id in ["some", "third"] {
+        let (field, id) = (field(), id.to_owned());
+        assert_eq!(
+            violations(&group(&format!("replaces = [\"{id}\"]"))),
+            [of("some", Rule::OutsideGroup { field, id })]
+        );
+    }
+    let (field, id) = (field(), "none".into());
+    assert_eq!(
+        violations(&group("replaces = [\"none\"]")),
+        [of("some", Rule::UnknownReference { field, id })]
+    );
+}
+
+#[test]
 fn undoes_only_what_it_conflicts_with() {
     let both = |undoes: &str| {
         catalogue(&[
@@ -548,8 +573,8 @@ fn a_leftover_is_only_replaced_on_request_by_its_own_group() {
     let message = load_catalogue(&source("choice = \"nvidia\"")).unwrap_err();
     assert_eq!(
         message.to_string(),
-        "1 error\n- leftover lha: `replaced_on_request_by` names `steam`, which is not in the \
-         `choice` group of this leftover"
+        "1 error\n- leftover lha: `replaced_on_request_by` names `steam`, which is not another \
+         member of the same `choice` group"
     );
 }
 

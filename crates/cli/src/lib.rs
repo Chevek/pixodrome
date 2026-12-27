@@ -5,11 +5,13 @@ mod apply;
 mod bash;
 mod change;
 mod commands;
+mod eac;
 mod firmware;
 mod json;
 mod secure_boot;
 mod style;
 mod text;
+mod usage;
 mod wrap;
 
 use std::io::{self, BufRead, Write};
@@ -18,8 +20,8 @@ use commands::{Display, SCRIPTS};
 use pixodrome_application::SessionExecutor;
 use pixodrome_application::session::{Helper, Restarter};
 use pixodrome_engine::{
-    Analysis, Catalogue, CatalogueError, ChoiceError, Choices, INSTALLED_CATALOGUE, Machine, Plan,
-    Refusal, analyse, compute_plan, load_catalogue,
+    Analysis, Answer, Catalogue, CatalogueError, ChoiceError, Choices, INSTALLED_CATALOGUE,
+    Machine, Refusal, analyse, check_eac, compute_plan, load_catalogue,
 };
 use style::{Style, Styles};
 use text::Purpose;
@@ -28,6 +30,7 @@ use wrap::Wrapped;
 const USAGE: &str = "\
 Usage: pixodrome-cli plan [--add ID]... [--refuse ID]... [--commands] [--json] [--catalogue FILE]
        pixodrome-cli apply [--add ID]... [--refuse ID]... [--yes]
+       pixodrome-cli eac [--json]
        pixodrome-cli script NAME [--directory DIR]
 
 plan shows what Pixodrome would do on this machine, and why. Changes nothing.
@@ -35,6 +38,8 @@ apply shows it with the exact commands, asks for confirmation, then for the
 password of an administrator, and does it. Then proposes to restart if needed.
 Before that, on a computer with Secure Boot, it asks whether to keep it as it
 is: only you can change it, and Pixodrome shows how instead of applying.
+With the firmware in Setup Mode, it asks before the plan what you want to do:
+play protected games, use CachyOS, or choose nothing.
 
   --add ID          add this modification, with all it needs
   --refuse ID       leave out this modification, and those that need it, or
@@ -46,8 +51,15 @@ Only for plan:
   --catalogue FILE  read this catalogue instead of the installed one
 
 Only for apply:
-  --yes             do not ask for confirmation, and keep Secure Boot as it is;
-                    the password is still asked
+  --yes             do not ask for confirmation, keep Secure Boot as it is, and
+                    choose nothing in Setup Mode; the password is still asked
+
+eac tells whether the startup in progress has the known conditions of Easy
+Anti-Cheat v2, which games like Fortnite need, and how to correct the others.
+Needs no password and changes nothing. It never promises that a game starts.
+The exit code is 0 if they are all met, 9 if one is not or is undetermined.
+
+  --json            write the same in JSON
 
 script shows the whole text of a script of Pixodrome that the commands call.
 
@@ -69,6 +81,8 @@ pub enum Exit {
     /// `apply` started, but at least one modification is not confirmed, or a driver
     /// is not built.
     Incomplete = 8,
+    /// `eac` found that a condition is missing or undetermined.
+    EacNotReady = 9,
 }
 
 /// Where the command runs.
@@ -97,6 +111,7 @@ pub struct Terminal {
 enum Request {
     Plan(Options),
     Apply { choices: Choices, confirmed: bool },
+    Eac { json: bool },
     Script { name: String, directory: String },
 }
 
@@ -151,60 +166,60 @@ fn run_unwrapped(
     let errors_in_terminal = session.errors_in_terminal;
     let (json, result) = match request {
         Request::Plan(options) => {
-            let result = with_plan(
-                &options.catalogue,
-                &options.choices,
-                machine,
-                |_, analysis, plan| {
+            let result =
+                read_machine(&options.catalogue, machine).and_then(|(catalogue, analysis)| {
+                    let plan = compute_plan(&catalogue, &analysis, &options.choices)
+                        .map_err(Failure::Choices)?;
                     if options.json {
-                        return json::write_plan(output, analysis, plan);
+                        return Ok(json::write_plan(output, &analysis, &plan));
                     }
                     let display = options.commands;
                     let display = display.then(|| Display::new(session.terminal, machine));
                     let purpose = Purpose::Read;
                     let styles = Styles::new(session.terminal.is_some(), machine);
-                    text::write_plan(output, styles, analysis, plan, purpose, display.as_ref())
-                },
-            );
+                    Ok(text::write_plan(
+                        output,
+                        styles,
+                        &analysis,
+                        &plan,
+                        purpose,
+                        display.as_ref(),
+                    ))
+                });
             let done = |written: io::Result<()>| written.map(|()| Exit::Success);
             (options.json, result.map(done))
         }
-        // The helper only reads the installed catalogue.
-        Request::Apply { choices, confirmed } => {
-            let result = with_plan(
-                INSTALLED_CATALOGUE,
-                &choices,
-                machine,
-                |catalogue, analysis, plan| {
-                    let display = Display::new(session.terminal, machine);
-                    let styles = Styles::new(session.terminal.is_some(), machine);
-                    let purpose = Purpose::Apply;
-                    text::write_plan(output, styles, analysis, plan, purpose, Some(&display))?;
-                    let situation = apply::Situation {
-                        plan,
-                        desktop: analysis.desktop,
-                        brand: analysis.brand(),
-                        machine,
-                        styles,
-                        error_styles: Styles::new(errors_in_terminal, machine),
-                        before_secure_boot: false,
-                    };
-                    if !confirmed
-                        && let Some(turn) = change::ask(&situation, session.input, output)?
-                    {
-                        let inputs = change::Inputs {
-                            catalogue,
-                            analysis,
-                            choices: &choices,
-                        };
-                        return change::prepare(
-                            &situation, &inputs, turn, &display, session, output, errors,
-                        );
-                    }
-                    apply::confirm_and_apply(&situation, confirmed, session, output, errors)
-                },
-            );
-            (false, result)
+        Request::Apply { choices, confirmed } => (
+            false,
+            show_and_apply(choices, confirmed, machine, session, output, errors)?.map(Ok),
+        ),
+        Request::Eac { json } => {
+            let styles = Styles::new(session.terminal.is_some(), machine);
+            let analysis = match analyse(machine) {
+                Ok(analysis) => analysis,
+                Err(refusal) if json => {
+                    let failure = Failure::Machine(refusal);
+                    json::write_failure(output, json::EAC_FORMAT, &failure)?;
+                    return Ok(failure.exit());
+                }
+                Err(refusal) => {
+                    let styles = Styles::new(errors_in_terminal, machine);
+                    let why = text::refusal(&refusal);
+                    let failure = format!("No EAC check for this machine: {why}.");
+                    writeln!(errors, "{}", styles.paint_label(Style::Failed, &failure))?;
+                    return Ok(Exit::UnsupportedMachine);
+                }
+            };
+            let check = check_eac(machine, &analysis);
+            if json {
+                json::write_eac(output, &check)?;
+            } else {
+                eac::write_check(output, styles, &analysis, &check)?;
+            }
+            return Ok(match check.overall() {
+                Answer::Yes => Exit::Success,
+                Answer::No | Answer::Undetermined => Exit::EacNotReady,
+            });
         }
         Request::Script { name, directory } => {
             let path = format!("{directory}/{name}");
@@ -225,7 +240,7 @@ fn run_unwrapped(
         Ok(result) => result,
         Err(failure) => {
             if json {
-                json::write_failure(output, &failure)?;
+                json::write_failure(output, json::PLAN_FORMAT, &failure)?;
             } else {
                 let styles = Styles::new(errors_in_terminal, machine);
                 let failure = text::failure(&failure);
@@ -261,14 +276,59 @@ impl Failure {
     }
 }
 
-/// Computes the plan and gives it: showing it in text or in JSON and applying it
-/// all start from the same one.
-fn with_plan<T>(
-    catalogue: &str,
-    choices: &Choices,
+/// `apply`: the questions, the plan, then its application.
+fn show_and_apply(
+    mut choices: Choices,
+    confirmed: bool,
     machine: &dyn Machine,
-    then: impl FnOnce(&Catalogue, &Analysis, &Plan) -> T,
-) -> Result<T, Failure> {
+    session: Session,
+    output: &mut dyn Write,
+    errors: &mut dyn Write,
+) -> io::Result<Result<Exit, Failure>> {
+    // The helper only reads the installed catalogue.
+    let (catalogue, analysis) = match read_machine(INSTALLED_CATALOGUE, machine) {
+        Ok(read) => read,
+        Err(failure) => return Ok(Err(failure)),
+    };
+    let mut plan = match compute_plan(&catalogue, &analysis, &choices) {
+        Ok(plan) => plan,
+        Err(error) => return Ok(Err(Failure::Choices(error))),
+    };
+    let styles = Styles::new(session.terminal.is_some(), machine);
+    if !confirmed && let Some(add) = usage::ask(&plan, styles, session.input, output)? {
+        choices.added.extend(add);
+        plan = match compute_plan(&catalogue, &analysis, &choices) {
+            Ok(plan) => plan,
+            Err(error) => return Ok(Err(Failure::Choices(error))),
+        };
+    }
+    let display = Display::new(session.terminal, machine);
+    let purpose = Purpose::Apply;
+    text::write_plan(output, styles, &analysis, &plan, purpose, Some(&display))?;
+    let situation = apply::Situation {
+        plan: &plan,
+        desktop: analysis.desktop,
+        brand: analysis.brand(),
+        machine,
+        styles,
+        error_styles: Styles::new(session.errors_in_terminal, machine),
+        before_secure_boot: false,
+    };
+    if !confirmed && let Some(turn) = change::ask(&situation, session.input, output)? {
+        let inputs = change::Inputs {
+            catalogue: &catalogue,
+            analysis: &analysis,
+            choices: &choices,
+        };
+        return change::prepare(&situation, &inputs, turn, &display, session, output, errors)
+            .map(Ok);
+    }
+    apply::confirm_and_apply(&situation, confirmed, session, output, errors).map(Ok)
+}
+
+/// What every plan is computed from: the catalogue, and this machine with the state of
+/// each modification.
+fn read_machine(catalogue: &str, machine: &dyn Machine) -> Result<(Catalogue, Analysis), Failure> {
     let mut analysis = analyse(machine).map_err(Failure::Machine)?;
     let path = || catalogue.to_owned();
     let source = machine
@@ -282,17 +342,27 @@ fn with_plan<T>(
         error,
     })?;
     analysis.check_states(machine, &catalogue);
-    let plan = compute_plan(&catalogue, &analysis, choices).map_err(Failure::Choices)?;
-    Ok(then(&catalogue, &analysis, &plan))
+    Ok((catalogue, analysis))
 }
 
 fn parse(arguments: &[String]) -> Result<Request, String> {
     match arguments {
         [command, rest @ ..] if command == "plan" => parse_plan(rest).map(Request::Plan),
         [command, rest @ ..] if command == "apply" => parse_apply(rest),
+        [command, rest @ ..] if command == "eac" => parse_eac(rest),
         [command, rest @ ..] if command == "script" => parse_script(rest),
         [other, ..] => Err(format!("unknown command {other:?}")),
         [] => Err("a command is needed".into()),
+    }
+}
+
+fn parse_eac(arguments: &[String]) -> Result<Request, String> {
+    let other = arguments.iter().find(|argument| *argument != "--json");
+    match other {
+        Some(other) => Err(format!("unknown option {other:?} for eac")),
+        None => Ok(Request::Eac {
+            json: !arguments.is_empty(),
+        }),
     }
 }
 

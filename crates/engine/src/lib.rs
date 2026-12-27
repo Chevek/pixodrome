@@ -14,7 +14,10 @@
 //! The root helper then calls [`objections`] on the list that it receives, which
 //! may not come from [`compute_plan`].
 //!
-//! The first and the third read the machine through [`Machine`]: [`System`] is
+//! Apart from the plan, [`check_eac`] tells what the startup in progress has of the
+//! conditions of Easy Anti-Cheat v2, from the first operation only.
+//!
+//! The first, the third and this one read the machine through [`Machine`]: [`System`] is
 //! the real one.
 
 /// The catalogue that the package installs, which only root can change.
@@ -23,6 +26,7 @@ pub const INSTALLED_CATALOGUE: &str = "/usr/share/pixodrome/modifications.toml";
 mod analysis;
 mod catalogue;
 mod detections;
+mod eac;
 mod expected_restart;
 mod machine;
 mod plan;
@@ -33,6 +37,7 @@ mod review;
 mod secure_boot;
 mod states;
 mod suitability;
+mod usages;
 
 pub use analysis::{Analysis, Desktop, Refusal, SUPPORTED_FEDORA, analyse, analyse_for};
 pub use catalogue::{
@@ -40,12 +45,16 @@ pub use catalogue::{
     Place, Rule, Step, TakesEffect, Violation, load_catalogue,
 };
 pub use detections::{Answer, Brand, Detection};
+pub use eac::{
+    ContraryOption, EacCheck, EacCondition, EacState, EacSubject, FaultyModule, ModuleSignature,
+    Startup, check_eac,
+};
 pub use expected_restart::{EXPECTED_RESTART, ExpectedRestart, MokRequest, MokScreen};
 pub use machine::{CommandOutput, Machine, System};
 pub use plan::{
     ChoiceError, Choices, Excluded, ExcludedReason, FedoraDefault, LeftInPlaceReason,
     LeftoverOutcome, NotReady, NotReadyReason, Plan, PlannedLeftover, Retained, RetainedReason,
-    Warning, WayOut, compute_plan,
+    Usage, Warning, WayOut, compute_plan,
 };
 pub use precautions::{Obstacle, Precautions, precautions};
 pub use review::{Objection, objections};
