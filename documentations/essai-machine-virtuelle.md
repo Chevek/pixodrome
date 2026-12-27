@@ -45,6 +45,8 @@ Le ticket demande quatre applications complètes. Les six premiers essais couvre
 
 Depuis l'ADR 0008, CachyOS ne vient plus d'office avec Secure Boot actif : il faut l'ajouter. À « Keep Secure Boot on, or turn it off? », répondre Entrée.
 
+Depuis le 27/12/2026 aussi, s'il reste quelque chose à faire ou à confirmer, `apply` demande « Remember your choices, to resume them after the restart? » juste avant de proposer le redémarrage. Les étapes ci-dessous ne la citent pas : répondre `n` pour les suivre telles quelles.
+
 Depuis le 27/12/2026, CachyOS ne vient plus d'office en Setup Mode non plus : `pixodrome-cli apply` demande l'usage avant le plan, sauf si `--add` y répond déjà. Ce que cela change dans A, B et J a été essayé le même jour.
 
 1. `pixodrome-cli plan` :

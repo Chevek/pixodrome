@@ -53,8 +53,9 @@ expect "another state directory, with choices" "recalled by reminder,ready" \
     "${clean[@]}" "XDG_STATE_HOME=$work/other" "${terminal[@]}" "${interactive[@]}"
 expect "a strict shell without a home directory" ready env -i \
     "PATH=$work/bin:/usr/bin:/bin" "${terminal[@]}" bash --norc --noprofile -i -c "set -eu; . '$file'; echo ready"
-expect "it leaves no variable" "" "${clean[@]}" "${terminal[@]}" bash --norc --noprofile -i -c \
-    "compgen -v | sort > '$work/before'; . '$file' > /dev/null; compgen -v | sort > '$work/after'; diff '$work/before' '$work/after'"
+expect "it leaves no variable" same "${clean[@]}" "${terminal[@]}" bash --norc --noprofile -i -c \
+    "names() { compgen -v | grep -vx -e _ -e PIPESTATUS; }; before=1 after=1
+    before=\$(names); . '$file' > /dev/null; after=\$(names); [[ \$before == \"\$after\" ]] && echo same"
 program 'echo oops >&2; exit 1'
 expect "the program fails" ready "${clean[@]}" "${terminal[@]}" "${interactive[@]}"
 rm "$work/bin/pixodrome-cli"

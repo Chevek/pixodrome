@@ -80,6 +80,7 @@ try_version() {
     # alice has choices saved before an earlier start of the computer, bob has none.
     inside 'dnf install -y openssh-clients openssh-server util-linux-script
         useradd alice; useradd bob
+        usermod --password "*" alice  # locked, sshd would refuse it
         saved=/home/alice/.local/state/pixodrome/resume.json
         runuser -u alice -- mkdir -p "$(dirname "$saved")"
         printf "{\"format\":1,\"saved_at\":%s,\"boot_id\":\"earlier\",\"awaited\":\"restart\",\"remaining\":[],\"added\":[],\"refused\":[]}" \
@@ -96,11 +97,11 @@ try_version() {
         [[ $(shown alice "bash -l -i -c true") == 1 ]]
         [[ $(shown bob "bash -i -c true") == 0 ]]'
     expect "scp and the commands of ssh stay silent" '
-        remote() { runuser -u alice -- "$1" -o StrictHostKeyChecking=no "${@:2}" 2> /root/ssh.err; }
+        remote() { runuser -u alice -- "$1" -o StrictHostKeyChecking=no "${@:2}" 2>> /root/ssh.err || { cat /root/ssh.err; exit 1; }; }
         [[ $(remote ssh -p 2222 alice@localhost echo done) == "done" ]]
         remote scp -O -P 2222 alice@localhost:/etc/os-release /home/alice/copied
         cmp /etc/os-release /home/alice/copied
-        ! grep -r "apply --resume" /root/ssh.err
+        if grep "apply --resume" /root/ssh.err; then exit 1; fi
         [[ $(remote ssh -tt -p 2222 alice@localhost "bash -i -c true" | grep -c "apply --resume") == 1 ]]
         [[ $(runuser -l alice -c "echo done") == "done" ]]'
     inside 'pkill -x sshd || true; userdel -r alice; userdel -r bob' || fail "the users of the reminder cannot be removed"
