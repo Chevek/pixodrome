@@ -14,8 +14,18 @@ pub fn run_apply(
     options: &[&str],
     answers: &str,
 ) -> (Exit, String, String) {
-    let arguments = ["apply"].iter().chain(options);
-    let arguments: Vec<_> = arguments.map(|a| a.to_string()).collect();
+    let arguments = [&["apply"], options].concat();
+    run_command(terminal, computer, &arguments, answers)
+}
+
+/// The same for any command.
+pub fn run_command(
+    terminal: Option<Terminal>,
+    computer: &FakeComputer,
+    arguments: &[&str],
+    answers: &str,
+) -> (Exit, String, String) {
+    let arguments: Vec<_> = arguments.iter().map(|a| a.to_string()).collect();
     let (mut output, mut errors) = (Vec::new(), Vec::new());
     let session = Session {
         errors_in_terminal: terminal.is_some(),

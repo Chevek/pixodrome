@@ -75,6 +75,7 @@ find system -maxdepth 1 -type f -exec install -D -p -m 755 -t %{buildroot}%{_lib
 install -D -p -m 755 -t %{buildroot}%{_libexecdir}/pixodrome target/release/{pixodrome-helper,pixodrome-transaction-check}
 install -D -p -m 644 -t %{buildroot}%{_datadir}/polkit-1/actions packaging/io.github.chevek.pixodrome.policy
 install -D -p -m 644 -t %{buildroot}%{_sysconfdir}/dnf/libdnf5-plugins/actions.d packaging/pixodrome.actions
+install -D -p -m 644 -t %{buildroot}%{_sysconfdir}/profile.d packaging/pixodrome.sh
 install -d -m 700 %{buildroot}%{_localstatedir}/log/pixodrome
 
 # The logs of the applications go with the package, not when it is updated. The
@@ -92,4 +93,7 @@ fi
 %{_datadir}/polkit-1/actions/io.github.chevek.pixodrome.policy
 # Not a configuration file: an older or modified one could switch the control off.
 %{_sysconfdir}/dnf/libdnf5-plugins/actions.d/pixodrome.actions
+# Recalls the choices saved before a restart. Not a configuration file either: the user
+# makes it silent with pixodrome-cli apply --forget.
+%{_sysconfdir}/profile.d/pixodrome.sh
 %dir %attr(0700, root, root) %{_localstatedir}/log/pixodrome

@@ -86,6 +86,18 @@ impl Restarter for Systemd {
     }
 }
 
+/// Where Pixodrome keeps what belongs to the user.
+pub(crate) fn state_directory(machine: &dyn Machine) -> io::Result<PathBuf> {
+    let state = machine.env_var("XDG_STATE_HOME").map(PathBuf::from);
+    // The XDG specification says to ignore a relative path.
+    let state = state.filter(|path| path.is_absolute()).or_else(|| {
+        let home = PathBuf::from(machine.env_var("HOME")?);
+        home.is_absolute().then(|| home.join(".local/state"))
+    });
+    let state = state.ok_or_else(|| io::Error::other("no home directory"))?;
+    Ok(state.join("pixodrome"))
+}
+
 /// What the interface received, kept in the state directory of the user: the log
 /// itself is for root only. The secret events never enter it.
 pub struct LogCopy(Log<LogFile>);
@@ -94,14 +106,7 @@ impl LogCopy {
     /// To create before [`apply`], and to tell the user if it is impossible. That
     /// prevents nothing: the log of root exists.
     pub fn create(machine: &dyn Machine) -> io::Result<Self> {
-        let state = machine.env_var("XDG_STATE_HOME").map(PathBuf::from);
-        // The XDG specification says to ignore a relative path.
-        let state = state.filter(|path| path.is_absolute()).or_else(|| {
-            let home = PathBuf::from(machine.env_var("HOME")?);
-            home.is_absolute().then(|| home.join(".local/state"))
-        });
-        let state = state.ok_or_else(|| io::Error::other("no home directory"))?;
-        let file = LogFile::create(&state.join("pixodrome"))?;
+        let file = LogFile::create(&state_directory(machine)?)?;
         Ok(Self(Log::new(file)?))
     }
 
