@@ -65,6 +65,7 @@ pub fn write_plan(
         let label = match warning {
             Warning::UsageToChoose { .. }
             | Warning::EacEntryLater { .. }
+            | Warning::AppliedReplaced { .. }
             | Warning::CheckSecureBootAfterRestart { .. }
             | Warning::SecureBootStillOff { .. } => "Information",
             _ => "Warning",
@@ -626,12 +627,22 @@ pub fn warning(warning: &Warning) -> String {
              pixodrome-cli apply shows how Dell repairs both: note it before you restart"
         ),
         Warning::UsageToChoose { usages } => usage_to_choose(usages),
-        Warning::EacEntryLater { id, after, .. } => format!(
+        Warning::EacEntryLater {
+            id,
+            after,
+            setup_mode,
+            ..
+        } => format!(
             "{id}, the startup entry for the games that need Easy Anti-Cheat v2, does not come yet: \
              these games refuse the unknown MOK key of this computer. {after} asks to remove the \
              key of akmods, which only the next start does, once you confirm it on the MOK screen. \
              After that start, run Pixodrome again: if no unknown key is left, it can add this \
-             entry. Only then, restore the factory keys and turn Secure Boot on"
+             entry{}",
+            if *setup_mode {
+                ". Only then, restore the factory keys and turn Secure Boot on"
+            } else {
+                ""
+            }
         ),
         Warning::TurnSecureBootBackOn { key: Some(_) } => {
             "the firmware is in Setup Mode, so Secure Boot is off. Once this plan is applied, turn \
@@ -706,6 +717,10 @@ pub fn warning(warning: &Warning) -> String {
         Warning::AppliedIncompatible { applied, with } => format!(
             "{applied} is already applied and incompatible with {}, retained below. {NO_UNDO}",
             with.join(", ")
+        ),
+        Warning::AppliedReplaced { applied, by } => format!(
+            "{applied} is already applied, and the commands of {by}, retained below, replace it. \
+             If they fail, or do not start, it may still be there"
         ),
         Warning::AppliedKept { id } => format!(
             "{id} is already applied, but this plan cannot retain it: see why below. It stays on \

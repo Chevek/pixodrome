@@ -651,7 +651,10 @@ impl<'a, 'i> Resolution<'a, 'i> {
             let rivals = selection.rivals(left_out).map(|rival| rival.modification);
             let staying = rivals.filter(|rival| !rival.undoes.contains(id));
             let with: Vec<_> = staying.map(|rival| rival.id.clone()).collect();
-            if !with.is_empty() {
+            if let Some(by) = self.replacement_of(left_out, selection) {
+                let (applied, by) = (id.clone(), by.id.clone());
+                warnings.push(Warning::AppliedReplaced { applied, by });
+            } else if !with.is_empty() {
                 let applied = id.clone();
                 warnings.push(Warning::AppliedIncompatible { applied, with });
             } else if !refused && left_out.choice.is_some() && self.is_in_place(left_out) {
@@ -669,6 +672,17 @@ impl<'a, 'i> Resolution<'a, 'i> {
             }
         }
         warnings
+    }
+
+    /// What this selection replaces this modification with, if that succeeds. If not, no
+    /// restart is proposed: see `needed_to_start`.
+    fn replacement_of(
+        &self,
+        modification: &Modification,
+        selection: &Selection<'a>,
+    ) -> Option<&'a Modification> {
+        let mut selected = selection.modifications();
+        selected.find(|m| m.replaces.contains(&modification.id) && self.analysis.state(m).to_run())
     }
 
     /// What to do about Secure Boot, if it is off and has to be on again.
@@ -772,6 +786,7 @@ impl<'a, 'i> Resolution<'a, 'i> {
                 Some(NotReadyReason::Incompatible)
             } else if self.analysis.signer(m) == Some(Signer::Another)
                 && !(selection.contains(&m.id) && state(m).to_run())
+                && self.replacement_of(m, selection).is_none()
             {
                 Some(NotReadyReason::OtherKey)
             } else {

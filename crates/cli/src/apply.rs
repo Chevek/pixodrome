@@ -440,6 +440,10 @@ pub fn finish(
             writeln!(output, "\n{remaining}: {}.", warning(firmware))?;
         }
     }
+    if let Some(later) = steps.eac_entry_later {
+        let remaining = styles.paint(Style::Action, "Remaining step");
+        writeln!(output, "\n{remaining}: {}.", warning(later))?;
+    }
     if let Some(unsigned) = &steps.unsigned_kernels {
         let reminder = format!("Remember: {}.", warning(unsigned));
         let reminder = styles.paint_label(Style::Warning, &reminder);

@@ -32,7 +32,7 @@ impl<'a> Resolution<'a, '_> {
     /// The usages that are possible here. Nothing once the choices follow one of them.
     pub(crate) fn usage_to_choose(&self, selection: &Selection<'a>) -> Option<Warning> {
         let key = self.key_to_ask_for()?;
-        let to_play = self.to_play_protected_games();
+        let to_play = self.to_play_protected_games(selection);
         let is_chosen = |id: &String| selection.choice_behind(id).is_some();
         let plays = to_play.as_ref().is_some_and(|ToPlay { add, .. }| {
             add.iter().all(|id| selection.contains(id)) && add.iter().any(is_chosen)
@@ -56,8 +56,11 @@ impl<'a> Resolution<'a, '_> {
     /// The EAC entry, if it can only come once the computer has restarted without the
     /// unknown MOK key that this selection, or an earlier application, asks to remove.
     pub(crate) fn eac_entry_later(&self, selection: &Selection<'a>) -> Option<Warning> {
-        self.key_to_ask_for()?;
-        let ToPlay { add, first } = self.to_play_protected_games()?;
+        let setup_mode = self.key_to_ask_for().is_some();
+        if !setup_mode && !self.are_detected(&[Detection::SecureBoot]) {
+            return None;
+        }
+        let ToPlay { add, first } = self.to_play_protected_games(selection)?;
         let after = &first?.id;
         let expected = self.analysis.expected_restart.as_ref();
         let is_asked = expected.is_some_and(|expected| expected.modifications.contains(after));
@@ -65,22 +68,25 @@ impl<'a> Resolution<'a, '_> {
             id: EAC_ENTRY.into(),
             after: after.clone(),
             add,
+            setup_mode,
         })
     }
 
     /// What to add for the games that need Easy Anti-Cheat v2: the keys of the factory are
     /// enough for them. They refuse an unknown MOK key, which only a driver for an NVIDIA
-    /// card brings the removal of.
-    fn to_play_protected_games(&self) -> Option<ToPlay<'a>> {
+    /// card brings the removal of. The one that is selected or in place stays: with two
+    /// cards, another one would do too.
+    fn to_play_protected_games(&self, selection: &Selection<'a>) -> Option<ToPlay<'a>> {
         let mut driver = None;
         if self.may_have_nvidia() {
             let is_possible = |m: &Modification| self.possible(&m.id).is_some();
             let applied = self.nvidia_drivers().find(|m| self.is_in_place(m));
-            driver = Some(driver_for_secure_boot(
-                self.catalogue,
-                applied,
-                is_possible,
-            )?);
+            let settled = selection.modifications().chain(applied);
+            let settled = settled
+                .filter(|m| m.is_driver_for_secure_boot())
+                .find(|m| is_possible(m));
+            let any = || driver_for_secure_boot(self.catalogue, applied, is_possible);
+            driver = Some(settled.or_else(any)?);
         }
         let mut add = Vec::from_iter(driver.map(|driver| driver.id.clone()));
         let first = if self.possible(EAC_ENTRY).is_some() {

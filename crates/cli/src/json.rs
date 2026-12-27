@@ -393,6 +393,7 @@ fn modification(modification: &Modification, reason: Value, state: Value, to_run
         prefers_when: _,
         needs_setup_mode: _,
         undoes: _,
+        replaces: _,
         unsigned_kernel: _,
         before_secure_boot: _,
         needed_to_start: _,
@@ -549,9 +550,18 @@ fn warning(warning: &Warning) -> Value {
         Warning::UsageToChoose { usages } => {
             json!({ "code": "usage-to-choose", "usages": usages })
         }
-        Warning::EacEntryLater { id, after, add } => {
-            json!({ "code": "eac-entry-later", "id": id, "after": after, "add": add })
-        }
+        Warning::EacEntryLater {
+            id,
+            after,
+            add,
+            setup_mode,
+        } => json!({
+            "code": "eac-entry-later",
+            "id": id,
+            "after": after,
+            "add": add,
+            "setup_mode": setup_mode,
+        }),
         Warning::TurnSecureBootBackOn { key } => {
             json!({ "code": "turn-secure-boot-back-on", "key": key })
         }
@@ -598,6 +608,9 @@ fn warning(warning: &Warning) -> Value {
         }
         Warning::AppliedIncompatible { applied, with } => {
             json!({ "code": "applied-incompatible", "applied": applied, "with": with })
+        }
+        Warning::AppliedReplaced { applied, by } => {
+            json!({ "code": "applied-replaced", "applied": applied, "by": by })
         }
         Warning::AppliedKept { id } => json!({ "code": "applied-kept", "id": id }),
         Warning::LeftoverIncompatible { leftover, with } => {
