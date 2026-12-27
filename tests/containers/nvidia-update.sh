@@ -273,7 +273,7 @@ try() {
             /usr/libexec/pixodrome/pixodrome-driver-module check "$kernel"
             [[ $(modinfo -k "$kernel" -F version nvidia) == "$driver" ]]
             sum="$(sha256sum /lib/modules/"$kernel"/extra/nvidia*/nvidia.ko* | cut -d " " -f 1)"
-            grep -xF "$sum $kernel" /root/sums
+            grep -xF "$sum  $kernel" /root/sums
         done'
     expect "akmods built nothing again" '
         ls /var/cache/akmods/nvidia*/ | diff /root/built-before -
