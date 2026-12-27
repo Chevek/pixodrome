@@ -34,18 +34,26 @@ fn tpm2(machine: &dyn Machine) -> Answer {
     }
 }
 
+/// Whether the kernel uses one.
+pub(crate) fn active_iommu(machine: &dyn Machine) -> Answer {
+    match names_in(machine, ACTIVE_IOMMU) {
+        Some(units) => Answer::from(!units.is_empty()),
+        None => Answer::Undetermined,
+    }
+}
+
 /// Fedora leaves the IOMMU of Intel off, and the EAC entry turns it on: what
 /// matters is that the machine has one.
 fn iommu(machine: &dyn Machine) -> Answer {
-    let active = names_in(machine, ACTIVE_IOMMU).map(|units| !units.is_empty());
-    if active == Some(true) {
+    let active = active_iommu(machine);
+    if active == Answer::Yes {
         return Answer::Yes;
     }
     let announced = names_in(machine, ACPI_TABLES)
         .map(|tables| tables.iter().any(|table| table == INTEL_IOMMU_TABLE));
     match (active, announced) {
         (_, Some(true)) => Answer::Yes,
-        (Some(_), Some(false)) => Answer::No,
+        (Answer::No, Some(false)) => Answer::No,
         _ => Answer::Undetermined,
     }
 }

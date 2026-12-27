@@ -21,6 +21,7 @@ pub use brand::Brand;
 pub(crate) use brand::{detect as detect_brand, is_dell as is_made_by_dell};
 pub(crate) use firmware::lacks_secure_boot;
 pub(crate) use gpu::deduce_nvidia_with_secure_boot;
+pub(crate) use security::active_iommu;
 
 /// A finding about the machine that makes a modification relevant.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
@@ -146,7 +147,7 @@ pub(crate) fn detect(machine: &dyn Machine) -> Detections {
 
 /// The names in a directory, none if it does not exist, or `None` if it cannot
 /// be read.
-fn names_in(machine: &dyn Machine, path: &str) -> Option<Vec<String>> {
+pub(crate) fn names_in(machine: &dyn Machine, path: &str) -> Option<Vec<String>> {
     match machine.list_dir(path) {
         Ok(names) => Some(names),
         Err(error) if error.kind() == ErrorKind::NotFound => Some(Vec::new()),

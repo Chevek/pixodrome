@@ -315,7 +315,7 @@ pub fn failure(failure: &Failure) -> String {
     }
 }
 
-fn refusal(refusal: &Refusal) -> String {
+pub fn refusal(refusal: &Refusal) -> String {
     match refusal {
         Refusal::NotFedora { found } => {
             let found = quoted_or(found, "this system");

@@ -52,6 +52,23 @@ Vérifié le 24/12/2026 sur Fedora 45 (noyau 7.3.9-300.fc45, AMD, UEFI, Secure B
 - Shim découpe une liste de clés trop longue en plusieurs variables : toutes sont lues.
 - Une empreinte de programme enrôlée (sans certificat) compte comme une clé inconnue, par prudence.
 
+### Ce que lit le contrôle EAC
+
+`pixodrome-cli eac` lit en plus, sans root, pour le démarrage en cours. Format et conditions : `docs/eac-json.md`.
+
+| Condition | Source |
+|---|---|
+| Démarrage mesuré | `/sys/class/tpm/tpm*/pcr-*/7`, qui n'est pas nul |
+| Arguments et options contraires | `/proc/cmdline` |
+| Lockdown et LSM en vigueur | `/sys/kernel/security/lockdown` (le niveau entre crochets) et `lsm` |
+| Kexec | `/proc/sys/kernel/kexec_load_disabled` |
+| IOMMU en service | une unité dans `/sys/class/iommu` ; la table `DMAR` ne suffit pas |
+| Entrée EAC installée | le témoin `/var/lib/pixodrome/eac-boot-entry` |
+
+Lancé le 27/12/2026 sur un PC AMD, Fedora 45 : tout se lit sans root. Non essayé : un démarrage avec le noyau de Fedora 44, l'entrée EAC elle-même, et un PC Intel.
+
+Le contrôle donne `sudo grubby --update-kernel=ALL --remove-args=iommu` (ou `amd_iommu`, `intel_iommu`, `lsm`) pour retirer une option bloquante. Vérifié le 27/12/2026 en conteneur, Fedora 44 (`grubby` 8.40-88) et 45 (8.40-91), avec une entrée de démarrage factice : avec le nom seul, toutes les valeurs et tous les doublons de l'option partent de l'entrée, de `/etc/kernel/cmdline` et de `/etc/default/grub`, et `iommu.passthrough=` reste.
+
 ### Empreintes des clés reconnues
 
 SHA-256 du certificat DER, comparées par le moteur :
