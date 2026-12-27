@@ -138,6 +138,8 @@ fn finds_an_iommu_even_when_fedora_leaves_it_off() {
         (fedora().dir(ACTIVE, &["ivhd0"]), Answer::Yes),
         // Intel: the EAC entry turns on the one that the firmware announces.
         (idle().dir(TABLES, &["APIC", "DMAR", "DSDT"]), Answer::Yes),
+        // AMD, turned off by a startup option: this must not hide what can come back.
+        (idle().dir(TABLES, &["APIC", "DSDT", "IVRS"]), Answer::Yes),
         (idle().dir(TABLES, &["APIC", "DSDT"]), Answer::No),
         (
             fedora()

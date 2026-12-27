@@ -546,6 +546,9 @@ fn warning(warning: &Warning) -> Value {
             json!({ "code": "risky-setup-mode-avoided", "key": key, "dependents": dependents })
         }
         Warning::RiskySetupMode { key } => json!({ "code": "risky-setup-mode", "key": key }),
+        Warning::UsageToChoose { usages } => {
+            json!({ "code": "usage-to-choose", "usages": usages })
+        }
         Warning::TurnSecureBootBackOn { key } => {
             json!({ "code": "turn-secure-boot-back-on", "key": key })
         }
@@ -581,6 +584,9 @@ fn warning(warning: &Warning) -> Value {
                 .any(|one| one.reason == NotReadyReason::Incompatible)
                 .then_some(REMOVE_REFUSED_KERNELS),
         }),
+        Warning::EacEntryBlocked { id, options } => {
+            json!({ "code": "eac-entry-blocked", "id": id, "options": options })
+        }
         Warning::NvidiaTooOld => json!({ "code": "nvidia-too-old" }),
         Warning::NvidiaTwoSeries => json!({ "code": "nvidia-two-series" }),
         Warning::NvidiaFreeDriver => json!({ "code": "nvidia-free-driver" }),

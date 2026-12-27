@@ -64,4 +64,4 @@ Chaque condition a un `code` et un `state` : `met`, `missing` ou `undetermined`.
 | `iommu=pt`, `iommu.passthrough=1`, `lockdown=confidentiality` | faux |
 | `iommu=off`, `amd_iommu=off`, `intel_iommu=off`, une liste `lsm=` sans `bpf` | vrai |
 
-`iommu=`, `amd_iommu=` et `intel_iommu=` acceptent plusieurs valeurs séparées par des virgules : `iommu=soft,pt` compte donc. De plusieurs `lsm=`, le noyau ne suit que la dernière. Le crochet de l'entrée EAC doit garder les mêmes listes.
+`iommu=`, `amd_iommu=` et `intel_iommu=` acceptent plusieurs valeurs séparées par des virgules : `iommu=soft,pt` compte donc. De plusieurs `lsm=`, le noyau ne suit que la dernière. Le crochet de l'entrée EAC (`system/97-pixodrome-eac.install`) a les mêmes règles : les changer ensemble.

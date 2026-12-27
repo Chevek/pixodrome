@@ -15,6 +15,8 @@ entries="$root/boot/loader/entries"
 target="$entries/00000000000000000000000000000000-pixodrome-eac.conf"
 # Only root can list the entries: this empty file tells everyone that ours is there.
 witness="$root/var/lib/pixodrome/eac-boot-entry"
+# The startup options that prevent the entry, one on each line, for everyone too.
+reason="$witness-blocked"
 # What Epic asks for on Fedora, plus module.sig_enforce=1. intel_iommu=on does nothing on
 # AMD, but it stays there too: the guide of Epic makes no exception, and players report
 # that Easy Anti-Cheat looks for the text of each argument.
@@ -22,6 +24,23 @@ eac_args="lockdown=integrity iommu.passthrough=0 intel_iommu=on module.sig_enfor
 # Options that contradict them: this entry does without them, the usual ones keep them.
 # iommu=pt is one too, alone or in a list such as iommu=soft,pt.
 contrary_args="iommu.passthrough=1 lockdown=confidentiality"
+
+# The options that someone has set on purpose, often to work around a hardware fault, and
+# that make this entry useless: iommu=off, alone or in a list, the same for amd_iommu= and
+# intel_iommu=, and the last lsm=, the only one in force, without bpf. The EAC check of
+# Pixodrome has the same rules (crates/engine/src/eac.rs).
+blocking_options() {
+    local words word lsm=""
+    read -ra words <<< "$1"
+    for word in "${words[@]}"; do
+        case "$word" in
+            iommu=* | amd_iommu=* | intel_iommu=*)
+                if [[ ",${word#*=}," == *,off,* ]]; then echo "$word"; fi ;;
+            lsm=*) lsm="$word" ;;
+        esac
+    done
+    if [[ -n $lsm && ",${lsm#*=}," != *,bpf,* ]]; then echo "$lsm"; fi
+}
 
 # With an NVIDIA card, only a kernel that has the Universal Blue module is usable.
 usable() {
@@ -45,13 +64,32 @@ for entry in "$entries"/*.conf; do
 done
 
 if [[ -z $newest ]]; then
-    rm -f "$witness" "$target"
+    rm -f "$witness" "$target" "$reason"
     echo "pixodrome: no kernel fits Easy Anti-Cheat v2, boot entry removed" >&2
     exit 0
 fi
 
-# Only whole options or values are dropped. The others stay, in the same order.
 options=" $(sed -n 's/^options[[:space:]]\+//p' "$source_entry" | tr '\t\n' '  ') "
+
+blocking="$(blocking_options "$options" | awk '!seen[$0]++')"
+if [[ -n $blocking ]]; then
+    rm -f "$witness" "$target"
+    while read -r option; do
+        if [[ $option == lsm=* ]]; then
+            why="It leaves BPF out. Without it, the entry can be made, but the security modules that it turns off may come back."
+        else
+            why="It often works around a hardware fault. Without it, the entry can be made, but that fault may come back."
+        fi
+        echo "pixodrome: $option prevents the boot entry for Easy Anti-Cheat v2. $why" \
+            "If you no longer need it: sudo grubby --update-kernel=ALL --remove-args=${option%%=*}" >&2
+    done <<< "$blocking"
+    # An update of the kernel never fails for this, even if the reason cannot be kept.
+    { install -d -m 755 "${reason%/*}" && install -m 644 /dev/stdin "$reason" <<< "$blocking"; } || true
+    if [[ $command == refresh ]]; then exit 1; fi
+    exit 0
+fi
+
+# Only whole options or values are dropped. The others stay, in the same order.
 for dropped in $contrary_args $eac_args; do
     while [[ $options == *" $dropped "* ]]; do options="${options/ "$dropped" / }"; done
 done
@@ -73,3 +111,4 @@ mv -f "$new" "$target"
 [[ -n $root ]] || restorecon "$target" 2>/dev/null || true
 install -d -m 755 "${witness%/*}"
 install -m 644 /dev/null "$witness"
+rm -f "$reason"

@@ -43,12 +43,13 @@ Vérifié le 24/12/2026 sur Fedora 45 (noyau 7.3.9-300.fc45, AMD, UEFI, Secure B
 | Clé personnelle | `db-d719b2cb-3d3a-4596-a3bc-dad00e67656f`, même dossier : contient le certificat de cette installation, lu dans `/var/lib/pixodrome/personal-key.pem`, et `/var/lib/sbctl/keys/db/db.key` existe. Voir « Reconnaître la clé personnelle » |
 | Clés MOK | `MokListRT`, `MokListRT1`… dans le même dossier ; la copie de `/sys/firmware/efi/mok-variables` n'est lisible que par root |
 | TPM 2.0 | `/sys/class/tpm/tpm*/tpm_version_major` |
-| IOMMU | `/sys/class/iommu`, sinon la table `DMAR` dans `/sys/firmware/acpi/tables` (son nom suffit) |
+| IOMMU | `/sys/class/iommu`, sinon la table `DMAR` (Intel) ou `IVRS` (AMD) dans `/sys/firmware/acpi/tables` (son nom suffit) |
 | Niveau x86-64 | `flags` de `/proc/cpuinfo` ; LZCNT y est nommé `abm` et SSE3 `pni` |
 | Btrfs | `/proc/self/mounts` |
 | Marque | `board_vendor`, `sys_vendor`, `chassis_type` et `product_version` dans `/sys/class/dmi/id`. Le numéro de série n'est jamais lu |
 
 - Le noyau Fedora 45 laisse l'IOMMU d'Intel inactive (`CONFIG_INTEL_IOMMU_DEFAULT_ON` absent). L'entrée EAC l'active avec `intel_iommu=on` : la détection répond donc oui dès que le firmware l'annonce.
+- Sur AMD, `/sys/class/iommu` est vide si une option coupe l'IOMMU. La table `IVRS` évite alors d'écarter l'entrée EAC sans nommer l'option : c'est son crochet qui l'explique. D'après le code ; non essayé sur un vrai démarrage avec `amd_iommu=off`.
 - Shim découpe une liste de clés trop longue en plusieurs variables : toutes sont lues.
 - Une empreinte de programme enrôlée (sans certificat) compte comme une clé inconnue, par prudence.
 
@@ -62,7 +63,7 @@ Vérifié le 24/12/2026 sur Fedora 45 (noyau 7.3.9-300.fc45, AMD, UEFI, Secure B
 | Arguments et options contraires | `/proc/cmdline` |
 | Lockdown et LSM en vigueur | `/sys/kernel/security/lockdown` (le niveau entre crochets) et `lsm` |
 | Kexec | `/proc/sys/kernel/kexec_load_disabled` |
-| IOMMU en service | une unité dans `/sys/class/iommu` ; la table `DMAR` ne suffit pas |
+| IOMMU en service | une unité dans `/sys/class/iommu` ; les tables `DMAR` et `IVRS` ne suffisent pas |
 | Entrée EAC installée | le témoin `/var/lib/pixodrome/eac-boot-entry` |
 | Signature du noyau démarré | les signatures à la fin de `/boot/vmlinuz-VERSION`, avec la version de `/proc/sys/kernel/osrelease` |
 | Signature des modules chargés | `modinfo`, pour chaque nom de `/proc/modules` |
@@ -110,12 +111,12 @@ Ainsi corrigées, elles enrôlent la clé à côté de celles de Microsoft, PK s
 
 Le même jour, le mainteneur a essayé l'application complète sur Fedora 45 en machine virtuelle : clé enrôlée, Secure Boot actif et noyau CachyOS signé démarré (essais A et B de `essai-machine-virtuelle.md`).
 
-Les plans ci-dessous sont testés sur machine simulée (25/12/2026). Le même jour, sur un vrai PC en Setup Mode (Fedora 45), la détection a répondu oui sans root et le plan nº 2 s'est affiché, sans rien exécuter.
+Les plans ci-dessous sont testés sur machine simulée (25/12/2026). Le même jour, sur un vrai PC en Setup Mode (Fedora 45), la détection a répondu oui sans root et le plan nº 2 s'est affiché, sans rien exécuter. Depuis le 27/12/2026, ce plan attend un choix : essayé sur machine simulée seulement.
 
 `sbctl enroll-keys` exige le Setup Mode, et le noyau considère alors Secure Boot comme inactif. Le plan suit donc deux passages :
 
 1. Secure Boot actif, hors Setup Mode, clé absente : le noyau CachyOS et cette clé ne viennent que si l'utilisateur les ajoute (ADR 0008). La clé et ce qui en dépend et reste à faire (noyau CachyOS, signature, réglages) sont alors mis de côté, le reste est appliqué. Le plan annonce l'étape, et `pixodrome-cli apply` montre les gestes à suivre juste avant de proposer le redémarrage (voir plus bas).
-2. En Setup Mode : la clé, le noyau et sa signature sont retenus comme avec Secure Boot actif. Une fois la clé enrôlée, seul le redémarrage normal est proposé, puis une nouvelle analyse vérifie Secure Boot (voir « Après l'enrôlement »). À l'inverse, si le plan n'enrôle pas de clé, il faut restaurer les clés d'usine pour réactiver Secure Boot.
+2. En Setup Mode : la clé, le noyau et sa signature ne sont retenus que si l'utilisateur ajoute CachyOS, comme avec Secure Boot actif. Sans choix, le plan montre les deux usages, jeux protégés ou CachyOS, et les options `--add` de chacun (ADR 0008) ; `pixodrome-cli apply` le demande avant de montrer le plan (voir « L'usage en Setup Mode »). Une fois la clé enrôlée, seul le redémarrage normal est proposé, puis une nouvelle analyse vérifie Secure Boot (voir « Après l'enrôlement »). À l'inverse, si le plan n'enrôle pas de clé, il faut restaurer les clés d'usine pour réactiver Secure Boot.
 
 Une clé déjà dans la base « db » ne redemande pas le Setup Mode. Si sa vérification ne répond pas, elle est mise de côté : ses commandes échoueraient hors Setup Mode. Si le Setup Mode est indéterminé, ce qui en dépend est écarté, sans rien deviner. Pixodrome ne désactive jamais Secure Boot.
 
@@ -203,6 +204,14 @@ Ce que disent les textes, et d'où cela vient (sources lues le 25/12/2026) :
 | CachyOS peut améliorer la réactivité quand le processeur est très occupé ; aucun gain d'images par seconde n'est démontré | [margine.dev](https://margine.dev/docs/kernel-performance/), dont l'auteur teste son propre produit |
 
 `pixodrome-cli apply` demande, avant la confirmation du plan, de garder l'état ou de le changer. « Garder » est la réponse par défaut. La question n'est pas posée sans UEFI, si le firmware ne connaît pas Secure Boot, avec `--yes`, en Setup Mode, si un redémarrage est attendu ou si l'état est illisible. Exception : Secure Boot est inactif et une application précédente n'a pas abouti (`unfinished`). « Changer » reprend alors la préparation.
+
+#### L'usage en Setup Mode
+
+En Setup Mode, `pixodrome-cli apply` pose une autre question, avant le plan, car la réponse le change : jouer aux jeux protégés (`p`), utiliser CachyOS (`c`), ou ne rien choisir (Entrée). Avec NVIDIA, « CachyOS » n'apporte que « Performance », et la question le dit. Un usage impossible n'est pas proposé. La réponse ajoute les mêmes modifications que `--add`.
+
+Elle n'est pas posée avec `--yes`, si les options `--add` y répondent déjà, si un redémarrage est attendu, avec une clé personnelle déjà enrôlée ou hors Setup Mode. Les étapes vers le Setup Mode disent de choisir « CachyOS » au retour, ou de relancer la même commande. Testé sur machine simulée seulement (27/12/2026).
+
+#### Changer l'état
 
 « Changer » n'applique pas le plan. Vers « inactif », rien n'est à préparer : les étapes s'affichent, puis le redémarrage dans le firmware est proposé. Vers « actif », le moteur (`precautions`) cherche ce que Secure Boot refuserait :
 
@@ -386,7 +395,13 @@ Essayé le 24/12/2026 en conteneur, sur Fedora 44 et 45, avec de faux `mokutil` 
 
 L'entrée copie les options de démarrage habituelles, puis ajoute celles d'EAC à la fin, une seule fois chacune. Elle laisse de côté celles qui les contredisent : `iommu=pt`, `iommu.passthrough=1` et `lockdown=confidentiality`. Seul le texte exact compte : `iommu=pt2` reste. Le noyau lit `iommu=` comme une liste : `iommu=soft,pt` devient `iommu=soft`. Les entrées habituelles ne changent pas.
 
+Quatre options empêchent l'entrée : `iommu=off`, `amd_iommu=off` et `intel_iommu=off`, seules ou dans une liste (`iommu=soft,off`), et une dernière liste `lsm=` sans `bpf`. Quelqu'un les a mises exprès, souvent pour contourner un défaut du matériel : le crochet ne les retire jamais. Il ne crée pas l'entrée, retire celle qui existe avec son témoin, et nomme l'option. Lancé par Pixodrome (`refresh`), il rend 1, et la modification est en échec dans le bilan ; lancé par `kernel-install`, il rend 0, pour qu'une mise à jour de noyau n'échoue jamais pour cela. Le contrôle EAC a les mêmes règles.
+
 Vérifié le 27/12/2026 dans des conteneurs Fedora 44 et 45 (`tests/containers/leftovers.sh`, cas `eac_options`), avec de vrais noyaux Fedora (6.19.10-300.fc44, 7.3.11-200.fc44, 7.2.11-300.fc45, 7.3.11-300.fc45) et leur mise à jour par DNF : le contenu des entrées, et une entrée d'un ancien crochet refaite. Aucun démarrage n'a été essayé.
+
+Vérifié le même jour, dans le même cas et avec les mêmes noyaux : `amd_iommu=off` ajouté par le vrai `grubby`, retrait puis installation d'un noyau par DNF, qui réussissent, entrée retirée et raison écrite, échec des commandes de la modification avec l'option nommée, puis option retirée par la commande conseillée, entrée refaite et raison effacée. Les autres options ne sont essayées que dans une fausse racine (`tests/eac-entry.sh`).
+
+Limite : une option bloquante ajoutée après l'entrée ne la retire qu'au prochain ajout ou retrait de noyau. D'ici là, la modification reste « déjà faite », et seul le contrôle EAC nomme l'option.
 
 Ne pas utiliser `grubby --remove-kernel` pour cette entrée : il retire toutes les entrées du même noyau.
 
@@ -454,12 +469,13 @@ Non essayé : un vrai PC, une vraie carte NVIDIA, et le démarrage réel d'un no
 
 ## Vérifier sans root la signature et l'entrée EAC
 
-Le certificat de `sbctl` et le dossier des entrées de démarrage sont réservés à root. Les crochets `kernel-install` laissent donc dans `/var/lib/pixodrome/` deux fichiers lisibles par tous, que lit le plan :
+Le certificat de `sbctl` et le dossier des entrées de démarrage sont réservés à root. Les crochets `kernel-install` laissent donc dans `/var/lib/pixodrome/` trois fichiers lisibles par tous, que lit le plan :
 
 | Fichier | Écrit par | Sens |
 |---|---|---|
 | `personal-key.pem` | Les commandes de la clé personnelle, avant l'enrôlement, et `96-pixodrome-sign.install` | Copie du certificat, jamais de la clé privée. `sbverify` contrôle avec elle **chaque** noyau CachyOS de `/boot` : un seul non signé, ou signé par une autre clé, et la signature est à faire |
-| `eac-boot-entry` | `97-pixodrome-eac.install` | Vide. Présent tant que l'entrée existe, retiré avec elle faute de noyau utilisable |
+| `eac-boot-entry` | `97-pixodrome-eac.install` | Vide. Présent tant que l'entrée existe, retiré avec elle faute de noyau utilisable, ou si une option l'empêche |
+| `eac-boot-entry-blocked` | `97-pixodrome-eac.install` | Les options de démarrage qui empêchent l'entrée, une par ligne. Retiré dès que l'entrée est faite, ou s'il n'y a plus de noyau utilisable. Le plan avertit, mais retient la modification : le constat peut dater |
 
 - Une machine préparée avant ces fichiers voit les deux modifications « à faire » une fois ; les appliquer de nouveau suffit.
 - L'entrée EAC est aussi « à faire » si le crochet installé diffère de celui du paquet : il vient d'une autre version de Pixodrome. L'appliquer de nouveau remplace le crochet et refait l'entrée.

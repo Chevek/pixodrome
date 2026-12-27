@@ -93,6 +93,11 @@ pub enum Warning {
     /// The same risk, but the user added this key. Always before
     /// [`Warning::SetupModeNeeded`].
     RiskySetupMode { key: String },
+    /// The firmware is in Setup Mode without a personal key, and the user did not say what
+    /// this computer is for. The plan retains neither this key, nor what depends on it,
+    /// nor a new driver for an NVIDIA card. Never empty: a usage that is not possible here
+    /// is left out.
+    UsageToChoose { usages: Vec<Usage> },
     /// The firmware is in Setup Mode, so Secure Boot is off: to be turned back on
     /// after the application. Without a personal key, which would then be already
     /// done, the firmware first needs its factory keys.
@@ -127,6 +132,10 @@ pub enum Warning {
         /// What the user can do next, in the order to show. None is retained by itself.
         ways: Vec<WayOut>,
     },
+    /// The last time that the EAC entry was to be made, these startup options, which only
+    /// the user can remove, prevented it. This modification is retained all the same: they
+    /// may have changed since, and applying it looks again.
+    EacEntryBlocked { id: String, options: Vec<String> },
     /// No driver of the catalogue suits an NVIDIA card of this machine.
     NvidiaTooOld,
     /// The machine has NVIDIA cards of the current series and of the series 580.
@@ -195,6 +204,24 @@ pub enum WayOut {
     },
     /// Back to what the computer was before.
     TurnSecureBootOff,
+}
+
+/// What the user can do with a computer in Setup Mode, in the order to show. `add` names
+/// what to add to the choices: this is the whole answer, which the root helper receives
+/// like any other plan.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "code", rename_all = "kebab-case")]
+pub enum Usage {
+    /// Play the games that need Easy Anti-Cheat v2. Then come the factory keys, and
+    /// Secure Boot: no personal key.
+    ProtectedGames { add: Vec<String> },
+    /// Enrol the personal key, which signs the CachyOS kernel.
+    Cachyos {
+        add: Vec<String>,
+        /// Whether this kernel comes. If not, because of the NVIDIA card, the key signs
+        /// its driver "Performance".
+        kernel: bool,
+    },
 }
 
 /// What is on the machine, or will be once the plan is applied, is needed to start it,
@@ -325,8 +352,9 @@ pub enum ExcludedReason {
     RiskySetupMode {
         key: String,
     },
-    /// It needs this personal key, and Secure Boot is on: enrolling the key takes the
-    /// Setup Mode, which nothing proposes unless the user asks for this modification.
+    /// It needs this personal key, which nothing enrols unless the user asks for this
+    /// modification. Secure Boot is on, and the key takes the Setup Mode, or the firmware
+    /// is in Setup Mode, see [`Warning::UsageToChoose`].
     KeyOnRequest {
         key: String,
     },

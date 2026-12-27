@@ -151,7 +151,7 @@ impl<'a> Resolution<'a, '_> {
 
     /// What the plan would come to if the user added these too: nothing if that is
     /// already so, or not possible.
-    fn with_additions(&self, add: &[String]) -> Option<Selection<'a>> {
+    pub(crate) fn with_additions(&self, add: &[String]) -> Option<Selection<'a>> {
         let mut choices = self.choices.clone();
         if add.iter().all(|id| choices.added.contains(id)) {
             return None;

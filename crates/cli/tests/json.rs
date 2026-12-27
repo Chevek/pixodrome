@@ -6,7 +6,7 @@ mod fake_machine;
 
 use std::io::ErrorKind;
 
-use fake_machine::{FakeMachine, unknown_mok};
+use fake_machine::{EAC_ENTRY_BLOCKED, FakeMachine, unknown_mok};
 use pixodrome_application::SessionExecutor;
 use pixodrome_application::session::{Helper, Restart, Restarter};
 use pixodrome_cli::{Exit, Session, Terminal, run};
@@ -1298,7 +1298,7 @@ fn gives_the_steps_of_the_setup_mode() {
     }
 
     let machine = machine().setup_mode(None);
-    let plan = plan_json(&[], &machine).1;
+    let plan = plan_json(added, &machine).1;
     assert_eq!(plan["detections"]["setup-mode"], "yes");
     let check = |key: &str| json!([{ "code": "check-secure-boot-after-restart", "key": key }]);
     assert_eq!(plan["warnings"], check("secure-boot-key"));
@@ -1307,6 +1307,55 @@ fn gives_the_steps_of_the_setup_mode() {
     let plan = plan_json(&["--refuse", "kernel-cachyos-lto"], &machine).1;
     let reminder = json!([{ "code": "turn-secure-boot-back-on", "key": null }]);
     assert_eq!(plan["warnings"], reminder);
+}
+
+#[test]
+fn gives_the_usages_and_what_to_add_in_setup_mode() {
+    let machine = |vendor: &str, card: &str| {
+        machine_for_the_cachyos_kernel()
+            .pci(&[(vendor, card, "0x030000")])
+            .dir("/sys/class/tpm", &["tpm0"])
+            .file("/sys/class/tpm/tpm0/tpm_version_major", "2\n")
+            .dir("/sys/class/iommu", &["ivhd0"])
+            .setup_mode(None)
+    };
+    let reason = |plan: &Value, id: &str| {
+        let mut entries = plan["excluded"].as_array().unwrap().iter();
+        entries.find(|entry| entry["id"] == id).unwrap()["reason"].clone()
+    };
+    let on_request = json!({ "code": "key-on-request", "key": "secure-boot-key" });
+    let factory_keys = json!({ "code": "turn-secure-boot-back-on", "key": null });
+
+    let amd = machine("0x1002", "0x744c");
+    let plan = plan_json(&[], &amd).1;
+    let usages = json!([
+        { "code": "protected-games", "add": ["eac-boot-entry"] },
+        { "code": "cachyos", "add": ["kernel-cachyos-lto"], "kernel": true },
+    ]);
+    let to_choose = json!({ "code": "usage-to-choose", "usages": usages });
+    assert_eq!(plan["warnings"], json!([to_choose, factory_keys]));
+    assert_eq!(reason(&plan, "kernel-cachyos-lto"), on_request);
+    let plan = plan_json(&["--add", "eac-boot-entry"], &amd).1;
+    assert_eq!(plan["warnings"], json!([factory_keys]));
+
+    for (card, performance, protected) in [
+        ("0x2b85", "nvidia-driver", "nvidia-signed"),
+        ("0x1b81", "nvidia-driver-580xx", "nvidia-signed-580xx"),
+    ] {
+        let nvidia = machine("0x10de", card);
+        let plan = plan_json(&[], &nvidia).1;
+        let usages = json!([
+            { "code": "protected-games", "add": ["eac-boot-entry", protected] },
+            { "code": "cachyos", "add": [performance], "kernel": false },
+        ]);
+        let to_choose = json!({ "code": "usage-to-choose", "usages": usages });
+        assert_eq!(plan["warnings"][0], to_choose);
+        assert_eq!(reason(&plan, performance), on_request);
+        assert_eq!(reason(&plan, protected), json!({ "code": "not-selected" }));
+        let added = ["--add", "eac-boot-entry", "--add", protected];
+        let plan = plan_json(&added, &nvidia).1;
+        assert_eq!(plan["warnings"], json!([factory_keys]));
+    }
 }
 
 #[test]
@@ -1570,4 +1619,56 @@ fn gives_the_ways_out_of_a_refused_kernel_as_codes() {
         { "code": "turn-secure-boot-off" },
     ]);
     assert_eq!(plan["warnings"][0]["ways"], ways);
+}
+
+/// An AMD computer without an IOMMU in use, and what the hook of the EAC entry has found.
+fn blocked_by(options: &str) -> FakeMachine {
+    FakeMachine::fedora("45", "GNOME")
+        .file(INSTALLED, include_str!("../../../modifications.toml"))
+        .pci(&[("0x1002", "0x744c", "0x030000")])
+        .secure_boot(true, None)
+        .dir("/sys/class/tpm", &["tpm0"])
+        .file("/sys/class/tpm/tpm0/tpm_version_major", "2\n")
+        .dir("/sys/class/iommu", &[])
+        .dir("/sys/firmware/acpi/tables", &["DSDT", "IVRS"])
+        .file(EAC_ENTRY_BLOCKED, options)
+        .other_commands(1)
+}
+
+fn entry_blocked(plan: &Value) -> Option<&Value> {
+    let mut warnings = plan["warnings"].as_array().unwrap().iter();
+    warnings.find(|w| w["code"] == "eac-entry-blocked")
+}
+
+#[test]
+fn names_the_options_that_prevent_the_eac_entry_and_still_retains_it() {
+    let (_, plan) = plan_json(&[], &blocked_by("amd_iommu=off\nlsm=lockdown,yama\n"));
+    assert_eq!(
+        entry_blocked(&plan),
+        Some(&json!({
+            "code": "eac-entry-blocked",
+            "id": "eac-boot-entry",
+            "options": ["amd_iommu=off", "lsm=lockdown,yama"],
+        }))
+    );
+    // What was found may be old: applying it looks again.
+    let retained = plan["retained"].as_array().unwrap();
+    let entry = retained.iter().find(|m| m["id"] == "eac-boot-entry");
+    assert_eq!(entry.unwrap()["to_run"], true);
+}
+
+#[test]
+fn does_not_speak_of_the_eac_entry_without_a_reason() {
+    for machine in [
+        blocked_by(""),
+        // Never something else than the options that prevent it.
+        blocked_by("root=UUID=x iommu=pt quiet\n"),
+        blocked_by("").unreadable(EAC_ENTRY_BLOCKED, ErrorKind::PermissionDenied),
+        blocked_by("").unreadable(EAC_ENTRY_BLOCKED, ErrorKind::NotFound),
+    ] {
+        assert_eq!(entry_blocked(&plan_json(&[], &machine).1), None);
+    }
+    let refused = ["--refuse", "eac-boot-entry"];
+    let (_, plan) = plan_json(&refused, &blocked_by("iommu=off\n"));
+    assert_eq!(entry_blocked(&plan), None);
 }

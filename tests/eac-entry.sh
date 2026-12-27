@@ -72,6 +72,46 @@ expect "sorts every line of options" "$(grep '^options' "$eac")" "options root=U
 expect "keeps the other lines" "$(grep -v '^options' "$eac" | cut -d ' ' -f 1 | xargs)" "title version linux initrd grub_class"
 kernel 7.3.9-300.fc45.x86_64
 
+# Options that are there on purpose: they prevent the entry, and are never removed.
+reason="$witness-blocked"
+expect_blocked() {
+    local options="$2" blocking="$3" name="$4" call status before
+    for call in refresh "add 7.3.9-300.fc45.x86_64" "remove 7.2.1-300.fc45.x86_64"; do
+        sed -i 's/^options.*/options root=UUID=x ro quiet/' "$usual"; "$hook" refresh
+        expect "$1, $call: the entry is there before" "$([[ -e $eac && ! -e $reason ]] && echo yes)" yes
+        sed -i "s/^options.*/options $options/" "$usual"
+        before="$(cat "$usual")" status=0
+        # shellcheck disable=SC2086
+        "$hook" $call 2> "$PIXODROME_ROOT/messages" || status=$?
+        expect "$1, $call: only Pixodrome gets a failure" "$status" "$([[ $call == refresh ]] && echo 1 || echo 0)"
+        expect "$1, $call: no entry" "$(target)" ""
+        expect "$1, $call: the reason" "$(xargs < "$reason")" "$blocking"
+        expect "$1, $call: everyone can read it" "$(stat -c %a "$reason")" 644
+        expect "$1, $call: names the option" \
+            "$(grep -c "^pixodrome: ${blocking%% *} prevents .*--remove-args=$name\$" "$PIXODROME_ROOT/messages")" 1
+        expect "$1, $call: the usual entry does not change" "$(cat "$usual")" "$before"
+    done
+    # It was already missing.
+    status=0; "$hook" refresh 2> /dev/null || status=$?
+    expect "$1: fails again" "$status" 1
+}
+for option in iommu=off amd_iommu=off intel_iommu=off lsm=lockdown,yama; do
+    expect_blocked "$option" "root=UUID=x $option quiet" $option ${option%%=*}
+    expect_blocked "$option twice" "$option ro iommu=pt $option" $option ${option%%=*}
+done
+expect_blocked "off in a list" "ro iommu=soft,off" iommu=soft,off iommu
+expect_blocked "off and pt" "ro iommu=off,pt" iommu=off,pt iommu
+expect_blocked "two options" "ro iommu=off quiet lsm=yama" "iommu=off lsm=yama" iommu
+expect_blocked "the last lsm=" "lsm=yama,bpf ro lsm=yama" lsm=yama lsm
+expect_options "makes the entry again without the option" "root=UUID=x ro quiet" "root=UUID=x ro quiet"
+expect "forgets the reason" "$([[ -e $reason ]] || echo gone)" gone
+for option in iommu=off2 x.iommu=off iommu=soft,off2 amd_iommu=pgtbl_v1 "lsm=yama lsm=yama,bpf" lsm=bpf iommu; do
+    expect_options "$option prevents nothing" "ro $option" "ro $option"
+done
+# A pattern is not a list of files.
+expect_options "does not expand a pattern" "ro x=\\* \\*" 'ro x=* *'
+kernel 7.3.9-300.fc45.x86_64
+
 kernel 7.3.10-300.fc45.x86_64; "$hook" add 7.3.10-300.fc45.x86_64
 expect "follows a new Fedora kernel" "$(target)" /vmlinuz-7.3.10-300.fc45.x86_64
 kernel 7.4.1-1.cachyos1.fc45.x86_64; "$hook" add 7.4.1-1.cachyos1.fc45.x86_64
@@ -94,6 +134,12 @@ rm -r "$PIXODROME_ROOT/lib/modules"; "$hook" refresh 2>/dev/null
 expect "NVIDIA: removes the entry without a signed module" "$(target)" ""
 module 7.3.9-300.fc45.x86_64 "ublue kernel"; "$hook" refresh
 expect "NVIDIA: the entry comes back with a signed module" "$(target)" /vmlinuz-7.3.9-300.fc45.x86_64
+# Another cause: the reason would be false.
+sed -i 's/^options.*/& iommu=off/' "$usual"; "$hook" remove x 2> /dev/null
+expect "NVIDIA: an option prevents it too" "$(cat "$reason")" iommu=off
+mv "$PIXODROME_ROOT/lib/modules" "$PIXODROME_ROOT/lib/away"; "$hook" refresh 2> /dev/null
+expect "NVIDIA: no usable kernel, so no reason" "$([[ -e $reason ]] || echo gone)" gone
+mv "$PIXODROME_ROOT/lib/away" "$PIXODROME_ROOT/lib/modules"; kernel 7.3.9-300.fc45.x86_64; "$hook" refresh
 # An entry made before the witness existed.
 rm "$witness"; "$hook" refresh
 expect "an older entry gets its witness" "$(target)" /vmlinuz-7.3.9-300.fc45.x86_64

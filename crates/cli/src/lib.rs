@@ -11,6 +11,7 @@ mod json;
 mod secure_boot;
 mod style;
 mod text;
+mod usage;
 mod wrap;
 
 use std::io::{self, BufRead, Write};
@@ -20,7 +21,7 @@ use pixodrome_application::SessionExecutor;
 use pixodrome_application::session::{Helper, Restarter};
 use pixodrome_engine::{
     Analysis, Answer, Catalogue, CatalogueError, ChoiceError, Choices, INSTALLED_CATALOGUE,
-    Machine, Plan, Refusal, analyse, check_eac, compute_plan, load_catalogue,
+    Machine, Refusal, analyse, check_eac, compute_plan, load_catalogue,
 };
 use style::{Style, Styles};
 use text::Purpose;
@@ -37,6 +38,8 @@ apply shows it with the exact commands, asks for confirmation, then for the
 password of an administrator, and does it. Then proposes to restart if needed.
 Before that, on a computer with Secure Boot, it asks whether to keep it as it
 is: only you can change it, and Pixodrome shows how instead of applying.
+With the firmware in Setup Mode, it asks before the plan what you want to do:
+play protected games, use CachyOS, or choose nothing.
 
   --add ID          add this modification, with all it needs
   --refuse ID       leave out this modification, and those that need it, or
@@ -48,8 +51,8 @@ Only for plan:
   --catalogue FILE  read this catalogue instead of the installed one
 
 Only for apply:
-  --yes             do not ask for confirmation, and keep Secure Boot as it is;
-                    the password is still asked
+  --yes             do not ask for confirmation, keep Secure Boot as it is, and
+                    choose nothing in Setup Mode; the password is still asked
 
 eac tells whether the startup in progress has the known conditions of Easy
 Anti-Cheat v2, which games like Fortnite need, and how to correct the others.
@@ -163,61 +166,33 @@ fn run_unwrapped(
     let errors_in_terminal = session.errors_in_terminal;
     let (json, result) = match request {
         Request::Plan(options) => {
-            let result = with_plan(
-                &options.catalogue,
-                &options.choices,
-                machine,
-                |_, analysis, plan| {
+            let result =
+                read_machine(&options.catalogue, machine).and_then(|(catalogue, analysis)| {
+                    let plan = compute_plan(&catalogue, &analysis, &options.choices)
+                        .map_err(Failure::Choices)?;
                     if options.json {
-                        return json::write_plan(output, analysis, plan);
+                        return Ok(json::write_plan(output, &analysis, &plan));
                     }
                     let display = options.commands;
                     let display = display.then(|| Display::new(session.terminal, machine));
                     let purpose = Purpose::Read;
                     let styles = Styles::new(session.terminal.is_some(), machine);
-                    text::write_plan(output, styles, analysis, plan, purpose, display.as_ref())
-                },
-            );
+                    Ok(text::write_plan(
+                        output,
+                        styles,
+                        &analysis,
+                        &plan,
+                        purpose,
+                        display.as_ref(),
+                    ))
+                });
             let done = |written: io::Result<()>| written.map(|()| Exit::Success);
             (options.json, result.map(done))
         }
-        // The helper only reads the installed catalogue.
-        Request::Apply { choices, confirmed } => {
-            let result = with_plan(
-                INSTALLED_CATALOGUE,
-                &choices,
-                machine,
-                |catalogue, analysis, plan| {
-                    let display = Display::new(session.terminal, machine);
-                    let styles = Styles::new(session.terminal.is_some(), machine);
-                    let purpose = Purpose::Apply;
-                    text::write_plan(output, styles, analysis, plan, purpose, Some(&display))?;
-                    let situation = apply::Situation {
-                        plan,
-                        desktop: analysis.desktop,
-                        brand: analysis.brand(),
-                        machine,
-                        styles,
-                        error_styles: Styles::new(errors_in_terminal, machine),
-                        before_secure_boot: false,
-                    };
-                    if !confirmed
-                        && let Some(turn) = change::ask(&situation, session.input, output)?
-                    {
-                        let inputs = change::Inputs {
-                            catalogue,
-                            analysis,
-                            choices: &choices,
-                        };
-                        return change::prepare(
-                            &situation, &inputs, turn, &display, session, output, errors,
-                        );
-                    }
-                    apply::confirm_and_apply(&situation, confirmed, session, output, errors)
-                },
-            );
-            (false, result)
-        }
+        Request::Apply { choices, confirmed } => (
+            false,
+            show_and_apply(choices, confirmed, machine, session, output, errors)?.map(Ok),
+        ),
         Request::Eac { json } => {
             let styles = Styles::new(session.terminal.is_some(), machine);
             let analysis = match analyse(machine) {
@@ -301,14 +276,59 @@ impl Failure {
     }
 }
 
-/// Computes the plan and gives it: showing it in text or in JSON and applying it
-/// all start from the same one.
-fn with_plan<T>(
-    catalogue: &str,
-    choices: &Choices,
+/// `apply`: the questions, the plan, then its application.
+fn show_and_apply(
+    mut choices: Choices,
+    confirmed: bool,
     machine: &dyn Machine,
-    then: impl FnOnce(&Catalogue, &Analysis, &Plan) -> T,
-) -> Result<T, Failure> {
+    session: Session,
+    output: &mut dyn Write,
+    errors: &mut dyn Write,
+) -> io::Result<Result<Exit, Failure>> {
+    // The helper only reads the installed catalogue.
+    let (catalogue, analysis) = match read_machine(INSTALLED_CATALOGUE, machine) {
+        Ok(read) => read,
+        Err(failure) => return Ok(Err(failure)),
+    };
+    let mut plan = match compute_plan(&catalogue, &analysis, &choices) {
+        Ok(plan) => plan,
+        Err(error) => return Ok(Err(Failure::Choices(error))),
+    };
+    let styles = Styles::new(session.terminal.is_some(), machine);
+    if !confirmed && let Some(add) = usage::ask(&plan, styles, session.input, output)? {
+        choices.added.extend(add);
+        plan = match compute_plan(&catalogue, &analysis, &choices) {
+            Ok(plan) => plan,
+            Err(error) => return Ok(Err(Failure::Choices(error))),
+        };
+    }
+    let display = Display::new(session.terminal, machine);
+    let purpose = Purpose::Apply;
+    text::write_plan(output, styles, &analysis, &plan, purpose, Some(&display))?;
+    let situation = apply::Situation {
+        plan: &plan,
+        desktop: analysis.desktop,
+        brand: analysis.brand(),
+        machine,
+        styles,
+        error_styles: Styles::new(session.errors_in_terminal, machine),
+        before_secure_boot: false,
+    };
+    if !confirmed && let Some(turn) = change::ask(&situation, session.input, output)? {
+        let inputs = change::Inputs {
+            catalogue: &catalogue,
+            analysis: &analysis,
+            choices: &choices,
+        };
+        return change::prepare(&situation, &inputs, turn, &display, session, output, errors)
+            .map(Ok);
+    }
+    apply::confirm_and_apply(&situation, confirmed, session, output, errors).map(Ok)
+}
+
+/// What every plan is computed from: the catalogue, and this machine with the state of
+/// each modification.
+fn read_machine(catalogue: &str, machine: &dyn Machine) -> Result<(Catalogue, Analysis), Failure> {
     let mut analysis = analyse(machine).map_err(Failure::Machine)?;
     let path = || catalogue.to_owned();
     let source = machine
@@ -322,8 +342,7 @@ fn with_plan<T>(
         error,
     })?;
     analysis.check_states(machine, &catalogue);
-    let plan = compute_plan(&catalogue, &analysis, choices).map_err(Failure::Choices)?;
-    Ok(then(&catalogue, &analysis, &plan))
+    Ok((catalogue, analysis))
 }
 
 fn parse(arguments: &[String]) -> Result<Request, String> {

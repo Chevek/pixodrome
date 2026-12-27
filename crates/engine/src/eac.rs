@@ -20,6 +20,10 @@ const ACTIVE_LSM: &str = "/sys/kernel/security/lsm";
 const TPM: &str = "/sys/class/tpm";
 /// Only root can list the boot entries: the hook of the EAC entry leaves this file.
 const ENTRY_WITNESS: &str = "/var/lib/pixodrome/eac-boot-entry";
+/// The hook leaves this one, for everyone too, when startup options prevent the entry.
+const ENTRY_BLOCKED: &str = "/var/lib/pixodrome/eac-boot-entry-blocked";
+/// The modification that makes the EAC entry.
+pub(crate) const EAC_ENTRY: &str = "eac-boot-entry";
 
 /// Has no effect without an Intel processor, but the guide of Epic asks for it on every
 /// computer.
@@ -255,6 +259,15 @@ fn signed_driver(analysis: &Analysis, faulty: &[FaultyModule]) -> Option<&'stati
     } else {
         None
     }
+}
+
+/// The startup options that prevented the EAC entry the last time that its hook looked.
+pub(crate) fn blocking_options(machine: &dyn Machine) -> Vec<String> {
+    let reason = machine.read_file(ENTRY_BLOCKED).unwrap_or_default();
+    let options: Vec<_> = reason.split_whitespace().collect();
+    let contrary = contrary_options(&options).into_iter();
+    let blocking = contrary.filter(|contrary| contrary.blocks_entry);
+    blocking.map(|contrary| contrary.option).collect()
 }
 
 fn is_amd(machine: &dyn Machine) -> bool {
