@@ -52,6 +52,23 @@ Vérifié le 24/12/2026 sur Fedora 45 (noyau 7.3.9-300.fc45, AMD, UEFI, Secure B
 - Shim découpe une liste de clés trop longue en plusieurs variables : toutes sont lues.
 - Une empreinte de programme enrôlée (sans certificat) compte comme une clé inconnue, par prudence.
 
+### Ce que lit le contrôle EAC
+
+`pixodrome-cli eac` lit en plus, sans root, pour le démarrage en cours. Format et conditions : `docs/eac-json.md`.
+
+| Condition | Source |
+|---|---|
+| Démarrage mesuré | `/sys/class/tpm/tpm*/pcr-*/7`, qui n'est pas nul |
+| Arguments et options contraires | `/proc/cmdline` |
+| Lockdown et LSM en vigueur | `/sys/kernel/security/lockdown` (le niveau entre crochets) et `lsm` |
+| Kexec | `/proc/sys/kernel/kexec_load_disabled` |
+| IOMMU en service | une unité dans `/sys/class/iommu` ; la table `DMAR` ne suffit pas |
+| Entrée EAC installée | le témoin `/var/lib/pixodrome/eac-boot-entry` |
+
+Lancé le 27/12/2026 sur un PC AMD, Fedora 45 : tout se lit sans root. Non essayé : un démarrage avec le noyau de Fedora 44, l'entrée EAC elle-même, et un PC Intel.
+
+Le contrôle donne `sudo grubby --update-kernel=ALL --remove-args=iommu` (ou `amd_iommu`, `intel_iommu`, `lsm`) pour retirer une option bloquante. Vérifié le 27/12/2026 en conteneur, Fedora 44 (`grubby` 8.40-88) et 45 (8.40-91), avec une entrée de démarrage factice : avec le nom seul, toutes les valeurs et tous les doublons de l'option partent de l'entrée, de `/etc/kernel/cmdline` et de `/etc/default/grub`, et `iommu.passthrough=` reste.
+
 ### Empreintes des clés reconnues
 
 SHA-256 du certificat DER, comparées par le moteur :
@@ -348,6 +365,10 @@ Essayé le 24/12/2026 en conteneur, sur Fedora 44 et 45, avec de faux `mokutil` 
 
 `system/97-pixodrome-eac.install` s'exécute à chaque ajout ou retrait de noyau et fait pointer l'entrée vers le noyau Fedora le plus récent. Avec le pilote signé, il n'accepte qu'un noyau qui possède le module d'Universal Blue. `tests/eac-entry.sh` le vérifie dans une fausse racine. Le nom de fichier commence par des zéros pour que GRUB place l'entrée en dernier et ne la choisisse pas par défaut.
 
+L'entrée copie les options de démarrage habituelles, puis ajoute celles d'EAC à la fin, une seule fois chacune. Elle laisse de côté celles qui les contredisent : `iommu=pt`, `iommu.passthrough=1` et `lockdown=confidentiality`. Seul le texte exact compte : `iommu=pt2` reste. Le noyau lit `iommu=` comme une liste : `iommu=soft,pt` devient `iommu=soft`. Les entrées habituelles ne changent pas.
+
+Vérifié le 27/12/2026 dans des conteneurs Fedora 44 et 45 (`tests/containers/leftovers.sh`, cas `eac_options`), avec de vrais noyaux Fedora (6.19.10-300.fc44, 7.3.11-200.fc44, 7.2.11-300.fc45, 7.3.11-300.fc45) et leur mise à jour par DNF : le contenu des entrées, et une entrée d'un ancien crochet refaite. Aucun démarrage n'a été essayé.
+
 Ne pas utiliser `grubby --remove-kernel` pour cette entrée : il retire toutes les entrées du même noyau.
 
 ## Le noyau par défaut
@@ -422,6 +443,7 @@ Le certificat de `sbctl` et le dossier des entrées de démarrage sont réservé
 | `eac-boot-entry` | `97-pixodrome-eac.install` | Vide. Présent tant que l'entrée existe, retiré avec elle faute de noyau utilisable |
 
 - Une machine préparée avant ces fichiers voit les deux modifications « à faire » une fois ; les appliquer de nouveau suffit.
+- L'entrée EAC est aussi « à faire » si le crochet installé diffère de celui du paquet : il vient d'une autre version de Pixodrome. L'appliquer de nouveau remplace le crochet et refait l'entrée.
 - Limite : une entrée supprimée à la main, sans passer par `kernel-install`, garde son témoin jusqu'au prochain ajout ou retrait de noyau.
 
 Vérifié le 25/12/2026 dans des conteneurs Fedora 44 et 45 (`tests/containers/leftovers.sh`, cas `boot_states`), plan lancé par un utilisateur ordinaire, avec de vrais noyaux Fedora et CachyOS, de vraies signatures et les crochets lancés par DNF : noyau non signé, signé par une autre clé, réinstallé, fichiers absents puis rétablis, dernier noyau Fedora retiré. Le firmware et l'enrôlement étaient simulés. Non essayé : SELinux, et une vraie machine déjà préparée.
