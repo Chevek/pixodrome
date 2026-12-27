@@ -72,6 +72,19 @@ const NOT_FOUND: &str = "F: Warning: Treating remote fetch error as non-fatal si
 /// Reads a local list.
 const LIMIT: Duration = Duration::from_secs(30);
 
+/// Whether an update of the system would update some too, to say it before.
+pub fn are_installed(machine: &dyn Machine) -> bool {
+    [HAS_USER, HAS_SYSTEM]
+        .iter()
+        .any(|has_some| may_have_some(machine, has_some))
+}
+
+/// Without an answer, trying to update them says what is wrong.
+fn may_have_some(machine: &dyn Machine, has_some: &str) -> bool {
+    let code = machine.run(has_some, LIMIT).map(|output| output.code);
+    !matches!(code, Ok(Some(1)))
+}
+
 /// Those of the user, for [`super::session::update`].
 pub struct UserFlatpaks<'a> {
     /// Read with the rights of the user.
@@ -109,9 +122,7 @@ pub(super) fn update(
         Installation::User => (UpdatePhase::UserFlatpaks, HAS_USER, UPDATE_USER),
         Installation::Unknown => return,
     };
-    // Without an answer, trying says what is wrong.
-    let code = machine.run(has_some, LIMIT).map(|output| output.code);
-    if matches!(code, Ok(Some(1))) {
+    if !may_have_some(machine, has_some) {
         return;
     }
     listener(Told::Event(&Event::UpdatePhase { phase }));

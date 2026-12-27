@@ -2,13 +2,27 @@
 
 use std::io::{self, Write};
 
+use pixodrome_application::update::flatpaks::are_installed;
 use pixodrome_application::{Event, UpdatePhase};
+use pixodrome_engine::Machine;
 
 use crate::apply::printable;
 use crate::style::{Style, Styles};
 
 /// More would hide what comes after.
 const NAMED: usize = 10;
+
+/// To say before the user agrees, after the size of the packages.
+pub fn announce(machine: &dyn Machine, output: &mut dyn Write) -> io::Result<()> {
+    if !are_installed(machine) {
+        return Ok(());
+    }
+    writeln!(
+        output,
+        "Your Flatpak applications are updated too, without waiting for the restart. The size of \
+         their updates is not known in advance, and comes on top."
+    )
+}
 
 #[derive(Default)]
 pub struct Flatpaks {

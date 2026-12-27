@@ -65,6 +65,10 @@ fn updates_both_installations_before_the_system() {
     let as_root = [UPDATE_SYSTEM.trim(), PREPARE.trim(), ARM];
     assert_eq!(computer.executed(), as_root);
     let order = [
+        "To download: 100.0 MiB.\n",
+        "Your Flatpak applications are updated too, without waiting for the restart. The size of \
+         their updates is not known in advance, and comes on top.\n",
+        "\nInstall the system updates first? [y/N] ",
         "Updating your own Flatpak applications.",
         "   | Updating mine\n",
         "Updating the Flatpak applications of the system.",
@@ -82,6 +86,20 @@ fn updates_both_installations_before_the_system() {
     let copy = computer.copies().pop().unwrap();
     assert!(copy.contains("$ installation=--user"), "{copy}");
     assert!(copy.contains("| Updating mine"), "{copy}");
+}
+
+#[test]
+fn waits_for_every_agreement() {
+    // To the updates, then to a metered connection.
+    for answers in ["n\nn\n", "y\nn\nn\n"] {
+        let computer = computer()
+            .metered(Some(1))
+            .with_flatpaks(Installation::User, Execution::succeeds())
+            .with_flatpaks(Installation::System, Execution::succeeds());
+        apply(&computer, &[], answers);
+        assert_eq!(computer.executed_in_session(), [""; 0]);
+        assert_eq!(computer.executed(), [""; 0]);
+    }
 }
 
 #[test]

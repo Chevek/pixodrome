@@ -4,11 +4,14 @@
 //! earlier leaves a start like any other.
 //!
 //! - [`helper`] is the root side, started with [`ARGUMENT`];
-//! - [`session`] is the side of the interface.
+//! - [`session`] is the side of the interface;
+//! - [`conditions`] is what the interface shows before: size, space, connection, battery.
 
 mod answers;
+pub mod conditions;
 pub mod flatpaks;
 pub(crate) mod helper;
+mod prepared;
 pub mod session;
 
 use serde::{Deserialize, Serialize};
@@ -19,7 +22,8 @@ use crate::FailureReason;
 pub const ARGUMENT: &str = "--update-system";
 
 /// What the interface writes on the input of the helper to agree, alone on its line and
-/// only after [`crate::Event::UpdateReady`]. Anything else cancels, as its end does.
+/// only after [`crate::Event::UpdateReady`], once for each. Anything else cancels, as its
+/// end does.
 pub const AGREEMENT: &str = "accept";
 
 /// The `id` of the events that a step of an application has too.
@@ -31,6 +35,9 @@ pub const PREPARE: &str = r#"
 if [[ "$(readlink /system-update)" == /usr/lib/sysimage/libdnf5/offline ]]; then rm /system-update; fi
 dnf upgrade --offline --refresh -y
 "#;
+
+/// Where DNF keeps the transaction that [`PREPARE`] leaves for the next start.
+pub const PREPARED: &str = "/usr/lib/sysimage/libdnf5/offline/transaction.json";
 
 /// The next start will install what is prepared. Does not restart.
 pub const ARM: &str = "DNF_SYSTEM_UPGRADE_NO_REBOOT=1 dnf offline reboot -y";

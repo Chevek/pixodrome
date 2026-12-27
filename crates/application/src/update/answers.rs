@@ -19,6 +19,9 @@ enum State {
     NotAsked,
     Asked,
     Agreed,
+    /// The interface asked to stop after that, or left. It only matters if it is asked
+    /// something else.
+    AgreedThenLeft,
     /// For good.
     Stopped,
 }
@@ -35,14 +38,31 @@ impl Answers {
             let mut state = self.lock();
             match *state {
                 State::Asked if agrees => *state = State::Agreed,
-                // The interface may leave as soon as it has agreed.
-                State::Agreed | State::Stopped => return,
+                State::Agreed => {
+                    *state = State::AgreedThenLeft;
+                    return;
+                }
+                State::AgreedThenLeft | State::Stopped => return,
                 State::NotAsked | State::Asked => {
                     announce();
                     *state = State::Stopped;
                 }
             }
             self.change.notify_all();
+        }
+    }
+
+    /// The agreement no longer holds: it must be asked for again. `announce` is called if
+    /// nobody is there any more to answer.
+    pub(super) fn withdraw(&self, announce: impl FnOnce()) {
+        let mut state = self.lock();
+        match *state {
+            State::Agreed => *state = State::NotAsked,
+            State::AgreedThenLeft => {
+                announce();
+                *state = State::Stopped;
+            }
+            State::NotAsked | State::Asked | State::Stopped => {}
         }
     }
 
@@ -61,7 +81,8 @@ impl Answers {
         let answer = self
             .change
             .wait_while(state, |state| *state == State::Asked);
-        *answer.unwrap_or_else(PoisonError::into_inner) == State::Agreed
+        let answer = *answer.unwrap_or_else(PoisonError::into_inner);
+        matches!(answer, State::Agreed | State::AgreedThenLeft)
     }
 
     fn lock(&self) -> MutexGuard<'_, State> {

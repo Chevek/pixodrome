@@ -195,13 +195,27 @@ Projet privé du mainteneur, lu le 27/12/2026, jamais lancé.
 Vérifié le 27/12/2026 dans des conteneurs Fedora 44 (systemd 259.10) et 45 (systemd 262.2), dnf5 5.4.10.0, avec le vrai assistant lancé par `pkexec`, le vrai contrôle des transactions et de petits paquets (`tests/containers/update.sh`) :
 
 - un refus, une interface tuée ou Ctrl+C à la question du redémarrage ne laissent rien de préparé, et le démarrage suivant n'installe rien ;
-- un paquet remplacé par un autre nom bloque la préparation ;
+- un paquet remplacé par un autre nom est montré ; un refus ne laisse rien, un accord le remplace au démarrage ;
+- le retrait du noyau en cours, ici par un paquet qui le rend obsolète, bloque la préparation ;
+- pendant la question, un autre `dnf upgrade --offline` ou une installation annule la préparation, et la question revient ;
 - le lien de PackageKit (un faux, créé à la main) est reconnu et reste en place ;
 - de petits Flatpak, du système et de l'utilisateur, sont mis à jour ; celui qui est abîmé est nommé et n'arrête ni les autres ni DNF, et un dépôt absent est signalé ;
 - la mise à jour du firmware d'un appareil de test est annoncée et pas installée ;
 - **systemd exécute vraiment la mise à jour armée au démarrage du conteneur**, puis demande le redémarrage : le conteneur s'arrête, et le suivant démarre avec la nouvelle version.
 
+DNF garde la transaction préparée dans `/usr/lib/sysimage/libdnf5/offline/transaction.json` [essai] : la liste `rpms`, avec les mêmes actions que son historique (`Install`, `Upgrade`, `Replaced`, `Remove`), anciennes versions comprises. L'époque 0 n'y est pas écrite, alors que le greffon la donne.
+
 Une préparation refaite sur une mise à jour déjà armée la remplace, mais le lien reste [essai] : l'assistant l'enlève donc d'abord.
+
+**Taille et espace**, vérifiés le 27/12/2026 dans des conteneurs Fedora 44 et 45, dnf5 5.4.10.0 :
+
+- `dnf upgrade --assumeno` marche sans root et ne télécharge aucun paquet, mais ses totaux sont arrondis (« 1 GiB »). La somme de `downloadsize`, demandée à `dnf repoquery` pour chaque paquet, est exacte : 314 606 316 octets pour 170 paquets (44) et 280 505 224 pour 85 paquets (45), soit la taille des fichiers téléchargés ensuite par `dnf upgrade --offline` ;
+- sans `--refresh`, les listes de l'utilisateur peuvent être plus anciennes que celles que root relit, et la taille est fausse ;
+- les paquets hors ligne sont téléchargés dans `/var/lib/dnf/offline`, et l'état est dans `/usr/lib/sysimage/libdnf5/offline` ;
+- DNF ne compte pas `/boot`, où `kernel-install` copie le noyau et crée l'initramfs. Pixodrome l'estime d'après le plus gros noyau présent, plus un dixième. `kernel-core` retire l'ancien noyau dans `%preun` et ajoute le nouveau dans `%posttrans` [lu dans le paquet, Fedora 45] : la place de l'ancien est donc comptée comme libre ;
+- un `/boot` trop petit arrête Pixodrome avant tout téléchargement (`tests/containers/update.sh`).
+
+La connexion limitée (`Metered` de NetworkManager) et la batterie (`OnBattery` d'UPower) ne sont essayées que sur l'ordinateur simulé. Sur un PC AMD, Fedora 45 GNOME, les deux propriétés se lisent sans root (réponses `u 4` et `b false`).
 
 Non essayé : un vrai redémarrage de machine, de vrais Flatpak de Flathub, un vrai appareil dont le firmware attend une mise à jour, le vrai Discover, un échec au démarrage, une vraie mise à jour complète de Fedora.
 

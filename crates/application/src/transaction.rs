@@ -14,12 +14,25 @@ pub struct Transaction {
     /// The names of the packages whose removal is not declared, sorted. If there
     /// is one, the transaction is blocked.
     pub unexpected: Vec<String>,
+    /// Only for the preliminary update: the names of the packages that leave if the user
+    /// confirms it, sorted.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub to_confirm: Vec<String>,
 }
 
 impl Transaction {
     /// Nothing to install, update or remove.
     pub fn is_empty(&self) -> bool {
         self.removed.is_empty() && self.installed.is_empty() && self.updated.is_empty()
+    }
+
+    /// The packages that leave only if the user confirms it.
+    pub fn removals_to_confirm(&self) -> Vec<Removed> {
+        let removed = self.removed.iter().filter(|removed| {
+            removed.cause != RemovalCause::OldKernel
+                && self.to_confirm.contains(&removed.package.name)
+        });
+        removed.cloned().collect()
     }
 }
 
@@ -149,6 +162,17 @@ impl InstallOnly {
     }
 }
 
+/// Which packages a transaction may remove, or replace by one of another name, apart from
+/// the old kernels.
+#[derive(Debug, Clone, Copy)]
+pub enum Removals<'a> {
+    /// Those that the catalogue declares: any other is blocked.
+    Declared(&'a [String]),
+    /// Any but the running kernel, as the user confirms them before they are done. Only for
+    /// the preliminary update.
+    ToConfirm,
+}
+
 /// The kernels of the machine, for the exception about the old ones.
 pub struct Kernels<'a> {
     pub installed: &'a [InstallOnly],
@@ -202,17 +226,16 @@ pub fn removes_a_package(changes: &BTreeSet<Change>) -> bool {
 }
 
 impl Record {
-    /// Judges a transaction. Only the removals that `declared` names are accepted,
-    /// apart from the two exceptions of docs/adr/0007. `token` makes the refusal
-    /// recognisable.
+    /// Judges a transaction. Only these removals are accepted, apart from the two
+    /// exceptions of docs/adr/0007. `token` makes the refusal recognisable.
     pub fn judge(
         packages: &[PlannedPackage],
         kernels: &Kernels,
-        declared: &[String],
+        removals: Removals,
         token: &str,
     ) -> Self {
         let mut transaction = Transaction::default();
-        let mut unexpected = BTreeSet::new();
+        let (mut unexpected, mut to_confirm) = (BTreeSet::new(), BTreeSet::new());
         let old_kernels: Vec<_> = packages
             .iter()
             .filter(|package| is_old_kernel(package, packages, kernels))
@@ -250,13 +273,21 @@ impl Record {
                 }
                 Action::Remove => RemovalCause::Removed,
             };
-            if cause != RemovalCause::OldKernel && !is_declared(&package.name, declared) {
-                unexpected.insert(package.name.clone());
+            match removals {
+                _ if cause == RemovalCause::OldKernel => {}
+                Removals::Declared(declared) if is_declared(&package.name, declared) => {}
+                Removals::ToConfirm if !is_running_kernel(package, kernels) => {
+                    to_confirm.insert(package.name.clone());
+                }
+                Removals::Declared(_) | Removals::ToConfirm => {
+                    unexpected.insert(package.name.clone());
+                }
             }
             let package = package.package();
             transaction.removed.push(Removed { package, cause });
         }
         transaction.unexpected = unexpected.into_iter().collect();
+        transaction.to_confirm = to_confirm.into_iter().collect();
         let names = transaction.unexpected.join(", ");
         let refusal = (!names.is_empty())
             .then(|| format!("Pixodrome [{token}] blocks removals that are not declared: {names}"));
@@ -300,22 +331,17 @@ fn replaced_version(update: &PlannedPackage, packages: &[PlannedPackage]) -> Opt
 /// comes in its place, and if as many stay as DNF keeps. Never the newest one
 /// installed, nor the running one: any other removal of a kernel must be declared.
 fn is_old_kernel(package: &PlannedPackage, all: &[PlannedPackage], kernels: &Kernels) -> bool {
-    let is_install_only = |installed: &InstallOnly| installed.full_nevra == package.full_nevra;
-    if package.action != Action::Remove
-        || kernels.limit == 0
-        || !kernels.installed.iter().any(is_install_only)
+    if package.action != Action::Remove || kernels.limit == 0 || !is_install_only(package, kernels)
     {
         return false;
     }
     let same = |name: &str, arch: &str| name == package.name && arch == package.arch;
-    let (_, version) = split_epoch(&package.evr);
-    let is_running = kernels.running == format!("{version}.{}", package.arch);
     let is_newer = |k: &InstallOnly| {
         same(&k.name, &k.arch)
             && k.evr()
                 .is_some_and(|evr| compare_evr(evr, &package.evr).is_gt())
     };
-    if is_running || !kernels.installed.iter().any(is_newer) {
+    if is_running_kernel(package, kernels) || !kernels.installed.iter().any(is_newer) {
         return false;
     }
     let count = |matches: fn(&PlannedPackage) -> bool| {
@@ -327,6 +353,17 @@ fn is_old_kernel(package: &PlannedPackage, all: &[PlannedPackage], kernels: &Ker
     let coming = count(|other| other.action == Action::Install);
     let leaving = count(|other| matches!(other.action, Action::Remove | Action::Replaced));
     coming > 0 && installed + coming >= kernels.limit + leaving
+}
+
+fn is_install_only(package: &PlannedPackage, kernels: &Kernels) -> bool {
+    let mut installed = kernels.installed.iter();
+    installed.any(|installed| installed.full_nevra == package.full_nevra)
+}
+
+/// Whether this is a package of the kernel in use.
+fn is_running_kernel(package: &PlannedPackage, kernels: &Kernels) -> bool {
+    let (_, version) = split_epoch(&package.evr);
+    is_install_only(package, kernels) && kernels.running == format!("{version}.{}", package.arch)
 }
 
 /// Whether this is one of these old kernels, or a module built for one of them.

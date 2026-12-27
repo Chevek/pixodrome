@@ -125,14 +125,14 @@ fn updates_the_flatpaks_of_the_system_first() {
 #[test]
 fn failures_have_their_code() {
     let report = |computer: &FakeComputer| events(computer, &[ARGUMENT], true).pop().unwrap();
-    let blocked = Execution::succeeds().transaction(&["E game 1-1"]);
+    let blocked = Execution::succeeds().transaction(&["E kernel-core 7.0-1"]);
     assert_eq!(
         report(&computer().with_updates(blocked)),
         json!({ "event": "update-report", "outcome": {
             "code": "failed",
-            "reason": { "code": "unexpected-removal", "packages": ["game"] },
+            "reason": { "code": "unexpected-removal", "packages": ["kernel-core"] },
             "messages": ["Action sent error message: Pixodrome [a-random-token] blocks removals \
-                          that are not declared: game"],
+                          that are not declared: kernel-core"],
         }})
     );
     assert_eq!(
@@ -146,6 +146,68 @@ fn failures_have_their_code() {
         report(&computer().with_updates(nothing)),
         json!({ "event": "update-report", "outcome": { "code": "nothing-to-do" } })
     );
+}
+
+#[test]
+fn names_what_the_user_must_confirm() {
+    let removal = Execution::succeeds().transaction(&["E game 1-1", "I a 1-1", "O b 1-1"]);
+    let events = events(&computer().with_updates(removal), &[ARGUMENT], true);
+    assert_eq!(events[2]["to_confirm"], json!(["b", "game"]));
+    assert_eq!(events[2]["unexpected"], json!([]));
+    assert_eq!(events.last().unwrap()["outcome"]["code"], "armed");
+}
+
+#[test]
+fn asks_again_if_something_else_is_prepared() {
+    let other = Execution::succeeds().transaction(&["U app 3-1", "O app 1-1"]);
+    let computer = computer().preparing_something_else_meanwhile(other);
+    let events = events(&computer, &[ARGUMENT], true);
+    let names = events.iter().map(|event| event["event"].as_str().unwrap());
+    let expected = [
+        "update-started",
+        "update-phase",
+        "transaction",
+        "output",
+        "update-ready",
+        "update-changed",
+        "update-phase",
+        "update-phase",
+        "transaction",
+        "update-ready",
+        "update-phase",
+        "update-report",
+    ];
+    assert_eq!(names.collect::<Vec<_>>(), expected);
+    let (prepare, clean) = (PREPARE.trim(), CLEAN.trim());
+    assert_eq!(computer.executed(), [prepare, clean, prepare, ARM]);
+}
+
+#[test]
+fn an_interface_gone_after_its_agreement_agrees_to_nothing_else() {
+    let other = Execution::succeeds().transaction(&["E game 1-1"]);
+    let computer = computer().preparing_something_else_meanwhile(other);
+    let mut last = String::new();
+    let result = computer.run(&[ARGUMENT.to_owned()], &mut |line| {
+        if line.contains("update-ready") {
+            computer.stop.agree();
+            computer.stop.request();
+        }
+        last = line.to_owned();
+    });
+    assert_eq!(result.unwrap(), Some(0));
+    let report: Value = serde_json::from_str(&last).unwrap();
+    assert_eq!(report["outcome"]["code"], "cancelled");
+    assert!(!computer.executed().contains(&ARM.to_owned()));
+    assert!(!computer.has_a_prepared_update());
+}
+
+#[test]
+fn what_dnf_keeps_must_be_what_the_control_saw() {
+    let computer = computer().keeping_another_transaction();
+    let events = events(&computer, &[ARGUMENT], true);
+    let outcome = &events.last().unwrap()["outcome"];
+    assert_eq!(outcome["reason"]["code"], "uncontrolled-transaction");
+    assert!(!computer.has_a_prepared_update());
 }
 
 #[test]

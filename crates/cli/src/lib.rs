@@ -15,6 +15,7 @@ mod secure_boot;
 mod style;
 mod text;
 mod update;
+mod update_conditions;
 mod usage;
 mod wrap;
 

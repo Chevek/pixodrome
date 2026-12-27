@@ -102,6 +102,10 @@ pub enum Event {
     /// The updates are prepared, and nothing is armed. The helper waits for the
     /// agreement of the user on its input.
     UpdateReady,
+    /// The user agreed, but what was prepared is no longer what was shown. It is removed,
+    /// everything is prepared again, and another [`Event::UpdateReady`] follows if all
+    /// goes well.
+    UpdateChanged,
     /// The last one of the preliminary update.
     UpdateReport(UpdateReport),
     /// An event of a newer helper: to ignore.

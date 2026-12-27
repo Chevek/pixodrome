@@ -14,7 +14,7 @@ use std::time::Duration;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
-use crate::transaction::{InstallOnly, Kernels, PlannedPackage, Record};
+use crate::transaction::{InstallOnly, Kernels, PlannedPackage, Record, Removals};
 
 /// Names the directory of the commands in progress. Every `dnf` started with it is
 /// controlled, those of the scripts included. The file for the plugin,
@@ -23,6 +23,8 @@ pub const VARIABLE: &str = "PIXODROME_TRANSACTIONS";
 
 /// In this directory, the packages that may be removed, one per line.
 pub(crate) const REMOVES: &str = "removes";
+/// In this directory, only for the preliminary update: the user will confirm the removals.
+pub(crate) const TO_CONFIRM: &str = "removals-to-confirm";
 /// In this directory, what the control wrote: a [`Record`] per line.
 pub(crate) const RECORDS: &str = "transactions.jsonl";
 
@@ -56,6 +58,10 @@ fn judge<R: BufRead, W: Write>(directory: &Path, mut plugin: Plugin<R, W>) -> Re
     let removes = std::fs::read_to_string(directory.join(REMOVES))
         .map_err(|error| format!("cannot read the declared removals: {error}"))?;
     let declared: Vec<_> = removes.lines().map(str::to_owned).collect();
+    let removals = match directory.join(TO_CONFIRM).exists() {
+        true => Removals::ToConfirm,
+        false => Removals::Declared(&declared),
+    };
     let token = directory.file_name().unwrap_or_default().to_string_lossy();
 
     let output = ["action", "name", "arch", "evr", "full_nevra"];
@@ -77,7 +83,7 @@ fn judge<R: BufRead, W: Write>(directory: &Path, mut plugin: Plugin<R, W>) -> Re
         limit: plugin.installonly_limit()?,
         requires: &requires,
     };
-    let record = Record::judge(&packages, &kernels, &declared, &token);
+    let record = Record::judge(&packages, &kernels, removals, &token);
 
     // Before the refusal: DNF listens to nothing after it.
     write_record(&directory.join(RECORDS), &record)

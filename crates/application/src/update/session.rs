@@ -7,15 +7,18 @@ use super::flatpaks::{Told, UserFlatpaks};
 use super::{ARGUMENT, UpdateReport};
 use crate::Event;
 use crate::session::{Ending, Helper, LogCopy, Receiver, without_report};
+use crate::transaction::Removed;
 
 /// What the interface does during the update.
 pub trait Interface {
     /// Shows this event. The report is the last one.
     fn tell(&mut self, event: &Event);
 
-    /// Whether the user wants to restart now for the updates that are ready. Without a
-    /// yes, they are cancelled. The interface may take its time.
-    fn agrees(&mut self) -> bool;
+    /// Whether the user wants to restart now for the updates that are ready, and to lose
+    /// `leaving`: the packages removed, or replaced by one of another name. Without a yes,
+    /// the updates are cancelled. The interface may take its time. Called again after
+    /// [`Event::UpdateChanged`].
+    fn agrees(&mut self, leaving: &[Removed]) -> bool;
 }
 
 /// How the update ended, for the interface.
@@ -47,6 +50,7 @@ pub fn update(
         Told::Commands(script) => receiver.keep_commands(script),
     });
     let (mut silent, mut report, mut refusal) = (true, None, None);
+    let mut leaving = Vec::new();
     let result = helper.run(&[ARGUMENT.to_owned()], &mut |line| {
         silent = false;
         let Ok(event) = serde_json::from_str(line) else {
@@ -54,10 +58,11 @@ pub fn update(
         };
         receiver.receive(&event);
         match event {
+            Event::Transaction { transaction, .. } => leaving = transaction.removals_to_confirm(),
             Event::UpdateReady => {
                 let stop = helper.stop();
                 stop.set_asking(true);
-                let agrees = interface.borrow_mut().agrees();
+                let agrees = interface.borrow_mut().agrees(&leaving);
                 stop.set_asking(false);
                 // If the helper is gone, there will be no report.
                 if !(agrees && stop.agree()) {
