@@ -12,6 +12,8 @@
 //!   helper through [`session::Helper`], gives back its events, then runs the
 //!   commands of the session through [`SessionExecutor`].
 //!
+//! [`update`] is the other action of the helper, before an application.
+//!
 //! The events are described in `docs/evenements-json.md`.
 
 mod apply;
@@ -35,6 +37,7 @@ mod secret;
 pub mod session;
 mod stop;
 pub mod transaction;
+pub mod update;
 mod updates;
 mod user;
 
@@ -53,5 +56,6 @@ pub use request::read_list;
 pub use saved_choices::{Awaited, SavedChoices};
 pub use secret::Secret;
 pub use stop::{Stop, StopRequest};
+pub use update::{UpdateOutcome, UpdatePhase, UpdateReport};
 pub use updates::{CHECK_UPDATES, SystemUpdates, system_updates};
 pub use user::User;

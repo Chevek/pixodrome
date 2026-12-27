@@ -275,6 +275,21 @@ If you do not find these choices, leave without saving: nothing changes, and Fed
 }
 
 #[test]
+fn system_updates_come_before_what_secure_boot_needs() {
+    let updates = Execution::succeeds().transaction(&["U app 2-1", "O app 1-1"]);
+    let computer = computer_with(off, KERNEL).with_updates(updates);
+    let (exit, output) = apply(&computer, &[], "c\ny\ny\nn\n");
+    assert_eq!(exit, Exit::NothingApplied);
+    let (_, after) = output.split_once("system updates first? [y/N] ").unwrap();
+    assert!(
+        after.contains("\nRestarting. The updates are installed"),
+        "{after}"
+    );
+    assert!(!after.contains("first? [y/N]"), "{after}");
+    assert!(computer.has_installed_the_updates());
+}
+
+#[test]
 fn shows_how_to_turn_secure_boot_on_if_nothing_comes_before() {
     let computer = computer(false);
     let (exit, output) = apply(&computer, &[], "c\nn\nn\n");
