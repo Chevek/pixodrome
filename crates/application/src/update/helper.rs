@@ -10,6 +10,7 @@ use super::answers::Answers;
 use super::flatpaks::{self, Installation, Told};
 use super::last::{Armed, is_unfinished};
 use super::prepared::Prepared;
+use super::scheduled::{Scheduled, scheduled};
 use super::{ARM, CLEAN, IS_ARMED, PREPARE, STEP, UpdateOutcome, UpdatePhase, UpdateReport};
 use crate::apply::run_script;
 use crate::control::{Control, LIMIT, Problem};
@@ -49,6 +50,9 @@ fn accept(
 ) -> Result<(), Vec<RefusalReason>> {
     let (user, _alone) = authorise(machine, executor)?;
     analyse_session(&user, machine)?;
+    if scheduled(machine).is_some() {
+        return Err(vec![RefusalReason::OtherUpdateScheduled]);
+    }
     let mut control = Control::new(&user, machine, executor);
     if !control.blocks() {
         return Err(vec![RefusalReason::TransactionsNotControlled]);
@@ -145,6 +149,13 @@ impl Update<'_, '_> {
 
     /// What the user has to agree to, or why there is nothing.
     fn prepare(&mut self) -> Result<Prepared, UpdateOutcome> {
+        // It may have come during the Flatpaks, or the question.
+        if scheduled(self.machine).is_some() {
+            return Err(UpdateOutcome::Failed {
+                reason: FailureReason::NotArmed,
+                messages: Vec::new(),
+            });
+        }
         self.start(UpdatePhase::Preparing, PREPARE);
         let last_done = self.control.last_transaction();
         let mut shown = None;
@@ -209,6 +220,10 @@ impl Update<'_, '_> {
     /// Returns whether nothing is left. Even if the control no longer works: it changes
     /// no package.
     fn clean(&self) -> bool {
+        // It took the place of what was prepared here, which is gone.
+        if scheduled(self.machine) == Some(Scheduled::FedoraUpgrade) {
+            return true;
+        }
         self.start(UpdatePhase::Cleaning, CLEAN);
         let outcome = run_script(
             STEP,

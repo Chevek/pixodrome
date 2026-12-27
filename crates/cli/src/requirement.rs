@@ -5,6 +5,7 @@ use std::io::{self, Write};
 
 use pixodrome_application::session::Restart;
 use pixodrome_application::update::last::{LastResult, LastUpdate, last_update};
+use pixodrome_application::update::scheduled::scheduled;
 use pixodrome_application::{
     Awaited, SystemUpdates, UnknownUpdates, UpdateSearch, changed_since_start, system_updates,
 };
@@ -13,6 +14,7 @@ use pixodrome_engine::{Desktop, Warning};
 use crate::apply::{Situation, printable};
 use crate::restart::{self, Notes};
 use crate::resume;
+use crate::scheduled::comes_first;
 use crate::style::Style;
 use crate::update::asks;
 use crate::{Exit, Session};
@@ -28,13 +30,16 @@ pub enum Requirement {
 }
 
 /// Looks for system updates until it has an answer, or until the user gives up. With
-/// `--yes`, nothing is asked.
+/// `--yes`, nothing is asked. An update that another tool scheduled comes before all that.
 pub fn check(
     situation: &Situation,
     confirmed: bool,
     session: &mut Session,
     output: &mut dyn Write,
 ) -> io::Result<Requirement> {
+    if let Some(scheduled) = scheduled(situation.machine) {
+        return comes_first(situation, scheduled, confirmed, session, output);
+    }
     let styles = situation.styles;
     let warning = styles.paint(Style::Warning, "Warning");
     let last = last_update(situation.machine);

@@ -7,7 +7,7 @@ use std::io::ErrorKind;
 
 use harness::fake_computer::fake_machine::FakeMachine;
 use harness::fake_computer::restarts::DesktopAnswer;
-use harness::fake_computer::{Control, Execution, FakeComputer, Start};
+use harness::fake_computer::{Control, Execution, FakeComputer, Other, Start};
 use harness::run_apply;
 use pixodrome_application::CHECK_UPDATES;
 use pixodrome_application::session::Restart;
@@ -472,18 +472,110 @@ fn an_update_that_dnf_cannot_install_is_not_in_the_way() {
     assert_eq!(exit, Exit::Success);
 }
 
+const FOR_OTHER: &str = "\nRestart now to install it? [y/N] ";
+
 #[test]
-fn the_update_of_another_tool_is_never_taken_for_ours() {
-    let computer = computer(updates()).with_an_update_of_discover();
+fn restarts_first_for_an_update_of_discover_then_looks_at_what_remains() {
+    let computer = computer(updates()).with_an_update_of(Other::Discover);
     let (exit, output, _) = apply(&computer, &[], "y\ny\n");
-    assert_eq!(exit, Exit::NothingApplied);
+    let (before, after) = output.split_once(FOR_OTHER).unwrap();
     assert!(
-        output.contains("The updates failed: the next restart would not install them."),
+        before.contains("already scheduled for the next restart, by Discover"),
+        "{before}"
+    );
+    // Before any search, and any password.
+    assert!(!before.contains("Looking for system updates"), "{before}");
+    assert!(after.contains("Saved for 30 days."), "{after}");
+    assert!(after.contains("\nRestarting."), "{after}");
+    assert_eq!(exit, Exit::NothingApplied);
+    assert_eq!(computer.restarts(), [Restart::Normal]);
+    assert_eq!(computer.executed(), [""; 0]);
+
+    // Discover did not have everything.
+    let (_, output, _) = apply(&computer, &["--resume"], "y\ny\ny\n");
+    assert!(
+        !output.contains(FOR_OTHER) && output.contains(FIRST),
         "{output}"
     );
+    assert!(computer.has_installed_the_updates());
+}
+
+#[test]
+fn an_update_of_another_tool_stays_and_blocks_without_the_restart() {
+    for (other, what) in [
+        (Other::Discover, "by Discover"),
+        (Other::FedoraUpgrade, "another version of Fedora"),
+        (Other::Unknown, "by another tool"),
+    ] {
+        for answers in ["n\ny\ny\n", ""] {
+            // Even if nothing else waits, as an application would cancel it.
+            for computer in [computer(updates()), computer(updates()).checking_updates(0)] {
+                let computer = computer.with_an_update_of(other);
+                let (exit, output, _) = apply(&computer, &[], answers);
+                let (before, after) = output.split_once(FOR_OTHER).unwrap();
+                assert!(before.contains(what), "{before}");
+                assert!(after.starts_with("\nNothing was changed."), "{after}");
+                assert!(after.contains("once it is installed"), "{after}");
+                assert_eq!(exit, Exit::NothingApplied);
+                assert!(computer.has_an_update_of(other));
+                assert_eq!(computer.executed(), [""; 0]);
+                assert_eq!(computer.restarts(), []);
+            }
+        }
+    }
+}
+
+#[test]
+fn yes_stops_before_the_update_of_another_tool() {
+    let computer = computer(updates()).with_an_update_of(Other::Discover);
+    let (exit, output, _) = apply(&computer, &["--yes"], "y\ny\n");
+    assert!(output.contains("already scheduled"), "{output}");
+    assert!(!output.contains(FOR_OTHER), "{output}");
+    assert_eq!(exit, Exit::UpdatesFirst);
     assert_eq!(computer.restarts(), []);
-    assert!(computer.has_an_update_of_discover());
-    assert_nothing_waits(&computer);
+    assert!(computer.has_an_update_of(Other::Discover));
+}
+
+#[test]
+fn an_update_of_another_tool_waits_for_a_restart_that_did_not_come() {
+    let computer = computer(updates())
+        .with_an_update_of(Other::Discover)
+        .refusing_to_restart();
+    let (exit, output, _) = apply(&computer, &[], "y\nn\n");
+    assert!(
+        output.contains("It stays scheduled: the next restart installs it."),
+        "{output}"
+    );
+    assert_eq!(exit, Exit::NothingApplied);
+    assert!(computer.has_an_update_of(Other::Discover));
+}
+
+#[test]
+fn takes_the_place_of_an_update_of_gnome_software() {
+    let computer = computer(updates()).with_an_update_of_software();
+    let (exit, output, errors) = apply(&computer, &[], "y\ny\ny\n");
+    assert!(!output.contains(FOR_OTHER), "{output}");
+    assert!(output.contains("\nRestarting."), "{output}");
+    assert_eq!((exit, errors.as_str()), (Exit::NothingApplied, ""));
+    assert!(computer.has_installed_the_updates());
+}
+
+/// It came once the question was asked, too late to be seen before.
+#[test]
+fn the_update_of_another_tool_is_never_taken_for_ours() {
+    for other in [Other::Discover, Other::FedoraUpgrade] {
+        let computer = computer(updates()).with_an_update_meanwhile_of(other);
+        let (exit, output, _) = apply(&computer, &[], "y\ny\n");
+        assert_eq!(exit, Exit::NothingApplied);
+        assert!(
+            output.contains("The updates failed: the next restart would not install them."),
+            "{output}"
+        );
+        assert_eq!(computer.restarts(), []);
+        assert!(computer.has_an_update_of(other));
+        computer.start_again();
+        assert!(!computer.has_installed_the_updates());
+    }
 }
 
 #[test]
