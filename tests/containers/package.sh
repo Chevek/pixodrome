@@ -1,6 +1,6 @@
 #!/usr/bin/bash
-# Builds the local RPM, then installs, uses and removes it in rootless containers
-# of Fedora 44 and 45. Needs the network, hence apart from the other tests.
+# Builds the local RPM, then installs, uses, removes and updates it in rootless
+# containers of Fedora 44 and 45. Needs the network, hence apart from the other tests.
 #
 #   tests/containers/package.sh [44|45]...     default: both
 # shellcheck disable=SC2016  # expanded in the container
@@ -33,6 +33,7 @@ try_version() {
         sleep infinity >> "$work/log" 2>&1 || fail "the container cannot start"
     inside "dnf install -y diffutils findutils" || fail "the tools of this script cannot be installed"
     podman cp "$rpm" "$container:/root/pixodrome.rpm"
+    podman cp "$older_rpm" "$container:/root/older.rpm"
     podman cp "$here/system" "$container:/root/system"
     podman cp "$here/modifications.toml" "$container:/root/modifications.toml"
 
@@ -81,8 +82,37 @@ try_version() {
         while read -r path; do [[ ! -e $path ]] || { echo "left: $path"; exit 1; }; done < /root/files
         left="$(find / -xdev -name "*pixodrome*" -not -path "/root/*" -not -path "/proc/*" -not -path "/sys/*")"
         [[ -z $left ]] || { echo "left: $left"; exit 1; }'
+
+    expect "the older package installs, with what the newer one no longer has" 'dnf install -y /root/older.rpm
+        test -x /usr/libexec/pixodrome/pixodrome-older
+        if cmp /root/modifications.toml /usr/share/pixodrome/modifications.toml; then exit 1; fi'
+    # As a change by hand: this file controls the DNF transactions.
+    inside 'echo "a log" > /var/log/pixodrome/older.log
+        echo "# changed" >> /etc/dnf/libdnf5-plugins/actions.d/pixodrome.actions' || fail "the older package cannot be used"
+    expect "the newer package replaces it" 'dnf upgrade -y /root/pixodrome.rpm
+        [[ $(rpm -q pixodrome) == "$(rpm -qp /root/pixodrome.rpm)" ]]'
+    expect "the update leaves the files of the newer package only, unchanged" 'rpm -ql pixodrome | cmp - /root/files
+        rpm -V pixodrome
+        [[ ! -e /usr/libexec/pixodrome/pixodrome-older ]]
+        cmp /root/modifications.toml /usr/share/pixodrome/modifications.toml
+        left="$(find / -xdev -name "*pixodrome*.rpm?*" -not -path "/root/*" -not -path "/proc/*")"
+        [[ -z $left ]] || { echo "left: $left"; exit 1; }'
+    expect "the update keeps the logs" '[[ $(cat /var/log/pixodrome/older.log) == "a log" ]]
+        [[ $(stat -c "%u:%g %a" /var/log/pixodrome) == "0:0 700" ]]'
+    expect "the plan still works after the update" 'XDG_CURRENT_DESKTOP=GNOME pixodrome-cli plan --json | grep "\"retained\""'
     podman rm --force --time 0 "$container" > /dev/null
 }
+
+# The files of this directory, with another catalogue and one more script: what an
+# older version can have. It is built first, as its number comes from the time.
+mkdir "$work/older"
+tar --create --directory "$here" --exclude ./.git --exclude ./target --exclude ./.claude . |
+    tar --extract --directory "$work/older"
+git init --quiet "$work/older"
+echo "# older" >> "$work/older/modifications.toml"
+printf '#!/usr/bin/bash\n' > "$work/older/system/pixodrome-older"
+"$work/older/packaging/build-rpm.sh" "$work/older-rpm"
+older_rpm="$(echo "$work"/older-rpm/pixodrome-*.x86_64.rpm)"
 
 # The same package for both: it must not depend on the version it was built on.
 "$here/packaging/build-rpm.sh" "$work/rpm"
