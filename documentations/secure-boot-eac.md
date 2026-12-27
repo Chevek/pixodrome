@@ -32,7 +32,7 @@ Noyau et modules signés par une clé reconnue, TPM 2.0, Secure Boot, démarrage
 
 ## Ce que le moteur lit sans root
 
-Vérifié le 24/12/2026 sur Fedora 45 (noyau 7.3.9-300.fc45, AMD, UEFI, Secure Boot inactif), avec `pixodrome-cli plan` lancé sans root. À confirmer sur Fedora 44, sur Intel et avec Secure Boot actif.
+Vérifié le 24/12/2026 sur Fedora 45 (noyau 7.3.9-300.fc45, AMD, UEFI), avec `pixodrome-cli plan` lancé sans root. À confirmer sur Fedora 44 et sur Intel.
 
 | Détection | Source |
 |---|---|
