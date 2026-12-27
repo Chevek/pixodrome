@@ -12,6 +12,7 @@ use pixodrome_engine::{CommandOutput, EXPECTED_RESTART, System};
 
 use crate::check;
 use crate::transaction::Record;
+use crate::update::last::ARMED_UPDATE;
 use crate::{LogFile, Secret, User};
 
 /// What only root can do. Apart from [`pixodrome_engine::Machine`], which only
@@ -42,6 +43,10 @@ pub trait Executor: Sync {
     /// Keeps this text in [`pixodrome_engine::EXPECTED_RESTART`], instead of the
     /// earlier one, until the computer restarts. Everyone can read it.
     fn remember_restart(&self, expected: &str) -> io::Result<()>;
+
+    /// Keeps this text in [`crate::update::last::ARMED_UPDATE`], instead of the earlier
+    /// one. Everyone can read it.
+    fn remember_update(&self, armed: &str) -> io::Result<()>;
 
     /// Creates the log of this application, that only root can read.
     fn create_log(&self) -> io::Result<Box<dyn Write + Send>>;
@@ -144,6 +149,14 @@ impl Records {
     }
 }
 
+/// Whole at any time for who reads it. Only root can write in its directory.
+fn write_for_everyone(path: &str, text: &str) -> io::Result<()> {
+    let new = format!("{path}.new");
+    fs::write(&new, text)?;
+    fs::set_permissions(&new, Permissions::from_mode(0o644))?;
+    fs::rename(&new, path)
+}
+
 /// How often to look for a new transaction while the commands print nothing.
 const PAUSE: Duration = Duration::from_millis(100);
 
@@ -226,11 +239,14 @@ impl Executor for RootSystem {
     }
 
     fn remember_restart(&self, expected: &str) -> io::Result<()> {
-        // Whole at any time for who reads it, and only root can write in /run.
-        let new = format!("{EXPECTED_RESTART}.new");
-        fs::write(&new, expected)?;
-        fs::set_permissions(&new, Permissions::from_mode(0o644))?;
-        fs::rename(&new, EXPECTED_RESTART)
+        write_for_everyone(EXPECTED_RESTART, expected)
+    }
+
+    fn remember_update(&self, armed: &str) -> io::Result<()> {
+        if let Some(directory) = Path::new(ARMED_UPDATE).parent() {
+            fs::create_dir_all(directory)?;
+        }
+        write_for_everyone(ARMED_UPDATE, armed)
     }
 
     fn create_log(&self) -> io::Result<Box<dyn Write + Send>> {

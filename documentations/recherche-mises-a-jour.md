@@ -30,7 +30,7 @@ La mise à jour hors ligne suit la [convention de systemd](https://www.freedeskt
 
 ### Savoir s'il y a des mises à jour, sans root
 
-`dnf check-upgrade` rend 100 (oui), 0 (non) ou 1 (erreur). Le moteur l'utilise déjà (`crates/application/src/updates.rs`), sans `--refresh`, et la CLI ne fait qu'avertir. Limites constatées **[essai]** :
+`dnf check-upgrade` rend 100 (oui), 0 (non) ou 1 (erreur). Le moteur l'utilise déjà (`crates/application/src/updates.rs`). Limites constatées **[essai]** :
 
 - **Cache périmé** : sans `--refresh`, une version publiée depuis reste invisible, avec le code 0 ou une ancienne liste. Le cache vaut 6 h pour `updates` [PC]. Sans cache à lui, l'utilisateur reçoit celui de root. Il faut donc `--refresh`.
 - **Réseau absent** : avec `--refresh`, code 1. Sans `--refresh` et avec un cache valide, DNF répond comme si de rien n'était.
@@ -38,6 +38,13 @@ La mise à jour hors ligne suit la [convention de systemd](https://www.freedeskt
 - **`--json` rend 0 même s'il y a des mises à jour** : lire la liste, pas le code.
 - **Réponse 100 sans fin** : un paquet dont la mise à jour exige une dépendance bloquée (par exemple un noyau verrouillé) est annoncé par `check-upgrade`, mais sauté par `upgrade`. Exiger « code 0 » enfermerait l'utilisateur. Quand il n'y a rien à faire, `dnf upgrade --offline -y` rend 0 sans créer d'état : c'est ce signal qui doit lever l'exigence.
 - **Paquets verrouillés** : invisibles (voir B). `--setopt=disable_excludes='*'` les montre.
+
+Complété le 27/12/2026 **[essai]**, dnf5 5.4.10.0, pour l'exigence de mise à jour :
+
+- **`dnf upgrade --assumeno` répond sans root** : 0 et « Nothing to do » s'il ne reste que des paquets impossibles à installer, 1 et « Operation aborted by the user. » sur la sortie d'erreur s'il y a quelque chose à faire. L'exigence se lève donc sans mot de passe.
+- **`dnf` nomme dans son journal chaque dépôt sauté**, même avec `-q` : `Error loading repo "ID"`. `--setopt=logdir=DOSSIER` met ce journal ailleurs. Sa sortie normale n'a que le nom du dépôt, coupé.
+- `skip_if_unavailable=True` est le réglage général de Fedora (`20-fedora-defaults.conf`) ; ses fichiers `fedora` et `updates` le remettent à `False`. Un `--setopt=ID.…` sur un dépôt absent rend 2.
+- Sans réseau, tous les dépôts sont sautés et le code est 0 : sans lire les dépôts sautés, on croirait le système à jour.
 
 ### Préparer, armer, redémarrer
 
@@ -58,7 +65,7 @@ Ne rien installer entre 2 et 4 : toute transaction en ligne, et même `rpm -e`, 
 | `status = "transaction-incomplete"`, historique `Error` | Échec, **parfois partiel** : avec un script de paquet en échec, un paquet sur deux était mis à jour |
 | `download-complete` ou `ready`, sans lien `/system-update` | Non exécutée, ou invalidée |
 
-Le fichier absent ne suffit pas : `dnf offline clean` le supprime aussi. Avant de redémarrer, noter l'identifiant de démarrage et le dernier numéro d'historique. Ne pas se fier à `download-complete` : l'état garde cette valeur après une invalidation. Coupure de courant : non essayée ; d'après le code, l'état reste `transaction-incomplete`.
+Le fichier absent ne suffit pas : `dnf offline clean` le supprime aussi. Avant de redémarrer, noter l'identifiant de démarrage et le dernier numéro d'historique. Ne pas se fier à `download-complete` : l'état garde cette valeur après une invalidation. `dnf offline log` exige root ; `journalctl --unit=dnf5-offline-transaction.service` donne les mêmes messages à un administrateur [essai]. Une nouvelle préparation remplace celle qui a échoué [essai]. Coupure de courant : non essayée ; d'après le code, l'état reste `transaction-incomplete`.
 
 ### Verrous, dépôts tiers et contrôle des transactions (ADR 0007)
 
@@ -90,7 +97,7 @@ Le premier cas a été constaté avec GNOME Software. Pour Discover, deux soluti
 - Espace insuffisant, conflit de fichiers, clé refusée : vus à la préparation, rien n'est changé.
 - Échec au redémarrage : `dnf5-offline-transaction-cleanup.service` retire le lien et redémarre, sans boucle [PC, lecture de l'unité]. Montrer `dnf offline log`, puis proposer `dnf offline clean` et une nouvelle préparation. `clean` fonctionne [essai]. **Mais il supprime `/system-update` même si ce lien est à PackageKit** [essai, Fedora 44 et 45, 27/12/2026] : la mise à jour armée par Discover serait annulée sans un mot. L'assistant remet donc ce lien.
 - Noyau qui ne démarre plus : l'ancien reste dans GRUB (3 versions gardées).
-- Il faut une sortie explicite, « Continuer sans mettre à jour », au moins après un échec ou sans réseau.
+- Pas de « Continuer sans mettre à jour » (décision du mainteneur, 27/12/2026) : seulement un nouvel essai.
 
 ### Pilote NVIDIA de Terra : compiler une seule fois, avant le redémarrage
 
@@ -192,9 +199,18 @@ Vérifié le 27/12/2026 dans des conteneurs Fedora 44 (systemd 259.10) et 45 (sy
 - le lien de PackageKit (un faux, créé à la main) est reconnu et reste en place ;
 - **systemd exécute vraiment la mise à jour armée au démarrage du conteneur**, puis demande le redémarrage : le conteneur s'arrête, et le suivant démarre avec la nouvelle version.
 
+Ajouté le même jour, sur les deux versions :
+
+- un dépôt de Fedora en panne bloque, avec son nom ; un dépôt tiers en panne est nommé, et la préparation réussit même si son fichier interdit de l'ignorer ;
+- `apply --yes` s'arrête avec le code 10, sans lancer l'assistant ;
+- un script de paquet qui échoue au démarrage : l'échec et les messages de DNF sont montrés ensuite, sans root, puis un nouvel essai nettoie et réussit ;
+- un paquet annoncé sans fin n'empêche pas l'application.
+
+L'identifiant de démarrage d'un conteneur est celui de son hôte : l'essai le remplace dans la note de l'assistant.
+
 Une préparation refaite sur une mise à jour déjà armée la remplace, mais le lien reste [essai] : l'assistant l'enlève donc d'abord.
 
-Non essayé : un vrai redémarrage de machine, le vrai Discover, un échec au démarrage, une vraie mise à jour complète de Fedora.
+Non essayé : un vrai redémarrage de machine, le vrai Discover, une coupure de courant, une vraie mise à jour complète de Fedora.
 
 ## Reste à essayer
 
@@ -203,4 +219,4 @@ Non essayé : un vrai redémarrage de machine, le vrai Discover, un échec au d�
 3. Les fenêtres de Software et de Discover avec un noyau verrouillé, et avec un paquet qui l'exige.
 4. Une mise à jour hors ligne complète de Fedora, avec un vrai paquet remplacé par un autre nom.
 5. Un vrai noyau avec les paquets verrouillés d'Universal Blue, sur une carte NVIDIA.
-6. La durée de `check-upgrade --refresh` sur une connexion lente : la limite actuelle est de 60 s.
+6. La durée de `check-upgrade --refresh` sur une connexion lente : la limite est de 5 minutes.

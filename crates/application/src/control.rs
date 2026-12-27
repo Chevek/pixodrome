@@ -113,7 +113,7 @@ impl<'a> Control<'a> {
     }
 
     /// The last transaction in the history, 0 if there is none yet.
-    fn last_transaction(&self) -> Option<u64> {
+    pub fn last_transaction(&self) -> Option<u64> {
         let done: Vec<Done> = self.read(HISTORY)?;
         Some(done.iter().map(|done| done.id).max().unwrap_or(0))
     }

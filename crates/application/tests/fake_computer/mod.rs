@@ -6,6 +6,9 @@
 pub mod fake_machine;
 mod offline;
 
+#[allow(unused_imports)]
+pub use offline::Start;
+
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::io::{self, Write};
@@ -19,9 +22,10 @@ use pixodrome_application::background::{BUILD_FAILED, BUILDING, BUILDING_ENDS};
 use pixodrome_application::mok::{MOK_DELETIONS, MOK_ENROLMENTS};
 use pixodrome_application::session::{Helper, Restart, Restarter};
 use pixodrome_application::transaction::{Change, Kernels, PlannedPackage, Record};
+use pixodrome_application::update::last::{ARMED_UPDATE, STATE};
 use pixodrome_application::{
-    CHECK_UPDATES, Commands, Executor, HISTORY, Hold, InSession, LogFile, Output, PROOF, Secret,
-    SessionExecutor, Stop, User, helper,
+    CHANGED_SINCE_START, CHECK_UPDATES, Commands, Executor, HISTORY, Hold, InSession, LogFile,
+    Output, PROOF, Secret, SessionExecutor, Stop, User, helper,
 };
 use pixodrome_engine::{CommandOutput, EXPECTED_RESTART, Machine, Modification};
 use serde_json::{Value, json};
@@ -315,6 +319,9 @@ impl FakeComputer {
                 .file(BOOT_ID, "the-first-start\n")
                 .printing_command(HISTORY, "[]")
                 .command(CHECK_UPDATES, 0, "")
+                .command(CHANGED_SINCE_START, 1, "")
+                .unreadable(ARMED_UPDATE, io::ErrorKind::NotFound)
+                .unreadable(STATE, io::ErrorKind::NotFound)
                 .command(BUILDING, 1, "")
                 .command(BUILD_FAILED, 1, ""),
             executions: HashMap::new(),
@@ -688,6 +695,11 @@ impl Executor for FakeComputer {
         }
         let expected = Ok(expected.as_bytes());
         self.machine.change_file(EXPECTED_RESTART, expected);
+        Ok(())
+    }
+
+    fn remember_update(&self, armed: &str) -> io::Result<()> {
+        self.machine.change_file(ARMED_UPDATE, Ok(armed.as_bytes()));
         Ok(())
     }
 

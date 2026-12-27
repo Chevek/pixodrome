@@ -675,22 +675,17 @@ fn waits_for_the_driver_then_proposes_to_restart() {
 }
 
 #[test]
-fn warns_about_system_updates_without_preventing_anything() {
-    for (desktop, tool) in [("GNOME", "with Software,"), ("KDE", "with Discover,")] {
+fn names_the_tool_of_the_desktop_for_the_system_updates() {
+    for (desktop, tool) in [("GNOME", "with Software."), ("KDE", "with Discover.")] {
         let mut computer = computer().checking_updates(100);
         computer.machine =
             std::mem::take(&mut computer.machine).env("XDG_CURRENT_DESKTOP", Some(desktop));
         let (exit, output, _) = apply(&computer, &["--yes"], "");
-        let (before, _) = output.split_once("[1/3]").unwrap();
-        assert!(before.contains("system updates are waiting"), "{before}");
-        assert!(before.contains(tool), "{before}");
-        assert_eq!(exit, Exit::Success);
+        assert!(output.contains(tool), "{output}");
+        assert_eq!(exit, Exit::UpdatesFirst);
     }
     let (_, output, _) = apply(&computer(), &[], "y\n");
     assert!(!output.contains("updates are waiting"));
-    let (exit, output, _) = apply(&computer().checking_updates(1), &[], "y\n");
-    assert!(output.contains("could not find out whether system updates are waiting"));
-    assert_eq!(exit, Exit::Success);
 }
 
 /// What `plan` shows, which never needs root.
@@ -1988,7 +1983,7 @@ fn tells_the_progress_and_the_results_apart_at_a_glance() {
     let failing = || {
         let removal = Execution::succeeds().transaction(&["E old-tool 1-1", "E game 1-1"]);
         computer()
-            .checking_updates(100)
+            .with_unreachable_repositories(&["games"], 0)
             .without_logind()
             .when_run(
                 "install driver",
@@ -1996,11 +1991,11 @@ fn tells_the_progress_and_the_results_apart_at_a_glance() {
             )
             .when_run("remove old-tool", removal)
     };
-    let (output, _) = styled(failing, &["--add", "driver-tool"], "n\ny\n");
+    let (output, _) = styled(failing, &["--add", "driver-tool"], "y\n");
     assert_shows(
         &output,
         &[
-            "\u{1b}[33mWarning\u{1b}[0m: system updates are waiting",
+            "\u{1b}[33mWarning\u{1b}[0m: these repositories do not answer",
             "\n\u{1b}[1mApply 4 changes to this machine? [y/N]\u{1b}[0m ",
             "\u{1b}[33mWarning\u{1b}[0m: the system did not let",
             "\n\u{1b}[1m[1/4] Graphics Driver\u{1b}[0m (3 left after it)\n",

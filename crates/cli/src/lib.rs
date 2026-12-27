@@ -8,6 +8,7 @@ mod commands;
 mod eac;
 mod firmware;
 mod json;
+mod requirement;
 mod resume;
 mod secure_boot;
 mod style;
@@ -39,8 +40,9 @@ Usage: pixodrome-cli plan [--add ID]... [--refuse ID]... [--commands] [--json] [
 plan shows what Pixodrome would do on this machine, and why. Changes nothing.
 apply shows it with the exact commands, asks for confirmation, then for the
 password of an administrator, and does it. Then proposes to restart if needed.
-If system updates are waiting, it first proposes to prepare them and to restart,
-which installs them. Without your agreement to restart, they are cancelled.
+If system updates are waiting, they must come first: it proposes to prepare them
+and to restart, which installs them. Without your agreement to restart, they are
+cancelled.
 Before that, on a computer with Secure Boot, it asks whether to keep it as it
 is: only you can change it, and Pixodrome shows how instead of applying.
 With the firmware in Setup Mode, it asks before the plan what you want to do:
@@ -58,7 +60,9 @@ Only for plan:
 
 Only for apply:
   --yes             do not ask for confirmation, keep Secure Boot as it is, and
-                    choose nothing in Setup Mode; the password is still asked
+                    choose nothing in Setup Mode; the password is still asked.
+                    If system updates must come first, or if this is not known,
+                    nothing is done and the exit code is 10
   --resume          take the choices saved before a restart, show what has
                     changed since, then ask as usual. Goes alone
   --forget          only forget these choices. Goes alone
@@ -93,6 +97,9 @@ pub enum Exit {
     Incomplete = 8,
     /// `eac` found that a condition is missing or undetermined.
     EacNotReady = 9,
+    /// `apply --yes` did nothing: system updates must be installed first, or whether some
+    /// wait is not known.
+    UpdatesFirst = 10,
 }
 
 /// Where the command runs.
