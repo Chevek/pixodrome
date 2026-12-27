@@ -7,6 +7,7 @@ use std::thread;
 use pixodrome_engine::Machine;
 
 use super::answers::Answers;
+use super::flatpaks::{self, Installation, Told};
 use super::last::{Armed, is_unfinished};
 use super::prepared::Prepared;
 use super::{ARM, CLEAN, IS_ARMED, PREPARE, STEP, UpdateOutcome, UpdatePhase, UpdateReport};
@@ -82,10 +83,11 @@ impl Update<'_, '_> {
             self.send(&Event::SleepNotBlocked { detail });
         });
         if answers.is_stopped() {
-            return UpdateReport {
-                outcome: UpdateOutcome::Cancelled,
-                left_behind: false,
-            };
+            return UpdateReport::NOT_PREPARED;
+        }
+        self.update_flatpaks();
+        if answers.is_stopped() {
+            return UpdateReport::NOT_PREPARED;
         }
         // What failed at the last start would stay if nothing is prepared now.
         if is_unfinished(self.machine) {
@@ -126,6 +128,19 @@ impl Update<'_, '_> {
             outcome,
             left_behind: is_left,
         }
+    }
+
+    /// Whatever happens to them, the update of the system follows.
+    fn update_flatpaks(&self) {
+        flatpaks::update(
+            Installation::System,
+            self.machine,
+            |script, on_output| self.execute(script, on_output),
+            &mut |told| match told {
+                Told::Event(event) => self.send(event),
+                Told::Commands(script) => lock(self.channel).log_commands(script),
+            },
+        );
     }
 
     /// What the user has to agree to, or why there is nothing.

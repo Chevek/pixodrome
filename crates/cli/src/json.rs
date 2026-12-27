@@ -411,6 +411,7 @@ fn modification(modification: &Modification, reason: Value, state: Value, to_run
         check_reports_updates: _,
         check_pending: _,
         check_signer: _,
+        check_in_place: _,
         mok_request: _,
         check_extensions_off: _,
     } = modification;

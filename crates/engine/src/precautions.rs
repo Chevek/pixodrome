@@ -153,7 +153,7 @@ pub(crate) fn driver_to_prepare<'a>(
         drivers.filter(|m| may_have_its_hardware(m, analysis))
     };
     undetermined(drivers(), analysis)?;
-    let is_in_place = |m: &&Modification| analysis.state(m).is_applied();
+    let is_in_place = |m: &&Modification| analysis.is_applied(m);
     let leftovers = catalogue.leftovers.iter();
     let found = first_present(
         leftovers.filter(|l| l.choice.as_ref() == Some(group)),

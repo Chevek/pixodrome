@@ -85,6 +85,10 @@
 # check_signer  mêmes règles et mêmes droits que check, lancé si elle est appliquée :
 #              échoue si elle est signée par une clé que le firmware n'accepte pas.
 #              N'en change pas l'état : le plan prévient, sans rien recompiler
+# check_in_place  mêmes règles et mêmes droits que check, lancé si elle est à faire :
+#              réussit si elle est là quand même, mais incomplète, comme un pilote sans
+#              son module. Ses commandes la réparent : le plan ne la remplace pas sans
+#              demande, et garde la clé qui la signe déjà
 # check_extensions_off  seulement avec user_commands : mêmes règles que check, mais
 #              réussit si l'utilisateur a désactivé toutes les extensions GNOME.
 #              Lancé après check : le bilan le dit, et ce choix ne change pas
@@ -388,7 +392,8 @@ printf '%s\n' "$code" | /usr/libexec/pixodrome/pixodrome-mok --enroll /usr/share
 # -U 0 : celui de root, car n'importe qui peut donner ce nom à un programme.
 # Le pilote signé a pu garder longtemps un noyau dont le kernel-devel n'est plus
 # publié : pixodrome-driver-kernel le compile alors pour un autre, qui démarre par
-# défaut, mais jamais pour un noyau que Secure Boot refuse.
+# défaut, mais jamais pour un noyau que Secure Boot refuse. Il relance aussi une
+# compilation manquante ou échouée : check regarde le module, pas seulement les paquets.
 # replaces : d'une série à l'autre, un seul remplacement aboutit, de Terra 580 au pilote
 # signé actuel. Les autres échouent et laissent l'ancien (constaté le 27/12/2026 en
 # conteneur, Fedora 44 et 45 : voir documentations/fedora.md).
@@ -415,6 +420,9 @@ takes_effect = "restart"
 needed_to_start = true
 source = "https://docs.terrapkg.com/usage/installing"
 check = '''
+rpm -q akmod-nvidia nvidia-driver && /usr/libexec/pixodrome/pixodrome-driver-kernel check
+'''
+check_in_place = '''
 rpm -q akmod-nvidia nvidia-driver
 '''
 check_signer = '''
@@ -454,6 +462,9 @@ takes_effect = "restart"
 needed_to_start = true
 source = "https://docs.terrapkg.com/usage/installing"
 check = '''
+rpm -q akmod-nvidia-580xx nvidia-driver-580xx && /usr/libexec/pixodrome/pixodrome-driver-kernel check
+'''
+check_in_place = '''
 rpm -q akmod-nvidia-580xx nvidia-driver-580xx
 '''
 check_signer = '''
@@ -875,6 +886,11 @@ for k in /boot/vmlinuz-*cachyos*; do /etc/kernel/install.d/96-pixodrome-sign.ins
 /usr/libexec/pixodrome/pixodrome-personal-key
 '''
 
+# D'abord le noyau, puis la règle : si aucun noyau CachyOS ne convient, le choix précédent
+# reste. Avec un pilote NVIDIA compilé ici, un nouveau noyau attend son module, et l'arrivée
+# de kmod-nvidia* dit qu'il est là. Les scripts sont copiés : ils servent encore sans
+# Pixodrome. Une copie différente de celle du paquet vient d'une autre version de Pixodrome :
+# le choix est à refaire.
 [[modification]]
 id = "kernel-cachyos-default"
 mode = "auto"
@@ -886,22 +902,27 @@ conflicts = ["kernel-fedora-default"]
 undoes = ["kernel-fedora-default"]
 title = "Start on the CachyOS Kernel by Default"
 windows = "Default boot entry (msconfig)"
-summary = "Starts the computer with the newest CachyOS kernel by default, and keeps this choice after each update."
+summary = "Starts the computer with the newest CachyOS kernel by default, and keeps this choice after each update. With an NVIDIA card, a new kernel waits until the installed driver is built for it."
 takes_effect = "restart"
 needed_to_start = true
 source = "https://github.com/CachyOS/copr-linux-cachyos"
 check = '''
-test -f /etc/dnf/libdnf5-plugins/actions.d/cachy-default.actions && ! test -e /etc/kernel/install.d/98-pixodrome-fedora-default.install
+grep -q 'pixodrome-default-kernel cachyos' /etc/dnf/libdnf5-plugins/actions.d/cachy-default.actions && ! test -e /etc/kernel/install.d/98-pixodrome-fedora-default.install || exit 1
+for script in pixodrome-default-kernel pixodrome-driver-module; do
+    cmp -s /usr/libexec/pixodrome/$script /etc/kernel/install.d/$script || exit 1
+done
 '''
 commands = '''
 dnf install -y libdnf5-plugin-actions
-rm -f /etc/kernel/install.d/98-pixodrome-fedora-default.install
+/usr/libexec/pixodrome/pixodrome-default-kernel cachyos refresh
+install -m 755 /usr/libexec/pixodrome/pixodrome-default-kernel /usr/libexec/pixodrome/pixodrome-driver-module /etc/kernel/install.d/
+rm -f /etc/kernel/install.d/98-pixodrome-fedora-default.install /etc/dnf/libdnf5-plugins/actions.d/pixodrome-fedora-default.actions
 mkdir -p /etc/dnf/libdnf5-plugins/actions.d
 cat > /etc/dnf/libdnf5-plugins/actions.d/cachy-default.actions <<'EOF'
-# After installing any kernel* package, set the latest CachyOS kernel as the default boot entry
-post_transaction:kernel*:in::/usr/bin/sh -c /usr/bin/grubby\ --set-default=/boot/$(ls\ /boot\ |\ grep\ vmlinuz.*cachy\ |\ sort\ -V\ |\ tail\ -1)
+# After installing any kernel* package, or the NVIDIA driver built for a kernel, set the latest CachyOS kernel as the default boot entry. With an NVIDIA driver, only a kernel that has it
+post_transaction:kernel*:in::/etc/kernel/install.d/pixodrome-default-kernel cachyos add
+post_transaction:kmod-nvidia*:in::/etc/kernel/install.d/pixodrome-default-kernel cachyos add
 EOF
-grubby --set-default="$(ls /boot/vmlinuz-*cachy* | sort -V | tail -1)"
 '''
 
 # L'inverse de la précédente : avant d'activer Secure Boot avec un noyau CachyOS que rien
@@ -918,15 +939,23 @@ conflicts = ["kernel-cachyos-default"]
 undoes = ["kernel-cachyos-default"]
 title = "Start on the Fedora Kernel by Default"
 windows = "Default boot entry (msconfig)"
-summary = "Starts the computer with the newest Fedora kernel by default, and keeps this choice after each update. Any other kernel stays installed, and in the startup menu."
+summary = "Starts the computer with the newest Fedora kernel by default, and keeps this choice after each update. With an NVIDIA card, a new kernel waits until it has the installed driver. Any other kernel stays installed, and in the startup menu."
 takes_effect = "restart"
 needed_to_start = true
 check = '''
-test -x /etc/kernel/install.d/98-pixodrome-fedora-default.install && ! test -e /etc/dnf/libdnf5-plugins/actions.d/cachy-default.actions
+test -f /etc/dnf/libdnf5-plugins/actions.d/pixodrome-fedora-default.actions && ! test -e /etc/dnf/libdnf5-plugins/actions.d/cachy-default.actions || exit 1
+for script in 98-pixodrome-fedora-default.install pixodrome-default-kernel pixodrome-driver-module; do
+    cmp -s /usr/libexec/pixodrome/$script /etc/kernel/install.d/$script || exit 1
+done
 '''
 commands = '''
 /usr/libexec/pixodrome/98-pixodrome-fedora-default.install refresh
-install -m 755 /usr/libexec/pixodrome/98-pixodrome-fedora-default.install /etc/kernel/install.d/
+install -m 755 /usr/libexec/pixodrome/98-pixodrome-fedora-default.install /usr/libexec/pixodrome/pixodrome-default-kernel /usr/libexec/pixodrome/pixodrome-driver-module /etc/kernel/install.d/
+mkdir -p /etc/dnf/libdnf5-plugins/actions.d
+cat > /etc/dnf/libdnf5-plugins/actions.d/pixodrome-fedora-default.actions <<'EOF'
+# After installing the NVIDIA driver built for a kernel, set the latest Fedora kernel that has it as the default boot entry
+post_transaction:kmod-nvidia*:in::/etc/kernel/install.d/pixodrome-default-kernel fedora add
+EOF
 rm -f /etc/dnf/libdnf5-plugins/actions.d/cachy-default.actions
 '''
 

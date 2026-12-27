@@ -299,19 +299,51 @@ echo personal > "$certificate"
 rm "$lto"
 expect "no CachyOS kernel" $signing no
 
-# Two choices for the default kernel: each ends the other.
+# Two choices for the default kernel: each ends the other. A machine that an older Pixodrome
+# prepared has other files, or lacks some: its choice is to do again.
 actions="$root/etc/dnf/libdnf5-plugins/actions.d" keeper="$hooks/98-pixodrome-fedora-default.install"
-mkdir -p "$actions"
+shipped="$root/usr/libexec/pixodrome"
+mkdir -p "$actions" "$shipped"
+for script in 98-pixodrome-fedora-default.install pixodrome-default-kernel pixodrome-driver-module; do
+    echo "new $script" > "$shipped/$script"
+done
 expect "nothing keeps the CachyOS kernel as default" kernel-cachyos-default no
 expect "nothing keeps the Fedora kernel as default" kernel-fedora-default no
-touch "$actions/cachy-default.actions"
+# shellcheck disable=SC2016
+echo 'post_transaction:kernel*:in::/usr/bin/sh -c /usr/bin/grubby\ --set-default=/boot/$(ls\ /boot)' > "$actions/cachy-default.actions"
+expect "the CachyOS kernel is kept as default by an older Pixodrome" kernel-cachyos-default no
+echo 'post_transaction:kernel*:in::/etc/kernel/install.d/pixodrome-default-kernel cachyos add' > "$actions/cachy-default.actions"
+expect "its scripts are missing" kernel-cachyos-default no
+install -m 755 "$shipped"/pixodrome-* "$hooks/"
 expect "the CachyOS kernel is kept as default" kernel-cachyos-default yes
-install -m 755 /dev/null "$keeper"
+echo old > "$hooks/pixodrome-driver-module"
+expect "the CachyOS kernel is kept with an older script" kernel-cachyos-default no
+echo old > "$keeper"
+rm "$actions/cachy-default.actions"
+expect "the Fedora kernel is kept as default by an older Pixodrome" kernel-fedora-default no
+touch "$actions/pixodrome-fedora-default.actions"
+expect "the Fedora kernel is kept with older scripts" kernel-fedora-default no
+install -m 755 "$shipped"/{98-,}pixodrome-* "$hooks/"
+expect "the Fedora kernel is kept as default" kernel-fedora-default yes
+echo 'post_transaction:kernel*:in::/etc/kernel/install.d/pixodrome-default-kernel cachyos add' > "$actions/cachy-default.actions"
 expect "both are there: not the CachyOS one" kernel-cachyos-default no
 expect "both are there: not the Fedora one" kernel-fedora-default no
-rm "$actions/cachy-default.actions"
-expect "the Fedora kernel is kept as default" kernel-fedora-default yes
-rm "$keeper"
+rm "$actions"/*.actions "$hooks"/{98-,}pixodrome-* "$shipped"/{98-,}pixodrome-*
+
+# The packages of the driver do not say that its module could be built.
+# shellcheck disable=SC2016
+for series in "" -580xx; do
+    driver="nvidia-driver$series"
+    packages "akmod-nvidia$series $driver"
+    printf '#!/usr/bin/bash\n[[ $1 == check ]]\n' > "$shipped/pixodrome-driver-kernel"
+    chmod +x "$shipped/pixodrome-driver-kernel"
+    expect "$driver with its module" "$driver" yes
+    printf '#!/usr/bin/bash\nexit 1\n' > "$shipped/pixodrome-driver-kernel"
+    expect "$driver without its module" "$driver" no
+    packages "$driver"
+    expect "$driver without what builds its module" "$driver" no
+done
+rm "$shipped/pixodrome-driver-kernel"
 
 entry=eac-boot-entry shipped="$root/usr/libexec/pixodrome/97-pixodrome-eac.install"
 mkdir -p "${shipped%/*}"

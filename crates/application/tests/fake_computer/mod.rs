@@ -5,6 +5,7 @@
 mod conditions;
 #[path = "../../../engine/tests/fake_machine/mod.rs"]
 pub mod fake_machine;
+mod flatpaks;
 mod offline;
 pub mod restarts;
 
@@ -26,10 +27,11 @@ use pixodrome_application::session::Helper;
 use pixodrome_application::transaction::{
     Change, InstallOnly, Kernels, PlannedPackage, Record, Removals,
 };
+use pixodrome_application::update::flatpaks::{HAS_SYSTEM, HAS_USER};
 use pixodrome_application::update::last::{ARMED_UPDATE, STATE};
 use pixodrome_application::{
-    CHANGED_SINCE_START, CHECK_UPDATES, Commands, Executor, HISTORY, Hold, InSession, LogFile,
-    Output, PROOF, Secret, SessionExecutor, Stop, User, helper,
+    CHANGED_SINCE_START, CHECK_UPDATES, Commands, Executor, FIRMWARE_UPDATES, HISTORY, Hold,
+    InSession, LogFile, Output, PROOF, Secret, SessionExecutor, Stop, User, helper,
 };
 use pixodrome_engine::{CommandOutput, EXPECTED_RESTART, Machine, Modification};
 use restarts::Restarts;
@@ -317,7 +319,8 @@ impl Execution {
 #[allow(dead_code)]
 impl FakeComputer {
     /// This machine, where alice asks for the application, from the desktop that
-    /// it announces. No system update waits, and no driver is being built.
+    /// it announces. No system update waits, no Flatpak is installed, no
+    /// tool answers for the firmware, and no driver is being built.
     pub fn new(machine: FakeMachine) -> Self {
         let desktop = machine.env_var("XDG_CURRENT_DESKTOP");
         let files = TestDirectory::new();
@@ -337,6 +340,9 @@ impl FakeComputer {
                 .command(CHANGED_SINCE_START, 1, "")
                 .unreadable(ARMED_UPDATE, io::ErrorKind::NotFound)
                 .unreadable(STATE, io::ErrorKind::NotFound)
+                .command(FIRMWARE_UPDATES, 127, "")
+                .command(HAS_SYSTEM, 1, "")
+                .command(HAS_USER, 1, "")
                 .command(BUILDING, 1, "")
                 .command(BUILD_FAILED, 1, ""),
             executions: HashMap::new(),

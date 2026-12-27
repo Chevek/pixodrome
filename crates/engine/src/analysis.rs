@@ -109,6 +109,12 @@ impl Analysis {
         self.states.get(&modification.id)
     }
 
+    /// Whether the machine has it. Incomplete, it is still to do, but nothing takes its
+    /// place without being asked.
+    pub(crate) fn is_applied(&self, modification: &Modification) -> bool {
+        self.states.is_applied(&modification.id)
+    }
+
     pub(crate) fn presence(&self, leftover: &Leftover) -> Presence {
         self.states.get(&leftover.id).into()
     }
