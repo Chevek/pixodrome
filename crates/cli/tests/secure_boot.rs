@@ -550,8 +550,8 @@ that it accepts signs it. If this kernel is the default one, the computer does n
 \"bad shim signature\", then \"you need to load the kernel first\". Press a key, or wait: the startup menu comes. Its \
 lines look the same, except for the version: with the arrow keys, choose one without \"cachyos\", then press Enter. ";
 const OFF: &str = "
-   - turn Secure Boot off again, to find the computer as it was before: answer c at the start of pixodrome-cli \
-apply, which shows the steps. Pixodrome then proposes the CachyOS kernel as the default one again;";
+   - turn Secure Boot off again, to find the computer as it was before: answer c when pixodrome-cli apply \
+asks about Secure Boot, which it does once no restart is expected. It shows the steps. Pixodrome then proposes the CachyOS kernel as the default one again;";
 const LTO: &str = "rpm -q kernel-cachyos-lto";
 
 #[test]
@@ -801,12 +801,13 @@ const AMD: (&str, &str) = ("0x1002", "0x744c");
 const NVIDIA: (&str, &str) = ("0x10de", "0x2b85");
 
 const USAGE: &str = "The firmware is in Setup Mode. What do you want to do with this computer?\n";
-const PLAY: &str = "  p: play protected games, those that need Easy Anti-Cheat v2, like Fortnite. No key of your own is \
-created: after this plan, you restore the factory keys in the firmware settings, then turn Secure Boot on\n";
+const PLAY: &str = "  p: play the games that need Easy Anti-Cheat v2, like Fortnite. No key of your own is created. Once \
+this plan is applied, restore the factory keys in the firmware settings, then turn Secure Boot on\n";
 const CACHYOS: &str = "  c: use CachyOS. This plan creates a key of your own, and installs the CachyOS kernel, signed \
-with it\n";
+with it. Do not restore the factory keys: that would leave the Setup Mode\n";
 const PERFORMANCE: &str = "  c: use CachyOS. With your NVIDIA card, this only brings the driver \"Performance\", signed \
-with a key of your own, without the CachyOS kernel: with this card, it is not possible once Secure Boot is on\n";
+with a key of your own, without the CachyOS kernel: with this card, it is not possible once Secure Boot is on. Games \
+that need Easy Anti-Cheat v2 refuse to start with this driver\n";
 const NEITHER: &str = "  n, or Enter: choose nothing for now. This plan creates no key, and brings neither the CachyOS \
 kernel nor another NVIDIA driver\n";
 
@@ -923,6 +924,30 @@ fn the_usage_is_only_asked_when_it_is_to_choose() {
     }
 }
 
+/// This changes how the computer starts: the answer says it before it is given. The entry
+/// alone is an answer too, and the plan then names what is missing.
+#[test]
+fn the_protected_games_also_change_the_default_kernel() {
+    let machine = || in_setup_mode(AMD).command(LTO, 0, "");
+    let default = "No key of your own is created. This plan also makes the kernel of Fedora the \
+                   default one again: the CachyOS kernel stays installed, but once Secure Boot is \
+                   on, it no longer starts. Once this plan is applied, restore";
+    let add = "--add eac-boot-entry --add kernel-fedora-default;";
+    let asked = declined(machine(), &[], "p\nn\n");
+    let (question, plan) = asked.split_once("Your answer [p/c/N]: \n").expect(&asked);
+    assert!(question.contains(default), "{question}");
+    assert!(plan.contains("kernel-fedora-default, optional"), "{plan}");
+    let plan = plan_with_yes(machine());
+    assert!(plan.contains(default) && plan.contains(add), "{plan}");
+
+    let output = declined(machine(), &["--add", "eac-boot-entry"], "n\n");
+    assert!(!output.contains(USAGE), "{output}");
+    assert!(!output.contains("depends on what you want"), "{output}");
+    let missing = "kernel-fedora-default is still to do, and this plan leaves it out: apply it \
+                   too, with --add kernel-fedora-default";
+    assert!(output.contains(missing), "{output}");
+}
+
 #[test]
 fn the_usage_question_stands_out_in_a_terminal() {
     let computer = FakeComputer::new(in_setup_mode(AMD).env("NO_COLOR", None));
@@ -934,12 +959,12 @@ fn the_usage_question_stands_out_in_a_terminal() {
     assert!(output.contains(prompt), "{output}");
 }
 
-const PLAY_IN_TWO_PASSES: &str = "  p: play protected games, those that need Easy Anti-Cheat v2, like Fortnite. It takes two \
-passes, because they refuse the unknown MOK key of this computer. No key of your own is created. This plan has the \
+const PLAY_IN_TWO_PASSES: &str = "  p: play the games that need Easy Anti-Cheat v2, like Fortnite. No key of your own is \
+created. It takes two passes, because these games refuse the unknown MOK key of this computer. This plan has the \
 NVIDIA driver \"Protected Games\", and asks to remove the key of akmods. If the unknown key is another one, this \
-driver is not downloaded, and the present one stays. After this plan, you restart, confirm the requests on the MOK \
-screen, then run Pixodrome again: it can then add the startup entry for these games, if no unknown key is left. Only \
-after that, you restore the factory keys in the firmware settings, then turn Secure Boot on\n";
+driver is not downloaded, and the present one stays. After this plan, restart, confirm the requests on the MOK \
+screen, then run Pixodrome again: if no unknown key is left, it can add the startup entry for these games. Only \
+after that, restore the factory keys in the firmware settings, then turn Secure Boot on\n";
 const ENTRY_LATER: &str = "eac-boot-entry, the startup entry for the games that need Easy Anti-Cheat v2, does not come \
 yet: these games refuse the unknown MOK key of this computer. akmods-key-removal asks to remove the key of akmods, \
 which only the next start does, once you confirm it on the MOK screen. After that start, run Pixodrome again: if no \

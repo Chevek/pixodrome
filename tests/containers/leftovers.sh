@@ -681,14 +681,40 @@ case_eac_options() {
     expect_plan "state $entry" to-do
     expect_plan "blocked" "$entry amd_iommu=off"
     apply_in_vain $entry
-    tail -n 5 "$work/log" | grep -q "^pixodrome: amd_iommu=off prevents .*--remove-args=amd_iommu$" || fail "no option is named"
+    tail -n 5 "$work/log" | grep -q "^pixodrome: amd_iommu=off prevents .*--remove-args=amd_iommu=off$" || fail "no option is named"
     expect_eac_prevented "after the failure"
-    expect "the advice removes the option" "$grubby --remove-args=amd_iommu; ! grep -r amd_iommu $entries /etc/kernel/cmdline"
+    expect "the advice removes the option" "$grubby --remove-args=amd_iommu=off; ! grep -r amd_iommu $entries /etc/kernel/cmdline"
     apply $entry
     expect_eac_options "without the option" "$last"
     expect "the reason is gone" "[[ ! -e $reason ]]"
     expect_plan "blocked" ""
     expect_plan "state $entry" "done"
+
+    # The same options, added while the entry is there. grubby changes it too, and can take
+    # out of it what it needs: --args=intel_iommu=off drops intel_iommu=on everywhere.
+    # What the hook advises then has to leave a right entry, and the other values.
+    local option options advice
+    expect "an entry loses an option that it needs" \
+        "$grubby --args=intel_iommu=off; ! grep intel_iommu=on $entries/*-pixodrome-eac.conf"
+    inside "$grubby --remove-args=intel_iommu=off" || fail "grubby fails"
+    expect "removing the other value does not give it back" \
+        "! grep intel_iommu $entries/*-pixodrome-eac.conf"
+    expect "the hook does" "$hook refresh"
+    expect_eac_options "with intel_iommu=on again" "$last"
+    for options in intel_iommu=off iommu=soft,off lsm=lockdown,yama "amd_iommu=off amd_iommu=off"; do
+        option="${options%% *}"
+        # By hand, as grubby would only leave one value of an option.
+        inside "sed -i 's/^options.*/& intel_iommu=on $options/' $entries/*.x86_64.conf $entries/*-pixodrome-eac.conf
+            sed -i 's/$/ intel_iommu=on $options/' /etc/kernel/cmdline" || fail "$options cannot be added"
+        inside "refute $hook refresh" || fail "$options: the entry is made"
+        advice="$(tail -n 5 "$work/log" | sed -n "s/^pixodrome: $option prevents .*: sudo //p")"
+        [[ $advice == "grubby --update-kernel=ALL --remove-args="* ]] || fail "$options: no advice: $advice"
+        expect "$options: the advice removes it, and nothing else" "$advice
+            refute grep -r -e ' $option' $entries /etc/kernel/cmdline
+            [[ \$(grep -l ' iommu=pt .*iommu=pt2 .* intel_iommu=on' $entries/*.x86_64.conf | wc -l) == 2 ]]"
+        expect "$options: the entry can be made again" "$hook refresh"
+        expect_eac_options "$options: made again" "$last"
+    done
 }
 
 expect_eac_prevented() {
@@ -1339,7 +1365,7 @@ elif kind == "retained":
     print(*(id for id in retained if id in sys.argv[3:]))
 elif kind == "blocked":
     blocked = [w for w in plan["warnings"] if w["code"] == "eac-entry-blocked"]
-    print(*(word for w in blocked for word in [w["id"], *w["options"]]))
+    print(*(word for w in blocked for word in [w["id"], *(o["option"] for o in w["options"])]))
 elif kind == "usage":
     usages = [u for w in plan["warnings"] if w["code"] == "usage-to-choose" for u in w["usages"]]
     print(*(id for usage in usages if usage["code"] == wanted for id in usage["add"]))

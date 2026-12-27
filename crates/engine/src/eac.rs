@@ -6,6 +6,8 @@ mod signatures;
 
 use std::io::ErrorKind;
 
+use serde::Serialize;
+
 use crate::detections::{active_iommu, names_in};
 use crate::secure_boot::state_of_secure_boot;
 use crate::{Analysis, Answer, Detection, Machine, SecureBootState};
@@ -22,6 +24,9 @@ const TPM: &str = "/sys/class/tpm";
 const ENTRY_WITNESS: &str = "/var/lib/pixodrome/eac-boot-entry";
 /// The hook leaves this one, for everyone too, when startup options prevent the entry.
 const ENTRY_BLOCKED: &str = "/var/lib/pixodrome/eac-boot-entry-blocked";
+/// Where TuneD keeps the startup options of its profile. The usual entries only name a
+/// variable of GRUB, and only root can read those entries.
+const TUNED: &str = "/etc/tuned/bootcmdline";
 /// The modification that makes the EAC entry.
 pub(crate) const EAC_ENTRY: &str = "eac-boot-entry";
 
@@ -35,6 +40,8 @@ const ARGUMENTS: [&str; 4] = [
     INTEL_IOMMU,
     "sysctl.kernel.kexec_load_disabled=1",
 ];
+/// The EAC entry has it too, but this is no condition.
+const SIGNED_MODULES: &str = "module.sig_enforce=1";
 
 /// The modules of the driver of NVIDIA. One of Fedora has a name that starts the same.
 const NVIDIA_MODULES: [&str; 5] = [
@@ -48,6 +55,7 @@ const NVIDIA_MODULES: [&str; 5] = [
 /// The result for the startup in progress.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EacCheck {
+    pub startup: Startup,
     /// Whether Pixodrome has made the EAC entry on this computer.
     pub entry_installed: Answer,
     /// Whether the firmware has the personal key. Only a remark: Epic refuses the keys
@@ -55,6 +63,21 @@ pub struct EacCheck {
     pub personal_key: Answer,
     /// In the order of display.
     pub conditions: Vec<EacCondition>,
+}
+
+/// Whether this startup can be the EAC entry. Nothing names the entry in use: only its
+/// options tell.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Startup {
+    /// It has every option that Epic asks for.
+    Complete,
+    /// It has some of them only: another entry, or the EAC entry once something, such as
+    /// grubby, took options out of it.
+    Incomplete,
+    /// It has none of those of the EAC entry.
+    Other,
+    Undetermined,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -119,6 +142,10 @@ pub struct ContraryOption {
     pub option: String,
     /// The EAC entry is not made while the usual startup has it. It leaves out the others.
     pub blocks_entry: bool,
+    /// The TuneD profile gives it: grubby cannot remove it.
+    pub from_tuned: bool,
+    /// How many times it is there.
+    pub times: usize,
 }
 
 impl EacCheck {
@@ -132,14 +159,6 @@ impl EacCheck {
         } else {
             Answer::Yes
         }
-    }
-
-    /// Whether this startup is not the EAC entry, as an option of Epic is missing.
-    pub fn is_other_startup(&self) -> bool {
-        self.conditions.iter().any(|condition| {
-            matches!(condition.subject, EacSubject::Argument { .. })
-                && condition.state == EacState::Missing
-        })
     }
 }
 
@@ -193,7 +212,7 @@ pub fn check_eac(machine: &dyn Machine, analysis: &Analysis) -> EacCheck {
         };
         condition(subject, known(options.map(|o| o.contains(&argument))))
     }));
-    let found = options.map(contrary_options);
+    let found = options.map(|options| contrary_options(&with_source(machine, options)));
     let has_none = known(found.as_ref().map(Vec::is_empty));
     let found = found.unwrap_or_default();
     let (state, faulty) = signatures::modules(machine);
@@ -218,9 +237,21 @@ pub fn check_eac(machine: &dyn Machine, analysis: &Analysis) -> EacCheck {
         modules,
     ]);
     EacCheck {
+        startup: options.map_or(Startup::Undetermined, startup),
         entry_installed: entry_installed(machine),
         personal_key: analysis.detection(Detection::PersonalKey),
         conditions,
+    }
+}
+
+fn startup(options: &[&str]) -> Startup {
+    let has = |argument: &&str| options.contains(argument);
+    if ARGUMENTS.iter().all(has) {
+        Startup::Complete
+    } else if ARGUMENTS.iter().chain([&SIGNED_MODULES]).any(has) {
+        Startup::Incomplete
+    } else {
+        Startup::Other
     }
 }
 
@@ -262,12 +293,35 @@ fn signed_driver(analysis: &Analysis, faulty: &[FaultyModule]) -> Option<&'stati
 }
 
 /// The startup options that prevented the EAC entry the last time that its hook looked.
-pub(crate) fn blocking_options(machine: &dyn Machine) -> Vec<String> {
+pub(crate) fn blocking_options(machine: &dyn Machine) -> Vec<ContraryOption> {
     let reason = machine.read_file(ENTRY_BLOCKED).unwrap_or_default();
-    let options: Vec<_> = reason.split_whitespace().collect();
-    let contrary = contrary_options(&options).into_iter();
-    let blocking = contrary.filter(|contrary| contrary.blocks_entry);
-    blocking.map(|contrary| contrary.option).collect()
+    let options = reason.lines().filter_map(|line| {
+        let mut words = line.split_whitespace();
+        let option = words.next()?;
+        Some((option, words.next() == Some("tuned")))
+    });
+    let mut contrary = contrary_options(&Vec::from_iter(options));
+    contrary.retain(|contrary| contrary.blocks_entry);
+    contrary
+}
+
+/// Each of these options, and whether the TuneD profile gives it. One that is there more
+/// often than TuneD gives it has another source too.
+fn with_source<'o>(machine: &dyn Machine, options: &[&'o str]) -> Vec<(&'o str, bool)> {
+    let file = machine.read_file(TUNED).unwrap_or_default();
+    let value = file
+        .lines()
+        .rev()
+        .find_map(|line| line.strip_prefix("TUNED_BOOT_CMDLINE="));
+    let value = value.unwrap_or_default().trim();
+    let value = value.strip_prefix('"').unwrap_or(value);
+    let value = value.strip_suffix('"').unwrap_or(value);
+    let mut given: Vec<_> = value.split_whitespace().collect();
+    let source = options.iter().map(|option| {
+        let at = given.iter().position(|given| given == option);
+        (*option, at.map(|at| given.swap_remove(at)).is_some())
+    });
+    source.collect()
 }
 
 fn is_amd(machine: &dyn Machine) -> bool {
@@ -276,29 +330,38 @@ fn is_amd(machine: &dyn Machine) -> bool {
     fields.any(|(key, value)| key.trim() == "vendor_id" && value.trim() == "AuthenticAMD")
 }
 
-/// The options that contradict those of Epic, in the order of the startup. The hook of the
-/// EAC entry has the same lists.
-fn contrary_options(options: &[&str]) -> Vec<ContraryOption> {
+/// The options that contradict those of Epic, in the order of the startup, each once for
+/// each source. The hook of the EAC entry has the same lists.
+fn contrary_options(options: &[(&str, bool)]) -> Vec<ContraryOption> {
     // The kernel only follows the last list.
-    let last_lsm = options.iter().rposition(|o| o.starts_with("lsm="));
-    let contrary = options.iter().enumerate().filter_map(|(at, option)| {
-        let (name, value) = option.split_once('=')?;
+    let last_lsm = options.iter().rfind(|(o, _)| o.starts_with("lsm="));
+    let mut found: Vec<ContraryOption> = Vec::new();
+    for (option, from_tuned) in options {
+        let Some((name, value)) = option.split_once('=') else {
+            continue;
+        };
         // The kernel accepts several values, separated by commas.
         let has = |wanted| value.split(',').any(|value| value == wanted);
         let blocks_entry = match name {
             "iommu" | "amd_iommu" | "intel_iommu" if has("off") => true,
-            "lsm" if Some(at) == last_lsm && !has("bpf") => true,
+            "lsm" if last_lsm.is_some_and(|(last, _)| last == option) && !has("bpf") => true,
             "iommu" if has("pt") => false,
             "iommu.passthrough" if value == "1" => false,
             "lockdown" if value == "confidentiality" => false,
-            _ => return None,
+            _ => continue,
         };
-        Some(ContraryOption {
-            option: (*option).into(),
-            blocks_entry,
-        })
-    });
-    contrary.collect()
+        let same = |c: &&mut ContraryOption| c.option == *option && c.from_tuned == *from_tuned;
+        match found.iter_mut().find(same) {
+            Some(contrary) => contrary.times += 1,
+            None => found.push(ContraryOption {
+                option: (*option).into(),
+                blocks_entry,
+                from_tuned: *from_tuned,
+                times: 1,
+            }),
+        }
+    }
+    found
 }
 
 /// Whether the PCR 7 of a TPM, which receives the state of Secure Boot, is not zero.

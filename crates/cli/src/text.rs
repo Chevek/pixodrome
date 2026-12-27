@@ -509,8 +509,8 @@ fn refused_kernels(kernels: &[String], fedora: FedoraDefault, ways: &[WayOut]) -
                 )
             }
             WayOut::TurnSecureBootOff => "turn Secure Boot off again, to find the computer as it \
-                 was before: answer c at the start of pixodrome-cli apply, which shows the steps. \
-                 Pixodrome then proposes the CachyOS kernel as the default one again"
+                 was before: answer c when pixodrome-cli apply asks about Secure Boot, which it \
+                 does once no restart is expected. It shows the steps. Pixodrome then proposes the CachyOS kernel as the default one again"
                 .into(),
         };
         text.push_str(&format!("\n   - {way};"));
@@ -522,6 +522,54 @@ fn refused_kernels(kernels: &[String], fedora: FedoraDefault, ways: &[WayOut]) -
     text
 }
 
+/// Where a usage leads. The question of `apply` says the same.
+pub fn usage_effect(usage: &Usage) -> String {
+    match usage {
+        Usage::ProtectedGames {
+            entry,
+            fedora_default,
+            ..
+        } => {
+            let mut text = String::from(
+                "play the games that need Easy Anti-Cheat v2, like Fortnite. No key of your own is \
+                 created",
+            );
+            if *fedora_default {
+                text.push_str(
+                    ". This plan also makes the kernel of Fedora the default one again: the \
+                     CachyOS kernel stays installed, but once Secure Boot is on, it no longer \
+                     starts",
+                );
+            }
+            text.push_str(if *entry {
+                ". Once this plan is applied, restore the factory keys in the firmware settings, \
+                 then turn Secure Boot on"
+            } else {
+                ". It takes two passes, because these games refuse the unknown MOK key of this \
+                 computer. This plan has the NVIDIA driver \"Protected Games\", and asks to remove \
+                 the key of akmods. If the unknown key is another one, this driver is not \
+                 downloaded, and the present one stays. After this plan, restart, confirm the \
+                 requests on the MOK screen, then run Pixodrome again: if no unknown key is left, \
+                 it can add the startup entry for these games. Only after that, restore the \
+                 factory keys in the firmware settings, then turn Secure Boot on"
+            });
+            text
+        }
+        Usage::Cachyos { kernel: true, .. } => {
+            "use CachyOS. This plan creates a key of your own, and installs the CachyOS kernel, \
+             signed with it. Do not restore the factory keys: that would leave the Setup Mode"
+        }
+        .into(),
+        Usage::Cachyos { kernel: false, .. } => {
+            "use CachyOS. With your NVIDIA card, this only brings the driver \"Performance\", \
+             signed with a key of your own, without the CachyOS kernel: with this card, it is not \
+             possible once Secure Boot is on. Games that need Easy Anti-Cheat v2 refuse to start \
+             with this driver"
+        }
+        .into(),
+    }
+}
+
 /// What the user can do in Setup Mode. Neither usage is recommended.
 fn usage_to_choose(usages: &[Usage]) -> String {
     let mut text = String::from(
@@ -530,39 +578,8 @@ fn usage_to_choose(usages: &[Usage]) -> String {
          kernel nor another NVIDIA driver. What you can do, as you prefer:",
     );
     for usage in usages {
-        let usage = match usage {
-            Usage::ProtectedGames { add, entry: false } => format!(
-                "play the games that need Easy Anti-Cheat v2, like Fortnite, with {}. It takes two \
-                 passes, because these games refuse the unknown MOK key of this computer. The first \
-                 one brings the NVIDIA driver \"Protected Games\", and asks to remove the key of \
-                 akmods. If the unknown key is another one, this driver is not downloaded, and the \
-                 present one stays. Then restart, confirm the requests on the MOK screen, and run \
-                 Pixodrome again: if no unknown key is left, it can add the startup entry for these \
-                 games. No key of your own is needed: after that, restore the factory keys in the \
-                 firmware settings, then turn Secure Boot on",
-                additions(add)
-            ),
-            Usage::ProtectedGames { add, entry: true } => format!(
-                "play the games that need Easy Anti-Cheat v2, like Fortnite, with {}. No key of \
-                 your own is needed: once this is applied, restore the factory keys in the \
-                 firmware settings, then turn Secure Boot on",
-                additions(add)
-            ),
-            Usage::Cachyos { add, kernel: true } => format!(
-                "use the CachyOS kernel, signed with a key of your own, with {}. Keep the \
-                 firmware as it is until then: restoring the factory keys would leave the Setup \
-                 Mode",
-                additions(add)
-            ),
-            Usage::Cachyos { add, kernel: false } => format!(
-                "use the NVIDIA driver \"Performance\", signed with a key of your own, with {}. \
-                 The CachyOS kernel does not come with it: with an NVIDIA card, it is not \
-                 possible once Secure Boot is on. Games that need Easy Anti-Cheat v2 refuse to \
-                 start with this driver",
-                additions(add)
-            ),
-        };
-        text.push_str(&format!("\n   - {usage};"));
+        let (add, usage) = (additions(usage.add()), usage_effect(usage));
+        text.push_str(&format!("\n   - {usage}. To choose this: {add};"));
     }
     text.push_str("\n   Pixodrome recommends neither");
     text
@@ -686,7 +703,7 @@ pub fn warning(warning: &Warning) -> String {
             ways,
         } => refused_kernels(kernels, *fedora_default, ways),
         Warning::EacEntryBlocked { id, options } => {
-            let options: Vec<_> = options.iter().map(|o| blocking_option(o)).collect();
+            let options: Vec<_> = options.iter().map(|o| blocking_option(o, false)).collect();
             format!(
                 "a startup option prevented the EAC entry the last time that Pixodrome looked. {} \
                  This may have changed since: applying {id} looks again",

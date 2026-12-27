@@ -12,10 +12,21 @@ use crate::{Detection, Modification, State, Usage, Warning};
 
 /// What the games that need Easy Anti-Cheat v2 take on this computer.
 struct ToPlay<'a> {
+    /// What tells, once it is chosen, that this is what the computer is for.
     add: Vec<String>,
+    /// To add too, as Secure Boot would refuse a kernel that is there: the way back to the
+    /// kernel of Fedora by default.
+    fedora_default: Option<&'a Modification>,
     /// What has to remove an unknown MOK key before the EAC entry can come. Nothing if
     /// this entry comes at once.
     first: Option<&'a Modification>,
+}
+
+impl ToPlay<'_> {
+    fn whole_answer(&self) -> Vec<String> {
+        let default = self.fedora_default.map(|m| m.id.clone());
+        self.add.iter().cloned().chain(default).collect()
+    }
 }
 
 impl<'a> Resolution<'a, '_> {
@@ -33,24 +44,54 @@ impl<'a> Resolution<'a, '_> {
     pub(crate) fn usage_to_choose(&self, selection: &Selection<'a>) -> Option<Warning> {
         let key = self.key_to_ask_for()?;
         let to_play = self.to_play_protected_games(selection);
-        let is_chosen = |id: &String| selection.choice_behind(id).is_some();
-        let plays = to_play.as_ref().is_some_and(|ToPlay { add, .. }| {
-            add.iter().all(|id| selection.contains(id)) && add.iter().any(is_chosen)
-        });
-        if plays || selection.contains(&key.id) {
+        if self.plays_protected_games(selection) || selection.contains(&key.id) {
             return None;
         }
-        let to_play = to_play.filter(|ToPlay { add, .. }| {
-            self.with_additions(add).is_some_and(|with| {
-                add.iter().all(|id| with.contains(id)) && !with.contains(&key.id)
+        let to_play = to_play.and_then(|to_play| {
+            let add = to_play.whole_answer();
+            let with = self.with_additions(&add)?;
+            let is_possible = add.iter().all(|id| with.contains(id)) && !with.contains(&key.id);
+            is_possible.then_some(Usage::ProtectedGames {
+                add,
+                entry: to_play.first.is_none(),
+                fedora_default: to_play.fedora_default.is_some(),
             })
-        });
-        let to_play = to_play.map(|ToPlay { add, first }| Usage::ProtectedGames {
-            add,
-            entry: first.is_none(),
         });
         let usages: Vec<_> = to_play.into_iter().chain(self.cachyos_usage(key)).collect();
         (!usages.is_empty()).then_some(Warning::UsageToChoose { usages })
+    }
+
+    /// Whether the choices tell, in Setup Mode, that this computer is for the games that need
+    /// Easy Anti-Cheat v2. What else they lack is not a matter of usage.
+    fn plays_protected_games(&self, selection: &Selection<'a>) -> bool {
+        let is_chosen = |id: &String| selection.choice_behind(id).is_some();
+        let to_play = self.to_play_protected_games(selection);
+        to_play.is_some_and(|ToPlay { add, .. }| {
+            add.iter().all(|id| selection.contains(id)) && add.iter().any(is_chosen)
+        })
+    }
+
+    /// The way back to the kernel of Fedora by default, if these games are what this computer
+    /// is for, but this selection leaves another kernel start, which nothing will sign.
+    pub(crate) fn fedora_default_to_play(
+        &self,
+        selection: &Selection<'a>,
+    ) -> Option<&'a Modification> {
+        let key = self.key_to_ask_for()?;
+        if selection.contains(&key.id) || !self.plays_protected_games(selection) {
+            return None;
+        }
+        self.missing_fedora_default()
+            .filter(|m| !selection.contains(&m.id))
+    }
+
+    /// Nothing if no kernel that is there would be refused, or if this is done.
+    fn missing_fedora_default(&self) -> Option<&'a Modification> {
+        let default = way_back_to_fedora(self.catalogue)?;
+        (!refused_kernels(self.catalogue, self.analysis).is_empty()
+            && self.possible(&default.id).is_some()
+            && self.analysis.state(default) != State::Done)
+            .then_some(default)
     }
 
     /// The EAC entry, if it can only come once the computer has restarted without the
@@ -60,14 +101,14 @@ impl<'a> Resolution<'a, '_> {
         if !setup_mode && !self.are_detected(&[Detection::SecureBoot]) {
             return None;
         }
-        let ToPlay { add, first } = self.to_play_protected_games(selection)?;
-        let after = &first?.id;
+        let to_play = self.to_play_protected_games(selection)?;
+        let after = &to_play.first?.id;
         let expected = self.analysis.expected_restart.as_ref();
         let is_asked = expected.is_some_and(|expected| expected.modifications.contains(after));
         (is_asked || selection.contains(after)).then(|| Warning::EacEntryLater {
             id: EAC_ENTRY.into(),
             after: after.clone(),
-            add,
+            add: to_play.whole_answer(),
             setup_mode,
         })
     }
@@ -98,16 +139,12 @@ impl<'a> Resolution<'a, '_> {
                 .then_some(Some(first))?
         };
         // With the keys of the factory, nothing signs a CachyOS kernel that is there.
-        if !refused_kernels(self.catalogue, self.analysis).is_empty() {
-            let default = way_back_to_fedora(self.catalogue);
-            let default = default.filter(|m| {
-                self.possible(&m.id).is_some()
-                    && self.analysis.state(m) != State::Done
-                    && !self.choices.refused.contains(&m.id)
-            });
-            add.extend(default.map(|m| m.id.clone()));
-        }
-        Some(ToPlay { add, first })
+        let fedora_default = self.missing_fedora_default();
+        Some(ToPlay {
+            add,
+            fedora_default: fedora_default.filter(|m| !self.choices.refused.contains(&m.id)),
+            first,
+        })
     }
 
     /// Whether the EAC entry can come with these once the unknown MOK key is gone. A missing
