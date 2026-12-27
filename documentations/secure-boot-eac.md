@@ -473,6 +473,23 @@ Les scripts sont copiés dans `/etc/kernel/install.d`, et une copie différente 
 
 Vérifié le 27/12/2026 en conteneur, Fedora 44 et 45 (`tests/containers/leftovers.sh`, cas `default_kernel_nvidia`), avec les vrais noyaux Fedora et CachyOS, `grubby`, `akmods` et le pilote de Terra de la série actuelle : pilote « à faire » sans son module puis réparé, compilation à la demande, attente du module, puis changement à l'arrivée de `kmod-nvidia`. Rien n'exécute les services dans un conteneur : `akmods@NOYAU.service` est seulement activé, et sa commande lancée à la main. Non vérifié : un vrai démarrage, une vraie mise à jour hors ligne, une vraie carte NVIDIA. La série 580 et l'échec de compilation sont essayés dans une fausse racine seulement.
 
+### Module NVIDIA absent au démarrage
+
+Les paquets de Terra bloquent nouveau et nova-core, dans `modprobe.d` et sur la ligne de démarrage. Cela empêche seulement leur chargement automatique : `modprobe nouveau`, par son nom, reste possible.
+
+Les quatre pilotes du catalogue installent donc `pixodrome-nouveau.service` (`system/pixodrome-nouveau`), avant leur transaction, pour qu'il serve même si la compilation échoue. À chaque démarrage sans `/sys/module/nvidia`, après `akmods.service` et `akmods@NOYAU.service`, et avant l'écran de connexion :
+
+- sans carte NVIDIA, il ne fait rien ; sans pilote installé, il se retire lui-même. Il ne part donc pas dans la transaction qui retire le pilote, mais au démarrage suivant ;
+- si le module est là, il essaie de le charger ; sinon, ou si cela échoue, il charge nouveau.
+
+Ses scripts sont copiés dans `/etc/pixodrome` : il marche encore si Pixodrome est désinstallé. SELinux n'a pas de règle pour un programme de `/etc` : le service lance donc `/usr/bin/bash` avec le script en argument (règles lues avec `sesearch` sur Fedora 44 et 45, le 27/12/2026 ; pas essayé au démarrage).
+
+Un pilote déjà installé par une version précédente reste « fait », sans ce service, jusqu'à ce que ses commandes soient relancées.
+
+Pendant ce temps, Pixodrome n'applique que la réparation du pilote, avant toute mise à jour du système (`docs/plan-json.md`, « Module NVIDIA manquant »). Pour choisir l'ancien noyau : `sudo grub2-editenv - set menu_show_once=1` montre une fois, pendant 60 secondes, le menu que Fedora cache (lu dans `/etc/grub.d/12_menu_auto_hide`, Fedora 45).
+
+Essayé dans une fausse racine (`tests/nouveau.sh`) et sur l'ordinateur simulé (`crates/cli/tests/driver_module.rs`). Vérifié le 27/12/2026 en conteneur, Fedora 44 et 45 (`tests/containers/leftovers.sh`, cas `default_kernel_nvidia`), avec le pilote de Terra de la série actuelle : le service est activé et `systemd-analyze verify` l'accepte, nouveau est bloqué mais `modprobe -n nouveau` le chargerait, et le noyau qui a le module est nommé. nouveau est dans `kernel-modules`, pas dans `kernel-core`. Le pilote signé et la série 580 n'ont pas été essayés avec ce service. **Non vérifié : l'affichage réel**, le chargement de nouveau et l'ordre des services pendant un vrai démarrage, faute de vraie carte NVIDIA.
+
 ### Le pilote « Performance » et le noyau par défaut
 
 Les commandes de « Performance » compilent le pilote pour le noyau en cours. Si ses en-têtes manquent, `system/pixodrome-driver-kernel` le compile pour le plus récent qui a les siens, et met ce noyau par défaut, seulement si le module est là : `akmods` rend 0 même après un échec. Jusqu'au 25/12/2026, ce choix ignorait l'origine du noyau. Constaté ce jour-là dans des conteneurs Fedora 44 et 45 : avec Secure Boot actif, le retour au noyau Fedora fait et les seuls en-têtes de CachyOS présents, `grubby` remettait par défaut le noyau CachyOS 7.4.0-3, que Secure Boot refuse. `akmods` se contente en effet des en-têtes de CachyOS.

@@ -77,7 +77,7 @@ Noyau installé que Secure Boot, s'il est actif, ne laisse pas démarrer, parce 
 _Avoid_: noyau bloqué, noyau non signé, noyau incompatible
 
 **Noyau de secours**:
-Noyau Fedora gardé pour démarrer si le noyau habituel ne convient plus. Avec une carte NVIDIA, il n'a pas toujours le module du pilote : l'affichage passe alors par nouveau.
+Noyau Fedora gardé pour démarrer si le noyau habituel ne convient plus. Avec une carte NVIDIA, il n'a pas toujours le module du pilote : l'affichage passe alors par nouveau, et Pixodrome n'applique que la réparation du pilote.
 _Avoid_: noyau de récupération, entrée « rescue »
 
 **Entrée EAC**:

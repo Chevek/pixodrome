@@ -22,6 +22,7 @@ fake() {
     mv -f "$root/new" "$root/bin/$1"
 }
 fake kmodgenca 'exit 1'
+fake pixodrome-nouveau 'exit 0'
 fake pixodrome-nvidia-signed 'exit 0'
 fake rpm 'exit 1'
 # It swallows the input, if the commands have not read it yet.

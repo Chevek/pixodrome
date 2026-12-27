@@ -5,6 +5,7 @@ mod apply;
 mod bash;
 mod change;
 mod commands;
+mod driver_module;
 mod eac;
 mod firmware;
 mod firmware_updates;
@@ -381,7 +382,9 @@ fn show_and_apply(
         error_styles: Styles::new(session.errors_in_terminal, machine),
         before_secure_boot: false,
     };
-    if !confirmed && let Some(turn) = change::ask(&situation, session.input, output)? {
+    // Secure Boot can wait until the driver works.
+    let asks = !confirmed && !driver_module::is_missing(&plan);
+    if asks && let Some(turn) = change::ask(&situation, session.input, output)? {
         let inputs = change::Inputs {
             catalogue: &catalogue,
             analysis: &analysis,

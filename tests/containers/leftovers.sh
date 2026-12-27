@@ -916,7 +916,8 @@ case_default_kernel_nvidia() {
     show_firmware 0
     prepare_default_kernel
     # Without these headers, akmods would bring those of CachyOS, with their kernel.
-    install_kernel "kernel-core-$first kernel-devel-matched-$first"
+    # nouveau is in kernel-modules, which every installation of Fedora has.
+    install_kernel "kernel-core-$first kernel-modules-$first kernel-devel-matched-$first"
     show_running_kernel "$first.x86_64"
     choices=(--add "$driver")
     apply_needs "$driver"
@@ -929,6 +930,8 @@ case_default_kernel_nvidia() {
     as_pixodrome $driver "$commands" || fail "the commands of $driver do not repair it"
     ok "the commands of $driver build it again"
     expect_plan "state $driver" "done"
+    expect "names the kernel that has the module" "[[ \$(/usr/libexec/pixodrome/pixodrome-driver-module kernels) == $first.x86_64 ]]"
+    expect_nouveau
 
     choices=()
     install_kernel "$kernel-$old $kernel-core-$old $kernel-devel-matched-$old"
@@ -946,6 +949,15 @@ case_default_kernel_nvidia() {
     install_kernel "kernel-core-$last kernel-devel-matched-$last"
     expect_waiting "$last" "$first"
     expect_built "$last"
+}
+# Without the module, nouveau loads all the same: the packages only keep it from loading by
+# itself. No service runs here, and no module is really loaded.
+expect_nouveau() {
+    expect "the service of nouveau starts with the computer" \
+        "systemctl is-enabled pixodrome-nouveau.service; systemd-analyze verify pixodrome-nouveau.service"
+    expect "nouveau is kept from loading by itself, but not when asked by name" \
+        "modprobe --showconfig | grep -qx 'blacklist nouveau'
+        modprobe -S '$first.x86_64' -n -v nouveau | grep -q '/nouveau.ko'"
 }
 expect_module() { expect "$1 has the module of the driver" "/usr/libexec/pixodrome/pixodrome-driver-module check '$1.x86_64'"; }
 # Nothing runs the services here: this is the moment before akmods, or an update at startup.
@@ -1281,7 +1293,7 @@ install_pixodrome() {
     local file
     podman exec "$container" mkdir -p /usr/libexec/pixodrome /usr/share/pixodrome /root/enrolled
     podman cp "$here/system/keys" "$container:/usr/share/pixodrome/keys"
-    for file in pixodrome-{nvidia-signed,mok,personal-key,driver-kernel,driver-module,default-kernel} 96-pixodrome-sign.install 97-pixodrome-eac.install \
+    for file in pixodrome-{nvidia-signed,mok,personal-key,driver-kernel,driver-module,default-kernel,nouveau} 96-pixodrome-sign.install 97-pixodrome-eac.install \
         98-pixodrome-fedora-default.install; do
         podman cp "$here/system/$file" "$container:/usr/libexec/pixodrome/"
     done
