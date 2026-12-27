@@ -27,7 +27,7 @@ const V2_FLAGS: &str = "fpu vme de pse tsc msr pae mce cx8 apic sep mtrr pge mca
     clflush mmx fxsr sse sse2 ht syscall nx rdtscp lm constant_tsc pni pclmulqdq ssse3 cx16 \
     sse4_1 sse4_2 popcnt aes xsave avx f16c rdrand lahf_lm fsgsbase smep erms xsaveopt";
 
-/// Ryzen 9 9950X, read on Fedora 45 and shortened: v4.
+/// AMD processor, read on Fedora 45 and shortened: v4.
 const V4_FLAGS: &str = "fpu vme de pse tsc msr pae mce cx8 apic sep mtrr pge mca cmov pat pse36 \
     clflush mmx fxsr sse sse2 ht syscall nx rdtscp lm constant_tsc pni pclmulqdq monitor ssse3 \
     fma cx16 sse4_1 sse4_2 movbe popcnt aes xsave avx f16c rdrand lahf_lm abm sse4a fsgsbase bmi1 \
@@ -184,7 +184,7 @@ fn finds_whether_secure_boot_is_on() {
     let set_up = ("SetupMode", GLOBAL, 6, &[0][..]);
     for (variables, expected) in [
         (vec![on, set_up], Answer::Yes),
-        // Read on a Ryzen 9 9950X whose keys were erased.
+        // Read on a PC whose keys were erased.
         (
             vec![
                 ("SecureBoot", GLOBAL, 6, &[0]),

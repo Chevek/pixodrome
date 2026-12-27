@@ -2,7 +2,7 @@
 
 État au 27/12/2026. Rien n'a été modifié ni essayé en jeu : ce fichier prépare l'essai. Chaque point porte son niveau de preuve :
 
-**[code]** : lu dans le noyau 7.3, le correctif de Fedora 45 ou `/boot/config-7.3.9-300.fc45.x86_64`. **[constaté]** : lu sans root sur la machine d'essai. **[rapporté]** : écrit par un tiers, non reproduit ici. **[supposé]** : déduction, à vérifier.
+**[code]** : lu dans le noyau 7.3, le correctif de Fedora 45 ou `/boot/config-7.3.9-300.fc45.x86_64`. **[constaté]** : lu sans root sur un PC AMD. **[rapporté]** : écrit par un tiers, non reproduit ici. **[supposé]** : déduction, à vérifier.
 
 ## Sources et limites
 
@@ -28,16 +28,15 @@
 
 Annonce du 14/10/2026, bêta de Fortnite ouverte le 02/12/2026 [rapporté].
 
-| Exigence | Machine d'essai aujourd'hui [constaté] |
-|---|---|
-| Secure Boot, avec une clé reconnue | **Non** : inactif, firmware en **Setup Mode** (PK, KEK et db absentes) |
-| Noyau et modules signés par une clé reconnue | Oui : les 118 modules chargés sont signés par Fedora |
-| TPM 2.0 | Oui |
-| Démarrage mesuré | Oui : PCR 4, 7, 8 et 9 non nuls, journal présent |
-| IOMMU active, sans passthrough (hors consoles portables) | Oui à l'exécution, arguments absents |
-| Lockdown *integrity*, « explicitly enabled at boot time » | **Non** : `none` |
-| Kexec désactivé, « explicitly disabled at boot time » | **Non** : `kexec_load_disabled` vaut 0 |
-| LSM BPF actif | Oui |
+- Secure Boot actif, avec une clé reconnue.
+- Noyau et modules signés par une clé reconnue.
+- TPM 2.0 et démarrage mesuré.
+- IOMMU active, sans passthrough, hors consoles portables.
+- Lockdown *integrity*, « explicitly enabled at boot time ».
+- Kexec désactivé, « explicitly disabled at boot time ».
+- LSM BPF actif.
+
+Précisions :
 
 - **Clés reconnues** : Canonical, Fedora, Universal Blue, Debian, openSUSE, SUSE Linux Enterprise, Rocky Linux, AlmaLinux et Microsoft UEFI CA [rapporté, Starry Hope et Bazzite concordent].
 - **Arguments du guide d'Epic pour Fedora** : `lockdown=integrity iommu.passthrough=0 intel_iommu=on sysctl.kernel.kexec_load_disabled=1`, sans cas particulier pour AMD [rapporté].
@@ -56,7 +55,7 @@ Annonce du 14/10/2026, bêta de Fortnite ouverte le 02/12/2026 [rapporté].
 - **`amd_iommu=on` n'est pas une valeur valide.** Elle manque dans la documentation, et le pilote répond « Unknown option - 'on' ». Elle est sans effet. Valeurs utiles : `off`, `force_enable`, `pgtbl_v1`, etc.
 - `CONFIG_IOMMU_DEFAULT_DMA_LAZY=y`, sans `DEFAULT_PASSTHROUGH` : le mode traduit est déjà le défaut. `iommu.passthrough=0` ne change donc que la mention « (set via kernel command line) » du journal.
 - **`iommu=pt` équivaut à `iommu.passthrough=1`** : le DMA contourne la traduction, ce qu'Epic interdit.
-- Les deux groupes `identity` sont la RX 7900 et le GPU intégré [constaté]. Le pilote AMD choisit lui-même `identity` pour un appareil compatible PASID sans chiffrement de la mémoire. **`iommu.passthrough=0` ne le changera pas** : ce n'est pas un défaut de configuration.
+- Des groupes `identity` peuvent rester pour des GPU AMD [constaté]. Le pilote AMD choisit lui-même `identity` pour un appareil compatible PASID sans chiffrement de la mémoire. **`iommu.passthrough=0` ne le changera pas** : ce n'est pas un défaut de configuration.
 
 ### Ce que fait EAC [rapporté]
 
@@ -70,7 +69,7 @@ Annonce du 14/10/2026, bêta de Fortnite ouverte le 02/12/2026 [rapporté].
 | **Contraire** : [Lemmy](https://lemmy.zip/post/76652632), Mint, « intel » remplacé par « amd » et le jeu marche | Un utilisateur, qui réparait aussi son BIOS |
 | **Contraire** : deandark n'indique pas `intel_iommu=on` sur AMD | Script destiné à NVIDIA, sans résultat AMD |
 
-Aucune source ne montre le code d'EAC. Les témoignages contraires peuvent venir d'une autre version. Le protocole tranche ce point sur notre machine (essai 3).
+Aucune source ne montre le code d'EAC. Les témoignages contraires peuvent venir d'une autre version. Le protocole tranche ce point (essai 3).
 
 ## Les autres arguments
 
@@ -113,7 +112,7 @@ Notre approche est la plus simple pour AMD : ni clé à enrôler, ni dépôt tie
 ### AMD ou Intel, sans NVIDIA
 
 - Noyau Fedora, aucune clé à enrôler. Le parcours est : entrée EAC, puis Secure Boot dans le firmware avec les **clés d'usine**, puis contrôle.
-- **En Setup Mode**, le plan retient aujourd'hui la clé personnelle et le noyau CachyOS d'office [constaté avec `pixodrome-cli plan` sur cette machine]. Pour qui veut seulement jouer, restaurer les clés d'usine suffit et évite tout enrôlement : proposer ce choix avant le plan.
+- **En Setup Mode**, le plan retient aujourd'hui la clé personnelle et le noyau CachyOS d'office [constaté]. Pour qui veut seulement jouer, restaurer les clés d'usine suffit et évite tout enrôlement : proposer ce choix avant le plan.
 - La clé personnelle dans db ne devrait pas gêner, puisqu'elle ne sert pas à démarrer Fedora ; CachyOS procède ainsi. **Non essayé** sur Fedora.
 
 ### NVIDIA
@@ -125,20 +124,20 @@ Notre approche est la plus simple pour AMD : ni clé à enrôler, ni dépôt tie
 
 ## Protocole d'essai sur la machine AMD
 
-Ryzen 9 9950X, RX 7900, ASRock X670E Taichi (BIOS 4.43 du 24/06/2026), Fedora 45 GNOME, noyau 7.3.9-300.fc45. **À faire par le mainteneur : rien n'est lancé par un agent.** Changer une seule chose à la fois.
+PC 100 % AMD, sous Fedora 45 GNOME, avec le noyau de Fedora. **À faire par le mainteneur : rien n'est lancé par un agent.** Changer une seule chose à la fois. Le détail du PC et ses relevés ne sont jamais publiés.
 
 ### Ce qu'il faut savoir avant
 
-- **LUKS et PCR 7.** Activer Secure Boot change la PCR 7. L'entrée EAC change aussi les mesures de GRUB (PCR 8 et 9). La phrase de passe LUKS n'en dépend pas. Un déverrouillage lié au TPM échouerait et redemanderait la phrase. Aucun `tpm2-device` sur la ligne de commande [constaté], mais `/etc/crypttab` n'est pas lisible sans root : vérifier. **Ne pas vider le TPM** (« Clear TPM ») : cela détruit ses clés.
-- **Windows.** Une entrée « Windows Boot Manager » existe sur la même partition EFI que Fedora, et le disque Windows apparaît en `ntfs`, donc sans doute sans BitLocker [constaté]. Vérifier dans Windows. Si BitLocker est actif : sauvegarder la clé et le suspendre.
-- **Autres systèmes.** L'autre disque a des entrées Ubuntu, Debian, openSUSE et Arch. Arch lance GRUB directement : il ne démarrera sans doute plus avec Secure Boot. Un ancien shim peut aussi être refusé [supposé].
-- **Clés d'usine.** Elles contiennent les CA UEFI Microsoft 2011 et 2023 et la CA Option ROM 2023 [constaté]. Le shim de Fedora 16.1-7 et la carte graphique devraient donc être acceptés.
-- **Outils matériels.** CoreCtrl, LACT et CoolerControl sont installés. Lockdown bloque l'accès direct à la mémoire et aux MSR : noter ce qui cesse de marcher. L'hibernation est bloquée aussi.
+- **Disque chiffré et PCR 7.** Activer Secure Boot change la PCR 7. L'entrée EAC change aussi les mesures de GRUB (PCR 8 et 9). Une phrase de passe LUKS n'en dépend pas, mais un déverrouillage lié au TPM échouerait et redemanderait la phrase : le vérifier dans `/etc/crypttab`, en root. **Ne pas vider le TPM** (« Clear TPM ») : cela détruit ses clés.
+- **Windows.** Si BitLocker est actif : sauvegarder la clé et le suspendre.
+- **Autres systèmes.** Un système qui lance GRUB directement, ou un ancien shim, peut être refusé avec Secure Boot [supposé].
+- **Clés d'usine.** Vérifier qu'elles contiennent les CA UEFI Microsoft et la CA Option ROM, pour que le shim de Fedora et la carte graphique soient acceptés.
+- **Outils matériels.** Lockdown bloque l'accès direct à la mémoire et aux MSR : noter ce qui cesse de marcher. L'hibernation est bloquée aussi.
 
 ### 0. Sauvegardes (root)
 
 1. Sauvegarde des données sur un autre disque, vérifiée, et clé USB Fedora 45 prête.
-2. Phrase de passe LUKS tapée une fois avec succès. `cryptsetup luksDump` : noter la présence ou non d'un jeton `systemd-tpm2`. `cryptsetup luksHeaderBackup` vers un support **externe et chiffré**.
+2. Si le disque est chiffré avec LUKS : phrase de passe tapée une fois avec succès. `cryptsetup luksDump` : noter la présence ou non d'un jeton `systemd-tpm2`. `cryptsetup luksHeaderBackup` vers un support **externe et chiffré**.
 3. Copies de `/boot/loader/entries`, de `/boot/efi` et de `/etc/default/grub` hors de la machine. Sortie d'`efibootmgr`, photos du BIOS. Garder un ancien noyau Fedora.
 
 ### 1. Relevé « avant », sans root
@@ -149,7 +148,7 @@ Enregistrer les sorties, et refaire **exactement** le même relevé après chaqu
 - `mokutil --sb-state`, `mokutil --list-enrolled`, `fwupdmgr security`, `/sys/class/tpm/tpm0/tpm_version_major` et `pcr-sha256/{0,4,7,8,9,14}` ;
 - `/sys/class/iommu`, `/sys/kernel/iommu_groups/*/type`, `journalctl -k -b`, filtré sur `iommu`, `AMD-Vi`, `secureboot`, `lockdown`, `Loading of`.
 
-Valeurs de départ : `ivhd0`, 39 groupes `DMA-FQ` et 2 `identity`, `tainted` = 4 (processeur hors spécification, cause à chercher), seule la clé MOK « Fedora Secure Boot CA ».
+Garder ces relevés hors du dépôt.
 
 ### 2. L'entrée EAC, Secure Boot encore inactif
 
@@ -159,13 +158,13 @@ Valeurs de départ : `ivhd0`, 39 groupes `DMA-FQ` et 2 `identity`, `tainted` = 4
 
 ### 3. Activer Secure Boot
 
-Chemin **à confirmer à l'écran** : les FAQ ASRock [531](https://www.asrock.com/support/faq.asp?id=531) et [551](https://www.asrock.com/Support/faq.us.asp?id=551) n'ont été lues que par un résumé de recherche.
+Chemin **à confirmer à l'écran**, avec la notice de la carte mère.
 
-1. `F2` ou `Suppr`. Vérifier : TPM du processeur (fTPM) actif, CSM inactif, IOMMU **Enabled** plutôt qu'Auto. SVM n'est pas exigé par Epic.
-2. Security, Secure Boot : mode Custom, « Install default Secure Boot keys », confirmer. Répondre **No** si le BIOS propose de quitter sans enregistrer. Puis Secure Boot sur Enabled, et enregistrer.
-3. Démarrer l'entrée Fedora **normale**, taper la phrase LUKS. Attendu : `SecureBoot enabled`, plus de Setup Mode, `[integrity]` sans argument, PCR 7 changée.
-4. Démarrer l'entrée EAC, refaire le relevé. Puis tester Windows.
-5. **Écran noir** : brancher l'écran à la carte mère (GPU intégré), puis désactiver Secure Boot. En dernier recours, vider le CMOS, ce qui remet aussi les autres réglages du BIOS.
+1. Ouvrir le BIOS. Vérifier : TPM du processeur (fTPM) actif, CSM inactif, IOMMU **Enabled** plutôt qu'Auto. SVM n'est pas exigé par Epic.
+2. Installer les clés d'usine de Secure Boot, sans quitter avant d'enregistrer. Puis Secure Boot sur Enabled, et enregistrer.
+3. Démarrer l'entrée Fedora **normale**, déverrouiller le disque s'il est chiffré. Attendu : `SecureBoot enabled`, plus de Setup Mode, `[integrity]` sans argument, PCR 7 changée.
+4. Démarrer l'entrée EAC, refaire le relevé. Puis tester les autres systèmes installés.
+5. **Écran noir** : brancher l'écran à la carte mère si le processeur a un GPU intégré, puis désactiver Secure Boot. En dernier recours, vider le CMOS, ce qui remet aussi les autres réglages du BIOS.
 
 ### 4. Le jeu
 
@@ -183,7 +182,7 @@ Noter date, versions du jeu, du lanceur et du noyau, et message exact. Journal d
 
 ### 5. Retour arrière
 
-1. Désactiver Secure Boot dans le BIOS suffit pour revenir au fonctionnement actuel. Les clés d'usine peuvent rester.
+1. Désactiver Secure Boot dans le BIOS suffit pour revenir au fonctionnement d'avant. Les clés d'usine peuvent rester.
 2. Retirer `/etc/kernel/install.d/97-pixodrome-eac.install`, l'entrée `…-pixodrome-eac.conf` et son témoin `/var/lib/pixodrome/eac-boot-entry`. Ne pas utiliser `grubby --remove-kernel`.
 3. Désinstaller le jeu et le service d'EAC, puis refaire le relevé et le comparer à celui de l'étape 1.
 
@@ -192,11 +191,11 @@ Noter date, versions du jeu, du lanceur et du noyau, et message exact. Journal d
 - Il ne dit pas que les arguments sont contrôlés **littéralement**, ni pourquoi `intel_iommu=on` reste sur AMD.
 - « Une clé reconnue » : ajouter que la chaîne de démarrage compte aussi (rEFInd, ticket 6510).
 - `module.sig_enforce=1`, dans notre crochet, n'y est pas expliqué : il vient de la liste de CachyOS, pas du guide d'Epic.
-- Les images du 24/12 (7.3.10) sont dépassées : 7.3.11-300 depuis le 25/12/2026. ASRock n'a pas de chemin de firmware : à écrire d'après l'essai.
+- Les images du 24/12 (7.3.10) sont dépassées : 7.3.11-300 depuis le 25/12/2026.
 
 ## Ce qui reste incertain
 
 - Le texte actuel d'Epic, à relire dans un navigateur, et toute évolution depuis le 02/12/2026.
 - `intel_iommu=on` sur AMD : très probable, mais pas prouvé ici avant l'essai 3.
-- L'effet sur EAC des deux GPU en `identity`, de `tainted` = 4 et d'une clé personnelle dans db. L'erreur « Machine Owner Key » vue sur un Fedora AMD sans clé ajoutée (Lemmy) : cause inconnue. À surveiller ici.
+- L'effet sur EAC de GPU en `identity`, d'un noyau `tainted` et d'une clé personnelle dans db. L'erreur « Machine Owner Key » vue sur un Fedora AMD sans clé ajoutée (Lemmy) : cause inconnue. À surveiller ici.
 - Aucune partie entière sur Fedora Workstation, 100 % AMD, noyau Fedora, n'a été trouvée : l'essai serait une première pour nous.
