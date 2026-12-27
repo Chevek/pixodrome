@@ -189,7 +189,8 @@ restart_twice() {
 try() {
     local bytes
     prepare "dnf install -y --setopt=install_weak_deps=False systemd systemd-pam dbus-daemon polkit util-linux procps-ng \
-            python3 rpm-build createrepo_c libdnf5-plugin-actions flatpak ostree fwupd fwupd-tests
+            python3 rpm-build createrepo_c libdnf5-plugin-actions flatpak ostree fwupd fwupd-tests \
+            dnf5daemon-server dnf5daemon-client
         ln -s /dev/null /etc/systemd/system/polkit.service
         useradd --groups systemd-journal alice
         mkdir -p /usr/libexec/pixodrome /usr/share/pixodrome /srv/repo /srv/repos /etc/dnf/libdnf5.conf.d
@@ -238,6 +239,15 @@ END
     shown "may not be up to date: third."
     expect "neither unknown updates nor --yes start the helper" "[[ -z \$(ls /var/log/pixodrome) && ! -e /change ]]"
     prepare "rm /srv/repos/third.repo"
+
+    # Without lists of her own, alice would get those of root, from before the update.
+    prepare "mkdir /root/away; mv /srv/repo/*/app-2-*.rpm /root/away/; createrepo_c --quiet /srv/repo
+        dnf makecache --refresh; sleep 1; mv /root/away/* /srv/repo/\$(uname -m)/; createrepo_c --quiet /srv/repo
+        rm -rf /home/alice/.cache/libdnf5"
+    apply 10 "" --yes
+    shown "system updates are waiting, and must be installed first."
+    ok "the first search of a user does not trust the old lists of root"
+    prepare "rm -rf /var/cache/libdnf5"
 
     # The new kernel would take more than what is left on /boot, a small disk of its own.
     prepare 'kernel="Provides: installonlypkg(kernel)"
@@ -316,13 +326,50 @@ END
         prepare "rm /srv/repo/*/new-kernel-*.rpm; createrepo_c --quiet /srv/repo"
     fi
 
-    # Discover was first. DNF would remove its link with what it prepared itself.
-    prepare "mkdir -p /var/lib/PackageKit; ln -s /var/lib/PackageKit/prepared-update /system-update"
-    apply 7 $'y\ny'
-    shown "The updates failed: the next restart would not install them."
-    expect "the update of Discover stays, and ours does not" '
-        [[ $(readlink /system-update) == /var/lib/PackageKit/prepared-update && -z $(ls $offline) ]]
-        rm /system-update; [[ ! -e /var/tmp/restarts ]]'
+    # Discover was first: seen before anything, even the search.
+    link=/var/lib/PackageKit/prepared-update
+    prepare "mkdir -p /var/lib/PackageKit; ln -s $link /system-update; ls /var/log/pixodrome > /root/logs"
+    apply 7 $'n\ny\ny'
+    shown "an update is already scheduled for the next restart, by Discover"
+    shown "Restart now to install it?"
+    not_shown "Looking for system updates"
+    apply 10 "" --yes
+    apply 7 $'y\nn'
+    shown "Restarting."
+    expect "the update of Discover stays, and nothing else is prepared" "
+        [[ \$(readlink /system-update) == $link && -z \$(ls \$offline) ]]
+        ls /var/log/pixodrome | diff /root/logs -; rm /system-update /var/tmp/restarts"
+
+    # It comes during the question. DNF would remove its link with what it prepared itself.
+    expect "an update of Discover that comes later is not taken for ours, and stays" "
+        mkfifo /root/late
+        runuser -u alice -- env HOME=/home/alice XDG_CURRENT_DESKTOP=GNOME pixodrome-cli apply \\
+            > /root/output 2>&1 < /root/late &
+        exec 3> /root/late
+        echo y >&3; prepared /root/output 'Remove these packages, and restart now'
+        ln -s $link /system-update
+        echo y >&3; exec 3>&-; helper_ended; sleep 1; cat /root/output; rm /root/late
+        grep -F 'The updates failed: the next restart would not install them.' /root/output
+        [[ \$(readlink /system-update) == $link && -z \$(ls \$offline) && ! -e /var/tmp/restarts ]]
+        rm /system-update"
+
+    # Another version of Fedora is kept where the updates are.
+    prepare "dnf system-upgrade download --releasever=$((version + 1)) -y
+        DNF_SYSTEM_UPGRADE_NO_REBOOT=1 dnf offline reboot -y; cat \$offline/*.toml"
+    apply 7 n
+    shown "the change to another version of Fedora is already scheduled for the next restart"
+    expect "an armed change of version of Fedora stays" '
+        [[ $(readlink /system-update) == "$offline" && $(state) == "status = \"ready\"" ]]
+        grep -F "system-upgrade" $offline/*.toml; dnf offline clean; nothing_waits'
+
+    # The service that GNOME Software uses. It arms at once.
+    expect "GNOME Software prepares its updates" '
+        dnf5daemon-client --assumeyes upgrade --offline app; ls -l /; cat $offline/*.toml
+        [[ $(readlink /system-update) == "$offline" ]]; refute grep -F "dnf upgrade --offline" $offline/*.toml'
+    apply 7 $'y\nn'
+    not_shown "already scheduled"
+    shown "Remove these packages, and restart now"
+    expect "ours takes its place, and a refusal leaves nothing" "nothing_waits"
 
     # A change that DNF did not make itself: only the start can tell, and refuses the update.
     apply 7 $'y\ny\nn'

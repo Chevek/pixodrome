@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use super::answers::Answers;
 use super::helper::{Update, commands, failure};
+use super::scheduled::scheduled;
 use super::{PREPARE, STEP, UpdateOutcome, UpdatePhase};
 use crate::apply::run_script;
 use crate::control::{LIMIT, Problem};
@@ -80,6 +81,8 @@ impl Update<'_, '_> {
         if !needed.is_ok_and(|output| output.code == Some(0)) {
             return Ok(PREPARE);
         }
+        // DNF is about to install the headers of a kernel.
+        self.be_the_only_one()?;
         self.has_module_files = true;
         self.start(UpdatePhase::PreparingModule, GET);
         let channel = self.channel;
@@ -186,7 +189,15 @@ impl Update<'_, '_> {
 
     /// Returns whether nothing is left.
     pub(super) fn clean_modules(&self) -> bool {
-        !self.has_module_files || self.run_silently(CLEAN_MODULE)
+        if !self.has_module_files {
+            return true;
+        }
+        // Removing the headers would cancel the update of another tool that came meanwhile.
+        if scheduled(self.machine).is_some() {
+            let _ = self.run_silently(COPIED);
+            return false;
+        }
+        self.run_silently(CLEAN_MODULE)
     }
 
     /// Its output is only for the log and for who follows it.

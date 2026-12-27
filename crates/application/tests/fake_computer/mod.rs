@@ -11,7 +11,7 @@ mod offline;
 pub mod restarts;
 
 #[allow(unused_imports)]
-pub use offline::Start;
+pub use offline::{Other, Start};
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs;
@@ -31,6 +31,7 @@ use pixodrome_application::transaction::{
 use pixodrome_application::update::flatpaks::{HAS_SYSTEM, HAS_USER};
 use pixodrome_application::update::last::{ARMED_UPDATE, STATE};
 use pixodrome_application::update::module::NEEDED;
+use pixodrome_application::update::scheduled::SCHEDULED;
 use pixodrome_application::{
     CHANGED_SINCE_START, CHECK_UPDATES, Commands, Executor, FIRMWARE_UPDATES, HISTORY, Hold,
     InSession, LogFile, Output, PROOF, Secret, SessionExecutor, Stop, User, helper,
@@ -340,6 +341,7 @@ impl FakeComputer {
                 .file(BOOT_ID, "the-first-start\n")
                 .printing_command(HISTORY, "[]")
                 .command(CHECK_UPDATES, 0, "")
+                .printing_command(SCHEDULED, "")
                 .command(CHANGED_SINCE_START, 1, "")
                 .unreadable(ARMED_UPDATE, io::ErrorKind::NotFound)
                 .unreadable(STATE, io::ErrorKind::NotFound)

@@ -11,9 +11,12 @@ use pixodrome_engine::Machine;
 /// `check-upgrade` alone announces without end a package that needs something held back:
 /// only `upgrade` tells it. The first one accepts with -y the keys of the repositories that
 /// sign their lists. DNF only names a repository that it skips in its log.
+///
+/// A user without lists of their own would first get those of root, whatever their age and
+/// despite `--refresh`: updates published since would be missed, hence no `system_cachedir`.
 pub const CHECK_UPDATES: &str = r#"
 logs="$(mktemp -d)" && trap 'rm -rf "$logs"' EXIT || exit 1
-options=(--setopt=logdir="$logs" --setopt='*.skip_if_unavailable=1')
+options=(--setopt=logdir="$logs" --setopt='*.skip_if_unavailable=1' --setopt=system_cachedir=/nonexistent)
 code=0
 dnf -q -y check-upgrade --refresh "${options[@]}" > /dev/null || code=$?
 unreachable="$(sed -n 's/.* Error loading repo "\([^"]*\)".*/\1/p' "$logs/dnf5.log")" || exit 1

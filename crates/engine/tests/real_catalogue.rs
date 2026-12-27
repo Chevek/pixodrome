@@ -2972,6 +2972,7 @@ fn no_command_escapes_the_control_of_the_transactions() {
         include_str!("../../../system/pixodrome-nvidia-signed"),
         include_str!("../../../system/pixodrome-mok"),
         include_str!("../../../system/96-pixodrome-sign.install"),
+        include_str!("../../../system/96-pixodrome-nvidia-titles.install"),
         include_str!("../../../system/97-pixodrome-eac.install"),
         include_str!("../../../system/pixodrome-personal-key"),
         include_str!("../../../system/pixodrome-driver-key"),

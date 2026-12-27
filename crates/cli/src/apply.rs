@@ -965,6 +965,11 @@ pub fn refusal(reason: &RefusalReason) -> String {
         RefusalReason::LockUnavailable => {
             "it cannot make sure that no other application is in progress".into()
         }
+        RefusalReason::OtherUpdateScheduled => {
+            "another tool has already scheduled an update for the next restart. Restart this \
+             computer, then run this command again"
+                .into()
+        }
         RefusalReason::EmptyList => "it is empty".into(),
         RefusalReason::TransactionsNotControlled => {
             "the control that blocks unexpected removals does not work. Check that the package \

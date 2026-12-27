@@ -6,6 +6,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use pixodrome_application::update::last::{LOG, STATE};
 use pixodrome_application::update::module::PREPARE_WITH_MODULE;
+use pixodrome_application::update::scheduled::SCHEDULED;
 use pixodrome_application::update::{ARM, CLEAN, IS_ARMED, PREPARE, PREPARED};
 use pixodrome_application::{CHANGED_SINCE_START, CHECK_UPDATES, Commands, HISTORY, Output};
 use serde_json::{Value, json};
@@ -21,7 +22,7 @@ pub struct Offline {
     is_armed: bool,
     is_installed: bool,
     /// Another tool has its own update for the next start.
-    other_is_armed: bool,
+    other: Option<Other>,
     cannot_clean: bool,
     /// Another end than a success, for the next start only.
     next_start: Option<Start>,
@@ -44,7 +45,20 @@ pub enum Start {
     RunsNothing,
 }
 
+/// Whose update the next start installs, if it is not that of Pixodrome.
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[allow(dead_code)]
+pub enum Other {
+    /// With PackageKit.
+    Discover,
+    /// `dnf system-upgrade`, which keeps it where DNF keeps the updates.
+    FedoraUpgrade,
+    /// A tool that Pixodrome does not know.
+    Unknown,
+}
+
 enum Meanwhile {
+    Arms(Other),
     Prepares(Execution),
     Installs(Execution),
 }
@@ -70,10 +84,55 @@ impl FakeComputer {
         self.checking_updates(100)
     }
 
-    /// Discover has its own update for the next start.
-    pub fn with_an_update_of_discover(self) -> Self {
-        self.offline.lock().unwrap().other_is_armed = true;
+    /// Another tool has its own update for the next start.
+    pub fn with_an_update_of(self, other: Other) -> Self {
+        let mut offline = self.offline.lock().unwrap();
+        self.arm_other(&mut offline, other);
+        drop(offline);
         self
+    }
+
+    /// The same, while the user thinks about the first question.
+    pub fn with_an_update_meanwhile_of(self, other: Other) -> Self {
+        self.offline.lock().unwrap().meanwhile = Some(Meanwhile::Arms(other));
+        self
+    }
+
+    /// GNOME Software has prepared its updates with DNF, for the next start.
+    pub fn with_an_update_of_software(self) -> Self {
+        let mut offline = self.offline.lock().unwrap();
+        (offline.is_prepared, offline.is_armed) = (true, true);
+        self.write_state(Some("ready"));
+        self.write_link(&offline);
+        drop(offline);
+        self
+    }
+
+    fn arm_other(&self, offline: &mut Offline, other: Other) {
+        offline.other = Some(other);
+        if other == Other::FedoraUpgrade {
+            // As dnf 5.4.10.0 wrote it in a container, on 27/12/2026.
+            let state = "[offline-transaction-state]\nverb = \"system-upgrade download\"\n\
+                         system_releasever = \"44\"\ntarget_releasever = \"45\"\n\
+                         status = \"ready\"\n";
+            self.machine.change_file(STATE, Ok(state.as_bytes()));
+            let packages = br#"{"rpms":[]}"#;
+            self.machine.change_file(PREPARED, Ok(packages));
+        }
+        self.write_link(offline);
+    }
+
+    /// What `/system-update` names.
+    fn write_link(&self, offline: &Offline) {
+        let dnf = "/usr/lib/sysimage/libdnf5/offline\n";
+        let link = match offline.other {
+            Some(Other::Discover) => "/var/lib/PackageKit/prepared-update\n",
+            Some(Other::Unknown) => "/var/lib/other-tool\n",
+            Some(Other::FedoraUpgrade) => dnf,
+            None if offline.is_armed => dnf,
+            None => "",
+        };
+        self.machine.change_output(SCHEDULED, link);
     }
 
     /// The next start does not install the updates, and those after it can.
@@ -135,6 +194,7 @@ impl FakeComputer {
         let mut offline = self.offline.lock().unwrap();
         match offline.meanwhile.take() {
             None => {}
+            Some(Meanwhile::Arms(other)) => self.arm_other(&mut offline, other),
             Some(Meanwhile::Prepares(preparation)) => {
                 let file = prepared(&preparation.transactions[0]);
                 self.machine.change_file(PREPARED, Ok(&file));
@@ -162,8 +222,9 @@ impl FakeComputer {
         self.offline.lock().unwrap().is_installed
     }
 
-    pub fn has_an_update_of_discover(&self) -> bool {
-        self.offline.lock().unwrap().other_is_armed
+    /// Whether the next start still installs the update of another tool.
+    pub fn has_an_update_of(&self, other: Other) -> bool {
+        self.offline.lock().unwrap().other == Some(other)
     }
 
     /// Runs the commands of the preliminary update. `None` for the others.
@@ -178,6 +239,9 @@ impl FakeComputer {
                 assert!(!commands.script.contains("--allowerasing"));
                 self.assert_modules_are_ready(commands.script == PREPARE_WITH_MODULE);
                 offline.is_armed = false;
+                if offline.other == Some(Other::FedoraUpgrade) {
+                    offline.other = None;
+                }
                 let nothing = Execution::succeeds().transaction(&[]);
                 let updates = offline.updates.as_ref().unwrap_or(&nothing);
                 if updates.stopped_meanwhile {
@@ -206,7 +270,7 @@ impl FakeComputer {
             }
             ARM => {
                 assert!(offline.is_prepared, "nothing to arm");
-                offline.is_armed = !offline.other_is_armed;
+                offline.is_armed = offline.other.is_none();
                 Ok(Some(0))
             }
             CLEAN if offline.cannot_clean => Ok(Some(1)),
@@ -220,6 +284,7 @@ impl FakeComputer {
         };
         let code = if offline.is_armed { 0 } else { 1 };
         self.machine.change_command(IS_ARMED, code, "");
+        self.write_link(&offline);
         let status = match *offline {
             Offline { is_armed: true, .. } => Some("ready"),
             Offline {
@@ -237,7 +302,13 @@ impl FakeComputer {
     /// The start installs what is armed.
     pub(super) fn install_what_is_armed(&self) {
         let mut offline = self.offline.lock().unwrap();
+        // The other tool does its own work, and only that.
+        if offline.other.take().is_some() {
+            self.write_link(&offline);
+            return;
+        }
         if std::mem::take(&mut offline.is_armed) {
+            self.write_link(&offline);
             self.machine.change_command(IS_ARMED, 1, "");
             let end = offline.next_start.take();
             match end {
@@ -260,7 +331,11 @@ impl FakeComputer {
     }
 
     fn write_state(&self, status: Option<&str>) {
-        let text = status.map(|status| format!("status = \"{status}\"\n"));
+        let text = status.map(|status| {
+            format!(
+                "system_releasever = \"45\"\ntarget_releasever = \"45\"\nstatus = \"{status}\"\n"
+            )
+        });
         let text = text.as_ref().map(|text| text.as_bytes());
         self.machine
             .change_file(STATE, text.ok_or(io::ErrorKind::NotFound));

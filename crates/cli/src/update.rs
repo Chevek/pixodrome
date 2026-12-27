@@ -5,7 +5,6 @@ use std::io::{self, BufRead, Write};
 
 use pixodrome_application::session::{Ending, LogCopy, Restart};
 use pixodrome_application::transaction::{RemovalCause, Removed, Transaction};
-use pixodrome_application::update::conditions::is_on_battery;
 use pixodrome_application::update::flatpaks::UserFlatpaks;
 use pixodrome_application::update::session::{Interface, UpdateEnding, update};
 use pixodrome_application::{
@@ -21,7 +20,7 @@ use crate::requirement::{self, Requirement};
 use crate::restart::{self, Notes};
 use crate::resume;
 use crate::style::{Style, Styles};
-use crate::update_conditions::{show_needs, warn_if_metered};
+use crate::update_conditions::{show_needs, warn_if_metered, warn_if_on_battery};
 use crate::{Exit, Session, firmware_updates};
 
 /// Proposes to install the system updates that must come first. Returns how the command
@@ -262,13 +261,7 @@ impl Progress<'_, '_> {
              cancelled.",
             styles.paint(Style::Done, "The updates are ready.")
         )?;
-        if is_on_battery(self.situation.machine) {
-            writeln!(
-                self.output,
-                "{}: this computer runs on its battery. Plug it in before restarting.",
-                styles.paint(Style::Warning, "Warning")
-            )?;
-        }
+        warn_if_on_battery(self.situation.machine, styles, self.output)?;
         let mut question = "Restart now to install them? [y/N]";
         if !leaving.is_empty() {
             writeln!(self.output, "\nThese packages leave with the updates:")?;

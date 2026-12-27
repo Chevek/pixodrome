@@ -9,6 +9,10 @@
 #                                              11: network missing to compare,
 #                                              12: not comparable for another reason
 #   pixodrome-nvidia-signed update
+#   pixodrome-nvidia-signed older-kernel open|lts   before the installation, without root.
+#                                              0: its kernel is not older than those of this
+#                                              computer, 10: it is older, and both are
+#                                              written, 11 and 12: unknown, as for check
 #   pixodrome-nvidia-signed check-mok          before the installation, exit 1 if a key
 #                                              is enrolled that keeps protected games
 #                                              out and that Pixodrome cannot remove
@@ -46,15 +50,19 @@ image() {
 # proves nothing: another driver may have come since, or the kernel may be gone.
 has_signed_module() { [[ $(modinfo -k "$1" -F signer nvidia) == "ublue kernel" ]]; }
 
-# Exit 11 when the registry cannot be reached, 12 when the version is unknown for any
-# other reason: no skopeo, no such image, access denied. skopeo only tells them apart
+# The digest of the latest image and two of its labels, one on each line: nothing is
+# downloaded. Exit 11 when the registry cannot be reached, 12 when the answer is unknown for
+# any other reason: no skopeo, no such image, access denied. skopeo only tells them apart
 # in its message, with the words of the network errors of Go. --no-tags: listing every
 # tag takes several seconds and is not needed. The limit is below the one of the
 # engine (15 s).
-remote_digest() {
+inspect() {
     local reference error status=0
+    local format='{{.Digest}}
+{{index .Labels "ostree.linux"}}
+{{index .Labels "io.github.ublue-os.akmods.fingerprint-inputs"}}'
     reference="$(image "$1")" || return 12
-    { error="$(skopeo --command-timeout 10s inspect --no-tags --format '{{.Digest}}' \
+    { error="$(skopeo --command-timeout 10s inspect --no-tags --format "$format" \
         "docker://$reference" 2>&1 >&3)" || status=$?; } 3>&1
     [[ $status -ne 0 ]] || return 0
     echo "$error" >&2
@@ -63,6 +71,43 @@ remote_digest() {
             *"TLS handshake timeout"* | *"context deadline exceeded"*) return 11 ;;
         *) return 12 ;;
     esac
+}
+
+# Sets latest, the digest of the latest image, latest_kernel and latest_driver, the version of
+# its module. These two are empty if the labels do not give them. Same exit codes.
+look_for_latest() {
+    local answer labels
+    answer="$(inspect "$1")" || return
+    mapfile -t labels <<< "$answer"
+    latest="${labels[0]}" latest_kernel="${labels[1]:-}" latest_driver=""
+    is_fedora_kernel "$latest_kernel" || latest_kernel=""
+    if [[ ${labels[2]:-} =~ \"nvidia_akmod_evr\":\"([0-9]+:[0-9.]+-[0-9A-Za-z.]+)\" ]]; then latest_driver="${BASH_REMATCH[1]}"; fi
+}
+
+is_fedora_kernel() { [[ $1 =~ ^[0-9]+(\.[0-9]+)+-[0-9]+\.fc[0-9]+\.x86_64$ ]]; }
+
+is_newer() {
+    local newest
+    newest="$(printf '%s\n' "$1" "$2" | sort -rV)"
+    [[ $1 != "$2" && ${newest%%$'\n'*} == "$1" ]]
+}
+
+# compare DIGEST SERIES KERNEL: whether the latest image brings something newer than the
+# installed one. An image is often built again with the same versions, and downloading
+# it again would be useless. The kernel comes first: an older one is never an update, and the
+# fixes of a newer one matter more than the driver.
+# Exit 0: nothing newer, 10: something newer, 11 or 12: unknown, as above.
+compare() {
+    local driver
+    look_for_latest "$2" || return
+    [[ $latest != "$1" ]] || return 0
+    driver="$(rpm -q --qf '%{epoch}:%{version}-%{release}\n' kmod-nvidia)" || driver=""
+    if [[ -z $latest_kernel || -z $latest_driver || -z $driver ]]; then
+        echo "pixodrome-nvidia-signed: the versions of the latest driver of Universal Blue, or of the installed one, are unknown" >&2
+        return 12
+    fi
+    if is_newer "$latest_kernel" "$3"; then return 10; fi
+    if [[ $latest_kernel == "$3" ]] && is_newer "$latest_driver" "$driver"; then return 10; fi
 }
 
 # Refuse any image that is not signed with the Universal Blue key.
@@ -145,6 +190,28 @@ replace_driver() {
         "$work"/rpms/rpms/kmods/kmod-nvidia-*.rpm "$work"/rpms/rpms/nvidia/*.rpm
 }
 
+# Has the startup menu name the kernels that do not have this driver, now and after each
+# update. Without it, the driver works all the same.
+hooks="${PIXODROME_ROOT:-}/etc/kernel/install.d"
+titles=96-pixodrome-nvidia-titles.install
+actions="${PIXODROME_ROOT:-}/etc/dnf/libdnf5-plugins/actions.d/pixodrome-nvidia-titles.actions"
+follow_titles() {
+    local command="/etc/kernel/install.d/$titles refresh"
+    # The first one runs the second, next to it.
+    mkdir -p "$hooks" "${actions%/*}" &&
+        install -m 755 "${0%/*}/$titles" "${0%/*}/pixodrome-driver-module" "$hooks/" &&
+        printf '%s\n' "# The startup menu names the kernels without the NVIDIA driver signed by Universal Blue" \
+            "post_transaction:kmod-nvidia:in::$command" "post_transaction:kmod-nvidia:out::$command" > "$actions" &&
+        "$hooks/$titles" refresh ||
+        echo "pixodrome-nvidia-signed: the startup menu will not say which kernels lack the NVIDIA driver" >&2
+}
+
+# To call once the state file is gone. Other modifications use pixodrome-driver-module.
+restore_titles() {
+    "${0%/*}/$titles" refresh || echo "pixodrome-nvidia-signed: could not restore the titles of the startup menu" >&2
+    rm -f "$hooks/$titles" "$actions"
+}
+
 deploy() {
     local series="$1" digest="$2" kernel name old names removal=() kernels=() versions
     download "$series" "$digest"
@@ -177,6 +244,7 @@ deploy() {
     mkdir -p "$(dirname "$state")"
     printf "series=%s\ndigest=%s\nkernel=%s\nlocked='%s'\n" "$series" "$digest" "$kernel" \
         "${kernel_packages[*]} ${names[*]}" > "$state"
+    follow_titles
     "${0%/*}/pixodrome-default-kernel" set "$kernel"
     if [[ -x /etc/kernel/install.d/97-pixodrome-eac.install ]]; then /etc/kernel/install.d/97-pixodrome-eac.install refresh; fi
 }
@@ -185,9 +253,18 @@ case "${1:-}" in
     install)
         new_work
         check_mok
-        latest="$(remote_digest "${2:?open or lts}")"
+        : "${2:?open or lts}"
         # shellcheck disable=SC1090
         [[ ! -f $state ]] || . "$state"
+        # Already there: these commands run again to finish something else, or for an update.
+        if [[ ${series:-} == "$2" ]] && has_signed_module "$kernel"; then
+            status=0
+            compare "$digest" "$2" "$kernel" || status=$?
+            [[ $status != 0 ]] || { follow_titles; echo "up to date"; exit 0; }
+            [[ $status == 10 ]] || exit "$status"
+        else
+            look_for_latest "$2"
+        fi
         deploy "$2" "$latest"
         ;;
     check | update)
@@ -196,11 +273,25 @@ case "${1:-}" in
         . "$state"
         has_signed_module "$kernel" || die "the kernel $kernel no longer has the signed driver"
         [[ $1 == update || ${2:-$series} == "$series" ]] || die "the signed driver is installed for the series $series"
-        current="$digest" latest="$(remote_digest "$series")"
-        if [[ $current == "$latest" ]]; then echo "up to date"; exit 0; fi
-        [[ $1 == update ]] || { echo "update available"; exit 10; }
+        status=0
+        compare "$digest" "$series" "$kernel" || status=$?
+        case $status in
+            0) echo "up to date"; exit 0 ;;
+            10) [[ $1 == update ]] || { echo "update available"; exit 10; } ;;
+            *) exit "$status" ;;
+        esac
         new_work
         deploy "$series" "$latest"
+        ;;
+    older-kernel)
+        look_for_latest "${2:?open or lts}"
+        [[ -n $latest_kernel ]] || { echo "pixodrome-nvidia-signed: the image does not say its kernel" >&2; exit 12; }
+        current="$(uname -r)"
+        for file in "${PIXODROME_ROOT:-}"/boot/vmlinuz-*; do
+            kernel="${file##*/vmlinuz-}"
+            if is_fedora_kernel "$kernel" && is_newer "$kernel" "$current"; then current="$kernel"; fi
+        done
+        if is_newer "$current" "$latest_kernel"; then echo "$latest_kernel $current"; exit 10; fi
         ;;
     check-mok)
         new_work
@@ -224,6 +315,7 @@ case "${1:-}" in
         "$@"
         unlocked=""
         rm -f "$state"
+        restore_titles
         ;;
-    *) die "usage: install open|lts, check, update, check-mok, packages, leave COMMAND" ;;
+    *) die "usage: install open|lts, check, update, older-kernel open|lts, check-mok, packages, leave COMMAND" ;;
 esac
