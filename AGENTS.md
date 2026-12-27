@@ -25,8 +25,9 @@ Application qui prépare Fedora pour le jeu, le multimédia et la création de c
 - Interface ou programme qui lit le plan en JSON : `docs/plan-json.md`
 - Assistant root, application, événements en JSON : `docs/evenements-json.md`
 - Détections, vérifications (`check`), ce qui reste à essayer : `documentations/essai-moteur.md`
-- Écran ou texte de l'interface GNOME : `documentations/interface-gnome.md`
-- Écran ou texte de l'interface KDE : `documentations/interface-kde.md`
+- Avant d'écrire, de changer ou de relire un écran ou un texte de l'interface GNOME, ses règles : `documentations/interface-gnome.md`
+- Avant d'écrire, de changer ou de relire un écran ou un texte de l'interface KDE, ses règles : `documentations/interface-kde.md`
+- Relecture d'une branche ou d'une PR : `CODING_STANDARDS.md`
 
 Quand un essai apprend quelque chose que la documentation officielle ne dit pas, ajoute-le au fichier concerné.
 
@@ -39,20 +40,6 @@ Quand un essai apprend quelque chose que la documentation officielle ne dit pas,
 ## Interfaces
 
 L'intégration à chaque bureau est prioritaire : le moteur est commun, l'UX peut différer. En cas de conflit, la HIG du bureau l'emporte sur la symétrie entre les deux interfaces.
-
-**GNOME HIG** (GTK 4 + libadwaita 1.9) — https://developer.gnome.org/hig/
-- Une chose à la fois, divulgation progressive ; automatiser ce qui peut l'être.
-- Listes encadrées avec lignes prédéfinies (`AdwSwitchRow`, `AdwActionRow`, `AdwExpanderRow`), un contrôle par ligne.
-- Un seul bouton « suggéré » ou « destructif » par vue, libellé par un verbe précis.
-- Toast pour l'erreur bénigne ; dialogue seulement en réponse à une action.
-- Utilisable dès 1024×600 ; styles et couleurs Adwaita, personnalisation minimale.
-
-**KDE HIG** (Qt 6 + Kirigami) — https://develop.kde.org/hig/
-- Simple par défaut, puissant au besoin ; l'action principale est visible au lancement.
-- Pas d'assistant pour demander des préférences, pas de page « Avancé » : montrer les détails sur une sous-page ou un volet au nom explicite.
-- `Kirigami.FormLayout`, `InlineMessage`, `PlaceholderMessage` ; unités et couleurs de `Kirigami.Units` et `Kirigami.Theme`.
-- Toute erreur dit ce qui s'est passé et propose une action ; aucun échec silencieux.
-- Respecter thème, polices et raccourcis du système (`KStandardShortcut`).
 
 **Commun** : clavier seul, lecteur d'écran, grand texte ; jamais la couleur seule. Chaque modification montre le terme Linux et son équivalent Windows. Les textes doivent supporter l'allongement dû à la traduction.
 

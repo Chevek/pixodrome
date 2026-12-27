@@ -1,6 +1,18 @@
 # Interface GNOME
 
-La synthèse est dans `AGENTS.md`. Ici : quelle page lire, et ce que la pratique nous apprend.
+Les règles communes aux deux bureaux sont dans `AGENTS.md`.
+
+## Règles
+
+GNOME HIG (GTK 4 + libadwaita 1.9) — https://developer.gnome.org/hig/
+
+- Une chose à la fois, divulgation progressive ; automatiser ce qui peut l'être.
+- Listes encadrées avec lignes prédéfinies (`AdwSwitchRow`, `AdwActionRow`, `AdwExpanderRow`), un contrôle par ligne.
+- Un seul bouton « suggéré » ou « destructif » par vue, libellé par un verbe précis.
+- Toast pour l'erreur bénigne ; dialogue seulement en réponse à une action.
+- Utilisable dès 1024×600 ; styles et couleurs Adwaita, personnalisation minimale.
+
+## Pages officielles
 
 | Besoin | Page officielle |
 |---|---|
