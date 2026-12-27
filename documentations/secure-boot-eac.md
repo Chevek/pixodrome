@@ -190,6 +190,15 @@ Ce que disent les textes, et d'où cela vient (sources lues le 25/12/2026) :
 
 En Setup Mode, `pixodrome-cli apply` pose une autre question, avant le plan, car la réponse le change : jouer aux jeux protégés (`p`), utiliser CachyOS (`c`), ou ne rien choisir (Entrée). Avec NVIDIA, « CachyOS » n'apporte que « Performance », et la question le dit. Un usage impossible n'est pas proposé. La réponse ajoute les mêmes modifications que `--add`.
 
+Avec NVIDIA et une clé MOK inconnue, celle d'`akmods` si le pilote vient de RPM Fusion ou de GNOME Logiciels, jouer demande deux passages :
+
+1. répondre `p` : clé d'Universal Blue, « Protected Games », puis retrait de la clé d'`akmods`. Redémarrer normalement et confirmer les deux demandes à l'écran MOK. Le redémarrage dans le firmware n'est pas encore proposé ;
+2. relancer Pixodrome, toujours en Setup Mode : il retient l'entrée EAC, quelle que soit la réponse à la question, sauf « CachyOS ». Ensuite seulement, restaurer les clés d'usine et activer Secure Boot.
+
+Si seule la suppression a été confirmée, le second passage redemande la clé d'Universal Blue. Si elle ne l'a pas été, l'usage est proposé de nouveau, en deux passages. Avant le redémarrage, la question n'est pas reposée : pour un code perdu, relancer avec l'option `--add` que le texte nomme.
+
+Secure Boot est inactif pendant ces deux passages, mais les demandes MOK sont les mêmes. Shim ouvre l'écran MOK dès qu'une demande existe, sans regarder l'état de Secure Boot (`check_mok_request`, appelé par `import_mok_state`, shim 16.1, lu le 27/12/2026). La clé enrôlée est gardée à part des clés du firmware : elle devrait donc rester après la restauration des clés d'usine, et le pilote se charger une fois Secure Boot actif. **Non essayé** : l'écran MOK en Setup Mode, un firmware réel, une vraie carte. Les deux passages sont testés sur machine simulée seulement (27/12/2026).
+
 Elle n'est pas posée avec `--yes`, si les options `--add` y répondent déjà, si un redémarrage est attendu, avec une clé personnelle déjà enrôlée ou hors Setup Mode. Les étapes vers le Setup Mode disent de choisir « CachyOS » au retour, ou de relancer la même commande. Testé sur machine simulée seulement (27/12/2026).
 
 #### Changer l'état

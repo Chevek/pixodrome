@@ -533,6 +533,9 @@ fn warning(warning: &Warning) -> Value {
         Warning::UsageToChoose { usages } => {
             json!({ "code": "usage-to-choose", "usages": usages })
         }
+        Warning::EacEntryLater { id, after, add } => {
+            json!({ "code": "eac-entry-later", "id": id, "after": after, "add": add })
+        }
         Warning::TurnSecureBootBackOn { key } => {
             json!({ "code": "turn-secure-boot-back-on", "key": key })
         }

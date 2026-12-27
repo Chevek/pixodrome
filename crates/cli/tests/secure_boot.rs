@@ -3,12 +3,12 @@
 
 mod harness;
 
-use harness::fake_computer::fake_machine::FakeMachine;
+use harness::fake_computer::fake_machine::{FakeMachine, unknown_mok};
 use harness::fake_computer::{Build, Execution, FakeComputer};
 use harness::run_apply;
 use pixodrome_application::session::Restart;
 use pixodrome_cli::{Exit, Terminal};
-use pixodrome_engine::INSTALLED_CATALOGUE;
+use pixodrome_engine::{Catalogue, INSTALLED_CATALOGUE, Modification, load_catalogue};
 
 /// The kernels and the drivers of the real catalogue, in short.
 const CATALOGUE: &str = r#"
@@ -932,4 +932,171 @@ fn the_usage_question_stands_out_in_a_terminal() {
     assert!(output.starts_with(&question), "{output}");
     let prompt = "\u{1b}[1mYour answer [p/c/N]:\u{1b}[0m ";
     assert!(output.contains(prompt), "{output}");
+}
+
+const PLAY_IN_TWO_PASSES: &str = "  p: play protected games, those that need Easy Anti-Cheat v2, like Fortnite. It takes two \
+passes, because they refuse the unknown MOK key of this computer. No key of your own is created. This plan has the \
+NVIDIA driver \"Protected Games\", and asks to remove the key of akmods. If the unknown key is another one, this \
+driver is not downloaded, and the present one stays. After this plan, you restart, confirm the requests on the MOK \
+screen, then run Pixodrome again: it can then add the startup entry for these games, if no unknown key is left. Only \
+after that, you restore the factory keys in the firmware settings, then turn Secure Boot on\n";
+const ENTRY_LATER: &str = "eac-boot-entry, the startup entry for the games that need Easy Anti-Cheat v2, does not come \
+yet: these games refuse the unknown MOK key of this computer. akmods-key-removal asks to remove the key of akmods, \
+which only the next start does, once you confirm it on the MOK screen. After that start, run Pixodrome again: if no \
+unknown key is left, it can add this entry. Only then, restore the factory keys and turn Secure Boot on.\n";
+const FACTORY_KEYS: &str = "To turn Secure Boot back on, first restore the factory keys";
+const PROTECTED: &str = "nvidia-signed";
+const EAC: &str = "eac-boot-entry";
+const REMOVAL: &str = "akmods-key-removal";
+const UBLUE: &str = "universal-blue-key";
+
+/// A computer in Setup Mode whose NVIDIA driver came from RPM Fusion, with the key of
+/// akmods. The rest of the real catalogue is done. Each modification succeeds.
+fn with_the_key_of_akmods(card: (&str, &str)) -> (Catalogue, FakeComputer) {
+    let catalogue = load_catalogue(REAL_CATALOGUE).unwrap();
+    let list = unknown_mok();
+    let mut machine = in_setup_mode(card).setup_mode(Some(&list));
+    let ours = |m: &Modification| {
+        let id = m.id.as_str();
+        [EAC, UBLUE, REMOVAL].contains(&id) || m.choice.is_some() || m.id.contains("kernel")
+    };
+    for m in &catalogue.modifications {
+        if let (Some(check), false) = (&m.check, ours(m) || m.needs_setup_mode) {
+            machine = machine.command(check.trim(), 0, "");
+        }
+        if let (Some(request), true) = (&m.mok_request, [UBLUE, REMOVAL].contains(&m.id.as_str())) {
+            machine = machine.command(request.trim(), 0, "");
+        }
+    }
+    let rpm_fusion = catalogue.leftovers.iter();
+    let rpm_fusion = rpm_fusion.clone().find(|l| l.id == "nvidia-rpmfusion");
+    let rpm_fusion = rpm_fusion.unwrap().check.trim();
+    let mut computer = FakeComputer::new(machine.command(rpm_fusion, 0, ""))
+        .listing_mok_requests("[key 1]", "[key 2]");
+    for m in catalogue.modifications.iter().filter(|m| ours(m)) {
+        let check = m.check_pending.as_ref().or(m.check.as_ref()).unwrap();
+        let done = Execution::succeeds().changing(check, 0);
+        computer = computer.when_run(&m.commands, done.changing(rpm_fusion, 1));
+    }
+    (catalogue, computer)
+}
+
+fn executed(catalogue: &Catalogue, computer: &FakeComputer) -> Vec<String> {
+    let id = |script: &String| {
+        let mut modifications = catalogue.modifications.iter();
+        let found = modifications.find(|m| m.commands.trim() == script.trim());
+        found.unwrap().id.clone()
+    };
+    computer.executed().iter().map(id).collect()
+}
+
+/// The next start, where the user confirms everything on the MOK screen.
+fn confirm_on_the_mok_screen(catalogue: &Catalogue, computer: &FakeComputer) {
+    const LIST: &str = "/sys/firmware/efi/efivars/MokListRT-605dab50-e046-4300-abb6-3dd810dd8b23";
+    computer.start_again();
+    // The fingerprint that shim writes when no other key is there.
+    let mut list = unknown_mok();
+    let length = list.len();
+    list[length - 32..].fill(0);
+    let content = [&[6, 0, 0, 0], &list[..]].concat();
+    computer.machine.change_file(LIST, Ok(&content));
+    for m in &catalogue.modifications {
+        if m.id == UBLUE {
+            let check = m.check.as_ref().unwrap().trim();
+            computer.machine.change_command(check, 0, "");
+        }
+    }
+}
+
+#[test]
+fn with_the_key_of_akmods_the_protected_games_come_in_two_passes() {
+    for (card, driver) in [
+        (NVIDIA, PROTECTED),
+        (("0x10de", "0x1b81"), "nvidia-signed-580xx"),
+    ] {
+        let (catalogue, computer) = with_the_key_of_akmods(card);
+        let answers = "Your answer [p/c/N]: \n";
+        let (exit, output) = apply(&computer, &[], "p\ny\ny\ny\n");
+        assert_eq!(exit, Exit::Success, "{output}");
+        let question = [USAGE, PLAY_IN_TWO_PASSES, PERFORMANCE, NEITHER, answers].concat();
+        let output = output.strip_prefix(&question).expect(&output);
+        assert_eq!(executed(&catalogue, &computer), [UBLUE, driver, REMOVAL]);
+
+        // The plan, then the end, tell what comes next. No way to the firmware before.
+        let (plan, end) = output.split_once("\nReport:\n").unwrap();
+        assert!(
+            plan.contains(&format!("\nInformation: {ENTRY_LATER}")),
+            "{plan}"
+        );
+        assert!(!plan.contains("depends on what you want"), "{plan}");
+        let step = format!("\nRemaining step: {ENTRY_LATER}");
+        assert!(end.contains(&step), "{end}");
+        assert!(!end.contains(FACTORY_KEYS), "{end}");
+        assert!(
+            end.contains("\"Enroll MOK\"") && end.contains("\"Delete MOK\""),
+            "{end}"
+        );
+        let lost =
+            format!("run this command again with the same options, including --add {driver}: ");
+        assert!(end.contains(&lost), "{end}");
+        assert!(!end.contains("into the firmware settings"), "{end}");
+        assert_eq!(computer.restarts(), [Restart::Normal]);
+
+        // The entry comes at the next pass, whatever the answer, then the firmware.
+        confirm_on_the_mok_screen(&catalogue, &computer);
+        let (exit, output) = apply(&computer, &[], "\ny\nf\n");
+        assert_eq!(exit, Exit::Success, "{output}");
+        let question = [USAGE, PLAY, PERFORMANCE, NEITHER, answers].concat();
+        assert!(output.starts_with(&question), "{output}");
+        let all = [UBLUE, driver, REMOVAL, EAC];
+        assert_eq!(executed(&catalogue, &computer), all);
+        assert!(!output.contains("does not come yet"), "{output}");
+        assert!(output.contains(FACTORY_KEYS), "{output}");
+        assert_eq!(
+            computer.restarts(),
+            [Restart::Normal, Restart::FirmwareSettings]
+        );
+    }
+}
+
+#[test]
+fn before_the_restart_the_entry_is_still_to_come_and_the_code_can_be_renewed() {
+    let (catalogue, computer) = with_the_key_of_akmods(NVIDIA);
+    apply(&computer, &[], "p\ny\nn\n");
+    assert_eq!(computer.restarts(), []);
+    let first = [UBLUE, PROTECTED, REMOVAL];
+    assert_eq!(executed(&catalogue, &computer), first);
+
+    // Neither asked again, nor sent to the firmware.
+    let (_, output) = apply(&computer, &[], "y\ny\n");
+    assert!(!output.contains(USAGE), "{output}");
+    let step = format!("\nRemaining step: {ENTRY_LATER}");
+    assert!(output.contains(&step), "{output}");
+    let lost = "run this command again with the options that you used then, including --add nvidia-signed: ";
+    assert!(output.contains(lost), "{output}");
+    assert_eq!(executed(&catalogue, &computer), first);
+    assert_eq!(computer.restarts(), [Restart::Normal]);
+
+    // With these options, both requests are made again.
+    let (_, output) = apply(&computer, &["--yes", "--add", PROTECTED], "n\n");
+    let again = [UBLUE, PROTECTED, REMOVAL, UBLUE, REMOVAL];
+    assert_eq!(executed(&catalogue, &computer), again, "{output}");
+}
+
+/// The unknown key is not the one of akmods, or the download failed.
+#[test]
+fn a_first_pass_that_fails_leads_neither_to_a_restart_nor_to_the_firmware() {
+    let (catalogue, mut computer) = with_the_key_of_akmods(NVIDIA);
+    let mut modifications = catalogue.modifications.iter();
+    let key = modifications.find(|m| m.id == UBLUE).unwrap();
+    computer = computer
+        .when_run(&key.commands, Execution::fails(1))
+        .listing_mok_requests("", "");
+    let (exit, output) = apply(&computer, &[], "p\ny\ny\ny\n");
+    assert_eq!(exit, Exit::Incomplete);
+    assert_eq!(executed(&catalogue, &computer), [UBLUE]);
+    let (_, end) = output.split_once("\nReport:\n").unwrap();
+    assert!(!end.contains(ENTRY_LATER), "{end}");
+    assert!(end.contains("Do not turn it back on yet"), "{end}");
+    assert_eq!(computer.restarts(), []);
 }

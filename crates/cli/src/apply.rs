@@ -14,7 +14,7 @@ use pixodrome_engine::{Brand, Desktop, Machine, Objection, Plan, TakesEffect, Wa
 
 use crate::firmware::{write_secure_boot_steps, write_setup_mode_steps};
 use crate::style::{Style, Styles};
-use crate::text::{desktop, detection_names, not_yet, undetermined_reason, warning};
+use crate::text::{additions, desktop, detection_names, not_yet, undetermined_reason, warning};
 use crate::{Exit, Session};
 
 /// What the user is about to apply, and where.
@@ -135,7 +135,7 @@ pub fn run_application(
         let told = write_logs(output, copy_path.as_deref());
         let _ = told.and_then(|()| match (&ending, &mok_code) {
             (Ending::Finished(report), code) => then(report, code.as_ref(), session, output),
-            (_, Some(code)) => write_uncertain_code(output, styles, code),
+            (_, Some(code)) => write_uncertain_code(output, styles, plan, code),
             _ => Ok(()),
         });
     }
@@ -477,7 +477,7 @@ pub fn finish(
     let lost = if situation.before_secure_boot {
         LostCode::KeyBeforeSecureBoot
     } else if steps.gives_new_mok_code {
-        LostCode::AskedAgain
+        LostCode::AskedAgain(situation.plan)
     } else {
         LostCode::KeyLater
     };
@@ -497,7 +497,7 @@ pub fn finish(
                     return Ok(());
                 }
             }
-            _ => write_uncertain_code(output, styles, code)?,
+            _ => write_uncertain_code(output, styles, situation.plan, code)?,
         }
     }
     if let Some(screen) = steps.earlier_mok_screen {
@@ -506,10 +506,11 @@ pub fn finish(
         } else {
             writeln!(
                 output,
-                "\n{}: run this command again with the options that you used then. It cancels the \
+                "\n{}: run this command again with {}. It cancels the \
                  requests that may wait for the blue screen, and gives a new code. Without the right \
                  code on that screen, choose \"Continue boot\": the requests are then lost.",
-                styles.paint(Style::Action, "Before restarting")
+                styles.paint(Style::Action, "Before restarting"),
+                options_again(situation.plan, "the options that you used then")
             )?;
         }
         if !steps.restarts.is_empty() && !confirm_code(None, session.input, output, styles)? {
@@ -538,9 +539,9 @@ pub fn write_driver_build(
 
 /// If the code is lost before the restart.
 #[derive(Clone, Copy)]
-enum LostCode {
-    /// The same options give a new one.
-    AskedAgain,
+enum LostCode<'a> {
+    /// The same options give a new one, or those that this plan names.
+    AskedAgain(&'a Plan<'a>),
     /// The key can wait for Secure Boot.
     KeyLater,
     /// The user is about to turn Secure Boot on: the key is asked for before.
@@ -605,11 +606,12 @@ fn write_mok_screen(
          confirm there is lost."
     )?;
     match lost {
-        LostCode::AskedAgain => {
+        LostCode::AskedAgain(plan) => {
             let options = match code {
                 Some(_) => "the same options",
                 None => "the options that you used then",
             };
+            let options = options_again(plan, options);
             writeln!(
                 output,
                 "If you lose the code before restarting, run this command again with {options}: it \
@@ -641,7 +643,13 @@ pub fn write_numbered(output: &mut dyn Write, styles: Styles, steps: &[String]) 
 }
 
 /// When the blue screen may ask for the code of an earlier application.
-fn write_uncertain_code(output: &mut dyn Write, styles: Styles, code: &Secret) -> io::Result<()> {
+fn write_uncertain_code(
+    output: &mut dyn Write,
+    styles: Styles,
+    plan: &Plan,
+    code: &Secret,
+) -> io::Result<()> {
+    let again = options_again(plan, "the same options");
     writeln!(
         output,
         "\n{}: it cancels the \
@@ -650,10 +658,23 @@ fn write_uncertain_code(output: &mut dyn Write, styles: Styles, code: &Secret) -
          application. Without the right one, choose \"Continue boot\": the requests are then lost.",
         styles.paint(
             Style::Action,
-            "Before restarting, run this command again with the same options"
+            &format!("Before restarting, run this command again with {again}")
         ),
         styles.paint(Style::Code, code.reveal())
     )
+}
+
+/// The options that make the requests of the MOK screen again. The user may have answered a
+/// question instead of using them, and it is not asked before the restart.
+fn options_again(plan: &Plan, options: &str) -> String {
+    let add = plan.warnings.iter().find_map(|warning| match warning {
+        Warning::EacEntryLater { add, .. } => Some(add),
+        _ => None,
+    });
+    match add {
+        Some(add) => format!("{options}, including {}", additions(add)),
+        None => options.into(),
+    }
 }
 
 /// Whether the user has the code: without it, the restart would lose the
