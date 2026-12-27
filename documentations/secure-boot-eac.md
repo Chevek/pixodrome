@@ -65,8 +65,27 @@ Vérifié le 24/12/2026 sur Fedora 45 (noyau 7.3.9-300.fc45, AMD, UEFI, Secure B
 | Kexec | `/proc/sys/kernel/kexec_load_disabled` |
 | IOMMU en service | une unité dans `/sys/class/iommu` ; les tables `DMAR` et `IVRS` ne suffisent pas |
 | Entrée EAC installée | le témoin `/var/lib/pixodrome/eac-boot-entry` |
+| Signature du noyau démarré | les signatures à la fin de `/boot/vmlinuz-VERSION`, avec la version de `/proc/sys/kernel/osrelease` |
+| Signature des modules chargés | `modinfo`, pour chaque nom de `/proc/modules` |
 
-Lancé le 27/12/2026 sur un PC AMD, Fedora 45 : tout se lit sans root. Non essayé : un démarrage avec le noyau de Fedora 44, l'entrée EAC elle-même, et un PC Intel.
+Lancé le 27/12/2026 sur un PC AMD, Fedora 45 : tout se lit sans root. Non essayé : l'entrée EAC elle-même, et un PC Intel.
+
+Signatures du noyau et des modules :
+
+- Le moteur lit lui-même le fichier du noyau : une installation normale de Fedora 44 ou 45 n'a ni `pesign`, ni `sbverify`, ni la commande `openssl`.
+- Noyau reconnu si une de ses signatures nomme « Fedora Secure Boot CA 20200709 », l'autorité qui a émis le certificat « kernel-signer », ou « ublue kernel ». Un noyau signé une seconde fois sur place reste reconnu : ce qu'en pense EAC n'est pas connu.
+- Module reconnu si son signataire est « Fedora kernel signing key » ou « ublue kernel ». La clé des modules de Fedora change à chaque noyau, seul son nom est stable.
+- Seuls les noms sont comparés. La signature elle-même est vérifiée au démarrage, par Secure Boot. Un noyau compilé ailleurs avec les sources de Fedora peut donner le même nom à ses modules : c'est la signature du noyau qui le révèle.
+- `modinfo` lit le fichier installé, pas le module en mémoire. S'il a été remplacé depuis le démarrage, la réponse vaut pour le nouveau.
+- Les signataires des modules propres au noyau OGC ne sont pas relevés : à faire avant de le proposer.
+
+Vérifié le 27/12/2026, sans root :
+
+- PC AMD, Fedora 45, noyau 7.3.9-300.fc45, `kmod` 34.2-6 : noyau et modules reconnus, contrôle complet en 0,4 s.
+- Machines virtuelles avec Secure Boot actif, Fedora 44 (noyau 7.3.11-200.fc44, `kmod` 34.2-4) et 45 (7.3.11-300.fc45, 34.2-6) : noyau et modules reconnus, contrôle complet en moins de 0,2 s.
+- Les mêmes en Setup Mode, avec trois modules de Fedora modifiés et chargés : signé par une clé locale, sans signature, et fichier retiré après le chargement. Chacun est nommé avec le bon résultat.
+- Non essayé : un vrai pilote NVIDIA, DisplayLink ou une carte de capture, un noyau CachyOS, et une clé personnelle dans « db ». Ces cas sont testés sur machine simulée seulement.
+
 
 Le contrôle donne `sudo grubby --update-kernel=ALL --remove-args=iommu` (ou `amd_iommu`, `intel_iommu`, `lsm`) pour retirer une option bloquante. Vérifié le 27/12/2026 en conteneur, Fedora 44 (`grubby` 8.40-88) et 45 (8.40-91), avec une entrée de démarrage factice : avec le nom seul, toutes les valeurs et tous les doublons de l'option partent de l'entrée, de `/etc/kernel/cmdline` et de `/etc/default/grub`, et `iommu.passthrough=` reste.
 
