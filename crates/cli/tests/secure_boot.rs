@@ -412,7 +412,7 @@ fn a_refused_or_failed_precaution_closes_the_way_to_the_firmware() {
     let (exit, output) = apply(&failed, &[], "c\ny\ny\n");
     assert_eq!(exit, Exit::Incomplete);
     let why =
-        "\nDo not turn Secure Boot on: what must come before did not succeed, as the report says.";
+        "\nDo not turn Secure Boot on: what must come before is not done, as the report says.";
     assert!(output.contains(why), "{output}");
 
     let ignored = ["--refuse", "fedora-default"];

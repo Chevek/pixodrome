@@ -147,7 +147,7 @@ pub fn prepare(
         |report, code, session, output| {
             told = true;
             if !report.is_complete() {
-                let why = "what must come before did not succeed, as the report says. Once it is \
+                let why = "what must come before is not done, as the report says. Once it is \
                            solved, run pixodrome-cli apply again and answer c again.";
                 write_not_on(situation, output, why)?;
                 return finish(situation, report, code, session, output);
