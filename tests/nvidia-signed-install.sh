@@ -30,7 +30,8 @@ tar -cf "$root/image/abc" -C "$root/image/layer" rpms kernel-rpms
 rm -r "$root/image/layer"
 echo '{"layers": [{"digest": "sha256:abc"}]}' > "$root/image/manifest.json"
 fake skopeo 'case "$*" in
-    *inspect*) echo sha256:new ;;
+    *inspect*) [[ ! -e "'"$root"'/no-labels" ]] || { printf "sha256:new\n\n\n"; exit; }
+        printf "%s\n" sha256:new "'"$kernel"'" "{\"nvidia_akmod_evr\":\"3:620.85.02-3.fc45\"}" ;;
     *copy*) target="${@: -1}"; cp -r "'"$root"'/image" "${target#dir:}" ;;
 esac'
 # A user runs a program with this name: only that of root counts.
@@ -43,7 +44,8 @@ fake rpm 'packages="'"$root"'/packages"
 case "$1" in
     -E) echo 45 ;;
     -qp) for file in "${@: 4}"; do file="${file##*/}"; [[ $file != kmod-nvidia-* ]] || file=kmod-nvidia-1-1; echo "${file%-*-*}"; done ;;
-    -q) while read -r p; do for name in "${@:2}"; do [[ ${p%-*-*} != "$name" ]] || echo "$p"; done; done < "$packages" ;;
+    -q) [[ $2 != --qf ]] || { while read -r p; do [[ $p != kmod-nvidia-[0-9]* ]] || { p="${p#kmod-nvidia-}"; echo "3:${p%.*}"; }; done < "$packages"; exit; }
+        while read -r p; do for name in "${@:2}"; do [[ ${p%-*-*} != "$name" ]] || echo "$p"; done; done < "$packages" ;;
     -qa) while read -r p; do for glob in "${@:2}"; do [[ ${p%-*-*} != $glob ]] || { echo "$p"; break; }; done; done < "$packages" ;;
 esac'
 fake modinfo '[[ " $(cat "'"$root"'/signed") " == *" $2 "* ]] && echo "ublue kernel" || echo fedora_1234'
@@ -156,9 +158,46 @@ expect "update: a single transaction, that no lock forbids" '[[ $(transactions |
 expect "update: the locks follow, and those of the user stay" '[[ $(locked) == "$(sorted bash nvidia-gpu-firmware "${image[@]}")" ]]'
 expect "update: the kernel is locked at its new version" 'grep -qx "kernel-core $kernel" "$locks"'
 
+# The commands of the modification run again, to ask for its key again for example.
+signed=$kernel run 0 install open
+expect "installing it again: nothing is downloaded nor changed" '[[ ! -s $root/dnf.log ]] && grep -q "up to date" "$root/output"'
+sed -i 's/^digest=.*/digest=sha256:old/' "$state"
+signed=$kernel run 0 install open
+expect "the same versions, built again: neither" '[[ ! -s $root/dnf.log ]]'
+sed -i 's/^kernel=.*/kernel=7.3.11-300.fc45.x86_64/' "$state"
+signed=7.3.11-300.fc45.x86_64 run 0 install open
+expect "an image with an older kernel: neither" '[[ ! -s $root/dnf.log ]]'
+touch "$root/no-labels"
+signed=7.3.11-300.fc45.x86_64 expected=12 run 0 install open
+expect "an image that does not say its versions: neither" '[[ ! -s $root/dnf.log ]]'
+rm "$root/no-labels"
+sed -i "s/^kernel=.*/kernel=$kernel/" "$state"
+
 run 0 packages
 expect "its packages are named, without the kernel nor those of others" \
     '[[ $(cat "$root/output") == "$(sorted kmod-nvidia-620.85.02-3.fc45.x86_64 nvidia-driver{,-libs}-620.85.02-1.fc45.x86_64)" ]]'
+
+# What the first installation would do to the kernel, said before.
+fake uname 'cat "'"$root"'/running"'
+mkdir -p "$root/boot"
+says_older() {
+    local before="$1" status="$2" answer="$3"
+    printf '%s\n' "$4" > "$root/running"
+    rm -f "$root"/boot/*
+    for file in "${@:5}"; do touch "$root/boot/vmlinuz-$file"; done
+    expected=$status run 0 older-kernel open
+    expect "$before" '[[ $(grep -v "^pixodrome" "$root/output") == "$answer" && ! -s $root/dnf.log ]]'
+}
+newer=7.3.11-300.fc45.x86_64
+says_older "the same kernel" 0 "" "$kernel" "$kernel" 0-rescue-abc
+says_older "an older kernel in use" 0 "" "$old" "$old"
+says_older "a newer kernel in use" 10 "$kernel $newer" "$newer" "$newer" "$kernel"
+says_older "a newer Fedora kernel for the next start" 10 "$kernel $newer" "$old" "$old" "$newer"
+says_older "a newer kernel of CachyOS, not in use" 0 "" "$old" "$old" 7.4.0-3.cachyos1.fc45.x86_64
+says_older "a newer kernel of CachyOS in use" 10 "$kernel 7.4.0-3.cachyos1.fc45.x86_64" 7.4.0-3.cachyos1.fc45.x86_64 "$old"
+touch "$root/no-labels"
+says_older "no label" 12 "" "$kernel" "$kernel"
+rm "$root/no-labels"
 
 # Another driver comes instead: `leave` runs its commands without the locks.
 cp "$locks" "$root/locks-before"; cp "$state" "$root/state-before"
