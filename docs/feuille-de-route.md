@@ -25,7 +25,7 @@ Spécifié dans le [ticket nº 74](https://github.com/Chevek/pixodrome/issues/74
 
 - Protocole dans `documentations/recherche-eac-v2.md`, après un passage en machine virtuelle. Avec `pixodrome-cli`, sans attendre les interfaces.
 - Décider ensuite de `module.sig_enforce=1` : le retirer de l'entrée EAC si le jeu fonctionne sans lui.
-- Le mainteneur lance lui-même ce qui modifie le système, après une sauvegarde, phrase de passe LUKS vérifiée.
+- Le mainteneur lance lui-même ce qui modifie le système, après une sauvegarde, phrase de passe du disque vérifiée s'il est chiffré.
 - Vérifier d'abord qu'aucune carte n'a un firmware signé par « Microsoft Option ROM UEFI CA 2023 » : EAC a refusé un PC pour cela.
 
 ## 3. Mise à jour préalable et relance
@@ -84,7 +84,9 @@ Preuves : `documentations/recherche-mises-a-jour.md` et `documentations/recherch
 **Première liste de logiciels**
 
 - Seulement des logiciels entièrement automatisables, choisis à ce moment-là.
-- Epic Games Store : le lanceur officiel, une AppImage en préversion pour Fedora 43 et plus, téléchargée depuis le site d'Epic. Aucune somme de contrôle publiée. Si les conditions d'Epic interdisent le téléchargement par un programme, étape guidée. **Conditions encore à lire.**
+- Epic Games Store : le lanceur officiel, une AppImage en préversion pour Fedora 43 et plus, téléchargée depuis le site d'Epic. Aucune somme de contrôle publiée. Si les conditions d'Epic interdisent le téléchargement par un programme, étape guidée.
+  - Conditions d'utilisation pour l'UE, version du 10/09/2026, lues le 27/12/2026 : aucune clause n'interdit nommément ce téléchargement. La licence est personnelle, limitée et sans droit de redistribution : l'AppImage n'entre donc jamais dans notre paquet ni sur nos serveurs. L'utilisateur accepte lui-même les conditions, avec un parent s'il est mineur.
+  - Elles couvrent « les lanceurs », mais renvoient l'Epic Games Store à son propre contrat, illisible sans connexion : **encore à lire**.
 
 **Traductions**
 

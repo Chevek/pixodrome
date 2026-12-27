@@ -32,7 +32,7 @@ Constaté le 24 décembre 2026 sur Fedora 45 (GNOME, AMD).
 
 ## Restes d'une ancienne installation
 
-Vérifié le 24 décembre 2026 sur Fedora 45 (GNOME, AMD), sur le PC du mainteneur :
+Vérifié le 24 décembre 2026 sur un PC Fedora 45 (GNOME, AMD) :
 
 - `dnf swap kernel-cachyos-headers kernel-headers` : les paquets de compilation et ROCm restent en place.
 - `dnf copr enable ilyaz/LACT`, `dnf swap lact-libadwaita lact`, puis `systemctl enable lactd` et `systemctl restart lactd` : LACT passe de 0.5.7 à 0.10.2, le service est actif et convertit l'ancienne configuration.

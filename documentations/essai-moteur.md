@@ -1,6 +1,6 @@
 # Essai du moteur sur un vrai PC
 
-Un seul essai sur un vrai PC à ce jour, le 24/12/2026 : Fedora 45 Workstation (noyau 7.3.9-300.fc45), GNOME, carte AMD, processeur x86-64-v3, Secure Boot inactif, sans root.
+Un seul essai sur un vrai PC à ce jour, le 24/12/2026 : Fedora 45 Workstation (noyau 7.3.9-300.fc45), GNOME, carte AMD, sans root.
 
 ```bash
 cargo run --locked -q -p pixodrome-cli -- plan --catalogue modifications.toml
@@ -10,7 +10,7 @@ Aucune commande `commands` du catalogue n'a été exécutée.
 
 ## Détections
 
-Le mainteneur a confirmé les 14 détections affichées ce jour-là. `gpu-intel-opencl`, ajoutée ensuite, répond non : il n'y a pas de carte Intel. `setup-mode`, ajoutée le 25/12/2026, répond oui, sans root : le firmware de ce PC est bien en Setup Mode (`SetupMode` vaut 1). Le plan y retient donc la clé personnelle, le noyau CachyOS et sa signature ; aucune de leurs commandes n'a été exécutée.
+Le mainteneur a confirmé les 14 détections affichées ce jour-là. `gpu-intel-opencl`, ajoutée ensuite, répond non : il n'y a pas de carte Intel. `setup-mode`, ajoutée le 25/12/2026, se lit aussi sans root.
 
 ## États
 
@@ -42,7 +42,7 @@ Troisième lancement le même jour, avec les restes remplacés par une modificat
 
 Quatrième lancement le même jour, avec les restes qui ont leurs propres commandes : `gpu-intel` répond non, et `intel-media-driver` et `libva-intel-driver`, présents en 64 bits d'après `rpm -qa`, sont annoncés comme retirés. `libva-intel-media-driver`, de Fedora, n'est pas cité. `kernel-cachyos-headers` n'apparaît pas : il a déjà été remplacé. Aucune de ces commandes n'a été exécutée sur le PC ; leurs essais en conteneur sont dans `fedora.md`.
 
-Cinquième lancement le même jour, avec le reste `rpmfusion-free-packages` : annoncé, dépôt entier, et `multimedia-codecs` reste déjà faite. La base RPM de ce PC contient bien d'autres paquets de RPM Fusion *free*, dont `HandBrake-gui` et `vlc-plugins-freeworld`.
+Cinquième lancement le même jour, avec le reste `rpmfusion-free-packages` : annoncé, dépôt entier, et `multimedia-codecs` reste déjà faite.
 
 Le paquet `dvb-firmware` de Fedora n'est pas un reste : celui du dépôt *tainted* de RPM Fusion s'appelle `dvb-firmware-nonfree` (`dnf repoquery` sur Fedora 44 et 45, le même jour).
 
