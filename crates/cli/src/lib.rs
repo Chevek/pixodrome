@@ -14,6 +14,7 @@ mod json;
 mod requirement;
 mod restart;
 mod resume;
+mod scheduled;
 mod secure_boot;
 mod style;
 mod text;

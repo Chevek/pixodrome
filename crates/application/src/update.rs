@@ -14,6 +14,7 @@ pub mod flatpaks;
 pub(crate) mod helper;
 pub mod last;
 mod prepared;
+pub mod scheduled;
 pub mod session;
 
 use serde::{Deserialize, Serialize};

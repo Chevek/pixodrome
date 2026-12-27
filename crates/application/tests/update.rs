@@ -4,7 +4,7 @@
 mod fake_computer;
 
 use fake_computer::fake_machine::FakeMachine;
-use fake_computer::{Execution, FakeComputer};
+use fake_computer::{Execution, FakeComputer, Other};
 use pixodrome_application::session::Helper;
 use pixodrome_application::update::flatpaks::{Installation, UPDATE_SYSTEM};
 use pixodrome_application::update::{ARGUMENT, ARM, CLEAN, PREPARE};
@@ -136,7 +136,11 @@ fn failures_have_their_code() {
         }})
     );
     assert_eq!(
-        report(&computer().with_an_update_of_discover().without_cleaning()),
+        report(
+            &computer()
+                .with_an_update_meanwhile_of(Other::Discover)
+                .without_cleaning()
+        ),
         json!({ "event": "update-report", "left_behind": true, "outcome": {
             "code": "failed", "reason": { "code": "not-armed" }, "messages": [],
         }})
@@ -146,6 +150,24 @@ fn failures_have_their_code() {
         report(&computer().with_updates(nothing)),
         json!({ "event": "update-report", "outcome": { "code": "nothing-to-do" } })
     );
+}
+
+/// The interface may have looked before it came, or not at all.
+#[test]
+fn refuses_to_prepare_anything_beside_the_update_of_another_tool() {
+    for other in [Other::Discover, Other::FedoraUpgrade, Other::Unknown] {
+        let computer = computer().with_an_update_of(other);
+        assert_eq!(
+            events(&computer, &[ARGUMENT], true),
+            [json!({
+                "event": "refused",
+                "format": 1,
+                "reasons": [{ "code": "other-update-scheduled" }],
+            })]
+        );
+        assert_eq!(computer.executed(), [""; 0]);
+        assert!(computer.has_an_update_of(other));
+    }
 }
 
 #[test]

@@ -39,7 +39,7 @@ Pour lire des écrans entiers, taper d'abord dans ce terminal `kscreen-doctor ou
 
 ## Les essais
 
-Le ticket demande quatre applications complètes. Les six premiers essais couvrent chaque critère une fois. Les essais G, H et I viennent du ticket #54 : le changement de Secure Boot, dans les deux sens. L'essai J vient du ticket #55 : Secure Boot activé sans Pixodrome. Les essais K, L, M et N viennent du ticket #81 : l'entrée EAC et son contrôle. L'essai O vient de la relecture finale de la spec #74. L'essai P vient du ticket #93.
+Le ticket demande quatre applications complètes. Les six premiers essais couvrent chaque critère une fois. Les essais G, H et I viennent du ticket #54 : le changement de Secure Boot, dans les deux sens. L'essai J vient du ticket #55 : Secure Boot activé sans Pixodrome. Les essais K, L, M et N viennent du ticket #81 : l'entrée EAC et son contrôle. L'essai O vient de la relecture finale de la spec #74. L'essai P vient du ticket #93, l'essai Q du ticket #100.
 
 ### A. `45-gnome-secure-boot` : clé personnelle, noyau signé, extensions
 
@@ -280,6 +280,22 @@ Pour aller vite, remplacer dans la machine `/usr/share/pixodrome/modifications.t
 4. - [x] Avec des mises à jour en attente, les installer d'abord. Annuler dans GNOME : le texte dit qu'elles restent prêtes, et `/system-update` est toujours là. Accepter dans KDE : elles sont installées au redémarrage.
 5. - [x] `DBUS_SESSION_BUS_ADDRESS=unix:path=/nope pixodrome-cli apply`, vers le firmware : `systemctl` prend le relais.
 
+### Q. `44-kde-off` et `45-kde-off` : Discover a déjà programmé sa mise à jour
+
+Même catalogue réduit que pour l'essai P. Pour avoir des mises à jour à volonté : un dépôt local dans la machine, avec deux petits paquets installés, puis une version plus récente du premier.
+
+1. Dans Discover, « Tout mettre à jour ». Publier ensuite la nouvelle version du second paquet. `pixodrome-cli apply` :
+   - [x] avant toute recherche et tout mot de passe, il dit que Discover a déjà programmé une mise à jour, et propose de redémarrer pour elle.
+   - [x] Répondre `n` : rien n'est changé, l'application est bloquée avec l'explication, et `/system-update` désigne toujours PackageKit.
+   - [x] Avec `--yes` : code 10, sans question.
+2. Relancer, accepter, garder les choix, fermer Konsole.
+   - [x] La mise à jour de Discover est installée au redémarrage.
+3. `pixodrome-cli apply --resume` :
+   - [x] il trouve ce que Discover n'avait pas, même si c'est la première recherche de cet utilisateur, et le prépare.
+   - [x] Accepter : notre mise à jour est installée au redémarrage, puis l'application se fait.
+4. À la question « Restart now to install them? », ouvrir Discover, « Tout mettre à jour », puis répondre `y`.
+   - [x] « The updates failed: the next restart would not install them. » La mise à jour de Discover reste programmée, et rien de la nôtre ne reste.
+
 ## Le firmware virtuel
 
 Activer ou désactiver Secure Boot (essais G, H, I et J) : « Device Manager », « Secure Boot Configuration », « Attempt Secure Boot », sans toucher aux clés. Vérifié le 26/12/2026 (essais G et H).
@@ -315,7 +331,7 @@ tests/vm/machine.sh screenshot $M echec.png
 
 « unsupported-desktop » pour toute la liste veut dire que l'assistant n'a pas pu lire le bureau de la session : regarder d'abord les refus de SELinux.
 
-Démarrage arrêté sur « Booting … », sans rien au clavier : vu deux fois le 27/12/2026, au premier démarrage d'une machine neuve (`45-gnome-secure-boot`, `44-gnome-secure-boot`), et pas pendant une vingtaine de démarrages faits exprès pour le revoir. Cause inconnue. La seconde fois, éteindre la machine et la relancer a suffi.
+Démarrage arrêté sur « Booting … », sans rien au clavier : vu deux fois le 27/12/2026, au premier démarrage d'une machine neuve (`45-gnome-secure-boot`, `44-gnome-secure-boot`), et pas pendant une vingtaine de démarrages faits exprès pour le revoir. Cause inconnue. La seconde fois, éteindre la machine et la relancer a suffi. Vu aussi le 28/12/2026 sur `45-kde-off`, au redémarrage qui suit une mise à jour hors ligne réussie : cette fois, le journal montre que le noyau avait démarré, et s'arrête après 5 secondes, juste après « clocksource: Watchdog remote CPU 5 read timed out ». L'écran garde donc « Booting » alors que GRUB a fini. Relancer la machine a suffi.
 
 ## Ce que ces essais ne prouvent pas
 
@@ -369,3 +385,4 @@ Pour les lignes du commit 83a4ca8, le RPM essayé est `pixodrome-0.1.0-0.2026122
 | N | 27/12/2026 |commit d5749da |OK, par Claude, sauf la case vide : pilote 620.85.02 signé « ublue kernel » |
 | O | 27/12/2026 |branche `review-fixes`, avant son premier commit |OK sur Fedora 44 et 45, par Claude, noyaux 7.3.11-200 et 7.3.11-300, `tuned` 2.29.0-1. L'entrée est posée avec le script du RPM, pas avec `apply`. Sur Fedora 45, un redémarrage à chaud sur l'entrée habituelle s'est arrêté une fois sur « Booting », avant le noyau, sans cause établie ; elle a démarré après extinction |
 | P | 27/12/2026 |branche `spec-89-ticket-93`, avant sa fusion |OK, par Claude. Étapes 1 à 3 sur Fedora 45, GNOME et KDE ; étape 4 en annulant dans GNOME et en acceptant dans KDE ; étape 5 sous GNOME seulement. Sur Fedora 44, GNOME seulement, sans document ouvert : annulation, puis firmware. KDE sur Fedora 44 non essayé. Un premier démarrage de `45-kde-secure-boot` arrêté sur « Booting », réussi en relançant la machine |
+| Q | 28/12/2026 |branche `spec-89-ticket-100`, avant sa fusion |OK, par Claude. Étapes 1 et 2 sur Fedora 44 et 45, étape 3 jusqu'à la préparation sur les deux et jusqu'à l'application sur Fedora 45, étape 4 sur Fedora 44. À l'étape 3, la première recherche croyait d'abord le système à jour, à cause des listes de root. Corrigé, puis refait |

@@ -3,7 +3,9 @@
 
 use std::io::{self, Write};
 
-use pixodrome_application::update::conditions::{UpdateNeeds, is_metered, update_needs};
+use pixodrome_application::update::conditions::{
+    UpdateNeeds, is_metered, is_on_battery, update_needs,
+};
 use pixodrome_engine::Machine;
 
 use crate::style::{Style, Styles};
@@ -90,4 +92,20 @@ fn size(bytes: u64) -> String {
         unit = next;
     }
     format!("{value:.1} {unit}")
+}
+
+/// Before a restart that installs updates. Never in the way.
+pub fn warn_if_on_battery(
+    machine: &dyn Machine,
+    styles: Styles,
+    output: &mut dyn Write,
+) -> io::Result<()> {
+    if !is_on_battery(machine) {
+        return Ok(());
+    }
+    writeln!(
+        output,
+        "{}: this computer runs on its battery. Plug it in before restarting.",
+        styles.paint(Style::Warning, "Warning")
+    )
 }

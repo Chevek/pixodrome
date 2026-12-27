@@ -145,6 +145,9 @@ pub enum RefusalReason {
     /// The control of the DNF transactions does not block an unexpected removal:
     /// its plugin is absent or disabled, or does not answer.
     TransactionsNotControlled,
+    /// Another tool has its own update for the next start: see [`crate::update::scheduled`].
+    /// Only for the preliminary update.
+    OtherUpdateScheduled,
     /// The log of this application cannot be created.
     LogNotWritable,
     /// With its own code, beside those above.
