@@ -5,6 +5,7 @@ use std::io::{self, BufRead, Write};
 
 use pixodrome_application::session::{Ending, LogCopy, Restart};
 use pixodrome_application::transaction::{RemovalCause, Transaction};
+use pixodrome_application::update::conditions::is_on_battery;
 use pixodrome_application::update::session::{Interface, UpdateEnding, update};
 use pixodrome_application::{
     Awaited, Event, FailureReason, SystemUpdates, UpdateOutcome, UpdatePhase, UpdateReport,
@@ -18,6 +19,7 @@ use crate::apply::{
 };
 use crate::resume;
 use crate::style::{Style, Styles};
+use crate::update_conditions::{show_needs, warn_if_metered};
 use crate::{Exit, Session};
 
 /// Looks for system updates, and proposes to install them first. Returns how the command
@@ -63,8 +65,17 @@ pub fn come_first(
              restart: they are installed during this restart. Then run this command again."
         )?,
     }
+    if !show_needs(situation.machine, styles, output)? {
+        return Ok(Some(Exit::NothingApplied));
+    }
     let question = "Install the system updates first? [y/N]";
     if !asks(output, styles, question, session.input)? {
+        return Ok(None);
+    }
+    let question = "Download on this connection anyway? [y/N]";
+    if warn_if_metered(situation.machine, styles, output)?
+        && !asks(output, styles, question, session.input)?
+    {
         return Ok(None);
     }
     install(situation, session, output, errors)
@@ -226,6 +237,13 @@ impl Progress<'_, '_> {
              cancelled.",
             styles.paint(Style::Done, "The updates are ready.")
         )?;
+        if is_on_battery(self.situation.machine) {
+            writeln!(
+                self.output,
+                "{}: this computer runs on its battery. Plug it in before restarting.",
+                styles.paint(Style::Warning, "Warning")
+            )?;
+        }
         let question = "Restart now to install them? [y/N]";
         asks(self.output, styles, question, self.input)
     }

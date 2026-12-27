@@ -2,6 +2,7 @@
 //! simulates their successes, their failures and what they change. It never
 //! touches the real system.
 
+mod conditions;
 #[path = "../../../engine/tests/fake_machine/mod.rs"]
 pub mod fake_machine;
 mod offline;
@@ -304,7 +305,7 @@ impl FakeComputer {
         let files = TestDirectory::new();
         let state = files.path().join("state");
         let computer = Self {
-            machine: machine
+            machine: conditions::usual(machine)
                 .env("PKEXEC_UID", Some("1000"))
                 .env("XDG_STATE_HOME", state.to_str())
                 .printing_command(

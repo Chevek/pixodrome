@@ -194,6 +194,16 @@ Vérifié le 27/12/2026 dans des conteneurs Fedora 44 (systemd 259.10) et 45 (sy
 
 Une préparation refaite sur une mise à jour déjà armée la remplace, mais le lien reste [essai] : l'assistant l'enlève donc d'abord.
 
+**Taille et espace**, vérifiés le 27/12/2026 dans des conteneurs Fedora 44 et 45, dnf5 5.4.10.0 :
+
+- `dnf upgrade --assumeno` marche sans root et ne télécharge aucun paquet, mais ses totaux sont arrondis (« 1 GiB »). La somme de `downloadsize`, demandée à `dnf repoquery` pour chaque paquet, est exacte : 314 606 316 octets pour 170 paquets (44) et 280 505 224 pour 85 paquets (45), soit la taille des fichiers téléchargés ensuite par `dnf upgrade --offline` ;
+- sans `--refresh`, les listes de l'utilisateur peuvent être plus anciennes que celles que root relit, et la taille est fausse ;
+- les paquets hors ligne sont téléchargés dans `/var/lib/dnf/offline`, et l'état est dans `/usr/lib/sysimage/libdnf5/offline` ;
+- DNF ne compte pas `/boot`, où `kernel-install` copie le noyau et crée l'initramfs. Pixodrome l'estime d'après le plus gros noyau présent, plus un dixième. `kernel-core` retire l'ancien noyau dans `%preun` et ajoute le nouveau dans `%posttrans` [lu dans le paquet, Fedora 45] : la place de l'ancien est donc comptée comme libre ;
+- un `/boot` trop petit arrête Pixodrome avant tout téléchargement (`tests/containers/update.sh`).
+
+La connexion limitée (`Metered` de NetworkManager) et la batterie (`OnBattery` d'UPower) ne sont essayées que sur l'ordinateur simulé. Sur un PC AMD, Fedora 45 GNOME, les deux propriétés se lisent sans root (réponses `u 4` et `b false`).
+
 Non essayé : un vrai redémarrage de machine, le vrai Discover, un échec au démarrage, une vraie mise à jour complète de Fedora.
 
 ## Reste à essayer
