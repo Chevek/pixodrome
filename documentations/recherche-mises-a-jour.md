@@ -194,6 +194,7 @@ Projet privé du mainteneur, lu le 27/12/2026, jamais lancé.
 - Codes 11 et 12 : silence, puis avertissement si aucune vérification n'aboutit pendant une semaine environ.
 - Notification seulement si l'image est plus récente. Elle ouvre Pixodrome, qui applique `update` par l'assistant : un seul chemin d'élévation (ADR 0002). Aucune installation sans l'utilisateur.
 - Le noyau de l'image se lit sans la télécharger, dans l'étiquette `ostree.linux` (vérifié sur les images `open` et `lts`, 44 et 45). On peut donc nommer la version, et dire si l'écart contient un correctif de sécurité.
+- Fait le 27/12/2026 : `check` compare ces versions et n'annonce plus une image reconstruite à l'identique ou plus ancienne (`secure-boot-eac.md`).
 - Séparer deux cas : « nouveau noyau prêt » et « Fedora a un noyau plus récent, l'image pas encore ».
 - La même vérification servira à un noyau OGC, s'il est retenu.
 

@@ -350,11 +350,12 @@ update_signed() {
     local entries=/boot/loader/entries new mark="[no NVIDIA driver] "
     [[ -z $series ]] || flavour=lts
     start "$1"
-    # Fedora then makes the entry of its kernel in the startup menu.
-    prepare "mkdir -p /etc/kernel $entries; systemd-machine-id-setup; echo 'root=UUID=test ro' > /etc/kernel/cmdline"
     use_installed_kernel
     new="$(podman exec "$container" ls /usr/src/kernels)"
     install_pixodrome
+    # Its entry in the startup menu, which needs what comes with grubby.
+    prepare "mkdir -p /etc/kernel $entries; systemd-machine-id-setup; echo 'root=UUID=test ro' > /etc/kernel/cmdline
+        kernel-install add $new /lib/modules/$new/vmlinuz"
     show_firmware 1
     make_old_image "$old_kernel"
     # The user locked a package, and has another one named like those of the driver.
@@ -384,6 +385,7 @@ update_signed() {
     expect "the key is asked for once, with the code" "[[ \$(cat /root/import-code) == bcdfgh && ! -s /root/leaks && \$(cat /root/requests) == '--import /usr/share/pixodrome/keys/ublue-secure-boot.der' ]]"
 
     # The request was not confirmed at the restart, then it is.
+    restart_with "$old_kernel"
     inside "rm /root/requests"
     expect_plan "state $key" to-do
     expect_plan warnings nvidia-key-missing
@@ -401,6 +403,7 @@ update_signed() {
     as_pixodrome "$signed" "/usr/libexec/pixodrome/pixodrome-nvidia-signed update" || fail "the update fails"
     ok "the update succeeds"
     expect_removed
+    restart_with "$new"
     expect "dnf check finds no problem" "dnf check"
     expect "the driver and its module are the new ones" \
         ". /var/lib/pixodrome/nvidia-signed; [[ \$kernel != $old_kernel ]]
@@ -416,8 +419,7 @@ update_signed() {
     # Then the driver of Terra. Secure Boot would need another key. The running
     # kernel was locked for long: no repository has what builds a module for it.
     show_firmware 0
-    inside "sed -i 's/echo .*; else/echo $old_kernel; else/' /usr/bin/uname; [[ \$(uname -r) == $old_kernel ]]" ||
-        fail "the old kernel cannot be shown"
+    restart_with "$old_kernel"
     choices=(--add "$driver")
     apply_needs "$driver"
     expect_plan "replaced $signed" "$driver"
@@ -444,6 +446,11 @@ update_signed() {
         "refute grep -rF '$mark' $entries; refute ls /etc/kernel/install.d/96-pixodrome-nvidia-titles.install"
     expect_plan "state $driver" "done"
     echo "     Gone: $(packages | comm -23 "$work/before" - | xargs)"
+}
+
+restart_with() {
+    inside "sed -i 's/echo .*; else/echo $1; else/' /usr/bin/uname; [[ \$(uname -r) == $1 ]]" ||
+        fail "the kernel $1 cannot be shown as the running one"
 }
 
 expect_title() { expect "$1: the title of $2" "grep -E '^title ' $entries/*-$2.conf | grep -F 'title $3Fedora'"; }
