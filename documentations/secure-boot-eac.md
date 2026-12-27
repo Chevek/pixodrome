@@ -400,7 +400,7 @@ Essayé le 24/12/2026 en conteneur, sur Fedora 44 et 45, avec de faux `mokutil` 
 
 ## L'entrée EAC suit le noyau
 
-`system/97-pixodrome-eac.install` s'exécute à chaque ajout ou retrait de noyau et fait pointer l'entrée vers le noyau Fedora le plus récent. Avec le pilote signé, il n'accepte qu'un noyau qui possède le module d'Universal Blue. `tests/eac-entry.sh` le vérifie dans une fausse racine. Le nom de fichier commence par des zéros pour que GRUB place l'entrée en dernier et ne la choisisse pas par défaut.
+`system/97-pixodrome-eac.install` s'exécute à chaque ajout ou retrait de noyau et fait pointer l'entrée vers le noyau Fedora le plus récent. Avec le pilote signé, il n'accepte qu'un noyau qui possède le module d'Universal Blue. `tests/eac-entry.sh` le vérifie dans une fausse racine. Le nom de fichier commence par une majuscule pour que GRUB place l'entrée en dernier et ne la choisisse pas par défaut : il compare les noms comme RPM compare les versions, et une majuscule y passe après les chiffres et les minuscules d'un identifiant de machine. Des zéros, choisis d'abord, la plaçaient **en premier** quand cet identifiant commence par une lettre (vu le 27/12/2026 en machine virtuelle).
 
 L'entrée copie les options de démarrage habituelles, puis ajoute celles d'EAC à la fin, une seule fois chacune. Elle laisse de côté celles qui les contredisent : `iommu=pt`, `iommu.passthrough=1` et `lockdown=confidentiality`. Seul le texte exact compte : `iommu=pt2` reste. Le noyau lit `iommu=` comme une liste : `iommu=soft,pt` devient `iommu=soft`. Les entrées habituelles ne changent pas.
 
