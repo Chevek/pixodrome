@@ -280,7 +280,7 @@ fn system_updates_come_before_what_secure_boot_needs() {
     let computer = computer_with(off, KERNEL).with_updates(updates);
     let (exit, output) = apply(&computer, &[], "c\ny\ny\nn\n");
     assert_eq!(exit, Exit::NothingApplied);
-    let (_, after) = output.split_once("system updates now? [y/N] ").unwrap();
+    let (_, after) = output.split_once("system updates first? [y/N] ").unwrap();
     assert!(
         after.contains("\nRestarting. The updates are installed"),
         "{after}"

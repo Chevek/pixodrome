@@ -5,11 +5,11 @@ use std::io;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use pixodrome_application::update::last::{LOG, STATE};
-use pixodrome_application::update::{ARM, CLEAN, IS_ARMED, PREPARE};
+use pixodrome_application::update::{ARM, CLEAN, IS_ARMED, PREPARE, PREPARED};
 use pixodrome_application::{CHANGED_SINCE_START, CHECK_UPDATES, Commands, HISTORY, Output};
 use serde_json::{Value, json};
 
-use super::{Execution, FakeComputer};
+use super::{Execution, FakeComputer, Planned};
 
 /// What DNF keeps for the next start.
 #[derive(Default)]
@@ -26,6 +26,9 @@ pub struct Offline {
     next_start: Option<Start>,
     /// The clock when the start installs them, in hours before now.
     hours_ago: u64,
+    keeps_another: bool,
+    /// What happens while the user thinks about the first question.
+    meanwhile: Option<Meanwhile>,
 }
 
 /// How a start that should install the updates ends instead.
@@ -38,6 +41,23 @@ pub enum Start {
     IsCut,
     /// DNF refuses to begin, as the packages changed after the preparation.
     RunsNothing,
+}
+
+enum Meanwhile {
+    Prepares(Execution),
+    Installs(Execution),
+}
+
+/// The file of DNF for a transaction prepared: the epoch 0 is left out there.
+fn prepared(planned: &Planned) -> Vec<u8> {
+    let packages = planned.packages.iter().map(|package| {
+        let nevra = format!("{}-{}.{}", package.name, package.evr, package.arch);
+        json!({ "nevra": nevra, "action": package.action, "reason": "User" })
+    });
+    let packages: Vec<Value> = packages.collect();
+    json!({ "rpms": packages, "version": "1.0" })
+        .to_string()
+        .into()
 }
 
 #[allow(dead_code)]
@@ -87,6 +107,44 @@ impl FakeComputer {
         self
     }
 
+    /// While the user thinks about the first question, another program prepares this in
+    /// place of what was shown. DNF finds the same then.
+    pub fn preparing_something_else_meanwhile(self, preparation: Execution) -> Self {
+        let meanwhile = Meanwhile::Prepares(preparation);
+        self.offline.lock().unwrap().meanwhile = Some(meanwhile);
+        self
+    }
+
+    /// While the user thinks about the first question, DNF does this transaction.
+    pub fn installing_meanwhile(self, packages: &[&str]) -> Self {
+        let installation = Execution::succeeds().transaction(packages);
+        let meanwhile = Meanwhile::Installs(installation);
+        self.offline.lock().unwrap().meanwhile = Some(meanwhile);
+        self
+    }
+
+    /// What DNF keeps for the next start is not what it told the control.
+    pub fn keeping_another_transaction(self) -> Self {
+        self.offline.lock().unwrap().keeps_another = true;
+        self
+    }
+
+    /// The user is being asked.
+    pub(super) fn let_time_pass(&self) {
+        let mut offline = self.offline.lock().unwrap();
+        match offline.meanwhile.take() {
+            None => {}
+            Some(Meanwhile::Prepares(preparation)) => {
+                let file = prepared(&preparation.transactions[0]);
+                self.machine.change_file(PREPARED, Ok(&file));
+                offline.updates = Some(preparation);
+            }
+            Some(Meanwhile::Installs(installation)) => {
+                self.write_history(1000, &installation.transactions[0].changes());
+            }
+        }
+    }
+
     /// What DNF prepared cannot be removed.
     pub fn without_cleaning(self) -> Self {
         self.offline.lock().unwrap().cannot_clean = true;
@@ -123,6 +181,11 @@ impl FakeComputer {
                 if updates.stopped_meanwhile {
                     self.ask_to_stop();
                 }
+                let updates_file = updates.transactions.last().map(prepared);
+                let updates_file = updates_file.map(|file| match offline.keeps_another {
+                    true => br#"{"rpms":[]}"#.to_vec(),
+                    false => file,
+                });
                 let mut changes = false;
                 for planned in &updates.transactions {
                     let accepted = self.ask_control(planned, commands.removes, on_output);
@@ -134,6 +197,9 @@ impl FakeComputer {
                 let print = &mut |line: &str| on_output(Output::Line(line));
                 let result = updates.run(&self.machine, print);
                 offline.is_prepared |= changes;
+                if let Some(planned) = updates_file {
+                    self.machine.change_file(PREPARED, Ok(&planned));
+                }
                 result
             }
             ARM => {
@@ -144,6 +210,8 @@ impl FakeComputer {
             CLEAN if offline.cannot_clean => Ok(Some(1)),
             CLEAN => {
                 (offline.is_prepared, offline.is_armed) = (false, false);
+                let error = io::ErrorKind::NotFound;
+                self.machine.change_file(PREPARED, Err(error));
                 Ok(Some(0))
             }
             _ => return None,

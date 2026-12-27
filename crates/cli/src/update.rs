@@ -3,20 +3,23 @@
 
 use std::io::{self, BufRead, Write};
 
-use crate::apply::{
-    Situation, create_copy, is_yes, printable, read_answer, refusal, write_logs, write_progress,
-    write_transaction,
-};
-use crate::requirement::{self, Requirement};
-use crate::resume;
-use crate::style::{Style, Styles};
-use crate::{Exit, Session};
 use pixodrome_application::session::{Ending, LogCopy, Restart};
-use pixodrome_application::transaction::{RemovalCause, Transaction};
+use pixodrome_application::transaction::{RemovalCause, Removed, Transaction};
+use pixodrome_application::update::conditions::is_on_battery;
 use pixodrome_application::update::session::{Interface, UpdateEnding, update};
 use pixodrome_application::{
     Awaited, Event, FailureReason, UpdateOutcome, UpdatePhase, UpdateReport,
 };
+
+use crate::apply::{
+    Situation, create_copy, is_yes, printable, read_answer, refusal, write_logs, write_progress,
+    write_removed, write_transaction,
+};
+use crate::requirement::{self, Requirement};
+use crate::resume;
+use crate::style::{Style, Styles};
+use crate::update_conditions::{show_needs, warn_if_metered};
+use crate::{Exit, Session};
 
 /// Proposes to install the system updates that must come first. Returns how the command
 /// ends if the application must not follow. With `--yes`, only says so: that accepts
@@ -41,8 +44,15 @@ pub fn come_first(
          during this restart. Then run this command again.",
         styles.paint(Style::Warning, "Warning")
     )?;
-    let question = "Install the system updates now? [y/N]";
-    if !asks(output, styles, question, session.input)? {
+    if !show_needs(situation.machine, styles, output)? {
+        return Ok(Some(Exit::NothingApplied));
+    }
+    let question = "Install the system updates first? [y/N]";
+    let on_metered = "Download on this connection anyway? [y/N]";
+    let agrees = asks(output, styles, question, session.input)?
+        && (!warn_if_metered(situation.machine, styles, output)?
+            || asks(output, styles, on_metered, session.input)?);
+    if !agrees {
         writeln!(
             output,
             "\nNothing was changed. Your changes can be applied once the system is up to date."
@@ -158,11 +168,11 @@ impl Interface for Progress<'_, '_> {
         }
     }
 
-    fn agrees(&mut self) -> bool {
+    fn agrees(&mut self, leaving: &[Removed]) -> bool {
         if self.written.is_err() {
             return false;
         }
-        let answer = self.ask();
+        let answer = self.ask(leaving);
         let agrees = matches!(answer, Ok(true));
         self.declined = !agrees;
         self.written = answer.map(|_| ());
@@ -188,6 +198,11 @@ impl Progress<'_, '_> {
                 writeln!(output, "{}.{note}", styles.paint(Style::Entry, title))
             }
             Event::Transaction { transaction, .. } => write_summary(output, styles, transaction),
+            Event::UpdateChanged => writeln!(
+                output,
+                "\n{}: what was prepared has changed before your answer, so it is cancelled.",
+                styles.paint(Style::Warning, "Warning")
+            ),
             // The answer has just said it.
             Event::StopRequested if self.declined => Ok(()),
             Event::StopRequested => writeln!(
@@ -199,7 +214,7 @@ impl Progress<'_, '_> {
         }
     }
 
-    fn ask(&mut self) -> io::Result<bool> {
+    fn ask(&mut self, leaving: &[Removed]) -> io::Result<bool> {
         let styles = self.situation.styles;
         writeln!(
             self.output,
@@ -208,7 +223,19 @@ impl Progress<'_, '_> {
              cancelled.",
             styles.paint(Style::Done, "The updates are ready.")
         )?;
-        let question = "Restart now to install them? [y/N]";
+        if is_on_battery(self.situation.machine) {
+            writeln!(
+                self.output,
+                "{}: this computer runs on its battery. Plug it in before restarting.",
+                styles.paint(Style::Warning, "Warning")
+            )?;
+        }
+        let mut question = "Restart now to install them? [y/N]";
+        if !leaving.is_empty() {
+            writeln!(self.output, "\nThese packages leave with the updates:")?;
+            write_removed(self.output, styles, leaving, &[])?;
+            question = "Remove these packages, and restart now to install the updates? [y/N]";
+        }
         asks(self.output, styles, question, self.input)
     }
 }
@@ -298,8 +325,7 @@ fn failure(reason: &FailureReason) -> String {
         FailureReason::CommandFailed { exit_code: None } => "DNF was killed before its end".into(),
         FailureReason::CommandNotRun => "DNF could not be started".into(),
         FailureReason::UnexpectedRemoval { packages } => format!(
-            "DNF was blocked, as it would have removed these packages, or replaced them by others: \
-             {}",
+            "DNF was blocked, as it would have removed the kernel in use: {}",
             printable(&packages.join(", "))
         ),
         FailureReason::TransactionsNotControlled => {

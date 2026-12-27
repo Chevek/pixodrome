@@ -2,6 +2,7 @@
 //! simulates their successes, their failures and what they change. It never
 //! touches the real system.
 
+mod conditions;
 #[path = "../../../engine/tests/fake_machine/mod.rs"]
 pub mod fake_machine;
 mod offline;
@@ -21,7 +22,9 @@ use fake_machine::FakeMachine;
 use pixodrome_application::background::{BUILD_FAILED, BUILDING, BUILDING_ENDS};
 use pixodrome_application::mok::{MOK_DELETIONS, MOK_ENROLMENTS};
 use pixodrome_application::session::{Helper, Restart, Restarter};
-use pixodrome_application::transaction::{Change, Kernels, PlannedPackage, Record};
+use pixodrome_application::transaction::{
+    Change, InstallOnly, Kernels, PlannedPackage, Record, Removals,
+};
 use pixodrome_application::update::last::{ARMED_UPDATE, STATE};
 use pixodrome_application::{
     CHANGED_SINCE_START, CHECK_UPDATES, Commands, Executor, HISTORY, Hold, InSession, LogFile,
@@ -153,6 +156,17 @@ struct Planned {
     /// With `--no-plugins` for example, by this login identifier.
     uncontrolled_by: Option<u32>,
     late: bool,
+}
+
+impl Planned {
+    /// What the history of DNF says of it once it is done.
+    fn changes(&self) -> BTreeSet<Change> {
+        let changes = self.packages.iter().map(|package| Change {
+            action: package.action,
+            nevra: package.full_nevra.clone(),
+        });
+        changes.collect()
+    }
 }
 
 /// What root commands do when they run.
@@ -308,7 +322,7 @@ impl FakeComputer {
         let files = TestDirectory::new();
         let state = files.path().join("state");
         let computer = Self {
-            machine: machine
+            machine: conditions::usual(machine)
                 .env("PKEXEC_UID", Some("1000"))
                 .env("XDG_STATE_HOME", state.to_str())
                 .printing_command(
@@ -545,12 +559,17 @@ impl FakeComputer {
     fn ask_control(
         &self,
         planned: &Planned,
-        removes: &[String],
+        removes: Removals,
         on_output: &mut dyn FnMut(Output),
     ) -> Option<BTreeSet<Change>> {
+        let installed = ["6.8-1", "6.9-1", "7.0-1"].map(|version| InstallOnly {
+            name: "kernel-core".into(),
+            arch: "x86_64".into(),
+            full_nevra: format!("kernel-core-0:{version}.x86_64"),
+        });
         let kernels = Kernels {
             running: "7.0-1.x86_64",
-            installed: &[],
+            installed: &installed,
             limit: 3,
             requires: &|_| Vec::new(),
         };
@@ -809,6 +828,9 @@ impl io::Write for Lines<'_> {
                 continue;
             }
             self.left = self.left.map(|left| left - 1);
+            if line == br#"{"event":"update-ready"}"# {
+                self.computer.let_time_pass();
+            }
             (self.on_line)(std::str::from_utf8(&line).unwrap());
         }
         Ok(bytes.len())

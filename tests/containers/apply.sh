@@ -422,8 +422,9 @@ try_version() {
         bash -c 'until [[ -e /ready ]]; do sleep 0.1; done; exec /sbin/init' \
         >> "$work/log" 2>&1 || fail "the container cannot start"
     podman cp "$rpm" "$container:/root/pixodrome.rpm"
-    # polkit.service asks for more isolation than this container can give.
-    inside "dnf install -y /root/pixodrome.rpm systemd dbus-daemon python3
+    # polkit.service asks for more isolation than this container can give. Nothing is applied
+    # before the updates of the system.
+    inside "dnf upgrade -y --refresh; dnf install -y /root/pixodrome.rpm systemd dbus-daemon python3
         ln -s /dev/null /etc/systemd/system/polkit.service
         useradd -G wheel alice; echo alice:the-password | chpasswd; touch /old-file" ||
         fail "the container cannot be prepared"
