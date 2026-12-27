@@ -1,0 +1,29 @@
+# The trials that install packages for real. Slow, and they depend on mirrors: they run
+# every night and on demand, never for a pull request, which must not wait for them.
+name: Containers
+
+on:
+  schedule:
+    - cron: "17 2 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: containers-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  containers:
+    name: ${{ matrix.trial }} ${{ matrix.fedora }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        trial: [apply, dnf-actions, gnome-extensions, leftovers, package, stop]
+        fedora: [44, 45]
+    steps:
+      - uses: actions/checkout@v7
+      - run: tests/containers/${{ matrix.trial }}.sh ${{ matrix.fedora }}
