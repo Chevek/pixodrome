@@ -88,7 +88,7 @@ Le premier cas a été constaté avec GNOME Software. Pour Discover, deux soluti
 
 - Hors ligne ou dépôt Fedora injoignable : état « inconnu », à distinguer de « à jour ».
 - Espace insuffisant, conflit de fichiers, clé refusée : vus à la préparation, rien n'est changé.
-- Échec au redémarrage : `dnf5-offline-transaction-cleanup.service` retire le lien et redémarre, sans boucle [PC, lecture de l'unité]. Montrer `dnf offline log`, puis proposer `dnf offline clean` et une nouvelle préparation. `clean` fonctionne [essai].
+- Échec au redémarrage : `dnf5-offline-transaction-cleanup.service` retire le lien et redémarre, sans boucle [PC, lecture de l'unité]. Montrer `dnf offline log`, puis proposer `dnf offline clean` et une nouvelle préparation. `clean` fonctionne [essai]. **Mais il supprime `/system-update` même si ce lien est à PackageKit** [essai, Fedora 44 et 45, 27/12/2026] : la mise à jour armée par Discover serait annulée sans un mot. L'assistant remet donc ce lien.
 - Noyau qui ne démarre plus : l'ancien reste dans GRUB (3 versions gardées).
 - Il faut une sortie explicite, « Continuer sans mettre à jour », au moins après un échec ou sans réseau.
 
@@ -183,11 +183,24 @@ Projet privé du mainteneur, lu le 27/12/2026, jamais lancé.
 - Séparer deux cas : « nouveau noyau prêt » et « Fedora a un noyau plus récent, l'image pas encore ».
 - La même vérification servira à un noyau OGC, s'il est retenu.
 
+## Essai de la mise à jour préalable
+
+Vérifié le 27/12/2026 dans des conteneurs Fedora 44 (systemd 259.10) et 45 (systemd 262.2), dnf5 5.4.10.0, avec le vrai assistant lancé par `pkexec`, le vrai contrôle des transactions et de petits paquets (`tests/containers/update.sh`) :
+
+- un refus, une interface tuée ou Ctrl+C à la question du redémarrage ne laissent rien de préparé, et le démarrage suivant n'installe rien ;
+- un paquet remplacé par un autre nom bloque la préparation ;
+- le lien de PackageKit (un faux, créé à la main) est reconnu et reste en place ;
+- **systemd exécute vraiment la mise à jour armée au démarrage du conteneur**, puis demande le redémarrage : le conteneur s'arrête, et le suivant démarre avec la nouvelle version.
+
+Une préparation refaite sur une mise à jour déjà armée la remplace, mais le lien reste [essai] : l'assistant l'enlève donc d'abord.
+
+Non essayé : un vrai redémarrage de machine, le vrai Discover, un échec au démarrage, une vraie mise à jour complète de Fedora.
+
 ## Reste à essayer
 
 1. Le vrai redémarrage en machine virtuelle : F44 et F45, GNOME et KDE, avec succès, échec et coupure.
 2. Sur KDE : Discover armé, puis Pixodrome ; annulation par `Offline.Cancel` ; ce que DiscoverNotifier affiche ensuite.
 3. Les fenêtres de Software et de Discover avec un noyau verrouillé, et avec un paquet qui l'exige.
-4. Une mise à jour hors ligne avec le vrai contrôle des transactions, dont un paquet remplacé par un autre nom.
+4. Une mise à jour hors ligne complète de Fedora, avec un vrai paquet remplacé par un autre nom.
 5. Un vrai noyau avec les paquets verrouillés d'Universal Blue, sur une carte NVIDIA.
 6. La durée de `check-upgrade --refresh` sur une connexion lente : la limite actuelle est de 60 s.

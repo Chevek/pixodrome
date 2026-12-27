@@ -1,0 +1,322 @@
+//! The preliminary update, that `pixodrome-cli apply` proposes first, with the real root
+//! helper on a simulated machine.
+
+mod harness;
+
+use harness::fake_computer::fake_machine::FakeMachine;
+use harness::fake_computer::restarts::DesktopAnswer;
+use harness::fake_computer::{Control, Execution, FakeComputer};
+use harness::run_apply;
+use pixodrome_application::session::Restart;
+use pixodrome_cli::Exit;
+use pixodrome_engine::INSTALLED_CATALOGUE;
+
+const CATALOGUE: &str = r#"
+format = 1
+
+[[modification]]
+id = "fonts"
+mode = "auto"
+title = "Fonts"
+windows = "Fonts"
+summary = "Installs fonts."
+check = "check fonts"
+commands = "install fonts"
+"#;
+
+const FIRST: &str = "\nInstall the system updates first? [y/N] ";
+const RESTART: &str = "\nRestart now to install them? [y/N] ";
+const APPLY: &str = "\nApply 1 change to this machine? [y/N] ";
+
+fn computer(updates: Execution) -> FakeComputer {
+    let machine = FakeMachine::fedora("45", "GNOME")
+        .file(INSTALLED_CATALOGUE, CATALOGUE)
+        .command("check fonts", 1, "");
+    FakeComputer::new(machine)
+        .when_run(
+            "install fonts",
+            Execution::succeeds().changing("check fonts", 0),
+        )
+        .with_updates(updates)
+}
+
+/// An application and its library to update, with a new dependency.
+fn updates() -> Execution {
+    let packages = [
+        "U app 2-1",
+        "O app 1-1",
+        "U lib 5-1",
+        "O lib 4-1",
+        "I new 1-1",
+    ];
+    Execution::succeeds()
+        .transaction(&packages)
+        .printing("Downloading 100%")
+}
+
+fn apply(computer: &FakeComputer, options: &[&str], answers: &str) -> (Exit, String, String) {
+    run_apply(None, computer, options, answers)
+}
+
+#[test]
+fn installs_the_updates_during_the_restart_then_applies() {
+    let computer = computer(updates());
+
+    let (exit, output, errors) = apply(&computer, &[], "y\ny\ny\n");
+
+    let (_, progress) = output.split_once(FIRST).unwrap();
+    let (before, after) = progress.split_once(RESTART).unwrap();
+    assert!(before.contains("   | Downloading 100%\n"), "{before}");
+    assert!(
+        before.contains("2 packages to update, 1 to install, none to remove"),
+        "{before}"
+    );
+    assert!(after.contains("\nRestarting."), "{after}");
+    assert!(!output.contains(APPLY));
+    assert_eq!((exit, errors.as_str()), (Exit::NothingApplied, ""));
+    assert_eq!(computer.restarts(), [Restart::Normal]);
+    assert!(computer.has_installed_the_updates());
+
+    // Nothing waits any more: the usual question comes at once, with the same choices.
+    assert!(computer.saved_choices().exists());
+    let (exit, output, _) = apply(&computer, &["--resume"], "y\n");
+    assert!(
+        !output.contains(FIRST) && output.contains(APPLY),
+        "{output}"
+    );
+    assert_eq!(exit, Exit::Success);
+}
+
+/// Nothing is prepared nor armed, whatever starts this computer again.
+fn assert_nothing_waits(computer: &FakeComputer) {
+    assert!(!computer.has_a_prepared_update());
+    computer.start_again();
+    assert!(!computer.has_installed_the_updates());
+}
+
+#[test]
+fn refusing_the_updates_leaves_the_usual_question() {
+    for answers in ["n\ny\n", "\ny\n"] {
+        let computer = computer(updates());
+        let (exit, output, _) = apply(&computer, &[], answers);
+        assert!(output.contains(APPLY), "{output}");
+        assert_eq!(exit, Exit::Success);
+        assert_eq!(computer.executed(), ["install fonts"]);
+    }
+}
+
+#[test]
+fn yes_does_not_accept_the_updates() {
+    let computer = computer(updates());
+    let (exit, output, _) = apply(&computer, &["--yes"], "");
+    assert!(output.contains("system updates are waiting"), "{output}");
+    assert!(!output.contains(FIRST));
+    assert_eq!(exit, Exit::Success);
+    assert_eq!(computer.executed(), ["install fonts"]);
+}
+
+#[test]
+fn without_a_yes_to_the_restart_nothing_is_installed() {
+    // The last one is an interface that is gone.
+    for answers in ["y\nn\n", "y\n\n", "y\n"] {
+        let computer = computer(updates());
+        let (exit, output, errors) = apply(&computer, &[], answers);
+        assert_eq!((exit, errors.as_str()), (Exit::NothingApplied, ""));
+        let (_, after) = output.split_once(RESTART).unwrap();
+        assert!(
+            after.contains("The updates are cancelled. Nothing was installed.\n"),
+            "{after}"
+        );
+        assert!(!after.contains("Stopping"), "{after}");
+        assert_eq!(computer.restarts(), []);
+        assert!(!computer.saved_choices().exists());
+        assert_nothing_waits(&computer);
+    }
+}
+
+#[test]
+fn a_stop_during_the_preparation_cancels_it() {
+    let computer = computer(updates().stopped_meanwhile());
+    let (exit, output, _) = apply(&computer, &[], "y\ny\ny\n");
+    assert_eq!(exit, Exit::NothingApplied);
+    assert!(
+        output.contains("Stopping: what is in progress ends first"),
+        "{output}"
+    );
+    assert!(output.contains("The updates are cancelled."), "{output}");
+    assert!(!output.contains(RESTART));
+    assert_nothing_waits(&computer);
+}
+
+#[test]
+fn an_unexpected_removal_blocks_the_updates() {
+    let removals = [
+        (
+            "E game 1-1",
+            "- remove game.x86_64 1-1 (NOT EXPECTED)",
+            "game",
+        ),
+        (
+            "O old-name 1-1",
+            "- remove old-name.x86_64 1-1 (NOT EXPECTED)",
+            "old-name",
+        ),
+        // The running one.
+        (
+            "E kernel-core 7.0-1",
+            "- remove kernel-core.x86_64 7.0-1 (NOT EXPECTED)",
+            "kernel-core",
+        ),
+    ];
+    for (removal, shown, name) in removals {
+        let packages = ["U app 2-1", "O app 1-1", "I kernel-core 7.1-1", removal];
+        let computer = computer(Execution::succeeds().transaction(&packages));
+        let (exit, output, _) = apply(&computer, &[], "y\ny\n");
+        assert_eq!(exit, Exit::NothingApplied);
+        assert!(
+            output.contains("1 package to update, 1 to install, 1 to remove\n"),
+            "{output}"
+        );
+        assert!(output.contains(shown), "{output}");
+        let why = "The updates failed: DNF was blocked, as it would have removed these packages, \
+                   or replaced them by others: ";
+        assert!(output.contains(&format!("{why}{name}.\n")), "{output}");
+        assert!(!output.contains(RESTART));
+        assert_nothing_waits(&computer);
+    }
+}
+
+#[test]
+fn a_failure_of_dnf_shows_its_messages_and_leaves_nothing() {
+    let failing = Execution::fails(1)
+        .transaction(&["U app 2-1", "O app 1-1"])
+        .printing("No space left on device");
+    let computer = computer(failing);
+    let (exit, output, _) = apply(&computer, &[], "y\ny\n");
+    assert_eq!(exit, Exit::NothingApplied);
+    let expected = "The updates failed: DNF ended with the error 1.
+The last messages:
+   | No space left on device
+";
+    assert!(output.contains(expected), "{output}");
+    assert!(!output.contains(RESTART));
+    assert_nothing_waits(&computer);
+}
+
+#[test]
+fn an_update_that_dnf_cannot_install_is_not_in_the_way() {
+    let computer = computer(Execution::succeeds().transaction(&[]));
+    let (exit, output, _) = apply(&computer, &[], "y\ny\n");
+    assert!(
+        output.contains("DNF finds nothing to install for now"),
+        "{output}"
+    );
+    assert!(
+        !output.contains(RESTART) && output.contains(APPLY),
+        "{output}"
+    );
+    assert_eq!(exit, Exit::Success);
+}
+
+#[test]
+fn the_update_of_another_tool_is_never_taken_for_ours() {
+    let computer = computer(updates()).with_an_update_of_discover();
+    let (exit, output, _) = apply(&computer, &[], "y\ny\n");
+    assert_eq!(exit, Exit::NothingApplied);
+    assert!(
+        output.contains("The updates failed: the next restart would not install them."),
+        "{output}"
+    );
+    assert_eq!(computer.restarts(), []);
+    assert!(computer.has_an_update_of_discover());
+    assert_nothing_waits(&computer);
+}
+
+#[test]
+fn updates_that_were_agreed_to_wait_for_a_restart_that_did_not_come() {
+    let computer = computer(updates()).refusing_to_restart();
+    let (_, output, _) = apply(&computer, &[], "y\ny\nn\n");
+    assert!(
+        output.contains(
+            "The computer did not restart (Operation inhibited by \"alice\"). The updates stay ready: the next restart \
+             installs them."
+        ),
+        "{output}"
+    );
+    computer.start_again();
+    assert!(computer.has_installed_the_updates());
+}
+
+#[test]
+fn updates_stay_ready_after_a_restart_cancelled_in_the_desktop() {
+    for desktop in ["GNOME", "KDE"] {
+        let mut computer = computer(updates()).desktop_answering(DesktopAnswer::Cancelled);
+        computer.machine =
+            std::mem::take(&mut computer.machine).env("XDG_CURRENT_DESKTOP", Some(desktop));
+        let (exit, output, _) = apply(&computer, &[], "y\ny\nn\n");
+        assert!(
+            output.contains(
+                "or an application prevented it. The updates stay ready: the next restart \
+                 installs them. Do it when you are ready. To cancel them instead: sudo dnf offline \
+                 clean\n"
+            ),
+            "{output}"
+        );
+        assert_eq!(exit, Exit::NothingApplied);
+        assert_eq!(computer.asked_to_restart(), [desktop]);
+        assert_eq!(computer.restarts(), []);
+        computer.start_again();
+        assert!(computer.has_installed_the_updates());
+    }
+}
+
+#[test]
+fn says_when_what_was_prepared_could_not_be_removed() {
+    let computer = computer(updates()).without_cleaning();
+    let (_, output, _) = apply(&computer, &[], "y\nn\n");
+    assert!(
+        output.contains("Warning: what was prepared could not be removed"),
+        "{output}"
+    );
+}
+
+#[test]
+fn nothing_starts_without_the_password_nor_without_the_control() {
+    let refused = computer(updates()).not_authorised(126);
+    let (exit, _, errors) = apply(&refused, &[], "y\ny\n");
+    let why = "You did not give the password. Nothing was changed.\n";
+    assert_eq!((exit, errors.as_str()), (Exit::NothingApplied, why));
+    assert_eq!(refused.executed(), [""; 0]);
+
+    let uncontrolled = computer(updates()).control(Control::NotAsked);
+    let (exit, _, errors) = apply(&uncontrolled, &[], "y\ny\n");
+    assert_eq!(exit, Exit::NothingApplied);
+    assert!(errors.contains("refused to update the system: the control that blocks"));
+    assert_eq!(uncontrolled.executed(), [""; 0]);
+}
+
+#[test]
+fn a_dnf_that_escapes_the_control_is_a_failure() {
+    // The control works, but DNF says nothing of this transaction.
+    let computer = computer(Execution::succeeds());
+    let (exit, output, _) = apply(&computer, &[], "y\ny\n");
+    assert_eq!(exit, Exit::NothingApplied);
+    assert!(
+        output.contains("DNF worked without the control"),
+        "{output}"
+    );
+    assert_nothing_waits(&computer);
+}
+
+#[test]
+fn a_helper_that_dies_is_never_a_success() {
+    // The report is the seventh line, and the agreement comes after the fifth.
+    for lines in 1..7 {
+        let computer = computer(updates()).killed_after(lines);
+        let (exit, output, errors) = apply(&computer, &[], "y\ny\n");
+        assert_eq!(exit, Exit::NothingApplied, "after {lines} lines");
+        assert!(errors.contains("ended without a report"), "{errors}");
+        assert!(!output.contains("Restarting."));
+        assert_eq!(computer.restarts(), []);
+    }
+}

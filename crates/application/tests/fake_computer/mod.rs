@@ -4,6 +4,7 @@
 
 #[path = "../../../engine/tests/fake_machine/mod.rs"]
 pub mod fake_machine;
+mod offline;
 pub mod restarts;
 
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -68,6 +69,7 @@ pub struct FakeComputer {
     restarts: Restarts,
     forgets_restarts: bool,
     root_log: RootLog,
+    offline: Mutex<offline::Offline>,
     /// The logs of root and the state directory of alice.
     files: TestDirectory,
 }
@@ -337,6 +339,7 @@ impl FakeComputer {
             restarts: Restarts::default(),
             forgets_restarts: false,
             root_log: RootLog::Possible,
+            offline: Mutex::default(),
             files,
         };
         computer.logged_into(desktop.as_deref())
@@ -424,6 +427,7 @@ impl FakeComputer {
 
     /// The computer starts again, whatever restarted it: `/run` is empty then.
     pub fn start_again(&self) {
+        self.install_what_is_armed();
         self.machine.change_file(BOOT_ID, Ok(b"another-start\n"));
         let error = io::ErrorKind::NotFound;
         self.machine.change_file(EXPECTED_RESTART, Err(error));
@@ -612,6 +616,10 @@ impl Executor for FakeComputer {
         self.executed.lock().unwrap().push(script.into());
         let code = commands.mok_code.cloned();
         self.mok_codes.lock().unwrap().push(code.clone());
+        if let Some(result) = self.execute_offline(commands, on_output) {
+            assert_ne!(self.awake.load(Ordering::SeqCst), self.without_logind);
+            return result;
+        }
         let Some(execution) = self.executions.get(script) else {
             panic!("unexpected root commands {script}");
         };
@@ -760,6 +768,10 @@ impl io::Write for Lines<'_> {
                 self.computer.stopping.1.notify_all();
             }
             if self.left == Some(0) {
+                // A dead helper would not wait for an answer.
+                if line == br#"{"event":"update-ready"}"# {
+                    self.computer.stop.request();
+                }
                 continue;
             }
             self.left = self.left.map(|left| left - 1);
@@ -774,6 +786,10 @@ impl io::Write for Lines<'_> {
 }
 
 impl Helper for FakeComputer {
+    fn stop(&self) -> Stop {
+        self.stop.clone()
+    }
+
     fn run(&self, ids: &[String], on_line: &mut dyn FnMut(&str)) -> io::Result<Option<i32>> {
         if let Authorisation::Refused(code) = self.authorisation {
             return Ok(Some(code));

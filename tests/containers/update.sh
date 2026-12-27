@@ -1,0 +1,259 @@
+#!/usr/bin/bash
+# Tries the preliminary update in rootless containers of Fedora 44 and 45: the programs of
+# the package, started by the real pkexec, the real DNF, and the real start of systemd that
+# installs what is armed. The packages are small ones made here. Needs the network, hence
+# apart from the other tests.
+#
+#   tests/containers/update.sh [44|45]...     default: both
+#
+# Never try this outside a container: it arms an update for the next start.
+# shellcheck disable=SC2016  # expanded in the container
+set -euo pipefail
+here="$(cd "$(dirname "$0")/../.." && pwd)"
+image=registry.fedoraproject.org/fedora
+all_versions=(44 45)
+
+ok() { echo "ok   Fedora $version: $1"; }
+fail() {
+    echo "FAIL Fedora $version: $1"
+    tail -n 60 "$work/log" | sed 's/^/     /'
+    exit 1
+}
+inside() { podman exec "$container" bash -euo pipefail -c "source /root/lib.sh; $1" >> "$work/log" 2>&1; }
+prepare() { inside "$1" || fail "cannot prepare: $1"; }
+expect() { if inside "$2"; then ok "$1"; else fail "not true: $1"; fi; }
+
+# Runs apply in the session of alice with these answers, and expects this exit code.
+apply() {
+    local expected="$1" code=0
+    podman exec --interactive --user alice --env XDG_CURRENT_DESKTOP=GNOME "$container" \
+        pixodrome-cli apply > "$work/output" 2>&1 <<< "$2" || code=$?
+    cat "$work/output" >> "$work/log"
+    [[ $code == "$expected" ]] || fail "apply ends with $code instead of $expected"
+}
+shown() { grep -qF -- "$1" "$work/output" || fail "not shown: $1"; }
+
+library() {
+    cat <<'END'
+offline=/usr/lib/sysimage/libdnf5/offline
+# "! command" would not end a script run with "bash -e".
+refute() { if "$@"; then echo "succeeds: $*"; return 1; fi; }
+make() {
+    printf "%s\n" "Name: $1" "Version: $2" "Release: 1" "Summary: Test" "License: MIT" "${@:3}" \
+        "%description" "Test" "%files" > /root/one.spec
+    rpmbuild -bb --quiet --target "$(uname -m)" --define "_rpmdir /srv/repo" /root/one.spec
+    createrepo_c --quiet /srv/repo
+}
+state() { grep -hx 'status = .*' "$offline/offline-transaction-state.toml"; }
+nothing_waits() { ls -l / "$offline"; [[ ! -L /system-update && -z $(ls "$offline") ]]; }
+# pgrep only knows the first 15 characters of a name.
+helper_ended() { for _ in {1..300}; do pgrep -x pixodrome-helpe > /dev/null || return 0; sleep 0.2; done; false; }
+prepared() { for _ in {1..300}; do ! grep -qF "Restart now to install them?" "$1" || return 0; sleep 0.1; done; false; }
+# The helper refuses a user without a desktop: runuser plays the display manager.
+log_into_gnome() {
+    for _ in {1..300}; do busctl status org.freedesktop.login1 > /dev/null 2>&1 && break; sleep 0.2; done
+    systemd-run --unit=polkitd-test /usr/lib/polkit-1/polkitd --no-debug
+    systemd-run --unit=display-manager-test --collect --setenv=XDG_CURRENT_DESKTOP=GNOME \
+        --setenv=XDG_SESSION_TYPE=wayland --setenv=XDG_SESSION_CLASS=user \
+        runuser --login --whitelist-environment=XDG_CURRENT_DESKTOP alice --command 'sleep infinity'
+    for _ in {1..300}; do
+        session="$(loginctl show-user alice --property=Display --value)" && [[ $session ]] &&
+            [[ $(loginctl show-session "$session" --property=State --value) != closing ]] &&
+            pkaction --action-id io.github.chevek.pixodrome.apply && return
+        sleep 0.2
+    done
+    false
+}
+END
+}
+
+catalogue() {
+    cat <<'END'
+format = 1
+
+[[modification]]
+id = "change"
+mode = "auto"
+title = "Change"
+windows = "None"
+summary = "Creates a file."
+check = "test -e /change"
+commands = "touch /change"
+END
+}
+
+# Ctrl+C at the question that precedes the restart, in a terminal of alice.
+interrupt() {
+    cat <<'END'
+import os, pty, signal
+
+child, terminal = pty.fork()
+if child == 0:
+    os.initgroups("alice", 1000)
+    os.setgid(1000)
+    os.setuid(1000)
+    os.environ.update(XDG_CURRENT_DESKTOP="GNOME", HOME="/home/alice", USER="alice", NO_COLOR="1")
+    os.execvp("pixodrome-cli", ["pixodrome-cli", "apply"])
+output, answered = b"", False
+while True:
+    try:
+        output += os.read(terminal, 4096)
+    except OSError:  # the other side is closed
+        break
+    if not answered and b"updates first? [y/N]" in output:
+        answered = True
+        os.write(terminal, b"y\n")
+    if b"install them? [y/N]" in output:
+        os.write(terminal, b"\x03")
+        break
+code = os.waitstatus_to_exitcode(os.waitpid(child, 0)[1])
+print(output.decode())
+assert code == -signal.SIGINT, code
+END
+}
+
+# As a computer that restarts. The container stops by itself after an update.
+restart() {
+    podman stop --time 10 "$container" >> "$work/log" 2>&1
+    podman start "$container" >> "$work/log" 2>&1 || fail "the container does not start again"
+}
+
+try() {
+    prepare "dnf install -y --setopt=install_weak_deps=False systemd systemd-pam dbus-daemon polkit util-linux procps-ng \
+            python3 rpm-build createrepo_c libdnf5-plugin-actions
+        ln -s /dev/null /etc/systemd/system/polkit.service
+        useradd alice
+        mkdir -p /usr/libexec/pixodrome /usr/share/pixodrome /srv/repo /srv/repos /etc/dnf/libdnf5.conf.d
+        install -d -m 700 /var/log/pixodrome
+        make app 1; make old-name 1; dnf install -y /srv/repo/*/*.rpm; make app 2
+        printf '%s\n' '[local]' 'name=local' 'baseurl=file:///srv/repo' 'gpgcheck=0' > /srv/repos/local.repo
+        printf '[main]\nreposdir=/srv/repos\n' > /etc/dnf/libdnf5.conf.d/90-tests.conf"
+    podman cp "$programs/pixodrome-cli" "$container:/usr/bin/"
+    podman cp "$programs/pixodrome-helper" "$container:/usr/libexec/pixodrome/"
+    podman cp "$programs/pixodrome-transaction-check" "$container:/usr/libexec/pixodrome/"
+    podman cp "$here/packaging/pixodrome.actions" "$container:/etc/dnf/libdnf5-plugins/actions.d/"
+    podman cp "$here/packaging/io.github.chevek.pixodrome.policy" "$container:/usr/share/polkit-1/actions/"
+    podman cp "$work/catalogue.toml" "$container:/usr/share/pixodrome/modifications.toml"
+    podman cp "$work/interrupt.py" "$container:/root/interrupt.py"
+    # Only the request to restart is noted instead of done.
+    prepare 'cat > /etc/polkit-1/rules.d/00-test.rules <<END
+polkit.addRule(function(action, subject) {
+    if (action.id == "io.github.chevek.pixodrome.apply" && subject.user == "alice") return "yes";
+});
+END
+        mv /usr/bin/systemctl /usr/bin/systemctl-real
+        printf "%s\n" "#!/usr/bin/bash" "[[ \${1-} != reboot ]] || { echo \"\$*\" >> /var/tmp/restarts; exit; }" \
+            "exec /usr/bin/systemctl-real \"\$@\"" > /usr/bin/systemctl
+        chmod +x /usr/bin/systemctl
+        rpm -q dnf5 systemd; touch /ready; for _ in {1..600}; do [[ $(< /proc/1/comm) != systemd ]] || exit 0; sleep 0.1; done
+        exit 1'
+    prepare log_into_gnome
+
+    # Refused before the restart, in every way.
+    apply 7 $'y\nn'
+    shown "1 package to update, 0 to install, none to remove"
+    shown "The updates are cancelled. Nothing was installed."
+    expect "a refusal leaves nothing prepared" "nothing_waits; [[ ! -e /var/tmp/restarts ]]"
+    expect "neither does an interface that is killed at the question" '
+        runuser -u alice -- env HOME=/home/alice XDG_CURRENT_DESKTOP=GNOME pixodrome-cli apply \
+            > /root/output 2>&1 < <(echo y; exec sleep 60) &
+        prepared /root/output
+        [[ $(state) == "status = \"download-complete\"" && ! -L /system-update ]]
+        # Sleep and shutdown are not blocked while the user thinks.
+        [[ -z $(systemd-inhibit --list --no-legend --no-pager) ]]
+        pkill -KILL -x pixodrome-cli; helper_ended; nothing_waits'
+    expect "nor Ctrl+C at the question" "python3 /root/interrupt.py; helper_ended; nothing_waits"
+    restart
+    sleep 5
+    expect "a start after that installs nothing" "rpm -q app-1; log_into_gnome"
+
+    # A package that takes the place of another one.
+    prepare "make new-name 1 'Obsoletes: old-name'"
+    apply 7 $'y\ny'
+    shown "- remove old-name.$(uname -m) 1-1 (NOT EXPECTED)"
+    shown "The updates failed: DNF was blocked"
+    expect "a package replaced by another one blocks the updates" "nothing_waits; rpm -q old-name"
+    prepare "rm /srv/repo/*/new-name-*.rpm; createrepo_c --quiet /srv/repo"
+
+    # Discover was first. DNF would remove its link with what it prepared itself.
+    prepare "mkdir -p /var/lib/PackageKit; ln -s /var/lib/PackageKit/prepared-update /system-update"
+    apply 7 $'y\ny'
+    shown "The updates failed: the next restart would not install them."
+    expect "the update of Discover stays, and ours does not" '
+        [[ $(readlink /system-update) == /var/lib/PackageKit/prepared-update && -z $(ls $offline) ]]
+        rm /system-update; [[ ! -e /var/tmp/restarts ]]'
+
+    # Accepted, and the choices kept.
+    apply 7 $'y\ny\ny'
+    shown "Saved for 30 days."
+    shown "Restarting."
+    expect "the update is armed, and the restart asked for" '
+        [[ $(readlink /system-update) == "$offline" && $(state) == "status = \"ready\"" ]]
+        [[ $(< /var/tmp/restarts) == reboot ]]; rpm -q app-1; ls -l /var/log/pixodrome'
+    restart
+    for _ in {1..60}; do
+        [[ $(podman inspect --format '{{.State.Running}}' "$container") == true ]] || break
+        sleep 1
+    done
+    [[ $(podman inspect --format '{{.State.Running}}' "$container") == false ]] || fail "the update does not restart the computer"
+    podman start "$container" >> "$work/log" 2>&1
+    expect "the start installs it, then restarts" '
+        rpm -q app-2; nothing_waits; dnf history list | tee /dev/stderr | grep -F "dnf upgrade --offline"
+        log_into_gnome'
+    apply 0 y
+    ! grep -qF "system updates are waiting" "$work/output" || fail "updates still wait"
+    expect "then the application follows" "test -e /change"
+}
+
+# ───────────────────────────────── The runs ──────────────────────────────────
+
+versions=()
+for argument in "$@"; do
+    [[ " ${all_versions[*]} " == *" $argument "* ]] || { echo "Not a version (${all_versions[*]}): $argument" >&2; exit 2; }
+    versions+=("$argument")
+done
+[[ ${#versions[@]} -gt 0 ]] || versions=("${all_versions[@]}")
+[[ $EUID -ne 0 ]] || { echo "Not as root: the containers must be rootless." >&2; exit 2; }
+
+cargo build --locked --quiet --manifest-path "$here/Cargo.toml" --package pixodrome-application \
+    --package pixodrome-cli --target-dir "$here/target"
+programs="$here/target/debug"
+
+# Only what this script created.
+clean() {
+    podman rm --force --ignore --time 0 "$container" > /dev/null
+    [[ -z $pulled ]] || podman rmi --ignore "$pulled" > /dev/null || true
+    rm -rf "$work"
+}
+
+# One version, in a subshell.
+try_version() {
+    version="$1" pulled=""
+    work="$(mktemp -d)" container="pixodrome-update-$$-$version"
+    trap clean EXIT
+    trap 'exit 130' INT TERM
+    library > "$work/lib.sh"
+    catalogue > "$work/catalogue.toml"
+    interrupt > "$work/interrupt.py"
+    if ! podman image exists "$image:$version"; then
+        podman pull --quiet "$image:$version" > /dev/null
+        pulled="$image:$version"
+    fi
+    # systemd takes over once everything is installed. Outside of a container, root may
+    # always read the environment of a process of alice.
+    podman run --detach --systemd=always --cap-add=SYS_PTRACE --name "$container" "$image:$version" \
+        bash -c 'until [[ -e /ready ]]; do sleep 0.1; done; exec /sbin/init' > "$work/log" 2>&1 ||
+        fail "the container cannot start"
+    podman cp "$work/lib.sh" "$container:/root/lib.sh"
+    try
+}
+
+workers=() status=0
+trap 'kill "${workers[@]}" 2> /dev/null || true; wait' INT TERM
+for version in "${versions[@]}"; do
+    try_version "$version" &
+    workers+=($!)
+done
+for worker in "${workers[@]}"; do wait "$worker" || status=1; done
+[[ $status -eq 0 ]] || exit 1
+echo "ok   everything, $(date +%F)"

@@ -4,19 +4,20 @@
 use std::io::{self, BufRead, Write};
 use std::path::Path;
 
-use pixodrome_application::session::{self, Ending, LogCopy, NotRestarted, Restart};
+use pixodrome_application::session::{self, Ending, LogCopy, Restart};
 use pixodrome_application::transaction::{Package, RemovalCause, Transaction, UpdateChange};
 use pixodrome_application::{
     Awaited, DriverBuild, Event, FailureReason, InSession, LOGS, MokRequest, MokScreen, NextSteps,
-    Outcome, RefusalReason, Report, Secret, SystemUpdates, saved_choices, system_updates,
-    without_application,
+    Outcome, RefusalReason, Report, Secret, saved_choices, without_application,
 };
 use pixodrome_engine::{Brand, Choices, Desktop, Machine, Objection, Plan, TakesEffect, Warning};
 
 use crate::firmware::{write_secure_boot_steps, write_setup_mode_steps};
+use crate::restart::{self, Notes};
 use crate::resume;
 use crate::style::{Style, Styles};
 use crate::text::{additions, desktop, detection_names, not_yet, undetermined_reason, warning};
+use crate::update::come_first;
 use crate::{Exit, Session};
 
 /// What the user is about to apply, and where.
@@ -40,7 +41,7 @@ pub struct Situation<'a> {
 pub fn confirm_and_apply(
     situation: &Situation,
     confirmed: bool,
-    session: Session,
+    mut session: Session,
     output: &mut dyn Write,
     errors: &mut dyn Write,
 ) -> io::Result<Exit> {
@@ -54,7 +55,9 @@ pub fn confirm_and_apply(
         finish(situation, &report, None, session, output)?;
         return Ok(Exit::Success);
     }
-    write_updates(output, situation)?;
+    if let Some(exit) = come_first(situation, confirmed, &mut session, output, errors)? {
+        return Ok(exit);
+    }
     if !confirmed {
         let count = counted(ids.len());
         let question = format!("Apply {count} to this machine? [y/N]");
@@ -85,17 +88,8 @@ pub fn run_application(
 ) -> io::Result<Exit> {
     let (plan, styles) = (situation.plan, situation.styles);
     let ids = plan.ids_to_run();
-    // Told before the password, which can still be refused.
-    let copy = LogCopy::create(situation.machine);
-    let copy_path = copy.as_ref().ok().map(|copy| copy.path().to_owned());
-    if let Err(error) = &copy {
-        let warning = format!(
-            "Your copy of the log cannot be written: {error}. Only an administrator will be able \
-             to read the log."
-        );
-        let styles = situation.error_styles;
-        writeln!(errors, "{}", styles.paint_label(Style::Warning, &warning))?;
-    }
+    let copy = create_copy(situation, errors)?;
+    let copy_path = copy.as_ref().map(|copy| copy.path().to_owned());
     writeln!(output)?;
     output.flush()?;
 
@@ -106,7 +100,7 @@ pub fn run_application(
     };
     // Once started, the application goes on even if nobody reads the output.
     let (mut written, mut in_progress, mut mok_code) = (Ok(()), None, None);
-    let ending = session::apply(session.helper, &ids, copy.ok(), &in_session, &mut |event| {
+    let ending = session::apply(session.helper, &ids, copy, &in_session, &mut |event| {
         match event {
             Event::StepStarted { id, .. } => in_progress = Some(id.clone()),
             Event::StepFinished { .. } => in_progress = None,
@@ -148,9 +142,24 @@ pub fn run_application(
     Ok(exit)
 }
 
+/// Says if it is impossible: to call before the password, which can still be refused.
+pub fn create_copy(situation: &Situation, errors: &mut dyn Write) -> io::Result<Option<LogCopy>> {
+    let error = match LogCopy::create(situation.machine) {
+        Ok(copy) => return Ok(Some(copy)),
+        Err(error) => error,
+    };
+    let warning = format!(
+        "Your copy of the log cannot be written: {error}. Only an administrator will be able to \
+         read the log."
+    );
+    let styles = situation.error_styles;
+    writeln!(errors, "{}", styles.paint_label(Style::Warning, &warning))?;
+    Ok(None)
+}
+
 /// Where to find what was run. A log says more than the report: it helps to
 /// understand a failure, or to ask for help.
-fn write_logs(output: &mut dyn Write, copy: Option<&Path>) -> io::Result<()> {
+pub fn write_logs(output: &mut dyn Write, copy: Option<&Path>) -> io::Result<()> {
     writeln!(output)?;
     if let Some(path) = copy {
         writeln!(output, "Log of this application: {}", path.display())?;
@@ -183,7 +192,7 @@ fn title<'a>(plan: &'a Plan, id: &'a str) -> &'a str {
 }
 
 /// `in_progress` is the step whose commands are running.
-fn write_progress(
+pub fn write_progress(
     output: &mut dyn Write,
     styles: Styles,
     plan: &Plan,
@@ -266,12 +275,17 @@ fn write_progress(
         ),
         // The report and the refusal come after, whole.
         Event::Started { .. } | Event::Refused { .. } | Event::Report(_) | Event::Unknown => Ok(()),
+        // Those of the preliminary update alone.
+        Event::UpdateStarted { .. }
+        | Event::UpdatePhase { .. }
+        | Event::UpdateReady
+        | Event::UpdateReport(_) => Ok(()),
     }
 }
 
 /// What DNF is about to do: the removals, then the installations, then the updates,
 /// each with a word and a symbol.
-fn write_transaction(
+pub fn write_transaction(
     output: &mut dyn Write,
     styles: Styles,
     transaction: &Transaction,
@@ -330,7 +344,7 @@ fn write_transaction(
 
 /// What the terminal can show of a line that a command wrote for itself: the last
 /// state of a progress bar, without the characters that command the terminal.
-fn printable(line: &str) -> String {
+pub fn printable(line: &str) -> String {
     let last = line.rsplit('\r').next().unwrap_or(line);
     let mut parts = last.split('\x1b');
     let mut text = parts.next().unwrap_or_default().to_owned();
@@ -784,59 +798,13 @@ pub fn propose_restart(
     let Some(restart) = restart else {
         return writeln!(output, "\nNot restarted: do it when you are ready.");
     };
-    // The desktop may close this terminal: the user must know before what it asks.
-    let desktop_asks = match situation.desktop {
-        Desktop::Gnome => {
-            "GNOME may name the applications that have unsaved work, and ask you to confirm. \
-             Without an answer, it restarts after a minute."
-        }
-        Desktop::Kde => {
-            "KDE Plasma may close your applications first, and they may ask you to save your work. \
-             Without an answer, it restarts after two minutes: only its notification can cancel \
-             that. If the terminal warns that pixodrome-cli is still running, close it anyway."
-        }
-    };
-    writeln!(output, "\nRestarting. {desktop_asks}")?;
-    output.flush()?;
-    match session::restart(session.restarter, situation.desktop, *restart) {
-        Ok(()) => Ok(()),
-        Err(NotRestarted::Cancelled) => writeln!(
-            output,
-            "\nNot restarted: it was cancelled in {}, or an application prevented it. Do it when \
-             you are ready.",
-            desktop(situation.desktop)
-        ),
-        Err(NotRestarted::Failed(reason)) => writeln!(
-            output,
-            "{} ({reason}). Close your applications, then restart it \
-             from the menu of your desktop, or with systemctl reboot.",
-            styles.paint(Style::Failed, "The computer did not restart")
-        ),
-    }
-}
-
-/// Warns about the system updates to install first, without preventing anything.
-pub fn write_updates(output: &mut dyn Write, situation: &Situation) -> io::Result<()> {
-    writeln!(output, "\nLooking for system updates...")?;
-    output.flush()?;
-    let tool = match situation.desktop {
-        Desktop::Gnome => "Software",
-        Desktop::Kde => "Discover",
-    };
-    let warning = situation.styles.paint(Style::Warning, "Warning");
-    match system_updates(situation.machine) {
-        SystemUpdates::None => Ok(()),
-        SystemUpdates::Available => writeln!(
-            output,
-            "{warning}: system updates are waiting. It is better to install them first with {tool}, \
-             then to run this command again. Pixodrome does not install them all."
-        ),
-        SystemUpdates::Unknown => writeln!(
-            output,
-            "{warning}: Pixodrome could not find out whether system updates are waiting. If {tool} \
-             shows some, it is better to install them first."
-        ),
-    }
+    restart::restart(
+        situation,
+        session.restarter,
+        *restart,
+        &Notes::default(),
+        output,
+    )
 }
 
 /// Its first words tell the outcome, and the rest explains it.
@@ -913,6 +881,7 @@ fn failure(reason: &FailureReason) -> String {
              \"dnf history info\""
                 .into()
         }
+        FailureReason::NotArmed => "the next restart would not install it".into(),
     }
 }
 
@@ -940,7 +909,7 @@ fn no_report(ending: &Ending) -> String {
     }
 }
 
-fn refusal(reason: &RefusalReason) -> String {
+pub fn refusal(reason: &RefusalReason) -> String {
     match reason {
         RefusalReason::NoSessionUser => {
             "it must be started from the session of an ordinary user, not as root".into()
