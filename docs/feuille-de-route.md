@@ -62,9 +62,9 @@ Preuves : `documentations/recherche-mises-a-jour.md` et `documentations/recherch
 ## 6. Noyau OGC, et mises à jour hors dépôts
 
 - Noyau OGC proposé dès la v1 (ADR 0009) : noyau par défaut et noyau de l'entrée EAC. Le noyau Fedora reste installé, en secours.
-- Jamais coché au départ. Recommandé, avec sa raison, si un matériel qu'il est seul à gérer est détecté : la liste de ce matériel reste à établir.
+- Jamais coché au départ. Recommandé, avec sa raison, si un matériel qu'il est seul à gérer est détecté : liste dans `documentations/recherche-configuration-par-noyau.md`.
 - Groupe de choix exclusifs avec les noyaux CachyOS. Avec une carte limitée au pilote 580, seule sa version LTS est proposée.
-- **Réglages du système par noyau.** Chaque noyau vient avec les siens : `cachyos-settings` pour CachyOS, ceux de Bazzite pour OGC, ceux de Fedora pour le noyau Fedora. Ils suivent le noyau démarré, et ceux de Fedora reviennent quand ces noyaux sont retirés. Aujourd'hui, `cachyos-settings` s'applique quel que soit le noyau démarré, et rien ne le défait. Mécanisme et contenu : recherche en cours (27/12/2026).
+- **Réglages du système par noyau.** Chaque noyau vient avec les siens : `cachyos-settings` pour CachyOS, ceux de Bazzite pour OGC, ceux de Fedora pour le noyau Fedora. Ils suivent le noyau démarré, et ceux de Fedora reviennent quand ces noyaux sont retirés. Aujourd'hui, `cachyos-settings` s'applique quel que soit le noyau démarré, et rien ne le défait. Faisable, d'après des essais en conteneur ; décisions à prendre avant la spec : `documentations/recherche-configuration-par-noyau.md`.
 - Vérification quotidienne et notification, pour les noyaux et pilotes que le bureau ne voit pas (ADR 0010). Condition de la première version publique.
 
 ## 7. Interfaces
