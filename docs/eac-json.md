@@ -4,7 +4,7 @@
 
 Ne jamais afficher « compatible », mais « conditions connues réunies » : Epic peut changer ses règles.
 
-Le JSON ne contient ni nom d'utilisateur ni ligne de démarrage complète, seulement les options en cause.
+Le JSON ne contient ni nom d'utilisateur, ni ligne de démarrage complète, ni nom de clé locale, qui reprend souvent celui de la machine : seulement les options et les modules en cause.
 
 ## Résultat
 
@@ -22,15 +22,16 @@ Une ligne de commande mal écrite reste en texte sur la sortie d'erreur, avec le
 - `overall` : `met`, `missing` si au moins une condition manque, même si d'autres sont indéterminées, ou `undetermined`.
 - `is_other_startup` : vrai si l'un des quatre arguments d'Epic manque. Ce démarrage n'est alors pas l'**entrée EAC** : **le dire en premier**. Faux aussi si la ligne de démarrage est illisible.
 - `entry_installed` : `yes`, `no` ou `undetermined`. Avec `is_other_startup`, dire de redémarrer sur l'entrée, ou de l'ajouter (`eac-boot-entry`).
+- `personal_key` : `yes`, `no` ou `undetermined`, si le firmware a la **clé personnelle**. C'est une remarque, qui ne change ni `overall` ni le code de sortie. Avec `yes`, dire qu'Epic refuse les clés créées par l'utilisateur, mais ne dit pas si en avoir une suffit : si le jeu ne démarre pas, c'est une cause possible.
 - `conditions` : toujours toutes, dans l'ordre d'affichage.
 
-Chaque condition a un `code` et un `state` : `met`, `missing` ou `undetermined`. Une condition indéterminée a aussi une `reason` : `unreadable`, ou `not-checked` si Pixodrome ne la contrôle pas encore. Ce n'est jamais un non.
+Chaque condition a un `code` et un `state` : `met`, `missing` ou `undetermined`. Indéterminée, elle n'a pas pu être lue : ce n'est jamais un non.
 
 | `code` | Réunie si | Champs en plus |
 |---|---|---|
 | `secure-boot` | Secure Boot est actif, hors Setup Mode | `secure_boot` : `on`, `off`, `setup-mode`, `undetermined` ou `unsupported`, comme `secure_boot.state` du plan ; `null` sans UEFI. En `setup-mode`, dire de restaurer les clés d'usine, puis d'activer Secure Boot |
 | `mok-keys` | toutes les clés MOK sont des clés reconnues. Une clé inconnue bloque même inutilisée | |
-| `kernel-signature` | une clé reconnue a signé le noyau démarré. **Pas encore contrôlé** : toujours `not-checked` | |
+| `kernel-signature` | une clé reconnue a signé le fichier du noyau démarré. Sinon, dire que l'entrée EAC démarre le noyau de Fedora, qui l'est | |
 | `tpm2` | un TPM 2.0 est présent | |
 | `measured-boot` | le registre PCR 7 du TPM n'est pas nul | |
 | `argument`, quatre fois | la ligne de démarrage a ce texte exact | `argument` : le texte ; `without_effect` : vrai pour `intel_iommu=on` avec un processeur AMD. Dire alors qu'il est sans effet sur cette machine, mais demandé par le guide d'Epic |
@@ -39,9 +40,22 @@ Chaque condition a un `code` et un `state` : `met`, `missing` ou `undetermined`.
 | `kexec-disabled` | kexec est désactivé | |
 | `iommu` | une unité IOMMU est en service. Les groupes en mode `identity` ne comptent pas | `announced` : `yes`, `no` ou `undetermined`, si la machine en a une. `yes` avec `missing` : le noyau ne s'en sert pas |
 | `bpf-lsm` | BPF est parmi les LSM actifs | |
-| `module-signatures` | une clé reconnue a signé chaque module chargé. **Pas encore contrôlé** : toujours `not-checked` | |
+| `module-signatures` | une clé reconnue a signé chaque module chargé | `modules` et `modification`, voir « Modules en cause » |
 
-Tant que `kernel-signature` et `module-signatures` ne sont pas contrôlés, `overall` ne vaut jamais `met`.
+## Modules en cause
+
+`modules` nomme les modules chargés dont la signature ne convient pas, dans l'ordre du noyau. Chacun a un `name` et une `signature` :
+
+| `signature` | Sens |
+|---|---|
+| `unknown-key` | signé par une clé qui n'est pas reconnue, comme un pilote compilé sur la machine |
+| `none` | non signé |
+| `unreadable` | chargé, mais son signataire n'a pas pu être lu |
+
+- La condition manque dès qu'un module est `unknown-key` ou `none`. Elle est indéterminée s'il n'y a que des `unreadable`.
+- Liste vide avec `undetermined` : rien n'a pu être lu d'aucun module, par exemple sans `modinfo`.
+- `modification` : `nvidia-signed` ou `nvidia-signed-580xx`, selon la carte, si le pilote NVIDIA est en cause. Proposer alors « Protected Games ». Sinon `null` : dire de retirer le programme qui a installé le pilote, puis de redémarrer.
+- Si `kernel-signature` manque aussi, parler d'abord du noyau : ses propres modules sont alors presque tous en cause, et la liste peut dépasser cent noms.
 
 ## Options contraires
 

@@ -45,7 +45,8 @@ pub use catalogue::{
 };
 pub use detections::{Answer, Brand, Detection};
 pub use eac::{
-    ContraryOption, EacCheck, EacCondition, EacState, EacSubject, EacUnknown, check_eac,
+    ContraryOption, EacCheck, EacCondition, EacState, EacSubject, FaultyModule, ModuleSignature,
+    check_eac,
 };
 pub use expected_restart::{EXPECTED_RESTART, ExpectedRestart, MokRequest, MokScreen};
 pub use machine::{CommandOutput, Machine, System};

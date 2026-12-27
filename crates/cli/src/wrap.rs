@@ -7,12 +7,14 @@ use pixodrome_engine::REMOVE_REFUSED_KERNELS;
 
 /// The commands that a text tells to run. Pasted in two parts, they would do something
 /// else: they stay whole, even if the terminal then cuts them, which a copy ignores.
-const WHOLE: [&str; 11] = [
+const WHOLE: [&str; 13] = [
     REMOVE_REFUSED_KERNELS,
     "systemctl reboot --firmware-setup",
     "systemctl status 'akmods@*'",
     "sudo /usr/libexec/pixodrome/pixodrome-driver-key rebuild",
     "pixodrome-cli apply --add eac-boot-entry",
+    "pixodrome-cli apply --add nvidia-signed",
+    "pixodrome-cli apply --add nvidia-signed-580xx",
     "mokutil --list-enrolled",
     "sudo mokutil --enable-validation",
     "sudo grubby --update-kernel=ALL --remove-args=iommu",
