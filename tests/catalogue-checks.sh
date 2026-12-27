@@ -503,6 +503,7 @@ fi
 # always once the signed one is. An interruption during the download leaves it so.
 # shellcheck disable=SC2016
 fake dnf '[[ $1 != config-manager ]] || echo "$3" >> "'"$root"'/repository"'
+fake pixodrome-nouveau 'exit 0'
 for id in nvidia-signed nvidia-signed-580xx; do
     script="$(field $id commands | sed 's|/usr/libexec/pixodrome/||; /pixodrome-mok/d')"
     for driver in "" -580xx none; do
