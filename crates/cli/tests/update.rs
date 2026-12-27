@@ -148,42 +148,114 @@ fn a_stop_during_the_preparation_cancels_it() {
     assert_nothing_waits(&computer);
 }
 
-#[test]
-fn an_unexpected_removal_blocks_the_updates() {
-    let removals = [
-        (
-            "E game 1-1",
-            "- remove game.x86_64 1-1 (NOT EXPECTED)",
-            "game",
-        ),
-        (
-            "O old-name 1-1",
-            "- remove old-name.x86_64 1-1 (NOT EXPECTED)",
-            "old-name",
-        ),
-        // The running one.
-        (
-            "E kernel-core 7.0-1",
-            "- remove kernel-core.x86_64 7.0-1 (NOT EXPECTED)",
-            "kernel-core",
-        ),
+/// A game that leaves, and a package replaced by one of another name.
+fn removals() -> Execution {
+    let packages = [
+        "U app 2-1",
+        "O app 1-1",
+        "E game 1-1",
+        "I new-name 1-1",
+        "O old-name 1-1",
     ];
-    for (removal, shown, name) in removals {
-        let packages = ["U app 2-1", "O app 1-1", "I kernel-core 7.1-1", removal];
-        let computer = computer(Execution::succeeds().transaction(&packages));
-        let (exit, output, _) = apply(&computer, &[], "y\ny\n");
+    Execution::succeeds()
+        .transaction(&packages)
+        .printing("Downloading 100%")
+}
+
+const REMOVE: &str = "
+These packages leave with the updates:
+   - remove game.x86_64 1-1
+   - remove old-name.x86_64 1-1 (another package takes its place)
+
+Remove these packages, and restart now to install the updates? [y/N] ";
+
+#[test]
+fn a_package_that_leaves_is_shown_and_confirmed() {
+    let accepted = computer(removals());
+    let (exit, output, errors) = apply(&accepted, &[], "y\ny\n\n");
+    let (before, after) = output.split_once(REMOVE).unwrap();
+    assert!(
+        before.contains("1 package to update, 1 to install, 2 to remove\n"),
+        "{before}"
+    );
+    assert!(!output.contains(RESTART) && !output.contains("NOT EXPECTED"));
+    assert!(after.contains("\nRestarting."), "{after}");
+    assert_eq!((exit, errors.as_str()), (Exit::NothingApplied, ""));
+    assert!(accepted.has_installed_the_updates());
+
+    for answers in ["y\nn\n", "y\n\n", "y\n"] {
+        let refused = computer(removals());
+        let (exit, output, _) = apply(&refused, &[], answers);
+        let (_, after) = output.split_once(REMOVE).unwrap();
+        assert!(after.contains("The updates are cancelled. Nothing was installed.\n"));
         assert_eq!(exit, Exit::NothingApplied);
-        assert!(
-            output.contains("1 package to update, 1 to install, 1 to remove\n"),
-            "{output}"
-        );
-        assert!(output.contains(shown), "{output}");
-        let why = "The updates failed: DNF was blocked, as it would have removed these packages, \
-                   or replaced them by others: ";
-        assert!(output.contains(&format!("{why}{name}.\n")), "{output}");
-        assert!(!output.contains(RESTART));
-        assert_nothing_waits(&computer);
+        assert_eq!(refused.restarts(), []);
+        assert_nothing_waits(&refused);
     }
+}
+
+#[test]
+fn an_old_kernel_leaves_without_a_confirmation() {
+    let packages = ["I kernel-core 7.1-1", "E kernel-core 6.8-1"];
+    let computer = computer(Execution::succeeds().transaction(&packages));
+    let (_, output, _) = apply(&computer, &[], "y\ny\n\n");
+    assert!(
+        output.contains("- remove kernel-core.x86_64 6.8-1 (old kernel)"),
+        "{output}"
+    );
+    assert!(output.contains(RESTART), "{output}");
+    assert!(!output.contains("leave with the updates"), "{output}");
+    assert!(computer.has_installed_the_updates());
+}
+
+#[test]
+fn the_kernel_in_use_never_leaves() {
+    let packages = ["I kernel-core 7.1-1", "E kernel-core 7.0-1", "E game 1-1"];
+    let computer = computer(Execution::succeeds().transaction(&packages));
+    let (exit, output, _) = apply(&computer, &[], "y\ny\n");
+    assert_eq!(exit, Exit::NothingApplied);
+    assert!(
+        output.contains("- remove kernel-core.x86_64 7.0-1 (NOT EXPECTED)"),
+        "{output}"
+    );
+    assert!(
+        output.contains(
+            "The updates failed: DNF was blocked, as it would have removed the kernel in use: \
+             kernel-core.\n"
+        ),
+        "{output}"
+    );
+    assert!(!output.contains(RESTART) && !output.contains("Remove these packages"));
+    assert_nothing_waits(&computer);
+}
+
+#[test]
+fn what_changed_since_the_answer_is_cancelled_and_asked_again() {
+    // The second preparation removes packages, which the first answer did not accept.
+    let computer = computer(updates()).preparing_something_else_meanwhile(removals());
+    let (exit, output, _) = apply(&computer, &[], "y\ny\nn\n");
+    let (_, after) = output.split_once(RESTART).unwrap();
+    let changed = "Warning: what was prepared has changed before your answer";
+    let (_, after) = after.split_once(changed).unwrap();
+    assert!(after.contains("Removing what was prepared"), "{after}");
+    let (_, after) = after.split_once(REMOVE).unwrap();
+    assert!(after.contains("The updates are cancelled."), "{after}");
+    assert_eq!(exit, Exit::NothingApplied);
+    assert_nothing_waits(&computer);
+}
+
+#[test]
+fn a_second_yes_accepts_the_new_preparation() {
+    let another = computer(updates()).preparing_something_else_meanwhile(removals());
+    let (_, output, _) = apply(&another, &[], "y\ny\ny\n\n");
+    assert!(output.contains("\nRestarting."), "{output}");
+    assert!(another.has_installed_the_updates());
+
+    // DNF would refuse at the start: the packages are no longer those it knew.
+    let installing = computer(updates()).installing_meanwhile(&["I vim 1-1"]);
+    let (_, output, _) = apply(&installing, &[], "y\ny\ny\n\n");
+    assert_eq!(output.matches(RESTART).count(), 2, "{output}");
+    assert!(installing.has_installed_the_updates());
 }
 
 #[test]

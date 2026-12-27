@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use pixodrome_engine::{CommandOutput, EXPECTED_RESTART, System};
 
 use crate::check;
-use crate::transaction::Record;
+use crate::transaction::{Record, Removals};
 use crate::{LogFile, Secret, User};
 
 /// What only root can do. Apart from [`pixodrome_engine::Machine`], which only
@@ -62,7 +62,7 @@ pub struct Commands<'a> {
     /// Whose name is in `TARGET_USER`.
     pub user: &'a User,
     /// The packages that DNF may remove: any other removal is blocked.
-    pub removes: &'a [String],
+    pub removes: Removals<'a>,
     /// The code of the MOK screen, alone on their input, which is empty without
     /// it. Never in an argument nor in the environment: other users can read the
     /// former in the list of the processes.
@@ -101,7 +101,7 @@ impl RootSystem {
 
     /// A new directory for the control, with what these commands may remove. Its
     /// name cannot be guessed: a refusal that shows it comes from the control.
-    fn prepare_control(&self, removes: &[String]) -> io::Result<PathBuf> {
+    fn prepare_control(&self, removes: Removals) -> io::Result<PathBuf> {
         let mut random = [0; 16];
         File::open("/dev/urandom")?.read_exact(&mut random)?;
         let name: String = random.iter().map(|byte| format!("{byte:02x}")).collect();
@@ -110,7 +110,14 @@ impl RootSystem {
         builder.mode(0o700);
         builder.recursive(true).create(&self.directory)?;
         builder.recursive(false).create(&directory)?;
-        let lines: String = removes.iter().map(|name| format!("{name}\n")).collect();
+        let declared = match removes {
+            Removals::Declared(declared) => declared,
+            Removals::ToConfirm => {
+                File::create_new(directory.join(check::TO_CONFIRM))?;
+                &[]
+            }
+        };
+        let lines: String = declared.iter().map(|name| format!("{name}\n")).collect();
         fs::write(directory.join(check::REMOVES), lines)?;
         Ok(directory)
     }

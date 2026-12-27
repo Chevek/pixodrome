@@ -7,6 +7,7 @@ use crate::control::{Control, Problem};
 use crate::mok::MokCode;
 use crate::restart::RestartRecord;
 use crate::rules::outcome_without_running;
+use crate::transaction::Removals;
 use crate::{
     Commands, Event, Executor, FORMAT, FailureReason, Outcome, Output, Report, Secret, StepReport,
     StopRequest, User, background,
@@ -137,7 +138,7 @@ fn run(
     let commands = Commands {
         script: step.commands(),
         user: checks.user,
-        removes: step.removes(),
+        removes: Removals::Declared(step.removes()),
         mok_code: code,
     };
     let mut was_used = false;

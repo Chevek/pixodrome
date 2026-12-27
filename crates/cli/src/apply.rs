@@ -5,7 +5,9 @@ use std::io::{self, BufRead, Write};
 use std::path::Path;
 
 use pixodrome_application::session::{self, Ending, LogCopy, Restart};
-use pixodrome_application::transaction::{Package, RemovalCause, Transaction, UpdateChange};
+use pixodrome_application::transaction::{
+    Package, RemovalCause, Removed, Transaction, UpdateChange,
+};
 use pixodrome_application::{
     Awaited, DriverBuild, Event, FailureReason, InSession, LOGS, MokRequest, MokScreen, NextSteps,
     Outcome, RefusalReason, Report, Secret, saved_choices, without_application,
@@ -279,6 +281,7 @@ pub fn write_progress(
         Event::UpdateStarted { .. }
         | Event::UpdatePhase { .. }
         | Event::UpdateReady
+        | Event::UpdateChanged
         | Event::UpdateReport(_) => Ok(()),
     }
 }
@@ -295,9 +298,44 @@ pub fn write_transaction(
         installed,
         updated,
         unexpected,
+        // The question that follows shows them.
+        to_confirm: _,
     } = transaction;
-    let name = |package: &Package| format!("{}.{}", package.name, package.arch);
     writeln!(output, "   DNF transaction:")?;
+    write_removed(output, styles, removed, unexpected)?;
+    for package in installed {
+        let line = format!("+ install {} {}", full_name(package), package.version);
+        writeln!(output, "   {}", printable(&line))?;
+    }
+    for updated in updated {
+        let word = match updated.change {
+            UpdateChange::Upgrade => "^ update",
+            UpdateChange::Downgrade => "v downgrade",
+            UpdateChange::Reinstall => "= reinstall",
+        };
+        let package = &updated.package;
+        let from = match &updated.from {
+            Some(from) if *from != package.version => format!("{from} -> "),
+            _ => String::new(),
+        };
+        let line = format!("{word} {} {from}{}", full_name(package), package.version);
+        writeln!(output, "   {}", printable(&line))?;
+    }
+    if !unexpected.is_empty() {
+        let names = printable(&unexpected.join(", "));
+        let blocked = styles.paint(Style::Failed, "! blocked, nothing of it is done");
+        writeln!(output, "   {blocked}: {names}")?;
+    }
+    Ok(())
+}
+
+/// The packages that leave, one per line, with a word and a sign for each.
+pub fn write_removed(
+    output: &mut dyn Write,
+    styles: Styles,
+    removed: &[Removed],
+    unexpected: &[String],
+) -> io::Result<()> {
     for removed in removed {
         let package = &removed.package;
         let blocked = unexpected.contains(&package.name);
@@ -313,33 +351,14 @@ pub fn write_transaction(
             RemovalCause::OldKernel => " (old kernel)",
         };
         let remove = styles.paint(style, "- remove");
-        let line = printable(&format!("{} {}", name(package), package.version));
+        let line = printable(&format!("{} {}", full_name(package), package.version));
         writeln!(output, "   {remove} {line}{why}")?;
     }
-    for package in installed {
-        let line = format!("+ install {} {}", name(package), package.version);
-        writeln!(output, "   {}", printable(&line))?;
-    }
-    for updated in updated {
-        let word = match updated.change {
-            UpdateChange::Upgrade => "^ update",
-            UpdateChange::Downgrade => "v downgrade",
-            UpdateChange::Reinstall => "= reinstall",
-        };
-        let package = &updated.package;
-        let from = match &updated.from {
-            Some(from) if *from != package.version => format!("{from} -> "),
-            _ => String::new(),
-        };
-        let line = format!("{word} {} {from}{}", name(package), package.version);
-        writeln!(output, "   {}", printable(&line))?;
-    }
-    if !unexpected.is_empty() {
-        let names = printable(&unexpected.join(", "));
-        let blocked = styles.paint(Style::Failed, "! blocked, nothing of it is done");
-        writeln!(output, "   {blocked}: {names}")?;
-    }
     Ok(())
+}
+
+fn full_name(package: &Package) -> String {
+    format!("{}.{}", package.name, package.arch)
 }
 
 /// What the terminal can show of a line that a command wrote for itself: the last
