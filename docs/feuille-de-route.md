@@ -23,7 +23,7 @@ Spécifié dans le [ticket nº 74](https://github.com/Chevek/pixodrome/issues/74
 
 ## 2. Essai EAC v2 sur la machine AMD
 
-- Protocole dans `documentations/recherche-eac-v2.md`, après un passage en machine virtuelle. Avec `pixodrome-cli`, sans attendre les interfaces.
+- Étapes dans `documentations/essai-eac-pas-a-pas.md`, après un passage en machine virtuelle. Avec `pixodrome-cli`, sans attendre les interfaces.
 - Décider ensuite de `module.sig_enforce=1` : le retirer de l'entrée EAC si le jeu fonctionne sans lui.
 - Le mainteneur lance lui-même ce qui modifie le système, après une sauvegarde, phrase de passe du disque vérifiée s'il est chiffré.
 - Vérifier d'abord qu'aucune carte n'a un firmware signé par « Microsoft Option ROM UEFI CA 2023 » : EAC a refusé un PC pour cela.
