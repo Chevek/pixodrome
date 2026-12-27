@@ -96,7 +96,7 @@ END
 make_computer() {
     prepare "dnf install -y --nogpgcheck --repofrompath 'terra,https://repos.fyralabs.com/terra\$releasever' terra-release terra-gpg-keys
         dnf install -y --setopt=install_weak_deps=False terra-release-nvidia dnf5-plugins systemd systemd-pam dbus-daemon \
-            polkit util-linux procps-ng libdnf5-plugin-actions akmods kmodtool rpm-build gcc gcc-c++ make openssl kmod elfutils-libelf-devel
+            polkit util-linux procps-ng libdnf5-plugin-actions rpm-build gcc gcc-c++ make openssl kmod elfutils-libelf-devel
         dnf config-manager setopt terra-nvidia.includepkgs=
         # That of a computer whose driver came from Terra.
         rpmkeys --import /etc/pki/rpm-gpg/RPM-GPG-KEY-terra$version-nvidia
@@ -116,7 +116,9 @@ make_computer() {
         done"
     if [[ $flavour != fedora ]]; then prepare "dnf copr enable -y bieszczaders/kernel-cachyos"; fi
     prepare 'version="$(version_of --repo=fedora kernel-core | tail -n 1)"
-        dnf install -y kernel{,-core,-modules,-modules-core,-devel,-devel-matched}-"$version"; kernels > /etc/fake/running'
+        dnf install -y kernel{,-core,-modules,-modules-core,-devel,-devel-matched}-"$version"; kernels > /etc/fake/running
+        # Without the headers of a kernel, those of the debug one would come with it.
+        dnf install -y --setopt=install_weak_deps=False akmods kmodtool'
     # Two of them: with a limit of two, the update removes the older one.
     case "$flavour" in
         cachyos) prepare 'dnf config-manager setopt installonly_limit=2
@@ -145,7 +147,14 @@ make_computer() {
         rpmbuild -bb --quiet --nodeps --define "_rpmdir /root/older" "${specs[0]}"
         driver=nvidia-driver'"$suffix"' common=nvidia'"$suffix"'-kmod-common kmod=nvidia'"$suffix"'-kmod
         empty $driver "Requires: $common = 3:$older"
-        empty $common "BuildArch: noarch" "Requires: $kmod = 3:$older" "Requires: $driver = 3:$older"
+        empty $common "BuildArch: noarch" "Requires: $kmod = 3:$older" "Requires: $driver = 3:$older" \
+            "Requires: nvidia-modprobe'"$suffix"'"
+        # Its other packages: without them, DNF would mix both series.
+        empty $driver-libs; empty $driver-cuda-libs; empty nvidia-modprobe'"$suffix"'
+        case $driver in
+            *-580xx) for part in cfg gpucomp ml; do empty libnvidia-$part-580xx; done ;;
+            *) empty nvidia-driver-common; empty nvidia-driver-selinux ;;
+        esac
         kmodgenca -a
         # Terra does not publish that one, which is empty.
         rm /root/older/*/kmod-nvidia*.rpm
