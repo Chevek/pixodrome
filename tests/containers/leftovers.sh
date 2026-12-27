@@ -30,7 +30,7 @@ all_cases=(no_answer lact mesa_freeworld kernel_headers intel_drivers codecs_new
     nvidia_rpmfusion nvidia_rpmfusion_580xx
     signed_rpmfusion signed_terra signed_terra_580xx
     signed_update cachyos_settings secure_boot_key
-    boot_states default_kernel refused_kernel driver_kernel flathub)
+    eac_options boot_states default_kernel refused_kernel driver_kernel flathub)
 
 # ───────────────────────────── The cases ─────────────────────────────
 
@@ -525,6 +525,49 @@ enrol_another_key() {
         -outform DER -out /root/another.der
         { printf "\47\0\0\0"; cat /root/another.der; } \
             > /sys/firmware/efi/efivars/db-d719b2cb-3d3a-4596-a3bc-dad00e67656f' || fail "another key cannot be enrolled"
+}
+
+# The entry for Easy Anti-Cheat without the options that contradict it: real kernels of
+# Fedora, whose usual entries keep them, but no start.
+# shellcheck disable=SC2016
+case_eac_options() {
+    local entry=eac-boot-entry entries=/boot/loader/entries first last
+    local hook=/etc/kernel/install.d/97-pixodrome-eac.install
+    local usual="root=UUID=test iommu=pt ro lockdown=confidentiality intel_iommu=on iommu=pt2 iommu.passthrough=1 iommu=soft,pt quiet"
+    local wanted="root=UUID=test ro iommu=pt2 iommu=soft quiet lockdown=integrity iommu.passthrough=0 intel_iommu=on module.sig_enforce=1 sysctl.kernel.kexec_load_disabled=1"
+    start "$AMD"
+    install_pixodrome
+    show_firmware 0
+    first="$(versions_of kernel-core | head -n 1)" last="$(versions_of kernel-core | tail -n 1)"
+    [[ $first != "$last" ]] || fail "the kernel needs two versions: $first"
+    prepare "mkdir -p /etc/dracut.conf.d /etc/kernel $entries
+        echo dracut_rescue_image=no > /etc/dracut.conf.d/99-no-rescue.conf
+        systemd-machine-id-setup; echo '$usual' > /etc/kernel/cmdline"
+    install_kernel "kernel-core-$first"
+    expect_plan "state $entry" to-do
+    inside "cp $entries/*-$first.x86_64.conf /root/usual" || fail "no usual entry"
+    apply $entry
+    expect_eac_options "the entry" "$first"
+    expect "the usual entry does not change" "cmp /root/usual $entries/*-$first.x86_64.conf; grep ' iommu=pt ' /root/usual"
+    expect_plan "state $entry" "done"
+
+    install_kernel "kernel-core-$last"
+    expect_eac_options "after an update of the kernel" "$last"
+    expect "the usual entries keep their options" "[[ \$(grep -l ' iommu=pt .* iommu.passthrough=1 ' $entries/*.x86_64.conf | wc -l) == 2 ]]
+        cmp /root/usual $entries/*-$first.x86_64.conf"
+
+    # What an older Pixodrome left.
+    inside "echo '# older' >> $hook; sed -i 's/^options.*/& iommu=pt/' $entries/*-pixodrome-eac.conf" ||
+        fail "the older entry cannot be made"
+    expect_plan "state $entry" to-do
+    apply $entry
+    expect_eac_options "made again" "$last"
+    expect_plan "state $entry" "done"
+}
+
+expect_eac_options() {
+    expect "$1: starts $2, without the contrary options" "grep '^linux.*$2' $entries/*-pixodrome-eac.conf
+        [[ \$(grep '^options' $entries/*-pixodrome-eac.conf) == 'options $wanted' ]]"
 }
 
 # What the plan of an ordinary user says about the signature of the kernels and the entry
