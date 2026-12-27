@@ -6,7 +6,7 @@ La protection vient d'un contrôle, pas d'une relecture : le catalogue déclare 
 
 Le contrôle passe par le greffon officiel `libdnf5-plugin-actions`, qui peut refuser une transaction déjà calculée. S'il ne répond pas, rien n'est appliqué.
 
-Une exception : la mise à jour préalable, qui concerne tous les paquets et dont le catalogue ne peut pas prévoir les remplacements. Pixodrome n'autorise pas DNF à retirer un paquet pour résoudre un conflit (pas de `--allowerasing`). S'il reste un paquet retiré ou remplacé, hors anciens noyaux, il le montre et demande une confirmation ; sinon, un résumé suffit. Le retrait du noyau en cours d'utilisation reste bloqué (décision du mainteneur, 27/12/2026). Le contrôle agit quand DNF prépare la transaction ; au redémarrage, DNF rejoue la liste contrôlée et refuse si la base RPM a changé.
+Une exception : la mise à jour préalable, qui concerne tous les paquets et dont le catalogue ne peut pas prévoir les remplacements. Pixodrome n'autorise pas DNF à retirer un paquet pour résoudre un conflit (pas de `--allowerasing`). S'il reste un paquet retiré ou remplacé, hors anciens noyaux, il le montre et demande une confirmation ; sinon, un résumé suffit. Le retrait du noyau en cours d'utilisation reste bloqué (décision du mainteneur, 27/12/2026). Le contrôle agit quand DNF prépare la transaction. Avant de l'armer, l'assistant relit ce que DNF a gardé : si ce n'est plus ce qui a été confirmé, ou si une autre transaction a eu lieu depuis, il l'annule, prépare de nouveau et repose la question. Au redémarrage, DNF rejoue la liste contrôlée et refuse si la base RPM a changé.
 
 ## Considered Options
 

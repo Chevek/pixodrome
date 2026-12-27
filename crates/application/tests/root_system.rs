@@ -10,6 +10,7 @@ use std::thread;
 use std::time::Duration;
 
 use pixodrome_application::background::BUILDING;
+use pixodrome_application::transaction::Removals;
 use pixodrome_application::{Commands, Executor, Output, RootSystem, Secret, User, check};
 
 use pixodrome_engine::{Machine, System};
@@ -45,7 +46,7 @@ fn execute_with(
     let commands = Commands {
         script,
         user: &user,
-        removes,
+        removes: Removals::Declared(removes),
         mok_code,
     };
     let mut lines = Vec::new();
@@ -122,6 +123,28 @@ fn gives_the_control_what_may_be_removed_and_reads_what_it_writes() {
 }
 
 #[test]
+fn only_the_commands_of_the_preliminary_update_let_the_user_confirm_the_removals() {
+    let user = User {
+        name: "alice".into(),
+        uid: 1000,
+        gid: 1000,
+        home: "/home/alice".into(),
+    };
+    let marked = |removes| {
+        let script = format!("test -e \"${}/removals-to-confirm\"", check::VARIABLE);
+        let commands = Commands {
+            script: &script,
+            user: &user,
+            removes,
+            mok_code: None,
+        };
+        root_system().execute(&commands, &mut |_| {}).unwrap()
+    };
+    assert_eq!(marked(Removals::ToConfirm), Some(0));
+    assert_eq!(marked(Removals::Declared(&[])), Some(1));
+}
+
+#[test]
 fn tells_the_transactions_of_a_program_left_by_earlier_commands() {
     let system = root_system();
     let script = format!(
@@ -148,7 +171,7 @@ fn runs_nothing_without_a_place_for_the_control() {
     let commands = Commands {
         script: &format!("touch {}", marker.display()),
         user: &user,
-        removes: &[],
+        removes: Removals::Declared(&[]),
         mok_code: None,
     };
     let result = RootSystem::new("/proc/nowhere").execute(&commands, &mut |_| {});

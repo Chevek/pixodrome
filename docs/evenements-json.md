@@ -29,7 +29,7 @@ Codes de sortie de `pkexec` sans aucun événement : 126, l'utilisateur a fermé
 | `sleep-not-blocked` | `detail` : message du système, non traduit | la veille et l'extinction n'ont pas pu être bloquées. L'application continue : demander à l'utilisateur d'y veiller jusqu'au bilan |
 | `step-started` | `id`, `position` (à partir de 1), `total` | le tour de cette modification, ou de ce reste, commence : ses commandes, ou d'abord sa vérification si seul root peut la faire |
 | `output` | `id`, `line` | une ligne de leur sortie, erreurs comprises. Texte brut : retirer les caractères de contrôle avant de l'afficher |
-| `transaction` | `id`, `removed`, `installed`, `updated`, `unexpected` | DNF a calculé ce qu'il ferait et n'a encore rien fait. À montrer dans cet ordre, chaque liste avec un mot et un symbole. Rien n'est envoyé s'il n'y a rien à faire |
+| `transaction` | `id`, `removed`, `installed`, `updated`, `unexpected` ; `to_confirm`, seulement pour la mise à jour préalable | DNF a calculé ce qu'il ferait et n'a encore rien fait. À montrer dans cet ordre, chaque liste avec un mot et un symbole. Rien n'est envoyé s'il n'y a rien à faire |
 | `step-finished` | `id`, `outcome` | elles sont finies ou sautées, et la vérification est faite |
 | `session-step-started` | `id` | **donné par `session::apply`, jamais par l'assistant** : il a fini, et les commandes de session de cette modification commencent, sans root. Suivent leurs `output`, puis un second `step-finished`, avec son vrai résultat |
 | `stop-requested` | aucun | l'arrêt est demandé. La modification commencée et pas encore finie se termine, et aucune autre ne démarre. Au plus une fois, entre `started` et `report` |
@@ -55,13 +55,16 @@ Dans `transaction`, chaque paquet a `name`, `arch` et `version`, avec en plus :
 | `refused` | comme plus haut | `no-session-user`, `already-running`, `lock-unavailable`, `unsupported-machine`, `unsupported-desktop`, `transactions-not-controlled` ou `log-not-writable`. Rien ne suit |
 | `update-started` | `format` | acceptée |
 | `update-phase` | `phase` | ce qui commence : `preparing`, DNF télécharge et vérifie, sans rien installer ; `arming`, après l'accord ; `cleaning`, ce qui était préparé est supprimé. Ignorer une phase inconnue |
-| `output`, `transaction` | `id` vaut `system-update` | comme pour une application. Un retrait imprévu bloque la préparation |
+| `output`, `transaction` | `id` vaut `system-update` | comme pour une application, sauf les retraits : voir plus bas |
 | `update-ready` | aucun | tout est prêt, rien n'est armé. L'assistant attend la réponse |
+| `update-changed` | aucun | l'utilisateur a accepté, mais ce qui est préparé n'est plus ce qui lui a été montré. Rien n'est armé : la préparation est supprimée puis refaite, avec un nouveau `transaction`, et `update-ready` revient si tout va bien. Poser de nouveau la question |
 | `update-report` | `outcome` ; `left_behind`, présent seulement s'il vaut `true` | toujours en dernier |
 
 `sleep-not-blocked`, `stop-requested` et `log-incomplete` gardent leur sens. La veille et l'extinction ne sont pas bloquées pendant l'attente de la réponse.
 
-**La réponse** est une ligne sur l'entrée de l'assistant, `accept`, et seulement après `update-ready`. Toute autre ligne, `accept` envoyé trop tôt ou la fin de l'entrée annulent. Une commande DNF commencée se termine d'abord. Une fois l'accord donné, l'entrée ne compte plus. Tant que rien n'est armé, même un assistant tué ne laisse rien s'installer.
+**Retraits.** `to_confirm` donne les noms des paquets retirés, ou remplacés par un paquet d'un autre nom ; absent s'il n'y en a pas. Les montrer avant la question, avec le mot et le symbole de leur `cause`, et dire que l'accord vaut aussi pour eux. Les anciens noyaux n'y sont pas : un résumé suffit. Le noyau en cours d'utilisation est dans `unexpected`, et bloque la préparation. En Rust, `Interface::agrees` reçoit ces paquets. L'interface n'envoie aucun nom : l'assistant garde lui-même ce qu'il a montré, et le compare à ce que DNF a préparé avant d'armer.
+
+**La réponse** est une ligne sur l'entrée de l'assistant, `accept`, et seulement après `update-ready`, une fois pour chacun. Toute autre ligne, `accept` envoyé trop tôt ou la fin de l'entrée annulent. Une commande DNF commencée se termine d'abord. Une fois l'accord donné, l'entrée ne compte plus, sauf après `update-changed` : si elle est fermée, tout est annulé. Tant que rien n'est armé, même un assistant tué ne laisse rien s'installer.
 
 | `outcome` | Sens |
 |---|---|
@@ -71,6 +74,14 @@ Dans `transaction`, chaque paquet a `name`, `arch` et `version`, avec en plus :
 | `failed` (`reason`, `messages`) | les codes de `failed` plus bas, sauf `still-to-do`, et `not-armed` : le prochain démarrage n'installerait pas cette mise à jour, par exemple parce que Discover a déjà armé la sienne, qui reste en place |
 
 Après `cancelled` et `failed`, ce qui était préparé est supprimé. `left_behind` dit que cela a échoué : conseiller `sudo dnf offline clean`.
+
+**Avant de lancer l'assistant**, l'interface se renseigne elle-même, sans root et sans télécharger de paquet, avec `pixodrome_application::update::conditions`. Rien de cela ne passe par les événements.
+
+| Fonction | À faire |
+|---|---|
+| `update_needs` | montrer `download`, en octets, avant l'accord. Si `shortages` n'est pas vide, dire où (`mount`), combien il faut (`needed`) et ce qui est libre (`free`), et ne pas lancer l'assistant. `None` : taille inconnue, le dire et continuer |
+| `is_metered` | demander l'accord de télécharger sur cette connexion. Un état inconnu rend `false` : pas de question |
+| `is_on_battery` | à `update-ready` : conseiller de brancher l'ordinateur, sans bloquer |
 
 ## Commandes de session
 

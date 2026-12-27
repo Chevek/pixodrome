@@ -8,7 +8,7 @@ use pixodrome_engine::Machine;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
-use crate::transaction::{Change, Record, removes_a_package};
+use crate::transaction::{Change, Record, Removals, removes_a_package};
 use crate::{Commands, Executor, Output, User};
 
 /// For what DNF only has to read.
@@ -62,7 +62,7 @@ impl<'a> Control<'a> {
         let commands = Commands {
             script: PROOF,
             user: self.user,
-            removes: &[],
+            removes: Removals::Declared(&[]),
             mok_code: None,
         };
         let (mut lines, mut refusals) = (Vec::new(), Vec::new());
@@ -113,7 +113,7 @@ impl<'a> Control<'a> {
     }
 
     /// The last transaction in the history, 0 if there is none yet.
-    fn last_transaction(&self) -> Option<u64> {
+    pub(crate) fn last_transaction(&self) -> Option<u64> {
         let done: Vec<Done> = self.read(HISTORY)?;
         Some(done.iter().map(|done| done.id).max().unwrap_or(0))
     }
