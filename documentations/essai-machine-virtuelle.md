@@ -83,9 +83,9 @@ Depuis l'ADR 0008, CachyOS ne vient plus d'office avec Secure Boot actif : il fa
    - [x] Le journal l'a aussi : `sudo less` sur le dernier fichier de `/var/log/pixodrome/`.
 4. Réparer : `sudo sed -i '/github.com/d' /etc/hosts`, puis `pixodrome-cli apply`. Refuser le redémarrage.
 5. `pixodrome-cli plan`, puis `pixodrome-cli apply`.
-   - [ ] Les deux rappellent le redémarrage attendu, et `apply` le propose de nouveau. Redémarrer.
+   - [x] Les deux rappellent le redémarrage attendu, et `apply` le propose de nouveau. Redémarrer.
    - [x] Plus rien à faire.
-   - [ ] Plus aucun rappel.
+   - [x] Plus aucun rappel.
 
 ### E. `45-kde-secure-boot` : le code à l'écran MOK
 
@@ -231,6 +231,7 @@ Le RPM essayé est `pixodrome-0.1.0-0.20261225031957` : le commit indiqué, plus
 | C |25/12/2026 |commit 83a4ca82bcb3b0c8a74cd546c957c0357acd9a9e |OK, ancienne version ; cases vides à essayer |
 | C | 27/12/2026 |commit 3982813 |OK, par Claude : 32 modifications en un passage, aucun échec, noyau CachyOS démarré, extensions actives, plus rien à faire. Lisibilité sur fond clair et sombre confirmée par le mainteneur sur les captures. Deux défauts, corrigés depuis : Secure Boot proposé alors que ce firmware ne l'a pas, et lignes coupées au milieu des mots. Étape 4 essayée avec ces corrections |
 | D |25/12/2026 |commit 83a4ca82bcb3b0c8a74cd546c957c0357acd9a9e |OK, ancienne version ; cases vides à essayer |
+| D | 27/12/2026 |commit 5fcff08 |OK, par Claude. `Ctrl+C` pendant l'installation du noyau CachyOS : 5 modifications appliquées, 22 non commencées, redémarrage déconseillé. Reprise : les 22 seulement, `selawik-fonts` échoue comme prévu, puis réussit seule. Redémarrage refusé deux fois, rappelé par `plan` et `apply`, puis accepté : plus rien à faire, plus de rappel |
 | E |25/12/2026 |commit 83a4ca82bcb3b0c8a74cd546c957c0357acd9a9e |OK, ancienne version ; cases vides à essayer |
 | F |25/12/2026 |commit 83a4ca82bcb3b0c8a74cd546c957c0357acd9a9e |OK, ancienne version ; cases vides à essayer |
 | G | 26/12/2026 |commit 9d1e73370af4e19b3215b0e485b3591e91be1276 |OK avec `45-gnome-secure-boot` ; reste `44-kde-secure-boot` |
