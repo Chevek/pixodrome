@@ -6,6 +6,7 @@
 //! - [`helper`] is the root side, started with [`ARGUMENT`];
 //! - [`session`] is the side of the interface;
 //! - [`conditions`] is what the interface shows before: size, space, connection, battery;
+//! - [`module`] builds the NVIDIA module that the updates need;
 //! - [`last`] tells what became of it after the restart.
 
 mod answers;
@@ -13,6 +14,7 @@ pub mod conditions;
 pub mod flatpaks;
 pub(crate) mod helper;
 pub mod last;
+pub mod module;
 mod prepared;
 pub mod session;
 
@@ -66,7 +68,12 @@ pub enum UpdatePhase {
     /// In the session of the user, before the helper starts: see [`flatpaks`].
     UserFlatpaks,
     SystemFlatpaks,
-    /// DNF downloads the updates and tests them. The longest one.
+    /// Only with the NVIDIA driver of Terra: finds whether its module must be built, and gets
+    /// what this needs.
+    PreparingModule,
+    /// Only if a kernel or this driver changes: see [`crate::Event::ModuleBuild`].
+    BuildingModule,
+    /// DNF downloads the updates and tests them. The longest one, usually.
     Preparing,
     /// The user has agreed.
     Arming,
@@ -84,6 +91,10 @@ pub struct UpdateReport {
     /// What was prepared could not be removed: the next start may still install it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub left_behind: bool,
+    /// The files made to build the NVIDIA module could not all be removed. They install
+    /// nothing, and the next update removes them.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub module_left_behind: bool,
 }
 
 impl UpdateReport {
@@ -91,6 +102,7 @@ impl UpdateReport {
     const NOT_PREPARED: Self = Self {
         outcome: UpdateOutcome::Cancelled,
         left_behind: false,
+        module_left_behind: false,
     };
 }
 

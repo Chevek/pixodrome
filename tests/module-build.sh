@@ -1,0 +1,194 @@
+#!/usr/bin/bash
+# shellcheck disable=SC2016
+# Tests the build of the NVIDIA module before the updates, in a fake root, with fake tools.
+# The real ones are tried by tests/containers/nvidia-update.sh.
+set -eu
+here="$(cd "$(dirname "$0")/.." && pwd)"
+export PIXODROME_ROOT; PIXODROME_ROOT="$(mktemp -d)"
+trap 'rm -rf "${PIXODROME_ROOT:?}"' EXIT
+# shellcheck source=tests/fake-nvidia
+. "$here/tests/fake-nvidia"
+export PATH="$PIXODROME_ROOT/bin:$PATH"
+script="$here/system/pixodrome-module-build"
+work="$PIXODROME_ROOT/var/lib/pixodrome/module"
+lib="$PIXODROME_ROOT/lib/modules" headers="$PIXODROME_ROOT/usr/src/kernels"
+fail() { echo "FAIL $what: $*"; sed 's/^/     /' "$PIXODROME_ROOT/output"; exit 1; }
+ok() { echo "ok   $what"; }
+runs() { "$script" "$@" > "$PIXODROME_ROOT/output" 2>&1; }
+is() { [[ $1 == "$2" ]] || fail "expected '$2', got '$1'"; }
+calls() { xargs < "$PIXODROME_ROOT/calls"; : > "$PIXODROME_ROOT/calls"; }
+
+# The installed packages, one on each line: a name, or a name with its version.
+fake rpm 'installed="$PIXODROME_ROOT/packages"
+case "$1" in
+    -qa) cat "$PIXODROME_ROOT/version" ;;
+    -qf) echo kernel-core ;;
+    -E) echo 45 ;;
+    -q) for name in "${@:2}"; do [[ $name != rpm ]] || continue; grep -qxF -- "$name" "$installed" || exit 1; done ;;
+esac'
+# The plan of the update, the headers that come and leave, and the package of the driver.
+fake dnf 'case " $* " in
+    *" --assumeno "*) cat "$PIXODROME_ROOT/plan"; echo "Operation aborted by the user." >&2; exit 1 ;;
+    *" repoquery "*) grep -F -- "${*: -1}" "$PIXODROME_ROOT/available" || true; exit ;;
+    *" download "*) touch "$3/${*: -1}.rpm" ;;
+esac
+echo "$1 $(printf "%s\n" "${@:2}" | grep -v "skip_if\|^-y\|^/" | xargs)" >> "$PIXODROME_ROOT/calls"
+kernels="$PIXODROME_ROOT/usr/src/kernels"
+case "$1" in
+    install) for name; do [[ $name != *-devel-* ]] || {
+        echo "$name" >> "$PIXODROME_ROOT/packages"; mkdir -p "$kernels/${name#*-devel-}"; }; done ;;
+    remove) for name in "${@:4}"; do
+        sed -i "/^$name\$/d" "$PIXODROME_ROOT/packages"; name="${name#*-devel-}"; rmdir "${kernels:?}/${name:?}"; done ;;
+esac'
+fake rpmkeys 'cat "$PIXODROME_ROOT/signature"'
+fake rpm2cpio 'true'
+fake cpio 'mkdir -p usr/src/akmods; echo new > usr/src/akmods/new.src.rpm'
+fake chown 'true'
+fake kmodgenca 'echo key >> "$PIXODROME_ROOT/calls"'
+fake systemctl 'true'
+# akmodsbuild: a kernel without its link, or that is broken, gets nothing.
+fake systemd-run 'while [[ $1 != --kernels ]]; do shift; done
+kernel=$2 results=$4 log=$6 source=$7
+echo "built $kernel from $(cat "$source")" >> "$PIXODROME_ROOT/calls"
+[[ $(readlink "$PIXODROME_ROOT/lib/modules/$kernel/build") == */usr/src/kernels/$kernel ]] || exit 2
+if [[ -e $PIXODROME_ROOT/broken ]]; then
+    printf "%s\n" "CC a.o" "nv.c:1:2: error: unknown thing" > "$log"
+    [[ ! -e $PIXODROME_ROOT/stops ]] || "$PIXODROME_ROOT/script" stop
+    exit 1
+fi
+echo module > "$results/kmod-nvidia$(cat "$PIXODROME_ROOT/suffix")-$kernel-9-1.x86_64.rpm"'
+ln -s "$script" "$PIXODROME_ROOT/script"
+
+plan() { printf '%s\n' "$@" "" "Transaction Summary:" " Installing: 9 packages" > "$PIXODROME_ROOT/plan"; }
+# Terra, its driver for this series, and these kernels with their headers and their module.
+computer() {
+    rm -rf "${PIXODROME_ROOT:?}/"{lib,usr,var,calls,broken,stops}
+    : > "$PIXODROME_ROOT/calls"; : > "$PIXODROME_ROOT/available"
+    printf '%s' "$1" > "$PIXODROME_ROOT/suffix"
+    printf '%s\n' "akmod-nvidia$1" "nvidia-driver$1" > "$PIXODROME_ROOT/packages"
+    echo 620.1 > "$PIXODROME_ROOT/version"
+    echo "a.rpm: digests signatures OK" > "$PIXODROME_ROOT/signature"
+    mkdir -p "$PIXODROME_ROOT/usr/src/akmods" "$PIXODROME_ROOT/etc/pki/akmods/certs"
+    touch "$PIXODROME_ROOT/etc/pki/akmods/certs/public_key.der"
+    echo installed > "$PIXODROME_ROOT/usr/src/akmods/old.src.rpm"
+    ln -s old.src.rpm "$PIXODROME_ROOT/usr/src/akmods/nvidia$1-kmod.latest"
+    local kernel
+    for kernel in "${@:2}"; do
+        mkdir -p "$lib/$kernel" "$headers/$kernel"
+        touch "$lib/$kernel/vmlinuz"
+        ln -s "/usr/src/kernels/$kernel" "$lib/$kernel/build"
+        echo "kernel-devel-$kernel" >> "$PIXODROME_ROOT/packages"
+        module "$kernel" 620.1
+    done
+}
+old=7.1.0-300.fc45.x86_64 used=7.2.0-300.fc45.x86_64 new=7.3.0-300.fc45.x86_64
+cachy=7.4.0-2.cachylts1.fc45.x86_64
+kernel_comes=("Installing:" " kernel-core x86_64 0:7.3.0-300.fc45 updates 1.0 MiB"
+    " kernel-modules-core x86_64 0:7.3.0-300.fc45 updates 1.0 MiB")
+driver_comes=("Upgrading:" " akmod-nvidia x86_64 3:620.2-1.fc45 terra-nvidia 1.0 MiB"
+    "   replacing akmod-nvidia x86_64 3:620.1-1.fc45 terra-nvidia 1.0 MiB")
+
+card 0x10de
+what="the driver of Terra and its card"; computer "" $used
+runs needed || fail "not needed"; ok
+what="no card"; card 0x1002; ! runs needed || fail "needed"; card 0x10de; ok
+what="the signed driver, which is not built here"
+mkdir -p "$PIXODROME_ROOT/var/lib/pixodrome"; touch "$PIXODROME_ROOT/var/lib/pixodrome/nvidia-signed"
+! runs needed || fail "needed"; ok
+what="another driver, or none"; computer "" $used; echo akmod-nvidia > "$PIXODROME_ROOT/packages"
+! runs needed || fail "needed"; ok
+
+what="neither the driver nor a kernel changes"; computer "" $used
+plan "Upgrading:" " kernel-headers x86_64 0:7.3.0-300.fc45 updates 1.0 MiB" "Skipping packages with conflicts:" "${kernel_comes[1]}"
+runs prepare || fail "fails"
+is "$("$script" kernels)" ""; is "$(calls)" ""; ok
+
+what="a new kernel: only its module, from the installed driver"
+computer "" $used; plan "${kernel_comes[@]}"
+runs prepare || fail "fails"
+is "$("$script" kernels)" "build $new"
+is "$(calls)" "install --setopt=installonly_limit=0 kernel-devel-$new"
+runs build $new || fail "is not built"
+is "$(calls)" "built $new from installed"
+[[ ! -e $lib/$new ]] || fail "its directory stays"
+[[ $(stat --format=%a "$work"/kmod-*.rpm) == 600 && ! -e $work/build ]] || fail "wrong files"
+is "$("$script" arguments | xargs)" "--action=install $work/kmod-nvidia-$new-9-1.x86_64.rpm"; ok
+
+what="a second preparation builds nothing again"
+runs prepare || fail "fails"
+is "$("$script" kernels)" "ready $new"; is "$(calls)" ""; ok
+
+what="once DNF has the modules, only the note about the headers stays"
+runs copied || fail "fails"; is "$(ls "$work")" headers; ok
+what="the headers leave at the next update if their kernel did not come"
+plan "Upgrading:"; runs prepare || fail "fails"
+is "$(calls)" "remove --no-autoremove kernel-devel-$new"; ok
+
+what="the headers of an installed kernel stay"
+computer "" $used; plan "${kernel_comes[@]}"; runs prepare; runs copied; calls > /dev/null
+mkdir -p "$lib/$new"; touch "$lib/$new/vmlinuz"; plan "Upgrading:"
+runs prepare || fail "fails"; is "$(calls)" ""; [[ ! -e $work/headers ]] || fail "still noted"; ok
+
+what="a new driver: a module for each kernel that stays, from its new source"
+computer "" $old $used
+plan "${driver_comes[@]}" "${kernel_comes[@]}" " kernel-cachyos-lts-core x86_64 0:7.4.0-2.cachylts1.fc45 copr 1.0 MiB" \
+    "Removing:" " kernel-core x86_64 0:7.1.0-300.fc45 updates 1.0 MiB"
+runs prepare || fail "fails"
+is "$("$script" kernels | xargs)" "build $new build $cachy build $used"
+is "$(calls)" "install --setopt=installonly_limit=0 kernel-devel-$new kernel-cachyos-lts-devel-$cachy download --destdir akmod-nvidia-620.2-1.fc45.x86_64"
+for kernel in $new $cachy $used; do runs build "$kernel" || fail "$kernel is not built"; done
+is "$(calls)" "built $new from new built $cachy from new built $used from new"
+[[ -L $lib/$used/build && ! -e $lib/$cachy ]] || fail "wrong links"; ok
+what="the headers of the kernel that leaves go with it"
+is "$("$script" arguments | grep -A9 remove | xargs)" "--action=remove kernel-devel-$old"; ok
+
+what="the 580 series"; computer -580xx $used
+plan "${driver_comes[@]//akmod-nvidia/akmod-nvidia-580xx}"
+runs prepare || fail "fails"; is "$("$script" kernels)" "build $used"
+runs build $used || fail "is not built"
+is "$("$script" arguments | xargs)" "--action=install $work/kmod-nvidia-580xx-$used-9-1.x86_64.rpm"; ok
+
+what="a source that nobody signed is refused"; computer "" $used; plan "${driver_comes[@]}"
+for signature in "a.rpm: digests OK" "a.rpm: digests SIGNATURES NOT OK"; do
+    echo "$signature" > "$PIXODROME_ROOT/signature"
+    ! runs prepare || fail "accepted"
+    [[ ! -e $work/driver.src.rpm ]] || fail "kept"
+done; ok
+
+without_headers() { sed -i "/devel-$1/d" "$PIXODROME_ROOT/packages"; rmdir "${headers:?}/${1:?}"; }
+what="a kernel without headers that never had the driver is left alone"
+computer "" $old $used; plan "${driver_comes[@]}"; without_headers $old; no_module $old
+runs prepare || fail "fails"; is "$("$script" kernels)" "build $used"; ok
+what="its headers come if they are available"; echo "kernel-devel-$old" > "$PIXODROME_ROOT/available"; calls > /dev/null
+runs prepare || fail "fails"
+is "$("$script" kernels | xargs)" "build $old build $used"
+is "$(calls)" "install --setopt=installonly_limit=0 kernel-devel-$old"; ok
+
+what="a failure says why, and leaves nothing"; computer "" $used; plan "${kernel_comes[@]}"; runs prepare
+touch "$PIXODROME_ROOT/broken"
+! runs build $new || fail "succeeds"
+grep -qx 'nv.c:1:2: error: unknown thing' "$PIXODROME_ROOT/output" || fail "no reason"
+grep -q 'CC a.o' "$PIXODROME_ROOT/var/log/pixodrome/nvidia-$new.log" || fail "no log"
+[[ ! -e $lib/$new && ! -e $work/build && -z $(compgen -G "$work/*nvidia*.rpm") ]] || fail "files stay"
+calls > /dev/null; runs clean || fail "cannot clean"
+is "$(calls)" "remove --no-autoremove kernel-devel-$new"
+[[ ! -e $work && ! -e $headers/$new && -e $headers/$used ]] || fail "wrong files after the cleaning"; ok
+
+what="a stop is not a failure to explain"; computer "" $used; plan "${kernel_comes[@]}"; runs prepare
+touch "$PIXODROME_ROOT/broken" "$PIXODROME_ROOT/stops"
+! runs build $new || fail "succeeds"
+[[ ! -s $PIXODROME_ROOT/output && ! -e $lib/$new && ! -e $work/build ]] || fail "says something, or leaves files"; ok
+
+what="the link of a build that was killed goes away"
+mkdir -p "$lib/$new"; ln -s /usr/src/kernels/$new "$lib/$new/build"
+runs clean || fail "fails"; [[ ! -e $lib/$new && -L $lib/$used/build ]] || fail "wrong links"; ok
+
+what="the space that a new kernel takes"; computer "" $used
+is "$("$script" space <<< "in kernel-core 0:$new" | xargs)" \
+    "headers kernel-devel-$new room 943718400 /tmp room 25165824 /var/lib room 12582912 /usr"; ok
+what="the space for a new driver of the 580 series"; computer -580xx $old $used
+is "$(printf '%s\n' "in akmod-nvidia-580xx 3:580.2-1.fc45.x86_64" "out kernel-core 0:$old" | "$script" space | xargs)" \
+    "again akmod-nvidia-580xx-580.2-1.fc45.x86_64 room 3145728000 /tmp room 1027604480 /var/lib room 94371840 /usr"; ok
+what="no space without a change for the driver, or without it"
+is "$("$script" space <<< "in app 0:1-1.x86_64")" ""
+: > "$PIXODROME_ROOT/packages"; is "$("$script" space <<< "in kernel-core 0:$new")" ""; ok

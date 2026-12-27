@@ -6,6 +6,7 @@ mod conditions;
 #[path = "../../../engine/tests/fake_machine/mod.rs"]
 pub mod fake_machine;
 mod flatpaks;
+mod module;
 mod offline;
 pub mod restarts;
 
@@ -29,6 +30,7 @@ use pixodrome_application::transaction::{
 };
 use pixodrome_application::update::flatpaks::{HAS_SYSTEM, HAS_USER};
 use pixodrome_application::update::last::{ARMED_UPDATE, STATE};
+use pixodrome_application::update::module::NEEDED;
 use pixodrome_application::{
     CHANGED_SINCE_START, CHECK_UPDATES, Commands, Executor, FIRMWARE_UPDATES, HISTORY, Hold,
     InSession, LogFile, Output, PROOF, Secret, SessionExecutor, Stop, User, helper,
@@ -79,6 +81,7 @@ pub struct FakeComputer {
     forgets_restarts: bool,
     root_log: RootLog,
     offline: Mutex<offline::Offline>,
+    module_build: module::ModuleBuild,
     /// The logs of root and the state directory of alice.
     files: TestDirectory,
 }
@@ -343,6 +346,7 @@ impl FakeComputer {
                 .command(FIRMWARE_UPDATES, 127, "")
                 .command(HAS_SYSTEM, 1, "")
                 .command(HAS_USER, 1, "")
+                .command(NEEDED, 1, "")
                 .command(BUILDING, 1, "")
                 .command(BUILD_FAILED, 1, ""),
             executions: HashMap::new(),
@@ -367,6 +371,7 @@ impl FakeComputer {
             forgets_restarts: false,
             root_log: RootLog::Possible,
             offline: Mutex::default(),
+            module_build: module::ModuleBuild::default(),
             files,
         };
         computer.logged_into(desktop.as_deref())
@@ -652,6 +657,9 @@ impl Executor for FakeComputer {
             assert_ne!(self.awake.load(Ordering::SeqCst), self.without_logind);
             return result;
         }
+        if let Some(result) = self.execute_module_build(commands, on_output) {
+            return result;
+        }
         let Some(execution) = self.executions.get(script) else {
             panic!("unexpected root commands {script}");
         };
@@ -727,6 +735,10 @@ impl Executor for FakeComputer {
             RootLog::Impossible => Err(io::ErrorKind::ReadOnlyFilesystem.into()),
             RootLog::FullAfter(lines) => Ok(Box::new(SmallDisk(lines))),
         }
+    }
+
+    fn stop_module_build(&self) {
+        self.interrupt_module_build();
     }
 
     fn pause(&self, _duration: Duration) {}

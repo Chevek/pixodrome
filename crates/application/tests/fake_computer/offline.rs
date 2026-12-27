@@ -5,6 +5,7 @@ use std::io;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use pixodrome_application::update::last::{LOG, STATE};
+use pixodrome_application::update::module::PREPARE_WITH_MODULE;
 use pixodrome_application::update::{ARM, CLEAN, IS_ARMED, PREPARE, PREPARED};
 use pixodrome_application::{CHANGED_SINCE_START, CHECK_UPDATES, Commands, HISTORY, Output};
 use serde_json::{Value, json};
@@ -173,8 +174,9 @@ impl FakeComputer {
     ) -> Option<io::Result<Option<i32>>> {
         let mut offline = self.offline.lock().unwrap();
         let result = match commands.script {
-            PREPARE => {
-                assert!(!PREPARE.contains("--allowerasing"));
+            PREPARE | PREPARE_WITH_MODULE => {
+                assert!(!commands.script.contains("--allowerasing"));
+                self.assert_modules_are_ready(commands.script == PREPARE_WITH_MODULE);
                 offline.is_armed = false;
                 let nothing = Execution::succeeds().transaction(&[]);
                 let updates = offline.updates.as_ref().unwrap_or(&nothing);

@@ -10,7 +10,7 @@ use super::answers::Answers;
 use super::flatpaks::{self, Installation, Told};
 use super::last::{Armed, is_unfinished};
 use super::prepared::Prepared;
-use super::{ARM, CLEAN, IS_ARMED, PREPARE, STEP, UpdateOutcome, UpdatePhase, UpdateReport};
+use super::{ARM, CLEAN, IS_ARMED, STEP, UpdateOutcome, UpdatePhase, UpdateReport};
 use crate::apply::run_script;
 use crate::control::{Control, LIMIT, Problem};
 use crate::helper::{Channel, authorise, lock, open_log, serve};
@@ -62,18 +62,21 @@ fn accept(
         executor,
         control,
         channel,
+        has_module_files: false,
     };
     let report = update.run(answers);
     send(&Event::UpdateReport(report));
     Ok(())
 }
 
-struct Update<'a, 'b> {
-    user: &'a User,
-    machine: &'a dyn Machine,
-    executor: &'a dyn Executor,
-    control: Control<'a>,
-    channel: &'a Mutex<Channel<'b>>,
+pub(super) struct Update<'a, 'b> {
+    pub(super) user: &'a User,
+    pub(super) machine: &'a dyn Machine,
+    pub(super) executor: &'a dyn Executor,
+    pub(super) control: Control<'a>,
+    pub(super) channel: &'a Mutex<Channel<'b>>,
+    /// Whether something was made to build the NVIDIA module.
+    pub(super) has_module_files: bool,
 }
 
 impl Update<'_, '_> {
@@ -95,7 +98,9 @@ impl Update<'_, '_> {
         }
         let mut awake = awake.ok();
         let outcome = loop {
-            let prepared = match self.prepare() {
+            // Again after a change: another kernel may come now. What is built stays.
+            let prepared = self.build_modules(answers);
+            let prepared = match prepared.and_then(|script| self.prepare(script)) {
                 Ok(prepared) => prepared,
                 Err(outcome) => break outcome,
             };
@@ -124,9 +129,16 @@ impl Update<'_, '_> {
             UpdateOutcome::Armed | UpdateOutcome::NothingToDo => false,
             UpdateOutcome::Cancelled | UpdateOutcome::Failed { .. } => !self.clean(),
         };
+        let is_module_left = if outcome == UpdateOutcome::Armed {
+            self.forget_modules();
+            false
+        } else {
+            !self.clean_modules()
+        };
         UpdateReport {
             outcome,
             left_behind: is_left,
+            module_left_behind: is_module_left,
         }
     }
 
@@ -144,11 +156,11 @@ impl Update<'_, '_> {
     }
 
     /// What the user has to agree to, or why there is nothing.
-    fn prepare(&mut self) -> Result<Prepared, UpdateOutcome> {
-        self.start(UpdatePhase::Preparing, PREPARE);
+    fn prepare(&mut self, script: &str) -> Result<Prepared, UpdateOutcome> {
+        self.start(UpdatePhase::Preparing, script);
         let last_done = self.control.last_transaction();
         let mut shown = None;
-        let commands = commands(PREPARE, self.user, Removals::ToConfirm);
+        let commands = commands(script, self.user, Removals::ToConfirm);
         let channel = self.channel;
         let outcome = run_script(
             STEP,
@@ -219,7 +231,7 @@ impl Update<'_, '_> {
         failure(outcome).is_none()
     }
 
-    fn execute(
+    pub(super) fn execute(
         &self,
         script: &str,
         on_output: &mut dyn FnMut(Output),
@@ -229,18 +241,18 @@ impl Update<'_, '_> {
         result.map_err(|_| Problem::NotRun)
     }
 
-    fn start(&self, phase: UpdatePhase, script: &str) {
+    pub(super) fn start(&self, phase: UpdatePhase, script: &str) {
         let mut channel = lock(self.channel);
         channel.send(&Event::UpdatePhase { phase });
         channel.log_commands(script);
     }
 
-    fn send(&self, event: &Event) {
+    pub(super) fn send(&self, event: &Event) {
         lock(self.channel).send(event);
     }
 }
 
-fn commands<'a>(script: &'a str, user: &'a User, removes: Removals<'a>) -> Commands<'a> {
+pub(super) fn commands<'a>(script: &'a str, user: &'a User, removes: Removals<'a>) -> Commands<'a> {
     Commands {
         script,
         user,
@@ -249,7 +261,7 @@ fn commands<'a>(script: &'a str, user: &'a User, removes: Removals<'a>) -> Comma
     }
 }
 
-fn failure(outcome: Outcome) -> Option<UpdateOutcome> {
+pub(super) fn failure(outcome: Outcome) -> Option<UpdateOutcome> {
     match outcome {
         Outcome::Failed { reason, messages } => Some(UpdateOutcome::Failed { reason, messages }),
         _ => None,
