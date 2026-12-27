@@ -1948,7 +1948,7 @@ fn tells_before_the_enrolment_what_secure_boot_would_refuse() {
     let driver = |answer| {
         machine(RTX_5090, V3_FLAGS, false)
             .setup_mode(None)
-            .command("rpm -q akmod-nvidia nvidia-driver", 0, "")
+            .command("rpm -q akmod-nvidia nvidia-driver && /usr/libexec/pixodrome/pixodrome-driver-kernel check", 0, "")
             .command(
                 "/usr/libexec/pixodrome/pixodrome-driver-key check",
                 answer,
@@ -2134,7 +2134,8 @@ fn never_changes_an_applied_driver_by_itself() {
             .count();
         (decided(&plan), applied, other_warnings(&plan))
     };
-    let driver = "rpm -q akmod-nvidia nvidia-driver";
+    let driver =
+        "rpm -q akmod-nvidia nvidia-driver && /usr/libexec/pixodrome/pixodrome-driver-kernel check";
     let signed = "/usr/libexec/pixodrome/pixodrome-nvidia-signed check open";
 
     // Secure Boot is on without a key for it: nothing asks for one by itself.
@@ -2344,7 +2345,9 @@ fn performance_keeps_the_enrolled_key_once_applied() {
     for (card, suffix) in [(RTX_5090, ""), (GTX_1070, "-580xx")] {
         let driver = format!("nvidia-driver{suffix}");
         let driver = driver.as_str();
-        let check = format!("rpm -q akmod-nvidia{suffix} nvidia-driver{suffix}");
+        let check = format!(
+            "rpm -q akmod-nvidia{suffix} nvidia-driver{suffix} && /usr/libexec/pixodrome/pixodrome-driver-kernel check"
+        );
         let enrolled = || {
             let machine = machine(card, V3_FLAGS, true).secure_boot(true, Some(&list));
             with_rpm_fusion_answer(&catalogue, machine, 1)
@@ -2408,6 +2411,41 @@ fn performance_keeps_the_enrolled_key_once_applied() {
     }
 }
 
+/// The packages of the driver are there, but not its module: it is repaired, and neither
+/// the other driver nor another key takes the place of what is there.
+#[test]
+fn a_driver_without_its_module_is_repaired_and_not_replaced() {
+    let catalogue = catalogue();
+    let list = unknown_mok();
+    for (card, suffix) in [(RTX_5090, ""), (GTX_1070, "-580xx")] {
+        let driver = format!("nvidia-driver{suffix}");
+        let packages = format!("rpm -q akmod-nvidia{suffix} nvidia-driver{suffix}");
+        let without_module = |secure_boot| {
+            machine(card, V3_FLAGS, secure_boot)
+                .secure_boot(secure_boot, secure_boot.then_some(&list))
+                .command(&packages, 0, "")
+        };
+        for (secure_boot, keys) in [(false, &[][..]), (true, &["secure-boot-mok"])] {
+            let plan = plan_with(&catalogue, &without_module(secure_boot), &[], &[]);
+            let state = |id: &str| {
+                let mut retained = plan.retained.iter();
+                retained
+                    .find(|r| r.modification.id == id)
+                    .map(|r| r.state.clone())
+            };
+            assert_eq!(state(&driver), Some(State::ToDo), "{secure_boot}");
+            let ids = decided(&plan);
+            assert!(!ids.contains(&format!("nvidia-signed{suffix}")), "{ids:?}");
+            let retained = ids.iter().filter(|id| id.starts_with("secure-boot"));
+            assert_eq!(Vec::from_iter(retained), keys);
+        }
+        // It stays if the user refuses the repair.
+        let plan = plan_with(&catalogue, &without_module(false), &[], &[&driver]);
+        let id = driver.clone();
+        assert!(plan.warnings.contains(&Warning::AppliedRefused { id }));
+    }
+}
+
 #[test]
 fn performance_keeps_the_personal_key_already_in_the_firmware() {
     let catalogue = catalogue();
@@ -2416,7 +2454,9 @@ fn performance_keeps_the_personal_key_already_in_the_firmware() {
     for (card, suffix) in [(RTX_5090, ""), (GTX_1070, "-580xx")] {
         let driver = format!("nvidia-driver{suffix}");
         let driver = driver.as_str();
-        let driver_check = format!("rpm -q akmod-nvidia{suffix} nvidia-driver{suffix}");
+        let driver_check = format!(
+            "rpm -q akmod-nvidia{suffix} nvidia-driver{suffix} && /usr/libexec/pixodrome/pixodrome-driver-kernel check"
+        );
         let with_key = || {
             machine(card, V3_FLAGS, true)
                 .secure_boot(true, Some(&list))
@@ -2596,7 +2636,9 @@ fn protected_games_removes_the_akmods_key_when_an_unknown_one_is_enrolled() {
     for (card, suffix) in [(RTX_5090, ""), (GTX_1070, "-580xx")] {
         let [signed, driver] = ["nvidia-signed", "nvidia-driver"].map(|id| format!("{id}{suffix}"));
         let (signed, driver) = (signed.as_str(), driver.as_str());
-        let driver_check = format!("rpm -q akmod-nvidia{suffix} nvidia-driver{suffix}");
+        let driver_check = format!(
+            "rpm -q akmod-nvidia{suffix} nvidia-driver{suffix} && /usr/libexec/pixodrome/pixodrome-driver-kernel check"
+        );
         let enrolled = |secure_boot, code| {
             let machine =
                 machine(card, V3_FLAGS, secure_boot).secure_boot(secure_boot, Some(&list));
@@ -2865,6 +2907,8 @@ fn no_command_escapes_the_control_of_the_transactions() {
         include_str!("../../../system/pixodrome-personal-key"),
         include_str!("../../../system/pixodrome-driver-key"),
         include_str!("../../../system/pixodrome-driver-kernel"),
+        include_str!("../../../system/pixodrome-driver-module"),
+        include_str!("../../../system/pixodrome-default-kernel"),
         include_str!("../../../system/98-pixodrome-fedora-default.install"),
     ];
     for (id, commands) in commands.chain(scripts.map(|script| ("a script", script))) {
@@ -3016,7 +3060,7 @@ fn keeps_the_signed_driver_when_an_unknown_key_appears() {
 fn replaces_the_driver_of_a_card_that_is_gone() {
     let catalogue = catalogue();
     let machine = machine(RTX_5090, V3_FLAGS, false).command(
-        "rpm -q akmod-nvidia-580xx nvidia-driver-580xx",
+        "rpm -q akmod-nvidia-580xx nvidia-driver-580xx && /usr/libexec/pixodrome/pixodrome-driver-kernel check",
         0,
         "",
     );
@@ -3154,7 +3198,7 @@ struct Simulated {
     facts: Facts,
     /// The modifications whose check succeeds.
     done: BTreeSet<String>,
-    /// Those, and the ones that are there in a version perhaps outdated.
+    /// Those, and the ones that are there in a version perhaps outdated, or incomplete.
     applied: BTreeSet<String>,
     /// Those whose check gives no answer.
     unknown: BTreeSet<String>,
@@ -3347,6 +3391,7 @@ fn simulate(random: &mut Random, catalogue: &[Entry], leftovers: &[Entry]) -> Si
     let mut done = BTreeSet::new();
     let mut outdated = BTreeSet::new();
     let mut unknown = BTreeSet::new();
+    let mut perhaps_incomplete = Vec::new();
     let mostly_done = random.one_in(4);
     let (signer, signature_accepted) = *random.pick(&[
         (0, Some(true)),
@@ -3380,6 +3425,23 @@ fn simulate(random: &mut Random, catalogue: &[Entry], leftovers: &[Entry]) -> Si
             4 => machine.command(check.trim(), 12, ""),
             _ => machine.command(check.trim(), 1, ""),
         };
+        if let Some(in_place) = entry.text("check_in_place") {
+            machine = machine.command(in_place.trim(), 1, "");
+            if !succeeds && code == 5 {
+                perhaps_incomplete.push(entry);
+            }
+        }
+    }
+    // Its packages take the place of those of another driver.
+    for entry in perhaps_incomplete {
+        let mut group = catalogue
+            .iter()
+            .filter(|e| e.text("choice") == entry.text("choice"));
+        if !group.any(|e| done.contains(&e.id) || outdated.contains(&e.id)) {
+            let in_place = entry.text("check_in_place").unwrap();
+            machine = machine.command(in_place.trim(), 0, "");
+            outdated.insert(entry.id.clone());
+        }
     }
     // What a key signed is to sign again if this key is to enrol.
     for key in catalogue.iter().filter(|e| e.flag("needs_setup_mode")) {

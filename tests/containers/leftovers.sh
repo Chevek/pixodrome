@@ -31,7 +31,7 @@ all_cases=(no_answer lact mesa_freeworld kernel_headers intel_drivers codecs_new
     signed_rpmfusion signed_terra signed_terra_580xx
     signed_update series_580xx_first series_580xx_signed_first series_current_first
     cachyos_settings secure_boot_key
-    eac_options boot_states default_kernel refused_kernel driver_kernel flathub)
+    eac_options boot_states default_kernel default_kernel_nvidia refused_kernel driver_kernel flathub)
 
 # ───────────────────────────── The cases ─────────────────────────────
 
@@ -862,6 +862,13 @@ case_default_kernel() {
     expect_default "Fedora takes the last one installed" "$old"
 
     apply $cachyos
+    # As an older Pixodrome prepared it: the new rule comes when it is applied again.
+    # shellcheck disable=SC2016
+    inside 'rm /etc/kernel/install.d/pixodrome-*
+        echo "post_transaction:kernel*:in::/usr/bin/sh -c /usr/bin/true" > "$1"' "$actions" || fail "no older rule"
+    expect_plan "state $cachyos" to-do
+    apply $cachyos
+    expect_plan "state $cachyos" "done"
     choices=(--add "$fedora")
     expect_plan "state $fedora" to-do
     inside 'install -m 755 /usr/libexec/pixodrome/97-pixodrome-eac.install /etc/kernel/install.d/
@@ -897,6 +904,61 @@ case_default_kernel() {
     apply_in_vain $fedora
     expect_default "without a kernel of Fedora" "$newer"
     expect "nothing else has changed" "test -e $actions; refute test -e $keeper"
+}
+
+# With the NVIDIA driver of Terra, built for real: a kernel only becomes the default one with
+# its module, for each choice, and the driver is not done without it.
+case_default_kernel_nvidia() {
+    local cachyos=kernel-cachyos-default fedora=kernel-fedora-default driver=nvidia-driver
+    local kernel=kernel-cachyos first last old newer commands
+    start "0x10de 0x2b85"
+    install_pixodrome
+    show_firmware 0
+    prepare_default_kernel
+    install_kernel "kernel-core-$first kernel-devel-$first"
+    show_running_kernel "$first.x86_64"
+    choices=(--add "$driver")
+    apply_needs "$driver"
+    commands="$(terra_commands "")"
+    as_pixodrome $driver "$commands" || fail "the commands of $driver failed"
+    expect_plan "state $driver" "done"
+    expect "a kernel without a module is found" "refute /usr/libexec/pixodrome/pixodrome-driver-module check 7.0.0-1.fc$version.x86_64"
+    expect "the module is gone" "rpm -e \$(rpm -qa 'kmod-nvidia-$first*')"
+    expect_plan "state $driver" to-do
+    as_pixodrome $driver "$commands" || fail "the commands of $driver do not repair it"
+    ok "the commands of $driver build it again"
+    expect_plan "state $driver" "done"
+
+    choices=()
+    install_kernel "$kernel-$old $kernel-core-$old $kernel-devel-matched-$old"
+    expect_default "Fedora takes the last one installed, even without its module" "$old"
+    apply $cachyos
+    expect_default "CachyOS, once its module is built" "$old"
+    expect_module "$old"
+    install_kernel "$kernel-$newer $kernel-core-$newer $kernel-devel-matched-$newer"
+    expect_waiting "$newer" "$old"
+    expect_built "$newer"
+
+    choices=(--add "$fedora")
+    apply $fedora
+    expect_default "Fedora again" "$first"
+    install_kernel "kernel-core-$last kernel-devel-$last"
+    expect_waiting "$last" "$first"
+    expect_built "$last"
+}
+expect_module() { expect "$1 has the module of the driver" "/usr/libexec/pixodrome/pixodrome-driver-module check '$1.x86_64'"; }
+# Nothing runs the services here: this is the moment before akmods, or an update at startup.
+expect_waiting() {
+    expect "$1 has no module yet" "refute /usr/libexec/pixodrome/pixodrome-driver-module check '$1.x86_64'"
+    expect_default "$1 waits" "$2"
+    expect "akmods will build it at startup" "systemctl is-enabled 'akmods@$1.x86_64.service'"
+}
+# What this service runs.
+expect_built() {
+    inside "/usr/sbin/akmods --from-kernel-posttrans --kernels '$1.x86_64'" || fail "akmods failed for $1"
+    expect_module "$1"
+    expect_default "once its module is there" "$1"
+    expect "nothing is left to build at startup" "refute compgen -G '/etc/systemd/system/multi-user.target.wants/akmods@*'"
 }
 
 # Secure Boot was turned on by hand after the CachyOS kernel: the plan gives the default
@@ -1218,7 +1280,7 @@ install_pixodrome() {
     local file
     podman exec "$container" mkdir -p /usr/libexec/pixodrome /usr/share/pixodrome /root/enrolled
     podman cp "$here/system/keys" "$container:/usr/share/pixodrome/keys"
-    for file in pixodrome-{nvidia-signed,mok,personal-key,driver-kernel} 96-pixodrome-sign.install 97-pixodrome-eac.install \
+    for file in pixodrome-{nvidia-signed,mok,personal-key,driver-kernel,driver-module,default-kernel} 96-pixodrome-sign.install 97-pixodrome-eac.install \
         98-pixodrome-fedora-default.install; do
         podman cp "$here/system/$file" "$container:/usr/libexec/pixodrome/"
     done

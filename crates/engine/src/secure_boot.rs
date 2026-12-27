@@ -265,7 +265,7 @@ fn driver_once_turned_on(
     with: &Prospect,
 ) -> Option<SecureBootEffect> {
     match driver_to_prepare(catalogue, analysis) {
-        Ok(Some(driver)) if !analysis.state(driver).is_applied() => {
+        Ok(Some(driver)) if !analysis.is_applied(driver) => {
             let is_possible = with.resolution.possible(&driver.id).is_some();
             (is_possible && !choices.refused.contains(&driver.id))
                 .then_some(SecureBootEffect::ProtectedGames)
