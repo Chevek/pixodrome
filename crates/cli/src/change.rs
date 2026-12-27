@@ -7,8 +7,8 @@ use std::io::{self, BufRead, Write};
 use pixodrome_application::background;
 use pixodrome_application::session::Restart;
 use pixodrome_engine::{
-    Analysis, Answer, Catalogue, Choices, Detection, Obstacle, SecureBootEffect, SecureBootState,
-    Warning, precautions,
+    Analysis, Answer, Catalogue, Choices, Detection, Obstacle, Precautions, SecureBootEffect,
+    SecureBootState, Warning, precautions,
 };
 
 use crate::apply::{
@@ -30,7 +30,8 @@ pub struct Inputs<'a> {
 
 /// Whether the user wants to change the state of Secure Boot rather than to apply the
 /// plan. Not asked if the answer could not be followed: the
-/// state is not known, the firmware is in Setup Mode, or a restart is expected.
+/// state is not known, the firmware is in Setup Mode, or a restart is expected. Except to
+/// resume what failed before Secure Boot is turned on: only this answer tries it again.
 pub fn ask(
     situation: &Situation,
     input: &mut dyn BufRead,
@@ -44,7 +45,10 @@ pub fn ask(
         Some(SecureBootState::SetupMode | SecureBootState::Undetermined) | None => return Ok(None),
     };
     let mut warnings = plan.warnings.iter();
-    if warnings.any(|warning| matches!(warning, Warning::RestartExpected(_))) {
+    if warnings.any(|warning| match warning {
+        Warning::RestartExpected(expected) => turn == Turn::Off || expected.unfinished.is_empty(),
+        _ => false,
+    }) {
         return Ok(None);
     }
     let styles = situation.styles;
@@ -108,6 +112,7 @@ pub fn prepare(
         ..*situation
     };
     let styles = situation.styles;
+    let after_restart = after_restart(&before);
     let first = "Before you turn Secure Boot on, this must change on this computer:";
     writeln!(output, "\n{}", styles.paint(Style::Heading, first))?;
     for (index, retained) in before.plan.retained.iter().enumerate() {
@@ -115,7 +120,7 @@ pub fn prepare(
     }
     if before.restart_first {
         writeln!(output, "\nThen, in this order:")?;
-        write_numbered(output, styles, &after_the_driver())?;
+        write_numbered(output, styles, &after_restart)?;
     }
     write_updates(output, situation)?;
     let count = counted(before.plan.ids_to_run().len());
@@ -146,7 +151,7 @@ pub fn prepare(
                 let not_yet = "Do not turn Secure Boot on yet";
                 let not_yet = styles.paint(Style::Warning, not_yet);
                 writeln!(output, "\n{not_yet}. What remains, in this order:")?;
-                write_numbered(output, styles, &after_the_driver())?;
+                write_numbered(output, styles, &after_restart)?;
                 return finish(situation, report, code, session, output);
             }
             show_steps(situation, inputs, Turn::On, true, session, output)
@@ -158,17 +163,25 @@ pub fn prepare(
     Ok(exit)
 }
 
-/// The driver comes with a key, which only the MOK screen accepts.
-fn after_the_driver() -> [String; 3] {
-    [
-        "Restart normally, not into the firmware settings.".into(),
-        "At this start, accept the key on the blue screen, called the MOK screen, with the code \
-         that Pixodrome gives."
-            .into(),
+/// What remains if a normal restart comes first. A driver often comes with a key, which
+/// only the MOK screen accepts.
+fn after_restart(before: &Precautions) -> Vec<String> {
+    let mut retained = before.plan.retained.iter();
+    let mut warnings = before.plan.warnings.iter();
+    let asks_for_a_key = retained.any(|r| r.modification.mok_request.is_some())
+        || warnings.any(
+            |w| matches!(w, Warning::RestartExpected(expected) if expected.mok_screen.is_some()),
+        );
+    let key = "At this start, accept the key on the blue screen, called the MOK screen, with the \
+               code that Pixodrome gives.";
+    let mut steps = vec!["Restart normally, not into the firmware settings.".to_owned()];
+    steps.extend(asks_for_a_key.then(|| key.to_owned()));
+    steps.push(
         "Back in Fedora, run pixodrome-cli apply again and answer c again: it checks that all is \
          ready, then shows how to turn Secure Boot on."
-            .into(),
-    ]
+            .to_owned(),
+    );
+    steps
 }
 
 fn show_steps(
@@ -230,6 +243,11 @@ fn obstacle(obstacle: &Obstacle) -> String {
         Obstacle::Unavailable { id } => format!(
             "Pixodrome cannot apply {id} on this computer, or you refused it, and it must come \
              before"
+        ),
+        Obstacle::Unfinished { ids } => format!(
+            "an earlier application did not finish this, and the next start may depend on it: {}. \
+             Run pixodrome-cli apply again, keep Secure Boot off and apply the plan",
+            ids.join(", ")
         ),
     }
 }

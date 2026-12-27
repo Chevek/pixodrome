@@ -90,7 +90,7 @@ requires = ["context"]
 title = "Group of the User"
 windows = "None"
 summary = "Adds the user to a group."
-check = '[[ $(id -un) == alice && $HOME == /home/alice ]] && id -nG "$(id -un)" | grep -qw games'
+check = '[[ $(id -un) == alice && $HOME == /home/alice && -z ${XDG_RUNTIME_DIR-} ]] && id -nG "$(id -un)" | grep -qw games'
 commands = 'usermod -a -G games "$TARGET_USER"'
 
 [[modification]]
@@ -119,7 +119,8 @@ chmod +x /root/akmods
 /root/akmods &
 '''
 
-# As in the real catalogue, with a fake mokutil.
+# As in the real catalogue, with a fake mokutil. Like the real one, it does not show the
+# requests to the user, and does not say so.
 [[modification]]
 id = "key"
 mode = "optional"
@@ -128,7 +129,6 @@ title = "Key"
 windows = "None"
 summary = "Asks to trust a key."
 check = "mokutil --test-key /usr/share/pixodrome/keys/ublue-secure-boot.der | grep -q 'already enrolled'"
-check_needs_root = true
 takes_effect = "restart"
 check_pending = "mokutil --test-key /usr/share/pixodrome/keys/ublue-secure-boot.der | grep -q 'already in the enrollment request'"
 mok_request = "! mokutil --test-key /usr/share/pixodrome/keys/ublue-secure-boot.der | grep -q 'already enrolled'"

@@ -16,6 +16,9 @@
 # that needs no code.
 set -euo pipefail
 
+# The keys to forget at the next restart, if there are any.
+deletions="${PIXODROME_ROOT:-}/sys/firmware/efi/efivars/MokDel-605dab50-e046-4300-abb6-3dd810dd8b23"
+
 die() { echo "pixodrome-mok: $*" >&2; exit 1; }
 
 # The exit codes of mokutil do not say enough: only its text counts.
@@ -24,16 +27,20 @@ answer() { mokutil --test-key "$1" || true; }
 # As mokutil writes the fingerprint of a certificate: aa:bb:cc...
 fingerprint() { sha1sum < "$1" | cut -c 1-40 | fold -w 2 | paste -sd :; }
 
-# Whether the next restart could forget it: mokutil still says that it is enrolled.
+# Whether the next restart could forget it: mokutil still says that it is enrolled. When
+# only root can read the requests, it lists none and does not say so.
 waits_for_deletion() {
     local waiting
+    [[ ! -e $deletions || -r $deletions ]] || return 126
     waiting="$(mokutil --list-delete)" || return 126
     grep -qiF "$(fingerprint "$1")" <<< "$waiting"
 }
 
-# Records a request, for which mokutil asks for the code twice.
+# Records a request, for which mokutil asks for the code twice. Its questions are hidden:
+# they would look like questions to the user.
 request() {
-    printf '%s\n%s\n' "$code" "$code" | mokutil "$1" "$2" || die "mokutil refused the request for $2"
+    printf '%s\n%s\n' "$code" "$code" | mokutil "$1" "$2" |
+        { grep -vE '^input password( again)?: ?$' || true; } || die "mokutil refused the request for $2"
 }
 
 if [[ ${1:-} == --trusted ]]; then

@@ -7,7 +7,9 @@ set -eu
 here="$(cd "$(dirname "$0")/.." && pwd)"
 root="$(mktemp -d)"
 trap 'rm -rf "${root:?}"' EXIT
-mkdir -p "$root"/{bin,etc/pki/akmods/certs,share/keys}
+export PIXODROME_ROOT="$root"
+variables="$root/sys/firmware/efi/efivars"
+mkdir -p "$root"/{bin,etc/pki/akmods/certs,share/keys} "$variables"
 # Only the fake tools and these few real ones can be found.
 for tool in bash cat cut fold grep paste sha1sum touch; do ln -s "/usr/bin/$tool" "$root/bin/$tool"; done
 ln -s "$here/system/pixodrome-mok" "$root/bin/pixodrome-mok"
@@ -76,6 +78,8 @@ expect_requests() {
     [[ $(requested) == "$3" ]] || fail "$2, $1: expected $3, got $(requested)"
     [[ -z $3 || $(sort -u <(noted import-code) <(noted delete-code)) == "$code" ]] || fail "$2, $1: another code"
     is_silent "$2, $1"
+    # The user has nothing to answer.
+    ! grep -q "input password" "$root/log" || fail "$2, $1: the questions of mokutil are shown"
     [[ -z $(noted leaks) ]] || fail "$2, $1: the code is in $(noted leaks)"
     ok "$2, $1: ${3:-nothing requested}"
 }
@@ -183,6 +187,17 @@ done
 
 fake mokutil '[[ $1 == --test-key ]] || exit 1; echo "$2 is already enrolled"; exit 1'
 expect "check, deletions that cannot be read" '[[ $(answer universal-blue-key check) == 126 ]]'
+
+# To the user, mokutil does not show a deletion that waits, and does not say so.
+if [[ $EUID -ne 0 ]]; then
+    deletions="$variables/MokDel-605dab50-e046-4300-abb6-3dd810dd8b23"
+    fake mokutil '[[ $1 == --test-key ]] || exit 0; echo "$2 is already enrolled"; exit 1'
+    install -m 000 /dev/null "$deletions"
+    expect "check, deletions that only root can read" '[[ $(answer universal-blue-key check) == 126 ]]'
+    chmod 644 "$deletions"
+    expect "check, deletions that everyone can read" '[[ $(answer universal-blue-key check) == 0 ]]'
+    rm "$deletions"
+fi
 
 # What only waits for the restart.
 pending() {

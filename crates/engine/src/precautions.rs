@@ -13,11 +13,12 @@ use crate::{
 
 #[derive(Debug)]
 pub struct Precautions<'a> {
-    /// Only what has to come first, without the rest of the plan. Nothing to run if
-    /// Secure Boot can be turned on now.
+    /// Only what has to come first, without the rest of the plan. Nothing to run, and no
+    /// restart first, if Secure Boot can be turned on now. Its only warning is
+    /// [`Warning::RestartExpected`], for what earlier applications wait for.
     pub plan: Plan<'a>,
-    /// Whether the computer has to restart before Secure Boot is turned on: the MOK
-    /// screen asks for the key of a driver.
+    /// Whether the computer has to restart normally before Secure Boot is turned on: the
+    /// MOK screen asks for the key of a driver, or earlier applications wait for it.
     pub restart_first: bool,
 }
 
@@ -32,6 +33,9 @@ pub enum Obstacle {
     Undetermined { ids: Vec<String> },
     /// This precaution is needed, but cannot be retained, or was refused.
     Unavailable { id: String },
+    /// An earlier application did not finish these, which the next start may need, and
+    /// no precaution does it: the plan itself tries again.
+    Unfinished { ids: Vec<String> },
 }
 
 /// What comes before Secure Boot is turned on. `plan` is the one of these choices.
@@ -41,6 +45,10 @@ pub fn precautions<'a>(
     choices: &Choices,
     plan: &Plan,
 ) -> Result<Precautions<'a>, Obstacle> {
+    let mut expected = plan.warnings.iter().find_map(|warning| match warning {
+        Warning::RestartExpected(expected) => Some(expected.clone()),
+        _ => None,
+    });
     let has_key = analysis.detection(Detection::PersonalKey) == Answer::Yes;
     let mut wanted = Vec::new();
     if has_key {
@@ -89,8 +97,22 @@ pub fn precautions<'a>(
     plan.excluded.clear();
     plan.leftovers.clear();
     plan.warnings.clear();
-    let mut retained = plan.retained.iter();
-    let restart_first = retained.any(|retained| retained.modification.mok_request.is_some());
+    let retained = || plan.retained.iter().map(|retained| retained.modification);
+    let mut restart_first = retained().any(|m| m.mok_request.is_some());
+    if let Some(expected) = &mut expected {
+        let is_undone = |id: &String| retained().any(|m| m.undoes.contains(id));
+        expected.unfinished.retain(|id| !is_undone(id));
+        let mut ids = expected.unfinished.clone();
+        ids.retain(|id| !retained().any(|m| m.id == *id));
+        if !ids.is_empty() {
+            return Err(Obstacle::Unfinished { ids });
+        }
+        // The default kernel alone can wait for the start with Secure Boot.
+        let default = way_back_to_fedora(catalogue).map(|m| &m.id);
+        restart_first |= expected.mok_screen.is_some()
+            || expected.modifications.iter().any(|id| Some(id) != default);
+    }
+    plan.warnings.extend(expected.map(Warning::RestartExpected));
     Ok(Precautions {
         plan,
         restart_first,
@@ -139,7 +161,12 @@ pub(crate) fn driver_to_prepare<'a>(
     )?;
     let applied = drivers().find(is_in_place);
     if applied.is_none() && found.is_none() {
-        return Ok(None);
+        // A preparation that failed may have removed the other one.
+        let expected = analysis.expected_restart.as_ref();
+        let is_unfinished = |m: &&Modification| {
+            m.is_driver_for_secure_boot() && expected.is_some_and(|e| e.unfinished.contains(&m.id))
+        };
+        return Ok(drivers().find(is_unfinished));
     }
     if let Some(applied) = applied.filter(|_| found.is_none()) {
         if applied.is_driver_for_secure_boot() {

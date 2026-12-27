@@ -216,6 +216,8 @@ impl Executor for RootSystem {
             .arg(format!("--reuid={}", user.uid))
             .arg(format!("--regid={}", user.gid))
             .args(["--init-groups", "--inh-caps=-all", "--"])
+            // pkexec leaves XDG_RUNTIME_DIR of root, where the user can read nothing.
+            .env_clear()
             .env("HOME", &user.home)
             .env("USER", &user.name)
             .env("LOGNAME", &user.name)

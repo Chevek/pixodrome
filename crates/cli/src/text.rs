@@ -744,6 +744,11 @@ fn excluded_reason(reason: &ExcludedReason) -> String {
             "with Secure Boot on, it needs {key}, a step in the firmware settings. It only comes \
              if you add it"
         ),
+        ExcludedReason::UndoesBeforeRestart { undone } => format!(
+            "it would undo {}, just applied, before the restart that it waits for. Until then, it \
+             only comes if you add it",
+            undone.join(", ")
+        ),
         ExcludedReason::Refused => "you refused it".into(),
         ExcludedReason::OtherChoice { retained } => {
             format!("only one of its group is possible, and this plan takes {retained}")

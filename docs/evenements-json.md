@@ -120,7 +120,7 @@ Après chaque étape, l'assistant note ce qui attend le redémarrage dans `/run/
 Le plan le lit et donne l'avertissement `restart-expected` (`plan-json.md`). `NextSteps` en tient compte : `after_restart` et `unfinished` contiennent aussi ce qui vient des applications précédentes, et `expected` dit qu'il y en a.
 
 - S'il n'y a rien à appliquer, donner à `NextSteps::new` le bilan de `without_application` : le redémarrage est proposé de nouveau, sauf si un pilote se compile encore ou si sa compilation a échoué.
-- Une modification de `unfinished` n'empêche plus de redémarrer dès qu'une application la réussit, ou que sa vérification la dit déjà faite.
+- Une modification de `unfinished` n'empêche plus de redémarrer dès qu'une application la réussit, ou que sa vérification la dit déjà faite. De même si une modification appliquée depuis, qui attend le redémarrage, l'annule.
 - `earlier_mok_screen` : des demandes attendent l'écran MOK avec le code d'une application précédente. Rappeler les étapes, ou conseiller de relancer si `code_is_certain` vaut `false`. Dans les deux cas, faire confirmer que l'utilisateur a encore ce code avant de proposer le redémarrage.
 
 ## Données personnelles

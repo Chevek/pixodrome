@@ -330,6 +330,11 @@ pub enum ExcludedReason {
     KeyOnRequest {
         key: String,
     },
+    /// Its commands would undo these, which were just applied and wait for a restart that
+    /// has not happened. Until then, it only comes if the user asks for it.
+    UndoesBeforeRestart {
+        undone: Vec<String>,
+    },
     /// The user refused it.
     Refused,
     /// Only one modification of its group can be retained: this one.

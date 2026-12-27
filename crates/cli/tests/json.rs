@@ -1399,6 +1399,25 @@ fn an_expected_restart_is_a_warning_with_its_details() {
 }
 
 #[test]
+fn names_what_a_modification_would_undo_before_the_restart() {
+    let default = "test -x /etc/kernel/install.d/98-pixodrome-fedora-default.install && ! test -e \
+                   /etc/dnf/libdnf5-plugins/actions.d/cachy-default.actions";
+    let machine = machine_for_the_cachyos_kernel()
+        .secure_boot(false, None)
+        .command(default, 0, "")
+        .file(
+            "/run/pixodrome-restart.json",
+            r#"{"modifications":["kernel-fedora-default"]}"#,
+        );
+    let plan = plan_json(&[], &machine).1;
+    let mut excluded = plan["excluded"].as_array().unwrap().iter();
+    let cachyos = excluded.find(|e| e["id"] == "kernel-cachyos-default");
+    let undone = json!(["kernel-fedora-default"]);
+    let reason = json!({ "code": "undoes-before-restart", "undone": undone });
+    assert_eq!(cachyos.unwrap()["reason"], reason);
+}
+
+#[test]
 fn gives_the_risk_of_the_setup_mode_on_a_dell() {
     let machine = machine_for_the_cachyos_kernel()
         .secure_boot(true, None)

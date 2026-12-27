@@ -155,7 +155,7 @@ Ce que disent les textes, et d'où cela vient (sources lues le 25/12/2026) :
 | Avoir la clé de récupération BitLocker et suspendre BitLocker avant de changer | [Microsoft](https://learn.microsoft.com/en-us/windows/security/operating-system-security/data-protection/bitlocker/faq) |
 | CachyOS peut améliorer la réactivité quand le processeur est très occupé ; aucun gain d'images par seconde n'est démontré | [margine.dev](https://margine.dev/docs/kernel-performance/), dont l'auteur teste son propre produit |
 
-`pixodrome-cli apply` demande, avant la confirmation du plan, de garder l'état ou de le changer. « Garder » est la réponse par défaut. La question n'est pas posée sans UEFI, avec `--yes`, en Setup Mode, si un redémarrage est attendu ou si l'état est illisible.
+`pixodrome-cli apply` demande, avant la confirmation du plan, de garder l'état ou de le changer. « Garder » est la réponse par défaut. La question n'est pas posée sans UEFI, avec `--yes`, en Setup Mode, si un redémarrage est attendu ou si l'état est illisible. Exception : Secure Boot est inactif et une application précédente n'a pas abouti (`unfinished`). « Changer » reprend alors la préparation.
 
 « Changer » n'applique pas le plan. Vers « inactif », rien n'est à préparer : les étapes s'affichent, puis le redémarrage dans le firmware est proposé. Vers « actif », le moteur (`precautions`) cherche ce que Secure Boot refuserait :
 
@@ -167,9 +167,13 @@ Une réponse manquante, sur la présence d'un noyau, d'un pilote ou sur sa signa
 
 Chaque précaution demande un accord. Si elle échoue, est refusée ou ne peut pas être établie, le redémarrage dans le firmware n'est pas proposé, et le texte dit pourquoi. De même pendant la compilation d'un pilote.
 
+Si une préparation échoue en partie, relancer Pixodrome et répondre de nouveau « changer » ne refait que ce qui manque. Le firmware n'est pas proposé si un redémarrage normal doit venir d'abord : demande en attente à l'écran MOK, pilote qui vient d'être remplacé, ou toute autre modification en attente que le noyau par défaut. Si ce qui n'a pas abouti ne fait pas partie de la préparation, c'est un obstacle : il faut d'abord appliquer le plan habituel.
+
+Avant ce redémarrage, le plan n'annule pas non plus ce qui vient d'être appliqué : `kernel-cachyos-default` est écarté (`undoes-before-restart`) tant que `kernel-fedora-default` attend, sauf avec `--add kernel-cachyos-default`. Défaut vu le 26/12/2026 en machine virtuelle : la clé d'Universal Blue avait échoué, et relancer Pixodrome sans redémarrer remettait CachyOS par défaut sans poser la question. Correction testée sur machine simulée seulement.
+
 Les noms de menus sont ceux du tableau ci-dessus, dans les deux sens. Pour désactiver, seule la valeur « Other OS » d'ASUS (fixes) est nommée par une source ; ailleurs, le texte dit de désactiver le réglage, sans inventer le nom de la valeur. Sans clé personnelle, il ne parle pas du mode « Custom ».
 
-Testé sur machine simulée le 25/12/2026 (`crates/cli/tests/secure_boot.rs`, `crates/engine/tests/real_catalogue.rs`). Vérifié le 26/12/2026 en machine virtuelle Fedora 45 GNOME, sans carte NVIDIA : les deux sens du changement (essais G et H de `essai-machine-virtuelle.md`). Non essayé : les essais I et J, un vrai PC, et le pilote NVIDIA, **non vérifié** sans vraie carte.
+Testé sur machine simulée le 25/12/2026 (`crates/cli/tests/secure_boot.rs`, `crates/engine/tests/real_catalogue.rs`). Vérifié le 26/12/2026 en machine virtuelle Fedora 45 GNOME, sans carte NVIDIA : les deux sens du changement, et Secure Boot activé sans Pixodrome (essais G, H et J de `essai-machine-virtuelle.md`). Vérifié les 26 et 27/12/2026 en machine virtuelle Fedora 45 KDE, avec une fausse carte NVIDIA : l'ordre des étapes, la clé redemandée puis acceptée à l'écran MOK, et Fedora démarré avec Secure Boot actif (essai I). Non essayé : un vrai PC, et le pilote NVIDIA, **non vérifié** sans vraie carte.
 
 #### Pilote NVIDIA compilé avant la clé personnelle
 
@@ -289,17 +293,18 @@ Vérifié le 25/12/2026 en machine virtuelle (OVMF `edk2-ovmf` 20261117-3, Secur
 - **Un seul code par type de demande** : enrôler une autre clé avec un nouveau code change celui de toutes les clés déjà en attente d'enrôlement. La suppression garde le sien.
 - **Code perdu avant le redémarrage** : refaire la demande ne suffit pas. Lancer `mokutil --revoke-import` et `--revoke-delete`, qui réussissent même sans rien à annuler, puis refaire les demandes avec un nouveau code. Vérifié jusqu'à l'écran MOK : l'ancien code y est refusé, le nouveau accepté. Ces commandes annulent aussi les demandes faites par d'autres programmes.
 - Annuler **avant** de relancer l'analyse : tant que l'enrôlement est en attente, `mokutil --test-key` répond « already in the enrollment request ». La vérification de `universal-blue-key` compte cette réponse comme « à faire », pour qu'une nouvelle application puisse remplacer un code perdu.
+- **Les demandes en attente ne se lisent qu'en root.** `mokutil` crée `MokNew` et `MokDel` en mode 0600. Sans root, `--test-key` répond « is not enrolled » pour une clé demandée, et `--list-new` ou `--list-delete` ne listent rien, avec le code 0 et sans dire que la lecture est refusée. Constaté le 26/12/2026 en machine virtuelle Fedora 45 (`mokutil` 0.7.2-7), essai I, pour `MokNew` ; déduit de la source (`update_request`, `src/mokutil.c`) pour `MokDel`. `universal-blue-key` était donc notée en échec alors que la demande était enregistrée, et le pilote signé n'était pas installé.
 - **Code faux à l'écran MOK** : « Password doesn't match », valider « OK » et retaper ; ce message reste affiché au-dessus du nouvel essai. Après trois erreurs, « Failed to enroll keys », puis le menu revient. Avec « Continue boot », Fedora démarre et la demande est perdue.
 
 Non essayés : vrai firmware et vrai clavier, échec d'écriture des variables du firmware (mémoire pleine), Secure Boot désactivé.
 
-**Avant le redémarrage, aucune vérification ne peut dire « enrôlée ».** Le champ `check_pending` du catalogue lit donc la demande après les commandes : texte « already in the enrollment request » de `--test-key`, ou empreinte SHA-1 du certificat dans `--list-delete`. Le bilan dit alors « demandée », jamais « appliquée », et un `mokutil` qui réussit sans rien enregistrer est un échec. Essayé le 25/12/2026 avec un faux `mokutil` seulement, qui reprend les textes relevés en machine virtuelle.
+**Avant le redémarrage, aucune vérification ne peut dire « enrôlée ».** Le champ `check_pending` du catalogue lit donc la demande après les commandes, **toujours en root** : texte « already in the enrollment request » de `--test-key`, ou empreinte SHA-1 du certificat dans `--list-delete`. Le bilan dit alors « demandée », jamais « appliquée », et un `mokutil` qui réussit sans rien enregistrer est un échec. Essayé le 25/12/2026 avec un faux `mokutil` seulement, qui reprend les textes relevés en machine virtuelle.
 
 ### Le code tiré par Pixodrome
 
 `system/pixodrome-mok` est le seul à faire des demandes à `mokutil`. L'assistant root tire le code et le donne sur l'entrée des commandes, qui le passent à ce script. Pour chaque appel, il :
 
-1. ignore une clé déjà enrôlée ; s'il ne reste rien à demander, il n'annule rien. Exception : si cette clé attend d'être supprimée au redémarrage, il annule les suppressions en attente (`--revoke-delete`), sans code, car l'écran MOK n'a alors plus rien à demander. `--test-key` répond en effet encore « already enrolled » : la vérification (`pixodrome-mok --trusted`) lit donc aussi `--list-delete`, et compte une telle clé comme « à faire » (essayé le 25/12/2026 avec un faux `mokutil`, `tests/mok.sh`) ;
+1. ignore une clé déjà enrôlée ; s'il ne reste rien à demander, il n'annule rien. Exception : si cette clé attend d'être supprimée au redémarrage, il annule les suppressions en attente (`--revoke-delete`), sans code, car l'écran MOK n'a alors plus rien à demander. `--test-key` répond en effet encore « already enrolled » : la vérification (`pixodrome-mok --trusted`) lit donc aussi `--list-delete`, et compte une telle clé comme « à faire ». Si seul root peut lire `MokDel`, elle répond « indéterminé » (essayé les 25 et 26/12/2026 avec un faux `mokutil`, `tests/mok.sh`) ;
 2. annule toutes les demandes en attente, d'enrôlement et de suppression, puis refait les siennes. Sans cela, une demande ancienne garderait son code, peut-être perdu, et l'écran MOK en demanderait deux. Les demandes d'autres programmes sont annulées aussi : l'avertissement du catalogue le dit, et le script l'écrit quand il en trouve une ;
 3. vérifie dans `mokutil` que la demande est enregistrée : un code de retour 0 ne le prouve pas ;
 4. supprime le compte à rebours.
@@ -308,7 +313,7 @@ Non essayés : vrai firmware et vrai clavier, échec d'écriture des variables d
 
 Une interface fermée juste avant l'envoi du code laisse une demande dont personne n'a vu le code. Même remède.
 
-Essayé le 25/12/2026 dans des conteneurs Fedora 44 et 45 (`tests/containers/apply.sh`), avec le RPM, le vrai assistant, `pkexec` et un **faux** `mokutil` : le code montré est celui que `mokutil` reçoit, un nouveau à chaque application, absent des journaux, des arguments et de l'environnement de tous les processus. `tests/mok.sh` essaie de même les commandes du catalogue. Avec le vrai remplacement du pilote de RPM Fusion par le pilote signé, le même jour (`tests/containers/leftovers.sh`, cas `signed_rpmfusion` et `signed_update`) : le script et le faux `mokutil` enregistrent l'enrôlement, puis la suppression. Non essayé : `pixodrome-mok` avec le vrai `mokutil`, dont chaque appel est toutefois vérifié ci-dessus, et l'écran MOK avec un code tiré ainsi.
+Essayé le 25/12/2026 dans des conteneurs Fedora 44 et 45 (`tests/containers/apply.sh`), avec le RPM, le vrai assistant, `pkexec` et un **faux** `mokutil` : le code montré est celui que `mokutil` reçoit, un nouveau à chaque application, absent des journaux, des arguments et de l'environnement de tous les processus. `tests/mok.sh` essaie de même les commandes du catalogue. Avec le vrai remplacement du pilote de RPM Fusion par le pilote signé, le même jour (`tests/containers/leftovers.sh`, cas `signed_rpmfusion` et `signed_update`) : le script et le faux `mokutil` enregistrent l'enrôlement, puis la suppression. Vérifié les 26 et 27/12/2026 en machine virtuelle Fedora 45, avec le vrai `mokutil` : la demande d'enrôlement de `pixodrome-mok`, et son code accepté à l'écran MOK (essai I de `essai-machine-virtuelle.md`).
 
 ### Passer à « Protected Games » avec une clé MOK inconnue
 
@@ -386,7 +391,7 @@ Le plan ne peut pas lire le noyau par défaut sans root. Il voit seulement qu'un
 | NVIDIA avec « Performance » déjà signé par une clé MOK | « Protected Games » ; rester sur le noyau Fedora ; désactiver Secure Boot |
 
 - Signer « Performance » ne fait pas démarrer le noyau CachyOS, qui reste écarté avec une carte NVIDIA.
-- Une fois CachyOS signé, `kernel-cachyos-default` revient dans le plan et retire le crochet de Fedora. Il revient aussi si Secure Boot est désactivé.
+- Une fois CachyOS signé, `kernel-cachyos-default` revient dans le plan et retire le crochet de Fedora. Il revient aussi si Secure Boot est désactivé, mais jamais de lui-même avant le redémarrage qu'attend `kernel-fedora-default`.
 - Le noyau CachyOS n'est pas désinstallé. `dnf remove kernel-cachyos-lto` ne retire que le paquet vide de ce nom. La commande montrée est `sudo dnf remove 'kernel-cachyos*-core' 'kernel-cachyos*-devel'`. Un noyau resté sans ce paquet, ou une variante hors du catalogue (`-rt`, `-server`, `-lts-lto`, présentes dans les COPR pour Fedora 44 et 45 le 25/12/2026), est le reste `other-cachyos-kernel` : il compte comme les autres noyaux refusés, et est signé avec eux.
 - Sur une image de Fedora pas à jour, l'installation de CachyOS peut échouer : `dracut` s'est arrêté sur deux versions différentes de `zstd` et de `libzstd`. `dnf upgrade`, puis la réinstallation du noyau, ont suffi.
 
