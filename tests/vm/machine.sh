@@ -9,6 +9,8 @@
 #   machine.sh card MACHINE amd|nvidia      shows a false graphics card, until restart
 #   machine.sh ssh MACHINE [COMMAND]        as the user; root@MACHINE for root
 #   machine.sh screenshot MACHINE FILE.png
+#   machine.sh type MACHINE TEXT            types it in the window; $'\n' is Enter
+#   machine.sh key MACHINE KEY...           presses keys: ret, tab, ctrl-c, alt-f2...
 #   machine.sh reset MACHINE                forgets all that was done in it
 #   machine.sh list
 #   machine.sh delete                       deletes all the machines
@@ -24,6 +26,9 @@
 # Fedora, and as much for each machine once Pixodrome is applied. Nothing is
 # installed on this computer, and nothing here needs root. The machines reach the
 # network, and only this computer reaches them, by SSH.
+#
+# "key" takes the names of QEMU, which are places on a US keyboard: on a French one,
+# ctrl-q presses Ctrl+A. "type" finds the keys of each character by itself.
 set -euo pipefail
 here="$(cd "$(dirname "$0")/../.." && pwd)"
 directory="${PIXODROME_VM_DIRECTORY:-${XDG_CACHE_HOME:-$HOME/.cache}/pixodrome-vm}"
@@ -46,8 +51,9 @@ parse() {
     files="$directory/machines/$machine"
 }
 is_running() { [[ -S $files/monitor ]] && monitor "info status" > /dev/null 2>&1; }
-monitor() { python3 -I - "$files/monitor" "$1" <<'END'
-import socket, sys
+# Gives these commands to QEMU, one after the other.
+monitor() { python3 -I - "$files/monitor" "$@" <<'END'
+import re, socket, sys, time
 s = socket.socket(socket.AF_UNIX)
 s.settimeout(10)
 s.connect(sys.argv[1])
@@ -60,8 +66,15 @@ def answer():
         text += part
     return text
 answer()
-s.sendall(sys.argv[2].encode() + b"\n")
-print(answer().decode(errors="replace"))
+for command in sys.argv[2:]:
+    s.sendall(command.encode() + b"\n")
+    text = answer().decode(errors="replace")
+    error = re.search("^(unknown|invalid|Error).*", text, re.MULTILINE)
+    if error:
+        sys.exit(f"QEMU: {error[0].strip()}")
+    print(text)
+    if command.startswith("sendkey"):
+        time.sleep(0.09)  # else the system in the machine loses some
 END
 }
 
@@ -280,6 +293,69 @@ screenshot() {
     monitor "screendump $(realpath "$2") -f png" > /dev/null
 }
 
+key() {
+    parse "${1:-}"
+    shift
+    [[ $# -gt 0 ]] || usage
+    is_running || die "$machine is not running"
+    monitor "${@/#/sendkey }" > /dev/null
+}
+
+# The machine has the keyboard of this computer, see kickstart.
+type_text() {
+    parse "${1:-}"
+    [[ ${2:-} ]] || usage
+    is_running || die "$machine is not running"
+    local layout variant keys
+    layout="$(localectl status | awk '/X11 Layout/ {print $3}')"
+    variant="$(localectl status | awk '/X11 Variant/ {print $3}')"
+    # All of them before the first one: a text is never typed in part.
+    keys="$(keys_of "${layout:-us}" "$variant" "$2")" || die "nothing was typed"
+    # shellcheck disable=SC2086  # one word for each key
+    key "$machine" $keys
+}
+# The keys of QEMU that write this text, with libxkbcommon, which every desktop has.
+keys_of() { python3 -I - "$@" <<'END'
+import ctypes, sys
+layout, variant, text = sys.argv[1:]
+# The keys by their number in Linux, and their names in QEMU.
+rows = {
+    2: "1 2 3 4 5 6 7 8 9 0 minus equal",
+    16: "q w e r t y u i o p bracket_left bracket_right",
+    30: "a s d f g h j k l semicolon apostrophe grave_accent",
+    43: "backslash z x c v b n m comma dot slash",
+    57: "spc",
+    86: "less",
+}
+xkb = ctypes.CDLL("libxkbcommon.so.0")
+pointer, number = ctypes.c_void_p, ctypes.c_uint32
+class Names(ctypes.Structure):
+    _fields_ = [(name, ctypes.c_char_p) for name in ("rules", "model", "layout", "variant", "options")]
+xkb.xkb_context_new.restype = xkb.xkb_keymap_new_from_names.restype = pointer
+xkb.xkb_keymap_new_from_names.argtypes = [pointer, ctypes.POINTER(Names), ctypes.c_int]
+symbols = ctypes.POINTER(number)()
+xkb.xkb_keymap_key_get_syms_by_level.argtypes = [pointer, number, number, number, ctypes.POINTER(ctypes.POINTER(number))]
+xkb.xkb_keysym_to_utf32.restype = number
+xkb.xkb_keysym_to_utf32.argtypes = [number]
+names = Names(None, None, layout.encode(), variant.encode(), b"")
+keymap = xkb.xkb_keymap_new_from_names(xkb.xkb_context_new(0), ctypes.byref(names), 0)
+if not keymap:
+    sys.exit(f"unknown keyboard: {layout} {variant}")
+keys = {"\n": "ret", "\t": "tab"}
+for level, held in enumerate(["", "shift-", "alt_r-", "shift-alt_r-"]):
+    for first, row in rows.items():
+        for code, name in enumerate(row.split(), first):
+            if xkb.xkb_keymap_key_get_syms_by_level(keymap, code + 8, 0, level, ctypes.byref(symbols)) == 1:
+                character = xkb.xkb_keysym_to_utf32(symbols[0])
+                if character:
+                    keys.setdefault(chr(character), held + name)
+missing = sorted(set(text) - set(keys))
+if missing:
+    sys.exit(f"no key of this keyboard writes: {' '.join(map(repr, missing))}")
+print(" ".join(keys[character] for character in text))
+END
+}
+
 reset() {
     parse "${1:-}"
     ! is_running || die "first turn $machine off"
@@ -317,6 +393,7 @@ action="${1:-}"
 case $action in
     install) install_fedora "$@" ;;
     ssh) connect "$@" ;;
-    update | start | pixodrome | card | screenshot | reset | list | delete) "$action" "$@" ;;
+    type) type_text "$@" ;;
+    update | start | pixodrome | card | screenshot | key | reset | list | delete) "$action" "$@" ;;
     *) usage ;;
 esac

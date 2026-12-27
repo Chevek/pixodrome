@@ -23,6 +23,16 @@ tests/vm/machine.sh pixodrome 45-gnome-secure-boot    # installe le RPM, une foi
 
 Utilisateur `test`, mot de passe `pixodrome`. Ouvrir la session dans la fenêtre, puis **un terminal de cette session** : par SSH, Pixodrome ne verrait pas le même bureau et `pkexec` ne montrerait pas sa fenêtre. `Ctrl+Alt+G` rend la souris et le clavier à l'ordinateur.
 
+Pour faire un essai sans toucher à la fenêtre, comme le fait Claude (ne rien y taper pendant ce temps) :
+
+```bash
+tests/vm/machine.sh type 45-kde-off $'pixodrome\n'     # le mot de passe, puis Entrée
+tests/vm/machine.sh key 45-kde-off ctrl-alt-t          # un terminal, sous KDE
+tests/vm/machine.sh screenshot 45-kde-off écran.png
+```
+
+Pour lire des écrans entiers, taper d'abord dans ce terminal `kscreen-doctor output.1.mode.1920x1080@60` (KDE) ou `gdctl set -LpM Virtual-1 -m 1920x1080@60.000` (GNOME).
+
 **Une machine à la fois**, éteinte puis remise à neuf avant la suivante : cela suffit pour la mémoire et le disque. `reset MACHINE` remet une machine à neuf. `delete` supprime tout à la fin.
 
 ## Les essais
