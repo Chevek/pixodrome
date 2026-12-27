@@ -14,6 +14,7 @@ use pixodrome_application::{
 };
 use pixodrome_engine::{Brand, Choices, Desktop, Machine, Objection, Plan, TakesEffect, Warning};
 
+use crate::driver_module::{is_missing, write_nothing_allowed, write_rest};
 use crate::firmware::{write_secure_boot_steps, write_setup_mode_steps};
 use crate::restart::{self, Notes};
 use crate::resume;
@@ -49,6 +50,10 @@ pub fn confirm_and_apply(
 ) -> io::Result<Exit> {
     let (plan, styles) = (situation.plan, situation.styles);
     let ids = plan.ids_to_run();
+    if ids.is_empty() && is_missing(plan) {
+        write_nothing_allowed(situation, output)?;
+        return Ok(Exit::NothingApplied);
+    }
     if ids.is_empty() {
         let nothing = styles.paint(Style::Done, "Nothing to apply.");
         writeln!(output, "\n{nothing}")?;
@@ -57,7 +62,9 @@ pub fn confirm_and_apply(
         finish(situation, &report, None, session, output)?;
         return Ok(Exit::Success);
     }
-    if let Some(exit) = come_first(situation, confirmed, &mut session, output, errors)? {
+    if !is_missing(plan)
+        && let Some(exit) = come_first(situation, confirmed, &mut session, output, errors)?
+    {
         return Ok(exit);
     }
     if !confirmed {
@@ -75,7 +82,10 @@ pub fn confirm_and_apply(
         session,
         output,
         errors,
-        |report, code, session, output| finish(situation, report, code, session, output),
+        |report, code, session, output| {
+            write_rest(situation, output)?;
+            finish(situation, report, code, session, output)
+        },
     )
 }
 
@@ -1004,6 +1014,11 @@ fn objection(objection: &Objection) -> String {
             format!("{id} must come after {}", after.join(" or "))
         }
         Objection::LeftoverAbsent { id } => format!("{id} is no longer on this machine"),
+        Objection::DriverModuleMissing { ids } => format!(
+            "the Linux kernel in use does not have the module of the NVIDIA driver. Until it \
+             works, only its repair is possible, without {}",
+            ids.join(", ")
+        ),
         Objection::LeftoverUndetermined { id, reason } => {
             let reason = undetermined_reason(reason);
             format!("whether {id} is on this machine is undetermined, {reason}")

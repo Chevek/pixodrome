@@ -8,11 +8,11 @@ use std::io::ErrorKind;
 use fake_machine::{FakeMachine, unknown_mok};
 use pixodrome_engine::NotReadyReason::{Incompatible, OtherKey, ToDo};
 use pixodrome_engine::{
-    ActionKind, Analysis, Answer, Catalogue, ChoiceError, Choices, Detection, EXPECTED_RESTART,
-    ExcludedReason, FedoraDefault, LeftInPlaceReason, LeftoverOutcome, Machine, NotReady,
-    NotReadyReason, Objection, Obstacle, Plan, RetainedReason, SecureBootEffect, SecureBootState,
-    State, UndeterminedReason, Usage, Warning, WayOut, analyse, compute_plan, load_catalogue,
-    objections, precautions,
+    ActionKind, Analysis, Answer, Catalogue, ChoiceError, Choices, DRIVER_MODULE_CHECK,
+    DRIVER_MODULE_KERNELS, Detection, EXPECTED_RESTART, ExcludedReason, FedoraDefault,
+    LeftInPlaceReason, LeftoverOutcome, Machine, NotReady, NotReadyReason, Objection, Obstacle,
+    Plan, RetainedReason, SecureBootEffect, SecureBootState, State, UndeterminedReason, Usage,
+    Warning, WayOut, analyse, compute_plan, load_catalogue, objections, precautions,
 };
 
 const V2_FLAGS: &str = "cx16 lahf_lm pni popcnt sse4_1 sse4_2 ssse3";
@@ -2122,6 +2122,75 @@ fn refusing_the_preselected_driver_leaves_the_free_one() {
     assert_eq!(other_warnings(&plan_with(&catalogue, &amd, &[], &[])), []);
 }
 
+const NVIDIA: [&str; 4] = [
+    "nvidia-driver",
+    "nvidia-driver-580xx",
+    "nvidia-signed",
+    "nvidia-signed-580xx",
+];
+
+/// The net is there even when the driver does not come after all.
+#[test]
+fn every_nvidia_driver_first_installs_what_replaces_a_missing_module() {
+    let catalogue = catalogue();
+    for id in NVIDIA {
+        let mut all = catalogue.modifications.iter();
+        let commands = &all.find(|m| m.id == id).unwrap().commands;
+        let install = "/usr/libexec/pixodrome/pixodrome-nouveau install";
+        let position = |start| commands.lines().position(|line| line.starts_with(start));
+        let driver = position("/usr/libexec/pixodrome/pixodrome-nvidia-signed").unwrap();
+        assert!(position(install).unwrap() < driver, "{id}");
+    }
+}
+
+/// The root helper accepts this list, whatever driver repairs the display.
+#[test]
+fn without_its_module_only_an_nvidia_driver_and_what_it_needs_are_left() {
+    let catalogue = catalogue();
+    for (card, by_itself, others) in [
+        (
+            RTX_5090,
+            "nvidia-driver",
+            ["nvidia-driver", "nvidia-signed"],
+        ),
+        (
+            GTX_1070,
+            "nvidia-driver-580xx",
+            ["nvidia-driver-580xx", "nvidia-signed-580xx"],
+        ),
+    ] {
+        let machine = || {
+            machine(card, V3_FLAGS, false)
+                .command(DRIVER_MODULE_CHECK, 1, "")
+                .command(DRIVER_MODULE_KERNELS, 0, "")
+        };
+        let review = |plan: &Plan| {
+            let (machine, ids) = (machine(), plan.ids_to_run());
+            let run = |script: &str, limit| machine.run(script, limit);
+            let analysis = analysis(&machine, &catalogue);
+            assert_eq!(objections(&ids, &catalogue, &analysis, &run), []);
+        };
+        let plan = plan_with(&catalogue, &machine(), &[], &[]);
+        assert_eq!(plan.ids_to_run(), ["terra", by_itself]);
+        review(&plan);
+        for driver in others {
+            let plan = plan_with(&catalogue, &machine(), &[driver], &[]);
+            let ids = plan.ids_to_run();
+            assert!(ids.contains(&driver), "{ids:?}");
+            assert!(!ids.contains(&EAC) && !ids.contains(&"multimedia-codecs"));
+            let missing = Warning::DriverModuleMissing {
+                kernels: Some(vec![]),
+                repair: Some(driver.into()),
+                drivers: vec![],
+            };
+            assert_eq!(plan.warnings[0], missing);
+            review(&plan);
+        }
+        let plan = plan_with(&catalogue, &machine(), &[], &others);
+        assert_eq!(plan.ids_to_run(), [""; 0]);
+    }
+}
+
 #[test]
 fn never_changes_an_applied_driver_by_itself() {
     let catalogue = catalogue();
@@ -2908,6 +2977,7 @@ fn no_command_escapes_the_control_of_the_transactions() {
         include_str!("../../../system/pixodrome-driver-key"),
         include_str!("../../../system/pixodrome-driver-kernel"),
         include_str!("../../../system/pixodrome-driver-module"),
+        include_str!("../../../system/pixodrome-nouveau"),
         include_str!("../../../system/pixodrome-default-kernel"),
         include_str!("../../../system/98-pixodrome-fedora-default.install"),
     ];
@@ -4027,6 +4097,8 @@ fn violations(
                     && !added(id)
                     && prerequisites(one, simulated).iter().any(only_this)
             }
+            // The driver has its module here.
+            ExcludedReason::DriverModuleMissing => false,
             // No restart is expected here.
             ExcludedReason::UndoesBeforeRestart { .. } => false,
             ExcludedReason::Refused => refused(id),
@@ -4817,6 +4889,7 @@ fn respects_every_rule_on_many_machines() {
                     LeftoverOutcome::OwnAction { .. } => false,
                     LeftoverOutcome::LeftInPlace(reason) => match reason {
                         LeftInPlaceReason::Refused
+                        | LeftInPlaceReason::DriverModuleMissing
                         | LeftInPlaceReason::RuledOut { .. }
                         | LeftInPlaceReason::UndeterminedDetections { .. } => false,
                         LeftInPlaceReason::Undetermined(_) => false,

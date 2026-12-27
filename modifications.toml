@@ -394,6 +394,9 @@ printf '%s\n' "$code" | /usr/libexec/pixodrome/pixodrome-mok --enroll /usr/share
 # publié : pixodrome-driver-kernel le compile alors pour un autre, qui démarre par
 # défaut, mais jamais pour un noyau que Secure Boot refuse. Il relance aussi une
 # compilation manquante ou échouée : check regarde le module, pas seulement les paquets.
+# pixodrome-nouveau : si le module manque à un démarrage, nouveau affiche à sa place. Avant
+# la transaction, pour servir aussi quand la compilation échoue. Le service disparaît de
+# lui-même quand il n'y a plus de pilote. Le pilote signé fait de même.
 # replaces : d'une série à l'autre, un seul remplacement aboutit, de Terra 580 au pilote
 # signé actuel. Les autres échouent et laissent l'ancien (constaté le 27/12/2026 en
 # conteneur, Fedora 44 et 45 : voir documentations/fedora.md).
@@ -434,6 +437,7 @@ dnf config-manager setopt terra-nvidia.includepkgs=
 old="$(rpm -qa 'xorg-x11-drv-nvidia*')"
 if [[ -n $old ]]; then old+=" $(rpm -qa 'akmod-nvidia*' 'kmod-nvidia*' 'nvidia-settings*' | grep -E -- '-[0-9]+xx-' || true)"; fi
 old+=" $(/usr/libexec/pixodrome/pixodrome-nvidia-signed packages | grep '^kmod-' || true)"
+/usr/libexec/pixodrome/pixodrome-nouveau install
 /usr/libexec/pixodrome/pixodrome-nvidia-signed leave dnf do -y --setopt=clean_requirements_on_remove=False $([[ -z ${old// } ]] || echo --action=remove $old) --action=install libva-nvidia-driver libva-utils --from-repo=terra-nvidia akmod-nvidia nvidia-driver nvidia-driver-libs.i686 nvidia-driver-cuda-libs.{x86_64,i686} || { dnf config-manager setopt terra-nvidia.includepkgs=nvidia-driver-selinux; exit 1; }
 dnf mark user -y akmod-nvidia
 kernel="$(/usr/libexec/pixodrome/pixodrome-driver-kernel)"
@@ -476,6 +480,7 @@ dnf config-manager setopt terra-nvidia.includepkgs=
 old="$(rpm -qa 'xorg-x11-drv-nvidia*')"
 if [[ -n $old ]]; then old+=" $(rpm -qa 'akmod-nvidia*' 'kmod-nvidia*' 'nvidia-settings*' 'nvidia-modprobe*' | grep -v -- -580xx || true)"; fi
 old+=" $(/usr/libexec/pixodrome/pixodrome-nvidia-signed packages)"
+/usr/libexec/pixodrome/pixodrome-nouveau install
 /usr/libexec/pixodrome/pixodrome-nvidia-signed leave dnf do -y --setopt=clean_requirements_on_remove=False $([[ -z ${old// } ]] || echo --action=remove $old) --action=install libva-nvidia-driver libva-utils --from-repo=terra-nvidia akmod-nvidia-580xx nvidia-driver-580xx nvidia-driver-580xx-libs.i686 nvidia-driver-580xx-cuda-libs.{x86_64,i686} || { dnf config-manager setopt terra-nvidia.includepkgs=nvidia-driver-selinux; exit 1; }
 dnf mark user -y akmod-nvidia-580xx
 kernel="$(/usr/libexec/pixodrome/pixodrome-driver-kernel)"
@@ -530,6 +535,7 @@ commands = '''
 read -r code || true # given by Pixodrome, which shows it to you: the MOK screen asks for it
 dnf install -y skopeo mokutil terra-release-nvidia
 rpm -q akmod-nvidia nvidia-driver || rpm -q akmod-nvidia-580xx nvidia-driver-580xx || dnf config-manager setopt terra-nvidia.includepkgs=nvidia-driver-selinux
+/usr/libexec/pixodrome/pixodrome-nouveau install
 /usr/libexec/pixodrome/pixodrome-nvidia-signed install open
 dnf config-manager setopt terra-nvidia.includepkgs=nvidia-driver-selinux
 printf '%s\n' "$code" | /usr/libexec/pixodrome/pixodrome-mok --enroll /usr/share/pixodrome/keys/ublue-secure-boot.der
@@ -577,6 +583,7 @@ commands = '''
 read -r code || true # given by Pixodrome, which shows it to you: the MOK screen asks for it
 dnf install -y skopeo mokutil terra-release-nvidia
 rpm -q akmod-nvidia nvidia-driver || rpm -q akmod-nvidia-580xx nvidia-driver-580xx || dnf config-manager setopt terra-nvidia.includepkgs=nvidia-driver-selinux
+/usr/libexec/pixodrome/pixodrome-nouveau install
 /usr/libexec/pixodrome/pixodrome-nvidia-signed install lts
 dnf config-manager setopt terra-nvidia.includepkgs=nvidia-driver-selinux
 printf '%s\n' "$code" | /usr/libexec/pixodrome/pixodrome-mok --enroll /usr/share/pixodrome/keys/ublue-secure-boot.der

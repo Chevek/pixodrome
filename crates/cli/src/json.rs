@@ -528,6 +528,7 @@ fn left_in_place_reason(reason: &LeftInPlaceReason, check: &str) -> Value {
             json!({ "code": "repository-perhaps-filtered", "repository": repository, "by": by })
         }
         LeftInPlaceReason::Undetermined(reason) => left_undetermined(reason, check),
+        LeftInPlaceReason::DriverModuleMissing => json!({ "code": "driver-module-missing" }),
         LeftInPlaceReason::Refused => json!({ "code": "refused" }),
         LeftInPlaceReason::RuledOut { detections } => {
             json!({ "code": "ruled-out", "detections": detections })
@@ -540,6 +541,16 @@ fn left_in_place_reason(reason: &LeftInPlaceReason, check: &str) -> Value {
 
 fn warning(warning: &Warning) -> Value {
     match warning {
+        Warning::DriverModuleMissing {
+            kernels,
+            repair,
+            drivers,
+        } => json!({
+            "code": "driver-module-missing",
+            "kernels": kernels,
+            "repair": repair,
+            "drivers": drivers,
+        }),
         Warning::RestartExpected(ExpectedRestart {
             modifications,
             unfinished,
@@ -704,6 +715,7 @@ fn excluded_reason(reason: &ExcludedReason) -> Value {
         ExcludedReason::UndoesBeforeRestart { undone } => {
             json!({ "code": "undoes-before-restart", "undone": undone })
         }
+        ExcludedReason::DriverModuleMissing => json!({ "code": "driver-module-missing" }),
         ExcludedReason::Refused => json!({ "code": "refused" }),
         ExcludedReason::OtherChoice { retained } => {
             json!({ "code": "other-choice", "retained": retained })

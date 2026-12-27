@@ -10,6 +10,7 @@ use pixodrome_engine::{
 
 use crate::Exit;
 use crate::apply::Situation;
+use crate::driver_module::is_missing;
 use crate::style::{Style, Styles};
 use crate::text::choice_error;
 
@@ -87,6 +88,10 @@ pub fn forget(
 /// without anything to apply. Those that this plan does not follow stay, unless all
 /// that remained of them is done.
 pub fn settle(situation: &Situation, report: &Report, output: &mut dyn Write) -> io::Result<()> {
+    // The repair of the NVIDIA driver leaves the rest for later.
+    if is_missing(situation.plan) {
+        return Ok(());
+    }
     let Some(saved) = SavedChoices::read(situation.machine) else {
         return Ok(());
     };
