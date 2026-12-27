@@ -13,7 +13,7 @@ state="$root/var/lib/pixodrome/nvidia-signed"
 locks="$root/etc/dnf/versionlock.toml"
 kernel=7.3.10-300.fc45.x86_64
 # Only the fake tools and these few real ones can be found.
-for tool in bash basename cat cp cut dirname grep mkdir mktemp mv python3 rm sed sha256sum sleep sort tar timeout; do
+for tool in bash basename cat cmp cp cut dirname grep install mkdir mktemp mv python3 rm sed sha256sum sleep sort tar timeout; do
     ln -s "/usr/bin/$tool" "$root/bin/$tool"
 done
 # Without rm, it would write through the link to the real tool.
@@ -129,8 +129,21 @@ expect "the kernel and the packages of the image are locked, and nothing else" '
 expect "at the version of the image" 'grep -qx "kernel-core $kernel" "$locks" && grep -q "^nvidia-driver 620.85.02-" "$locks"'
 expect "the kernel is the default one" 'grep -q "$kernel" "$root/grubby"'
 
+# The startup menu then names the kernels without this driver, as long as it is there.
+hooks="$root/etc/kernel/install.d" actions="$root/etc/dnf/libdnf5-plugins/actions.d/pixodrome-nvidia-titles.actions"
+expect "the titles of the startup menu follow the kernels" \
+    '[[ -x $hooks/96-pixodrome-nvidia-titles.install && -x $hooks/pixodrome-driver-module ]]'
+expect "and the packages of the module" \
+    '[[ $(grep -c "^post_transaction:kmod-nvidia:\(in\|out\)::/etc/kernel/install.d/96-pixodrome-nvidia-titles.install refresh$" "$actions") == 2 ]]'
+entry="$root/boot/loader/entries/0123-7.3.11-300.fc45.x86_64.conf"
+mkdir -p "${entry%/*}"
+printf 'title Fedora Linux\nversion 7.3.11-300.fc45.x86_64\n' > "$entry"
+printf 'title Fedora Linux\nversion %s\n' "$kernel" > "${entry%/*}/0123-$kernel.conf"
+title() { sed -n 's/^title //p' "$entry"; }
+
 # The kernel has left the repositories of Fedora.
 run 1 install open
+expect "a kernel without the driver says it in its title" '[[ $(title) == "[no NVIDIA driver] Fedora Linux" ]]'
 expect "the kernel of the image comes second" 'transactions | tail -1 | grep "/kernel-rpms/kernel-core-$kernel.rpm "'
 
 terra=(akmod-nvidia-580xx-580.196.11-1.fc45.x86_64 kmod-nvidia-580xx-7.3.9-300.fc45.x86_64-580.196.11-1.fc45.x86_64
@@ -172,6 +185,7 @@ signed=7.3.11-300.fc45.x86_64 expected=12 run 0 install open
 expect "an image that does not say its versions: neither" '[[ ! -s $root/dnf.log ]]'
 rm "$root/no-labels"
 sed -i "s/^kernel=.*/kernel=$kernel/" "$state"
+signed=$kernel run 0 install open
 
 run 0 packages
 expect "its packages are named, without the kernel nor those of others" \
@@ -183,7 +197,7 @@ mkdir -p "$root/boot"
 says_older() {
     local before="$1" status="$2" answer="$3"
     printf '%s\n' "$4" > "$root/running"
-    rm -f "$root"/boot/*
+    rm -f "$root"/boot/vmlinuz-*
     for file in "${@:5}"; do touch "$root/boot/vmlinuz-$file"; done
     expected=$status run 0 older-kernel open
     expect "$before" '[[ $(grep -v "^pixodrome" "$root/output") == "$answer" && ! -s $root/dnf.log ]]'
@@ -202,9 +216,12 @@ rm "$root/no-labels"
 # Another driver comes instead: `leave` runs its commands without the locks.
 cp "$locks" "$root/locks-before"; cp "$state" "$root/state-before"
 signed=$kernel expected=1 run 9 leave dnf "do" -y --action=install nvidia-driver-630-1.fc45.x86_64
+expect "leaving fails: the titles stay" '[[ $(title) == "[no NVIDIA driver] Fedora Linux" && -e $actions ]]'
 expect "leaving fails: the locks and the state are as before" 'cmp "$locks" "$root/locks-before" && cmp "$state" "$root/state-before"'
 signed=$kernel run 0 leave dnf "do" -y --action=install nvidia-driver-630-1.fc45.x86_64
 expect "leaving: only the locks of the user stay" '[[ $(locked) == "$(sorted bash nvidia-gpu-firmware)" && ! -e $state ]]'
+expect "leaving: the titles are the usual ones, and nothing changes them any more" \
+    '[[ $(title) == "Fedora Linux" && ! -e $actions && ! -e $hooks/96-pixodrome-nvidia-titles.install ]]'
 run 0 packages
 expect "no package is named without the driver" '[[ ! -s $root/output ]]'
 cp "$locks" "$root/locks-before"

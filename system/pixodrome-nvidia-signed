@@ -190,6 +190,28 @@ replace_driver() {
         "$work"/rpms/rpms/kmods/kmod-nvidia-*.rpm "$work"/rpms/rpms/nvidia/*.rpm
 }
 
+# Has the startup menu name the kernels that do not have this driver, now and after each
+# update. Without it, the driver works all the same.
+hooks="${PIXODROME_ROOT:-}/etc/kernel/install.d"
+titles=96-pixodrome-nvidia-titles.install
+actions="${PIXODROME_ROOT:-}/etc/dnf/libdnf5-plugins/actions.d/pixodrome-nvidia-titles.actions"
+follow_titles() {
+    local command="/etc/kernel/install.d/$titles refresh"
+    # The first one runs the second, next to it.
+    mkdir -p "$hooks" "${actions%/*}" &&
+        install -m 755 "${0%/*}/$titles" "${0%/*}/pixodrome-driver-module" "$hooks/" &&
+        printf '%s\n' "# The startup menu names the kernels without the NVIDIA driver signed by Universal Blue" \
+            "post_transaction:kmod-nvidia:in::$command" "post_transaction:kmod-nvidia:out::$command" > "$actions" &&
+        "$hooks/$titles" refresh ||
+        echo "pixodrome-nvidia-signed: the startup menu will not say which kernels lack the NVIDIA driver" >&2
+}
+
+# To call once the state file is gone. Other modifications use pixodrome-driver-module.
+restore_titles() {
+    "${0%/*}/$titles" refresh || echo "pixodrome-nvidia-signed: could not restore the titles of the startup menu" >&2
+    rm -f "$hooks/$titles" "$actions"
+}
+
 deploy() {
     local series="$1" digest="$2" kernel name old names removal=() kernels=() versions
     download "$series" "$digest"
@@ -222,6 +244,7 @@ deploy() {
     mkdir -p "$(dirname "$state")"
     printf "series=%s\ndigest=%s\nkernel=%s\nlocked='%s'\n" "$series" "$digest" "$kernel" \
         "${kernel_packages[*]} ${names[*]}" > "$state"
+    follow_titles
     "${0%/*}/pixodrome-default-kernel" set "$kernel"
     if [[ -x /etc/kernel/install.d/97-pixodrome-eac.install ]]; then /etc/kernel/install.d/97-pixodrome-eac.install refresh; fi
 }
@@ -237,7 +260,7 @@ case "${1:-}" in
         if [[ ${series:-} == "$2" ]] && has_signed_module "$kernel"; then
             status=0
             compare "$digest" "$2" "$kernel" || status=$?
-            [[ $status != 0 ]] || { echo "up to date"; exit 0; }
+            [[ $status != 0 ]] || { follow_titles; echo "up to date"; exit 0; }
             [[ $status == 10 ]] || exit "$status"
         else
             look_for_latest "$2"
@@ -292,6 +315,7 @@ case "${1:-}" in
         "$@"
         unlocked=""
         rm -f "$state"
+        restore_titles
         ;;
     *) die "usage: install open|lts, check, update, older-kernel open|lts, check-mok, packages, leave COMMAND" ;;
 esac
