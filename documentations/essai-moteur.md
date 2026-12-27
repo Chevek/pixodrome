@@ -91,6 +91,13 @@ Mise à jour vérifiée le 27/12/2026 de la même façon, avec `dnf upgrade`. L'
 - `pixodrome.actions`, qui contrôle les transactions DNF, est remplacé même s'il a été modifié à la main ;
 - les journaux de `/var/log/pixodrome` sont gardés, et le plan fonctionne encore.
 
+Rappel des choix retenus, vérifié le 27/12/2026 de la même façon, avec les fichiers de configuration de bash fournis par Fedora et un `resume.json` écrit par l'essai :
+
+- un terminal interactif l'affiche une seule fois, shell de connexion ou non, et par `ssh` aussi ;
+- rien chez un autre utilisateur, ni pour `scp`, ni pour une commande lancée par `ssh`, ni pour un script.
+
+`tests/containers/apply.sh` vérifie le même jour, sur les deux versions, que ce fichier est écrit avant le redémarrage, pour l'utilisateur seul et sans le code MOK. Simulée seulement : la reprise. Non essayé : le rappel après un vrai redémarrage, dans Ptyxis et Konsole.
+
 Le bureau était simulé par `XDG_CURRENT_DESKTOP`. L'installation est aussi essayée dans de vraies sessions en machine virtuelle. Non essayé : une mise à jour pendant une application, ou depuis un dépôt. Le paquet n'est pas signé : DNF avertit qu'il n'a pas vérifié sa signature.
 
 ## Application d'un plan

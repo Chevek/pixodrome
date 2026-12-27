@@ -183,8 +183,9 @@ END
         [[ $(readlink /system-update) == /var/lib/PackageKit/prepared-update && -z $(ls $offline) ]]
         rm /system-update; [[ ! -e /var/tmp/restarts ]]'
 
-    # Accepted.
-    apply 7 $'y\ny'
+    # Accepted, and the choices kept.
+    apply 7 $'y\ny\ny'
+    shown "Saved for 30 days."
     shown "Restarting."
     expect "the update is armed, and the restart asked for" '
         [[ $(readlink /system-update) == "$offline" && $(state) == "status = \"ready\"" ]]

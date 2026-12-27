@@ -61,7 +61,7 @@ fn apply(computer: &FakeComputer, options: &[&str], answers: &str) -> (Exit, Str
 fn installs_the_updates_during_the_restart_then_applies() {
     let computer = computer(updates());
 
-    let (exit, output, errors) = apply(&computer, &[], "y\ny\n");
+    let (exit, output, errors) = apply(&computer, &[], "y\ny\ny\n");
 
     let (_, progress) = output.split_once(FIRST).unwrap();
     let (before, after) = progress.split_once(RESTART).unwrap();
@@ -76,8 +76,9 @@ fn installs_the_updates_during_the_restart_then_applies() {
     assert_eq!(computer.restarts(), [Restart::Normal]);
     assert!(computer.has_installed_the_updates());
 
-    // Nothing waits any more: the usual question comes at once.
-    let (exit, output, _) = apply(&computer, &[], "y\n");
+    // Nothing waits any more: the usual question comes at once, with the same choices.
+    assert!(computer.saved_choices().exists());
+    let (exit, output, _) = apply(&computer, &["--resume"], "y\n");
     assert!(
         !output.contains(FIRST) && output.contains(APPLY),
         "{output}"
@@ -127,6 +128,7 @@ fn without_a_yes_to_the_restart_nothing_is_installed() {
         );
         assert!(!after.contains("Stopping"), "{after}");
         assert_eq!(computer.restarts(), []);
+        assert!(!computer.saved_choices().exists());
         assert_nothing_waits(&computer);
     }
 }
@@ -232,7 +234,7 @@ fn the_update_of_another_tool_is_never_taken_for_ours() {
 #[test]
 fn updates_that_were_agreed_to_wait_for_a_restart_that_did_not_come() {
     let computer = computer(updates()).refusing_to_restart();
-    let (_, output, _) = apply(&computer, &[], "y\ny\n");
+    let (_, output, _) = apply(&computer, &[], "y\ny\nn\n");
     assert!(
         output.contains(
             "The computer did not restart (inhibited). The updates stay ready: the next restart \

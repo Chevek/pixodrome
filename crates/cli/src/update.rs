@@ -7,7 +7,8 @@ use pixodrome_application::session::{Ending, LogCopy, Restart};
 use pixodrome_application::transaction::{RemovalCause, Transaction};
 use pixodrome_application::update::session::{Interface, UpdateEnding, update};
 use pixodrome_application::{
-    Event, FailureReason, SystemUpdates, UpdateOutcome, UpdatePhase, UpdateReport, system_updates,
+    Awaited, Event, FailureReason, SystemUpdates, UpdateOutcome, UpdatePhase, UpdateReport,
+    system_updates,
 };
 use pixodrome_engine::Desktop;
 
@@ -15,6 +16,7 @@ use crate::apply::{
     Situation, create_copy, is_yes, printable, read_answer, refusal, write_logs, write_progress,
     write_transaction,
 };
+use crate::resume;
 use crate::style::{Style, Styles};
 use crate::{Exit, Session};
 
@@ -119,7 +121,7 @@ fn install(
     if report.outcome == UpdateOutcome::Armed {
         // The user has agreed, even if nobody reads the output any more.
         let _ = written.and_then(|()| write_logs(output, copy_path.as_deref()));
-        restart(session, output, styles)?;
+        restart(situation, session, output)?;
         return Ok(Some(Exit::NothingApplied));
     }
     written?;
@@ -130,12 +132,17 @@ fn install(
     Ok((!goes_on).then_some(Exit::NothingApplied))
 }
 
-/// The user agreed to this restart, and the updates wait for it.
-fn restart(session: &Session, output: &mut dyn Write, styles: Styles) -> io::Result<()> {
+/// The user agreed to this restart, and the updates wait for it. The choices are only kept
+/// now: a cancelled update leaves nothing to resume.
+fn restart(situation: &Situation, session: &mut Session, output: &mut dyn Write) -> io::Result<()> {
+    let ids: Vec<_> = situation.plan.ids_to_run();
+    let ids: Vec<_> = ids.iter().map(|id| id.to_string()).collect();
+    let awaited = Awaited::OfflineUpdate;
+    resume::offer(situation, awaited, &ids, session.input, output)?;
     writeln!(
         output,
         "\nRestarting. The updates are installed before the login screen: do not turn off this \
-         computer. Then run pixodrome-cli apply again."
+         computer."
     )?;
     output.flush()?;
     if let Err(error) = session.restarter.restart(Restart::Normal) {
@@ -144,7 +151,9 @@ fn restart(session: &Session, output: &mut dyn Write, styles: Styles) -> io::Res
             "{} ({error}). The updates stay ready: the next restart installs them. Close your \
              applications, then restart it from the menu of your desktop, or with systemctl \
              reboot. To cancel them instead: sudo dnf offline clean",
-            styles.paint(Style::Failed, "The computer did not restart")
+            situation
+                .styles
+                .paint(Style::Failed, "The computer did not restart")
         )?;
     }
     Ok(())

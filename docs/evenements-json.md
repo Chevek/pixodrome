@@ -117,6 +117,28 @@ L'assistant écrit un fichier par application dans `/var/log/pixodrome/`, au fil
 
 **Secrets** : un texte secret a le type `Secret`, qui ne peut être ni sérialisé ni affiché. Un événement qui en contient un ne compile qu'avec `#[serde(skip_serializing)]`, et ne peut alors entrer dans aucun journal. Seul `Event::to_interface` l'écrit, pour l'interface. Le journal ne reconnaît pas un secret dans la sortie d'une commande : aucune ne doit l'afficher.
 
+## Choix retenus
+
+`SavedChoices` garde les choix de l'utilisateur avant un redémarrage, dans `resume.json`, à côté des copies du journal. La source est `crates/application/src/saved_choices.rs`.
+
+- `saved_choices::remaining` dit, d'après `NextSteps` et le bilan, ce qui reste à faire ou à confirmer. `None` : ne rien proposer. Avant une application, donner `Plan::ids_to_run`.
+- `SavedChoices::save` remplace les choix précédents. L'appeler avant de demander le redémarrage, seulement si l'utilisateur est d'accord. Un échec est à dire, sans rien empêcher.
+- `SavedChoices::read` rend `None` si le fichier manque, a plus de 30 jours, ou n'est pas exactement ce que `save` écrit. Refaire l'analyse : ce fichier ne prouve rien.
+- `SavedChoices::forget` : à l'abandon, ou quand la reprise n'a plus rien à faire. Les garder si l'utilisateur refuse le plan, ou si l'application échoue.
+
+| Champ | Contenu |
+|---|---|
+| `format` | 1. Un autre nombre, ou un champ inconnu, fait ignorer le fichier |
+| `saved_at` | secondes depuis 1970 |
+| `boot_id` | identifiant du démarrage : le rappel ne s'affiche que s'il a changé |
+| `awaited` | `restart`, `firmware` ou `offline-update` |
+| `remaining` | identifiants de ce qui restait à faire ou à confirmer. Vide s'il ne restait que les réglages du firmware |
+| `added`, `refused` | les choix, par identifiant |
+
+Ni commande ni code MOK. L'utilisateur, ou un programme à lui, peut modifier ce fichier : seuls des identifiants de forme simple sont acceptés, et l'assistant juge la liste comme d'habitude.
+
+Le rappel vient de `/etc/profile.d/pixodrome.sh`, qui lance `pixodrome-cli reminder` dans un terminal interactif si le fichier existe et appartient à l'utilisateur. bash et zsh le lisent, pas fish.
+
 ## Le code MOK
 
 L'assistant tire un nouveau code à chaque application, quand une modification du catalogue va faire une demande (`mok_request`), et le donne à ses commandes sur leur entrée. Si elles l'écrivaient par erreur, `output` et `messages` auraient `******` à la place.
