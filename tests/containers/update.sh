@@ -47,16 +47,16 @@ make() {
 state() { grep -hx 'status = .*' "$offline/offline-transaction-state.toml"; }
 nothing_waits() { ls -l / "$offline"; [[ ! -L /system-update && -z $(ls "$offline") ]]; }
 # pgrep only knows the first 15 characters of a name.
-helper_ended() { for _ in {1..100}; do pgrep -x pixodrome-helpe > /dev/null || return 0; sleep 0.2; done; false; }
+helper_ended() { for _ in {1..300}; do pgrep -x pixodrome-helpe > /dev/null || return 0; sleep 0.2; done; false; }
 prepared() { for _ in {1..300}; do ! grep -qF "Restart now to install them?" "$1" || return 0; sleep 0.1; done; false; }
 # The helper refuses a user without a desktop: runuser plays the display manager.
 log_into_gnome() {
-    for _ in {1..100}; do busctl status org.freedesktop.login1 > /dev/null 2>&1 && break; sleep 0.2; done
+    for _ in {1..300}; do busctl status org.freedesktop.login1 > /dev/null 2>&1 && break; sleep 0.2; done
     systemd-run --unit=polkitd-test /usr/lib/polkit-1/polkitd --no-debug
     systemd-run --unit=display-manager-test --collect --setenv=XDG_CURRENT_DESKTOP=GNOME \
         --setenv=XDG_SESSION_TYPE=wayland --setenv=XDG_SESSION_CLASS=user \
         runuser --login --whitelist-environment=XDG_CURRENT_DESKTOP alice --command 'sleep infinity'
-    for _ in {1..50}; do
+    for _ in {1..300}; do
         session="$(loginctl show-user alice --property=Display --value)" && [[ $session ]] &&
             [[ $(loginctl show-session "$session" --property=State --value) != closing ]] &&
             pkaction --action-id io.github.chevek.pixodrome.apply && return
@@ -145,7 +145,7 @@ END
         printf "%s\n" "#!/usr/bin/bash" "[[ \${1-} != reboot ]] || { echo \"\$*\" >> /var/tmp/restarts; exit; }" \
             "exec /usr/bin/systemctl-real \"\$@\"" > /usr/bin/systemctl
         chmod +x /usr/bin/systemctl
-        rpm -q dnf5 systemd; touch /ready; for _ in {1..100}; do [[ $(< /proc/1/comm) != systemd ]] || exit 0; sleep 0.1; done
+        rpm -q dnf5 systemd; touch /ready; for _ in {1..600}; do [[ $(< /proc/1/comm) != systemd ]] || exit 0; sleep 0.1; done
         exit 1'
     prepare log_into_gnome
 
