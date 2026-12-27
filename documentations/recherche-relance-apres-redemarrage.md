@@ -40,6 +40,8 @@ Une seule fenêtre par session (`GtkApplication`, `KDBusService`). Un lancement 
 
 `/run/pixodrome-restart.json` ne suffit pas : tout démarrage le vide, ce qui est voulu. `/var/lib` serait commun à tous les utilisateurs et demanderait root. Le dossier d'état de l'utilisateur sert déjà à la copie du journal.
 
+**Fait le 27/12/2026** : `resume.json` et la ligne de rappel, avec `pixodrome-cli apply --resume` et `--forget`. Le format est dans `docs/evenements-json.md`. Trois différences avec ce qui précède : le fichier garde aussi les identifiants de ce qui restait à faire, pour dire ce qui a changé ; il reste tant que la reprise n'est pas appliquée, puisque rien ne s'ouvre tout seul ; un fichier illisible est ignoré, pas supprimé. L'ouverture automatique attend la TUI.
+
 ## Options comparées
 
 | Option | Avis |
@@ -70,7 +72,7 @@ Une seule fenêtre par session (`GtkApplication`, `KDBusService`). Un lancement 
 - `xdg-terminal-exec` est dans les dépôts de Fedora 44 et 45, mais aucun bureau ne l'exige, et sa [spécification](https://github.com/Vladimir-csp/xdg-terminal-exec) est encore une proposition.
 - `Terminal=true` ouvre Ptyxis sous GNOME grâce à un [correctif de Fedora](https://src.fedoraproject.org/rpms/glib2/blob/f45/f/default-terminal.patch) (essayé, 44 et 45).
 - Le plus sûr est que `pixodrome --resume` choisisse : `xdg-terminal-exec` s'il existe, sinon `ptyxis --standalone -- …` ou `konsole -e …` (ces deux commandes essayées), sinon une notification.
-- En tty ou SSH : un petit fichier `/etc/profile.d/pixodrome.sh` affiche une ligne si `resume.json` existe et que `boot_id` a changé. Seulement dans un shell de connexion interactif : lancer un programme là gênerait `scp`, les scripts et les connexions automatiques.
+- En tty ou SSH : un petit fichier `/etc/profile.d/pixodrome.sh` affiche une ligne si `resume.json` existe et que `boot_id` a changé. Seulement dans un shell de connexion interactif : lancer un programme là gênerait `scp`, les scripts et les connexions automatiques. Sur Fedora, bash et zsh lisent ce dossier aussi dans un shell interactif sans connexion, comme celui d'un onglet de terminal ; fish ne le lit pas. Essayé le 27/12/2026 dans un conteneur Fedora 45 pour zsh et fish, et avec le RPM sur Fedora 44 et 45 pour bash, `ssh` et `scp` (`tests/containers/package.sh`).
 - **Limite existante** : l'assistant root refuse une application sans session GNOME ou KDE ouverte (`unsupported-desktop`). En tty ou SSH seuls, reprendre permettrait de lire le plan, pas de l'appliquer.
 
 ## Scénarios limites

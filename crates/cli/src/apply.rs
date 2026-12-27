@@ -7,12 +7,14 @@ use std::path::Path;
 use pixodrome_application::session::{self, Ending, LogCopy, NotRestarted, Restart};
 use pixodrome_application::transaction::{Package, RemovalCause, Transaction, UpdateChange};
 use pixodrome_application::{
-    DriverBuild, Event, FailureReason, InSession, LOGS, MokRequest, MokScreen, NextSteps, Outcome,
-    RefusalReason, Report, Secret, SystemUpdates, system_updates, without_application,
+    Awaited, DriverBuild, Event, FailureReason, InSession, LOGS, MokRequest, MokScreen, NextSteps,
+    Outcome, RefusalReason, Report, Secret, SystemUpdates, saved_choices, system_updates,
+    without_application,
 };
-use pixodrome_engine::{Brand, Desktop, Machine, Objection, Plan, TakesEffect, Warning};
+use pixodrome_engine::{Brand, Choices, Desktop, Machine, Objection, Plan, TakesEffect, Warning};
 
 use crate::firmware::{write_secure_boot_steps, write_setup_mode_steps};
+use crate::resume;
 use crate::style::{Style, Styles};
 use crate::text::{additions, desktop, detection_names, not_yet, undetermined_reason, warning};
 use crate::{Exit, Session};
@@ -20,6 +22,10 @@ use crate::{Exit, Session};
 /// What the user is about to apply, and where.
 pub struct Situation<'a> {
     pub plan: &'a Plan<'a>,
+    /// Those that the plan follows.
+    pub choices: &'a Choices,
+    /// Whether they were saved before a restart.
+    pub is_resumed: bool,
     pub desktop: Desktop,
     /// Whose firmware menus this computer has, if they are known.
     pub brand: Option<Brand>,
@@ -394,6 +400,10 @@ pub fn finish(
 ) -> io::Result<()> {
     let styles = situation.styles;
     let steps = NextSteps::new(situation.plan, report);
+    let remaining = saved_choices::remaining(&steps, report);
+    if remaining.is_none() {
+        resume::settle(situation, report, output)?;
+    }
     let unfinished = steps.unfinished.join(", ");
     if steps.expected.is_some() {
         let waiting = steps.after_restart.join(", ");
@@ -520,6 +530,13 @@ pub fn finish(
         if !steps.restarts.is_empty() && !confirm_code(None, session.input, output, styles)? {
             return Ok(());
         }
+    }
+    if let (Some(remaining), false) = (&remaining, steps.restarts.is_empty()) {
+        let awaited = match steps.restarts[..] {
+            [Restart::FirmwareSettings] => Awaited::Firmware,
+            _ => Awaited::Restart,
+        };
+        resume::offer(situation, awaited, remaining, session.input, output)?;
     }
     propose_restart(situation, &steps.restarts, session, output)
 }

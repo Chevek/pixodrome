@@ -113,12 +113,17 @@ impl Drop for TestDirectory {
     }
 }
 
+/// Changes at every start of the computer.
+const BOOT_ID: &str = "/proc/sys/kernel/random/boot_id";
+
 /// The text of each log of this directory, the oldest first.
 fn logs(directory: &Path) -> Vec<String> {
     let Ok(entries) = fs::read_dir(directory) else {
         return Vec::new();
     };
     let mut paths: Vec<_> = entries.map(|entry| entry.unwrap().path()).collect();
+    // The saved choices are there too.
+    paths.retain(|path| path.extension().is_some_and(|end| end == "log"));
     paths.sort();
     let texts = paths.iter().map(|path| fs::read_to_string(path).unwrap());
     texts.collect()
@@ -306,6 +311,7 @@ impl FakeComputer {
                     "alice:x:1000:1001:Alice:/home/alice:/bin/bash\n",
                 )
                 .file("/proc/self/loginuid", "1000")
+                .file(BOOT_ID, "the-first-start\n")
                 .printing_command(HISTORY, "[]")
                 .command(CHECK_UPDATES, 0, "")
                 .command(BUILDING, 1, "")
@@ -418,6 +424,7 @@ impl FakeComputer {
 
     /// The computer starts again, whatever restarted it: `/run` is empty then.
     pub fn start_again(&self) {
+        self.machine.change_file(BOOT_ID, Ok(b"another-start\n"));
         let error = io::ErrorKind::NotFound;
         self.machine.change_file(EXPECTED_RESTART, Err(error));
     }
@@ -486,6 +493,11 @@ impl FakeComputer {
     /// The text of the copies of the user, the oldest first.
     pub fn copies(&self) -> Vec<String> {
         logs(&self.files.path().join("state/pixodrome"))
+    }
+
+    /// Where the choices of alice are kept for after a restart.
+    pub fn saved_choices(&self) -> PathBuf {
+        self.files.path().join("state/pixodrome/resume.json")
     }
 
     /// What the control does from the beginning.

@@ -307,7 +307,7 @@ if child == 0:
     os.setuid(1000)
     os.environ.update(XDG_CURRENT_DESKTOP="GNOME", HOME="/home/alice", USER="alice")
     os.execvp("pixodrome-cli", ["pixodrome-cli", "apply", "--yes"])
-output, asked, refused = b"", 0, False
+output, asked, refused, offered = b"", 0, False, False
 while True:
     try:
         output += os.read(terminal, 4096)
@@ -316,6 +316,9 @@ while True:
     if output.count(b"Password:") > asked:
         asked += 1
         os.write(terminal, b"the-password\n")
+    if not offered and b"to resume them after the restart? [Y/n]" in output:
+        offered = True
+        os.write(terminal, b"n\n")
     # The request of an earlier application still waits for a restart.
     if not refused and b"Your answer [y/N]:" in output:
         refused = True
@@ -525,7 +528,8 @@ END
     shown "y: restart normally"
     expect "no restart without an answer, and the build was over before the question" \
         "test -e /built; refute test -e /tmp/restarts"
-    answer=y
+    # The first answer is about the choices.
+    answer=$'n\ny'
     apply 0 --add request --yes
     answer=""
     expect "the restart that the user accepts" '[[ $(< /tmp/restarts) == reboot ]]'
@@ -533,7 +537,7 @@ END
     # The code of the MOK screen, twice: the second one replaces the first.
     podman cp "$here/tests/fake-mokutil" "$container:/usr/bin/mokutil"
     inside "mkdir /root/enrolled; touch /root/codes" || fail "the firmware cannot be simulated"
-    for answer in $'n\ny' $'y\ny'; do
+    for answer in $'n\ny' $'y\ny\ny'; do
         apply 0 --add key --yes
         shown "- Key (key): requested, not active yet"
         mok_code="$(sed -n 's/.*or take a photo of it: //p' "$work/output")"
@@ -553,6 +557,12 @@ END
     ok "mokutil has the code that is shown, which no log and no process has"
     expect "each application has its code, and the restart waits until it is noted" '
         [[ $(sort -u /root/codes | wc -l) == 2 && $(xargs < /tmp/restarts) == "reboot reboot" ]]'
+
+    # The loop above has looked for the code in it.
+    expect "the choices are saved before that restart, for alice only" '
+        saved=/home/alice/.local/state/pixodrome/resume.json
+        [[ $(stat -c "%U:%G %a" "$saved") == "alice:alice 600" ]]
+        grep -F "\"remaining\":[\"key\"],\"added\":[\"key\"],\"refused\":[]" "$saved"'
 
     # Recalled to anyone, without the code.
     recalls() {

@@ -50,7 +50,8 @@ fn restart(computer: &FakeComputer) -> String {
 
 /// Turns Secure Boot off, which only the settings of the firmware can do.
 fn restart_into_firmware(computer: &FakeComputer) -> String {
-    let (_, output, _) = run_apply(None, computer, &[], "c\ny\n");
+    // n: the choices are not kept.
+    let (_, output, _) = run_apply(None, computer, &[], "c\nn\ny\n");
     let (_, end) = output.split_once("Your answer [y/N]: ").unwrap();
     end.into()
 }
