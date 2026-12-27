@@ -35,7 +35,7 @@ fake skopeo 'case "$*" in
 esac'
 # A user runs a program with this name: only that of root counts.
 fake pgrep '[[ $* != "-U 0 -x akmods" ]]'
-fake grubby 'echo "$*" > "'"$root"'/grubby"'
+fake grubby 'case $1 in --default-kernel) cut -d= -f2 "'"$root"'/grubby" ;; *) echo "$*" > "'"$root"'/grubby" ;; esac'
 
 # The installed packages, one by line, and the kernels whose module is signed.
 installed() { printf '%s\n' "$@" > "$root/packages"; }

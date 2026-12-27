@@ -915,7 +915,8 @@ case_default_kernel_nvidia() {
     install_pixodrome
     show_firmware 0
     prepare_default_kernel
-    install_kernel "kernel-core-$first kernel-devel-$first"
+    # Without these headers, akmods would bring those of CachyOS, with their kernel.
+    install_kernel "kernel-core-$first kernel-devel-matched-$first"
     show_running_kernel "$first.x86_64"
     choices=(--add "$driver")
     apply_needs "$driver"
@@ -942,7 +943,7 @@ case_default_kernel_nvidia() {
     choices=(--add "$fedora")
     apply $fedora
     expect_default "Fedora again" "$first"
-    install_kernel "kernel-core-$last kernel-devel-$last"
+    install_kernel "kernel-core-$last kernel-devel-matched-$last"
     expect_waiting "$last" "$first"
     expect_built "$last"
 }
@@ -1303,7 +1304,7 @@ fi
 ln -s "$kept" "${target#dir:}"
 END
         # The container has no boot entry.
-        printf "#!/usr/bin/bash\necho \"\$*\" > /root/default-kernel\n" > /usr/bin/grubby
+        printf "#!/usr/bin/bash\n%s\n" "if [[ \$1 == --default-kernel ]]; then cut -d= -f2 /root/default-kernel; else echo \"\$*\" > /root/default-kernel; fi" > /usr/bin/grubby
         chmod +x /usr/bin/{skopeo,grubby}' || fail "Pixodrome cannot be installed"
     podman cp "$here/tests/fake-mokutil" "$container:/usr/bin/mokutil"
 }

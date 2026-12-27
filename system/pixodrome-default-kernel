@@ -7,6 +7,7 @@
 #                                                              and fails if no kernel of this
 #                                                              kind can be the default one
 #   pixodrome-default-kernel fedora|cachyos add|remove [KERNEL]   after an update: never fails
+#   pixodrome-default-kernel set KERNEL                        this one, whatever it is
 #
 # After an update, a new kernel waits for its module: akmods builds it in the background or
 # at the next start, then this program runs again, because a package of the module arrives.
@@ -24,10 +25,27 @@ give_up() {
 }
 unchanged() { give_up "the default kernel stays as it is: $1"; }
 
+set_default() {
+    local eac="$root/boot/loader/entries/Fedora-pixodrome-eac.conf" index
+    local request="--set-default=/boot/vmlinuz-$1"
+    # The entry of Easy Anti-Cheat has the same kernel as a usual one. For a kernel, grubby
+    # takes the first of its own order, which is ours.
+    if [[ -e $eac ]] && grep -qE "^version[[:space:]]+$1\$" "$eac"; then
+        index="$(grubby --info="/boot/vmlinuz-$1" | awk -F= '$1 == "index" { index_ = $2 } $1 == "id" && !/pixodrome-eac/ { print index_; exit }')"
+        [[ -n $index ]] || unchanged "the kernel $1 has no usual startup entry"
+        request="--set-default-index=$index"
+    fi
+    grubby "$request" > /dev/null || unchanged "grubby failed"
+    # Without a partition for /boot, grubby answers /boot/boot/vmlinuz-...
+    [[ $(grubby --default-kernel) == */"vmlinuz-$1" ]] || unchanged "grubby did not change it"
+}
+
 case "$choice" in
+    # A failure must be known.
+    set) version="${2:?a kernel}" command=refresh; set_default "$version"; exit ;;
     fedora) name=Fedora package=kernel-core ;;
     cachyos) name=CachyOS package="" ;;
-    *) echo "usage: pixodrome-default-kernel fedora|cachyos refresh|add|remove [KERNEL]" >&2; exit 2 ;;
+    *) echo "usage: pixodrome-default-kernel fedora|cachyos refresh|add|remove [KERNEL], set KERNEL" >&2; exit 2 ;;
 esac
 
 is_chosen() {
@@ -37,12 +55,6 @@ is_chosen() {
     esac
 }
 has_module() { "$driver_module" check "$1"; }
-
-set_default() {
-    grubby --set-default="/boot/vmlinuz-$1" > /dev/null || unchanged "grubby failed"
-    # Without a partition for /boot, grubby answers /boot/boot/vmlinuz-...
-    [[ $(grubby --default-kernel) == */"vmlinuz-$1" ]] || unchanged "grubby did not change it"
-}
 
 # With another value, GRUB does not read the default entry that grubby writes.
 [[ $choice != fedora ]] || grep -qE '^GRUB_DEFAULT="?saved"?$' "$root/etc/default/grub" 2>/dev/null ||

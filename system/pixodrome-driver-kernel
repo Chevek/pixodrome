@@ -53,5 +53,5 @@ fi
 [[ -n $kernel && $kernel != "*" ]] ||
     { echo "pixodrome-driver-kernel: no kernel has the headers that the driver needs" >&2; exit 1; }
 "$driver_module" build "$kernel"
-grubby --set-default="/boot/vmlinuz-$kernel" >&2
+"${0%/*}/pixodrome-default-kernel" set "$kernel" >&2
 echo "$kernel"

@@ -19,11 +19,16 @@ mkdir -p "$PIXODROME_ROOT"/{boot,etc/default}
 default="$PIXODROME_ROOT/default"
 echo 'GRUB_DEFAULT=saved' > "$PIXODROME_ROOT/etc/default/grub"
 
-# Remembers the default kernel, as the variables of GRUB do.
+# Remembers the default kernel, as the variables of GRUB do. For a kernel, the entry of Easy
+# Anti-Cheat comes first, as with the real one. Here, its index is 0, and that of the usual
+# entry is 1.
 cat > "$PIXODROME_ROOT/bin/grubby" <<'STUB'
 #!/bin/bash
 case $1 in
     --set-default=*) [[ ! -e $PIXODROME_ROOT/broken ]] || exit 0; echo "${1#*=}" > "$PIXODROME_ROOT/default" ;;
+    --info=*) printf 'index=0\nkernel="%s"\nid="Fedora-pixodrome-eac"\nindex=1\nkernel="%s"\nid="0123-usual"\n' "${1#*=}" "${1#*=}"
+        echo "${1#*=}" > "$PIXODROME_ROOT/asked" ;;
+    --set-default-index=1) cp "$PIXODROME_ROOT/asked" "$PIXODROME_ROOT/default"; touch "$PIXODROME_ROOT/usual" ;;
     # Without a partition for /boot, the real one answers /boot/boot/vmlinuz-...
     --default-kernel) echo "$(cat "$PIXODROME_ROOT/prefix" 2> /dev/null)$(cat "$PIXODROME_ROOT/default")" ;;
 esac
@@ -51,6 +56,16 @@ expect "falls back when that kernel is removed" "$(cat "$default")" /boot/vmlinu
 echo /boot > "$PIXODROME_ROOT/prefix"
 expect "accepts the answer of grubby without a partition for /boot" "$(fails refresh)" succeeded
 rm "$PIXODROME_ROOT/prefix"
+
+# The entry of Easy Anti-Cheat has the same kernel as the usual one.
+eac="$PIXODROME_ROOT/boot/loader/entries/Fedora-pixodrome-eac.conf"
+mkdir -p "${eac%/*}"; echo "version 7.3.10-300.fc45.x86_64" > "$eac"
+echo /boot/vmlinuz-7.3.9-300.fc45.x86_64 > "$default"
+"$hook" remove 7.3.11-300.fc45.x86_64
+expect "the entry of Easy Anti-Cheat is not the default one" "$(cat "$default"; ls "$PIXODROME_ROOT/usual")" \
+    "/boot/vmlinuz-7.3.10-300.fc45.x86_64
+$PIXODROME_ROOT/usual"
+rm "$eac"
 
 # Protected Games: only a kernel with the signed module gives a display.
 state="$PIXODROME_ROOT/var/lib/pixodrome/nvidia-signed"

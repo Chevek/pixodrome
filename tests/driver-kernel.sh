@@ -19,7 +19,10 @@ fake pgrep 'exit 1'
 fake akmods '[[ ! -e $PIXODROME_ROOT/broken ]] || exit 0
 echo "built $2" | tee -a "$PIXODROME_ROOT/done"
 mkdir -p "$PIXODROME_ROOT/lib/modules/$2"; echo "620.85.02 akmods" > "$PIXODROME_ROOT/lib/modules/$2/nvidia"'
-fake grubby 'echo "default ${1##*/vmlinuz-}" | tee -a "$PIXODROME_ROOT/done"'
+fake grubby 'case $1 in
+    --default-kernel) sed -n "s#^default #/boot/vmlinuz-#p" "$PIXODROME_ROOT/done" ;;
+    *) echo "default ${1##*/vmlinuz-}" | tee -a "$PIXODROME_ROOT/done" ;;
+esac'
 fake dnf 'mkdir -p "$PIXODROME_ROOT/usr/src/kernels/7.3.11-300.fc45.x86_64"; echo "$*" | tee -a "$PIXODROME_ROOT/done"'
 export PATH="$PIXODROME_ROOT/bin:$PATH"
 
