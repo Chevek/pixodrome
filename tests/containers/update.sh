@@ -39,7 +39,7 @@ offline=/usr/lib/sysimage/libdnf5/offline
 # "! command" would not end a script run with "bash -e".
 refute() { if "$@"; then echo "succeeds: $*"; return 1; fi; }
 make() {
-    printf "%s\n" "Name: $1" "Version: $2" "Release: 1" "Summary: Test" "License: MIT" "${@:3}" \
+    printf "%s\n" "Name: $1" "Version: $2" "Release: ${release:-1}" "Summary: Test" "License: MIT" "${@:3}" \
         "%description" "Test" "%files" > /root/one.spec
     rpmbuild -bb --quiet --target "$(uname -m)" --define "_rpmdir /srv/repo" /root/one.spec
     createrepo_c --quiet /srv/repo
@@ -48,7 +48,8 @@ state() { grep -hx 'status = .*' "$offline/offline-transaction-state.toml"; }
 nothing_waits() { ls -l / "$offline"; [[ ! -L /system-update && -z $(ls "$offline") ]]; }
 # pgrep only knows the first 15 characters of a name.
 helper_ended() { for _ in {1..300}; do pgrep -x pixodrome-helpe > /dev/null || return 0; sleep 0.2; done; false; }
-prepared() { for _ in {1..300}; do ! grep -qF "Restart now to install them?" "$1" || return 0; sleep 0.1; done; false; }
+# The question that precedes the restart, or this other text.
+prepared() { for _ in {1..300}; do ! grep -qF "${2:-Restart now to install them?}" "$1" || return 0; sleep 0.1; done; false; }
 # The helper refuses a user without a desktop: runuser plays the display manager.
 log_into_gnome() {
     for _ in {1..300}; do busctl status org.freedesktop.login1 > /dev/null 2>&1 && break; sleep 0.2; done
@@ -185,13 +186,45 @@ END
     sleep 5
     expect "a start after that installs nothing" "rpm -q app-1; log_into_gnome"
 
+    # The answer is about what was shown, and not about what another dnf prepared since.
+    expect "what another dnf prepares meanwhile is cancelled and asked again" '
+        mkfifo /root/answers
+        runuser -u alice -- env HOME=/home/alice XDG_CURRENT_DESKTOP=GNOME pixodrome-cli apply \
+            > /root/output 2>&1 < /root/answers &
+        exec 3> /root/answers
+        echo y >&3; prepared /root/output
+        make new-name 1 "Obsoletes: old-name"
+        dnf upgrade --offline --refresh -y
+        echo y >&3; prepared /root/output "Remove these packages, and restart now"
+        grep -F "what was prepared has changed before your answer" /root/output
+        [[ $(state) == "status = \"download-complete\"" && ! -L /system-update ]]
+        echo n >&3; exec 3>&-; helper_ended; cat /root/output; nothing_waits; rm /root/answers'
+    expect "so is a preparation that an installation makes useless" '
+        make other 1; mkfifo /root/answers
+        runuser -u alice -- env HOME=/home/alice XDG_CURRENT_DESKTOP=GNOME pixodrome-cli apply \
+            > /root/output 2>&1 < /root/answers &
+        exec 3> /root/answers
+        echo y >&3; prepared /root/output "Remove these packages, and restart now"
+        dnf install -y --refresh other
+        echo y >&3; prepared /root/output "what was prepared has changed before your answer"
+        exec 3>&-; helper_ended; cat /root/output; nothing_waits'
+
     # A package that takes the place of another one.
-    prepare "make new-name 1 'Obsoletes: old-name'"
-    apply 7 $'y\ny'
-    shown "- remove old-name.$(uname -m) 1-1 (NOT EXPECTED)"
-    shown "The updates failed: DNF was blocked"
-    expect "a package replaced by another one blocks the updates" "nothing_waits; rpm -q old-name"
-    prepare "rm /srv/repo/*/new-name-*.rpm; createrepo_c --quiet /srv/repo"
+    apply 7 $'y\nn'
+    shown "- remove old-name.$(uname -m) 1-1 (another package takes its place)"
+    shown "Remove these packages, and restart now to install the updates?"
+    shown "The updates are cancelled. Nothing was installed."
+    expect "a package replaced by another one can be refused" "nothing_waits; rpm -q old-name"
+
+    # The containers have the kernel of the computer. That of another system has no such name.
+    if [[ $(uname -r) =~ ^([^-]+)-([^-]+)\.$(uname -m)$ ]]; then
+        prepare "release='${BASH_REMATCH[2]}' make kernel-core '${BASH_REMATCH[1]}' 'Provides: installonlypkg(kernel)'
+            dnf install -y --refresh kernel-core; make new-kernel 1 'Obsoletes: kernel-core'"
+        apply 7 $'y\ny'
+        shown "The updates failed: DNF was blocked, as it would have removed the kernel in use: kernel-core."
+        expect "the kernel in use blocks the updates" "nothing_waits; rpm -q kernel-core"
+        prepare "rm /srv/repo/*/new-kernel-*.rpm; createrepo_c --quiet /srv/repo"
+    fi
 
     # Discover was first. DNF would remove its link with what it prepared itself.
     prepare "mkdir -p /var/lib/PackageKit; ln -s /var/lib/PackageKit/prepared-update /system-update"
@@ -215,8 +248,8 @@ END
     done
     [[ $(podman inspect --format '{{.State.Running}}' "$container") == false ]] || fail "the update does not restart the computer"
     podman start "$container" >> "$work/log" 2>&1
-    expect "the start installs it, then restarts" '
-        rpm -q app-2; nothing_waits; dnf history list | tee /dev/stderr | grep -F "dnf upgrade --offline"
+    expect "the start installs it with the replacement, then restarts" '
+        rpm -q app-2 new-name; refute rpm -q old-name; nothing_waits; dnf history list | tee /dev/stderr | grep -F "dnf upgrade --offline"
         log_into_gnome'
     apply 0 y
     ! grep -qF "system updates are waiting" "$work/output" || fail "updates still wait"

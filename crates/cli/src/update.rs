@@ -4,7 +4,7 @@
 use std::io::{self, BufRead, Write};
 
 use pixodrome_application::session::{Ending, LogCopy, Restart};
-use pixodrome_application::transaction::{RemovalCause, Transaction};
+use pixodrome_application::transaction::{RemovalCause, Removed, Transaction};
 use pixodrome_application::update::conditions::is_on_battery;
 use pixodrome_application::update::session::{Interface, UpdateEnding, update};
 use pixodrome_application::{
@@ -15,7 +15,7 @@ use pixodrome_engine::Desktop;
 
 use crate::apply::{
     Situation, create_copy, is_yes, printable, read_answer, refusal, write_logs, write_progress,
-    write_transaction,
+    write_removed, write_transaction,
 };
 use crate::resume;
 use crate::style::{Style, Styles};
@@ -187,11 +187,11 @@ impl Interface for Progress<'_, '_> {
         }
     }
 
-    fn agrees(&mut self) -> bool {
+    fn agrees(&mut self, leaving: &[Removed]) -> bool {
         if self.written.is_err() {
             return false;
         }
-        let answer = self.ask();
+        let answer = self.ask(leaving);
         let agrees = matches!(answer, Ok(true));
         self.declined = !agrees;
         self.written = answer.map(|_| ());
@@ -217,6 +217,11 @@ impl Progress<'_, '_> {
                 writeln!(output, "{}.{note}", styles.paint(Style::Entry, title))
             }
             Event::Transaction { transaction, .. } => write_summary(output, styles, transaction),
+            Event::UpdateChanged => writeln!(
+                output,
+                "\n{}: what was prepared has changed before your answer, so it is cancelled.",
+                styles.paint(Style::Warning, "Warning")
+            ),
             // The answer has just said it.
             Event::StopRequested if self.declined => Ok(()),
             Event::StopRequested => writeln!(
@@ -228,7 +233,7 @@ impl Progress<'_, '_> {
         }
     }
 
-    fn ask(&mut self) -> io::Result<bool> {
+    fn ask(&mut self, leaving: &[Removed]) -> io::Result<bool> {
         let styles = self.situation.styles;
         writeln!(
             self.output,
@@ -244,7 +249,12 @@ impl Progress<'_, '_> {
                 styles.paint(Style::Warning, "Warning")
             )?;
         }
-        let question = "Restart now to install them? [y/N]";
+        let mut question = "Restart now to install them? [y/N]";
+        if !leaving.is_empty() {
+            writeln!(self.output, "\nThese packages leave with the updates:")?;
+            write_removed(self.output, styles, leaving, &[])?;
+            question = "Remove these packages, and restart now to install the updates? [y/N]";
+        }
         asks(self.output, styles, question, self.input)
     }
 }
@@ -333,8 +343,7 @@ fn failure(reason: &FailureReason) -> String {
         FailureReason::CommandFailed { exit_code: None } => "DNF was killed before its end".into(),
         FailureReason::CommandNotRun => "DNF could not be started".into(),
         FailureReason::UnexpectedRemoval { packages } => format!(
-            "DNF was blocked, as it would have removed these packages, or replaced them by others: \
-             {}",
+            "DNF was blocked, as it would have removed the kernel in use: {}",
             printable(&packages.join(", "))
         ),
         FailureReason::TransactionsNotControlled => {
