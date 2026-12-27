@@ -3,6 +3,7 @@
 
 use std::cell::RefCell;
 
+use super::flatpaks::{Told, UserFlatpaks};
 use super::{ARGUMENT, UpdateReport};
 use crate::Event;
 use crate::session::{Ending, Helper, LogCopy, Receiver, without_report};
@@ -27,10 +28,12 @@ pub enum UpdateEnding {
 }
 
 /// Prepares the updates of the system with the helper, and arms them if the user agrees.
-/// The copy only stays if the helper accepted.
+/// Those of the Flatpaks of the user come before, without root. The copy only stays if the
+/// helper accepted.
 pub fn update(
     helper: &dyn Helper,
     copy: Option<LogCopy>,
+    flatpaks: &UserFlatpaks,
     interface: &mut dyn Interface,
 ) -> UpdateEnding {
     let interface = RefCell::new(interface);
@@ -39,6 +42,10 @@ pub fn update(
         copy,
         on_event: tell,
     };
+    flatpaks.update(&mut |told| match told {
+        Told::Event(event) => receiver.receive(event),
+        Told::Commands(script) => receiver.keep_commands(script),
+    });
     let (mut silent, mut report, mut refusal) = (true, None, None);
     let result = helper.run(&[ARGUMENT.to_owned()], &mut |line| {
         silent = false;

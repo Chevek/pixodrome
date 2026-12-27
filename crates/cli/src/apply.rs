@@ -277,6 +277,7 @@ pub fn write_progress(
         // Those of the preliminary update alone.
         Event::UpdateStarted { .. }
         | Event::UpdatePhase { .. }
+        | Event::FlatpaksNotUpdated { .. }
         | Event::UpdateReady
         | Event::UpdateReport(_) => Ok(()),
     }

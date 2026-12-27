@@ -7,6 +7,7 @@ use std::thread;
 use pixodrome_engine::Machine;
 
 use super::answers::Answers;
+use super::flatpaks::{self, Installation, Told};
 use super::{ARM, CLEAN, IS_ARMED, PREPARE, STEP, UpdateOutcome, UpdatePhase, UpdateReport};
 use crate::apply::run_script;
 use crate::control::{Control, LIMIT, Problem};
@@ -79,10 +80,11 @@ impl Update<'_, '_> {
             self.send(&Event::SleepNotBlocked { detail });
         });
         if answers.is_stopped() {
-            return UpdateReport {
-                outcome: UpdateOutcome::Cancelled,
-                left_behind: false,
-            };
+            return UpdateReport::NOT_PREPARED;
+        }
+        self.update_flatpaks();
+        if answers.is_stopped() {
+            return UpdateReport::NOT_PREPARED;
         }
         let prepared = self.prepare();
         // The user may take time to answer, and shutting down cancels as well.
@@ -102,6 +104,19 @@ impl Update<'_, '_> {
             outcome,
             left_behind: is_left,
         }
+    }
+
+    /// Whatever happens to them, the update of the system follows.
+    fn update_flatpaks(&self) {
+        flatpaks::update(
+            Installation::System,
+            self.machine,
+            |script, on_output| self.execute(script, on_output),
+            &mut |told| match told {
+                Told::Event(event) => self.send(event),
+                Told::Commands(script) => lock(self.channel).log_commands(script),
+            },
+        );
     }
 
     /// `None` if updates are ready.

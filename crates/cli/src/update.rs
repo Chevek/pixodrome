@@ -5,6 +5,7 @@ use std::io::{self, BufRead, Write};
 
 use pixodrome_application::session::{Ending, LogCopy, Restart};
 use pixodrome_application::transaction::{RemovalCause, Transaction};
+use pixodrome_application::update::flatpaks::UserFlatpaks;
 use pixodrome_application::update::session::{Interface, UpdateEnding, update};
 use pixodrome_application::{
     Awaited, Event, FailureReason, SystemUpdates, UpdateOutcome, UpdatePhase, UpdateReport,
@@ -16,9 +17,10 @@ use crate::apply::{
     Situation, create_copy, is_yes, printable, read_answer, refusal, write_logs, write_progress,
     write_transaction,
 };
+use crate::flatpaks::Flatpaks;
 use crate::resume;
 use crate::style::{Style, Styles};
-use crate::{Exit, Session};
+use crate::{Exit, Session, firmware_updates};
 
 /// Looks for system updates, and proposes to install them first. Returns how the command
 /// ends if the application must not follow. With `--yes`, only warns: that accepts
@@ -30,6 +32,7 @@ pub fn come_first(
     output: &mut dyn Write,
     errors: &mut dyn Write,
 ) -> io::Result<Option<Exit>> {
+    firmware_updates::announce(situation, output)?;
     writeln!(output, "\nLooking for system updates...")?;
     output.flush()?;
     let tool = match situation.desktop {
@@ -98,9 +101,19 @@ fn install(
         output: &mut *output,
         written: Ok(()),
         declined: false,
+        flatpaks: Flatpaks::default(),
     };
-    let ending = update(session.helper, copy, &mut progress);
-    let written = progress.written;
+    let user = UserFlatpaks {
+        machine: situation.machine,
+        executor: session.executor,
+    };
+    let ending = update(session.helper, copy, &user, &mut progress);
+    let Progress {
+        written,
+        mut flatpaks,
+        ..
+    } = progress;
+    let written = written.and_then(|()| flatpaks.write_failures(output, styles));
     let report = match &ending {
         UpdateEnding::Finished(report) => report,
         UpdateEnding::WithoutReport(ending) => {
@@ -110,7 +123,7 @@ fn install(
             };
             let why = situation
                 .error_styles
-                .paint_label(style, &no_report(ending));
+                .paint_label(style, &no_report(ending, &flatpaks));
             writeln!(errors, "{why}")?;
             if matches!(ending, Ending::Interrupted) {
                 write_logs(output, copy_path.as_deref())?;
@@ -125,7 +138,7 @@ fn install(
         return Ok(Some(Exit::NothingApplied));
     }
     written?;
-    write_report(output, styles, report)?;
+    write_report(output, styles, report, &flatpaks)?;
     write_logs(output, copy_path.as_deref())?;
     // An update can be announced that DNF cannot install: it must not be in the way.
     let goes_on = report.outcome == UpdateOutcome::NothingToDo;
@@ -167,10 +180,12 @@ struct Progress<'a, 'b> {
     /// The update goes on even if nobody reads the output, but is not agreed to then.
     written: io::Result<()>,
     declined: bool,
+    flatpaks: Flatpaks,
 }
 
 impl Interface for Progress<'_, '_> {
     fn tell(&mut self, event: &Event) {
+        self.flatpaks.note(event);
         if self.written.is_ok() {
             self.written = self.write(event).and_then(|()| self.output.flush());
         }
@@ -195,6 +210,10 @@ impl Progress<'_, '_> {
         match event {
             Event::UpdatePhase { phase } => {
                 let (title, note) = match phase {
+                    UpdatePhase::UserFlatpaks => ("Updating your own Flatpak applications", ""),
+                    UpdatePhase::SystemFlatpaks => {
+                        ("Updating the Flatpak applications of the system", "")
+                    }
                     UpdatePhase::Preparing => (
                         "Preparing the system updates",
                         " This can take several minutes. Nothing is installed yet.",
@@ -219,6 +238,7 @@ impl Progress<'_, '_> {
 
     fn ask(&mut self) -> io::Result<bool> {
         let styles = self.situation.styles;
+        self.flatpaks.write_failures(self.output, styles)?;
         writeln!(
             self.output,
             "\n{} They are installed while the computer restarts, which can take several \
@@ -268,7 +288,12 @@ fn write_summary(
 }
 
 /// Why nothing is scheduled.
-fn write_report(output: &mut dyn Write, styles: Styles, report: &UpdateReport) -> io::Result<()> {
+fn write_report(
+    output: &mut dyn Write,
+    styles: Styles,
+    report: &UpdateReport,
+    flatpaks: &Flatpaks,
+) -> io::Result<()> {
     writeln!(output)?;
     match &report.outcome {
         UpdateOutcome::Armed => {}
@@ -279,7 +304,7 @@ fn write_report(output: &mut dyn Write, styles: Styles, report: &UpdateReport) -
         )?,
         UpdateOutcome::Cancelled => {
             let cancelled = styles.paint(Style::Warning, "The updates are cancelled.");
-            writeln!(output, "{cancelled} Nothing was installed.")?;
+            writeln!(output, "{cancelled} {}", flatpaks.nothing_was("installed"))?;
         }
         UpdateOutcome::Failed { reason, messages } => {
             let failed = format!("The updates failed: {}.", failure(reason));
@@ -334,22 +359,22 @@ fn failure(reason: &FailureReason) -> String {
     }
 }
 
-fn no_report(ending: &Ending) -> String {
-    const UNCHANGED: &str = "Nothing was changed.";
+fn no_report(ending: &Ending, flatpaks: &Flatpaks) -> String {
+    let unchanged = flatpaks.nothing_was("changed");
     match ending {
         Ending::Finished(_) => String::new(),
         Ending::Refused(reasons) => {
             let reasons: Vec<_> = reasons.iter().map(refusal).collect();
             format!(
-                "The administrator program refused to update the system: {}. {UNCHANGED}",
+                "The administrator program refused to update the system: {}. {unchanged}",
                 reasons.join("; ")
             )
         }
-        Ending::Dismissed => format!("You did not give the password. {UNCHANGED}"),
+        Ending::Dismissed => format!("You did not give the password. {unchanged}"),
         Ending::NotAuthorised => {
-            format!("The administrator program was not authorised or could not start. {UNCHANGED}")
+            format!("The administrator program was not authorised or could not start. {unchanged}")
         }
-        Ending::NotLaunched(error) => format!("Cannot start pkexec: {error}. {UNCHANGED}"),
+        Ending::NotLaunched(error) => format!("Cannot start pkexec: {error}. {unchanged}"),
         Ending::Interrupted => "The administrator program ended without a report: the updates may \
              be ready for the next restart. To cancel them: sudo dnf offline clean"
             .into(),

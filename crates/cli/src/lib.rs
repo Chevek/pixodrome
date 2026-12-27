@@ -7,6 +7,8 @@ mod change;
 mod commands;
 mod eac;
 mod firmware;
+mod firmware_updates;
+mod flatpaks;
 mod json;
 mod resume;
 mod secure_boot;

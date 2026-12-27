@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::transaction::Transaction;
+use crate::update::flatpaks::Installation;
 use crate::{DriverBuild, MokScreen, Secret, UpdatePhase, UpdateReport};
 
 /// To increase when an interface that reads the events would no longer
@@ -90,6 +91,13 @@ pub enum Event {
     },
     UpdatePhase {
         phase: UpdatePhase,
+    },
+    /// Those Flatpaks could not be updated, or their repository did not answer. The update
+    /// goes on.
+    FlatpaksNotUpdated {
+        installation: Installation,
+        /// Without the branch, sorted. Empty if Flatpak did not say which ones.
+        names: Vec<String>,
     },
     /// The updates are prepared, and nothing is armed. The helper waits for the
     /// agreement of the user on its input.

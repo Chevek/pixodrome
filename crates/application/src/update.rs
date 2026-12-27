@@ -7,6 +7,7 @@
 //! - [`session`] is the side of the interface.
 
 mod answers;
+pub mod flatpaks;
 pub(crate) mod helper;
 pub mod session;
 
@@ -51,6 +52,9 @@ if [[ $other && ! -L /system-update ]]; then ln -s -- "$other" /system-update; f
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum UpdatePhase {
+    /// In the session of the user, before the helper starts: see [`flatpaks`].
+    UserFlatpaks,
+    SystemFlatpaks,
     /// DNF downloads the updates and tests them. The longest one.
     Preparing,
     /// The user has agreed.
@@ -69,6 +73,14 @@ pub struct UpdateReport {
     /// What was prepared could not be removed: the next start may still install it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub left_behind: bool,
+}
+
+impl UpdateReport {
+    /// Cancelled before DNF did anything.
+    const NOT_PREPARED: Self = Self {
+        outcome: UpdateOutcome::Cancelled,
+        left_behind: false,
+    };
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]

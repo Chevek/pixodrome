@@ -83,6 +83,13 @@ Le premier cas a été constaté avec GNOME Software. Pour Discover, deux soluti
 - Installation système : `flatpak update --system --noninteractive` marche sans root ni mot de passe dans une session active ([règles polkit](https://github.com/flatpak/flatpak/blob/1.18.6/system-helper/org.freedesktop.Flatpak.policy.in)). Une nouvelle dépendance demande le groupe `wheel`.
 - Installation utilisateur : `flatpak update --user --noninteractive`, **dans la session, jamais en root**.
 - Ne pas s'en servir pour bloquer : `remote-ls --updates` annonce de fausses mises à jour pour le dépôt OCI `fedora` (noté dans `maj-hors-ligne`, liste comparable vue ici sans la confirmer), et un seul dépôt cassé fait rendre 1 [PC]. Lancer la mise à jour, montrer le résultat, continuer même en échec.
+- `flatpak update` s'arrête à la première erreur : une seule application abîmée empêche la mise à jour des suivantes, à chaque essai. En cas d'échec, Pixodrome les reprend donc une par une [essai, Fedora 44 et 45, Flatpak 1.18.6, 27/12/2026].
+- Dépôt injoignable : Flatpak écrit « Treating remote fetch error as non-fatal », puis « Nothing to update. », et **rend 0** [même essai]. Pixodrome lit cette ligne pour nommer les applications concernées. Si son texte change, elles ne seront plus nommées.
+- `flatpak list --user` crée `~/.local/share/flatpak` s'il n'existe pas [même essai] : regarder d'abord si ce dossier est là.
+
+### Firmwares
+
+`fwupdmgr get-updates --json --no-metadata-check --no-unreported-check --no-remote-check` répond sans root, sans télécharger ni poser de question [essai, Fedora 44 avec fwupd 2.1.9 et Fedora 45 avec fwupd 2.1.10, appareil de test de `fwupd-tests`, 27/12/2026]. `Releases` donne la version la plus récente en premier. Sans service, il rend 1. **Sans aucune liste téléchargée, il rend 0 et une liste vide** : ne jamais en déduire que tout est à jour. GNOME Software et Discover ont tous deux leur greffon fwupd dans Fedora 44 et 45.
 
 ### Échecs et sortie de secours
 
@@ -190,11 +197,13 @@ Vérifié le 27/12/2026 dans des conteneurs Fedora 44 (systemd 259.10) et 45 (sy
 - un refus, une interface tuée ou Ctrl+C à la question du redémarrage ne laissent rien de préparé, et le démarrage suivant n'installe rien ;
 - un paquet remplacé par un autre nom bloque la préparation ;
 - le lien de PackageKit (un faux, créé à la main) est reconnu et reste en place ;
+- de petits Flatpak, du système et de l'utilisateur, sont mis à jour ; celui qui est abîmé est nommé et n'arrête ni les autres ni DNF, et un dépôt absent est signalé ;
+- la mise à jour du firmware d'un appareil de test est annoncée et pas installée ;
 - **systemd exécute vraiment la mise à jour armée au démarrage du conteneur**, puis demande le redémarrage : le conteneur s'arrête, et le suivant démarre avec la nouvelle version.
 
 Une préparation refaite sur une mise à jour déjà armée la remplace, mais le lien reste [essai] : l'assistant l'enlève donc d'abord.
 
-Non essayé : un vrai redémarrage de machine, le vrai Discover, un échec au démarrage, une vraie mise à jour complète de Fedora.
+Non essayé : un vrai redémarrage de machine, de vrais Flatpak de Flathub, un vrai appareil dont le firmware attend une mise à jour, le vrai Discover, un échec au démarrage, une vraie mise à jour complète de Fedora.
 
 ## Reste à essayer
 

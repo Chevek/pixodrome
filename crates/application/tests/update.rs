@@ -6,6 +6,7 @@ mod fake_computer;
 use fake_computer::fake_machine::FakeMachine;
 use fake_computer::{Execution, FakeComputer};
 use pixodrome_application::session::Helper;
+use pixodrome_application::update::flatpaks::{Installation, UPDATE_SYSTEM};
 use pixodrome_application::update::{ARGUMENT, ARM, CLEAN, PREPARE};
 use serde_json::{Value, json};
 
@@ -25,7 +26,7 @@ fn events(computer: &FakeComputer, arguments: &[&str], agrees: bool) -> Vec<Valu
         let event: Value = serde_json::from_str(line).unwrap();
         if event["event"] == "update-ready" {
             // Nothing is armed before the agreement.
-            assert_eq!(computer.executed(), [PREPARE.trim()]);
+            assert_eq!(computer.executed().last().unwrap(), PREPARE.trim());
             if !agrees {
                 computer.stop.request();
             } else {
@@ -93,6 +94,32 @@ fn the_end_of_the_input_cancels_and_cleans() {
     ];
     assert_eq!(events, [prepared(), end.to_vec()].concat());
     assert_eq!(computer.executed(), [PREPARE.trim(), CLEAN.trim()]);
+}
+
+#[test]
+fn updates_the_flatpaks_of_the_system_first() {
+    let computer = computer().with_flatpaks(
+        Installation::System,
+        Execution::fails(1).printing("Not updated: app/org.game.Game/x86_64/stable"),
+    );
+    let events = events(&computer, &[ARGUMENT], true);
+    let line = "Not updated: app/org.game.Game/x86_64/stable";
+    let flatpaks = [
+        json!({ "event": "update-phase", "phase": "system-flatpaks" }),
+        json!({ "event": "output", "id": "system-update", "line": line }),
+        json!({
+            "event": "flatpaks-not-updated",
+            "installation": "system",
+            "names": ["org.game.Game"],
+        }),
+    ];
+    assert_eq!(events[1..4], flatpaks);
+    assert_eq!(events[4..8], prepared()[1..]);
+    assert_eq!(events.last().unwrap()["outcome"]["code"], "armed");
+    assert_eq!(
+        computer.executed(),
+        [UPDATE_SYSTEM.trim(), PREPARE.trim(), ARM]
+    );
 }
 
 #[test]

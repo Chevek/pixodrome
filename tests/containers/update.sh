@@ -112,6 +112,56 @@ assert code == -signal.SIGINT, code
 END
 }
 
+# Flatpaks made here: two of the system, one of alice. The new version of one is damaged.
+flatpaks() {
+    prepare 'mkdir /srv/flatpaks; cd /srv/flatpaks; ostree init --mode=archive-z2 --repo=repo
+        export_one() {
+            rm -rf build; mkdir -p build/files build/usr build/export
+            echo "$1 $2" | tee build/files/version > build/usr/version
+            local kind=Application options=()
+            [[ $1 != *.Platform ]] || { kind=Runtime; options=(--runtime --files=usr); }
+            printf "%s\n" "[$kind]" "name=$1" "runtime=org.test.Platform/$(uname -m)/stable" \
+                "sdk=org.test.Platform/$(uname -m)/stable" > build/metadata
+            flatpak build-export "${options[@]}" repo build stable
+        }
+        for name in Platform Ours Broken Mine; do export_one "org.test.$name" 1; done
+        flatpak build-update-repo repo
+        flatpak remote-add --system --no-gpg-verify test /srv/flatpaks/repo
+        flatpak install --system --noninteractive test org.test.Ours org.test.Broken
+        chmod -R a+rX .
+        runuser -u alice -- env HOME=/home/alice bash -ec "cd; flatpak remote-add --user --no-gpg-verify test /srv/flatpaks/repo
+            flatpak install --user --noninteractive test org.test.Mine"
+        for name in Ours Broken Mine; do export_one "org.test.$name" 2; done
+        flatpak build-update-repo repo
+        object="$(ostree --repo=repo ls -C "app/org.test.Broken/$(uname -m)/stable" /files/version | grep -oE "[0-9a-f]{64}")"
+        rm "repo/objects/${object:0:2}/${object:2}.filez"
+        chmod -R a+rX .
+        echo TestDevices=true >> /etc/fwupd/fwupd.conf
+        systemd-run --unit=fwupd-test /usr/libexec/fwupd/fwupd
+        for _ in {1..150}; do ! fwupdmgr get-updates --json | grep -qF 1.2.4 || break; sleep 0.2; done'
+    apply 7 $'y\nn'
+    shown "firmware updates are waiting for these devices: Integrated Webcam™ (1.2.2 -> 1.2.4)."
+    shown "Flatpak could not update these, or look for their updates: org.test.Broken."
+    shown "The updates are cancelled. No system package was installed, but Flatpak applications may already be updated."
+    expect "a Flatpak that fails holds back neither the others nor DNF, and firmware is only announced" '
+        version() { cat "$1/app/$2/current/active/files/version"; }
+        [[ $(version /var/lib/flatpak org.test.Ours) == *" 2" && $(version /var/lib/flatpak org.test.Broken) == *" 1" ]]
+        [[ $(version /home/alice/.local/share/flatpak org.test.Mine) == *" 2" ]]
+        [[ -z $(find /home/alice/.local/share/flatpak ! -user alice) ]]
+        fwupdmgr get-devices --json | grep -F "\"1.2.2\""; nothing_waits'
+    prepare 'mv /srv/flatpaks/repo /srv/flatpaks/away'
+    apply 7 $'y\nn'
+    shown "look for their updates: org.test.Broken, org.test.Mine, org.test.Ours, org.test.Platform."
+    prepare 'systemctl stop fwupd-test
+        flatpak uninstall --system --all --noninteractive
+        runuser -u alice -- env HOME=/home/alice flatpak uninstall --user --all --noninteractive
+        dnf remove -y fwupd'
+    apply 7 $'y\nn'
+    shown "The updates are cancelled. Nothing was installed."
+    if grep -qE "Flatpak|firmware updates" "$work/output"; then fail "says something without a Flatpak nor fwupd"; fi
+    ok "nothing is said without a Flatpak nor fwupd"
+}
+
 # As a computer that restarts. The container stops by itself after an update.
 restart() {
     podman stop --time 10 "$container" >> "$work/log" 2>&1
@@ -120,7 +170,7 @@ restart() {
 
 try() {
     prepare "dnf install -y --setopt=install_weak_deps=False systemd systemd-pam dbus-daemon polkit util-linux procps-ng \
-            python3 rpm-build createrepo_c libdnf5-plugin-actions
+            python3 rpm-build createrepo_c libdnf5-plugin-actions flatpak ostree fwupd fwupd-tests
         ln -s /dev/null /etc/systemd/system/polkit.service
         useradd alice
         mkdir -p /usr/libexec/pixodrome /usr/share/pixodrome /srv/repo /srv/repos /etc/dnf/libdnf5.conf.d
@@ -166,6 +216,8 @@ END
     restart
     sleep 5
     expect "a start after that installs nothing" "rpm -q app-1; log_into_gnome"
+
+    flatpaks
 
     # A package that takes the place of another one.
     prepare "make new-name 1 'Obsoletes: old-name'"
