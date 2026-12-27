@@ -63,10 +63,10 @@ Depuis l'ADR 0008, CachyOS ne vient plus d'office avec Secure Boot actif : il fa
 7. - [x] `mokutil --sb-state` : « SecureBoot enabled ».
    - [x] `uname -r` contient `cachyos`.
 8. - [x] `pixodrome-cli plan` : plus rien à faire.
-   - [x] `pixodrome-cli apply` ne demande rien sur Secure Boot.
+   - [x] `pixodrome-cli apply` : à « Keep Secure Boot on, or turn it off? », Entrée. « Nothing to apply », sans étape dans le firmware.
 9. Secure Boot resté inactif : dans le firmware virtuel, « Device Manager », « Secure Boot Configuration », décocher « Attempt Secure Boot », puis démarrer Fedora et lancer `pixodrome-cli apply`.
    - [x] « Nothing to apply », puis les étapes pour réactiver Secure Boot, sans parler d'échec. Répondre `y`, et recocher « Attempt Secure Boot ».
-   - [x] De retour dans Fedora, `pixodrome-cli apply` ne demande plus rien.
+   - [x] De retour dans Fedora, `pixodrome-cli apply`, Entrée à la même question : plus rien à faire.
 
 ### B. `45-kde-setup-mode` : KDE, clé dès le premier passage
 
@@ -126,7 +126,7 @@ Aucune carte NVIDIA n'est nécessaire : `card` en montre une fausse, jusqu'au re
 
 ### G. `45-gnome-secure-boot` : de « actif » à « inactif »
 
-À refaire sur `44-kde-secure-boot`. Remettre d'abord la machine à neuf. Une machine `off` ne convient pas : son firmware n'a pas Secure Boot.
+Essayé aussi sur `44-kde-secure-boot`. Remettre d'abord la machine à neuf. Une machine `off` ne convient pas : son firmware n'a pas Secure Boot.
 
 1. `pixodrome-cli apply`, répondre `c` à « Keep Secure Boot on, or turn it off? ».
    - [x] Le plan commence par « Secure Boot is on » et dit ce que changerait l'autre état, sans conseiller.
@@ -167,13 +167,13 @@ La fausse carte ne dure que jusqu'au redémarrage : relancer `card` après chacu
 
 ### J. `45-gnome-secure-boot` : Secure Boot activé à la main après CachyOS
 
-À refaire sur `44-kde-secure-boot`. Remettre d'abord la machine à neuf.
+Essayé aussi sur `44-kde-secure-boot`. Remettre d'abord la machine à neuf.
 
 1. Désactiver Secure Boot (voir « Le firmware virtuel »). Dans la machine : `sudo dnf upgrade -y`, redémarrer, puis `pixodrome-cli apply`, Entrée, `y`. Redémarrer.
    - [x] `uname -r` contient `cachyos`.
 2. Sans Pixodrome : `systemctl reboot --firmware-setup`, cocher « Attempt Secure Boot », puis « Reset ». Ne rien toucher.
    - [x] L'écran affiche « bad shim signature », puis « you need to load the kernel first ».
-   - [x] Le menu de démarrage apparaît seul, en une vingtaine de secondes.
+   - [x] Le menu de démarrage apparaît seul, en moins de trente secondes.
 3. Avec les flèches, choisir une ligne sans `cachyos`, puis Entrée.
    - [x] Fedora démarre. `mokutil --sb-state` : « SecureBoot enabled ».
 4. `pixodrome-cli plan`.
@@ -245,7 +245,10 @@ Le RPM essayé est `pixodrome-0.1.0-0.20261225031957` : le commit indiqué, plus
 | E |25/12/2026 |commit 83a4ca82bcb3b0c8a74cd546c957c0357acd9a9e |OK, ancienne version ; cases vides à essayer |
 | F |25/12/2026 |commit 83a4ca82bcb3b0c8a74cd546c957c0357acd9a9e |OK, ancienne version ; cases vides à essayer |
 | G | 26/12/2026 |commit 9d1e73370af4e19b3215b0e485b3591e91be1276 |OK avec `45-gnome-secure-boot` ; reste `44-kde-secure-boot` |
+| G | 27/12/2026 |commit 103fa09 |OK avec `44-kde-secure-boot`, par Claude, firmware compris |
 | H | 26/12/2026 |commit 9d1e73370af4e19b3215b0e485b3591e91be1276 |OK avec `45-gnome-secure-boot`. Après `dnf reinstall` du noyau CachyOS, le noyau Fedora démarre toujours, Secure Boot actif |
+| H | 27/12/2026 |commit 103fa09 |OK avec `44-kde-secure-boot`, par Claude : 27 modifications sans échec, précaution refusée puis acceptée, Fedora démarre avec Secure Boot actif, même après `dnf reinstall` du noyau CachyOS. À revoir : la barre de progression de Flatpak remplissait l'écran, 96 lignes. Corrigé depuis |
 | I | 26/12/2026 |commit 3c81c35 |Trois défauts, corrigés depuis : clé d'Universal Blue notée en échec alors que la demande était enregistrée ; noyau CachyOS remis par défaut en relançant sans redémarrer ; mise à jour de « Protected Games » notée « non vérifiable » |
 | I | 26 et 27/12/2026 |commit e33148f |OK. Étape 3 essayée avec la première correction seulement, étapes 4 et 5 avec les trois. Seule la clé est redemandée, avec un nouveau code. Secure Boot actif, noyau Fedora 7.3.11-300 et module `nvidia` 620.85.02 signé « ublue kernel ». Les deux autres corrections n'ont pas été mises à l'épreuve ici : la situation ne s'est pas reproduite |
 | J | 26/12/2026 |commit 9d1e73370af4e19b3215b0e485b3591e91be1276 |OK avec `45-gnome-secure-boot`, étape 7 comprise ; reste `44-kde-secure-boot`. Le noyau Fedora démarre seul, même après `dnf reinstall` du noyau CachyOS. Une fois CachyOS signé, il démarre seul, Secure Boot actif |
+| J | 27/12/2026 |commit 103fa09, plus `flatpak install --noninteractive` |OK avec `44-kde-secure-boot`, par Claude, étape 7 comprise. Flatpak n'écrit plus qu'une ligne par paquet. Le menu de démarrage est venu seul entre 24 et 27 secondes après la sortie du firmware |
