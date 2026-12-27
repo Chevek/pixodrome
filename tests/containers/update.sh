@@ -119,7 +119,7 @@ restart() {
 }
 
 try() {
-    prepare "dnf install -y --setopt=install_weak_deps=False systemd dbus-daemon polkit util-linux procps-ng \
+    prepare "dnf install -y --setopt=install_weak_deps=False systemd systemd-pam dbus-daemon polkit util-linux procps-ng \
             python3 rpm-build createrepo_c libdnf5-plugin-actions
         ln -s /dev/null /etc/systemd/system/polkit.service
         useradd alice
