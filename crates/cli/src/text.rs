@@ -349,7 +349,7 @@ pub fn refusal(refusal: &Refusal) -> String {
     }
 }
 
-fn choice_error(error: &ChoiceError) -> String {
+pub fn choice_error(error: &ChoiceError) -> String {
     match error {
         ChoiceError::Unknown { id } => format!("the catalogue has no modification {id:?}"),
         ChoiceError::EssentialRefused { id } => {

@@ -77,6 +77,34 @@ try_version() {
         grep -q Cardiac CREDITS
         ls dependencies/serde_json-*/LICENSE-MIT dependencies/winnow-*/LICENSE-MIT'
 
+    # alice has choices saved before an earlier start of the computer, bob has none.
+    inside 'dnf install -y openssh-clients openssh-server util-linux-script
+        useradd alice; useradd bob
+        saved=/home/alice/.local/state/pixodrome/resume.json
+        runuser -u alice -- mkdir -p "$(dirname "$saved")"
+        printf "{\"format\":1,\"saved_at\":%s,\"boot_id\":\"earlier\",\"awaited\":\"restart\",\"remaining\":[],\"added\":[],\"refused\":[]}" \
+            "$(date +%s)" | runuser -u alice -- tee "$saved"
+        ssh-keygen -A
+        runuser -u alice -- ssh-keygen -q -t ed25519 -N "" -f /home/alice/.ssh/id_ed25519
+        runuser -u alice -- cp /home/alice/.ssh/id_ed25519.pub /home/alice/.ssh/authorized_keys
+        mkdir -p /run/sshd
+        /usr/sbin/sshd -p 2222 -o UsePAM=no' || fail "the users of the reminder cannot be created"
+    # The shells of Fedora read it by themselves, with their own files.
+    expect "a new terminal recalls the saved choices, once and only to their user" '
+        shown() { runuser -l "$1" -c "script -qec \"$2\" /dev/null < /dev/null" | tee /dev/stderr | grep -c "apply --resume" || true; }
+        [[ $(shown alice "bash -i -c true") == 1 ]]
+        [[ $(shown alice "bash -l -i -c true") == 1 ]]
+        [[ $(shown bob "bash -i -c true") == 0 ]]'
+    expect "scp and the commands of ssh stay silent" '
+        remote() { runuser -u alice -- "$1" -o StrictHostKeyChecking=no "${@:2}" 2> /root/ssh.err; }
+        [[ $(remote ssh -p 2222 alice@localhost echo done) == "done" ]]
+        remote scp -O -P 2222 alice@localhost:/etc/os-release /home/alice/copied
+        cmp /etc/os-release /home/alice/copied
+        ! grep -r "apply --resume" /root/ssh.err
+        [[ $(remote ssh -tt -p 2222 alice@localhost "bash -i -c true" | grep -c "apply --resume") == 1 ]]
+        [[ $(runuser -l alice -c "echo done") == "done" ]]'
+    inside 'pkill -x sshd || true; userdel -r alice; userdel -r bob' || fail "the users of the reminder cannot be removed"
+
     # The list of files alone would miss a directory that the package does not own.
     expect "its removal leaves nothing" 'dnf remove -y pixodrome
         while read -r path; do [[ ! -e $path ]] || { echo "left: $path"; exit 1; }; done < /root/files
