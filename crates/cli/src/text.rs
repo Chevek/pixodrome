@@ -384,10 +384,16 @@ fn quoted_or(found: &Option<String>, unknown: &str) -> String {
     }
 }
 
-/// Why a restart is not proposed after the failure of these modifications.
+/// Why a restart is not proposed while these modifications are not done.
 pub fn not_yet(unfinished: &str) -> String {
+    // They may have failed, or not have started after an interruption.
+    let are = if unfinished.contains(", ") {
+        "are"
+    } else {
+        "is"
+    };
     format!(
-        "Better not restart yet: {unfinished} did not succeed, and the next start may depend on \
+        "Better not restart yet: {unfinished} {are} not done, and the next start may depend on \
          it. Run pixodrome-cli apply again first, without refusing it. If it fails each time, only \
          restart if you can choose the kernel of Fedora in the startup menu"
     )
