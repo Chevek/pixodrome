@@ -1067,7 +1067,7 @@ check = '''
 flatpak info --system com.vysp3r.ProtonPlus
 '''
 commands = '''
-flatpak install --system -y flathub com.vysp3r.ProtonPlus
+flatpak install --system --noninteractive flathub com.vysp3r.ProtonPlus
 '''
 
 [[modification]]
@@ -1259,7 +1259,7 @@ check = '''
 flatpak info --system io.github.sitraorg.sitra
 '''
 commands = '''
-flatpak install --system -y flathub io.github.sitraorg.sitra
+flatpak install --system --noninteractive flathub io.github.sitraorg.sitra
 '''
 
 [[modification]]
@@ -1275,7 +1275,7 @@ check = '''
 flatpak info --system io.github.getnf.embellish
 '''
 commands = '''
-flatpak install --system -y flathub io.github.getnf.embellish
+flatpak install --system --noninteractive flathub io.github.getnf.embellish
 '''
 
 # ────────────────────────────── Outils ────────────────────────────
@@ -1292,7 +1292,7 @@ check = '''
 flatpak info --system io.github.flattool.Warehouse
 '''
 commands = '''
-flatpak install --system -y flathub io.github.flattool.Warehouse
+flatpak install --system --noninteractive flathub io.github.flattool.Warehouse
 '''
 
 [[modification]]
@@ -1372,7 +1372,7 @@ check = '''
 flatpak info --system com.github.tchx84.Flatseal
 '''
 commands = '''
-flatpak install --system -y flathub com.github.tchx84.Flatseal
+flatpak install --system --noninteractive flathub com.github.tchx84.Flatseal
 '''
 
 [[modification]]
@@ -1491,7 +1491,7 @@ check = '''
 flatpak info --system com.mattjakeman.ExtensionManager
 '''
 commands = '''
-flatpak install --system -y flathub com.mattjakeman.ExtensionManager
+flatpak install --system --noninteractive flathub com.mattjakeman.ExtensionManager
 '''
 
 [[modification]]
@@ -1533,7 +1533,7 @@ check = '''
 flatpak info --system page.tesk.Refine
 '''
 commands = '''
-flatpak install --system -y flathub page.tesk.Refine
+flatpak install --system --noninteractive flathub page.tesk.Refine
 '''
 
 [[modification]]
