@@ -1,0 +1,154 @@
+//! The restart that `pixodrome-cli apply` proposes: who is asked for it, and what the
+//! user reads if it does not take place.
+
+mod harness;
+
+use harness::fake_computer::fake_machine::FakeMachine;
+use harness::fake_computer::restarts::DesktopAnswer;
+use harness::fake_computer::{Execution, FakeComputer};
+use harness::run_apply;
+use pixodrome_application::session::Restart;
+use pixodrome_cli::Exit;
+use pixodrome_engine::INSTALLED_CATALOGUE;
+
+const KERNEL: &str = r#"
+format = 1
+
+[[modification]]
+id = "kernel"
+mode = "essential"
+title = "Kernel"
+windows = "None"
+summary = "Installs a kernel."
+takes_effect = "restart"
+check = "check kernel"
+commands = "install kernel"
+"#;
+
+fn computer(desktop: &str, answer: DesktopAnswer) -> FakeComputer {
+    let machine = FakeMachine::fedora("45", desktop)
+        .file(INSTALLED_CATALOGUE, KERNEL)
+        .secure_boot(true, None)
+        .command("check kernel", 1, "");
+    FakeComputer::new(machine)
+        .when_run(
+            "install kernel",
+            Execution::succeeds().changing("check kernel", 0),
+        )
+        .desktop_answering(answer)
+}
+
+/// Applies the kernel, accepts the restart, and gives what comes after the question.
+fn restart(computer: &FakeComputer) -> String {
+    // Enter: Secure Boot stays as it is.
+    let (exit, output, errors) = run_apply(None, computer, &["--yes"], "y\n");
+    // Whatever becomes of the restart, the application succeeded.
+    assert_eq!((exit, errors.as_str()), (Exit::Success, ""), "{output}");
+    let (_, end) = output.split_once("Your answer [y/N]: ").unwrap();
+    end.into()
+}
+
+/// Turns Secure Boot off, which only the settings of the firmware can do.
+fn restart_into_firmware(computer: &FakeComputer) -> String {
+    let (_, output, _) = run_apply(None, computer, &[], "c\ny\n");
+    let (_, end) = output.split_once("Your answer [y/N]: ").unwrap();
+    end.into()
+}
+
+const GNOME: &str = "
+Restarting. GNOME may name the applications that have unsaved work, and ask you to confirm. Without an answer, \
+it restarts after a minute.
+";
+const KDE: &str = "
+Restarting. KDE Plasma may close your applications first, and they may ask you to save your work. Without an \
+answer, it restarts after two minutes: only its notification can cancel that. If the terminal warns that \
+pixodrome-cli is still running, close it anyway.
+";
+
+#[test]
+fn asks_the_desktop_which_lets_the_user_save_the_documents() {
+    for (desktop, text) in [("GNOME", GNOME), ("KDE", KDE)] {
+        let computer = computer(desktop, DesktopAnswer::Restarts);
+        assert_eq!(restart(&computer), text);
+        assert_eq!(computer.asked_to_restart(), [desktop]);
+        assert_eq!(computer.restarts(), [Restart::Normal]);
+    }
+}
+
+#[test]
+fn says_that_a_restart_cancelled_in_the_desktop_is_not_a_failure() {
+    for (desktop, text, name) in [("GNOME", GNOME, "GNOME"), ("KDE", KDE, "KDE Plasma")] {
+        let computer = computer(desktop, DesktopAnswer::Cancelled);
+        let cancelled = format!(
+            "\nNot restarted: it was cancelled in {name}, or an application prevented it. Do it \
+             when you are ready.\n"
+        );
+        assert_eq!(restart(&computer), format!("{text}{cancelled}"));
+        // Nobody else is asked: that would ignore the answer.
+        assert_eq!(computer.asked_to_restart(), [desktop]);
+        assert_eq!(computer.restarts(), []);
+    }
+}
+
+#[test]
+fn asks_systemd_if_the_desktop_cannot_be_asked() {
+    for desktop in ["GNOME", "KDE"] {
+        for answer in [DesktopAnswer::Absent, DesktopAnswer::WithoutBus] {
+            let computer = computer(desktop, answer);
+            restart(&computer);
+            assert_eq!(computer.asked_to_restart(), ["systemd"]);
+            assert_eq!(computer.restarts(), [Restart::Normal]);
+        }
+    }
+}
+
+#[test]
+fn does_not_go_around_a_desktop_that_refuses() {
+    let computer = computer("GNOME", DesktopAnswer::LockedDown);
+    let output = restart(&computer);
+    let refused = "The computer did not restart (org.gnome.SessionManager.LockedDown: Logout has \
+                   been locked down).";
+    assert!(output.contains(refused), "{output}");
+    assert_eq!(computer.asked_to_restart(), ["GNOME"]);
+    assert_eq!(computer.restarts(), []);
+}
+
+#[test]
+fn opens_the_firmware_settings_through_the_desktop() {
+    for desktop in ["GNOME", "KDE"] {
+        let accepted = computer(desktop, DesktopAnswer::Restarts);
+        restart_into_firmware(&accepted);
+        assert_eq!(accepted.asked_to_restart(), [desktop]);
+        assert_eq!(accepted.restarts(), [Restart::FirmwareSettings]);
+
+        let without_desktop = computer(desktop, DesktopAnswer::Absent);
+        restart_into_firmware(&without_desktop);
+        assert_eq!(without_desktop.asked_to_restart(), ["systemd"]);
+        assert_eq!(without_desktop.restarts(), [Restart::FirmwareSettings]);
+    }
+}
+
+#[test]
+fn a_cancelled_restart_leaves_the_next_one_as_usual() {
+    for desktop in ["GNOME", "KDE"] {
+        let cancelled = computer(desktop, DesktopAnswer::Cancelled);
+        let output = restart_into_firmware(&cancelled);
+        assert!(output.contains("Not restarted: it was cancelled in"));
+        assert!(!cancelled.next_restart_opens_firmware());
+    }
+    let refused = computer("GNOME", DesktopAnswer::Restarts).refusing_to_restart();
+    let output = restart_into_firmware(&refused);
+    assert!(output.contains("The computer did not restart (Operation inhibited by \"alice\")."));
+    assert!(!refused.next_restart_opens_firmware());
+}
+
+#[test]
+fn does_not_restart_without_the_firmware_settings_that_were_asked_for() {
+    let computer = computer("GNOME", DesktopAnswer::Restarts).without_firmware_settings();
+    let output = restart_into_firmware(&computer);
+    let refused = "The computer did not restart (org.freedesktop.DBus.Error.NotSupported: \
+                   Firmware does not support boot into firmware.).";
+    assert!(output.contains(refused), "{output}");
+    assert_eq!(computer.asked_to_restart(), [""; 0]);
+    assert_eq!(computer.restarts(), []);
+}

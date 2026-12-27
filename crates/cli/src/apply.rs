@@ -4,7 +4,7 @@
 use std::io::{self, BufRead, Write};
 use std::path::Path;
 
-use pixodrome_application::session::{self, Ending, LogCopy, Restart};
+use pixodrome_application::session::{self, Ending, LogCopy, NotRestarted, Restart};
 use pixodrome_application::transaction::{Package, RemovalCause, Transaction, UpdateChange};
 use pixodrome_application::{
     DriverBuild, Event, FailureReason, InSession, LOGS, MokRequest, MokScreen, NextSteps, Outcome,
@@ -521,7 +521,7 @@ pub fn finish(
             return Ok(());
         }
     }
-    propose_restart(&steps.restarts, session, output, styles)
+    propose_restart(situation, &steps.restarts, session, output)
 }
 
 pub fn write_driver_build(
@@ -729,11 +729,12 @@ pub fn is_yes(answer: &str) -> bool {
 
 /// Asks, even with `--yes`: that only answers the question before the application.
 pub fn propose_restart(
+    situation: &Situation,
     restarts: &[Restart],
     session: Session,
     output: &mut dyn Write,
-    styles: Styles,
 ) -> io::Result<()> {
+    let styles = situation.styles;
     const NORMAL: &str = "restart normally, without opening the firmware settings";
     const FIRMWARE: &str = "restart into the firmware settings, for what is above";
     let (question, choices, answers) = match restarts {
@@ -766,17 +767,35 @@ pub fn propose_restart(
     let Some(restart) = restart else {
         return writeln!(output, "\nNot restarted: do it when you are ready.");
     };
-    writeln!(output, "\nRestarting.")?;
+    // The desktop may close this terminal: the user must know before what it asks.
+    let desktop_asks = match situation.desktop {
+        Desktop::Gnome => {
+            "GNOME may name the applications that have unsaved work, and ask you to confirm. \
+             Without an answer, it restarts after a minute."
+        }
+        Desktop::Kde => {
+            "KDE Plasma may close your applications first, and they may ask you to save your work. \
+             Without an answer, it restarts after two minutes: only its notification can cancel \
+             that. If the terminal warns that pixodrome-cli is still running, close it anyway."
+        }
+    };
+    writeln!(output, "\nRestarting. {desktop_asks}")?;
     output.flush()?;
-    if let Err(error) = session.restarter.restart(*restart) {
-        writeln!(
+    match session::restart(session.restarter, situation.desktop, *restart) {
+        Ok(()) => Ok(()),
+        Err(NotRestarted::Cancelled) => writeln!(
             output,
-            "{} ({error}). Close your applications, then restart it \
+            "\nNot restarted: it was cancelled in {}, or an application prevented it. Do it when \
+             you are ready.",
+            desktop(situation.desktop)
+        ),
+        Err(NotRestarted::Failed(reason)) => writeln!(
+            output,
+            "{} ({reason}). Close your applications, then restart it \
              from the menu of your desktop, or with systemctl reboot.",
             styles.paint(Style::Failed, "The computer did not restart")
-        )?;
+        ),
     }
-    Ok(())
 }
 
 /// Warns about the system updates to install first, without preventing anything.

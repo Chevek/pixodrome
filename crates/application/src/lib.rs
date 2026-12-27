@@ -18,6 +18,7 @@ mod apply;
 pub mod background;
 pub mod check;
 mod control;
+mod desktop_restart;
 mod event;
 mod executor;
 pub mod helper;

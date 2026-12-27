@@ -4,6 +4,7 @@
 
 #[path = "../../../engine/tests/fake_machine/mod.rs"]
 pub mod fake_machine;
+pub mod restarts;
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs;
@@ -16,13 +17,14 @@ use std::time::Duration;
 use fake_machine::FakeMachine;
 use pixodrome_application::background::{BUILD_FAILED, BUILDING, BUILDING_ENDS};
 use pixodrome_application::mok::{MOK_DELETIONS, MOK_ENROLMENTS};
-use pixodrome_application::session::{Helper, Restart, Restarter};
+use pixodrome_application::session::Helper;
 use pixodrome_application::transaction::{Change, Kernels, PlannedPackage, Record};
 use pixodrome_application::{
     CHECK_UPDATES, Commands, Executor, HISTORY, Hold, InSession, LogFile, Output, PROOF, Secret,
     SessionExecutor, Stop, User, helper,
 };
 use pixodrome_engine::{CommandOutput, EXPECTED_RESTART, Machine, Modification};
+use restarts::Restarts;
 use serde_json::{Value, json};
 
 /// Finds the processes that the display manager started for the session of alice.
@@ -63,8 +65,7 @@ pub struct FakeComputer {
     already_applying: bool,
     without_logind: bool,
     awake: Arc<AtomicBool>,
-    restarts: Mutex<Vec<Restart>>,
-    refuses_to_restart: bool,
+    restarts: Restarts,
     forgets_restarts: bool,
     root_log: RootLog,
     /// The logs of root and the state directory of alice.
@@ -327,8 +328,7 @@ impl FakeComputer {
             already_applying: false,
             without_logind: false,
             awake: Arc::default(),
-            restarts: Mutex::default(),
-            refuses_to_restart: false,
+            restarts: Restarts::default(),
             forgets_restarts: false,
             root_log: RootLog::Possible,
             files,
@@ -410,12 +410,6 @@ impl FakeComputer {
         self
     }
 
-    /// As when an application asks not to be interrupted.
-    pub fn refusing_to_restart(mut self) -> Self {
-        self.refuses_to_restart = true;
-        self
-    }
-
     /// `/run` is full: what an application leaves there is lost.
     pub fn forgetting_restarts(mut self) -> Self {
         self.forgets_restarts = true;
@@ -426,11 +420,6 @@ impl FakeComputer {
     pub fn start_again(&self) {
         let error = io::ErrorKind::NotFound;
         self.machine.change_file(EXPECTED_RESTART, Err(error));
-    }
-
-    /// The restarts that were asked for, in order.
-    pub fn restarts(&self) -> Vec<Restart> {
-        self.restarts.lock().unwrap().clone()
     }
 
     /// `pkexec` ends with this code, without starting the helper.
@@ -736,17 +725,6 @@ pub enum Build {
     Succeeds,
     Fails,
     NeverEnds,
-}
-
-impl Restarter for FakeComputer {
-    fn restart(&self, restart: Restart) -> io::Result<()> {
-        self.restarts.lock().unwrap().push(restart);
-        if self.refuses_to_restart {
-            return Err(io::Error::other("inhibited"));
-        }
-        self.start_again();
-        Ok(())
-    }
 }
 
 /// Gives each whole line that the helper writes, at once.

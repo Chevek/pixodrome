@@ -205,7 +205,7 @@ fn show_steps(
         has_personal_key: has_key,
     };
     write_change_steps(output, styles, situation.brand, &change)?;
-    propose_restart(&[Restart::FirmwareSettings], session, output, styles)
+    propose_restart(situation, &[Restart::FirmwareSettings], session, output)
 }
 
 fn write_refused_kernels(situation: &Situation, output: &mut dyn Write) -> io::Result<()> {

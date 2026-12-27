@@ -8,6 +8,7 @@ use std::process::{Command, Stdio};
 
 use pixodrome_engine::Machine;
 
+pub use crate::desktop_restart::{NotRestarted, Restart, Restarter, SessionRestarter, restart};
 use crate::in_session::{InSession, Told};
 use crate::{Event, Log, LogFile, RefusalReason, Report, Stop};
 
@@ -49,40 +50,6 @@ impl Helper for Pkexec {
         self.stop.forget();
         let status = child.wait()?;
         read.map(|()| status.code())
-    }
-}
-
-/// How to restart the computer.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Restart {
-    Normal,
-    /// The settings of the firmware open first.
-    FirmwareSettings,
-}
-
-/// Restarts the computer. Only after the user has said yes.
-pub trait Restarter {
-    /// Returns once the restart is accepted.
-    fn restart(&self, restart: Restart) -> io::Result<()>;
-}
-
-/// The real computer, with the rights of the session: no root is needed. An
-/// application that asks not to be interrupted can prevent it.
-pub struct Systemd;
-
-impl Restarter for Systemd {
-    fn restart(&self, restart: Restart) -> io::Result<()> {
-        let mut command = Command::new("/usr/bin/systemctl");
-        command.arg("reboot");
-        if restart == Restart::FirmwareSettings {
-            command.arg("--firmware-setup");
-        }
-        let status = command.status()?;
-        if status.success() {
-            Ok(())
-        } else {
-            Err(io::Error::other(format!("systemctl reboot: {status}")))
-        }
     }
 }
 

@@ -36,6 +36,8 @@ Requires:       /usr/bin/systemd-inhibit
 Requires:       /usr/bin/env
 Requires:       /usr/bin/chrt
 Requires:       /usr/bin/ionice
+# Asks the desktop to restart.
+Requires:       /usr/bin/gdbus
 # Waits for the drivers that are being built.
 Requires:       /usr/bin/pgrep
 
