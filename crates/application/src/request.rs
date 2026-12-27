@@ -1,6 +1,6 @@
 //! What the helper accepts to apply.
 
-use pixodrome_engine::{Catalogue, Machine, Refusal, Step, analyse_for, objections};
+use pixodrome_engine::{Analysis, Catalogue, Machine, Refusal, Step, analyse_for, objections};
 
 use crate::{Executor, RefusalReason, User};
 
@@ -17,12 +17,7 @@ pub fn read_list<'a>(
     if ids.is_empty() {
         return Err(vec![RefusalReason::EmptyList]);
     }
-    let analysis = analyse_for(machine, || user.desktop(machine)).map_err(|refusal| {
-        vec![match refusal {
-            Refusal::UnsupportedDesktop { .. } => RefusalReason::UnsupportedDesktop,
-            _ => RefusalReason::UnsupportedMachine,
-        }]
-    })?;
+    let analysis = analyse_session(user, machine)?;
     let ids: Vec<_> = ids.iter().map(String::as_str).collect();
     let as_user = |script: &str, limit| executor.run_as_user(user, script, limit);
     let objections = objections(&ids, catalogue, &analysis, &as_user);
@@ -31,4 +26,17 @@ pub fn read_list<'a>(
     }
     let steps = ids.iter().filter_map(|id| catalogue.step(id));
     Ok(steps.collect())
+}
+
+/// The machine and the desktop of this user, whatever the interface believes.
+pub(crate) fn analyse_session(
+    user: &User,
+    machine: &dyn Machine,
+) -> Result<Analysis, Vec<RefusalReason>> {
+    analyse_for(machine, || user.desktop(machine)).map_err(|refusal| {
+        vec![match refusal {
+            Refusal::UnsupportedDesktop { .. } => RefusalReason::UnsupportedDesktop,
+            _ => RefusalReason::UnsupportedMachine,
+        }]
+    })
 }

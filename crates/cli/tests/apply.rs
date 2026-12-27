@@ -667,13 +667,13 @@ fn waits_for_the_driver_then_proposes_to_restart() {
 }
 
 #[test]
-fn warns_about_system_updates_before_the_question_without_preventing_anything() {
+fn warns_about_system_updates_without_preventing_anything() {
     for (desktop, tool) in [("GNOME", "with Software,"), ("KDE", "with Discover,")] {
         let mut computer = computer().checking_updates(100);
         computer.machine =
             std::mem::take(&mut computer.machine).env("XDG_CURRENT_DESKTOP", Some(desktop));
-        let (exit, output, _) = apply(&computer, &[], "y\n");
-        let (before, _) = output.split_once(QUESTION).unwrap();
+        let (exit, output, _) = apply(&computer, &["--yes"], "");
+        let (before, _) = output.split_once("[1/3]").unwrap();
         assert!(before.contains("system updates are waiting"), "{before}");
         assert!(before.contains(tool), "{before}");
         assert_eq!(exit, Exit::Success);
@@ -1980,7 +1980,7 @@ fn tells_the_progress_and_the_results_apart_at_a_glance() {
             )
             .when_run("remove old-tool", removal)
     };
-    let (output, _) = styled(failing, &["--add", "driver-tool"], "y\n");
+    let (output, _) = styled(failing, &["--add", "driver-tool"], "n\ny\n");
     assert_shows(
         &output,
         &[

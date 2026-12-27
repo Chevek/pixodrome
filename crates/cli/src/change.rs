@@ -13,12 +13,13 @@ use pixodrome_engine::{
 
 use crate::apply::{
     Situation, counted, finish, is_yes, propose_restart, read_answer, run_application,
-    write_driver_build, write_numbered, write_updates,
+    write_driver_build, write_numbered,
 };
 use crate::commands::Display;
 use crate::firmware::{ChangeSteps, Turn, write_change_steps};
 use crate::style::Style;
 use crate::text::write_retained;
+use crate::update::come_first;
 use crate::{Exit, Session};
 
 /// What the plan was computed from.
@@ -78,7 +79,7 @@ pub fn prepare(
     inputs: &Inputs,
     turn: Turn,
     display: &Display,
-    session: Session,
+    mut session: Session,
     output: &mut dyn Write,
     errors: &mut dyn Write,
 ) -> io::Result<Exit> {
@@ -127,7 +128,9 @@ pub fn prepare(
         writeln!(output, "\nThen, in this order:")?;
         write_numbered(output, styles, &after_restart)?;
     }
-    write_updates(output, situation)?;
+    if let Some(exit) = come_first(situation, false, &mut session, output, errors)? {
+        return Ok(exit);
+    }
     let count = counted(before.plan.ids_to_run().len());
     let question = format!("Apply {count} to this machine first? [y/N]");
     write!(output, "\n{} ", styles.paint(Style::Question, &question))?;

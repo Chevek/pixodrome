@@ -1,0 +1,348 @@
+//! `pixodrome-cli apply`, before the application: the preliminary update of the system,
+//! which the next start installs.
+
+use std::io::{self, BufRead, Write};
+
+use pixodrome_application::session::{Ending, LogCopy, Restart};
+use pixodrome_application::transaction::{RemovalCause, Transaction};
+use pixodrome_application::update::session::{Interface, UpdateEnding, update};
+use pixodrome_application::{
+    Event, FailureReason, SystemUpdates, UpdateOutcome, UpdatePhase, UpdateReport, system_updates,
+};
+use pixodrome_engine::Desktop;
+
+use crate::apply::{
+    Situation, create_copy, is_yes, printable, read_answer, refusal, write_logs, write_progress,
+    write_transaction,
+};
+use crate::style::{Style, Styles};
+use crate::{Exit, Session};
+
+/// Looks for system updates, and proposes to install them first. Returns how the command
+/// ends if the application must not follow. With `--yes`, only warns: that accepts
+/// nothing more than the application.
+pub fn come_first(
+    situation: &Situation,
+    confirmed: bool,
+    session: &mut Session,
+    output: &mut dyn Write,
+    errors: &mut dyn Write,
+) -> io::Result<Option<Exit>> {
+    writeln!(output, "\nLooking for system updates...")?;
+    output.flush()?;
+    let tool = match situation.desktop {
+        Desktop::Gnome => "Software",
+        Desktop::Kde => "Discover",
+    };
+    let styles = situation.styles;
+    let warning = styles.paint(Style::Warning, "Warning");
+    match system_updates(situation.machine) {
+        SystemUpdates::None => return Ok(None),
+        SystemUpdates::Unknown => {
+            writeln!(
+                output,
+                "{warning}: Pixodrome could not find out whether system updates are waiting. If \
+                 {tool} shows some, it is better to install them first."
+            )?;
+            return Ok(None);
+        }
+        SystemUpdates::Available if confirmed => {
+            writeln!(
+                output,
+                "{warning}: system updates are waiting. It is better to install them first with \
+                 {tool}, or by running this command without --yes."
+            )?;
+            return Ok(None);
+        }
+        SystemUpdates::Available => writeln!(
+            output,
+            "{warning}: system updates are waiting. It is better to install them first. Pixodrome \
+             can download them now with the password of an administrator, then proposes to \
+             restart: they are installed during this restart. Then run this command again."
+        )?,
+    }
+    let question = "Install the system updates first? [y/N]";
+    if !asks(output, styles, question, session.input)? {
+        return Ok(None);
+    }
+    install(situation, session, output, errors)
+}
+
+fn asks(
+    output: &mut dyn Write,
+    styles: Styles,
+    question: &str,
+    input: &mut dyn BufRead,
+) -> io::Result<bool> {
+    write!(output, "\n{} ", styles.paint(Style::Question, question))?;
+    output.flush()?;
+    Ok(is_yes(&read_answer(input)?))
+}
+
+fn install(
+    situation: &Situation,
+    session: &mut Session,
+    output: &mut dyn Write,
+    errors: &mut dyn Write,
+) -> io::Result<Option<Exit>> {
+    let styles = situation.styles;
+    let copy = create_copy(situation, errors)?;
+    let copy_path = copy.as_ref().map(|copy: &LogCopy| copy.path().to_owned());
+    writeln!(output)?;
+    output.flush()?;
+    let mut progress = Progress {
+        situation,
+        input: &mut *session.input,
+        output: &mut *output,
+        written: Ok(()),
+        declined: false,
+    };
+    let ending = update(session.helper, copy, &mut progress);
+    let written = progress.written;
+    let report = match &ending {
+        UpdateEnding::Finished(report) => report,
+        UpdateEnding::WithoutReport(ending) => {
+            let style = match ending {
+                Ending::Dismissed => Style::Warning,
+                _ => Style::Failed,
+            };
+            let why = situation
+                .error_styles
+                .paint_label(style, &no_report(ending));
+            writeln!(errors, "{why}")?;
+            if matches!(ending, Ending::Interrupted) {
+                write_logs(output, copy_path.as_deref())?;
+            }
+            return Ok(Some(Exit::NothingApplied));
+        }
+    };
+    if report.outcome == UpdateOutcome::Armed {
+        // The user has agreed, even if nobody reads the output any more.
+        let _ = written.and_then(|()| write_logs(output, copy_path.as_deref()));
+        restart(session, output, styles)?;
+        return Ok(Some(Exit::NothingApplied));
+    }
+    written?;
+    write_report(output, styles, report)?;
+    write_logs(output, copy_path.as_deref())?;
+    // An update can be announced that DNF cannot install: it must not be in the way.
+    let goes_on = report.outcome == UpdateOutcome::NothingToDo;
+    Ok((!goes_on).then_some(Exit::NothingApplied))
+}
+
+/// The user agreed to this restart, and the updates wait for it.
+fn restart(session: &Session, output: &mut dyn Write, styles: Styles) -> io::Result<()> {
+    writeln!(
+        output,
+        "\nRestarting. The updates are installed before the login screen: do not turn off this \
+         computer. Then run pixodrome-cli apply again."
+    )?;
+    output.flush()?;
+    if let Err(error) = session.restarter.restart(Restart::Normal) {
+        writeln!(
+            output,
+            "{} ({error}). The updates stay ready: the next restart installs them. Close your \
+             applications, then restart it from the menu of your desktop, or with systemctl \
+             reboot. To cancel them instead: sudo dnf offline clean",
+            styles.paint(Style::Failed, "The computer did not restart")
+        )?;
+    }
+    Ok(())
+}
+
+/// Shows the update as it goes, and asks the last question.
+struct Progress<'a, 'b> {
+    situation: &'a Situation<'a>,
+    input: &'b mut dyn BufRead,
+    output: &'b mut dyn Write,
+    /// The update goes on even if nobody reads the output, but is not agreed to then.
+    written: io::Result<()>,
+    declined: bool,
+}
+
+impl Interface for Progress<'_, '_> {
+    fn tell(&mut self, event: &Event) {
+        if self.written.is_ok() {
+            self.written = self.write(event).and_then(|()| self.output.flush());
+        }
+    }
+
+    fn agrees(&mut self) -> bool {
+        if self.written.is_err() {
+            return false;
+        }
+        let answer = self.ask();
+        let agrees = matches!(answer, Ok(true));
+        self.declined = !agrees;
+        self.written = answer.map(|_| ());
+        agrees
+    }
+}
+
+impl Progress<'_, '_> {
+    fn write(&mut self, event: &Event) -> io::Result<()> {
+        let styles = self.situation.styles;
+        let output = &mut *self.output;
+        match event {
+            Event::UpdatePhase { phase } => {
+                let (title, note) = match phase {
+                    UpdatePhase::Preparing => (
+                        "Preparing the system updates",
+                        " This can take several minutes. Nothing is installed yet.",
+                    ),
+                    UpdatePhase::Arming => ("Scheduling the updates for the restart", ""),
+                    UpdatePhase::Cleaning => ("Removing what was prepared", ""),
+                    UpdatePhase::Unknown => return Ok(()),
+                };
+                writeln!(output, "{}.{note}", styles.paint(Style::Entry, title))
+            }
+            Event::Transaction { transaction, .. } => write_summary(output, styles, transaction),
+            // The answer has just said it.
+            Event::StopRequested if self.declined => Ok(()),
+            Event::StopRequested => writeln!(
+                output,
+                "\n{}: what is in progress ends first, then the updates are cancelled.",
+                styles.paint(Style::Warning, "Stopping")
+            ),
+            event => write_progress(output, styles, self.situation.plan, event, None),
+        }
+    }
+
+    fn ask(&mut self) -> io::Result<bool> {
+        let styles = self.situation.styles;
+        writeln!(
+            self.output,
+            "\n{} They are installed while the computer restarts, which can take several \
+             minutes.\nSave your work before restarting. Without a yes, the updates are \
+             cancelled.",
+            styles.paint(Style::Done, "The updates are ready.")
+        )?;
+        let question = "Restart now to install them? [y/N]";
+        asks(self.output, styles, question, self.input)
+    }
+}
+
+/// How many packages change, and the name of those that leave: DNF lists all the others.
+fn write_summary(
+    output: &mut dyn Write,
+    styles: Styles,
+    transaction: &Transaction,
+) -> io::Result<()> {
+    let removed = transaction.removed.iter();
+    let old_kernels = removed
+        .filter(|removed| removed.cause == RemovalCause::OldKernel)
+        .count();
+    let others = match transaction.removed.len() - old_kernels {
+        0 => "none".to_owned(),
+        others => others.to_string(),
+    };
+    let updated = transaction.updated.len();
+    let plural = if updated == 1 { "" } else { "s" };
+    write!(
+        output,
+        "   {updated} package{plural} to update, {} to install, {others} to remove",
+        transaction.installed.len()
+    )?;
+    if old_kernels > 0 {
+        write!(output, ", apart from the old kernels")?;
+    }
+    writeln!(output)?;
+    if transaction.removed.is_empty() {
+        return Ok(());
+    }
+    let leaving = Transaction {
+        removed: transaction.removed.clone(),
+        unexpected: transaction.unexpected.clone(),
+        ..Transaction::default()
+    };
+    write_transaction(output, styles, &leaving)
+}
+
+/// Why nothing is scheduled.
+fn write_report(output: &mut dyn Write, styles: Styles, report: &UpdateReport) -> io::Result<()> {
+    writeln!(output)?;
+    match &report.outcome {
+        UpdateOutcome::Armed => {}
+        UpdateOutcome::NothingToDo => writeln!(
+            output,
+            "DNF finds nothing to install for now: the updates that it announced may need \
+             something that is held back."
+        )?,
+        UpdateOutcome::Cancelled => {
+            let cancelled = styles.paint(Style::Warning, "The updates are cancelled.");
+            writeln!(output, "{cancelled} Nothing was installed.")?;
+        }
+        UpdateOutcome::Failed { reason, messages } => {
+            let failed = format!("The updates failed: {}.", failure(reason));
+            writeln!(output, "{}", styles.paint_label(Style::Failed, &failed))?;
+            if !messages.is_empty() {
+                writeln!(output, "The last messages:")?;
+                for message in messages {
+                    writeln!(output, "   | {}", printable(message))?;
+                }
+            }
+            writeln!(
+                output,
+                "To apply your changes without the updates, run this command again and refuse them."
+            )?;
+        }
+    }
+    if report.left_behind {
+        writeln!(
+            output,
+            "{}: what was prepared could not be removed, and the next restart may install it. To \
+             remove it: sudo dnf offline clean",
+            styles.paint(Style::Warning, "Warning")
+        )?;
+    }
+    Ok(())
+}
+
+fn failure(reason: &FailureReason) -> String {
+    match reason {
+        FailureReason::CommandFailed {
+            exit_code: Some(code),
+        } => format!("DNF ended with the error {code}"),
+        FailureReason::CommandFailed { exit_code: None } => "DNF was killed before its end".into(),
+        FailureReason::CommandNotRun => "DNF could not be started".into(),
+        FailureReason::UnexpectedRemoval { packages } => format!(
+            "DNF was blocked, as it would have removed these packages, or replaced them by others: \
+             {}",
+            printable(&packages.join(", "))
+        ),
+        FailureReason::TransactionsNotControlled => {
+            "the control that blocks unexpected removals no longer works, so DNF was not run".into()
+        }
+        FailureReason::UncontrolledTransaction => {
+            "DNF worked without the control that blocks unexpected removals".into()
+        }
+        FailureReason::NotArmed => {
+            "the next restart would not install them. Another tool, such as Discover, may already \
+             have its own updates for this restart"
+                .into()
+        }
+        FailureReason::StillToDo => "they are not ready".into(),
+    }
+}
+
+fn no_report(ending: &Ending) -> String {
+    const UNCHANGED: &str = "Nothing was changed.";
+    match ending {
+        Ending::Finished(_) => String::new(),
+        Ending::Refused(reasons) => {
+            let reasons: Vec<_> = reasons.iter().map(refusal).collect();
+            format!(
+                "The administrator program refused to update the system: {}. {UNCHANGED}",
+                reasons.join("; ")
+            )
+        }
+        Ending::Dismissed => format!("You did not give the password. {UNCHANGED}"),
+        Ending::NotAuthorised => {
+            format!("The administrator program was not authorised or could not start. {UNCHANGED}")
+        }
+        Ending::NotLaunched(error) => format!("Cannot start pkexec: {error}. {UNCHANGED}"),
+        Ending::Interrupted => "The administrator program ended without a report: the updates may \
+             be ready for the next restart. To cancel them: sudo dnf offline clean"
+            .into(),
+    }
+}

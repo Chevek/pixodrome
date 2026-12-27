@@ -16,6 +16,12 @@ const HELPER: &str = "/usr/libexec/pixodrome/pixodrome-helper";
 
 /// Starts the root helper.
 pub trait Helper {
+    /// What stops it, and tells it that the user agrees. Without one, it can only run to
+    /// its end, and a preliminary update is cancelled.
+    fn stop(&self) -> Stop {
+        Stop::default()
+    }
+
     /// Runs it with these identifiers until it ends, and gives each line of its
     /// output as it comes. Returns its exit code, absent if a signal ended it.
     fn run(&self, ids: &[String], on_line: &mut dyn FnMut(&str)) -> io::Result<Option<i32>>;
@@ -29,6 +35,10 @@ pub struct Pkexec {
 }
 
 impl Helper for Pkexec {
+    fn stop(&self) -> Stop {
+        self.stop.clone()
+    }
+
     fn run(&self, ids: &[String], on_line: &mut dyn FnMut(&str)) -> io::Result<Option<i32>> {
         let mut child = Command::new("/usr/bin/pkexec")
             .arg(HELPER)
@@ -161,11 +171,7 @@ pub fn apply(
     });
     let mut ending = match (ending, result) {
         (Some(ending), _) => ending,
-        // The codes of pkexec itself: the helper never uses them.
-        (None, Ok(Some(126) | None)) if silent => Ending::Dismissed,
-        (None, Ok(Some(127))) if silent => Ending::NotAuthorised,
-        (None, Err(error)) if silent => Ending::NotLaunched(error),
-        (None, _) => Ending::Interrupted,
+        (None, result) => without_report(result, silent),
     };
     if let Ending::Finished(report) = &mut ending {
         in_session.finish(report, &mut |told| match told {
@@ -174,24 +180,39 @@ pub fn apply(
         });
         receiver.receive(&Event::Report(report.clone()));
     }
-    if let Some(LogCopy(log)) = receiver.copy {
-        match ending {
-            Ending::Finished(_) | Ending::Interrupted => log.get_ref().remove_older(),
-            _ => log.into_inner().discard(),
-        }
-    }
+    receiver.close(matches!(ending, Ending::Finished(_) | Ending::Interrupted));
     ending
+}
+
+/// What the end of a helper that gave no answer says. `silent`: it wrote nothing at all.
+pub(crate) fn without_report(result: io::Result<Option<i32>>, silent: bool) -> Ending {
+    match result {
+        // The codes of pkexec itself: the helper never uses them.
+        Ok(Some(126) | None) if silent => Ending::Dismissed,
+        Ok(Some(127)) if silent => Ending::NotAuthorised,
+        Err(error) if silent => Ending::NotLaunched(error),
+        _ => Ending::Interrupted,
+    }
 }
 
 /// Where every event goes on this side: to the copy of the log, then to the
 /// interface.
-struct Receiver<'a> {
-    copy: Option<LogCopy>,
-    on_event: &'a mut dyn FnMut(&Event),
+pub(crate) struct Receiver<'a> {
+    pub(crate) copy: Option<LogCopy>,
+    pub(crate) on_event: &'a mut dyn FnMut(&Event),
 }
 
 impl Receiver<'_> {
-    fn receive(&mut self, event: &Event) {
+    /// The copy only stays if something started.
+    pub(crate) fn close(self, started: bool) {
+        match self.copy {
+            Some(LogCopy(log)) if started => log.get_ref().remove_older(),
+            Some(LogCopy(log)) => log.into_inner().discard(),
+            None => {}
+        }
+    }
+
+    pub(crate) fn receive(&mut self, event: &Event) {
         let copy = self.copy.as_mut();
         let failed = copy.is_some_and(|copy| copy.0.write(event));
         self.tell_if(failed);

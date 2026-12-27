@@ -11,6 +11,7 @@ mod json;
 mod secure_boot;
 mod style;
 mod text;
+mod update;
 mod usage;
 mod wrap;
 
@@ -36,6 +37,8 @@ Usage: pixodrome-cli plan [--add ID]... [--refuse ID]... [--commands] [--json] [
 plan shows what Pixodrome would do on this machine, and why. Changes nothing.
 apply shows it with the exact commands, asks for confirmation, then for the
 password of an administrator, and does it. Then proposes to restart if needed.
+If system updates are waiting, it first proposes to prepare them and to restart,
+which installs them. Without your agreement to restart, they are cancelled.
 Before that, on a computer with Secure Boot, it asks whether to keep it as it
 is: only you can change it, and Pixodrome shows how instead of applying.
 With the firmware in Setup Mode, it asks before the plan what you want to do:
@@ -75,8 +78,9 @@ pub enum Exit {
     IncompatibleChoices = 4,
     InvalidCatalogue = 5,
     UnreadableScript = 6,
-    /// `apply` did nothing: the user declined or chose to change Secure Boot, the
-    /// password was not given, or the helper refused the list.
+    /// `apply` did nothing: the user declined, chose to change Secure Boot or to
+    /// install the system updates first, the password was not given, or the helper
+    /// refused the list.
     NothingApplied = 7,
     /// `apply` started, but at least one modification is not confirmed, or a driver
     /// is not built.
