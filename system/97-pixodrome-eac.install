@@ -15,7 +15,13 @@ entries="$root/boot/loader/entries"
 target="$entries/00000000000000000000000000000000-pixodrome-eac.conf"
 # Only root can list the entries: this empty file tells everyone that ours is there.
 witness="$root/var/lib/pixodrome/eac-boot-entry"
+# What Epic asks for on Fedora, plus module.sig_enforce=1. intel_iommu=on does nothing on
+# AMD, but it stays there too: the guide of Epic makes no exception, and players report
+# that Easy Anti-Cheat looks for the text of each argument.
 eac_args="lockdown=integrity iommu.passthrough=0 intel_iommu=on module.sig_enforce=1 sysctl.kernel.kexec_load_disabled=1"
+# Options that contradict them: this entry does without them, the usual ones keep them.
+# iommu=pt is one too, alone or in a list such as iommu=soft,pt.
+contrary_args="iommu.passthrough=1 lockdown=confidentiality"
 
 # With an NVIDIA card, only a kernel that has the Universal Blue module is usable.
 usable() {
@@ -44,11 +50,24 @@ if [[ -z $newest ]]; then
     exit 0
 fi
 
+# Only whole options or values are dropped. The others stay, in the same order.
+options=" $(sed -n 's/^options[[:space:]]\+//p' "$source_entry" | tr '\t\n' '  ') "
+for dropped in $contrary_args $eac_args; do
+    while [[ $options == *" $dropped "* ]]; do options="${options/ "$dropped" / }"; done
+done
+while [[ $options =~ " iommu="([^ ]*,)?"pt"(,[^ ]*)?" " ]]; do
+    values="${BASH_REMATCH[1]}${BASH_REMATCH[2]#,}" values="${values%,}"
+    options="${options/"${BASH_REMATCH[0]}"/" ${values:+iommu=$values }"}"
+done
+options="${options%"${options##*[! ]}"}"
+
 # The new file replaces the old one in a single step.
 new="$(mktemp "$entries/.pixodrome-eac.XXXXXX")"
 trap 'rm -f "$new"' EXIT
-sed -e "s/^title.*/title Fedora (Easy Anti-Cheat) $newest/" \
-    -e "s/^options.*/& $eac_args/" "$source_entry" > "$new"
+{
+    grep -vE '^options([[:space:]]|$)' "$source_entry" | sed "s/^title.*/title Fedora (Easy Anti-Cheat) $newest/"
+    printf 'options%s %s\n' "$options" "$eac_args"
+} > "$new"
 chmod 644 "$new"
 mv -f "$new" "$target"
 [[ -n $root ]] || restorecon "$target" 2>/dev/null || true

@@ -33,6 +33,45 @@ expect "adds the EAC options once" "$(grep -o lockdown=integrity "$eac" | wc -l)
 expect "keeps the user options" "$(grep -c '^options root=UUID=x ro quiet lockdown' "$eac")" 1
 expect "does not override lsm=, which would drop SELinux" "$(grep -c 'lsm=' "$eac" || true)" 0
 
+# The options of the user, then what the entry has before the ones that it adds.
+usual="$entries/$id-7.3.9-300.fc45.x86_64.conf"
+added="lockdown=integrity iommu.passthrough=0 intel_iommu=on module.sig_enforce=1 sysctl.kernel.kexec_load_disabled=1"
+expect_options() {
+    local before
+    sed -i "s/^options.*/options $2/" "$usual"
+    before="$(cat "$usual")"
+    "$hook" refresh
+    expect "$1" "$(grep '^options' "$eac")" "options $3 $added"
+    expect "$1: the usual entry does not change" "$(cat "$usual")" "$before"
+}
+for option in iommu=pt iommu.passthrough=1 lockdown=confidentiality; do
+    expect_options "drops $option" "root=UUID=x ro $option quiet" "root=UUID=x ro quiet"
+    expect_options "drops $option at both ends" "$option root=UUID=x ro $option" "root=UUID=x ro"
+    expect_options "drops $option twice in a row" "root=UUID=x $option $option ro" "root=UUID=x ro"
+    expect_options "keeps what only looks like $option" "ro ${option}2 x$option x.$option" \
+        "ro ${option}2 x$option x.$option"
+done
+# The kernel reads iommu= as a list.
+expect_options "drops pt from a list, not the other values" \
+    "iommu=soft,pt ro iommu=pt,force iommu=soft,pt,pt,merge iommu=pt,pt quiet" "iommu=soft ro iommu=force iommu=soft,merge quiet"
+expect_options "keeps a list where a value only looks like pt" "ro iommu=soft,pt2 x.iommu=soft,pt" "ro iommu=soft,pt2 x.iommu=soft,pt"
+for option in $added; do
+    expect_options "has $option only once" "$option root=UUID=x $option $option ro" "root=UUID=x ro"
+done
+expect_options "drops them all, and keeps the others in their order" \
+    "zswap.enabled=1 iommu=pt root=UUID=x lockdown=confidentiality intel_iommu=on ro iommu.passthrough=1 rd.luks.uuid=y iommu=pt quiet \$tuned_params" \
+    "zswap.enabled=1 root=UUID=x ro rd.luks.uuid=y quiet \$tuned_params"
+expect_options "keeps another value of an option that it adds" "module.sig_enforce=0 ro" "module.sig_enforce=0 ro"
+# An entry made before these options were sorted.
+sed -i 's/^options.*/& iommu=pt/' "$eac"
+expect_options "corrects an older entry" "ro iommu=pt" "ro"
+expect_options "back to the usual options" "root=UUID=x ro quiet" "root=UUID=x ro quiet"
+# The specification of the boot entries allows several lines of options.
+printf 'options iommu=pt\noptions\tdebug\tintel_iommu=on' >> "$usual"; "$hook" refresh
+expect "sorts every line of options" "$(grep '^options' "$eac")" "options root=UUID=x ro quiet debug $added"
+expect "keeps the other lines" "$(grep -v '^options' "$eac" | cut -d ' ' -f 1 | xargs)" "title version linux initrd grub_class"
+kernel 7.3.9-300.fc45.x86_64
+
 kernel 7.3.10-300.fc45.x86_64; "$hook" add 7.3.10-300.fc45.x86_64
 expect "follows a new Fedora kernel" "$(target)" /vmlinuz-7.3.10-300.fc45.x86_64
 kernel 7.4.1-1.cachyos1.fc45.x86_64; "$hook" add 7.4.1-1.cachyos1.fc45.x86_64

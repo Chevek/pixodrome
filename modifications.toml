@@ -1017,9 +1017,10 @@ summary = "Adds a choice to the startup menu that starts the Fedora kernel with 
 takes_effect = "restart"
 source = "https://onlineservices.epicgames.com/news/introducing-easy-anti-cheat-linux-v2"
 # Le dossier des entrées de démarrage est réservé à root : le crochet tient à jour un
-# témoin lisible par tous, présent seulement avec l'entrée.
+# témoin lisible par tous, présent seulement avec l'entrée. Un crochet différent de celui
+# du paquet vient d'une autre version de Pixodrome : l'entrée est à refaire.
 check = '''
-test -x /etc/kernel/install.d/97-pixodrome-eac.install && test -f /var/lib/pixodrome/eac-boot-entry
+test -x /etc/kernel/install.d/97-pixodrome-eac.install && test -f /var/lib/pixodrome/eac-boot-entry && cmp -s /usr/libexec/pixodrome/97-pixodrome-eac.install /etc/kernel/install.d/97-pixodrome-eac.install
 '''
 commands = '''
 install -m 755 /usr/libexec/pixodrome/97-pixodrome-eac.install /etc/kernel/install.d/
