@@ -1,0 +1,38 @@
+# shellcheck shell=bash disable=SC2016
+# Sourced by the tests of the default kernel: an NVIDIA card, its driver and its modules in
+# the fake root PIXODROME_ROOT, whose bin directory comes first in PATH.
+fake() { printf '#!/usr/bin/bash\n%s\n' "$2" > "$PIXODROME_ROOT/bin/$1"; chmod +x "$PIXODROME_ROOT/bin/$1"; }
+
+# The only PCI device: its vendor, and its class, a graphics card by default.
+card() {
+    local device="$PIXODROME_ROOT/sys/bus/pci/devices/0000:01:00.0"
+    mkdir -p "$device"
+    echo "$1" > "$device/vendor"
+    echo "${2:-0x030000}" > "$device/class"
+}
+# The installed driver: the name of its package and its version, or nothing.
+driver() { echo "$*" > "$PIXODROME_ROOT/driver"; }
+# The module of a kernel: its version, and who signed it.
+module() {
+    mkdir -p "$PIXODROME_ROOT/lib/modules/$1"
+    echo "$2 ${3:-akmods}" > "$PIXODROME_ROOT/lib/modules/$1/nvidia"
+}
+no_module() { rm -f "${PIXODROME_ROOT:?}/lib/modules/$1/nvidia"; }
+
+# systemctl enable and disable, for the units of akmods, and those that will start.
+fake_akmods_units() {
+    fake systemctl 'wants="${PIXODROME_ROOT:?}/etc/systemd/system/multi-user.target.wants"
+case $1 in enable) mkdir -p "$wants"; ln -s akmods@.service "$wants/$2" ;; disable) rm "$wants/$2" ;; esac'
+}
+units() { (cd "$PIXODROME_ROOT/etc/systemd/system/multi-user.target.wants" 2> /dev/null && ls) | xargs; }
+
+mkdir -p "$PIXODROME_ROOT/bin"
+: > "$PIXODROME_ROOT/driver"
+# rpm -qa --qf '%{version}\n' PATTERN..., for this package only.
+fake rpm 'read -r name version < "$PIXODROME_ROOT/driver"
+for pattern in "$@"; do
+    if [[ -n $name && $name == $pattern ]]; then echo "$version"; fi
+done'
+# modinfo -k KERNEL -F FIELD nvidia
+fake modinfo 'read -r version signer 2> /dev/null < "$PIXODROME_ROOT/lib/modules/$2/nvidia" || exit 1
+if [[ $4 == version ]]; then echo "$version"; else echo "$signer"; fi'

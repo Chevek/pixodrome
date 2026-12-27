@@ -1,0 +1,90 @@
+#!/usr/bin/bash
+# The only place that knows whether a kernel has the module of the installed NVIDIA driver,
+# without which the card displays nothing with it.
+#
+#   pixodrome-driver-module check [KERNEL]       without root. Fails if this kernel, by
+#                                                default the one in use, needs the module
+#                                                and does not have it. Succeeds without an
+#                                                NVIDIA card or without its driver
+#   pixodrome-driver-module build KERNEL         as root: builds it now if it is missing.
+#                                                Fails if it is still missing afterwards
+#   pixodrome-driver-module at-startup KERNEL    as root: if it is missing, has akmods build
+#                                                it at the next start, whatever kernel
+#                                                starts. Ends what an earlier call asked for
+#                                                and is no longer useful
+#
+# A copy is next to the kernel-install plugins that use it, in /etc/kernel/install.d, where
+# they go on working without Pixodrome. kernel-install only runs the files in .install.
+set -euo pipefail
+
+root="${PIXODROME_ROOT:-}"
+
+is_signed_driver() { [[ -e $root/var/lib/pixodrome/nvidia-signed ]]; }
+
+# As the detection of the engine (gpu.rs). Without the list of the devices, nothing says
+# that there is no card.
+may_have_card() {
+    local device vendor class
+    [[ -d $root/sys/bus/pci/devices ]] || return 0
+    for device in "$root"/sys/bus/pci/devices/*; do
+        { read -r vendor < "$device/vendor" && read -r class < "$device/class"; } 2> /dev/null || continue
+        [[ $vendor != 0x10de || $class != 0x03* ]] || return 0
+    done
+    return 1
+}
+
+# The versions of the drivers of Terra and of RPM Fusion that are installed. As akmods does,
+# --nosignature: rpm then needs no lock, even during a transaction.
+driver_versions() {
+    rpm -qa --nosignature --qf '%{version}\n' nvidia-driver 'nvidia-driver-[0-9]*xx' \
+        xorg-x11-drv-nvidia 'xorg-x11-drv-nvidia-[0-9]*xx' < /dev/null
+}
+
+# A module of another version does not work with the driver.
+has_module() {
+    local versions version
+    may_have_card || return 0
+    if is_signed_driver; then
+        [[ "$(modinfo -k "$1" -F signer nvidia 2> /dev/null)" == "ublue kernel" ]]
+        return
+    fi
+    versions="$(driver_versions)"
+    [[ -n $versions ]] || return 0
+    version="$(modinfo -k "$1" -F version nvidia 2> /dev/null)" || return 1
+    [[ -n $version ]] && grep -qFx -- "$version" <<< "$versions"
+}
+
+die() { echo "pixodrome-driver-module: $*" >&2; exit 1; }
+
+build() {
+    # The installation of the driver starts one in the background. Only that of root: anyone
+    # can give this name to a program.
+    timeout 600 bash -c 'while pgrep -U 0 -x akmods > /dev/null; do sleep 5; done' ||
+        die "akmods is still building a module"
+    if has_module "$1"; then return; fi
+    ! is_signed_driver || die "the kernel $1 does not have the signed NVIDIA driver, which cannot be built here"
+    # It succeeds even if it built nothing: only the module counts.
+    akmods --kernels "$1" >&2 || true
+    has_module "$1" ||
+        die "the kernel $1 does not have the NVIDIA driver. If akmods tried to build it, the reason is in /var/cache/akmods"
+}
+
+at_startup() {
+    local wants="$root/etc/systemd/system/multi-user.target.wants" unit kernel
+    may_have_card || return 0
+    for unit in "$wants"/akmods@*.service; do
+        [[ -L $unit ]] || continue
+        unit="${unit##*/}" kernel="${unit#akmods@}" kernel="${kernel%.service}"
+        if [[ ! -e $root/boot/vmlinuz-$kernel ]] || has_module "$kernel"; then systemctl disable "$unit"; fi
+    done
+    unit="akmods@$1.service"
+    if has_module "$1" || is_signed_driver || [[ -L $wants/$unit ]]; then return; fi
+    if command -v akmods > /dev/null; then systemctl enable "$unit"; fi
+}
+
+case "${1:-}" in
+    check) has_module "${2:-$(uname -r)}" ;;
+    build) build "${2:?a kernel}" ;;
+    at-startup) at_startup "${2:?a kernel}" ;;
+    *) die "usage: check [KERNEL], build KERNEL, at-startup KERNEL" ;;
+esac

@@ -1,0 +1,95 @@
+#!/usr/bin/bash
+# Makes the newest kernel of Fedora, or of CachyOS, the default one, among those that have
+# the module of the installed NVIDIA driver (pixodrome-driver-module).
+#
+#   pixodrome-default-kernel fedora|cachyos refresh            as the user asks: builds the
+#                                                              missing module of the newest,
+#                                                              and fails if no kernel of this
+#                                                              kind can be the default one
+#   pixodrome-default-kernel fedora|cachyos add|remove [KERNEL]   after an update: never fails
+#
+# After an update, a new kernel waits for its module: akmods builds it in the background or
+# at the next start, then this program runs again, because a package of the module arrives.
+set -eu
+
+choice="$1" command="${2:-refresh}" version="${3:-}"
+root="${PIXODROME_ROOT:-}"
+driver_module="${0%/*}/pixodrome-driver-module"
+
+# A problem must not stop the installation of a kernel.
+give_up() {
+    echo "pixodrome: $1" >&2
+    [[ $command != refresh ]] || exit 1
+    exit 0
+}
+unchanged() { give_up "the default kernel stays as it is: $1"; }
+
+case "$choice" in
+    fedora) name=Fedora package=kernel-core ;;
+    cachyos) name=CachyOS package="" ;;
+    *) echo "usage: pixodrome-default-kernel fedora|cachyos refresh|add|remove [KERNEL]" >&2; exit 2 ;;
+esac
+
+is_chosen() {
+    case "$choice" in
+        fedora) [[ $1 =~ ^[0-9]+(\.[0-9]+)+-[0-9]+\.fc[0-9]+\.x86_64$ ]] ;;
+        cachyos) [[ $1 == *cachy* ]] ;;
+    esac
+}
+has_module() { "$driver_module" check "$1"; }
+
+set_default() {
+    grubby --set-default="/boot/vmlinuz-$1" > /dev/null || unchanged "grubby failed"
+    # Without a partition for /boot, grubby answers /boot/boot/vmlinuz-...
+    [[ $(grubby --default-kernel) == */"vmlinuz-$1" ]] || unchanged "grubby did not change it"
+}
+
+# With another value, GRUB does not read the default entry that grubby writes.
+[[ $choice != fedora ]] || grep -qE '^GRUB_DEFAULT="?saved"?$' "$root/etc/default/grub" 2>/dev/null ||
+    unchanged "/etc/default/grub does not have GRUB_DEFAULT=saved"
+
+# The newest first. The rescue entry of Fedora is not a kernel that updates bring.
+mapfile -t kernels < <(
+    for file in "$root"/boot/vmlinuz-*; do
+        kernel="${file##*/vmlinuz-}"
+        [[ $kernel != "*" && $kernel != 0-rescue-* ]] || continue
+        [[ $command != remove || $kernel != "$version" ]] || continue
+        echo "$kernel"
+    done | sort -rV
+)
+newest="" usable="" other=""
+for kernel in "${kernels[@]}"; do
+    if is_chosen "$kernel"; then
+        newest="${newest:-$kernel}"
+        if [[ -z $usable ]] && has_module "$kernel"; then usable="$kernel"; fi
+    elif [[ -z $other ]] && has_module "$kernel"; then
+        other="$kernel"
+    fi
+done
+[[ -n $newest ]] ||
+    unchanged "no $name kernel is installed.${package:+" Install one with: sudo dnf install $package, then run Pixodrome again"}"
+
+signed="$root/var/lib/pixodrome/nvidia-signed"
+if [[ $command != refresh ]]; then
+    "$driver_module" at-startup "$newest" ||
+        echo "pixodrome: akmods will not build the NVIDIA driver at startup for the kernel $newest" >&2
+elif [[ $usable != "$newest" && ! -e $signed ]] && "$driver_module" build "$newest"; then
+    usable="$newest"
+fi
+
+if [[ -n $usable ]]; then
+    set_default "$usable"
+elif [[ -e $signed ]]; then
+    unchanged "no $name kernel has the signed NVIDIA driver. Apply that driver again, then run Pixodrome again"
+elif [[ $choice == cachyos && -n $other ]]; then
+    # Fedora makes the last kernel installed the default one, even without its module.
+    set_default "$other"
+    give_up "no CachyOS kernel has the NVIDIA driver: $other is the default kernel"
+elif [[ $command == refresh ]]; then
+    unchanged "no $name kernel has the NVIDIA driver"
+else
+    # As after an update of the driver: akmods builds its module at startup for the kernel
+    # that starts. The other kinds of kernel have no module either, or, next to the choice of
+    # Fedora, may be refused by Secure Boot.
+    set_default "$newest"
+fi

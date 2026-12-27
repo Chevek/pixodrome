@@ -1,7 +1,10 @@
 #!/usr/bin/bash
-# Chooses the kernel for which akmods must have built the NVIDIA driver, and writes its
-# version: the one in use if its headers are there. If not, as root, builds the driver for
-# the newest kernel that has them and makes it the default one: only that one displays.
+# Chooses the kernel that must have the NVIDIA driver, builds it for this one if it is
+# missing, and writes its version: the one in use if its headers are there. If not, as root,
+# the newest kernel that has them, which becomes the default one: only that one displays.
+#
+# With "check", without root and without changing anything: whether the kernel in use has the
+# driver, or else the one that would be chosen, before the restart that starts it.
 #
 # The kernel of Fedora only, where the one of CachyOS would not start or must not come
 # back by default: with Secure Boot, which refuses it with an NVIDIA card, or once
@@ -10,9 +13,16 @@ set -euo pipefail
 
 root="${PIXODROME_ROOT:-}"
 headers="$root/usr/src/kernels"
+driver_module="${0%/*}/pixodrome-driver-module"
 
 in_use="$(uname -r)"
-if [[ -e $headers/$in_use ]]; then echo "$in_use"; exit; fi
+if [[ ${1:-} == check ]] && "$driver_module" check "$in_use"; then exit; fi
+if [[ -e $headers/$in_use ]]; then
+    [[ ${1:-} != check ]] || exit 1
+    "$driver_module" build "$in_use"
+    echo "$in_use"
+    exit
+fi
 
 fedora=""
 [[ ! -e $root/etc/kernel/install.d/98-pixodrome-fedora-default.install ]] || fedora=1
@@ -30,6 +40,10 @@ newest() {
 }
 
 kernel="$(newest)"
+if [[ ${1:-} == check ]]; then
+    if [[ -n $kernel && $kernel != "*" ]] && "$driver_module" check "$kernel"; then exit; fi
+    exit 1
+fi
 if [[ -z $kernel && -n $fedora ]]; then
     # Those of CachyOS satisfy akmods too: nothing has brought the ones of Fedora. They
     # come with their kernel.
@@ -38,5 +52,6 @@ if [[ -z $kernel && -n $fedora ]]; then
 fi
 [[ -n $kernel && $kernel != "*" ]] ||
     { echo "pixodrome-driver-kernel: no kernel has the headers that the driver needs" >&2; exit 1; }
-{ akmods --kernels "$kernel" && grubby --set-default="/boot/vmlinuz-$kernel"; } >&2
+"$driver_module" build "$kernel"
+grubby --set-default="/boot/vmlinuz-$kernel" >&2
 echo "$kernel"
