@@ -7,15 +7,16 @@ hook="$here/system/97-pixodrome-eac.install"
 export PIXODROME_ROOT; PIXODROME_ROOT="$(mktemp -d)"
 trap 'rm -rf "$PIXODROME_ROOT"' EXIT
 entries="$PIXODROME_ROOT/boot/loader/entries"; mkdir -p "$entries" "$PIXODROME_ROOT/bin"
-eac="$entries/00000000000000000000000000000000-pixodrome-eac.conf"
+eac="$entries/Fedora-pixodrome-eac.conf"
 witness="$PIXODROME_ROOT/var/lib/pixodrome/eac-boot-entry"
 # Even if the user hides the files that they create.
 umask 077
 id=0123456789abcdef0123456789abcdef
 
+# As Fedora writes it, with an empty line at the end.
 kernel() {
     touch "$PIXODROME_ROOT/boot/vmlinuz-$1"
-    printf 'title Fedora Linux (%s)\nversion %s\nlinux /vmlinuz-%s\ninitrd /initramfs-%s.img\noptions root=UUID=x ro quiet\ngrub_class fedora\n' "$1" "$1" "$1" "$1" > "$entries/$id-$1.conf"
+    printf 'title Fedora Linux (%s)\nversion %s\nlinux /vmlinuz-%s\ninitrd /initramfs-%s.img\noptions root=UUID=x ro quiet\ngrub_class fedora\n\n' "$1" "$1" "$1" "$1" > "$entries/$id-$1.conf"
 }
 expect() {
     if [[ $2 == "$3" ]]; then echo "ok   $1"; else echo "FAIL $1: expected '$3', got '$2'"; exit 1; fi
@@ -29,6 +30,14 @@ target() { sed -n 's/^linux //p' "$eac" 2>/dev/null || true; }
 kernel 7.3.9-300.fc45.x86_64; kernel 7.4.0-1.cachyos1.lto.fc45.x86_64; kernel 0-rescue-abc
 "$hook" refresh
 expect "ignores CachyOS and rescue kernels" "$(target)" /vmlinuz-7.3.9-300.fc45.x86_64
+# GRUB reads nothing after an empty line: without its options, the entry does not start.
+expect "has no empty line" "$(grep -c '^[[:space:]]*$' "$eac" || true)" 0
+# GRUB compares the names as versions of RPM, and the first entry is its default without a
+# choice of the user. Usual names start with the identifier of the machine, in hexadecimal.
+for machine in 0123 9f00 a000 b906 f123; do
+    expect "comes after the entries of the machine $machine" \
+        "$(rpm --eval "%{lua:print(rpm.vercmp('$(basename "$eac" -pixodrome-eac.conf)', '$machine'))}")" -1
+done
 expect "adds the EAC options once" "$(grep -o lockdown=integrity "$eac" | wc -l)" 1
 expect "keeps the user options" "$(grep -c '^options root=UUID=x ro quiet lockdown' "$eac")" 1
 expect "does not override lsm=, which would drop SELinux" "$(grep -c 'lsm=' "$eac" || true)" 0
@@ -140,6 +149,9 @@ expect "NVIDIA: an option prevents it too" "$(cat "$reason")" iommu=off
 mv "$PIXODROME_ROOT/lib/modules" "$PIXODROME_ROOT/lib/away"; "$hook" refresh 2> /dev/null
 expect "NVIDIA: no usable kernel, so no reason" "$([[ -e $reason ]] || echo gone)" gone
 mv "$PIXODROME_ROOT/lib/away" "$PIXODROME_ROOT/lib/modules"; kernel 7.3.9-300.fc45.x86_64; "$hook" refresh
+# An entry with its first name.
+mv "$eac" "$entries/00000000000000000000000000000000-pixodrome-eac.conf"; "$hook" refresh
+expect "an entry with its first name is replaced" "$(find "$entries" -name '*eac*' -printf '%f\n')" Fedora-pixodrome-eac.conf
 # An entry made before the witness existed.
 rm "$witness"; "$hook" refresh
 expect "an older entry gets its witness" "$(target)" /vmlinuz-7.3.9-300.fc45.x86_64

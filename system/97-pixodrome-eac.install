@@ -2,8 +2,9 @@
 # kernel-install plugin: keep one boot entry for Easy Anti-Cheat v2 pointing at
 # the newest usable Fedora kernel. Also run directly with "refresh".
 #
-# The file name starts with zeros so that GRUB lists the entry last and never
-# picks it by default.
+# The file name starts with a capital letter so that GRUB lists the entry last and never
+# picks it by default: it compares names as RPM compares versions, where a capital comes
+# before the digits and small letters of a machine identifier.
 set -eu
 
 command="${1:-refresh}"
@@ -12,7 +13,9 @@ version="${2:-}"
 
 root="${PIXODROME_ROOT:-}"
 entries="$root/boot/loader/entries"
-target="$entries/00000000000000000000000000000000-pixodrome-eac.conf"
+target="$entries/Fedora-pixodrome-eac.conf"
+# Its first name, which GRUB listed before the others on some machines.
+old="$entries/00000000000000000000000000000000-pixodrome-eac.conf"
 # Only root can list the entries: this empty file tells everyone that ours is there.
 witness="$root/var/lib/pixodrome/eac-boot-entry"
 # The startup options that prevent the entry, one on each line, for everyone too.
@@ -53,6 +56,7 @@ usable() {
     [[ -n $module && $(modinfo -F signer "$module") == "ublue kernel" ]]
 }
 
+rm -f "$old"
 newest="" source_entry=""
 for entry in "$entries"/*.conf; do
     [[ -f $entry && $entry != "$target" ]] || continue
@@ -99,11 +103,12 @@ while [[ $options =~ " iommu="([^ ]*,)?"pt"(,[^ ]*)?" " ]]; do
 done
 options="${options%"${options##*[! ]}"}"
 
-# The new file replaces the old one in a single step.
+# The new file replaces the old one in a single step. The usual entries end with an empty
+# line, after which GRUB reads nothing more: the options would be lost.
 new="$(mktemp "$entries/.pixodrome-eac.XXXXXX")"
 trap 'rm -f "$new"' EXIT
 {
-    grep -vE '^options([[:space:]]|$)' "$source_entry" | sed "s/^title.*/title Fedora (Easy Anti-Cheat) $newest/"
+    grep -vE '^options([[:space:]]|$)|^[[:space:]]*$' "$source_entry" | sed "s/^title.*/title Fedora (Easy Anti-Cheat) $newest/"
     printf 'options%s %s\n' "$options" "$eac_args"
 } > "$new"
 chmod 644 "$new"

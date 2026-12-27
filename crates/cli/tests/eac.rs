@@ -752,6 +752,23 @@ fn explains_intel_iommu_on_an_amd_computer_only() {
     );
 }
 
+/// grubby adds an option to every entry, ours included.
+#[test]
+fn a_contrary_option_in_the_eac_entry_says_how_to_make_it_again() {
+    let usual = usual_startup().file(CMDLINE, &started_with("iommu=pt"));
+    let (_, output) = eac(&usual);
+    let left_out = "   iommu=pt contradicts what Epic asks for. The EAC entry leaves it out.\n";
+    assert!(output.contains(left_out), "{output}");
+
+    let options = format!("{ARGUMENTS} iommu=pt");
+    let (_, output) = eac(&ready().file(CMDLINE, &started_with(&options)));
+    let made_again = "   iommu=pt contradicts what Epic asks for. The EAC entry is made without \
+                      it: it was added since, as grubby does in every entry. To make the entry \
+                      again, run sudo /etc/kernel/install.d/97-pixodrome-eac.install refresh, \
+                      then restart on it.\n";
+    assert!(output.contains(made_again), "{output}");
+}
+
 #[test]
 fn does_not_ask_for_signed_modules_by_an_option() {
     let options = ARGUMENTS.replace("module.sig_enforce=1", "");
