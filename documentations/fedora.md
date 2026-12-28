@@ -54,6 +54,7 @@ Constaté le 24/12/2026, conteneurs Fedora 44 et 45 :
 - **`rpm -e` échoue** si un paquet installé exige celui qu'on nomme, sans rien changer, et ne retire jamais rien d'autre. D'où son emploi dans le catalogue. Il lui faut `--allmatches` quand le paquet est là en 64 et 32 bits.
 - Conséquences de `rpm -e` : le retrait n'est pas dans `dnf history`, le contrôle des transactions ne le voit pas, et les bibliothèques devenues inutiles restent, jusqu'à un `dnf autoremove`.
 - `dnf swap` échoue de lui-même si un paquet exige celui qu'on remplace, mais retire aussi ce dont plus rien n'a besoin, sauf avec `--setopt=clean_requirements_on_remove=0`.
+- **Garder un paquet venu comme dépendance** : `dnf mark user PAQUET`. `dnf install PAQUET` ne suffit pas s'il est déjà là : il part quand même avec celui qui l'avait demandé (essayé le 28/12/2026 en conteneur, Fedora 44 et 45, avec `libdnf5-plugin-actions`).
 
 ## Comment les restes sont-ils remplacés ?
 

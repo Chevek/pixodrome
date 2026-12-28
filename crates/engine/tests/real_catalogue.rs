@@ -2638,7 +2638,10 @@ fn every_nvidia_driver_first_installs_what_replaces_a_missing_module() {
         assert!(nouveau.unwrap() < driver, "{id}");
         // The signed one does it itself.
         let rule = position("/usr/libexec/pixodrome/pixodrome-default-kernel install");
-        assert!(id.starts_with("nvidia-signed") || rule.unwrap() < driver, "{id}");
+        assert!(
+            id.starts_with("nvidia-signed") || rule.unwrap() < driver,
+            "{id}"
+        );
     }
 }
 

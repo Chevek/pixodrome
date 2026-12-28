@@ -298,7 +298,8 @@ follow_driver() {
     fi
 
     expect "the user removes the driver" "dnf remove -y $akmod $driver; refute rpm -q $driver"
-    inside "dnf reinstall -y kernel-core-$first" || fail "$first cannot be installed again"
+    # DNF does not install an older kernel again: only what its installation runs.
+    inside "kernel-install add '$first.x86_64' '/lib/modules/$first.x86_64/vmlinuz'" || fail "$first cannot come again"
     expect_default "without the driver, Fedora decides again" "$first"
 }
 
