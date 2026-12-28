@@ -36,8 +36,8 @@ pub struct NextSteps<'a> {
     /// The kernels that this application installed without a signature: to say that
     /// Secure Boot would refuse them, as [`Warning::UnsignedKernels`] does.
     pub unsigned_kernels: Option<Warning>,
-    /// [`Warning::DefaultKernelIgnored`], if this
-    /// application ran what it is about: the kernel that starts may not be the one chosen.
+    /// [`Warning::DefaultKernelIgnored`], if this application ran what it is about: the kernel
+    /// that starts may not be the one chosen.
     pub default_kernel: Option<&'a Warning>,
     /// [`Warning::KernelKept`], if this application ran the driver and an older kernel of
     /// Fedora is now kept for it.
