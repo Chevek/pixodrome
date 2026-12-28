@@ -1,0 +1,260 @@
+# Pilotes NVIDIA : choix, remplacement, signature, cartes reconnues
+
+Quel pilote pour quelle carte, comment un pilote en remplace un autre, avec quelle clé son module est signé, et comment suivre une nouvelle série. À lire avant de toucher aux modifications `nvidia-*`, à leurs scripts dans `system/`, ou aux listes de cartes graphiques.
+
+Ailleurs :
+
+- pourquoi deux pilotes, et lequel est retenu : [ADR 0006](../docs/adr/0006-deux-choix-pour-nvidia.md) ;
+- quel noyau CachyOS avec quelle carte, noyau par défaut, décision sur la série 580 : [`noyaux.md`](noyaux.md) ;
+- module compilé avant le redémarrage d'une mise à jour, noyau ou pilote mis en attente : [`mises-a-jour.md`](mises-a-jour.md#module-nvidia-compilé-davance) ; mesures : [`recherche-mises-a-jour.md`](recherche-mises-a-jour.md) ;
+- écran MOK, clés, Setup Mode : [`secure-boot.md`](secure-boot.md) ; jeux protégés : [`eac.md`](eac.md) ;
+- fichiers écrits sur l'ordinateur : [`docs/architecture.md`](../docs/architecture.md#fichiers-écrits-sur-lordinateur).
+
+**Rien ici n'est vérifié avec une vraie carte NVIDIA** : ni affichage, ni module chargé par une carte. La liste de ce qui manque est dans [`reste-a-verifier.md`](reste-a-verifier.md#vraie-carte-nvidia). « Cas … » : `tests/containers/leftovers.sh`, sur Fedora 44 et 45, avec les vrais paquets et une fausse carte. « Essai I » : machine virtuelle, daté dans [`resultats-machine-virtuelle.md`](resultats-machine-virtuelle.md).
+
+| Question | Code | Tests |
+|---|---|---|
+| Carte et série | `crates/engine/src/detections/gpu.rs`, `gpu_ids.rs` | `crates/engine/tests/gpu.rs` |
+| Pilote retenu, pilote remplacé | `crates/engine/src/resolution.rs`, `nvidia-*` dans `modifications.toml` | `crates/engine/tests/real_catalogue.rs` |
+| Installer le pilote de Terra, choisir le noyau | `system/pixodrome-driver-kernel` | `tests/driver-kernel.sh`, cas `nvidia_rpmfusion*`, `series_terra`, `driver_kernel` |
+| Le module est-il là, pour quels noyaux ? | `system/pixodrome-driver-module` | `tests/driver-module.sh` |
+| Pilote signé : installer, mettre à jour, verrouiller | `system/pixodrome-nvidia-signed` | `tests/nvidia-signed-*.sh`, `crates/cli/tests/signed_driver.rs`, cas `signed_*`, `series_signed` |
+| Titres du menu de démarrage | `system/96-pixodrome-nvidia-titles.install` | `tests/nvidia-titles.sh`, cas `signed_update` |
+| Clé qui a signé le module | `system/pixodrome-driver-key` | `tests/driver-key.sh` |
+| Module absent au démarrage | `system/pixodrome-nouveau`, `crates/cli/src/driver_module.rs` | `tests/nouveau.sh`, `crates/cli/tests/driver_module.rs` |
+
+## Quel pilote pour quelle carte ?
+
+| Carte | « Performance », de Terra | « Protected Games », d'Universal Blue |
+|---|---|---|
+| Série actuelle : GTX 16, RTX et plus récentes (`gpu-nvidia-current`) | `nvidia-driver` : `akmod-nvidia`, `nvidia-driver` | `nvidia-signed` : image `akmods-nvidia-open` |
+| Série 580 : Maxwell, Pascal, Volta (`gpu-nvidia-580xx`) | `nvidia-driver-580xx` : les mêmes noms suffixés `-580xx` | `nvidia-signed-580xx` : image `akmods-nvidia-lts` |
+| Plus ancienne (470 à 71.86) | aucun | aucun |
+
+- « Performance » est compilé et signé sur la machine par `akmods` : sa clé est inconnue d'Epic, donc pas de jeu protégé. « Protected Games » a un module déjà signé par une clé reconnue, et impose le noyau Fedora de son image.
+- Les quatre sont dans un même choix (`choice = "nvidia"`) : chacun remplace les trois autres, et celui de RPM Fusion.
+- Versions au 28/12/2026, Fedora 44 et 45 : Terra 620.85.02 et 580.196.11, 32 bits à la même version ; Universal Blue 620.85.02 et 580.196.11, pour les noyaux 7.3.11-200.fc44 et 7.3.11-300.fc45.
+- Pascal : le guide de RPM Fusion est ambigu. La liste de NVIDIA tranche : GTX 10, GT 1030, MX150… n'y sont que sous « The 580.xx driver ».
+- RPM Fusion : son `kmod-nvidia` est vide, et son mainteneur ne souhaite pas fournir de modules signés. Son pilote n'est pas dans le catalogue, seulement un reste à remplacer.
+
+## Comment « Performance » remplace-t-il un autre pilote ?
+
+En **une seule transaction**, qui retire l'ancien et installe le nouveau. Si elle échoue, l'ancien pilote et ses verrous restent. Le module du nouveau est compilé **avant** elle et entre dedans, si un noyau a déjà le module du pilote en place (`pixodrome-driver-kernel replace`). S'il ne se compile pour aucun noyau, ou ne se télécharge pas, rien n'est remplacé. Peuvent alors rester `akmods`, ses outils (`gcc-c++`…), des en-têtes et, à défaut d'en-têtes de Fedora, un noyau de Fedora. Sans module en place, il n'y a rien à perdre : il est compilé après.
+
+**Ne pas redémarrer avant la fin des commandes** : dans ce dernier cas, aucun module NVIDIA n'est sur le disque jusqu'à la fin d'`akmods`. La compilation peut durer cinq minutes.
+
+Vérifié en conteneur :
+
+| Vers le pilote de Terra | Fedora 44 et 45 | Cas |
+|---|---|---|
+| depuis RPM Fusion, série actuelle | 620.85.02 vers 620.85.02, 32 bits compris, 24/12/2026 | `nvidia_rpmfusion` |
+| depuis RPM Fusion, série 580 | vers 580.196.11, 32 bits compris, 25/12/2026 | `nvidia_rpmfusion_580xx` |
+| depuis Terra ou Universal Blue, l'autre série | remplacé, 28/12/2026 | `series_terra` |
+| depuis Universal Blue, même série | remplacé, verrous levés, 24 et 25/12/2026 | `signed_update` ; la série 580 n'a plus de cas |
+
+`dnf check` ne signale rien, aucun paquet de l'ancien pilote ne reste, le module a la version du nouveau. Un paquet qui exige l'ancien pilote fait refuser la transaction, sans rien changer. Simulé seulement : depuis la série 470 ou l'autre série de RPM Fusion.
+
+### Pièges de DNF et de Terra
+
+- **À version égale**, `dnf install --allowerasing` garde l'`akmod-nvidia` de RPM Fusion avec le pilote de Terra. `dnf do --action=remove … --action=install --from-repo=terra-nvidia …` change les deux.
+- `dnf do` retire aussi ce dont plus rien n'a besoin, ici plus de 180 paquets, sauf avec `--setopt=clean_requirements_on_remove=False`.
+- `nvidia-driver-580xx` ne déclare pas de conflit avec `xorg-x11-drv-nvidia-580xx` : DNF installerait les deux. Celui de `nvidia-modprobe` avec `nvidia-modprobe-580xx` porte sur un fichier, et n'apparaît qu'à l'exécution, pas avec `--assumeno`.
+- Le dépôt NVIDIA de Terra (priorité 80) passe avant RPM Fusion (99) pour les paquets de même nom. Après un échec, les commandes le limitent donc à `nvidia-driver-selinux`, sinon la mise à jour suivante mélangerait les deux pilotes.
+- **Paquets 32 bits en retard** : le 24/12/2026, Terra avait `nvidia-driver-580xx-libs` en deux versions sur Fedora 44, et DNF refuse les deux ensemble. Rattrapé le lendemain. Cela peut revenir : les commandes échouent alors avant la transaction, et l'essai dit `NOT TRIED`.
+- **`akmods` rend 0 même après un échec** : seul le module compte. `modinfo -F version nvidia` répond dès le début avec l'ancien module, puis avec le nouveau avant la fin de l'installation de son paquet : attendre la bonne version **et** la fin d'`akmods`.
+
+### Pièges entre les deux séries
+
+Elles ont les mêmes fichiers, sans conflit déclaré. Constaté le 28/12/2026 (cas `series_terra` et `series_signed`) :
+
+- La série 580 de Terra a des noms suffixés ; celle d'Universal Blue a les noms de la série actuelle. Seule la version les distingue.
+- `nvidia-driver-common`, propre à la série actuelle, rend obsolètes `libnvidia-cfg`, `libnvidia-gpucomp` et `libnvidia-ml` de l'image 580 : ils sont déclarés dans `removes`. Vers la série 580, il faut retirer `nvidia-driver-common`, sinon DNF ne trouve pas de solution.
+- Aucun paquet n'exige une version de `nvidia-modprobe` : celui de l'image 580 restait avec le pilote actuel. `dnf do --action=install` ne met pas à jour un paquet déjà installé ; le retirer par son nom complet dans la même transaction donne une simple mise à jour.
+- **Options du noyau et services** : les paquets de l'ancien pilote partent après l'arrivée des nouveaux. Leur script de retrait enlève `rd.driver.blacklist=nouveau` du menu de démarrage et désactive les services (`nvidia-powerd`, et ceux de la veille pour la série 580) que le nouveau venait d'ajouter. Les commandes les remettent après la transaction.
+- `pixodrome-nvidia-signed in-the-way open|lts` nomme ce que DNF ne remplace pas de lui-même.
+
+## Pour quel noyau le pilote est-il compilé ?
+
+Pour le noyau en cours, si ses en-têtes sont là. Sinon, ou si la compilation échoue, `pixodrome-driver-kernel` essaie les autres noyaux qui ont les leurs, le plus récent d'abord (le LTS de CachyOS d'abord avec la série 580). Le premier qui réussit devient celui par défaut, car lui seul affiche.
+
+- **Seulement un noyau Fedora** si Secure Boot est actif ou illisible, ou si `98-pixodrome-fedora-default.install` est en place. Sans cette règle, `grubby` remettait par défaut un noyau CachyOS que Secure Boot refuse, car `akmods` se contente des en-têtes de CachyOS (constaté le 25/12/2026 ; cas `driver_kernel`).
+- Sans en-têtes de Fedora, il installe `kernel-devel-matched`, qui apporte son noyau, et `kernel-modules` : sans lui, ce noyau n'a ni nouveau ni la plupart des pilotes.
+- `/var/lib/pixodrome/driver-not-built` note les échecs, `/var/lib/pixodrome/driver-kernel` le noyau choisi, pour que le pilote compte ensuite comme fait.
+- « Performance » n'est « déjà faite » que si le noyau en cours a le module à la version du pilote, ou, sans ses en-têtes ou après un échec pour lui, si le noyau qui va démarrer l'a.
+- `akmods` ne compile de lui-même que pour le noyau en cours et celui par défaut. Son crochet lance `akmods@NOYAU.service` à l'installation d'un noyau, sauf pendant une mise à jour hors ligne (lu dans son code, version 0.6.2-14, le 27/12/2026). Un noyau resté verrouillé longtemps peut ne plus avoir son `kernel-devel` publié : rien n'est alors compilé pour lui.
+
+Questions en lecture seule, sans root :
+
+```bash
+/usr/libexec/pixodrome/pixodrome-driver-module origin         # signed, built, ou rien
+/usr/libexec/pixodrome/pixodrome-driver-module check; echo $? # le noyau en cours a-t-il son module ?
+/usr/libexec/pixodrome/pixodrome-driver-module kernels        # tous ceux qui l'ont
+/usr/libexec/pixodrome/pixodrome-nvidia-signed check; echo $? # pilote signé ; codes dans son en-tête
+modinfo -k NOYAU -F signer nvidia                             # qui l'a signé
+```
+
+## Comment le pilote signé est-il installé et mis à jour ?
+
+Universal Blue publie dans une image OCI le module, le pilote complet et le noyau Fedora correspondant. Constaté sur les images `main-45` du 24/12/2026, puis relu dans leurs étiquettes le 28/12/2026 :
+
+- tous les modules sont signés « ublue kernel », avec le certificat `KSIGN_20240711` ;
+- la signature de l'image se vérifie avec `cosign.pub`. **C'est indispensable : le RPM du module n'est pas signé** ;
+- `nvidia-driver-selinux` manque dans l'image `open` : il vient de Terra.
+
+Module, pilote et noyau doivent correspondre. `pixodrome-nvidia-signed install` les installe en une transaction, qui retire aussi l'ancien pilote, et **les verrouille** avec `dnf versionlock`. DNF seul ne met donc plus à jour ce noyau : `check` annonce une mise à jour, `update` la fait. `leave` lève les verrous pour l'arrivée d'un autre pilote, et les remet s'il échoue. Le fichier d'état survit à un changement de pilote fait à la main : `check` exige donc que le module du noyau noté soit toujours signé « ublue kernel ».
+
+### Quand une mise à jour est-elle annoncée ?
+
+`check` compare les étiquettes de l'image, sans la télécharger : le noyau dans `ostree.linux`, le module (`nvidia_akmod_evr`, par exemple `3:620.85.02-3.fc45`) dans `io.github.ublue-os.akmods.fingerprint-inputs`. L'empreinte de l'image ne suffit pas : Universal Blue en reconstruit souvent une à l'identique, et 800 Mo étaient téléchargés pour rien.
+
+- Noyau plus récent, ou même noyau et pilote plus récent : mise à jour disponible (code 10). Un noyau plus ancien n'en est jamais une.
+- Installé par un Pixodrome plus ancien, sans les scripts ou les règles d'aujourd'hui : mise à jour disponible aussi.
+- Réseau absent : 11. Étiquette absente ou illisible, `skopeo` absent : 12. Le pilote en place reste.
+- Avant la première installation, `older-kernel` compare le noyau de l'image au plus récent parmi celui en cours et les noyaux Fedora installés, et le plan prévient. `skopeo` vient donc avec le paquet de Pixodrome.
+- `skopeo inspect` rend 2 si l'étiquette n'existe pas, et 1 pour tout le reste : seul son message distingue un réseau absent (`dial tcp`, `context deadline exceeded`…) d'un accès refusé (`403 Forbidden`). Vu avec la version 1.25.1 ; Fedora 44 livre 1.22.4. Il liste toutes les étiquettes de l'image en 6 à 11 s, et répond en 1 s avec `--no-tags`.
+
+### Que fait-il au menu de démarrage ?
+
+- **Titres** : ceux des noyaux sans ce module commencent par `[no NVIDIA driver]`, au début car GRUB coupe les titres longs. L'entrée EAC garde le sien. Sans carte, sans ce pilote, ou si aucun noyau n'a son module, les titres sont ceux de Fedora.
+- **Noyau par défaut** : un nouveau noyau sans ce module ne prend pas la place de celui qui l'a (`pixodrome-default-kernel signed add`).
+
+Un crochet de `kernel-install` et une règle du greffon `actions` (`pixodrome-nvidia-titles.actions`) tiennent les deux à jour. `leave` les retire et rend les titres d'origine.
+
+**Preuves.** Installation, depuis Terra et RPM Fusion, les deux séries : 24 et 25/12/2026, vraies images et vraie signature, `mokutil` et `grubby` simulés (cas `signed_terra`, `signed_terra_580xx`, `signed_rpmfusion` ; RPM Fusion série 580 n'a plus de cas). Mise à jour et titres : 28/12/2026, cas `signed_update`, d'une image factice plus ancienne à la vraie, y compris un `dnf remove kmod-nvidia` à la main ; un verrou posé par l'utilisateur sur un autre paquet reste, `nvidia-gpu-firmware` n'est pas verrouillé, et le retard d'Universal Blue ne bloque pas la mise à jour préalable. Module accepté par le noyau avec Secure Boot actif : essais I et N, 26 et 27/12/2026. Pas vu : les titres à l'écran de GRUB.
+
+`dnf versionlock delete` (DNF 5.4.10) n'accepte que des noms exacts. Avec un motif comme `'nvidia-*'` ou un nom avec version, il ne supprime rien, ne dit rien et réussit.
+
+NV Guardian (GPL-3.0, KDE, Fedora 45) fait un travail proche. Aucun code n'en a été repris.
+
+## Avec quelle clé le module est-il signé ?
+
+| Pilote | Clé, Secure Boot actif | Modification |
+|---|---|---|
+| « Performance » | clé personnelle dans « db », ou clé MOK d'`akmods` | `secure-boot-key` ou `secure-boot-mok` |
+| « Protected Games » | clé d'Universal Blue en MOK | `universal-blue-key` |
+
+`secure-boot-mok` crée la clé d'`akmods` avec `pixodrome-akmods-key`, car `kmodgenca` du COPR de CachyOS échoue sans pays ([preuves](recherche-akmods-cachyos.md)).
+
+### Garder la clé MOK en passant à « Performance »
+
+Avec Secure Boot actif, une clé MOK inconnue et le pilote de RPM Fusion, le plan retient la clé MOK au lieu de la clé personnelle, qui demande le Setup Mode, sauf si celle-ci est déjà dans le firmware. Les deux pilotes signent avec la même clé, `/etc/pki/akmods/certs/public_key.der` (conteneur, 24/12/2026). Le plan la retient encore quand le pilote de Terra est déjà appliqué. La clé inconnue peut être une autre que celle d'`akmods` : la commande demande alors d'enrôler celle-ci. Essayé avec un faux `mokutil` seulement.
+
+### Passer à « Protected Games » avec une clé MOK inconnue
+
+Ce pilote entraîne `akmods-key-removal`, après lui (ADR 0006). Sa commande :
+
+- vérifie que le pilote signé est en place ; sinon, la clé d'`akmods` sert encore ;
+- ne vise que `/etc/pki/akmods/certs/public_key.der`, et échoue si ce fichier manque ou si `mokutil --test-key` ne le dit pas « already enrolled » ;
+- demande l'enrôlement avant la suppression, si le premier manque.
+
+`pixodrome-nvidia-signed check-mok` fait ces vérifications avant toute demande et tout téléchargement. Il lit les clés avec `mokutil --export`, et ne bloque rien s'il ne peut pas les lire. Une clé inconnue autre que celle d'`akmods` arrête tout.
+
+Limites :
+
+- si la clé personnelle est déjà en place, `public_key.der` la désigne : la commande échoue, et une ancienne clé d'`akmods` enrôlée est à supprimer à la main ;
+- si seule la suppression est confirmée, ou aucune des deux, le plan avertit que la clé d'Universal Blue manque et propose de la redemander ;
+- les autres modules compilés sur la machine ne se chargent plus avec Secure Boot.
+
+Essayé en conteneur le 24/12/2026, faux `mokutil`, puis en machine virtuelle avec le vrai (essai N). Les deux redémarrages : [`secure-boot.md`](secure-boot.md#quand-faut-il-deux-passages-).
+
+### Le pilote a été compilé avant la clé personnelle
+
+`akmods` signe avec la clé du jour, et ne signe pas de nouveau un module déjà compilé quand la clé change. Vérifié le 25/12/2026 en conteneur, noyaux 7.3.11-200 (Fedora 44) et 7.3.11-300 (45), pilote de Terra 620.85.02 et une clé de `sbctl` :
+
+- `akmods --kernels NOYAU` ne fait rien, et le module garde l'ancienne clé ;
+- `akmods --force --rebuild --kernels NOYAU` le compile et le signe avec la nouvelle, en 40 secondes environ ;
+- `modinfo -F sig_key` donne le numéro de série du certificat, sans root.
+
+`pixodrome-driver-key check` compare ce numéro avec ceux de `mokutil --db` et `--list-enrolled`, pour chaque noyau installé. `rebuild` recompile ce qui est refusé. Le plan prévient seulement : l'utilisateur lance `rebuild` une fois le reste appliqué. Non essayé avec la série 580, ni le chargement du module ensuite.
+
+## Que se passe-t-il si le module manque au démarrage ?
+
+Les paquets de Terra bloquent nouveau et nova-core, dans `modprobe.d` et sur la ligne de démarrage. Cela empêche seulement leur chargement automatique : `modprobe nouveau`, par son nom, reste possible.
+
+Les quatre pilotes installent donc `pixodrome-nouveau.service`, avant leur transaction, pour qu'il serve même si la compilation échoue. À chaque démarrage sans `/sys/module/nvidia`, après `akmods` et avant l'écran de connexion :
+
+- le module est là : il essaie de le charger ; sinon, ou si cela échoue, il charge nouveau ;
+- sans carte NVIDIA, il ne fait rien ; sans pilote installé, il se retire lui-même. Il ne part donc qu'au démarrage qui suit le retrait du pilote.
+
+Ses scripts sont copiés dans `/etc/pixodrome` : il marche encore sans Pixodrome. SELinux n'a pas de règle pour un programme de `/etc` : le service lance donc `/usr/bin/bash` avec le script en argument (règles lues avec `sesearch`, Fedora 44 et 45, 27/12/2026). Un pilote installé sans ce service, ou avec d'anciennes copies, redevient « à faire » pour Terra et « mise à jour disponible » pour le pilote signé.
+
+Pendant ce temps, Pixodrome n'applique que la réparation du pilote, avant toute mise à jour ([`docs/plan-json.md`](../docs/plan-json.md#module-nvidia-manquant)). Pour démarrer sur un autre noyau : [`noyaux.md`](noyaux.md#comment-choisir-un-autre-noyau-au-démarrage-).
+
+Vérifié le 27/12/2026 en conteneur (cas `default_kernel_nvidia`), pilote de Terra, série actuelle : le service est activé, `systemd-analyze verify` l'accepte, `modprobe -n nouveau` le chargerait, et le noyau qui a le module est nommé. nouveau est dans `kernel-modules`, pas dans `kernel-core`. Pas vu : un vrai démarrage.
+
+## Comment mettre à jour les listes de cartes graphiques ?
+
+`crates/engine/src/detections/gpu_ids.rs` contient les identifiants PCI des cartes NVIDIA **et** Intel. Il est écrit en entier par `tools/generate-gpu-ids.py` : **les trois sources sont nécessaires, même pour ne changer que NVIDIA**. Reprendre alors les deux versions d'Intel du tableau. Ne pas modifier le fichier à la main.
+
+| Liste | Source | Version |
+|---|---|---|
+| NVIDIA : série actuelle, 580, plus anciennes (470 à 71.86) | [Appendix A du README du pilote](https://download.nvidia.com/XFree86/Linux-x86_64/620.85.02/README/supportedchips.html) | 620.85.02, celle de Terra |
+| Intel : pilote vidéo | [Code du pilote](https://github.com/intel/media-driver/archive/refs/tags/intel-media-26.3.5.tar.gz), appels `RegisterDevice` | 26.3.5, celle de Fedora 44 et 45 |
+| Intel : OpenCL | [Code du moteur OpenCL](https://github.com/intel/compute-runtime/blob/26.40.40196.17/shared/source/dll/devices/devices_base.inl), table `DEVICE` | 26.40.40196.17, celle de Fedora 44 |
+
+Listes tirées le 24/12/2026 ; ces versions sont toujours celles des dépôts le 28/12/2026.
+
+**Quand ?** À chaque nouvelle version livrée par Terra ou Fedora. Remplacer les numéros, dans un dossier vide ; `rustfmt` est nécessaire :
+
+```bash
+curl -fLO https://download.nvidia.com/XFree86/Linux-x86_64/620.85.02/README/supportedchips.html
+curl -fL https://github.com/intel/media-driver/archive/refs/tags/intel-media-26.3.5.tar.gz | tar xz
+curl -fL https://github.com/intel/compute-runtime/archive/refs/tags/26.40.40196.17.tar.gz | tar xz
+CHEMIN_DU_DÉPÔT/tools/generate-gpu-ids.py supportedchips.html media-driver-intel-media-26.3.5 compute-runtime-26.40.40196.17
+```
+
+Puis relire `git diff`, lancer `cargo test --locked -p pixodrome-engine --test gpu`, et mettre à jour ce tableau.
+
+- **Carte absente d'une liste** : pour Intel, la réponse est non, ce pilote ne la prend pas en charge. Pour NVIDIA, elle est indéterminée : la carte peut être plus récente que la liste.
+- **OpenCL** : depuis Tiger Lake seulement ; les cartes plus anciennes demandent un paquet « legacy1 », absent de Fedora. Le pilote vidéo commence à Broadwell : d'où `gpu-intel-opencl` et `gpu-intel-recent`. Fedora 45 livre 26.44.40734.11, avec deux cartes de plus (`6751`, `B0A1`) : la plus ancienne des deux versions est retenue, valable partout. La bibliothèque `libigdrcl.so` des deux paquets contient toutes les cartes de sa liste (24/12/2026).
+- La [documentation d'Intel](https://github.com/intel/media-driver/blob/intel-media-26.3.5/README.md#supported-platforms) nomme les plateformes, pas leurs identifiants : ils viennent du code de la même version. Le code livré par Fedora 45, sans les parties non libres, a les mêmes.
+- Certaines lignes de NVIDIA précisent le fabricant du PC (`1FF0 1028 1612`). Seul le premier nombre compte : aucune puce n'est dans deux séries, et le script s'arrête si cela change.
+
+## Que changer quand NVIDIA crée une nouvelle série ?
+
+Le générateur s'arrête sur « the series have changed ». Des cartes de la série actuelle viennent de passer dans une série figée, comme la 580.
+
+**D'abord, vérifier que les deux sources livrent son pilote**, sur Fedora 44 et 45. Sinon, ces cartes n'auraient plus de pilote proposé : en parler au mainteneur avant de changer les listes.
+
+```bash
+dnf repoquery --releasever=45 --repofrompath=t,'https://repos.fyralabs.com/terra$releasever-nvidia' --repo=t 'akmod-nvidia*' 'nvidia-driver*'
+skopeo inspect --no-tags docker://ghcr.io/ublue-os/akmods-nvidia-lts:main-45   # ou l'image de la nouvelle série
+```
+
+Regarder aussi si l'image `lts` a changé de série, et pour quels noyaux CachyOS le pilote se compile : c'est ce qui a limité la série 580 au noyau LTS.
+
+Puis changer ensemble :
+
+| Où | Quoi |
+|---|---|
+| `tools/generate-gpu-ids.py` | la série attendue dans `nvidia_series`, et la constante écrite |
+| `crates/engine/src/detections.rs`, `detections/gpu.rs` | la détection `gpu-nvidia-…`, l'ordre des listes, `nvidia-with-secure-boot` |
+| `crates/engine/src/driver_module.rs`, `eac.rs`, `secure_boot.rs`, `resolution.rs` | les endroits qui nomment `GpuNvidia580xx`, dont le cas de deux cartes de séries différentes |
+| `crates/cli/src/text.rs`, `wrap.rs` | le nom de la série, les phrases sur deux cartes, l'option à ne pas couper |
+| `modifications.toml` | un pilote de Terra, un pilote signé, `cuda-…`, leurs `replaces` et `removes` et ceux des autres ; `when` et `when_none` de `lact` et des noyaux CachyOS |
+| `system/pixodrome-driver-module`, `pixodrome-driver-kernel`, `pixodrome-module-build`, `pixodrome-nvidia-signed` | le suffixe des paquets, l'ordre des noyaux, la place demandée, l'image et ce qu'elle remplace |
+| `docs/plan-json.md`, ce document, `noyaux.md` | les noms et les tableaux |
+| `tests/containers/leftovers/nvidia.sh`, `nvidia-update.sh`, `crates/engine/tests/real_catalogue.rs` | un cas par remplacement ; les ajouter à `all_cases` |
+
+`grep -rn 580 crates system tools modifications.toml tests` montre s'il en reste.
+
+## Diagnostiquer
+
+| Symptôme | Regarder | Cause possible |
+|---|---|---|
+| Écran en basse définition, `nouveau` chargé | `pixodrome-driver-module check`, puis `kernels` | Le noyau en cours n'a pas le module : appliquer la réparation que le plan propose, ou démarrer sur un noyau nommé |
+| Module présent, mais pas chargé, Secure Boot actif | `pixodrome-driver-key check` ; `mokutil --list-enrolled` | Signé par une clé que le firmware n'accepte pas, ou demande MOK jamais confirmée |
+| « Performance » reste « à faire » | `/var/cache/akmods/nvidia/*.failed.log`, `/var/lib/pixodrome/driver-not-built` | Compilation en échec pour ce noyau |
+| Le pilote signé ne se met pas à jour | `pixodrome-nvidia-signed check; echo $?` | 11 ou 12 : comparaison impossible. 0 : Universal Blue n'a rien de plus récent |
+| DNF ne met plus à jour le noyau | `/etc/dnf/versionlock.toml` | Voulu avec le pilote signé |
+| « Held back » pendant une mise à jour | [`mises-a-jour.md`](mises-a-jour.md#diagnostiquer) | |
+
+Ces scripts sont dans `/usr/libexec/pixodrome/`. Aucune de ces commandes ne change le système.
+
+## Sources
+
+- https://download.nvidia.com/XFree86/Linux-x86_64/620.85.02/README/supportedchips.html
+- https://docs.terrapkg.com/usage/installing
+- https://rpmfusion.org/Howto/NVIDIA
+- https://github.com/ublue-os/akmods
+- https://github.com/intel/media-driver/blob/intel-media-26.3.5/README.md et https://github.com/intel/compute-runtime/blob/26.40.40196.17/README.md

@@ -1,0 +1,94 @@
+# Machines virtuelles
+
+Comment créer, ouvrir et piloter une vraie session de Fedora 44 ou 45, GNOME ou KDE, pour y essayer Pixodrome. À lire avant tout essai en machine virtuelle. Quel essai faire, avec ses étapes : [`documentations/essai-machine-virtuelle.md`](../../documentations/essai-machine-virtuelle.md). Si un conteneur suffit : [`tests/containers/README.md`](../containers/README.md).
+
+`tests/vm/machine.sh` fait tout, sans root et sans rien installer sur l'ordinateur. Son en-tête donne chaque commande et chaque option.
+
+## Lancer une machine
+
+Il faut KVM, QEMU, `edk2-ovmf`, `swtpm` et `xorriso`.
+
+```bash
+packaging/build-rpm.sh                                # le RPM du code actuel, changements non validés compris
+tests/vm/machine.sh list                              # ce qui existe déjà
+tests/vm/machine.sh install 45 gnome                  # une seule fois par Fedora ; ensuite : update 45 gnome
+tests/vm/machine.sh start 45-gnome-secure-boot        # ouvre la fenêtre ; --hidden : sans fenêtre
+tests/vm/machine.sh pixodrome 45-gnome-secure-boot    # une fois démarrée : installe le dernier RPM construit
+```
+
+- **Nom d'une machine** : `VERSION-BUREAU-FIRMWARE`. Le firmware est `secure-boot` (actif, clés de Microsoft), `setup-mode` (aucune clé) ou `off` (sans Secure Boot du tout).
+- **Mémoire** : 6 Go par machine ouverte. `start` refuse s'il resterait moins de 8 Go disponibles, une fois compté ce que les machines ouvertes peuvent encore prendre. Éteindre d'abord une autre machine ; `--low-memory` ouvre quand même.
+- **Disque** : environ 10 Go par Fedora neuve, et autant par machine où Pixodrome est appliqué.
+- **Mettre à jour la Fedora neuve avant un essai** : `update 45 gnome`. Sinon Pixodrome exige d'abord les mises à jour. La commande refuse tant qu'une machine en dépend : `reset` d'abord chacune.
+- **Éteindre** : `tests/vm/machine.sh ssh root@MACHINE systemctl poweroff`. Puis `reset MACHINE` la remet à neuf, TPM compris. `delete` supprime tout, Fedora neuves comprises.
+- **TPM 2.0 et IOMMU** : toujours là. `start` avec `--no-tpm` ou `--no-iommu` en retire un jusqu'à l'extinction.
+
+## Piloter la session
+
+Utilisateur `test`, mot de passe `pixodrome`. Lancer Pixodrome dans **un terminal de la session**, jamais par SSH : il n'y verrait pas le même bureau, et `pkexec` n'y montrerait pas sa fenêtre. SSH sert à préparer la machine et à lire son état.
+
+```bash
+tests/vm/machine.sh type 45-kde-off $'pixodrome\n'      # le mot de passe, puis Entrée
+tests/vm/machine.sh key 45-kde-off ctrl-alt-t           # un terminal, sous KDE
+tests/vm/machine.sh screenshot 45-kde-off écran.png
+tests/vm/machine.sh ssh root@45-kde-off mokutil --sb-state
+```
+
+- `key` nomme des **places** d'un clavier américain : sur un clavier français, `ctrl-q` donne Ctrl+A. `type` trouve seul les touches de chaque caractère.
+- Ne rien taper dans la fenêtre pendant qu'un agent la pilote. `Ctrl+Alt+G` rend la souris et le clavier à l'ordinateur.
+- Écran plus grand, à taper dans la session : `kscreen-doctor output.1.mode.1920x1080@60` (KDE), `gdctl set -LpM Virtual-1 -m 1920x1080@60.000` (GNOME).
+- GNOME verrouille l'écran après cinq minutes : `gsettings set org.gnome.desktop.session idle-delay 0`.
+
+## Le firmware virtuel
+
+**Ouvrir ses réglages** : `systemctl reboot --firmware-setup`, ou « EFI Firmware Setup » dans le menu bleu « Please select boot device ». Tout se fait au clavier, dans « Device Manager », « Secure Boot Configuration ». Pour finir : `Échap` jusqu'au premier écran, puis « Reset ».
+
+**Activer ou désactiver Secure Boot** : « Attempt Secure Boot », sans toucher aux clés (vérifié le 26/12/2026).
+
+**Passer en Setup Mode** (vérifié le 25/12/2026, `edk2-ovmf` 20261117-3) :
+
+1. Si l'essai doit revenir aux clés d'usine, copier d'abord le certificat PK, en root dans la machine :
+
+   ```bash
+   tail -c +49 /sys/firmware/efi/efivars/PK-8be4df61-93ca-11d2-aa0d-00e098032b8c > /boot/efi/PK.cer
+   ```
+
+2. « Secure Boot Mode » : « Custom Mode ».
+3. « Custom Secure Boot Options », « PK Options », « Delete Pk », puis `Y`.
+4. Ne pas décocher « Attempt Secure Boot » : Secure Boot se réactive seul au redémarrage qui suit l'enrôlement de la clé. Un vrai firmware peut demander de le réactiver à la main.
+
+**Revenir aux clés d'usine** (vérifié le 27/12/2026) : « Custom Mode », « Custom Secure Boot Options », « PK Options », « Enroll PK », « Enroll PK Using File », le volume, `PK.cer`, « Commit Changes and Exit ». Secure Boot est de nouveau actif, avec les mêmes certificats. Seul le propriétaire de PK diffère, donc le PCR 7 aussi.
+
+**Ne jamais choisir « Reset Secure Boot Keys »** : ce firmware n'a pas de clés d'usine en réserve. La commande efface PK, KEK, db et dbx sans rien remettre.
+
+**À l'écran MOK** (fond bleu, au démarrage) : « Enroll MOK », « Continue », « Yes », le code, « Reboot ». Rien ne s'affiche pendant la frappe.
+
+## Préparer une situation
+
+| Situation | Comment |
+|---|---|
+| Carte AMD ou NVIDIA | `machine.sh card MACHINE amd` ou `nvidia`. Fausse carte, sans pilote, perdue à chaque redémarrage : la relancer. NVIDIA : série actuelle seulement, pas la série 580 |
+| Des mises à jour en attente, noyau compris | Une Fedora neuve est à jour, donc la vieillir. En root : démarrer sur le noyau du dépôt `fedora` (`grubby --set-default`), retirer le plus récent (`dnf remove --no-autoremove`), puis `dnf --repo=fedora downgrade` de quelques paquets |
+| Des mises à jour à volonté | Un dépôt local dans la machine, avec de petits paquets dont on publie une version plus récente |
+| Une mise à jour qui échoue au redémarrage | Dans ce dépôt, un paquet dont `%pre` échoue tant que `/fails` existe ; `touch /fails` |
+| Un ancien pilote NVIDIA de Terra, ou un noyau pour lequel il ne se compile pas | Comme `tests/containers/nvidia-update.sh`, cas `current-fedora` et `current-held` |
+| Une application courte et sans danger | Remplacer `/usr/share/pixodrome/modifications.toml` par une seule modification, avec `takes_effect = "restart"` |
+| Refaire chercher les mises à jour avant 24 heures | Déplacer `/var/lib/pixodrome/update.json` |
+| Connexion limitée | `nmcli connection modify NOM connection.metered yes` |
+| Sur batterie | `modprobe test_power`, puis ses paramètres `ac_online` et `usb_online` à `off` |
+| Une panne de téléchargement | `echo "127.0.0.1 github.com" \| sudo tee -a /etc/hosts` : `selawik-fonts` échoue |
+
+## Si quelque chose échoue
+
+Garder les preuves sur l'ordinateur **avant** `reset` :
+
+```bash
+M=45-gnome-secure-boot
+tests/vm/machine.sh ssh root@$M 'cat "$(ls -t /var/log/pixodrome/*.log | head -1)"' > echec.log
+tests/vm/machine.sh ssh root@$M 'ausearch -m avc -ts boot' > echec-selinux.log
+tests/vm/machine.sh screenshot $M echec.png
+```
+
+- **`unsupported-desktop` pour toute la liste** : l'assistant n'a pas pu lire le bureau de la session. Regarder d'abord les refus de SELinux, et si Pixodrome a bien été lancé dans la session.
+- **Écran noir ou figé au démarrage** : appuyer sur une touche, `machine.sh key MACHINE a`. Si la machine repart, c'est un défaut connu de Plymouth, qui attend un caractère du terminal série. Les Fedora faites avant le 28/12/2026 y sont exposées : les refaire avec `reset`, puis `update`. Cause et mesures : [démarrages figés](../../documentations/resultats-machine-virtuelle.md#démarrages-figés).
+- **Écran noir après un redémarrage à chaud** : éteindre la machine, puis la démarrer. Vu deux fois, sans cause établie (essais L et O).

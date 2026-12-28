@@ -1,0 +1,250 @@
+# Mise à jour préalable, module compilé d'avance, redémarrage et reprise
+
+Comment cela marche aujourd'hui, et pourquoi. À lire avant de toucher à ce qui se passe entre le plan et l'application (mises à jour DNF, Flatpak, module NVIDIA de Terra, redémarrage), ou au retour dans la session (résultat, rappel, `apply --resume`). Pour une panne : « Diagnostiquer ».
+
+Ailleurs :
+
+- événements, codes et fonctions à appeler depuis une interface : `docs/evenements-json.md` ;
+- décisions : ADR 0002, 0006, 0007 et 0010 ; spec d'origine : [ticket nº 89](https://github.com/Chevek/pixodrome/issues/89) ;
+- mesures, options écartées, ce que voient GNOME Software et Discover : `recherche-mises-a-jour.md` ;
+- ouverture automatique de Pixodrome après le redémarrage, pas encore écrite : `recherche-relance-apres-redemarrage.md` ;
+- pilotes NVIDIA et noyau par défaut : `nvidia.md` et `noyaux.md`.
+
+Preuves : **[conteneur]**, essayé dans des conteneurs Fedora 44 et 45 ; **[VM X]**, essai X de `essai-machine-virtuelle.md`, daté dans `resultats-machine-virtuelle.md` ; **[code]**, lu et pas exécuté. Dates : 27 et 28/12/2026, dnf5 5.4.10.0.
+
+## Le trajet
+
+1. `apply` a quelque chose à faire. Il regarde si une mise à jour est déjà programmée, puis cherche celles qui attendent, sans root.
+2. S'il y en a, il montre la taille et demande l'accord. Les Flatpak de l'utilisateur sont mis à jour dans sa session.
+3. Un seul mot de passe : l'assistant met à jour les Flatpak du système, compile le module NVIDIA si besoin, puis fait préparer la transaction par DNF. **Rien n'est encore programmé.**
+4. L'utilisateur voit les retraits et accepte de redémarrer. L'assistant **arme** la mise à jour, puis se termine.
+5. L'interface propose de retenir les choix, puis demande le redémarrage au bureau.
+6. Au démarrage, systemd fait installer la transaction par DNF, avant l'écran de connexion, puis redémarre une seconde fois, même après un échec.
+7. Un nouveau terminal rappelle `pixodrome-cli apply --resume`, qui dit si la mise à jour a réussi, refait l'analyse, puis applique.
+
+Tout ce qui s'arrête avant l'armement laisse un démarrage ordinaire. C'est la règle qui explique l'ordre des étapes.
+
+Exception : si le noyau en cours n'a pas le module du pilote NVIDIA installé, seule la réparation du pilote est permise, et elle passe **avant** les mises à jour, qui pourraient amener un autre noyau sans module (`is_missing`, `crates/cli/src/driver_module.rs`).
+
+## Diagnostiquer
+
+Le journal de root est le dernier fichier de `/var/log/pixodrome/`, sa copie dans `~/.local/state/pixodrome/`. Les essais en conteneur sont à lancer sur `44` ou `45`.
+
+| Symptôme | Regarder | Code | Essai |
+|---|---|---|---|
+| Pas de rappel dans le terminal après le redémarrage | voir juste après | `packaging/pixodrome.sh`, `crates/cli/src/resume.rs` (`write_reminder`), `crates/application/src/saved_choices.rs` (`read`) | `tests/reminder.sh`, `crates/cli/tests/resume.rs`, `tests/containers/package.sh` |
+| « Held back » : un noyau ou un pilote ne vient pas | `/var/lib/pixodrome/held-back` (la cause), `/var/log/pixodrome/nvidia-NOYAU.log` (la compilation, en root) | `system/pixodrome-module-build` (`hold_back`, `publish`), `crates/application/src/update/held.rs` | `tests/module-build.sh`, `tests/containers/nvidia-update.sh 45 current-held` |
+| « it would have removed other packages to prepare the NVIDIA driver », ou erreur pendant cette préparation | journal de root | `crates/application/src/update/module.rs` (`headers`), `system/pixodrome-module-build` (`prepare`) | `tests/containers/nvidia-update.sh 45 current-fedora` |
+| « system updates are waiting » sans fin | `/usr/libexec/pixodrome/pixodrome-check-updates; echo $?` : 0 rien, 100 oui, 101 seulement des paquets en attente. Il affiche les dépôts sans réponse | `system/pixodrome-check-updates`, `crates/application/src/updates.rs` | `tests/check-updates.sh` |
+| « could not find out whether system updates are waiting » | la même commande | les mêmes, `crates/cli/src/requirement.rs` | `tests/check-updates.sh` |
+| « Not enough space » | `/usr/libexec/pixodrome/pixodrome-update-needs` : `place BESOIN LIBRE DISQUE DOSSIER` | `system/pixodrome-update-needs` | `tests/update-needs.sh` |
+| « the next restart would not install them » (`not-armed`) | `readlink /system-update` : un autre outil est passé devant | `crates/application/src/update/helper.rs` (`arm`), `update/scheduled.rs` | `tests/containers/update.sh` |
+| « failed during the restart » | `sudo journalctl --unit=dnf5-offline-transaction.service`, `dnf history list` | `crates/application/src/update/last.rs` | `tests/containers/update.sh` |
+| « were not installed by the restart » | `update.json` et `dnf history list` : une transaction après `last_transaction` ? | `crates/application/src/update/last.rs` | `tests/containers/update.sh` |
+| Le redémarrage ne vient pas, ou ouvre le firmware | `busctl get-property org.freedesktop.login1 /org/freedesktop/login1 org.freedesktop.login1.Manager RebootToFirmwareSetup` | `crates/application/src/desktop_restart.rs` | `crates/cli/tests/restart.rs`, essai P en machine virtuelle |
+
+**Pas de rappel** : `packaging/pixodrome.sh` cache les erreurs. Lancer `pixodrome-cli reminder` à la main. S'il affiche la ligne, le terminal est en cause ; sinon, le fichier.
+
+- Terminal : bash ou zsh, pas fish ; shell interactif dont la sortie est un terminal ; `/etc/profile.d/pixodrome.sh` installé ; `resume.json` présent et appartenant à l'utilisateur, avec le même `XDG_STATE_HOME` que pendant `apply`.
+- Fichier, `~/.local/state/pixodrome/resume.json` : son `boot_id` doit **différer** de `/proc/sys/kernel/random/boot_id`, donc l'ordinateur a redémarré ; `saved_at` date de moins de 30 jours, sinon le fichier est supprimé à la lecture ; aucun champ inconnu.
+- Fichier absent : l'utilisateur a répondu non, personne n'a répondu, il ne restait rien à faire après l'application, ou tout a été appliqué depuis.
+
+## Où est le code
+
+Les autres questions. Vue d'ensemble : `docs/architecture.md`.
+
+| Question | Code | Tests |
+|---|---|---|
+| Quand les mises à jour sont-elles exigées ? | `crates/cli/src/requirement.rs`, `crates/application/src/updates.rs` | `crates/cli/tests/update.rs` |
+| Taille, place, connexion, batterie | `crates/application/src/update/conditions.rs`, `system/pixodrome-update-needs`, `system/pixodrome-dnf-plan` | `crates/cli/tests/update_conditions.rs` |
+| Déroulement en root, commandes DNF | `crates/application/src/update.rs`, `update/helper.rs`, `update/prepared.rs`, `update/answers.rs` | `crates/application/tests/update.rs`, `tests/containers/update.sh` |
+| Mise à jour programmée par un autre outil | `crates/application/src/update/scheduled.rs`, `crates/cli/src/scheduled.rs` | `crates/cli/tests/update.rs` |
+| Flatpak, firmwares | `crates/application/src/update/flatpaks.rs`, `crates/application/src/firmware.rs` | `crates/cli/tests/flatpaks.rs` |
+| Module compilé d'avance | `system/pixodrome-module-build`, `crates/application/src/update/module.rs` | `crates/cli/tests/nvidia_module.rs`, `tests/module-build.sh` |
+| Demande de redémarrage | `crates/application/src/desktop_restart.rs`, `crates/cli/src/restart.rs` | `crates/cli/tests/restart.rs` |
+
+## Quand les mises à jour sont exigées
+
+L'exigence est tenue par l'interface, pas par l'assistant. Elle vaut avant toute application où il reste quelque chose à faire ; `plan` n'en parle pas. Il n'y a pas de « continuer quand même » (décision du mainteneur, 27/12/2026).
+
+| Ce que trouve `apply` | Suite | Avec `--yes` |
+|---|---|---|
+| Mise à jour déjà programmée, la nôtre ou celle d'un autre outil | proposer de redémarrer pour elle ; sans accord, rien | code 10 |
+| Rien à installer | l'application continue. Si un paquet comme le noyau, glibc ou systemd a changé depuis le démarrage, proposer d'abord de redémarrer, sans l'exiger | continue, avec l'avertissement |
+| Il ne reste que des paquets en attente d'un module NVIDIA | les nommer, puis comme « rien à installer » | continue |
+| Des mises à jour, mais les nôtres sont installées depuis moins de 24 heures | avertir et continuer, pour ne pas redémarrer en chaîne | continue |
+| Des mises à jour | mise à jour préalable | code 10 |
+| État inconnu | bloquer, donner la cause, proposer un nouvel essai. Moins de 24 heures après une réussite : continuer | code 10 |
+
+Si DNF n'a finalement rien à préparer, malgré l'annonce, l'application continue. `--yes` n'accepte que l'application : il ne lance donc jamais la mise à jour.
+
+## Savoir s'il y a des mises à jour, sans root
+
+`pixodrome-check-updates` lance `dnf check-upgrade --refresh`, puis, s'il répond 100, `dnf upgrade --assumeno`. Chaque détail répond à un piège [conteneur] :
+
+- **`check-upgrade` répond 100 sans fin** pour un paquet dont la mise à jour exige quelque chose d'impossible, comme un noyau verrouillé. Seul `upgrade` dit s'il y a vraiment à faire : code 0, ou code 1 avec « Operation aborted by the user. ».
+- **Sans `--refresh`, le cache ment** : une version publiée depuis reste invisible.
+- **La première recherche d'un utilisateur copie les listes de root**, quel que soit leur âge et malgré `--refresh`. D'où `--setopt=system_cachedir=/nonexistent`. Vu aussi en machine virtuelle [VM Q].
+- **Un dépôt en panne est ignoré en silence**, code 0. Sans réseau, tous le sont, et le système paraît à jour. DNF ne donne leur identifiant que dans son journal (`Error loading repo "ID"`), d'où un `logdir` à part. `fedora` et `updates` bloquent (« inconnu »), les autres sont seulement nommés.
+- **`--json` rend 0 même s'il y a des mises à jour**, et un `--setopt=ID.…` sur un dépôt absent rend 2.
+- **Les paquets verrouillés n'apparaissent jamais** : un pilote signé par Universal Blue en retard ne bloque donc pas (ADR 0010).
+
+La recherche a 5 minutes au plus ; au-delà, l'état est « inconnu ».
+
+## Taille, place, connexion et batterie
+
+`pixodrome-update-needs` calcule tout avant l'accord, sans root et sans télécharger de paquet :
+
+- DNF n'affiche que des totaux arrondis. La somme des `downloadsize` de `dnf repoquery` est exacte : elle égale la taille des fichiers téléchargés ensuite, sur 170 paquets (Fedora 44) et 85 (Fedora 45) [conteneur].
+- La place est comptée dans `/var/lib` (téléchargement), `/usr`, `/boot`, et `/tmp` si un module est à compiler. S'il en manque, rien n'est téléchargé.
+- **DNF ne regarde pas `/boot`**, où `kernel-install` copie le noyau et crée l'initramfs. Estimation : le plus gros noyau présent, plus un dixième. La place d'un ancien noyau retiré est comptée comme libre, car le nouveau n'arrive qu'à la toute fin (`%posttrans`) [code].
+- Taille impossible à calculer : le dire et continuer.
+- Connexion limitée (`Metered` de NetworkManager, « oui » ou « sans doute ») : second accord. Batterie (`OnBattery` d'UPower) : conseil de brancher le PC, sans bloquer. Sans réponse : rien.
+
+## Préparer, accepter, armer
+
+L'assistant est lancé avec `--update-system`, sans autre paramètre. Il refuse avant toute commande, entre autres, si une autre action de Pixodrome est en cours, si un autre outil a programmé une mise à jour, ou si le contrôle des transactions ne bloque pas.
+
+| État | `/system-update` | `status` de `offline-transaction-state.toml` |
+|---|---|---|
+| Rien | absent | fichier absent |
+| Préparée (`dnf upgrade --offline`) | absent | `download-complete` |
+| Armée (`DNF_SYSTEM_UPGRADE_NO_REBOOT=1 dnf offline reboot`) | vers `/usr/lib/sysimage/libdnf5/offline` | `ready` |
+| Échec au démarrage | absent | `transaction-incomplete` |
+
+Une fois la mise à jour armée, **n'importe quel redémarrage l'installe**. Pour y renoncer : `sudo dnf offline clean`.
+
+- **L'accord porte sur ce qui a été montré.** Avant d'armer, l'assistant compare `transaction.json` avec la liste affichée, et vérifie que l'historique de DNF n'a pas bougé. Sinon il supprime, prépare de nouveau et repose la question. `download-complete` ne prouve rien : cet état reste après une invalidation [conteneur].
+- **Toute transaction en ligne, même `rpm -e`, invalide la préparation** [conteneur]. Tout ce qui s'installe en ligne, comme les en-têtes d'un noyau, doit donc venir avant.
+- **`dnf offline reboot` rend 0 même si un autre outil est armé.** L'assistant relit donc le lien et l'état (`IS_ARMED`).
+- **Une préparation refaite par-dessus une armée laisse le lien** : l'assistant le retire d'abord, sinon un refus n'annulerait rien.
+- **`dnf offline clean` supprime le lien, même celui de PackageKit** : l'assistant le remet (`CLEAN`).
+- **Retraits** : jamais `--allowerasing`. Un paquet retiré ou remplacé par un autre nom est montré et confirmé ; les anciens noyaux sont signalés, sans confirmation ; le noyau en cours bloque la préparation (ADR 0007).
+- **Au démarrage, le contrôle ne fait rien** : DNF rejoue la liste déjà contrôlée, sans relire les dépôts ni les signatures, et refuse si la base RPM a changé [conteneur, code].
+- La veille et l'extinction sont bloquées pendant le travail, pas pendant la question.
+- `Ctrl+C`, la fermeture du terminal ou une interface tuée annulent avant l'accord. Une commande DNF commencée se termine d'abord ; une compilation s'arrête aussitôt.
+
+## Une seule mise à jour peut être programmée
+
+`/system-update` désigne l'outil qui agira au démarrage. Les autres s'arrêtent alors sans erreur ([convention de systemd](https://www.freedesktop.org/software/systemd/man/latest/systemd.offline-updates.html)).
+
+| Déjà là | Comportement |
+|---|---|
+| PackageKit, donc Discover | elle passe d'abord. Ni remplacée ni annulée : proposer de redémarrer pour elle |
+| Changement de version de Fedora, armé | de même. DNF le garde au même endroit que nos mises à jour ; seul `target_releasever`, différent de `system_releasever`, le distingue |
+| Changement de version téléchargé, pas armé | prévenir avant l'accord : notre préparation le remplace |
+| GNOME Software (`dnf5daemon-server`), qui arme aussitôt | la nôtre la remplace |
+| La nôtre, déjà acceptée | proposer seulement le redémarrage, sans mot de passe ni nouvelle préparation |
+
+- Une transaction DNF ordinaire fait retirer par PackageKit son propre lien en quelques secondes [conteneur, VM Q]. L'assistant refuse donc aussi une **application** tant qu'un autre outil est programmé, sauf la réparation du pilote NVIDIA, dont l'interface annonce la perte avant l'accord.
+- Discover peut armer la sienne pendant notre question : la nôtre échoue avec `not-armed`, et la sienne reste [VM Q].
+- La fenêtre de Discover restée ouverte annonce encore une mise à jour annulée. Il faut la rouvrir [VM Q].
+
+## Flatpak et firmwares
+
+Des Flatpak en attente n'exigent jamais rien à eux seuls : Flatpak annonce parfois de fausses mises à jour. Un échec est nommé, sans arrêter la suite. Un refus ultérieur ne les défait pas : ne jamais dire alors que rien n'a changé.
+
+- Ceux de l'utilisateur sont mis à jour dans sa session, jamais en root. `flatpak list --user` crée le dossier s'il n'existe pas : regarder avant.
+- `flatpak update` s'arrête à la première erreur : après un échec, chacun est repris séparément.
+- Dépôt injoignable : Flatpak rend 0. Seule la ligne « Treating remote fetch error as non-fatal » le dit ; si son texte change, ces applications ne seront plus nommées [conteneur, Flatpak 1.18.6].
+
+Les firmwares sont annoncés, avec l'outil du bureau à ouvrir, jamais installés. `fwupdmgr` rend 0 et une liste vide quand il n'a encore rien téléchargé : ne jamais en déduire que tout est à jour.
+
+## Module NVIDIA compilé d'avance
+
+Seulement avec le pilote de Terra et une carte NVIDIA. Sans cela, `akmods` ne compilerait qu'au démarrage suivant, devant un écran noir. Tout est dans `system/pixodrome-module-build`, dont l'en-tête décrit chaque action et le format de `held-back`.
+
+**Pour quels noyaux ?** Nouveau noyau seul : lui. Nouveau pilote : aussi chaque noyau qui reste, car un module d'une autre version ne marche pas avec le pilote. Sans nouveau pilote ni nouveau noyau Fedora : aussi le noyau Fedora le plus récent, s'il n'a pas son module, car il sert de secours. Cet essai n'est fait qu'une fois par version du pilote (`driver-not-built`).
+
+**La marche**, dictée par les refus d'`akmods` et de DNF [conteneur] :
+
+1. `dnf do --assumeno` donne ce qui viendrait. Aucune liste n'est relue ensuite, sinon un noyau plus récent arriverait sans module.
+2. Les en-têtes s'installent en ligne, **comme paquet** : la recette refuse des en-têtes sans paquet. `installonly_limit=0`, sinon DNF retirerait aussitôt ceux du plus ancien noyau.
+3. La source d'un nouveau pilote vient de `dnf download`, qui ne dit rien d'une signature inconnue. `rpmkeys --checksig` accepte aussi un paquet non signé : il faut lire « signatures OK ».
+4. `akmodsbuild`, sous l'utilisateur `akmods`, un noyau à la fois. `akmods` lui-même refuse un noyau pas encore installé. Un lien `build` provisoire désigne les en-têtes.
+5. La compilation tourne dans un service temporaire, avec `PrivateTmp` : l'arrêter tue tous les compilateurs et vide `/tmp` [VM T].
+6. `dnf do --offline --action=install MODULES --action=upgrade '*'` : une seule transaction. DNF garde sa propre copie des modules, et ceux de Pixodrome sont supprimés.
+
+Au démarrage suivant, `akmods` trouve les modules et ne recompile rien : 477 ms [VM T].
+
+**Si la compilation échoue**, la mise à jour continue. Le script met quelque chose en attente, puis recommence :
+
+| Échec pour | En attente |
+|---|---|
+| un nouveau noyau | ce noyau. Les noyaux installés restent |
+| un noyau qui reste et qui a son module aujourd'hui, avec un nouveau pilote | le nouveau pilote. Le nouveau noyau est réessayé avec l'ancien pilote |
+| un noyau qui n'avait déjà pas de module | rien : il reste sans module |
+
+- L'échec se lit au code d'`akmodsbuild` et à l'absence du module. `akmods` et `akmods.service` réussissent toujours, même en échec.
+- Les paquets sont exclus **par nom** : avec une version, DNF prendrait la version précédente, encore présente dans le COPR de CachyOS.
+- Rien n'est verrouillé : chaque mise à jour préalable réessaie tout. L'exigence se lève tant que DNF ne propose que les paquets de `held-back`, à ces versions exactes.
+- Des en-têtes introuvables pour un noyau qui reste, et qui a son module, mettent aussi le nouveau pilote en attente (`no-headers`).
+
+Place demandée : 900 Mio dans `/tmp`, ou 3 000 Mio pour la série 580. Mesures : `recherche-mises-a-jour.md`.
+
+## Savoir si la mise à jour a réussi
+
+Une fois la mise à jour armée, l'assistant note dans `update.json` la date, l'identifiant du démarrage et le dernier numéro de l'historique de DNF. Après un redémarrage, `last_update` cherche dans cet historique une transaction plus récente avec `--offline` :
+
+| Historique et état | Résultat |
+|---|---|
+| Transaction `Ok` | installée |
+| Transaction en erreur ou sans fin, ou `transaction-incomplete` | échec. Une partie des paquets peut être à jour |
+| Aucune | jamais exécutée : annulée, remplacée, ou paquets changés entre-temps |
+
+- **L'absence du fichier d'état ne prouve pas la réussite** : `dnf offline clean` le supprime aussi. D'où l'historique.
+- Un échec n'est annoncé par personne d'autre : GNOME Software ne traite pas cet état [code], et l'avertissement de Discover ne concerne que PackageKit.
+- Les messages viennent du journal de `dnf5-offline-transaction.service`, lisible sans root par un administrateur. Les scripts de paquets en échec sont montrés d'abord : avec un nouveau noyau, des milliers de lignes les suivent. DNF les annonce dans la langue du système [VM R].
+- Un échec est oublié si un `upgrade`, `update` ou `distro-sync` a réussi depuis, ou si tout est à jour. Une mise à jour faite par Discover n'a pas de ligne de commande dans l'historique [VM Q] : elle ne l'efface donc pas tant que d'autres mises à jour attendent [code].
+- Le nettoyage de l'échec se fait à la préparation suivante.
+
+## Demander le redémarrage
+
+Toujours par `desktop_restart::restart`, après un oui, pour que le bureau laisse enregistrer les documents. `systemctl reboot` les fermerait aussitôt : il ne sert que si la demande n'a atteint personne, jamais pour contourner un refus.
+
+| | GNOME | KDE Plasma |
+|---|---|---|
+| Demande | `org.gnome.SessionManager.Reboot` | `org.kde.Shutdown.logoutAndReboot` |
+| Réponse | après celle de l'utilisateur | immédiate, sans résultat : suivre le nom `org.kde.Shutdown`, qui quitte le bus si l'utilisateur annule |
+| Annulation | erreur D-Bus `…Code19` | dans la notification de KDE seulement, pas dans l'application |
+| **Sans réponse** | redémarre après 60 secondes | redémarre après 2 minutes, et perd les documents |
+
+- Konsole demande s'il faut fermer la fenêtre où `pixodrome-cli` attend. C'est le prix pour pouvoir dire qu'un redémarrage a été annulé. Le texte affiché avant en prévient.
+- GNOME : si Logiciels a préparé des mises à jour, sa fenêtre propose de les installer, case cochée. Si DNF en a armé, le bouton devient « Redémarrer et installer les mises à jour », et annuler les laisse armées.
+- **Firmware** : `SetRebootToFirmwareSetup` de logind, puis la demande au bureau. logind garde ce choix. Il est effacé après une annulation, après `Ctrl+C`, et avant tout redémarrage normal, d'où qu'il vienne. La fermeture du terminal ne l'efface pas : KDE ferme Konsole pendant un redémarrage voulu.
+
+Essayé [VM P] : GNOME et KDE, Fedora 44 et 45.
+
+## Choix retenus, rappel et reprise
+
+`resume.json` garde les modifications ajoutées et refusées, et ce qui restait à faire. Il est proposé juste avant un redémarrage, « oui » par défaut : avant celui de la mise à jour préalable, ou après une application s'il reste quelque chose à faire ou à confirmer. Une nouvelle session, sans redémarrage, ne le propose pas.
+
+- **Ce fichier ne prouve rien.** L'utilisateur peut le modifier : ni commande ni code MOK, des identifiants de forme simple, et l'analyse est refaite. Un fichier illisible ou d'un autre format est ignoré, sans être supprimé.
+- **Il reste jusqu'à ce que les choix soient appliqués ou abandonnés**, ou pendant 30 jours. Une reprise interrompue ou en échec le garde donc, et le rappel aussi (décision du mainteneur, 28/12/2026).
+- `apply --resume` montre d'abord ce qui a changé, laisse de côté les choix devenus impossibles, en disant pourquoi, puis pose la question habituelle. Il exclut `--yes`. `apply --forget` abandonne.
+- Un `apply` avec d'autres options dit que des choix sont retenus, et ne les utilise pas.
+- **Le rappel** est affiché par `/etc/profile.d/pixodrome.sh`. bash et zsh lisent ce dossier, même dans un nouvel onglet ; pas fish. `scp`, les commandes par `ssh` et les autres utilisateurs ne voient rien [conteneur].
+
+Le redémarrage attendu par une application est noté à part, dans `/run/pixodrome-restart.json`, que tout démarrage vide (`crates/application/src/restart.rs`).
+
+## Fichiers de DNF et durée de vie des nôtres
+
+Les fichiers de Pixodrome et leur auteur : `docs/architecture.md`, « Fichiers écrits sur l'ordinateur ». Ici, ce qui les fait disparaître :
+
+| Fichier | Fin |
+|---|---|
+| `/system-update` | retiré au démarrage qui l'exécute, ou par `dnf offline clean` |
+| `/usr/lib/sysimage/libdnf5/offline/` : `transaction.json`, `offline-transaction-state.toml` | après une réussite ou un nettoyage. Lisibles sans root |
+| `/var/lib/dnf/offline/` : paquets téléchargés | de même |
+| `/var/lib/pixodrome/update.json` | jamais : remplacé à l'armement suivant |
+| `/var/lib/pixodrome/held-back` | à la mise à jour préalable suivante, si plus rien n'attend |
+| `/var/lib/pixodrome/module/` | vidé une fois la mise à jour armée ou annulée. `headers` peut y rester après l'armement : il nomme les en-têtes à retirer si leur noyau ne vient pas |
+| `/var/log/pixodrome/nvidia-NOYAU.log` | à la compilation suivante pour ce noyau |
+
+## Limites
+
+- Sans session GNOME ou KDE, en console ou par SSH, l'assistant refuse (`unsupported-desktop`) : étape 4 de la feuille de route.
+- Après l'échec d'une de nos mises à jour, une réussite ultérieure de Discover n'efface pas le message d'échec tant que d'autres mises à jour attendent : Discover ne laisse aucune ligne de commande dans l'historique de DNF [code].
+- Coupure de courant pendant l'installation : l'état reste `transaction-incomplete`, donc un échec [code].
+
+Ce qui n'est pas essayé, sur une vraie carte NVIDIA ou ailleurs : `reste-a-verifier.md`.

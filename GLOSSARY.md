@@ -2,176 +2,312 @@
 
 Vocabulaire de l'application qui prépare Fedora pour le jeu, le multimédia et la création de contenu.
 
+À lire avant d'écrire un titre de ticket, un message, un nom de test ou un document. « En anglais » donne le mot du code et des messages, car tous deux sont en anglais ; « Avoid », les synonymes à ne pas employer. Ce fichier dit ce que sont les choses, pas comment elles marchent : voir la [carte du code](docs/architecture.md).
+
 ## Language
+
+### Le catalogue
 
 **Modification**:
 Un changement cohérent apporté au système, que l'utilisateur peut comprendre comme un tout.
+_En anglais_: modification, « change » dans les messages
 _Avoid_: tweak, tâche, script
 
 **Catalogue**:
-L'ensemble des modifications que l'application sait appliquer.
+L'ensemble des modifications que l'application sait appliquer, et des **restes** qu'elle reconnaît.
+_En anglais_: catalogue
 _Avoid_: liste de commandes, base
 
 **Modification automatique**:
-Modification retenue d'office, parce qu'elle sert à tous ou découle d'une détection. L'utilisateur peut la refuser, sauf si elle est indispensable.
+Modification retenue d'office, parce qu'elle sert à tous ou découle d'une **détection**. L'utilisateur peut la refuser.
+_En anglais_: automatic (`auto`)
 _Avoid_: obligatoire, par défaut
 
 **Modification indispensable**:
-Modification automatique dont les autres dépendent et qui ne peut pas être refusée.
+Modification retenue d'office dont les autres dépendent, et qui ne peut pas être refusée.
+_En anglais_: essential
 _Avoid_: prérequis, système
 
 **Modification optionnelle**:
 Modification qui dépend des usages et que l'utilisateur choisit, qu'elle soit cochée ou non au départ.
+_En anglais_: optional
 _Avoid_: extra, bonus
 
+**Sur demande**:
+Se dit d'une modification qui ne vient jamais seule : une autre modification retenue la requiert, comme une clé dont un pilote a besoin.
+_En anglais_: on demand (`on_demand`)
+_Avoid_: automatique, cachée
+
 **Logiciel**:
-Modification optionnelle qui installe une application choisie par l'utilisateur, comme un magasin de jeux ou un outil de création. Elle n'est jamais cochée au départ. Pixodrome l'installe, sans la mettre à jour ni la désinstaller.
+Modification optionnelle qui installe une application choisie par l'utilisateur, comme un magasin de jeux ou un outil de création. Elle n'est jamais cochée au départ. Pixodrome l'installe, sans la mettre à jour ni la désinstaller. Catégorie prévue, pas encore dans le catalogue ([feuille de route](docs/feuille-de-route.md)).
+_En anglais_: software
 _Avoid_: application, app, programme, paquet
 
 **Groupe de choix exclusifs**:
 Modifications dont une seule peut être retenue, comme les pilotes NVIDIA. Le champ `choice` du catalogue nomme le groupe.
+_En anglais_: choice, group of exclusive choices
 _Avoid_: alternative, variante
-
-**Retenue**:
-Se dit d'une modification présente dans le plan, avec la raison de sa présence. Une modification déjà faite peut être retenue : ses commandes ne sont pas à exécuter.
-_Avoid_: sélectionnée, activée
-
-**Écartée**:
-Se dit d'une modification absente du plan, avec toutes les raisons de son absence. Écarter une modification appliquée ne l'annule pas.
-_Avoid_: exclue, ignorée, désactivée
-
-**Mise de côté**:
-Se dit d'une modification écartée pour une seule raison : elle est la clé personnelle, ou en dépend, et cette clé attend le Setup Mode. Le plan explique l'étape, et la retient de nouveau ensuite.
-_Avoid_: reportée, bloquée, en échec
-
-**Setup Mode**:
-État du firmware qui accepte de nouvelles clés Secure Boot, nécessaire pour enrôler la clé personnelle. On l'obtient en effaçant la clé PK, souvent dans un menu « Custom Mode », qui n'est pas cet état. Secure Boot est alors inactif ; enrôler la clé personnelle met fin au Setup Mode.
-_Avoid_: mode configuration, mode installation, Custom Mode
-
-**Usage** (en Setup Mode):
-Ce que l'utilisateur veut faire de l'ordinateur quand le firmware est en Setup Mode sans clé personnelle : jouer aux jeux protégés, ou utiliser CachyOS. Pixodrome le demande, car l'un mène aux clés d'usine et l'autre à la clé personnelle. Sans réponse, le plan ne retient ni l'un ni l'autre. La réponse n'est qu'une liste de modifications à ajouter.
-_Avoid_: profil, mode, scénario
-
-**Présélectionnée**:
-Se dit d'une modification optionnelle retenue sans que l'utilisateur l'ait demandée : cochée au départ, ou première possible de son groupe de choix exclusifs. Elle s'efface devant un choix explicite incompatible.
-_Avoid_: par défaut, recommandée
-
-**Détection**:
-Constat sur la machine qui rend une modification pertinente : carte graphique, Btrfs, Secure Boot, bureau.
-_Avoid_: scan, condition
-
-**Équivalent Windows**:
-Nom connu d'un utilisateur de Windows pour ce que fait une modification.
-_Avoid_: traduction
-
-**Clé personnelle**:
-Clé Secure Boot propre à la machine, enregistrée dans la base « db » du firmware, qui signe le noyau CachyOS et les modules compilés localement.
-_Avoid_: MOK, clé akmods
-
-**Clé reconnue**:
-Clé de signature acceptée par Epic pour Easy Anti-Cheat v2, comme celles de Fedora et d'Universal Blue. Une clé personnelle n'en est jamais une.
-_Avoid_: clé officielle, clé de confiance
-
-**Noyau refusé**:
-Noyau installé que Secure Boot, s'il est actif, ne laisse pas démarrer, parce qu'aucune clé acceptée ne le signe.
-_Avoid_: noyau bloqué, noyau non signé, noyau incompatible
-
-**Noyau de secours**:
-Noyau Fedora gardé pour démarrer si le noyau habituel ne convient plus. Avec une carte NVIDIA, il n'a pas toujours le module du pilote : l'affichage passe alors par nouveau, et Pixodrome n'applique que la réparation du pilote.
-_Avoid_: noyau de récupération, entrée « rescue »
-
-**Entrée EAC**:
-Entrée de démarrage séparée, avec le noyau Fedora, à choisir pour jouer aux jeux protégés par Easy Anti-Cheat v2.
-_Avoid_: mode jeu, noyau EAC
-
-**Contrôle EAC**:
-Constat, sans rien changer, de ce que le démarrage en cours réunit ou non parmi les conditions connues d'Easy Anti-Cheat v2. Il ne promet jamais qu'un jeu fonctionnera.
-_Avoid_: vérification, test de compatibilité
 
 **Étape guidée**:
 Partie d'une modification que seul l'utilisateur peut accomplir, comme l'enrôlement de la clé Secure Boot.
+_En anglais_: guided step
 _Avoid_: étape manuelle
 
-**État**:
-Situation d'une modification sur la machine : à faire, déjà faite, mise à jour disponible, indéterminée ou en échec.
-_Avoid_: statut, résultat
-
-**À faire**:
-État d'une modification dont la vérification a répondu non, ou qui n'en a pas. Elle peut être là, mais incomplète, comme un pilote sans son module : ses commandes la réparent, et rien ne la remplace sans demande.
-_Avoid_: absente, manquante
-
-**Déjà faite**:
-État d'une modification dont la vérification a réussi : elle reste visible, mais ses commandes ne sont pas à exécuter.
-_Avoid_: installée
-
-**Appliquée**:
-Se dit d'une modification présente sur la machine, même dans une version ancienne : déjà faite, mise à jour disponible, ou indéterminée parce que seule la recherche d'une mise à jour n'a pas abouti.
-_Avoid_: installée, active
-
-**Mise à jour disponible**:
-État d'une modification appliquée, dont une version plus récente existe. Seule une vérification qui le déclare dans le catalogue peut l'annoncer.
-_Avoid_: obsolète, périmée
-
-**Indéterminée**:
-État d'une modification dont la vérification n'a pas pu répondre : root nécessaire, outil absent, durée dépassée, vérification non exécutée. Ce n'est ni « à faire » ni « déjà faite ». Une modification appliquée l'est aussi quand le réseau, ou une autre cause, empêche de savoir si une mise à jour existe. Se dit aussi d'une détection sans réponse.
-_Avoid_: inconnue, erreur
+**Équivalent Windows**:
+Nom connu d'un utilisateur de Windows pour ce que fait une modification.
+_En anglais_: `windows`, « On Windows » à l'écran
+_Avoid_: traduction
 
 **Vérification**:
-Commande du catalogue qui établit l'état d'une modification sans rien changer au système et sans root.
+Commande du catalogue qui établit l'**état** d'une modification sans rien changer au système et sans root.
+_En anglais_: check
 _Avoid_: test, contrôle, scan
 
 **Reste**:
 Élément déjà présent sur la machine, que le catalogue n'installerait pas sous cette forme, comme un paquet d'une autre source. Pixodrome le remplace, le retire ou le laisse en place, et le dit toujours. Son origine n'est pas affirmée : il vient de l'ancien script, de l'utilisateur ou d'ailleurs.
+_En anglais_: leftover
 _Avoid_: résidu, vestige, paquet obsolète
 
-**Mise à jour préalable**:
-Mise à jour des paquets du système et des Flatpak, exigée avant l'application. Elle ne comprend ni les firmwares ni le passage à une nouvelle version de Fedora.
-_Avoid_: mise à niveau, mise à jour disponible
+**Retrait prévu**:
+Paquet qu'une modification, ou un reste, déclare pouvoir retirer ou remplacer par un paquet d'un autre nom.
+_En anglais_: declared removal (`removes`)
+_Avoid_: suppression autorisée, exception
 
-**Paquet en attente**:
-Paquet que la mise à jour préalable laisse de côté, parce que le pilote NVIDIA de Terra ne se compile pas : un nouveau noyau, ou le nouveau pilote. Il n'est pas verrouillé : la mise à jour préalable suivante réessaie. Il n'empêche pas l'application.
-_Avoid_: paquet retenu, bloqué, verrouillé
+### Le plan
+
+**Plan**:
+Ce que Pixodrome propose pour cette machine et ces choix : modifications **retenues** et **écartées**, restes, avertissements, chacun avec sa raison. L'établir ne change rien au système.
+_En anglais_: plan
+_Avoid_: liste, configuration
+
+**Détection**:
+Constat sur la machine qui rend une modification pertinente : carte graphique, Btrfs, Secure Boot. Sa réponse est oui, non ou **indéterminée**.
+_En anglais_: detection
+_Avoid_: scan, condition
+
+**Retenue**:
+Se dit d'une modification présente dans le plan, avec la raison de sa présence. Une modification déjà faite peut être retenue : ses commandes ne sont pas à exécuter.
+_En anglais_: retained
+_Avoid_: sélectionnée, activée
+
+**Écartée**:
+Se dit d'une modification absente du plan, avec toutes les raisons de son absence. Écarter une modification **appliquée** ne l'annule pas.
+_En anglais_: excluded
+_Avoid_: exclue, ignorée, désactivée
+
+**Présélectionnée**:
+Se dit d'une modification optionnelle retenue sans que l'utilisateur l'ait demandée : cochée au départ, ou première possible de son **groupe de choix exclusifs**. Elle s'efface devant un choix explicite incompatible.
+_En anglais_: preselected, « selected at first » à l'écran
+_Avoid_: par défaut, recommandée
+
+**Mise de côté**:
+Se dit d'une modification écartée pour une seule raison : elle est la **clé personnelle**, ou en dépend, et cette clé attend le **Setup Mode**. Le plan explique l'étape, et la retient de nouveau ensuite.
+_En anglais_: set aside (`awaiting-setup-mode`)
+_Avoid_: reportée, bloquée, en échec
+
+**Usage** (en Setup Mode):
+Ce que l'utilisateur veut faire de l'ordinateur quand le firmware est en Setup Mode sans clé personnelle : jouer aux jeux protégés, ou utiliser CachyOS. L'un mène aux **clés d'usine**, l'autre à la clé personnelle ; sans réponse, le plan ne retient ni l'un ni l'autre.
+_En anglais_: usage
+_Avoid_: profil, mode, scénario
+
+### L'état d'une modification
+
+**État**:
+Situation d'une modification sur la machine : à faire, déjà faite, mise à jour disponible ou indéterminée. Un échec n'est pas un état, mais un résultat noté dans le **bilan**.
+_En anglais_: state
+_Avoid_: statut, résultat
+
+**À faire**:
+État d'une modification dont la vérification a répondu non, ou qui n'en a pas. Elle peut être là, mais incomplète, comme un pilote sans son module : ses commandes la réparent, et rien ne la remplace sans demande.
+_En anglais_: to do
+_Avoid_: absente, manquante
+
+**Déjà faite**:
+État d'une modification dont la vérification a réussi : elle reste visible, mais ses commandes ne sont pas à exécuter.
+_En anglais_: already done (`done`)
+_Avoid_: installée
+
+**Mise à jour disponible**:
+État d'une modification appliquée, dont une version plus récente existe. Seule une vérification qui le déclare dans le catalogue peut l'annoncer.
+_En anglais_: update available
+_Avoid_: obsolète, périmée
+
+**Indéterminée**:
+État d'une modification dont la vérification n'a pas pu répondre : root nécessaire, outil absent, réseau absent, durée dépassée. Ce n'est ni « à faire » ni « déjà faite ». Se dit aussi d'une détection sans réponse.
+_En anglais_: undetermined
+_Avoid_: inconnue, erreur
+
+**Appliquée**:
+Se dit d'une modification présente sur la machine, même dans une version ancienne : déjà faite, mise à jour disponible, ou indéterminée parce que seule la recherche d'une mise à jour n'a pas abouti.
+_En anglais_: applied
+_Avoid_: installée, active
+
+### L'application
 
 **Application**:
 Exécution, en une fois, des modifications retenues qui sont à faire. Le programme, lui, s'appelle Pixodrome.
+_En anglais_: application
 _Avoid_: installation, exécution du script
 
+**Assistant root**:
+Programme lancé par `pkexec`, le seul à changer le système. Il ne reçoit que des identifiants, refait l'analyse et refuse une liste qui ne convient pas à la machine.
+_En anglais_: root helper, « administrator program » à l'écran
+_Avoid_: service, démon, backend
+
+**Contrôle des transactions**:
+Examen de chaque transaction DNF avant qu'elle commence : tout retrait qui n'est pas un **retrait prévu** la bloque, sauf un ancien noyau. Pour la mise à jour préalable, l'utilisateur les accepte lui-même.
+_En anglais_: control of the transactions
+_Avoid_: vérification, confirmation
+
 **Bilan**:
-Ce que l'application a fait de chaque modification : appliquée, déjà faite, en attente du redémarrage, en échec, sautée, non commencée, ou non confirmée si la vérification n'a pas pu répondre. Une extension GNOME peut aussi être appliquée sans effet, tant que l'utilisateur a désactivé toutes les extensions, ou rester à activer si la partie qui s'exécute dans la session n'a pas eu lieu.
+Ce que l'application a fait de chaque modification : appliquée, déjà faite, **en attente du redémarrage**, en échec, sautée, non commencée, ou non confirmée si la vérification n'a pas pu répondre. Une extension GNOME peut aussi être appliquée sans effet, ou rester à activer dans la session.
+_En anglais_: report
 _Avoid_: rapport, résultat
 
+**Journal**:
+Texte complet d'une application, écrit au fil de l'eau et lisible par root seulement : commandes, sorties, durées, bilan. L'utilisateur en garde une copie, sans les commandes de root. Aucun secret n'y entre.
+_En anglais_: log
+_Avoid_: log, historique, trace
+
+### Mises à jour et redémarrage
+
+**Mise à jour préalable**:
+Mise à jour des paquets du système et des Flatpak, exigée avant l'application, sauf pour la **réparation du pilote**. Elle ne comprend ni les firmwares ni le passage à une nouvelle version de Fedora.
+_En anglais_: preliminary update, « system updates » à l'écran
+_Avoid_: mise à niveau, mise à jour disponible
+
+**Mise à jour programmée**:
+Mise à jour que le prochain redémarrage installera, préparée par Pixodrome ou par un autre outil. Elle passe avant toute application.
+_En anglais_: scheduled update
+_Avoid_: mise à jour en attente, armée
+
+**Paquet en attente**:
+Paquet que la mise à jour préalable laisse de côté, parce que le **pilote de Terra** ne se compile pas : un nouveau noyau, ou le nouveau pilote. Il n'est pas verrouillé : la mise à jour préalable suivante réessaie. Il n'empêche pas l'application.
+_En anglais_: held back
+_Avoid_: paquet retenu, bloqué, verrouillé
+
 **En attente du redémarrage**:
-Se dit d'une modification dont la demande est enregistrée, mais que seul le redémarrage applique, comme une clé à confirmer à l'écran MOK. Une modification appliquée dont l'effet vient au redémarrage n'en est pas une : elle est « appliquée, active après redémarrage ».
+Se dit d'une modification dont la demande est enregistrée, mais que seul le redémarrage applique, comme une clé à confirmer à l'**écran MOK**. Une modification appliquée dont l'effet vient au redémarrage n'en est pas une.
+_En anglais_: awaiting restart, « requested, not active yet » à l'écran
 _Avoid_: appliquée, en cours
 
 **Redémarrage attendu**:
-Se dit de l'ordinateur, tant qu'il n'a pas redémarré depuis une application dont une modification ne prend effet qu'au redémarrage. Il concerne aussi bien celles qui sont « appliquées, actives après redémarrage » que celles « en attente du redémarrage ». Pixodrome le rappelle à chaque analyse si l'utilisateur l'a refusé.
+Se dit de l'ordinateur, tant qu'il n'a pas redémarré depuis une application dont une modification ne prend effet qu'au redémarrage. Pixodrome le rappelle à chaque analyse.
+_En anglais_: restart expected
 _Avoid_: redémarrage en attente, redémarrage nécessaire
 
-**Relance**:
-Ouverture de Pixodrome, une seule fois et sans action de l'utilisateur, après un redémarrage ou une fermeture de session qu'il a demandés. Elle montre où l'on en est ; elle n'applique rien d'elle-même.
-_Avoid_: reprise automatique, démarrage automatique
-
 **Choix retenus**:
-Modifications ajoutées et refusées que Pixodrome garde avant un redémarrage, avec l'accord de l'utilisateur et pour 30 jours, s'il reste quelque chose à faire ou à confirmer.
+Modifications ajoutées et refusées que Pixodrome garde avant un redémarrage, avec l'accord de l'utilisateur et pour 30 jours.
+_En anglais_: saved choices
 _Avoid_: session, sauvegarde, plan enregistré
 
+**Rappel**:
+Ligne qu'un nouveau terminal affiche après le redémarrage, tant que des choix retenus attendent. Elle n'ouvre rien.
+_En anglais_: reminder
+_Avoid_: notification, relance
+
 **Reprise**:
-Application que l'utilisateur lance lui-même après un redémarrage, avec ses choix retenus. Elle refait l'analyse, dit ce qui a changé, puis pose la question habituelle. La relance, elle, ne fait qu'ouvrir Pixodrome.
+Application que l'utilisateur lance lui-même après un redémarrage, avec ses choix retenus. Elle refait l'analyse, dit ce qui a changé, puis pose la question habituelle.
+_En anglais_: resume
 _Avoid_: relance, continuation
 
-**TUI**:
-Interface de Pixodrome en plein écran dans un terminal, avec les mêmes possibilités que celles de GNOME et de KDE. La commande `pixodrome-cli`, qui répond sans écran interactif, n'en est pas une.
-_Avoid_: ligne de commande, CLI, mode texte
+**Relance**:
+Ouverture de Pixodrome, une seule fois et sans action de l'utilisateur, après un redémarrage qu'il a demandé. Elle montre où l'on en est ; elle n'applique rien d'elle-même. Prévue avec la **TUI**, pas encore écrite ([feuille de route](docs/feuille-de-route.md)).
+_En anglais_: pas encore de terme : aucun code ne l'emploie
+_Avoid_: reprise automatique, démarrage automatique
+
+### NVIDIA
+
+**Série**:
+Génération de pilote NVIDIA qu'une carte accepte : actuelle, ou 580 pour les cartes plus anciennes (`580xx` dans les noms).
+_En anglais_: series
+_Avoid_: version, branche, legacy
+
+**Pilote de Terra**:
+Pilote NVIDIA du dépôt Terra, dont le **module** est compilé et signé sur la machine. Easy Anti-Cheat v2 le refuse.
+_En anglais_: driver of Terra, « Performance » à l'écran
+_Avoid_: pilote propriétaire, pilote local
+
+**Pilote signé**:
+Pilote NVIDIA d'Universal Blue, dont le module est déjà compilé pour le noyau Fedora et signé par une **clé reconnue**. Il verrouille ce noyau.
+_En anglais_: driver signed by Universal Blue, « Protected Games » à l'écran
+_Avoid_: pilote officiel, pilote EAC
+
+**Module**:
+Partie du pilote NVIDIA que le noyau charge. Il ne vaut que pour une version du noyau : sans lui, l'affichage passe par nouveau, le pilote libre.
+_En anglais_: module
+_Avoid_: pilote
+
+**Module compilé d'avance**:
+Module du pilote de Terra, compilé avant que la mise à jour préalable ou un changement de pilote soit installé, pour que le premier démarrage l'ait déjà.
+_En anglais_: module built before the updates
+_Avoid_: précompilé, préconstruit
+
+**Réparation du pilote**:
+Seule application permise quand le noyau en cours n'a pas le module du pilote installé. Elle passe avant la mise à jour préalable.
+_En anglais_: repair of the NVIDIA driver
+_Avoid_: mode de secours, récupération
+
+### Démarrage, clés et anti-triche
+
+**Noyau de secours**:
+Noyau Fedora gardé pour démarrer si le noyau habituel ne convient plus. Avec une carte NVIDIA, il n'a pas toujours le module du pilote.
+_En anglais_: pas de terme dans le code, qui dit « kernel of Fedora »
+_Avoid_: noyau de récupération, entrée « rescue »
+
+**Noyau refusé**:
+Noyau installé que Secure Boot, s'il est actif, ne laisse pas démarrer, parce qu'aucune clé acceptée ne le signe.
+_En anglais_: refused kernel
+_Avoid_: noyau bloqué, noyau non signé, noyau incompatible
+
+**Setup Mode**:
+État du firmware qui accepte de nouvelles clés Secure Boot, nécessaire pour enrôler la clé personnelle. On l'obtient en effaçant la clé PK, souvent dans un menu « Custom Mode », qui n'est pas cet état. Secure Boot est alors inactif.
+_En anglais_: Setup Mode
+_Avoid_: mode configuration, mode installation, Custom Mode
+
+**Clé personnelle**:
+Clé Secure Boot propre à la machine, enregistrée dans la base « db » du firmware, qui signe le noyau CachyOS et les modules compilés localement.
+_En anglais_: personal key
+_Avoid_: MOK, clé akmods
+
+**Clés d'usine**:
+Clés Secure Boot que le fabricant a mises dans le firmware. Les restaurer met fin au Setup Mode sans clé personnelle.
+_En anglais_: factory keys
+_Avoid_: clés par défaut, clés Microsoft
+
+**Clé reconnue**:
+Clé de signature acceptée par Epic pour Easy Anti-Cheat v2, comme celles de Fedora et d'Universal Blue. Une clé personnelle n'en est jamais une.
+_En anglais_: recognised key
+_Avoid_: clé officielle, clé de confiance
+
+**Clé MOK**:
+Clé ajoutée par l'utilisateur à la liste de `shim`, le programme de démarrage de Fedora, sans toucher au firmware. **Inconnue**, elle n'est pas une clé reconnue, et Easy Anti-Cheat v2 la refuse même inutilisée ; c'est souvent celle d'`akmods`.
+_En anglais_: MOK key
+_Avoid_: clé personnelle, clé du firmware
+
+**Écran MOK**:
+Écran bleu en anglais, au redémarrage, où l'utilisateur confirme l'enrôlement ou la suppression d'une clé MOK.
+_En anglais_: MOK screen, « blue screen » à l'écran
+_Avoid_: écran bleu seul, menu du firmware
 
 **Code MOK**:
-Six lettres tirées par Pixodrome pour une application, à retaper à l'écran bleu du redémarrage pour confirmer ses demandes de clés. Il est secret, et remplacé à chaque application.
+Six lettres tirées par Pixodrome pour une application, à retaper à l'écran MOK pour confirmer ses demandes de clés. Il est secret, et remplacé à chaque application.
+_En anglais_: MOK code
 _Avoid_: mot de passe, PIN
 
-**Journal**:
-Texte complet d'une application, écrit au fil de l'eau et lisible par root seulement : commandes, sorties, durées, bilan. L'utilisateur en garde une copie, avec les commandes de sa session mais sans celles de root. Aucun secret n'y entre.
-_Avoid_: log, historique, trace
+**Entrée EAC**:
+Entrée de démarrage séparée, avec le noyau Fedora, à choisir pour jouer aux jeux protégés par Easy Anti-Cheat v2.
+_En anglais_: EAC entry
+_Avoid_: mode jeu, noyau EAC
 
-**Retrait prévu**:
-Paquet qu'une modification, ou un reste, déclare pouvoir retirer ou remplacer par un paquet d'un autre nom (champ `removes`). Tout autre retrait bloque la transaction.
-_Avoid_: suppression autorisée, exception
+**Contrôle EAC**:
+Constat, sans rien changer, de ce que le démarrage en cours réunit ou non parmi les conditions connues d'Easy Anti-Cheat v2. Il ne promet jamais qu'un jeu fonctionnera.
+_En anglais_: EAC check
+_Avoid_: vérification, test de compatibilité
+
+### Les interfaces
+
+**TUI**:
+Interface de Pixodrome en plein écran dans un terminal, avec les mêmes possibilités que celles de GNOME et de KDE. Prévue, pas encore écrite. La commande `pixodrome-cli`, qui répond sans écran interactif, n'en est pas une.
+_En anglais_: TUI
+_Avoid_: ligne de commande, CLI, mode texte

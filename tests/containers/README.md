@@ -1,6 +1,8 @@
 # Essais dans des conteneurs
 
-Chaque script lance de vraies commandes dans des conteneurs podman sans root, sur Fedora 44 et 45. Son en-tête dit ce qu'il essaie et ses options. Ils ont besoin du réseau, et GitHub les lance tous chaque nuit (`.github/workflows/containers.yml`).
+Quel conteneur lancer après un changement, comment ajouter un cas, et que faire d'un échec de la nuit. Chaque script lance de vraies commandes dans des conteneurs podman sans root, sur Fedora 44 et 45. Son en-tête dit ce qu'il essaie et ses options. Ils ont besoin du réseau, et GitHub les lance tous chaque nuit (`.github/workflows/containers.yml`).
+
+Pour une vraie session, un vrai démarrage ou Secure Boot : [`tests/vm/README.md`](../vm/README.md). Ce qu'un conteneur ne prouve pas : [`documentations/reste-a-verifier.md`](../../documentations/reste-a-verifier.md).
 
 ## Choisir l'essai
 
@@ -15,13 +17,51 @@ Chaque script lance de vraies commandes dans des conteneurs podman sans root, su
 | Extensions GNOME, avec GNOME Shell sans écran | `gnome-extensions.sh` |
 | Paquet RPM : installation, mise à jour, retrait | `package.sh` |
 
+Sans version, un script essaie les deux. `leftovers.sh` et `nvidia-update.sh` prennent aussi des noms de cas ; `--list` les montre sans rien lancer.
+
+| Sujet du changement | Cas de `leftovers.sh` |
+|---|---|
+| Codecs, Mesa | `codecs_new`, `codecs_rpmfusion`, `codecs_mesa`, `mesa_freeworld` |
+| Pilote NVIDIA de Terra, remplacement de celui de RPM Fusion | `nvidia_rpmfusion`, `nvidia_rpmfusion_580xx` |
+| Pilote signé, sa mise à jour | `signed_terra`, `signed_terra_580xx`, `signed_rpmfusion`, `signed_update` |
+| Changement de série NVIDIA | `series_terra`, `series_signed` |
+| Noyau par défaut, noyau du pilote, noyau LTS | `default_kernel`, `default_kernel_nvidia`, `driver_kernel`, `lts_580xx` |
+| Noyau refusé par Secure Boot, signature, entrée EAC | `refused_kernel`, `boot_states`, `eac_options` |
+| Clé personnelle, clé d'`akmods` | `secure_boot_key`, `akmods_cachyos` |
+| Autres paquets et réglages | `lact`, `kernel_headers`, `intel_drivers`, `cachyos_settings`, `flathub` |
+| Vérification qui ne peut pas répondre | `no_answer` |
+
+| Module NVIDIA compilé d'avance | Cas de `nvidia-update.sh` |
+|---|---|
+| Série actuelle, série 580, avec les noyaux de Fedora | `current-fedora`, `580xx-fedora` |
+| Les mêmes, avec un noyau CachyOS | `current-cachyos`, `580xx-cachyos-lts` |
+| Module qui ne se compile pas, noyau retenu | `current-held` |
+
+**Ne jamais lancer hors d'un conteneur** les commandes de `stop.sh`, `update.sh` et `nvidia-update.sh` : elles demandent l'extinction ou arment une mise à jour.
+
 Lancer Fedora 44 et 45 côte à côte. Pendant un travail à plusieurs branches, chaque branche ne lance que ses cas ; l'ensemble des cas touchés tourne une seule fois, après la dernière fusion.
 
 ## Mémoire, disque, inotify
 
 - Le nombre de conteneurs et de compilateurs suit la mémoire et le disque libres. Plusieurs lancements peuvent se croiser. `--jobs N` et `--compilers N` le fixent, pour `leftovers.sh` et `nvidia-update.sh`.
+- Aucun conteneur ne démarre s'il reste moins de 8 Go de mémoire disponibles, ou un tiers du total si c'est moins. Le script l'écrit (« waiting: ») et abandonne après 45 minutes.
 - Les conteneurs avec systemd (`apply`, `stop`, `update`, `gnome-extensions`, `nvidia-update`) attendent d'eux-mêmes si `fs.inotify.max_user_instances` (128 par défaut, pour tout l'utilisateur) est presque épuisé. Ce réglage appartient au mainteneur. Épuisé, il donne « Failed to connect to system scope bus: Connection refused » : ce n'est alors ni la charge ni le code.
 - `nvidia-update.sh` garde l'ordinateur de départ en image locale jusqu'au lendemain ; `--remake` le refait.
+- `leftovers.sh` garde ses téléchargements deux semaines au plus dans `~/.cache/pixodrome-tests`. Ce dossier peut être supprimé quand rien ne tourne.
+
+## Un essai de la nuit a échoué
+
+1. Trouver le lancement, puis ses erreurs :
+
+   ```bash
+   gh run list --workflow containers.yml --limit 5
+   gh run view ID --log-failed | grep -E 'FAIL|not tried'
+   ```
+
+   Chaque tâche porte le nom du script, la version de Fedora et le cas ou la part. `FAIL` nomme la vérification manquée ; les dernières lignes de `leftovers.sh` et de `nvidia-update.sh` nomment les cas échoués.
+2. Relancer ici ce cas seulement, par exemple `tests/containers/leftovers.sh 45 codecs_new`.
+3. Il réussit : c'était sans doute un miroir en retard ou injoignable. Le journal montre alors une erreur de téléchargement ou une dépendance introuvable de DNF, avant toute vérification. Relancer la tâche : `gh run rerun ID --failed`.
+4. Il échoue de nouveau : comparer avec le dernier lancement réussi. Si aucun changement du dépôt ne l'explique, un paquet a changé dehors : regarder sa version avec `dnf repoquery`.
 
 ## Ajouter un cas à `leftovers.sh`
 

@@ -6,7 +6,7 @@ Le noyau OGC, celui de Bazzite, prend en charge du matériel de jeu que le noyau
 
 `linux-cachyos-eac` démarre sans SELinux : il est compilé, mais absent de la liste active. Un noyau sans SELinux actif par défaut n'a pas sa place sur une base Fedora. Il demande aussi le Setup Mode et n'existe qu'en paquet Arch, donc hors de DNF. Les noyaux CachyOS des COPR pour Fedora ne sont pas concernés : leur recette active SELinux.
 
-Détails et preuves : `documentations/recherche-noyaux-signes.md`.
+Détails et preuves : `documentations/recherche-noyaux-signes.md`. Au 28/12/2026, le noyau OGC n'est pas encore dans le catalogue : étape 6 de la [feuille de route](../feuille-de-route.md).
 
 Le noyau OGC sert tous les jours et dans l'entrée EAC. Il est optionnel, jamais coché au départ, et exclusif avec les noyaux CachyOS. Le noyau Fedora reste installé, en secours.
 

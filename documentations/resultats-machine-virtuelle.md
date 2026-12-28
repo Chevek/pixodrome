@@ -1,0 +1,73 @@
+# Résultats des essais en machine virtuelle
+
+Les preuves : quel essai a réussi, à quelle date, avec quel code. À lire pour savoir si un comportement a déjà été vu, ou pour noter un nouveau résultat. Les étapes sont dans [`essai-machine-virtuelle.md`](essai-machine-virtuelle.md) ; ce qui n'est pas encore vérifié est dans [`reste-a-verifier.md`](reste-a-verifier.md).
+
+- Un résultat ne vaut que pour le commit indiqué. Aucun essai n'a été refait en entier après les petites corrections qui l'ont suivi.
+- La version de Fedora est le premier nombre du nom de la machine.
+- « Par Claude » : touches envoyées à la fenêtre de la machine, dans une vraie session, et captures de son écran. Sinon, essai du mainteneur.
+- Les défauts cités sont corrigés depuis, sauf mention contraire.
+
+## Tableau
+
+| Essai | Date | Code | Résultat |
+|---|---|---|---|
+| A à F | 25/12/2026 | 83a4ca8, avec la correction de l'enrôlement de la clé personnelle, validée ensuite | OK, première version |
+| A | 25/12/2026 | 0a98986 | Deux échecs au second passage, `kernel-cachyos-signing` et `cachyos-settings`, réussis en relançant |
+| A | 25/12/2026 | 15c595c | `kernel-cachyos-signing` encore noté en échec alors que le noyau était signé : `mokutil` montrait à root les clés du démarrage |
+| A | 25/12/2026 | 9d1e733 | OK, essai complet. Avant le redémarrage, `mokutil` ne montrait toujours pas la clé à root, et le nouveau contrôle la trouvait |
+| A | 27/12/2026 | a6ded5c | Étapes 3, 5 et 6 OK, par Claude : clé, noyau CachyOS 7.4.0-5 et signature en un passage. L'entrée EAC remplit aussi les 15 conditions avec la clé personnelle dans « db », et le contrôle le signale |
+| B | 25/12/2026 | 9d1e733 | OK : 29 modifications en un passage, Secure Boot actif, noyau CachyOS signé et démarré |
+| B | 27/12/2026 | a6ded5c | Étapes 1 à 3 OK, par Claude : 30 modifications avec `c` |
+| C | 27/12/2026 | 3982813 | OK, par Claude : 32 modifications en un passage. Lisibilité sur fond clair et sombre confirmée par le mainteneur sur les captures. Deux défauts : Secure Boot proposé alors que ce firmware ne l'a pas, et lignes coupées au milieu des mots |
+| D | 27/12/2026 | 5fcff08 | OK, par Claude. `Ctrl+C` pendant l'installation du noyau CachyOS : 5 modifications appliquées, 22 non commencées, redémarrage déconseillé. Reprise : les 22 seulement |
+| E | 27/12/2026 | 41db419 | OK, par Claude : 23 modifications, code accepté, clé enrôlée. Demande perdue avec « Continue boot » : la même commande la refait, avec un nouveau code |
+| F | 27/12/2026 | 41db419 | OK, par Claude, avec `--add extension-manager --add refine` : 36 modifications, `lact` 0.10.2 seul et actif, aussi après le redémarrage |
+| G | 26/12/2026 | 9d1e733 | OK avec `45-gnome-secure-boot` |
+| G | 27/12/2026 | 103fa09 | OK avec `44-kde-secure-boot`, par Claude |
+| H | 26/12/2026 | 9d1e733 | OK avec `45-gnome-secure-boot` |
+| H | 27/12/2026 | 103fa09 | OK avec `44-kde-secure-boot`, par Claude : 27 modifications, précaution refusée puis acceptée. La barre de progression de Flatpak remplissait l'écran |
+| I | 26/12/2026 | 3c81c35 | Trois défauts : clé d'Universal Blue notée en échec alors que la demande était enregistrée ; noyau CachyOS remis par défaut en relançant sans redémarrer ; mise à jour de « Protected Games » notée « non vérifiable » |
+| I | 26 et 27/12/2026 | e33148f | OK. Module `nvidia` 620.85.02 signé « ublue kernel », noyau 7.3.11-300. Les deux dernières corrections n'ont pas été mises à l'épreuve : la situation ne s'est pas reproduite |
+| J | 26/12/2026 | 9d1e733 | OK avec `45-gnome-secure-boot`, étape 7 comprise |
+| J | 27/12/2026 | 103fa09, plus `flatpak install --noninteractive` | OK avec `44-kde-secure-boot`, par Claude, étape 7 comprise. Le menu de démarrage vient seul 24 à 27 secondes après la sortie du firmware |
+| J | 27/12/2026 | d5749da | Étapes 1 à 3 et 7 OK avec `45-gnome-secure-boot`, par Claude, sans `dnf upgrade` à l'étape 1 |
+| K | 27/12/2026 | d890391 | Échec, par Claude : l'entrée EAC ne démarrait pas. GRUB s'arrête à la première ligne vide d'une entrée, et les options venaient après. Elle était aussi en tête du menu |
+| K | 27/12/2026 | a6ded5c | OK, par Claude, noyau 7.3.11-300 : 28 modifications, puis l'entrée refaite par le RPM corrigé |
+| L | 27/12/2026 | a6ded5c | Étapes 3 à 6 OK, par Claude. À l'étape 1, le contrôle disait que l'entrée EAC laissait l'option de côté, sans issue |
+| L | 27/12/2026 | 01c2ecd | Étapes 1 et 2 OK, par Claude |
+| M | 27/12/2026 | a6ded5c | OK, par Claude, noyau 7.3.11-200 : 28 modifications |
+| N | 27/12/2026 | d5749da | OK, par Claude, sauf l'entrée EAC avec le pilote installé, non essayée. Pilote 620.85.02 signé « ublue kernel » |
+| O | 27/12/2026 | branche `review-fixes`, avant son premier commit | OK sur Fedora 44 et 45, par Claude, noyaux 7.3.11-200 et 7.3.11-300, `tuned` 2.29.0-1. L'entrée est posée avec le script du RPM, pas avec `apply`. Sur Fedora 45, un redémarrage à chaud sur l'entrée habituelle s'est arrêté une fois sur « Booting », avant le noyau |
+| P | 27/12/2026 | branche `spec-89-ticket-93`, avant sa fusion | OK, par Claude. Étapes 1 à 3 sur Fedora 45, GNOME et KDE ; étape 4 en annulant dans GNOME et en acceptant dans KDE ; étape 5 sous GNOME. Sur Fedora 44, GNOME seulement, sans document ouvert |
+| P | 28/12/2026 | branche `spec-89-ticket-105`, avant sa fusion | OK sur Fedora 44 KDE, par Claude : étapes 1 et 3 avec `44-kde-secure-boot`, étape 2 avec `44-kde-off`. Défaut : après `Ctrl+C` pendant l'attente, puis annulation, `RebootToFirmwareSetup` restait à `b true` |
+| P | 28/12/2026 | branche `spec-89-review-fixes`, avant sa fusion | Cette correction OK avec `45-kde-secure-boot`, par Claude : `RebootToFirmwareSetup` repasse à `b false`, et KDE redémarre après deux minutes sans ouvrir le firmware. Konsole fermée pendant l'attente : le firmware s'ouvre |
+| Q | 28/12/2026 | branche `spec-89-ticket-100`, avant sa fusion | OK, par Claude. Étapes 1 et 2 sur Fedora 44 et 45 ; étape 3 jusqu'à la préparation sur les deux, jusqu'à l'application sur Fedora 45 ; étape 4 sur Fedora 44. Défaut : la première recherche croyait le système à jour, à cause des listes de root |
+| R | 28/12/2026 | branche `spec-89-ticket-105`, avant sa fusion | OK, par Claude, sur les quatre machines, `dnf5` 5.4.10.0-1 : 31 modifications avec GNOME, 26 avec KDE. Noyaux 6.19.10-300 vers 7.3.11-200 (Fedora 44), 7.2.11-300 vers 7.3.11-300 (Fedora 45), puis CachyOS 7.4.0-5. Faite avec T sur `45-gnome-off`, avec S sur `45-kde-off`. Étape 4 sur `44-gnome-off` et `45-kde-off`. Défaut : le texte ne nommait pas le paquet en cause ; corrigé et revu, puis simplifié et essayé en conteneur |
+| S | 28/12/2026 | branche `spec-89-ticket-105`, avant sa fusion | OK, par Claude |
+| T | 28/12/2026 | branche `spec-89-ticket-105`, avant sa fusion | OK, par Claude : pilote 620.73.04 vers 620.85.02. Arrêt en huit secondes au plus, 279 Mo dans `/tmp` avant, 8 Ko après. `akmods.service` : 477 ms au premier démarrage |
+| U | 28/12/2026 | branche `spec-89-ticket-105`, avant sa fusion | OK, par Claude : noyau 7.3.11-200 retenu, puis construit et installé à la mise à jour suivante. 33 modifications appliquées avec le noyau retenu |
+
+## Démarrages figés
+
+Jusqu'au 28/12/2026, les machines se figeaient parfois au démarrage ([ticket nº 109](https://github.com/Chevek/pixodrome/issues/109)). Pixodrome n'y est pour rien : c'étaient des Fedora neuves. Cause établie sur une machine figée :
+
+1. `systemd` interroge le terminal du démarrage, par exemple sur sa taille, et le terminal répond.
+2. Plymouth, prévenu que des caractères arrivent, les lit sans délai limite. Si `systemd` les a déjà lus, il attend sans fin.
+3. Plymouth détourne `/dev/console` et ne la vide plus : `systemd` se bloque en y écrivant, et tout s'arrête.
+
+Preuve : `plymouthd` est arrêté dans `n_tty_read` sur `/dev/ttyS0`, le processus 1 dans `n_tty_write`, et un seul caractère envoyé à ce terminal réveille la machine. Défaut connu de Plymouth ; sa correction n'était pas acceptée le 28/12/2026 ([MR 523](https://gitlab.freedesktop.org/plymouth/plymouth/-/merge_requests/523)).
+
+L'installateur recopiait son `console=ttyS0` dans le système installé, sans `rhgb quiet`, et QEMU répond sur ce port comme un vrai terminal. `machine.sh update`, appelé par `install`, donne maintenant à ces machines le démarrage d'une Fedora installée normalement.
+
+Démarrages comptés le 28/12/2026, `machine.sh start --hidden`, 3 Go par machine, Fedora 44 et 45, noyaux 7.3.11-200 et 7.3.11-300 :
+
+| Démarrage | Nombre | Figés |
+|---|---|---|
+| Ancien : `console=ttyS0`, sans `rhgb quiet` | 67 | 5 |
+| Ancien, avec `-serial null` : QEMU ne répond plus | 40 | 0 |
+| Sans `console=ttyS0`, ni `rhgb quiet` | 84 | 0 |
+| Corrigé : `rhgb quiet`, sans `console=ttyS0` | 278 | 0 |
+
+- Avec une console de secours sur `hvc0`, sans `console=ttyS0` ni `rhgb quiet`, trois blocages de plus sur Fedora 44. Pour celui qui a été examiné, Plymouth attendait sur `/dev/tty1`. Cette console peut en être la cause.
+- Sur un vrai PC, avec `rhgb quiet` et sans port série, Plymouth ne lit pas ce terminal (lu dans les sources, 24.004.60 et 26.134.222) : le risque semble très faible, mais il n'est pas exclu.
+- L'arrêt **avant** le noyau, noté à l'essai O, est un autre problème. Il n'est ni expliqué, ni revenu.

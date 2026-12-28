@@ -1,216 +1,423 @@
-# Les événements de l'application en JSON
+# Les événements de l'assistant root en JSON
 
-L'assistant root, `/usr/libexec/pixodrome/pixodrome-helper`, écrit un objet JSON par ligne sur sa sortie standard, au fil de l'application. La source est `crates/application/src/event.rs`, et `crates/application/tests/events.rs` fixe le format.
+Ce que l'assistant root reçoit et écrit quand il applique des modifications ou prépare la mise à jour préalable, et ce qu'une interface fait ensuite : bilan, écran MOK, redémarrage, reprise, journal. À lire pour écrire l'écran d'application d'une interface, ou un programme qui lit l'assistant.
 
-Une interface en Rust n'a pas à les lire elle-même : `pixodrome_application::session::apply` lance l'assistant, donne chaque événement, exécute les commandes de session, puis dit comment l'application s'est terminée.
+- **Une interface écrite en Rust ne lit pas ces lignes elle-même** : `session::apply` et `update::session::update`, dans `crates/application`, lancent l'assistant, donnent chaque événement et disent comment il s'est terminé. Les types Rust portent les noms de ce document.
+- Dans quel ordre montrer tout cela, et quelles questions poser : [parcours commun aux interfaces](../documentations/interface-parcours.md).
+- Le plan, ses codes et ses avertissements : [plan-json.md](plan-json.md). Comment la mise à jour et le redémarrage marchent à l'intérieur, et leurs pannes : [mises-a-jour.md](../documentations/mises-a-jour.md). Où est quoi dans le code : [carte du code](architecture.md). Pourquoi l'assistant ne reçoit que des identifiants : [ADR 0002](adr/0002-assistant-root-par-identifiants.md).
 
-## Appel
+La source est `crates/application/src/event.rs`. `crates/application/tests/events.rs` et `crates/application/tests/update.rs` fixent le format.
 
-`pkexec /usr/libexec/pixodrome/pixodrome-helper ID…` : les identifiants à appliquer, dans l'ordre du plan, modifications puis restes (`Plan::ids_to_run`). Rien d'autre : l'utilisateur vient de `pkexec`, son bureau du gestionnaire de connexion, et les commandes du catalogue installé.
+| Sujet | Section |
+|---|---|
+| Lancer l'assistant, l'arrêter, ses codes de sortie | [Lancer l'assistant](#lancer-lassistant) |
+| Suivre une application | [Déroulement](#déroulement-dune-application), [événements](#événements-dune-application), [commandes de session](#commandes-de-session) |
+| Comprendre un refus, un résultat, un échec | [Refus](#refus), [résultats](#résultats-dune-étape), [raisons d'un échec](#raisons-dun-échec) |
+| Mise à jour préalable | [Avant de la lancer](#avant-la-mise-à-jour-préalable), [déroulement](#mise-à-jour-préalable), [question](#la-question-et-la-réponse), [module NVIDIA](#module-nvidia), [paquets en attente](#paquets-en-attente) |
+| Écran MOK et son code | [Le code MOK](#le-code-mok) |
+| Redémarrer | [Après le bilan](#après-le-bilan), [demander le redémarrage](#demander-le-redémarrage), [redémarrage refusé](#redémarrage-refusé) |
+| Rappel et reprise après le redémarrage | [Choix retenus](#choix-retenus) |
+| Journaux | [Journal](#journal) |
 
-L'assistant refait les détections et refuse toute la liste si elle ne convient pas à la machine (ADR 0002). Il accepte tout plan calculé sur la même machine : un refus vient d'une interface boguée, ou d'une machine qui a changé depuis l'analyse. Montrer la raison et proposer une nouvelle analyse.
+## Lancer l'assistant
 
-L'entrée standard ne sert qu'à demander l'arrêt : la fermer suffit, et la fin de l'interface, même tuée, a donc le même effet. La garder ouverte jusqu'au bilan ; lancé avec `< /dev/null`, l'assistant n'applique rien. La modification en cours se termine, les suivantes ne démarrent pas. En Rust, `Pkexec::stop` s'en charge.
+| Commande | Effet |
+|---|---|
+| `pkexec /usr/libexec/pixodrome/pixodrome-helper ID…` | une **application** : ces identifiants, modifications puis restes, dans l'ordre du plan (`Plan::ids_to_run`) |
+| `pkexec /usr/libexec/pixodrome/pixodrome-helper --update-system` | la **mise à jour préalable**, sans autre argument |
 
-`pkexec /usr/libexec/pixodrome/pixodrome-helper --update-system`, sans rien d'autre, lance la mise à jour préalable au lieu d'une application : voir plus bas.
+L'assistant ne reçoit rien d'autre : l'utilisateur vient de `pkexec`, son bureau du gestionnaire de connexion, et les commandes du catalogue installé. Il refait les détections, et refuse toute la liste si elle ne convient pas à la machine. Il accepte tout plan calculé sur la même machine : un refus vient d'une interface boguée, ou d'une machine qui a changé depuis l'analyse. Montrer la raison et proposer une nouvelle analyse.
 
-L'assistant quitte la session du terminal : ni Ctrl+C ni la fermeture du terminal ne l'atteignent, ni ses commandes. L'interface doit donc transmettre Ctrl+C elle-même.
+**Sortie standard** : un objet JSON par ligne, au fil de l'eau.
 
-Codes de sortie de `pkexec` sans aucun événement : 126, l'utilisateur a fermé la demande de mot de passe ; 127, il n'est pas autorisé, ou l'assistant n'a pas pu démarrer. Dans les deux cas, rien n'a été exécuté.
+**Entrée standard** :
+
+| Pendant | Ce que l'interface écrit | Effet |
+|---|---|---|
+| une application | n'importe quoi, ou la fin de l'entrée | demande l'arrêt : la modification en cours se termine, les suivantes ne démarrent pas |
+| la mise à jour préalable | la ligne `accept`, après `update-ready` seulement | donne l'accord. Tout le reste annule : voir [la question](#la-question-et-la-réponse) |
+
+- Garder l'entrée ouverte jusqu'au bilan. Lancé avec `< /dev/null`, l'assistant n'applique rien. La fin de l'interface, même tuée, demande donc l'arrêt. En Rust, `Pkexec::stop` s'en charge.
+- L'assistant quitte la session du terminal : ni Ctrl+C ni la fermeture du terminal ne l'atteignent, ni ses commandes. L'interface transmet Ctrl+C elle-même.
+
+**Comment il se termine**. Le code de sortie ne dit rien du résultat : l'assistant rend 0 dès qu'il a pu démarrer, même après un refus ou un échec. Seul le dernier événement compte.
+
+| Ce qui est reçu | `Ending` en Rust | Sens |
+|---|---|---|
+| `report` | `Finished` | le bilan |
+| `refused` | `Refused` | rien n'a été exécuté |
+| rien, code 126, ou tué par un signal | `Dismissed` | l'utilisateur a fermé la demande de mot de passe, ou fait Ctrl+C. Rien n'a été exécuté |
+| rien, code 127 | `NotAuthorised` | mot de passe refusé, ou l'assistant n'a pas pu démarrer. Rien n'a été exécuté |
+| rien, `pkexec` introuvable | `NotLaunched` | rien n'a été exécuté |
+| des événements, sans `report` ni `refused` | `Interrupted` | **interrompue** : son résultat est inconnu, et une nouvelle analyse est nécessaire |
+
+Pour la mise à jour préalable, `UpdateEnding` est `Finished`, avec `update-report`, ou `WithoutReport`, avec l'un des autres cas.
 
 ## Format
 
-`format`, dans le premier événement, vaut 1. Il augmente quand un programme existant ne comprendrait plus les événements ; un événement, un code ou un champ ajouté ne l'augmente pas. Ignorer un événement inconnu, et prévoir un affichage pour un code inconnu.
+`format`, dans le premier événement, vaut 1. Il augmente quand un programme existant ne comprendrait plus les événements ; un événement, un code ou un champ ajouté ne l'augmente pas. **Ignorer un événement inconnu, et prévoir un affichage pour un code inconnu.**
 
-| `event` | Champs | Sens |
+- Le nom de l'événement est dans `event`. Un code qui peut avoir des paramètres est dans `code`, avec eux à côté.
+- Les champs marqués « absent si » manquent tout à fait, au lieu de valoir `null`.
+- `line`, `messages` et `detail` sont des textes bruts, non traduits : retirer les caractères de contrôle avant de les afficher.
+
+## Déroulement d'une application
+
+1. `started`, ou `refused`, et rien ne suit.
+2. `sleep-not-blocked`, si la veille n'a pas pu être bloquée.
+3. Pour chaque étape : `step-started`, puis `mok-code` la première fois qu'il en faut un, puis des `output` et des `transaction`, puis `step-finished`, puis parfois `restart-not-remembered`.
+4. `waiting-for-build`, si un pilote se compile encore.
+5. Avec `session::apply` : pour chaque commande de session, `session-step-started`, des `output`, puis un second `step-finished`.
+6. `report`, toujours en dernier.
+
+`stop-requested` et `log-incomplete` peuvent venir à tout moment entre `started` et `report`. Une étape sautée ou non commencée n'a ni `step-started` ni `step-finished` : seul le bilan la cite. Des commandes qui échouent parce que la base des clés de RPM est occupée sont relancées, trois fois au plus : leurs `output` et leurs `transaction` peuvent donc se répéter.
+
+## Événements d'une application
+
+| `event` | Champs | Sens et conduite |
 |---|---|---|
-| `refused` | `format`, `reasons` | toute la liste est refusée, aucune commande n'a été lancée. Rien ne suit |
-| `started` | `format`, `steps` (identifiants) | la liste est acceptée |
-| `sleep-not-blocked` | `detail` : message du système, non traduit | la veille et l'extinction n'ont pas pu être bloquées. L'application continue : demander à l'utilisateur d'y veiller jusqu'au bilan |
-| `step-started` | `id`, `position` (à partir de 1), `total` | le tour de cette modification, ou de ce reste, commence : ses commandes, ou d'abord sa vérification si seul root peut la faire |
-| `output` | `id`, `line` | une ligne de leur sortie, erreurs comprises. Texte brut : retirer les caractères de contrôle avant de l'afficher |
-| `transaction` | `id`, `removed`, `installed`, `updated`, `unexpected` ; `to_confirm`, seulement pour la mise à jour préalable | DNF a calculé ce qu'il ferait et n'a encore rien fait. À montrer dans cet ordre, chaque liste avec un mot et un symbole. Rien n'est envoyé s'il n'y a rien à faire |
-| `step-finished` | `id`, `outcome` | elles sont finies ou sautées, et la vérification est faite |
-| `session-step-started` | `id` | **donné par `session::apply`, jamais par l'assistant** : il a fini, et les commandes de session de cette modification commencent, sans root. Suivent leurs `output`, puis un second `step-finished`, avec son vrai résultat |
-| `stop-requested` | aucun | l'arrêt est demandé. La modification commencée et pas encore finie se termine, et aucune autre ne démarre. Au plus une fois, entre `started` et `report` |
-| `waiting-for-build` | | tout est fini, mais un pilote se compile encore en arrière-plan : le bilan attend sa fin, 20 minutes au plus. Dire de ne pas redémarrer |
-| `mok-code` | `code` | **secret** : le code à taper à l'écran MOK, 6 lettres minuscules. Une seule fois par application, avant la première demande, et seulement s'il y en a une. À montrer aussitôt sans rien bloquer, puis de nouveau avec le bilan, qui ne le contient pas. Jamais à écrire dans un fichier |
+| `refused` | `format`, `reasons` | toute la liste est refusée, aucune commande n'a été lancée. Voir [Refus](#refus) |
+| `started` | `format`, `steps` : identifiants | la liste est acceptée |
+| `sleep-not-blocked` | `detail` : message du système | la veille et l'extinction n'ont pas pu être bloquées. L'application continue : demander à l'utilisateur d'y veiller jusqu'au bilan |
+| `step-started` | `id`, `position` à partir de 1, `total` | le tour de cette modification, ou de ce reste, commence : ses commandes, ou d'abord sa vérification si seul root peut la faire |
+| `mok-code` | `code` | **secret** : le code à taper à l'écran MOK. Une seule fois par application, avant la première demande. À montrer aussitôt sans rien bloquer, puis de nouveau avec le bilan, qui ne le contient pas. Jamais à écrire dans un fichier. Voir [Le code MOK](#le-code-mok) |
+| `output` | `id`, `line` | une ligne de la sortie des commandes, erreurs comprises |
+| `transaction` | `id`, `removed`, `installed`, `updated`, `unexpected` ; `to_confirm`, absent s'il est vide | DNF a calculé ce qu'il ferait et n'a encore rien fait. Voir [ci-dessous](#ce-que-dnf-va-changer) |
+| `step-finished` | `id`, `outcome` | l'étape est finie, et sa vérification faite. Voir [Résultats](#résultats-dune-étape) |
 | `restart-not-remembered` | aucun | le redémarrage attendu n'a pas pu être noté : s'il est refusé, rien ne le rappellera. L'application continue. Au plus une fois |
-| `log-incomplete` | aucun | un journal ne peut plus être écrit, par exemple parce que le disque est plein : la suite y manquera. L'application continue. `session::apply` le donne aussi quand il s'agit de la copie |
-| `report` | `steps` : `id` et `outcome` de chacune, dans l'ordre ; `driver_build`, absent si tout va bien : `unfinished`, la compilation n'a pas fini à temps ; `failed`, elle a échoué, ou une plus ancienne. Dans les deux cas, ne pas proposer de redémarrer ; `mok_screen`, absent sans `mok-code` : voir « Le code MOK » | le bilan, toujours en dernier |
+| `stop-requested` | aucun | l'arrêt est demandé. L'étape commencée se termine, et aucune autre ne démarre. Au plus une fois |
+| `log-incomplete` | aucun | un journal ne peut plus être écrit, le disque est peut-être plein : la suite y manquera. L'application continue. `session::apply` le donne aussi pour la copie de l'utilisateur |
+| `waiting-for-build` | aucun | tout est fini, mais un pilote se compile encore en arrière-plan : le bilan attend sa fin, 20 minutes au plus. Dire de ne pas redémarrer |
+| `session-step-started` | `id` | **donné par `session::apply`, jamais par l'assistant** : voir [Commandes de session](#commandes-de-session) |
+| `report` | `steps`, `driver_build`, `mok_screen` | le bilan |
 
-Dans `transaction`, chaque paquet a `name`, `arch` et `version`, avec en plus :
+Champs de `report` :
 
-- `removed` : `cause`, qui vaut `removed`, `replaced` (un paquet d'un autre nom prend sa place) ou `old-kernel` (ancien noyau que DNF retire d'habitude, ou module compilé pour lui) ;
-- `updated` : `change`, qui vaut `upgrade`, `downgrade` ou `reinstall`, et `from`, l'ancienne version, parfois `null`.
+| Champ | Sens |
+|---|---|
+| `steps` | `id` et `outcome` de chaque étape, dans l'ordre de la liste |
+| `driver_build` | absent si tout va bien. `unfinished` : la compilation d'un pilote n'a pas fini à temps, ou rien ne permet de le savoir. `failed` : elle a échoué, ou une plus ancienne. Dans les deux cas, **ne pas proposer de redémarrer** |
+| `mok_screen` | absent s'il n'y a pas eu de `mok-code`. Voir [Le code MOK](#le-code-mok) |
 
-`unexpected` donne les noms des paquets dont le retrait n'est pas déclaré : si la liste n'est pas vide, la transaction est bloquée et rien de ce qu'elle montre n'est fait. Sinon, DNF continue, mais peut encore échouer. Une transaction peut venir d'un programme laissé en arrière-plan par une étape précédente, comme `akmods` : `id` est l'étape en cours.
+### Ce que DNF va changer
 
-## Mise à jour préalable
+Dans `transaction`, à montrer dans l'ordre retraits, installations, mises à jour, chaque liste avec un mot et un symbole. Rien n'est envoyé si DNF n'a rien à faire.
 
-`--update-system` prépare les mises à jour DNF, attend l'accord de l'utilisateur, puis les arme : le prochain démarrage les installe. L'assistant ne redémarre pas. En Rust, `pixodrome_application::update::session::update` s'en charge, et pose la question par `Interface::agrees`.
+| Liste | Champs de chaque élément |
+|---|---|
+| `removed` | `name`, `arch`, `version`, `cause` : `removed`, retiré ; `replaced`, un paquet d'un autre nom prend sa place ; `old-kernel`, ancien noyau que DNF retire d'habitude, ou module compilé pour lui |
+| `installed` | `name`, `arch`, `version` |
+| `updated` | `name`, `arch`, `version`, `from` : l'ancienne version, parfois `null`, `change` : `upgrade`, `downgrade` ou `reinstall` |
+| `unexpected` | des noms de paquets, dont le retrait n'est pas déclaré. Si la liste n'est pas vide, **la transaction est bloquée** : rien de ce qu'elle montre n'est fait |
+| `to_confirm` | des noms de paquets. Seulement pour la mise à jour préalable : voir [la question](#la-question-et-la-réponse) |
 
-Les Flatpak sont mis à jour d'abord, sans attendre le redémarrage. Ceux de l'utilisateur le sont dans sa session, avant le mot de passe et jamais par l'assistant ; ceux du système le sont par l'assistant. Sans Flatpak, aucun événement. Un échec est seulement signalé, et la suite continue. **Un refus ou une annulation ne les défait pas** : après une phase `user-flatpaks` ou `system-flatpaks`, ne pas dire que rien n'a changé. Des Flatpak en attente n'exigent jamais à eux seuls une mise à jour.
+Sinon, DNF continue, mais peut encore échouer. Une transaction peut venir d'un programme laissé en arrière-plan par une étape précédente, comme `akmods` : `id` est l'étape en cours.
 
-| `event` | Champs | Sens |
+## Refus
+
+Les codes de `reasons`, dans `refused`. L'assistant s'arrête à la première cause, dans cet ordre. Seule la liste peut donner plusieurs raisons.
+
+| Code | Pour | Sens |
 |---|---|---|
-| `refused` | comme plus haut | `no-session-user`, `already-running`, `lock-unavailable`, `unsupported-machine`, `unsupported-desktop`, `other-update-scheduled`, `transactions-not-controlled` ou `log-not-writable`. Rien ne suit |
-| `update-started` | `format` | acceptée |
-| `update-phase` | `phase` | ce qui commence : `user-flatpaks`, **donnée par `update::session::update`, jamais par l'assistant**, avant `update-started` ou `refused` ; `system-flatpaks` ; `preparing-module` et `building-module`, seulement avec le pilote NVIDIA de Terra : voir plus bas ; `preparing`, DNF télécharge et vérifie, sans rien installer ; `arming`, après l'accord ; `cleaning`, ce qui était préparé est supprimé. Ignorer une phase inconnue |
-| `output`, `transaction` | `id` vaut `system-update` | comme pour une application, sauf les retraits : voir plus bas |
-| `flatpaks-not-updated` | `installation` (`user` ou `system`), `names` | Flatpak n'a pas pu mettre à jour ceux-ci, ou leur dépôt n'a pas répondu. Liste vide : il n'a pas dit lesquels. Au plus une fois par installation. À rappeler avant la question ou avec le bilan |
-| `module-build` | `kernel`, `position` (à partir de 1), `total` | le module du pilote NVIDIA va être compilé pour ce noyau |
-| `module-not-built` | `kernel`, `messages` | cette compilation a échoué. La mise à jour continue : `preparing-module` revient, sans ce que cet échec met en attente. Les `messages` donnent les erreurs et le chemin du journal complet |
-| `held-back` | `causes`, `packages` | ce que cette mise à jour laisse de côté parce que le pilote NVIDIA ne se compile pas, juste avant `preparing`. Rien n'est envoyé s'il n'y a rien. À montrer : voir plus bas |
-| `update-ready` | aucun | tout est prêt, rien n'est armé. L'assistant attend la réponse |
-| `update-changed` | aucun | l'utilisateur a accepté, mais ce qui est préparé n'est plus ce qui lui a été montré. Rien n'est armé : la préparation est supprimée puis refaite, avec un nouveau `transaction`, et `update-ready` revient si tout va bien. Poser de nouveau la question |
-| `update-report` | `outcome` ; `left_behind` et `module_left_behind`, présents seulement s'ils valent `true` | toujours en dernier |
+| `no-session-user` | les deux | lancé par root, ou sans `pkexec` |
+| `already-running` | les deux | une application ou une mise à jour préalable est en cours sur cette machine, peut-être dans un autre terminal |
+| `lock-unavailable` | les deux | impossible de savoir s'il y en a une |
+| `invalid-catalogue` | application | le catalogue installé est illisible ou invalide |
+| `empty-list` | application | aucun identifiant |
+| `unsupported-machine` | les deux | ni Fedora 44 ni 45, Fedora Atomic, ou système impossible à identifier |
+| `unsupported-desktop` | les deux | aucune session GNOME ou KDE ouverte pour l'utilisateur par le gestionnaire de connexion |
+| la liste | application | voir le tableau suivant |
+| `other-update-scheduled` | les deux | un autre outil a déjà programmé une mise à jour pour le prochain démarrage, que DNF annulerait. Dire de redémarrer d'abord. Une application n'est alors acceptée que pour réparer le pilote NVIDIA |
+| `transactions-not-controlled` | les deux | le contrôle des transactions ne bloque pas un retrait imprévu : greffon `libdnf5-plugin-actions` absent, désactivé ou sans réponse ([ADR 0007](adr/0007-transactions-controlees-sans-confirmation.md)) |
+| `log-not-writable` | les deux | le journal ne peut pas être créé |
 
-`sleep-not-blocked`, `stop-requested` et `log-incomplete` gardent leur sens. La veille et l'extinction ne sont pas bloquées pendant l'attente de la réponse.
+Ce qui ne va pas dans la liste. `unknown` et `duplicate` cachent les autres.
 
-**Retraits.** `to_confirm` donne les noms des paquets retirés, ou remplacés par un paquet d'un autre nom ; absent s'il n'y en a pas. Les montrer avant la question, avec le mot et le symbole de leur `cause`, et dire que l'accord vaut aussi pour eux. Les anciens noyaux n'y sont pas : un résumé suffit. Le noyau en cours d'utilisation est dans `unexpected`, et bloque la préparation. En Rust, `Interface::agrees` reçoit ces paquets. L'interface n'envoie aucun nom : l'assistant garde lui-même ce qu'il a montré, et le compare à ce que DNF a préparé avant d'armer.
+| Code | Champs | Sens |
+|---|---|---|
+| `unknown` | `id` | le catalogue n'a pas cette modification, ni de reste avec ses propres commandes sous ce nom |
+| `duplicate` | `id` | présent deux fois |
+| `other-desktop` | `id`, `desktops` | faite pour un autre bureau |
+| `not-detected`, `none-detected`, `ruled-out`, `undetermined` | `id`, `detections` | ne convient pas à la machine, avec le [sens du plan](plan-json.md#pourquoi-une-modification-est-écartée). `ruled-out` et `undetermined` valent aussi pour les conditions d'un reste |
+| `awaiting-setup-mode` | `id` | ses commandes exigent le Setup Mode |
+| `incompatible` | `ids`, deux | ces deux-là ne vont pas ensemble |
+| `missing-prerequisite` | `id`, `candidates` | il lui faut une de ces modifications, ni appliquée ni dans la liste |
+| `wrong-order` | `id`, `after` | doit venir après une de celles-ci |
+| `leftover-absent` | `id` | ce reste n'est pas sur la machine |
+| `leftover-undetermined` | `id`, `reason` | sa vérification n'a pas répondu. `reason` a les codes de [`state.reason`](plan-json.md#état-dune-modification) |
+| `driver-module-missing` | `ids` | le noyau en cours n'a pas le module du pilote NVIDIA installé, et ceci ne sert pas à le réparer. Voir [Module NVIDIA manquant](plan-json.md#module-nvidia-manquant) |
 
-**La réponse** est une ligne sur l'entrée de l'assistant, `accept`, et seulement après `update-ready`, une fois pour chacun. Toute autre ligne, `accept` envoyé trop tôt ou la fin de l'entrée annulent. Une commande DNF commencée se termine d'abord. Une fois l'accord donné, l'entrée ne compte plus, sauf après `update-changed` : si elle est fermée, tout est annulé. Tant que rien n'est armé, même un assistant tué ne laisse rien s'installer.
+## Résultats d'une étape
 
-| `outcome` | Sens |
+Les codes de `outcome`, dans `step-finished` et dans `report`.
+
+| Code | Sens et conduite |
 |---|---|
-| `armed` | le lien `/system-update` a été relu : le prochain démarrage installe les mises à jour. L'interface demande alors le redémarrage |
-| `nothing-to-do` | DNF n'a rien à préparer, même s'il annonçait quelque chose |
-| `cancelled` | pas d'accord, ou arrêt demandé |
-| `failed` (`reason`, `messages`) | les codes de `failed` plus bas, sauf `still-to-do`, et `not-armed` : le prochain démarrage n'installerait pas cette mise à jour, par exemple parce que Discover a armé la sienne entre-temps, qui reste en place |
+| `applied` | commandes réussies, et vérification qui le confirme s'il y en a une. **Ne dit pas si l'effet est immédiat** : c'est `takes_effect`, dans le plan |
+| `already-done` | seul root pouvait le savoir : déjà faite, ses commandes n'ont pas été lancées |
+| `awaiting-restart` | commandes réussies et demande enregistrée, mais rien n'est appliqué avant le redémarrage, où l'utilisateur confirme à l'écran MOK. Ni un échec, ni « appliquée » |
+| `extensions-off` | appliquée, mais sans effet : l'utilisateur a désactivé toutes les extensions GNOME, et Pixodrome ne change pas ce choix. Une réussite, à expliquer : elle sera active à la session qui suit leur réactivation. Seul `session::apply` le donne |
+| `unconfirmed` (`reason`) | commandes réussies, mais la vérification n'a pas répondu. `reason` a les codes de [`state.reason`](plan-json.md#état-dune-modification) ; `tool` n'y est pas filtré |
+| `session-pending` | commandes root réussies ; restent celles de la session, puis la vérification. Dans le bilan final, elles n'ont pas été lancées |
+| `failed` (`reason`, `messages`) | échec. `messages` : les dix dernières lignes non vides de sa sortie, la plus ancienne d'abord ; vide si elle n'a rien écrit |
+| `skipped` (`failed`) | pas lancée, car ce qu'elle requiert a échoué. `failed` nomme les échecs de départ, même s'ils ont d'abord fait sauter une autre modification |
+| `not-started` | l'application s'est arrêtée avant, sur demande ou après l'échec d'une indispensable |
 
-**Une mise à jour déjà programmée** par un autre outil passe d'abord : une seule peut l'être à la fois. À regarder avant toute recherche, sans root, avec `update::scheduled::scheduled` : `PackageKit` (Discover), `FedoraUpgrade` (changement de version de Fedora par DNF), `Other`, ou `None`. Dans les trois premiers cas, ne rien préparer ni appliquer, même si le système est à jour : une transaction ordinaire annulerait celle de Discover. Proposer de redémarrer ; sans accord, ne rien faire. Au retour, chercher de nouveau ce qui reste. `None` vaut aussi pour les mises à jour de GNOME Software, que la nôtre remplace. Regarder alors `update::last::waits_for_restart` : si des mises à jour déjà acceptées n'attendent que leur redémarrage, proposer seulement celui-ci. `update::scheduled::downloaded_version` nomme une version de Fedora téléchargée mais pas programmée : dire, avant l'accord, que la préparation la remplace. La réparation du pilote NVIDIA reste possible, mais annule ce qui est programmé : le dire avant l'accord. Regarder de nouveau après chaque question. Exemple : `crates/cli/src/scheduled.rs`.
+Un échec n'arrête que ce qui en dépend, et celui d'une modification indispensable arrête tout. Quand une modification requise parmi plusieurs suffit, celle qui vient d'échouer ne compte pas, même si une ancienne version reste installée (décision du mainteneur, 25/12/2026).
 
-**Module NVIDIA.** Avec le pilote de Terra et sa carte, `preparing-module` cherche si la mise à jour change un noyau ou le pilote, et installe aussitôt les en-têtes nécessaires, d'où un `transaction`. Si oui, `building-module` puis un `module-build` par noyau : montrer l'avancement et dire de ne pas éteindre. Une compilation dure de 30 secondes à plusieurs minutes et ne donne qu'une ligne `output` toutes les 30 secondes. Un arrêt l'interrompt aussitôt, contrairement à une commande DNF. Après `update-changed`, seul ce qui manque est compilé. `module_left_behind` : des fichiers de cette compilation restent ; ils n'installent rien, et la mise à jour suivante les retire.
+### Raisons d'un échec
 
-**Paquets en attente.** Chaque cause de `held-back` a `held`, ce qui attend (`kernel`, un nouveau noyau, ou `driver`, le nouveau pilote), sa `version`, le noyau `kernel` de la compilation et `reason` : `not-built`, la compilation a échoué ; `no-headers`, aucun en-tête trouvé pour ce noyau, qui reste : retirés des dépôts, ou dépôt sans réponse. `log` donne le chemin du journal de la compilation, lisible par un administrateur ; absent si elle n'en a pas laissé, par exemple sans place sur le disque. `packages` nomme, avec leur version, tous les paquets qui ne viennent pas à cause de cela. La même liste reste dans `/var/lib/pixodrome/held-back`, lue sans root par `update::held::held_back`. Rien n'est verrouillé : chaque mise à jour préalable réessaie tout.
+Les codes de `reason`, dans `failed`, pour une étape comme pour la mise à jour préalable.
 
-**L'exigence** n'est pas contrôlée par l'assistant : c'est à l'interface de ne rien appliquer avant. `pixodrome_application::system_updates` dit, sans root, si DNF a quelque chose à installer : `None`, `Available`, `HeldBack`, ou `Unknown` avec sa cause, qui bloque aussi. `HeldBack` : il ne reste que les paquets en attente, dans ces versions précises ; les nommer avec leur cause, sans bloquer. `unreachable` nomme les dépôts tiers sans réponse, à montrer sans bloquer. `update::last::last_update` dit ce qu'est devenue la dernière mise à jour armée, après le redémarrage : `Installed` (`is_recent` : moins de 24 heures, ce qui suffit pour appliquer), `Failed` ou `NotRun` ; `None` si le système a été mis à jour autrement depuis un échec. `changed_since_start` nomme les paquets du système changés depuis le démarrage : proposer alors de redémarrer. Exemple complet : `crates/cli/src/requirement.rs`.
-
-Une fois la mise à jour armée, l'assistant écrit `/var/lib/pixodrome/update.json`, lisible par tous : `at` (date), `boot_id` et `last_transaction`, le dernier numéro de l'historique de DNF. S'il reste une mise à jour en échec, il la supprime (`cleaning`) avant `preparing`.
-
-Après `cancelled` et `failed`, ce qui était préparé est supprimé. `left_behind` dit que cela a échoué : conseiller `sudo dnf offline clean`.
-
-**Avant de lancer l'assistant**, l'interface se renseigne elle-même, sans root et sans télécharger de paquet, avec `pixodrome_application::update::conditions`. Rien de cela ne passe par les événements.
-
-| Fonction | À faire |
+| Code | Sens |
 |---|---|
-| `update_needs` | montrer `download`, en octets, avant l'accord. Si `shortages` n'est pas vide, dire où (`mount`), combien il faut (`needed`) et ce qui est libre (`free`), et ne pas lancer l'assistant. La compilation du module NVIDIA y est comptée, avec sa place dans `/tmp`. `None` : taille inconnue, le dire et continuer |
-| `is_metered` | demander l'accord de télécharger sur cette connexion. Un état inconnu rend `false` : pas de question |
-| `is_on_battery` | à `update-ready` : conseiller de brancher l'ordinateur, sans bloquer |
+| `command-failed` (`exit_code`) | une commande s'est terminée avec ce code. `null` si un signal l'a tuée |
+| `command-not-run` | commandes impossibles à lancer, ou code MOK impossible à tirer. `messages` est alors vide |
+| `still-to-do` | étape : commandes réussies, mais la vérification répond « à faire » ou « mise à jour disponible », ou le reste est toujours là. **Mise à jour préalable** : ce dont le module NVIDIA a besoin n'a pas pu être établi |
+| `unexpected-removal` (`packages`) | DNF aurait retiré ces paquets, que la modification ne déclare pas. Transaction bloquée, mais les précédentes de la même modification ont pu être faites |
+| `transactions-not-controlled` | le contrôle des transactions ne fonctionne plus, commandes non lancées |
+| `uncontrolled-transaction` | DNF a modifié des paquets pendant les commandes, sans passer par le contrôle. Un `dnf` lancé en même temps par l'utilisateur donne le même résultat ; celui d'un service (logithèque, `akmods`) est ignoré, sauf s'il retire un paquet ou le remplace par un autre d'un nom différent |
+| `not-armed` | mise à jour préalable seulement : le prochain démarrage n'installerait pas cette mise à jour. Aussi quand un autre outil, comme Discover, a programmé la sienne entre-temps, même avant la question : celle-ci reste en place |
 
 ## Commandes de session
 
-Certains réglages appartiennent à l'utilisateur, comme les extensions GNOME actives : l'assistant ne peut pas les changer. Il rend alors `session-pending`. Une fois terminé, `session::apply` exécute ces commandes (`user_commands`) sans root, dans l'ordre du bilan, puis la vérification, et remplace `session-pending` par le vrai résultat. Il ne donne `report` qu'ensuite : c'est toujours le dernier événement, et le seul bilan.
+Certains réglages appartiennent à l'utilisateur, comme les extensions GNOME actives : l'assistant ne peut pas les changer. Il rend alors `session-pending`. Une fois l'assistant terminé, `session::apply` exécute ces commandes (`user_commands`) sans root, dans l'ordre du bilan, puis la vérification, et remplace `session-pending` par le vrai résultat. Il ne donne `report` qu'ensuite : c'est toujours le dernier événement, et le seul bilan.
 
 - Seules les modifications en `session-pending` sont concernées : leurs commandes root ont réussi. Un arrêt demandé laisse un bilan, donc elles sont finies aussi.
 - Sans bilan (`Ending::Interrupted`), rien n'est exécuté dans la session. Rien n'est mémorisé non plus : la vérification répond encore « à faire », et relancer Pixodrome repasse les commandes root, sans effet, puis celles de session. Il en va de même si l'interface s'arrête entre les deux. Le mot de passe est redemandé.
-- `Stop::request` répond `false` pendant les commandes de session : l'assistant est fini. Dans le terminal, Ctrl+C interrompt alors la commande, et relancer termine. Une interface graphique n'a qu'à les laisser finir, elles sont brèves.
+- `Stop::request` répond `false` pendant ces commandes : l'assistant est fini. Dans le terminal, Ctrl+C interrompt alors la commande, et relancer termine. Une interface graphique n'a qu'à les laisser finir, elles sont brèves.
 - Un programme qui lit l'assistant sans `session::apply` doit les exécuter lui-même.
 
-## Résultats
+## Avant la mise à jour préalable
 
-Une modification sautée ou non commencée n'a ni `step-started` ni `step-finished` : seul le bilan la cite.
+L'assistant ne vérifie pas que le système est à jour : **c'est à l'interface de ne rien appliquer avant**. Elle se renseigne elle-même, sans root et sans télécharger de paquet. Rien de cela ne passe par les événements. Exemple complet : `crates/cli/src/requirement.rs`, `scheduled.rs` et `update.rs`.
 
-Un échec n'arrête que ce qui en dépend, et celui d'une modification indispensable arrête tout. `failed`, dans `skipped`, nomme l'échec de départ, même s'il a d'abord fait sauter une autre modification. Quand une modification requise parmi plusieurs suffit, celle qui vient d'échouer ne compte pas, même si une ancienne version reste installée (décision du mainteneur, 25/12/2026).
+Exception : avec [`driver-module-missing`](plan-json.md#module-nvidia-manquant), la réparation du pilote passe avant toute mise à jour.
 
-`messages`, dans `failed`, reprend les dix dernières lignes non vides de `output`, la plus ancienne d'abord : aussi brutes ; la liste est vide si les commandes n'ont rien écrit.
+**1. Une mise à jour est-elle déjà programmée ?** Une seule peut l'être à la fois. À regarder avant toute recherche, et de nouveau après chaque question.
 
-**Sans `report` ni `refused`, l'application a été interrompue** : son résultat est inconnu, et une nouvelle analyse est nécessaire.
+| Fonction | Réponse | Conduite |
+|---|---|---|
+| `update::scheduled::scheduled` | `PackageKit` (Discover), `FedoraUpgrade` (changement de version de Fedora par DNF) ou `Other` | ne rien préparer ni appliquer, même si le système est à jour : une transaction ordinaire annulerait celle de Discover. Proposer de redémarrer ; sans accord, ne rien faire. Au retour, chercher de nouveau |
+| | `None` | aussi pour les mises à jour de GNOME Software, que la nôtre remplace. Regarder alors les deux suivantes |
+| `update::last::waits_for_restart` | `true` | des mises à jour déjà acceptées n'attendent que leur redémarrage : proposer seulement celui-ci |
+| `update::scheduled::downloaded_version` | une version de Fedora | téléchargée, mais pas programmée : dire, avant l'accord, que la préparation la remplace |
 
-## Codes
+La réparation du pilote NVIDIA reste possible, mais annule ce qui est programmé : le dire avant l'accord.
 
-Chaque code est dans `code`, avec ses paramètres à côté.
+**2. Le système est-il à jour ?**
 
-| Où | Codes |
+| Fonction | Réponse | Conduite |
+|---|---|---|
+| `update::last::last_update` | ce qu'est devenue la dernière mise à jour armée, après le redémarrage : `date`, et `result` | `Installed` : `is_recent` vaut `true` pendant 24 heures. `Failed` : `messages` de DNF, vide si l'utilisateur ne peut pas les lire. `NotRun` : rien n'a été installé. `None` aussi si le système a été mis à jour autrement depuis un échec |
+| `system_updates` | `updates` | `None` : à jour. `Available` : la mise à jour vient d'abord, sauf si `is_recent` vaut `true` : avertir et continuer. `HeldBack` : il ne reste que les [paquets en attente](#paquets-en-attente), les nommer avec leur cause, sans bloquer. `Unknown`, avec sa cause : **bloque aussi**, avec la même exception. Jamais à prendre pour « à jour » |
+| | `unreachable` | dépôts tiers sans réponse, à montrer sans bloquer |
+| `changed_since_start` | paquets du système changés depuis le démarrage | proposer de redémarrer |
+
+**3. La mise à jour est-elle possible maintenant ?**
+
+| Fonction | Conduite |
 |---|---|
-| `outcome` | `applied` : commandes réussies, et vérification qui le confirme s'il y en a une ; `extensions-off` : appliquée, mais sans effet, car l'utilisateur a désactivé toutes les extensions GNOME ; Pixodrome ne change pas ce choix. Une réussite, à expliquer : elle sera active à la session qui suit leur réactivation ; seul `session::apply` le donne ; `already-done` : seul root pouvait le savoir, et ses commandes n'ont pas été lancées ; `awaiting-restart` : commandes réussies et demande enregistrée, mais rien n'est appliqué avant le redémarrage, où l'utilisateur confirme à l'écran MOK. Ni un échec, ni « appliquée » ; `unconfirmed` (`reason`) : commandes réussies, mais la vérification n'a pas répondu ; `session-pending` : commandes root réussies, restent celles de la session puis la vérification. Dans le bilan final, elles n'ont pas été lancées ; `failed` (`reason`, `messages`) ; `skipped` (`failed`, identifiants des échecs en cause) : pas lancée, car ce qu'elle requiert a échoué ; `not-started` : l'application s'est arrêtée avant, sur demande ou après l'échec d'une indispensable |
-| `reason` de `failed` | `command-failed` (`exit_code`, `null` si un signal les a tuées) ; `command-not-run` : impossibles à lancer ; `still-to-do` : commandes réussies, mais la vérification répond « à faire » ou « mise à jour disponible », ou le reste est toujours là ; `unexpected-removal` (`packages`) : DNF aurait retiré ces paquets, que la modification ne déclare pas. Transaction bloquée, mais les précédentes de la même modification ont pu être faites ; `transactions-not-controlled` : le contrôle des transactions ne fonctionne plus, commandes non lancées ; `uncontrolled-transaction` : DNF a modifié des paquets pendant les commandes, sans passer par le contrôle. Un `dnf` lancé en même temps par l'utilisateur donne le même résultat ; celui d'un service (logithèque, `akmods`) est ignoré, sauf s'il retire un paquet ou le remplace par un autre d'un nom différent ; `not-armed` : seulement pour la mise à jour préalable |
-| `reason` de `unconfirmed` | les codes de `state.reason` du plan : voir `plan-json.md`. `tool` n'y est pas filtré |
-| `reasons` de `refused` | `no-session-user` : lancé par root, ou sans `pkexec` ; `already-running` : une application ou une mise à jour préalable est en cours sur cette machine, peut-être dans un autre terminal ; `lock-unavailable` : impossible de le savoir ; `invalid-catalogue` : le catalogue installé est illisible ou invalide ; `unsupported-machine` : ni Fedora 44 ni 45, ou système impossible à identifier ; `unsupported-desktop` : aucune session GNOME ou KDE ouverte pour l'utilisateur par le gestionnaire de connexion ; `empty-list` ; `transactions-not-controlled` : le contrôle des transactions ne bloque pas un retrait imprévu (greffon `libdnf5-plugin-actions` absent, désactivé ou sans réponse) ; `other-update-scheduled` : un autre outil a déjà programmé une mise à jour pour le prochain démarrage, que DNF annulerait. Une application n'est acceptée alors que pour réparer le pilote NVIDIA ; `log-not-writable` : le journal ne peut pas être créé ; puis les raisons propres à la liste, ci-dessous |
-| `reasons` de `refused`, liste | `unknown` (`id`) : le catalogue n'a pas cette modification, ni de reste avec ses propres commandes sous ce nom ; `duplicate` (`id`) ; `other-desktop` (`id`, `desktops`), `not-detected`, `none-detected`, `ruled-out`, `undetermined` (`id`, `detections`) : ne convient pas à la machine, avec le sens de `plan-json.md` ; `ruled-out` et `undetermined` valent aussi pour les conditions d'un reste ; `awaiting-setup-mode` (`id`) : ses commandes exigent le Setup Mode ; `incompatible` (`ids`, deux) ; `missing-prerequisite` (`id`, `candidates`) : il lui faut une de ces modifications, ni appliquée ni dans la liste ; `wrong-order` (`id`, `after`) : doit venir après une de celles-ci ; `leftover-absent` (`id`) : ce reste n'est pas sur la machine ; `leftover-undetermined` (`id`, `reason`) : sa vérification n'a pas répondu ; `driver-module-missing` (`ids`) : le noyau en cours n'a pas le module du pilote NVIDIA installé, et celles-ci ne servent pas à le réparer (`plan-json.md`, « Module NVIDIA manquant »). `unknown` et `duplicate` cachent les autres raisons |
+| `update::conditions::update_needs` | montrer `download`, en octets, avant l'accord. Si `shortages` n'est pas vide, dire où (`mount`), combien il faut (`needed`) et ce qui est libre (`free`), et ne pas lancer l'assistant. La compilation du module NVIDIA y est comptée, avec sa place dans `/tmp`. `None` : taille inconnue, le dire et continuer |
+| `update::conditions::is_metered` | demander l'accord de télécharger sur cette connexion. Un état inconnu rend `false` : pas de question |
+| `update::conditions::is_on_battery` | à `update-ready` : conseiller de brancher l'ordinateur, sans bloquer |
+| `firmware_updates` | mises à jour du firmware que le bureau connaît : `device`, `installed`, `available`. Les annoncer seulement, Pixodrome ne les installe pas. Une liste vide ne prouve pas qu'il n'y en a aucune |
 
-## Journal
+## Mise à jour préalable
 
-L'assistant écrit un fichier par application dans `/var/log/pixodrome/`, au fil de l'eau : les événements, et les commandes root de chaque étape. Dossier `0700` et fichiers `0600`, à root. Une liste refusée n'en laisse pas. Si le fichier ne peut pas être créé, la liste est refusée avec `log-not-writable`.
+`--update-system` prépare les mises à jour DNF, attend l'accord de l'utilisateur, puis les arme : le prochain démarrage les installe. L'assistant ne redémarre pas. En Rust, `update::session::update` s'en charge, et pose la question par `Interface::agrees`.
 
-`session::LogCopy` garde ce que l'interface reçoit dans `$XDG_STATE_HOME/pixodrome/` (par défaut `~/.local/state/pixodrome/`), pour l'utilisateur seul. La créer avant `session::apply`, dire à l'utilisateur si c'est impossible, et donner son chemin (`path`) avec le bilan. Une application qui n'a pas commencé n'en laisse pas.
+Déroulement :
 
-- Nom : date et heure UTC, `2026-12-25_011211.042.log`. Les dix derniers sont gardés dans chaque dossier.
-- Texte : les secondes depuis le début, puis l'événement. `|` précède une ligne de sortie, `$` une commande. Un événement nouveau s'écrit de lui-même, avec ses champs en JSON.
-- La copie contient aussi les commandes de session et leur sortie, absentes du journal de root, que l'assistant a déjà terminé.
-- Un dossier qui est un lien symbolique, qui appartient à un autre utilisateur ou qu'un autre peut modifier est refusé.
-- Le retrait du RPM supprime `/var/log/pixodrome/`, une mise à jour non. Les copies restent : elles appartiennent aux utilisateurs.
+1. `update-phase` `user-flatpaks`, avant le mot de passe : les Flatpak de l'utilisateur, dans sa session.
+2. `update-started`, ou `refused`, et rien ne suit.
+3. `system-flatpaks` : ceux du système.
+4. `cleaning`, si une mise à jour en échec est encore là.
+5. `preparing-module`, puis `building-module`, avec le pilote NVIDIA de Terra : voir [Module NVIDIA](#module-nvidia). Puis `held-back`, si des paquets attendent.
+6. `preparing` : `transaction`, puis `update-ready`, et l'assistant attend la réponse.
+7. Avec l'accord : `arming`. Si ce qui est préparé a changé, `update-changed`, et retour à l'étape 5. Sans accord, ou après un échec : `cleaning`.
+8. `update-report`, toujours en dernier.
 
-**Secrets** : un texte secret a le type `Secret`, qui ne peut être ni sérialisé ni affiché. Un événement qui en contient un ne compile qu'avec `#[serde(skip_serializing)]`, et ne peut alors entrer dans aucun journal. Seul `Event::to_interface` l'écrit, pour l'interface. Le journal ne reconnaît pas un secret dans la sortie d'une commande : aucune ne doit l'afficher.
+| `event` | Champs | Sens et conduite |
+|---|---|---|
+| `refused` | `format`, `reasons` | voir [Refus](#refus) |
+| `update-started` | `format` | acceptée |
+| `update-phase` | `phase` | ce qui commence. Voir le tableau suivant |
+| `output`, `transaction` | `id` vaut `system-update` | comme pour une application |
+| `flatpaks-not-updated` | `installation` : `user` ou `system`, `names` | Flatpak n'a pas pu mettre à jour ceux-ci, ou leur dépôt n'a pas répondu. Liste vide : il n'a pas dit lesquels. Au plus une fois par installation. À rappeler avant la question ou avec le bilan |
+| `module-build` | `kernel`, `position` à partir de 1, `total` | le module du pilote NVIDIA va être compilé pour ce noyau |
+| `module-not-built` | `kernel`, `messages` | cette compilation a échoué. La mise à jour continue : `preparing-module` revient, sans ce que cet échec met en attente. `messages` donne les erreurs et le chemin du journal complet |
+| `held-back` | `causes`, `packages` | ce que cette mise à jour laisse de côté. Jamais vide. À montrer : voir [Paquets en attente](#paquets-en-attente) |
+| `update-ready` | aucun | tout est prêt, rien n'est armé. L'assistant attend la réponse, sans bloquer la veille |
+| `update-changed` | aucun | l'utilisateur a accepté, mais ce qui est préparé n'est plus ce qui lui a été montré. Rien n'est armé : tout est supprimé puis refait, avec un nouveau `transaction`, et `update-ready` revient si tout va bien. Poser de nouveau la question |
+| `update-report` | `outcome`, `left_behind`, `module_left_behind` | le bilan. Les deux derniers sont absents s'ils sont faux |
 
-## Choix retenus
+`sleep-not-blocked`, `stop-requested` et `log-incomplete` gardent leur sens.
 
-`SavedChoices` garde les choix de l'utilisateur avant un redémarrage, dans `resume.json`, à côté des copies du journal. La source est `crates/application/src/saved_choices.rs`.
-
-- `saved_choices::remaining` dit, d'après `NextSteps` et le bilan, ce qui reste à faire ou à confirmer. `None` : ne rien proposer. Avant une application, donner `Plan::ids_to_run`.
-- `SavedChoices::save` remplace les choix précédents. L'appeler avant de demander le redémarrage, seulement si l'utilisateur est d'accord. Un échec est à dire, sans rien empêcher.
-- `SavedChoices::read` rend `None` si le fichier manque, a plus de 30 jours, ou n'est pas exactement ce que `save` écrit. Refaire l'analyse : ce fichier ne prouve rien.
-- `SavedChoices::forget` : à l'abandon, ou quand la reprise n'a plus rien à faire. Les garder si l'utilisateur refuse le plan, ou si l'application échoue.
-
-| Champ | Contenu |
+| `phase` | Ce qui commence |
 |---|---|
-| `format` | 1. Un autre nombre, ou un champ inconnu, fait ignorer le fichier |
-| `saved_at` | secondes depuis 1970 |
-| `boot_id` | identifiant du démarrage : le rappel ne s'affiche que s'il a changé |
-| `awaited` | `restart`, `firmware` ou `offline-update` |
-| `remaining` | identifiants de ce qui restait à faire ou à confirmer. Vide s'il ne restait que les réglages du firmware |
-| `added`, `refused` | les choix, par identifiant |
+| `user-flatpaks` | les Flatpak de l'utilisateur. **Donnée par `update::session::update`, jamais par l'assistant** |
+| `system-flatpaks` | ceux du système |
+| `preparing-module` | recherche de ce dont le module NVIDIA a besoin |
+| `building-module` | sa compilation |
+| `preparing` | DNF télécharge et vérifie, sans rien installer. Souvent la plus longue |
+| `arming` | l'accord est donné |
+| `cleaning` | ce qui était préparé est supprimé |
 
-Ni commande ni code MOK. L'utilisateur, ou un programme à lui, peut modifier ce fichier : seuls des identifiants de forme simple sont acceptés, et l'assistant juge la liste comme d'habitude.
+**Flatpak** : ils sont mis à jour aussitôt, sans attendre le redémarrage. Sans Flatpak, aucun événement. Un échec est seulement signalé. **Un refus ou une annulation ne les défait pas** : après l'une de ces deux phases, ne pas dire que rien n'a changé. Des Flatpak en attente n'exigent jamais à eux seuls une mise à jour.
 
-Le rappel vient de `/etc/profile.d/pixodrome.sh`, qui lance `pixodrome-cli reminder` dans un terminal interactif si le fichier existe et appartient à l'utilisateur. bash et zsh le lisent, pas fish.
+| `outcome` | Sens et conduite |
+|---|---|
+| `armed` | le prochain démarrage installe les mises à jour : le lien `/system-update` a été relu. L'interface demande alors le redémarrage |
+| `nothing-to-do` | DNF n'a rien à préparer, même s'il annonçait quelque chose. L'application peut suivre |
+| `cancelled` | pas d'accord, ou arrêt demandé |
+| `failed` (`reason`, `messages`) | voir [Raisons d'un échec](#raisons-dun-échec) |
+
+- `left_behind` : ce qui était préparé n'a pas pu être supprimé, et le prochain démarrage peut encore l'installer. Conseiller `sudo dnf offline clean`.
+- `module_left_behind` : des fichiers de la compilation restent. Ils n'installent rien, et la mise à jour suivante les retire.
+- Une fois la mise à jour armée, l'assistant écrit `/var/lib/pixodrome/update.json`, lisible par tous : `at` (secondes depuis 1970), `boot_id` et `last_transaction`, le dernier numéro de l'historique de DNF. `last_update` s'en sert.
+
+### La question et la réponse
+
+**Retraits à confirmer.** `to_confirm`, dans `transaction`, donne les noms des paquets retirés, ou remplacés par un paquet d'un autre nom. Les montrer avant la question, avec le mot et le symbole de leur `cause`, et dire que l'accord vaut aussi pour eux. En Rust, `Interface::agrees` reçoit ces paquets. Les anciens noyaux n'y sont pas : un résumé suffit. Le noyau en cours d'utilisation est dans `unexpected`, et bloque la préparation.
+
+**La réponse** est la ligne `accept`, une fois pour chaque `update-ready`. Toute autre ligne, `accept` envoyé trop tôt ou la fin de l'entrée annulent. Une commande DNF commencée se termine d'abord. L'entrée ne lit que 1024 octets en tout.
+
+L'interface n'envoie aucun nom : l'assistant garde lui-même ce qu'il a montré, et le compare à ce que DNF a préparé avant d'armer. Une fois l'accord donné, l'entrée ne compte plus, sauf après `update-changed` : si elle est fermée, tout est annulé. Tant que rien n'est armé, même un assistant tué ne laisse rien s'installer.
+
+### Module NVIDIA
+
+Seulement avec le pilote de Terra et sa carte. `preparing-module` cherche si la mise à jour change un noyau ou le pilote, et installe aussitôt les en-têtes nécessaires, d'où un `transaction`. Si oui, `building-module`, puis un `module-build` par noyau : montrer l'avancement et dire de ne pas éteindre.
+
+- Une compilation dure de 30 secondes à plusieurs minutes, et ne donne qu'une ligne `output` toutes les 30 secondes.
+- Un arrêt l'interrompt aussitôt, contrairement à une commande DNF.
+- Après `update-changed`, seul ce qui manque est compilé.
+
+### Paquets en attente
+
+Un nouveau noyau ou un nouveau pilote est laissé de côté si le module NVIDIA ne se compile pas. Chaque élément de `causes` :
+
+| Champ | Sens |
+|---|---|
+| `held` | ce qui attend : `kernel`, un nouveau noyau, ou `driver`, le nouveau pilote |
+| `version` | sa version ; pour un noyau, comme `uname -r` |
+| `reason` | un simple texte. `not-built` : la compilation a échoué. `no-headers` : aucun en-tête trouvé pour ce noyau, qui reste ; ils sont retirés des dépôts, ou leur dépôt n'a pas répondu |
+| `kernel` | le noyau de la compilation |
+| `log` | chemin du journal de la compilation, lisible par un administrateur. Absent si elle n'en a pas laissé, faute de place par exemple |
+
+`packages` nomme tous les paquets qui ne viennent pas à cause de cela, chacun en un seul texte : le nom, une espace, la version. La même liste reste dans `/var/lib/pixodrome/held-back`, lue sans root par `update::held::held_back`. Rien n'est verrouillé : chaque mise à jour préalable réessaie tout.
 
 ## Le code MOK
 
-L'assistant tire un nouveau code à chaque application, quand une modification du catalogue va faire une demande (`mok_request`), et le donne à ses commandes sur leur entrée. Si elles l'écrivaient par erreur, `output` et `messages` auraient `******` à la place.
+L'assistant tire un nouveau code à chaque application, quand une modification du catalogue va faire une demande (`mok_request`), et le donne à ses commandes sur leur entrée. Il a 6 lettres minuscules, parmi celles qui sont à la même place sur les claviers de toutes nos langues. Si les commandes l'écrivaient par erreur, `output` et `messages` auraient `******` à la place.
 
 `mok_screen`, dans le bilan, dit ce qui attend le redémarrage :
 
-- `requests` : `enroll`, `delete`, dans l'ordre à suivre à l'écran MOK. Vide : rien n'est enregistré, l'écran ne viendra pas et le code ne sert à rien. Une demande que `mokutil` n'a pas pu lire est comptée ;
-- `code_is_certain` : `false` si toutes les commandes qui ont reçu le code ont échoué. Une demande plus ancienne attend alors peut-être encore, avec son propre code : conseiller de relancer avant de redémarrer.
+| Champ | Sens |
+|---|---|
+| `requests` | `enroll`, `delete`, dans l'ordre à suivre à l'écran MOK. Vide : rien n'est enregistré, l'écran ne viendra pas et le code ne sert à rien. Une demande que `mokutil` n'a pas pu lire est comptée |
+| `code_is_certain` | `false` si toutes les commandes qui ont reçu le code ont échoué. Une demande plus ancienne attend alors peut-être encore, avec son propre code : conseiller de relancer avant de redémarrer |
 
 L'interface :
 
 1. montre le code dès `mok-code`, avec le conseil de le noter ou de le photographier, en minuscules, sans Maj ni Verr. Maj ;
 2. le montre de nouveau avec le bilan, et les étapes de l'écran MOK ;
 3. fait confirmer qu'il est noté avant de proposer le redémarrage, et ne le propose pas sinon ;
-4. dit quoi faire s'il est perdu : `NextSteps::gives_new_mok_code` dit si relancer la même application, avec les mêmes choix, refait les demandes avec un nouveau code. Avec `eac-entry-later`, nommer les choix de son `add` : la question sur l'usage n'est pas reposée avant le redémarrage. Sinon, Secure Boot est inactif : « Continue boot » à l'écran MOK, et la clé sera redemandée une fois Secure Boot actif ;
+4. dit quoi faire s'il est perdu : voir ci-dessous ;
 5. sans bilan (application interrompue), montre aussi le code, comme incertain.
+
+**Code perdu.** Si `NextSteps::gives_new_mok_code` vaut `true`, relancer la même application, avec les mêmes choix, refait les demandes avec un nouveau code. Avec `eac-entry-later`, nommer les choix de son `add` : la question sur l'usage n'est pas reposée avant le redémarrage. S'il vaut `false`, Secure Boot est inactif : choisir « Continue boot » à l'écran MOK, et la clé sera redemandée une fois Secure Boot actif.
+
+Les phrases et les étapes de l'écran sont dans `crates/cli/src/apply.rs`, fonction `write_mok_screen`.
 
 ## Après le bilan
 
-`applied` ne dit pas si l'effet est immédiat : c'est `takes_effect`, dans le plan. `pixodrome_application::NextSteps` croise le plan et le bilan, et dit ce qui attend un redémarrage ou une nouvelle session, ce qui reste à faire dans le firmware, et quels redémarrages proposer. La liste est vide si un redémarrage pourrait laisser la machine sans affichage ou incapable de démarrer : pilote non compilé (`driver_build`), ou modification marquée `needed_to_start` dans le catalogue (pilote, noyau, clé de signature) qui n'a pas abouti. L'échec d'une autre, un réglage de la mémoire par exemple, n'empêche rien. Toujours demander avant de redémarrer, puis appeler `session::restart` : voir « Demander le redémarrage ».
+`NextSteps` (`crates/application/src/next_steps.rs`) croise le plan et le bilan, et dit quoi montrer et quels redémarrages proposer. **Une interface ne le décide pas elle-même.**
 
-Si l'application a installé un noyau que rien ne signe, `unsigned_kernels` reprend l'avertissement `unsigned-kernels` du plan, avec les seuls noyaux installés : le bilan doit le répéter.
+| Champ | Ce que l'interface en fait |
+|---|---|
+| `restarts` | les redémarrages à proposer : `Normal`, `FirmwareSettings`, les deux, ou aucun |
+| `after_restart`, `new_session` | ce qui attend un redémarrage, ou la prochaine session |
+| `unfinished` | ce dont le démarrage a besoin et qui n'a pas abouti. Déconseiller de redémarrer, dire d'appliquer de nouveau **sans refuser la modification** : la refuser ne lève pas la prudence |
+| `not_ready` | l'avertissement `not-ready-for-secure-boot`. Dire quoi faire pour chaque élément |
+| `firmware` | l'avertissement du plan sur Secure Boot, à rappeler |
+| `eac_entry_later` | l'avertissement du même nom, avec Secure Boot actif : dire de relancer Pixodrome après le redémarrage |
+| `unsigned_kernels` | l'avertissement `unsigned-kernels`, avec les seuls noyaux installés : le bilan doit le répéter |
+| `expected` | des applications précédentes attendent déjà un redémarrage |
+| `earlier_mok_screen` | des demandes attendent l'écran MOK avec le code d'une application précédente. Voir [Redémarrage refusé](#redémarrage-refusé) |
+| `gives_new_mok_code` | voir [Le code MOK](#le-code-mok) |
 
-Pour Secure Boot, `firmware` reprend l'avertissement du plan (`plan-json.md`). Quand la clé personnelle vient d'être enrôlée, seul le redémarrage normal est proposé. De même quand le retrait de la clé d'`akmods` attend l'écran MOK en Setup Mode : `firmware` vaut alors `eac-entry-later`, et `not_ready` attend l'analyse suivante. Avec Secure Boot actif, le même avertissement est dans `eac_entry_later` : dire de relancer Pixodrome après le redémarrage, sans rien changer au reste. `not_ready` y compte toujours, car le prochain démarrage refuserait déjà ce qu'il nomme. `not_ready` reprend l'avertissement `not-ready-for-secure-boot` : tant qu'il est là, le redémarrage dans les réglages du firmware n'est pas proposé, ni le redémarrage normal si `at_next_start` vaut `true`. Dire quoi faire pour chaque élément. Pour `unfinished`, dire d'appliquer de nouveau sans refuser la modification : la refuser ne lève pas la prudence.
+Quand `restarts` est vide :
+
+- rien n'attend de redémarrage ;
+- ou un redémarrage pourrait laisser la machine sans affichage ou incapable de démarrer : pilote non compilé (`driver_build`), ou `unfinished` non vide, c'est-à-dire une modification marquée `needed_to_start` dans le catalogue (pilote, noyau, clé de signature). L'échec d'une autre, un réglage de la mémoire par exemple, n'empêche rien ;
+- ou `not_ready` l'interdit : jamais de redémarrage dans les réglages du firmware tant qu'il est là, ni de redémarrage normal si `at_next_start` vaut `true`.
+
+Deux cas où seul le redémarrage normal est proposé, même si le firmware doit suivre :
+
+- la clé personnelle vient d'être enrôlée : `firmware` vaut `check-secure-boot-after-restart` ;
+- en Setup Mode, le retrait de la clé d'`akmods` attend l'écran MOK : `firmware` vaut `eac-entry-later`, et `not_ready` attend l'analyse suivante. Avec Secure Boot actif, `not_ready` compte toujours, car le prochain démarrage refuserait déjà ce qu'il nomme.
 
 ### Demander le redémarrage
 
-`session::restart(restarter, bureau, redémarrage)` est la seule façon de redémarrer, vers le firmware comprise. Elle s'adresse à GNOME ou à KDE, qui laissent enregistrer les documents, et à `systemctl reboot` seulement si le bureau ne peut pas recevoir la demande. Un refus du bureau n'est jamais contourné.
+Toujours demander à l'utilisateur, puis appeler `session::restart(restarter, bureau, redémarrage)` : c'est la seule façon de redémarrer, vers le firmware comprise. Elle s'adresse à GNOME ou à KDE, qui laissent enregistrer les documents, et à `systemctl reboot` seulement si le bureau ne peut pas recevoir la demande. Un refus du bureau n'est jamais contourné.
 
 - Elle ne rend la main qu'une fois le résultat connu, parfois après plusieurs minutes : l'appeler hors du fil de l'interface. Le bureau peut fermer l'interface avant.
 - `NotRestarted::Cancelled` : annulé dans le bureau, ou empêché par une application. Ce n'est pas un échec : le dire comme tel. `NotRestarted::Failed` donne la raison, non traduite.
-- Prévenir avant l'appel : sans réponse, GNOME redémarre après 60 secondes et KDE après 2 minutes, même avec un document non enregistré.
-- Vers le firmware, la demande est faite à logind avant de s'adresser au bureau, puis retirée si le bureau refuse. Une interface que l'utilisateur interrompt pendant l'attente (`Ctrl+C`) appelle donc `SessionRestarter::give_up` avant de finir, et dit que le bureau peut encore redémarrer. Pas quand le terminal ou la fenêtre se ferme : le bureau ferme les applications pendant un redémarrage voulu, et le firmware doit alors s'ouvrir.
-- `pixodrome-cli` passe par `restart::restart` (`crates/cli/src/restart.rs`), avec ses textes.
+- Prévenir avant l'appel : sans réponse, GNOME redémarre après 60 secondes et KDE après 2 minutes, même avec un document non enregistré. Ce que fait chaque bureau : [mises-a-jour.md](../documentations/mises-a-jour.md#demander-le-redémarrage).
+- Un redémarrage normal annule une demande de redémarrage vers le firmware, même faite par un autre programme.
+- Vers le firmware, la demande est faite à logind avant de s'adresser au bureau, puis retirée si le bureau refuse. Une interface que l'utilisateur interrompt pendant l'attente (Ctrl+C) appelle donc `SessionRestarter::give_up` avant de finir, et dit que le bureau peut encore redémarrer. Pas quand le terminal ou la fenêtre se ferme : le bureau ferme les applications pendant un redémarrage voulu, et le firmware doit alors s'ouvrir.
+- Exemple, avec ses textes : `crates/cli/src/restart.rs`.
 
 ### Redémarrage refusé
 
 Après chaque étape, l'assistant note ce qui attend le redémarrage dans `/run/pixodrome-restart.json` : écrit par root, lisible par tous, sans le code MOK. Tout démarrage vide `/run`, donc le rappel disparaît de lui-même, même après une coupure de courant. Seul `systemctl soft-reboot` garde ce dossier, mais il ne change pas de noyau non plus : le redémarrage reste attendu.
 
-Le plan le lit et donne l'avertissement `restart-expected` (`plan-json.md`). `NextSteps` en tient compte : `after_restart` et `unfinished` contiennent aussi ce qui vient des applications précédentes, et `expected` dit qu'il y en a.
+Le plan le lit et donne l'avertissement [`restart-expected`](plan-json.md#avant-tout). `NextSteps` en tient compte : `after_restart` et `unfinished` contiennent aussi ce qui vient des applications précédentes, et `expected` dit qu'il y en a.
 
 - S'il n'y a rien à appliquer, donner à `NextSteps::new` le bilan de `without_application` : le redémarrage est proposé de nouveau, sauf si un pilote se compile encore ou si sa compilation a échoué.
 - Une modification de `unfinished` n'empêche plus de redémarrer dès qu'une application la réussit, ou que sa vérification la dit déjà faite. De même si une modification appliquée depuis, qui attend le redémarrage, l'annule.
-- `earlier_mok_screen` : des demandes attendent l'écran MOK avec le code d'une application précédente. Rappeler les étapes, ou conseiller de relancer si `code_is_certain` vaut `false`. Dans les deux cas, faire confirmer que l'utilisateur a encore ce code avant de proposer le redémarrage.
+- `earlier_mok_screen` : rappeler les étapes, ou conseiller de relancer si `code_is_certain` vaut `false`. Dans les deux cas, faire confirmer que l'utilisateur a encore ce code avant de proposer le redémarrage.
+
+## Choix retenus
+
+Les choix de l'utilisateur, gardés avant un redémarrage pour les reprendre après. `SavedChoices` (`crates/application/src/saved_choices.rs`) les écrit dans `resume.json`, à côté des [copies du journal](#journal). Exemple : `crates/cli/src/resume.rs`.
+
+| Fonction | Usage |
+|---|---|
+| `saved_choices::remaining` | d'après `NextSteps` et le bilan, ce qui reste à faire ou à confirmer. `None` : ne rien proposer. Avant une application, donner `Plan::ids_to_run` |
+| `SavedChoices::save` | remplace les choix précédents. L'appeler avant de demander le redémarrage, seulement si l'utilisateur est d'accord. Un échec est à dire, sans rien empêcher |
+| `SavedChoices::read` | rend aussi `date`, le jour en UTC, et `has_restarted`, `None` si c'est inconnu. Rend `None` si le fichier manque, a plus de 30 jours, ou n'est pas exactement ce que `save` écrit. Refaire l'analyse : ce fichier ne prouve rien |
+| `SavedChoices::forget` | à l'abandon, ou quand la reprise n'a plus rien à faire. Les garder si l'utilisateur refuse le plan, si l'application échoue, ou après la seule réparation du pilote NVIDIA |
+
+| Champ de `resume.json` | Contenu |
+|---|---|
+| `format` | 1. Un autre nombre, ou un champ inconnu, fait ignorer le fichier |
+| `saved_at` | secondes depuis 1970 |
+| `boot_id` | identifiant du démarrage : le rappel ne s'affiche que s'il a changé |
+| `awaited` | ce que les choix attendent : `restart`, `firmware` (réglages du firmware) ou `offline-update` (mise à jour préalable) |
+| `remaining` | identifiants de ce qui restait à faire ou à confirmer. Vide s'il ne restait que les réglages du firmware |
+| `added`, `refused` | les choix, par identifiant |
+
+Ni commande ni code MOK. L'utilisateur, ou un programme à lui, peut modifier ce fichier : seuls des identifiants de forme simple sont acceptés, et l'assistant juge la liste comme d'habitude.
+
+**Le rappel** vient de `/etc/profile.d/pixodrome.sh` (`packaging/pixodrome.sh`), qui lance `pixodrome-cli reminder` dans un terminal interactif si le fichier existe et appartient à l'utilisateur. bash et zsh le lisent, pas fish.
+
+## Journal
+
+L'assistant écrit un fichier par application, **et un par mise à jour préalable**, dans `/var/log/pixodrome/`, au fil de l'eau : les événements, et les commandes root de chaque étape. Dossier `0700` et fichiers `0600`, à root. Une demande refusée n'en laisse pas. Si le fichier ne peut pas être créé, la demande est refusée avec `log-not-writable`.
+
+`session::LogCopy` garde ce que l'interface reçoit dans `$XDG_STATE_HOME/pixodrome/` (par défaut `~/.local/state/pixodrome/`), pour l'utilisateur seul. La créer avant `session::apply` ou `update::session::update`, dire à l'utilisateur si c'est impossible, et donner son chemin (`path`) avec le bilan. Si l'assistant n'a pas commencé, elle est supprimée.
+
+- Nom : date et heure UTC, `2026-12-25_011211.042.log`. Les dix derniers sont gardés dans chaque dossier.
+- Texte : les secondes depuis le début, puis l'événement. `|` précède une ligne de sortie, `$` une commande. Un événement nouveau s'écrit de lui-même, avec ses champs en JSON. La première ligne dit « application » même pour une mise à jour préalable, qui se reconnaît à `update-started`.
+- La copie contient aussi ce qui s'exécute dans la session, absent du journal de root : les commandes de session, et les Flatpak de l'utilisateur.
+- Les compilations du module NVIDIA qui échouent laissent leur propre journal, `/var/log/pixodrome/nvidia-NOYAU.log`. Il ne compte pas dans les dix, et la compilation suivante pour ce noyau le supprime ou le remplace.
+- Un dossier qui est un lien symbolique, qui appartient à un autre utilisateur ou qu'un autre peut modifier est refusé.
+- Le retrait du RPM supprime `/var/log/pixodrome/`, une mise à jour non. Les copies restent : elles appartiennent aux utilisateurs.
+
+**Secrets** : un texte secret a le type `Secret`, qui ne peut être ni sérialisé ni affiché. Un événement qui en contient un ne compile qu'avec `#[serde(skip_serializing)]`, et ne peut alors entrer dans aucun journal. Seul `Event::to_interface` l'écrit, pour l'interface. Le journal ne reconnaît pas un secret dans la sortie d'une commande : aucune ne doit l'afficher.
 
 ## Données personnelles
 
-`line` et `messages` sont la sortie brute des commandes : elle peut contenir le nom de l'utilisateur ou des détails du matériel. Les journaux aussi.
+`line` et `messages` sont la sortie brute des commandes : elle peut contenir le nom de l'utilisateur ou des détails du matériel. Les journaux aussi. Prévenir l'utilisateur avant de les envoyer où que ce soit.
