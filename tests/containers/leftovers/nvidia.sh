@@ -21,6 +21,20 @@ replace_nvidia() {
     [[ -n $signer ]] || fail "the first module is not signed"
 
     expect_plan "leftover nvidia-rpmfusion" left-in-place
+    # With Secure Boot on, the first pass only asks for the key that signs the new driver.
+    show_firmware 1
+    choices=(--add "$driver" --add secure-boot-mok)
+    expect_plan "retained secure-boot-mok $driver" secure-boot-mok
+    expect_plan "leftover nvidia-rpmfusion" left-in-place
+    apply secure-boot-mok
+    expect "the key is requested" "grep -q -- --import /root/requests"
+    # The MOK screen is missed.
+    inside "rm /root/requests" || fail "the request cannot be lost"
+    expect_plan "retained secure-boot-mok $driver" secure-boot-mok
+    for package in "${old[@]}"; do expect_installed "$package"; done
+    expect "the module of the old driver is there" "modinfo nvidia"
+    enrol_local_key
+    expect_plan "state secure-boot-mok" "done"
     choices=(--add "$driver")
     expect_plan "leftover nvidia-rpmfusion" "replaced by $driver"
     if ! same_version_in_terra "$driver-libs"; then

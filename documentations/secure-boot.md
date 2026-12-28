@@ -69,6 +69,29 @@ Le script retire d'abord une copie qui n'est pas la clé du moment, sans rien é
 
 Piège : `mokutil --test-key`, donc `pixodrome-mok --trusted`, accepte aussi une clé qui n'est que dans « db ». `secure_boot.local_key` ne la compte pas comme enrôlée.
 
+### La clé locale d'abord
+
+Un écran MOK manqué perd la demande. Si le pilote avait déjà été remplacé par un autre que cette clé signe, Secure Boot refuserait le nouveau, et l'ancien ne serait plus là. Avec Secure Boot actif, « Performance » vient donc en deux passages quand un autre pilote NVIDIA est en place :
+
+1. tout le plan sauf « Performance » et ce qui en dépend : la clé est demandée, le pilote en place ne change pas. Redémarrer et confirmer la clé ;
+2. relancer Pixodrome avec les mêmes choix, ou `apply --resume` : le pilote est remplacé. Si l'écran a été manqué, c'est encore le premier passage.
+
+| Cas | Passages |
+|---|---|
+| un autre pilote est en place, ou l'état d'un autre est indéterminé | deux |
+| aucun pilote, ou seulement celui d'une carte retirée | un |
+| `secure-boot-mok` est déjà faite, ou Secure Boot est inactif | un |
+| « Performance » est déjà en place, même incomplète | un |
+| le module du pilote en place manque : le remplacer est la réparation | un |
+| une clé inconnue est enrôlée, sans copie à comparer (`unverified`) | deux. Si l'assistant root reconnaît la clé locale, le second peut suivre tout de suite, sans redémarrer |
+| une ancienne clé d'`akmods` est enrôlée (`replaced`), ou la suppression de la clé locale attend l'écran MOK | deux |
+
+Un pilote en place compte même si Secure Boot le refuse : Pixodrome ne sait pas s'il affiche.
+
+Le plan et l'assistant root suivent la même règle. L'assistant refuse une liste qui ferait les deux à la fois, et demande à root si la clé est déjà acceptée, sans croire la copie. Une clé qui n'est que dans « db » rend `secure-boot-mok` déjà faite : il n'y a rien à attendre, et le noyau de Fedora accepte ce qu'elle signe.
+
+Testé sur machine simulée, série actuelle et série 580, depuis « Protected Games » et depuis RPM Fusion, écran manqué compris (28/12/2026). Pas encore essayé avec un vrai écran MOK.
+
 ## Comment la clé personnelle est-elle enrôlée ?
 
 `secure-boot-key` crée une clé avec `sbctl`, l'ajoute dans « db » à côté de celles de Microsoft, puis la donne à `akmods`. Les commandes exactes sont dans `modifications.toml`. Pourquoi elles sont ainsi :
@@ -244,7 +267,7 @@ Relancer Pixodrome et répondre de nouveau « changer » ne refait que ce qui ma
 
 Vérifié en machine virtuelle Fedora 44 et 45, sans carte NVIDIA : les deux sens du changement, et Secure Boot activé sans Pixodrome (essais G, H et J, 26 et 27/12/2026). Avec une fausse carte NVIDIA, Fedora 45 KDE : l'ordre des étapes, une clé redemandée puis acceptée (essai I, 26 et 27/12/2026).
 
-### Quand faut-il deux passages ?
+### Quand l'entrée EAC demande-t-elle deux passages ?
 
 Avec NVIDIA et une clé MOK inconnue, l'entrée EAC ne vient qu'une fois cette clé partie, donc après l'écran MOK.
 

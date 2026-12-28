@@ -144,6 +144,7 @@ Ce qui ne va pas dans la liste. `unknown` et `duplicate` cachent les autres.
 | `other-desktop` | `id`, `desktops` | faite pour un autre bureau |
 | `not-detected`, `none-detected`, `ruled-out`, `undetermined` | `id`, `detections` | ne convient pas à la machine, avec le [sens du plan](plan-json.md#pourquoi-une-modification-est-écartée). `ruled-out` et `undetermined` valent aussi pour les conditions d'un reste |
 | `awaiting-setup-mode` | `id` | ses commandes exigent le Setup Mode |
+| `awaiting-local-key` | `id` | elle remplacerait un pilote en place avant que la clé locale, demandée par la même liste, soit confirmée |
 | `incompatible` | `ids`, deux | ces deux-là ne vont pas ensemble |
 | `missing-prerequisite` | `id`, `candidates` | il lui faut une de ces modifications, ni appliquée ni dans la liste |
 | `wrong-order` | `id`, `after` | doit venir après une de celles-ci |
@@ -347,6 +348,7 @@ Les phrases et les étapes de l'écran sont dans `crates/cli/src/apply.rs`, fonc
 | `not_ready` | l'avertissement `not-ready-for-secure-boot`. Dire quoi faire pour chaque élément |
 | `firmware` | l'avertissement du plan sur Secure Boot, à rappeler |
 | `eac_entry_later` | l'avertissement du même nom, avec Secure Boot actif : dire de relancer Pixodrome après le redémarrage |
+| `next_pass` | ce qui attend la clé locale, selon l'avertissement `local-key-first`. `start` dit quand relancer avec les mêmes choix : `AfterMokScreen`, après le redémarrage et l'écran MOK ; `Now`, tout de suite, car Secure Boot accepte déjà la clé ; `OnceKeyIsAskedFor`, la demande n'a pas abouti et elle est à refaire. Cet échec n'est pas dans `unfinished` : le pilote en place n'a pas besoin de cette clé |
 | `unsigned_kernels` | l'avertissement `unsigned-kernels`, avec les seuls noyaux installés : le bilan doit le répéter |
 | `default_kernel` | l'avertissement `default-kernel-ignored` ou `default-kernel-unknown`, si cette application a lancé le pilote ou le choix qu'il nomme : le bilan doit le répéter, car un autre noyau peut démarrer |
 | `expected` | des applications précédentes attendent déjà un redémarrage |

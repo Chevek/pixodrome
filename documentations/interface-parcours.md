@@ -38,7 +38,7 @@ La plupart des étapes n'apparaissent que si elles sont utiles. Sans rien de par
 | Étape | Quand | Ce qui est montré ou demandé | Code |
 |---|---|---|---|
 | 1. Refus | pas Fedora, version ou bureau non accepté | la raison, puis fin | `text.rs`, `refusal` |
-| 2. Choix retenus | `apply --resume` | leur date, ce qui est fait, reste, est nouveau ou a disparu depuis, et les choix devenus impossibles avec leur raison | `resume.rs`, `write_changes` |
+| 2. Choix retenus | `apply --resume` | leur date, ce qui est fait, reste, attend encore la clé locale, est nouveau ou a disparu depuis, et les choix devenus impossibles avec leur raison | `resume.rs`, `write_changes` |
 | 2. Choix retenus | `apply` avec d'autres choix | une note : ils existent et ne servent pas ici | `resume.rs`, `write_unused` |
 | 3. Usage | Setup Mode sans clé personnelle, et aucun redémarrage attendu | « Que voulez-vous faire de cet ordinateur ? » : jouer aux jeux protégés, utiliser CachyOS, ou rien pour l'instant. Chaque réponse dit ses effets. Le plan est ensuite recalculé | `usage.rs` ; raisons : [ADR 0008](../docs/adr/0008-cachyos-sur-demande-avec-secure-boot.md) |
 
@@ -51,7 +51,7 @@ Dans cet ordre (`text.rs`, `write_plan`) :
 3. Ce qui est détecté, « indéterminé » compris.
 4. Les avertissements, celui du module NVIDIA manquant toujours en premier.
 5. Déjà fait. Puis ce qui serait appliqué, numéroté dans l'ordre.
-6. Ce qui viendra plus tard, une fois le firmware en Setup Mode.
+6. Ce qui viendra plus tard, une fois le firmware en Setup Mode, ou une fois la clé locale acceptée par Secure Boot.
 7. Ce qui est écarté, avec toutes les raisons.
 8. Les restes, et ce que Pixodrome en fait.
 
@@ -84,7 +84,7 @@ Chaque modification a son titre, son équivalent Windows, sa raison, son état, 
 | 8. Code MOK | dès qu'il est tiré : le noter ou le photographier | `apply.rs`, `Event::MokCode` |
 | 8. Arrêt demandé | la modification en cours se termine, rien d'autre ne commence. Ne pas éteindre avant le bilan | `apply.rs`, `Event::StopRequested` |
 | 9. Bilan | le résultat de chaque modification, les derniers messages d'un échec, « tout n'est pas appliqué » s'il le faut, et où sont les journaux | `apply.rs`, `write_report` |
-| 10. Ce qui reste | redémarrage attendu et pour quoi ; étape suivante de Secure Boot ou de l'entrée EAC ; noyau que Secure Boot refuserait ; **ne pas redémarrer** si un pilote se compile encore, ou si ce dont le démarrage dépend a échoué ; fermer la session si cela suffit | `apply.rs`, `finish` |
+| 10. Ce qui reste | redémarrage attendu et pour quoi ; étape suivante de Secure Boot, de l'entrée EAC ou du pilote qui attend la clé locale ; noyau que Secure Boot refuserait ; **ne pas redémarrer** si un pilote se compile encore, ou si ce dont le démarrage dépend a échoué ; fermer la session si cela suffit | `apply.rs`, `finish` |
 | 10. Étapes dans le firmware | seulement si le redémarrage vers le firmware est proposé, juste avant la question | `firmware.rs` |
 | 10. Écran MOK | le code de nouveau, les étapes de cet écran en anglais, quoi faire s'il est perdu, puis : l'avez-vous noté ? Sans oui, pas de redémarrage | `apply.rs`, `write_mok_screen`, `confirm_code` |
 | 11. Choix à retenir | seulement si un redémarrage est proposé et qu'il reste quelque chose à faire ou à confirmer : les garder 30 jours ? | `resume.rs`, `offer` |

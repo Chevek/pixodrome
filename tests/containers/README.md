@@ -22,7 +22,7 @@ Sans version, un script essaie les deux. `leftovers.sh` et `nvidia-update.sh` pr
 | Sujet du changement | Cas de `leftovers.sh` |
 |---|---|
 | Codecs, Mesa | `codecs_new`, `codecs_rpmfusion`, `codecs_mesa`, `mesa_freeworld` |
-| Pilote NVIDIA de Terra, remplacement de celui de RPM Fusion | `nvidia_rpmfusion`, `nvidia_rpmfusion_580xx` |
+| Pilote NVIDIA de Terra, remplacement de celui de RPM Fusion, clé locale d'abord | `nvidia_rpmfusion`, `nvidia_rpmfusion_580xx` |
 | Pilote signé, sa mise à jour | `signed_terra`, `signed_terra_580xx`, `signed_rpmfusion`, `signed_update` |
 | Changement de série NVIDIA | `series_terra`, `series_signed` |
 | Noyau par défaut, noyau du pilote, noyau LTS | `default_kernel`, `default_kernel_nvidia`, `driver_kernel`, `lts_580xx` |

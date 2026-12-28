@@ -156,6 +156,21 @@ show_unknown_key() {
         } > "MokListRT-$shim"' || fail "the firmware cannot be shown"
 }
 
+# The user confirmed the key of akmods on the MOK screen: shim lists its certificate.
+enrol_local_key() {
+    # shellcheck disable=SC2016
+    inside 'key=/etc/pki/akmods/certs/public_key.der
+        cp "$key" /root/enrolled/akmods.der
+        size="$(stat -c %s "$key")"
+        number() { local n="$1" i; for i in 1 2 3 4; do printf "\\x$(printf %02x $((n % 256)))"; n=$((n / 256)); done; }
+        {
+            printf "\6\0\0\0"
+            printf "\xa1\x59\xc0\xa5\xe4\x94\xa7\x4a\x87\xb5\xab\x15\x5c\x2b\xf0\x72"
+            number $((28 + 16 + size)); number 0; number $((16 + size))
+            head -c 16 /dev/zero; cat "$key"
+        } > /sys/firmware/efi/efivars/MokListRT-605dab50-e046-4300-abb6-3dd810dd8b23' || fail "the key cannot be enrolled"
+}
+
 # Installs a kernel, and shows it as the running one instead of the one of the
 # host: akmods builds the modules for it, and modinfo looks for them there.
 use_installed_kernel() {

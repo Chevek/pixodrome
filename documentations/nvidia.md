@@ -39,6 +39,8 @@ Ailleurs :
 
 ## Comment « Performance » remplace-t-il un autre pilote ?
 
+Quand la clé locale doit signer le nouveau pilote et n'est pas encore acceptée, le remplacement attend le passage suivant : voir [la clé locale d'abord](secure-boot.md#la-clé-locale-dabord).
+
 En **une seule transaction**, qui retire l'ancien et installe le nouveau. Si elle échoue, l'ancien pilote et ses verrous restent. Le module du nouveau est compilé **avant** elle et entre dedans, si un noyau a déjà le module du pilote en place (`pixodrome-driver-kernel replace`). S'il ne se compile pour aucun noyau, ou ne se télécharge pas, rien n'est remplacé. Peuvent alors rester `akmods`, ses outils (`gcc-c++`…), des en-têtes et, à défaut d'en-têtes de Fedora, un noyau de Fedora. Sans module en place, il n'y a rien à perdre : il est compilé après.
 
 **Ne pas redémarrer avant la fin des commandes** : dans ce dernier cas, aucun module NVIDIA n'est sur le disque jusqu'à la fin d'`akmods`. La compilation peut durer cinq minutes.
@@ -138,7 +140,7 @@ NV Guardian (GPL-3.0, KDE, Fedora 45) fait un travail proche. Aucun code n'en a 
 
 ### Garder la clé MOK en passant à « Performance »
 
-Avec Secure Boot actif, une clé MOK inconnue et le pilote de RPM Fusion, le plan retient la clé MOK au lieu de la clé personnelle, qui demande le Setup Mode, sauf si celle-ci est déjà dans le firmware. Les deux pilotes signent avec la même clé, `/etc/pki/akmods/certs/public_key.der` (conteneur, 24/12/2026). Le plan la retient encore quand le pilote de Terra est déjà appliqué. La clé inconnue peut être une autre que celle d'`akmods` : la commande demande alors d'enrôler celle-ci. Quand le plan sait que c'est elle ([clé locale](secure-boot.md#la-clé-locale)), il la retient aussi sans pilote en place, et ne demande rien. Essayé avec un faux `mokutil` seulement.
+Avec Secure Boot actif, une clé MOK inconnue et le pilote de RPM Fusion, le plan retient la clé MOK au lieu de la clé personnelle, qui demande le Setup Mode, sauf si celle-ci est déjà dans le firmware. Les deux pilotes signent avec la même clé, `/etc/pki/akmods/certs/public_key.der` (conteneur, 24/12/2026). Le plan la retient encore quand le pilote de Terra est déjà appliqué. La clé inconnue peut être une autre que celle d'`akmods` : la commande demande alors d'enrôler celle-ci. Quand le plan sait que c'est elle ([clé locale](secure-boot.md#la-clé-locale)), il la retient aussi sans pilote en place, et ne demande rien. Tant qu'il ne le sait pas, le pilote de RPM Fusion reste : [la clé locale d'abord](secure-boot.md#la-clé-locale-dabord). Essayé avec un faux `mokutil` seulement.
 
 ### Passer à « Protected Games » avec une clé MOK inconnue
 
@@ -156,7 +158,7 @@ Limites :
 - si seule la suppression est confirmée, ou aucune des deux, le plan avertit que la clé d'Universal Blue manque et propose de la redemander ;
 - les autres modules compilés sur la machine ne se chargent plus avec Secure Boot.
 
-Essayé en conteneur le 24/12/2026, faux `mokutil`, puis en machine virtuelle avec le vrai (essai N). Les deux redémarrages : [`secure-boot.md`](secure-boot.md#quand-faut-il-deux-passages-).
+Essayé en conteneur le 24/12/2026, faux `mokutil`, puis en machine virtuelle avec le vrai (essai N). Les deux redémarrages : [`secure-boot.md`](secure-boot.md#quand-lentrée-eac-demande-t-elle-deux-passages-).
 
 ### Le pilote a été compilé avant la clé personnelle
 

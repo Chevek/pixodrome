@@ -101,8 +101,8 @@ _En anglais_: preselected, « selected at first » à l'écran
 _Avoid_: par défaut, recommandée
 
 **Mise de côté**:
-Se dit d'une modification écartée pour une seule raison : elle est la **clé personnelle**, ou en dépend, et cette clé attend le **Setup Mode**. Le plan explique l'étape, et la retient de nouveau ensuite.
-_En anglais_: set aside (`awaiting-setup-mode`)
+Se dit d'une modification écartée pour une seule raison : elle est la **clé personnelle**, ou en dépend, et cette clé attend le **Setup Mode** ; ou elle remplacerait un pilote avant que la **clé locale** soit confirmée à l'**écran MOK**. Le plan explique l'étape, et la retient de nouveau ensuite.
+_En anglais_: set aside (`awaiting-setup-mode`, `awaiting-local-key`)
 _Avoid_: reportée, bloquée, en échec
 
 **Usage** (en Setup Mode):

@@ -45,6 +45,7 @@ Le point d'entrée pour chaque question.
 | Redémarrage, reprise, rappel dans le terminal | `crates/application/src/desktop_restart.rs`, `saved_choices.rs` ; écran : `crates/cli/src/resume.rs` ; `packaging/pixodrome.sh` ; tests : `tests/reminder.sh`, `crates/cli/tests/resume.rs` |
 | Noyau ou pilote laissé de côté par la mise à jour | `system/pixodrome-module-build`, `crates/application/src/update/held.rs` ; écran : `crates/cli/src/held_back.rs` |
 | Clé locale : la reconnaître sans root, publier son certificat | `crates/engine/src/detections/local_key.rs`, `system/pixodrome-local-key` ; tests, `tests/local-key.sh` et `crates/application/tests/local_key.rs` |
+| Clé locale d'abord : ce qui attend le passage suivant | `crates/engine/src/local_key_first.rs`, pour le plan et l'assistant root ; bilan, `NextPass` dans `crates/application/src/next_steps.rs` ; tests, `crates/engine/tests/local_key_first.rs` et `crates/cli/tests/local_key_first.rs` |
 | Code de l'écran MOK | `crates/application/src/mok.rs`, `system/pixodrome-mok` ; à l'écran, `write_mok_screen` dans `crates/cli/src/apply.rs` ; tests, `tests/mok.sh` et `crates/application/tests/mok_code.rs` ; `documentations/secure-boot.md` |
 | Journal | `crates/application/src/log.rs`, `log_file.rs` |
 | Phrases du plan et du bilan | `crates/cli/src/text.rs`, `apply.rs` ; étapes dans le firmware : `firmware.rs` |

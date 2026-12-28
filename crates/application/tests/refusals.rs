@@ -214,6 +214,7 @@ fn every_reason_is_read_as_it_was_written() {
         json!({ "code": "no-session-user" }),
         json!({ "code": "unknown", "id": "terra" }),
         json!({ "code": "awaiting-setup-mode", "id": "terra" }),
+        json!({ "code": "awaiting-local-key", "id": "nvidia-driver" }),
         json!({ "code": "leftover-undetermined", "id": "a", "reason": { "code": "timed-out" } }),
     ] {
         let read: RefusalReason = serde_json::from_value(reason.clone()).unwrap();

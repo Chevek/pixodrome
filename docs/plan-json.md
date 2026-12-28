@@ -169,6 +169,7 @@ Mêmes codes dans `reason`, dans `other_reasons`, et dans la raison `replacement
 |---|---|
 | `awaiting-setup-mode` (`key`) | **mise de côté** : elle serait retenue si le firmware était en Setup Mode. Elle est cette clé, ou en dépend. Ni un échec, ni un refus : la montrer à part. Toujours seule raison |
 | `risky-setup-mode` (`key`) | elle est cette clé ou en dépend, et le Setup Mode est risqué sur cet ordinateur : voir `risky-setup-mode-avoided`. Toujours seule raison. Ajouter `key` la lève, pas ajouter une modification qui en dépend |
+| `awaiting-local-key` (`key`) | **mise de côté** : elle remplacerait un pilote en place avant que cette clé locale, demandée par ce plan, soit confirmée. Ou elle dépend d'une telle modification. Voir l'avertissement `local-key-first`. La montrer à part. Toujours seule raison |
 | `key-on-request` (`key`) | elle a besoin de cette clé personnelle, qui n'est pas enrôlée, et Secure Boot est actif ou le firmware est en Setup Mode. Rien ne la retient d'office ([ADR 0008](adr/0008-cachyos-sur-demande-avec-secure-boot.md)) : la proposer comme un choix, sans la conseiller |
 | `driver-module-missing` | elle serait retenue, mais le pilote NVIDIA doit d'abord être réparé. Toujours seule raison |
 | `undoes-before-restart` (`undone`) | elle annulerait ces modifications, qui viennent d'être appliquées et attendent le redémarrage. Jusque-là, elle ne vient que si l'utilisateur l'ajoute |
@@ -271,6 +272,7 @@ Les tableaux suivent l'ordre de la liste, à garder à l'affichage. *Information
 | `risky-setup-mode-avoided` | `key`, `dependents` | Ordinateur Dell ou Alienware : certains modèles ne démarrent plus une fois leurs clés Secure Boot effacées. La clé est écartée avec `dependents`, sauf si l'utilisateur l'ajoute elle-même. Expliquer le risque, ne pas inviter à passer en Setup Mode |
 | `risky-setup-mode` | `key` | Même risque, mais l'utilisateur a ajouté cette clé. Vient juste avant `setup-mode-needed`. À rappeler avec les étapes vers le Setup Mode |
 | `setup-mode-needed` | `key`, `dependents` | Secure Boot est actif, et cette clé ne peut être enrôlée qu'en Setup Mode. Elle est mise de côté avec `dependents`, dans l'ordre d'application. Expliquer l'étape, avec le chemin de `brand`, juste avant de proposer le redémarrage dans les réglages du firmware. Dire de choisir « CachyOS » au retour |
+| `local-key-first` | `key`, `waiting`, `kept` | *Information.* La clé locale d'abord : `waiting` ne vient qu'au passage suivant, et rien ne remplace `kept` d'ici là. Voir le détail ci-dessous |
 | `usage-to-choose` | `usages` | *Information.* Setup Mode sans clé personnelle : l'utilisateur doit dire ce qu'il veut faire. Voir [Usage en Setup Mode](#usage-en-setup-mode) |
 | `eac-entry-later` | `id`, `after`, `add`, `setup_mode` | *Information.* L'entrée EAC ne peut pas encore venir, à cause d'une clé MOK inconnue. Voir le détail ci-dessous |
 | `not-ready-for-secure-boot` | `modifications`, `at_next_start`, `remove_command` | `modifications` ne convient pas avec Secure Boot, et ce plan n'y change rien. Voir le détail ci-dessous |
@@ -282,6 +284,14 @@ Puis un seul de ces trois, au plus. Le bilan doit le rappeler : `NextSteps` le d
 | `turn-secure-boot-back-on` | `key` ou `null` | Setup Mode : Secure Boot est inactif, à réactiver dans les réglages du firmware une fois le plan appliqué. Avec `key`, déjà enrôlée : ne pas restaurer les clés d'usine, ce qui l'effacerait. Avec `null` : les restaurer d'abord |
 | `check-secure-boot-after-restart` | `key` | *Information.* Ce plan enrôle cette clé, ou une application vient de le faire. Rien à faire dans le firmware : proposer le seul redémarrage normal, puis dire de relancer Pixodrome pour vérifier. Beaucoup de firmwares réactivent seuls Secure Boot |
 | `secure-boot-still-off` | `key` | *Information.* La clé est enrôlée et l'ordinateur a redémarré, mais Secure Boot est inactif. Une fois le plan appliqué, et sans `not-ready-for-secure-boot`, montrer comment le réactiver, avec le chemin de `brand`. Dire de ne pas restaurer les clés d'usine |
+
+`local-key-first`, quand un pilote signé par la clé locale en remplacerait un autre ([pourquoi](../documentations/secure-boot.md#la-clé-locale-dabord)) :
+
+- `key` : la modification qui demande d'enrôler la clé. Elle est dans ce plan, avec tout ce qui n'attend pas.
+- `waiting` : ce qui attend, dans l'ordre d'application, avec ce qui en dépend. Dans `excluded`, chacune a `awaiting-local-key`.
+- `kept` : les modifications et les restes que rien ne remplace d'ici là. Un état indéterminé y compte : ne pas affirmer que le pilote est là, ni qu'il marche.
+- Dire de redémarrer, de confirmer la clé à l'écran MOK, puis de relancer Pixodrome avec les mêmes choix. Dire aussi qu'un écran manqué ne change rien au pilote en place.
+- Le bilan le rappelle : `NextSteps` le donne dans `next_pass`, avec le moment du passage suivant.
 
 `eac-entry-later`, en Setup Mode ou avec Secure Boot actif :
 
