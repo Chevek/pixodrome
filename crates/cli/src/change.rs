@@ -7,8 +7,8 @@ use std::io::{self, BufRead, Write};
 use pixodrome_application::session::Restart;
 use pixodrome_application::{Awaited, background};
 use pixodrome_engine::{
-    Analysis, Answer, Catalogue, Choices, Detection, Obstacle, Precautions, SecureBootEffect,
-    SecureBootState, Warning, precautions,
+    Analysis, Answer, Catalogue, Choices, Detection, KernelRefusal, Obstacle, Precautions,
+    SecureBootEffect, SecureBootState, Warning, precautions,
 };
 
 use crate::apply::{
@@ -238,12 +238,18 @@ fn show_steps(
 fn write_refused_kernels(situation: &Situation, output: &mut dyn Write) -> io::Result<()> {
     let part = situation.plan.secure_boot.iter();
     for effect in part.flat_map(|part| &part.on) {
-        if let SecureBootEffect::RefusedKernelsInstalled { kernels } = effect {
-            let warning = format!(
-                "Warning: Secure Boot would not let this start: {}. No key of this computer signs \
-                 it. It stays installed.",
-                kernels.join(", ")
-            );
+        if let SecureBootEffect::RefusedKernelsInstalled(refused) = effect {
+            let kernels = refused.kernels.join(", ");
+            let warning = match refused.cause {
+                KernelRefusal::NotSigned => format!(
+                    "Warning: Secure Boot would not let this start: {kernels}. No key of this \
+                     computer signs it. It stays installed."
+                ),
+                KernelRefusal::RefusesDriver => format!(
+                    "Warning: with Secure Boot, this refuses the NVIDIA driver: {kernels}. It stays \
+                     installed."
+                ),
+            };
             let warning = situation.styles.paint_label(Style::Warning, &warning);
             writeln!(output, "\n{warning}")?;
         }

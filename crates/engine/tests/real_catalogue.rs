@@ -10,9 +10,10 @@ use pixodrome_engine::NotReadyReason::{Incompatible, OtherKey, ToDo};
 use pixodrome_engine::{
     ActionKind, Analysis, Answer, Catalogue, ChoiceError, Choices, DRIVER_MODULE_CHECK,
     DRIVER_MODULE_KERNELS, Detection, EXPECTED_RESTART, ExcludedReason, FedoraDefault,
-    LeftInPlaceReason, LeftoverOutcome, Machine, NotReady, NotReadyReason, Objection, Obstacle,
-    Plan, RetainedReason, SecureBootEffect, SecureBootState, State, UndeterminedReason, Usage,
-    Warning, WayOut, analyse, compute_plan, load_catalogue, objections, precautions,
+    KernelRefusal, LeftInPlaceReason, LeftoverOutcome, Machine, NotReady, NotReadyReason,
+    Objection, Obstacle, Plan, RefusedKernels, RetainedReason, SecureBootEffect, SecureBootState,
+    State, UndeterminedReason, Usage, Warning, WayOut, analyse, compute_plan, load_catalogue,
+    objections, precautions,
 };
 
 const V2_FLAGS: &str = "cx16 lahf_lm pni popcnt sse4_1 sse4_2 ssse3";
@@ -498,7 +499,7 @@ fn says_which_installed_kernel_secure_boot_would_refuse() {
             .secure_boot
             .unwrap();
         part.on.into_iter().find_map(|effect| match effect {
-            SecureBootEffect::RefusedKernelsInstalled { kernels } => Some(kernels),
+            SecureBootEffect::RefusedKernelsInstalled(refused) => Some(refused.kernels),
             _ => None,
         })
     };
@@ -754,14 +755,13 @@ fn a_cachyos_kernel_that_no_modification_shows_counts_for_secure_boot() {
         let plan = plan_with(&catalogue, &on, &[], &[]);
         let mut warnings = plan.warnings.iter();
         let told = warnings.find_map(|warning| match warning {
-            Warning::RefusedKernels { kernels, ways, .. } => Some((kernels, ways)),
+            Warning::RefusedKernels { refused, ways, .. } => Some((&refused.kernels, ways)),
             _ => None,
         });
         let (told, ways) = told.expect("nothing is said of this kernel");
         assert_eq!(*told, kernels);
         assert_eq!(ways.contains(&sign), card == RADEON_RX_7900);
-        let kernels = kernels.clone();
-        let repair = RetainedReason::RefusedKernels { kernels };
+        let repair = RetainedReason::RefusedKernels(not_signed(&[OTHER_CACHYOS]));
         assert_eq!(*retained_reason(&plan, FEDORA), repair);
         let mut excluded = plan.excluded.iter();
         let lto = excluded.find(|e| e.modification.id == lto).unwrap();
@@ -1286,9 +1286,7 @@ fn an_unsigned_kernel_stays_in_setup_mode_until_the_user_chooses() {
         Warning::TurnSecureBootBackOn { key: None },
     ];
     assert_eq!(plan.warnings, expected);
-    let refused = SecureBootEffect::RefusedKernelsInstalled {
-        kernels: vec![lto.into()],
-    };
+    let refused = SecureBootEffect::RefusedKernelsInstalled(not_signed(&[lto]));
     assert!(plan.secure_boot.unwrap().on.contains(&refused));
 
     let plan = plan_with(&catalogue, &machine(), &[EAC, FEDORA], &[]);
@@ -1383,10 +1381,17 @@ fn with_secure_boot_the_cachyos_kernel_and_its_key_only_come_on_request() {
 const FEDORA: &str = "kernel-fedora-default";
 const ARC_B580: &str = "0xe20b";
 
+fn not_signed(kernels: &[&str]) -> RefusedKernels {
+    RefusedKernels {
+        kernels: kernels.iter().map(|id| id.to_string()).collect(),
+        cause: KernelRefusal::NotSigned,
+    }
+}
+
 /// Secure Boot refuses this kernel, which is installed.
 fn refused_kernel(kernel: &str, fedora_default: FedoraDefault, ways: &[WayOut]) -> Warning {
     Warning::RefusedKernels {
-        kernels: vec![kernel.into()],
+        refused: not_signed(&[kernel]),
         fedora_default,
         ways: ways.to_vec(),
     }
@@ -1433,7 +1438,9 @@ fn a_refused_kernel_gives_its_place_back_to_the_fedora_one() {
         ];
         let expected = refused_kernel(kernel, FedoraDefault::ToRun, &ways);
         assert_eq!(plan.warnings, [expected]);
-        let RetainedReason::RefusedKernels { kernels } = retained_reason(&plan, FEDORA) else {
+        let RetainedReason::RefusedKernels(RefusedKernels { kernels, .. }) =
+            retained_reason(&plan, FEDORA)
+        else {
             panic!("{:?}", retained_reason(&plan, FEDORA));
         };
         assert_eq!(kernels, &[kernel]);
@@ -1587,11 +1594,57 @@ fn a_kernel_for_a_card_that_is_gone_is_signed_with_the_others() {
         WayOut::TurnSecureBootOff,
     ];
     assert_eq!(refusal(&plan), Some((FedoraDefault::ToRun, &ways[..])));
+}
 
-    // Signed or not, it does not let the NVIDIA driver load.
-    let nvidia = with_key(with_gcc(RTX_5090, true)).command(&check(signing), 0, "");
-    let plan = plan_with(&catalogue, &nvidia, &[], &[FEDORA]);
-    assert!(refusal(&plan).is_some() && not_ready_in(&plan));
+/// Next to an NVIDIA card, a signed CachyOS kernel starts, but refuses the driver. It is
+/// announced for that, and not as if nothing signed it.
+#[test]
+fn a_signed_kernel_next_to_an_nvidia_card_refuses_its_driver() {
+    let catalogue = catalogue();
+    let other = catalogue.leftovers.iter().find(|l| l.id == OTHER_CACHYOS);
+    let other = other.unwrap().check.trim().to_owned();
+    let check = |id| check_of(&catalogue, id);
+    let signing = check("kernel-cachyos-signing");
+    for (kernel, found) in [
+        ("kernel-cachyos-gcc", check("kernel-cachyos-gcc")),
+        ("kernel-cachyos-lto", check("kernel-cachyos-lto")),
+        (OTHER_CACHYOS, other),
+    ] {
+        let signed = |card, secure_boot| {
+            let machine = machine(card, V3_FLAGS, secure_boot).personal_key();
+            let machine = machine.command(PERSONAL_KEY_CHECK, 0, "");
+            machine.command(&found, 0, "").command(&signing, 0, "")
+        };
+        let refused = RefusedKernels {
+            kernels: vec![kernel.into()],
+            cause: KernelRefusal::RefusesDriver,
+        };
+        for card in [RTX_5090, GTX_1070] {
+            let plan = plan_with(&catalogue, &signed(card, true), &[], &[]);
+            let repair = RetainedReason::RefusedKernels(refused.clone());
+            assert_eq!(*retained_reason(&plan, FEDORA), repair, "{kernel}");
+
+            let plan = plan_with(&catalogue, &signed(card, true), &[], &[FEDORA]);
+            let told = plan.warnings.iter().find_map(|warning| match warning {
+                Warning::RefusedKernels { refused, .. } => Some(refused),
+                _ => None,
+            });
+            assert_eq!(told, Some(&refused));
+            let not_ready = not_ready(kernel, NotReadyReason::RefusesDriver, true);
+            assert!(plan.warnings.contains(&not_ready), "{:?}", plan.warnings);
+            let installed = SecureBootEffect::RefusedKernelsInstalled(refused.clone());
+            assert!(plan.secure_boot.unwrap().on.contains(&installed));
+
+            let ids = vec![kernel.to_owned()];
+            assert_eq!(
+                before_secure_boot(&catalogue, &signed(card, false)),
+                Err(Obstacle::NotReady { ids })
+            );
+        }
+        // Any other card accepts it.
+        let plan = plan_with(&catalogue, &signed(RADEON_RX_7900, true), &[], &[FEDORA]);
+        assert_eq!(refusal(&plan), None, "{kernel}");
+    }
 }
 
 #[test]
@@ -4139,30 +4192,32 @@ fn violations(
 
     // A kernel that Secure Boot refuses, and still will, is never the default one.
     let will_be_done = |id: &str| is_retained(id) || simulated.done.contains(id);
+    let signed = will_be_done(key) && will_be_done("kernel-cachyos-signing");
     let mut refused_kernels: Vec<_> = catalogue
         .iter()
         .filter(|one| one.flag("unsigned_kernel") && simulated.applied.contains(&one.id))
-        .filter(|one| {
-            let signing = entry("kernel-cachyos-signing");
-            let signs = can_sign(signing, &one.id, simulated);
-            !(signs && will_be_done(key) && will_be_done(&signing.id))
-        })
         .map(|one| one.id.clone())
         .collect();
-    let signing = "kernel-cachyos-signing";
-    if simulated.is_certain(OTHER_CACHYOS) && !(will_be_done(key) && will_be_done(signing)) {
+    if simulated.is_certain(OTHER_CACHYOS) {
         refused_kernels.push(OTHER_CACHYOS.into());
     }
-    refused_kernels.retain(|_| fact("secure-boot") == Some(true));
+    let is_refused = !signed || !accept_the_driver(simulated);
+    refused_kernels.retain(|_| fact("secure-boot") == Some(true) && is_refused);
     let told = plan.warnings.iter().find_map(|warning| match warning {
         Warning::RefusedKernels {
-            kernels,
+            refused,
             fedora_default,
             ways,
-        } => Some((kernels, *fedora_default, ways)),
+        } => Some((refused, *fedora_default, ways)),
         _ => None,
     });
-    let named = told.map(|(kernels, ..)| kernels.clone());
+    let cause = told.map(|(refused, ..)| refused.cause == KernelRefusal::RefusesDriver);
+    check(
+        cause.is_none_or(|driver| driver == signed),
+        FEDORA,
+        "wrong cause",
+    );
+    let named = told.map(|(refused, ..)| refused.kernels.clone());
     check(
         named.unwrap_or_default() == refused_kernels,
         FEDORA,
@@ -4624,21 +4679,19 @@ fn violations(
     wrong
 }
 
-/// Whether Secure Boot accepts this kernel of the catalogue once `signing` is done. It signs
-/// them all, but one that it does not name would refuse the driver of an NVIDIA card.
-fn can_sign(signing: &Entry, kernel: &str, simulated: &Simulated) -> bool {
+/// Whether the CachyOS kernels can be used with Secure Boot, once signed: they refuse the
+/// driver of an NVIDIA card.
+fn accept_the_driver(simulated: &Simulated) -> bool {
     let mut cards = ["gpu-nvidia-current", "gpu-nvidia-580xx"].iter();
-    signing.list("requires_any").contains(&kernel)
-        || cards.all(|card| simulated.facts[card] == Some(false))
+    cards.all(|card| simulated.facts[card] != Some(true))
 }
 
 /// What Secure Boot would refuse, or what nothing says it would accept, once these are
 /// applied: the kernel that starts by default, or the driver of the NVIDIA card.
 fn not_accepted(ids: &[&str], catalogue: &[Entry], simulated: &Simulated) -> Option<String> {
-    let entry = |id: &str| catalogue.iter().find(|entry| entry.id == id).unwrap();
     let will_be = |id: &str| ids.contains(&id) || simulated.done.contains(id);
     let signing = "kernel-cachyos-signing";
-    let signs = will_be("secure-boot-key") && will_be(signing);
+    let signs = will_be("secure-boot-key") && will_be(signing) && accept_the_driver(simulated);
     let starts_fedora = will_be(FEDORA) && !ids.contains(&"kernel-cachyos-default");
     if !starts_fedora {
         let mut kernels = catalogue.iter().filter(|e| e.flag("unsigned_kernel"));
@@ -4647,7 +4700,7 @@ fn not_accepted(ids: &[&str], catalogue: &[Entry], simulated: &Simulated) -> Opt
             let may_be_there = ids.contains(&id)
                 || simulated.applied.contains(id)
                 || simulated.unknown.contains(id);
-            may_be_there && !(signs && can_sign(entry(signing), id, simulated))
+            may_be_there && !signs
         });
         if let Some(kernel) = refused {
             return Some(kernel.id.clone());

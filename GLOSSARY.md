@@ -256,7 +256,7 @@ _En anglais_: pas de terme dans le code, qui dit « kernel of Fedora »
 _Avoid_: noyau de récupération, entrée « rescue »
 
 **Noyau refusé**:
-Noyau installé que Secure Boot, s'il est actif, ne laisse pas démarrer, parce qu'aucune clé acceptée ne le signe.
+Noyau installé qui ne convient pas avec Secure Boot actif. Soit aucune clé acceptée ne le signe, et il ne démarre pas ; soit il est signé et démarre, mais refuse le pilote de la carte NVIDIA.
 _En anglais_: refused kernel
 _Avoid_: noyau bloqué, noyau non signé, noyau incompatible
 

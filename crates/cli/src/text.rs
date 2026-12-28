@@ -12,10 +12,10 @@ use crate::style::{Style, Styles};
 
 use pixodrome_engine::{
     ActionKind, Analysis, Answer, ChoiceError, Desktop, Detection, Excluded, ExcludedReason,
-    FedoraDefault, LeftInPlaceReason, LeftoverOutcome, Mode, Modification, NotReady,
+    FedoraDefault, KernelRefusal, LeftInPlaceReason, LeftoverOutcome, Mode, Modification, NotReady,
     NotReadyReason, Plan, PlannedLeftover, REMOVE_REFUSED_KERNELS, REMOVE_SUPERSEDED_KERNEL,
-    Refusal, Retained, RetainedReason, SUPPORTED_FEDORA, State, UndeterminedReason, Usage, Warning,
-    WayOut,
+    Refusal, RefusedKernels, Retained, RetainedReason, SUPPORTED_FEDORA, State, UndeterminedReason,
+    Usage, Warning, WayOut,
 };
 
 /// What the user reads the plan for.
@@ -412,8 +412,13 @@ fn not_ready(modifications: &[NotReady], at_next_start: bool) -> String {
         "Do not restart yet: Secure Boot is on, or may turn itself back on at the next start, and \
          would refuse what is not ready for it"
     } else {
-        "Do not turn Secure Boot back on yet: it would refuse to start what is not ready for it"
+        "Do not turn Secure Boot back on yet: it would refuse what is not ready for it"
     });
+    let remove = format!(
+        "remove the CachyOS kernels, with {REMOVE_REFUSED_KERNELS}. DNF keeps the kernel in use: if \
+         it is this one, first restart and choose the kernel of Fedora in the startup menu, which \
+         Secure Boot accepts"
+    );
     for NotReady { id, reason } in modifications {
         text.push_str(&match reason {
             NotReadyReason::ToDo => format!(
@@ -421,10 +426,11 @@ fn not_ready(modifications: &[NotReady], at_next_start: bool) -> String {
                  and without refusing it nor what it needs"
             ),
             NotReadyReason::Incompatible => format!(
-                ". {id} is installed, and cannot start with Secure Boot: remove the CachyOS \
-                 kernels, with {REMOVE_REFUSED_KERNELS}. DNF keeps the kernel in \
-                 use: if it is this one, first restart and choose the kernel of Fedora in the \
-                 startup menu, which Secure Boot accepts"
+                ". {id} is installed, and cannot start with Secure Boot: {remove}"
+            ),
+            NotReadyReason::RefusesDriver => format!(
+                ". {id} is installed and signed, but it refuses the NVIDIA driver with Secure \
+                 Boot: {remove}"
             ),
             NotReadyReason::OtherKey => format!(
                 ". {id} was built on this computer with another key: once nothing is left to \
@@ -449,18 +455,34 @@ fn not_ready(modifications: &[NotReady], at_next_start: bool) -> String {
     text
 }
 
-/// Secure Boot refuses these kernels, which are installed. What is said of the screen and of
-/// the menu was seen: `documentations/noyaux.md`.
-fn refused_kernels(kernels: &[String], fedora: FedoraDefault, ways: &[WayOut]) -> String {
-    let kernels = kernels.join(", ");
-    let mut text = format!(
-        "Secure Boot is on, and refuses to start {kernels}, which is installed: no key that it \
-         accepts signs it. If this kernel is the default one, the computer does not start by \
-         itself. The screen shows \"bad shim signature\", then \"you need to load the kernel \
-         first\". Press a key, or wait: the startup menu comes. Its lines look the same, except for the \
-         version: with the arrow keys, choose one without \"cachy\", then press Enter. "
-    );
+/// These kernels are installed, and cannot be used with Secure Boot. What is said of the screen
+/// and of the menu was seen: `documentations/noyaux.md`.
+fn refused_kernels(refused: &RefusedKernels, fedora: FedoraDefault, ways: &[WayOut]) -> String {
+    let kernels = refused.kernels.join(", ");
+    let is_signed = refused.cause == KernelRefusal::RefusesDriver;
+    let mut text = if is_signed {
+        format!(
+            "Secure Boot is on. {kernels} is installed, and signed with your personal key: it can \
+             start, but with Secure Boot it refuses the NVIDIA driver, which the graphics card then \
+             cannot use. To start another kernel, choose it in the startup menu. Its lines look the \
+             same, except for the version: with the arrow keys, choose one without \"cachy\", then \
+             press Enter. "
+        )
+    } else {
+        format!(
+            "Secure Boot is on, and refuses to start {kernels}, which is installed: no key that it \
+             accepts signs it. If this kernel is the default one, the computer does not start by \
+             itself. The screen shows \"bad shim signature\", then \"you need to load the kernel \
+             first\". Press a key, or wait: the startup menu comes. Its lines look the same, except \
+             for the version: with the arrow keys, choose one without \"cachy\", then press Enter. "
+        )
+    };
     text.push_str(match fedora {
+        FedoraDefault::ToRun if is_signed => {
+            "This plan makes the kernel of Fedora the default one again, also after updates: see \
+             kernel-fedora-default below. Without a kernel of Fedora to start, it changes nothing, \
+             and tells what to do"
+        }
         FedoraDefault::ToRun => {
             "This plan makes the kernel of Fedora the default one again, so that the computer \
              starts by itself, also after updates: see kernel-fedora-default below. Without a \
@@ -506,9 +528,14 @@ fn refused_kernels(kernels: &[String], fedora: FedoraDefault, ways: &[WayOut]) -
                 } else {
                     "a code to type at the next start, which Pixodrome gives"
                 };
+                let still = if is_signed {
+                    format!("{kernels} still refuses it")
+                } else {
+                    format!("Secure Boot still refuses {kernels}")
+                };
                 format!(
                     "keep the NVIDIA driver \"Performance\", and sign it with a key of your \
-                     own, with {}. It takes {step}. Secure Boot still refuses {kernels}",
+                     own, with {}. It takes {step}. {still}",
                     additions(add)
                 )
             }
@@ -714,10 +741,10 @@ pub fn warning(warning: &Warning) -> String {
              yourself, once the computer has started on {by}: {REMOVE_SUPERSEDED_KERNEL}"
         ),
         Warning::RefusedKernels {
-            kernels,
+            refused,
             fedora_default,
             ways,
-        } => refused_kernels(kernels, *fedora_default, ways),
+        } => refused_kernels(refused, *fedora_default, ways),
         Warning::EacEntryBlocked { id, options } => {
             let options: Vec<_> = options.iter().map(|o| blocking_option(o, false)).collect();
             format!(
@@ -819,10 +846,20 @@ fn retained_reason(reason: &RetainedReason) -> String {
             )
         }
         RetainedReason::FirstOfGroup => "the first possible one of its group".into(),
-        RetainedReason::RefusedKernels { kernels } => format!(
-            "Secure Boot refuses to start {}, which may be the default kernel",
-            kernels.join(", ")
-        ),
+        RetainedReason::RefusedKernels(RefusedKernels { kernels, cause }) => {
+            let kernels = kernels.join(", ");
+            match cause {
+                KernelRefusal::NotSigned => {
+                    format!(
+                        "Secure Boot refuses to start {kernels}, which may be the default kernel"
+                    )
+                }
+                KernelRefusal::RefusesDriver => format!(
+                    "with Secure Boot, the NVIDIA driver is refused by {kernels}, which may be the \
+                     default kernel"
+                ),
+            }
+        }
         RetainedReason::Chosen => "you added it".into(),
         RetainedReason::NeededBy { modifications } => {
             format!("needed by {}", modifications.join(", "))

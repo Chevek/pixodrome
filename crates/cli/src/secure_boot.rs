@@ -3,7 +3,9 @@
 
 use std::io::{self, Write};
 
-use pixodrome_engine::{SecureBoot, SecureBootEffect, SecureBootState};
+use pixodrome_engine::{
+    KernelRefusal, RefusedKernels, SecureBoot, SecureBootEffect, SecureBootState,
+};
 
 use crate::style::{Style, Styles};
 use crate::text::detection_names;
@@ -129,9 +131,15 @@ fn sentence(effect: &SecureBootEffect, is_change: bool) -> String {
             format!("Pixodrome does not change the NVIDIA driver by itself, because of {id}")
         }
         SecureBootEffect::NoDriver => "Pixodrome chooses no NVIDIA driver by itself".into(),
-        SecureBootEffect::RefusedKernelsInstalled { kernels } => format!(
-            "Installed on this computer, but not signed for Secure Boot, so it cannot start: {}",
-            kernels.join(", ")
-        ),
+        SecureBootEffect::RefusedKernelsInstalled(RefusedKernels { kernels, cause }) => {
+            let why = match cause {
+                KernelRefusal::NotSigned => "not signed for Secure Boot, so it cannot start",
+                KernelRefusal::RefusesDriver => "it refuses the NVIDIA driver with Secure Boot",
+            };
+            format!(
+                "Installed on this computer, but {why}: {}",
+                kernels.join(", ")
+            )
+        }
     }
 }

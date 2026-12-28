@@ -147,7 +147,7 @@ Conséquence : le JSON seul ne dit pas quels redémarrages sont sans danger, car
 | `chosen` | l'utilisateur l'a ajoutée |
 | `required-by` (`choice`) | nécessaire à `choice`, que l'utilisateur a ajoutée |
 | `needed-by` (`modifications`) | nécessaire à ces modifications retenues. Elle ne vient pas d'elle-même |
-| `refused-kernels` (`kernels`) | retour au noyau Fedora par défaut, retenu d'office car Secure Boot refuse ces noyaux. L'utilisateur peut le refuser |
+| `refused-kernels` (`kernels`, `cause`) | retour au noyau Fedora par défaut, retenu d'office car ces noyaux ne conviennent pas avec Secure Boot. `cause` : voir [Noyau refusé](#noyau-refusé). L'utilisateur peut le refuser |
 
 ## Pourquoi une modification est écartée
 
@@ -258,13 +258,13 @@ Les tableaux suivent l'ordre de la liste, à garder à l'affichage. *Information
 
 | Code | Champs | Sens et conduite |
 |---|---|---|
-| `refused-kernels` | `kernels`, `fedora_default`, `ways`, `remove_command` | Secure Boot est actif et refuse ces noyaux installés, que ce plan ne signe pas. Voir [Noyau refusé](#noyau-refusé) |
+| `refused-kernels` | `kernels`, `cause`, `fedora_default`, `ways`, `remove_command` | Secure Boot est actif, et ces noyaux installés ne conviennent pas avec lui, même après ce plan. Voir [Noyau refusé](#noyau-refusé) |
 | `risky-setup-mode-avoided` | `key`, `dependents` | Ordinateur Dell ou Alienware : certains modèles ne démarrent plus une fois leurs clés Secure Boot effacées. La clé est écartée avec `dependents`, sauf si l'utilisateur l'ajoute elle-même. Expliquer le risque, ne pas inviter à passer en Setup Mode |
 | `risky-setup-mode` | `key` | Même risque, mais l'utilisateur a ajouté cette clé. Vient juste avant `setup-mode-needed`. À rappeler avec les étapes vers le Setup Mode |
 | `setup-mode-needed` | `key`, `dependents` | Secure Boot est actif, et cette clé ne peut être enrôlée qu'en Setup Mode. Elle est mise de côté avec `dependents`, dans l'ordre d'application. Expliquer l'étape, avec le chemin de `brand`, juste avant de proposer le redémarrage dans les réglages du firmware. Dire de choisir « CachyOS » au retour |
 | `usage-to-choose` | `usages` | *Information.* Setup Mode sans clé personnelle : l'utilisateur doit dire ce qu'il veut faire. Voir [Usage en Setup Mode](#usage-en-setup-mode) |
 | `eac-entry-later` | `id`, `after`, `add`, `setup_mode` | *Information.* L'entrée EAC ne peut pas encore venir, à cause d'une clé MOK inconnue. Voir le détail ci-dessous |
-| `not-ready-for-secure-boot` | `modifications`, `at_next_start`, `remove_command` | Secure Boot refuserait de démarrer `modifications`, et ce plan n'y change rien. Voir le détail ci-dessous |
+| `not-ready-for-secure-boot` | `modifications`, `at_next_start`, `remove_command` | `modifications` ne convient pas avec Secure Boot, et ce plan n'y change rien. Voir le détail ci-dessous |
 
 Puis un seul de ces trois, au plus. Le bilan doit le rappeler : `NextSteps` le donne dans `firmware`.
 
@@ -285,7 +285,7 @@ Puis un seul de ces trois, au plus. Le bilan doit le rappeler : `NextSteps` le d
 `not-ready-for-secure-boot` :
 
 - `at_next_start` à `true` : Secure Boot est actif, ou peut se réactiver seul au prochain démarrage. Ne proposer **aucun** redémarrage normal. À `false` : dire seulement de ne pas réactiver Secure Boot.
-- `remove_command` : la commande à montrer, que Pixodrome n'exécute pas. `null` si aucun élément n'est `incompatible`.
+- `remove_command` : la commande à montrer, que Pixodrome n'exécute pas. `null` si aucun élément n'est `incompatible` ou `refuses-driver`.
 - Un pilote que ce plan remplace n'est pas dans la liste. Si le remplacement n'aboutit pas, le bilan retient tout redémarrage, et le plan suivant le nomme.
 
 Chaque élément de `modifications` a un `id`, celui d'une modification ou d'un reste, et une `reason`, simple texte :
@@ -294,6 +294,7 @@ Chaque élément de `modifications` a un `id`, celui d'une modification ou d'un 
 |---|---|---|
 | `to-do` | une signature, ou le retour au noyau Fedora, que le plan laisse de côté | l'ajouter aux choix, sans la refuser |
 | `incompatible` | un noyau installé que Secure Boot refuse | `remove_command`. DNF garde le noyau en cours : s'il s'agit de lui, démarrer d'abord sur celui de Fedora |
+| `refuses-driver` | un noyau installé et signé, qui refuse le pilote de la carte NVIDIA avec Secure Boot | comme `incompatible`, sans dire qu'il n'est pas signé |
 | `other-key` | un pilote compilé ici avec une autre clé | une fois le plan appliqué : `sudo /usr/libexec/pixodrome/pixodrome-driver-key rebuild` |
 | `missing-key` | un pilote installé dont la clé n'est ni enrôlée, ni dans ce plan | ajouter cette modification aux choix |
 | `unknown-signer` | un reste : un pilote d'une autre source, dont la clé est inconnue | choisir un pilote de Pixodrome |
@@ -358,11 +359,18 @@ L'assistant ne refuse pas `--update-system` pour cette raison : si la réparatio
 
 ## Noyau refusé
 
-`refused-kernels` : Secure Boot a été activé après l'installation d'un noyau que rien ne signe.
+`refused-kernels` : des noyaux installés ne conviennent pas avec Secure Boot actif, souvent activé après leur installation.
+
+`cause`, un simple texte, la même pour tous les `kernels` :
+
+| Valeur | Sens |
+|---|---|
+| `not-signed` | aucune clé acceptée ne les signe : ils ne démarrent pas |
+| `refuses-driver` | la clé personnelle les signe, donc ils démarrent, mais ils refusent le pilote de la carte NVIDIA. Ne pas dire qu'ils ne sont pas signés, ni parler du message vu au démarrage |
 
 - `kernels` nomme des modifications, ou le reste `other-cachyos-kernel` : un noyau CachyOS hors du catalogue, ou dont le paquet principal a été retiré.
 - Le noyau par défaut ne se lit pas sans root : ne rien affirmer sur le prochain démarrage.
-- Expliquer le message vu au démarrage, et le choix du noyau Fedora dans le menu : [noyaux.md](../documentations/noyaux.md).
+- Expliquer le message vu au démarrage, pour `not-signed`, et le choix du noyau Fedora dans le menu : [noyaux.md](../documentations/noyaux.md).
 - Dire que le noyau refusé n'est pas désinstallé. `remove_command` est la commande à montrer, que Pixodrome n'exécute pas.
 
 `fedora_default`, un simple texte : ce que devient `kernel-fedora-default`.
@@ -379,7 +387,7 @@ L'assistant ne refuse pas `--update-system` pour cette raison : si la réparatio
 |---|---|
 | `protected-games` (`add`) | remplacer le pilote NVIDIA par « Protected Games ». Dire que rien n'est remplacé sans demande |
 | `stay-on-fedora` | rester sur le noyau Fedora : rien d'autre à faire |
-| `sign-driver` (`add`, `setup_mode`) | garder « Performance » et le signer. `setup_mode` à `true` : par le Setup Mode ; sinon par une clé MOK. Le noyau CachyOS reste refusé |
+| `sign-driver` (`add`, `setup_mode`) | garder « Performance » et le signer. `setup_mode` à `true` : par le Setup Mode ; sinon par une clé MOK. Le noyau CachyOS reste refusé : le texte dépend de `cause` |
 | `sign-kernels` (`add`, `risky`) | signer le noyau CachyOS avec la clé personnelle, par le Setup Mode ; il redevient alors le noyau par défaut. `risky` : effacer les clés de cet ordinateur est risqué, et `add` contient donc aussi la clé |
 | `turn-secure-boot-off` | désactiver de nouveau Secure Boot, pour retrouver l'état précédent |
 
@@ -432,7 +440,7 @@ Ajouter soi-même l'entrée EAC, avec « Protected Games » si la carte est NVID
 | `performance-driver` | les deux | le plan a le pilote NVIDIA « Performance » |
 | `driver-kept` (`id`) | les deux | le plan n'a pas de pilote NVIDIA, et laisse celui-ci, modification ou reste, présent ou peut-être présent |
 | `no-driver` | les deux | le plan n'a pas de pilote NVIDIA, et aucun n'est connu sur l'ordinateur |
-| `refused-kernels-installed` (`kernels`) | `on` | ces noyaux sont installés, et ne démarreraient pas. L'avertissement `refused-kernels`, lui, ne vient que si Secure Boot est actif |
+| `refused-kernels-installed` (`kernels`, `cause`) | `on` | ces noyaux sont installés, et ne conviennent pas avec Secure Boot. `cause` : voir [Noyau refusé](#noyau-refusé). L'avertissement `refused-kernels`, lui, ne vient que si Secure Boot est actif |
 
 Rien n'est dit du noyau ou du pilote si Pixodrome ne peut pas l'établir, ou si le noyau CachyOS est possible mais écarté. Les codes du pilote ne viennent qu'avec une carte NVIDIA.
 

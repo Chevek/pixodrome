@@ -1571,6 +1571,7 @@ fn gives_what_secure_boot_changes_as_codes() {
         ]
     );
     assert_eq!(part["on"][4]["kernels"], json!(["kernel-cachyos-lto"]));
+    assert_eq!(part["on"][4]["cause"], "not-signed");
     let off = [
         "startup-not-checked",
         "eac-v2-impossible",
@@ -1645,6 +1646,7 @@ fn gives_the_ways_out_of_a_refused_kernel_as_codes() {
     let warning = json!({
         "code": "refused-kernels",
         "kernels": kernels,
+        "cause": "not-signed",
         "fedora_default": "to-run",
         "ways": ways,
         "remove_command": REMOVE_CACHYOS,
@@ -1654,7 +1656,7 @@ fn gives_the_ways_out_of_a_refused_kernel_as_codes() {
     let fedora = retained
         .find(|r| r["id"] == "kernel-fedora-default")
         .unwrap();
-    let reason = json!({ "code": "refused-kernels", "kernels": kernels });
+    let reason = json!({ "code": "refused-kernels", "kernels": kernels, "cause": "not-signed" });
     assert_eq!(fedora["reason"], reason);
     assert_eq!(fedora["to_run"], true);
     let plan = plan_json(&["--refuse", "kernel-fedora-default"], &amd).1;

@@ -13,8 +13,8 @@ use pixodrome_engine::{
     EacCondition, EacState, EacSubject, Excluded, ExcludedReason, ExpectedRestart, FaultyModule,
     LeftInPlaceReason, Leftover, LeftoverOutcome, Modification, ModuleSignature, NotReadyReason,
     Place, Plan, PlannedLeftover, REMOVE_REFUSED_KERNELS, REMOVE_SUPERSEDED_KERNEL, Refusal,
-    Retained, RetainedReason, Rule, SUPPORTED_FEDORA, SecureBoot, State, UndeterminedReason,
-    Violation, Warning,
+    RefusedKernels, Retained, RetainedReason, Rule, SUPPORTED_FEDORA, SecureBoot, State,
+    UndeterminedReason, Violation, Warning,
 };
 use serde_json::{Map, Value, json};
 
@@ -601,12 +601,13 @@ fn warning(warning: &Warning) -> Value {
             "remove_command": REMOVE_SUPERSEDED_KERNEL,
         }),
         Warning::RefusedKernels {
-            kernels,
+            refused: RefusedKernels { kernels, cause },
             fedora_default,
             ways,
         } => json!({
             "code": "refused-kernels",
             "kernels": kernels,
+            "cause": cause,
             "fedora_default": fedora_default,
             "ways": ways,
             "remove_command": REMOVE_REFUSED_KERNELS,
@@ -623,7 +624,7 @@ fn warning(warning: &Warning) -> Value {
             "at_next_start": at_next_start,
             "remove_command": modifications
                 .iter()
-                .any(|one| one.reason == NotReadyReason::Incompatible)
+                .any(|one| matches!(one.reason, NotReadyReason::Incompatible | NotReadyReason::RefusesDriver))
                 .then_some(REMOVE_REFUSED_KERNELS),
         }),
         Warning::EacEntryBlocked { id, options } => {
@@ -674,8 +675,8 @@ fn retained_reason(reason: &RetainedReason) -> Value {
             json!({ "code": "preferred-with", "detections": detections })
         }
         RetainedReason::FirstOfGroup => json!({ "code": "first-of-group" }),
-        RetainedReason::RefusedKernels { kernels } => {
-            json!({ "code": "refused-kernels", "kernels": kernels })
+        RetainedReason::RefusedKernels(RefusedKernels { kernels, cause }) => {
+            json!({ "code": "refused-kernels", "kernels": kernels, "cause": cause })
         }
         RetainedReason::Chosen => json!({ "code": "chosen" }),
         RetainedReason::RequiredBy { choice } => {

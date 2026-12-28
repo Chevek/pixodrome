@@ -4,24 +4,21 @@
 
 use crate::resolution::{NVIDIA_DRIVERS, Resolution, Selection};
 use crate::secure_boot::{
-    driver_for_secure_boot, refused_kernels, way_back_to_fedora, will_be_signed,
+    RefusedKernels, driver_for_secure_boot, kernel_refusal, refused_kernels_once,
+    way_back_to_fedora,
 };
 use crate::{Detection, FedoraDefault, Modification, State, Warning, WayOut};
 
 impl<'a> Resolution<'a, '_> {
     /// The installed kernels that Secure Boot refuses now, and still will once this
     /// selection is applied. Never on a guess.
-    pub(crate) fn kernels_left_refused(&self, selection: &Selection<'a>) -> Vec<String> {
+    pub(crate) fn kernels_left_refused(&self, selection: &Selection<'a>) -> Option<RefusedKernels> {
         if !self.are_detected(&[Detection::SecureBoot]) {
-            return Vec::new();
+            return None;
         }
-        let mut kernels = refused_kernels(self.catalogue, self.analysis);
-        kernels.retain(|kernel| {
-            !will_be_signed(kernel, self.catalogue, self.analysis, |m| {
-                selection.contains(&m.id) || self.analysis.state(m) == State::Done
-            })
-        });
-        kernels
+        refused_kernels_once(self.catalogue, self.analysis, |m| {
+            self.is_ensured(&m.id, selection)
+        })
     }
 
     /// What brings the kernel of Fedora back by default. It comes once the selection is
@@ -29,11 +26,11 @@ impl<'a> Resolution<'a, '_> {
     /// not signed yet the default one.
     pub(crate) fn repair(
         &self,
-        refused_kernels: &[String],
+        refused_kernels: Option<&RefusedKernels>,
         selection: &Selection<'a>,
     ) -> Option<&'a Modification> {
         let repair = way_back_to_fedora(self.catalogue)?;
-        (!refused_kernels.is_empty()
+        (refused_kernels.is_some()
             && !selection.contains(&repair.id)
             && !self.choices.refused.contains(&repair.id)
             && self.possible(&repair.id).is_some()
@@ -45,20 +42,18 @@ impl<'a> Resolution<'a, '_> {
 
     pub(crate) fn refused_kernels_warning(
         &self,
-        kernels: Vec<String>,
+        refused: Option<RefusedKernels>,
         selection: &Selection<'a>,
     ) -> Option<Warning> {
-        if kernels.is_empty() {
-            return None;
-        }
+        let refused = refused?;
         let fedora_default = match way_back_to_fedora(self.catalogue) {
             Some(repair) if self.analysis.state(repair) == State::Done => FedoraDefault::Done,
             Some(repair) if selection.contains(&repair.id) => FedoraDefault::ToRun,
             _ => FedoraDefault::LeftOut,
         };
-        let ways = self.ways_out(&kernels, selection);
+        let ways = self.ways_out(&refused.kernels, selection);
         Some(Warning::RefusedKernels {
-            kernels,
+            refused,
             fedora_default,
             ways,
         })
@@ -142,14 +137,8 @@ impl<'a> Resolution<'a, '_> {
             add.insert(0, key.id.clone());
         }
         let with = self.with_additions(&add)?;
-        let is_signed = |kernel| {
-            will_be_signed(kernel, self.catalogue, self.analysis, |m| {
-                with.contains(&m.id)
-            })
-        };
-        kernels
-            .iter()
-            .any(is_signed)
+        kernel_refusal(self.catalogue, self.analysis, |m| with.contains(&m.id))
+            .is_none()
             .then_some(WayOut::SignKernels { add, risky })
     }
 

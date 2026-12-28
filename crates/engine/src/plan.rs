@@ -9,7 +9,7 @@ use crate::states::Presence;
 use crate::suitability::is_relevant;
 use crate::{
     ActionKind, Analysis, Answer, Catalogue, ContraryOption, Desktop, Detection, Disposition,
-    ExpectedRestart, Leftover, Mode, Modification, OwnAction, SecureBoot, State,
+    ExpectedRestart, Leftover, Mode, Modification, OwnAction, RefusedKernels, SecureBoot, State,
     UndeterminedReason,
 };
 
@@ -162,11 +162,11 @@ pub enum Warning {
     /// not built for its recent versions. The plan retains this other one instead, and
     /// leaves the first installed: only the user removes it.
     SupersededKernel { installed: String, by: String },
-    /// Secure Boot is on and refuses these installed kernels, which this plan does not
-    /// sign: the computer does not start by itself if one of them is the default one,
-    /// which only root can know. Before what concerns the drivers.
+    /// Secure Boot is on, and these installed kernels cannot be used with it, even after this
+    /// plan. If they are not signed, the computer does not start by itself if one of them is
+    /// the default one, which only root can know. Before what concerns the drivers.
     RefusedKernels {
-        kernels: Vec<String>,
+        refused: RefusedKernels,
         /// The way back to the kernel of Fedora by default.
         fedora_default: FedoraDefault,
         /// What the user can do next, in the order to show. None is retained by itself.
@@ -311,8 +311,11 @@ pub struct NotReady {
 pub enum NotReadyReason {
     /// It signs what is installed, and is not done.
     ToDo,
-    /// It is applied, but cannot be used with Secure Boot.
+    /// This kernel is installed, and Secure Boot would not let it start.
     Incompatible,
+    /// This kernel is installed and signed, but refuses the driver of the NVIDIA card with
+    /// Secure Boot.
+    RefusesDriver,
     /// This driver was built here before the personal key: the firmware has no key that
     /// signs it.
     OtherKey,
@@ -352,10 +355,9 @@ pub enum RetainedReason {
     },
     /// Nothing else decides: it is the first of its group that is possible.
     FirstOfGroup,
-    /// Secure Boot refuses these installed kernels, and one of them may be the default one.
-    RefusedKernels {
-        kernels: Vec<String>,
-    },
+    /// These installed kernels cannot be used with Secure Boot, and one of them may be the
+    /// default one.
+    RefusedKernels(RefusedKernels),
     /// The user added it.
     Chosen,
     /// The user added a modification that needs it.
@@ -573,7 +575,7 @@ pub fn compute_plan<'a>(
     let awaiting = resolution.awaiting_setup_mode(&selection);
     let ready = selection.without(&awaiting);
     let refused_kernels = resolution.kernels_left_refused(&ready);
-    let repair = resolution.repair(&refused_kernels, &ready);
+    let repair = resolution.repair(refused_kernels.as_ref(), &ready);
     let (selection, ready) = match repair {
         Some(repair) => (selection.with(repair), ready.with(repair)),
         None => (selection, ready),
@@ -603,9 +605,11 @@ pub fn compute_plan<'a>(
                         choice: choice.into(),
                     }
                 }
-                _ if repair.is_some_and(|repair| repair.id == modification.id) => {
-                    let kernels = refused_kernels.clone();
-                    RetainedReason::RefusedKernels { kernels }
+                _ if let Some(refused) = refused_kernels
+                    .as_ref()
+                    .filter(|_| repair.is_some_and(|repair| repair.id == modification.id)) =>
+                {
+                    RetainedReason::RefusedKernels(refused.clone())
                 }
                 _ if modification.on_demand || only_as_a_prerequisite(modification) => {
                     RetainedReason::NeededBy {
