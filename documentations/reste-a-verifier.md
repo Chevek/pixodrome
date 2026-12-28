@@ -26,7 +26,7 @@ Aucun essai en machine virtuelle ne prouve qu'un jeu protégé démarre : seules
 
 Rien n'y est vérifié. Les paquets, les scripts et la compilation le sont en conteneur, les étapes en machine virtuelle.
 
-**Ordre proposé pour une journée**, à confirmer par le mainteneur, qui lance lui-même chaque commande qui modifie le système ; un agent ne fait que des relevés. Construire le RPM la veille. Les lettres sont celles de [`essai-machine-virtuelle.md`](essai-machine-virtuelle.md).
+**Ordre pour une journée**, validé par le mainteneur le 28/12/2026. Il lance lui-même chaque commande qui modifie le système ; un agent ne fait que des relevés. Construire le RPM la veille. Les lettres sont celles de [`essai-machine-virtuelle.md`](essai-machine-virtuelle.md).
 
 1. Secure Boot inactif, « Performance », redémarrer : une image à l'écran.
 2. Mise à jour avec le module compilé d'avance (T).

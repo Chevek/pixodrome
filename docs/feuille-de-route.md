@@ -46,11 +46,12 @@ Aujourd'hui, l'analyse refuse une session sans GNOME ni KDE (`crates/engine/src/
 
 ## 5. Infrastructure des logiciels
 
-- Un logiciel est une modification optionnelle de `modifications.toml`, jamais cochée au départ, avec ses catégories (magasins de jeux, création…) et sa page « Logiciels » dans chaque interface. Steam et ProtonPlus y passent.
+- Un logiciel est une modification optionnelle de `modifications.toml`, jamais cochée au départ, avec ses catégories (magasins de jeux, création…) et sa page « Logiciels » dans chaque interface. Steam y passe.
+- **Outil ou logiciel ?** (décision du mainteneur, 28/12/2026) Un outil nécessaire au projet et généralement méconnu vient d'office ou coché : ProtonPlus, Warehouse, Sitra, Embellish, Flatseal. Un logiciel connu, ou l'alternative à un logiciel connu, dépend des usages : il est laissé au choix, décoché.
 - Installer seulement : ni mise à jour ni désinstallation. Une sélection courte, pas un magasin.
 - Deux formes nouvelles : l'étape guidée (Pixodrome ouvre la page officielle, l'utilisateur indique le fichier téléchargé) et l'AppImage installée sans root dans le dossier personnel, avec son raccourci.
 
-Aujourd'hui, le catalogue n'a pas encore cette catégorie. `steam` est déjà décoché au départ, mais d'autres applications viennent d'office (`protonplus`, `warehouse`, `sitra`, `embellish`) ou sont cochées (`flatseal`) : ne pas les prendre pour modèles. Seuls Steam et ProtonPlus ont une décision ; pour les autres, elle reste à prendre.
+Aujourd'hui, le catalogue n'a pas encore cette catégorie. `steam` y est déjà décoché : c'est le modèle.
 
 ## 6. Noyau OGC, et mises à jour hors dépôts
 

@@ -124,6 +124,8 @@ Tests : `crates/application/tests/refusals.rs`, `root_system.rs`, `update.rs`. D
 
 ### Une version de Fedora, ajoutée ou retirée
 
+Une version est retirée à sa fin de vie officielle (décision du mainteneur, 28/12/2026) : Fedora 44, prévue le 02/06/2027 au [calendrier](https://fedorapeople.org/groups/schedule/f-44/f-44-key-tasks.html), date qui suit la sortie de Fedora 46 et peut bouger.
+
 - **Code :** `SUPPORTED_FEDORA` dans `crates/engine/src/analysis.rs`. `crates/engine/tests/analysis.rs` attend le refus de la version suivante, et `crates/cli/tests/` cite les versions acceptées.
 - **Essais :** les versions de `tests/containers/*.sh`, `tests/containers-common.sh`, `tests/vm/machine.sh`, `tests/vm-machine.sh` et `.github/workflows/`.
 - **RPM :** `packaging/build-rpm.sh` construit sur la plus ancienne version acceptée.
