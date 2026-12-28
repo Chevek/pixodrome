@@ -460,8 +460,10 @@ Ajouter soi-même l'entrée EAC, avec « Protected Games » si la carte est NVID
 | `absent` | non. Une clé MOK inconnue, s'il y en a une, en est une autre |
 | `enrolled` | oui : Pixodrome la réutilise, sans nouvel écran MOK |
 | `unverified` | une clé MOK inconnue est là, peut-être celle-ci. Le dire ainsi. La première action de l'assistant root les compare |
-| `replaced` | `akmods` a créé une autre clé depuis : l'ancienne est enrôlée, pas la nouvelle. Le dire |
+| `replaced` | une ancienne clé d'`akmods` est enrôlée, mais il ne signe plus avec elle. Le dire |
 | `undetermined` | la liste est illisible. Ne rien supposer |
+
+Limite : `enrolled` date de la dernière action de l'assistant root. Si `akmods` a changé de clé depuis, ou si l'ancienne copie n'a pas pu être retirée (disque en lecture seule), le plan ne le voit pas. L'assistant, lui, interroge toujours la clé d'`akmods` : il refuse alors ce qui en dépend, avec `missing-prerequisite`.
 
 Rien n'est dit du noyau ou du pilote si Pixodrome ne peut pas l'établir, par exemple si un noyau CachyOS installé est peut-être signé, ou si le noyau CachyOS est possible mais écarté. Les codes du pilote ne viennent qu'avec une carte NVIDIA.
 

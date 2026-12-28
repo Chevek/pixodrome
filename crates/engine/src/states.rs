@@ -209,14 +209,6 @@ impl Modification {
         Some(interpret(run(script, LIMIT), self.check_reports_updates))
     }
 
-    /// The same, without root: undetermined if only root can tell.
-    pub(crate) fn verify_without_root(&self, run: &RunCheck) -> Option<State> {
-        if self.check.is_some() && self.check_needs_root {
-            return Some(ask_without_root(self.check_without_root.as_deref(), run));
-        }
-        self.verify(run)
-    }
-
     /// [`State::Done`] if what its commands asked for only waits for the restart,
     /// [`State::ToDo`] if not. `None` if it never has to wait to be confirmed.
     pub fn verify_pending(&self, run: &RunCheck) -> Option<State> {

@@ -95,12 +95,14 @@ pub enum Objection {
 
 /// All that is wrong with this list on this machine: empty for every
 /// [`crate::Plan::ids_to_run`] of the same machine. The analysis needs no states:
-/// the few checks that matter here are run again, with the rights of the user.
+/// the few checks that matter here are run again, with the rights of the user (`run`), or of
+/// root for those that need them (`run_as_root`).
 pub fn objections(
     ids: &[&str],
     catalogue: &Catalogue,
     analysis: &Analysis,
     run: &RunCheck,
+    run_as_root: &RunCheck,
 ) -> Vec<Objection> {
     let mut objections = Vec::new();
     let mut entries = Vec::new();
@@ -121,6 +123,7 @@ pub fn objections(
         catalogue,
         analysis,
         run,
+        run_as_root,
         applied: RefCell::default(),
     };
     for (index, entry) in entries.iter().enumerate() {
@@ -173,6 +176,7 @@ struct Review<'a> {
     catalogue: &'a Catalogue,
     analysis: &'a Analysis,
     run: &'a RunCheck<'a>,
+    run_as_root: &'a RunCheck<'a>,
     /// What is already known of the modifications outside the list.
     applied: RefCell<BTreeMap<&'a str, bool>>,
 }
@@ -261,10 +265,10 @@ impl<'a> Review<'a> {
         })
     }
 
-    /// Whether a modification outside the list is on the machine. One that only
-    /// root can check does not count: a plan always has it to run, unless what root left
-    /// for everyone was enough to know, so this reads the same. Nor does what a key
-    /// signed, if this key is to enrol: it is then to sign again. Nor does what signs the
+    /// Whether a modification outside the list is on the machine. One that only root can check
+    /// is asked to root, never to what root left for everyone (`check_without_root`): that is
+    /// enough for a plan, but it may be out of date. Without an answer, it does not count.
+    /// Nor does what a key signed, if this key is to enrol: it is then to sign again. Nor does what signs the
     /// kernels, if it is to update: it perhaps does not sign the next one.
     fn is_applied(&self, id: &'a str) -> bool {
         if let Some(known) = self.applied.borrow().get(id) {
@@ -272,7 +276,10 @@ impl<'a> Review<'a> {
         }
         let mut modifications = self.catalogue.modifications.iter();
         let modification = modifications.find(|m| m.id == id);
-        let state = modification.and_then(|m| m.verify_without_root(self.run));
+        let state = modification.and_then(|m| {
+            let as_root = m.check_needs_root;
+            m.verify(if as_root { self.run_as_root } else { self.run })
+        });
         let signs = modification.is_some_and(|m| signs_kernels(m, self.catalogue));
         let mut applied =
             state.is_some_and(|state| state == State::Done || !signs && state.is_applied());

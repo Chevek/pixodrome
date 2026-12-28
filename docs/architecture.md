@@ -100,7 +100,7 @@ L'assistant refuse **avant** la première commande, dans cet ordre :
 
 1. `forget_inherited` : rien de la session ne survit dans le processus root.
 2. `authorise` : l'utilisateur vient de `pkexec`, et une seule action tourne à la fois.
-3. `publish_local_key` : le certificat de la clé locale est publié, pour juger avec la clé du moment. Un échec n'arrête rien.
+3. `publish_local_key` : le certificat de la clé locale est publié, pour le plan suivant. Un échec n'arrête rien : la liste est jugée avec la clé d'`akmods`, pas avec cette copie.
 4. Une nouvelle analyse de la machine, et le jugement de la liste (`request.rs`).
 5. Pour une application : aucune mise à jour programmée, de qui que ce soit, sauf pour réparer le module NVIDIA. Pour une mise à jour préalable : aucune de PackageKit, d'un outil inconnu ou pour changer de version de Fedora ; elle remplace les autres.
 6. Le contrôle DNF bloque vraiment (`Control::blocks`).

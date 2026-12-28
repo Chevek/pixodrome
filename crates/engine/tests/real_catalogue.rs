@@ -548,7 +548,7 @@ fn before_secure_boot(
     let precautions = precautions(catalogue, &analysis, &choices, &plan)?;
     let ids = precautions.plan.ids_to_run();
     let run = |script: &str, limit| machine.run(script, limit);
-    assert_eq!(objections(&ids, catalogue, &analysis, &run), []);
+    assert_eq!(objections(&ids, catalogue, &analysis, &run, &run), []);
     let ids = ids.into_iter().map(str::to_owned).collect();
     Ok((ids, precautions.restart_first))
 }
@@ -1337,7 +1337,7 @@ fn the_root_helper_accepts_each_usage_and_refuses_what_contradicts_it() {
         let machine = machine(card, V3_FLAGS, false).setup_mode(enrolled);
         let analysis = analyse(&machine).unwrap();
         let run = |script: &str, limit| machine.run(script, limit);
-        let review = |ids: &[&str]| objections(ids, &catalogue, &analysis, &run);
+        let review = |ids: &[&str]| objections(ids, &catalogue, &analysis, &run, &run);
         let plan = plan_with(&catalogue, &machine, &[], &[]);
         assert_eq!(review(&plan.ids_to_run()), []);
         for usage in usages(&plan).unwrap() {
@@ -1358,7 +1358,10 @@ fn the_root_helper_accepts_each_usage_and_refuses_what_contradicts_it() {
     let both = ["terra", "secure-boot-key", "nvidia-driver", EAC];
     let ids = ["nvidia-driver", EAC].map(String::from);
     let expected = [Objection::Incompatible { ids }];
-    assert_eq!(objections(&both, &catalogue, &analysis, &run), expected);
+    assert_eq!(
+        objections(&both, &catalogue, &analysis, &run, &run),
+        expected
+    );
 }
 
 /// It needs the personal key, which only the user can ask for.
@@ -2175,7 +2178,7 @@ fn what_was_just_applied_is_not_undone_before_its_restart() {
     let run = |script: &str, limit| machine.run(script, limit);
     let analysis = analysis(&machine, &catalogue);
     assert_eq!(
-        objections(&plan.ids_to_run(), &catalogue, &analysis, &run),
+        objections(&plan.ids_to_run(), &catalogue, &analysis, &run, &run),
         []
     );
 
@@ -2674,7 +2677,7 @@ fn without_its_module_only_an_nvidia_driver_and_what_it_needs_are_left() {
             let (machine, ids) = (machine(), plan.ids_to_run());
             let run = |script: &str, limit| machine.run(script, limit);
             let analysis = analysis(&machine, &catalogue);
-            assert_eq!(objections(&ids, &catalogue, &analysis, &run), []);
+            assert_eq!(objections(&ids, &catalogue, &analysis, &run, &run), []);
         };
         let plan = plan_with(&catalogue, &machine(), &[], &[]);
         assert_eq!(plan.ids_to_run(), ["terra", by_itself]);
@@ -3064,17 +3067,20 @@ fn the_local_key_that_is_enrolled_is_used_again() {
         let list = plan.ids_to_run();
         assert!(list.contains(&driver) && !list.contains(&mok), "{list:?}");
         // The root helper finds it too, but not if akmods made another key since.
+        const ROOT_CHECK: &str =
+            "/usr/libexec/pixodrome/pixodrome-mok --trusted /etc/pki/akmods/certs/public_key.der";
         let refused = |machine: &FakeMachine| {
             let run = |script: &str, limit| machine.run(script, limit);
-            objections(&list, &catalogue, &analyse(machine).unwrap(), &run)
+            objections(&list, &catalogue, &analyse(machine).unwrap(), &run, &run)
         };
-        assert_eq!(refused(&enrolled()), []);
+        assert_eq!(refused(&enrolled().command(ROOT_CHECK, 0, "")), []);
         let missing = Objection::MissingPrerequisite {
             id: driver.into(),
             candidates: vec![key.into(), mok.into()],
         };
         for code in [1, 126] {
-            let changed = enrolled().command(LOCAL_KEY_CHECK, code, "");
+            // Whatever the copy says.
+            let changed = enrolled().command(ROOT_CHECK, code, "");
             assert_eq!(refused(&changed), std::slice::from_ref(&missing));
         }
 
@@ -3996,6 +4002,8 @@ struct Simulated {
     done: BTreeSet<String>,
     /// Those, and the ones that are there in a version perhaps outdated, or incomplete.
     applied: BTreeSet<String>,
+    /// Those that only root knows to be there.
+    known_to_root: BTreeSet<String>,
     /// The incomplete ones: still to do, so nothing can count on them.
     incomplete: BTreeSet<String>,
     /// Those whose check gives no answer.
@@ -4211,6 +4219,7 @@ fn simulate(random: &mut Random, catalogue: &[Entry], leftovers: &[Entry]) -> Si
     facts.insert("default-kernel-followed", Some(true));
 
     let mut done = BTreeSet::new();
+    let mut known_to_root = BTreeSet::new();
     let mut outdated = BTreeSet::new();
     let mut unknown = BTreeSet::new();
     let mut perhaps_incomplete = Vec::new();
@@ -4241,7 +4250,9 @@ fn simulate(random: &mut Random, catalogue: &[Entry], leftovers: &[Entry]) -> Si
                 done.insert(entry.id.clone());
             }
         }
-        if succeeds && !entry.flag("check_needs_root") {
+        if succeeds && entry.flag("check_needs_root") {
+            known_to_root.insert(entry.id.clone());
+        } else if succeeds {
             done.insert(entry.id.clone());
         }
         let code = random.below(8);
@@ -4330,6 +4341,7 @@ fn simulate(random: &mut Random, catalogue: &[Entry], leftovers: &[Entry]) -> Si
         desktop,
         facts,
         applied: &done | &outdated,
+        known_to_root,
         incomplete,
         unknown,
         signature_accepted,
@@ -4557,6 +4569,7 @@ fn is_acceptable(
             Some(place) => place < index,
             // The script of another version perhaps does not sign the next kernel.
             None if *id == SIGNING => simulated.done.contains(*id),
+            None if simulated.known_to_root.contains(*id) => true,
             None => simulated.applied.contains(*id) && !simulated.incomplete.contains(*id),
         };
         lift.map_or(suits(one, simulated), lift_comes)
@@ -5557,7 +5570,7 @@ fn respects_every_rule_on_many_machines() {
                 assert!(right && all && settled, "{usage:?}\n{}", case());
                 let list: Vec<_> = plan.ids_to_run();
                 let run = |script: &str, limit| simulated.machine.run(script, limit);
-                let refused = objections(&list, &catalogue, &analysis, &run);
+                let refused = objections(&list, &catalogue, &analysis, &run, &run);
                 assert_eq!(refused, [], "{list:?}\n{}", case());
                 usages_seen.insert(format!("{usage:?}"));
             }
@@ -5593,7 +5606,7 @@ fn respects_every_rule_on_many_machines() {
             let review = |list: &[String]| {
                 let list: Vec<_> = list.iter().map(String::as_str).collect();
                 let run = |script: &str, limit| simulated.machine.run(script, limit);
-                objections(&list, &catalogue, &analysis, &run)
+                objections(&list, &catalogue, &analysis, &run, &run)
             };
             // So does it accept what comes before Secure Boot, where the user is asked.
             let is = |detection| analysis.detection(detection);

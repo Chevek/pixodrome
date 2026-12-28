@@ -27,6 +27,14 @@ mok_request = "is key missing"
 commands = "request key"
 
 [[modification]]
+id = "fonts"
+mode = "auto"
+title = "Fonts"
+windows = "Fonts"
+summary = "Installs fonts."
+commands = "install fonts"
+
+[[modification]]
 id = "driver"
 mode = "auto"
 requires_if_secure_boot = ["key"]
@@ -46,6 +54,7 @@ fn computer() -> FakeComputer {
     FakeComputer::new(machine)
         .checked_as_root("is akmods key trusted")
         .when_run("install driver", Execution::succeeds())
+        .when_run("install fonts", Execution::succeeds())
 }
 
 fn apply(computer: &FakeComputer, ids: &[&str]) -> (Vec<Event>, Ending) {
@@ -86,10 +95,10 @@ fn a_list_is_judged_with_the_key_of_today() {
     let new = b"another certificate";
     let mut computer =
         computer().with_local_key(new, Some(LOCAL_CERTIFICATE), "is copy trusted", 1);
-    computer.machine =
-        std::mem::take(&mut computer.machine)
-            .local_key()
-            .command("is copy trusted", 0, "");
+    computer.machine = std::mem::take(&mut computer.machine)
+        .local_key()
+        .command("is akmods key trusted", 1, "")
+        .command("is copy trusted", 0, "");
     assert_eq!(local_key(&computer), LocalKey::Enrolled);
     let (_, ending) = apply(&computer, &["driver"]);
     let Ending::Refused(reasons) = ending else {
@@ -103,6 +112,36 @@ fn a_list_is_judged_with_the_key_of_today() {
     assert_eq!(computer.executed(), [""; 0]);
     // The next plan knows it.
     assert_eq!(local_key(&computer), LocalKey::Replaced);
+}
+
+/// The copy of another key stays there, enrolled, and root could not replace it.
+#[test]
+fn a_copy_that_root_could_not_compare_is_never_believed() {
+    // 126: root does not know either.
+    for code in [1, 126] {
+        let mut computer = computer();
+        computer.machine = std::mem::take(&mut computer.machine)
+            .local_key()
+            .command("is akmods key trusted", code, "")
+            .command("is copy trusted", 0, "");
+        let (_, ending) = apply(&computer, &["fonts", "driver"]);
+        let Ending::Refused(reasons) = ending else {
+            panic!("{ending:?}");
+        };
+        let missing = Objection::MissingPrerequisite {
+            id: "driver".into(),
+            candidates: vec!["key".into()],
+        };
+        assert_eq!(reasons, [RefusalReason::List(missing)]);
+        assert_eq!(computer.executed(), [""; 0]);
+
+        // What does not need the key goes on.
+        let (_, ending) = apply(&computer, &["fonts"]);
+        let Ending::Finished(report) = ending else {
+            panic!("{ending:?}");
+        };
+        assert_eq!(report.steps[0].outcome, Outcome::Applied);
+    }
 }
 
 #[test]

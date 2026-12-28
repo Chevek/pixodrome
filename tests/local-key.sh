@@ -79,7 +79,7 @@ enrol other first
 create second; use second
 expect "the new key takes its place" 'publish && is "$copy" second'
 expect "the former one, still enrolled, can be named" 'is "$former" first && [[ $(stat -c %a "$former") == 644 ]]'
-expect "it is said" 'grep -q "another key" "$PIXODROME_ROOT/said"'
+expect "it is said" 'grep -q "no longer signs with the same key" "$PIXODROME_ROOT/said"'
 enrol other first second
 expect "both enrolled: the former one stays" 'publish && is "$copy" second && is "$former" first'
 enrol other second
@@ -91,6 +91,28 @@ expect "a key that waits for the MOK screen is kept" 'publish && is "$copy" seco
 rm "${list/ListRT/New}"
 enrol third; publish; use third
 expect "the former key is used again" 'publish && is "$copy" third && [[ ! -e $former ]]'
+
+# The old copy is there, and the new one cannot be written: the disk is full. Renaming needs no
+# room. A copy that nobody could compare must not be believed.
+publish_on_full_disk() { (set -o pipefail; ulimit -f 0; "$here/system/pixodrome-local-key" publish 2>&1 | cat > /dev/null); }
+enrol other first third; publish; use first
+expect "full disk: it fails, and the old copy is no longer the local key" '! publish_on_full_disk && [[ ! -e $copy && ! -e $copy.new ]]'
+expect "full disk: the old key can still be named" 'is "$former" third'
+expect "then there is room again" 'publish && is "$copy" first && is "$former" third'
+expect "full disk, same key: its copy stays" 'publish_on_full_disk; is "$copy" first'
+for broken in missing empty; do
+    use first; publish
+    if [[ $broken == missing ]]; then rm "$akmods/certs/public_key.der"; else : > "$akmods/certs/empty.der"; use empty; fi
+    publish || true
+    expect "$broken key: the old copy is no longer the local key" '[[ ! -e $copy ]] && is "$former" first'
+done
+use first; publish
+if [[ $EUID -ne 0 ]]; then
+    use second; chmod 555 "$public"
+    expect "nothing can change there: it is a failure" '! publish && is "$copy" first'
+    chmod 755 "$public"; use first; publish
+fi
+enrol third; use third; publish
 
 # Where the list is.
 enrol other; variable="${list/RT-/RT1-}" enrol third
