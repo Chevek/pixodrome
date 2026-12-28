@@ -14,6 +14,43 @@ pub const DRIVER_MODULE_CHECK: &str = "/usr/libexec/pixodrome/pixodrome-driver-m
 /// The installed kernels that have it, the newest first.
 pub const DRIVER_MODULE_KERNELS: &str = "/usr/libexec/pixodrome/pixodrome-driver-module kernels";
 
+/// Whether Secure Boot accepts this module in the kernel in use, without root. The script also
+/// answers 10 for a key that only waits for the MOK screen: this is no refusal.
+pub const DRIVER_SIGNATURE_CHECK: &str = "/usr/libexec/pixodrome/pixodrome-signatures module";
+/// Builds and signs again what the key of another day signed.
+pub const REBUILD_DRIVER: &str = "sudo /usr/libexec/pixodrome/pixodrome-driver-key rebuild";
+
+/// Whether Secure Boot, which is on, accepts the driver in use. Undetermined too if this
+/// driver is not the one that the next start uses.
+pub(crate) fn is_accepted(catalogue: &Catalogue, analysis: &Analysis, run: &RunCheck) -> Answer {
+    if analysis.detection(Detection::SecureBoot) != Answer::Yes
+        || !is_in_use(catalogue, analysis)
+        || interpret(run(DRIVER_MODULE_CHECK, LIMIT), false) != State::Done
+    {
+        return Answer::Undetermined;
+    }
+    match run(DRIVER_SIGNATURE_CHECK, LIMIT).map(|output| output.code) {
+        Ok(Some(0)) => Answer::Yes,
+        Ok(Some(1)) => Answer::No,
+        _ => Answer::Undetermined,
+    }
+}
+
+/// Whether there may be an NVIDIA card, whose driver was not applied since this start.
+fn is_in_use(catalogue: &Catalogue, analysis: &Analysis) -> bool {
+    let cards = [
+        Detection::GpuNvidiaCurrent,
+        Detection::GpuNvidia580xx,
+        Detection::GpuNvidiaTooOld,
+    ];
+    let expected = analysis.expected_restart.as_ref();
+    let waits = |m: &Modification| {
+        is_driver(m) && expected.is_some_and(|e| e.modifications.contains(&m.id))
+    };
+    cards.map(|card| analysis.detection(card)) != [Answer::No; 3]
+        && !catalogue.modifications.iter().any(waits)
+}
+
 /// The kernel in use does not have the module of the installed driver.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct MissingModule {
@@ -25,17 +62,7 @@ impl MissingModule {
     /// Never on a guess. A driver applied since this start is not missing: it only waits for
     /// the restart, perhaps on another kernel.
     pub(crate) fn find(catalogue: &Catalogue, analysis: &Analysis, run: &RunCheck) -> Option<Self> {
-        let cards = [
-            Detection::GpuNvidiaCurrent,
-            Detection::GpuNvidia580xx,
-            Detection::GpuNvidiaTooOld,
-        ];
-        let expected = analysis.expected_restart.as_ref();
-        let waits = |m: &Modification| {
-            is_driver(m) && expected.is_some_and(|e| e.modifications.contains(&m.id))
-        };
-        if cards.map(|card| analysis.detection(card)) == [Answer::No; 3]
-            || catalogue.modifications.iter().any(waits)
+        if !is_in_use(catalogue, analysis)
             || interpret(run(DRIVER_MODULE_CHECK, LIMIT), false) != State::ToDo
         {
             return None;

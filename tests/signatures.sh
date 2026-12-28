@@ -1,0 +1,116 @@
+#!/usr/bin/bash
+# Tests what tells whether Secure Boot accepts a kernel and its NVIDIA module, with real
+# certificates and a fake firmware, in a fake root.
+set -eu
+here="$(cd "$(dirname "$0")/.." && pwd)"
+export PIXODROME_ROOT; PIXODROME_ROOT="$(mktemp -d)"
+trap 'rm -rf "${PIXODROME_ROOT:?}"' EXIT
+# shellcheck source=tests/fake-nvidia
+. "$here/tests/fake-nvidia"
+# shellcheck source=tests/fake-firmware
+. "$here/tests/fake-firmware"
+export PATH="$PIXODROME_ROOT/bin:$PATH"
+fedora=7.3.9-300.fc45.x86_64 cachyos=7.4.0-3.cachyos1.fc45.x86_64
+mkdir -p "$PIXODROME_ROOT/boot"
+
+# 0: accepted, 1: refused, 10: the key is only requested, 126: no answer.
+expect() {
+    local code=0
+    "$here/system/pixodrome-signatures" "$3" "${4:-}" 2> "$PIXODROME_ROOT/reason" || code=$?
+    if [[ $code == "$2" && ( $code == 0 || -s $PIXODROME_ROOT/reason ) ]]; then echo "ok   $1"
+    else echo "FAIL $1: expected $2, got $code: $(cat "$PIXODROME_ROOT/reason")"; exit 1; fi
+}
+kernel_signed_by() { signed_by "${@:2}" > "$PIXODROME_ROOT/boot/vmlinuz-$1"; }
+
+create_key fedora-ca
+create_certified_key fedora-signer fedora-ca
+# With a first bit of one, openssl shows a zero before it, and modinfo does not.
+create_key local -set_serial 0xD11C83243AC35ABDC2857F0423DD30B0
+create_key other -set_serial 0x481DE8891E3B0FEE09B7261BD8506C36DE0ECDD9
+
+# Without Secure Boot, nothing is refused.
+kernel_signed_by "$cachyos"; module "$fedora" 620.85.02 local
+expect "no UEFI: the kernel" 0 kernel "$cachyos"
+expect "no UEFI: the module" 0 module "$fedora"
+firmware 0
+expect "Secure Boot off" 0 kernel "$cachyos"
+firmware 1 1
+expect "Setup Mode: Secure Boot is off" 0 kernel "$cachyos"
+firmware 1
+printf '\1' | variable "MokSBStateRT-$shim"
+expect "the user turned the validation of shim off" 0 kernel "$cachyos"
+printf '\7\0\0\0\1' > "$variables/MokSBStateRT-$shim"
+expect "unless shim did not write it" 1 kernel "$cachyos"
+rm "$variables/MokSBStateRT-$shim"
+
+# The kernel.
+expect "a kernel without a signature" 1 kernel "$cachyos"
+kernel_signed_by "$fedora" fedora-signer
+expect "a key that nobody certifies here" 1 kernel "$fedora"
+trust "$mok" fedora-ca
+expect "a key certified by the one of the list of shim" 0 kernel "$fedora"
+kernel_signed_by "$cachyos" local
+expect "a key that nothing trusts" 1 kernel "$cachyos"
+trust "$db" other local
+expect "a personal key of the firmware" 0 kernel "$cachyos"
+rm "$variables/$db"
+trust "MokListRT1-$shim" local
+expect "a key of the second part of the list" 0 kernel "$cachyos"
+trust "MokDel-$shim" local
+expect "a key that goes at the next start" 1 kernel "$cachyos"
+trust "$db" local
+expect "which the firmware has too" 0 kernel "$cachyos"
+rm "$variables/"{"$db","MokDel-$shim","MokListRT1-$shim"}
+kernel_signed_by "$cachyos" other fedora-signer
+expect "one of two signatures is enough" 0 kernel "$cachyos"
+truncate -s -10 "$PIXODROME_ROOT/boot/vmlinuz-$cachyos"
+expect "a file that is not whole" 1 kernel "$cachyos"
+: > "$PIXODROME_ROOT/boot/vmlinuz-$cachyos"
+expect "an empty file" 1 kernel "$cachyos"
+rm "$PIXODROME_ROOT/boot/vmlinuz-$cachyos"
+expect "no file: nothing is claimed" 126 kernel "$cachyos"
+
+# The module.
+expect "a module signed by a key that nothing trusts" 1 module "$fedora"
+trust "MokNew-$shim" local
+expect "whose key waits for the MOK screen" 10 module "$fedora"
+rm "$variables/MokNew-$shim"
+trust "$mok" fedora-ca local
+expect "whose key is enrolled" 0 module "$fedora"
+module "$cachyos" 620.85.02 local
+expect "the same with CachyOS" 0 module "$cachyos"
+trust "$mok" fedora-ca; trust "$db" local
+expect "a key of the firmware: the kernel of Fedora takes it" 0 module "$fedora"
+expect "a key of the firmware: the one of CachyOS does not" 1 module "$cachyos"
+module "$fedora" 620.85.02 unsigned
+expect "a module without a signature" 1 module "$fedora"
+module "$fedora" 620.85.02 unreadable
+expect "a signature that modinfo cannot read" 126 module "$fedora"
+no_module "$fedora"
+expect "no module: nothing is refused" 0 module "$fedora"
+
+# What cannot be read is never a refusal.
+kernel_signed_by "$fedora" local; module "$fedora" 620.85.02 other
+for name in "$db" "$mok" "SetupMode-$vendor" "SecureBoot-$vendor"; do
+    mv "$variables/$name" "$PIXODROME_ROOT/kept"; : > "$variables/$name"
+    expect "$name is empty" 126 module "$fedora"
+    mv "$PIXODROME_ROOT/kept" "$variables/$name"
+done
+rm "$variables/$mok"
+expect "no list of shim, and nothing says why" 126 module "$fedora"
+mkdir "$PIXODROME_ROOT/sys/firmware/efi/mok-variables"
+expect "a computer that does not start with shim" 1 module "$fedora"
+expect "whose firmware has the key" 0 kernel "$fedora"
+rm "$variables"/*
+expect "the variables of the firmware are not there" 126 kernel "$fedora"
+
+# A kernel of Fedora that is not installed yet.
+no_firmware
+expect "no UEFI: a kernel of Fedora can come" 0 fedora
+firmware 1; trust "$db" local
+trust "$mok" local
+expect "without the key of Fedora" 1 fedora
+{ printf '\7\0\0\0'; cat "$here/tests/containers/leftovers/fedora-secure-boot-ca.der"; } > "$variables/$mok"
+expect "with its real one" 0 fedora
+: > "$variables/$mok"
+expect "without an answer" 126 fedora

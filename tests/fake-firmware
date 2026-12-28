@@ -1,0 +1,52 @@
+# shellcheck shell=bash
+# Sourced by the tests about Secure Boot: a fake firmware, with real certificates, in the fake
+# root PIXODROME_ROOT. The signatures are only the certificate that a real one carries: the
+# cases boot_states and signed_default of tests/containers/leftovers.sh use real ones.
+variables="$PIXODROME_ROOT/sys/firmware/efi/efivars" keys="$PIXODROME_ROOT/keys"
+vendor=8be4df61-93ca-11d2-aa0d-00e098032b8c shim=605dab50-e046-4300-abb6-3dd810dd8b23
+# shellcheck disable=SC2034 # for the tests
+db=db-d719b2cb-3d3a-4596-a3bc-dad00e67656f mok=MokListRT-$shim
+mkdir -p "$keys"
+
+# After the four bytes of its attributes.
+variable() { { printf '\6\0\0\0'; cat; } > "$variables/$1"; }
+# Secure Boot on (1) or off (0), perhaps in Setup Mode (1).
+firmware() {
+    mkdir -p "$variables"
+    printf '%b' "\\$1" | variable "SecureBoot-$vendor"
+    printf '%b' "\\${2:-0}" | variable "SetupMode-$vendor"
+    [[ -e $variables/$mok ]] || trust "$mok"
+}
+no_firmware() { rm -rf "$PIXODROME_ROOT/sys/firmware"; }
+# The keys of a variable, by their names. Without any, shim writes a fingerprint of zeros.
+trust() {
+    local name="$1" key
+    shift
+    { head -c 76 /dev/zero; for key in "$@"; do head -c 44 /dev/zero; cat "$keys/$key.der"; done; } | variable "$name"
+}
+
+# A key, its certificate and its number, as modinfo shows it: without a first zero.
+create_key() {
+    local name="$1"
+    shift
+    openssl req -new -x509 -newkey rsa:2048 -nodes -subj "/CN=$name" "$@" \
+        -keyout "$keys/$name.key" -outform DER -out "$keys/$name.der" 2> /dev/null
+    openssl x509 -inform DER -in "$keys/$name.der" -noout -serial | cut -d = -f 2 | tr -d '\n' > "$keys/$name.serial"
+}
+# The same, certified by another key, as the one that signs the kernels of Fedora.
+create_certified_key() {
+    create_key "$1" -CA <(openssl x509 -inform DER -in "$keys/$2.der") -CAkey "$keys/$2.key" \
+        -addext basicConstraints=critical,CA:FALSE
+}
+
+number() { printf '%b' "$(printf '\\x%02x' $(($1 & 255)) $(($1 >> 8 & 255)) $(($1 >> 16 & 255)) $(($1 >> 24 & 255)))"; }
+# What the firmware starts, signed by these keys, or by none.
+signed_by() {
+    local key size=0
+    for key in "$@"; do size=$((size + $(stat -c %s "$keys/$key.der") + 60)); done
+    printf MZ; head -c 58 /dev/zero; number 64
+    printf 'PE\0\0'; head -c 20 /dev/zero; printf '\13\2'; head -c 142 /dev/zero
+    if [[ $size == 0 ]]; then number 0; else number 512; fi
+    number "$size"; head -c 272 /dev/zero
+    for key in "$@"; do head -c 60 /dev/zero; cat "$keys/$key.der"; done
+}

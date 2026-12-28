@@ -45,7 +45,7 @@ all_cases=(no_answer lact mesa_freeworld kernel_headers intel_drivers codecs_new
     signed_rpmfusion signed_terra signed_terra_580xx
     signed_update series_terra series_signed
     cachyos_settings secure_boot_key akmods_cachyos
-    eac_options boot_states default_kernel default_kernel_nvidia driver_default driver_default_580xx lts_580xx kept_kernel_580xx no_kernel_580xx kept_kernel_dnf_580xx kept_kernel_updates_580xx refused_kernel driver_kernel flathub)
+    eac_options boot_states default_kernel default_kernel_nvidia driver_default driver_default_580xx lts_580xx kept_kernel_580xx no_kernel_580xx kept_kernel_dnf_580xx kept_kernel_updates_580xx refused_kernel signed_default driver_kernel flathub)
 
 # Read whole now, as this file is: they may change during the run.
 # shellcheck source=tests/containers/leftovers/container.sh
