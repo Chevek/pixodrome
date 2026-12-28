@@ -65,6 +65,11 @@ for word; do
     echo "$version akmods" > "$PIXODROME_ROOT/lib/modules/$kernel/nvidia"
 done'
 
+fake kernel-install 'echo "kernel-install $*" >> "$PIXODROME_ROOT/done"; touch "$PIXODROME_ROOT/boot/initramfs-$2.img"'
+# The room of /boot, in MiB, where the startup images take 40 MiB.
+export free=2000
+fake df 'echo Avail; echo $((free * 1024 * 1024))'
+
 # A kernel that is there, with its headers. Those of Fedora have the signature of this file.
 create_key fedora-ca -addext subjectKeyIdentifier=b280c7ae6b884e0f4d2a0d8724c25eaf6c65c326
 create_certified_key fedora fedora-ca
@@ -72,7 +77,7 @@ signed_by fedora > "$PIXODROME_ROOT/of-fedora"
 installed() {
     mkdir -p "$headers/$1" "$PIXODROME_ROOT/lib/modules/$1" "$PIXODROME_ROOT/boot"
     if [[ $1 == *cachy* ]]; then signed_by; else cat "$PIXODROME_ROOT/of-fedora"; fi > "$PIXODROME_ROOT/boot/vmlinuz-$1"
-    touch "$PIXODROME_ROOT/boot/initramfs-$1.img" "$PIXODROME_ROOT/lib/modules/$1/vmlinuz"
+    truncate -s 40M "$PIXODROME_ROOT/boot/initramfs-$1.img"; touch "$PIXODROME_ROOT/lib/modules/$1/vmlinuz"
 }
 
 fedora=7.3.10-300.fc45.x86_64 cachyos=7.4.0-3.cachyos1.fc45.x86_64
@@ -182,13 +187,24 @@ grep -qF "nor for the older ones tried from its archive" "$PIXODROME_ROOT/errors
 [[ ! -s $PIXODROME_ROOT/done ]] || { echo "FAIL tried again: $(cat "$PIXODROME_ROOT/done")"; exit 1; }
 echo "ok   580: the same call builds nothing again"
 echo $last > "$PIXODROME_ROOT/refuses"
-touch "$PIXODROME_ROOT/fails"; echo $older > "$PIXODROME_ROOT/archived"
+# What cannot be installed is no reason to download another one, which takes as much room.
+touch "$PIXODROME_ROOT/fails"
 expect "580: a kernel that cannot be downloaded leaves no headers, and nothing by default" failed \
     "module fetch installed,$(dropped $last),module headers $older,module build $older,module built $older,install -y --for=$older /work/$older.rpm kernel-$older,module drop $older,module copied" $recent
 rm "$PIXODROME_ROOT/fails"; touch "$PIXODROME_ROOT/full"
 expect "580: without its startup image, it is not the default one" failed \
     "module fetch installed,$(dropped $last),$(got $older | sed 's/,default.*//'),module drop $older,module copied" $recent
-rm "$PIXODROME_ROOT/full" "$PIXODROME_ROOT/archived"
+grep -qF "sudo dnf remove kernel-core-$older" "$PIXODROME_ROOT/errors" || { cat "$PIXODROME_ROOT/errors"; exit 1; }
+rm "$PIXODROME_ROOT/full"
+: > "$PIXODROME_ROOT/done"
+[[ $("$scripts/pixodrome-driver-kernel" 2> /dev/null) == "$older" ]] || { echo "FAIL once there is room"; exit 1; }
+is_done() { [[ $(paste -sd , "$PIXODROME_ROOT/done") == "$2" ]] || { echo "FAIL $1: $(paste -sd , "$PIXODROME_ROOT/done")"; exit 1; }; echo "ok   $1"; }
+is_done "580: once there is room, it gets its startup image" "module fetch installed,module headers $older,module build $older,kernel-install add $older /lib/modules/$older/vmlinuz,$(got $older | cut -d, -f3-),module copied"
+free=60
+expect "580: without enough room for its startup image, nothing comes" failed "" $recent
+grep -qF "60 MiB" "$PIXODROME_ROOT/errors" || { cat "$PIXODROME_ROOT/errors"; exit 1; }
+free=2000
+rm "$PIXODROME_ROOT/archived"
 expect "580: the archive does not answer" failed "module fetch installed,$(dropped $last),module copied" $recent
 rm "$PIXODROME_ROOT/refuses"; echo $new > "$PIXODROME_ROOT/latest"
 fake uname "echo $cachyos"

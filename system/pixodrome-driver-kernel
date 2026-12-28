@@ -97,7 +97,8 @@ fi
 
 make_default() {
     if ! can_start "$1"; then
-        echo "pixodrome-driver-kernel: the kernel $1 has no startup image (initramfs)" >&2
+        echo "pixodrome-driver-kernel: the kernel $1 has no startup image (initramfs): /boot may be full." \
+            "Remove a kernel that you no longer use, or this one with: sudo dnf remove kernel-core-$1" >&2
         return 1
     fi
     "${0%/*}/pixodrome-default-kernel" set "$1" "$in_use" >&2 || return 1
@@ -124,9 +125,27 @@ install_kernel() {
     local options packages
     [[ $mode != replace ]] || return 0
     read_kernel "$1" || return 1
+    # It came when /boot was full: DNF, which has nothing left to install, would not do it.
+    if is_installed "$1" && ! can_start "$1"; then kernel-install add "$1" "/lib/modules/$1/vmlinuz" >&2 || true; fi
     dnf install -y "${options[@]}" "$("$module_build" built "$1")" "${packages[@]}" >&2 && make_default "$1"
 }
-# The same as take, for a kernel of Fedora that is not there, or not whole.
+# Whether /boot can take one more kernel. DNF succeeds even if its startup image, made at the end,
+# does not fit. The largest one here tells about how much it takes, and the rest of a kernel 35 MiB.
+has_room() {
+    local image size free needed=0
+    free="$(df --output=avail -B1 "$root/boot" | tail -n 1)" && [[ $free =~ [0-9] ]] || return 0
+    for image in "$root"/boot/initramfs-*.img; do
+        [[ $image != */initramfs-0-rescue-* ]] && size="$(stat -c %s "$image" 2> /dev/null)" || continue
+        ((size <= needed)) || needed="$size"
+    done
+    free=$((free / 1024 / 1024)) needed=$((needed / 1024 / 1024 + 35))
+    ((free < needed)) || return 0
+    echo "pixodrome-driver-kernel: /boot has $free MiB left, and one more kernel takes about $needed MiB." \
+        "Remove a kernel that you no longer use, then try again" >&2
+    return 1
+}
+# The same as take, for a kernel of Fedora that is not there, or not whole. If it cannot be
+# installed, everything ends: another one would take as much room, and come from the same place.
 bring() {
     ! has_failed "$1" || return 1
     if [[ -z $apart ]]; then
@@ -135,9 +154,10 @@ bring() {
         apart=1
     fi
     "$module_build" headers "$1" >&2 || return 1
-    if try "$1" && install_kernel "$1"; then
-        echo "$1"
-        return
+    if try "$1"; then
+        if install_kernel "$1"; then echo "$1"; return; fi
+        "$module_build" drop "$1" >&2 || true
+        exit 1
     fi
     "$module_build" drop "$1" >&2 || true
     return 1
@@ -153,7 +173,7 @@ choose() {
         if take "$kernel"; then return; fi
     done
     # Nothing comes that Secure Boot would refuse, or perhaps refuse.
-    "$signatures" fedora >&2 || return 1
+    "$signatures" fedora >&2 && has_room || return 1
     latest="$("$fedora_kernel" latest)" || return 1
     if bring "$latest"; then return; fi
     archived="$("$fedora_kernel" archived "$latest")" || return 1

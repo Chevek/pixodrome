@@ -99,8 +99,9 @@ Le cas attendu : la série 580 et le noyau 7.4, vers la mi-janvier 2027. `pixodr
 Pour 2 et 3 :
 
 - Seuls les en-têtes (`kernel-devel`) viennent avant la compilation. Si elle échoue, ils repartent. Sinon, le noyau et le module viennent dans une seule transaction, avec le pilote s'il en remplace un autre.
-- **L'archive n'est ouverte que pour ces commandes**, par des options de DNF, et ne donne que les paquets de ce noyau, à cette version (`includepkgs`). La vérification des signatures y est imposée. `fedora-repos-archive`, qui l'ajoute, l'active pour tout le système : Pixodrome la referme aussitôt. Si ce dépôt était déjà connu, ouvert ou fermé, le réglage reste. Le paquet reste installé, même après un échec.
+- **L'archive n'est ouverte que pour ces commandes**, par des options de DNF, et ne donne que les paquets de ce noyau, à cette version (`includepkgs`). La vérification des signatures y est imposée. `fedora-repos-archive`, qui l'ajoute, l'active pour tout le système : `/etc/dnf/repos.override.d/50-pixodrome-archive.repo`, écrit avant, la ferme, même si l'installation est coupée (`dnf config-manager` refuse un dépôt encore inconnu ; vérifié le 29/12/2026, Fedora 44 et 45). `dnf config-manager setopt updates-archive.enabled=1` la rouvre. Si ce dépôt était déjà connu, ouvert ou fermé, le réglage reste. Le paquet reste installé, même après un échec.
 - `installonly_limit=0` pour cette transaction : sinon DNF retirerait le plus ancien noyau pour faire de la place.
+- **`/boot` presque plein** : RPM refuse un noyau s'il manque environ 76 Mo, mais DNF réussit si seul l'`initramfs`, écrit à la fin, ne tient pas (constaté le 29/12/2026, Fedora 45) : le noyau reste, sans image, et Fedora ne le met pas par défaut. Pixodrome compare donc avant la place libre à celle du plus gros `initramfs` présent, plus 35 Mio. Un noyau compilé mais mal installé arrête tout, sans en télécharger un second ; le message dit comment le retirer. Une fois la place faite, appliquer de nouveau crée son image.
 - Fedora met par défaut le noyau qui arrive, même plus ancien (constaté le 28/12/2026, Fedora 44 et 45). `pixodrome-default-kernel set` reçoit donc aussi le noyau en cours, pour noter que c'est lui qui attend.
 - Archive injoignable, ou aucun noyau qui convient : les commandes échouent et disent pourquoi. Un pilote qui marchait reste, avec son noyau par défaut. Sans pilote à perdre, celui de Terra est déjà installé, sans module : nouveau affiche.
 - Rien de tout cela pour « Protected Games », dont le noyau vient de son image.
@@ -236,6 +237,8 @@ Essayé en conteneur le 24/12/2026, faux `mokutil`, puis en machine virtuelle av
 Le plan donne un seul avertissement, `nvidia-key-missing`, avec les solutions ([`docs/plan-json.md`](../docs/plan-json.md#pilote-nvidia-refusé)). `pixodrome-signatures module` le décide pour le noyau en cours, sans root : la clé d'`akmods` est réservée à root, et l'état de `secure-boot-mok` ne disait donc rien. Sans réponse, l'ancienne règle reste : toutes les clés du pilote sont connues, et absentes.
 
 - Code 10, la clé attend l'écran MOK : pas d'avertissement.
+- Faire accepter la clé de cet ordinateur ne suffit que si elle a signé le module. Signé par une ancienne clé, par une clé inconnue ou pas du tout, il faut aussi le recompiler (`pixodrome-driver-key rebuild`), et root seul peut le savoir avant : le texte donne donc toujours les deux.
+- Pilote de RPM Fusion : la clé est proposée aussi (`--add secure-boot-mok`), car `akmods` le signe de la même façon.
 - Un pilote appliqué depuis le démarrage, ou un module absent : pas de question. D'autres messages le disent déjà.
 - Le noyau en cours est un CachyOS signé, qui refuse un pilote pourtant bien signé : seul `refused-kernels` le dit.
 
