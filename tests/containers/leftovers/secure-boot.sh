@@ -1,0 +1,199 @@
+# shellcheck shell=bash
+# The cases of leftovers.sh about keys, signatures and what Easy Anti-Cheat asks for.
+# To source, not to run.
+
+# The firmware is fake: the real sbctl creates the keys, but enrols none. No factory
+# keys in it, hence no --firmware-builtin.
+case_secure_boot_key() {
+    start "$AMD"
+    install_pixodrome
+    show_firmware 0 1
+    choices=(--add secure-boot-key)
+    apply_needs secure-boot-key
+    fake_sbctl
+    expect_plan "state secure-boot-key" to-do
+    apply secure-boot-key
+    # It would otherwise sign the kernel of Fedora too.
+    expect_removed sbctl.x86_64
+    expect "the keys were enrolled next to those of Microsoft" \
+        "[[ \$(cat /root/sbctl-enrolled) == 'enroll-keys --microsoft' ]]"
+    # shellcheck disable=SC2016
+    expect "the key stays once sbctl is gone, and akmods signs with it" \
+        'cd /etc/pki/akmods
+        cmp <(openssl x509 -inform DER -in certs/public_key.der -noout -pubkey) <(openssl pkey -in private/private_key.priv -pubout)
+        [[ $(stat -Lc "%a %G" private/private_key.priv) == "640 akmods" ]]'
+    expect_plan "state secure-boot-key" "done"
+
+    # Every key of sbctl has the same name.
+    enrol_another_key
+    expect_plan "state secure-boot-key" to-do
+    apply secure-boot-key
+    expect_plan "state secure-boot-key" "done"
+    # sbctl creates nothing as long as its directory is there.
+    inside "rm /var/lib/sbctl/keys/db/db.key" || fail "the private key cannot be removed"
+    expect_plan "state secure-boot-key" to-do
+    apply secure-boot-key
+    expect_plan "state secure-boot-key" "done"
+}
+
+# The real one, except for the firmware, which is in Setup Mode. mokutil does not show the
+# new key, as the real one to root until the next start.
+fake_sbctl() {
+    # shellcheck disable=SC2016
+    prepare 'dnf install -y sbctl openssl
+        cat > /usr/local/bin/sbctl <<"END"
+#!/usr/bin/bash
+case $1 in
+    status) echo "Setup Mode:	✗ Enabled" ;;
+    enroll-keys)
+        echo "$*" >> /root/sbctl-enrolled
+        { printf "\47\0\0\0"; openssl x509 -in /var/lib/sbctl/keys/db/db.pem -outform DER; } \
+            > /sys/firmware/efi/efivars/db-d719b2cb-3d3a-4596-a3bc-dad00e67656f ;;
+    *) exec /usr/bin/sbctl "$@" ;;
+esac
+END
+        chmod +x /usr/local/bin/sbctl'
+}
+
+# In place of ours, as another installation of Linux would.
+# shellcheck disable=SC2016
+enrol_another_key() {
+    inside 'openssl req -new -x509 -newkey rsa:2048 -nodes -subj "/CN=Database Key" -keyout /root/another.key \
+        -outform DER -out /root/another.der
+        { printf "\47\0\0\0"; cat /root/another.der; } \
+            > /sys/firmware/efi/efivars/db-d719b2cb-3d3a-4596-a3bc-dad00e67656f' || fail "another key cannot be enrolled"
+}
+
+# The COPR of the LTO kernel replaces the akmods of Fedora by its own. The key must be created
+# with both, in the language of the root helper. The one of the COPR stays: only that one
+# builds a module for this kernel, with Clang, and it still builds those of Fedora's.
+case_akmods_cachyos() {
+    local key=/etc/pki/akmods/certs/public_key.der kernel commands
+    start "0x10de 0x2b85"
+    install_pixodrome
+    show_firmware 1
+    choices=(--add secure-boot-mok)
+    commands="export LC_ALL=C.UTF-8; $(ask commands secure-boot-mok)"
+    prepare "dnf install -y akmods"
+    expect_key_from "Fedora Project"
+    # As after a creation that failed: a private key alone.
+    prepare "rm $key; dnf copr enable -y bieszczaders/kernel-cachyos-lto; dnf upgrade -y akmods
+        rm -f /etc/pki/akmods/private/private_key.priv /root/requests"
+    expect_key_from "Fedora Copr - user bieszczaders"
+
+    inside "$(rpmfusion free)
+        echo dracut_rescue_image=no > /etc/dracut.conf.d/99-no-rescue.conf
+        dnf install -y --setopt=install_weak_deps=False kernel-core kernel-devel-matched \
+            kernel-cachyos-lto-core kernel-cachyos-lto-devel-matched akmod-v4l2loopback" || fail "the kernels cannot be installed"
+    for kernel in kernel-core kernel-cachyos-lto-core; do
+        expect "akmods builds a module for $kernel, signed with this key" \
+            "kernel=\$(rpm -q --qf '%{version}-%{release}.%{arch}\n' $kernel | tail -n 1)
+            akmods --force --kernels \$kernel
+            module=\$(find /lib/modules/\$kernel/extra -name 'v4l2loopback.ko*')
+            serial=\$(openssl x509 -inform DER -in $key -noout -serial | cut -d= -f2)
+            [[ -n \$serial && \$(modinfo -F sig_key \$module | tr -d :) == \$serial ]]"
+    done
+}
+
+# The commands of secure-boot-mok, with the akmods of this vendor.
+expect_key_from() {
+    expect "akmods comes from $1" "[[ \$(rpm -q --qf '%{vendor}' akmods) == '$1' ]]"
+    as_pixodrome secure-boot-mok "$commands" || fail "the commands of secure-boot-mok failed"
+    ok "the commands of secure-boot-mok succeed"
+    expect "its new key is requested" "openssl x509 -inform DER -in $key -noout; grep -qx -- '--import $key' /root/requests"
+}
+
+# The entry for Easy Anti-Cheat without the options that contradict it: real kernels of
+# Fedora, whose usual entries keep them, but no start.
+# shellcheck disable=SC2016
+case_eac_options() {
+    local entry=eac-boot-entry entries=/boot/loader/entries first last
+    local hook=/etc/kernel/install.d/97-pixodrome-eac.install
+    local usual="root=UUID=test iommu=pt ro lockdown=confidentiality intel_iommu=on iommu=pt2 iommu.passthrough=1 iommu=soft,pt quiet"
+    local wanted="root=UUID=test ro iommu=pt2 iommu=soft quiet lockdown=integrity iommu.passthrough=0 intel_iommu=on sysctl.kernel.kexec_load_disabled=1"
+    start "$AMD"
+    install_pixodrome
+    show_firmware 0
+    first="$(versions_of kernel-core | head -n 1)" last="$(versions_of kernel-core | tail -n 1)"
+    [[ $first != "$last" ]] || fail "the kernel needs two versions: $first"
+    prepare "mkdir -p /etc/dracut.conf.d /etc/kernel $entries
+        echo dracut_rescue_image=no > /etc/dracut.conf.d/99-no-rescue.conf
+        systemd-machine-id-setup; echo '$usual' > /etc/kernel/cmdline"
+    install_kernel "kernel-core-$first"
+    expect_plan "state $entry" to-do
+    inside "cp $entries/*-$first.x86_64.conf /root/usual" || fail "no usual entry"
+    apply $entry
+    expect_eac_options "the entry" "$first"
+    expect "the usual entry does not change" "cmp /root/usual $entries/*-$first.x86_64.conf; grep ' iommu=pt ' /root/usual"
+    expect_plan "state $entry" "done"
+
+    install_kernel "kernel-core-$last"
+    expect_eac_options "after an update of the kernel" "$last"
+    expect "the usual entries keep their options" "[[ \$(grep -l ' iommu=pt .* iommu.passthrough=1 ' $entries/*.x86_64.conf | wc -l) == 2 ]]
+        cmp /root/usual $entries/*-$first.x86_64.conf"
+
+    # What an older Pixodrome left.
+    inside "echo '# older' >> $hook; sed -i 's/^options.*/& iommu=pt/' $entries/*-pixodrome-eac.conf" ||
+        fail "the older entry cannot be made"
+    expect_plan "state $entry" to-do
+    apply $entry
+    expect_eac_options "made again" "$last"
+    expect_plan "state $entry" "done"
+
+    # An option set on purpose, with grubby as a user would: no entry, but the updates go on.
+    local reason=/var/lib/pixodrome/eac-boot-entry-blocked grubby="grubby --update-kernel=ALL"
+    inside "rm /usr/bin/grubby; dnf reinstall -y grubby" || fail "grubby cannot be installed"
+    expect "an option turns the IOMMU off" "$grubby --args=amd_iommu=off; grep amd_iommu=off $entries/*-$last.x86_64.conf"
+    expect_plan "state $entry" "done"
+    expect "DNF removes a kernel all the same" "dnf remove -y kernel-core-$first; ! rpm -q kernel-core-$first"
+    expect_eac_prevented "after the removal"
+    install_kernel "kernel-core-$first"
+    expect_eac_prevented "after the installation of a kernel"
+    expect_plan "state $entry" to-do
+    expect_plan "blocked" "$entry amd_iommu=off"
+    apply_in_vain $entry
+    tail -n 5 "$work/log" | grep -q "^pixodrome: amd_iommu=off prevents .*--remove-args=amd_iommu=off$" || fail "no option is named"
+    expect_eac_prevented "after the failure"
+    expect "the advice removes the option" "$grubby --remove-args=amd_iommu=off; ! grep -r amd_iommu $entries /etc/kernel/cmdline"
+    apply $entry
+    expect_eac_options "without the option" "$last"
+    expect "the reason is gone" "[[ ! -e $reason ]]"
+    expect_plan "blocked" ""
+    expect_plan "state $entry" "done"
+
+    # The same options, added while the entry is there. grubby changes it too, and can take
+    # out of it what it needs: --args=intel_iommu=off drops intel_iommu=on everywhere.
+    # What the hook advises then has to leave a right entry, and the other values.
+    local option options advice
+    expect "an entry loses an option that it needs" \
+        "$grubby --args=intel_iommu=off; ! grep intel_iommu=on $entries/*-pixodrome-eac.conf"
+    inside "$grubby --remove-args=intel_iommu=off" || fail "grubby fails"
+    expect "removing the other value does not give it back" \
+        "! grep intel_iommu $entries/*-pixodrome-eac.conf"
+    expect "the hook does" "$hook refresh"
+    expect_eac_options "with intel_iommu=on again" "$last"
+    for options in intel_iommu=off iommu=soft,off lsm=lockdown,yama "amd_iommu=off amd_iommu=off"; do
+        option="${options%% *}"
+        # By hand, as grubby would only leave one value of an option.
+        inside "sed -i 's/^options.*/& intel_iommu=on $options/' $entries/*.x86_64.conf $entries/*-pixodrome-eac.conf
+            sed -i 's/$/ intel_iommu=on $options/' /etc/kernel/cmdline" || fail "$options cannot be added"
+        inside "refute $hook refresh" || fail "$options: the entry is made"
+        advice="$(tail -n 5 "$work/log" | sed -n "s/^pixodrome: $option prevents .*: sudo //p")"
+        [[ $advice == "grubby --update-kernel=ALL --remove-args="* ]] || fail "$options: no advice: $advice"
+        expect "$options: the advice removes it, and nothing else" "$advice
+            refute grep -r -e ' $option' $entries /etc/kernel/cmdline
+            [[ \$(grep -l ' iommu=pt .*iommu=pt2 .* intel_iommu=on' $entries/*.x86_64.conf | wc -l) == 2 ]]"
+        expect "$options: the entry can be made again" "$hook refresh"
+        expect_eac_options "$options: made again" "$last"
+    done
+}
+
+expect_eac_prevented() {
+    expect "$1: no entry, and the reason" "[[ -z \$(compgen -G '$entries/*-pixodrome-eac.conf') ]]
+        [[ ! -e /var/lib/pixodrome/$entry && \$(cat $reason) == amd_iommu=off ]]"
+}
+
+expect_eac_options() {
+    expect "$1: starts $2, without the contrary options" "grep '^linux.*$2' $entries/*-pixodrome-eac.conf
+        [[ \$(grep '^options' $entries/*-pixodrome-eac.conf) == 'options $wanted' ]]"
+}
