@@ -21,7 +21,9 @@ use crate::restart::{self, Notes};
 use crate::resume;
 use crate::scheduled::{is_unchanged, waiting, warn_of_loss};
 use crate::style::{Style, Styles};
-use crate::text::{additions, desktop, detection_names, not_yet, undetermined_reason, warning};
+use crate::text::{
+    additions, desktop, detection_names, not_known, not_yet, undetermined_reason, warning,
+};
 use crate::update::{Before, come_first};
 use crate::{Exit, Session};
 
@@ -93,7 +95,7 @@ pub fn confirm_and_apply(
     let unchanged = flatpaks.nothing_was("changed");
     if !confirmed {
         let count = counted(ids.len());
-        let question = format!("Apply {count} to this machine? [y/N]");
+        let question = format!("Apply {count} to this computer? [y/N]");
         write!(output, "\n{} ", styles.paint(Style::Question, &question))?;
         output.flush()?;
         if !is_yes(&read_answer(session.input)?) {
@@ -351,10 +353,11 @@ pub fn write_transaction(
         writeln!(output, "   {}", printable(&line))?;
     }
     for updated in updated {
-        let word = match updated.change {
+        let word = match &updated.change {
             UpdateChange::Upgrade => "^ update",
             UpdateChange::Downgrade => "v downgrade",
             UpdateChange::Reinstall => "= reinstall",
+            UpdateChange::Other(code) => &format!("{}:", not_known("? change of a kind", code)),
         };
         let package = &updated.package;
         let from = match &updated.from {
@@ -387,11 +390,12 @@ pub fn write_removed(
         } else {
             Style::Warning
         };
-        let why = match removed.cause {
+        let why = match &removed.cause {
             _ if blocked => &format!(" {}", styles.paint(style, "(NOT EXPECTED)")),
             RemovalCause::Removed => "",
             RemovalCause::Replaced => " (another package takes its place)",
             RemovalCause::OldKernel => " (old kernel)",
+            RemovalCause::Other(code) => &format!(", {}", not_known("for a reason", code)),
         };
         let remove = styles.paint(style, "- remove");
         let line = printable(&format!("{} {}", full_name(package), package.version));
@@ -535,7 +539,7 @@ pub fn finish(
         let reminder = styles.paint_label(Style::Warning, &reminder);
         writeln!(output, "\n{reminder}")?;
     }
-    if let Some(build) = report.driver_build {
+    if let Some(build) = &report.driver_build {
         write_driver_build(output, styles, build)?;
     }
     if !steps.unfinished.is_empty() && !(steps.after_restart.is_empty() && steps.firmware.is_none())
@@ -620,11 +624,12 @@ pub fn finish(
 pub fn write_driver_build(
     output: &mut dyn Write,
     styles: Styles,
-    build: DriverBuild,
+    build: &DriverBuild,
 ) -> io::Result<()> {
     let state = match build {
         DriverBuild::Unfinished => "may still be in progress in the background",
         DriverBuild::Failed => "failed",
+        DriverBuild::Other(code) => &not_known("is in a state", code),
     };
     writeln!(
         output,
@@ -685,6 +690,13 @@ fn write_mok_screen(
         let name = match request {
             MokRequest::Enroll => "Enroll MOK",
             MokRequest::Delete => "Delete MOK",
+            MokRequest::Other(code) => {
+                let request = not_known("That screen has a request", code);
+                steps.push(format!(
+                    "{request}. Look for it in the menu, and type the same code."
+                ));
+                continue;
+            }
         };
         steps.push(if index == 0 {
             format!("Choose \"{name}\", \"Continue\", \"Yes\", then type the code.")
@@ -874,7 +886,7 @@ fn styled_outcome(styles: Styles, plan: &Plan, id: &str, outcome: &Outcome) -> S
     let style = match outcome {
         Outcome::Applied | Outcome::AlreadyDone => Style::Done,
         Outcome::AwaitingRestart | Outcome::SessionPending | Outcome::NotStarted => Style::ToDo,
-        Outcome::Unconfirmed { .. } => Style::Undetermined,
+        Outcome::Unconfirmed { .. } | Outcome::Other(_) => Style::Undetermined,
         Outcome::ExtensionsOff | Outcome::Skipped { .. } => Style::Warning,
         Outcome::Failed { .. } => Style::Failed,
     };
@@ -913,6 +925,10 @@ fn outcome(plan: &Plan, id: &str, outcome: &Outcome) -> String {
             format!("skipped, because this failed: {}", titles.join(", "))
         }
         Outcome::NotStarted => "not started".into(),
+        Outcome::Other(unknown) => {
+            let result = not_known("it ended with a result", &unknown.code);
+            format!("undetermined: {result}")
+        }
     }
 }
 
@@ -944,6 +960,7 @@ fn failure(reason: &FailureReason) -> String {
                 .into()
         }
         FailureReason::NotArmed => "the next restart would not install it".into(),
+        FailureReason::Other(unknown) => not_known("for a reason", &unknown.code),
     }
 }
 
@@ -979,7 +996,7 @@ pub fn refusal(reason: &RefusalReason) -> String {
             "the installed catalogue cannot be read or is invalid".into()
         }
         RefusalReason::AlreadyRunning => {
-            "Pixodrome is already applying modifications or preparing updates on this machine, \
+            "Pixodrome is already applying modifications or preparing updates on this computer, \
              perhaps in another terminal. Wait for its end, then run this command again"
                 .into()
         }
@@ -987,7 +1004,7 @@ pub fn refusal(reason: &RefusalReason) -> String {
             "it cannot make sure that no other application is in progress".into()
         }
         RefusalReason::OtherUpdateScheduled => {
-            "another tool has already scheduled an update for the next restart. Restart this \
+            "an update is already scheduled for the next restart. Restart this \
              computer, then run this command again"
                 .into()
         }
@@ -1002,12 +1019,13 @@ pub fn refusal(reason: &RefusalReason) -> String {
             format!("its log cannot be written in {LOGS}, is the disk full?")
         }
         RefusalReason::UnsupportedMachine => {
-            "this machine is not a supported Fedora, or cannot be identified".into()
+            "this computer is not a supported Fedora, or cannot be identified".into()
         }
         RefusalReason::UnsupportedDesktop => {
             "it found no GNOME or KDE Plasma session opened for you by the login screen".into()
         }
         RefusalReason::List(objection) => self::objection(objection),
+        RefusalReason::Other(unknown) => not_known("for a reason", &unknown.code),
     }
 }
 
@@ -1022,7 +1040,7 @@ fn objection(objection: &Objection) -> String {
         }
         Objection::NotDetected { id, detections } => {
             let names = detection_names(detections);
-            format!("{id} needs what this machine does not have: {names}")
+            format!("{id} needs what this computer does not have: {names}")
         }
         Objection::NoneDetected { id, detections } => {
             let names = detection_names(detections);
@@ -1030,11 +1048,11 @@ fn objection(objection: &Objection) -> String {
         }
         Objection::RuledOut { id, detections } => {
             let names = detection_names(detections);
-            format!("{id} is not suited to a machine with: {names}")
+            format!("{id} is not suited to a computer with: {names}")
         }
         Objection::Undetermined { id, detections } => {
             let names = detection_names(detections);
-            format!("{id} may not suit this machine, Pixodrome could not determine: {names}")
+            format!("{id} may not suit this computer, Pixodrome could not determine: {names}")
         }
         Objection::AwaitingSetupMode { id } => {
             format!("{id} needs the firmware to be in Setup Mode")
@@ -1049,7 +1067,7 @@ fn objection(objection: &Objection) -> String {
         Objection::WrongOrder { id, after } => {
             format!("{id} must come after {}", after.join(" or "))
         }
-        Objection::LeftoverAbsent { id } => format!("{id} is no longer on this machine"),
+        Objection::LeftoverAbsent { id } => format!("{id} is no longer on this computer"),
         Objection::DriverModuleMissing { ids } => format!(
             "the Linux kernel in use does not have the module of the NVIDIA driver. Until it \
              works, only its repair is possible, without {}",
@@ -1057,7 +1075,7 @@ fn objection(objection: &Objection) -> String {
         ),
         Objection::LeftoverUndetermined { id, reason } => {
             let reason = undetermined_reason(reason);
-            format!("whether {id} is on this machine is undetermined, {reason}")
+            format!("whether {id} is on this computer is undetermined, {reason}")
         }
     }
 }

@@ -788,5 +788,6 @@ fn undetermined_reason(reason: &UndeterminedReason, check: Option<&str>) -> Valu
         UndeterminedReason::NetworkUnavailable => json!({ "code": "network-unavailable" }),
         UndeterminedReason::UpdateUnknown => json!({ "code": "update-unknown" }),
         UndeterminedReason::CheckNotRun => json!({ "code": "check-not-run" }),
+        UndeterminedReason::Other(unknown) => json!(unknown),
     }
 }

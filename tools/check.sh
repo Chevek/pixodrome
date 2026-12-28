@@ -35,7 +35,9 @@ run_check() {
         echo "FAILED  $name$why"
     fi
 }
-trap 'trap "" INT TERM; kill $(jobs -p); wait; exit 130' INT TERM
+# Without waiting for them: when the signal arrives while a check starts, bash 5.3 can stay in
+# this "wait" for ever and fill the disk with "pid ... is not a child of this shell".
+trap 'trap "" INT TERM; kill $(jobs -p); exit 130' INT TERM
 
 scripts=(shellcheck -x system/pixodrome-* system/*.install tests/*.sh tests/fake-* tests/*/*.sh packaging/*.sh tools/*.sh .claude/hooks/*.sh)
 

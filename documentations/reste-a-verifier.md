@@ -26,7 +26,7 @@ Aucun essai en machine virtuelle ne prouve qu'un jeu protégé démarre : seules
 
 Rien n'y est vérifié. Les paquets, les scripts et la compilation le sont en conteneur, les étapes en machine virtuelle.
 
-**Ordre proposé pour une journée**, à confirmer par le mainteneur, qui lance lui-même chaque commande qui modifie le système ; un agent ne fait que des relevés. Construire le RPM la veille. Les lettres sont celles de [`essai-machine-virtuelle.md`](essai-machine-virtuelle.md).
+**Ordre pour une journée**, validé par le mainteneur le 28/12/2026. Il lance lui-même chaque commande qui modifie le système ; un agent ne fait que des relevés. Construire le RPM la veille. Les lettres sont celles de [`essai-machine-virtuelle.md`](essai-machine-virtuelle.md).
 
 1. Secure Boot inactif, « Performance », redémarrer : une image à l'écran.
 2. Mise à jour avec le module compilé d'avance (T).
@@ -45,7 +45,7 @@ Tout ce qui reste à y voir :
 - Remplacement du pilote de RPM Fusion, et changement de série après un changement de carte.
 - Ordinateur portable à deux cartes ; deux cartes NVIDIA de séries différentes.
 - L'entrée EAC avec le pilote signé, puis un jeu.
-- **Série 580** : en conteneur seulement. `machine.sh card` ne montre pas de carte de cette série, donc aucune machine virtuelle ne l'a essayée. Avec elle, le passage du noyau CachyOS courant au noyau LTS, suivi d'un vrai redémarrage.
+- **Série 580** : en conteneur seulement. `machine.sh card MACHINE nvidia-580` montre une carte de cette série depuis le 28/12/2026, mais aucune machine virtuelle ne l'a encore essayée. À y essayer : le passage du noyau CachyOS courant au noyau LTS, suivi d'un vrai redémarrage.
 
 ## Vrai matériel Intel
 
@@ -57,6 +57,7 @@ Tout ce qui reste à y voir :
 - L'application complète, sur le PC du mainteneur, avec son accord ce jour-là : dernier critère ouvert du [ticket nº 39](https://github.com/Chevek/pixodrome/issues/39).
 - Un jeu protégé après une mise à jour du noyau (essai E de `recherche-eac-v2.md`), et avec la clé personnelle dans « db ». En machine virtuelle, les 15 conditions sont remplies avec cette clé ; ce qu'en pense EAC n'est pas connu.
 - Accélération vidéo, Steam.
+- `ntsync` : module chargé dès l'application, puis au démarrage suivant, avec les noyaux Fedora et CachyOS.
 
 ## Vrai firmware et vrai clavier
 
@@ -92,7 +93,6 @@ En machine virtuelle ou en conteneur :
 - Installation de `kde-connect` : déjà présent dans les machines KDE.
 - Mise à jour du RPM pendant une application, ou depuis un dépôt. Le paquet n'est pas signé.
 - `pixodrome-nouveau.service` avec le pilote signé et avec la série 580.
-- `GRUB_DEFAULT` autre que `saved` avec le choix CachyOS : d'après le code, un autre noyau démarre sans avertissement (`noyaux.md`).
 - Où vont les messages des crochets de noyau : lu seulement dans la source de DNF.
 - Les titres `[no NVIDIA driver]` à l'écran de GRUB.
 - Les codes de `skopeo inspect` sur Fedora 44 (1.22.4).

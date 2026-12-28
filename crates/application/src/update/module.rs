@@ -9,7 +9,7 @@ use std::time::Duration;
 use super::answers::Answers;
 use super::held::held_back;
 use super::helper::{Update, commands, failure};
-use super::scheduled::scheduled;
+use super::scheduled::blocks_an_update;
 use super::{PREPARE, PREPARE_AS_READ, STEP, UpdateOutcome, UpdatePhase};
 use crate::apply::run_script;
 use crate::control::{LIMIT, Problem};
@@ -227,7 +227,7 @@ impl Update<'_, '_> {
             return true;
         }
         // Removing the headers would cancel the update of another tool that came meanwhile.
-        if scheduled(self.machine).is_some() {
+        if blocks_an_update(self.machine).is_some() {
             let _ = self.run_silently(COPIED);
             return false;
         }

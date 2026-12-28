@@ -122,7 +122,10 @@ replace_by_signed() {
             "/usr/libexec/pixodrome/pixodrome-nvidia-signed check-mok 2>&1 | grep 'the unknown key is another one'
             [[ ! -s /root/requests && ! -s /etc/dnf/versionlock.toml ]]; $old_module"
     done
-    inside "rm /root/enrolled/another.der; mv /root/akmods.der /root/enrolled/" || fail "the key cannot be shown"
+    inside "mv /root/akmods.der /root/enrolled/" || fail "the key cannot be shown"
+    expect "another unknown key next to the one of akmods stops it too" \
+        "/usr/libexec/pixodrome/pixodrome-nvidia-signed check-mok 2>&1 | grep 'another unknown key is enrolled'"
+    inside "rm /root/enrolled/another.der" || fail "the other key cannot be removed"
 
     # A package needs the old driver: nothing is removed, and it stays usable.
     apply_in_vain "$signed"

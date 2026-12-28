@@ -67,7 +67,7 @@ tests/vm/machine.sh ssh root@45-kde-off mokutil --sb-state
 
 | Situation | Comment |
 |---|---|
-| Carte AMD ou NVIDIA | `machine.sh card MACHINE amd` ou `nvidia`. Fausse carte, sans pilote, perdue à chaque redémarrage : la relancer. NVIDIA : série actuelle seulement, pas la série 580 |
+| Carte AMD ou NVIDIA | `machine.sh card MACHINE amd`, `nvidia` (série actuelle) ou `nvidia-580`. Fausse carte, sans pilote, perdue à chaque redémarrage : la relancer |
 | Des mises à jour en attente, noyau compris | Une Fedora neuve est à jour, donc la vieillir. En root : démarrer sur le noyau du dépôt `fedora` (`grubby --set-default`), retirer le plus récent (`dnf remove --no-autoremove`), puis `dnf --repo=fedora downgrade` de quelques paquets |
 | Des mises à jour à volonté | Un dépôt local dans la machine, avec de petits paquets dont on publie une version plus récente |
 | Une mise à jour qui échoue au redémarrage | Dans ce dépôt, un paquet dont `%pre` échoue tant que `/fails` existe ; `touch /fails` |

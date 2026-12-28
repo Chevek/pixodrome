@@ -39,7 +39,7 @@ _En anglais_: on demand (`on_demand`)
 _Avoid_: automatique, cachée
 
 **Logiciel**:
-Modification optionnelle qui installe une application choisie par l'utilisateur, comme un magasin de jeux ou un outil de création. Elle n'est jamais cochée au départ. Pixodrome l'installe, sans la mettre à jour ni la désinstaller. Catégorie prévue, pas encore dans le catalogue ([feuille de route](docs/feuille-de-route.md)).
+Modification optionnelle qui installe une application choisie par l'utilisateur, comme un magasin de jeux ou un outil de création. Elle dépend des usages, donc n'est jamais cochée au départ. Un outil méconnu dont le projet a besoin, comme ProtonPlus ou Flatseal, n'en est pas un : il vient d'office ou coché. Pixodrome l'installe, sans la mettre à jour ni la désinstaller. Catégorie prévue, pas encore dans le catalogue ([feuille de route](docs/feuille-de-route.md)).
 _En anglais_: software
 _Avoid_: application, app, programme, paquet
 

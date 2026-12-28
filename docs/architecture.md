@@ -97,7 +97,7 @@ L'assistant refuse **avant** la première commande, dans cet ordre :
 1. `forget_inherited` : rien de la session ne survit dans le processus root.
 2. `authorise` : l'utilisateur vient de `pkexec`, et une seule action tourne à la fois.
 3. Une nouvelle analyse de la machine, et le jugement de la liste (`request.rs`).
-4. Aucune mise à jour programmée par PackageKit, par un outil inconnu ou pour changer de version de Fedora, sauf pour réparer le module NVIDIA. L'assistant ne refuse ni la nôtre, que l'interface arrête, ni celle de GNOME Software.
+4. Pour une application : aucune mise à jour programmée, de qui que ce soit, sauf pour réparer le module NVIDIA. Pour une mise à jour préalable : aucune de PackageKit, d'un outil inconnu ou pour changer de version de Fedora ; elle remplace les autres.
 5. Le contrôle DNF bloque vraiment (`Control::blocks`).
 6. Le journal s'ouvre, en dernier : une liste refusée n'en a pas.
 
@@ -108,6 +108,8 @@ Tests : `crates/application/tests/refusals.rs`, `root_system.rs`, `update.rs`. D
 ### Un événement de l'assistant
 
 `crates/application/src/event.rs`, `crates/application/tests/events.rs` et `docs/evenements-json.md`.
+
+Un nouveau code : sa variante, avant `Other`, puis sa phrase dans `crates/cli/src/`, que le compilateur réclame. Une nouvelle énumération a aussi sa variante `Other`, pour une interface plus ancienne que l'assistant : voir `crates/engine/src/unknown_code.rs`. Tests : `crates/cli/tests/newer_helper.rs`.
 
 ### Un script de `system/`
 
@@ -123,6 +125,8 @@ Tests : `crates/application/tests/refusals.rs`, `root_system.rs`, `update.rs`. D
 - Les phrases et les styles de `crates/cli` sont privés : décider dans la spec où va ce qui est partagé.
 
 ### Une version de Fedora, ajoutée ou retirée
+
+Une version est retirée à sa fin de vie officielle (décision du mainteneur, 28/12/2026) : Fedora 44, prévue le 02/06/2027 au [calendrier](https://fedorapeople.org/groups/schedule/f-44/f-44-key-tasks.html), date qui suit la sortie de Fedora 46 et peut bouger.
 
 - **Code :** `SUPPORTED_FEDORA` dans `crates/engine/src/analysis.rs`. `crates/engine/tests/analysis.rs` attend le refus de la version suivante, et `crates/cli/tests/` cite les versions acceptées.
 - **Essais :** les versions de `tests/containers/*.sh`, `tests/containers-common.sh`, `tests/vm/machine.sh`, `tests/vm-machine.sh` et `.github/workflows/`.

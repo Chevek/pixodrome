@@ -46,11 +46,12 @@ Aujourd'hui, l'analyse refuse une session sans GNOME ni KDE (`crates/engine/src/
 
 ## 5. Infrastructure des logiciels
 
-- Un logiciel est une modification optionnelle de `modifications.toml`, jamais cochée au départ, avec ses catégories (magasins de jeux, création…) et sa page « Logiciels » dans chaque interface. Steam et ProtonPlus y passent.
+- Un logiciel est une modification optionnelle de `modifications.toml`, jamais cochée au départ, avec ses catégories (magasins de jeux, création…) et sa page « Logiciels » dans chaque interface. Steam y passe.
+- **Outil ou logiciel ?** (décision du mainteneur, 28/12/2026) Un outil nécessaire au projet et généralement méconnu vient d'office ou coché : ProtonPlus, Warehouse, Sitra, Embellish, Flatseal. Un logiciel connu, ou l'alternative à un logiciel connu, dépend des usages : il est laissé au choix, décoché.
 - Installer seulement : ni mise à jour ni désinstallation. Une sélection courte, pas un magasin.
 - Deux formes nouvelles : l'étape guidée (Pixodrome ouvre la page officielle, l'utilisateur indique le fichier téléchargé) et l'AppImage installée sans root dans le dossier personnel, avec son raccourci.
 
-Aujourd'hui, le catalogue n'a pas encore cette catégorie. `steam` est déjà décoché au départ, mais d'autres applications viennent d'office (`protonplus`, `warehouse`, `sitra`, `embellish`) ou sont cochées (`flatseal`) : ne pas les prendre pour modèles. Seuls Steam et ProtonPlus ont une décision ; pour les autres, elle reste à prendre.
+Aujourd'hui, le catalogue n'a pas encore cette catégorie. `steam` y est déjà décoché : c'est le modèle.
 
 ## 6. Noyau OGC, et mises à jour hors dépôts
 
@@ -67,7 +68,6 @@ Aujourd'hui, le catalogue n'a pas encore cette catégorie. `steam` est déjà d�
 
 - Chaque noyau vient avec les siens : ceux de CachyOS, ceux de Bazzite pour OGC, ceux de Fedora. Ils suivent le noyau démarré, et ceux de Fedora reviennent quand ces noyaux sont retirés. Aujourd'hui, `cachyos-settings` s'applique quel que soit le noyau démarré, et rien ne le défait.
 - Les décisions du 27/12/2026, avec le contenu exact des deux profils : [réglages selon le noyau](../documentations/recherche-configuration-par-noyau.md#ce-qui-est-décidé-mainteneur-27122026). Elles comprennent les outils pour consoles portables, volants et adaptateur Xbox dans la v1, dont les modules viennent déjà signés des images d'Universal Blue : un module compilé ici empêcherait EAC.
-- Changement du catalogue qui peut se faire seul, sans attendre : retirer `setsebool` des trois noyaux CachyOS, réglage déjà actif dans Fedora, et ajouter `ntsync-autoload` pour tous les noyaux.
 
 **Les mises à jour hors dépôts** (raisons : [ADR 0010](adr/0010-mises-a-jour-hors-depots-par-pixodrome.md))
 

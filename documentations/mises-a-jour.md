@@ -70,14 +70,15 @@ L'exigence est tenue par l'interface, pas par l'assistant. Elle vaut avant toute
 
 | Ce que trouve `apply` | Suite | Avec `--yes` |
 |---|---|---|
-| Mise à jour déjà programmée : la nôtre, celle de PackageKit (Discover), un changement de version de Fedora ou un outil inconnu. Celle de GNOME Software n'est pas vue : voir plus bas | proposer de redémarrer pour elle ; sans accord, rien | code 10 |
+| Mise à jour déjà programmée : la nôtre, celle de PackageKit (Discover), un changement de version de Fedora ou un outil inconnu | proposer de redémarrer pour elle ; sans accord, rien | code 10 |
+| Mise à jour programmée par GNOME Software, ou un autre outil qui passe par DNF | si des mises à jour sont exigées, la nôtre la remplace. Si l'application continuerait sans (lignes suivantes), comme la ligne précédente | code 10 |
 | Rien à installer | l'application continue. Si un paquet comme le noyau, glibc ou systemd a changé depuis le démarrage, proposer d'abord de redémarrer, sans l'exiger | continue, avec l'avertissement |
 | Il ne reste que des paquets en attente d'un module NVIDIA | les nommer, puis comme « rien à installer » | continue |
 | Des mises à jour, mais les nôtres sont installées depuis moins de 24 heures | avertir et continuer, pour ne pas redémarrer en chaîne | continue |
 | Des mises à jour | mise à jour préalable | code 10 |
 | État inconnu | bloquer, donner la cause, proposer un nouvel essai. Moins de 24 heures après une réussite : continuer | code 10, ou continue dans ces 24 heures |
 
-Si DNF n'a finalement rien à préparer, malgré l'annonce, l'application continue. `--yes` n'accepte que l'application : il ne lance donc jamais la mise à jour.
+Si DNF n'a finalement rien à préparer, malgré l'annonce, l'application continue. Celle que GNOME Software avait armée est alors déjà retirée, sans autre message [code]. `--yes` n'accepte que l'application : il ne lance donc jamais la mise à jour.
 
 ## Savoir s'il y a des mises à jour, sans root
 
@@ -134,10 +135,11 @@ Une fois la mise à jour armée, **n'importe quel redémarrage l'installe**. Pou
 | PackageKit, donc Discover | elle passe d'abord. Ni remplacée ni annulée : proposer de redémarrer pour elle |
 | Changement de version de Fedora, armé | de même. DNF le garde au même endroit que nos mises à jour ; seul `target_releasever`, différent de `system_releasever`, le distingue |
 | Changement de version téléchargé, pas armé | prévenir avant l'accord : notre préparation le remplace |
-| GNOME Software (`dnf5daemon-server`), qui arme aussitôt | la nôtre la remplace : `scheduled()` rend `None` pour tout ce que DNF garde, sauf un changement de version. Si l'application passe sans mise à jour préalable (moins de 24 heures), rien ne prévient que ses transactions peuvent annuler celle-ci [code, pas essayé] |
+| GNOME Software (`dnf5daemon-server`), qui arme aussitôt | notre mise à jour préalable la remplace, sans demander de redémarrer pour elle (décision du mainteneur, ticket nº 89). Une application ne l'annule pas : si elle commencerait sans mise à jour préalable, proposer d'abord de redémarrer. `scheduled()` rend alors `Updates` ; ce que DNF a seulement téléchargé ne compte pas [code] |
 | La nôtre, déjà acceptée | proposer seulement le redémarrage, sans mot de passe ni nouvelle préparation |
 
-- Une transaction DNF ordinaire fait retirer par PackageKit son propre lien en quelques secondes [conteneur, VM Q]. L'assistant refuse donc aussi une **application** dans les deux premiers cas et pour un outil inconnu, sauf la réparation du pilote NVIDIA, dont l'interface annonce la perte avant l'accord.
+- Une transaction DNF ordinaire fait retirer par PackageKit son propre lien en quelques secondes [conteneur, VM Q]. L'assistant refuse donc une **application** dès qu'une mise à jour est programmée, sauf la réparation du pilote NVIDIA, dont l'interface annonce la perte avant l'accord. Il refuse aussi devant la nôtre : une application l'annulerait autant, et l'interface propose déjà le redémarrage avant de l'appeler.
+- **Rien ne distingue une mise à jour de GNOME Software de la nôtre devenue impossible**, après une transaction faite à la main : la même question est posée. Le redémarrage n'installe alors rien, et retire le lien [code].
 - Discover peut armer la sienne pendant notre question : la nôtre échoue avec `not-armed`, et la sienne reste [VM Q].
 - La fenêtre de Discover restée ouverte annonce encore une mise à jour annulée. Il faut la rouvrir [VM Q].
 
@@ -196,7 +198,7 @@ Une fois la mise à jour armée, l'assistant note dans `update.json` la date, l'
 - **L'absence du fichier d'état ne prouve pas la réussite** : `dnf offline clean` le supprime aussi. D'où l'historique.
 - Un échec n'est annoncé par personne d'autre : GNOME Software ne traite pas cet état [code], et l'avertissement de Discover ne concerne que PackageKit.
 - Les messages viennent du journal de `dnf5-offline-transaction.service`, lisible sans root par un administrateur. Les scripts de paquets en échec sont montrés d'abord : avec un nouveau noyau, des milliers de lignes les suivent. DNF les annonce dans la langue du système [VM R].
-- Un échec est oublié si un `upgrade`, `update` ou `distro-sync` a réussi depuis, ou si tout est à jour. Une mise à jour faite par Discover n'a pas de ligne de commande dans l'historique [VM Q] : elle ne l'efface donc pas tant que d'autres mises à jour attendent [code].
+- Un échec est oublié si un `upgrade`, `update` ou `distro-sync` a réussi depuis, ou si tout est à jour. Une mise à jour faite par Discover n'a pas de ligne de commande dans l'historique [VM Q], et GNOME Software y laisse `dnf5daemon-server`, pour une seule application installée comme pour tout le système (lu sur un PC Fedora 45, 28/12/2026). `history info` n'ajoute que la liste des paquets, qui ne dit pas si tout a été mis à jour. Aucun signe n'est donc sûr : l'échec reste affiché tant que d'autres mises à jour attendent, plutôt que d'annoncer à tort que tout va bien.
 - Le nettoyage de l'échec se fait à la préparation suivante.
 
 ## Demander le redémarrage

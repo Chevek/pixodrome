@@ -193,7 +193,7 @@ Keep Secure Boot off, or turn it on?
   k, or Enter: keep it off, and go on with this plan
   c: turn it on yourself, in the firmware settings. This plan is not applied: Pixodrome first shows what to prepare
 Your answer [K/c]: ";
-const APPLY: &str = "Apply 2 changes to this machine? [y/N] ";
+const APPLY: &str = "Apply 2 changes to this computer? [y/N] ";
 
 #[test]
 fn keeping_secure_boot_as_it_is_goes_on_with_the_plan() {
@@ -389,7 +389,7 @@ fn off(machine: FakeMachine) -> FakeMachine {
 }
 
 const FIRST: &str = "\nBefore you turn Secure Boot on, this must change on this computer:\n";
-const AGREE: &str = "to this machine first? [y/N] ";
+const AGREE: &str = "to this computer first? [y/N] ";
 const NOT_ON: &str = "\nDo not turn Secure Boot on";
 
 #[test]
@@ -573,7 +573,7 @@ fn about_the_kernel(machine: FakeMachine, options: &[&str]) -> String {
 const SCREEN: &str = "Warning: Secure Boot is on, and refuses to start kernel-cachyos-lto, which is installed: no key \
 that it accepts signs it. If this kernel is the default one, the computer does not start by itself. The screen shows \
 \"bad shim signature\", then \"you need to load the kernel first\". Press a key, or wait: the startup menu comes. Its \
-lines look the same, except for the version: with the arrow keys, choose one without \"cachyos\", then press Enter. ";
+lines look the same, except for the version: with the arrow keys, choose one without \"cachy\", then press Enter. ";
 const OFF: &str = "
    - turn Secure Boot off again, to find the computer as it was before: answer c when pixodrome-cli apply \
 asks about Secure Boot, which it does once no restart is expected. It shows the steps. Pixodrome then proposes the CachyOS kernel as the default one again;";

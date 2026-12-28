@@ -263,6 +263,25 @@ fn gives_the_results_that_the_spec_expects() {
     }
 }
 
+/// The kernel of Fedora has the module too: it does not come with those of CachyOS.
+#[test]
+fn ntsync_comes_with_every_kernel() {
+    let catalogue = catalogue();
+    let kernels = [
+        "kernel-cachyos-lto",
+        "kernel-cachyos-gcc",
+        "kernel-cachyos-lts",
+    ];
+    for card in [RADEON_RX_7900, RTX_5090, GTX_1070] {
+        let machine = machine(card, V3_FLAGS, false);
+        for refused in [&[][..], &kernels[..]] {
+            let plan = plan_with(&catalogue, &machine, &[], refused);
+            let reason = retained_reason(&plan, "ntsync");
+            assert_eq!(*reason, RetainedReason::UsefulToEveryone, "{card}");
+        }
+    }
+}
+
 #[test]
 fn says_what_secure_boot_changes_on_this_machine() {
     use SecureBootEffect::*;
@@ -599,6 +618,11 @@ fn protected_games_and_its_key_come_before_secure_boot() {
         let unknown = with_rpm_fusion_answer(&catalogue, off(), 126);
         let ids = vec![RPM_FUSION.to_owned()];
         assert_eq!(before(&unknown), Err(Obstacle::Undetermined { ids }));
+
+        // Both answer that they are there: nothing would run to replace the other one.
+        let two = ready.command(&check(performance), 0, "");
+        let ids = vec![performance.to_owned()];
+        assert_eq!(before(&two), Err(Obstacle::NotReady { ids }));
     }
 }
 
@@ -3357,6 +3381,8 @@ struct Simulated {
     done: BTreeSet<String>,
     /// Those, and the ones that are there in a version perhaps outdated, or incomplete.
     applied: BTreeSet<String>,
+    /// The incomplete ones: still to do, so nothing can count on them.
+    incomplete: BTreeSet<String>,
     /// Those whose check gives no answer.
     unknown: BTreeSet<String>,
     /// Whether the firmware has the key that signed "Performance".
@@ -3591,6 +3617,7 @@ fn simulate(random: &mut Random, catalogue: &[Entry], leftovers: &[Entry]) -> Si
             }
         }
     }
+    let mut incomplete = BTreeSet::new();
     // Its packages take the place of those of another driver.
     for entry in perhaps_incomplete {
         let mut group = catalogue
@@ -3600,6 +3627,7 @@ fn simulate(random: &mut Random, catalogue: &[Entry], leftovers: &[Entry]) -> Si
             let in_place = entry.text("check_in_place").unwrap();
             machine = machine.command(in_place.trim(), 0, "");
             outdated.insert(entry.id.clone());
+            incomplete.insert(entry.id.clone());
         }
     }
     // What a key signed is to sign again if this key is to enrol.
@@ -3651,6 +3679,7 @@ fn simulate(random: &mut Random, catalogue: &[Entry], leftovers: &[Entry]) -> Si
         desktop,
         facts,
         applied: &done | &outdated,
+        incomplete,
         unknown,
         signature_accepted,
         leftovers: shown_leftovers,
@@ -3853,7 +3882,7 @@ fn is_acceptable(
         let needed = prerequisites(one, simulated);
         let ready = |id: &&str| match listed(id) {
             Some(place) => place < index,
-            None => simulated.applied.contains(*id),
+            None => simulated.applied.contains(*id) && !simulated.incomplete.contains(*id),
         };
         lift.map_or(suits(one, simulated), lift_comes)
             && !(one.flag("needs_setup_mode") && simulated.facts["setup-mode"] != Some(true))
@@ -3938,7 +3967,10 @@ fn violations(
     let fact_is_yes = |name: &str| simulated.facts[name] == Some(true);
     let missing = |name: &str| !fact_is_yes(name);
     let key_on_request = missing("personal-key") && !simulated.done.contains("secure-boot-key");
-    let key_is_asked = is_asked(entry("secure-boot-key"), &planned, choices);
+    // What the user added may be done already, and still need what is not.
+    let added_too = choices.added.iter().map(|id| entry(id));
+    let asking: Vec<_> = planned.iter().copied().chain(added_too).collect();
+    let key_is_asked = is_asked(entry("secure-boot-key"), &asking, choices);
     check(
         !key_on_request || !is_planned("secure-boot-key") || key_is_asked,
         "setup mode",
@@ -4047,7 +4079,10 @@ fn violations(
         let rival = added("kernel-cachyos-default") && is_retained("kernel-cachyos-default");
         check(!left_out || refused(FEDORA) || rival, FEDORA, "left out");
         check(
-            !is_retained("kernel-cachyos-default") || refused_kernels.is_empty() || rival,
+            !is_retained("kernel-cachyos-default")
+                || refused_kernels.is_empty()
+                || rival
+                || refused(FEDORA),
             FEDORA,
             "undone",
         );

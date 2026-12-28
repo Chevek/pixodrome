@@ -30,22 +30,28 @@ pub struct HeldCause {
     pub log: Option<String>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Held {
     /// A new kernel: it would have no module.
     Kernel,
     /// A new driver: a kernel that stays would lose its module.
     Driver,
+    /// That of a newer helper.
+    #[serde(untagged)]
+    Other(String),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum HeldReason {
     /// The build failed: see [`HeldCause::log`].
     NotBuilt,
     /// The headers of this kernel are not installed, and no repository that answered has them.
     NoHeaders,
+    /// That of a newer helper.
+    #[serde(untagged)]
+    Other(String),
 }
 
 /// What the last update held back. Needs no root. `None` if there is nothing, or if the list

@@ -269,8 +269,9 @@ expect "Vulkan driver from elsewhere" amd-codecs no
 signing=kernel-cachyos-signing
 hooks="$root/etc/kernel/install.d" public="$root/var/lib/pixodrome"
 certificate="$public/personal-key.pem"
-lto="$root/boot/vmlinuz-7.4.0-1.cachyos1.lto.fc45.x86_64" lts="$root/boot/vmlinuz-6.18.9-1.cachyos1.fc45.x86_64"
-mkdir -p "$hooks" "$public" "$root/boot"
+lto="$root/boot/vmlinuz-7.4.0-1.cachyos1.lto.fc45.x86_64" lts="$root/boot/vmlinuz-6.18.9-1.cachylts1.fc45.x86_64"
+mkdir -p "$hooks" "$public" "$root/boot" "$root/usr/libexec/pixodrome"
+cp "$here/system/96-pixodrome-sign.install" "$root/usr/libexec/pixodrome/"
 # shellcheck disable=SC2016
 fake sbverify '[[ $1 == --cert && -r $2 && -r $3 ]] && grep -qx "signed by $(cat "$2")" "$3"'
 echo personal > "$certificate"
@@ -278,7 +279,12 @@ echo "signed by Fedora" > "$root/boot/vmlinuz-7.3.10-300.fc45.x86_64"
 echo "signed by personal" | tee "$lto" > "$lts"
 expect "signed kernels, but nothing to sign the next ones" $signing no
 install -m 755 /dev/null "$hooks/96-pixodrome-sign.install"
+expect "the next ones would be signed by the script of another version" $signing no
+install -m 755 "$here/system/96-pixodrome-sign.install" "$hooks/"
 expect "every CachyOS kernel is signed, not the one of Fedora" $signing yes
+echo "signed by CachyOS" > "$root/boot/vmlinuz-7.3.9-1-cachyos-eac"
+expect "the one for Easy Anti-Cheat keeps its own signature" $signing yes
+rm "$root/boot/vmlinuz-7.3.9-1-cachyos-eac"
 echo unsigned > "$lts"
 expect "a single CachyOS kernel is not signed" $signing no
 echo "signed by another" > "$lts"
@@ -313,6 +319,10 @@ expect "nothing keeps the Fedora kernel as default" kernel-fedora-default no
 echo 'post_transaction:kernel*:in::/usr/bin/sh -c /usr/bin/grubby\ --set-default=/boot/$(ls\ /boot)' > "$actions/cachy-default.actions"
 expect "the CachyOS kernel is kept as default by an older Pixodrome" kernel-cachyos-default no
 echo 'post_transaction:kernel*:in::/etc/kernel/install.d/pixodrome-default-kernel cachyos add' > "$actions/cachy-default.actions"
+install -m 755 "$shipped"/pixodrome-* "$hooks/"
+expect "an older rule, that does not follow a removal" kernel-cachyos-default no
+echo 'post_transaction:kernel*:out::/etc/kernel/install.d/pixodrome-default-kernel cachyos add' >> "$actions/cachy-default.actions"
+rm "$hooks"/pixodrome-*
 expect "its scripts are missing" kernel-cachyos-default no
 install -m 755 "$shipped"/pixodrome-* "$hooks/"
 expect "the CachyOS kernel is kept as default" kernel-cachyos-default yes
@@ -325,7 +335,7 @@ touch "$actions/pixodrome-fedora-default.actions"
 expect "the Fedora kernel is kept with older scripts" kernel-fedora-default no
 install -m 755 "$shipped"/{98-,}pixodrome-* "$hooks/"
 expect "the Fedora kernel is kept as default" kernel-fedora-default yes
-echo 'post_transaction:kernel*:in::/etc/kernel/install.d/pixodrome-default-kernel cachyos add' > "$actions/cachy-default.actions"
+echo 'post_transaction:kernel*:out::/etc/kernel/install.d/pixodrome-default-kernel cachyos add' > "$actions/cachy-default.actions"
 expect "both are there: not the CachyOS one" kernel-cachyos-default no
 expect "both are there: not the Fedora one" kernel-fedora-default no
 rm "$actions"/*.actions "$hooks"/{98-,}pixodrome-* "$shipped"/{98-,}pixodrome-*
@@ -527,3 +537,23 @@ for id in nvidia-signed nvidia-signed-580xx; do
     done
 done
 rm "$root/bin/rpm"
+
+# Only DNF is there: Fedora already lets the system load the drivers of these kernels.
+rm "$root/bin"/*
+fake dnf 'exit 0'
+run() { PATH="$root/bin" /usr/bin/bash -e -c "$(field "$1" commands)" > "$root/log" 2>&1; }
+for id in kernel-cachyos-lto kernel-cachyos-gcc kernel-cachyos-lts; do
+    if run $id; then echo "ok   $id only needs DNF"; else echo "FAIL $id: $(< "$root/log")"; exit 1; fi
+done
+
+# ntsync is loaded at once. A kernel without it is no failure: another one may have it.
+# shellcheck disable=SC2016
+fake modprobe 'echo "$*" > "'"$root"'/loaded"'
+if ! run ntsync || [[ $(< "$root/loaded") != ntsync ]]; then echo "FAIL ntsync is not loaded at once"; exit 1; fi
+echo "ok   ntsync is loaded at once"
+fake modprobe 'echo "modprobe: FATAL: Module ntsync not found" >&2; exit 1'
+if ! run ntsync || ! grep -q "next start" "$root/log"; then echo "FAIL a kernel without ntsync: $(< "$root/log")"; exit 1; fi
+echo "ok   a kernel without ntsync"
+fake dnf 'exit 1'
+if run ntsync; then echo "FAIL ntsync succeeds without its package"; exit 1; fi
+echo "ok   ntsync without its package"

@@ -185,13 +185,13 @@ pub(crate) fn driver_to_prepare<'a>(
         suits(m, analysis) || lift_of(m, catalogue, analysis).is_some()
     });
     // Already applied, its commands would not run: the other driver would stay.
-    if let Some(leftover) = found
+    let replaced = applied.map(|m| &m.id);
+    if let Some(other) = found.map(|leftover| &leftover.id).or(replaced)
         && first.is_some_and(|m| analysis.state(m).is_applied())
     {
-        let ids = vec![leftover.id.clone()];
+        let ids = vec![other.clone()];
         return Err(Obstacle::NotReady { ids });
     }
-    let replaced = applied.map(|m| &m.id);
     first.map(Some).ok_or_else(|| Obstacle::NotReady {
         ids: replaced.into_iter().cloned().collect(),
     })

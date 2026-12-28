@@ -21,6 +21,7 @@ mod prepared;
 pub mod scheduled;
 pub mod session;
 
+use pixodrome_engine::UnknownCode;
 use serde::{Deserialize, Serialize};
 
 use crate::FailureReason;
@@ -80,7 +81,7 @@ if [[ $other && ! -L /system-update ]]; then ln -s -- "$other" /system-update; f
 "#;
 
 /// What the helper is doing.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum UpdatePhase {
     /// In the session of the user, before the helper starts: see [`flatpaks`].
@@ -97,9 +98,9 @@ pub enum UpdatePhase {
     Arming,
     /// What was prepared is being removed.
     Cleaning,
-    /// A phase of a newer helper.
-    #[serde(other)]
-    Unknown,
+    /// That of a newer helper.
+    #[serde(untagged)]
+    Other(String),
 }
 
 /// How the preliminary update ended.
@@ -138,4 +139,7 @@ pub enum UpdateOutcome {
         /// As in [`crate::Outcome::Failed`].
         messages: Vec<String>,
     },
+    /// That of a newer helper.
+    #[serde(untagged)]
+    Other(UnknownCode),
 }

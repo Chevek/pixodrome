@@ -1,11 +1,13 @@
 #!/usr/bin/bash
 # kernel-install plugin: sign CachyOS kernels with the personal key.
+# The version of its LTS kernels has "cachylts", without "cachyos".
 # The Fedora kernel must keep its original signature only (docs/adr/0005).
 # Its number matters: before the plugin that copies the kernel to /boot, it would find
 # nothing to sign, and say nothing.
 set -eu
 
-[[ ${1:-} == add && ${2:-} == *cachyos* ]] || exit 0
+# Also the one of CachyOS for Easy Anti-Cheat, 7.3.9-1-cachyos-eac, which a user may add.
+[[ ${1:-} == add && ${2:-} == *cachy* && $2 != *cachyos-eac* ]] || exit 0
 root="${PIXODROME_ROOT:-}"
 kernel="$root/boot/vmlinuz-$2"
 keys="$root/var/lib/sbctl/keys/db"

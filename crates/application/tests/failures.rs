@@ -91,6 +91,7 @@ fn summary(report: &Report) -> Vec<String> {
             Outcome::NotStarted => format!("{id}: not-started"),
             Outcome::AlreadyDone => format!("{id}: already-done"),
             Outcome::AwaitingRestart => format!("{id}: awaiting-restart"),
+            Outcome::Other(unknown) => format!("{id}: {}", unknown.code),
         }
     });
     steps.collect()

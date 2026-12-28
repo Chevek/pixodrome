@@ -12,25 +12,33 @@ pub const SCHEDULED: &str = "[[ ! -L /system-update ]] || readlink /system-updat
 
 const OF_DNF: &str = "/usr/lib/sysimage/libdnf5/offline";
 
-/// Whose update the next start installs. To install first: preparing or applying anything
-/// else would cancel it, or be left out without an error.
+/// Whose update the next start installs. To install before any application, which would
+/// cancel it, or be left out without an error.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Scheduled {
     /// PackageKit, for Discover.
     PackageKit,
     /// DNF, but for another version of Fedora. It is kept where the updates are.
     FedoraUpgrade,
+    /// The updates that DNF keeps, from GNOME Software, another tool or Pixodrome: only
+    /// [`super::last::waits_for_restart`] can tell. The preliminary update takes their place.
+    Updates,
     Other,
 }
 
-/// `None` also for updates that DNF keeps, those of GNOME Software or earlier ones of
-/// Pixodrome: the preliminary update takes their place. If nothing can tell, the helper
+/// What must be installed even before a preliminary update. If nothing can tell, the helper
 /// still looks at whose update it is once armed.
+pub fn blocks_an_update(machine: &dyn Machine) -> Option<Scheduled> {
+    scheduled(machine).filter(|scheduled| *scheduled != Scheduled::Updates)
+}
+
+/// `None` also for what DNF has only downloaded: no start installs it.
 pub fn scheduled(machine: &dyn Machine) -> Option<Scheduled> {
     let link = machine.run(SCHEDULED, LIMIT).ok()?.stdout;
     match link.trim_end() {
         "" => None,
-        OF_DNF => changes_version(machine).then_some(Scheduled::FedoraUpgrade),
+        OF_DNF if changes_version(machine) => Some(Scheduled::FedoraUpgrade),
+        OF_DNF => is_ready(machine).then_some(Scheduled::Updates),
         link if link.starts_with("/var/lib/PackageKit/") => Some(Scheduled::PackageKit),
         _ => Some(Scheduled::Other),
     }
@@ -51,6 +59,11 @@ pub fn downloaded_version(machine: &dyn Machine) -> Option<String> {
 fn changes_version(machine: &dyn Machine) -> bool {
     let state = machine.read_file(STATE).unwrap_or_default();
     value(&state, "target_releasever") != value(&state, "system_releasever")
+}
+
+fn is_ready(machine: &dyn Machine) -> bool {
+    let state = machine.read_file(STATE).unwrap_or_default();
+    value(&state, "status").as_deref() == Some(r#""ready""#)
 }
 
 fn value(state: &str, key: &str) -> Option<String> {

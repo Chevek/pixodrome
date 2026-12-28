@@ -67,6 +67,7 @@ Chaque modification a son titre, son équivalent Windows, sa raison, son état, 
 | 6. Firmwares | des mises à jour de firmware attendent | une note, avec l'outil du bureau à ouvrir. Pixodrome ne les installe pas | `firmware_updates.rs` |
 | 6. Mise à jour déjà programmée | par Pixodrome, Discover ou un outil inconnu, ou changement de version de Fedora ([détail](mises-a-jour.md#quand-les-mises-à-jour-sont-exigées)) | elle passe d'abord : redémarrer maintenant ? Sinon, rien n'est appliqué | `scheduled.rs` |
 | 6. Recherche | toujours, sauf cas précédent | annoncer que cela peut durer quelques minutes ; ce qu'est devenue la mise à jour précédente ; dépôts tiers sans réponse, sans bloquer | `requirement.rs` |
+| 6. Mise à jour programmée par GNOME Software | l'application commencerait sans mise à jour préalable, qui l'aurait remplacée | comme « Mise à jour déjà programmée », après la recherche | `requirement.rs`, `scheduled.rs` |
 | 6. Résultat inconnu | Fedora ne répond pas | réessayer ? Rien n'est appliqué sans réponse, sauf si la dernière mise à jour a moins de 24 heures | `requirement.rs` |
 | 6. Système à jour, mais pas redémarré | des paquets importants ont changé depuis le démarrage | redémarrer maintenant ? Refuser n'empêche rien | `requirement.rs`, `propose_restart` |
 | 6. Mises à jour à installer | il y en a | taille, place manquante (qui arrête tout), Flatpak mis à jour sans attendre, puis : les installer d'abord ? Sur une connexion limitée, une seconde question | `update.rs`, `update_conditions.rs`, `flatpaks.rs` |

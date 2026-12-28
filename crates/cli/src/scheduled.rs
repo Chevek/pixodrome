@@ -37,6 +37,10 @@ impl Waiting {
             Self::OfOther(Scheduled::FedoraUpgrade) => {
                 "the change to another version of Fedora is already scheduled for the next restart"
             }
+            Self::OfOther(Scheduled::Updates) => {
+                "an update is already scheduled for the next restart, by GNOME Software, another tool \
+                 that uses DNF, or Pixodrome before other changes"
+            }
             Self::OfOther(Scheduled::Other) => {
                 "an update is already scheduled for the next restart, by another tool"
             }
@@ -45,9 +49,17 @@ impl Waiting {
     }
 }
 
+/// What an application would cancel.
 pub fn waiting(machine: &dyn Machine) -> Option<Waiting> {
-    let of_other = scheduled(machine).map(Waiting::OfOther);
-    of_other.or_else(|| waits_for_restart(machine).then_some(Waiting::Ours))
+    match scheduled(machine)? {
+        Scheduled::Updates if waits_for_restart(machine) => Some(Waiting::Ours),
+        other => Some(Waiting::OfOther(other)),
+    }
+}
+
+/// The same, without what the preliminary update replaces.
+pub fn waiting_that_blocks_an_update(machine: &dyn Machine) -> Option<Waiting> {
+    waiting(machine).filter(|waiting| *waiting != Waiting::OfOther(Scheduled::Updates))
 }
 
 /// Before the repair of the NVIDIA driver, which the update must not prevent. With `--yes`,
@@ -118,10 +130,15 @@ pub fn comes_first(
         )?;
         return Ok(Requirement::Ends(Exit::UpdatesFirst));
     }
+    // DNF refuses it then, without an error at the start.
+    let unless = match waiting {
+        Waiting::OfOther(Scheduled::Updates) => ", unless other packages changed since",
+        _ => "",
+    };
     writeln!(
         output,
-        "It is installed while the computer restarts, which can take several minutes. Save your \
-         work before. Then run this command again: Pixodrome looks at what remains."
+        "It is installed while the computer restarts{unless}. This can take several minutes. Save \
+         your work before. Then run this command again: Pixodrome looks at what remains."
     )?;
     warn_if_on_battery(situation.machine, styles, output)?;
     let question = "Restart now to install it? [y/N]";

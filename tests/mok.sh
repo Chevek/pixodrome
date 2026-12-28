@@ -273,7 +273,7 @@ fake pixodrome-nvidia-signed 'exit 0'
 mv "$akmods" "$root/kept"
 enrolled "$other"
 expect_failure "no key of akmods" $removal ""
-expect "it says why" 'grep -q "was not found on this machine" "$root/log"'
+expect "it says why" 'grep -q "was not found on this computer" "$root/log"'
 
 # The key is not there yet: what openssl writes while it creates one is not shown.
 dots='printf "%s\n" "CREATING NEW KEY PAIR..." "..+...+++++*.+" "-----" "a message" >&2'

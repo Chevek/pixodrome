@@ -13,7 +13,7 @@ impl FakeComputer {
         let has_some = match installation {
             Installation::System => HAS_SYSTEM,
             Installation::User => HAS_USER,
-            Installation::Unknown => panic!("not an installation"),
+            Installation::Other(_) => panic!("not an installation"),
         };
         self.machine.change_command(has_some, 0, "");
         match installation {

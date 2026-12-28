@@ -88,7 +88,7 @@ fn sentence(effect: &SecureBootEffect, is_change: bool) -> String {
                 .to_owned();
             if !missing.is_empty() {
                 text += &format!(
-                    ". But they also need this, not found on this machine: {}",
+                    ". But they also need this, not found on this computer: {}",
                     detection_names(missing)
                 );
             }

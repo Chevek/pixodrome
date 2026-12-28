@@ -123,7 +123,7 @@ fn only_the_repair_is_applied_and_before_the_system_updates() {
     assert_eq!(exit, Exit::Success, "{output}");
     assert_eq!(computer.executed(), ["install performance"]);
     assert!(!output.contains("Looking for system updates"), "{output}");
-    assert!(output.contains("Apply 1 change to this machine?"));
+    assert!(output.contains("Apply 1 change to this computer?"));
     assert!(output.contains("\nThe rest comes later: "), "{output}");
 
     // The rest is possible then.
@@ -306,34 +306,40 @@ fn the_repair_keeps_the_saved_choices_for_the_rest() {
 
 #[test]
 fn the_repair_says_that_it_cancels_a_scheduled_update() {
-    let computer = computer(machine(OLD)).with_an_update_of(Other::Discover);
-    let told = "The repair of the NVIDIA driver cancels it";
-    let (exit, output) = apply(&computer, &["--yes"], "");
-    assert!(output.contains(told), "{output}");
-    assert_eq!(exit, Exit::UpdatesFirst);
-    assert_eq!(computer.executed(), [""; 0]);
+    for (other, by) in [
+        (Other::Discover, "by Discover"),
+        (Other::Software, "by GNOME Software"),
+    ] {
+        let computer = computer(machine(OLD)).with_an_update_of(other);
+        let told = "The repair of the NVIDIA driver cancels it";
+        let (exit, output) = apply(&computer, &["--yes"], "");
+        assert!(output.contains(told), "{output}");
+        assert_eq!(exit, Exit::UpdatesFirst);
+        assert_eq!(computer.executed(), [""; 0]);
 
-    let (exit, output) = apply(&computer, &[], "y\n");
-    let (before, _) = output.split_once("Apply 1 change").unwrap();
-    assert!(
-        before.contains("by Discover") && before.contains(told),
-        "{before}"
-    );
-    assert_eq!(exit, Exit::Success);
-    assert_eq!(computer.executed(), ["install performance"]);
+        let (exit, output) = apply(&computer, &[], "y\n");
+        let (before, _) = output.split_once("Apply 1 change").unwrap();
+        assert!(before.contains(by) && before.contains(told), "{before}");
+        assert_eq!(exit, Exit::Success);
+        assert_eq!(computer.executed(), ["install performance"]);
+    }
 }
 
 #[test]
 fn the_root_helper_cancels_a_scheduled_update_for_nothing_else() {
-    let working = machine(OLD).command(DRIVER_MODULE_CHECK, 0, "");
-    let computer = computer(working).with_an_update_of(Other::Discover);
-    match helper(&computer, &["fonts"]) {
-        Ending::Refused(reasons) => {
-            assert_eq!(reasons, [RefusalReason::OtherUpdateScheduled]);
+    // An armed update of Pixodrome is like that of GNOME Software for DNF.
+    for other in [Other::Discover, Other::Software] {
+        let working = machine(OLD).command(DRIVER_MODULE_CHECK, 0, "");
+        let computer = computer(working).with_an_update_of(other);
+        match helper(&computer, &["fonts"]) {
+            Ending::Refused(reasons) => {
+                assert_eq!(reasons, [RefusalReason::OtherUpdateScheduled]);
+            }
+            other => panic!("{other:?}"),
         }
-        other => panic!("{other:?}"),
+        assert_eq!(computer.executed(), [""; 0]);
+        assert!(computer.has_an_update_of(other));
     }
-    assert_eq!(computer.executed(), [""; 0]);
 }
 
 #[test]

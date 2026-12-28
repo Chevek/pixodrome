@@ -18,7 +18,6 @@ case_boot_states() {
     apply_needs secure-boot-key
     fake_sbctl
     prepare "useradd alice
-        printf '#!/usr/bin/bash\n' > /usr/sbin/setsebool; chmod +x /usr/sbin/setsebool
         mkdir -p /etc/dracut.conf.d /etc/kernel
         echo dracut_rescue_image=no > /etc/dracut.conf.d/99-no-rescue.conf
         systemd-machine-id-setup; echo 'root=UUID=test ro' > /etc/kernel/cmdline
@@ -61,6 +60,13 @@ case_boot_states() {
     expect_plan "state $signing" to-do
     expect "DNF installs the kernel again" "dnf reinstall -y '${kernel}-core'"
     expect_plan "state $signing" "done"
+
+    # Its version has "cachylts1", not "cachyos1".
+    expect "the hook signs a new LTS kernel" "dnf copr enable -y bieszczaders/kernel-cachyos
+        dnf install -y --setopt=install_weak_deps=False kernel-cachyos-lts-core
+        sbverify --cert $public/personal-key.pem /boot/vmlinuz-*cachylts*"
+    expect_plan "state $signing" "done"
+    inside "dnf remove -y kernel-cachyos-lts-core" || fail "the LTS kernel cannot be removed"
 
     # What the first version of Pixodrome left: neither the certificate nor the witness.
     inside "rm -r $public" || fail "the public files cannot be removed"
@@ -167,12 +173,20 @@ case_default_kernel() {
     expect_plan "state $cachyos" to-do
     # Only that the plan installs the kernel whole, unsigned: not that $fedora stays.
     expect_plan warnings unsigned-kernels
+    inside "sed -i 's/^GRUB_DEFAULT=.*/GRUB_DEFAULT=0/' /etc/default/grub" || fail "the menu cannot be changed"
+    apply_in_vain $cachyos
+    inside "sed -i 's/^GRUB_DEFAULT=.*/GRUB_DEFAULT=saved/' /etc/default/grub" || fail "the menu cannot be changed back"
+    expect_default "with a fixed entry, nothing changes" "$last"
     apply $cachyos
     expect_default "CachyOS again" "$newer"
     expect_plan "state $cachyos" "done"
     expect "nothing keeps the Fedora kernel any more" "refute test -e $keeper"
     inside "dnf reinstall -y kernel-core-$last" || fail "$last cannot be installed again"
     expect_default "after an update of Fedora" "$newer"
+    inside "dnf remove -y --setopt=protect_running_kernel=False $kernel-core-$newer" || fail "$newer cannot be removed"
+    expect_default "once this one is removed" "$old"
+    install_kernel "$kernel-core-$newer"
+    expect_default "installed again" "$newer"
 
     # Without a kernel of Fedora, everything stays as it is.
     inside "dnf remove -y --setopt=protect_running_kernel=False kernel-core" || fail "Fedora cannot be removed"
