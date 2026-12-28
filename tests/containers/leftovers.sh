@@ -30,7 +30,7 @@ all_cases=(no_answer lact mesa_freeworld kernel_headers intel_drivers codecs_new
     nvidia_rpmfusion nvidia_rpmfusion_580xx
     signed_rpmfusion signed_terra signed_terra_580xx
     signed_update series_580xx_first series_580xx_signed_first series_current_first
-    cachyos_settings secure_boot_key
+    cachyos_settings secure_boot_key akmods_cachyos
     eac_options boot_states default_kernel default_kernel_nvidia refused_kernel driver_kernel flathub)
 
 # ───────────────────────────── The cases ─────────────────────────────
@@ -669,6 +669,45 @@ enrol_another_key() {
         -outform DER -out /root/another.der
         { printf "\47\0\0\0"; cat /root/another.der; } \
             > /sys/firmware/efi/efivars/db-d719b2cb-3d3a-4596-a3bc-dad00e67656f' || fail "another key cannot be enrolled"
+}
+
+# The COPR of the LTO kernel replaces the akmods of Fedora by its own. The key must be created
+# with both, in the language of the root helper. The one of the COPR stays: only that one
+# builds a module for this kernel, with Clang, and it still builds those of Fedora's.
+case_akmods_cachyos() {
+    local key=/etc/pki/akmods/certs/public_key.der kernel commands
+    start "0x10de 0x2b85"
+    install_pixodrome
+    show_firmware 1
+    choices=(--add secure-boot-mok)
+    commands="export LC_ALL=C.UTF-8; $(ask commands secure-boot-mok)"
+    prepare "dnf install -y akmods"
+    expect_key_from "Fedora Project"
+    # As after a creation that failed: a private key alone.
+    prepare "rm $key; dnf copr enable -y bieszczaders/kernel-cachyos-lto; dnf upgrade -y akmods
+        rm -f /etc/pki/akmods/private/private_key.priv /root/requests"
+    expect_key_from "Fedora Copr - user bieszczaders"
+
+    inside "$(rpmfusion free)
+        echo dracut_rescue_image=no > /etc/dracut.conf.d/99-no-rescue.conf
+        dnf install -y --setopt=install_weak_deps=False kernel-core kernel-devel-matched \
+            kernel-cachyos-lto-core kernel-cachyos-lto-devel-matched akmod-v4l2loopback" || fail "the kernels cannot be installed"
+    for kernel in kernel-core kernel-cachyos-lto-core; do
+        expect "akmods builds a module for $kernel, signed with this key" \
+            "kernel=\$(rpm -q --qf '%{version}-%{release}.%{arch}\n' $kernel | tail -n 1)
+            akmods --force --kernels \$kernel
+            module=\$(find /lib/modules/\$kernel/extra -name 'v4l2loopback.ko*')
+            serial=\$(openssl x509 -inform DER -in $key -noout -serial | cut -d= -f2)
+            [[ -n \$serial && \$(modinfo -F sig_key \$module | tr -d :) == \$serial ]]"
+    done
+}
+
+# The commands of secure-boot-mok, with the akmods of this vendor.
+expect_key_from() {
+    expect "akmods comes from $1" "[[ \$(rpm -q --qf '%{vendor}' akmods) == '$1' ]]"
+    as_pixodrome secure-boot-mok "$commands" || fail "the commands of secure-boot-mok failed"
+    ok "the commands of secure-boot-mok succeed"
+    expect "its new key is requested" "openssl x509 -inform DER -in $key -noout; grep -qx -- '--import $key' /root/requests"
 }
 
 # The entry for Easy Anti-Cheat without the options that contradict it: real kernels of
@@ -1332,7 +1371,7 @@ install_pixodrome() {
     local file
     podman exec "$container" mkdir -p /usr/libexec/pixodrome /usr/share/pixodrome /root/enrolled
     podman cp "$here/system/keys" "$container:/usr/share/pixodrome/keys"
-    for file in pixodrome-{nvidia-signed,mok,personal-key,driver-kernel,driver-module,default-kernel,nouveau} 96-pixodrome-sign.install \
+    for file in pixodrome-{nvidia-signed,mok,akmods-key,personal-key,driver-kernel,driver-module,default-kernel,nouveau} 96-pixodrome-sign.install \
         96-pixodrome-nvidia-titles.install 97-pixodrome-eac.install 98-pixodrome-fedora-default.install; do
         podman cp "$here/system/$file" "$container:/usr/libexec/pixodrome/"
     done

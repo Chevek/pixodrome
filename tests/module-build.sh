@@ -52,7 +52,9 @@ fake rpmkeys 'cat "$PIXODROME_ROOT/signature"'
 fake rpm2cpio 'true'
 fake cpio 'mkdir -p usr/src/akmods; echo new > usr/src/akmods/new.src.rpm'
 fake chown 'true'
-fake kmodgenca 'echo key >> "$PIXODROME_ROOT/calls"'
+# As the one of the akmods of CachyOS, which refuses a language without a country.
+fake locale 'true'
+fake kmodgenca '[[ $(locale country_ab2) == ?? ]] || exit 7; echo key >> "$PIXODROME_ROOT/calls"'
 fake systemctl 'true'
 # akmodsbuild: a kernel without its link, or that is broken, gets nothing.
 fake systemd-run 'while [[ $1 != --kernels ]]; do shift; done
@@ -121,6 +123,12 @@ is "$(calls)" "built $new from installed"
 [[ ! -e $lib/$new ]] || fail "its directory stays"
 [[ $(stat --format=%a "$work"/kmod-*.rpm) == 600 && ! -e $work/build ]] || fail "wrong files"
 is "$("$script" arguments | xargs)" "--action=install $work/kmod-nvidia-$new-9-1.x86_64.rpm"; ok
+
+what="the key that signs the module is created first, if it is missing"
+computer "" $used; plan "${kernel_comes[@]}"; rm "$PIXODROME_ROOT/etc/pki/akmods/certs/public_key.der"
+runs prepare || fail "fails"
+is "$(calls)" "install --setopt=installonly_limit=0 kernel-devel-$new key"
+runs build $new || fail "is not built"; calls > /dev/null; ok
 
 what="a second preparation builds nothing again"
 runs prepare || fail "fails"
