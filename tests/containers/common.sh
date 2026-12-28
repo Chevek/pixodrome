@@ -1,0 +1,135 @@
+# shellcheck shell=bash
+# What the trials in containers share: how many run at once, with how many compilers, and
+# the room for systemd. To source, not to run.
+
+# How many containers run at once, and how many compilers in each: at_once and compilers,
+# unless they are already set. A module needs about 150 MB for each compiler and more for the
+# links, a transaction of DNF 1 GB, and a container writes up to 6 GB. The first argument is
+# the directory of what is downloaded.
+#
+# Fewer compilers than processors would leave them idle: most of the time, a container
+# downloads, installs or waits for one process. Together they may ask for 1.5 times all.
+set_bounds() {
+    local processors memory disk storage
+    processors="$(nproc)"
+    memory="$(awk '/^MemAvailable:/ { print int($2 / 1048576) }' /proc/meminfo)"
+    storage="$(podman info --format '{{.Store.GraphRoot}}')"
+    disk="$(df --output=avail --block-size=1G "$storage" "$1" | tail -n +2 | sort -n | head -n 1)"
+    if [[ -z ${at_once:-} ]]; then
+        at_once="$(smallest $((processors / 4)) $((memory / 3)) $((disk / 6)))"
+        # A small computer still gains from two: one downloads while the other compiles.
+        if ((at_once < 2)); then at_once=$((memory >= 6 && disk >= 12 ? 2 : 1)); fi
+    fi
+    if [[ -z ${compilers:-} ]]; then
+        compilers="$(smallest "$processors" $((processors * 3 / 2 / at_once)))"
+        ((compilers >= 2)) || compilers=2
+    fi
+}
+smallest() { printf '%s\n' "$@" | sort -n | head -n 1; }
+is_count() { [[ $1 =~ ^[1-9][0-9]{0,2}$ ]]; }
+
+# The list of the processors to show in a container, in place of /proc/cpuinfo: this many of
+# them. akmodsbuild counts them there for "make -j". Nothing else reaches it: neither the
+# variables and macros of rpm nor a quota, and the cgroup cpuset is not for rootless ones.
+few_processors() { awk -v left="$1" '{ print } /^$/ && --left == 0 { exit }' /proc/cpuinfo; }
+
+# Makes each line that comes in name its version and case, and writes it whole.
+# shellcheck disable=SC2154  # version and name are those of the task
+label() {
+    local line
+    trap '' INT TERM
+    while IFS= read -r line || [[ -n $line ]]; do
+        [[ $line == *"Fedora $version, $name: "* ]] || line="     Fedora $version, $name: ${line#     }"
+        printf '%s\n' "${line:0:2000}"
+    done
+}
+
+# From now on, all that this subshell writes goes through label, by a file in $work. The end
+# of it must be waited for, or its last lines would come after those of the script.
+# shellcheck disable=SC2154
+start_label() {
+    mkfifo "$work/output-lines"
+    label < "$work/output-lines" &
+    labeller=$!
+    exec > "$work/output-lines" 2>&1
+}
+end_label() { exec >&- 2>&-; wait "$labeller"; }
+
+# Runs "run_task TASK" for each argument, at_once of them at the same time, each in a
+# subshell. The ones that fail are added to failed. They give all their containers the label
+# pixodrome-run=$$, so that an interruption can remove them at once.
+declare -A running=()
+failed=()
+run_tasks() {
+    local task
+    trap stop_tasks INT TERM
+    for task in "$@"; do
+        ((${#running[@]} < at_once)) || end_task
+        run_task "$task" &
+        running[$!]="$task"
+    done
+    while ((${#running[@]} > 0)); do end_task; done
+}
+end_task() {
+    local ended="" code=0
+    wait -n -p ended "${!running[@]}" || code=$?
+    [[ -n $ended ]] || { echo "Lost: ${running[*]}" >&2; exit 1; }
+    [[ $code == 0 ]] || failed+=("${running[$ended]}")
+    unset "running[$ended]"
+}
+# Bash only sees a signal when its command ends: so end what each of them waits for.
+stop_tasks() {
+    local pid
+    trap '' INT TERM
+    for pid in "${!running[@]}"; do
+        kill "$pid" 2> /dev/null || true
+        pkill -TERM -P "$pid" || true
+    done
+    podman ps --all --quiet --filter "label=pixodrome-run=$$" | xargs --no-run-if-empty podman rm --force --time 0 > /dev/null || true
+    wait
+    exit 130
+}
+
+# systemd needs instances of inotify, which the kernel counts for each user, all containers
+# and the desktop session together: 128 by default. Without one, it only says "Failed to
+# connect to system scope bus: Connection refused". A container with a session takes about
+# 20 of them, and GNOME Shell more.
+# PIXODROME_INOTIFY_LIMIT: another file for the limit, for tests/containers-common.sh.
+inotify_limit() { cat "${PIXODROME_INOTIFY_LIMIT:-/proc/sys/fs/inotify/max_user_instances}"; }
+# Those of the containers belong to other users, which only their namespace can read.
+free_inotify() {
+    local used
+    used="$({ find_inotify; podman unshare bash -c "$(declare -f find_inotify); find_inotify"; } | sort -u | wc -l)"
+    echo $(($(inotify_limit) - used))
+}
+find_inotify() { find /proc/[0-9]*/fd -lname anon_inode:inotify 2> /dev/null || true; }
+
+# Waits until this many instances are free (40), before systemd starts. Fails after
+# PIXODROME_INOTIFY_WAIT seconds (45 minutes). Until inotify_is_taken, no other container
+# counts them: systemd takes its own a little later.
+wait_for_inotify() {
+    local need="${1:-40}" free said="" waited=0
+    exec 7> "${XDG_RUNTIME_DIR:-/tmp}/pixodrome-inotify-$UID.lock"
+    flock 7
+    while free="$(free_inotify)"; ((free < need)); do
+        if ((waited >= ${PIXODROME_INOTIFY_WAIT:-2700})); then
+            echo "Too few instances of inotify are free for systemd: $free, $need needed. The limit of the kernel," \
+                "fs.inotify.max_user_instances = $(inotify_limit), is for all the programs and containers of this user." >&2
+            inotify_is_taken
+            return 1
+        fi
+        [[ -n $said ]] || echo "waiting: $need instances of inotify needed by systemd, $free free (fs.inotify.max_user_instances = $(inotify_limit))"
+        said=1
+        sleep 5
+        waited=$((waited + 5))
+    done
+}
+inotify_is_taken() { exec 7>&-; }
+# After a failure: says so when they are nearly all taken, the likely reason.
+explain_inotify() {
+    local free
+    free="$(free_inotify)"
+    ((free < 10)) || return 0
+    echo "Only $free instances of inotify are free: systemd may have failed for that reason" \
+        "(fs.inotify.max_user_instances = $(inotify_limit), for all the programs of this user)."
+}

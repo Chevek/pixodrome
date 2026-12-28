@@ -10,6 +10,8 @@
 # shellcheck disable=SC2016  # expanded in the container
 set -euo pipefail
 here="$(cd "$(dirname "$0")/../.." && pwd)"
+# shellcheck source=tests/containers/common.sh
+. "$here/tests/containers/common.sh"
 versions=("$@")
 [[ $# -gt 0 ]] || versions=(44 45)
 
@@ -22,6 +24,7 @@ ok() { echo "ok   Fedora $version: $1"; }
 fail() {
     echo "FAIL Fedora $version: $1" >&2
     tail -n 60 "$work/log" >&2
+    explain_inotify >&2
     exit 1
 }
 # "! command" would not end a script run with "bash -e".
@@ -108,6 +111,7 @@ print("format = 1\n\n" + "".join(re.split(r"(?m)^# ──", e)[0] for e in wante
         done
         useradd -G wheel alice" || fail "the container cannot be prepared"
     podman cp "$work/catalogue.toml" "$container:/usr/share/pixodrome/modifications.toml"
+    wait_for_inotify || fail "systemd cannot start"
     inside 'cat > /etc/polkit-1/rules.d/00-test.rules <<END
 polkit.addRule(function(action, subject) {
     if (action.id == "io.github.chevek.pixodrome.apply" && subject.user == "alice") return "yes";
@@ -120,6 +124,7 @@ END
             pkaction --action-id io.github.chevek.pixodrome.apply 2> /dev/null && exit; sleep 0.2
         done
         journalctl --no-pager | grep -v audit | head -n 90 | tail -n 60; exit 1' || fail "polkit does not know the action"
+    inotify_is_taken
 
     # The user has one extension, and has turned off two others by hand.
     inside "mkdir -p -m 700 /home/alice/runtime; chown alice: /home/alice/runtime

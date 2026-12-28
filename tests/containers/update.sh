@@ -10,6 +10,8 @@
 # shellcheck disable=SC2016  # expanded in the container
 set -euo pipefail
 here="$(cd "$(dirname "$0")/../.." && pwd)"
+# shellcheck source=tests/containers/common.sh
+. "$here/tests/containers/common.sh"
 image=registry.fedoraproject.org/fedora
 all_versions=(44 45)
 
@@ -17,6 +19,7 @@ ok() { echo "ok   Fedora $version: $1"; }
 fail() {
     echo "FAIL Fedora $version: $1"
     tail -n 60 "$work/log" | sed 's/^/     /'
+    explain_inotify
     exit 1
 }
 inside() { podman exec "$container" bash -euo pipefail -c "source /root/lib.sh; $1" >> "$work/log" 2>&1; }
@@ -214,6 +217,7 @@ try() {
     podman cp "$here/packaging/io.github.chevek.pixodrome.policy" "$container:/usr/share/polkit-1/actions/"
     podman cp "$work/catalogue.toml" "$container:/usr/share/pixodrome/modifications.toml"
     podman cp "$work/interrupt.py" "$container:/root/interrupt.py"
+    wait_for_inotify || fail "systemd cannot start"
     # Only the request to restart is noted instead of done.
     prepare 'cat > /etc/polkit-1/rules.d/00-test.rules <<END
 polkit.addRule(function(action, subject) {
@@ -227,6 +231,7 @@ END
         rpm -q dnf5 systemd; touch /ready; for _ in {1..600}; do [[ $(< /proc/1/comm) != systemd ]] || exit 0; sleep 0.1; done
         exit 1'
     prepare log_into_gnome
+    inotify_is_taken
 
     # Whether updates wait, before any password.
     prepare "cp /root/third.repo /srv/repos/; mv /srv/updates /srv/away"

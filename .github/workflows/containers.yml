@@ -22,10 +22,20 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        trial: [apply, dnf-actions, gnome-extensions, leftovers, package, stop, update]
+        trial: [apply, dnf-actions, gnome-extensions, package, stop, update]
         fedora: [44, 45]
         case: [""]
         include:
+          # The script shares the cases out, so that a new one cannot be forgotten.
+          # tests/containers-common.sh checks that all the parts are here.
+          - { trial: leftovers, fedora: 44, case: --part 1/4 }
+          - { trial: leftovers, fedora: 44, case: --part 2/4 }
+          - { trial: leftovers, fedora: 44, case: --part 3/4 }
+          - { trial: leftovers, fedora: 44, case: --part 4/4 }
+          - { trial: leftovers, fedora: 45, case: --part 1/4 }
+          - { trial: leftovers, fedora: 45, case: --part 2/4 }
+          - { trial: leftovers, fedora: 45, case: --part 3/4 }
+          - { trial: leftovers, fedora: 45, case: --part 4/4 }
           # Each case builds many modules.
           - { trial: nvidia-update, fedora: 44, case: current-fedora }
           - { trial: nvidia-update, fedora: 44, case: 580xx-fedora }
