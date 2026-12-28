@@ -76,9 +76,9 @@ sign() {
     flock --timeout 60 "$lock" || { why="another program is signing"; complain; return 1; }
     trap 'rm -f "$new"' EXIT
     rm -f "$new"
-    # With the rights of the present one.
-    if ! said="$({ cp --attributes-only --preserve=all "$kernel" "$new" &&
-        sbsign --key "$key" --cert <(as PEM) --output "$new" "$from"; } 2>&1)"; then
+    # With the rights of the present one. cp also tells what this file system cannot keep.
+    if ! said="$(cp --attributes-only --preserve=all "$kernel" "$new" 2>&1)"; then why="$(head -n 1 <<< "$said")"
+    elif ! said="$(sbsign --key "$key" --cert <(as PEM) --output "$new" "$from" 2>&1)"; then
         why="$(grep -vE '^(warning:|Signing |Image was already )' <<< "$said" | head -n 1)"
     elif ! is_signed "$new"; then
         why="the signed file is not whole. It needs $(($(size "$from") / 1000000 + 1)) MB in /boot, where there is perhaps no room"
@@ -124,6 +124,9 @@ case "$command" in
         exit "$failed"
         ;;
     install)
+        [[ -e $root/etc/pki/akmods/certs/public_key.der ]] || exit 0
+        # Without it, the key cannot be recognised, and the kernel would come unsigned.
+        command -v openssl > /dev/null || dnf install -y openssl || exit
         pick_key && [[ $name == local ]] || exit 0
         dnf install -y sbsigntools openssl && mkdir -p "$hooks" && install -m 755 "$0" "$signatures" "$hooks/"
         ;;

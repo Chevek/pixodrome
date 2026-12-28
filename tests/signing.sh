@@ -128,6 +128,10 @@ rm "$akmods/private/private_key.priv"
 refused "the secret part is gone" "its secret part cannot be read"
 use local; echo damaged > "$akmods/private/local.priv"
 refused "the secret part is damaged" "error in key"
+# As on a /boot in FAT, which has no such attributes.
+fake cp <<< '/usr/bin/cp "$@"; echo "cp: setting attributes: Operation not supported" >&2'
+refused "a warning does not hide why" "error in key"
+rm "$PIXODROME_ROOT/bin/cp"
 use new; ln -sf "$akmods/certs/local.der" "$akmods/certs/public_key.der"
 refused "the secret part is that of another key" "error in key"
 use local; echo damaged > "$akmods/certs/local.der"
