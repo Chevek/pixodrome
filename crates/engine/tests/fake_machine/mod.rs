@@ -39,6 +39,7 @@ impl FakeMachine {
             .unreadable("/run/ostree-booted", io::ErrorKind::NotFound)
             .unreadable(EXPECTED_RESTART, io::ErrorKind::NotFound)
             .unreadable(EAC_ENTRY_BLOCKED, io::ErrorKind::NotFound)
+            .file("/etc/default/grub", "GRUB_DEFAULT=saved\n")
             .command(DRIVER_MODULE_CHECK, 0, "")
             .command(&format!("{SIGNED_DRIVER} older-kernel open"), 0, "")
             .command(&format!("{SIGNED_DRIVER} older-kernel lts"), 0, "")

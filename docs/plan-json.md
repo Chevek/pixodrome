@@ -246,6 +246,8 @@ Les tableaux suivent l'ordre de la liste, à garder à l'affichage. *Information
 |---|---|---|
 | `driver-module-missing` | `kernels`, `repair`, `drivers` | **Toujours en premier.** Le pilote NVIDIA est installé, mais le noyau en cours n'a pas son module. Voir [Module NVIDIA manquant](#module-nvidia-manquant) |
 | `restart-expected` | `modifications`, `unfinished`, `mok_screen` | Des applications précédentes attendent un redémarrage. Voir le détail ci-dessous |
+| `default-kernel-ignored` | `driver`, `kernel_choice`, `command` | Le menu de démarrage démarre toujours la même ligne : `GRUB_DEFAULT` n'est pas `saved` dans `/etc/default/grub`. Ce que les autres avertissements disent du noyau par défaut est sans effet tant que l'utilisateur ne l'a pas corrigé. Voir le détail ci-dessous |
+| `default-kernel-unknown` | `driver`, `kernel_choice`, `check_command`, `command` | Ce fichier est illisible : le menu ignore peut-être le noyau par défaut. Ne pas l'affirmer |
 
 `restart-expected` :
 
@@ -253,6 +255,13 @@ Les tableaux suivent l'ordre de la liste, à garder à l'affichage. *Information
 - `unfinished` : celles dont le démarrage a besoin et qui n'ont pas abouti. Si la liste n'est pas vide, déconseiller de redémarrer et dire d'appliquer de nouveau.
 - `mok_screen` : ce qui attend l'écran MOK, avec les champs du [bilan](evenements-json.md#le-code-mok), ou `null`. Le code n'est plus connu.
 - Ne pas proposer le redémarrage d'après ce seul code : `NextSteps` vérifie aussi les pilotes en cours de compilation.
+
+`default-kernel-ignored` et `default-kernel-unknown` :
+
+- Donnés dès que le plan retient un pilote NVIDIA (`driver`) ou un choix de noyau par défaut (`kernel_choice`), même déjà faits. L'un des deux peut valoir `null`, jamais les deux.
+- `driver` s'installe quand même, mais le noyau qui démarre n'a peut-être pas son module. `kernel_choice` échoue sans rien changer tant que ce n'est pas corrigé.
+- `command` : à montrer entière, à lancer par l'utilisateur, de préférence avant d'appliquer. Pixodrome ne change pas ce fichier lui-même. `check_command` montre la valeur qu'il n'a pas pu lire : la dernière ligne doit être `GRUB_DEFAULT=saved`.
+- **À répéter dans le bilan** (`NextSteps::default_kernel`), et avant d'activer Secure Boot (`Precautions`).
 
 ### Secure Boot et clés
 
@@ -459,7 +468,7 @@ Absent du JSON : une interface en Rust pose elle-même la question « garder ou 
 
 | Réponse | Conduite |
 |---|---|
-| `Precautions` | appliquer d'abord son `plan`, comme tout autre, s'il a quelque chose à exécuter. Puis montrer les étapes, et proposer le redémarrage dans les réglages du firmware |
+| `Precautions` | montrer d'abord les avertissements de son `plan` sur le noyau par défaut, même s'il n'a rien à exécuter. Puis appliquer ce `plan`, comme tout autre, s'il a quelque chose à exécuter. Puis montrer les étapes, et proposer le redémarrage dans les réglages du firmware |
 | `Precautions`, `restart_first` à `true` | un redémarrage normal vient avant, pour l'écran MOK par exemple : ne pas proposer le firmware, dire de relancer Pixodrome ensuite |
 | `Obstacle::NotReady` (`ids`) | ceci n'est pas prêt. Liste vide : Pixodrome ne sait pas préparer cet ordinateur |
 | `Obstacle::Undetermined` (`ids`) | impossible de savoir si ceci est sur l'ordinateur |
@@ -548,6 +557,7 @@ Les suivants ont aussi `modification` : son `id`, `#N` si elle n'en a pas, ou `n
 | `btrfs` | le système de fichiers racine est Btrfs |
 | `unknown-mok` | au moins une clé MOK enrôlée n'est pas une clé reconnue |
 | `nvidia-with-secure-boot` | carte NVIDIA, avec Secure Boot actif ou à réactiver |
+| `default-kernel-followed` | le menu de démarrage démarre le noyau par défaut : `GRUB_DEFAULT` vaut `saved` dans `/etc/default/grub`. `no` si ce fichier n'existe pas |
 
 ## Données personnelles
 

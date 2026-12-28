@@ -48,6 +48,8 @@ start() {
     podman cp "$here/packaging/pixodrome.actions" "$container:/etc/dnf/libdnf5-plugins/actions.d/"
     inside 'mkdir /sys/class/tpm/tpm0 /sys/class/iommu/ivhd0
         echo 2 > /sys/class/tpm/tpm0/tpm_version_major' || fail "the TPM and the IOMMU cannot be shown"
+    # As the installer of Fedora writes it: the startup menu follows the default kernel.
+    inside 'mkdir -p /etc/default; echo GRUB_DEFAULT=saved > /etc/default/grub' || fail "no startup menu"
     show_card "$1"
 }
 

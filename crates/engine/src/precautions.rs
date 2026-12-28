@@ -8,14 +8,15 @@ use crate::states::{Presence, Signer};
 use crate::suitability::{lift_of, may_have_its_hardware, suits};
 use crate::{
     Analysis, Answer, Catalogue, Choices, Detection, Leftover, Modification, NotReady,
-    NotReadyReason, Plan, State, Warning, compute_plan,
+    NotReadyReason, Plan, State, Warning, compute_plan, default_kernel,
 };
 
 #[derive(Debug)]
 pub struct Precautions<'a> {
     /// Only what has to come first, without the rest of the plan. Nothing to run, and no
-    /// restart first, if Secure Boot can be turned on now. Its only warning is
-    /// [`Warning::RestartExpected`], for what earlier applications wait for.
+    /// restart first, if Secure Boot can be turned on now. Its only warnings are
+    /// [`Warning::RestartExpected`], for what earlier applications wait for, and those about
+    /// a startup menu that may ignore the default kernel, even if nothing is to run.
     pub plan: Plan<'a>,
     /// Whether the computer has to restart normally before Secure Boot is turned on: the
     /// MOK screen asks for the key of a driver, or earlier applications wait for it.
@@ -113,6 +114,9 @@ pub fn precautions<'a>(
             || expected.modifications.iter().any(|id| Some(id) != default);
     }
     plan.warnings.extend(expected.map(Warning::RestartExpected));
+    let is_needed = |m: &Modification| needed.contains(&m.id);
+    plan.warnings
+        .extend(default_kernel::warning(catalogue, analysis, is_needed));
     Ok(Precautions {
         plan,
         restart_first,
