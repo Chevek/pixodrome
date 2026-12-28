@@ -210,7 +210,12 @@ impl<'a, 'i> Prospect<'a, 'i> {
             return self.no_kernel();
         }
         let is_signed = |m: &Modification| {
-            will_be_signed(&m.id, self.resolution.catalogue, |m| {
+            let Resolution {
+                catalogue,
+                analysis,
+                ..
+            } = self.resolution;
+            will_be_signed(&m.id, catalogue, analysis, |m| {
                 self.resolution.is_ensured(&m.id, &self.ready)
             })
         };
@@ -285,31 +290,37 @@ pub(crate) fn refused_kernels(catalogue: &Catalogue, analysis: &Analysis) -> Vec
     let found =
         leftovers.filter(|l| l.unsigned_kernel && matches!(analysis.presence(l), Presence::Found));
     let kernels = applied.map(|m| &m.id).chain(found.map(|l| &l.id));
-    let is_signed =
-        |kernel: &&String| will_be_signed(kernel, catalogue, |m| analysis.state(m) == State::Done);
+    let is_done = |m: &Modification| analysis.state(m) == State::Done;
+    let is_signed = |kernel: &&String| will_be_signed(kernel, catalogue, analysis, is_done);
     kernels
         .filter(|kernel| !is_signed(kernel))
         .cloned()
         .collect()
 }
 
-/// Whether what signs this kernel with the personal key is done, that key included.
+/// Whether what signs this kernel with the personal key is done, that key included. It signs
+/// every CachyOS kernel of the machine, even one that it does not name in `requires_any`.
 pub(crate) fn will_be_signed(
     kernel: &String,
     catalogue: &Catalogue,
+    analysis: &Analysis,
     is_done: impl Fn(&Modification) -> bool,
 ) -> bool {
     let mut keys = catalogue.modifications.iter();
     let Some(key) = keys.find(|m| m.needs_setup_mode && is_done(m)) else {
         return false;
     };
-    // What signs a kernel of the catalogue signs the leftovers too.
     let mut leftovers = catalogue.leftovers.iter();
     let is_leftover = leftovers.any(|leftover| leftover.id == *kernel);
+    // Next to an NVIDIA card, a signature is not enough for a kernel that is not named: it
+    // would still refuse the driver.
+    let mut cards = [Detection::GpuNvidiaCurrent, Detection::GpuNvidia580xx].into_iter();
+    let lacks_nvidia = cards.all(|card| analysis.detection(card) == Answer::No);
+    let is_signed_too = is_leftover || lacks_nvidia;
     let mut others = catalogue.modifications.iter();
     others.any(|m| {
         m.requires.contains(&key.id)
-            && (m.requires_any.contains(kernel) || is_leftover && signs_kernels(m, catalogue))
+            && (m.requires_any.contains(kernel) || is_signed_too && signs_kernels(m, catalogue))
             && is_done(m)
     })
 }

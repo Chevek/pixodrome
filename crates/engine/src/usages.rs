@@ -176,8 +176,11 @@ impl<'a> Resolution<'a, '_> {
         let kernel = main.unsigned_kernel;
         let add = vec![main.id.clone()];
         let with = self.with_additions(&add)?;
-        let is_signed =
-            |kernel| will_be_signed(kernel, self.catalogue, |m| self.is_ensured(&m.id, &with));
+        let is_signed = |kernel| {
+            will_be_signed(kernel, self.catalogue, self.analysis, |m| {
+                self.is_ensured(&m.id, &with)
+            })
+        };
         (with.contains(&main.id) && with.contains(&key.id) && (!kernel || is_signed(&main.id)))
             .then_some(Usage::Cachyos { add, kernel })
     }

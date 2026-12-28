@@ -17,7 +17,7 @@ impl<'a> Resolution<'a, '_> {
         }
         let mut kernels = refused_kernels(self.catalogue, self.analysis);
         kernels.retain(|kernel| {
-            !will_be_signed(kernel, self.catalogue, |m| {
+            !will_be_signed(kernel, self.catalogue, self.analysis, |m| {
                 selection.contains(&m.id) || self.analysis.state(m) == State::Done
             })
         });
@@ -142,7 +142,11 @@ impl<'a> Resolution<'a, '_> {
             add.insert(0, key.id.clone());
         }
         let with = self.with_additions(&add)?;
-        let is_signed = |kernel| will_be_signed(kernel, self.catalogue, |m| with.contains(&m.id));
+        let is_signed = |kernel| {
+            will_be_signed(kernel, self.catalogue, self.analysis, |m| {
+                with.contains(&m.id)
+            })
+        };
         kernels
             .iter()
             .any(is_signed)

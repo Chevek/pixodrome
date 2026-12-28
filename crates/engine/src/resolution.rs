@@ -801,9 +801,15 @@ impl<'a, 'i> Resolution<'a, 'i> {
                 && !selection.contains(&m.id)
                 && (m.requires_any.is_empty() || m.requires_any.iter().any(will_be_there))
         };
+        let is_signed = |kernel: &String| {
+            will_be_signed(kernel, self.catalogue, self.analysis, |m| {
+                self.is_ensured(&m.id, selection)
+            })
+        };
         let is_refused = |m: &Modification| {
+            let is_signed = m.unsigned_kernel && is_signed(&m.id);
             let refusing = |detection: &Detection| {
-                (Detection::SIGNATURES.contains(detection)
+                (Detection::SIGNATURES.contains(detection) && !is_signed
                     || *detection == Detection::NvidiaWithSecureBoot)
                     && self.analysis.detection(*detection) == Answer::Yes
             };
@@ -849,11 +855,6 @@ impl<'a, 'i> Resolution<'a, 'i> {
             reason: NotReadyReason::ToDo,
             id: m.id.clone(),
         }));
-        let is_signed = |kernel: &String| {
-            will_be_signed(kernel, self.catalogue, |m| {
-                self.is_ensured(&m.id, selection)
-            })
-        };
         let leftovers = self.catalogue.leftovers.iter();
         let other_kernels: Vec<_> = leftovers
             .filter(|l| l.unsigned_kernel && !starts_fedora && !is_signed(&l.id))
