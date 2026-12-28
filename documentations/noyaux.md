@@ -19,7 +19,7 @@ Ailleurs :
 | Noyau repris dans l'archive de Fedora | `system/pixodrome-fedora-kernel`, `system/pixodrome-driver-kernel` | `tests/fedora-kernel.sh`, `tests/driver-kernel.sh`, cas `kept_kernel_580xx`, `no_kernel_580xx` |
 | Quels noyaux ont le module NVIDIA | `system/pixodrome-driver-module` | `tests/driver-module.sh` |
 | Secure Boot accepte-t-il un noyau, ou son module NVIDIA ? | `system/pixodrome-signatures` | `tests/signatures.sh`, cas `signed_default`, `driver_kernel` |
-| Signature de CachyOS | `system/96-pixodrome-sign.install`, `kernel-cachyos-signing` | `tests/signing.sh`, cas `boot_states`, `secure_boot_key` |
+| Signature de CachyOS | `system/96-pixodrome-sign.install`, `kernel-cachyos-local-signing`, `kernel-cachyos-signing` | `tests/signing.sh`, cas `local_signing`, `boot_states`, `secure_boot_key` |
 | Noyau refusé | `crates/engine/src/refused_kernels.rs` | `crates/engine/tests/real_catalogue.rs`, cas `refused_kernel` |
 
 ## Quel noyau CachyOS, pour quel ordinateur ?
@@ -66,9 +66,26 @@ Quand il arrive, changer ensemble :
 
 ## Comment le noyau CachyOS est-il signé ?
 
-`96-pixodrome-sign.install` signe avec la clé personnelle chaque noyau dont la version contient `cachy` (`cachyos1`, ou `cachylts1` pour le LTS), sauf `cachyos-eac`, à son installation. Le noyau Fedora garde sa seule signature d'origine ([ADR 0005](../docs/adr/0005-entree-eac-avec-le-noyau-fedora.md)).
+`96-pixodrome-sign.install` signe chaque noyau dont la version contient `cachy` (`cachyos1`, ou `cachylts1` pour le LTS), sauf `cachyos-eac`, à son installation, que Secure Boot soit actif ou non. Le noyau Fedora garde sa seule signature d'origine ([ADR 0005](../docs/adr/0005-entree-eac-avec-le-noyau-fedora.md)).
 
-- Le certificat de `sbctl` est réservé à root : le crochet en publie une copie, `/var/lib/pixodrome/personal-key.pem`. `kernel-cachyos-signing` contrôle avec elle, sans root, **chaque** noyau CachyOS de `/boot` : un seul non signé, ou signé par une autre clé, et la signature est à faire. Tous signés, mais par le crochet d'une autre version de Pixodrome : une mise à jour est disponible, et ils démarrent. Ce crochet ne signera peut-être pas le prochain : si le plan ajoute un noyau sans cette mise à jour, il la conseille. Sans `sbverify` : sans réponse.
+**Avec quelle clé ?** La clé locale, si elle est vraiment enrôlée ([ADR 0011](../docs/adr/0011-une-seule-cle-locale-enrolee-en-mok.md)). Sinon la clé personnelle, si un ancien Pixodrome en a créé une. Sinon aucune : le crochet dit pourquoi, et DNF continue. Une signature déjà là reste : un noyau signé par la clé personnelle démarre toujours, et reçoit en plus celle de la clé locale, qui survit au retour aux clés d'usine.
+
+**Comment `/boot` reste-t-il sain ?** Le crochet écrit `/boot/.pixodrome-signing`, le vérifie avec `sbverify`, l'écrit sur le disque, puis remplace le noyau d'un seul coup. Pièges, vus en conteneur le 28/12/2026 (`sbsigntools` 0.9.5) :
+
+- `/boot` plein, `sbsign` laisse un fichier coupé et rend quand même 0 ; `sbverify` plante sur ce fichier. Seule la vérification le voit ;
+- `sbsign` signe aussi un noyau d'origine coupé, et `sbverify` l'accepte ensuite. Le crochet part donc de `/lib/modules/VERSION/vmlinuz`, sauf si la copie de `/boot`, plus longue, a déjà une signature à garder ;
+- un crochet de `kernel-install` qui échoue empêche les suivants (systemd 259 et 262), dont celui qui choisit le noyau par défaut (98). À l'installation d'un noyau, celui-ci ne rend donc jamais d'erreur ;
+- si l'ordinateur s'arrête pendant la signature, `.pixodrome-signing` reste : l'installation ou le retrait suivant l'efface.
+
+Un noyau resté sans signature ne devient pas celui par défaut si Secure Boot est actif ([règle](#jamais-un-noyau-ni-un-pilote-que-secure-boot-refuse)). La place à prévoir est celle d'un noyau de plus.
+
+`kernel-cachyos-local-signing` signe les noyaux déjà là et prépare les suivants. Elle vient d'office quand un noyau CachyOS est dans `/boot` et que la clé locale est enrôlée. Sans noyau, les commandes de `kernel-cachyos-*` posent le crochet avant DNF : le noyau arrive signé. Elle est incompatible avec `akmods-key-removal`, qui retire cette clé. Avec une carte NVIDIA, le plan dit encore que ces noyaux refusent le pilote ([ticket nº 147](https://github.com/Chevek/pixodrome/issues/147)).
+
+Vérifié le 29/12/2026 en conteneur, Fedora 44 et 45 (cas `local_signing`), vrais noyaux LTO, vraie clé d'`akmods`, vraies signatures, vrai `grubby`, firmware simulé : signature à l'installation par DNF seul, `/boot` vraiment plein, arrêt pendant l'écriture, clé recréée par `akmods`, suppression demandée, partie secrète absente ou abîmée. Chaque fois, DNF réussit et le noyau est celui du paquet ou un noyau signé entier. La partie secrète n'est ni ailleurs sur le disque, ni dans les messages. Aucun démarrage.
+
+Avec la clé personnelle :
+
+- Le certificat de `sbctl` est réservé à root : le crochet en publie une copie, `/var/lib/pixodrome/personal-key.pem`. `kernel-cachyos-signing` contrôle avec elle, sans root, **chaque** noyau CachyOS de `/boot` : un seul non signé, ou signé par une autre clé, et la signature est à faire. La clé locale enrôlée suffit aussi. Tous signés, mais par le crochet d'une autre version de Pixodrome : une mise à jour est disponible, et ils démarrent. Ce crochet ne signera peut-être pas le prochain : si le plan ajoute un noyau sans cette mise à jour, il la conseille. Sans `sbverify` : sans réponse.
 - `kernel-cachyos-signing` signe aussi les noyaux qu'il ne nomme pas dans `requires_any` : `kernel-cachyos-gcc` et ceux hors du catalogue. Le moteur juge donc tous les noyaux CachyOS ensemble (`kernel_verdict`, `crates/engine/src/secure_boot.rs`) :
   - la signature n'est ni faite ni dans le plan : ils sont refusés, et ne démarrent pas ;
   - elle l'est, avec une carte NVIDIA de la série actuelle ou 580, ou absente des listes : ils démarrent, mais refusent le pilote. Le plan les annonce avec cette cause, et retient le noyau Fedora par défaut ;
@@ -140,6 +157,8 @@ Secure Boot actif, un noyau ne compte que si sa signature est acceptée, et, ave
 /usr/libexec/pixodrome/pixodrome-signatures kernel VERSION; echo $?
 /usr/libexec/pixodrome/pixodrome-signatures module [VERSION]; echo $?   # sans version : le noyau en cours
 /usr/libexec/pixodrome/pixodrome-signatures fedora; echo $?   # un noyau Fedora pas encore installé
+/usr/libexec/pixodrome/pixodrome-signatures enrolled CERTIFICAT.der; echo $?   # clé MOK, même si Secure Boot est inactif
+/usr/libexec/pixodrome/pixodrome-signatures signed FICHIER CERTIFICAT.der; echo $?   # ce fichier a-t-il cette signature ?
 ```
 
 | Code | Sens |
@@ -203,6 +222,8 @@ Lu dans les sources de DNF 5.4.10.0 le 28/12/2026, pas provoqué. Avec GNOME Log
 
 | Message | Sens |
 |---|---|
+| `the kernel X is signed with the local key`, ou `personal key` | Secure Boot accepte X |
+| `the kernel X is not signed with the local key: …` | La raison suit. `this key is not enrolled as a MOK key` : la clé attend l'écran MOK, ou `akmods` en a créé une autre. `the signed file is not whole` : libérer dans `/boot` la place indiquée, puis `sudo /usr/libexec/pixodrome/96-pixodrome-sign.install refresh` |
 | `the kernel X waits for the NVIDIA driver: Y is the default kernel` | X prend la place à l'arrivée de son module |
 | `Secure Boot refuses the kernel X, …: Y is the default kernel` | X n'a pas de signature, ou d'une clé que cet ordinateur n'a pas |
 | `Secure Boot refuses the NVIDIA driver of the kernel X, …` | La clé du module n'est pas enrôlée : voir [`nvidia.md`](nvidia.md#diagnostiquer) |

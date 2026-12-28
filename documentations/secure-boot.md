@@ -58,7 +58,7 @@ Il est lancé par `secure-boot-mok`, et par l'assistant root avant de juger chaq
 
 | L'analyse trouve | `secure_boot.local_key` | Effet |
 |---|---|---|
-| la copie dans la liste de `shim` | `enrolled` | `secure-boot-mok` est déjà faite. « Performance » l'utilise, sans clé personnelle |
+| la copie dans la liste de `shim` | `enrolled` | `secure-boot-mok` est déjà faite. « Performance » l'utilise, sans clé personnelle. Elle [signe les noyaux CachyOS](noyaux.md#comment-le-noyau-cachyos-est-il-signé-) |
 | une clé inconnue, sans copie | `unverified` | « peut-être celle d'`akmods` » ; `secure-boot-mok` reste `needs-root` |
 | l'ancienne copie, et la nouvelle absente ou non enrôlée | `replaced` | la clé du moment est à enrôler. Un pilote signé par l'ancienne marche encore |
 | rien de tout cela | `absent` | l'inconnue, s'il y en a une, est une autre clé |
@@ -67,7 +67,7 @@ La clé locale compte aussi comme une clé MOK inconnue (`unknown-mok`) : sans p
 
 Le script retire d'abord une copie qui n'est pas la clé du moment, sans rien écrire de nouveau : disque plein ou certificat illisible, aucune copie périmée ne reste. Seul un disque en lecture seule la garde, et le plan peut alors dire `enrolled` à tort. L'assistant root ne juge jamais sur la copie : il interroge la clé d'`akmods`, et sans réponse il refuse ce qui en dépend.
 
-Piège : `mokutil --test-key`, donc `pixodrome-mok --trusted`, accepte aussi une clé qui n'est que dans « db ». `secure_boot.local_key` ne la compte pas comme enrôlée, et `pixodrome-signatures module` la refuse pour un noyau CachyOS seulement.
+Piège : `mokutil --test-key`, donc `pixodrome-mok --trusted`, accepte aussi une clé qui n'est que dans « db ». `secure_boot.local_key` ne la compte pas comme enrôlée, et `pixodrome-signatures module` la refuse pour un noyau CachyOS seulement. Pour savoir si une clé est vraiment enrôlée : `pixodrome-signatures enrolled CERTIFICAT.der`.
 
 Si le firmware n'a pas de place pour la liste de `shim`, seul root lit la copie du noyau (`mok-variables`), et `mokutil` répond « not enrolled » à un utilisateur ordinaire (`mokutil` 0.7.2 essayé sur de fausses variables, 28/12/2026). `pixodrome-mok --trusted` et `pixodrome-signatures` rendent alors 126, sans réponse.
 
