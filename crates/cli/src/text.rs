@@ -406,13 +406,13 @@ pub fn not_yet(unfinished: &str) -> String {
     )
 }
 
-/// What Secure Boot would refuse to start, and what to do about it.
+/// What cannot be used with Secure Boot, and what to do about it.
 fn not_ready(modifications: &[NotReady], at_next_start: bool) -> String {
     let mut text = String::from(if at_next_start {
         "Do not restart yet: Secure Boot is on, or may turn itself back on at the next start, and \
-         would refuse what is not ready for it"
+         this computer is not ready for it"
     } else {
-        "Do not turn Secure Boot back on yet: it would refuse what is not ready for it"
+        "Do not turn Secure Boot back on yet: this computer is not ready for it"
     });
     let remove = format!(
         "remove the CachyOS kernels, with {REMOVE_REFUSED_KERNELS}. DNF keeps the kernel in use: if \
@@ -429,8 +429,8 @@ fn not_ready(modifications: &[NotReady], at_next_start: bool) -> String {
                 ". {id} is installed, and cannot start with Secure Boot: {remove}"
             ),
             NotReadyReason::RefusesDriver => format!(
-                ". {id} is installed and signed, but it refuses the NVIDIA driver with Secure \
-                 Boot: {remove}"
+                ". {id} is installed. Once signed, it can start, but it refuses the NVIDIA driver \
+                 with Secure Boot: {remove}"
             ),
             NotReadyReason::OtherKey => format!(
                 ". {id} was built on this computer with another key: once nothing is left to \
@@ -488,6 +488,9 @@ fn refused_kernels(refused: &RefusedKernels, fedora: FedoraDefault, ways: &[WayO
              starts by itself, also after updates: see kernel-fedora-default below. Without a \
              kernel of Fedora to start, it changes nothing, and tells what to do"
         }
+        FedoraDefault::Done if is_signed => {
+            "Pixodrome already keeps the kernel of Fedora as the default one"
+        }
         FedoraDefault::Done => {
             "Pixodrome already keeps the kernel of Fedora as the default one, so this should not \
              happen any more"
@@ -539,10 +542,19 @@ fn refused_kernels(refused: &RefusedKernels, fedora: FedoraDefault, ways: &[WayO
                     additions(add)
                 )
             }
-            WayOut::TurnSecureBootOff => "turn Secure Boot off again, to find the computer as it \
-                 was before: answer c when pixodrome-cli apply asks about Secure Boot, which it \
-                 does once no restart is expected. It shows the steps. Pixodrome then proposes the CachyOS kernel as the default one again"
-                .into(),
+            WayOut::TurnSecureBootOff => {
+                // The personal key keeps the CachyOS kernels out of the plan next to an NVIDIA card.
+                let then = if is_signed {
+                    ""
+                } else {
+                    ". Pixodrome then proposes the CachyOS kernel as the default one again"
+                };
+                format!(
+                    "turn Secure Boot off again, to find the computer as it was before: answer c \
+                     when pixodrome-cli apply asks about Secure Boot, which it does once no restart \
+                     is expected. It shows the steps{then}"
+                )
+            }
         };
         text.push_str(&format!("\n   - {way};"));
     }

@@ -147,7 +147,7 @@ pub enum Warning {
     /// Boot is off: to be turned back on in the settings of the firmware. This is
     /// an information, which prevents nothing.
     SecureBootStillOff { key: String },
-    /// Secure Boot would refuse to start these, which this plan leaves so. Always
+    /// These cannot be used with Secure Boot, and this plan leaves them so. Always
     /// just before what to do about Secure Boot, which has to wait.
     NotReadyForSecureBoot {
         modifications: Vec<NotReady>,

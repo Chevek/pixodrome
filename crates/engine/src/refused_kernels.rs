@@ -1,22 +1,22 @@
-//! Secure Boot is on, and refuses a kernel that is installed: the user turned it on without
-//! Pixodrome. The plan brings the kernel of Fedora back by default, and says what else
+//! Secure Boot is on, and an installed kernel cannot be used with it: often, the user turned
+//! it on without Pixodrome. The plan brings the kernel of Fedora back by default, and says what else
 //! can be done. See docs/adr/0008.
 
 use crate::resolution::{NVIDIA_DRIVERS, Resolution, Selection};
 use crate::secure_boot::{
-    RefusedKernels, driver_for_secure_boot, kernel_refusal, refused_kernels_once,
+    RefusedKernels, driver_for_secure_boot, kernel_refusal, refused_kernels_after,
     way_back_to_fedora,
 };
 use crate::{Detection, FedoraDefault, Modification, State, Warning, WayOut};
 
 impl<'a> Resolution<'a, '_> {
-    /// The installed kernels that Secure Boot refuses now, and still will once this
-    /// selection is applied. Never on a guess.
+    /// The installed kernels that cannot be used with Secure Boot, which is on, even once this
+    /// selection is applied.
     pub(crate) fn kernels_left_refused(&self, selection: &Selection<'a>) -> Option<RefusedKernels> {
         if !self.are_detected(&[Detection::SecureBoot]) {
             return None;
         }
-        refused_kernels_once(self.catalogue, self.analysis, |m| {
+        refused_kernels_after(self.catalogue, self.analysis, |m| {
             self.is_ensured(&m.id, selection)
         })
     }

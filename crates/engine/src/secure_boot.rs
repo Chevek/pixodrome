@@ -74,7 +74,8 @@ pub enum SecureBootEffect {
     },
     /// The plan has none, and none is known to be there.
     NoDriver,
-    /// These kernels are on this machine, and refused, whether Secure Boot is on or not. [`Warning::RefusedKernels`](crate::Warning::RefusedKernels) is for when it is.
+    /// These kernels are on this machine, and refused, whether Secure Boot is on or not.
+    /// [`Warning::RefusedKernels`](crate::Warning::RefusedKernels) is for when it is.
     RefusedKernelsInstalled(RefusedKernels),
 }
 
@@ -296,11 +297,11 @@ pub(crate) fn refused_kernels(
     catalogue: &Catalogue,
     analysis: &Analysis,
 ) -> Option<RefusedKernels> {
-    refused_kernels_once(catalogue, analysis, |m| analysis.state(m) == State::Done)
+    refused_kernels_after(catalogue, analysis, |m| analysis.state(m) == State::Done)
 }
 
-/// Those that are still refused once this is done.
-pub(crate) fn refused_kernels_once(
+/// Those that are still refused after this is done.
+pub(crate) fn refused_kernels_after(
     catalogue: &Catalogue,
     analysis: &Analysis,
     is_done: impl Fn(&Modification) -> bool,
@@ -317,8 +318,8 @@ pub(crate) fn refused_kernels_once(
 }
 
 /// Why no CachyOS kernel can be used with Secure Boot once this is done, if so. What signs one
-/// of them with the personal key signs them all, but the one for Easy Anti-Cheat. A card that
-/// is not known refuses nothing: never on a guess.
+/// of them with the personal key signs them all, but the one for Easy Anti-Cheat. An NVIDIA
+/// card that no list knows, probably a recent one, counts too.
 pub(crate) fn kernel_refusal(
     catalogue: &Catalogue,
     analysis: &Analysis,
@@ -333,7 +334,7 @@ pub(crate) fn kernel_refusal(
     let mut cards = [Detection::GpuNvidiaCurrent, Detection::GpuNvidia580xx].into_iter();
     if !is_signed {
         Some(KernelRefusal::NotSigned)
-    } else if cards.any(|card| analysis.detection(card) == Answer::Yes) {
+    } else if cards.any(|card| analysis.detection(card) != Answer::No) {
         Some(KernelRefusal::RefusesDriver)
     } else {
         None

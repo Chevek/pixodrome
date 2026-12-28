@@ -773,7 +773,7 @@ impl<'a, 'i> Resolution<'a, 'i> {
             .collect()
     }
 
-    /// What Secure Boot would refuse to start, and that this plan leaves so. Only with a
+    /// What cannot be used with Secure Boot, and that this plan leaves so. Only with a
     /// personal key, or in Setup Mode: Secure Boot is then on, or to be turned back on.
     fn not_ready_for_secure_boot(
         &self,

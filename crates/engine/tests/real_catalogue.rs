@@ -23,6 +23,8 @@ const V3_FLAGS: &str = "cx16 lahf_lm pni popcnt sse4_1 sse4_2 ssse3 \
 const RADEON_RX_7900: &str = "0x744c";
 const RTX_5090: &str = "0x2b85";
 const GTX_1070: &str = "0x1b81";
+/// In no list: more recent than them.
+const UNKNOWN_NVIDIA: &str = "0xffff";
 
 /// A machine with TPM 2.0, IOMMU and no modification applied.
 fn machine(card: &str, flags: &str, secure_boot: bool) -> FakeMachine {
@@ -1619,7 +1621,7 @@ fn a_signed_kernel_next_to_an_nvidia_card_refuses_its_driver() {
             kernels: vec![kernel.into()],
             cause: KernelRefusal::RefusesDriver,
         };
-        for card in [RTX_5090, GTX_1070] {
+        for card in [RTX_5090, GTX_1070, UNKNOWN_NVIDIA] {
             let plan = plan_with(&catalogue, &signed(card, true), &[], &[]);
             let repair = RetainedReason::RefusedKernels(refused.clone());
             assert_eq!(*retained_reason(&plan, FEDORA), repair, "{kernel}");
@@ -4683,7 +4685,7 @@ fn violations(
 /// driver of an NVIDIA card.
 fn accept_the_driver(simulated: &Simulated) -> bool {
     let mut cards = ["gpu-nvidia-current", "gpu-nvidia-580xx"].iter();
-    cards.all(|card| simulated.facts[card] != Some(true))
+    cards.all(|card| simulated.facts[card] == Some(false))
 }
 
 /// What Secure Boot would refuse, or what nothing says it would accept, once these are
