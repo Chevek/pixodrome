@@ -125,6 +125,14 @@ starts "the kernel of the driver" $old
 built $new
 starts "until the other one has it" $new
 
+# An older one that has just come for this driver: Fedora has already made it the default one.
+computer $new; comes $old; module $old 620.85.02
+"$here/system/pixodrome-default-kernel" set $old $new
+starts "the older kernel that is kept" $old
+is "the one in use waits" "$(cat "$PIXODROME_ROOT/var/lib/pixodrome/waiting-kernel")" "$new $old"
+built $new
+starts "and takes its place back once it has its module" $new
+
 # The choices of the user: the same rule keeps them, in any order.
 computer $old $cachyos $new; module $old 620.85.02; module $cachyos 620.85.02
 touch "$actions/cachy-default.actions"; built $new

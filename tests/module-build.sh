@@ -9,7 +9,12 @@ trap 'rm -rf "${PIXODROME_ROOT:?}"' EXIT
 # shellcheck source=tests/fake-nvidia
 . "$here/tests/fake-nvidia"
 export PATH="$PIXODROME_ROOT/bin:$PATH"
-script="$here/system/pixodrome-module-build"
+# Next to a fake program that knows the repositories.
+libexec="$PIXODROME_ROOT/libexec"; mkdir "$libexec"
+ln -s "$here"/system/pixodrome-{module-build,driver-module,dnf-plan,akmods-key} "$libexec/"
+printf '%s\n' '#!/usr/bin/bash' '[[ $1 == options ]] && printf "%s\n" --setopt=installonly_limit=0 "--setopt=from=$2"' > "$libexec/pixodrome-fedora-kernel"
+chmod +x "$libexec/pixodrome-fedora-kernel"
+script="$libexec/pixodrome-module-build"
 work="$PIXODROME_ROOT/var/lib/pixodrome/module"
 lib="$PIXODROME_ROOT/lib/modules" headers="$PIXODROME_ROOT/usr/src/kernels"
 fail() { echo "FAIL $what: $*"; sed 's/^/     /' "$PIXODROME_ROOT/output"; exit 1; }
@@ -44,7 +49,7 @@ esac
 echo "$1 $(printf "%s\n" "${@:2}" | grep -v "skip_if\|^-y\|^/" | xargs)" >> "$PIXODROME_ROOT/calls"
 kernels="$PIXODROME_ROOT/usr/src/kernels"
 case "$1" in
-    install) for name; do [[ $name != *-devel-* ]] || {
+    install) [[ ! -e $PIXODROME_ROOT/offline ]] || exit 1; for name; do [[ $name != *-devel-* ]] || {
         echo "$name" >> "$PIXODROME_ROOT/packages"; mkdir -p "$kernels/${name#*-devel-}"; }; done ;;
     remove) for name in "${@:4}"; do
         sed -i "/^$name\$/d" "$PIXODROME_ROOT/packages"; name="${name#*-devel-}"; rmdir "${kernels:?}/${name:?}"; done ;;
@@ -322,6 +327,25 @@ what="without any headers, those of Fedora come with their kernel"
 rm -r "$PIXODROME_ROOT/usr/src/kernels/"*; fake uname "echo 7.0.0-1.fc45.x86_64"
 runs fetch current || fail "fails"
 is "$(calls | cut -d " " -f 1-5)" "install --setopt=installonly_limit=0 akmods kernel-devel-matched kernel-modules"; ok
+what="for a kernel that is not installed, from the installed driver"
+computer -580xx $used; echo 580.196.11 > "$PIXODROME_ROOT/version"
+is "$("$script" fetch installed)" 580.196.11; is "$(calls)" ""
+runs headers $new || fail "no headers"
+is "$(calls)" "install --setopt=installonly_limit=0 --setopt=from=$new kernel-devel-$new"
+runs headers $new || fail "fails again"; is "$(calls)" ""
+runs build $new || fail "is not built"; is "$(calls)" "built $new from installed"
+is "$("$script" built $new)" "$work/kmod-nvidia-580xx-$new-9-1.x86_64.rpm"
+[[ ! -e $lib/$new ]] || fail "its directory stays"; ok
+what="its headers leave if it does not come, and no others"
+runs headers $old || fail "no headers"; calls > /dev/null
+runs drop $new || fail "fails"; is "$(calls)" "remove --no-autoremove kernel-devel-$new"
+is "$(cat "$work/headers")" "kernel-devel-$old $old"
+runs copied; runs clean || fail "fails"; is "$(calls)" "remove --no-autoremove kernel-devel-$old"; ok
+what="the headers of an installed kernel stay"; computer -580xx $used; without_headers $used
+runs fetch installed; runs headers $used || fail "no headers"; calls > /dev/null
+runs drop $used || fail "fails"; is "$(calls)" ""; [[ ! -e $work/headers ]] || fail "stays noted"; ok
+what="headers that cannot be downloaded"; computer -580xx $used; runs fetch installed; touch "$PIXODROME_ROOT/offline"
+! runs headers $new || fail "succeeds"; [[ ! -e $work/headers ]] || fail "stays noted"; rm "$PIXODROME_ROOT/offline"; ok
 what="the next update forgets it"; computer "" $used; plan "${app_comes[@]}"; runs prepare || fail "fails"; [[ ! -e $work/series ]] || fail "stays"; ok
 
 what="a stop is not a failure to explain"; computer "" $used; plan "${kernel_comes[@]}"; runs prepare

@@ -5,14 +5,19 @@
 # for which it can, the newest first (see "order" in pixodrome-driver-module). It becomes the
 # default one: only that one displays.
 #
+# If it can be built for none of them, a kernel of Fedora comes: the newest one, or else one
+# or two older branches from the archive of Fedora (pixodrome-fedora-kernel). Only its headers
+# come before the build, and they leave if it fails. This older kernel is then kept: it stays
+# the default one until a newer one has the driver (pixodrome-default-kernel).
+#
 # With "check", without root and without changing anything: whether the kernel in use has the
 # driver, or else the one that would be chosen, before the restart that starts it.
 #
 # With "replace current|580xx dnf do ARGUMENT...", as root: runs this command, which installs
 # the driver of Terra of this series. If another driver works on this computer, the module of
 # the new one is built before, with pixodrome-module-build, and comes in the same transaction.
-# If it builds for none of these kernels, the command does not run: the old driver stays. The
-# next call, without argument, does not try again the kernels that failed there.
+# A kernel of Fedora that is missing comes in it too. If it builds for none of these kernels,
+# the command does not run: the old driver stays. The next call, without argument, does not try again the kernels that failed there.
 #
 # The kernel of Fedora only, where the one of CachyOS would not start or must not come
 # back by default: with Secure Boot, which refuses it with an NVIDIA card, or once
@@ -22,6 +27,7 @@ set -euo pipefail
 root="${PIXODROME_ROOT:-}"
 headers="$root/usr/src/kernels"
 driver_module="${0%/*}/pixodrome-driver-module" module_build="${0%/*}/pixodrome-module-build"
+fedora_kernel="${0%/*}/pixodrome-fedora-kernel"
 series=""
 
 in_use="$(uname -r)" mode="${1:-}"
@@ -32,8 +38,11 @@ if [[ ${1:-} == check ]] && "$driver_module" check "$in_use"; then exit; fi
 failures="$root/var/lib/pixodrome/driver-not-built"
 driver="$(rpm -qa --nosignature --qf '%{version}\n' nvidia-driver 'nvidia-driver-[0-9]*xx' < /dev/null | xargs)"
 has_failed() { [[ -f $failures ]] && grep -qxF -- "$1 $driver" "$failures"; }
+# For a kernel that is not installed, or before the driver is: akmods would refuse.
+apart=""
+[[ $mode != replace ]] || apart=1
 builds() {
-    if [[ $mode == replace ]]; then "$module_build" build "$1" >&2; else "$driver_module" build "$1"; fi
+    if [[ -n $apart ]]; then "$module_build" build "$1" >&2; else "$driver_module" build "$1"; fi
 }
 try() {
     ! has_failed "$1" || return 1
@@ -52,12 +61,16 @@ fedora=""
 state="$root/sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c"
 [[ ! -e $state || $(od -An -t u1 -j 4 -N 1 "$state" | tr -d ' ') == 0 ]] || fedora=1
 
-# Those that have their headers, in the order of preference, without the one in use.
+is_installed() { [[ -e $root/lib/modules/$1/vmlinuz ]]; }
+can_start() { [[ -e $root/boot/vmlinuz-$1 && -e $root/boot/initramfs-$1.img ]]; }
+
+# Those that can start and have their headers, in the order of preference, without the one in
+# use.
 others() {
     local kernel
     for kernel in "$headers"/*; do
         kernel="${kernel##*/}"
-        [[ $kernel != "*" && $kernel != "$in_use" ]] || continue
+        if [[ $kernel == "$in_use" ]] || ! can_start "$kernel"; then continue; fi
         [[ -n $fedora && ! $kernel =~ $of_fedora ]] || echo "$kernel"
     done | "$driver_module" order "$series"
 }
@@ -82,16 +95,54 @@ if [[ $mode == check ]]; then
     exit 1
 fi
 
+make_default() {
+    if ! can_start "$1"; then
+        echo "pixodrome-driver-kernel: the kernel $1 has no startup image (initramfs)" >&2
+        return 1
+    fi
+    "${0%/*}/pixodrome-default-kernel" set "$1" "$in_use" >&2
+    install -D -m 644 /dev/stdin "$chosen" <<< "$in_use $1"
+}
 take() {
     try "$1" || return 1
-    if [[ $mode != replace ]]; then
-        "${0%/*}/pixodrome-default-kernel" set "$1" >&2
-        install -D -m 644 /dev/stdin "$chosen" <<< "$in_use $1"
-    fi
+    [[ $mode == replace ]] || make_default "$1" || return 1
     echo "$1"
 }
+
+# What DNF needs to install a kernel of Fedora with this module, in options and packages.
+read_kernel() {
+    local answer
+    answer="$("$fedora_kernel" options "$1")" || return 1
+    mapfile -t options <<< "$answer"
+    answer="$("$fedora_kernel" packages "$1")" || return 1
+    mapfile -t packages <<< "$answer"
+}
+# Before the driver, a kernel comes with it, in the transaction of the caller.
+install_kernel() {
+    local options packages
+    [[ $mode != replace ]] || return 0
+    read_kernel "$1" || return 1
+    dnf install -y "${options[@]}" "$("$module_build" built "$1")" "${packages[@]}" >&2 && make_default "$1"
+}
+# The same as take, for a kernel of Fedora that is not there, or not whole.
+bring() {
+    ! has_failed "$1" || return 1
+    if [[ -z $apart ]]; then
+        trap '"$module_build" copied' EXIT
+        "$module_build" fetch installed >&2 || return 1
+        apart=1
+    fi
+    "$module_build" headers "$1" >&2 || return 1
+    if try "$1" && install_kernel "$1"; then
+        echo "$1"
+        return
+    fi
+    "$module_build" drop "$1" >&2 || true
+    return 1
+}
+
 choose() {
-    local kernel
+    local kernel latest archived
     if [[ -e $headers/$in_use ]] && try "$in_use"; then
         echo "$in_use"
         return
@@ -99,15 +150,14 @@ choose() {
     for kernel in $(others); do
         if take "$kernel"; then return; fi
     done
-    if ! compgen -G "$headers/*" | sed 's#.*/##' | grep -qE "$of_fedora"; then
-        # Those of CachyOS satisfy akmods too: nothing has brought the ones of Fedora. They
-        # come with their kernel, which lacks most drivers without kernel-modules.
-        [[ -z $fedora && ! -s $failures ]] || dnf install -y kernel-devel-matched kernel-modules >&2 || return 1
-        for kernel in $(others); do
-            if take "$kernel"; then return; fi
-        done
-    fi
-    echo "pixodrome-driver-kernel: no kernel has both the headers that the driver needs and the driver" >&2
+    latest="$("$fedora_kernel" latest)" || return 1
+    if bring "$latest"; then return; fi
+    archived="$("$fedora_kernel" archived "$latest")" || return 1
+    for kernel in $archived; do
+        if bring "$kernel"; then return; fi
+    done
+    echo "pixodrome-driver-kernel: the NVIDIA driver could be installed neither for the kernels that are there," \
+        "nor for the newest one of Fedora, nor for the older ones tried from its archive" >&2
     return 1
 }
 
@@ -123,7 +173,7 @@ if [[ $mode == replace ]]; then
     case "$series" in current) suffix="" ;; 580xx) ;; *) echo "unknown series: $series" >&2; exit 2 ;; esac
     shift 2
     rm -f "$failures"
-    module=()
+    module=() options=() kernel=""
     if replaces_a_driver "$suffix"; then
         trap '"$module_build" copied' EXIT
         driver="$("$module_build" fetch "$series")"
@@ -132,8 +182,15 @@ if [[ $mode == replace ]]; then
             exit 1
         }
         module=(--action=install "$("$module_build" built "$kernel")")
+        if is_installed "$kernel"; then
+            kernel=""
+        else
+            read_kernel "$kernel"
+            module+=("${packages[@]}")
+        fi
     fi
-    "$1" "$2" "${module[@]}" "${@:3}"
-    exit
+    if "$1" "$2" "${options[@]}" "${module[@]}" "${@:3}"; then exit; fi
+    [[ -z $kernel ]] || "$module_build" drop "$kernel"
+    exit 1
 fi
 choose

@@ -21,9 +21,12 @@
 #                                        KERNEL" for each one that is there. Nothing if neither
 #                                        the driver nor a kernel changes
 #   pixodrome-module-build build KERNEL  as root: builds one
-#   pixodrome-module-build fetch current|580xx   as root, in place of "prepare": gets what builds
-#                                        the newest driver of Terra of this series, not installed
-#                                        yet. Prints its version
+#   pixodrome-module-build fetch current|580xx|installed   as root, in place of "prepare": gets
+#                                        what builds the newest driver of Terra of this series, not
+#                                        installed yet, or the one that is. Prints its version
+#   pixodrome-module-build headers KERNEL   as root: then gets the headers of this kernel of
+#                                        Fedora, which may not be installed
+#   pixodrome-module-build drop KERNEL   as root: removes them if this kernel did not come
 #   pixodrome-module-build built KERNEL  the file of this module
 #   pixodrome-module-build stop          as root: ends the build in progress, compilers included
 #   pixodrome-module-build arguments     as root: what "dnf do" needs to install them, one word
@@ -394,13 +397,24 @@ get_source() {
 fetch() {
     local packages=(akmods) kernel headers
     from=(--repo=terra-nvidia)
-    case "$1" in current) suffix="" ;; 580xx) suffix=-580xx ;; *) die "unknown series: $1" ;; esac
+    case "$1" in
+        current) suffix="" ;;
+        580xx) suffix=-580xx ;;
+        installed) has_driver || die "the NVIDIA driver of Terra is not installed" ;;
+        *) die "unknown series: $1" ;;
+    esac
     systemctl stop "$unit" 2> /dev/null || true
     remove_links
     mkdir -p "$root/var/lib/pixodrome"
     install -d -m 711 "$work"
     empty_work
     echo "$suffix" > "$work/series"
+    if [[ $1 == installed ]]; then
+        get_source "$(readlink -f "$root/usr/src/akmods/nvidia$suffix-kmod.latest")" >&2
+        "${0%/*}/pixodrome-akmods-key" >&2
+        rpm -qa --nosignature --qf '%{version}\n' "nvidia-driver$suffix" < /dev/null
+        return
+    fi
     # Without any headers, akmods would bring those of the debug kernel.
     kernel="$(uname -r)"
     if [[ ! -e $sources/$kernel ]] && headers="$(headers_of "$kernel" 2> /dev/null)" &&
@@ -418,6 +432,23 @@ fetch() {
     "${0%/*}/pixodrome-akmods-key" >&2
     new_driver="${new_driver#"akmod-nvidia$suffix-"}"
     echo "${new_driver%-*}"
+}
+
+get_headers() {
+    local package="kernel-devel-$1" answer options
+    ! rpm -q "$package" > /dev/null || return 0
+    answer="$("${0%/*}/pixodrome-fedora-kernel" options "$1")"
+    mapfile -t options <<< "$answer"
+    echo "$package $1" >> "$work/headers"
+    if dnf install -y "${repositories[@]}" "${options[@]}" "$package"; then return; fi
+    drop_headers "$1"
+    die "the headers of the kernel $1 could not be downloaded"
+}
+drop_headers() {
+    local others=()
+    [[ -e $work/headers ]] || return 0
+    mapfile -t others < <(awk -v kernel="$1" '$2 != kernel { print $2 }' "$work/headers")
+    remove_headers "${others[@]}"
 }
 
 # The headers stay noted: they must leave if the next start does not install their kernel.
@@ -517,7 +548,9 @@ case "${1:-}" in
         ;;
     arguments) arguments ;;
     only-held) only_held ;;
-    fetch) fetch "${2:?current or 580xx}" ;;
+    fetch) fetch "${2:?current, 580xx or installed}" ;;
+    headers) get_headers "${2:?a kernel}" ;;
+    drop) drop_headers "${2:?a kernel}" ;;
     built)
         suffix="$(cat "$work/series" 2> /dev/null)" || has_driver
         built "${2:?a kernel}"
@@ -529,5 +562,5 @@ case "${1:-}" in
         remove_headers
         rm -rf "${work:?}"
         ;;
-    *) die "usage: needed, space, prepare, kernels, build KERNEL, fetch current|580xx, built KERNEL, stop, arguments, only-held, copied, clean" ;;
+    *) die "usage: needed, space, prepare, kernels, build KERNEL, fetch current|580xx|installed, headers KERNEL, drop KERNEL, built KERNEL, stop, arguments, only-held, copied, clean" ;;
 esac
