@@ -334,11 +334,14 @@ mokutil --test-key /etc/pki/akmods/certs/public_key.der | grep -q 'already in th
 mok_request = '''
 ! mokutil --test-key /etc/pki/akmods/certs/public_key.der | grep -qE 'already (enrolled|in db)'
 '''
+# Le COPR kernel-cachyos-lto remplace akmods par le sien, dont kmodgenca refuse une langue
+# sans pays, comme le C.UTF-8 de l'assistant root (documentations/secure-boot-eac.md).
 commands = '''
 read -r code || true # given by Pixodrome, which shows it to you: the MOK screen asks for it
 dnf install -y kmodtool akmods mokutil openssl
 # openssl writes a dot or a plus for each number that it tries: not shown.
-test -f /etc/pki/akmods/certs/public_key.der || (set -o pipefail; kmodgenca -a 2>&1 | sed -E '/^[-.+*]+$/d')
+# The key names a country, which the language used here does not have: kmodgenca asks "locale" for it.
+test -f /etc/pki/akmods/certs/public_key.der || (set -o pipefail; locale() { echo US; }; export -f locale; kmodgenca -a 2>&1 | sed -E '/^[-.+*]+$/d')
 printf '%s\n' "$code" | /usr/libexec/pixodrome/pixodrome-mok --enroll /etc/pki/akmods/certs/public_key.der
 '''
 
@@ -804,7 +807,7 @@ when_none = ["gpu-nvidia-current", "gpu-nvidia-580xx"]
 requires_if_secure_boot = ["secure-boot-key"]
 title = "CachyOS Kernel (BORE, ThinLTO)"
 windows = "No equivalent: Windows only has the kernel of Microsoft"
-notice = "May improve responsiveness when the processor is very busy. No gain in frames per second is demonstrated."
+notice = "May improve responsiveness when the processor is very busy. No gain in frames per second is demonstrated. This source also replaces akmods, the tool of Fedora that builds drivers on this computer, with its own version, which this kernel needs."
 summary = "Adds the software source of the CachyOS kernel, installs this other core of the system next to the one of Fedora, and lets the system load the drivers it needs."
 takes_effect = "restart"
 needed_to_start = true
@@ -812,6 +815,8 @@ source = "https://github.com/CachyOS/copr-linux-cachyos"
 check = '''
 rpm -q kernel-cachyos-lto
 '''
+# Ce COPR fournit aussi son akmods, qui remplace celui de Fedora. Ne pas l'exclure : celui
+# de Fedora ne sait pas compiler un module pour ce noyau (documentations/secure-boot-eac.md).
 commands = '''
 dnf copr enable -y bieszczaders/kernel-cachyos-lto
 dnf install -y kernel-cachyos-lto kernel-cachyos-lto-devel-matched

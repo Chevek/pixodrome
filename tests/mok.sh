@@ -281,6 +281,14 @@ fake kmodgenca "$dots; /usr/bin/cp '$root/kept' '$akmods'"
 enrolled
 expect_requests "key created" secure-boot-mok "--import $(basename "$akmods")"
 expect "the messages stay, without the dots" '[[ $(grep -c "KEY PAIR\.\.\.\|a message" "$root/log") == 2 ]] && ! grep -q "^[-.+*]*$" "$root/log"'
+
+# The akmods of the COPR kernel-cachyos-lto refuses a language without a country, as the one
+# of the root helper is.
+fake locale 'exit 0'
+fake kmodgenca "[[ \$(locale country_ab2) == ?? ]] || exit 7; /usr/bin/cp '$root/kept' '$akmods'"
+rm "$akmods"
+enrolled
+expect_requests "key created by the akmods of CachyOS" secure-boot-mok "--import $(basename "$akmods")"
 rm "$akmods"
 fake kmodgenca "$dots; exit 1"
 enrolled
