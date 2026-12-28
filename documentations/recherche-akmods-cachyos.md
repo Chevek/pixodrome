@@ -145,6 +145,18 @@ Retenu le 28/12/2026 pour le ticket nº 108 : le choix 1. Le choix 2, première 
    à concevoir : rien de tel n'a été essayé.
 4. Demander à CachyOS de repartir du dist-git actuel, ou à Fedora de reprendre la détection de Clang (quelques lignes). C'est la correction de fond.
 
+### Effet sur la mise à jour préalable
+
+Le lancement pendant une mise à jour hors ligne est accepté, et seulement documenté (28/12/2026). [déduit] :
+
+- le module NVIDIA de Terra entre dans la même transaction que son noyau : `akmods` le trouve et n'a rien à compiler ;
+- la compilation d'un autre module akmod peut être coupée par le redémarrage qui suit. Il est alors compilé au démarrage suivant, comme avec `akmods` de Fedora ;
+- le noyau LTO, seul à venir de ce COPR, n'est pas proposé avec une carte NVIDIA que Pixodrome prend en charge.
+
+À signaler à CachyOS (choix 4) : le test de `system-update-pre.target`, corrigé dans Fedora 43, manque dans leur crochet.
+
+`bieszczaders/kernel-cachyos-addons` contient aussi `dwarves` et `libdwarves`, 1.31-1 contre 1.32-1 dans Fedora 44 et 45 (dépôts lus le 28/12/2026). Ils ne remplaceraient ceux de Fedora que s'ils devenaient plus récents. Ils ne sont pas exclus : quatre modifications activent ce dépôt, et chacune devrait le faire.
+
 ## Sécurité, faits seulement
 
 - Rien de suspect trouvé : la seule différence avec du code publié par Fedora est le patch Clang, lu en entier.

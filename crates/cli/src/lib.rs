@@ -24,6 +24,8 @@ mod update_conditions;
 mod usage;
 mod wrap;
 
+pub use restart::interrupted as interrupted_restart;
+
 use std::io::{self, BufRead, Write};
 
 use commands::{Display, SCRIPTS};
@@ -390,6 +392,7 @@ fn show_and_apply(
         styles,
         error_styles: Styles::new(session.errors_in_terminal, machine),
         before_secure_boot: false,
+        later: &[],
     };
     // Secure Boot can wait until the driver works.
     let asks = !confirmed && !driver_module::is_missing(&plan);

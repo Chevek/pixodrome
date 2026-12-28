@@ -1,0 +1,31 @@
+#!/usr/bin/bash
+# Whether DNF has something to install, for the user who runs it: no root is needed, and it
+# only writes to the cache of dnf in the home directory. Ends with 0 if not, 100 if so, 101 if
+# the last update left out all of it because the NVIDIA driver does not build, or another code
+# if it cannot tell. Prints the repositories that do not answer, which are never a failure
+# here.
+#
+# "check-upgrade" alone announces without end a package that needs something held back: only
+# "upgrade" tells it. The first one accepts with -y the keys of the repositories that sign
+# their lists. DNF only names a repository that it skips in its log.
+#
+# A user without lists of their own would first get those of root, whatever their age and
+# despite --refresh: updates published since would be missed, hence no system_cachedir.
+logs="$(mktemp -d)" && trap 'rm -rf "$logs"' EXIT || exit 1
+options=(--setopt=logdir="$logs" --setopt='*.skip_if_unavailable=1' --setopt=system_cachedir=/nonexistent)
+code=0
+dnf -q -y check-upgrade --refresh "${options[@]}" > /dev/null || code=$?
+unreachable="$(sed -n 's/.* Error loading repo "\([^"]*\)".*/\1/p' "$logs/dnf5.log")" || exit 1
+while read -r repository; do
+    [[ -n $repository ]] || continue
+    echo "$repository"
+    options+=(--disable-repo="$repository")
+done < <(sort -u <<< "$unreachable")
+(( code == 100 )) || exit "$code"
+answer="$(dnf -q upgrade --assumeno "${options[@]}" 2>&1)" && exit 0
+if [[ $answer == *"Operation aborted by the user."* ]]; then
+    "${0%/*}/pixodrome-module-build" only-held <<< "$answer" 2> /dev/null && exit 101
+    exit 100
+fi
+echo "$answer" >&2
+exit 1

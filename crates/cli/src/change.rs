@@ -18,9 +18,10 @@ use crate::apply::{
 use crate::commands::Display;
 use crate::firmware::{ChangeSteps, Turn, write_change_steps};
 use crate::resume;
+use crate::scheduled::is_unchanged;
 use crate::style::Style;
 use crate::text::write_retained;
-use crate::update::come_first;
+use crate::update::{Before, come_first};
 use crate::{Exit, Session};
 
 /// What the plan was computed from.
@@ -114,11 +115,12 @@ pub fn prepare(
     }
 
     // What only comes once Secure Boot is on.
-    let mut later = to_run(situation);
+    let mut later = situation.ids_to_run();
     later.retain(|id| !before.plan.ids_to_run().contains(&id.as_str()));
     let situation = &Situation {
         plan: &before.plan,
         before_secure_boot: true,
+        later: &later,
         ..*situation
     };
     let styles = situation.styles;
@@ -132,22 +134,28 @@ pub fn prepare(
         writeln!(output, "\nThen, in this order:")?;
         write_numbered(output, styles, &after_restart)?;
     }
-    if let Some(exit) = come_first(situation, false, &mut session, output, errors)? {
-        return Ok(exit);
-    }
+    let flatpaks = match come_first(situation, false, &mut session, output, errors)? {
+        Before::GoesOn(flatpaks) => flatpaks,
+        Before::Ends(exit) => return Ok(exit),
+    };
+    let unchanged = flatpaks.nothing_was("changed");
     let count = counted(before.plan.ids_to_run().len());
     let question = format!("Apply {count} to this machine first? [y/N]");
     write!(output, "\n{} ", styles.paint(Style::Question, &question))?;
     output.flush()?;
     if !is_yes(&read_answer(session.input)?) {
-        let why = "you did not accept what must come before. Nothing was changed.";
-        write_not_on(situation, output, why)?;
+        let why = format!("you did not accept what must come before. {unchanged}");
+        write_not_on(situation, output, &why)?;
+        return Ok(Exit::NothingApplied);
+    }
+    if !is_unchanged(situation, None, &unchanged, output)? {
         return Ok(Exit::NothingApplied);
     }
 
     let mut told = false;
     let exit = run_application(
         situation,
+        &unchanged,
         session,
         output,
         errors,
@@ -166,7 +174,14 @@ pub fn prepare(
                 write_numbered(output, styles, &after_restart)?;
                 return finish(situation, report, code, session, output);
             }
-            show_steps(situation, inputs, Turn::On, Some(later), session, output)
+            show_steps(
+                situation,
+                inputs,
+                Turn::On,
+                Some(later.clone()),
+                session,
+                output,
+            )
         },
     )?;
     if !told {
@@ -196,11 +211,6 @@ fn after_restart(before: &Precautions) -> Vec<String> {
     steps
 }
 
-fn to_run(situation: &Situation) -> Vec<String> {
-    let ids = situation.plan.ids_to_run();
-    ids.iter().map(|id| id.to_string()).collect()
-}
-
 /// `prepared` is what remains of the plan, once what comes first is applied. `None` if
 /// nothing was applied.
 fn show_steps(
@@ -219,7 +229,7 @@ fn show_steps(
         has_personal_key: has_key,
     };
     write_change_steps(output, styles, situation.brand, &change)?;
-    let remaining = prepared.unwrap_or_else(|| to_run(situation));
+    let remaining = prepared.unwrap_or_else(|| situation.ids_to_run());
     let firmware = Awaited::Firmware;
     resume::offer(situation, firmware, &remaining, session.input, output)?;
     propose_restart(situation, &[Restart::FirmwareSettings], session, output)

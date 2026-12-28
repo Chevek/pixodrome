@@ -210,6 +210,9 @@ try() {
     podman cp "$programs/pixodrome-cli" "$container:/usr/bin/"
     podman cp "$programs/pixodrome-helper" "$container:/usr/libexec/pixodrome/"
     podman cp "$programs/pixodrome-transaction-check" "$container:/usr/libexec/pixodrome/"
+    for script in update-needs check-updates dnf-plan; do
+        podman cp "$here/system/pixodrome-$script" "$container:/usr/libexec/pixodrome/"
+    done
     podman cp "$here/packaging/pixodrome.actions" "$container:/etc/dnf/libdnf5-plugins/actions.d/"
     podman cp "$here/packaging/io.github.chevek.pixodrome.policy" "$container:/usr/share/polkit-1/actions/"
     podman cp "$work/catalogue.toml" "$container:/usr/share/pixodrome/modifications.toml"

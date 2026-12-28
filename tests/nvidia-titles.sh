@@ -39,7 +39,7 @@ expect() {
     check "$1" "$found" "${*:2}"
 }
 
-card 0x10de
+card 0x10de; driver nvidia-driver 620.85.02
 kernel "$signed"; kernel "$newer"; kernel "$cachyos"
 module "$signed" 620.85.02 "ublue kernel"
 "$hook" refresh
@@ -94,7 +94,9 @@ expect "the only kernel that has it is leaving" ""
 "$hook" refresh
 rm "$state"; "$hook" refresh
 expect "the driver is gone: the titles are back" ""
-touch "$state"; "$hook" refresh
+touch "$state"; with_package akmod-nvidia 620.85.02; "$hook" refresh
+expect "another driver came by hand: the state file proves nothing" ""
+driver nvidia-driver 620.85.02; "$hook" refresh
 card 0x1002; "$hook" refresh
 expect "the card is gone: the titles are back" ""
 card 0x10de

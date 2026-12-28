@@ -1950,7 +1950,7 @@ fn tells_before_the_enrolment_what_secure_boot_would_refuse() {
     let driver = |answer| {
         machine(RTX_5090, V3_FLAGS, false)
             .setup_mode(None)
-            .command("rpm -q akmod-nvidia nvidia-driver && /usr/libexec/pixodrome/pixodrome-driver-kernel check", 0, "")
+            .command("rpm -q akmod-nvidia nvidia-driver && /usr/libexec/pixodrome/pixodrome-driver-kernel check && /usr/libexec/pixodrome/pixodrome-nouveau check", 0, "")
             .command(
                 "/usr/libexec/pixodrome/pixodrome-driver-key check",
                 answer,
@@ -2251,8 +2251,7 @@ fn never_changes_an_applied_driver_by_itself() {
             .count();
         (decided(&plan), applied, other_warnings(&plan))
     };
-    let driver =
-        "rpm -q akmod-nvidia nvidia-driver && /usr/libexec/pixodrome/pixodrome-driver-kernel check";
+    let driver = "rpm -q akmod-nvidia nvidia-driver && /usr/libexec/pixodrome/pixodrome-driver-kernel check && /usr/libexec/pixodrome/pixodrome-nouveau check";
     let signed = "/usr/libexec/pixodrome/pixodrome-nvidia-signed check open";
 
     // Secure Boot is on without a key for it: nothing asks for one by itself.
@@ -2463,7 +2462,7 @@ fn performance_keeps_the_enrolled_key_once_applied() {
         let driver = format!("nvidia-driver{suffix}");
         let driver = driver.as_str();
         let check = format!(
-            "rpm -q akmod-nvidia{suffix} nvidia-driver{suffix} && /usr/libexec/pixodrome/pixodrome-driver-kernel check"
+            "rpm -q akmod-nvidia{suffix} nvidia-driver{suffix} && /usr/libexec/pixodrome/pixodrome-driver-kernel check && /usr/libexec/pixodrome/pixodrome-nouveau check"
         );
         let enrolled = || {
             let machine = machine(card, V3_FLAGS, true).secure_boot(true, Some(&list));
@@ -2572,7 +2571,7 @@ fn performance_keeps_the_personal_key_already_in_the_firmware() {
         let driver = format!("nvidia-driver{suffix}");
         let driver = driver.as_str();
         let driver_check = format!(
-            "rpm -q akmod-nvidia{suffix} nvidia-driver{suffix} && /usr/libexec/pixodrome/pixodrome-driver-kernel check"
+            "rpm -q akmod-nvidia{suffix} nvidia-driver{suffix} && /usr/libexec/pixodrome/pixodrome-driver-kernel check && /usr/libexec/pixodrome/pixodrome-nouveau check"
         );
         let with_key = || {
             machine(card, V3_FLAGS, true)
@@ -2754,7 +2753,7 @@ fn protected_games_removes_the_akmods_key_when_an_unknown_one_is_enrolled() {
         let [signed, driver] = ["nvidia-signed", "nvidia-driver"].map(|id| format!("{id}{suffix}"));
         let (signed, driver) = (signed.as_str(), driver.as_str());
         let driver_check = format!(
-            "rpm -q akmod-nvidia{suffix} nvidia-driver{suffix} && /usr/libexec/pixodrome/pixodrome-driver-kernel check"
+            "rpm -q akmod-nvidia{suffix} nvidia-driver{suffix} && /usr/libexec/pixodrome/pixodrome-driver-kernel check && /usr/libexec/pixodrome/pixodrome-nouveau check"
         );
         let enrolled = |secure_boot, code| {
             let machine =
@@ -3179,7 +3178,7 @@ fn keeps_the_signed_driver_when_an_unknown_key_appears() {
 fn replaces_the_driver_of_a_card_that_is_gone() {
     let catalogue = catalogue();
     let machine = machine(RTX_5090, V3_FLAGS, false).command(
-        "rpm -q akmod-nvidia-580xx nvidia-driver-580xx && /usr/libexec/pixodrome/pixodrome-driver-kernel check",
+        "rpm -q akmod-nvidia-580xx nvidia-driver-580xx && /usr/libexec/pixodrome/pixodrome-driver-kernel check && /usr/libexec/pixodrome/pixodrome-nouveau check",
         0,
         "",
     );

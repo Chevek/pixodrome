@@ -25,6 +25,9 @@ pub struct HeldCause {
     pub reason: HeldReason,
     /// The kernel that the driver was built for.
     pub kernel: String,
+    /// The messages of the build, which only an administrator can read. `None` if it left none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub log: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
@@ -41,27 +44,24 @@ pub enum Held {
 pub enum HeldReason {
     /// The build failed: see [`HeldCause::log`].
     NotBuilt,
-    /// The headers of this kernel are neither installed nor available any more.
+    /// The headers of this kernel are not installed, and no repository that answered has them.
     NoHeaders,
-}
-
-impl HeldCause {
-    /// The messages of the build, which only an administrator can read.
-    pub fn log(&self) -> Option<String> {
-        let is_built = self.reason == HeldReason::NotBuilt;
-        is_built.then(|| format!("/var/log/pixodrome/nvidia-{}.log", self.kernel))
-    }
 }
 
 /// What the last update held back. Needs no root. `None` if there is nothing, or if the list
 /// cannot be understood.
 pub fn held_back(machine: &dyn Machine) -> Option<HeldBack> {
     let text = machine.read_file(HELD_BACK).ok()?;
-    let (mut causes, mut packages) = (Vec::new(), Vec::new());
+    let (mut causes, mut packages) = (Vec::<HeldCause>::new(), Vec::new());
+    let mut logs = Vec::new();
     for line in text.lines() {
         let words: Vec<_> = line.split(' ').collect();
         let (held, version, reason, kernel) = match words[..] {
             ["for", _] => continue,
+            ["log", kernel] => {
+                logs.push(kernel);
+                continue;
+            }
             ["package", name, version] => {
                 packages.push(format!("{name} {version}"));
                 continue;
@@ -79,7 +79,13 @@ pub fn held_back(machine: &dyn Machine) -> Option<HeldBack> {
                 _ => return None,
             },
             kernel: kernel.to_owned(),
+            log: None,
         });
+    }
+    for cause in &mut causes {
+        if cause.reason == HeldReason::NotBuilt && logs.contains(&cause.kernel.as_str()) {
+            cause.log = Some(format!("/var/log/pixodrome/nvidia-{}.log", cause.kernel));
+        }
     }
     (!causes.is_empty()).then_some(HeldBack { causes, packages })
 }

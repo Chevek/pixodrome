@@ -494,7 +494,7 @@ Les quatre pilotes du catalogue installent donc `pixodrome-nouveau.service` (`sy
 
 Ses scripts sont copiés dans `/etc/pixodrome` : il marche encore si Pixodrome est désinstallé. SELinux n'a pas de règle pour un programme de `/etc` : le service lance donc `/usr/bin/bash` avec le script en argument (règles lues avec `sesearch` sur Fedora 44 et 45, le 27/12/2026 ; pas essayé au démarrage).
 
-Un pilote déjà installé par une version précédente reste « fait », sans ce service, jusqu'à ce que ses commandes soient relancées.
+Un pilote déjà installé par une version précédente, sans ce service ou avec d'anciennes copies, redevient « à faire » pour Terra et « mise à jour disponible » pour le pilote signé, dont les titres du menu sont comparés de même.
 
 Pendant ce temps, Pixodrome n'applique que la réparation du pilote, avant toute mise à jour du système (`docs/plan-json.md`, « Module NVIDIA manquant »). Pour choisir l'ancien noyau : `sudo grub2-editenv - set menu_show_once=1` montre une fois, pendant 60 secondes, le menu que Fedora cache (lu dans `/etc/grub.d/12_menu_auto_hide`, Fedora 45).
 
@@ -514,7 +514,7 @@ Si le noyau courant est déjà installé :
 
 - le plan retient le noyau LTS, et dit que l'autre reste installé (`superseded-kernel`). Aucune commande ne le retire. L'utilisateur peut le faire une fois démarré sur le noyau LTS : `sudo dnf remove kernel-cachyos-core kernel-cachyos-devel` ;
 - `pixodrome-default-kernel cachyos` met le noyau LTS avant les autres noyaux CachyOS tant que le pilote 580 est là, même si un autre a encore son module (`pixodrome-driver-module order`) ;
-- si l'ordinateur tourne justement sur le noyau sans module, seule la réparation du pilote est permise, et elle ne peut pas aboutir pour ce noyau. `pixodrome-driver-kernel` essaie alors les autres noyaux qui ont leurs en-têtes, et met par défaut le premier qui réussit. `/var/lib/pixodrome/driver-not-built` note les échecs, pour que le pilote compte ensuite comme fait. Après le redémarrage sur ce noyau, le plan propose le noyau LTS.
+- si l'ordinateur tourne justement sur le noyau sans module, seule la réparation du pilote est permise, et elle ne peut pas aboutir pour ce noyau. `pixodrome-driver-kernel` essaie alors les autres noyaux qui ont leurs en-têtes, et met par défaut le premier qui réussit. `/var/lib/pixodrome/driver-not-built` note les échecs et `/var/lib/pixodrome/driver-kernel` le noyau choisi, pour que le pilote compte ensuite comme fait. Après le redémarrage sur ce noyau, le plan propose le noyau LTS.
 
 Vérifié le 28/12/2026 en conteneur, Fedora 44 et 45 (`tests/containers/leftovers.sh`, cas `lts_580xx`), avec les vrais noyaux, `grubby`, `akmods` et le pilote 580.196.11 de Terra : réparation sur le noyau 7.4.0-5, qui rend le noyau Fedora 7.3.11 par défaut, puis passage au noyau LTS 6.18.70, compilé et mis par défaut sans aucun retrait, gardé par défaut après une réinstallation de l'autre, et enfin retrait de l'autre par la commande montrée. `uname -r` et la carte étaient simulés. **Non vérifié sur une vraie carte**, ni avec un vrai redémarrage.
 

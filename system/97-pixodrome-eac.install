@@ -84,15 +84,21 @@ has_contrary() {
     return 1
 }
 
-# With an NVIDIA card, only a kernel that has the Universal Blue module is usable.
+# With an NVIDIA card, only a kernel that has the Universal Blue module is usable: none with
+# another driver, even if the state file of that one is still there. Without an answer, as with
+# the signed driver.
+driver_module="${0%/*}/pixodrome-driver-module"
+driver="$("$driver_module" origin)" || driver=signed
 usable() {
-    local kernel="$1" module
+    local kernel="$1"
     [[ $kernel =~ ^[0-9]+(\.[0-9]+)+-[0-9]+\.fc[0-9]+\.x86_64$ ]] || return 1
     [[ $command == remove && $kernel == "$version" ]] && return 1
     [[ -f $root/boot/vmlinuz-$kernel ]] || return 1
-    [[ -e $root/var/lib/pixodrome/nvidia-signed ]] || return 0
-    module="$(find "$root/lib/modules/$kernel/" -name 'nvidia.ko*' -print -quit 2>/dev/null)"
-    [[ -n $module && $(modinfo -F signer "$module") == "ublue kernel" ]]
+    case "$driver" in
+        "") ;;
+        signed) "$driver_module" check "$kernel" ;;
+        *) return 1 ;;
+    esac
 }
 
 rm -f "$old"

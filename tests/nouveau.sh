@@ -14,7 +14,7 @@ fake uname "echo $kernel"
 fake systemctl 'echo "$*" >> "$PIXODROME_ROOT/services"'
 # Loads a module, unless the firmware refuses its key.
 fake modprobe 'echo "$1" >> "$PIXODROME_ROOT/asked"
-[[ $1 != nvidia || ! -e $PIXODROME_ROOT/refused ]] || exit 1
+[[ ! -e $PIXODROME_ROOT/refused-$1 ]] || exit 1
 mkdir -p "$PIXODROME_ROOT/sys/module/$1"'
 
 copies="$PIXODROME_ROOT/etc/pixodrome"
@@ -31,7 +31,19 @@ starts() {
     echo "ok   $what"
 }
 
+checks() {
+    local answer=yes
+    "$here/system/pixodrome-nouveau" check || answer=no
+    [[ $answer == "$2" ]] || fail "$1: check says $answer"
+    echo "ok   $1"
+}
+checks "a driver from before this service lacks it" no
 "$here/system/pixodrome-nouveau" install
+checks "the service is there" yes
+echo "# older" >> "$copies/pixodrome-driver-module"; checks "a copy from another version is to renew" no
+"$here/system/pixodrome-nouveau" install
+echo "# older" >> "$unit"; checks "so is the service" no
+rm "$PIXODROME_ROOT/services"; "$here/system/pixodrome-nouveau" install
 [[ $(cat "$PIXODROME_ROOT/services") == "enable pixodrome-nouveau.service" ]] || fail "not enabled"
 for script in pixodrome-nouveau pixodrome-driver-module; do
     cmp "$here/system/$script" "$copies/$script" || fail "$script is not copied"
@@ -48,9 +60,15 @@ grep -q 'nouveau takes its place' "$PIXODROME_ROOT/messages" || fail "says nothi
 starts "the module is loaded" "" nvidia
 module $kernel 620.85.02
 starts "akmods has just built it" nvidia
-touch "$PIXODROME_ROOT/refused"
+touch "$PIXODROME_ROOT/refused-nvidia"
 starts "it cannot be loaded" "nvidia nouveau"
-rm "$PIXODROME_ROOT/refused"
+touch "$PIXODROME_ROOT/refused-nouveau"; rm -rf "$PIXODROME_ROOT/sys/module"
+! bash "$copies/pixodrome-nouveau" start 2> "$PIXODROME_ROOT/messages" || fail "succeeds without any driver"
+grep -q 'could not take its place' "$PIXODROME_ROOT/messages" || fail "says nothing"
+if grep -q 'nouveau takes its place' "$PIXODROME_ROOT/messages"; then fail "says that nouveau took its place"; fi
+echo "ok   nouveau cannot be loaded either: says so"
+rm "$PIXODROME_ROOT/refused-nouveau"
+rm "$PIXODROME_ROOT/refused-nvidia"
 module $kernel 610.10
 starts "the module of another version" nouveau
 driver nvidia-driver-580xx 580.196.07

@@ -4,6 +4,10 @@
 
 use std::io;
 use std::process::{Command, Stdio};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread;
+use std::time::Duration;
 
 use pixodrome_engine::{CommandOutput, Desktop};
 
@@ -31,12 +35,50 @@ pub trait Restarter {
     /// Runs this command to its end, however long, with the rights of the session and
     /// untranslated messages.
     fn run(&self, command: &[&str]) -> io::Result<CommandOutput>;
+
+    /// From now on, or no longer, the next restart opens the settings of the firmware because
+    /// of this request: see [`SessionRestarter::give_up`].
+    fn opens_firmware(&self, opens: bool);
 }
 
 /// The real session. No root is needed.
-pub struct SessionRestarter;
+#[derive(Clone, Default)]
+pub struct SessionRestarter {
+    opens_firmware: Arc<AtomicBool>,
+}
+
+impl SessionRestarter {
+    /// To call before this program ends because the user interrupts it, from any thread: the
+    /// next restart no longer opens the settings of the firmware. `None` if no request
+    /// waits, and whether it could be undone otherwise. The desktop may still restart.
+    ///
+    /// Not when the terminal closes: a desktop that restarts does it, and the settings must
+    /// open then.
+    pub fn give_up(&self) -> Option<bool> {
+        let waits = self.opens_firmware.swap(false, Ordering::SeqCst);
+        waits.then(|| open_firmware_next(&Programs, false).is_ok())
+    }
+}
 
 impl Restarter for SessionRestarter {
+    fn run(&self, command: &[&str]) -> io::Result<CommandOutput> {
+        let output = Programs.run(command)?;
+        // Ctrl+C ended it, and ends this program too: nothing else must be said meanwhile.
+        if output.code.is_none() {
+            thread::sleep(Duration::from_secs(10));
+        }
+        Ok(output)
+    }
+
+    fn opens_firmware(&self, opens: bool) {
+        self.opens_firmware.store(opens, Ordering::SeqCst);
+    }
+}
+
+/// Only runs the commands.
+struct Programs;
+
+impl Restarter for Programs {
     fn run(&self, command: &[&str]) -> io::Result<CommandOutput> {
         let output = Command::new(command[0])
             .args(&command[1..])
@@ -51,6 +93,8 @@ impl Restarter for SessionRestarter {
             stderr: text(output.stderr),
         })
     }
+
+    fn opens_firmware(&self, _: bool) {}
 }
 
 /// Restarts the computer. The only way to do it, for every interface: only after the
@@ -64,8 +108,14 @@ pub fn restart(
 ) -> Result<(), NotRestarted> {
     let opens_firmware = restart == Restart::FirmwareSettings;
     let result = if opens_firmware {
+        // Before the request: Ctrl+C may come at any time.
+        restarter.opens_firmware(true);
         open_firmware_next(restarter, true).and_then(|()| ask_desktop(restarter, desktop))
     } else {
+        // An earlier request that was cut short may have left this.
+        if firmware_opens_next(restarter) {
+            let _ = open_firmware_next(restarter, false);
+        }
         ask_desktop(restarter, desktop)
     };
     let result = match result {
@@ -77,6 +127,7 @@ pub fn restart(
         // Otherwise a later restart, for another reason, would open them.
         let _ = open_firmware_next(restarter, false);
     }
+    restarter.opens_firmware(false);
     result
 }
 
@@ -95,6 +146,21 @@ fn open_firmware_next(restarter: &dyn Restarter, opens: bool) -> Result<(), Refu
     let method = "org.freedesktop.login1.Manager.SetRebootToFirmwareSetup";
     let opens = if opens { "true" } else { "false" };
     call(restarter, LOGIND, method, &[opens]).map(drop)
+}
+
+fn firmware_opens_next(restarter: &dyn Restarter) -> bool {
+    let answer = logind_property(restarter, "RebootToFirmwareSetup");
+    answer.is_ok_and(|answer| answer.contains("true"))
+}
+
+fn logind_property(restarter: &dyn Restarter, name: &str) -> Result<String, Refusal> {
+    let get = "org.freedesktop.DBus.Properties.Get";
+    call(
+        restarter,
+        LOGIND,
+        get,
+        &["org.freedesktop.login1.Manager", name],
+    )
 }
 
 fn ask_desktop(restarter: &dyn Restarter, desktop: Desktop) -> Result<(), Refusal> {
@@ -121,13 +187,7 @@ fn follow_kde(restarter: &dyn Restarter) -> Result<(), NotRestarted> {
             Err(_) => return Ok(()),
         }
     }
-    let property = ["org.freedesktop.login1.Manager", "PreparingForShutdown"];
-    match call(
-        restarter,
-        LOGIND,
-        "org.freedesktop.DBus.Properties.Get",
-        &property,
-    ) {
+    match logind_property(restarter, "PreparingForShutdown") {
         Ok(answer) if answer.contains("false") => Err(NotRestarted::Cancelled),
         _ => Ok(()),
     }

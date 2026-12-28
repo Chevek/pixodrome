@@ -37,6 +37,7 @@ mod rules;
 pub mod saved_choices;
 mod secret;
 pub mod session;
+mod start;
 mod stop;
 pub mod transaction;
 pub mod update;

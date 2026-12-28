@@ -6,36 +6,10 @@ use pixodrome_engine::Machine;
 
 use crate::update::held::{HeldBack, held_back};
 
-/// Whether DNF has something to install, without root: it only writes to the cache of dnf
-/// in the home directory. Ends with 0 if not, 100 if so, [`ONLY_HELD_BACK`] if the last
-/// update left out all of it, or another code if it cannot tell.
-/// Prints the repositories that do not answer, which are never a failure here.
-///
-/// `check-upgrade` alone announces without end a package that needs something held back:
-/// only `upgrade` tells it. The first one accepts with -y the keys of the repositories that
-/// sign their lists. DNF only names a repository that it skips in its log.
-///
-/// A user without lists of their own would first get those of root, whatever their age and
-/// despite `--refresh`: updates published since would be missed, hence no `system_cachedir`.
-pub const CHECK_UPDATES: &str = r#"
-logs="$(mktemp -d)" && trap 'rm -rf "$logs"' EXIT || exit 1
-options=(--setopt=logdir="$logs" --setopt='*.skip_if_unavailable=1' --setopt=system_cachedir=/nonexistent)
-code=0
-dnf -q -y check-upgrade --refresh "${options[@]}" > /dev/null || code=$?
-unreachable="$(sed -n 's/.* Error loading repo "\([^"]*\)".*/\1/p' "$logs/dnf5.log")" || exit 1
-for repository in $(sort -u <<< "$unreachable"); do
-    echo "$repository"
-    options+=(--disable-repo="$repository")
-done
-(( code == 100 )) || exit "$code"
-answer="$(dnf -q upgrade --assumeno "${options[@]}" 2>&1)" && exit 0
-if [[ $answer == *"Operation aborted by the user."* ]]; then
-    /usr/libexec/pixodrome/pixodrome-module-build only-held <<< "$answer" 2> /dev/null && exit 101
-    exit 100
-fi
-echo "$answer" >&2
-exit 1
-"#;
+/// Whether DNF has something to install, without root. Ends with 0 if not, 100 if so,
+/// [`ONLY_HELD_BACK`] if the last update left out all of it, or another code if it cannot
+/// tell. Prints the repositories that do not answer.
+pub const CHECK_UPDATES: &str = "/usr/libexec/pixodrome/pixodrome-check-updates";
 
 /// How [`CHECK_UPDATES`] ends if only what [`held_back`] gives is left.
 pub const ONLY_HELD_BACK: i32 = 101;
@@ -43,9 +17,9 @@ pub const ONLY_HELD_BACK: i32 = 101;
 /// All the lists may have to be downloaded, on a slow connection.
 const LIMIT: Duration = Duration::from_secs(300);
 
-/// The repositories that Fedora itself does not let DNF skip. All the others are only
-/// named, even that of Cisco, which comes with them.
-const OF_FEDORA: [&str; 3] = ["fedora", "updates", "updates-testing"];
+/// The repositories that must answer, as for [`crate::update::PREPARE`]. All the others are
+/// only named, even that of Cisco, which comes with them.
+const OF_FEDORA: [&str; 2] = ["fedora", "updates"];
 
 /// What the search for system updates found.
 #[derive(Debug, Clone, PartialEq, Eq)]

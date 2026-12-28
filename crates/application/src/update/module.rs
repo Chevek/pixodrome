@@ -10,7 +10,7 @@ use super::answers::Answers;
 use super::held::held_back;
 use super::helper::{Update, commands, failure};
 use super::scheduled::scheduled;
-use super::{PREPARE, STEP, UpdateOutcome, UpdatePhase};
+use super::{PREPARE, PREPARE_AS_READ, STEP, UpdateOutcome, UpdatePhase};
 use crate::apply::run_script;
 use crate::control::{LIMIT, Problem};
 use crate::helper::lock;
@@ -73,9 +73,11 @@ pub fn build(kernel: &str) -> Option<String> {
 const PAUSE: Duration = Duration::from_millis(200);
 
 impl Update<'_, '_> {
-    /// Builds what the updates need, tells what waits because it does not build, and gives the commands that prepare them: with the
-    /// modules and without what waits, or [`PREPARE`] if there is neither. DNF may install the headers of a
-    /// kernel: this comes before the preparation, which that would invalidate.
+    /// Builds what the updates need, tells what waits because it does not build, and gives the
+    /// commands that prepare them: with the modules and without what waits,
+    /// [`PREPARE_AS_READ`] if there is neither, or [`PREPARE`] if this computer needs no
+    /// module. DNF may install the headers of a kernel: this comes before the preparation,
+    /// which that would invalidate.
     pub(super) fn build_modules(
         &mut self,
         answers: &Answers,
@@ -106,7 +108,7 @@ impl Update<'_, '_> {
             self.send(&Event::HeldBack(held));
         }
         Ok(if is_plain {
-            PREPARE
+            PREPARE_AS_READ
         } else {
             PREPARE_WITH_MODULE
         })

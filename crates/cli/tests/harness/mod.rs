@@ -3,6 +3,8 @@
 #[path = "../../../application/tests/fake_computer/mod.rs"]
 pub mod fake_computer;
 
+use std::io::{self, BufRead, Read};
+
 use fake_computer::FakeComputer;
 use pixodrome_cli::{Exit, Session, Terminal, run};
 
@@ -30,7 +32,10 @@ pub fn run_command(
     let session = Session {
         errors_in_terminal: terminal.is_some(),
         terminal,
-        input: &mut answers.as_bytes(),
+        input: &mut Answers {
+            computer,
+            left: answers.as_bytes(),
+        },
         helper: computer,
         executor: computer,
         restarter: computer,
@@ -44,4 +49,28 @@ pub fn run_command(
     );
     let text = |bytes| String::from_utf8(bytes).unwrap();
     (exit.unwrap(), text(output), text(errors))
+}
+
+/// Time passes before each answer.
+struct Answers<'a> {
+    computer: &'a FakeComputer,
+    left: &'a [u8],
+}
+
+impl BufRead for Answers<'_> {
+    fn fill_buf(&mut self) -> io::Result<&[u8]> {
+        self.computer.wait_for_an_answer();
+        let end = self.left.iter().position(|byte| *byte == b'\n');
+        Ok(&self.left[..end.map_or(self.left.len(), |end| end + 1)])
+    }
+
+    fn consume(&mut self, read: usize) {
+        self.left = &self.left[read..];
+    }
+}
+
+impl Read for Answers<'_> {
+    fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
+        self.left.read(bytes)
+    }
 }

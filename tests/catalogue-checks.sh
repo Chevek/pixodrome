@@ -335,24 +335,30 @@ rm "$actions"/*.actions "$hooks"/{98-,}pixodrome-* "$shipped"/{98-,}pixodrome-*
 for series in "" -580xx; do
     driver="nvidia-driver$series"
     packages "akmod-nvidia$series $driver"
+    printf '#!/usr/bin/bash\n[[ $1 == check ]]\n' > "$shipped/pixodrome-nouveau"
+    chmod +x "$shipped/pixodrome-nouveau"
     printf '#!/usr/bin/bash\n[[ $1 == check ]]\n' > "$shipped/pixodrome-driver-kernel"
     chmod +x "$shipped/pixodrome-driver-kernel"
     expect "$driver with its module" "$driver" yes
+    printf '#!/usr/bin/bash\nexit 1\n' > "$shipped/pixodrome-nouveau"
+    expect "$driver from before the service of nouveau" "$driver" no
     printf '#!/usr/bin/bash\nexit 1\n' > "$shipped/pixodrome-driver-kernel"
     expect "$driver without its module" "$driver" no
     packages "$driver"
     expect "$driver without what builds its module" "$driver" no
 done
-rm "$shipped/pixodrome-driver-kernel"
+rm "$shipped"/pixodrome-{driver-kernel,nouveau}
 
 entry=eac-boot-entry shipped="$root/usr/libexec/pixodrome/97-pixodrome-eac.install"
 mkdir -p "${shipped%/*}"
-echo new > "$shipped"
+echo new > "$shipped"; echo new > "${shipped%/*}/pixodrome-driver-module"
 expect "no boot entry for Easy Anti-Cheat" $entry no
-install -m 755 "$shipped" "$hooks/97-pixodrome-eac.install"
+install -m 755 "$shipped" "${shipped%/*}/pixodrome-driver-module" "$hooks/"
 expect "its entry was removed, or never had a public witness" $entry no
 touch "$public/eac-boot-entry"
 expect "the boot entry for Easy Anti-Cheat" $entry yes
+rm "$hooks/pixodrome-driver-module"
+expect "without what tells the NVIDIA driver" $entry no
 echo old > "$hooks/97-pixodrome-eac.install"
 expect "its entry comes from an older Pixodrome" $entry no
 rm "$hooks/97-pixodrome-eac.install"

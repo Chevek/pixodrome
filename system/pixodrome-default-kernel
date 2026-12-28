@@ -8,6 +8,9 @@
 #                                                              and fails if no kernel of this
 #                                                              kind can be the default one
 #   pixodrome-default-kernel fedora|cachyos add|remove [KERNEL]   after an update: never fails
+#   pixodrome-default-kernel signed add          after an update, with the NVIDIA driver signed
+#                                                by Universal Blue and none of these choices:
+#                                                the newest kernel that has it. Never fails
 #   pixodrome-default-kernel set KERNEL                        this one, whatever it is
 #
 # After an update, a new kernel waits for its module: akmods builds it in the background or
@@ -46,13 +49,19 @@ case "$choice" in
     set) version="${2:?a kernel}" command=refresh; set_default "$version"; exit ;;
     fedora) name=Fedora package=kernel-core ;;
     cachyos) name=CachyOS package="" ;;
-    *) echo "usage: pixodrome-default-kernel fedora|cachyos refresh|add|remove [KERNEL], set KERNEL" >&2; exit 2 ;;
+    signed) name="" package="" ;;
+    *) echo "usage: pixodrome-default-kernel fedora|cachyos refresh|add|remove [KERNEL], signed add, set KERNEL" >&2; exit 2 ;;
 esac
+# Without an answer, no.
+is_signed=""
+[[ $("$driver_module" origin) != signed ]] || is_signed=1
+[[ $choice != signed || -n $is_signed ]] || unchanged "the NVIDIA driver signed by Universal Blue is not installed"
 
 is_chosen() {
     case "$choice" in
         fedora) [[ $1 =~ ^[0-9]+(\.[0-9]+)+-[0-9]+\.fc[0-9]+\.x86_64$ ]] ;;
         cachyos) [[ $1 == *cachy* ]] ;;
+        signed) ;;
     esac
 }
 has_module() { "$driver_module" check "$1"; }
@@ -82,22 +91,21 @@ done
 [[ -n $newest ]] ||
     unchanged "no $name kernel is installed.${package:+" Install one with: sudo dnf install $package, then run Pixodrome again"}"
 
-signed="$root/var/lib/pixodrome/nvidia-signed"
 if [[ $command != refresh ]]; then
     "$driver_module" at-startup "$newest" ||
         echo "pixodrome: akmods will not build the NVIDIA driver at startup for the kernel $newest" >&2
-elif [[ $usable != "$newest" && ! -e $signed ]] && "$driver_module" build "$newest"; then
+elif [[ $usable != "$newest" && -z $is_signed ]] && "$driver_module" build "$newest"; then
     usable="$newest"
 fi
 
 if [[ -n $usable ]]; then
     set_default "$usable"
-elif [[ -e $signed ]]; then
-    unchanged "no $name kernel has the signed NVIDIA driver. Apply that driver again, then run Pixodrome again"
-elif [[ $choice == cachyos && -n $other ]]; then
+elif [[ $choice == cachyos && -n $other && ( -z $is_signed || $command != refresh ) ]]; then
     # Fedora makes the last kernel installed the default one, even without its module.
     set_default "$other"
     give_up "no CachyOS kernel has the NVIDIA driver: $other is the default kernel"
+elif [[ -n $is_signed ]]; then
+    unchanged "no ${name:+$name }kernel has the signed NVIDIA driver. Apply that driver again, then run Pixodrome again"
 elif [[ $command == refresh ]]; then
     unchanged "no $name kernel has the NVIDIA driver"
 else
