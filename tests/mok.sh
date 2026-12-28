@@ -12,7 +12,7 @@ variables="$root/sys/firmware/efi/efivars"
 mkdir -p "$root"/{bin,etc/pki/akmods/certs,share/keys} "$variables"
 # Only the fake tools and these few real ones can be found.
 for tool in bash cat cut fold grep paste sed sha1sum touch; do ln -s "/usr/bin/$tool" "$root/bin/$tool"; done
-ln -s "$here/system/pixodrome-mok" "$root/bin/pixodrome-mok"
+ln -s "$here/system/pixodrome-mok" "$here/system/pixodrome-akmods-key" "$root/bin/"
 real_mokutil() { ln -sf "$here/tests/fake-mokutil" "$root/bin/mokutil"; }
 real_mokutil
 # mv replaces a link, where a redirection would write in the real file.

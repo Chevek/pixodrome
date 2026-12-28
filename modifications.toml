@@ -334,14 +334,10 @@ mokutil --test-key /etc/pki/akmods/certs/public_key.der | grep -q 'already in th
 mok_request = '''
 ! mokutil --test-key /etc/pki/akmods/certs/public_key.der | grep -qE 'already (enrolled|in db)'
 '''
-# Le COPR kernel-cachyos-lto remplace akmods par le sien, dont kmodgenca refuse une langue
-# sans pays, comme le C.UTF-8 de l'assistant root (documentations/secure-boot-eac.md).
 commands = '''
 read -r code || true # given by Pixodrome, which shows it to you: the MOK screen asks for it
 dnf install -y kmodtool akmods mokutil openssl
-# openssl writes a dot or a plus for each number that it tries: not shown.
-# The key names a country, which the language used here does not have: kmodgenca asks "locale" for it.
-test -f /etc/pki/akmods/certs/public_key.der || (set -o pipefail; locale() { echo US; }; export -f locale; kmodgenca -a 2>&1 | sed -E '/^[-.+*]+$/d')
+/usr/libexec/pixodrome/pixodrome-akmods-key
 printf '%s\n' "$code" | /usr/libexec/pixodrome/pixodrome-mok --enroll /etc/pki/akmods/certs/public_key.der
 '''
 
@@ -816,7 +812,8 @@ check = '''
 rpm -q kernel-cachyos-lto
 '''
 # Ce COPR fournit aussi son akmods, qui remplace celui de Fedora. Ne pas l'exclure : celui
-# de Fedora ne sait pas compiler un module pour ce noyau (documentations/secure-boot-eac.md).
+# de Fedora ne sait pas compiler un module pour ce noyau, et ne le dit pas
+# (documentations/recherche-akmods-cachyos.md).
 commands = '''
 dnf copr enable -y bieszczaders/kernel-cachyos-lto
 dnf install -y kernel-cachyos-lto kernel-cachyos-lto-devel-matched
