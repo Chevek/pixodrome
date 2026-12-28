@@ -79,7 +79,16 @@ impl<'a> Resolution<'a, '_> {
             .map(|driver| driver.id.clone());
         let mut modifications = self.catalogue.modifications.iter();
         let applied = modifications.find(|m| is_driver(m) && self.is_in_place(m));
-        let protected_games = || match self.protected_games_way(applied) {
+        // In place of the driver that the user added, if so, and of its key.
+        let is_driver_or_key = |id: &String| {
+            let modifications = self.catalogue.modifications.iter();
+            let mut drivers = modifications.filter(|m| is_driver(m));
+            drivers.any(|m| m.id == *id || m.requires_if_secure_boot.contains(id))
+        };
+        let mut choices = self.choices.clone();
+        choices.added.retain(|id| !is_driver_or_key(id));
+        let without_it = Resolution::new(self.catalogue, self.analysis, &choices);
+        let protected_games = || match without_it.protected_games_way(applied) {
             Some(WayOut::ProtectedGames { add }) => add,
             _ => Vec::new(),
         };

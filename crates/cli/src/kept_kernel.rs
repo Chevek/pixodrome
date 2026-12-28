@@ -46,7 +46,7 @@ fn other_way(protected_games: &[String]) -> String {
     }
     format!(
         ". Another solution is the NVIDIA driver \"Protected Games\", which comes with a kernel of \
-         Fedora that still receives these fixes, a little later: {}",
+         Fedora that still receives these fixes, a little later. To choose it instead: {}",
         additions(protected_games)
     )
 }

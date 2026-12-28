@@ -158,3 +158,27 @@ fn the_other_way_follows_the_keys() {
         "{told:?}"
     );
 }
+
+/// With Secure Boot, "Performance" only comes if the user adds it. The other way is not to
+/// add both.
+#[test]
+fn the_other_way_is_shown_to_who_added_performance() {
+    let secure = |machine: FakeMachine| machine.secure_boot(true, None);
+    assert_eq!(
+        told(
+            &secure(machine(GTX_1070)),
+            &[DRIVER, "secure-boot-mok"],
+            &[]
+        ),
+        possible(DRIVER, &[SIGNED])
+    );
+    assert_eq!(
+        told(&secure(with_driver(FOUND)), &[DRIVER], &[]),
+        kept(&[SIGNED])
+    );
+    // Not to who refused it.
+    assert_eq!(
+        told(&machine(GTX_1070), &[DRIVER], &[SIGNED]),
+        possible(DRIVER, &[])
+    );
+}
