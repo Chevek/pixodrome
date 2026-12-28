@@ -151,6 +151,15 @@ driver nvidia-driver 620.85.02; choose add
 expect "the current series: the newest that has the driver" "$(cat "$default")" "/boot/vmlinuz-${cachyos[0]}"
 no_module "${cachyos[0]}"; no_module "$lts"; rm "$PIXODROME_ROOT/boot/vmlinuz-$lts"
 
+# The user removes the default kernel: the files are gone when the rule of DNF runs.
+rm "$PIXODROME_ROOT/boot/vmlinuz-${cachyos[1]}"; echo "/boot/vmlinuz-${cachyos[1]}" > "$default"
+card 0x1002; choose add
+expect "CachyOS: once the default kernel is removed, the other one" "$(cat "$default")" "/boot/vmlinuz-${cachyos[0]}"
+# Its own signature only: Secure Boot may refuse it.
+kernel 7.9.9-1-cachyos-eac; choose add
+expect "CachyOS: never its kernel for Easy Anti-Cheat" "$(cat "$default")" "/boot/vmlinuz-${cachyos[0]}"
+rm "$PIXODROME_ROOT/boot/vmlinuz-7.9.9-1-cachyos-eac"; kernel "${cachyos[1]}"
+
 # Without the card, or without the driver, only the versions count.
 no_module "${cachyos[1]}"; rm "$PIXODROME_ROOT/builds"
 for situation in "0x1002 nvidia-driver" "0x10de"; do
@@ -169,6 +178,15 @@ rm "$PIXODROME_ROOT/broken"
 echo 'GRUB_DEFAULT=0' > "$PIXODROME_ROOT/etc/default/grub"
 expect "a menu with a fixed entry is a failure" "$(fails refresh)" failed
 expect "nothing has changed" "$(cat "$default")" /boot/vmlinuz-7.4.1-1.cachyos1.lto.fc45.x86_64
+# After an update, CachyOS still follows: GRUB may read this choice again later.
+expect "CachyOS: a menu with a fixed entry is a failure too" "$(state_of refresh)" failed
+expect "and says why" "$("$here/system/pixodrome-default-kernel" cachyos refresh 2>&1 | grep -c 'does not have GRUB_DEFAULT=saved')" 1
+expect "nothing has changed either" "$(cat "$default")" /boot/vmlinuz-7.4.1-1.cachyos1.lto.fc45.x86_64
+for command in add remove; do
+    expect "but it never blocks an update: $command" "$(fails $command; state_of $command)" "succeeded
+succeeded"
+done
+expect "nor the replacement of a driver" "$("$here/system/pixodrome-default-kernel" set "${fedora[1]}" && cat "$default")" "/boot/vmlinuz-${fedora[1]}"
 echo 'GRUB_DEFAULT="saved"' > "$PIXODROME_ROOT/etc/default/grub"
 rm "$PIXODROME_ROOT"/boot/vmlinuz-*.fc45.x86_64; kernel 7.4.1-1.cachyos1.lto.fc45.x86_64
 expect "without a Fedora kernel, it fails" "$(fails refresh)" failed

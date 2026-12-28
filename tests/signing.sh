@@ -24,6 +24,10 @@ for v in 7.3.9-300.fc45.x86_64 7.4.0-1.cachyos1.lto.fc45.x86_64; do
 done
 [[ $(grep -c SIGNED "$PIXODROME_ROOT/boot/vmlinuz-7.4.0-1.cachyos1.lto.fc45.x86_64") == 1 ]] && echo "ok   CachyOS kernel signed once"
 [[ $(grep -c SIGNED "$PIXODROME_ROOT/boot/vmlinuz-7.3.9-300.fc45.x86_64" || true) == 0 ]] && echo "ok   Fedora kernel untouched"
+eac=7.3.9-1-cachyos-eac
+echo kernel > "$PIXODROME_ROOT/boot/vmlinuz-$eac"
+"$here/system/96-pixodrome-sign.install" add "$eac"
+expect "the CachyOS kernel for Easy Anti-Cheat keeps its only signature" '[[ $(cat "$PIXODROME_ROOT/boot/vmlinuz-$eac") == kernel ]]'
 expect "everyone can read the certificate" '[[ $(stat -c %a "$public" "$public/personal-key.pem" | xargs) == "755 644" ]] && cmp "$keys/db.pem" "$public/personal-key.pem"'
 expect "the private key stays where it is, for root only" '[[ $(stat -c %a "$keys/db.key") == 400 ]] && ! grep -r "private key" "$public"'
 chmod 600 "$keys/db.pem"; echo "new certificate" > "$keys/db.pem"
