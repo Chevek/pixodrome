@@ -195,11 +195,10 @@ Pour Secure Boot, `firmware` reprend l'avertissement du plan (`plan-json.md`). Q
 
 `session::restart(restarter, bureau, redémarrage)` est la seule façon de redémarrer, vers le firmware comprise. Elle s'adresse à GNOME ou à KDE, qui laissent enregistrer les documents, et à `systemctl reboot` seulement si le bureau ne peut pas recevoir la demande. Un refus du bureau n'est jamais contourné.
 
-Vers le firmware, la demande est faite à logind avant de s'adresser au bureau, puis retirée si le bureau refuse. Une interface que l'utilisateur interrompt pendant l'attente (`Ctrl+C`) appelle donc `SessionRestarter::give_up` avant de finir, et dit que le bureau peut encore redémarrer. Pas quand le terminal ou la fenêtre se ferme : le bureau ferme les applications pendant un redémarrage voulu, et le firmware doit alors s'ouvrir.
-
 - Elle ne rend la main qu'une fois le résultat connu, parfois après plusieurs minutes : l'appeler hors du fil de l'interface. Le bureau peut fermer l'interface avant.
 - `NotRestarted::Cancelled` : annulé dans le bureau, ou empêché par une application. Ce n'est pas un échec : le dire comme tel. `NotRestarted::Failed` donne la raison, non traduite.
 - Prévenir avant l'appel : sans réponse, GNOME redémarre après 60 secondes et KDE après 2 minutes, même avec un document non enregistré.
+- Vers le firmware, la demande est faite à logind avant de s'adresser au bureau, puis retirée si le bureau refuse. Une interface que l'utilisateur interrompt pendant l'attente (`Ctrl+C`) appelle donc `SessionRestarter::give_up` avant de finir, et dit que le bureau peut encore redémarrer. Pas quand le terminal ou la fenêtre se ferme : le bureau ferme les applications pendant un redémarrage voulu, et le firmware doit alors s'ouvrir.
 - `pixodrome-cli` passe par `restart::restart` (`crates/cli/src/restart.rs`), avec ses textes.
 
 ### Redémarrage refusé
