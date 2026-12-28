@@ -220,7 +220,7 @@ fn accept(
         .ok()
         .and_then(|source| load_catalogue(&source).ok())
         .ok_or(vec![RefusalReason::InvalidCatalogue])?;
-    // The list is then judged with the key of today, and so is the next plan if it is refused.
+    // For the next plan, if this list is refused because akmods made another key.
     executor.publish_local_key();
     let steps = read_list(ids, &catalogue, &user, machine, executor)?;
     // A transaction would cancel it, even one of Pixodrome: the interface proposes to restart

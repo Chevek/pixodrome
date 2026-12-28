@@ -203,7 +203,7 @@ fn says_what_is_known_of_the_local_key() {
     };
     let enrolled = "The key that akmods made on this computer is enrolled as a MOK key";
     let unverified = "An unknown MOK key is enrolled, perhaps the one that akmods made";
-    let replaced = "akmods has made another key since";
+    let replaced = "A former key of akmods is enrolled as a MOK key";
     let cases: [(&dyn Fn(FakeMachine) -> FakeMachine, &str); 3] = [
         (&|machine| machine.local_key(), enrolled),
         (&|machine| machine, unverified),

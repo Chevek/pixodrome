@@ -10,7 +10,10 @@ use super::firmware::{Variables, is_uefi};
 use super::{Answer, mok};
 use crate::Machine;
 
-/// What `akmods` signs with, enrolled or not. In DER.
+/// What `akmods` signs with, enrolled or not. In DER. As it was at the last action of root, which
+/// removes it when it is no longer that key, even if it cannot write the new one. Two limits,
+/// only for the plan, as root never trusts it: `akmods` may have made another key since that
+/// action, and nothing can be removed from a disk that is read-only.
 pub const LOCAL_KEY: &str = "/var/lib/pixodrome/local-key.der";
 /// What it signed with before, if that one was still enrolled the last time that root looked.
 pub const FORMER_LOCAL_KEY: &str = "/var/lib/pixodrome/former-local-key.der";
@@ -26,7 +29,8 @@ pub enum LocalKey {
     /// An unknown MOK key is enrolled, perhaps this one: there is no copy to compare. The next
     /// action of the root helper leaves one.
     Unverified,
-    /// Shim has the key that `akmods` signed with before, and not the one of today:
+    /// Shim has the key that `akmods` signed with before, and nothing shows that it has the one of
+    /// today, if there is one:
     /// [`FORMER_LOCAL_KEY`] tells which one.
     Replaced,
     /// The list of shim could not be read.

@@ -93,8 +93,8 @@ fn about_local_key(key: LocalKey) -> Option<&'static str> {
              asks for nothing on the MOK screen."
         }
         LocalKey::Replaced => {
-            "akmods has made another key since one of its keys was enrolled as a MOK key. This \
-             computer does not trust the new one yet. The former one stays enrolled."
+            "A former key of akmods is enrolled as a MOK key, but akmods no longer signs with it. It \
+             stays enrolled."
         }
         LocalKey::Absent | LocalKey::Undetermined => return None,
     })

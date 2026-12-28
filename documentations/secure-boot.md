@@ -60,10 +60,12 @@ Il est lancé par `secure-boot-mok`, et par l'assistant root avant de juger chaq
 |---|---|---|
 | la copie dans la liste de `shim` | `enrolled` | `secure-boot-mok` est déjà faite. « Performance » l'utilise, sans clé personnelle |
 | une clé inconnue, sans copie | `unverified` | « peut-être celle d'`akmods` » ; `secure-boot-mok` reste `needs-root` |
-| l'ancienne copie, pas la nouvelle | `replaced` | la nouvelle est à enrôler. Un pilote signé par l'ancienne marche encore |
+| l'ancienne copie, et la nouvelle absente ou non enrôlée | `replaced` | la clé du moment est à enrôler. Un pilote signé par l'ancienne marche encore |
 | rien de tout cela | `absent` | l'inconnue, s'il y en a une, est une autre clé |
 
 La clé locale compte aussi comme une clé MOK inconnue (`unknown-mok`) : sans pilote, l'utilisateur le choisit, et Easy Anti-Cheat la refuse.
+
+Le script retire d'abord une copie qui n'est pas la clé du moment, sans rien écrire de nouveau : disque plein ou certificat illisible, aucune copie périmée ne reste. Seul un disque en lecture seule la garde, et le plan peut alors dire `enrolled` à tort. L'assistant root ne juge jamais sur la copie : il interroge la clé d'`akmods`, et sans réponse il refuse ce qui en dépend.
 
 Piège : `mokutil --test-key`, donc `pixodrome-mok --trusted`, accepte aussi une clé qui n'est que dans « db ». `secure_boot.local_key` ne la compte pas comme enrôlée.
 
