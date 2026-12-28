@@ -176,7 +176,7 @@ Marche à suivre [essai] :
 
 - les en-têtes du noyau que DNF retire partent avec lui, sans question : DNF ne le ferait plus lui-même, car ceux du nouveau noyau sont déjà là ;
 - après un arrêt, ou pour un noyau mis en attente, les en-têtes installés pour rien sont retirés ;
-- quitter pendant une compilation arrête tous ses compilateurs en quelques secondes ; `PrivateTmp` est sans effet dans un conteneur sans root, donc le nettoyage de `/tmp` après un arrêt **reste à vérifier** en machine virtuelle ;
+- quitter pendant une compilation arrête tous ses compilateurs en quelques secondes ; `PrivateTmp` est sans effet dans un conteneur sans root, mais en machine virtuelle un arrêt vide bien `/tmp`, de 279 Mo à 8 Ko [essai du 28/12/2026, Fedora 45] ;
 - DNF garde sa copie des modules dans `/var/lib/dnf/offline/packages` : ceux de Pixodrome sont supprimés avant le redémarrage ;
 - `rpmkeys --checksig` accepte un paquet sans signature (« digests OK ») : il faut lire « signatures OK » ;
 - un noyau qui reste, sans en-têtes disponibles et sans module, est laissé tel quel ;
@@ -312,4 +312,4 @@ Non essayé : un vrai redémarrage de machine, de vrais Flatpak de Flathub, un v
 4. Une mise à jour hors ligne complète de Fedora, avec un vrai paquet remplacé par un autre nom.
 5. Un vrai noyau avec les paquets verrouillés d'Universal Blue, sur une carte NVIDIA.
 6. La durée de `check-upgrade --refresh` sur une connexion lente : la limite est de 5 minutes.
-7. La compilation d'avance du module NVIDIA : un vrai redémarrage, une vraie carte, trois noyaux déjà installés avec de vrais paquets, les paquets 32 bits du pilote, et `PrivateTmp=yes`.
+7. La compilation d'avance du module NVIDIA : un vrai redémarrage, une vraie carte, trois noyaux déjà installés avec de vrais paquets, et les paquets 32 bits du pilote. Le redémarrage et `PrivateTmp=yes` sont essayés en machine virtuelle depuis le 28/12/2026 (essais T et U).
