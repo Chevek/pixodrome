@@ -524,6 +524,34 @@ fn combines_the_graphics_card_with_secure_boot() {
     assert_eq!(combined("0x1004", 0, 1), Answer::No);
 }
 
+/// grub2-mkconfig runs this file as a shell script: the last value counts.
+#[test]
+fn finds_whether_the_startup_menu_follows_the_default_kernel() {
+    const SETTINGS: &str = "/etc/default/grub";
+    let followed = |machine: &FakeMachine| answer(machine, Detection::DefaultKernelFollowed);
+    for (line, expected) in [
+        ("GRUB_DEFAULT=saved", Answer::Yes),
+        ("GRUB_DEFAULT=\"saved\"", Answer::Yes),
+        ("GRUB_DEFAULT='saved' # as Fedora does", Answer::Yes),
+        ("GRUB_DEFAULT=0\nGRUB_DEFAULT=saved", Answer::Yes),
+        ("GRUB_DEFAULT=saved\nGRUB_DEFAULT=0", Answer::No),
+        ("GRUB_DEFAULT=\"Fedora Linux\"", Answer::No),
+        ("GRUB_DEFAULT=saved-by-me", Answer::No),
+        ("#GRUB_DEFAULT=saved", Answer::No),
+        ("GRUB_DEFAULT_DTB=saved", Answer::No),
+        ("", Answer::No),
+    ] {
+        let settings = format!("GRUB_TIMEOUT=5\n{line}\nGRUB_ENABLE_BLSCFG=true\n");
+        let machine = fedora().file(SETTINGS, &settings);
+        assert_eq!(followed(&machine), expected, "{line}");
+    }
+    // GRUB then takes its own default value, the first entry.
+    let absent = fedora().unreadable(SETTINGS, ErrorKind::NotFound);
+    assert_eq!(followed(&absent), Answer::No);
+    let hidden = fedora().unreadable(SETTINGS, ErrorKind::PermissionDenied);
+    assert_eq!(followed(&hidden), Answer::Undetermined);
+}
+
 /// The names that computers give themselves, as in the hardware database of
 /// systemd and the quirks of the kernel.
 #[test]

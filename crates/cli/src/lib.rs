@@ -5,6 +5,7 @@ mod apply;
 mod bash;
 mod change;
 mod commands;
+mod default_kernel;
 mod driver_module;
 mod eac;
 mod firmware;

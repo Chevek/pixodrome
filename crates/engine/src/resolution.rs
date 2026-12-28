@@ -11,7 +11,7 @@ use crate::suitability::{
 };
 use crate::{
     Analysis, Answer, Catalogue, ChoiceError, Choices, Detection, Disposition, ExcludedReason,
-    Leftover, Mode, Modification, NotReady, NotReadyReason, State, Warning,
+    Leftover, Mode, Modification, NotReady, NotReadyReason, State, Warning, default_kernel,
 };
 
 /// The group of the drivers for NVIDIA cards in the catalogue.
@@ -600,6 +600,11 @@ impl<'a, 'i> Resolution<'a, 'i> {
             expected.unfinished.retain(|id| !settled(id));
             warnings.push(Warning::RestartExpected(expected));
         }
+        warnings.extend(default_kernel::warning(
+            self.catalogue,
+            self.analysis,
+            |m| selection.contains(&m.id),
+        ));
         warnings.extend(self.refused_kernels_warning(refused_kernels, selection));
         for Awaiting { key, dependents } in awaiting {
             let dependents = dependents.iter().map(|m| m.id.clone()).collect();

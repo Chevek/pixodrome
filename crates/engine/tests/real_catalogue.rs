@@ -4085,6 +4085,8 @@ fn simulate(random: &mut Random, catalogue: &[Entry], leftovers: &[Entry]) -> Si
         machine = machine.file("/proc/self/mounts", &format!("/dev/sda3 / {kind} rw 0 0\n"));
     }
     facts.extend([("tpm2", tpm2), ("iommu", iommu), ("btrfs", btrfs)]);
+    // It changes no choice, only a warning: see `default_kernel.rs`.
+    facts.insert("default-kernel-followed", Some(true));
 
     let mut done = BTreeSet::new();
     let mut outdated = BTreeSet::new();

@@ -539,6 +539,11 @@ pub fn finish(
         let reminder = styles.paint_label(Style::Warning, &reminder);
         writeln!(output, "\n{reminder}")?;
     }
+    if let Some(default_kernel) = steps.default_kernel {
+        let reminder = format!("Remember: {}.", warning(default_kernel));
+        let reminder = styles.paint_label(Style::Warning, &reminder);
+        writeln!(output, "\n{reminder}")?;
+    }
     if let Some(build) = &report.driver_build {
         write_driver_build(output, styles, build)?;
     }

@@ -98,6 +98,20 @@ pub enum Warning {
     /// Earlier applications wait for a restart, which has not happened. Whether it
     /// is safe also depends on the drivers being built, which the plan does not know.
     RestartExpected(ExpectedRestart),
+    /// The startup menu always starts the same entry, whatever the default kernel is. Before
+    /// the warnings that speak of this kernel: until the user corrects it, what they say of
+    /// it has no effect. To say in the report too. At least one of the two is there.
+    DefaultKernelIgnored {
+        /// Installed all the same, but the kernel that starts may lack its module.
+        driver: Option<String>,
+        /// Its commands fail until then, without changing anything.
+        kernel_choice: Option<String>,
+    },
+    /// Whether the startup menu ignores the default kernel is unknown. The same fields.
+    DefaultKernelUnknown {
+        driver: Option<String>,
+        kernel_choice: Option<String>,
+    },
     /// This key can only be enrolled while the firmware is in Setup Mode, and
     /// Secure Boot is on. It is set aside with these modifications, which depend
     /// on it, until the user has changed that in the settings of the firmware.
