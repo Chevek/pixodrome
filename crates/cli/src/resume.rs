@@ -5,7 +5,7 @@ use std::io::{self, BufRead, Write};
 
 use pixodrome_application::{Awaited, Report, SavedChoices};
 use pixodrome_engine::{
-    Analysis, Catalogue, ChoiceError, Choices, Machine, Plan, State, compute_plan,
+    Analysis, Catalogue, ChoiceError, Choices, Machine, Plan, State, Warning, compute_plan,
 };
 
 use crate::Exit;
@@ -231,12 +231,21 @@ pub fn write_changes(
     let to_run = plan.ids_to_run();
     let mut to_do = Vec::new();
     let (mut done, mut unknown, mut gone) = (Vec::new(), Vec::new(), Vec::new());
+    let mut later = Vec::new();
+    let waits = |id: &str| {
+        let mut warnings = plan.warnings.iter();
+        warnings.any(|warning| match warning {
+            Warning::LocalKeyFirst { waiting, .. } => waiting.iter().any(|waiting| waiting == id),
+            _ => false,
+        })
+    };
     for id in saved.remaining.iter().map(String::as_str) {
         let list = match (state(plan, id), to_run.contains(&id)) {
             (Some(State::Done), _) => &mut done,
             // Only root can tell, for example.
             (Some(State::Undetermined { .. }), true) => &mut unknown,
             (_, true) => &mut to_do,
+            _ if waits(id) => &mut later,
             (_, false) => &mut gone,
         };
         list.push(id);
@@ -247,6 +256,7 @@ pub fn write_changes(
         ("Done now", done),
         ("Still to do", to_do),
         ("Not known to be done", unknown),
+        ("To come later, see below", later),
         ("Also in this plan now", new),
         ("No longer in this plan", gone),
     ] {

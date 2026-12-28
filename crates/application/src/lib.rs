@@ -55,7 +55,7 @@ pub use inherited::forget_inherited;
 pub use log::Log;
 pub use log_file::LogFile;
 pub use mok::{MokRequest, MokScreen};
-pub use next_steps::{NextSteps, without_application};
+pub use next_steps::{NextPass, NextPassStart, NextSteps, without_application};
 pub use request::read_list;
 pub use saved_choices::{Awaited, SavedChoices};
 pub use secret::Secret;

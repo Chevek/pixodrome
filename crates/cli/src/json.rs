@@ -596,6 +596,12 @@ fn warning(warning: &Warning) -> Value {
             "command": FOLLOW_DEFAULT_KERNEL,
         }),
         Warning::RiskySetupMode { key } => json!({ "code": "risky-setup-mode", "key": key }),
+        Warning::LocalKeyFirst { key, waiting, kept } => json!({
+            "code": "local-key-first",
+            "key": key,
+            "waiting": waiting,
+            "kept": kept,
+        }),
         Warning::UsageToChoose { usages } => {
             json!({ "code": "usage-to-choose", "usages": usages })
         }
@@ -751,6 +757,9 @@ fn excluded_reason(reason: &ExcludedReason) -> Value {
         }
         ExcludedReason::RiskySetupMode { key } => {
             json!({ "code": "risky-setup-mode", "key": key })
+        }
+        ExcludedReason::AwaitingLocalKey { key } => {
+            json!({ "code": "awaiting-local-key", "key": key })
         }
         ExcludedReason::KeyOnRequest { key } => json!({ "code": "key-on-request", "key": key }),
         ExcludedReason::UndoesBeforeRestart { undone } => {

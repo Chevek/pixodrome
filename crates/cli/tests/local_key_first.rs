@@ -1,0 +1,283 @@
+//! A driver that works is only replaced once the local key, which signs the new one, is
+//! enrolled: the whole way, in two passes, with the real catalogue and the real root helper, on
+//! a simulated computer.
+
+mod harness;
+
+use harness::fake_computer::fake_machine::{
+    FakeMachine, LOCAL_CERTIFICATE, LOCAL_KEY_CHECK, enrolled_local_key, unknown_mok,
+};
+use harness::fake_computer::{Execution, FakeComputer};
+use harness::{run_apply, run_command};
+use pixodrome_application::session::Restart;
+use pixodrome_cli::Exit;
+use pixodrome_engine::{Catalogue, INSTALLED_CATALOGUE, Modification, load_catalogue};
+use serde_json::{Value, json};
+
+const REAL_CATALOGUE: &str = include_str!("../../../modifications.toml");
+const KEY: &str = "secure-boot-mok";
+const UBLUE: &str = "universal-blue-key";
+const RPM_FUSION: &str = "nvidia-rpmfusion";
+
+/// A card of each series, with "Performance", "Protected Games" and CUDA.
+const SERIES: [(&str, [&str; 3]); 2] = [
+    ("0x2b85", ["nvidia-driver", "nvidia-signed", "cuda"]),
+    (
+        "0x1b81",
+        ["nvidia-driver-580xx", "nvidia-signed-580xx", "cuda-580xx"],
+    ),
+];
+const RTX_5090: &str = SERIES[0].0;
+
+/// The simulated computer, and what is needed to read what it ran.
+struct Case {
+    catalogue: Catalogue,
+    computer: FakeComputer,
+}
+
+fn find<'a>(catalogue: &'a Catalogue, id: &str) -> &'a Modification {
+    let mut modifications = catalogue.modifications.iter();
+    modifications.find(|m| m.id == id).unwrap()
+}
+
+fn check_of(catalogue: &Catalogue, id: &str) -> String {
+    let mut leftovers = catalogue.leftovers.iter();
+    match leftovers.find(|leftover| leftover.id == id) {
+        Some(leftover) => leftover.check.clone(),
+        None => find(catalogue, id).check.clone().unwrap(),
+    }
+}
+
+/// With Secure Boot on, this card, this driver and this list of shim. The rest of the real
+/// catalogue is done, except what concerns the drivers and the kernels. All succeeds.
+fn case(card: &str, there: &str, mok_list: Option<&[u8]>) -> Case {
+    let catalogue = load_catalogue(REAL_CATALOGUE).unwrap();
+    let is_open = |m: &Modification| {
+        m.needs_setup_mode
+            || m.choice.is_some()
+            || ["kernel", "cuda", "-key", "eac-", "mok"]
+                .iter()
+                .any(|part| m.id.contains(part))
+    };
+    let mut machine = FakeMachine::fedora("45", "GNOME")
+        .file(INSTALLED_CATALOGUE, REAL_CATALOGUE)
+        .file("/proc/cpuinfo", "flags : cx16\n")
+        .pci(&[("0x10de", card, "0x030000")])
+        .secure_boot(true, mok_list)
+        .other_commands(1);
+    for m in catalogue.modifications.iter().filter(|m| !is_open(m)) {
+        if let Some(check) = &m.check {
+            machine = machine.command(check, 0, "");
+        }
+    }
+    let key = find(&catalogue, KEY);
+    machine = machine
+        .command(key.mok_request.as_ref().unwrap(), 0, "")
+        .command(&check_of(&catalogue, there), 0, "");
+    if there.starts_with("nvidia-signed") {
+        machine = machine.command(&check_of(&catalogue, UBLUE), 0, "");
+    }
+    // Its commands also leave the certificate for everyone, to compare with the list of shim.
+    let asked = Execution::succeeds()
+        .changing(key.check_pending.as_ref().unwrap(), 0)
+        .changing(LOCAL_KEY_CHECK, 1);
+    let mut computer = FakeComputer::new(machine)
+        .listing_mok_requests("[key 1]", "")
+        .when_run(&key.commands, asked);
+    for m in catalogue.modifications.iter().filter(|m| m.id != KEY) {
+        let Some(check) = &m.check else { continue };
+        let mut done = Execution::succeeds().changing(check, 0);
+        if m.choice.as_deref() == Some("nvidia") {
+            done = done.changing(&check_of(&catalogue, there), 1);
+        }
+        computer = computer.when_run(&m.commands, done);
+    }
+    Case {
+        catalogue,
+        computer,
+    }
+}
+
+impl Case {
+    fn apply(&self, options: &[&str], answers: &str) -> (Exit, String) {
+        let (exit, output, errors) = run_apply(None, &self.computer, options, answers);
+        assert_eq!(errors, "");
+        (exit, output)
+    }
+
+    fn executed(&self) -> Vec<String> {
+        let scripts = self.computer.executed().into_iter();
+        let id = |script: String| {
+            let mut modifications = self.catalogue.modifications.iter();
+            let found = modifications.find(|m| m.commands.trim() == script);
+            found.unwrap().id.clone()
+        };
+        scripts.map(id).collect()
+    }
+
+    fn has(&self, id: &str) -> bool {
+        use pixodrome_engine::Machine;
+        let check = check_of(&self.catalogue, id);
+        let limit = std::time::Duration::MAX;
+        self.computer.machine.run(check.trim(), limit).unwrap().code == Some(0)
+    }
+
+    /// The MOK screen goes away without an answer: the request is lost.
+    fn miss_the_mok_screen(&self) {
+        self.computer.start_again();
+        let pending = find(&self.catalogue, KEY).check_pending.as_ref().unwrap();
+        self.computer.machine.change_command(pending, 1, "");
+    }
+
+    /// The user types the code there. Root had left the certificate for everyone.
+    fn confirm_on_the_mok_screen(&self) {
+        const LIST: &str =
+            "/sys/firmware/efi/efivars/MokListRT-605dab50-e046-4300-abb6-3dd810dd8b23";
+        self.miss_the_mok_screen();
+        let machine = &self.computer.machine;
+        let list = [&[6, 0, 0, 0][..], &enrolled_local_key()].concat();
+        machine.change_file(LIST, Ok(&list));
+        machine.change_file(pixodrome_engine::LOCAL_KEY, Ok(LOCAL_CERTIFICATE));
+        machine.change_command(LOCAL_KEY_CHECK, 0, "");
+        machine.change_command(&check_of(&self.catalogue, KEY), 0, "");
+    }
+}
+
+/// Another key is there already: shim has a list to replace.
+const OTHER_KEY: fn() -> Vec<u8> = || {
+    let mut list = unknown_mok();
+    let length = list.len();
+    // The fingerprint that shim writes when no other key is there.
+    list[length - 32..].fill(0);
+    list
+};
+
+#[test]
+fn the_driver_that_works_stays_until_the_local_key_is_confirmed() {
+    for (card, [driver, signed, cuda]) in SERIES {
+        for there in [signed, RPM_FUSION] {
+            let case = case(card, there, Some(&OTHER_KEY()));
+            let options = ["--add", driver, "--add", KEY];
+
+            // The first pass explains both, before the agreement, and only asks for the key.
+            let (exit, output) = case.apply(&options, "\ny\ny\n\ny\n");
+            assert_eq!(exit, Exit::Success, "{output}");
+            assert_eq!(case.executed(), [KEY], "{output}");
+            let (plan, end) = output.split_once("Apply 1 change").expect(&output);
+            let told = format!(
+                "\nInformation: {driver}, {cuda} are to come later, once Secure Boot accepts the \
+                 key made on this computer. {KEY} asks for this key, which you confirm on a blue \
+                 screen at the next start. Until then, Secure Boot would refuse the new driver, \
+                 so nothing replaces {there}, even if you miss that screen. After that start, run \
+                 pixodrome-cli apply again with the same options. If Secure Boot already accepts \
+                 this key, no blue screen comes: run it again at once.\n"
+            );
+            assert!(plan.contains(&told), "{plan}");
+            let later =
+                "\nTo come later, once Secure Boot accepts the key made on this computer (2):\n";
+            assert!(plan.contains(later), "{plan}");
+            let next = format!(
+                "\nRemaining step: restart, and confirm the key on the blue screen. Then run \
+                 this command again with the same options: only then does Pixodrome apply {driver}, \
+                 {cuda}. Until then, nothing replaces {there}, even if you miss that screen.\n"
+            );
+            assert!(end.contains(&next), "{end}");
+            let kept =
+                format!("After the restart, still to do or to confirm: {KEY}, {driver}, {cuda}.\n");
+            assert!(end.contains(&kept), "{end}");
+            assert_eq!(case.computer.restarts(), [Restart::Normal]);
+
+            // Without the code, the driver is still there, and the choice too.
+            case.miss_the_mok_screen();
+            assert!(case.has(there));
+            let (exit, output) = case.apply(&["--resume"], "\ny\ny\n\ny\n");
+            assert_eq!(exit, Exit::Success, "{output}");
+            let changes =
+                format!("- Still to do: {KEY}.\n- To come later, see below: {driver}, {cuda}.\n\n");
+            assert!(output.contains(&changes), "{output}");
+            assert_eq!(case.executed(), [KEY, KEY], "{output}");
+            assert!(case.has(there));
+
+            // Once it is confirmed, the second pass replaces the driver.
+            case.confirm_on_the_mok_screen();
+            assert!(case.has(there));
+            let (exit, output) = case.apply(&["--resume"], "\ny\nn\n");
+            assert_eq!(exit, Exit::Success, "{output}");
+            let changes = format!("- Done now: {KEY}.\n- Still to do: {driver}, {cuda}.\n");
+            assert!(output.contains(&changes), "{output}");
+            assert_eq!(case.executed(), [KEY, KEY, driver, cuda], "{output}");
+            assert!(case.has(driver) && !case.has(there));
+            assert!(!output.contains("to come later"), "{output}");
+        }
+    }
+}
+
+/// RPM Fusion documents how to enrol the key of akmods: only root can tell that it is this one.
+#[test]
+fn a_key_that_was_already_there_needs_no_restart() {
+    let mut case = case(RTX_5090, RPM_FUSION, Some(&enrolled_local_key()));
+    let check = check_of(&case.catalogue, KEY);
+    let machine = std::mem::take(&mut case.computer.machine);
+    case.computer.machine = machine.command(&check, 0, "");
+    case.computer = std::mem::replace(
+        &mut case.computer,
+        FakeComputer::new(FakeMachine::fedora("45", "GNOME")),
+    )
+    .with_local_key(LOCAL_CERTIFICATE, None, LOCAL_KEY_CHECK, 0);
+    let options = ["--add", "nvidia-driver"];
+    let (exit, output) = case.apply(&options, "\ny\n");
+    assert_eq!(exit, Exit::Success, "{output}");
+    assert_eq!(case.executed(), [""; 0], "{output}");
+    let next = "\nRemaining step: Secure Boot accepts the key made on this computer. Run this \
+                command again now, with the same options, to apply nvidia-driver, cuda. No restart \
+                is needed for that.\n";
+    assert!(output.contains(next), "{output}");
+    assert_eq!(case.computer.restarts(), []);
+
+    let (exit, output) = case.apply(&options, "\ny\n\nn\n");
+    assert_eq!(exit, Exit::Success, "{output}");
+    assert_eq!(case.executed(), ["nvidia-driver", "cuda"], "{output}");
+}
+
+/// The present driver does not need this key.
+#[test]
+fn a_request_that_fails_leaves_the_driver_and_does_not_forbid_to_restart() {
+    let mut case = case(RTX_5090, "nvidia-signed", None);
+    let commands = find(&case.catalogue, KEY).commands.clone();
+    let computer = std::mem::replace(
+        &mut case.computer,
+        FakeComputer::new(FakeMachine::fedora("45", "GNOME")),
+    );
+    case.computer = computer.when_run(&commands, Execution::fails(1));
+    let (exit, output) = case.apply(&["--add", "nvidia-driver", "--add", KEY], "\ny\n");
+    assert_eq!(exit, Exit::Incomplete);
+    assert_eq!(case.executed(), [KEY]);
+    assert!(case.has("nvidia-signed"));
+    let next = format!(
+        "\nRemaining step: {KEY} did not succeed, so nvidia-driver, cuda are still to come, and \
+         nothing replaces nvidia-signed. Run this command again with the same options.\n"
+    );
+    assert!(output.contains(&next), "{output}");
+    assert!(!output.contains("Better not restart yet"), "{output}");
+    assert_eq!(case.computer.restarts(), []);
+}
+
+#[test]
+fn the_json_tells_what_waits_for_the_local_key_and_what_stays() {
+    let case = case(RTX_5090, "nvidia-signed", None);
+    let arguments = ["plan", "--json", "--add", "nvidia-driver", "--add", KEY];
+    let (_, output, _) = run_command(None, &case.computer, &arguments, "");
+    let plan: Value = serde_json::from_str(&output).unwrap();
+    let warning = json!({
+        "code": "local-key-first",
+        "key": KEY,
+        "waiting": ["nvidia-driver", "cuda"],
+        "kept": ["nvidia-signed"],
+    });
+    let warnings = plan["warnings"].as_array().unwrap();
+    assert!(warnings.contains(&warning), "{warnings:?}");
+    let mut excluded = plan["excluded"].as_array().unwrap().iter();
+    let driver = excluded.find(|e| e["id"] == "nvidia-driver").unwrap();
+    let reason = json!({ "code": "awaiting-local-key", "key": KEY });
+    assert_eq!(driver["reason"], reason);
+}

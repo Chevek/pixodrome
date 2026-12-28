@@ -9,8 +9,9 @@ use pixodrome_application::transaction::{
     Package, RemovalCause, Removed, Transaction, UpdateChange,
 };
 use pixodrome_application::{
-    Awaited, DriverBuild, Event, FailureReason, InSession, LOGS, MokRequest, MokScreen, NextSteps,
-    Outcome, RefusalReason, Report, Secret, saved_choices, without_application,
+    Awaited, DriverBuild, Event, FailureReason, InSession, LOGS, MokRequest, MokScreen, NextPass,
+    NextPassStart, NextSteps, Outcome, RefusalReason, Report, Secret, saved_choices,
+    without_application,
 };
 use pixodrome_engine::{Brand, Choices, Desktop, Machine, Objection, Plan, TakesEffect, Warning};
 
@@ -22,7 +23,7 @@ use crate::resume;
 use crate::scheduled::{is_unchanged, waiting, warn_of_loss};
 use crate::style::{Style, Styles};
 use crate::text::{
-    additions, desktop, detection_names, not_known, not_yet, undetermined_reason, warning,
+    additions, are, desktop, detection_names, not_known, not_yet, undetermined_reason, warning,
 };
 use crate::update::{Before, come_first};
 use crate::{Exit, Session};
@@ -534,6 +535,10 @@ pub fn finish(
         let remaining = styles.paint(Style::Action, "Remaining step");
         writeln!(output, "\n{remaining}: {}.", warning(later))?;
     }
+    if let Some(next) = &steps.next_pass {
+        let remaining = styles.paint(Style::Action, "Remaining step");
+        writeln!(output, "\n{remaining}: {}.", next_pass(next))?;
+    }
     if let Some(unsigned) = &steps.unsigned_kernels {
         let reminder = format!("Remember: {}.", warning(unsigned));
         let reminder = styles.paint_label(Style::Warning, &reminder);
@@ -624,6 +629,32 @@ pub fn finish(
         resume::offer(situation, awaited, remaining, session.input, output)?;
     }
     propose_restart(situation, &steps.restarts, session, output)
+}
+
+/// How to come to what waits for the local key.
+fn next_pass(next: &NextPass) -> String {
+    let NextPass {
+        key,
+        waiting,
+        kept,
+        start,
+    } = next;
+    let (are, waiting, kept) = (are(waiting), waiting.join(", "), kept.join(", "));
+    match start {
+        NextPassStart::AfterMokScreen => format!(
+            "restart, and confirm the key on the blue screen. Then run this command again with the \
+             same options: only then does Pixodrome apply {waiting}. Until then, nothing replaces \
+             {kept}, even if you miss that screen"
+        ),
+        NextPassStart::Now => format!(
+            "Secure Boot accepts the key made on this computer. Run this command again now, with \
+             the same options, to apply {waiting}. No restart is needed for that"
+        ),
+        NextPassStart::OnceKeyIsAskedFor => format!(
+            "{key} did not succeed, so {waiting} {are} still to come, and nothing replaces {kept}. \
+             Run this command again with the same options"
+        ),
+    }
 }
 
 pub fn write_driver_build(
@@ -1062,6 +1093,10 @@ fn objection(objection: &Objection) -> String {
         Objection::AwaitingSetupMode { id } => {
             format!("{id} needs the firmware to be in Setup Mode")
         }
+        Objection::AwaitingLocalKey { id } => format!(
+            "{id} would replace the present NVIDIA driver before Secure Boot accepts its key, which \
+             the same list asks for"
+        ),
         Objection::Incompatible { ids: [one, other] } => {
             format!("{one} and {other} cannot be together")
         }

@@ -33,6 +33,9 @@ pub struct NextSteps<'a> {
     /// [`Warning::EacEntryLater`] with Secure Boot on, if it waits for this restart: to say
     /// that Pixodrome is to run again after it. It changes nothing to the restarts.
     pub eac_entry_later: Option<&'a Warning>,
+    /// What waits for the local key, if the plan has [`Warning::LocalKeyFirst`]: to say how the
+    /// next pass applies it, with the same choices.
+    pub next_pass: Option<NextPass<'a>>,
     /// The kernels that this application installed without a signature: to say that
     /// Secure Boot would refuse them, as [`Warning::UnsignedKernels`] does.
     pub unsigned_kernels: Option<Warning>,
@@ -53,6 +56,48 @@ pub struct NextSteps<'a> {
     pub gives_new_mok_code: bool,
 }
 
+/// From [`Warning::LocalKeyFirst`].
+#[derive(Debug)]
+pub struct NextPass<'a> {
+    pub key: &'a str,
+    pub waiting: &'a [String],
+    pub kept: &'a [String],
+    pub start: NextPassStart,
+}
+
+/// When the next pass can come.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NextPassStart {
+    /// The user has to restart, and to confirm the key on the MOK screen.
+    AfterMokScreen,
+    /// At once: Secure Boot accepts the key.
+    Now,
+    /// The request did not succeed: only another one can lead to it.
+    OnceKeyIsAskedFor,
+}
+
+impl<'a> NextPass<'a> {
+    fn new(plan: &'a Plan, report: &Report) -> Option<Self> {
+        plan.warnings.iter().find_map(|warning| {
+            let Warning::LocalKeyFirst { key, waiting, kept } = warning else {
+                return None;
+            };
+            let step = report.steps.iter().find(|step| step.id == *key);
+            let start = match step.map(|step| &step.outcome) {
+                Some(Outcome::AwaitingRestart) => NextPassStart::AfterMokScreen,
+                Some(Outcome::Applied | Outcome::AlreadyDone) => NextPassStart::Now,
+                _ => NextPassStart::OnceKeyIsAskedFor,
+            };
+            Some(Self {
+                key,
+                waiting,
+                kept,
+                start,
+            })
+        })
+    }
+}
+
 impl<'a> NextSteps<'a> {
     /// From the plan computed before the application, and its final report.
     pub fn new(plan: &'a Plan, report: &Report) -> Self {
@@ -67,6 +112,9 @@ impl<'a> NextSteps<'a> {
         let mut after_restart = earlier(|expected| &expected.modifications);
         let mut unfinished = earlier(|expected| &expected.unfinished);
         let mut new_session = Vec::new();
+        let next_pass = NextPass::new(plan, report);
+        // What is there does not need this key.
+        let is_for_later = |id| next_pass.as_ref().is_some_and(|next| next.key == id);
         for retained in &plan.retained {
             let id = retained.modification.id.as_str();
             let Some(step) = report.steps.iter().find(|step| step.id == id) else {
@@ -80,7 +128,7 @@ impl<'a> NextSteps<'a> {
             let effect = match (modification.takes_effect, waits) {
                 (Some(TakesEffect::Restart), Some(true)) => &mut after_restart,
                 (Some(TakesEffect::NewSession), Some(true)) => &mut new_session,
-                (_, None) if modification.needed_to_start => &mut unfinished,
+                (_, None) if modification.needed_to_start && !is_for_later(id) => &mut unfinished,
                 _ => continue,
             };
             if !effect.contains(&id) {
@@ -195,6 +243,7 @@ impl<'a> NextSteps<'a> {
             firmware,
             not_ready,
             eac_entry_later: entry_later.filter(|_| before_factory_keys.is_none()),
+            next_pass,
             unsigned_kernels,
             default_kernel,
             restarts,

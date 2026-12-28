@@ -68,6 +68,7 @@ pub fn write_plan(
     for warning in &plan.warnings {
         let label = match warning {
             Warning::UsageToChoose { .. }
+            | Warning::LocalKeyFirst { .. }
             | Warning::EacEntryLater { .. }
             | Warning::AppliedReplaced { .. }
             | Warning::SupersededKernel { .. }
@@ -100,12 +101,18 @@ pub fn write_plan(
 
     // The commands to read before confirming are those that would run.
     let not_now = commands.filter(|_| purpose == Purpose::Read);
-    let is_later =
-        |excluded: &&Excluded| matches!(excluded.reason, ExcludedReason::AwaitingSetupMode { .. });
-    let (later, excluded): (Vec<_>, Vec<_>) = plan.excluded.iter().partition(is_later);
-    if !later.is_empty() {
-        let count = later.len();
-        let title = format!("To come later, once the firmware is in Setup Mode ({count}):");
+    let awaited = |excluded: &Excluded| match excluded.reason {
+        ExcludedReason::AwaitingSetupMode { .. } => Some("the firmware is in Setup Mode"),
+        ExcludedReason::AwaitingLocalKey { .. } => {
+            Some("Secure Boot accepts the key made on this computer")
+        }
+        _ => None,
+    };
+    let (later, excluded): (Vec<_>, Vec<_>) =
+        plan.excluded.iter().partition(|e| awaited(e).is_some());
+    // Both never wait at once: the local key and the personal key exclude each other.
+    if let Some(awaited) = later.first().and_then(|excluded| awaited(excluded)) {
+        let title = format!("To come later, once {awaited} ({}):", later.len());
         writeln!(output, "\n{}", heading(&title))?;
     }
     for excluded in later {
@@ -720,6 +727,16 @@ pub fn warning(warning: &Warning) -> String {
              {SETUP_MODE_RISK}. Look for your model on the support site of Dell first. \
              pixodrome-cli apply shows how Dell repairs both: note it before you restart"
         ),
+        Warning::LocalKeyFirst { key, waiting, kept } => format!(
+            "{} {} to come later, once Secure Boot accepts the key made on this computer. {key} \
+             asks for this key, which you confirm on a blue screen at the next start. Until then, \
+             Secure Boot would refuse the new driver, so nothing replaces {}, even if you miss \
+             that screen. After that start, run pixodrome-cli apply again with the same options. \
+             If Secure Boot already accepts this key, no blue screen comes: run it again at once",
+            waiting.join(", "),
+            are(waiting),
+            kept.join(", ")
+        ),
         Warning::UsageToChoose { usages } => usage_to_choose(usages),
         Warning::EacEntryLater {
             id,
@@ -861,6 +878,14 @@ pub fn warning(warning: &Warning) -> String {
     }
 }
 
+/// The verb for these.
+pub fn are(ids: &[String]) -> &'static str {
+    match ids {
+        [_] => "is",
+        _ => "are",
+    }
+}
+
 pub fn with_dependents(dependents: &[String]) -> String {
     match dependents {
         [] => String::new(),
@@ -958,6 +983,9 @@ fn excluded_reason(reason: &ExcludedReason) -> String {
         ExcludedReason::RiskySetupMode { key } => format!(
             "enrolling {key} could keep this Dell computer from starting, see the warning above"
         ),
+        ExcludedReason::AwaitingLocalKey { key } => {
+            format!("Secure Boot has to accept the key of {key} first, see the information above")
+        }
         ExcludedReason::KeyOnRequest { key } => format!(
             "with Secure Boot, it needs {key}, which the firmware only accepts in Setup Mode. It \
              only comes if you add it"
