@@ -10,10 +10,11 @@ use crate::Failure;
 
 use pixodrome_engine::{
     ActionKind, Analysis, Answer, CatalogueError, ChoiceError, ContraryOption, Detection, EacCheck,
-    EacCondition, EacState, EacSubject, Excluded, ExcludedReason, ExpectedRestart, FaultyModule,
-    LeftInPlaceReason, Leftover, LeftoverOutcome, Modification, ModuleSignature, NotReadyReason,
-    Place, Plan, PlannedLeftover, REMOVE_REFUSED_KERNELS, REMOVE_SUPERSEDED_KERNEL, Refusal,
-    RefusedKernels, Retained, RetainedReason, Rule, SUPPORTED_FEDORA, SecureBoot, State,
+    EacCondition, EacState, EacSubject, Excluded, ExcludedReason, ExpectedRestart,
+    FOLLOW_DEFAULT_KERNEL, FaultyModule, LeftInPlaceReason, Leftover, LeftoverOutcome,
+    Modification, ModuleSignature, NotReadyReason, Place, Plan, PlannedLeftover,
+    REMOVE_REFUSED_KERNELS, REMOVE_SUPERSEDED_KERNEL, Refusal, RefusedKernels, Retained,
+    RetainedReason, Rule, SHOW_DEFAULT_ENTRY, SUPPORTED_FEDORA, SecureBoot, State,
     UndeterminedReason, Violation, Warning,
 };
 use serde_json::{Map, Value, json};
@@ -569,6 +570,25 @@ fn warning(warning: &Warning) -> Value {
         Warning::RiskySetupModeAvoided { key, dependents } => {
             json!({ "code": "risky-setup-mode-avoided", "key": key, "dependents": dependents })
         }
+        Warning::DefaultKernelIgnored {
+            driver,
+            kernel_choice,
+        } => json!({
+            "code": "default-kernel-ignored",
+            "driver": driver,
+            "kernel_choice": kernel_choice,
+            "command": FOLLOW_DEFAULT_KERNEL,
+        }),
+        Warning::DefaultKernelUnknown {
+            driver,
+            kernel_choice,
+        } => json!({
+            "code": "default-kernel-unknown",
+            "driver": driver,
+            "kernel_choice": kernel_choice,
+            "check_command": SHOW_DEFAULT_ENTRY,
+            "command": FOLLOW_DEFAULT_KERNEL,
+        }),
         Warning::RiskySetupMode { key } => json!({ "code": "risky-setup-mode", "key": key }),
         Warning::UsageToChoose { usages } => {
             json!({ "code": "usage-to-choose", "usages": usages })

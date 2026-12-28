@@ -150,6 +150,7 @@ fn gives_the_whole_plan() {
                 "btrfs": "undetermined",
                 "unknown-mok": "undetermined",
                 "nvidia-with-secure-boot": "undetermined",
+                "default-kernel-followed": "yes",
             },
             "secure_boot": {
                 "state": "undetermined",

@@ -104,7 +104,7 @@ Vérifié le 25/12/2026 (cas `default_kernel`) : le noyau Fedora reste par défa
 
 - **Deux entrées pour un noyau.** `grubby --set-default=/boot/vmlinuz-…` prend la première entrée de ce noyau dans son propre ordre (`sort -Vr` sur les noms de fichiers). Celle d'EAC passe avant les habituelles si l'identifiant de la machine commence par un chiffre, soit 10 fois sur 16, et devenait l'entrée par défaut (constaté le 27/12/2026, Fedora 44 et 45). Le script choisit donc l'entrée habituelle par son numéro (`--set-default-index`). Ne jamais appeler `grubby --set-default` ailleurs.
 - **`/boot/boot/vmlinuz-…`** : réponse de `grubby --default-kernel` sans partition séparée pour `/boot`. Ne comparer que le nom du fichier.
-- **`GRUB_DEFAULT`** : si `/etc/default/grub` n'a pas `GRUB_DEFAULT=saved`, GRUB ne lit pas le choix de `grubby`, et un autre noyau démarre. `kernel-fedora-default` et `kernel-cachyos-default` le vérifient et échouent sans rien changer (`tests/fedora-default.sh`). Après une mise à jour, rien n'échoue. `pixodrome-default-kernel set`, appelé quand un pilote NVIDIA arrive, ne le vérifie pas : son échec arrêterait l'installation du pilote signé avant la demande de sa clé.
+- **`GRUB_DEFAULT`** : si `/etc/default/grub` n'a pas `GRUB_DEFAULT=saved`, GRUB ne lit pas le choix de `grubby`, et un autre noyau démarre. `kernel-fedora-default` et `kernel-cachyos-default` le vérifient et échouent sans rien changer (`tests/fedora-default.sh`). Le plan le dit avant toute installation, sans root (`default-kernel-ignored`, dans [`plan-json.md`](../docs/plan-json.md#avertissements)), aussi pour un pilote NVIDIA, et le bilan le répète. La dernière valeur du fichier compte ; sans fichier ou sans valeur, GRUB prend sa première entrée. Après une mise à jour, rien n'échoue. `pixodrome-default-kernel set`, appelé quand un pilote NVIDIA arrive, ne le vérifie pas : son échec arrêterait l'installation du pilote signé avant la demande de sa clé.
 - **Retrait à la main du noyau CachyOS par défaut** : la règle `kernel*:out` choisit de nouveau. Le greffon `actions` lance une même commande une seule fois par transaction, même si `:in` et `:out` la demandent, et un échec n'y est que noté sans `raise_error=1` (lu dans la source de DNF 5.4.10.0, le 28/12/2026). `out` couvre aussi l'ancienne version d'un paquet mis à jour.
 
 ### Jamais un noyau sans son module NVIDIA
@@ -153,7 +153,7 @@ Aucune de ces commandes ne modifie le système. Le plan ne peut pas lire le noya
 | `/var/lib/pixodrome/driver-kernel` existe | La réparation du pilote a choisi un autre noyau | De même |
 | `origin` répond `signed` | Le pilote « Protected Games » impose le noyau de son image | Normal : CachyOS et ce pilote sont incompatibles |
 | Série 580, le noyau par défaut est le LTS | Voulu | Voir plus haut |
-| `GRUB_DEFAULT` n'est pas `saved` | GRUB ignore le choix de `grubby` | Remettre `saved`, puis `sudo grub2-mkconfig -o /boot/grub2/grub.cfg` |
+| `GRUB_DEFAULT` n'est pas `saved` | GRUB ignore le choix de `grubby` | La commande que donne le plan : elle ajoute `GRUB_DEFAULT=saved` à la fin du fichier, puis refait le menu. Vérifié le 28/12/2026 en conteneur, `grub2-tools` 2.12-67.fc44 et 2.12-84.fc45, disques simulés : `grub.cfg` passe de `set default="0"` à `set default="${saved_entry}"`. Pas de vrai démarrage |
 | `saved_entry` vide, ou d'un noyau disparu | Le noyau par défaut a été retiré à la main, avec une règle posée par un ancien Pixodrome | Appliquer de nouveau `kernel-cachyos-default` |
 
 ### Où vont les messages des crochets ?

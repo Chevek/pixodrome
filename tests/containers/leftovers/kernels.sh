@@ -183,6 +183,7 @@ case_default_kernel() {
     # Only that the plan installs the kernel whole, unsigned: not that $fedora stays.
     expect_plan warnings unsigned-kernels
     inside "sed -i 's/^GRUB_DEFAULT=.*/GRUB_DEFAULT=0/' /etc/default/grub" || fail "the menu cannot be changed"
+    expect_plan warnings "default-kernel-ignored unsigned-kernels"
     apply_in_vain $cachyos
     inside "sed -i 's/^GRUB_DEFAULT=.*/GRUB_DEFAULT=saved/' /etc/default/grub" || fail "the menu cannot be changed back"
     expect_default "with a fixed entry, nothing changes" "$last"

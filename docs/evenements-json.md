@@ -348,6 +348,7 @@ Les phrases et les étapes de l'écran sont dans `crates/cli/src/apply.rs`, fonc
 | `firmware` | l'avertissement du plan sur Secure Boot, à rappeler |
 | `eac_entry_later` | l'avertissement du même nom, avec Secure Boot actif : dire de relancer Pixodrome après le redémarrage |
 | `unsigned_kernels` | l'avertissement `unsigned-kernels`, avec les seuls noyaux installés : le bilan doit le répéter |
+| `default_kernel` | l'avertissement `default-kernel-ignored` ou `default-kernel-unknown`, si cette application a lancé le pilote ou le choix qu'il nomme : le bilan doit le répéter, car un autre noyau peut démarrer |
 | `expected` | des applications précédentes attendent déjà un redémarrage |
 | `earlier_mok_screen` | des demandes attendent l'écran MOK avec le code d'une application précédente. Voir [Redémarrage refusé](#redémarrage-refusé) |
 | `gives_new_mok_code` | voir [Le code MOK](#le-code-mok) |

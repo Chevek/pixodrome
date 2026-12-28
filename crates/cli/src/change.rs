@@ -20,7 +20,7 @@ use crate::firmware::{ChangeSteps, Turn, write_change_steps};
 use crate::resume;
 use crate::scheduled::is_unchanged;
 use crate::style::Style;
-use crate::text::write_retained;
+use crate::text::{warning, write_retained};
 use crate::update::{Before, come_first};
 use crate::{Exit, Session};
 
@@ -109,6 +109,17 @@ pub fn prepare(
             return Ok(Exit::NothingApplied);
         }
     };
+    let mut warnings = before.plan.warnings.iter();
+    if let Some(default_kernel) = warnings.find(|w| {
+        matches!(
+            w,
+            Warning::DefaultKernelIgnored { .. } | Warning::DefaultKernelUnknown { .. }
+        )
+    }) {
+        let warning = format!("Warning: {}.", self::warning(default_kernel));
+        let warning = situation.styles.paint_label(Style::Warning, &warning);
+        writeln!(output, "\n{warning}")?;
+    }
     if before.plan.ids_to_run().is_empty() {
         show_steps(situation, inputs, Turn::On, None, session, output)?;
         return Ok(Exit::NothingApplied);

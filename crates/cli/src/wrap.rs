@@ -3,15 +3,19 @@
 use std::io::{self, Write};
 use std::ops::Range;
 
-use pixodrome_engine::{REMOVE_REFUSED_KERNELS, REMOVE_SUPERSEDED_KERNEL};
+use pixodrome_engine::{
+    FOLLOW_DEFAULT_KERNEL, REMOVE_REFUSED_KERNELS, REMOVE_SUPERSEDED_KERNEL, SHOW_DEFAULT_ENTRY,
+};
 
 use crate::eac::{MAKE_ENTRY_AGAIN, REMOVE_OPTIONS};
 
 /// The commands that a text tells to run. Pasted in two parts, they would do something
 /// else: they stay whole, even if the terminal then cuts them, which a copy ignores.
-const WHOLE: [&str; 11] = [
+const WHOLE: [&str; 13] = [
     REMOVE_REFUSED_KERNELS,
     REMOVE_SUPERSEDED_KERNEL,
+    FOLLOW_DEFAULT_KERNEL,
+    SHOW_DEFAULT_ENTRY,
     "systemctl reboot --firmware-setup",
     "systemctl status 'akmods@*'",
     "sudo /usr/libexec/pixodrome/pixodrome-driver-key rebuild",
