@@ -29,12 +29,15 @@ const QUESTION: Duration = Duration::from_secs(15);
 const BUILD: Duration = Duration::from_secs(20 * 60);
 
 /// Why a driver built on this machine may be missing at the next start.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum DriverBuild {
     /// It did not end in time, or nothing could tell.
     Unfinished,
     Failed,
+    /// That of a newer helper.
+    #[serde(untagged)]
+    Other(String),
 }
 
 /// Waits for the end of the builds, and says so first if there is one. `None` if

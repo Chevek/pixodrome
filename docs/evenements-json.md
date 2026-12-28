@@ -55,7 +55,11 @@ Pour la mise à jour préalable, `UpdateEnding` est `Finished`, avec `update-rep
 
 ## Format
 
-`format`, dans le premier événement, vaut 1. Il augmente quand un programme existant ne comprendrait plus les événements ; un événement, un code ou un champ ajouté ne l'augmente pas. **Ignorer un événement inconnu, et prévoir un affichage pour un code inconnu.**
+`format`, dans le premier événement, vaut 1. Il augmente quand un programme existant ne comprendrait plus les événements ; un événement, un code ou un champ ajouté ne l'augmente pas. **Ignorer un événement inconnu, et prévoir un affichage pour un code inconnu.** Cela arrive vraiment : le paquet peut être mis à jour pendant qu'une interface est ouverte.
+
+- **Un code inconnu n'est jamais une réussite.** Un `outcome` inconnu compte comme un échec : ne pas dire que tout est appliqué, et retenir le redémarrage dans les mêmes cas. Un `driver_build` inconnu le retient aussi, et un `update-report` inconnu ne redémarre pas. Une raison inconnue laisse un refus, ou un échec, tel quel.
+- En Rust, chaque énumération a pour cela une variante `Other`, qui garde le texte du code, sans les champs qui l'accompagnent. Elle reçoit aussi un code connu dont les champs sont incompréhensibles, comme une détection inconnue dans un refus. `NextSteps` suit déjà ces règles.
+- Une ligne qui n'est pas du JSON est ignorée.
 
 - Le nom de l'événement est dans `event`. Un code qui peut avoir des paramètres est dans `code`, avec eux à côté.
 - Les champs marqués « absent si » manquent tout à fait, au lieu de valoir `null`.

@@ -109,6 +109,8 @@ Tests : `crates/application/tests/refusals.rs`, `root_system.rs`, `update.rs`. D
 
 `crates/application/src/event.rs`, `crates/application/tests/events.rs` et `docs/evenements-json.md`.
 
+Un nouveau code : sa variante, avant `Other`, puis sa phrase dans `crates/cli/src/`, que le compilateur réclame. Une nouvelle énumération a aussi sa variante `Other`, pour une interface plus ancienne que l'assistant : voir `crates/engine/src/unknown_code.rs`. Tests : `crates/cli/tests/newer_helper.rs`.
+
 ### Un script de `system/`
 
 - Son nom est `pixodrome-…` ou finit par `.install`, sinon `shellcheck` l'oublie.
