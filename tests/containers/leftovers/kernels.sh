@@ -250,6 +250,58 @@ case_default_kernel_nvidia() {
     expect_built "$last"
 }
 
+# "Performance" without any choice of a kernel: DNF alone installs the next ones, then even
+# without Pixodrome. No service runs here: what akmods does at startup is started by hand.
+case_driver_default() { follow_driver "0x10de 0x2b85" ""; }
+case_driver_default_580xx() { follow_driver "0x10de 0x1b81" -580xx; }
+follow_driver() {
+    local driver="nvidia-driver$2" akmod="akmod-nvidia$2" kernel=kernel-cachyos first last old newer commands
+    local rule=/etc/dnf/libdnf5-plugins/actions.d/pixodrome-driver-default.actions
+    start "$1"
+    install_pixodrome
+    show_firmware 0
+    prepare_default_kernel
+    install_kernel "kernel-core-$first kernel-modules-$first kernel-devel-matched-$first"
+    show_running_kernel "$first.x86_64"
+    choices=(--add "$driver")
+    apply_needs "$driver"
+    commands="$(terra_commands "$2")"
+    as_pixodrome "$driver" "$commands" || fail "the commands of $driver failed"
+    expect_plan "state $driver" "done"
+    expect_default "with its driver" "$first"
+
+    # As an older Pixodrome applied it: Fedora alone decides, until it is applied again.
+    inside "rm $rule /etc/kernel/install.d/98-pixodrome-driver-default.install" || fail "no older version"
+    expect_plan "state $driver" to-do
+    install_kernel "kernel-core-$last kernel-modules-$last kernel-devel-matched-$last"
+    expect_default "without the rule" "$last"
+    as_pixodrome "$driver" "$commands" || fail "the commands of $driver do not add the rule"
+    expect_plan "state $driver" "done"
+    expect_waiting "$last" "$first"
+
+    # The same kernel comes again, and Pixodrome is gone.
+    inside "mv /usr/libexec/pixodrome /root/removed; mv /etc/dnf/libdnf5-plugins/actions.d/pixodrome.actions /root/" ||
+        fail "Pixodrome cannot be removed"
+    inside "dnf reinstall -y kernel-core-$last" || fail "$last cannot be installed again"
+    expect_default "without Pixodrome, $last waits" "$first"
+    inside "/usr/sbin/akmods --from-kernel-posttrans --kernels '$last.x86_64'" || fail "akmods failed for $last"
+    expect_default "without Pixodrome, once its module is there" "$last"
+
+    install_kernel "$kernel-$newer $kernel-core-$newer $kernel-devel-matched-$newer"
+    expect_default "a kernel of CachyOS waits too" "$last"
+    inside "/usr/sbin/akmods --from-kernel-posttrans --kernels '$newer.x86_64' || true" || fail "akmods cannot run"
+    if [[ -z $2 ]]; then
+        expect_default "once its module is there" "$newer"
+    else
+        expect "the driver of the series 580 cannot be built for it" "refute modinfo -k '$newer.x86_64' nvidia"
+        expect_default "it goes on waiting" "$last"
+    fi
+
+    expect "the user removes the driver" "dnf remove -y $akmod $driver; refute rpm -q $driver"
+    inside "dnf reinstall -y kernel-core-$first" || fail "$first cannot be installed again"
+    expect_default "without the driver, Fedora decides again" "$first"
+}
+
 # The series 580, on a computer that already has the other kernel of CachyOS, for which its
 # driver cannot be built: the plan moves it to the LTS one, and removes nothing.
 case_lts_580xx() {

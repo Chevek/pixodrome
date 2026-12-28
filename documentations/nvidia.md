@@ -80,6 +80,7 @@ Pour le noyau en cours, si ses en-têtes sont là. Sinon, ou si la compilation �
 
 - Parmi ces autres noyaux, **seulement un noyau Fedora** si Secure Boot est actif ou illisible, ou si `98-pixodrome-fedora-default.install` est en place. Sans cette règle, `grubby` remettait par défaut un noyau CachyOS que Secure Boot refuse, car `akmods` se contente des en-têtes de CachyOS (constaté le 25/12/2026 ; cas `driver_kernel`).
 - Si aucun ne convient et que les en-têtes de Fedora manquent, quand un noyau Fedora est imposé ou qu'une compilation a échoué, il installe `kernel-devel-matched`, qui apporte son noyau, et `kernel-modules` : sans lui, ce noyau n'a ni nouveau ni la plupart des pilotes.
+- Ensuite, un nouveau noyau ne démarre par défaut qu'avec son module : « Performance » pose cette règle ([`noyaux.md`](noyaux.md#jamais-un-noyau-sans-son-module-nvidia)). Appliqué par une version de Pixodrome d'avant elle, il redevient « à faire ».
 - `/var/lib/pixodrome/driver-not-built` note les échecs, `/var/lib/pixodrome/driver-kernel` le noyau choisi, pour que le pilote compte ensuite comme fait.
 - « Performance » n'est « déjà faite » que si le noyau en cours a le module à la version du pilote, ou, sans ses en-têtes ou après un échec pour lui, si le noyau qui va démarrer l'a.
 - `akmods` ne compile de lui-même que pour le noyau en cours et celui par défaut. Son crochet lance `akmods@NOYAU.service` à l'installation d'un noyau, sauf pendant une mise à jour hors ligne (lu dans son code, version 0.6.2-14, le 27/12/2026). Un noyau resté verrouillé longtemps peut ne plus avoir son `kernel-devel` publié : rien n'est alors compilé pour lui.
@@ -117,9 +118,9 @@ Module, pilote et noyau doivent correspondre. `pixodrome-nvidia-signed install` 
 ### Que fait-il au menu de démarrage ?
 
 - **Titres** : ceux des noyaux sans ce module commencent par `[no NVIDIA driver]`, au début car GRUB coupe les titres longs. L'entrée EAC garde le sien. Sans carte, sans ce pilote, ou si aucun noyau n'a son module, les titres sont ceux de Fedora.
-- **Noyau par défaut** : un nouveau noyau sans ce module ne prend pas la place de celui qui l'a (`pixodrome-default-kernel signed add`).
+- **Noyau par défaut** : un nouveau noyau sans ce module ne prend pas la place de celui qui l'a. C'est la règle de tous les pilotes de Pixodrome : [`noyaux.md`](noyaux.md#jamais-un-noyau-sans-son-module-nvidia).
 
-Un crochet de `kernel-install` et une règle du greffon `actions` (`pixodrome-nvidia-titles.actions`) tiennent les deux à jour. `leave` les retire et rend les titres d'origine.
+Un crochet de `kernel-install` et une règle du greffon `actions` (`pixodrome-nvidia-titles.actions`) tiennent les titres à jour. `leave` les retire et rend les titres d'origine. La règle du noyau par défaut reste, pour le pilote suivant.
 
 **Preuves.** Installation, depuis Terra et RPM Fusion, les deux séries : 24 et 25/12/2026, vraies images et vraie signature, `mokutil` et `grubby` simulés (cas `signed_terra`, `signed_terra_580xx`, `signed_rpmfusion` ; RPM Fusion série 580 n'a plus de cas). Mise à jour et titres : 28/12/2026, cas `signed_update`, d'une image factice plus ancienne à la vraie, y compris un `dnf remove kmod-nvidia` à la main ; un verrou posé par l'utilisateur sur un autre paquet reste, `nvidia-gpu-firmware` n'est pas verrouillé, et le retard d'Universal Blue ne bloque pas la mise à jour préalable. Module accepté par le noyau avec Secure Boot actif : essais I et N, 26 et 27/12/2026. Pas vu : les titres à l'écran de GRUB.
 

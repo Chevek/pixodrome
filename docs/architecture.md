@@ -59,6 +59,7 @@ Le point d'entrée pour chaque question.
 | `/var/lib/pixodrome/module` | dossier de travail où le module NVIDIA est compilé | `system/pixodrome-module-build` |
 | `/var/lib/pixodrome/driver-not-built` | noyaux pour lesquels ce pilote ne se compile pas | `system/pixodrome-module-build`, `system/pixodrome-driver-kernel` |
 | `/var/lib/pixodrome/driver-kernel` | noyau mis par défaut à la place de celui en cours, faute de module | `system/pixodrome-driver-kernel` |
+| `/var/lib/pixodrome/waiting-kernel` | noyau qui attend son module NVIDIA, et celui qui démarre par défaut en attendant | `system/pixodrome-default-kernel` |
 | `/var/lib/pixodrome/nvidia-signed` | le pilote signé par Universal Blue, et son noyau | `system/pixodrome-nvidia-signed` |
 | `/var/lib/pixodrome/personal-key.pem` | partie publique de la clé personnelle | catalogue, `system/96-pixodrome-sign.install` |
 | `/var/lib/pixodrome/eac-boot-entry` | l'entrée EAC est en place | `system/97-pixodrome-eac.install` |

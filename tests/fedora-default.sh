@@ -12,31 +12,14 @@ trap 'rm -rf "${PIXODROME_ROOT:?}"' EXIT
 . "$here/tests/fake-nvidia"
 fake_akmods_units
 fake pgrep 'exit 1'
+fake_grubby
 # Builds what the file "builds" allows. As the real one, it always succeeds.
 fake akmods 'if grep -qsxF "$2" "$PIXODROME_ROOT/builds"; then
     mkdir -p "$PIXODROME_ROOT/lib/modules/$2"; echo "620.85.02 akmods" > "$PIXODROME_ROOT/lib/modules/$2/nvidia"; fi'
 mkdir -p "$PIXODROME_ROOT"/{boot,etc/default}
-default="$PIXODROME_ROOT/default"
 echo 'GRUB_DEFAULT=saved' > "$PIXODROME_ROOT/etc/default/grub"
-
-# Remembers the default kernel, as the variables of GRUB do. For a kernel, the entry of Easy
-# Anti-Cheat comes first, as with the real one. Here, its index is 0, and that of the usual
-# entry is 1.
-cat > "$PIXODROME_ROOT/bin/grubby" <<'STUB'
-#!/bin/bash
-case $1 in
-    --set-default=*) [[ ! -e $PIXODROME_ROOT/broken ]] || exit 0; echo "${1#*=}" > "$PIXODROME_ROOT/default" ;;
-    --info=*) printf 'index=0\nkernel="%s"\nid="Fedora-pixodrome-eac"\nindex=1\nkernel="%s"\nid="0123-usual"\n' "${1#*=}" "${1#*=}"
-        echo "${1#*=}" > "$PIXODROME_ROOT/asked" ;;
-    --set-default-index=1) cp "$PIXODROME_ROOT/asked" "$PIXODROME_ROOT/default"; touch "$PIXODROME_ROOT/usual" ;;
-    # Without a partition for /boot, the real one answers /boot/boot/vmlinuz-...
-    --default-kernel) echo "$(cat "$PIXODROME_ROOT/prefix" 2> /dev/null)$(cat "$PIXODROME_ROOT/default")" ;;
-esac
-STUB
-chmod +x "$PIXODROME_ROOT/bin/grubby"
 export PATH="$PIXODROME_ROOT/bin:$PATH"
 
-kernel() { touch "$PIXODROME_ROOT/boot/vmlinuz-$1"; echo "/boot/vmlinuz-$1" > "$default"; }
 expect() {
     if [[ $2 == "$3" ]]; then echo "ok   $1"; else echo "FAIL $1: expected '$3', got '$2'"; exit 1; fi
 }
@@ -87,9 +70,9 @@ done
 no_module 7.3.9-300.fc45.x86_64; echo /boot/vmlinuz-7.4.1-1.cachyos1.lto.fc45.x86_64 > "$default"
 "$here/system/pixodrome-default-kernel" cachyos add 2> /dev/null; "$here/system/pixodrome-default-kernel" signed add 2> /dev/null
 expect "signed driver: without any kernel for it, nothing changes" "$(cat "$default")" /boot/vmlinuz-7.4.1-1.cachyos1.lto.fc45.x86_64
-rm "$state"; module 7.3.9-300.fc45.x86_64 620.85.02
+rm "$state"; module 7.3.9-300.fc45.x86_64 620.85.02; driver
 "$here/system/pixodrome-default-kernel" signed add 2> /dev/null
-expect "without the signed driver, its rule does nothing" "$(cat "$default")" /boot/vmlinuz-7.4.1-1.cachyos1.lto.fc45.x86_64
+expect "without any driver, its rule does nothing" "$(cat "$default")" /boot/vmlinuz-7.4.1-1.cachyos1.lto.fc45.x86_64
 no_module 7.3.9-300.fc45.x86_64
 
 # Performance: the same with the module that akmods builds, for the version of the driver.
@@ -150,6 +133,13 @@ expect "580: on request, it is built at once" "$(state_of refresh; cat "$default
 driver nvidia-driver 620.85.02; choose add
 expect "the current series: the newest that has the driver" "$(cat "$default")" "/boot/vmlinuz-${cachyos[0]}"
 no_module "${cachyos[0]}"; no_module "$lts"; rm "$PIXODROME_ROOT/boot/vmlinuz-$lts"
+
+# A kernel without its startup image does not start.
+rm "$PIXODROME_ROOT/boot/initramfs-${cachyos[1]}.img"; card 0x1002; choose add
+expect "CachyOS: a kernel without its initramfs waits" "$(cat "$default")" "/boot/vmlinuz-${cachyos[0]}"
+rm "$PIXODROME_ROOT/boot/initramfs-${fedora[1]}.img"; "$hook" refresh
+expect "Fedora: so does it" "$(cat "$default")" "/boot/vmlinuz-${fedora[0]}"
+touch "$PIXODROME_ROOT/boot/initramfs-"{"${cachyos[1]}","${fedora[1]}"}.img; card 0x10de
 
 # The user removes the default kernel: the files are gone when the rule of DNF runs.
 rm "$PIXODROME_ROOT/boot/vmlinuz-${cachyos[1]}"; echo "/boot/vmlinuz-${cachyos[1]}" > "$default"
