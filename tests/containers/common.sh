@@ -5,7 +5,7 @@
 # How many containers run at once, and how many compilers in each: at_once and compilers,
 # unless they are already set. A container is counted for 2 GB of memory, as a compiler takes
 # about 150 MB and a transaction of DNF 1 GB, and for 6 GB of disk. The first argument is the
-# directory of what is downloaded.
+# directory of what is downloaded, if there is one.
 #
 # Together they may ask for 2.5 times the processors: most of the time, a container downloads,
 # installs or waits for one process. With 1.5 times, a module took three times longer to
@@ -15,7 +15,7 @@ set_bounds() {
     processors="$(nproc)"
     memory=$(($(available_memory) - $(reserve) / 2))
     storage="$(podman info --format '{{.Store.GraphRoot}}')"
-    disk="$(smallest "$(free_disk "$storage")" "$(free_disk "$1")")"
+    disk="$(smallest "$(free_disk "$storage")" "$(free_disk "${1:-$storage}")")"
     if [[ -z ${at_once:-} ]]; then
         at_once="$(smallest $((processors / 5)) $((memory / 2)) $((disk / 6)))"
         # A small computer still gains from two: one downloads while the other compiles.

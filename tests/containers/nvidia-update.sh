@@ -483,7 +483,7 @@ run="$(mktemp -d)" locks="${XDG_RUNTIME_DIR:-/tmp}/pixodrome-computers-$UID"
 trap clean_run EXIT
 mkdir -p "$locks"
 remove_old_computers
-set_bounds "$run"
+set_bounds
 few_processors "$compilers" > "$run/cpuinfo"
 echo "     ${#tasks[@]} cases, $at_once at the same time with $compilers compilers each"
 for version in "${versions[@]}"; do
