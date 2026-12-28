@@ -99,6 +99,15 @@ pub enum Event {
         /// Without the branch, sorted. Empty if Flatpak did not say which ones.
         names: Vec<String>,
     },
+    /// During [`UpdatePhase::BuildingModule`], before each build: the module of the NVIDIA
+    /// driver for this kernel. The computer must not be turned off.
+    ModuleBuild {
+        /// As `uname -r` gives it.
+        kernel: String,
+        /// Counted from 1.
+        position: usize,
+        total: usize,
+    },
     /// The updates are prepared, and nothing is armed. The helper waits for the
     /// agreement of the user on its input.
     UpdateReady,
@@ -249,4 +258,7 @@ pub enum FailureReason {
     /// Only for the preliminary update: DNF succeeded, but the next start will not
     /// install it. Another tool may have its own update for that start.
     NotArmed,
+    /// Only for the preliminary update: the NVIDIA driver does not build for this kernel. With
+    /// it, the card would display nothing.
+    ModuleNotBuilt { kernel: String },
 }

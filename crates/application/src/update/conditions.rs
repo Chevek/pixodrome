@@ -17,6 +17,8 @@ use pixodrome_engine::Machine;
 /// - No package owns most of what a kernel puts on `/boot`: the new one is expected to take
 ///   as much as the largest one there, and a tenth more. The kernels that DNF removes leave
 ///   before it comes, as `kernel-install` only adds it at the very end.
+/// - Before, `pixodrome-module-build` may build the NVIDIA module: it says what this takes,
+///   with the headers of the kernel, and in `/tmp`, which then has its place too.
 pub const NEEDS: &str = r#"set -o pipefail
 work="$(mktemp -d)" || exit 1
 trap 'rm -rf -- "$work"' EXIT
@@ -40,7 +42,13 @@ awk '
     coming || leaving { print (coming ? "in" : "out"), $1, $3 "." $2 }
     END { printf "replaced %.0f\n", replaced }
 ' "$work/plan" > "$work/packages" || exit 1
-awk '$1 == "in" { print $2 "-" $3 }' "$work/packages" | sort -u > "$work/coming"
+module=/usr/libexec/pixodrome/pixodrome-module-build
+: > "$work/module"
+if [[ -x $module ]]; then "$module" space < "$work/packages" > "$work/module" || exit 1; fi
+{
+    awk '$1 == "in" { sub(/^[0-9]+:/, "", $3); print $2 "-" $3 }' "$work/packages"
+    awk '$1 == "headers" { print $2 }' "$work/module"
+} | sort -u > "$work/coming"
 : > "$work/found"
 if [[ -s $work/coming ]]; then
     xargs -a "$work/coming" -d '\n' dnf -q repoquery --available "$skip" \
@@ -50,7 +58,11 @@ fi
 sort -u -k 1,1 "$work/found" > "$work/sizes"
 # Without one of them, the sums would be wrong.
 [[ $(wc -l < "$work/coming") == "$(wc -l < "$work/sizes")" ]] || exit 1
-read -r download install < <(awk '{ d += $2; i += $3 } END { printf "%.0f %.0f\n", d, i }' "$work/sizes")
+read -r download install < <(awk '
+    FILENAME != ARGV[2] { if ($1 == "again") again[$2]; next }
+    { d += $2; i += $3; sub(/-[0-9]+:/, "-", $1); if ($1 in again) d += $2 }
+    END { printf "%.0f %.0f\n", d, i }
+' "$work/module" "$work/sizes")
 replaced="$(awk '$1 == "replaced" { print $2 }' "$work/packages")"
 
 on_boot() {
@@ -72,9 +84,11 @@ place() {
     space="$(df --block-size=1 --output=avail,source,target -- "$2" | tail -n 1)" || exit 1
     echo "place $needed $space"
 }
+room() { awk -v path="$1" '$1 == "room" && $3 == path { s += $2 } END { printf "%.0f\n", s }' "$work/module"; }
 echo "download $download"
-place "$download" /var/lib
-place "$(( install - replaced ))" /usr
+place "$(( download + $(room /var/lib) ))" /var/lib
+place "$(( install - replaced + $(room /usr) ))" /usr
+if [[ -s $work/module ]]; then place "$(room /tmp)" /tmp; fi
 place "$(( $(kernels in | wc -l) * largest * 11 / 10 - freed ))" /boot"#;
 
 /// What NetworkManager knows of the main connection.

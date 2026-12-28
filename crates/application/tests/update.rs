@@ -7,6 +7,9 @@ use fake_computer::fake_machine::FakeMachine;
 use fake_computer::{Execution, FakeComputer, Other};
 use pixodrome_application::session::Helper;
 use pixodrome_application::update::flatpaks::{Installation, UPDATE_SYSTEM};
+use pixodrome_application::update::module::{
+    COPIED, GET, PREPARE_WITH_MODULE, build as build_module,
+};
 use pixodrome_application::update::{ARGUMENT, ARM, CLEAN, PREPARE};
 use serde_json::{Value, json};
 
@@ -26,7 +29,8 @@ fn events(computer: &FakeComputer, arguments: &[&str], agrees: bool) -> Vec<Valu
         let event: Value = serde_json::from_str(line).unwrap();
         if event["event"] == "update-ready" {
             // Nothing is armed before the agreement.
-            assert_eq!(computer.executed().last().unwrap(), PREPARE.trim());
+            let last = computer.executed().pop().unwrap();
+            assert!([PREPARE.trim(), PREPARE_WITH_MODULE.trim()].contains(&last.as_str()));
             if !agrees {
                 computer.stop.request();
             } else {
@@ -230,6 +234,72 @@ fn what_dnf_keeps_must_be_what_the_control_saw() {
     let outcome = &events.last().unwrap()["outcome"];
     assert_eq!(outcome["reason"]["code"], "uncontrolled-transaction");
     assert!(!computer.has_a_prepared_update());
+}
+
+#[test]
+fn builds_the_nvidia_modules_before_the_preparation() {
+    let kernels = ["7.1-1.fc45.x86_64", "7.0-1.fc45.x86_64"];
+    let computer = computer().with_modules_to_build(&kernels);
+    let events = events(&computer, &[ARGUMENT], true);
+    let build = |position: usize| {
+        json!({
+            "event": "module-build",
+            "kernel": kernels[position - 1],
+            "position": position,
+            "total": 2,
+        })
+    };
+    assert_eq!(
+        events[1],
+        json!({ "event": "update-phase", "phase": "preparing-module" })
+    );
+    // The headers of the kernels come at once.
+    assert_eq!(events[2]["event"], "transaction");
+    assert_eq!(
+        events[3..6],
+        [
+            json!({ "event": "update-phase", "phase": "building-module" }),
+            build(1),
+            build(2),
+        ]
+    );
+    assert_eq!(events[6..10], prepared()[1..]);
+    assert_eq!(events.last().unwrap()["outcome"]["code"], "armed");
+    let builds = kernels.map(|kernel| build_module(kernel).unwrap());
+    let [first, second] = builds.each_ref().map(String::as_str);
+    let prepare = PREPARE_WITH_MODULE.trim();
+    assert_eq!(
+        computer.executed(),
+        [GET, first, second, prepare, ARM, COPIED]
+    );
+    let log = computer.root_logs().pop().unwrap();
+    assert!(log.contains("dnf do --offline -y"), "{log}");
+}
+
+#[test]
+fn a_module_that_does_not_build_has_its_code() {
+    let kernel = "7.1-1.fc45.x86_64";
+    let failure = Execution::fails(1).printing("nv.c:1:2: error: unknown thing");
+    let computer = computer()
+        .with_modules_to_build(&[kernel])
+        .when_the_module_is_built(kernel, failure)
+        .without_cleaning_the_modules();
+    assert_eq!(
+        events(&computer, &[ARGUMENT], true).pop().unwrap(),
+        json!({ "event": "update-report", "module_left_behind": true, "outcome": {
+            "code": "failed",
+            "reason": { "code": "module-not-built", "kernel": kernel },
+            "messages": ["nv.c:1:2: error: unknown thing"],
+        }})
+    );
+}
+
+#[test]
+fn only_the_name_of_a_kernel_reaches_the_commands() {
+    assert!(build_module("7.4.0-2.cachylts1.fc45.x86_64").is_some());
+    for name in ["", "7.1; reboot", "$(id)", "--kernels", "../7.1"] {
+        assert_eq!(build_module(name), None);
+    }
 }
 
 #[test]
