@@ -14,7 +14,7 @@ set_bounds() {
     processors="$(nproc)"
     memory=$(($(available_memory) - $(reserve) / 2))
     storage="$(podman info --format '{{.Store.GraphRoot}}')"
-    disk="$(df --output=avail --block-size=1G "$storage" "$1" | tail -n +2 | sort -n | head -n 1)"
+    disk="$(smallest "$(free_disk "$storage")" "$(free_disk "$1")")"
     if [[ -z ${at_once:-} ]]; then
         at_once="$(smallest $((processors / 4)) $((memory / 2)) $((disk / 6)))"
         # A small computer still gains from two: one downloads while the other compiles.
@@ -46,6 +46,7 @@ wait_for_memory() {
         waited=$((waited + 5))
     done
 }
+free_disk() { df --output=avail --block-size=1G "$1" | tail -n 1 | tr -d ' '; }
 smallest() { printf '%s\n' "$@" | sort -n | head -n 1; }
 usage() { echo "$1" >&2; exit 2; }
 # The options --jobs N and --compilers N, that set these bounds.
