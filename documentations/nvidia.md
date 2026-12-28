@@ -105,7 +105,10 @@ Pour 2 et 3 :
 
 **Savoir quel noyau est gardé, et pourquoi**, sans root : `/var/lib/pixodrome/waiting-kernel` donne « ATTEND GARDÉ » ; `/var/lib/pixodrome/driver-not-built` a une ligne « NOYAU PILOTE » pour chaque compilation ratée. Un nouveau noyau dont le module se compile reprend la place : [`noyaux.md`](noyaux.md#jamais-un-noyau-sans-son-module-nvidia).
 
-VERIFICATION
+Vérifié le 28/12/2026 en conteneur, avec les vrais noyaux, l'archive, le pilote 580.196.11 de Terra, `akmods` et `grubby` ; carte et `uname -r` simulés, aucun démarrage. Les en-têtes des autres noyaux étaient cassés exprès :
+
+- sans pilote au départ (cas `kept_kernel_580xx`) : 7.2.15 gardé sur Fedora 45 au premier essai, 7.1.13 sur Fedora 44 au second, celui de 7.2.15 ayant échoué. Le dernier noyau, réinstallé, ne prend pas la place, puis la reprend une fois son module compilé ;
+- à la place d'un pilote qui marche (cas `no_kernel_580xx`), Fedora 44 et 45 : rien ne change quand aucun noyau ne convient, ni quand l'archive ne répond pas ; ensuite, 7.2.15, le pilote et son module viennent en une transaction, l'archive ouverte par l'utilisateur restant ouverte.
 
 Questions en lecture seule, sans root :
 
