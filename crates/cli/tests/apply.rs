@@ -1507,7 +1507,7 @@ fn secure_boot_stays_off_until_the_kernel_is_signed() {
     let (output, _) = styled(refused, &["--yes", "--refuse", "signature"], "y\n");
     let (_, end) = output.split_once("Nothing to apply.").unwrap();
     let label =
-        "\n\u{1b}[33mDo not turn Secure Boot back on yet\u{1b}[0m: it would refuse to start";
+        "\n\u{1b}[33mDo not turn Secure Boot back on yet\u{1b}[0m: this computer is not ready";
     assert!(end.contains(label), "{output}");
     assert!(!end.contains(steps), "{output}");
     assert!(!end.contains("Restart now"), "{output}");

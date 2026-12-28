@@ -636,6 +636,48 @@ kernel-cachyos-gcc;",
     assert!(!output.contains("firmware settings?"), "{output}");
 }
 
+#[test]
+fn a_signed_kernel_that_refuses_the_nvidia_driver_is_not_said_unsigned() {
+    let ids = [
+        "kernel-cachyos-gcc",
+        "nvidia-driver",
+        "kernel-cachyos-signing",
+        "secure-boot-key",
+    ];
+    let catalogue = include_str!("../../../modifications.toml");
+    let catalogue = load_catalogue(catalogue).unwrap();
+    let checks = ids.map(|id| check_of(&catalogue, id));
+    let checks = checks.each_ref().map(String::as_str);
+    let machine = || refusing(("0x10de", "0x2b85"), &checks).personal_key();
+    let (_, output) = apply(&FakeComputer::new(machine()), &[], "");
+    for text in [
+        "Installed on this computer, but it refuses the NVIDIA driver with Secure Boot: kernel-cachyos-gcc",
+        "Warning: Secure Boot is on. kernel-cachyos-gcc is installed, and signed with your personal key: it can \
+         start, but with Secure Boot it refuses the NVIDIA driver, which the graphics card then cannot use.",
+        "with Secure Boot, the NVIDIA driver is refused by kernel-cachyos-gcc, which may be the default kernel",
+        "This plan makes the kernel of Fedora the default one again, also after updates",
+    ] {
+        assert!(output.contains(text), "{text}\n{output}");
+    }
+    let refused = ["--refuse", "kernel-fedora-default"];
+    let (_, left_out) = apply(&FakeComputer::new(machine()), &refused, "");
+    let not_ready = "kernel-cachyos-gcc is installed. Once signed, it can start, but it refuses the NVIDIA driver with Secure Boot: \
+                     remove the CachyOS kernels";
+    assert!(left_out.contains(not_ready), "{left_out}");
+    for text in [
+        "bad shim signature",
+        "refuses to start",
+        "Pixodrome then proposes the CachyOS kernel",
+        "No key of this computer",
+        "cannot start with",
+    ] {
+        assert!(
+            !output.contains(text) && !left_out.contains(text),
+            "{text}\n{output}\n{left_out}"
+        );
+    }
+}
+
 fn on(machine: FakeMachine) -> FakeMachine {
     machine.secure_boot(true, None)
 }

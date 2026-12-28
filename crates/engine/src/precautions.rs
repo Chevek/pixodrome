@@ -128,10 +128,10 @@ fn kernel_to_prepare<'a>(
     undetermined(kernels, analysis)?;
     let leftovers = catalogue.leftovers.iter().filter(|l| l.unsigned_kernel);
     first_present(leftovers, analysis)?;
-    let ids = refused_kernels(catalogue, analysis);
-    if ids.is_empty() {
+    let Some(refused) = refused_kernels(catalogue, analysis) else {
         return Ok(None);
-    }
+    };
+    let ids = refused.kernels;
     let default = way_back_to_fedora(catalogue);
     default.map(Some).ok_or(Obstacle::NotReady { ids })
 }
@@ -205,8 +205,8 @@ fn not_ready(catalogue: &Catalogue, analysis: &Analysis, plan: &Plan) -> Result<
         if let Warning::NotReadyForSecureBoot { modifications, .. } = warning {
             // The others are for `driver_to_prepare` and `kernel_to_prepare`.
             let is_final = |m: &&NotReady| {
-                use NotReadyReason::{Incompatible, OtherKey, ToDo};
-                matches!(m.reason, ToDo | Incompatible | OtherKey)
+                use NotReadyReason::{Incompatible, OtherKey, RefusesDriver, ToDo};
+                matches!(m.reason, ToDo | Incompatible | RefusesDriver | OtherKey)
             };
             let modifications = modifications.iter().filter(is_final);
             ids.extend(modifications.map(|m| m.id.clone()));

@@ -2,7 +2,7 @@
 //! need, then what comes by itself.
 
 use crate::eac::EAC_ENTRY;
-use crate::secure_boot::{way_back_to_fedora, will_be_signed};
+use crate::secure_boot::{KernelRefusal, RefusedKernels, kernel_refusal, way_back_to_fedora};
 use crate::states::{OlderKernel, Presence, Signer};
 use crate::suitability::{
     exclude_each_other, lift_of, may_have_its_hardware, same_group, suits, unsuited_reasons,
@@ -580,7 +580,7 @@ impl<'a, 'i> Resolution<'a, 'i> {
         &self,
         selection: &Selection<'a>,
         awaiting: &[Awaiting],
-        refused_kernels: Vec<String>,
+        refused_kernels: Option<RefusedKernels>,
     ) -> Vec<Warning> {
         let detected = |detection| self.analysis.detection(detection) == Answer::Yes;
         let mut warnings = Vec::new();
@@ -773,7 +773,7 @@ impl<'a, 'i> Resolution<'a, 'i> {
             .collect()
     }
 
-    /// What Secure Boot would refuse to start, and that this plan leaves so. Only with a
+    /// What cannot be used with Secure Boot, and that this plan leaves so. Only with a
     /// personal key, or in Setup Mode: Secure Boot is then on, or to be turned back on.
     fn not_ready_for_secure_boot(
         &self,
@@ -801,15 +801,14 @@ impl<'a, 'i> Resolution<'a, 'i> {
                 && !selection.contains(&m.id)
                 && (m.requires_any.is_empty() || m.requires_any.iter().any(will_be_there))
         };
-        let is_signed = |kernel: &String| {
-            will_be_signed(kernel, self.catalogue, self.analysis, |m| {
-                self.is_ensured(&m.id, selection)
-            })
-        };
+        let refusal = kernel_refusal(self.catalogue, self.analysis, |m| {
+            self.is_ensured(&m.id, selection)
+        });
+        let refused_once_signed = (refusal == Some(KernelRefusal::RefusesDriver))
+            .then_some(NotReadyReason::RefusesDriver);
         let is_refused = |m: &Modification| {
-            let is_signed = m.unsigned_kernel && is_signed(&m.id);
             let refusing = |detection: &Detection| {
-                (Detection::SIGNATURES.contains(detection) && !is_signed
+                (Detection::SIGNATURES.contains(detection)
                     || *detection == Detection::NvidiaWithSecureBoot)
                     && self.analysis.detection(*detection) == Answer::Yes
             };
@@ -829,6 +828,8 @@ impl<'a, 'i> Resolution<'a, 'i> {
                 None
             } else if lacks_signature(m) {
                 Some(NotReadyReason::ToDo)
+            } else if m.unsigned_kernel && refusal != Some(KernelRefusal::NotSigned) {
+                refused_once_signed.filter(|_| state(m).is_applied())
             } else if is_refused(m) {
                 Some(NotReadyReason::Incompatible)
             } else if self.analysis.signer(m) == Some(Signer::Another)
@@ -857,11 +858,11 @@ impl<'a, 'i> Resolution<'a, 'i> {
         }));
         let leftovers = self.catalogue.leftovers.iter();
         let other_kernels: Vec<_> = leftovers
-            .filter(|l| l.unsigned_kernel && !starts_fedora && !is_signed(&l.id))
+            .filter(|l| l.unsigned_kernel && !starts_fedora && refusal.is_some())
             .collect();
         let found = other_kernels.iter().filter(|l| self.is_found(l));
         not_ready.extend(found.map(|leftover| NotReady {
-            reason: NotReadyReason::Incompatible,
+            reason: refused_once_signed.unwrap_or(NotReadyReason::Incompatible),
             id: leftover.id.clone(),
         }));
         // The settings of the firmware are proposed next, to turn it on: nothing is left

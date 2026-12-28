@@ -74,11 +74,9 @@ pub enum SecureBootEffect {
     },
     /// The plan has none, and none is known to be there.
     NoDriver,
-    /// These kernels are on this machine, and would not start: refused, whether Secure Boot
-    /// is on or not. [`Warning::RefusedKernels`](crate::Warning::RefusedKernels) is for when it is.
-    RefusedKernelsInstalled {
-        kernels: Vec<String>,
-    },
+    /// These kernels are on this machine, and refused, whether Secure Boot is on or not.
+    /// [`Warning::RefusedKernels`](crate::Warning::RefusedKernels) is for when it is.
+    RefusedKernelsInstalled(RefusedKernels),
 }
 
 impl SecureBoot {
@@ -127,10 +125,7 @@ impl SecureBoot {
             off.extend(without.kernel_if_off());
             off.extend(without.driver());
         }
-        let kernels = refused_kernels(catalogue, analysis);
-        if !kernels.is_empty() {
-            on.push(RefusedKernelsInstalled { kernels });
-        }
+        on.extend(refused_kernels(catalogue, analysis).map(RefusedKernelsInstalled));
         if state == SecureBootState::Unsupported {
             on.clear();
         }
@@ -209,17 +204,15 @@ impl<'a, 'i> Prospect<'a, 'i> {
         if possible.peek().is_none() {
             return self.no_kernel();
         }
-        let is_signed = |m: &Modification| {
-            let Resolution {
-                catalogue,
-                analysis,
-                ..
-            } = self.resolution;
-            will_be_signed(&m.id, catalogue, analysis, |m| {
-                self.resolution.is_ensured(&m.id, &self.ready)
-            })
-        };
-        Some(if possible.any(is_signed) {
+        let Resolution {
+            catalogue,
+            analysis,
+            ..
+        } = self.resolution;
+        let refusal = kernel_refusal(catalogue, analysis, |m| {
+            self.resolution.is_ensured(&m.id, &self.ready)
+        });
+        Some(if refusal.is_none() {
             SecureBootEffect::CachyosSigned
         } else {
             SecureBootEffect::CachyosOnRequest
@@ -280,50 +273,72 @@ fn driver_once_turned_on(
     }
 }
 
-/// The kernels of this machine that Secure Boot, if it is on, does not let start: no
-/// key that the firmware accepts is known to have signed them. Modifications, then
-/// leftovers.
-pub(crate) fn refused_kernels(catalogue: &Catalogue, analysis: &Analysis) -> Vec<String> {
+/// The CachyOS kernels of this machine that cannot be used with Secure Boot, and why: the
+/// reason is the same for all.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct RefusedKernels {
+    /// Modifications, then leftovers.
+    pub kernels: Vec<String>,
+    pub cause: KernelRefusal,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum KernelRefusal {
+    /// No key that the firmware accepts is known to have signed them: they do not start.
+    NotSigned,
+    /// The personal key signs them, so they start, but they refuse the driver of the NVIDIA
+    /// card. See `documentations/noyaux.md`.
+    RefusesDriver,
+}
+
+/// Those that are refused as the machine is now, if Secure Boot is on.
+pub(crate) fn refused_kernels(
+    catalogue: &Catalogue,
+    analysis: &Analysis,
+) -> Option<RefusedKernels> {
+    refused_kernels_after(catalogue, analysis, |m| analysis.state(m) == State::Done)
+}
+
+/// Those that are still refused after this is done.
+pub(crate) fn refused_kernels_after(
+    catalogue: &Catalogue,
+    analysis: &Analysis,
+    is_done: impl Fn(&Modification) -> bool,
+) -> Option<RefusedKernels> {
+    let cause = kernel_refusal(catalogue, analysis, is_done)?;
     let modifications = catalogue.modifications.iter();
     let applied = modifications.filter(|m| m.unsigned_kernel && analysis.state(m).is_applied());
     let leftovers = catalogue.leftovers.iter();
     let found =
         leftovers.filter(|l| l.unsigned_kernel && matches!(analysis.presence(l), Presence::Found));
     let kernels = applied.map(|m| &m.id).chain(found.map(|l| &l.id));
-    let is_done = |m: &Modification| analysis.state(m) == State::Done;
-    let is_signed = |kernel: &&String| will_be_signed(kernel, catalogue, analysis, is_done);
-    kernels
-        .filter(|kernel| !is_signed(kernel))
-        .cloned()
-        .collect()
+    let kernels: Vec<_> = kernels.cloned().collect();
+    (!kernels.is_empty()).then_some(RefusedKernels { kernels, cause })
 }
 
-/// Whether what signs this kernel with the personal key is done, that key included. It signs
-/// every CachyOS kernel of the machine but the one for Easy Anti-Cheat, even one that it does
-/// not name in `requires_any`.
-pub(crate) fn will_be_signed(
-    kernel: &String,
+/// Why no CachyOS kernel can be used with Secure Boot once this is done, if so. What signs one
+/// of them with the personal key signs them all, but the one for Easy Anti-Cheat. An NVIDIA
+/// card that no list knows, probably a recent one, counts too.
+pub(crate) fn kernel_refusal(
     catalogue: &Catalogue,
     analysis: &Analysis,
     is_done: impl Fn(&Modification) -> bool,
-) -> bool {
+) -> Option<KernelRefusal> {
     let mut keys = catalogue.modifications.iter();
-    let Some(key) = keys.find(|m| m.needs_setup_mode && is_done(m)) else {
-        return false;
-    };
-    let mut leftovers = catalogue.leftovers.iter();
-    let is_leftover = leftovers.any(|leftover| leftover.id == *kernel);
-    // Next to an NVIDIA card, a signature is not enough for a kernel that is not named: it
-    // would still refuse the driver.
+    let key = keys.find(|m| m.needs_setup_mode && is_done(m));
+    let is_signed = key.is_some_and(|key| {
+        let mut others = catalogue.modifications.iter();
+        others.any(|m| m.requires.contains(&key.id) && signs_kernels(m, catalogue) && is_done(m))
+    });
     let mut cards = [Detection::GpuNvidiaCurrent, Detection::GpuNvidia580xx].into_iter();
-    let lacks_nvidia = cards.all(|card| analysis.detection(card) == Answer::No);
-    let counts_unnamed = is_leftover || lacks_nvidia;
-    let mut others = catalogue.modifications.iter();
-    others.any(|m| {
-        m.requires.contains(&key.id)
-            && (m.requires_any.contains(kernel) || counts_unnamed && signs_kernels(m, catalogue))
-            && is_done(m)
-    })
+    if !is_signed {
+        Some(KernelRefusal::NotSigned)
+    } else if cards.any(|card| analysis.detection(card) != Answer::No) {
+        Some(KernelRefusal::RefusesDriver)
+    } else {
+        None
+    }
 }
 
 /// Whether it is for one of the kernels of the catalogue.
