@@ -155,6 +155,8 @@ modinfo -k NOYAU -F signer nvidia                             # qui l'a signé
 - **Chaque mise à jour préalable réessaie** : le nouveau noyau s'il y en a un, sinon le dernier installé. S'il a son module, il redevient le noyau par défaut, et l'ancien suit la règle ordinaire de DNF.
 - **Reste un cas non protégé** : démarrer à la main sur un autre noyau, puis mettre à jour avec DNF seul. « Performance » redevient alors « à faire », et l'appliquer reprend un noyau de l'archive.
 
+Vérifié le 29/12/2026 en conteneur, Fedora 44 et 45, avec les vrais noyaux 7.2.15 et 7.3.3 à 7.3.10 : quatre mises à jour de suite par DNF seul, dont deux avant le redémarrage (cas `kept_kernel_dnf_580xx`), puis par Pixodrome (cas `kept_kernel_updates_580xx`). Noyau en cours simulé, aucun démarrage ; les scripts de l'assistant sont lancés sans lui, et la transaction aussitôt, pas au démarrage.
+
 ## Comment le pilote signé est-il installé et mis à jour ?
 
 Universal Blue publie dans une image OCI le module, le pilote complet et le noyau Fedora correspondant. Constaté sur les images `main-45` du 24/12/2026, puis relu dans leurs étiquettes le 28/12/2026 :
