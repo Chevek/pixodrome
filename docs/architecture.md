@@ -145,4 +145,10 @@ Une version est retirée à sa fin de vie officielle (décision du mainteneur, 2
 
 `tests/documentation.sh`, lancé par `tools/check.sh`, échoue si un lien ou un chemin cité dans un document n'existe plus, si un commentaire nomme un document disparu, si un fichier source ne dit pas son rôle, si la table des fichiers écrits ne correspond plus au code (`/run` et `/var/lib` seulement), ou si l'en-tête de `modifications.toml` n'explique pas un champ ou une catégorie.
 
-Il ne juge pas le sens : « Où chercher » et « Ce qui change ensemble » se corrigent dans la PR qui déplace un rôle.
+Les règles des agents ont leur propre filet :
+
+- `.claude/hooks/judge-command.py` juge chaque commande de Claude Code avant son lancement ; ses cas sont dans `tests/agent-hooks.sh`.
+- `tools/check.sh` note dans `.git/checked-trees` le contenu qui a réussi ; ce hook ne laisse fusionner que lui, une fois réuni à `main`.
+- `tools/private-details.py` cherche ce qui décrit l'ordinateur du mainteneur dans les fichiers, les commits, les tickets et les PR.
+
+`tests/documentation.sh` ne juge pas le sens : « Où chercher » et « Ce qui change ensemble » se corrigent dans la PR qui déplace un rôle.

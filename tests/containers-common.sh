@@ -82,3 +82,10 @@ export PIXODROME_INOTIFY_WAIT=60
 wait_for_inotify > "$work/output" 2>&1 || fail "it does not go on when there is room"
 grep -q "^waiting: " "$work/output" || fail "it does not say that it waits"
 ok "systemd waits for instances of inotify only when they are missing"
+
+# In the script of a container, the result of "! command" counts only at the very end.
+if grep -rnE "(^|;|then|do|[\"'])[[:space:]]*! [a-z/\$]" "$here"/tests/containers --include='*.sh' |
+    grep -vE '\|\||podman commit|mok_request|shown "|:[[:space:]]*#' > "$work/output"; then
+    fail "use refute in place of \"!\", which bash -e ignores"
+fi
+ok "no container script relies on \"! command\""

@@ -1,19 +1,27 @@
 # Pixodrome
 
-Application qui prépare Fedora pour le jeu, le multimédia et la création de contenu. Cibles : Fedora 44 et 45, GNOME et KDE Plasma. Code, commits et textes sources de l'interface en anglais ; `documentations/` en français.
+Application qui prépare Fedora pour le jeu, le multimédia et la création de contenu. Cibles : Fedora 44 et 45, GNOME et KDE Plasma. Code, commits, PR et textes sources de l'interface en anglais ; documentation et tickets en français.
 
 ## Sources de vérité
 
-- Oracle avant de conclure : `tools/check.sh` (format, clippy, tests Rust, `tests/*.sh`, `shellcheck`, liens et carte de la documentation), environ 35 s sur ce PC. C'est lui qui autorise une fusion, avec l'essai de `tests/containers/` qui concerne le changement, lancé ici aussi. GitHub n'est qu'un filet : ne pas attendre ses contrôles. Au début d'une session, `gh run list --branch main --status failure --limit 5` montre ce qui a échoué.
+- Oracle avant de conclure : `tools/check.sh` (format, clippy, tests Rust, `tests/*.sh`, `shellcheck`, liens et carte de la documentation), environ 35 s sur ce PC. Avant une fusion, il a réussi sur ce contenu exact, et l'essai de `tests/containers/` qui concerne le changement a réussi ici aussi. GitHub n'est qu'un filet : ne pas attendre ses contrôles. Une session de Claude Code commence par ses derniers échecs, s'il y en a ; sinon : `gh run list --branch main --limit 5`.
 - `modifications.toml` est la seule source des commandes système ; les scripts trop longs pour lui sont dans `system/`.
 - Voir le plan de cette machine, sans root et sans rien modifier : `cargo run --locked -q -p pixodrome-cli -- plan --catalogue modifications.toml` (`--json`, `--commands`, `--add ID`, `--refuse ID`). Sans `--catalogue`, la commande lit le catalogue installé, absent en développement. `script NOM --directory system` montre en entier un script appelé par ces commandes.
-- Versions épinglées : `Cargo.lock` est versionné, et les commandes cargo utilisent `--locked`. Pour une bibliothèque Rust, lis sa source dans `~/.cargo/registry/src`, à la version de `Cargo.lock`.
+- Commandes cargo avec `--locked`. Pour une bibliothèque Rust, lis sa source dans `~/.cargo/registry/src`, à la version de `Cargo.lock`.
 - Une commande n'est notée « vérifiée » dans la documentation qu'après exécution réelle, avec sa date et sa version de Fedora.
 
 ## Sécurité de cet ordinateur
 
-- Appliquer un plan : `pixodrome-cli apply`, jamais sur cette machine. Seule exception : l'essai EAC v2 de `documentations/essai-eac-pas-a-pas.md`, après la machine virtuelle. Le mainteneur y lance lui-même chaque commande qui modifie le système ; un agent ne fait que des relevés en lecture seule.
-- Ne jamais lancer ici, seulement dans un conteneur : `pixodrome-helper --update-system`, qui prépare une vraie mise à jour, et `system/pixodrome-gnome-extension`, qui change la session.
+- Cet ordinateur reste inchangé : `pixodrome-cli apply`, `pixodrome-helper`, `system/pixodrome-gnome-extension` et `sudo` ne se lancent que dans un conteneur ou une machine virtuelle. Pour un essai prévu sur ce PC (`documentations/reste-a-verifier.md`), le mainteneur lance lui-même chaque commande ; un agent ne fait que des relevés en lecture seule.
+- Avant de supprimer ce qu'on n'a pas créé, regarder son contenu, et demander s'il contient quelque chose dont le mainteneur n'a pas parlé.
+
+## Ce que les autres voient
+
+- Fusionner une PR, ou écrire dans un autre projet (ticket, commentaire) : seulement après l'accord du mainteneur. Pour un autre projet, lui montrer d'abord le texte exact : court, neutre, et qui dit qu'une IA l'a écrit et qu'il l'a relu.
+- Dépôt, tickets et PR sont publics : écrire « un PC AMD, Fedora 45 GNOME » et le résultat. Ni modèle, ni version du BIOS, ni état de Secure Boot ou du chiffrement, ni logiciel installé, ni projet privé.
+- Un pas à pas ou une explication pour le mainteneur : des mots simples, et chaque terme technique expliqué.
+
+`.claude/hooks/judge-command.py` fait respecter ce qui peut l'être et dit quoi faire à la place. Un refus à tort se corrige là, avec son cas dans `tests/agent-hooks.sh`.
 
 ## Documentation, à lire selon la tâche
 
@@ -55,21 +63,17 @@ Application qui prépare Fedora pour le jeu, le multimédia et la création de c
 - Relecture d'une branche ou d'une PR : `CODING_STANDARDS.md`
 - Avant de lancer des sous-agents sur plusieurs branches : `docs/agents/travail-en-parallele.md`
 
-Un changement corrige dans la même PR le document de son sujet, et `docs/architecture.md` s'il déplace un rôle. Quand un essai apprend quelque chose que la documentation officielle ne dit pas, ajoute-le au fichier concerné.
+Un changement corrige dans la même PR le document de son sujet, et `docs/architecture.md` s'il déplace un rôle. Une décision du mainteneur entre aussitôt dans `docs/feuille-de-route.md`, avec sa date. Quand un essai apprend quelque chose que la documentation officielle ne dit pas, ajoute-le au fichier concerné.
 
 ## Dépôt
 
-- `origin` est GitHub (`Chevek/pixodrome`), où se fait le travail. `codeberg` est l'ancien dépôt : ne rien y pousser, il n'accepte pas le code écrit avec une IA.
-- GitHub supprime la branche d'une PR fusionnée ; supprimer aussi la branche locale.
+- `origin` est GitHub (`Chevek/pixodrome`), où se fait le travail. `codeberg` est l'ancien dépôt, qui n'accepte pas le code écrit avec une IA.
 - `Chevek/Fedora-GLF` est un autre projet : ne pas y toucher.
+- `main` ne change que par une PR. `gh pr merge N --merge --delete-branch` supprime aussi la branche locale.
 
 ## Interfaces
 
 L'intégration à chaque bureau est prioritaire : le moteur est commun, l'UX peut différer. La TUI a le même statut que GNOME et KDE.
-
-## Langues
-
-en, zh_CN, ru, es, pt_BR, de, fr, ja, pl, ko, tr. Prévues avec gettext, source en ; rien n'est encore traduisible (étape 8 de la feuille de route).
 
 ## Agent skills
 

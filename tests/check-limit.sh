@@ -5,7 +5,7 @@ here="$(cd "$(dirname "$0")/.." && pwd)"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$work"/{bin,tools,tests}
-cp "$here/tools/check.sh" "$work/tools/"
+cp "$here"/tools/{check.sh,private-details.py} "$work/tools/"
 printf '#!/usr/bin/bash\n' | tee "$work/bin/cargo" > "$work/bin/shellcheck"
 chmod +x "$work/bin"/*
 echo 'echo fine' > "$work/tests/quick.sh"
@@ -46,3 +46,19 @@ echo "ok   an interruption stops the checks"
 rm "$work/tests/stuck.sh"
 "$work/tools/check.sh" > "$work/output" 2>&1 || fail "good checks fail"
 echo "ok   checks that end in time pass"
+
+# What passed is noted: this content, which a commit of it has too, and no other.
+git() { command git -c user.name=test -c user.email=test@example.org -C "$work" "$@"; }
+git init -q
+printf "%s\n" target output > "$work/.gitignore"
+"$work/tools/check.sh" > "$work/output" 2>&1 || fail "good checks fail in a repository"
+git add --all
+git commit -qm "what passed"
+grep -qx "$(git rev-parse "HEAD^{tree}")" "$work/.git/checked-trees" || fail "what passed is not noted"
+echo 'exit 1' > "$work/tests/wrong.sh"
+if "$work/tools/check.sh" > "$work/output" 2>&1; then fail "a failed check passes"; fi
+echo "echo more > '$work/added'" > "$work/tests/wrong.sh"
+"$work/tools/check.sh" > "$work/output" 2>&1 || fail "a check that adds a file fails"
+grep -q "changed during the checks" "$work/output" || fail "a change during the checks is not told"
+[[ $(wc -l < "$work/.git/checked-trees") == 1 ]] || fail "more than what passed is noted"
+echo "ok   what passed is noted for the merge"

@@ -9,6 +9,9 @@
 #
 # A check that takes more than 10 minutes is stopped with all that it started, and fails:
 # PIXODROME_CHECK_LIMIT sets another limit, in seconds.
+#
+# What passed is noted in .git/checked-trees, as the name that git gives to this content. The
+# hook of Claude Code only lets it merge that (.claude/hooks/judge-command.py).
 set -uo pipefail
 # Each check in its own group: otherwise, those in the background would ignore Ctrl+C.
 set -m
@@ -16,6 +19,16 @@ cd "$(dirname "$0")/.." || exit 1
 logs=target/check limit="${PIXODROME_CHECK_LIMIT:-600}"
 rm -rf "$logs"
 mkdir -p "$logs"
+
+# The name of the content of all the files, committed or not. The index of git stays as it is.
+content() {
+    local index="$PWD/$logs/index"
+    # A new repository has none yet.
+    cp "$(git rev-parse --git-path index)" "$index" || true
+    GIT_INDEX_FILE="$index" git add --all &&
+        GIT_INDEX_FILE="$index" git write-tree
+}
+checked="$(content 2> /dev/null)" || checked=""
 
 # Starts a command as the check of this name, in the background. The result is a file.
 check() { run_check "$@" & }
@@ -44,6 +57,7 @@ scripts=(shellcheck -x system/pixodrome-* system/*.install tests/*.sh tests/fake
 # cargo already uses every processor, and its commands wait for each other.
 check format cargo fmt --check
 check shellcheck "${scripts[@]}"
+check private-details tools/private-details.py
 # Its cases are in files that only make sense with it.
 check shellcheck-leftovers shellcheck -x -a tests/containers/leftovers.sh
 for test in tests/*.sh; do
@@ -65,3 +79,9 @@ for path in "$logs"/*.failed; do
 done
 [[ $failed -eq 0 ]] || { printf '\n%s checks failed\n' "$failed"; exit 1; }
 echo "All the checks passed"
+if [[ -n $checked && $(content 2> /dev/null) == "$checked" ]]; then
+    trees="$(git rev-parse --git-common-dir)/checked-trees"
+    { tail -n 99 "$trees" 2> /dev/null; echo "$checked"; } > "$logs/trees" && mv "$logs/trees" "$trees"
+elif [[ -n $checked ]]; then
+    echo "The files changed during the checks: this does not allow a merge"
+fi

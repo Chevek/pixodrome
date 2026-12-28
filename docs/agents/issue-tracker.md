@@ -4,15 +4,10 @@ Pour toute skill ou tâche qui lit, crée ou ferme un ticket. Les tickets et les
 
 ## Commandes
 
-- **Créer** : `gh issue create --title "…" --body-file FICHIER --label …`.
 - **Lire** : `gh issue view N --json number,title,body,labels,comments`. Sans terminal, `gh issue view N --comments` n'affiche que les commentaires, pas le texte du ticket.
-- **Lister** : `gh issue list --state open --json number,title,labels`, avec `--label` au besoin.
-- **Commenter, étiqueter** : `gh issue comment N --body "…"`, `gh issue edit N --add-label "…"` ou `--remove-label "…"`.
 - **Fermer** : `gh issue comment N --body "…"` pour expliquer, puis `gh issue close N`. Sur un ticket déjà fermé, `gh issue close --comment` perd le commentaire sans le dire.
 - **Sous-ticket** : `gh issue create --parent PARENT …`, ou `gh issue edit PARENT --add-sub-issue ENFANT`.
 - **Blocage** : `gh issue create --blocked-by N,N …`, ou `gh issue edit ENFANT --add-blocked-by N`. Un ticket est libre quand `gh api repos/{owner}/{repo}/issues/N --jq .issue_dependencies_summary.blocked_by` rend 0.
-
-Un même numéro peut être un ticket ou une PR : essayer `gh pr view N`, puis `gh issue view N`.
 
 ## Une spec et ses tickets
 

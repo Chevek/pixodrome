@@ -99,7 +99,7 @@ Durée et place, sur un PC à 32 processeurs logiques occupé par d'autres essai
 
 Les en-têtes d'un noyau Fedora prennent 250 Mo. Sans compilation d'avance, `akmods.service` compilait au démarrage, avant l'écran de connexion : 87 s. En échec, il réessaie à chaque démarrage : 20 à 40 s de plus.
 
-Codes d'`akmodsbuild` : 1, le code ne se compile pas ; 2, pas d'en-têtes ; 11, il manque un paquet pour compiler. Installer `akmods` sans les en-têtes d'un noyau Fedora amène ceux du noyau de débogage (`kernel-debug-devel`).
+Codes d'`akmodsbuild` : 1, le code ne se compile pas ; 2, pas d'en-têtes ; 11, il manque un paquet pour compiler. Installer `akmods` sans les en-têtes d'un noyau Fedora amène ceux du noyau de débogage (`kernel-debug-devel`), ou, avec le COPR de CachyOS et sans `kernel-devel-matched` de Fedora, ceux de `kernel-cachyos-server`.
 
 ## Reste à essayer
 

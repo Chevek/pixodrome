@@ -145,7 +145,7 @@ case_eac_options() {
     inside "rm /usr/bin/grubby; dnf reinstall -y grubby" || fail "grubby cannot be installed"
     expect "an option turns the IOMMU off" "$grubby --args=amd_iommu=off; grep amd_iommu=off $entries/*-$last.x86_64.conf"
     expect_plan "state $entry" "done"
-    expect "DNF removes a kernel all the same" "dnf remove -y kernel-core-$first; ! rpm -q kernel-core-$first"
+    expect "DNF removes a kernel all the same" "dnf remove -y kernel-core-$first; refute rpm -q kernel-core-$first"
     expect_eac_prevented "after the removal"
     install_kernel "kernel-core-$first"
     expect_eac_prevented "after the installation of a kernel"
@@ -154,7 +154,7 @@ case_eac_options() {
     apply_in_vain $entry
     tail -n 5 "$work/log" | grep -q "^pixodrome: amd_iommu=off prevents .*--remove-args=amd_iommu=off$" || fail "no option is named"
     expect_eac_prevented "after the failure"
-    expect "the advice removes the option" "$grubby --remove-args=amd_iommu=off; ! grep -r amd_iommu $entries /etc/kernel/cmdline"
+    expect "the advice removes the option" "$grubby --remove-args=amd_iommu=off; refute grep -r amd_iommu $entries /etc/kernel/cmdline"
     apply $entry
     expect_eac_options "without the option" "$last"
     expect "the reason is gone" "[[ ! -e $reason ]]"
@@ -166,10 +166,10 @@ case_eac_options() {
     # What the hook advises then has to leave a right entry, and the other values.
     local option options advice
     expect "an entry loses an option that it needs" \
-        "$grubby --args=intel_iommu=off; ! grep intel_iommu=on $entries/*-pixodrome-eac.conf"
+        "$grubby --args=intel_iommu=off; refute grep intel_iommu=on $entries/*-pixodrome-eac.conf"
     inside "$grubby --remove-args=intel_iommu=off" || fail "grubby fails"
     expect "removing the other value does not give it back" \
-        "! grep intel_iommu $entries/*-pixodrome-eac.conf"
+        "refute grep intel_iommu $entries/*-pixodrome-eac.conf"
     expect "the hook does" "$hook refresh"
     expect_eac_options "with intel_iommu=on again" "$last"
     for options in intel_iommu=off iommu=soft,off lsm=lockdown,yama "amd_iommu=off amd_iommu=off"; do
