@@ -50,6 +50,7 @@ fn accept(
 ) -> Result<(), Vec<RefusalReason>> {
     let (user, _alone) = authorise(machine, executor)?;
     analyse_session(&user, machine)?;
+    executor.publish_local_key();
     if blocks_an_update(machine).is_some() {
         return Err(vec![RefusalReason::OtherUpdateScheduled]);
     }

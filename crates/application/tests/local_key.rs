@@ -1,0 +1,122 @@
+//! Root lets everyone read the certificate of the local key before it judges what it is asked
+//! for. Complete actions of the helper on a simulated machine.
+
+mod fake_computer;
+
+use fake_computer::fake_machine::{FakeMachine, LOCAL_CERTIFICATE, enrolled_local_key};
+use fake_computer::{Execution, FakeComputer};
+use pixodrome_application::session::{self, Ending, Helper};
+use pixodrome_application::update::ARGUMENT;
+use pixodrome_application::{Event, Outcome, RefusalReason};
+use pixodrome_engine::{INSTALLED_CATALOGUE, LocalKey, Objection, analyse};
+
+const CATALOGUE: &str = r#"
+format = 1
+
+[[modification]]
+id = "key"
+mode = "auto"
+title = "Key"
+windows = "Driver signature enforcement"
+summary = "Asks to trust a key."
+takes_effect = "restart"
+check = "is akmods key trusted"
+check_needs_root = true
+check_without_root = "is copy trusted"
+mok_request = "is key missing"
+commands = "request key"
+
+[[modification]]
+id = "driver"
+mode = "auto"
+requires_if_secure_boot = ["key"]
+title = "Driver"
+windows = "Graphics driver"
+summary = "Installs a driver."
+commands = "install driver"
+"#;
+
+/// The local key is enrolled. Nobody but root can know it.
+fn computer() -> FakeComputer {
+    let machine = FakeMachine::fedora("45", "GNOME")
+        .file(INSTALLED_CATALOGUE, CATALOGUE)
+        .secure_boot(true, Some(&enrolled_local_key()))
+        .command("is akmods key trusted", 0, "")
+        .command("is copy trusted", 126, "");
+    FakeComputer::new(machine)
+        .checked_as_root("is akmods key trusted")
+        .when_run("install driver", Execution::succeeds())
+}
+
+fn apply(computer: &FakeComputer, ids: &[&str]) -> (Vec<Event>, Ending) {
+    let mut events = Vec::new();
+    let in_session = computer.in_session(&[]);
+    let ending = session::apply(computer, ids, None, &in_session, &mut |event| {
+        events.push(event.clone());
+    });
+    (events, ending)
+}
+
+fn local_key(computer: &FakeComputer) -> LocalKey {
+    analyse(&computer.machine).unwrap().local_key()
+}
+
+#[test]
+fn a_key_enrolled_without_pixodrome_is_known_from_the_first_action() {
+    let computer = computer().with_local_key(LOCAL_CERTIFICATE, None, "is copy trusted", 0);
+    assert_eq!(local_key(&computer), LocalKey::Unverified);
+    let (events, ending) = apply(&computer, &["key", "driver"]);
+    let Ending::Finished(report) = ending else {
+        panic!("{ending:?}");
+    };
+    // Neither a request nor a code: there is no MOK screen.
+    assert_eq!(report.steps[0].outcome, Outcome::AlreadyDone);
+    assert_eq!(report.steps[1].outcome, Outcome::Applied);
+    assert_eq!(report.mok_screen, None);
+    let has_code = |event: &Event| matches!(event, Event::MokCode { .. });
+    assert!(!events.iter().any(has_code));
+    assert_eq!(computer.executed(), ["install driver"]);
+    assert_eq!(local_key(&computer), LocalKey::Enrolled);
+}
+
+/// The plan was made with the copy of the key that akmods no longer signs with: the driver
+/// would be refused at the next start.
+#[test]
+fn a_list_is_judged_with_the_key_of_today() {
+    let new = b"another certificate";
+    let mut computer =
+        computer().with_local_key(new, Some(LOCAL_CERTIFICATE), "is copy trusted", 1);
+    computer.machine =
+        std::mem::take(&mut computer.machine)
+            .local_key()
+            .command("is copy trusted", 0, "");
+    assert_eq!(local_key(&computer), LocalKey::Enrolled);
+    let (_, ending) = apply(&computer, &["driver"]);
+    let Ending::Refused(reasons) = ending else {
+        panic!("{ending:?}");
+    };
+    let missing = Objection::MissingPrerequisite {
+        id: "driver".into(),
+        candidates: vec!["key".into()],
+    };
+    assert_eq!(reasons, [RefusalReason::List(missing)]);
+    assert_eq!(computer.executed(), [""; 0]);
+    // The next plan knows it.
+    assert_eq!(local_key(&computer), LocalKey::Replaced);
+}
+
+#[test]
+fn the_preliminary_update_is_such_an_action_too() {
+    let computer = computer().with_local_key(LOCAL_CERTIFICATE, None, "is copy trusted", 0);
+    let computer = computer.with_updates(Execution::succeeds());
+    computer.run(&[ARGUMENT.into()], &mut |_| {}).unwrap();
+    assert_eq!(local_key(&computer), LocalKey::Enrolled);
+}
+
+#[test]
+fn nothing_is_published_beside_another_action() {
+    // The fake computer panics if it is.
+    let computer = computer().with_local_key(LOCAL_CERTIFICATE, None, "is copy trusted", 0);
+    let (_, ending) = apply(&computer.already_applying(), &["driver"]);
+    assert!(matches!(ending, Ending::Refused(_)), "{ending:?}");
+}

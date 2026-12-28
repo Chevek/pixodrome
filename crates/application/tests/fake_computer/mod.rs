@@ -36,7 +36,9 @@ use pixodrome_application::{
     CHANGED_SINCE_START, CHECK_UPDATES, Commands, Executor, FIRMWARE_UPDATES, HISTORY, Hold,
     InSession, LogFile, Output, PROOF, Secret, SessionExecutor, Stop, User, helper,
 };
-use pixodrome_engine::{CommandOutput, EXPECTED_RESTART, Machine, Modification};
+use pixodrome_engine::{
+    CommandOutput, EXPECTED_RESTART, FORMER_LOCAL_KEY, LOCAL_KEY, Machine, Modification,
+};
 use restarts::Restarts;
 use serde_json::{Value, json};
 
@@ -85,8 +87,17 @@ pub struct FakeComputer {
     root_log: RootLog,
     offline: Mutex<offline::Offline>,
     module_build: module::ModuleBuild,
+    published_key: Option<PublishedKey>,
     /// The logs of root and the state directory of alice.
     files: TestDirectory,
+}
+
+/// What root finds of the local key and leaves for everyone.
+struct PublishedKey {
+    certificate: Vec<u8>,
+    former: Option<Vec<u8>>,
+    /// What this check answers from then on.
+    check: (String, i32),
 }
 
 /// Sleep and shutdown are blocked until it is dropped.
@@ -377,6 +388,7 @@ impl FakeComputer {
             root_log: RootLog::Possible,
             offline: Mutex::default(),
             module_build: module::ModuleBuild::default(),
+            published_key: None,
             files,
         };
         computer.logged_into(desktop.as_deref())
@@ -430,6 +442,23 @@ impl FakeComputer {
     /// This check would look at the wrong user as root.
     pub fn checked_as_user(mut self, check: &str) -> Self {
         self.checked_as_user.insert(check.trim().into());
+        self
+    }
+
+    /// Root can read this certificate of akmods, and knows this former one. Once everyone
+    /// can, this check ends with this code.
+    pub fn with_local_key(
+        mut self,
+        certificate: &[u8],
+        former: Option<&[u8]>,
+        check: &str,
+        code: i32,
+    ) -> Self {
+        self.published_key = Some(PublishedKey {
+            certificate: certificate.into(),
+            former: former.map(Into::into),
+            check: (check.into(), code),
+        });
         self
     }
 
@@ -735,6 +764,20 @@ impl Executor for FakeComputer {
     fn remember_update(&self, armed: &str) -> io::Result<()> {
         self.machine.change_file(ARMED_UPDATE, Ok(armed.as_bytes()));
         Ok(())
+    }
+
+    fn publish_local_key(&self) {
+        assert!(
+            !self.already_applying,
+            "another action could be changing it"
+        );
+        let Some(key) = &self.published_key else {
+            return;
+        };
+        let former = key.former.as_deref().ok_or(io::ErrorKind::NotFound);
+        self.machine.change_file(LOCAL_KEY, Ok(&key.certificate));
+        self.machine.change_file(FORMER_LOCAL_KEY, former);
+        self.machine.change_command(&key.check.0, key.check.1, "");
     }
 
     fn create_log(&self) -> io::Result<Box<dyn Write + Send>> {
