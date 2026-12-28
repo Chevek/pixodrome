@@ -6,11 +6,11 @@
 
 À lire avant de travailler sur l'étape 6 de la [feuille de route](../docs/feuille-de-route.md) : profils OGC et CachyOS, remplacement de `cachyos-settings`, matériel géré par OGC. Le choix des noyaux eux-mêmes : [`recherche-noyaux-signes.md`](recherche-noyaux-signes.md) et [ADR 0009](../docs/adr/0009-noyaux-reconnus-ogc-oui-cachyos-eac-non.md).
 
-**Rien de ce qui est décidé ici n'est encore dans le code.** Au 28/12/2026, dans `modifications.toml` :
+**Les profils ne sont pas encore dans le code.** Au 28/12/2026, dans `modifications.toml` :
 
 - `cachyos-settings` installe toujours le paquet, dont les réglages s'appliquent avec tous les noyaux, et rien ne le défait (essayé par le cas `cachyos_settings` de `leftovers.sh`) ;
-- les trois noyaux CachyOS lancent toujours `setsebool -P domain_kernel_load_modules on`, inutile ;
-- `ntsync-autoload` n'y est pas, ni aucun profil ou noyau OGC.
+- aucun profil ni noyau OGC n'y est ;
+- le point 4 ci-dessous est fait : `setsebool` retiré, modification `ntsync` ajoutée ([détails](#ntsync-pour-tous-les-noyaux)).
 
 **Aucun noyau OGC ou CachyOS n'a été démarré pour cette recherche, aucun gain en jeu mesuré.** Recherche du 27/12/2026, versions relues le 28/12. **Constaté** : lu dans les dépôts ou les paquets, ou essayé en conteneur Fedora 44 (systemd 259.10) et 45 (systemd 262.2). **Documenté** : écrit par une source, citée. **Supposé** : déduit, à essayer.
 
@@ -238,7 +238,16 @@ dracut -f --regenerate-all
 
 - Fichiers et unités redeviennent identiques. Restent `lua`, `lua-luv` et `libuv`, inoffensifs : les laisser, un autre programme peut s'en servir. `removes` doit déclarer `cachyos-settings`.
 - **L'initramfs garde sinon** les trois fichiers modprobe, le sysctl, `ntsync` et les délais de systemd. `dracut` est donc nécessaire, puis un redémarrage.
-- `ntsync` n'est plus chargé d'avance. Il est utile à Wine avec tous les noyaux : installer `ntsync-autoload` (Fedora) à part. Aucun paquet ne le demande.
+- `ntsync` n'est plus chargé d'avance. Il est utile à Wine avec tous les noyaux : la modification `ntsync` installe `ntsync-autoload` (Fedora) à part.
+
+### `ntsync` pour tous les noyaux
+
+Lu le 28/12/2026, sans rien installer :
+
+- `ntsync-autoload` (11.21-1 sur 44, 11.23-1 sur 45) n'a qu'un fichier, `/usr/lib/modules-load.d/ntsync.conf`, et aucun script : il n'agit qu'au démarrage. La modification lance donc aussi `modprobe ntsync`, sans demander de redémarrage.
+- Le module est dans les noyaux Fedora de 44 et 45, et dans les noyaux CachyOS courant, LTO et LTS des COPR (`dnf repoquery -l`).
+- Un noyau sans lui n'est pas un échec : la modification l'écrit dans le journal, et `systemd-modules-load` 262 dit « Failed to find module » en rendant 0 (essayé avec un nom inventé).
+- Le `steam` de RPM Fusion recommande ce paquet. La [proposition de Fedora 44](https://fedoraproject.org/wiki/Changes/NTSYNC-Contained) annonce un gain, sans mesure : l'interface n'en promet pas.
 
 ### Défaire les autres outils de CachyOS
 

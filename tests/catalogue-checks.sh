@@ -534,3 +534,23 @@ for id in nvidia-signed nvidia-signed-580xx; do
     done
 done
 rm "$root/bin/rpm"
+
+# Only DNF is there: Fedora already lets the system load the drivers of these kernels.
+rm "$root/bin"/*
+fake dnf 'exit 0'
+run() { PATH="$root/bin" /usr/bin/bash -e -c "$(field "$1" commands)" > "$root/log" 2>&1; }
+for id in kernel-cachyos-lto kernel-cachyos-gcc kernel-cachyos-lts; do
+    if run $id; then echo "ok   $id only needs DNF"; else echo "FAIL $id: $(< "$root/log")"; exit 1; fi
+done
+
+# ntsync is loaded at once. A kernel without it is no failure: another one may have it.
+# shellcheck disable=SC2016
+fake modprobe 'echo "$*" > "'"$root"'/loaded"'
+if ! run ntsync || [[ $(< "$root/loaded") != ntsync ]]; then echo "FAIL ntsync is not loaded at once"; exit 1; fi
+echo "ok   ntsync is loaded at once"
+fake modprobe 'echo "modprobe: FATAL: Module ntsync not found" >&2; exit 1'
+if ! run ntsync || ! grep -q "next start" "$root/log"; then echo "FAIL a kernel without ntsync: $(< "$root/log")"; exit 1; fi
+echo "ok   a kernel without ntsync"
+fake dnf 'exit 1'
+if run ntsync; then echo "FAIL ntsync succeeds without its package"; exit 1; fi
+echo "ok   ntsync without its package"

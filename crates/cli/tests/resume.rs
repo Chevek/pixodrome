@@ -224,7 +224,7 @@ fn resumes_from_the_reminder_to_the_end() {
          - Still to do: tool.\n\
          - Also in this plan now: kernel.\n\n"
     );
-    assert!(plan.contains("Apply 2 changes to this machine? [y/N]"));
+    assert!(plan.contains("Apply 2 changes to this computer? [y/N]"));
     assert_eq!(computer.executed().len(), before);
     // The user declined: nothing is lost.
     assert_eq!(reminder(&computer), REMINDER);

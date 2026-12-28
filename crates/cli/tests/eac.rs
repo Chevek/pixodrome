@@ -1011,7 +1011,7 @@ fn refuses_an_unsupported_machine_like_the_plan() {
     assert_eq!((exit, output.as_str()), (Exit::UnsupportedMachine, ""));
     assert_eq!(
         errors,
-        "No EAC check for this machine: Fedora \"43\" is not supported: Pixodrome needs Fedora 44 \
+        "No EAC check for this computer: Fedora \"43\" is not supported: Pixodrome needs Fedora 44 \
          or 45.\n"
     );
 

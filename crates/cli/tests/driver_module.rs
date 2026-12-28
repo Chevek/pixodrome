@@ -123,7 +123,7 @@ fn only_the_repair_is_applied_and_before_the_system_updates() {
     assert_eq!(exit, Exit::Success, "{output}");
     assert_eq!(computer.executed(), ["install performance"]);
     assert!(!output.contains("Looking for system updates"), "{output}");
-    assert!(output.contains("Apply 1 change to this machine?"));
+    assert!(output.contains("Apply 1 change to this computer?"));
     assert!(output.contains("\nThe rest comes later: "), "{output}");
 
     // The rest is possible then.

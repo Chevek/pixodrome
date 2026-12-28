@@ -656,7 +656,7 @@ program already asked for something on that screen, its request is cancelled: as
 Confirm both requests in this order: "Enroll MOK" first, then "Delete MOK" \
 ("Reboot" is selected in between: do not press Enter on it), and only then "Reboot". An unconfirmed request is \
 lost. If only the deletion is confirmed, the NVIDIA driver cannot load with Secure Boot. Other modules built on \
-this machine stop loading with Secure Boot."""
+this computer stop loading with Secure Boot."""
 windows = "Driver signature enforcement"
 summary = "Checks that the signed NVIDIA driver is installed, then asks Secure Boot to trust its key and to forget the key made on this computer at the next start, in place of any earlier request."
 takes_effect = "restart"
@@ -676,7 +676,7 @@ read -r code || true # given by Pixodrome, which shows it to you: the MOK screen
 status=0; /usr/libexec/pixodrome/pixodrome-nvidia-signed check || status=$?
 [[ $status =~ ^(0|10|11|12)$ ]] || { echo "The driver signed by Universal Blue is not installed: the key of akmods stays." >&2; exit 1; }
 key=/etc/pki/akmods/certs/public_key.der
-test -f "$key" || { echo "The key of akmods was not found on this machine ($key): no key is removed." >&2; exit 1; }
+test -f "$key" || { echo "The key of akmods was not found on this computer ($key): no key is removed." >&2; exit 1; }
 mokutil --test-key "$key" | grep -q 'is already enrolled' || { echo "The key of akmods is not enrolled: the unknown key is another one, and no key is removed." >&2; exit 1; }
 printf '%s\n' "$code" | /usr/libexec/pixodrome/pixodrome-mok --enroll /usr/share/pixodrome/keys/ublue-secure-boot.der --delete "$key"
 '''
@@ -829,7 +829,7 @@ requires_if_secure_boot = ["secure-boot-key"]
 title = "CachyOS Kernel (BORE, ThinLTO)"
 windows = "No equivalent: Windows only has the kernel of Microsoft"
 notice = "May improve responsiveness when the processor is very busy. No gain in frames per second is demonstrated. This source also replaces akmods, the tool of Fedora that builds drivers on this computer, with its own version, which this kernel needs."
-summary = "Adds the software source of the CachyOS kernel, installs this other core of the system next to the one of Fedora, and lets the system load the drivers it needs."
+summary = "Adds the software source of the CachyOS kernel, and installs this other core of the system next to the one of Fedora."
 takes_effect = "restart"
 needed_to_start = true
 source = "https://github.com/CachyOS/copr-linux-cachyos"
@@ -842,7 +842,6 @@ rpm -q kernel-cachyos-lto
 commands = '''
 dnf copr enable -y bieszczaders/kernel-cachyos-lto
 dnf install -y kernel-cachyos-lto kernel-cachyos-lto-devel-matched
-setsebool -P domain_kernel_load_modules on
 '''
 
 [[modification]]
@@ -857,7 +856,7 @@ conflicts = ["nvidia-signed", "nvidia-signed-580xx"]
 title = "CachyOS Kernel (BORE)"
 windows = "No equivalent: Windows only has the kernel of Microsoft"
 notice = "May improve responsiveness when the processor is very busy. No gain in frames per second is demonstrated."
-summary = "Adds the software source of the CachyOS kernel, installs this other core of the system next to the one of Fedora, and lets the system load the drivers it needs."
+summary = "Adds the software source of the CachyOS kernel, and installs this other core of the system next to the one of Fedora."
 takes_effect = "restart"
 needed_to_start = true
 source = "https://github.com/CachyOS/copr-linux-cachyos"
@@ -867,7 +866,6 @@ rpm -q kernel-cachyos
 commands = '''
 dnf copr enable -y bieszczaders/kernel-cachyos
 dnf install -y kernel-cachyos kernel-cachyos-devel-matched
-setsebool -P domain_kernel_load_modules on
 '''
 
 [[modification]]
@@ -884,7 +882,7 @@ conflicts = ["nvidia-signed", "nvidia-signed-580xx"]
 title = "CachyOS LTS Kernel (BORE)"
 windows = "No equivalent: Windows only has the kernel of Microsoft"
 notice = "May improve responsiveness when the processor is very busy. No gain in frames per second is demonstrated."
-summary = "Adds the software source of the CachyOS kernel, installs its long-term version, for older processors and older NVIDIA cards, next to the kernel of Fedora, and lets the system load the drivers it needs."
+summary = "Adds the software source of the CachyOS kernel, and installs its long-term version, for older processors and older NVIDIA cards, next to the kernel of Fedora."
 takes_effect = "restart"
 needed_to_start = true
 source = "https://github.com/CachyOS/copr-linux-cachyos"
@@ -894,7 +892,6 @@ rpm -q kernel-cachyos-lts
 commands = '''
 dnf copr enable -y bieszczaders/kernel-cachyos
 dnf install -y kernel-cachyos-lts kernel-cachyos-lts-devel-matched
-setsebool -P domain_kernel_load_modules on
 '''
 
 # Ne signe que les noyaux CachyOS : ajouter une signature au noyau Fedora
@@ -1162,6 +1159,25 @@ flatpak info --system com.vysp3r.ProtonPlus
 '''
 commands = '''
 flatpak install --system --noninteractive flathub com.vysp3r.ProtonPlus
+'''
+
+# Le paquet n'est lu qu'au démarrage, d'où modprobe. Un noyau sans ce module n'est pas un
+# échec : systemd l'ignore aussi, et le noyau suivant peut l'avoir. check ne demande donc
+# pas s'il est chargé. Aucun gain n'est promis : aucun n'est mesuré ici.
+[[modification]]
+id = "ntsync"
+mode = "auto"
+category = "gaming"
+title = "Windows Synchronization for Games (ntsync)"
+windows = "Built into Windows: the synchronization objects of its kernel"
+summary = "Turns on, now and at every startup, a part of the system that lets the tools that run Windows games coordinate the tasks of a game as Windows does."
+source = "https://docs.kernel.org/userspace-api/ntsync.html"
+check = '''
+rpm -q ntsync-autoload
+'''
+commands = '''
+dnf install -y ntsync-autoload
+modprobe ntsync || echo "The kernel in use cannot load ntsync. It will be loaded at the next start, if the kernel started then has it."
 '''
 
 [[modification]]
@@ -1807,7 +1823,7 @@ id = "rpmfusion-free-packages"
 keeps_whole = "RPM Fusion free"
 filtered_by = "multimedia-codecs"
 title = "Other Packages from RPM Fusion Free"
-explanation = "Packages of the RPM Fusion free repository, besides FFmpeg and what it needs. On a new machine, Pixodrome limits this repository to FFmpeg."
+explanation = "Packages of the RPM Fusion free repository, besides FFmpeg and what it needs. On a new computer, Pixodrome limits this repository to FFmpeg."
 check = '''
 filter=rpmfusion-free-release,ffmpeg,ffmpeg-libs,libavdevice,x264-libs,x265-libs,vvenc-libs
 packages="$(rpm -qa --qf '%{vendor}|%{name}|%{RSAHEADER:pgpsig}\n')"

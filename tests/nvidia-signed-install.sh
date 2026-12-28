@@ -334,7 +334,7 @@ accepts() {
     done
 }
 echo another > "$root/enrolled/another"
-refuses "no key of akmods" "was not found on this machine"
+refuses "no key of akmods" "was not found on this computer"
 echo akmods > "$akmods"
 refuses "another unknown key" "the unknown key is another one"
 # Once the driver is there, only its own key matters.

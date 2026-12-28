@@ -45,7 +45,7 @@ Tout ce qui reste à y voir :
 - Remplacement du pilote de RPM Fusion, et changement de série après un changement de carte.
 - Ordinateur portable à deux cartes ; deux cartes NVIDIA de séries différentes.
 - L'entrée EAC avec le pilote signé, puis un jeu.
-- **Série 580** : en conteneur seulement. `machine.sh card` ne montre pas de carte de cette série, donc aucune machine virtuelle ne l'a essayée. Avec elle, le passage du noyau CachyOS courant au noyau LTS, suivi d'un vrai redémarrage.
+- **Série 580** : en conteneur seulement. `machine.sh card MACHINE nvidia-580` montre une carte de cette série depuis le 28/12/2026, mais aucune machine virtuelle ne l'a encore essayée. À y essayer : le passage du noyau CachyOS courant au noyau LTS, suivi d'un vrai redémarrage.
 
 ## Vrai matériel Intel
 
@@ -57,6 +57,7 @@ Tout ce qui reste à y voir :
 - L'application complète, sur le PC du mainteneur, avec son accord ce jour-là : dernier critère ouvert du [ticket nº 39](https://github.com/Chevek/pixodrome/issues/39).
 - Un jeu protégé après une mise à jour du noyau (essai E de `recherche-eac-v2.md`), et avec la clé personnelle dans « db ». En machine virtuelle, les 15 conditions sont remplies avec cette clé ; ce qu'en pense EAC n'est pas connu.
 - Accélération vidéo, Steam.
+- `ntsync` : module chargé dès l'application, puis au démarrage suivant, avec les noyaux Fedora et CachyOS.
 
 ## Vrai firmware et vrai clavier
 

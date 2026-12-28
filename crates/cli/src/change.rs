@@ -140,7 +140,7 @@ pub fn prepare(
     };
     let unchanged = flatpaks.nothing_was("changed");
     let count = counted(before.plan.ids_to_run().len());
-    let question = format!("Apply {count} to this machine first? [y/N]");
+    let question = format!("Apply {count} to this computer first? [y/N]");
     write!(output, "\n{} ", styles.paint(Style::Question, &question))?;
     output.flush()?;
     if !is_yes(&read_answer(session.input)?) {

@@ -46,7 +46,7 @@ Usage: pixodrome-cli plan [--add ID]... [--refuse ID]... [--commands] [--json] [
        pixodrome-cli eac [--json]
        pixodrome-cli script NAME [--directory DIR]
 
-plan shows what Pixodrome would do on this machine, and why. Changes nothing.
+plan shows what Pixodrome would do on this computer, and why. Changes nothing.
 apply shows it with the exact commands, asks for confirmation, then for the
 password of an administrator, and does it. Then proposes to restart if needed.
 If system updates are waiting, they must come first: it proposes to prepare them
@@ -257,7 +257,7 @@ fn run_unwrapped(
                 Err(refusal) => {
                     let styles = Styles::new(errors_in_terminal, machine);
                     let why = text::refusal(&refusal);
-                    let failure = format!("No EAC check for this machine: {why}.");
+                    let failure = format!("No EAC check for this computer: {why}.");
                     writeln!(errors, "{}", styles.paint_label(Style::Failed, &failure))?;
                     return Ok(Exit::UnsupportedMachine);
                 }

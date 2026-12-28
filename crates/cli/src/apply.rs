@@ -95,7 +95,7 @@ pub fn confirm_and_apply(
     let unchanged = flatpaks.nothing_was("changed");
     if !confirmed {
         let count = counted(ids.len());
-        let question = format!("Apply {count} to this machine? [y/N]");
+        let question = format!("Apply {count} to this computer? [y/N]");
         write!(output, "\n{} ", styles.paint(Style::Question, &question))?;
         output.flush()?;
         if !is_yes(&read_answer(session.input)?) {
@@ -996,7 +996,7 @@ pub fn refusal(reason: &RefusalReason) -> String {
             "the installed catalogue cannot be read or is invalid".into()
         }
         RefusalReason::AlreadyRunning => {
-            "Pixodrome is already applying modifications or preparing updates on this machine, \
+            "Pixodrome is already applying modifications or preparing updates on this computer, \
              perhaps in another terminal. Wait for its end, then run this command again"
                 .into()
         }
@@ -1019,7 +1019,7 @@ pub fn refusal(reason: &RefusalReason) -> String {
             format!("its log cannot be written in {LOGS}, is the disk full?")
         }
         RefusalReason::UnsupportedMachine => {
-            "this machine is not a supported Fedora, or cannot be identified".into()
+            "this computer is not a supported Fedora, or cannot be identified".into()
         }
         RefusalReason::UnsupportedDesktop => {
             "it found no GNOME or KDE Plasma session opened for you by the login screen".into()
@@ -1040,7 +1040,7 @@ fn objection(objection: &Objection) -> String {
         }
         Objection::NotDetected { id, detections } => {
             let names = detection_names(detections);
-            format!("{id} needs what this machine does not have: {names}")
+            format!("{id} needs what this computer does not have: {names}")
         }
         Objection::NoneDetected { id, detections } => {
             let names = detection_names(detections);
@@ -1048,11 +1048,11 @@ fn objection(objection: &Objection) -> String {
         }
         Objection::RuledOut { id, detections } => {
             let names = detection_names(detections);
-            format!("{id} is not suited to a machine with: {names}")
+            format!("{id} is not suited to a computer with: {names}")
         }
         Objection::Undetermined { id, detections } => {
             let names = detection_names(detections);
-            format!("{id} may not suit this machine, Pixodrome could not determine: {names}")
+            format!("{id} may not suit this computer, Pixodrome could not determine: {names}")
         }
         Objection::AwaitingSetupMode { id } => {
             format!("{id} needs the firmware to be in Setup Mode")
@@ -1067,7 +1067,7 @@ fn objection(objection: &Objection) -> String {
         Objection::WrongOrder { id, after } => {
             format!("{id} must come after {}", after.join(" or "))
         }
-        Objection::LeftoverAbsent { id } => format!("{id} is no longer on this machine"),
+        Objection::LeftoverAbsent { id } => format!("{id} is no longer on this computer"),
         Objection::DriverModuleMissing { ids } => format!(
             "the Linux kernel in use does not have the module of the NVIDIA driver. Until it \
              works, only its repair is possible, without {}",
@@ -1075,7 +1075,7 @@ fn objection(objection: &Objection) -> String {
         ),
         Objection::LeftoverUndetermined { id, reason } => {
             let reason = undetermined_reason(reason);
-            format!("whether {id} is on this machine is undetermined, {reason}")
+            format!("whether {id} is on this computer is undetermined, {reason}")
         }
     }
 }

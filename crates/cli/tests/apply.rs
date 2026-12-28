@@ -149,7 +149,7 @@ fn apply_in(
     (exit, output, errors)
 }
 
-const QUESTION: &str = "\nApply 3 changes to this machine? [y/N] ";
+const QUESTION: &str = "\nApply 3 changes to this computer? [y/N] ";
 
 #[test]
 fn applies_a_plan_from_the_question_to_the_report() {
@@ -1999,7 +1999,7 @@ fn tells_the_progress_and_the_results_apart_at_a_glance() {
         &output,
         &[
             "\u{1b}[33mWarning\u{1b}[0m: these repositories do not answer",
-            "\n\u{1b}[1mApply 4 changes to this machine? [y/N]\u{1b}[0m ",
+            "\n\u{1b}[1mApply 4 changes to this computer? [y/N]\u{1b}[0m ",
             "\u{1b}[33mWarning\u{1b}[0m: the system did not let",
             "\n\u{1b}[1m[1/4] Graphics Driver\u{1b}[0m (3 left after it)\n",
             "   Result: \u{1b}[31mfailed\u{1b}[0m: one of its commands",

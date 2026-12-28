@@ -34,7 +34,7 @@ Un processeur sous x86-64-v2 garde le noyau Fedora. Le niveau vient de `flags` d
 
 **Ne pas exclure l'`akmods` du COPR LTO** (`excludepkgs`), et ne pas remettre celui de Fedora : lui seul compile avec Clang les modules de ce noyau. Celui de Fedora échoue pour tous, et rend quand même 0. Le COPR `kernel-cachyos` ne fournit que des noyaux (`dnf repoquery` du 28/12/2026, Fedora 44 et 45).
 
-`setsebool -P domain_kernel_load_modules on`, dans les trois modifications, est inutile : c'est le réglage d'origine. La feuille de route prévoit de le retirer.
+Aucun réglage SELinux n'est nécessaire pour charger leurs modules : `domain_kernel_load_modules` est actif d'origine (lu le 28/12/2026 dans `selinux-policy-targeted` 44.12 et 45.35, sans l'installer). Les modifications le réglaient avant cette date, pour rien.
 
 ### Série 580 : seulement le noyau LTS
 
