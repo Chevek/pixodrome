@@ -42,8 +42,8 @@ Ailleurs :
 
 - `dnf groupupdate` et `dnf config-manager --enable` n'existent plus.
 - `dnf config-manager setopt` échoue (code 1) si un seul des dépôts nommés est absent. Il écrit les options d'un dépôt dans `/etc/dnf/repos.override.d/99-config_manager.repo`, lisible sans root ; `unsetopt` n'y retire que l'option nommée, et réussit même si elle n'y est pas. Les options générales, comme `max_parallel_downloads` et `countme`, vont dans `/etc/dnf/dnf.conf` (essayé en machine virtuelle, 27/12/2026).
-- `dnf repoquery` n'a pas l'option `--showduplicates` : il montre déjà toutes les versions. `dnf list --showduplicates` existe.
-- Sur Fedora 45, les fichiers `.repo` de Fedora sont dans `/usr/share/dnf5/repos.d`, plus dans `/etc/yum.repos.d`.
+- `dnf repoquery` n'a pas l'option `--showduplicates` : il montre déjà toutes les versions. `dnf list --showduplicates` existe (dnf5, Fedora 45, 28/12/2026).
+- Sur Fedora 45, les fichiers `.repo` de Fedora sont dans `/usr/share/dnf5/repos.d`, plus dans `/etc/yum.repos.d` (28/12/2026).
 - `dnf versionlock delete` n'accepte que des noms exacts : voir [`nvidia.md`](nvidia.md#comment-le-pilote-signé-est-il-installé-et-mis-à-jour-).
 
 ### Retirer un paquet sans en emporter d'autre

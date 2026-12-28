@@ -18,6 +18,8 @@ repository="$work/repository"
 git init -q -b main "$repository"
 git -C "$repository" -c user.name=test -c user.email=test@example.org commit -q --allow-empty -m first
 commit="$(git -C "$repository" rev-parse HEAD)"
+git clone -q --bare "$repository" "$work/origin"
+git -C "$repository" remote add origin "$work/origin"
 echo "Secret Board 9000" > "$repository/.git/private-words"
 mkdir "$work/bin"
 printf '#!/usr/bin/bash\n[[ $* == "pr view"* ]] && echo %s\n' "$commit" > "$work/bin/gh"
@@ -61,6 +63,9 @@ accepted "pkill -F /run/a.pid"
 accepted "pgrep -af 'leftovers.sh akmods_cachyos'"
 accepted "pgrep -af trial.sh; kill 1234"
 accepted 'sleep 9 & kill $!; pgrep -f trial.sh'
+refused 'pgrep -f trial.sh | while read -r p; do kill "$p"; done'
+accepted 'pgrep -af leftovers; kill "$machine"'
+accepted 'kill -0 $PID; pgrep -af trial.sh'
 accepted "kill 1234; tail -f log"
 accepted "grep -rn 'pkill -f' tests"
 accepted "podman exec \"\$container\" bash -c 'pkill -f trial.sh'"
@@ -90,6 +95,12 @@ accepted "cat system/pixodrome-gnome-extension; chmod +x tests/gnome-extension.s
 accepted "bash -n system/pixodrome-gnome-extension"
 accepted '$M ssh root@$O "sudo systemctl poweroff"'
 accepted "command -v sudo # pkexec, sudo"
+refused $'x=$(\n# don\'t\nls)\nsudo ls'
+refused $'(( a = 1 << 2 ))\nsudo ls'
+refused "cargo run --package=pixodrome-cli -- apply"
+refused "eval 'sudo ls'"
+accepted "pixodrome-cli script apply --directory system"
+accepted "sudo --version"
 
 # Where the work goes.
 refused "git push codeberg main"
@@ -98,6 +109,12 @@ refused "git push origin HEAD:main"
 refused "git push origin main"
 refused "git push -q 2>&1"
 refused "git push -u origin HEAD"
+refused "git checkout main && git push"
+refused "git switch main && git merge --no-ff topic && git push"
+refused "git checkout -- value && git push"
+refused "git push origin @"
+refused "git push -o ci.skip origin main"
+refused "git push https://github.com/Chevek/pixodrome main"
 accepted "git push -qu origin topic"
 accepted "git switch -c topic && git push -u origin HEAD"
 accepted "git push origin --delete topic"
@@ -127,6 +144,9 @@ submitted "gh issue create --repo CachyOS/copr-linux-cachyos --title x --body y"
 submitted "gh issue comment https://github.com/CachyOS/copr-linux-cachyos/issues/136 --body y"
 submitted "gh api repos/terrapkg/packages/issues -f title=x"
 submitted "gh api -X POST repos/terrapkg/packages/issues --input file"
+submitted "gh pr -R x/y comment 1 --body z"
+submitted "gh issue --repo x/y create --title z"
+accepted "gh pr create --title x --body 'https://github.com/other/repo/issues/3 explains it'"
 accepted "gh issue view 136 -R CachyOS/copr-linux-cachyos"
 accepted "gh api repos/ratatui/ratatui/issues/2651"
 accepted "gh api -X GET search/issues -f q=x"
@@ -137,6 +157,11 @@ refused "gh issue create --title x --body 'A secret  board 9000 with it'"
 echo "On a Secret Board 9000" > "$work/body.md"
 refused "gh pr edit 3 --body-file $work/body.md"
 refused "gh pr edit 3 -F$work/body.md"
+refused "cd $work && gh issue create --title x --body-file body.md"
+refused "gh issue create --title x --body \"\$(cat $work/body.md)\""
+refused "cat $work/body.md | gh issue create --title x --body-file -"
+refused "gh api repos/{owner}/{repo}/issues -F body=@$work/body.md"
+refused "gh api repos/{owner}/{repo}/issues --input $work/body.md"
 refused $'git commit -F - <<E\nTried on a Secret Board 9000\nE'
 refused $'gh pr create --title x --body "$(cat <<\'E\'\nIt\'s on a Secret Board 9000 :)\nE\n)"'
 accepted $'gh pr create --title x --body "$(cat <<\'E\'\nIt\'s here :) sudo x\nE\n)"; ls'
@@ -150,6 +175,19 @@ git -C "$repository" rev-parse "$commit^{tree}" > "$repository/.git/checked-tree
 accepted "gh pr merge 3 --merge --delete-branch"
 accepted "gh pr merge 3 --merge --match-head-commit $commit"
 accepted 'gh pr merge 3 --merge --match-head-commit "$(git rev-parse topic)"'
+accepted "gh pr merge -R Chevek/pixodrome 3 --merge"
+accepted "gh pr merge --merge --subject 'Merge it' 3"
+# main has moved: the result of the merge was never checked.
+other="$work/other"
+git clone -q "$work/origin" "$other"
+echo new > "$other/new"
+git -C "$other" add new
+git -C "$other" -c user.name=test -c user.email=test@example.org commit -qm second
+git -C "$other" push -q origin main
+refused "gh pr merge 3 --merge"
+refused "gh pr -R Chevek/pixodrome merge 3 --merge"
+refused "gh api -X PUT repos/Chevek/pixodrome/pulls/3/merge"
+accepted "gh pr merge --help"
 
 # A command that it cannot read is for bash to refuse.
 accepted "echo 'not closed"

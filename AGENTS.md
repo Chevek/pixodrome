@@ -4,10 +4,10 @@ Application qui prépare Fedora pour le jeu, le multimédia et la création de c
 
 ## Sources de vérité
 
-- Oracle avant de conclure : `tools/check.sh` (format, clippy, tests Rust, `tests/*.sh`, `shellcheck`, liens et carte de la documentation), environ 35 s sur ce PC. Avant une fusion, il a réussi sur ce contenu exact, et l'essai de `tests/containers/` qui concerne le changement a réussi ici aussi. GitHub n'est qu'un filet : ne pas attendre ses contrôles. Une session commence par ses échecs récents, s'il y en a.
+- Oracle avant de conclure : `tools/check.sh` (format, clippy, tests Rust, `tests/*.sh`, `shellcheck`, liens et carte de la documentation), environ 35 s sur ce PC. Avant une fusion, il a réussi sur ce contenu exact, et l'essai de `tests/containers/` qui concerne le changement a réussi ici aussi. GitHub n'est qu'un filet : ne pas attendre ses contrôles. Une session de Claude Code commence par ses derniers échecs, s'il y en a ; sinon : `gh run list --branch main --limit 5`.
 - `modifications.toml` est la seule source des commandes système ; les scripts trop longs pour lui sont dans `system/`.
 - Voir le plan de cette machine, sans root et sans rien modifier : `cargo run --locked -q -p pixodrome-cli -- plan --catalogue modifications.toml` (`--json`, `--commands`, `--add ID`, `--refuse ID`). Sans `--catalogue`, la commande lit le catalogue installé, absent en développement. `script NOM --directory system` montre en entier un script appelé par ces commandes.
-- Pour une bibliothèque Rust, lis sa source dans `~/.cargo/registry/src`, à la version de `Cargo.lock`.
+- Commandes cargo avec `--locked`. Pour une bibliothèque Rust, lis sa source dans `~/.cargo/registry/src`, à la version de `Cargo.lock`.
 - Une commande n'est notée « vérifiée » dans la documentation qu'après exécution réelle, avec sa date et sa version de Fedora.
 
 ## Sécurité de cet ordinateur
@@ -68,6 +68,7 @@ Un changement corrige dans la même PR le document de son sujet, et `docs/archit
 ## Dépôt
 
 - `origin` est GitHub (`Chevek/pixodrome`), où se fait le travail. `codeberg` est l'ancien dépôt, qui n'accepte pas le code écrit avec une IA.
+- `Chevek/Fedora-GLF` est un autre projet : ne pas y toucher.
 - `main` ne change que par une PR. `gh pr merge N --merge --delete-branch` supprime aussi la branche locale.
 
 ## Interfaces

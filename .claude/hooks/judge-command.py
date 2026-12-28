@@ -61,6 +61,9 @@ def end_of_substitution(text, start):
         if c == "\n" and heredocs:
             i, heredocs = after_heredocs(text, i + 1, heredocs), []
             continue
+        if c == "#" and text[i - 1].isspace():
+            i = (text + "\n").index("\n", i)
+            continue
         if c == "\\":
             i += 1
         elif c == "'":
@@ -146,6 +149,8 @@ def commands(text):
         elif text.startswith("${", i):
             end = text.index("}", i) + 1
             piece = text[i:end]
+        elif text.startswith("((", i) and word is None:  # arithmetic, where << is no heredoc
+            end = text.index("))", i) + 2
         elif text.startswith("<<<", i):
             piece, end = "<<<", i + 3
         elif heredoc := HEREDOC.match(text, i):
@@ -210,6 +215,8 @@ def simple(words):
                 del words[: 2 if words[0] in WRAPPERS[first] else 1]
             if first == "timeout" and words:
                 words.pop(0)
+        elif first == "eval":
+            return each(" ".join(words[1:]))
         elif first in {"bash", "sh"}:
             words.pop(0)
             while words and words[0].startswith("-"):
@@ -238,13 +245,24 @@ def has_flag(words, letter, long):
     return any(w == long or re.fullmatch(rf"-[a-zA-Z]*{letter}[a-zA-Z]*", w) for w in words)
 
 
-def kills(all_commands):
+def comes_from_pgrep(word, text):
+    if "pgrep" in word:
+        return True
+    names = "|".join(re.findall(r"\$\{?(\w+)", word))
+    return bool(names) and bool(
+        re.search(rf"\b({names})=\(?[\"']?(\$\(|`)[^)`]*pgrep", text)
+        or re.search(rf"\bfor ({names}) in [^;\n]*pgrep", text)
+        or re.search(rf"pgrep[^\n]*\|[^\n]*\bread\b[^;\n]*\b({names})\b", text)
+    )
+
+
+def kills(all_commands, text):
     by_line = any(name_of(w[0]) == "pgrep" and has_flag(w[1:], "f", "--full") for w, _ in all_commands)
     for words, by_xargs in all_commands:
         name, rest = name_of(words[0]), words[1:]
         full = name == "pkill" and has_flag(rest, "f", "--full")
-        computed = by_xargs or any("$" in w.replace("$!", "") or "`" in w for w in rest)
-        if full or (name == "kill" and by_line and computed):
+        found = by_line and (by_xargs or any(comes_from_pgrep(w, text) for w in rest))
+        if full or (name == "kill" and found and "-0" not in rest):
             refuse(
                 "A search in command lines also finds the shell that runs it, and the processes of others. "
                 "Keep the number of what you start ($!) and use: kill NUMBER. For a background task, use TaskStop."
@@ -253,17 +271,20 @@ def kills(all_commands):
 
 def computer(words):
     name, rest = name_of(words[0]), words[1:]
-    if name in {"sudo", "pkexec"}:
+    asks_help = bool({"--help", "-h", "--version"} & set(rest))
+    if name in {"sudo", "pkexec", "run0"} and not asks_help:
         refuse(
             "This computer stays as it is: try it in a container (tests/containers) or a machine (tests/vm). "
             "If something must change here, give the maintainer the command to run."
         )
-    if name == "cargo" and "run" in rest and "--" in rest:
+    if name == "cargo" and {"run", "r"} & set(rest[:2]) and "--" in rest:
         before, rest = rest[: rest.index("--")], rest[rest.index("--") + 1 :]
-        programs = [w for w in before if w in {"pixodrome-cli", "pixodrome-helper"}]
+        programs = [p for w in before if (p := w.split("=")[-1]) in {"pixodrome-cli", "pixodrome-helper"}]
         name = programs[-1] if programs else name
-    changes = name in {"pixodrome-helper", "pixodrome-gnome-extension"} or (name == "pixodrome-cli" and "apply" in rest)
-    if changes and not {"--help", "-h", "--version"} & set(rest):
+    changes = name in {"pixodrome-helper", "pixodrome-gnome-extension"} or (
+        name == "pixodrome-cli" and "apply" in rest and "script" not in rest
+    )
+    if changes and not asks_help:
         refuse(
             f"{name} would change this computer or its session: run it in a container (tests/containers) or a "
             "machine (tests/vm). To see a plan: pixodrome-cli plan."
@@ -274,7 +295,7 @@ def slow(words, in_background):
     name, rest = name_of(words[0]), words[1:]
     if name in {"leftovers.sh", "nvidia-update.sh"}:
         cases = [w for i, w in enumerate(rest) if rest[i - 1 : i] not in (["--jobs"], ["--compilers"])]
-        if all(w in {"44", "45", "--jobs", "--compilers", "--remake"} for w in cases):
+        if all(w in {"44", "45", "--remake"} or w.startswith(("--jobs", "--compilers")) for w in cases):
             refuse(
                 f"All the cases of {name} take hours, and GitHub runs them each night. Name those of this "
                 "change: tests/containers/README.md says which, and --list shows them."
@@ -300,18 +321,33 @@ def after_git(words):
     return rest
 
 
-def push(words, cwd, changes_branch):
+def branch_after(words, branch):
+    """The current branch after this command of git. None: the one that git says."""
+    rest = after_git(words)
+    if rest[:1] not in (["switch"], ["checkout"]) or "--" in rest:
+        return branch
+    created = value_of(rest, "-c", "-C", "-b", "-B", "--create")
+    return created or next((w for w in rest[1:] if not w.startswith("-")), "unknown")
+
+
+def without_options(words, valued):
+    """The arguments that are neither an option nor its value."""
+    return [w for i, w in enumerate(words) if not w.startswith("-") and (i == 0 or words[i - 1] not in valued)]
+
+
+def push(words, cwd, branch):
     rest = after_git(words)
     if rest[:1] != ["push"]:
         return
     options = {w for w in rest[1:] if w.startswith("-")}
-    remote, *refs = [w for w in rest[1:] if not w.startswith("-")] or [""]
+    remote, *refs = without_options(rest[1:], {"-o", "--push-option", "--receive-pack", "--exec"}) or [""]
     if "codeberg" in remote:
         refuse("codeberg is the old repository, which does not accept code written with an AI. Push to origin.")
     targets = {ref.rsplit(":", 1)[-1].lstrip("+").removeprefix("refs/heads/") for ref in refs}
-    if (not targets or "HEAD" in targets) and not changes_branch and "--tags" not in options:
-        targets.add(run("git", "branch", "--show-current", cwd=cwd))
-    if remote in {"", "origin"} and ("main" in targets or {"--all", "--mirror"} & options):
+    if (not targets or {"HEAD", "@"} & targets) and "--tags" not in options:
+        targets.add(branch or run("git", "branch", "--show-current", cwd=cwd))
+    ours = remote in {"", "origin"} or OURS in remote.lower()
+    if ours and ("main" in targets or {"--all", "--mirror"} & options):
         refuse("main only changes by a pull request that the maintainer accepts. Push a branch, then: gh pr create.")
 
 
@@ -335,8 +371,16 @@ def value_of(words, *names):
     return None
 
 
+def split_repository(rest):
+    """What follows gh without its option -R, which may be anywhere, and its value."""
+    where = value_of(rest, "-R", "--repo")
+    kept = [w for i, w in enumerate(rest) if not w.startswith(("-R", "--repo")) and rest[i - 1 : i] not in (["-R"], ["--repo"])]
+    return kept, where
+
+
 def written_by_gh(rest):
     """Whether gh writes something, and in which repository if the command says it."""
+    rest, repository = split_repository(rest)
     kind, action = (rest + ["", ""])[:2]
     if kind == "api":
         if "graphql" in rest:
@@ -346,24 +390,35 @@ def written_by_gh(rest):
         path = next((w for w in rest[1:] if re.match(r"/?repos/", w)), "")
         where = "/".join(path.strip("/").split("/")[1:3])
         return method.upper() != "GET", None if where == "{owner}/{repo}" else where
-    links = [link[1] for w in rest if (link := re.match(r"https://github\.com/([^/]+/[^/]+)/", w))]
-    return action in WRITES.get(kind, set()), value_of(rest, "-R", "--repo") or (links + [None])[0]
+    links = [link[1] for w in rest if (link := re.fullmatch(r"https://github\.com/([^/]+/[^/]+)/\w+/\d+\S*", w))]
+    return action in WRITES.get(kind, set()), repository or (links + [None])[0]
 
 
-def publication(words, text, cwd):
+def published_files(words, all_commands):
+    """The files whose content a command publishes."""
+    files = [value_of(words, "-F", "--body-file", "--notes-file", "--file", "--input")]
+    files += [w.partition("=@")[2] for w in words]
+    files += [name for w in words for name in re.findall(r"\$\((?:cat |< ?)[\"']?([^)\"']+)", w)]
+    if "-" in files:  # from another command
+        files += [w for other, _ in all_commands if name_of(other[0]) == "cat" for w in other[1:]]
+    return [file for file in files if file]
+
+
+def publication(words, all_commands, text, cwd, repository):
     if name_of(words[0]) == "gh":
         writes, where = written_by_gh(words[1:])
     else:
         writes, where = name_of(words[0]) == "git" and after_git(words)[:1] in (["commit"], ["tag"]), None
     if not writes:
         return
-    file = value_of(words, "-F", "--body-file", "--notes-file", "--file")
+    files = published_files(words, all_commands)
     # The rest of the script may name the home directory without publishing it.
-    text = text.replace(str(Path.home()), "~") + "\n" + "\n".join(w for w in words if w != file)
-    if file and (path := Path(cwd, file)).is_file():
-        text += "\n" + path.read_text(errors="replace")
+    text = text.replace(str(Path.home()), "~") + "\n" + "\n".join(w for w in words if w not in files)
+    for file in files:
+        if (path := Path(cwd, file).expanduser()).is_file():
+            text += "\n" + path.read_text(errors="replace")
     found = subprocess.run(
-        [PROJECT / "tools/private-details.py", "--text"], input=text, cwd=cwd, capture_output=True, text=True, timeout=20
+        [PROJECT / "tools/private-details.py", "--text"], input=text, cwd=repository, capture_output=True, text=True, timeout=20
     )
     if found.returncode == 1 and found.stdout:
         refuse(
@@ -377,42 +432,51 @@ def publication(words, text, cwd):
 
 
 def merge(words, cwd):
-    rest = words[1:]
-    if rest[:2] != ["pr", "merge"]:
+    rest, _ = split_repository(words[1:])
+    by_api = next((found for w in rest if (found := re.search(r"/pulls/(\d+)/merge$", w))), None)
+    if by_api:
+        number = [by_api[1]]
+    elif rest[:2] == ["pr", "merge"]:
+        valued = {"-t", "--subject", "-b", "--body", "-F", "--body-file", "-A", "--author-email", "--match-head-commit"}
+        number = without_options(rest[2:], valued)[:1]
+    else:
         return
     head = value_of(rest, "--match-head-commit")
     if not head or "$" in head:
-        number = [w for w in rest[2:] if not w.startswith("-")][:1]
         head = run("gh", "pr", "view", *number, "--json", "headRefOid", "--jq", ".headRefOid", cwd=cwd)
-    tree = run("git", "rev-parse", "--verify", "--quiet", f"{head}^{{tree}}", cwd=cwd)
+    # What main will hold after the merge: more than the branch, if main has moved since.
+    run("git", "fetch", "--quiet", "origin", "main", head, cwd=cwd)
+    tree = run("git", "merge-tree", "--write-tree", "origin/main", head, cwd=cwd)
     checked = Path(cwd, run("git", "rev-parse", "--git-common-dir", cwd=cwd), "checked-trees")
     if not tree or not checked.is_file() or tree not in checked.read_text().split():
         refuse(
-            "tools/check.sh has not passed on the content of this pull request. Get its branch, run tools/check.sh "
-            "without changing anything after it, then merge."
+            "tools/check.sh has not passed on what this merge would give. On the branch of the pull request: merge "
+            "origin/main if it has moved, commit everything, run tools/check.sh, push, then merge."
         )
 
 
 def judge(call):
-    text = call["tool_input"].get("command", "")
-    cwd = call.get("cwd") or "."
+    text = call["tool_input"].get("command") or ""
+    cwd = repository = call.get("cwd") or "."
     try:
         all_commands = each(text)
     except (ValueError, IndexError):
         return  # bash will say what is wrong
-    kills(all_commands)
-    changes_branch = any(
-        name_of(w[0]) == "git" and after_git(w)[:1] in (["switch"], ["checkout"]) for w, _ in all_commands
-    )
+    kills(all_commands, text)
+    branch = None
     for words, _ in all_commands:
+        if words[0] == "cd" and len(words) > 1:
+            cwd = str(Path(cwd, words[1]).expanduser()) if Path(cwd, words[1]).expanduser().is_dir() else cwd
         computer(words)
         slow(words, bool(call["tool_input"].get("run_in_background")))
         if name_of(words[0]) == "git":
-            push(words, cwd, changes_branch)
+            push(words, cwd, branch)
+            branch = branch_after(words, branch)
+        if name_of(words[0]) == "gh" and "--help" in words:
+            continue
         if name_of(words[0]) == "gh":
             merge(words, cwd)
-    for words, _ in all_commands:
-        publication(words, text, cwd)
+        publication(words, all_commands, text, cwd, repository)
 
 
 try:

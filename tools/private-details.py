@@ -41,14 +41,16 @@ def details():
     dmi = Path("/sys/class/dmi/id")
     processor = re.search(r"^model name\s*:\s*(.+)$", read("/proc/cpuinfo"), re.MULTILINE)
     # As people write it: without the marks, nor the count of cores and what follows.
-    ending = r"\((R|TM)\)|\b[\w]+-Core\b.*|\bCPU\b.*|\bProcessor\b.*|\bw/.*"
+    ending = r"\((R|TM)\)|\b\w+-Core\b.*|\bCPU\b.*|\bProcessor\b.*|\bw/.*"
+    name, home = os.uname().nodename.split(".")[0], str(Path.home())
     email = git("config", "user.email").strip()
     found = [
         ("the model of this computer", read(dmi / "product_name")),
         ("its board", read(dmi / "board_name")),
-        ("its processor", re.sub(ending, "", processor[1]) if processor else ""),
-        ("its name", os.uname().nodename.split(".")[0]),
-        ("the home directory", str(Path.home())),
+        ("its processor", re.sub(rf"^(AMD|Intel)\b|{ending}", "", processor[1]) if processor else ""),
+        # A plain word, such as "desktop", would be found everywhere.
+        ("its name", name if re.search(r"[\d-]", name) else ""),
+        ("the home directory", home if home.startswith("/home/") else ""),
         ("an email", "" if "noreply" in email else email),
     ]
     private = Path(git("rev-parse", "--git-common-dir").strip() or ".git", "private-words")
