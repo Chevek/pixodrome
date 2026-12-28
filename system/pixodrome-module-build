@@ -366,7 +366,7 @@ is_signed() { rpmkeys --checksig "$1" | grep -q ' signatures OK$'; }
 
 from=()
 get_source() {
-    local package key
+    local package key need needs=()
     if [[ -z $new_driver ]]; then install -m 600 "$1" "$work/driver.src.rpm"; return; fi
     rm -rf "${work:?}/akmod"
     mkdir -m 700 "$work/akmod"
@@ -378,6 +378,12 @@ get_source() {
         [[ ! -e $key ]] || rpmkeys --import "$key"
         is_signed "$package" || die "the signature of $new_driver is not valid"
     fi
+    # What compiles it: it is not installed yet, and may need more than the one that is.
+    while read -r need _; do
+        case "$need" in /* | rpmlib\(* | nvidia-*kmod-common) continue ;; esac
+        rpm -q --whatprovides "$need" > /dev/null || needs+=("$need")
+    done < <(rpm -qpR "$package")
+    ((${#needs[@]} == 0)) || dnf install -y "${repositories[@]}" "${needs[@]}"
     # cpio may end before rpm2cpio.
     (set +o pipefail; cd "$work/akmod"; rpm2cpio "$package" | cpio -idm --quiet './usr/src/akmods/*.src.rpm')
     mv "$work"/akmod/usr/src/akmods/*.src.rpm "$work/driver.src.rpm"

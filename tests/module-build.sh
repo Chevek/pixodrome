@@ -24,7 +24,8 @@ case "$1" in
     -qa) cat "$PIXODROME_ROOT/version" ;;
     -qf) echo kernel-core ;;
     -E) echo 45 ;;
-    -q) for name in "${@:2}"; do [[ $name != rpm ]] || continue; grep -qxF -- "$name" "$installed" || exit 1; done ;;
+    -qpR) cat "$PIXODROME_ROOT/requires" 2> /dev/null || true ;;
+    -q) for name in "${@:2}"; do [[ $name != --whatprovides ]] || continue; [[ $name != rpm ]] || continue; grep -qxF -- "$name" "$installed" || exit 1; done ;;
 esac'
 # The plan of the update, the headers that come and leave, and the package of the driver.
 fake dnf 'excluded=
@@ -307,6 +308,12 @@ is "$(calls)" "install --setopt=installonly_limit=0 akmods download --destdir --
 runs build $used || fail "is not built"; is "$(calls)" "built $used from new"
 is "$("$script" built $used)" "$work/kmod-nvidia-$used-9-1.x86_64.rpm"
 runs copied; is "$(ls -A "$work")" ""; ok
+what="with what the driver needs to be built, but not what comes with it"
+printf '%s\n' /bin/sh akmods "gcc-c++ >= 15" "nvidia-kmod-common >= 3:620.2" "rpmlib(CompressedFileNames) <= 3.0.4-1" > "$PIXODROME_ROOT/requires"
+runs fetch current || fail "fails"
+is "$(calls)" "install --setopt=installonly_limit=0 akmods download --destdir --repo=terra-nvidia akmod-nvidia-620.2-1.fc45.x86_64 install gcc-c++"
+echo gcc-c++ >> "$PIXODROME_ROOT/packages"; runs fetch current || fail "fails"
+[[ "$(calls)" != *gcc* ]] || fail "installs it again"; rm "$PIXODROME_ROOT/requires"; ok
 what="with the headers of the kernel in use, if they are available"
 fake uname "echo $used"; without_headers $used; echo "kernel-devel-$used" >> "$PIXODROME_ROOT/available"; calls > /dev/null
 runs fetch current || fail "fails"
