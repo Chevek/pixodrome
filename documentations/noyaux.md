@@ -16,6 +16,7 @@ Ailleurs :
 |---|---|---|
 | Quel noyau proposer | `kernel-cachyos-*` dans `modifications.toml` | `crates/engine/tests/real_catalogue.rs` |
 | Noyau par défaut | `system/pixodrome-default-kernel`, `system/98-pixodrome-driver-default.install`, `system/98-pixodrome-fedora-default.install` | `tests/driver-default.sh`, `tests/fedora-default.sh`, cas `driver_default`, `driver_default_580xx`, `default_kernel`, `default_kernel_nvidia`, `lts_580xx` |
+| Noyau repris dans l'archive de Fedora | `system/pixodrome-fedora-kernel`, `system/pixodrome-driver-kernel` | `tests/fedora-kernel.sh`, `tests/driver-kernel.sh`, cas `kept_kernel_580xx`, `no_kernel_580xx` |
 | Quels noyaux ont le module NVIDIA | `system/pixodrome-driver-module` | `tests/driver-module.sh` |
 | Signature de CachyOS | `system/96-pixodrome-sign.install`, `kernel-cachyos-signing` | `tests/signing.sh`, cas `boot_states`, `secure_boot_key` |
 | Noyau refusé | `crates/engine/src/refused_kernels.rs` | `crates/engine/tests/real_catalogue.rs`, cas `refused_kernel` |
@@ -153,6 +154,7 @@ Aucune de ces commandes ne modifie le système. Le plan ne peut pas lire le noya
 | `kernels` ne nomme aucun noyau CachyOS | Le module NVIDIA manque : en attente d'`akmods`, ou compilation en échec | `/var/cache/akmods/nvidia/` (journaux `*.failed.log`), `/var/lib/pixodrome/driver-not-built`. Puis [`nvidia.md`](nvidia.md#pour-quel-noyau-le-pilote-est-il-compilé-) |
 | `/var/lib/pixodrome/waiting-kernel` existe | Le premier noyau nommé attend son module, le second démarre en attendant | Comme pour `kernels` |
 | `/var/lib/pixodrome/driver-kernel` existe | La réparation du pilote a choisi un autre noyau | De même |
+| Le noyau par défaut est plus ancien que le dernier de Fedora | Un [noyau gardé](nvidia.md#aucun-noyau-récent-ne-convient--le-noyau-gardé) : le pilote de Terra ne se compile pas pour le dernier | Normal : il laisse sa place dès qu'un plus récent a son module |
 | `origin` répond `signed` | Le pilote « Protected Games » impose le noyau de son image | Normal : CachyOS et ce pilote sont incompatibles |
 | Série 580, le noyau par défaut est le LTS | Voulu | Voir plus haut |
 | `GRUB_DEFAULT` n'est pas `saved` | GRUB ignore le choix de `grubby` | La commande que donne le plan : elle ajoute `GRUB_DEFAULT=saved` à la fin du fichier, puis refait le menu. Vérifié le 28/12/2026 en conteneur, `grub2-tools` 2.12-67.fc44 et 2.12-84.fc45, disques simulés : `grub.cfg` passe de `set default="0"` à `set default="${saved_entry}"`. Pas de vrai démarrage |

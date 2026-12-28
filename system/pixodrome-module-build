@@ -435,9 +435,10 @@ fetch() {
 }
 
 get_headers() {
-    local package="kernel-devel-$1" options=()
+    local package="kernel-devel-$1" answer options
     ! rpm -q "$package" > /dev/null || return 0
-    mapfile -t options < <("${0%/*}/pixodrome-fedora-kernel" options "$1")
+    answer="$("${0%/*}/pixodrome-fedora-kernel" options "$1")"
+    mapfile -t options <<< "$answer"
     echo "$package $1" >> "$work/headers"
     if dnf install -y "${repositories[@]}" "${options[@]}" "$package"; then return; fi
     drop_headers "$1"

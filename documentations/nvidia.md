@@ -16,7 +16,7 @@ Ailleurs :
 |---|---|---|
 | Carte et série | `crates/engine/src/detections/gpu.rs`, `gpu_ids.rs` | `crates/engine/tests/gpu.rs` |
 | Pilote retenu, pilote remplacé | `crates/engine/src/resolution.rs`, `nvidia-*` dans `modifications.toml` | `crates/engine/tests/real_catalogue.rs` |
-| Installer le pilote de Terra, choisir le noyau | `system/pixodrome-driver-kernel` | `tests/driver-kernel.sh`, cas `nvidia_rpmfusion*`, `series_terra`, `driver_kernel` |
+| Installer le pilote de Terra, choisir le noyau | `system/pixodrome-driver-kernel` | `tests/driver-kernel.sh`, cas `nvidia_rpmfusion*`, `series_terra`, `driver_kernel`, `kept_kernel_580xx`, `no_kernel_580xx` |
 | Le module est-il là, pour quels noyaux ? | `system/pixodrome-driver-module` | `tests/driver-module.sh` |
 | Pilote signé : installer, mettre à jour, verrouiller | `system/pixodrome-nvidia-signed` | `tests/nvidia-signed-*.sh`, `crates/cli/tests/signed_driver.rs`, cas `signed_*`, `series_signed` |
 | Titres du menu de démarrage | `system/96-pixodrome-nvidia-titles.install` | `tests/nvidia-titles.sh`, cas `signed_update` |
@@ -39,7 +39,7 @@ Ailleurs :
 
 ## Comment « Performance » remplace-t-il un autre pilote ?
 
-En **une seule transaction**, qui retire l'ancien et installe le nouveau. Si elle échoue, l'ancien pilote et ses verrous restent. Le module du nouveau est compilé **avant** elle et entre dedans, si un noyau a déjà le module du pilote en place (`pixodrome-driver-kernel replace`). S'il ne se compile pour aucun noyau, ou ne se télécharge pas, rien n'est remplacé. Peuvent alors rester `akmods`, ses outils (`gcc-c++`…), des en-têtes et, à défaut d'en-têtes de Fedora, un noyau de Fedora. Sans module en place, il n'y a rien à perdre : il est compilé après.
+En **une seule transaction**, qui retire l'ancien et installe le nouveau. Si elle échoue, l'ancien pilote et ses verrous restent. Le module du nouveau est compilé **avant** elle et entre dedans, si un noyau a déjà le module du pilote en place (`pixodrome-driver-kernel replace`). S'il ne se compile pour aucun noyau, ou ne se télécharge pas, rien n'est remplacé. Peuvent alors rester `akmods`, ses outils (`gcc-c++`…), le dernier noyau de Fedora et ses en-têtes, car `akmods` exige `kernel-devel-matched`, et `fedora-repos-archive`, dont le dépôt est fermé. Sans module en place, il n'y a rien à perdre : il est compilé après.
 
 **Ne pas redémarrer avant la fin des commandes** : dans ce dernier cas, aucun module NVIDIA n'est sur le disque jusqu'à la fin d'`akmods`. La compilation peut durer cinq minutes.
 
@@ -79,11 +79,33 @@ Elles ont les mêmes fichiers, sans conflit déclaré. Constaté le 28/12/2026 (
 Pour le noyau en cours, si ses en-têtes sont là. Sinon, ou si la compilation échoue, `pixodrome-driver-kernel` essaie les autres noyaux qui ont les leurs, le plus récent d'abord (le LTS de CachyOS d'abord avec la série 580). Le premier qui réussit devient celui par défaut, car lui seul affiche.
 
 - Parmi ces autres noyaux, **seulement un noyau Fedora** si Secure Boot est actif ou illisible, ou si `98-pixodrome-fedora-default.install` est en place. Sans cette règle, `grubby` remettait par défaut un noyau CachyOS que Secure Boot refuse, car `akmods` se contente des en-têtes de CachyOS (constaté le 25/12/2026 ; cas `driver_kernel`).
-- Si aucun ne convient et que les en-têtes de Fedora manquent, quand un noyau Fedora est imposé ou qu'une compilation a échoué, il installe `kernel-devel-matched`, qui apporte son noyau, et `kernel-modules` : sans lui, ce noyau n'a ni nouveau ni la plupart des pilotes.
+- Un noyau sans son image de démarrage (`initramfs`) ne compte pas.
+- Si aucun ne convient, Pixodrome cherche un noyau Fedora ailleurs : voir [plus bas](#aucun-noyau-récent-ne-convient--le-noyau-gardé).
 - Ensuite, un nouveau noyau ne démarre par défaut qu'avec son module : « Performance » pose cette règle ([`noyaux.md`](noyaux.md#jamais-un-noyau-sans-son-module-nvidia)). Appliqué par une version de Pixodrome d'avant elle, il redevient « à faire ».
 - `/var/lib/pixodrome/driver-not-built` note les échecs, `/var/lib/pixodrome/driver-kernel` le noyau choisi, pour que le pilote compte ensuite comme fait.
 - « Performance » n'est « déjà faite » que si le noyau en cours a le module à la version du pilote, ou, sans ses en-têtes ou après un échec pour lui, si le noyau qui va démarrer l'a.
 - `akmods` ne compile de lui-même que pour le noyau en cours et celui par défaut. Son crochet lance `akmods@NOYAU.service` à l'installation d'un noyau, sauf pendant une mise à jour hors ligne (lu dans son code, version 0.6.2-14, le 27/12/2026). Un noyau resté verrouillé longtemps peut ne plus avoir son `kernel-devel` publié : rien n'est alors compilé pour lui.
+
+### Aucun noyau récent ne convient : le noyau gardé
+
+Le cas attendu : la série 580 et le noyau 7.4, vers la mi-janvier 2027. `pixodrome-driver-kernel` essaie alors, dans l'ordre, et s'arrête au premier succès :
+
+1. le noyau en cours, puis les noyaux installés ;
+2. le dernier de Fedora, s'il n'est pas là ;
+3. l'archive officielle de Fedora, `updates-archive` : la dernière version de chaque branche précédente (pour 7.4 : 7.3, puis 7.2), deux essais au plus.
+
+Pour 2 et 3 :
+
+- Seuls les en-têtes (`kernel-devel`) viennent avant la compilation. Si elle échoue, ils repartent. Sinon, le noyau et le module viennent dans une seule transaction, avec le pilote s'il en remplace un autre.
+- **L'archive n'est ouverte que pour ces commandes**, par des options de DNF, et ne donne que les paquets de ce noyau, à cette version (`includepkgs`). La vérification des signatures y est imposée. `fedora-repos-archive`, qui l'ajoute, l'active pour tout le système : Pixodrome la referme aussitôt. Si ce dépôt était déjà connu, ouvert ou fermé, le réglage reste. Le paquet reste installé, même après un échec.
+- `installonly_limit=0` pour cette transaction : sinon DNF retirerait le plus ancien noyau pour faire de la place.
+- Fedora met par défaut le noyau qui arrive, même plus ancien (constaté le 28/12/2026, Fedora 44 et 45). `pixodrome-default-kernel set` reçoit donc aussi le noyau en cours, pour noter que c'est lui qui attend.
+- Archive injoignable, ou aucun noyau qui convient : les commandes échouent et disent pourquoi. Un pilote qui marchait reste, avec son noyau par défaut. Sans pilote à perdre, celui de Terra est déjà installé, sans module : nouveau affiche.
+- Rien de tout cela pour « Protected Games », dont le noyau vient de son image.
+
+**Savoir quel noyau est gardé, et pourquoi**, sans root : `/var/lib/pixodrome/waiting-kernel` donne « ATTEND GARDÉ » ; `/var/lib/pixodrome/driver-not-built` a une ligne « NOYAU PILOTE » pour chaque compilation ratée. Un nouveau noyau dont le module se compile reprend la place : [`noyaux.md`](noyaux.md#jamais-un-noyau-sans-son-module-nvidia).
+
+VERIFICATION
 
 Questions en lecture seule, sans root :
 

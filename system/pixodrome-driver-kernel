@@ -100,7 +100,7 @@ make_default() {
         echo "pixodrome-driver-kernel: the kernel $1 has no startup image (initramfs)" >&2
         return 1
     fi
-    "${0%/*}/pixodrome-default-kernel" set "$1" >&2
+    "${0%/*}/pixodrome-default-kernel" set "$1" "$in_use" >&2
     install -D -m 644 /dev/stdin "$chosen" <<< "$in_use $1"
 }
 take() {
@@ -111,14 +111,17 @@ take() {
 
 # What DNF needs to install a kernel of Fedora with this module, in options and packages.
 read_kernel() {
-    mapfile -t options < <("$fedora_kernel" options "$1")
-    mapfile -t packages < <("$fedora_kernel" packages "$1")
+    local answer
+    answer="$("$fedora_kernel" options "$1")" || return 1
+    mapfile -t options <<< "$answer"
+    answer="$("$fedora_kernel" packages "$1")" || return 1
+    mapfile -t packages <<< "$answer"
 }
 # Before the driver, a kernel comes with it, in the transaction of the caller.
 install_kernel() {
     local options packages
     [[ $mode != replace ]] || return 0
-    read_kernel "$1"
+    read_kernel "$1" || return 1
     dnf install -y "${options[@]}" "$("$module_build" built "$1")" "${packages[@]}" >&2 && make_default "$1"
 }
 # The same as take, for a kernel of Fedora that is not there, or not whole.
