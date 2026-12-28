@@ -25,7 +25,7 @@ Ailleurs :
 | Usage en Setup Mode | `crates/engine/src/usages.rs`, `crates/cli/src/usage.rs` | les mêmes |
 | Demandes MOK, code | `system/pixodrome-mok`, `crates/application/src/mok.rs` | `tests/mok.sh`, `tests/containers/apply.sh` |
 
-La règle de la clé personnelle est écrite deux fois, dans `firmware.rs` et dans `pixodrome-personal-key` : les changer ensemble.
+La règle de la clé personnelle est écrite deux fois, dans `firmware.rs` et dans `pixodrome-personal-key` : les changer ensemble. De même, l'état de Secure Boot est lu dans `firmware.rs` et dans `system/pixodrome-signatures`, qui dit si un noyau ou un module est accepté ([`noyaux.md`](noyaux.md#jamais-un-noyau-ni-un-pilote-que-secure-boot-refuse)).
 
 ## Que lit Pixodrome sans root ?
 
@@ -67,7 +67,9 @@ La clé locale compte aussi comme une clé MOK inconnue (`unknown-mok`) : sans p
 
 Le script retire d'abord une copie qui n'est pas la clé du moment, sans rien écrire de nouveau : disque plein ou certificat illisible, aucune copie périmée ne reste. Seul un disque en lecture seule la garde, et le plan peut alors dire `enrolled` à tort. L'assistant root ne juge jamais sur la copie : il interroge la clé d'`akmods`, et sans réponse il refuse ce qui en dépend.
 
-Piège : `mokutil --test-key`, donc `pixodrome-mok --trusted`, accepte aussi une clé qui n'est que dans « db ». `secure_boot.local_key` ne la compte pas comme enrôlée.
+Piège : `mokutil --test-key`, donc `pixodrome-mok --trusted`, accepte aussi une clé qui n'est que dans « db ». `secure_boot.local_key` ne la compte pas comme enrôlée, et `pixodrome-signatures module` la refuse pour un noyau CachyOS seulement.
+
+Si le firmware n'a pas de place pour la liste de `shim`, seul root lit la copie du noyau (`mok-variables`), et `mokutil` répond « not enrolled » à un utilisateur ordinaire (`mokutil` 0.7.2 essayé sur de fausses variables, 28/12/2026). `pixodrome-mok --trusted` et `pixodrome-signatures` rendent alors 126, sans réponse.
 
 ### La clé locale d'abord
 
@@ -86,7 +88,7 @@ Un écran MOK manqué perd la demande. Si le pilote avait déjà été remplacé
 | une clé inconnue est enrôlée, sans copie à comparer (`unverified`) | deux. Si l'assistant root reconnaît la clé locale, le second peut suivre tout de suite, sans redémarrer |
 | une ancienne clé d'`akmods` est enrôlée (`replaced`), ou la suppression de la clé locale attend l'écran MOK | deux |
 
-Un pilote en place compte même si Secure Boot le refuse : Pixodrome ne sait pas s'il affiche.
+Un pilote en place compte même si Secure Boot le refuse. Le plan le dit alors ([`nvidia-key-missing`](../docs/plan-json.md#pilote-nvidia-refusé)), mais l'attente reste : la réponse peut manquer, et la même clé signe le pilote de RPM Fusion, qui remarche donc souvent dès le premier passage.
 
 Le plan et l'assistant root suivent la même règle. L'assistant refuse une liste qui ferait les deux à la fois, et demande à root si la clé est déjà acceptée, sans croire la copie. Une clé qui n'est que dans « db » rend `secure-boot-mok` déjà faite : il n'y a rien à attendre, et le noyau de Fedora accepte ce qu'elle signe.
 

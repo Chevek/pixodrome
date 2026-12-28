@@ -856,6 +856,11 @@ fn gives_what_lifts_the_exclusion_of_an_unknown_key() {
         "code": "nvidia-key-missing",
         "driver": "nvidia-signed",
         "keys": ["universal-blue-key"],
+        "planned_key": null,
+        "ways": [
+            { "code": "sign-driver", "add": ["nvidia-signed"], "setup_mode": false },
+            { "code": "turn-secure-boot-off" },
+        ],
     });
     let kept = json!({ "code": "applied-kept", "id": "nvidia-signed" });
     assert_eq!(plan["warnings"], json!([missing, kept]));
@@ -1689,7 +1694,7 @@ fn gives_the_ways_out_of_a_refused_kernel_as_codes() {
         .secure_boot(true, None)
         .pci(&[("0x10de", "0x2b85", "0x030000")])
         .command("rpm -q kernel-cachyos", 0, "")
-        .command("rpm -q akmod-nvidia nvidia-driver && /usr/libexec/pixodrome/pixodrome-driver-kernel check && /usr/libexec/pixodrome/pixodrome-nouveau check", 0, "");
+        .command("rpm -q akmod-nvidia nvidia-driver && /usr/libexec/pixodrome/pixodrome-driver-kernel check && /usr/libexec/pixodrome/pixodrome-nouveau check && /usr/libexec/pixodrome/pixodrome-default-kernel check", 0, "");
     let plan = plan_json(&[], &nvidia).1;
     let ways = json!([
         { "code": "protected-games", "add": ["nvidia-signed"] },

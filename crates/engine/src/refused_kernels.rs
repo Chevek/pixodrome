@@ -1,13 +1,18 @@
 //! Secure Boot is on, and an installed kernel cannot be used with it: often, the user turned
 //! it on without Pixodrome. The plan brings the kernel of Fedora back by default, and says what else
-//! can be done. See docs/adr/0008.
+//! can be done. The same for a driver of the NVIDIA card that it refuses. See docs/adr/0008.
 
+use crate::local_key_first::NextPass;
 use crate::resolution::{NVIDIA_DRIVERS, Resolution, Selection};
 use crate::secure_boot::{
     KernelVerdict, RefusedKernels, driver_for_secure_boot, kernel_verdict, refused_kernels_after,
     way_back_to_fedora,
 };
-use crate::{Detection, FedoraDefault, Modification, State, Warning, WayOut};
+use crate::states::Signer;
+use crate::{
+    Answer, Detection, FedoraDefault, KernelRefusal, LocalKey, Modification, REBUILD_DRIVER, State,
+    Warning, WayOut,
+};
 
 impl<'a> Resolution<'a, '_> {
     /// The installed kernels that cannot be used with Secure Boot, which is on, even once this
@@ -96,6 +101,89 @@ impl<'a> Resolution<'a, '_> {
         ways
     }
 
+    /// The driver that is there and that Secure Boot keeps from loading, with what to say. The
+    /// kernel in use tells. If it does not, every key that would do must be known to be missing.
+    pub(crate) fn refused_driver(
+        &self,
+        refused_kernels: Option<&RefusedKernels>,
+        next_pass: Option<&NextPass>,
+        selection: &Selection<'a>,
+    ) -> Option<(&'a str, Warning)> {
+        let accepted = self.analysis.accepts_driver;
+        if !self.are_detected(&[Detection::SecureBoot]) || accepted == Answer::Yes {
+            return None;
+        }
+        let state = |id: &String| {
+            let mut modifications = self.catalogue.modifications.iter();
+            let modification = modifications.find(|m| m.id == *id);
+            modification.map(|m| self.analysis.state(m))
+        };
+        let is_missing = |id: &String| state(id) == Some(State::ToDo);
+        // Even without an answer of the kernel, a key that Secure Boot accepts may be known to
+        // have signed it: the local key of before, for example, while the one of today is missing.
+        let is_refused = |m: &Modification| {
+            let keys = &m.requires_if_secure_boot;
+            accepted == Answer::No
+                || !keys.is_empty()
+                    && keys.iter().all(is_missing)
+                    && self.analysis.signer(m) != Some(Signer::Accepted)
+        };
+        let mut modifications = self.catalogue.modifications.iter();
+        let applied = modifications.find(|m| {
+            m.choice.as_deref() == Some(NVIDIA_DRIVERS) && self.is_in_place(m) && is_refused(m)
+        });
+        let leftover = self.leftover_in(NVIDIA_DRIVERS);
+        let leftover = leftover.filter(|l| accepted == Answer::No && self.is_found(l));
+        let driver = applied.map(|m| &m.id).or(leftover.map(|l| &l.id))?;
+        let signer = applied.and_then(|driver| self.analysis.signer(driver));
+        // Its signature is good: the kernel in use refuses it, and that is told of this kernel.
+        if signer == Some(Signer::Accepted)
+            && refused_kernels.is_some_and(|k| k.cause != KernelRefusal::NotSigned)
+        {
+            return None;
+        }
+
+        let keys = applied.map_or(&[][..], |driver| &driver.requires_if_secure_boot);
+        let is_planned =
+            |id: &&String| selection.contains(id) && state(id).is_some_and(|state| state.to_run());
+        // Or the one of the driver that replaces it at the next pass.
+        let next_key = next_pass.filter(|next| next.keeps(driver));
+        let planned_key = keys.iter().find(is_planned);
+        let planned_key = planned_key.or(next_key.map(|next| &next.key.id)).cloned();
+        let has_key = keys.iter().any(|id| state(id) == Some(State::Done));
+        let mut ways = Vec::new();
+        if !applied.is_some_and(Modification::is_driver_for_secure_boot)
+            && !selection
+                .modifications()
+                .any(|m| m.is_driver_for_secure_boot())
+        {
+            ways.extend(self.protected_games_way(applied));
+        }
+        if planned_key.is_none() && !has_key {
+            let by_itself = applied.and_then(|driver| self.driver_signing_way(driver));
+            if matches!(&by_itself, Some(WayOut::SignDriver { setup_mode, .. }) if *setup_mode) {
+                ways.extend(keys.iter().find_map(|key| self.key_way(key)));
+            }
+            ways.extend(by_itself);
+        }
+        // Of no use as long as the present key is known not to be enrolled.
+        if signer == Some(Signer::Another)
+            && (has_key || self.analysis.local_key() == LocalKey::Unverified)
+        {
+            ways.push(WayOut::RebuildDriver {
+                command: REBUILD_DRIVER,
+            });
+        }
+        ways.push(WayOut::TurnSecureBootOff);
+        let warning = Warning::NvidiaKeyMissing {
+            driver: driver.clone(),
+            keys: keys.to_vec(),
+            planned_key,
+            ways,
+        };
+        Some((driver, warning))
+    }
+
     fn protected_games_way(&self, applied: Option<&Modification>) -> Option<WayOut> {
         let is_possible = |m: &Modification| self.possible(&m.id).is_some();
         let driver = driver_for_secure_boot(self.catalogue, applied, is_possible)?;
@@ -114,6 +202,17 @@ impl<'a> Resolution<'a, '_> {
         Some(WayOut::SignDriver {
             add,
             setup_mode: key.needs_setup_mode,
+        })
+    }
+
+    /// To have this key accepted without the Setup Mode, if the user asks for it by name.
+    fn key_way(&self, id: &str) -> Option<WayOut> {
+        let key = self.possible(id).filter(|key| !key.needs_setup_mode)?;
+        let add = vec![key.id.clone()];
+        let with = self.with_additions(&add)?;
+        with.contains(&key.id).then_some(WayOut::SignDriver {
+            add,
+            setup_mode: false,
         })
     }
 

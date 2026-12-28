@@ -532,11 +532,7 @@ fn refused_kernels(refused: &RefusedKernels, fedora: FedoraDefault, ways: &[WayO
             WayOut::StayOnFedora => {
                 "stay on the kernel of Fedora: there is nothing else to do".into()
             }
-            WayOut::ProtectedGames { add } => format!(
-                "change the NVIDIA driver for the one made for Secure Boot and the kernel of \
-                 Fedora, \"Protected Games\", with {}. Nothing replaces your driver unless you ask",
-                additions(add)
-            ),
+            WayOut::ProtectedGames { add } => protected_games(add),
             WayOut::SignKernels { add, risky } => {
                 let risk = if *risky {
                     ". This erases keys of the firmware, a risk on this computer made by Dell: \
@@ -552,11 +548,7 @@ fn refused_kernels(refused: &RefusedKernels, fedora: FedoraDefault, ways: &[WayO
                 )
             }
             WayOut::SignDriver { add, setup_mode } => {
-                let step = if *setup_mode {
-                    "a step in the firmware settings, the Setup Mode, which Pixodrome explains"
-                } else {
-                    "a code to type at the next start, which Pixodrome gives"
-                };
+                let step = signing_step(*setup_mode);
                 let still = match refused.cause {
                     KernelRefusal::RefusesDriver => format!("{kernels} still refuses it"),
                     KernelRefusal::NotSigned => format!("Secure Boot still refuses {kernels}"),
@@ -577,12 +569,10 @@ fn refused_kernels(refused: &RefusedKernels, fedora: FedoraDefault, ways: &[WayO
                 } else {
                     ""
                 };
-                format!(
-                    "turn Secure Boot off again, to find the computer as it was before: answer c \
-                     when pixodrome-cli apply asks about Secure Boot, which it does once no restart \
-                     is expected. It shows the steps{then}"
-                )
+                format!("{TURN_SECURE_BOOT_OFF}{then}")
             }
+            // For a driver only.
+            WayOut::RebuildDriver { .. } => continue,
         };
         text.push_str(&format!("\n   - {way};"));
     }
@@ -592,6 +582,77 @@ fn refused_kernels(refused: &RefusedKernels, fedora: FedoraDefault, ways: &[WayO
     ));
     text
 }
+
+/// The driver of the NVIDIA card is there, and Secure Boot keeps it from loading.
+fn refused_driver(
+    driver: &str,
+    keys: &[String],
+    planned_key: Option<&str>,
+    ways: &[WayOut],
+) -> String {
+    let mut text = format!(
+        "Secure Boot is on, and refuses the NVIDIA driver {driver}, which is installed: no key \
+         that it accepts signs it. The graphics card cannot use this driver, and \
+         games are slow. "
+    );
+    match planned_key {
+        Some(key) if keys.iter().any(|own| own == key) => text.push_str(&format!(
+            "This plan asks Secure Boot to accept its key, with {key}: confirm it on the MOK \
+             screen, a blue screen, at the next start. "
+        )),
+        // `Warning::LocalKeyFirst` comes before.
+        Some(_) => text.push_str(
+            "The driver that is to come later, as said above, replaces it: there is nothing to \
+             repair before. ",
+        ),
+        None => {}
+    }
+    text.push_str(if planned_key.is_some() {
+        "What else you can do:"
+    } else {
+        "What you can do, as you prefer:"
+    });
+    for way in ways {
+        let way = match way {
+            // For the kernels only.
+            WayOut::StayOnFedora | WayOut::SignKernels { .. } => continue,
+            WayOut::ProtectedGames { add } => protected_games(add),
+            WayOut::SignDriver { add, setup_mode } => format!(
+                "keep this driver, and have Secure Boot accept its key, with {}. It takes {}",
+                additions(add),
+                signing_step(*setup_mode)
+            ),
+            WayOut::RebuildDriver { command } => format!(
+                "build this driver again with the present key of this computer, if Secure Boot \
+                 already accepts this key: {command}. It takes a few minutes, then restart"
+            ),
+            WayOut::TurnSecureBootOff => TURN_SECURE_BOOT_OFF.into(),
+        };
+        text.push_str(&format!("\n   - {way};"));
+    }
+    text.pop();
+    text
+}
+
+fn protected_games(add: &[String]) -> String {
+    format!(
+        "change the NVIDIA driver for the one made for Secure Boot and the kernel of Fedora, \
+         \"Protected Games\", with {}. Nothing replaces your driver unless you ask",
+        additions(add)
+    )
+}
+
+fn signing_step(setup_mode: bool) -> &'static str {
+    if setup_mode {
+        "a step in the firmware settings, the Setup Mode, which Pixodrome explains"
+    } else {
+        "a code to type at the next start, which Pixodrome gives"
+    }
+}
+
+const TURN_SECURE_BOOT_OFF: &str = "turn Secure Boot off again, to find the computer as it was \
+    before: answer c when pixodrome-cli apply asks about Secure Boot, which it does once no \
+    restart is expected. It shows the steps";
 
 /// Where a usage leads. The question of `apply` says the same.
 pub fn usage_effect(usage: &Usage) -> String {
@@ -840,12 +901,12 @@ pub fn warning(warning: &Warning) -> String {
              card uses nouveau, the free driver included in Fedora"
                 .into()
         }
-        Warning::NvidiaKeyMissing { driver, keys } => format!(
-            "{driver} is applied, but its key is not enrolled, and Secure Boot is on: the \
-             graphics card cannot use this driver. {} asks to enrol it, and comes with {driver}: \
-             add {driver} if this plan leaves it out",
-            keys.join(" or ")
-        ),
+        Warning::NvidiaKeyMissing {
+            driver,
+            keys,
+            planned_key,
+            ways,
+        } => refused_driver(driver, keys, planned_key.as_deref(), ways),
         Warning::AppliedIncompatible { applied, with } => format!(
             "{applied} is already applied and incompatible with {}, retained below. {NO_UNDO}",
             with.join(", ")

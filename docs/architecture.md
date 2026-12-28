@@ -36,6 +36,8 @@ Le point d'entrée pour chaque question.
 | « Déjà fait », « à faire », « indéterminé » | `crates/engine/src/states.rs` |
 | Pourquoi une modification est retenue ou écartée | `crates/engine/src/resolution.rs`, `suitability.rs` ; codes : `plan.rs` |
 | Secure Boot dans le plan | `crates/engine/src/secure_boot.rs`, `precautions.rs`, `refused_kernels.rs`, `usages.rs` |
+| Noyau ou pilote NVIDIA que Secure Boot refuse | `system/pixodrome-signatures`, appelé par `system/pixodrome-default-kernel` et `crates/engine/src/driver_module.rs` ; avertissements : `crates/engine/src/refused_kernels.rs` |
+| Noyau pour lequel le pilote NVIDIA est compilé, archive de Fedora | `system/pixodrome-driver-kernel`, `system/pixodrome-fedora-kernel` ; `documentations/nvidia.md` |
 | Menu de démarrage qui ignore le noyau par défaut | `crates/engine/src/detections/startup_menu.rs`, `crates/engine/src/default_kernel.rs` ; phrases : `crates/cli/src/default_kernel.rs` ; à l'application, `system/pixodrome-default-kernel` |
 | Contrôle EAC | `crates/engine/src/eac.rs`, `eac/signatures.rs` ; phrases : `crates/cli/src/eac.rs` ; mêmes règles dans `system/97-pixodrome-eac.install` |
 | Déroulement d'une application, échec, arrêt | `crates/application/src/apply.rs`, `rules.rs`, `stop.rs` |
@@ -62,6 +64,7 @@ Le point d'entrée pour chaque question.
 | `/var/lib/pixodrome/module` | dossier de travail où le module NVIDIA est compilé | `system/pixodrome-module-build` |
 | `/var/lib/pixodrome/driver-not-built` | noyaux pour lesquels ce pilote ne se compile pas | `system/pixodrome-module-build`, `system/pixodrome-driver-kernel` |
 | `/var/lib/pixodrome/driver-kernel` | noyau mis par défaut à la place de celui en cours, faute de module | `system/pixodrome-driver-kernel` |
+| `/var/lib/pixodrome/waiting-kernel` | noyau qui attend son module NVIDIA, et celui qui démarre par défaut en attendant | `system/pixodrome-default-kernel` |
 | `/var/lib/pixodrome/nvidia-signed` | le pilote signé par Universal Blue, et son noyau | `system/pixodrome-nvidia-signed` |
 | `/var/lib/pixodrome/personal-key.pem` | partie publique de la clé personnelle | catalogue, `system/96-pixodrome-sign.install` |
 | `/var/lib/pixodrome/local-key.der` | certificat de la clé locale, enrôlée ou non | `system/pixodrome-local-key` |

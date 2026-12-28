@@ -317,7 +317,7 @@ expect "no CachyOS kernel" $signing no
 actions="$root/etc/dnf/libdnf5-plugins/actions.d" keeper="$hooks/98-pixodrome-fedora-default.install"
 shipped="$root/usr/libexec/pixodrome"
 mkdir -p "$actions" "$shipped"
-for script in 98-pixodrome-fedora-default.install pixodrome-default-kernel pixodrome-driver-module; do
+for script in 98-pixodrome-fedora-default.install pixodrome-{default-kernel,driver-module,signatures}; do
     echo "new $script" > "$shipped/$script"
 done
 expect "nothing keeps the CachyOS kernel as default" kernel-cachyos-default no
@@ -333,8 +333,10 @@ rm "$hooks"/pixodrome-*
 expect "its scripts are missing" kernel-cachyos-default no
 install -m 755 "$shipped"/pixodrome-* "$hooks/"
 expect "the CachyOS kernel is kept as default" kernel-cachyos-default yes
-echo old > "$hooks/pixodrome-driver-module"
-expect "the CachyOS kernel is kept with an older script" kernel-cachyos-default no
+for script in pixodrome-driver-module pixodrome-signatures; do
+    install -m 755 "$shipped"/pixodrome-* "$hooks/"; echo old > "$hooks/$script"
+    expect "the CachyOS kernel is kept with an older $script" kernel-cachyos-default no
+done
 echo old > "$keeper"
 rm "$actions/cachy-default.actions"
 expect "the Fedora kernel is kept as default by an older Pixodrome" kernel-fedora-default no
@@ -356,6 +358,10 @@ for series in "" -580xx; do
     chmod +x "$shipped/pixodrome-nouveau"
     printf '#!/usr/bin/bash\n[[ $1 == check ]]\n' > "$shipped/pixodrome-driver-kernel"
     chmod +x "$shipped/pixodrome-driver-kernel"
+    printf '#!/usr/bin/bash\nexit 1\n' > "$shipped/pixodrome-default-kernel"
+    chmod +x "$shipped/pixodrome-default-kernel"
+    expect "$driver from before the rule of the default kernel" "$driver" no
+    printf '#!/usr/bin/bash\n[[ $1 == check ]]\n' > "$shipped/pixodrome-default-kernel"
     expect "$driver with its module" "$driver" yes
     printf '#!/usr/bin/bash\nexit 1\n' > "$shipped/pixodrome-nouveau"
     expect "$driver from before the service of nouveau" "$driver" no
@@ -364,7 +370,7 @@ for series in "" -580xx; do
     packages "$driver"
     expect "$driver without what builds its module" "$driver" no
 done
-rm "$shipped"/pixodrome-{driver-kernel,nouveau}
+rm "$shipped"/pixodrome-{driver-kernel,default-kernel,nouveau}
 
 entry=eac-boot-entry shipped="$root/usr/libexec/pixodrome/97-pixodrome-eac.install"
 mkdir -p "${shipped%/*}"

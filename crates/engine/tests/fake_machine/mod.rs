@@ -6,7 +6,8 @@ use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 
 use pixodrome_engine::{
-    CommandOutput, DRIVER_MODULE_CHECK, EXPECTED_RESTART, FORMER_LOCAL_KEY, LOCAL_KEY, Machine,
+    CommandOutput, DRIVER_MODULE_CHECK, DRIVER_SIGNATURE_CHECK, EXPECTED_RESTART, FORMER_LOCAL_KEY,
+    LOCAL_KEY, Machine,
 };
 
 /// Where the hook of the EAC entry says which startup options prevent it.
@@ -50,6 +51,7 @@ impl FakeMachine {
             .command(LOCAL_KEY_CHECK, 126, "")
             .file("/etc/default/grub", "GRUB_DEFAULT=saved\n")
             .command(DRIVER_MODULE_CHECK, 0, "")
+            .command(DRIVER_SIGNATURE_CHECK, 126, "")
             .command(&format!("{SIGNED_DRIVER} older-kernel open"), 0, "")
             .command(&format!("{SIGNED_DRIVER} older-kernel lts"), 0, "")
             .env("XDG_CURRENT_DESKTOP", Some(desktop))

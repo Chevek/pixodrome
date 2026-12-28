@@ -50,7 +50,9 @@ pub use catalogue::{
 };
 pub use default_kernel::{FOLLOW_DEFAULT_KERNEL, SHOW_DEFAULT_ENTRY};
 pub use detections::{Answer, Brand, Detection, FORMER_LOCAL_KEY, LOCAL_KEY, LocalKey};
-pub use driver_module::{DRIVER_MODULE_CHECK, DRIVER_MODULE_KERNELS};
+pub use driver_module::{
+    DRIVER_MODULE_CHECK, DRIVER_MODULE_KERNELS, DRIVER_SIGNATURE_CHECK, REBUILD_DRIVER,
+};
 pub use eac::{
     ContraryOption, EacCheck, EacCondition, EacState, EacSubject, FaultyModule, ModuleSignature,
     Startup, check_eac,

@@ -41,12 +41,13 @@ Tout ce qui reste à y voir :
 - Le module compilé avant le redémarrage se charge, et la carte affiche une image dès le premier démarrage.
 - Sans module, `pixodrome-nouveau.service` charge nouveau, et la session s'ouvre pour lancer la réparation. Ensuite, ou avec un noyau retenu, la carte fonctionne avec le nouveau pilote.
 - Les mêmes, avec Secure Boot actif : module signé par la clé d'`akmods`, par la clé personnelle, puis par Universal Blue.
+- Une mise à jour de noyau faite par la logithèque ou hors ligne : l'ancien noyau démarre, puis le nouveau au redémarrage qui suit la compilation de son module.
 - `pixodrome-nvidia-signed check` avec un pilote en place.
 - L'écran MOK manqué pendant le passage à « Performance » : l'ancien pilote affiche encore.
 - Remplacement du pilote de RPM Fusion, et changement de série après un changement de carte.
 - Ordinateur portable à deux cartes ; deux cartes NVIDIA de séries différentes.
 - L'entrée EAC avec le pilote signé, puis un jeu.
-- **Série 580** : en conteneur seulement. `machine.sh card MACHINE nvidia-580` montre une carte de cette série depuis le 28/12/2026, mais aucune machine virtuelle ne l'a encore essayée. À y essayer : le passage du noyau CachyOS courant au noyau LTS, suivi d'un vrai redémarrage.
+- **Série 580** : en conteneur seulement. `machine.sh card MACHINE nvidia-580` montre une carte de cette série depuis le 28/12/2026, mais aucune machine virtuelle ne l'a encore essayée. À y essayer : le passage du noyau CachyOS courant au noyau LTS, suivi d'un vrai redémarrage ; le démarrage sur un noyau repris dans l'archive de Fedora, aussi avec Secure Boot actif.
 
 ## Vrai matériel Intel
 

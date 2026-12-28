@@ -11,7 +11,9 @@ use harness::fake_computer::{Execution, FakeComputer};
 use harness::{run_apply, run_command};
 use pixodrome_application::session::Restart;
 use pixodrome_cli::Exit;
-use pixodrome_engine::{Catalogue, INSTALLED_CATALOGUE, Modification, load_catalogue};
+use pixodrome_engine::{
+    Catalogue, DRIVER_SIGNATURE_CHECK, INSTALLED_CATALOGUE, Modification, load_catalogue,
+};
 use serde_json::{Value, json};
 
 const REAL_CATALOGUE: &str = include_str!("../../../modifications.toml");
@@ -260,6 +262,23 @@ fn a_request_that_fails_leaves_the_driver_and_does_not_forbid_to_restart() {
     assert!(output.contains(&next), "{output}");
     assert!(!output.contains("Better not restart yet"), "{output}");
     assert_eq!(case.computer.restarts(), []);
+}
+
+/// Its own key was never confirmed. The plan does not leave the user to repair it first.
+#[test]
+fn a_refused_driver_that_waits_to_be_replaced_is_told_once() {
+    let mut case = case(RTX_5090, RPM_FUSION, None);
+    let machine = std::mem::take(&mut case.computer.machine);
+    case.computer.machine = machine.command(DRIVER_SIGNATURE_CHECK, 1, "");
+    let arguments = ["plan", "--add", "nvidia-driver", "--add", KEY];
+    let (_, output, _) = run_command(None, &case.computer, &arguments, "");
+    let (first, refused) = output.split_once("\nWarning: Secure Boot is on").unwrap();
+    assert!(first.contains("so nothing replaces nvidia-rpmfusion"));
+    let (refused, _) = refused.split_once("\n\n").unwrap();
+    let told = "games are slow. The driver that is to come later, as said above, replaces it: there is \
+                nothing to repair before. What else you can do:\n   - turn Secure Boot off again";
+    assert!(refused.contains(told), "{refused}");
+    assert_eq!(refused.matches("\n   - ").count(), 1, "{refused}");
 }
 
 #[test]

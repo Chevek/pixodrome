@@ -7,9 +7,10 @@ use fake_machine::{
     FakeMachine, LOCAL_CERTIFICATE, LOCAL_KEY_CHECK, enrolled_local_key, unknown_mok,
 };
 use pixodrome_engine::{
-    Catalogue, Choices, DRIVER_MODULE_CHECK, DRIVER_MODULE_KERNELS, EXPECTED_RESTART,
-    ExcludedReason, FORMER_LOCAL_KEY, LOCAL_KEY, LeftInPlaceReason, LeftoverOutcome, LocalKey,
-    Objection, Plan, Warning, analyse, compute_plan, load_catalogue, objections,
+    Catalogue, Choices, DRIVER_MODULE_CHECK, DRIVER_MODULE_KERNELS, DRIVER_SIGNATURE_CHECK,
+    EXPECTED_RESTART, ExcludedReason, FORMER_LOCAL_KEY, LOCAL_KEY, LeftInPlaceReason,
+    LeftoverOutcome, LocalKey, Objection, Plan, Warning, WayOut, analyse, compute_plan,
+    load_catalogue, objections,
 };
 
 const RTX_5090: &str = "0x2b85";
@@ -276,4 +277,32 @@ fn a_key_that_nothing_uses_yet_is_not_needed_to_start() {
     };
     assert_eq!(unfinished(&[signed]), [""; 0]);
     assert_eq!(unfinished(&[]), [KEY]);
+}
+
+/// Secure Boot refuses the driver in place too, as its own key was never confirmed. It still
+/// stays until the next pass, and nothing says that this plan does nothing about it.
+#[test]
+fn a_refused_driver_that_is_to_be_replaced_is_told_with_the_key_of_this_plan() {
+    let catalogue = catalogue();
+    for (card, [driver, signed, cuda]) in SERIES {
+        for kept in [signed, RPM_FUSION] {
+            let machine = machine(&catalogue, card, true, &[kept]);
+            let machine = machine.command(DRIVER_SIGNATURE_CHECK, 1, "");
+            let plan = plan(&catalogue, &machine, &[driver, KEY]);
+            assert_eq!(to_run(&plan), [KEY], "{kept}");
+            let keys = if kept == signed {
+                &[SIGNED_KEY][..]
+            } else {
+                &[]
+            };
+            let refused = Warning::NvidiaKeyMissing {
+                driver: kept.into(),
+                keys: keys.iter().map(|id| id.to_string()).collect(),
+                planned_key: Some(KEY.into()),
+                ways: vec![WayOut::TurnSecureBootOff],
+            };
+            let first = local_key_first(&[driver, cuda], kept);
+            assert_eq!(plan.warnings, [first, refused], "{kept}");
+        }
+    }
 }

@@ -12,8 +12,7 @@ use crate::suitability::{
 };
 use crate::{
     Analysis, Answer, Catalogue, ChoiceError, Choices, Detection, Disposition, ExcludedReason,
-    Leftover, LocalKey, Mode, Modification, NotReady, NotReadyReason, State, Warning,
-    default_kernel,
+    Leftover, Mode, Modification, NotReady, NotReadyReason, State, Warning, default_kernel,
 };
 
 /// The group of the drivers for NVIDIA cards in the catalogue.
@@ -602,6 +601,7 @@ impl<'a, 'i> Resolution<'a, 'i> {
     ) -> Vec<Warning> {
         let detected = |detection| self.analysis.detection(detection) == Answer::Yes;
         let mut warnings = Vec::new();
+        let refused_driver = self.refused_driver(refused_kernels.as_ref(), next_pass, selection);
         if let Some(mut expected) = self.analysis.expected_restart.clone() {
             // Done since then, by the user for example, or given up for what undoes it: the
             // plan would not try it again.
@@ -643,7 +643,8 @@ impl<'a, 'i> Resolution<'a, 'i> {
         warnings.extend(self.usage_to_choose(selection));
         warnings.extend(self.eac_entry_later(selection));
         let reminder = self.secure_boot_reminder(selection);
-        warnings.extend(self.not_ready_for_secure_boot(selection, reminder.as_ref()));
+        let told = refused_driver.as_ref().map(|(driver, _)| *driver);
+        warnings.extend(self.not_ready_for_secure_boot(selection, reminder.as_ref(), told));
         warnings.extend(reminder);
         warnings.extend(self.unsigned_kernels(selection));
         warnings.extend(self.superseded_kernels(selection));
@@ -675,7 +676,7 @@ impl<'a, 'i> Resolution<'a, 'i> {
         if self.leaves_nvidia_free(selection) {
             warnings.push(Warning::NvidiaFreeDriver);
         }
-        warnings.extend(self.nvidia_keys_missing());
+        warnings.extend(refused_driver.map(|(_, warning)| warning));
         for leftover in &self.catalogue.leftovers {
             let mut with = leftover.conflicts.clone();
             with.retain(|id| selection.contains(id));
@@ -810,6 +811,7 @@ impl<'a, 'i> Resolution<'a, 'i> {
         &self,
         selection: &Selection<'a>,
         reminder: Option<&Warning>,
+        refused_driver: Option<&str>,
     ) -> Option<Warning> {
         let modifications = || self.catalogue.modifications.iter();
         let state = |m: &Modification| self.analysis.state(m);
@@ -892,6 +894,7 @@ impl<'a, 'i> Resolution<'a, 'i> {
             } else if is_refused(m) && !(m.unsigned_kernel && advises_signing) {
                 Some(NotReadyReason::Incompatible)
             } else if self.analysis.signer(m) == Some(Signer::Another)
+                && refused_driver != Some(m.id.as_str())
                 && !(selection.contains(&m.id) && state(m).to_run())
                 && self.replacement_of(m, selection).is_none()
             {
@@ -1013,36 +1016,6 @@ impl<'a, 'i> Resolution<'a, 'i> {
             Some(Signer::Undetermined) => not_ready(&driver.id, NotReadyReason::Undetermined),
             _ => None,
         }
-    }
-
-    /// The applied drivers that Secure Boot keeps from loading. Every key that
-    /// would do must be known to be missing.
-    fn nvidia_keys_missing(&self) -> impl Iterator<Item = Warning> {
-        let secure_boot = self.are_detected(&[Detection::SecureBoot]);
-        let missing = |id: &String| {
-            let mut modifications = self.catalogue.modifications.iter();
-            modifications.any(|m| m.id == *id && self.analysis.state(m) == State::ToDo)
-        };
-        // The former local key is still enrolled, and signed this driver.
-        let still_loads = |m: &Modification| {
-            self.analysis.local_key() == LocalKey::Replaced
-                && self.analysis.signer(m) == Some(Signer::Accepted)
-        };
-        let modifications = self.catalogue.modifications.iter();
-        modifications
-            .filter(move |m| {
-                let keys = &m.requires_if_secure_boot;
-                secure_boot
-                    && m.choice.as_deref() == Some(NVIDIA_DRIVERS)
-                    && !keys.is_empty()
-                    && keys.iter().all(missing)
-                    && self.is_in_place(m)
-                    && !still_loads(m)
-            })
-            .map(|driver| Warning::NvidiaKeyMissing {
-                driver: driver.id.clone(),
-                keys: driver.requires_if_secure_boot.clone(),
-            })
     }
 
     fn leaves_nvidia_free(&self, selection: &Selection<'a>) -> bool {
