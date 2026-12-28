@@ -54,8 +54,8 @@ pub trait Executor: Sync {
 
     /// Lets everyone read the certificate of the local key, in [`pixodrome_engine::LOCAL_KEY`],
     /// and never its private key. Before each action, as `akmods` may have made another key,
-    /// or the user enrolled this one. If it fails, the next plan knows less, but nothing false:
-    /// the checks of root do not need the copy.
+    /// or the user enrolled this one. A failure stops nothing: what root checks itself does not
+    /// need the copy, and without one the plan leaves the answer to root.
     fn publish_local_key(&self);
 
     /// Creates the log of this application, that only root can read.

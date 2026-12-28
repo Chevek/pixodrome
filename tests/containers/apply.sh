@@ -430,7 +430,11 @@ try_version() {
     podman cp "$rpm" "$container:/root/pixodrome.rpm"
     # polkit.service asks for more isolation than this container can give. Nothing is applied
     # before the updates of the system.
-    inside "dnf upgrade -y --refresh; dnf install -y /root/pixodrome.rpm systemd dbus-daemon python3
+    inside "dnf upgrade -y --refresh; dnf install -y /root/pixodrome.rpm systemd dbus-daemon python3 openssl
+        # As akmods leaves them.
+        mkdir -p -m 750 /etc/pki/akmods/{certs,private}
+        openssl req -new -x509 -newkey rsa:2048 -nodes -subj /CN=local -outform DER \
+            -keyout /etc/pki/akmods/private/private_key.priv -out /etc/pki/akmods/certs/public_key.der
         ln -s /dev/null /etc/systemd/system/polkit.service
         useradd -G wheel alice; echo alice:the-password | chpasswd; touch /old-file" ||
         fail "the container cannot be prepared"
@@ -483,6 +487,8 @@ END
         refuses missing-prerequisite group
         refuses wrong-order group context
         refuses wrong-order context old-file package
+        cmp /etc/pki/akmods/certs/public_key.der /var/lib/pixodrome/local-key.der
+        rm /var/lib/pixodrome/local-key.der
         test -e /old-file; refute rpm -q tree; refute test -e /var/lib/pixodrome-test"
 
     apply 0 --yes
@@ -496,6 +502,14 @@ END
         cat /var/lib/pixodrome-test/context
         [[ $(xargs < /var/lib/pixodrome-test/context) == "root alice / []" ]]
         id -nG alice | grep -w games; rpm -q tree; refute test -e /old-file'
+
+    expect "everyone can read the certificate of the local key, and nothing else of it" '
+        kept=/var/lib/pixodrome/local-key.der
+        cmp /etc/pki/akmods/certs/public_key.der $kept
+        [[ $(stat -c "%U:%G %a" $kept) == "root:root 644" ]]
+        runuser -u alice -- openssl x509 -inform DER -in $kept -noout -subject
+        refute runuser -u alice -- test -r /etc/pki/akmods/certs/public_key.der
+        refute grep -rq PRIVATE /var/lib/pixodrome'
 
     shown "Log of this application: /home/alice/.local/state/pixodrome/"
     expect "the log has everything, for root only, and the copy is for alice only" '
