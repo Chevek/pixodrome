@@ -292,15 +292,15 @@ Chaque élément de `modifications` a un `id`, celui d'une modification ou d'un 
 
 | `reason` | Sens | Conduite |
 |---|---|---|
-| `to-do` | une signature, ou le retour au noyau Fedora, que le plan laisse de côté, et qu'il retiendrait si l'utilisateur l'ajoutait | l'ajouter aux choix, sans la refuser |
+| `to-do` | une signature, ou le retour au noyau Fedora, que le plan laisse de côté, et qu'il retiendrait si l'utilisateur l'ajoutait. Une signature vaut pour tous les noyaux CachyOS installés, sauf `cachyos-eac`, que Fedora n'a pas : aucun n'est alors `incompatible` | l'ajouter aux choix, sans la refuser |
 | `incompatible` | un noyau installé, inutilisable avec Secure Boot, et que ce plan ne fait pas signer, par exemple parce que la carte est NVIDIA | `remove_command`. DNF garde le noyau en cours : s'il s'agit de lui, démarrer d'abord sur celui de Fedora. Ou garder ce noyau, et ajouter `kernel-fedora-default` aux choix, sans la refuser |
 | `refuses-driver` | un noyau installé et signé, qui refuse le pilote de la carte NVIDIA avec Secure Boot | comme `incompatible`, sans dire qu'il n'est pas signé |
 | `other-key` | un pilote compilé ici avec une autre clé | une fois le plan appliqué : `sudo /usr/libexec/pixodrome/pixodrome-driver-key rebuild` |
 | `missing-key` | un pilote installé dont la clé n'est ni enrôlée, ni dans ce plan | ajouter cette modification aux choix |
 | `unknown-signer` | un reste : un pilote d'une autre source, dont la clé est inconnue | choisir un pilote de Pixodrome |
-| `undetermined` | présence ou signature sans réponse | le dire |
+| `undetermined` | présence ou signature sans réponse. Pour un noyau, aussi quand la vérification de la clé personnelle détectée n'a pas confirmé que c'est la bonne | le dire. `kernel-fedora-default` suit alors avec `to-do`, si elle est possible |
 
-Les trois dernières ne viennent qu'avec `turn-secure-boot-back-on` ou `secure-boot-still-off`, qui mènent aux réglages du firmware.
+Les trois dernières ne viennent qu'avec `turn-secure-boot-back-on` ou `secure-boot-still-off`, qui mènent aux réglages du firmware, sauf `undetermined` à cause de la clé personnelle.
 
 ### Noyaux et entrée EAC
 

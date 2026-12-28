@@ -1709,6 +1709,99 @@ fn a_signature_that_cannot_come_is_not_advised() {
     }
 }
 
+/// The firmware has a personal key, but nothing tells whether it is the one of this
+/// installation. Signing would wait for the Setup Mode, even if the user added it, and the
+/// kernel is perhaps signed already: only the kernel of Fedora is advised.
+#[test]
+fn a_signature_that_waits_for_the_setup_mode_is_not_advised() {
+    let catalogue = catalogue();
+    let signing = "kernel-cachyos-signing";
+    let key = "secure-boot-key".to_owned();
+    let awaiting = ExcludedReason::AwaitingSetupMode { key };
+    let other = catalogue.leftovers.iter().find(|l| l.id == OTHER_CACHYOS);
+    let other_check = other.unwrap().check.trim().to_owned();
+    let check = |id| check_of(&catalogue, id);
+    let told = |plan: &Plan| {
+        let mut warnings = plan.warnings.iter();
+        warnings.find_map(|warning| match warning {
+            Warning::NotReadyForSecureBoot { modifications, .. } => Some(modifications.clone()),
+            _ => None,
+        })
+    };
+    let one = |id: &str, reason| NotReady {
+        id: id.into(),
+        reason,
+    };
+    for (kernel, found) in [
+        ("kernel-cachyos-lto", check("kernel-cachyos-lto")),
+        ("kernel-cachyos-gcc", check("kernel-cachyos-gcc")),
+        (OTHER_CACHYOS, other_check),
+    ] {
+        let with = |card, secure_boot| {
+            let machine = machine(card, V3_FLAGS, secure_boot).personal_key();
+            let machine = machine.command(PERSONAL_KEY_CHECK, 126, "");
+            machine.command(&found, 0, "")
+        };
+        for secure_boot in [false, true] {
+            let machine = with(RADEON_RX_7900, secure_boot);
+            for added in [&[][..], &[signing]] {
+                let plan = plan_with(&catalogue, &machine, added, &[FEDORA]);
+                assert_eq!(*reason(&plan, signing), awaiting);
+                let mut told = told(&plan).unwrap();
+                told.sort_by_key(|one| one.reason == ToDo);
+                let undetermined = one(kernel, NotReadyReason::Undetermined);
+                assert_eq!(told, [undetermined, one(FEDORA, ToDo)]);
+            }
+            // This advice is enough.
+            let plan = plan_with(&catalogue, &machine, &[FEDORA], &[]);
+            assert!(plan.ids_to_run().contains(&FEDORA));
+            assert_eq!(told(&plan), None);
+        }
+        // Next to an NVIDIA card, no answer would make this kernel usable.
+        let plan = plan_with(&catalogue, &with(RTX_5090, true), &[], &[FEDORA]);
+        assert_eq!(told(&plan), Some(vec![one(kernel, Incompatible)]));
+    }
+}
+
+/// The signature is for every CachyOS kernel installed: once it is advised, no other kernel
+/// has to go. If nothing leads to it, the kernel is named.
+#[test]
+fn no_kernel_has_to_go_if_the_advised_signature_is_for_it() {
+    let catalogue = catalogue();
+    let lto = "kernel-cachyos-lto";
+    let signing = "kernel-cachyos-signing";
+    let other = catalogue.leftovers.iter().find(|l| l.id == OTHER_CACHYOS);
+    let other_check = other.unwrap().check.trim().to_owned();
+    for (kernel, check) in [
+        (
+            "kernel-cachyos-gcc",
+            check_of(&catalogue, "kernel-cachyos-gcc"),
+        ),
+        (OTHER_CACHYOS, other_check),
+    ] {
+        for secure_boot in [true, false] {
+            let alone = || {
+                let machine = machine(RADEON_RX_7900, V3_FLAGS, secure_boot).personal_key();
+                let machine = machine.command(PERSONAL_KEY_CHECK, 0, "");
+                machine.command(&check, 0, "")
+            };
+            let both = || alone().command(&check_of(&catalogue, lto), 0, "");
+            let told = |machine: FakeMachine, refused: &[&str]| {
+                let plan = plan_with(&catalogue, &machine, &[], refused);
+                let is_told = |w: &Warning| matches!(w, Warning::NotReadyForSecureBoot { .. });
+                plan.warnings.into_iter().find(is_told)
+            };
+            let to_sign = Some(not_ready(signing, ToDo, secure_boot));
+            assert_eq!(told(both(), &[FEDORA, signing]), to_sign, "{kernel}");
+            // This advice is enough.
+            assert_eq!(told(both(), &[FEDORA]), None, "{kernel}");
+            // The signature needs a kernel of the catalogue, which the user refuses.
+            let named = Some(not_ready(kernel, Incompatible, secure_boot));
+            assert_eq!(told(alone(), &[FEDORA, lto]), named, "{kernel}");
+        }
+    }
+}
+
 #[test]
 fn nothing_is_said_of_a_refused_kernel_on_a_guess() {
     let catalogue = catalogue();
