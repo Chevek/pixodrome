@@ -251,6 +251,16 @@ what="a kernel that never had the driver holds nothing back"
 computer "" $old $used; no_module $old; plan "${driver_comes[@]}"; runs prepare; fails $old; again
 is "$("$script" kernels)" "build $used"; [[ ! -e $held ]] || fail "holds something"; ok
 
+what="a kernel of CachyOS that the 580 series never builds for only holds back its own updates"
+stuck=7.4.0-1.cachyos1.fc45.x86_64 next=7.4.1-1.cachyos1.fc45.x86_64
+computer -580xx $used $cachy $stuck; no_module $stuck
+plan "${driver_comes[@]//akmod-nvidia/akmod-nvidia-580xx}" " kernel-cachyos-core x86_64 0:${next%.x86_64} copr 1.0 MiB" "${app_comes[1]}"
+runs prepare; is "$("$script" kernels | xargs)" "build $used build $stuck build $cachy build $next"
+runs build $used; fails $stuck; again; runs build $cachy; fails $next; again
+is "$("$script" kernels | xargs)" "ready $used ready $cachy"
+is "$("$script" arguments | head -n 1)" "--setopt=excludepkgs=kernel-cachyos,kernel-cachyos-core,kernel-cachyos-modules*,kernel-cachyos-devel*"
+is "$(held)" "for akmod-nvidia-580xx kernel $next not-built $next package kernel-cachyos-core $next"; ok
+
 what="a kernel that would lose its driver, without headers any more: the new driver waits"
 computer "" $old $used; without_headers $old; plan "${driver_comes[@]}" "${kernel_comes[@]}"
 runs prepare || fail "fails"
