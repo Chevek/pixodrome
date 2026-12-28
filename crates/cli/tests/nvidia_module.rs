@@ -4,7 +4,7 @@
 mod harness;
 
 use harness::fake_computer::fake_machine::FakeMachine;
-use harness::fake_computer::{Execution, FakeComputer};
+use harness::fake_computer::{Execution, FakeComputer, Other};
 use harness::run_apply;
 use pixodrome_application::session::Restart;
 use pixodrome_application::update::module::{PREPARE_WITH_MODULE, build};
@@ -172,6 +172,15 @@ fn what_is_held_back_does_not_prevent_the_application() {
     assert!(output.contains(held), "{output}");
     assert!(!output.contains("must be installed first"), "{output}");
     assert!(computer.executed().contains(&"install fonts".to_owned()));
+}
+
+#[test]
+fn an_update_of_gnome_software_comes_first_even_if_the_rest_is_held_back() {
+    let computer = updated_without_the_kernel().with_an_update_of(Other::Software);
+    let (_, output) = apply(&computer, "n\ny\n");
+    assert!(output.contains("by GNOME Software"), "{output}");
+    assert!(!computer.executed().contains(&"install fonts".to_owned()));
+    assert!(computer.has_an_update_of(Other::Software));
 }
 
 #[test]

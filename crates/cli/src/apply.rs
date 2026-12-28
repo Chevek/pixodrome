@@ -987,7 +987,7 @@ pub fn refusal(reason: &RefusalReason) -> String {
             "it cannot make sure that no other application is in progress".into()
         }
         RefusalReason::OtherUpdateScheduled => {
-            "another tool has already scheduled an update for the next restart. Restart this \
+            "an update is already scheduled for the next restart. Restart this \
              computer, then run this command again"
                 .into()
         }

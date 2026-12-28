@@ -1,4 +1,4 @@
-//! The log of an application, written as it happens.
+//! The log of an application or of a preliminary update, written as it happens.
 
 use std::io::{self, Write};
 use std::time::{Instant, SystemTime};
@@ -23,7 +23,7 @@ impl<W: Write> Log<W> {
     pub fn new(mut output: W) -> io::Result<Self> {
         let version = env!("CARGO_PKG_VERSION");
         let [date, time, _] = utc(SystemTime::now());
-        let first = format!("Pixodrome {version}, application of {date} {time} UTC\n");
+        let first = format!("Pixodrome {version}, log started on {date} {time} UTC\n");
         output.write_all(first.as_bytes())?;
         output.flush()?;
         let now = Instant::now();
