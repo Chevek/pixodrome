@@ -2645,6 +2645,24 @@ fn every_nvidia_driver_first_installs_what_replaces_a_missing_module() {
     }
 }
 
+/// Removing Pixodrome would take the plugin of DNF away, and the kernel that starts by default
+/// would no longer follow the updates.
+#[test]
+fn what_chooses_the_default_kernel_keeps_the_plugin_of_dnf() {
+    let catalogue = catalogue();
+    for id in NVIDIA
+        .into_iter()
+        .chain([FEDORA, "kernel-cachyos-default"])
+    {
+        let mut all = catalogue.modifications.iter();
+        let commands = &all.find(|m| m.id == id).unwrap().commands;
+        let keeps = |line: &str| {
+            line.starts_with("dnf mark user -y ") && line.ends_with("libdnf5-plugin-actions")
+        };
+        assert!(commands.lines().any(keeps), "{id}");
+    }
+}
+
 /// The root helper accepts this list, whatever driver repairs the display.
 #[test]
 fn without_its_module_only_an_nvidia_driver_and_what_it_needs_are_left() {

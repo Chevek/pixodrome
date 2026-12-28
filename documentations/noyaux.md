@@ -96,7 +96,7 @@ Pixodrome a donc deux choix, qui s'annulent l'un l'autre, et une règle qui vien
 | `kernel-fedora-default` | un crochet de `kernel-install`, après ceux de Fedora, à chaque ajout ou retrait ; et le greffon à l'arrivée de `kmod-nvidia*` | `kernel/install.d/98-pixodrome-fedora-default.install`, `dnf/libdnf5-plugins/actions.d/pixodrome-fedora-default.actions` |
 | « Performance » et « Protected Games » (`driver`) | un crochet de `kernel-install`, à chaque ajout ou retrait ; et le greffon à l'arrivée de `kmod-nvidia*` | `kernel/install.d/98-pixodrome-driver-default.install`, `dnf/libdnf5-plugins/actions.d/pixodrome-driver-default.actions` |
 
-Les scripts sont copiés dans `/etc/kernel/install.d` pour servir encore sans Pixodrome. Retirer Pixodrome emporterait `libdnf5-plugin-actions`, dont lui seul a besoin : les quatre pilotes le marquent donc comme installé par l'utilisateur. Une copie différente de celle du paquet rend la modification « à faire » : une machine déjà préparée reçoit ainsi la nouvelle règle.
+Les scripts sont copiés dans `/etc/kernel/install.d` pour servir encore sans Pixodrome. Retirer Pixodrome emporterait `libdnf5-plugin-actions`, dont lui seul a besoin : les quatre pilotes et les deux choix le marquent donc comme installé par l'utilisateur. Une copie différente de celle du paquet rend la modification « à faire » : une machine déjà préparée reçoit ainsi la nouvelle règle.
 
 Vérifié le 25/12/2026 (cas `default_kernel`) : le noyau Fedora reste par défaut après une mise à jour de CachyOS et suit celles de Fedora ; retiré, un autre noyau Fedora prend sa place ; l'entrée EAC n'est jamais choisie ; sans noyau Fedora utilisable, la modification échoue sans rien changer. Avec de vrais démarrages : essais J et R.
 

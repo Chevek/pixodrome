@@ -972,6 +972,7 @@ done
 '''
 commands = '''
 dnf install -y libdnf5-plugin-actions
+dnf mark user -y libdnf5-plugin-actions
 /usr/libexec/pixodrome/pixodrome-default-kernel cachyos refresh
 install -m 755 /usr/libexec/pixodrome/pixodrome-{default-kernel,driver-module,signatures} /etc/kernel/install.d/
 rm -f /etc/kernel/install.d/98-pixodrome-fedora-default.install /etc/dnf/libdnf5-plugins/actions.d/pixodrome-fedora-default.actions
@@ -1009,6 +1010,7 @@ done
 '''
 commands = '''
 /usr/libexec/pixodrome/98-pixodrome-fedora-default.install refresh
+dnf mark user -y libdnf5-plugin-actions
 install -m 755 /usr/libexec/pixodrome/{98-pixodrome-fedora-default.install,pixodrome-default-kernel,pixodrome-driver-module,pixodrome-signatures} /etc/kernel/install.d/
 mkdir -p /etc/dnf/libdnf5-plugins/actions.d
 cat > /etc/dnf/libdnf5-plugins/actions.d/pixodrome-fedora-default.actions <<'EOF'
