@@ -8,6 +8,13 @@
 #   pixodrome-signatures fedora             whether it starts the kernels of Fedora, even one that
 #                                           is not installed yet
 #
+# And the same facts, whether Secure Boot is on or not, for a certificate in DER:
+#
+#   pixodrome-signatures enrolled CERTIFICATE       whether it is a MOK key: in the list of shim.
+#                                                   Not if only the firmware has it
+#   pixodrome-signatures signed FILE CERTIFICATE    whether its key is one of those that signed this
+#                                                   kernel, whose file is whole
+#
 # Exit 0: yes, or Secure Boot is off; 1: no; 10: not yet, the key of this module is only
 # requested, for the MOK screen of the next start; 126: no answer, which is never a no. The
 # output for errors says why.
@@ -52,13 +59,21 @@ is_on() {
 # The keys of the "db" base of the firmware, and those of shim: its own, and the MOK keys.
 db="" mok=""
 read_keys() {
-    local file
     ! read_variable db-d719b2cb-3d3a-4596-a3bc-dad00e67656f || db="$value"
+    read_mok_keys
+}
+read_mok_keys() {
+    local file
     # Shim cuts a list that is too long: MokListRT, MokListRT1...
     for file in "$variables"/MokListRT*-"$shim"; do
         if read_variable "${file##*/}"; then mok+=" $value"; fi
     done
     [[ -z $mok ]] || return 0
+    # The firmware had no room for it: the kernel has a copy, that only root can read.
+    for file in "$efi"/mok-variables/MokListRT*; do
+        if [[ -r $file ]]; then mok+=" $(hexadecimal "$file")"; fi
+    done
+    [[ -z ${mok// /} ]] || return 0
     # Without shim, the kernel has no copy of its list either.
     if ! file="$(ls -A "$efi/mok-variables" 2> /dev/null)" || grep -qx MokListRT <<< "$file"; then
         unknown "the list of the MOK keys cannot be read"
@@ -69,9 +84,11 @@ read_keys() {
 is_in_mok() { [[ $mok == *"$1"* ]] && ! { read_variable "MokDel-$shim" && [[ $value == *"$1"* ]]; }; }
 is_trusted() { [[ $db == *"$1"* ]] || is_in_mok "$1"; }
 
-# The file that the startup menu starts, a PE32+ program. One of its signatures is enough.
+# The file that the startup menu starts, a PE32+ program. One of its signatures is enough: that of
+# a key that is trusted, or of the only one that is $wanted.
+wanted=""
 check_kernel() {
-    local file="$root/boot/vmlinuz-$1" name="the kernel $1" size head at start length rest before certificate
+    local file="$1" name="$2" size head at start length rest before certificate
     # In hexadecimal: this many bytes, from this one.
     bytes() { hexadecimal -j "$1" -N "$2" "$file" || unknown "$name cannot be read"; }
     # The four bytes of a number, from this one of $head.
@@ -98,11 +115,27 @@ check_kernel() {
         rest="${rest:$((${#before} + 8))}"
         # In the middle of a byte.
         [[ $((${#before} % 2)) == 0 ]] || continue
+        if [[ -n $wanted ]]; then
+            [[ $certificate != "$wanted" ]] || exit 0
+            continue
+        fi
         ! is_trusted "$certificate" || exit 0
         if [[ $certificate =~ 0603551d2304[0-9a-f]{2}30[0-9a-f]{2}8014([0-9a-f]{40}) ]] &&
             is_trusted "0603551d0e04160414${BASH_REMATCH[1]}"; then exit 0; fi
     done
+    [[ -z $wanted ]] || answer 1 "another key signed $name"
     refused "$name, signed by a key that it does not know"
+}
+
+# For a certificate: what is known of its key, in $wanted.
+read_certificate() {
+    wanted="$(hexadecimal "$1")" && [[ -n $wanted ]] || unknown "the certificate $1 cannot be read"
+}
+check_enrolled() {
+    [[ -n "$(ls -A "$efi" 2> /dev/null)" ]] || answer 1 "this computer has no UEFI firmware, so no MOK key"
+    read_mok_keys
+    [[ $mok == *"$wanted"* ]] || answer 1 "this key is not enrolled as a MOK key"
+    is_in_mok "$wanted" || answer 1 "the next start may remove this key from the MOK keys"
 }
 
 # Every kernel of Fedora has the signature of a key that this one certifies: "Fedora Secure Boot
@@ -135,8 +168,14 @@ check_module() {
 }
 
 case "${1:-}" in
-    kernel) is_on || exit 0; read_keys; check_kernel "${2:?a kernel}" ;;
+    kernel) is_on || exit 0; read_keys; check_kernel "$root/boot/vmlinuz-${2:?a kernel}" "the kernel $2" ;;
     fedora) is_on || exit 0; read_keys; check_fedora ;;
     module) is_on || exit 0; read_keys; check_module "${2:-$(uname -r)}" ;;
-    *) echo "usage: pixodrome-signatures kernel KERNEL, module [KERNEL], fedora" >&2; exit 2 ;;
+    enrolled) read_certificate "${2:?a certificate}"; check_enrolled ;;
+    signed)
+        read_certificate "${3:?a certificate}"
+        refused() { answer 1 "this key did not sign $1"; }
+        check_kernel "${2:?a file}" "$2"
+        ;;
+    *) echo "usage: pixodrome-signatures kernel KERNEL, module [KERNEL], fedora, enrolled CERTIFICATE, signed FILE CERTIFICATE" >&2; exit 2 ;;
 esac

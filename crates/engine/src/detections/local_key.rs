@@ -7,7 +7,7 @@ use std::io::ErrorKind;
 use serde::Serialize;
 
 use super::firmware::{Variables, is_uefi};
-use super::{Answer, mok};
+use super::{Answer, Detection, Detections, mok, names_in};
 use crate::Machine;
 
 /// What `akmods` signs with, enrolled or not. In DER. As it was at the last action of root, which
@@ -69,5 +69,35 @@ pub(crate) fn detect(machine: &dyn Machine) -> LocalKey {
         // A part that cannot be read could have it.
         Answer::Yes if has(&copy) == Answer::Undetermined => LocalKey::Undetermined,
         Answer::Yes => LocalKey::Absent,
+    }
+}
+
+/// Whether the local key is to sign a kernel of CachyOS that is installed. The one for Easy
+/// Anti-Cheat keeps its only signature (`system/96-pixodrome-sign.install`).
+pub(super) fn detect_kernels(machine: &dyn Machine, detections: &mut Detections) {
+    let is_to_sign = |name: &String| {
+        name.starts_with("vmlinuz-") && name.contains("cachy") && !name.contains("cachyos-eac")
+    };
+    let is_there = match names_in(machine, "/boot") {
+        Some(names) => names.iter().any(is_to_sign).into(),
+        None => Answer::Undetermined,
+    };
+    let answer = match (is_there, detect(machine)) {
+        (Answer::No, _) | (_, LocalKey::Absent | LocalKey::Replaced) => Answer::No,
+        (_, LocalKey::Enrolled) => match is_to_delete(machine) {
+            Answer::No => is_there,
+            Answer::Yes => Answer::No,
+            Answer::Undetermined => Answer::Undetermined,
+        },
+        (_, LocalKey::Unverified | LocalKey::Undetermined) => Answer::Undetermined,
+    };
+    detections.record(Detection::CachyosWithLocalKey, answer);
+}
+
+/// Whether the next start may remove it: it is then of no use to sign with it.
+fn is_to_delete(machine: &dyn Machine) -> Answer {
+    match (Variables::list(machine), machine.read_bytes(LOCAL_KEY)) {
+        (Some(variables), Ok(key)) => mok::is_to_delete(&variables, &key),
+        _ => Answer::Undetermined,
     }
 }

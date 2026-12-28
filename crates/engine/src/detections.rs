@@ -83,6 +83,9 @@ pub enum Detection {
     /// The startup menu starts the default kernel. If not, choosing one has no effect.
     #[serde(rename = "default-kernel-followed")]
     DefaultKernelFollowed,
+    /// The local key is enrolled, and a CachyOS kernel is there for it to sign.
+    #[serde(rename = "cachyos-with-local-key")]
+    CachyosWithLocalKey,
 }
 
 impl Detection {
@@ -92,7 +95,7 @@ impl Detection {
 
     /// Every detection, in the order of display. The size refers to the last
     /// variant, so that a forgotten one does not compile.
-    pub const ALL: [Self; Self::DefaultKernelFollowed as usize + 1] = [
+    pub const ALL: [Self; Self::CachyosWithLocalKey as usize + 1] = [
         Self::GpuAmd,
         Self::GpuIntel,
         Self::GpuIntelRecent,
@@ -113,6 +116,7 @@ impl Detection {
         Self::UnknownMok,
         Self::NvidiaWithSecureBoot,
         Self::DefaultKernelFollowed,
+        Self::CachyosWithLocalKey,
     ];
 }
 
@@ -153,6 +157,7 @@ pub(crate) fn detect(machine: &dyn Machine) -> Detections {
     startup_menu::detect(machine, &mut detections);
     storage::detect(machine, &mut detections);
     gpu::detect(machine, &mut detections);
+    local_key::detect_kernels(machine, &mut detections);
     // Last: it needs the answers of the others.
     deduce_nvidia_with_secure_boot(&mut detections);
     detections

@@ -480,7 +480,7 @@ fn refused_kernels(refused: &RefusedKernels, fedora: FedoraDefault, ways: &[WayO
     let is_unsigned = refused.cause == KernelRefusal::NotSigned;
     let mut text = match refused.cause {
         KernelRefusal::RefusesDriver => format!(
-            "Secure Boot is on. {kernels} is installed, and signed with your personal key: it can \
+            "Secure Boot is on. {kernels} is installed, and signed with a key of this computer: it can \
              start, but with Secure Boot it refuses the NVIDIA driver, which the graphics card then \
              cannot use. To start another kernel, choose it in the startup menu. Its lines look the \
              same, except for the version: with the arrow keys, choose one without \"cachy\", then \
@@ -1242,5 +1242,6 @@ fn detection(detection: Detection) -> &'static str {
             "NVIDIA graphics card with Secure Boot on, or to be turned back on"
         }
         Detection::DefaultKernelFollowed => "startup menu that starts the default kernel",
+        Detection::CachyosWithLocalKey => "CachyOS kernel that the key of this computer can sign",
     }
 }

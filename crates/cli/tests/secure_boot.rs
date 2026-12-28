@@ -732,7 +732,7 @@ fn a_signed_kernel_that_refuses_the_nvidia_driver_is_not_said_unsigned() {
     let (_, output) = apply(&FakeComputer::new(machine()), &[], "");
     for text in [
         "Installed on this computer, but it refuses the NVIDIA driver with Secure Boot: kernel-cachyos-gcc",
-        "Warning: Secure Boot is on. kernel-cachyos-gcc is installed, and signed with your personal key: it can \
+        "Warning: Secure Boot is on. kernel-cachyos-gcc is installed, and signed with a key of this computer: it can \
          start, but with Secure Boot it refuses the NVIDIA driver, which the graphics card then cannot use.",
         "with Secure Boot, the NVIDIA driver is refused by kernel-cachyos-gcc, which may be the default kernel",
         "This plan makes the kernel of Fedora the default one again, also after updates",
@@ -772,7 +772,7 @@ fn a_kernel_is_said_neither_signed_nor_unsigned_if_the_key_gives_no_answer() {
         "Secure Boot is on, and refuses",
         "no key that it accepts",
         "not signed for Secure Boot",
-        "signed with your personal key: it can",
+        "signed with a key of this computer: it can",
         "Secure Boot refuses to start kernel-cachyos-gcc,",
         "Secure Boot still refuses",
         "kernel-cachyos-gcc still refuses",

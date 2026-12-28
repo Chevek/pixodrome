@@ -58,7 +58,7 @@ pub enum SecureBootEffect {
     /// The CachyOS kernel only comes on request, with a step in the firmware.
     CachyosOnRequest,
     /// The personal key signs the CachyOS kernel: it is in the firmware, or the Setup
-    /// Mode lets it in.
+    /// Mode lets it in. Or the local key signs the one that is installed.
     CachyosSigned,
     /// No CachyOS kernel is possible, because of the NVIDIA card.
     CachyosImpossible,
@@ -206,10 +206,6 @@ impl<'a, 'i> Prospect<'a, 'i> {
 
     fn kernel_if_on(&self) -> Option<SecureBootEffect> {
         let is_possible = |m: &Modification| self.resolution.possible(&m.id).is_some();
-        let mut possible = self.kernels().filter(|m| is_possible(m)).peekable();
-        if possible.peek().is_none() {
-            return self.no_kernel();
-        }
         let Resolution {
             catalogue,
             analysis,
@@ -218,6 +214,12 @@ impl<'a, 'i> Prospect<'a, 'i> {
         let verdict = kernel_verdict(catalogue, analysis, |m| {
             self.resolution.is_ensured(&m.id, &self.ready)
         });
+        let is_usable_here = || {
+            verdict == KernelVerdict::Usable && !installed_kernels(catalogue, analysis).is_empty()
+        };
+        if !self.kernels().any(is_possible) && !is_usable_here() {
+            return self.no_kernel();
+        }
         match verdict {
             KernelVerdict::Usable => Some(SecureBootEffect::CachyosSigned),
             // It is perhaps signed, and the one that starts.
@@ -359,6 +361,9 @@ fn installed_kernels(catalogue: &Catalogue, analysis: &Analysis) -> Vec<String> 
     kernels.cloned().collect()
 }
 
+/// What signs them all with the local key, once it is enrolled.
+const LOCAL_SIGNING: &str = "kernel-cachyos-local-signing";
+
 /// Whether the CachyOS kernels can be used with Secure Boot once this is done. What signs one
 /// of them with the personal key signs them all, but the one for Easy Anti-Cheat. An NVIDIA
 /// card that no list knows, probably a recent one, counts too.
@@ -395,6 +400,12 @@ pub(crate) fn kernel_verdict(
             (false, may_be_there && keys().any(is_unknown))
         }
     };
+    let mut modifications = catalogue.modifications.iter();
+    let local_signing = modifications.find(|m| m.id == LOCAL_SIGNING);
+    // To update, it has signed those that are there, and each kernel of the catalogue brings it.
+    let is_signed_locally = analysis.detection(Detection::CachyosWithLocalKey) == Answer::Yes
+        && local_signing.is_some_and(|m| is_done(m) || analysis.state(m).is_applied());
+    let is_signed = is_signed || is_signed_locally;
     let mut cards = [Detection::GpuNvidiaCurrent, Detection::GpuNvidia580xx].into_iter();
     let refuses_driver = cards.any(|card| analysis.detection(card) != Answer::No);
     match (is_signed, refuses_driver) {

@@ -668,7 +668,7 @@ category = "security"
 when = ["uefi", "unknown-mok"]
 on_demand = true
 requires_any = ["nvidia-signed", "nvidia-signed-580xx"]
-conflicts = ["secure-boot-mok"]
+conflicts = ["secure-boot-mok", "kernel-cachyos-local-signing"]
 undoes = ["secure-boot-mok"]
 guided = true
 title = "Remove the Secure Boot Key of akmods (MOK)"
@@ -863,6 +863,7 @@ rpm -q kernel-cachyos-lto
 # de Fedora ne sait pas compiler un module pour ce noyau, et ne le dit pas
 # (documentations/recherche-akmods-cachyos.md).
 commands = '''
+/usr/libexec/pixodrome/96-pixodrome-sign.install install # with a key of this computer that Secure Boot trusts: this kernel comes signed
 dnf copr enable -y bieszczaders/kernel-cachyos-lto
 dnf install -y kernel-cachyos-lto kernel-cachyos-lto-devel-matched
 '''
@@ -887,6 +888,7 @@ check = '''
 rpm -q kernel-cachyos
 '''
 commands = '''
+/usr/libexec/pixodrome/96-pixodrome-sign.install install # with a key of this computer that Secure Boot trusts: this kernel comes signed
 dnf copr enable -y bieszczaders/kernel-cachyos
 dnf install -y kernel-cachyos kernel-cachyos-devel-matched
 '''
@@ -913,6 +915,7 @@ check = '''
 rpm -q kernel-cachyos-lts
 '''
 commands = '''
+/usr/libexec/pixodrome/96-pixodrome-sign.install install # with a key of this computer that Secure Boot trusts: this kernel comes signed
 dnf copr enable -y bieszczaders/kernel-cachyos
 dnf install -y kernel-cachyos-lts kernel-cachyos-lts-devel-matched
 '''
@@ -934,7 +937,8 @@ needed_to_start = true
 # sbctl réserve son certificat à root (mode 0400) : le crochet en publie une copie.
 # Chaque noyau est vérifié : une mise à jour a pu en installer un non signé. Le script copié
 # aussi, en dernier : celui d'une autre version de Pixodrome est à remplacer (code 10), mais
-# les noyaux déjà signés le restent. Sans sbverify, rien ne dit s'ils le sont.
+# les noyaux déjà signés le restent. Sans sbverify, rien ne dit s'ils le sont. Le crochet préfère
+# la clé locale si elle est enrôlée : sa signature suffit aussi.
 # Les commandes vérifient la clé en dernier, une fois la copie publiée : signer avec une clé que le
 # firmware n'a pas ne sert à rien, et l'analyse suivante demande alors de l'enrôler.
 check = '''
@@ -944,16 +948,56 @@ for k in /boot/vmlinuz-*cachy*; do
     [[ $k != *cachyos-eac* ]] || continue
     test -e "$k" || exit 1
     test -r "$k" || exit 126
-    sbverify --cert /var/lib/pixodrome/personal-key.pem "$k" || exit 1
+    sbverify --cert /var/lib/pixodrome/personal-key.pem "$k" || {
+        key=/var/lib/pixodrome/local-key.der
+        /usr/libexec/pixodrome/pixodrome-signatures enrolled $key && /usr/libexec/pixodrome/pixodrome-signatures signed "$k" $key
+    } || exit 1
 done
-cmp -s /usr/libexec/pixodrome/96-pixodrome-sign.install /etc/kernel/install.d/96-pixodrome-sign.install || exit 10
+for script in 96-pixodrome-sign.install pixodrome-signatures; do
+    cmp -s /usr/libexec/pixodrome/$script /etc/kernel/install.d/$script || exit 10
+done
 '''
 check_reports_updates = true
 commands = '''
 dnf install -y sbsigntools
-install -m 755 /usr/libexec/pixodrome/96-pixodrome-sign.install /etc/kernel/install.d/
-for k in /boot/vmlinuz-*cachy*; do /etc/kernel/install.d/96-pixodrome-sign.install add "${k#/boot/vmlinuz-}"; done
+install -m 755 /usr/libexec/pixodrome/96-pixodrome-sign.install /usr/libexec/pixodrome/pixodrome-signatures /etc/kernel/install.d/
+/etc/kernel/install.d/96-pixodrome-sign.install refresh
 /usr/libexec/pixodrome/pixodrome-personal-key
+'''
+
+# La clé locale est enrôlée, et un noyau CachyOS est là : il est signé même si Secure Boot est
+# inactif, pour qu'on puisse l'activer sans repasser par Pixodrome. Un noyau qui arrive ensuite
+# l'est par le crochet ; les noyaux du catalogue le posent avant de s'installer.
+# Son échec ne change rien à ce qui démarre : rien n'empêche alors le redémarrage.
+# Pas avec le retrait de cette clé : elle ne signerait plus rien.
+[[modification]]
+id = "kernel-cachyos-local-signing"
+mode = "auto"
+category = "kernel"
+when = ["cachyos-with-local-key"]
+conflicts = ["akmods-key-removal"]
+title = "Sign the CachyOS Kernel with the Key of This Computer"
+windows = "Signed system files"
+summary = "Signs the installed CachyOS kernels with the key made on this computer, which Secure Boot already trusts, and does the same for each new version."
+source = "https://docs.fedoraproject.org/en-US/quick-docs/mok-enrollment/"
+# Sans root, avec la copie du certificat. Le crochet, lui, refait le calcul de la signature.
+check = '''
+for k in /boot/vmlinuz-*cachy*; do
+    [[ $k != *cachyos-eac* ]] || continue
+    status=0; /usr/libexec/pixodrome/pixodrome-signatures signed "$k" /var/lib/pixodrome/local-key.der || status=$?
+    [[ $status == 0 ]] || exit $status
+done
+command -v sbsign || exit 10
+for script in 96-pixodrome-sign.install pixodrome-signatures; do
+    cmp -s /usr/libexec/pixodrome/$script /etc/kernel/install.d/$script || exit 10
+done
+'''
+check_reports_updates = true
+commands = '''
+/usr/libexec/pixodrome/96-pixodrome-sign.install install
+/usr/libexec/pixodrome/96-pixodrome-sign.install refresh
+if test -e /etc/dnf/libdnf5-plugins/actions.d/cachy-default.actions; then choice=cachyos; else choice=driver; fi
+/usr/libexec/pixodrome/pixodrome-default-kernel $choice add # a kernel that was refused until now may start by default
 '''
 
 # D'abord le noyau, puis la règle : si aucun noyau CachyOS ne convient, le choix précédent

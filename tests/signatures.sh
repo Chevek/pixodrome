@@ -16,7 +16,7 @@ mkdir -p "$PIXODROME_ROOT/boot"
 # 0: accepted, 1: refused, 10: the key is only requested, 126: no answer.
 expect() {
     local code=0
-    "$here/system/pixodrome-signatures" "$3" "${4:-}" 2> "$PIXODROME_ROOT/reason" || code=$?
+    "$here/system/pixodrome-signatures" "${@:3}" 2> "$PIXODROME_ROOT/reason" || code=$?
     if [[ $code == "$2" && ( $code == 0 || -s $PIXODROME_ROOT/reason ) ]]; then echo "ok   $1"
     else echo "FAIL $1: expected $2, got $code: $(cat "$PIXODROME_ROOT/reason")"; exit 1; fi
 }
@@ -114,3 +114,55 @@ expect "without the key of Fedora" 1 fedora
 expect "with its real one" 0 fedora
 : > "$variables/$mok"
 expect "without an answer" 126 fedora
+
+# The local key: only the list of shim counts, whether Secure Boot is on or not.
+enrolled() { expect "$1" "$2" enrolled "$keys/local.der"; }
+no_firmware
+enrolled "no UEFI: no key is enrolled" 1
+for state in 0 1; do
+    firmware "$state"
+    trust "$db" other; trust "$mok" fedora-ca local
+    enrolled "Secure Boot $state: the local key is enrolled" 0
+    trust "$mok" fedora-ca other
+    enrolled "Secure Boot $state: only another key is" 1
+done
+trust "$db" local
+enrolled "a key that only the firmware has" 1
+trust "MokNew-$shim" local
+enrolled "a key that waits for the MOK screen" 1
+rm "$variables/MokNew-$shim"
+trust "MokListRT1-$shim" local
+enrolled "in the second part of the list" 0
+: > "$variables/$db"
+enrolled "what the firmware has does not matter" 0
+trust "MokDel-$shim" local
+enrolled "its deletion is requested" 1
+: > "$variables/MokDel-$shim"
+enrolled "nothing tells whether it is" 126
+rm "$variables/MokDel-$shim"
+: > "$variables/MokListRT1-$shim"
+enrolled "a part of the list cannot be read" 126
+rm "$variables"/MokListRT*
+enrolled "no list, and nothing says why" 126
+# Without attributes there, and for root only.
+mkdir -p "$PIXODROME_ROOT/sys/firmware/efi/mok-variables"
+{ head -c 44 /dev/zero; cat "$keys/local.der"; } > "$PIXODROME_ROOT/sys/firmware/efi/mok-variables/MokListRT"
+enrolled "root reads the copy that the kernel keeps" 0
+if [[ $EUID -ne 0 ]]; then
+    chmod 000 "$PIXODROME_ROOT/sys/firmware/efi/mok-variables/MokListRT"
+    enrolled "nobody else does" 126
+    chmod 600 "$PIXODROME_ROOT/sys/firmware/efi/mok-variables/MokListRT"
+fi
+expect "no certificate to look for" 126 enrolled "$keys/none.der"
+: > "$keys/empty.der"
+expect "an empty certificate" 126 enrolled "$keys/empty.der"
+
+# Who signed a file, whatever Secure Boot accepts.
+file="$PIXODROME_ROOT/boot/file"
+signed() { expect "$1" "$2" signed "$file" "$keys/local.der"; }
+no_firmware
+signed_by > "$file"; signed "nobody signed it" 1
+signed_by other > "$file"; signed "another key signed it" 1
+signed_by other local > "$file"; signed "the local key signed it too" 0
+truncate -s -10 "$file"; signed "a signature that is not whole" 1
+rm "$file"; signed "no file" 126
