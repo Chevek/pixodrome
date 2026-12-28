@@ -169,13 +169,12 @@ impl InstallOnly {
 }
 
 /// Which packages a transaction may remove, or replace by one of another name, apart from
-/// the old kernels.
+/// the old kernels. Never the running kernel, nor the default one.
 #[derive(Debug, Clone, Copy)]
 pub enum Removals<'a> {
     /// Those that the catalogue declares: any other is blocked.
     Declared(&'a [String]),
-    /// Any but the running kernel, as the user confirms them before they are done. Only for
-    /// the preliminary update.
+    /// Any, as the user confirms them before they are done. Only for the preliminary update.
     ToConfirm,
 }
 
@@ -184,6 +183,8 @@ pub struct Kernels<'a> {
     pub installed: &'a [InstallOnly],
     /// As `uname -r` gives it.
     pub running: &'a str,
+    /// The one that the next start takes, in the same form. `None` if nothing tells it.
+    pub default: Option<&'a str>,
     /// How many versions DNF keeps, 0 for all.
     pub limit: usize,
     /// What an installed package requires, one line each.
@@ -280,13 +281,16 @@ impl Record {
                 Action::Remove => RemovalCause::Removed,
             };
             match removals {
+                _ if is_needed_kernel(package, kernels) => {
+                    unexpected.insert(package.name.clone());
+                }
                 _ if cause == RemovalCause::OldKernel => {}
                 Removals::Declared(declared) if is_declared(&package.name, declared) => {}
                 Removals::Declared(_) if are_useless_headers(package, packages, kernels) => {}
-                Removals::ToConfirm if !is_running_kernel(package, kernels) => {
+                Removals::ToConfirm => {
                     to_confirm.insert(package.name.clone());
                 }
-                Removals::Declared(_) | Removals::ToConfirm => {
+                Removals::Declared(_) => {
                     unexpected.insert(package.name.clone());
                 }
             }
@@ -336,7 +340,8 @@ fn replaced_version(update: &PlannedPackage, packages: &[PlannedPackage]) -> Opt
 
 /// DNF does not say why it removes a kernel. It is an old one if a newer version
 /// comes in its place, and if as many stay as DNF keeps. Never the newest one
-/// installed, nor the running one: any other removal of a kernel must be declared.
+/// installed, nor the running one, nor the default one: any other removal of a kernel must be
+/// declared, and those two never leave.
 fn is_old_kernel(package: &PlannedPackage, all: &[PlannedPackage], kernels: &Kernels) -> bool {
     if package.action != Action::Remove || kernels.limit == 0 || !is_install_only(package, kernels)
     {
@@ -348,7 +353,7 @@ fn is_old_kernel(package: &PlannedPackage, all: &[PlannedPackage], kernels: &Ker
             && k.evr()
                 .is_some_and(|evr| compare_evr(evr, &package.evr).is_gt())
     };
-    if is_running_kernel(package, kernels) || !kernels.installed.iter().any(is_newer) {
+    if is_needed_kernel(package, kernels) || !kernels.installed.iter().any(is_newer) {
         return false;
     }
     let count = |matches: fn(&PlannedPackage) -> bool| {
@@ -367,10 +372,12 @@ fn is_install_only(package: &PlannedPackage, kernels: &Kernels) -> bool {
     installed.any(|installed| installed.full_nevra == package.full_nevra)
 }
 
-/// Whether this is a package of the kernel in use.
-fn is_running_kernel(package: &PlannedPackage, kernels: &Kernels) -> bool {
+/// Whether this is a package of the kernel in use, or of the one of the next start.
+fn is_needed_kernel(package: &PlannedPackage, kernels: &Kernels) -> bool {
     let (_, version) = split_epoch(&package.evr);
-    is_install_only(package, kernels) && kernels.running == format!("{version}.{}", package.arch)
+    let version = format!("{version}.{}", package.arch);
+    is_install_only(package, kernels)
+        && (kernels.running == version || kernels.default == Some(&version))
 }
 
 /// Whether this is one of these old kernels, its headers, or a module built for one of them.
@@ -426,7 +433,7 @@ fn are_useless_headers(
     });
     package.action == Action::Remove
         && is_install_only(package, kernels)
-        && !is_running_kernel(package, kernels)
+        && !is_needed_kernel(package, kernels)
         && !is_there
         && !comes
 }
