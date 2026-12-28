@@ -35,6 +35,12 @@ La TUI a besoin de l'étape 4 pour servir hors de GNOME et de KDE, et de l'étap
 - **Essais sur du vrai matériel** : EAC v2 après une mise à jour du noyau, toute carte NVIDIA, et le reste, dans `documentations/reste-a-verifier.md`.
 - **`akmods` de CachyOS** : deux défauts signalés, encore ouverts le 28/12/2026. Une fois le [nº 136](https://github.com/CachyOS/copr-linux-cachyos/issues/136) corrigé chez eux, voir si `system/pixodrome-akmods-key` sert encore. Le [nº 137](https://github.com/CachyOS/copr-linux-cachyos/issues/137) ne demande rien à Pixodrome. Preuves : `documentations/recherche-akmods-cachyos.md`.
 
+## Noyaux, pilotes et clés plus simples
+
+Spec : [ticket nº 135](https://github.com/Chevek/pixodrome/issues/135), en cours. Ici, seulement ce qui a été décidé après elle.
+
+- **Pilote NVIDIA en place que Secure Boot refuse à coup sûr** (décision du mainteneur, 29/12/2026) : Pixodrome le remplace et demande la clé locale en un seul passage. Il ne marche déjà pas : rien n'est perdu si l'écran MOK est manqué. Un pilote qui marche, ou dont l'état est inconnu, garde les deux passages.
+
 ## 4. Moteur ouvert aux autres bureaux, à la console et à SSH
 
 Aujourd'hui, l'analyse refuse une session sans GNOME ni KDE (`crates/engine/src/analysis.rs`), et l'assistant root aussi (`unsupported-desktop`, `crates/application/src/request.rs`).
