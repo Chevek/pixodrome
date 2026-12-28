@@ -16,6 +16,7 @@ Ailleurs :
 |---|---|---|
 | Quel noyau proposer | `kernel-cachyos-*` dans `modifications.toml` | `crates/engine/tests/real_catalogue.rs` |
 | Noyau par défaut | `system/pixodrome-default-kernel`, `system/98-pixodrome-driver-default.install`, `system/98-pixodrome-fedora-default.install` | `tests/driver-default.sh`, `tests/fedora-default.sh`, `tests/signed-default.sh`, cas `signed_default`, `driver_default`, `driver_default_580xx`, `default_kernel`, `default_kernel_nvidia`, `lts_580xx` |
+| Noyau repris dans l'archive de Fedora | `system/pixodrome-fedora-kernel`, `system/pixodrome-driver-kernel` | `tests/fedora-kernel.sh`, `tests/driver-kernel.sh`, cas `kept_kernel_580xx`, `no_kernel_580xx` |
 | Quels noyaux ont le module NVIDIA | `system/pixodrome-driver-module` | `tests/driver-module.sh` |
 | Secure Boot accepte-t-il un noyau, ou son module NVIDIA ? | `system/pixodrome-signatures` | `tests/signatures.sh`, cas `signed_default`, `driver_kernel` |
 | Signature de CachyOS | `system/96-pixodrome-sign.install`, `kernel-cachyos-signing` | `tests/signing.sh`, cas `boot_states`, `secure_boot_key` |
@@ -138,6 +139,7 @@ Secure Boot actif, un noyau ne compte que si sa signature est acceptée, et, ave
 ```bash
 /usr/libexec/pixodrome/pixodrome-signatures kernel VERSION; echo $?
 /usr/libexec/pixodrome/pixodrome-signatures module [VERSION]; echo $?   # sans version : le noyau en cours
+/usr/libexec/pixodrome/pixodrome-signatures fedora; echo $?   # un noyau Fedora pas encore installé
 ```
 
 | Code | Sens |
@@ -152,7 +154,8 @@ Secure Boot actif, un noyau ne compte que si sa signature est acceptée, et, ave
 - Une clé qui attend d'être supprimée à l'écran MOK (`MokDel`) ne compte plus.
 - **Aucun noyau ne remplit tout** : dans l'ordre, un noyau dont le module attend seulement l'écran MOK, puis le plus récent que Secure Boot accepte, où nouveau affiche. Un noyau refusé ne passe jamais avant.
 - **Sans réponse** : le noyau par défaut ne bouge pas, et la raison est écrite. Seul compte ce qu'il faut lire : un noyau moins bon et illisible n'empêche pas de choisir le meilleur.
-- `pixodrome-default-kernel set`, appelé quand un pilote arrive, échoue pour un noyau refusé ou illisible. `pixodrome-driver-kernel` ne compile rien pour un tel noyau.
+- `pixodrome-default-kernel set`, appelé quand un pilote arrive, échoue pour un noyau refusé ou illisible. Si Fedora venait déjà de mettre par défaut ce noyau refusé, celui en cours reprend la place. `pixodrome-driver-kernel` ne compile rien pour un tel noyau.
+- **Noyau repris dans l'archive de Fedora** : même règle. Rien n'est téléchargé si l'ordinateur n'a pas la clé de Fedora, ou si ses clés sont illisibles.
 
 Limites : la signature est reconnue par son certificat, sans refaire le calcul. Un noyau modifié après sa signature, une clé révoquée (`dbx`) ou une version bloquée par SBAT ne sont pas vus.
 
@@ -181,6 +184,7 @@ Aucune de ces commandes ne modifie le système. Le plan ne peut pas lire le noya
 | `kernels` ne nomme aucun noyau CachyOS | Le module NVIDIA manque : en attente d'`akmods`, ou compilation en échec | `/var/cache/akmods/nvidia/` (journaux `*.failed.log`), `/var/lib/pixodrome/driver-not-built`. Puis [`nvidia.md`](nvidia.md#pour-quel-noyau-le-pilote-est-il-compilé-) |
 | `/var/lib/pixodrome/waiting-kernel` existe | Le premier noyau nommé attend son module, le second démarre en attendant | Comme pour `kernels` |
 | `/var/lib/pixodrome/driver-kernel` existe | La réparation du pilote a choisi un autre noyau | De même |
+| Le noyau par défaut est plus ancien que le dernier de Fedora | Un [noyau gardé](nvidia.md#aucun-noyau-récent-ne-convient--le-noyau-gardé) : le pilote de Terra ne se compile pas pour le dernier | Normal : il laisse sa place dès qu'un plus récent a son module |
 | `origin` répond `signed` | Le pilote « Protected Games » impose le noyau de son image | Normal : CachyOS et ce pilote sont incompatibles |
 | Série 580, le noyau par défaut est le LTS | Voulu | Voir plus haut |
 | `GRUB_DEFAULT` n'est pas `saved` | GRUB ignore le choix de `grubby` | La commande que donne le plan : elle ajoute `GRUB_DEFAULT=saved` à la fin du fichier, puis refait le menu. Vérifié le 28/12/2026 en conteneur, `grub2-tools` 2.12-67.fc44 et 2.12-84.fc45, disques simulés : `grub.cfg` passe de `set default="0"` à `set default="${saved_entry}"`. Pas de vrai démarrage |

@@ -108,6 +108,7 @@ Ce que fait le greffon :
 - **Garder les dépendances inutiles** : une action `pre_base_setup` qui écrit `conf.clean_requirements_on_remove=0` l'emporte sur la configuration du système, pas sur `--setopt`. Rien n'est écrit dans `/etc/dnf`.
 - **`O` désigne deux choses** : l'ancienne version si un paquet du même nom arrive, sinon un paquet rendu obsolète par un autre.
 - **Ancien noyau** : DNF le retire avec `E`, comme un retrait demandé. Il se reconnaît au même nom qui arrive en `I`, avec au moins `installonly_limit` versions restantes. Le contrôle n'y compte jamais le plus récent des noyaux installés, ni celui en cours. Un module compilé pour lui (`kernel-uname-r = VERSION`) part avec lui, aussi en `E`.
+- **En-têtes sans leur noyau** : leur retrait est accepté sans être déclaré, sauf ceux du noyau en cours. Voir [« Pour quel noyau le pilote est-il compilé ? »](nvidia.md#pour-quel-noyau-le-pilote-est-il-compilé-).
 - **Scripts** : la commande du greffon hérite des variables d'environnement de `dnf`. Une variable posée par Pixodrome suffit donc à reconnaître ses appels, scriptlets RPM compris. `env -i` et un service systemd la perdent. Le scriptlet d'`akmod-nvidia` lance `akmods` en arrière-plan : lui en hérite.
 
 Pièges :

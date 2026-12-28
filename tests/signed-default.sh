@@ -149,6 +149,16 @@ says "Secure Boot refuses the kernel $new"
 is "a signed one can" "$(result set $old)" succeeds
 starts "the one of the driver" $old
 
+# The same for one that has just come for the driver, and that Fedora made the default one.
+computer fedora-ca local
+arrives $new fedora; arrives $old
+is "an older one without a signature" "$(result set $old $new)" fails
+starts "the one in use takes its place back" $new
+arrives $old fedora; module $old 620.85.02 local
+is "an older one that is accepted" "$(result set $old $new)" succeeds
+starts "it stays" $old
+is "and the one in use waits" "$(cat "$PIXODROME_ROOT/var/lib/pixodrome/waiting-kernel")" "$new $old"
+
 # What cannot be read is not a refusal: nothing changes, and the reason is told.
 unread() { starts "$1: nothing changes" "$2"; says "the default kernel stays as it is"; says "cannot be read"; }
 for name in "SecureBoot-$vendor" "$mok"; do

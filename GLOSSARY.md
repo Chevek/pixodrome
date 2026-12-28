@@ -155,7 +155,7 @@ _En anglais_: root helper, « administrator program » à l'écran
 _Avoid_: service, démon, backend
 
 **Contrôle des transactions**:
-Examen de chaque transaction DNF avant qu'elle commence : tout retrait qui n'est pas un **retrait prévu** la bloque, sauf un ancien noyau. Pour la mise à jour préalable, l'utilisateur les accepte lui-même.
+Examen de chaque transaction DNF avant qu'elle commence : tout retrait qui n'est pas un **retrait prévu** la bloque, sauf un ancien noyau, et les en-têtes d'un noyau absent. Pour la mise à jour préalable, l'utilisateur les accepte lui-même.
 _En anglais_: control of the transactions
 _Avoid_: vérification, confirmation
 
@@ -254,6 +254,11 @@ _Avoid_: mode de secours, récupération
 Noyau Fedora gardé pour démarrer si le noyau habituel ne convient plus. Avec une carte NVIDIA, il n'a pas toujours le module du pilote.
 _En anglais_: pas de terme dans le code, qui dit « kernel of Fedora »
 _Avoid_: noyau de récupération, entrée « rescue »
+
+**Noyau gardé**:
+Noyau Fedora plus ancien que le dernier, qui reste celui par défaut parce que le **pilote de Terra** ne se compile pas pour le dernier. Il était déjà installé, ou vient de l'archive de Fedora. Il ne reçoit plus de correctifs, et laisse sa place dès qu'un noyau plus récent a son **module**.
+_En anglais_: kept kernel
+_Avoid_: noyau verrouillé, noyau épinglé, noyau de secours
 
 **Noyau refusé**:
 Noyau installé qui ne convient pas avec Secure Boot actif. Soit aucune clé acceptée ne le signe, et il ne démarre pas ; soit il est signé et démarre, mais refuse le pilote de la carte NVIDIA.

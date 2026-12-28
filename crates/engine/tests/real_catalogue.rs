@@ -3740,6 +3740,7 @@ fn no_command_escapes_the_control_of_the_transactions() {
         include_str!("../../../system/pixodrome-personal-key"),
         include_str!("../../../system/pixodrome-driver-key"),
         include_str!("../../../system/pixodrome-driver-kernel"),
+        include_str!("../../../system/pixodrome-fedora-kernel"),
         include_str!("../../../system/pixodrome-driver-module"),
         include_str!("../../../system/pixodrome-nouveau"),
         include_str!("../../../system/pixodrome-default-kernel"),

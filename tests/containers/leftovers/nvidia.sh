@@ -375,6 +375,29 @@ with_terra_driver() {
     show_firmware 0
 }
 
+# From now on, no module can be built, except for this kernel, even once other headers come.
+# A real incompatibility ends one day.
+break_headers() {
+    # shellcheck disable=SC2016
+    inside 'cat > /root/break <<"END"
+#!/usr/bin/bash
+for header in /usr/src/kernels/*/include/linux/module.h; do
+    [[ $header != */"$(cat /root/not-broken)".x86_64/* ]] && ! grep -q "broken on purpose" "$header" || continue
+    # Not beside it: a file of no package would keep the directory of the headers.
+    cp --parents "$header" /root/kept; echo "#error broken on purpose" >> "$header"
+done
+END
+        mkdir -p /root/kept; chmod +x /root/break; echo "$1" > /root/not-broken; /root/break
+        echo "post_transaction:kernel-devel:in::/root/break" > /etc/dnf/libdnf5-plugins/actions.d/break.actions' "$1" || fail "no headers"
+}
+mend_headers() {
+    # shellcheck disable=SC2016
+    inside 'rm /etc/dnf/libdnf5-plugins/actions.d/break.actions
+        for header in /usr/src/kernels/*/include/linux/module.h; do
+            if [[ -e /root/kept$header ]]; then mv "/root/kept$header" "$header"; fi
+        done' || fail "no headers"
+}
+
 # What the packages of the driver change in the startup menu.
 show_startup_menu() {
     inside "mkdir -p ${entry%/*}; echo 'GRUB_CMDLINE_LINUX=\"rhgb quiet\"' > /etc/default/grub
@@ -410,9 +433,7 @@ change_series() {
     prepare "rpm -e needs-the-leftover"
     # The driver of Terra is built here: before the other one leaves, if that one works.
     if [[ $next == nvidia-driver* && -n $(podman exec "$container" /usr/libexec/pixodrome/pixodrome-driver-module kernels) ]]; then
-        # shellcheck disable=SC2016
-        inside 'for header in /usr/src/kernels/*/include/linux/module.h; do
-            cp "$header" "$header.kept"; echo "#error broken on purpose" >> "$header"; done' || fail "no headers"
+        break_headers none
         everything > "$work/everything"
         if as_pixodrome "$next" "$commands"; then fail "the commands of $next succeeded"; fi
         grep -q "the new NVIDIA driver could not be built: the old one stays" "$work/log" ||
@@ -420,8 +441,7 @@ change_series() {
         everything_stays "$next"
         expect "$present still has its module" "[[ -n \$(/usr/libexec/pixodrome/pixodrome-driver-module kernels) ]]"
         ok "the commands of $next keep $present when the new driver builds for no kernel"
-        # shellcheck disable=SC2016
-        inside 'for header in /usr/src/kernels/*/include/linux/module.h; do mv "$header.kept" "$header"; done' || fail "no headers"
+        mend_headers
         built_before=1
     fi
 

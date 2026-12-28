@@ -19,7 +19,10 @@
 #                                                              and fails if no kernel of this
 #                                                              kind can be the default one
 #   pixodrome-default-kernel fedora|cachyos add|remove [KERNEL]   after an update: never fails
-#   pixodrome-default-kernel set KERNEL          this one, whatever it is
+#   pixodrome-default-kernel set KERNEL [IN_USE]   this one, whatever it is. If it already is
+#                                                the default one, as it has just come, the
+#                                                kernel IN_USE may wait for its module, or takes
+#                                                its place back if Secure Boot refuses the other
 #   pixodrome-default-kernel install             as root: from now on, "driver" runs after each
 #                                                update, even without Pixodrome
 #   pixodrome-default-kernel check               without root: whether it does, as this version
@@ -162,9 +165,18 @@ driver="$("$driver_module" origin)" || driver=""
 case "$choice" in
     # A failure must be known.
     set)
-        version="${2:?a kernel}" command=refresh
-        accepts kernel "$version" || unchanged "Secure Boot refuses the kernel $version"
+        in_use="$version" version="${2:?a kernel}" command=refresh
         before="$(default_kernel)" || before=""
+        if ! accepts kernel "$version"; then
+            reason="$said"
+            # Fedora has already made it the default one.
+            if [[ -n $in_use && $before == "$version" ]] && can_start "$in_use"; then
+                set_default "$in_use"
+                give_up "$reason: $in_use is the default kernel"
+            fi
+            unchanged "$reason"
+        fi
+        [[ -z $in_use || $before != "$version" ]] || before="$in_use"
         set_default "$version"
         # The first one takes its place back once it has its module.
         if [[ $before != "$version" ]]; then
@@ -184,7 +196,7 @@ case "$choice" in
         elif [[ -e $actions/cachy-default.actions ]]; then choice=cachyos; fi
         ;;
     fedora | cachyos) ;;
-    *) echo "usage: pixodrome-default-kernel driver add|remove [KERNEL], fedora|cachyos refresh|add|remove [KERNEL], set KERNEL, install, check" >&2; exit 2 ;;
+    *) echo "usage: pixodrome-default-kernel driver add|remove [KERNEL], fedora|cachyos refresh|add|remove [KERNEL], set KERNEL [IN_USE], install, check" >&2; exit 2 ;;
 esac
 is_signed=""
 [[ $driver != signed ]] || is_signed=1

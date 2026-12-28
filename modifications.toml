@@ -403,7 +403,8 @@ printf '%s\n' "$code" | /usr/libexec/pixodrome/pixodrome-mok --enroll /usr/share
 # -U 0 : celui de root, car n'importe qui peut donner ce nom à un programme.
 # Le pilote signé a pu garder longtemps un noyau dont le kernel-devel n'est plus
 # publié : pixodrome-driver-kernel le compile alors pour un autre, qui démarre par
-# défaut, mais jamais pour un noyau que Secure Boot refuse. Il relance aussi une
+# défaut, mais jamais pour un noyau que Secure Boot refuse. S'il ne se compile pour aucun,
+# il en reprend un plus ancien dans l'archive de Fedora, le « noyau gardé ». Il relance aussi une
 # compilation manquante ou échouée : check regarde le module, pas seulement les paquets.
 # pixodrome-nouveau : si le module manque à un démarrage, nouveau affiche à sa place. Avant
 # la transaction, pour servir aussi quand la compilation échoue. Le service disparaît de

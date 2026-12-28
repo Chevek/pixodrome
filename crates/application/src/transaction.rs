@@ -232,7 +232,7 @@ pub fn removes_a_package(changes: &BTreeSet<Change>) -> bool {
 }
 
 impl Record {
-    /// Judges a transaction. Only these removals are accepted, apart from the two
+    /// Judges a transaction. Only these removals are accepted, apart from the
     /// exceptions of docs/adr/0007. `token` makes the refusal recognisable.
     pub fn judge(
         packages: &[PlannedPackage],
@@ -282,6 +282,7 @@ impl Record {
             match removals {
                 _ if cause == RemovalCause::OldKernel => {}
                 Removals::Declared(declared) if is_declared(&package.name, declared) => {}
+                Removals::Declared(_) if are_useless_headers(package, packages, kernels) => {}
                 Removals::ToConfirm if !is_running_kernel(package, kernels) => {
                     to_confirm.insert(package.name.clone());
                 }
@@ -400,6 +401,34 @@ fn is_headers_of(package: &PlannedPackage, kernel: &PlannedPackage) -> bool {
     let flavour = package.name.strip_suffix("-devel");
     flavour.is_some_and(|name| kernel.name.strip_suffix("-core") == Some(name))
         && (&package.evr, &package.arch) == (&kernel.evr, &kernel.arch)
+}
+
+/// Whether these are the headers of a kernel that is not there and does not come. They came
+/// alone, to build the NVIDIA driver for it, and it could not be built.
+fn are_useless_headers(
+    package: &PlannedPackage,
+    all: &[PlannedPackage],
+    kernels: &Kernels,
+) -> bool {
+    let Some(flavour) = package.name.strip_suffix("-devel") else {
+        return false;
+    };
+    let core = format!("{flavour}-core");
+    let version = split_epoch(&package.evr);
+    let is_there = kernels.installed.iter().any(|kernel| {
+        (&kernel.name, &kernel.arch) == (&core, &package.arch)
+            && kernel.evr().is_none_or(|evr| split_epoch(evr) == version)
+    });
+    let comes = all.iter().any(|other| {
+        other.is_coming()
+            && (&other.name, &other.arch) == (&core, &package.arch)
+            && split_epoch(&other.evr) == version
+    });
+    package.action == Action::Remove
+        && is_install_only(package, kernels)
+        && !is_running_kernel(package, kernels)
+        && !is_there
+        && !comes
 }
 
 /// Without an epoch, it is 0.

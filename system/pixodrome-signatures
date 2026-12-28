@@ -5,6 +5,8 @@
 #   pixodrome-signatures kernel KERNEL      whether this computer starts it
 #   pixodrome-signatures module [KERNEL]    whether this kernel, by default the one in use, loads
 #                                           its NVIDIA module. Yes if it has none
+#   pixodrome-signatures fedora             whether it starts the kernels of Fedora, even one that
+#                                           is not installed yet
 #
 # Exit 0: yes, or Secure Boot is off; 1: no; 10: not yet, the key of this module is only
 # requested, for the MOK screen of the next start; 126: no answer, which is never a no. The
@@ -103,6 +105,13 @@ check_kernel() {
     refused "$name, signed by a key that it does not know"
 }
 
+# Every kernel of Fedora has the signature of a key that this one certifies: "Fedora Secure Boot
+# CA 20200709", known by its identifier.
+check_fedora() {
+    ! is_trusted 0603551d0e04160414b280c7ae6b884e0f4d2a0d8724c25eaf6c65c326 || exit 0
+    refused "the kernels of Fedora, signed by a key that it does not know"
+}
+
 # The number of the key that signed a module is all that it says of it.
 check_module() {
     local name="the NVIDIA driver of the kernel $1" key
@@ -127,6 +136,7 @@ check_module() {
 
 case "${1:-}" in
     kernel) is_on || exit 0; read_keys; check_kernel "${2:?a kernel}" ;;
+    fedora) is_on || exit 0; read_keys; check_fedora ;;
     module) is_on || exit 0; read_keys; check_module "${2:-$(uname -r)}" ;;
-    *) echo "usage: pixodrome-signatures kernel KERNEL, module [KERNEL]" >&2; exit 2 ;;
+    *) echo "usage: pixodrome-signatures kernel KERNEL, module [KERNEL], fedora" >&2; exit 2 ;;
 esac

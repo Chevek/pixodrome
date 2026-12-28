@@ -357,6 +357,124 @@ case_lts_580xx() {
     expect_default "with the LTS kernel alone" "$newer"
     expect_plan warnings ""
 }
+# The driver of the series 580 builds for no recent kernel: an older one of Fedora comes from
+# its archive and is kept, first on a computer without any driver. On Fedora 44, the first
+# branch that is tried fails too.
+case_kept_kernel_580xx() {
+    local driver=nvidia-driver-580xx kernel=kernel-cachyos-lts branch=1 first last old newer kept commands
+    [[ $version != 44 ]] || branch=2
+    start_with_kernel "$OLD_CARD"
+    kept="$(archived_kernel $branch)"
+    choices=(--add "$driver")
+    apply_needs $driver
+    commands="$(terra_commands -580xx)"
+    break_headers "$kept"
+    everything > "$work/everything"
+    as_pixodrome "$driver" "$commands" || fail "the commands of $driver failed"
+    expect_kept "$kept"
+    expect "the archive is there, but closed" "dnf repo list --all | grep -E '^updates-archive .* disabled *$'"
+    expect "nothing changes for the other packages" "dnf check; dnf upgrade --assumeno 2>&1 | tee /tmp/upgrade
+        refute grep updates-archive /tmp/upgrade"
+    expect_plan "state $driver" "done"
+
+    # The rest of this case has no Secure Boot: this is what it would answer.
+    show_firmware 1
+    expect_signature "the kernel of the archive has the signature of Fedora" 0 kernel "$kept.x86_64"
+    expect_signature "which can be known before it comes" 0 fedora
+    show_firmware 0
+
+    restart_with "$kept.x86_64"
+    expect_plan "state $driver" "done"
+    inside "dnf reinstall -y kernel-core-$last" || fail "$last cannot be installed again"
+    expect_default "after an update of the newest kernel" "$kept"
+    mend_headers
+    inside "/usr/sbin/akmods --from-kernel-posttrans --kernels '$last.x86_64'" || fail "akmods failed for $last"
+    expect_default "once the driver can be built for the newest kernel" "$last"
+}
+
+# The same when it replaces a driver that works: nothing changes as long as no kernel suits, or
+# without an answer of the archive. Then the kernel comes with the driver. The user has opened
+# the archive: it stays open.
+case_no_kernel_580xx() {
+    local driver=nvidia-driver-580xx kernel=kernel-cachyos-lts first last old newer kept commands
+    start_with_kernel "$CURRENT_CARD"
+    kept="$(archived_kernel 1)"
+    choices=(--add nvidia-driver)
+    apply_needs nvidia-driver
+    commands="$(terra_commands "")"
+    as_pixodrome nvidia-driver "$commands" || fail "the commands of nvidia-driver failed"
+    expect_module "$last"
+
+    show_card "$OLD_CARD"
+    choices=(--add "$driver")
+    commands="$(terra_commands -580xx)"
+    break_headers none
+    fails_without_change "nor for the older ones tried from its archive"
+    ok "$driver builds for no kernel: the old driver and its kernel stay"
+    # Its name in /etc/hosts is not enough on Fedora 45.
+    inside "dnf config-manager setopt updates-archive.baseurl=http://127.0.0.1:9/" || fail "the archive still answers"
+    fails_without_change "the archive of the older kernels of Fedora does not answer. Try again later"
+    ok "the archive does not answer: the old driver and its kernel stay"
+    inside "dnf config-manager unsetopt updates-archive.baseurl; dnf config-manager setopt updates-archive.enabled=1" ||
+        fail "the archive cannot be opened"
+    break_headers "$kept"
+    as_pixodrome "$driver" "$commands" || fail "the commands of $driver failed"
+    expect_kept "$kept"
+    expect "the archive is still open, as the user has set it" "dnf repo list --all | grep -E '^updates-archive .* enabled *$'"
+    python3 -I - "$work/history" "$kept" <<'END' || fail "the kernel did not come with the driver"
+import json, sys
+wanted = {"kernel-core-0:" + sys.argv[2] + ".x86_64", "kmod-nvidia-580xx-", "nvidia-driver-580xx-3:"}
+came = [[p["nevra"] for p in done["packages"] if p["action"] == "Install"] for done in json.load(open(sys.argv[1]))]
+sys.exit(not any(all(any(n.startswith(w) for n in names) for w in wanted) for names in came))
+END
+    ok "one transaction brings the kernel, the driver and its module"
+    expect_plan "state $driver" "done"
+}
+
+# The newest kernel of Fedora, in use, without any driver. DNF knows the archive only here.
+start_with_kernel() {
+    start "$1"
+    install_pixodrome
+    show_firmware 0
+    prepare_default_kernel
+    install_kernel "kernel-core-$last kernel-modules-$last kernel-devel-matched-$last"
+    show_running_kernel "$last.x86_64"
+}
+# The last version of the branch that is this many before that of the newest kernel.
+archived_kernel() {
+    podman exec "$container" dnf -q repoquery --repo=trial --qf '%{version}-%{release}\n' kernel-core \
+        "--repofrompath=trial,https://fedoraproject-updates-archive.fedoraproject.org/fedora/$version/x86_64/" 2>> "$work/log" |
+        cat - <(echo "$last") | sort -V |
+        awk -F. -v before="$1" '{ if ($1 "." $2 != branch) count++; branch = $1 "." $2; newest[count] = $0 } END { print newest[count - before] }' |
+        grep . || fail "the archive cannot be read"
+}
+# The commands of $driver fail for this reason, and leave everything as it was.
+fails_without_change() {
+    local reason
+    everything > "$work/everything"
+    : > "$work/log"
+    if as_pixodrome "$driver" "$commands"; then fail "the commands of $driver succeeded"; fi
+    for reason in "$1" "the new NVIDIA driver could not be built: the old one stays"; do
+        grep -qF -- "$reason" "$work/log" || fail "the commands of $driver failed for another reason than: $reason"
+    done
+    everything_stays "$driver"
+    expect_module "$last"
+    expect_default "the driver could not come" "$last"
+    expect "no headers are left" "[[ \$(ls /usr/src/kernels) == '$last.x86_64' ]]; dnf repo list --all | grep -E '^updates-archive .* disabled *$'"
+}
+expect_kept() {
+    expect_module "$1"
+    expect_default "it is kept" "$1"
+    expect "it is noted" "[[ \$(cat /var/lib/pixodrome/waiting-kernel) == '$last.x86_64 $1.x86_64' ]]
+        grep '^$last.x86_64 580' /var/lib/pixodrome/driver-not-built"
+    # shellcheck disable=SC2016
+    expect "only this kernel comes from the archive, signed by Fedora" 'dnf repoquery --installed --qf "%{from_repo} %{name} %{version}-%{release}\n" |
+            grep "^updates-archive " | tee /tmp/archived
+        [[ $(sort /tmp/archived | cut -d " " -f 2 | xargs) == "kernel kernel-core kernel-devel kernel-modules kernel-modules-core" ]]
+        [[ $(cut -d " " -f 3 /tmp/archived | sort -u) == "$1" ]]
+        rpm -q --qf "%{name} %{rsaheader:pgpsig}%{openpgp:pgpsig}\n" "kernel-core-$1" | tee /tmp/signature; grep "Key" /tmp/signature' "$1"
+    expect "no other headers are left" "[[ \$(ls /usr/src/kernels | xargs) == '$(printf '%s.x86_64\n' "$1" "$last" | sort | xargs)' ]]"
+}
 # Without the module, nouveau loads all the same: the packages only keep it from loading by
 # itself. No service runs here, and no module is really loaded.
 expect_nouveau() {

@@ -16,7 +16,7 @@ mkdir -p "$PIXODROME_ROOT/boot"
 # 0: accepted, 1: refused, 10: the key is only requested, 126: no answer.
 expect() {
     local code=0
-    "$here/system/pixodrome-signatures" "$3" "$4" 2> "$PIXODROME_ROOT/reason" || code=$?
+    "$here/system/pixodrome-signatures" "$3" "${4:-}" 2> "$PIXODROME_ROOT/reason" || code=$?
     if [[ $code == "$2" && ( $code == 0 || -s $PIXODROME_ROOT/reason ) ]]; then echo "ok   $1"
     else echo "FAIL $1: expected $2, got $code: $(cat "$PIXODROME_ROOT/reason")"; exit 1; fi
 }
@@ -103,3 +103,14 @@ expect "a computer that does not start with shim" 1 module "$fedora"
 expect "whose firmware has the key" 0 kernel "$fedora"
 rm "$variables"/*
 expect "the variables of the firmware are not there" 126 kernel "$fedora"
+
+# A kernel of Fedora that is not installed yet.
+no_firmware
+expect "no UEFI: a kernel of Fedora can come" 0 fedora
+firmware 1; trust "$db" local
+trust "$mok" local
+expect "without the key of Fedora" 1 fedora
+{ printf '\7\0\0\0'; cat "$here/tests/containers/leftovers/fedora-secure-boot-ca.der"; } > "$variables/$mok"
+expect "with its real one" 0 fedora
+: > "$variables/$mok"
+expect "without an answer" 126 fedora
