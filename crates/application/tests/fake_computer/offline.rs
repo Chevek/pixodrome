@@ -59,6 +59,8 @@ pub enum Other {
     FedoraUpgrade,
     /// A tool that Pixodrome does not know.
     Unknown,
+    /// GNOME Software, with DNF: nothing tells it from an update of Pixodrome.
+    Software,
 }
 
 /// As dnf 5.4.10.0 wrote it in a container, on 27/12/2026.
@@ -138,17 +140,13 @@ impl FakeComputer {
         self.machine.change_output(HISTORY, &list);
     }
 
-    /// GNOME Software has prepared its updates with DNF, for the next start.
-    pub fn with_an_update_of_software(self) -> Self {
-        let mut offline = self.offline.lock().unwrap();
-        (offline.is_prepared, offline.is_armed) = (true, true);
-        self.write_state(Some("ready"));
-        self.write_link(&offline);
-        drop(offline);
-        self
-    }
-
     fn arm_other(&self, offline: &mut Offline, other: Other) {
+        if other == Other::Software {
+            (offline.is_prepared, offline.is_armed) = (true, true);
+            self.machine.change_command(IS_ARMED, 0, "");
+            self.write_state(Some("ready"));
+            return self.write_link(offline);
+        }
         offline.other = Some(other);
         if other == Other::FedoraUpgrade {
             self.machine.change_file(STATE, Ok(UPGRADE.as_bytes()));
@@ -164,7 +162,7 @@ impl FakeComputer {
         let link = match offline.other {
             Some(Other::Discover) => "/var/lib/PackageKit/prepared-update\n",
             Some(Other::Unknown) => "/var/lib/other-tool\n",
-            Some(Other::FedoraUpgrade) => dnf,
+            Some(Other::FedoraUpgrade | Other::Software) => dnf,
             None if offline.is_armed => dnf,
             None => "",
         };
@@ -260,7 +258,11 @@ impl FakeComputer {
 
     /// Whether the next start still installs the update of another tool.
     pub fn has_an_update_of(&self, other: Other) -> bool {
-        self.offline.lock().unwrap().other == Some(other)
+        let offline = self.offline.lock().unwrap();
+        match other {
+            Other::Software => offline.is_armed,
+            other => offline.other == Some(other),
+        }
     }
 
     /// Runs the commands of the preliminary update. `None` for the others.

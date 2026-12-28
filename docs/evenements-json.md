@@ -131,7 +131,7 @@ Les codes de `reasons`, dans `refused`. L'assistant s'arrête à la première ca
 | `unsupported-machine` | les deux | ni Fedora 44 ni 45, Fedora Atomic, ou système impossible à identifier |
 | `unsupported-desktop` | les deux | aucune session GNOME ou KDE ouverte pour l'utilisateur par le gestionnaire de connexion |
 | la liste | application | voir le tableau suivant |
-| `other-update-scheduled` | les deux | un autre outil a déjà programmé une mise à jour pour le prochain démarrage, que DNF annulerait. Dire de redémarrer d'abord. Une application n'est alors acceptée que pour réparer le pilote NVIDIA |
+| `other-update-scheduled` | les deux | une mise à jour est déjà programmée pour le prochain démarrage, et DNF l'annulerait. Dire de redémarrer d'abord. Une application est refusée quelle que soit cette mise à jour, même la nôtre, sauf pour réparer le pilote NVIDIA. Une mise à jour préalable ne l'est pas pour celles que DNF garde (GNOME Software, la nôtre) : elle les remplace |
 | `transactions-not-controlled` | les deux | le contrôle des transactions ne bloque pas un retrait imprévu : greffon `libdnf5-plugin-actions` absent, désactivé ou sans réponse ([ADR 0007](adr/0007-transactions-controlees-sans-confirmation.md)) |
 | `log-not-writable` | les deux | le journal ne peut pas être créé |
 
@@ -203,7 +203,8 @@ Exception : avec [`driver-module-missing`](plan-json.md#module-nvidia-manquant),
 | Fonction | Réponse | Conduite |
 |---|---|---|
 | `update::scheduled::scheduled` | `PackageKit` (Discover), `FedoraUpgrade` (changement de version de Fedora par DNF) ou `Other` | ne rien préparer ni appliquer, même si le système est à jour : une transaction ordinaire annulerait celle de Discover. Proposer de redémarrer ; sans accord, ne rien faire. Au retour, chercher de nouveau |
-| | `None` | aussi pour les mises à jour de GNOME Software, que la nôtre remplace. Regarder alors les deux suivantes |
+| | `Updates` : des mises à jour que DNF garde, de GNOME Software, d'un autre outil ou de Pixodrome | regarder `waits_for_restart`. S'il répond `false`, chercher d'abord : notre mise à jour préalable les remplace, sans rien demander de plus. Mais si l'application commencerait sans elle (système à jour, paquets en attente d'un module, ou nôtre de moins de 24 heures), même conduite que pour `PackageKit` |
+| | `None` | rien n'est programmé, même si DNF a téléchargé quelque chose |
 | `update::last::waits_for_restart` | `true` | des mises à jour déjà acceptées n'attendent que leur redémarrage : proposer seulement celui-ci |
 | `update::scheduled::downloaded_version` | une version de Fedora | téléchargée, mais pas programmée : dire, avant l'accord, que la préparation la remplace |
 
@@ -414,7 +415,7 @@ L'assistant écrit un fichier par application, **et un par mise à jour préalab
 `session::LogCopy` garde ce que l'interface reçoit dans `$XDG_STATE_HOME/pixodrome/` (par défaut `~/.local/state/pixodrome/`), pour l'utilisateur seul. La créer avant `session::apply` ou `update::session::update`, dire à l'utilisateur si c'est impossible, et donner son chemin (`path`) avec le bilan. Si l'assistant n'a pas commencé, elle est supprimée.
 
 - Nom : date et heure UTC, `2026-12-25_011211.042.log`. Les dix derniers sont gardés dans chaque dossier.
-- Texte : les secondes depuis le début, puis l'événement. `|` précède une ligne de sortie, `$` une commande. Un événement nouveau s'écrit de lui-même, avec ses champs en JSON. La première ligne dit « application » même pour une mise à jour préalable, qui se reconnaît à `update-started`.
+- Texte : les secondes depuis le début, puis l'événement. `|` précède une ligne de sortie, `$` une commande. Un événement nouveau s'écrit de lui-même, avec ses champs en JSON. La première ligne donne la version et la date, sans dire l'action : `started` ouvre une application, `update-started` une mise à jour préalable.
 - La copie contient aussi ce qui s'exécute dans la session, absent du journal de root : les commandes de session, et les Flatpak de l'utilisateur.
 - Les compilations du module NVIDIA qui échouent laissent leur propre journal, `/var/log/pixodrome/nvidia-NOYAU.log`. Il ne compte pas dans les dix, et la compilation suivante pour ce noyau le supprime ou le remplace.
 - Un dossier qui est un lien symbolique, qui appartient à un autre utilisateur ou qu'un autre peut modifier est refusé.

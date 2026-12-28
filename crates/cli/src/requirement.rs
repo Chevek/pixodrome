@@ -14,7 +14,7 @@ use crate::apply::{Situation, printable};
 use crate::held_back::write_held_back;
 use crate::restart::{self, Notes};
 use crate::resume;
-use crate::scheduled::{comes_first, waiting};
+use crate::scheduled::{comes_first, waiting, waiting_before_an_update};
 use crate::style::Style;
 use crate::text::app_store;
 use crate::update::asks;
@@ -31,14 +31,15 @@ pub enum Requirement {
 }
 
 /// Looks for system updates until it has an answer, or until the user gives up. With
-/// `--yes`, nothing is asked. An update already scheduled comes before all that.
+/// `--yes`, nothing is asked. An update already scheduled comes before all that, except one that the
+/// preliminary update would replace: it only comes before the application.
 pub fn check(
     situation: &Situation,
     confirmed: bool,
     session: &mut Session,
     output: &mut dyn Write,
 ) -> io::Result<Requirement> {
-    if let Some(waiting) = waiting(situation.machine) {
+    if let Some(waiting) = waiting_before_an_update(situation.machine) {
         return comes_first(situation, waiting, confirmed, session, output);
     }
     let styles = situation.styles;
@@ -73,6 +74,13 @@ pub fn check(
         if let Some(last) = last.as_ref().filter(|_| !is_told) {
             write_last(situation, last, &updates, output)?;
             is_told = true;
+        }
+        let goes_on = match updates {
+            SystemUpdates::None | SystemUpdates::HeldBack(_) => true,
+            SystemUpdates::Available | SystemUpdates::Unknown(_) => is_recent,
+        };
+        if goes_on && let Some(waiting) = waiting(situation.machine) {
+            return comes_first(situation, waiting, confirmed, session, output);
         }
         let cause = match updates {
             SystemUpdates::None => return propose_restart(situation, confirmed, session, output),

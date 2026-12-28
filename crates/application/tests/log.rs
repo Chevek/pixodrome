@@ -6,7 +6,7 @@ mod fake_computer;
 use fake_computer::fake_machine::FakeMachine;
 use fake_computer::{Execution, FakeComputer};
 use pixodrome_application::session::{self, Ending, Helper, LogCopy};
-use pixodrome_application::{Event, Outcome, RefusalReason, helper};
+use pixodrome_application::{Event, Log, Outcome, RefusalReason, helper};
 use pixodrome_engine::{INSTALLED_CATALOGUE, load_catalogue};
 
 const CATALOGUE: &str = r#"
@@ -152,6 +152,17 @@ fn an_application_that_did_not_start_leaves_no_copy() {
         apply(&computer, &["fonts"]);
         assert_eq!(computer.copies(), [""; 0]);
     }
+}
+
+/// The same first line for an application and for a preliminary update: the event that
+/// follows tells which.
+#[test]
+fn the_first_line_is_true_for_any_action() {
+    let mut log = Vec::new();
+    Log::new(&mut log).unwrap();
+    let log = String::from_utf8(log).unwrap();
+    assert!(log.contains(", log started on 20"), "{log}");
+    assert!(log.ends_with(" UTC\n"), "{log}");
 }
 
 #[test]

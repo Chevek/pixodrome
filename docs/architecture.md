@@ -97,7 +97,7 @@ L'assistant refuse **avant** la première commande, dans cet ordre :
 1. `forget_inherited` : rien de la session ne survit dans le processus root.
 2. `authorise` : l'utilisateur vient de `pkexec`, et une seule action tourne à la fois.
 3. Une nouvelle analyse de la machine, et le jugement de la liste (`request.rs`).
-4. Aucune mise à jour programmée par PackageKit, par un outil inconnu ou pour changer de version de Fedora, sauf pour réparer le module NVIDIA. L'assistant ne refuse ni la nôtre, que l'interface arrête, ni celle de GNOME Software.
+4. Pour une application : aucune mise à jour programmée, de qui que ce soit, sauf pour réparer le module NVIDIA. Pour une mise à jour préalable : aucune de PackageKit, d'un outil inconnu ou pour changer de version de Fedora ; elle remplace les autres.
 5. Le contrôle DNF bloque vraiment (`Control::blocks`).
 6. Le journal s'ouvre, en dernier : une liste refusée n'en a pas.
 
