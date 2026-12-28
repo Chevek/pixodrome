@@ -16,6 +16,7 @@ Ailleurs :
 |---|---|---|
 | Carte et série | `crates/engine/src/detections/gpu.rs`, `gpu_ids.rs` | `crates/engine/tests/gpu.rs` |
 | Pilote retenu, pilote remplacé | `crates/engine/src/resolution.rs`, `nvidia-*` dans `modifications.toml` | `crates/engine/tests/real_catalogue.rs` |
+| Dire quel noyau est gardé | `system/pixodrome-kept-kernel` | `tests/kept-kernel.sh`, cas `kept_kernel_580xx` |
 | Installer le pilote de Terra, choisir le noyau | `system/pixodrome-driver-kernel` | `tests/driver-kernel.sh`, cas `nvidia_rpmfusion*`, `series_terra`, `driver_kernel`, `kept_kernel_580xx`, `no_kernel_580xx` |
 | Le module est-il là, pour quels noyaux ? | `system/pixodrome-driver-module` | `tests/driver-module.sh` |
 | Pilote signé : installer, mettre à jour, verrouiller | `system/pixodrome-nvidia-signed` | `tests/nvidia-signed-*.sh`, `crates/cli/tests/signed_driver.rs`, cas `signed_*`, `series_signed` |
@@ -103,12 +104,37 @@ Pour 2 et 3 :
 - Archive injoignable, ou aucun noyau qui convient : les commandes échouent et disent pourquoi. Un pilote qui marchait reste, avec son noyau par défaut. Sans pilote à perdre, celui de Terra est déjà installé, sans module : nouveau affiche.
 - Rien de tout cela pour « Protected Games », dont le noyau vient de son image.
 
-**Savoir quel noyau est gardé, et pourquoi**, sans root : `/var/lib/pixodrome/waiting-kernel` donne « ATTEND GARDÉ » ; `/var/lib/pixodrome/driver-not-built` a une ligne « NOYAU PILOTE » pour chaque compilation ratée. Un nouveau noyau dont le module se compile reprend la place : [`noyaux.md`](noyaux.md#jamais-un-noyau-sans-son-module-nvidia).
+**Savoir quel noyau est gardé, et pourquoi**, sans root : `pixodrome-kept-kernel` écrit « GARDÉ DERNIER PILOTE », ou rien. Il lit :
+
+- `/var/lib/pixodrome/waiting-kernel` : « ATTEND GARDÉ », aussi pour une attente ordinaire ;
+- les compilations ratées de cette version du pilote : `/var/lib/pixodrome/driver-not-built`, une ligne « NOYAU PILOTE » chacune, et `/var/cache/akmods/nvidia*/PILOTE-…-for-NOYAU.failed.log`, qu'`akmods` laisse quand DNF seul a apporté le noyau. Tous peuvent les lire (vérifié le 28/12/2026, `akmods` 0.6.2-14).
+
+Un noyau est gardé si le dernier noyau de Fedora connu ici, installé ou seulement essayé, est plus récent que lui, a échoué, et n'a toujours pas le module. Un plus récent encore, pas essayé, fait taire le message : on ne sait pas. Limite : un noyau mis par défaut à la main n'est pas vu, car seul root peut lire ce choix.
+
+Un nouveau noyau dont le module se compile reprend la place : [`noyaux.md`](noyaux.md#jamais-un-noyau-sans-son-module-nvidia).
 
 Vérifié le 28/12/2026 en conteneur, avec les vrais noyaux, l'archive, le pilote 580.196.11 de Terra, `akmods` et `grubby` ; carte et `uname -r` simulés, aucun démarrage. Les en-têtes des autres noyaux étaient cassés exprès :
 
 - sans pilote au départ (cas `kept_kernel_580xx`) : 7.2.15 gardé sur Fedora 45 au premier essai, 7.1.13 sur Fedora 44 au second, celui de 7.2.15 ayant échoué. Le dernier noyau, réinstallé, ne prend pas la place, puis la reprend une fois son module compilé ;
 - à la place d'un pilote qui marche (cas `no_kernel_580xx`), Fedora 44 et 45 : rien ne change quand aucun noyau ne convient, ni quand l'archive ne répond pas ; ensuite, 7.2.15, le pilote et son module viennent en une transaction, l'archive ouverte par l'utilisateur restant ouverte.
+
+#### Taille du noyau repris
+
+Le plan annonce des maximums (`OLDER_KERNEL_ROOM`, `crates/engine/src/kept_kernel.rs`) : 500 Mio à télécharger, 2 Gio libres dans `/`, 400 Mio dans `/boot`. Mesuré le 28/12/2026 en conteneur, Fedora 44 et 45, pilote 580 :
+
+| Ce qui compte | Mesure |
+|---|---|
+| Un noyau de l'archive, en-têtes compris | au plus 272 Mo à télécharger et 543 Mo installés (7.2.5, Fedora 44) ; 229 et 512 Mo pour 7.3.10 |
+| En-têtes seuls, pour les deux essais ratés possibles avant lui | au plus 61 Mo à télécharger et 262 Mo installés chacun, retirés après l'échec |
+| Liste des paquets de l'archive | 86 Mio sur Fedora 44, 25 Mio sur Fedora 45 |
+| Dossier de compilation, dans `/var/lib/pixodrome` | jusqu'à 762 Mio, vidé à la fin |
+| Pic dans `/` | 1,1 Gio relevé sur Fedora 44 (noyau, module, dossier de compilation, fichiers temporaires de `dracut`), sans les paquets téléchargés ni les listes. Environ 600 Mio restent |
+| `/boot`, sans l'`initramfs` | 33 Mo |
+| `initramfs` | 77 à 82 Mo pour le conteneur ; 241 à 244 Mo avec tous les pilotes et leurs firmwares (`dracut --no-hostonly`) ; 327 à 331 Mo avec, en plus, les modules NVIDIA 580 |
+
+- Le maximum de `/boot` est donc 364 Mo. Un `initramfs` ordinaire ne contient que les pilotes de l'ordinateur, et prend bien moins : non mesuré sur un vrai PC.
+- `/tmp`, souvent en mémoire, reçoit jusqu'à 2,9 Gio pendant la compilation. « Performance » en a besoin dans tous les cas : ce n'est pas compté.
+- **À refaire** si un noyau de l'archive dépasse ces tailles : `dnf repoquery` avec `%{downloadsize}` et `%{installsize}`.
 
 Questions en lecture seule, sans root :
 

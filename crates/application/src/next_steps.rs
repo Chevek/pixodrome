@@ -39,6 +39,9 @@ pub struct NextSteps<'a> {
     /// [`Warning::DefaultKernelIgnored`] or [`Warning::DefaultKernelUnknown`], if this
     /// application ran what it is about: the kernel that starts may not be the one chosen.
     pub default_kernel: Option<&'a Warning>,
+    /// [`Warning::KernelKept`], if this application ran the driver and an older kernel of
+    /// Fedora is now kept for it.
+    pub kept_kernel: Option<Warning>,
     /// The restarts to propose, never to do without an answer. Empty if there is
     /// no reason to restart, or if it is not safe yet.
     pub restarts: Vec<Restart>,
@@ -150,10 +153,7 @@ impl<'a> NextSteps<'a> {
         });
         let was_run = |id: &Option<String>| {
             let mut steps = report.steps.iter();
-            steps.any(|step| {
-                Some(&step.id) == id.as_ref()
-                    && !matches!(step.outcome, Outcome::Skipped { .. } | Outcome::NotStarted)
-            })
+            steps.any(|step| Some(&step.id) == id.as_ref() && step.outcome.was_run())
         };
         let default_kernel = plan.warnings.iter().find(|warning| match warning {
             Warning::DefaultKernelIgnored {
@@ -165,6 +165,19 @@ impl<'a> NextSteps<'a> {
                 kernel_choice,
             } => was_run(driver) || was_run(kernel_choice),
             _ => false,
+        });
+        let protected_games = plan.warnings.iter().find_map(|warning| match warning {
+            Warning::OlderKernelPossible {
+                protected_games, ..
+            }
+            | Warning::KernelKept {
+                protected_games, ..
+            } => Some(protected_games.clone()),
+            _ => None,
+        });
+        let kept_kernel = report.kept_kernel.clone().map(|kept| Warning::KernelKept {
+            kept,
+            protected_games: protected_games.unwrap_or_default(),
         });
         let screen = expected.and_then(|expected| expected.mok_screen.as_ref());
         let earlier_mok_screen = screen.filter(|_| report.mok_screen.is_none());
@@ -197,6 +210,7 @@ impl<'a> NextSteps<'a> {
             eac_entry_later: entry_later.filter(|_| before_factory_keys.is_none()),
             unsigned_kernels,
             default_kernel,
+            kept_kernel,
             restarts,
             earlier_mok_screen,
             gives_new_mok_code,

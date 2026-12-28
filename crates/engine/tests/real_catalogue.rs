@@ -64,7 +64,11 @@ fn plan_with<'a>(
         added: owned(added),
         refused: owned(refused),
     };
-    compute_plan(catalogue, &analysis(machine, catalogue), &choices).unwrap()
+    let mut plan = compute_plan(catalogue, &analysis(machine, catalogue), &choices).unwrap();
+    // It comes with every driver to build: kept_kernel.rs tests it.
+    plan.warnings
+        .retain(|warning| !matches!(warning, Warning::OlderKernelPossible { .. }));
+    plan
 }
 
 /// The modifications on which the machines of the spec differ.

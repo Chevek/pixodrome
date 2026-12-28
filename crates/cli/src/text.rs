@@ -8,6 +8,7 @@ use crate::commands::{Display, Steps};
 use crate::default_kernel;
 use crate::driver_module;
 use crate::eac::blocking_option;
+use crate::kept_kernel;
 use crate::secure_boot::write_secure_boot;
 use crate::style::{Style, Styles};
 
@@ -71,6 +72,7 @@ pub fn write_plan(
             | Warning::EacEntryLater { .. }
             | Warning::AppliedReplaced { .. }
             | Warning::SupersededKernel { .. }
+            | Warning::OlderKernelPossible { .. }
             | Warning::CheckSecureBootAfterRestart { .. }
             | Warning::SecureBootStillOff { .. } => "Information",
             _ => "Warning",
@@ -808,6 +810,14 @@ pub fn warning(warning: &Warning) -> String {
             "Pixodrome could not find out which Linux kernel {id} brings. It may be older than \
              the one that this computer has now, and lack the latest security fixes"
         ),
+        Warning::OlderKernelPossible {
+            driver,
+            protected_games,
+        } => kept_kernel::possible(driver, protected_games),
+        Warning::KernelKept {
+            kept,
+            protected_games,
+        } => kept_kernel::kept(kept, protected_games),
         Warning::NvidiaTooOld => {
             "the NVIDIA graphics card of this computer is too old for every driver that \
              Pixodrome can install. It keeps its present driver"

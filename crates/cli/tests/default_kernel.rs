@@ -88,7 +88,11 @@ fn apply(computer: &FakeComputer, options: &[&str], answers: &str) -> (Exit, Str
 fn plan(computer: &FakeComputer, options: &[&str]) -> Value {
     let arguments = [&["plan", "--json"], options].concat();
     let (_, output, _) = run_command(None, computer, &arguments, "");
-    serde_json::from_str(&output).unwrap()
+    let mut plan: Value = serde_json::from_str(&output).unwrap();
+    // It comes with every driver to build: kept_kernel.rs tests it.
+    let warnings = plan["warnings"].as_array_mut().unwrap();
+    warnings.retain(|warning| warning["code"] != "older-kernel-possible");
+    plan
 }
 
 #[test]
