@@ -125,6 +125,7 @@ Les deux séries ont les mêmes fichiers, sans conflit déclaré, et DNF ne remp
 - La série 580 de Terra a des noms suffixés (`-580xx`) ; celle d'Universal Blue a les noms de la série actuelle. Seule la version les distingue.
 - `nvidia-driver-common`, propre à la série actuelle, rend obsolètes `libnvidia-cfg`, `libnvidia-gpucomp` et `libnvidia-ml` de l'image 580. Vers la série actuelle, DNF les retire donc : ils sont déclarés. Vers la série 580, il faut retirer `nvidia-driver-common`, sinon DNF ne trouve pas de solution.
 - `pixodrome-nvidia-signed in-the-way open|lts` nomme les paquets à retirer.
+- Aucun paquet n'exige une version de `nvidia-modprobe` : celui de l'image 580 restait avec le pilote actuel de Terra. `dnf do --action=install` ne met pas à jour un paquet déjà installé ; le retirer par son nom complet dans la même transaction donne une simple mise à jour.
 - **Options du noyau et services** : les paquets de l'ancien pilote partent après l'arrivée des nouveaux. Quand leurs noms diffèrent, leur script de retrait enlève `rd.driver.blacklist=nouveau` du menu de démarrage et désactive les services (`nvidia-powerd`, et ceux de la veille pour la série 580), que le nouveau pilote venait d'ajouter. Cela touchait aussi le passage de Terra 580 au pilote signé 580. Les commandes les remettent après la transaction.
 
 ### Retirer un paquet sans en emporter d'autre
