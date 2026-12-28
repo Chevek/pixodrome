@@ -123,6 +123,10 @@ Conditions : noyaux installés sans leurs scriptlets, `depmod` lancé à la main
 
 `LC_ALL` l'emporte sur `LC_ADDRESS` : il faut le retirer ou le changer. Une clé déjà créée est gardée dans les deux sens du remplacement (essayé).
 
+Pixodrome crée la clé avec les deux paquets, sans installer de langue : `kmodgenca`, un script bash dans les deux cas, demande le pays à `locale`, que `system/pixodrome-akmods-key` remplace par une fonction exportée (`US`, la valeur de secours de Fedora). Vérifié le 28/12/2026 en conteneur, Fedora 44 et 45, avec `LC_ALL=C.UTF-8`, aussi après une création échouée qui a laissé une clé privée seule. La clé signe ensuite un module (v4l2loopback) pour le noyau LTO et un pour celui de Fedora, avec l'`akmods` du COPR (`tests/containers/leftovers.sh`, cas `akmods_cachyos`).
+
+Au démarrage, le service `akmods-keygen@` lance la même commande avec la langue du système. Avec l'`akmods` du COPR, essayé le 28/12/2026 avec un vrai systemd en conteneur (44 et 45) : clé créée avec `en_US.UTF-8` (`C=US`) et `fr_FR.UTF-8` (`C=FR`), `glibc-all-langpacks` installé ; aucune clé avec `C.UTF-8`. Pixodrome ne corrige pas ce dernier cas, rare : il crée la clé lui-même quand il en a besoin.
+
 ### Revenir au paquet de Fedora
 
 Avec `excludepkgs=akmods` sur le COPR :

@@ -1,0 +1,15 @@
+#!/usr/bin/bash
+# Creates the key that signs the modules built by akmods, unless it is there. As root.
+#
+# kmodgenca writes in it the country that "locale" gives. The language of the root helper,
+# C.UTF-8, has none: the kmodgenca of Fedora then takes US, but the one that the COPR
+# kernel-cachyos-lto brings fails (documentations/recherche-akmods-cachyos.md). Both are
+# scripts of bash: this function answers them in place of the real tool.
+set -euo pipefail
+
+[[ ! -e ${PIXODROME_ROOT:-}/etc/pki/akmods/certs/public_key.der ]] || exit 0
+# shellcheck disable=SC2329 # called by kmodgenca
+locale() { echo US; }
+export -f locale
+# openssl writes a dot or a plus for each number that it tries: not shown.
+kmodgenca -a 2>&1 | sed -E '/^[-.+*]+$/d'

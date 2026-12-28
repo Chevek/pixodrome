@@ -557,6 +557,8 @@ Vérifié le 25/12/2026 dans des conteneurs Fedora 44 et 45 (`tests/containers/l
 
 Les deux recettes du COPR ne diffèrent que par l'option LTO. Phoronix (Linux 6.19) : peu de changement sur la plupart des 163 tests, environ 6 % sur une vingtaine. Aucune mesure trouvée en jeu. LTO pour AMD et Intel ; GCC pour NVIDIA, dont le module devrait sinon être compilé avec Clang.
 
+Le COPR du noyau LTO remplace aussi `akmods` de Fedora par le sien. **Ne pas l'exclure (`excludepkgs`) et ne pas remettre celui de Fedora** : lui seul compile avec Clang les modules de ce noyau. Avec celui de Fedora, ils échouent tous, et `akmods` rend quand même 0. Preuves, différences et création de la clé : `recherche-akmods-cachyos.md`. Le COPR `kernel-cachyos` ne fournit que des noyaux, aucun paquet de Fedora (`dnf repoquery` du 28/12/2026, Fedora 44 et 45).
+
 ## À tester
 
 - Un jeu protégé sur un PC Intel, après une mise à jour du noyau, et avec une clé personnelle dans « db ».

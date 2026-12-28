@@ -205,7 +205,7 @@ prepare() {
     if grep -q '^build ' "$work/kernels.new"; then
         [[ -e $work/driver.src.rpm ]] || get_source "$source"
         # The key that signs the modules. It is made at the first start of akmods.
-        [[ -e $root/etc/pki/akmods/certs/public_key.der ]] || kmodgenca -a
+        "${0%/*}/pixodrome-akmods-key"
     fi
     mv "$work/kernels.new" "$work/kernels"
 }
