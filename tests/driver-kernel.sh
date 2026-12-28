@@ -17,8 +17,11 @@ fake uname 'echo 7.3.9-300.fc45.x86_64'
 fake pgrep 'exit 1'
 # As the real one, it succeeds even if it builds nothing.
 fake akmods '[[ ! -e $PIXODROME_ROOT/broken ]] || exit 0
+read -r _ version < "$PIXODROME_ROOT/driver"
+# The real one of the series 580 fails for the kernels 7.4.
+[[ $version != 580.* || $2 != 7.4.* ]] || exit 0
 echo "built $2" | tee -a "$PIXODROME_ROOT/done"
-mkdir -p "$PIXODROME_ROOT/lib/modules/$2"; echo "620.85.02 akmods" > "$PIXODROME_ROOT/lib/modules/$2/nvidia"'
+mkdir -p "$PIXODROME_ROOT/lib/modules/$2"; echo "$version akmods" > "$PIXODROME_ROOT/lib/modules/$2/nvidia"'
 fake grubby 'case $1 in
     --default-kernel) sed -n "s#^default #/boot/vmlinuz-#p" "$PIXODROME_ROOT/done" ;;
     *) echo "default ${1##*/vmlinuz-}" | tee -a "$PIXODROME_ROOT/done" ;;
@@ -30,7 +33,7 @@ fedora=7.3.10-300.fc45.x86_64 cachyos=7.4.0-3.cachyos1.fc45.x86_64
 # What the script writes, then what it has done, with these headers.
 expect() {
     local answer what="$1" wanted="$2" done="$3"; shift 3
-    rm -rf "${headers:?}" "${PIXODROME_ROOT:?}/lib" "$PIXODROME_ROOT/done"; mkdir -p "$headers"; touch "$PIXODROME_ROOT/done"
+    rm -rf "${headers:?}" "${PIXODROME_ROOT:?}"/{lib,var} "$PIXODROME_ROOT/done"; mkdir -p "$headers"; touch "$PIXODROME_ROOT/done"
     for kernel in "$@"; do mkdir "$headers/$kernel"; done
     answer="$("$here/system/pixodrome-driver-kernel" 2> /dev/null)" || answer=failed
     [[ $answer == "$wanted" ]] || { echo "FAIL $what: expected $wanted, got $answer"; exit 1; }
@@ -68,14 +71,37 @@ check "the kernel in use has it, without its headers" yes
 expect "no headers at all" failed ""
 check "neither headers nor driver" no
 touch "$PIXODROME_ROOT/broken"
-expect "a kernel without the driver does not become the default one" failed "" "$cachyos"
+expect "a kernel without the driver does not become the default one" failed "install -y kernel-devel-matched kernel-modules" "$cachyos"
 expect "the driver cannot be built for the kernel in use" failed "" $in_use
+check "no other kernel has it" no
 rm "$PIXODROME_ROOT/broken"
+
+# The series 580: another kernel takes the place of the one for which it cannot be built.
+driver nvidia-driver-580xx 580.196.11
+fake uname "echo $cachyos"
+lts=6.18.70-1.cachylts1.fc45.x86_64
+expect "580: the kernel of Fedora, once the one in use has failed" "$fedora" "built $fedora,default $fedora" "$fedora" "$cachyos"
+check "580: there is nothing left to repair" yes
+driver nvidia-driver-580xx 580.200.01
+check "580: until the driver changes" no
+driver nvidia-driver-580xx 580.196.11
+no_module "$fedora"
+check "580: or until no kernel has it" no
+expect "580: the LTS kernel first" $lts "built $lts,default $lts" "$fedora" "$cachyos" $lts
+expect "580: with the headers of CachyOS alone" 7.3.11-300.fc45.x86_64 \
+    "install -y kernel-devel-matched kernel-modules,built 7.3.11-300.fc45.x86_64,default 7.3.11-300.fc45.x86_64" "$cachyos"
+fake uname 'echo 7.3.9-300.fc45.x86_64'
+expect "580: the same order on a kernel without its headers" $lts "built $lts,default $lts" "$fedora" "$cachyos" $lts
+fake uname "echo $cachyos"
+driver nvidia-driver 620.85.02
+expect "the current series: the kernel in use" "$cachyos" "built $cachyos" "$fedora" "$cachyos" $lts
+fake uname 'echo 7.3.9-300.fc45.x86_64'
+expect "the current series: the newest" "$cachyos" "built $cachyos,default $cachyos" "$fedora" "$cachyos" $lts
 
 touch "$plugins/98-pixodrome-fedora-default.install"
 expect "the kernel of Fedora is kept by default" "$fedora" "built $fedora,default $fedora" "$fedora" "$cachyos"
 rm "$plugins/98-pixodrome-fedora-default.install"
-installed="install -y kernel-devel-matched,built 7.3.11-300.fc45.x86_64,default 7.3.11-300.fc45.x86_64"
+installed="install -y kernel-devel-matched kernel-modules,built 7.3.11-300.fc45.x86_64,default 7.3.11-300.fc45.x86_64"
 for answer in '\1' ''; do
     secure_boot "$answer"
     expect "Secure Boot (${answer:-no answer}): the newest one of Fedora" "$fedora" "built $fedora,default $fedora" "$fedora" "$cachyos"

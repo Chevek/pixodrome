@@ -439,7 +439,7 @@ fn an_old_processor_receives_no_cachyos_kernel() {
     for (id, level) in [
         ("kernel-cachyos-lto", Detection::CpuV3),
         ("kernel-cachyos-gcc", Detection::CpuV3),
-        ("kernel-cachyos-lts", Detection::CpuV2Only),
+        ("kernel-cachyos-lts", Detection::CpuV2),
     ] {
         let detections = vec![level];
         assert_eq!(

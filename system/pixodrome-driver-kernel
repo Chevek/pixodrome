@@ -1,7 +1,9 @@
 #!/usr/bin/bash
 # Chooses the kernel that must have the NVIDIA driver, builds it for this one if it is
-# missing, and writes its version: the one in use if its headers are there. If not, as root,
-# the newest kernel that has them, which becomes the default one: only that one displays.
+# missing, and writes its version: the one in use if its headers are there. If not, or if the
+# driver cannot be built for it, as root, the first of the other kernels that has them and
+# for which it can, the newest first (see "order" in pixodrome-driver-module). It becomes the
+# default one: only that one displays.
 #
 # With "check", without root and without changing anything: whether the kernel in use has the
 # driver, or else the one that would be chosen, before the restart that starts it.
@@ -17,12 +19,20 @@ driver_module="${0%/*}/pixodrome-driver-module"
 
 in_use="$(uname -r)"
 if [[ ${1:-} == check ]] && "$driver_module" check "$in_use"; then exit; fi
-if [[ -e $headers/$in_use ]]; then
-    [[ ${1:-} != check ]] || exit 1
-    "$driver_module" build "$in_use"
-    echo "$in_use"
-    exit
-fi
+
+# The kernels for which the last call could not build this version of the driver. As long as
+# another one has it, there is nothing to repair.
+failures="$root/var/lib/pixodrome/driver-not-built"
+driver="$(rpm -qa --nosignature --qf '%{version}\n' nvidia-driver 'nvidia-driver-[0-9]*xx' < /dev/null | xargs)"
+has_failed() { [[ -f $failures ]] && grep -qxF -- "$1 $driver" "$failures"; }
+try() {
+    if "$driver_module" build "$1"; then return; fi
+    install -d -m 755 "${failures%/*}"
+    echo "$1 $driver" >> "$failures"
+    chmod 644 "$failures"
+    return 1
+}
+of_fedora='^[0-9]+(\.[0-9]+)+-[0-9]+\.fc[0-9]+\.x86_64$'
 
 fedora=""
 [[ ! -e $root/etc/kernel/install.d/98-pixodrome-fedora-default.install ]] || fedora=1
@@ -31,27 +41,46 @@ fedora=""
 state="$root/sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c"
 [[ ! -e $state || $(od -An -t u1 -j 4 -N 1 "$state" | tr -d ' ') == 0 ]] || fedora=1
 
-newest() {
+# Those that have their headers, in the order of preference, without the one in use.
+others() {
     local kernel
     for kernel in "$headers"/*; do
         kernel="${kernel##*/}"
-        [[ -n $fedora && ! $kernel =~ ^[0-9]+(\.[0-9]+)+-[0-9]+\.fc[0-9]+\.x86_64$ ]] || echo "$kernel"
-    done | sort -V | tail -n 1
+        [[ $kernel != "*" && $kernel != "$in_use" ]] || continue
+        [[ -n $fedora && ! $kernel =~ $of_fedora ]] || echo "$kernel"
+    done | "$driver_module" order
 }
 
-kernel="$(newest)"
 if [[ ${1:-} == check ]]; then
-    if [[ -n $kernel && $kernel != "*" ]] && "$driver_module" check "$kernel"; then exit; fi
+    [[ ! -e $headers/$in_use ]] || has_failed "$in_use" || exit 1
+    for kernel in $(others); do
+        if "$driver_module" check "$kernel"; then exit; fi
+        # It would be the first one to try.
+        has_failed "$kernel" || exit 1
+    done
     exit 1
 fi
-if [[ -z $kernel && -n $fedora ]]; then
-    # Those of CachyOS satisfy akmods too: nothing has brought the ones of Fedora. They
-    # come with their kernel.
-    dnf install -y kernel-devel-matched >&2
-    kernel="$(newest)"
+
+rm -f "$failures"
+if [[ -e $headers/$in_use ]] && try "$in_use"; then
+    echo "$in_use"
+    exit
 fi
-[[ -n $kernel && $kernel != "*" ]] ||
-    { echo "pixodrome-driver-kernel: no kernel has the headers that the driver needs" >&2; exit 1; }
-"$driver_module" build "$kernel"
-"${0%/*}/pixodrome-default-kernel" set "$kernel" >&2
-echo "$kernel"
+take() {
+    try "$1" || return 1
+    "${0%/*}/pixodrome-default-kernel" set "$1" >&2
+    echo "$1"
+}
+for kernel in $(others); do
+    if take "$kernel"; then exit; fi
+done
+if ! compgen -G "$headers/*" | sed 's#.*/##' | grep -qE "$of_fedora"; then
+    # Those of CachyOS satisfy akmods too: nothing has brought the ones of Fedora. They
+    # come with their kernel, which lacks most drivers without kernel-modules.
+    [[ -z $fedora && ! -s $failures ]] || dnf install -y kernel-devel-matched kernel-modules >&2
+    for kernel in $(others); do
+        if ! has_failed "$kernel" && take "$kernel"; then exit; fi
+    done
+fi
+echo "pixodrome-driver-kernel: no kernel has both the headers that the driver needs and the driver" >&2
+exit 1

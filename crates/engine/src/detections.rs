@@ -46,6 +46,9 @@ pub enum Detection {
     GpuNvidiaTooOld,
     #[serde(rename = "cpu-x86-64-v3")]
     CpuV3,
+    /// Level v2 of x86-64, with or without v3.
+    #[serde(rename = "cpu-x86-64-v2")]
+    CpuV2,
     /// Level v2 of x86-64 without v3.
     #[serde(rename = "cpu-x86-64-v2-only")]
     CpuV2Only,
@@ -91,6 +94,7 @@ impl Detection {
         Self::GpuNvidia580xx,
         Self::GpuNvidiaTooOld,
         Self::CpuV3,
+        Self::CpuV2,
         Self::CpuV2Only,
         Self::Uefi,
         Self::SecureBoot,

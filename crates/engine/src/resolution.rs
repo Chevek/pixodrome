@@ -619,6 +619,7 @@ impl<'a, 'i> Resolution<'a, 'i> {
         warnings.extend(self.not_ready_for_secure_boot(selection, reminder.as_ref()));
         warnings.extend(reminder);
         warnings.extend(self.unsigned_kernels(selection));
+        warnings.extend(self.superseded_kernels(selection));
         let blocked_by = &self.analysis.eac_entry_blocked_by;
         if !blocked_by.is_empty() && selection.contains(EAC_ENTRY) {
             warnings.push(Warning::EacEntryBlocked {
@@ -748,6 +749,28 @@ impl<'a, 'i> Resolution<'a, 'i> {
         let kernels = selected.filter(|m| m.unsigned_kernel && self.analysis.state(m).to_run());
         let kernels: Vec<_> = kernels.map(|kernel| kernel.id.clone()).collect();
         (!kernels.is_empty()).then_some(Warning::UnsignedKernels { kernels })
+    }
+
+    /// The installed kernels that a card of the series 580 rules out, if this selection has
+    /// another one.
+    fn superseded_kernels(&self, selection: &Selection<'a>) -> Vec<Warning> {
+        let Some(by) = selection.modifications().find(|m| m.unsigned_kernel) else {
+            return Vec::new();
+        };
+        let series = Detection::GpuNvidia580xx;
+        let modifications = self.catalogue.modifications.iter();
+        let superseded = modifications.filter(|m| {
+            m.unsigned_kernel
+                && m.when_none.contains(&series)
+                && self.are_detected(&[series])
+                && self.analysis.is_applied(m)
+        });
+        superseded
+            .map(|m| Warning::SupersededKernel {
+                installed: m.id.clone(),
+                by: by.id.clone(),
+            })
+            .collect()
     }
 
     /// What Secure Boot would refuse to start, and that this plan leaves so. Only with a
