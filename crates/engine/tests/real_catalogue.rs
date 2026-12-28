@@ -3337,6 +3337,16 @@ fn a_driver_that_secure_boot_refuses_gives_one_warning_with_the_ways_out() {
         let expected = format!(r#"{{"modifications":["{driver}"]}}"#);
         let waits = applied(1).file("/run/pixodrome-restart.json", &expected);
         assert_eq!(told(&waits, &[], &[]), []);
+        // Root left the certificate of this key for everyone: it is known not to be enrolled
+        // yet, and it still only waits for the MOK screen.
+        let known = |machine: FakeMachine| {
+            let machine = machine.bytes(LOCAL_KEY, LOCAL_CERTIFICATE);
+            machine.command(LOCAL_KEY_CHECK, 1, "")
+        };
+        assert_eq!(told(&known(applied(10)), &[], &[]), []);
+        let waits = known(applied(126)).file("/run/pixodrome-restart.json", &expected);
+        assert_eq!(told(&waits, &[], &[]), []);
+        assert_eq!(told(&known(applied(126)), &[], &[]).len(), 1);
     }
 }
 

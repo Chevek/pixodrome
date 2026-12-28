@@ -2,6 +2,7 @@
 //! it on without Pixodrome. The plan brings the kernel of Fedora back by default, and says what else
 //! can be done. The same for a driver of the NVIDIA card that it refuses. See docs/adr/0008.
 
+use crate::driver_module::DriverSignature;
 use crate::local_key_first::NextPass;
 use crate::resolution::{NVIDIA_DRIVERS, Resolution, Selection};
 use crate::secure_boot::{
@@ -10,7 +11,7 @@ use crate::secure_boot::{
 };
 use crate::states::Signer;
 use crate::{
-    Answer, Detection, FedoraDefault, KernelRefusal, LocalKey, Modification, REBUILD_DRIVER, State,
+    Detection, FedoraDefault, KernelRefusal, LocalKey, Modification, REBUILD_DRIVER, State,
     Warning, WayOut,
 };
 
@@ -109,10 +110,12 @@ impl<'a> Resolution<'a, '_> {
         next_pass: Option<&NextPass>,
         selection: &Selection<'a>,
     ) -> Option<(&'a str, Warning)> {
-        let accepted = self.analysis.accepts_driver;
-        if !self.are_detected(&[Detection::SecureBoot]) || accepted == Answer::Yes {
-            return None;
-        }
+        let kernel_refuses = match self.analysis.driver_signature {
+            _ if !self.are_detected(&[Detection::SecureBoot]) => return None,
+            DriverSignature::Accepted | DriverSignature::NotYetUsed => return None,
+            DriverSignature::Refused => true,
+            DriverSignature::Unknown => false,
+        };
         let state = |id: &String| {
             let mut modifications = self.catalogue.modifications.iter();
             let modification = modifications.find(|m| m.id == *id);
@@ -123,7 +126,7 @@ impl<'a> Resolution<'a, '_> {
         // have signed it: the local key of before, for example, while the one of today is missing.
         let is_refused = |m: &Modification| {
             let keys = &m.requires_if_secure_boot;
-            accepted == Answer::No
+            kernel_refuses
                 || !keys.is_empty()
                     && keys.iter().all(is_missing)
                     && self.analysis.signer(m) != Some(Signer::Accepted)
@@ -133,7 +136,7 @@ impl<'a> Resolution<'a, '_> {
             m.choice.as_deref() == Some(NVIDIA_DRIVERS) && self.is_in_place(m) && is_refused(m)
         });
         let leftover = self.leftover_in(NVIDIA_DRIVERS);
-        let leftover = leftover.filter(|l| accepted == Answer::No && self.is_found(l));
+        let leftover = leftover.filter(|l| kernel_refuses && self.is_found(l));
         let driver = applied.map(|m| &m.id).or(leftover.map(|l| &l.id))?;
         let signer = applied.and_then(|driver| self.analysis.signer(driver));
         // Its signature is good: the kernel in use refuses it, and that is told of this kernel.
