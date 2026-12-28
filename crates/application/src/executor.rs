@@ -13,6 +13,7 @@ use pixodrome_engine::{CommandOutput, EXPECTED_RESTART, System};
 use crate::check;
 use crate::transaction::{Record, Removals};
 use crate::update::last::ARMED_UPDATE;
+use crate::update::module::STOP;
 use crate::{LogFile, Secret, User};
 
 /// What only root can do. Apart from [`pixodrome_engine::Machine`], which only
@@ -50,6 +51,10 @@ pub trait Executor: Sync {
 
     /// Creates the log of this application, that only root can read.
     fn create_log(&self) -> io::Result<Box<dyn Write + Send>>;
+
+    /// Ends the build of [`crate::update::module`] in progress, if there is one. Called while
+    /// [`Executor::execute`] runs it.
+    fn stop_module_build(&self);
 
     /// Waits before trying again.
     fn pause(&self, duration: Duration);
@@ -260,6 +265,18 @@ impl Executor for RootSystem {
         let log = LogFile::create(Path::new(LOGS))?;
         log.remove_older();
         Ok(Box::new(log))
+    }
+
+    fn stop_module_build(&self) {
+        let _ = Command::new("/usr/bin/bash")
+            .args(["-p", "-c", STOP])
+            .env_clear()
+            .env("PATH", "/usr/bin:/usr/sbin")
+            .current_dir("/")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
     }
 
     fn pause(&self, duration: Duration) {

@@ -12,8 +12,8 @@ use pixodrome_application::{
 };
 
 use crate::apply::{
-    Situation, create_copy, is_yes, printable, read_answer, refusal, write_logs, write_progress,
-    write_removed, write_transaction,
+    Situation, create_copy, is_yes, module_not_built, printable, read_answer, refusal, write_logs,
+    write_progress, write_removed, write_transaction,
 };
 use crate::flatpaks::{self, Flatpaks};
 use crate::requirement::{self, Requirement};
@@ -94,6 +94,7 @@ fn install(
         output: &mut *output,
         written: Ok(()),
         declined: false,
+        is_building: false,
         flatpaks: Flatpaks::default(),
     };
     let user = UserFlatpaks {
@@ -162,6 +163,8 @@ struct Progress<'a, 'b> {
     /// The update goes on even if nobody reads the output, but is not agreed to then.
     written: io::Result<()>,
     declined: bool,
+    /// A stop interrupts the build of the NVIDIA driver, but nothing else.
+    is_building: bool,
     flatpaks: Flatpaks,
 }
 
@@ -191,11 +194,20 @@ impl Progress<'_, '_> {
         let output = &mut *self.output;
         match event {
             Event::UpdatePhase { phase } => {
+                self.is_building = *phase == UpdatePhase::BuildingModule;
                 let (title, note) = match phase {
                     UpdatePhase::UserFlatpaks => ("Updating your own Flatpak applications", ""),
                     UpdatePhase::SystemFlatpaks => {
                         ("Updating the Flatpak applications of the system", "")
                     }
+                    UpdatePhase::PreparingModule => (
+                        "Looking for what the NVIDIA driver needs",
+                        " Its module must match the Linux kernel, the core of the system.",
+                    ),
+                    UpdatePhase::BuildingModule => (
+                        "Building the NVIDIA driver",
+                        " This can take several minutes. Do not turn off this computer.",
+                    ),
                     UpdatePhase::Preparing => (
                         "Preparing the system updates",
                         " This can take several minutes. Nothing is installed yet.",
@@ -206,6 +218,15 @@ impl Progress<'_, '_> {
                 };
                 writeln!(output, "{}.{note}", styles.paint(Style::Entry, title))
             }
+            Event::ModuleBuild {
+                kernel,
+                position,
+                total,
+            } => writeln!(
+                output,
+                "   {position} of {total}: for the Linux kernel {}",
+                printable(kernel)
+            ),
             Event::Transaction { transaction, .. } => write_summary(output, styles, transaction),
             Event::UpdateChanged => writeln!(
                 output,
@@ -214,11 +235,18 @@ impl Progress<'_, '_> {
             ),
             // The answer has just said it.
             Event::StopRequested if self.declined => Ok(()),
-            Event::StopRequested => writeln!(
-                output,
-                "\n{}: what is in progress ends first, then the updates are cancelled.",
-                styles.paint(Style::Warning, "Stopping")
-            ),
+            Event::StopRequested => {
+                let what = if self.is_building {
+                    "the build of the NVIDIA driver is interrupted"
+                } else {
+                    "what is in progress ends first"
+                };
+                let stopping = styles.paint(Style::Warning, "Stopping");
+                writeln!(
+                    output,
+                    "\n{stopping}: {what}, then the updates are cancelled."
+                )
+            }
             event => write_progress(output, styles, self.situation.plan, event, None),
         }
     }
@@ -315,6 +343,14 @@ fn write_report(
             )?;
         }
     }
+    if report.module_left_behind {
+        writeln!(
+            output,
+            "{}: files made to build the NVIDIA driver could not all be removed. They change \
+             nothing at the next restart, and the next update removes them.",
+            styles.paint(Style::Warning, "Warning")
+        )?;
+    }
     if report.left_behind {
         writeln!(
             output,
@@ -348,6 +384,7 @@ fn failure(reason: &FailureReason) -> String {
              have its own updates for this restart"
                 .into()
         }
+        FailureReason::ModuleNotBuilt { kernel } => module_not_built(kernel),
         FailureReason::StillToDo => "they are not ready".into(),
     }
 }

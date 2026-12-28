@@ -56,12 +56,13 @@ Les Flatpak sont mis à jour d'abord, sans attendre le redémarrage. Ceux de l'u
 |---|---|---|
 | `refused` | comme plus haut | `no-session-user`, `already-running`, `lock-unavailable`, `unsupported-machine`, `unsupported-desktop`, `other-update-scheduled`, `transactions-not-controlled` ou `log-not-writable`. Rien ne suit |
 | `update-started` | `format` | acceptée |
-| `update-phase` | `phase` | ce qui commence : `user-flatpaks`, **donnée par `update::session::update`, jamais par l'assistant**, avant `update-started` ou `refused` ; `system-flatpaks` ; `preparing`, DNF télécharge et vérifie, sans rien installer ; `arming`, après l'accord ; `cleaning`, ce qui était préparé est supprimé. Ignorer une phase inconnue |
+| `update-phase` | `phase` | ce qui commence : `user-flatpaks`, **donnée par `update::session::update`, jamais par l'assistant**, avant `update-started` ou `refused` ; `system-flatpaks` ; `preparing-module` et `building-module`, seulement avec le pilote NVIDIA de Terra : voir plus bas ; `preparing`, DNF télécharge et vérifie, sans rien installer ; `arming`, après l'accord ; `cleaning`, ce qui était préparé est supprimé. Ignorer une phase inconnue |
 | `output`, `transaction` | `id` vaut `system-update` | comme pour une application, sauf les retraits : voir plus bas |
 | `flatpaks-not-updated` | `installation` (`user` ou `system`), `names` | Flatpak n'a pas pu mettre à jour ceux-ci, ou leur dépôt n'a pas répondu. Liste vide : il n'a pas dit lesquels. Au plus une fois par installation. À rappeler avant la question ou avec le bilan |
+| `module-build` | `kernel`, `position` (à partir de 1), `total` | le module du pilote NVIDIA va être compilé pour ce noyau |
 | `update-ready` | aucun | tout est prêt, rien n'est armé. L'assistant attend la réponse |
 | `update-changed` | aucun | l'utilisateur a accepté, mais ce qui est préparé n'est plus ce qui lui a été montré. Rien n'est armé : la préparation est supprimée puis refaite, avec un nouveau `transaction`, et `update-ready` revient si tout va bien. Poser de nouveau la question |
-| `update-report` | `outcome` ; `left_behind`, présent seulement s'il vaut `true` | toujours en dernier |
+| `update-report` | `outcome` ; `left_behind` et `module_left_behind`, présents seulement s'ils valent `true` | toujours en dernier |
 
 `sleep-not-blocked`, `stop-requested` et `log-incomplete` gardent leur sens. La veille et l'extinction ne sont pas bloquées pendant l'attente de la réponse.
 
@@ -74,9 +75,11 @@ Les Flatpak sont mis à jour d'abord, sans attendre le redémarrage. Ceux de l'u
 | `armed` | le lien `/system-update` a été relu : le prochain démarrage installe les mises à jour. L'interface demande alors le redémarrage |
 | `nothing-to-do` | DNF n'a rien à préparer, même s'il annonçait quelque chose |
 | `cancelled` | pas d'accord, ou arrêt demandé |
-| `failed` (`reason`, `messages`) | les codes de `failed` plus bas, sauf `still-to-do`, et `not-armed` : le prochain démarrage n'installerait pas cette mise à jour, par exemple parce que Discover a armé la sienne entre-temps, qui reste en place |
+| `failed` (`reason`, `messages`) | les codes de `failed` plus bas, sauf `still-to-do`, et `not-armed` : le prochain démarrage n'installerait pas cette mise à jour, par exemple parce que Discover a armé la sienne entre-temps, qui reste en place ; et `module-not-built` (`kernel`) : le pilote NVIDIA ne se compile pas pour ce noyau, et la carte n'afficherait rien avec lui. Les `messages` donnent les erreurs et le chemin du journal complet |
 
 **Une mise à jour déjà programmée** par un autre outil passe d'abord : une seule peut l'être à la fois. À regarder avant toute recherche, sans root, avec `update::scheduled::scheduled` : `PackageKit` (Discover), `FedoraUpgrade` (changement de version de Fedora par DNF), `Other`, ou `None`. Dans les trois premiers cas, ne rien préparer ni appliquer, même si le système est à jour : une transaction ordinaire annulerait celle de Discover. Proposer de redémarrer ; sans accord, ne rien faire. Au retour, chercher de nouveau ce qui reste. `None` vaut aussi pour les mises à jour de GNOME Software, que la nôtre remplace. Exemple : `crates/cli/src/scheduled.rs`.
+
+**Module NVIDIA.** Avec le pilote de Terra et sa carte, `preparing-module` cherche si la mise à jour change un noyau ou le pilote, et installe aussitôt les en-têtes nécessaires, d'où un `transaction`. Si oui, `building-module` puis un `module-build` par noyau : montrer l'avancement et dire de ne pas éteindre. Une compilation dure de 30 secondes à plusieurs minutes et ne donne qu'une ligne `output` toutes les 30 secondes. Un arrêt l'interrompt aussitôt, contrairement à une commande DNF. Après `update-changed`, seul ce qui manque est compilé. `module_left_behind` : des fichiers de cette compilation restent ; ils n'installent rien, et la mise à jour suivante les retire.
 
 **L'exigence** n'est pas contrôlée par l'assistant : c'est à l'interface de ne rien appliquer avant. `pixodrome_application::system_updates` dit, sans root, si DNF a quelque chose à installer : `None`, `Available`, ou `Unknown` avec sa cause, qui bloque aussi. `unreachable` nomme les dépôts tiers sans réponse, à montrer sans bloquer. `update::last::last_update` dit ce qu'est devenue la dernière mise à jour armée, après le redémarrage : `Installed` (`is_recent` : moins de 24 heures, ce qui suffit pour appliquer), `Failed` ou `NotRun`. `changed_since_start` nomme les paquets du système changés depuis le démarrage : proposer alors de redémarrer. Exemple complet : `crates/cli/src/requirement.rs`.
 
@@ -88,7 +91,7 @@ Après `cancelled` et `failed`, ce qui était préparé est supprimé. `left_beh
 
 | Fonction | À faire |
 |---|---|
-| `update_needs` | montrer `download`, en octets, avant l'accord. Si `shortages` n'est pas vide, dire où (`mount`), combien il faut (`needed`) et ce qui est libre (`free`), et ne pas lancer l'assistant. `None` : taille inconnue, le dire et continuer |
+| `update_needs` | montrer `download`, en octets, avant l'accord. Si `shortages` n'est pas vide, dire où (`mount`), combien il faut (`needed`) et ce qui est libre (`free`), et ne pas lancer l'assistant. La compilation du module NVIDIA y est comptée, avec sa place dans `/tmp`. `None` : taille inconnue, le dire et continuer |
 | `is_metered` | demander l'accord de télécharger sur cette connexion. Un état inconnu rend `false` : pas de question |
 | `is_on_battery` | à `update-ready` : conseiller de brancher l'ordinateur, sans bloquer |
 
