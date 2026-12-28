@@ -380,16 +380,33 @@ tests/vm/machine.sh screenshot $M echec.png
 
 « unsupported-desktop » pour toute la liste veut dire que l'assistant n'a pas pu lire le bureau de la session : regarder d'abord les refus de SELinux.
 
-Démarrage arrêté sur « Booting … », sans rien au clavier : vu deux fois le 27/12/2026, au premier démarrage d'une machine neuve (`45-gnome-secure-boot`, `44-gnome-secure-boot`), et pas pendant une vingtaine de démarrages faits exprès pour le revoir. Cause inconnue. La seconde fois, éteindre la machine et la relancer a suffi. Vu aussi le 28/12/2026 sur `45-kde-off`, au redémarrage qui suit une mise à jour hors ligne réussie : cette fois, le journal montre que le noyau avait démarré, et s'arrête après 5 secondes, juste après « clocksource: Watchdog remote CPU 5 read timed out ». L'écran garde donc « Booting » alors que GRUB a fini. Relancer la machine a suffi.
+### Démarrages figés, corrigés le 28/12/2026 (ticket #109)
 
-Revu deux fois le 28/12/2026, sur un ordinateur très chargé : `44-kde-off` avec le noyau CachyOS 7.4.0-5, après un redémarrage ordinaire, et `45-kde-off` avec le noyau 7.3.11-300, au démarrage qui devait installer une mise à jour. Ce qui est établi :
+Jusqu'au 28/12/2026, ces machines se figeaient parfois au démarrage. Cause établie sur une machine figée, avec un accès par une autre console :
 
-- L'écran « Booting » ne dit rien : ces machines démarrent avec `console=ttyS0`, repris de l'installateur, et l'écran reste ainsi pendant **tout** démarrage, réussi ou non.
-- GRUB et le noyau ne sont pas en cause au sens où on le croyait. La racine et `/boot` sont montés, puis plus aucun programme n'avance après 4 à 5 secondes, tous les processeurs au repos. Le noyau, lui, vit encore.
-- « Watchdog remote CPU … read timed out » n'est pas un indice : le message vient aussi dans des démarrages réussis.
-- Éteindre pendant ce blocage n'a rien perdu : la mise à jour, pas encore commencée, s'est installée au démarrage suivant.
+1. `systemd` interroge le terminal du démarrage, par exemple sur sa taille, et le terminal répond.
+2. Plymouth, prévenu que des caractères arrivent, les lit sans délai limite. Si `systemd` les a déjà lus, il attend sans fin.
+3. Plymouth détourne `/dev/console` vers lui. Il ne la vide plus : `systemd` se bloque en y écrivant, et tout s'arrête.
 
-Piste non vérifiée : `systemd` attendrait pour écrire sur ce port série. Sans `console=ttyS0` (`grubby --update-kernel=ALL --remove-args=console=ttyS0`), le blocage n'est pas revenu, mais sur une dizaine de démarrages seulement.
+Preuve : `plymouthd` est arrêté dans `n_tty_read` sur `/dev/ttyS0`, le processus 1 dans `n_tty_write`, et un seul caractère envoyé à ce terminal réveille la machine, dix minutes après. Le défaut est connu de Plymouth, et sa correction n'était pas encore acceptée à cette date ([MR 523](https://gitlab.freedesktop.org/plymouth/plymouth/-/merge_requests/523)). Pixodrome n'y est pour rien : ces machines étaient des Fedora neuves.
+
+L'installateur en était la cause ici : il recopie son `console=ttyS0` dans le système installé, règle GRUB de même, et n'ajoute pas `rhgb quiet`. QEMU répond sur ce port comme un vrai terminal. `machine.sh update`, appelé par `install`, donne maintenant à ces machines le démarrage d'une Fedora installée normalement. Pour une machine de base plus ancienne : la remettre à neuf, puis `tests/vm/machine.sh update 45 kde`.
+
+Démarrages comptés le 28/12/2026, `machine.sh start --hidden` avec 3 Go par machine, Fedora 44 et 45, noyaux 7.3.11-200 et 7.3.11-300 :
+
+| Démarrage | Démarrages | Figés |
+|---|---|---|
+| Ancien : `console=ttyS0`, sans `rhgb quiet` | 67 | 5 |
+| Ancien, avec `-serial null` : QEMU ne répond plus | 40 | 0 |
+| Sans `console=ttyS0`, ni `rhgb quiet` | 84 | 0 |
+| Corrigé : `rhgb quiet`, sans `console=ttyS0` | 278 | 0 |
+
+Les 278 comptent 196 démarrages des quatre machines de base refaites par `machine.sh update`. Sans `console=ttyS0` ni `rhgb quiet`, mais avec une console de secours sur `hvc0`, trois blocages de plus sont venus sur Fedora 44 ; pour celui qui a été examiné, Plymouth attendait sur `/dev/tty1`. Cette console peut en être la cause.
+
+- L'écran figé sur « Booting » ne disait rien : avec `console=ttyS0`, il reste ainsi pendant tout démarrage, réussi ou non.
+- Machine figée au démarrage malgré cela : appuyer sur une touche dans sa fenêtre (`machine.sh key MACHINE a`). Si elle repart, c'est ce défaut.
+- Sur un vrai PC, avec `rhgb quiet` et sans port série, Plymouth ne lit pas ce terminal [lu dans les sources, 24.004.60 et 26.134.222] : le risque semble très faible, mais il n'est pas exclu.
+- Le premier démarrage arrêté **avant** le noyau, noté à l'essai O, n'est pas expliqué. Il n'est pas revenu.
 
 ## Ce que ces essais ne prouvent pas
 

@@ -197,7 +197,8 @@ update() {
     cp "$firmware/$keys" "$files/keys.qcow2"
     hardware "update-$version-$desktop" "$files/keys.qcow2" "$base" 4G
     echo "Updating Fedora $version $desktop"
-    timeout 3600 "${qemu[@]}" -display none -monitor none \
+    # "null" never answers systemd: the settings of the installer, still there, cannot hang it.
+    timeout 3600 "${qemu[@]}" -display none -monitor none -serial null \
         -nic "user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:$port-:22" > "$files/log" 2>&1 < /dev/null &
     process=$!
     for _ in {1..60}; do
