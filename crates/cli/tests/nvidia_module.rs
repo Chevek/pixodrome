@@ -6,6 +6,7 @@ mod harness;
 use harness::fake_computer::fake_machine::FakeMachine;
 use harness::fake_computer::{Execution, FakeComputer, Other};
 use harness::run_apply;
+use pixodrome_application::ONLY_HELD_BACK;
 use pixodrome_application::session::Restart;
 use pixodrome_application::update::module::{PREPARE_WITH_MODULE, build};
 use pixodrome_application::update::{ARM, PREPARE, PREPARE_AS_READ};
@@ -171,6 +172,20 @@ fn what_is_held_back_does_not_prevent_the_application() {
                 NVIDIA driver could not be built for it.";
     assert!(output.contains(held), "{output}");
     assert!(!output.contains("must be installed first"), "{output}");
+    assert!(computer.executed().contains(&"install fonts".to_owned()));
+}
+
+#[test]
+fn a_repository_that_does_not_answer_prevents_saying_that_the_rest_is_up_to_date() {
+    let ids = ["copr:someone:games"];
+    let computer = updated_without_the_kernel().with_unreachable_repositories(&ids, ONLY_HELD_BACK);
+    let (_, output) = apply(&computer, "y\n");
+    let held = "may not be up to date: copr:someone:games. This does not prevent anything else.\n\
+                No other update was found in the repositories that answer.\n\
+                Held back: the Linux kernel 7.1-1.fc45.x86_64, as the NVIDIA driver could not be \
+                built for it.";
+    assert!(output.contains(held), "{output}");
+    assert!(!output.contains("is up to date"), "{output}");
     assert!(computer.executed().contains(&"install fonts".to_owned()));
 }
 
