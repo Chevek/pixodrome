@@ -37,10 +37,9 @@ En cours dans la [PR nº 106](https://github.com/Chevek/pixodrome/pull/106). Le 
 Décidé par le mainteneur pendant cette étape, le 28/12/2026, et corrigé dans la même PR :
 
 - Carte limitée au pilote 580 ([ticket nº 107](https://github.com/Chevek/pixodrome/issues/107)) : seul le noyau CachyOS LTS est proposé. Si le noyau CachyOS courant est déjà là, Pixodrome propose de passer à la version LTS et laisse l'autre installé.
+- Changement de carte NVIDIA d'une série à l'autre ([ticket nº 84](https://github.com/Chevek/pixodrome/issues/84)) : Pixodrome remplace l'ancien pilote, au lieu de seulement guider l'utilisateur.
 - `akmods` du dépôt `kernel-cachyos-lto` ([ticket nº 108](https://github.com/Chevek/pixodrome/issues/108)) : gardé, car celui de Fedora ne sait pas compiler de module pour ce noyau, et annoncé à l'utilisateur. Preuves : `documentations/recherche-akmods-cachyos.md`.
   - Défaut de la clé signalé à CachyOS ([leur ticket nº 136](https://github.com/CachyOS/copr-linux-cachyos/issues/136)). Une fois corrigé chez eux, voir si `system/pixodrome-akmods-key` sert encore.
-
-À décider : corriger le changement de carte NVIDIA d'une série à l'autre, ou seulement guider l'utilisateur ([ticket nº 84](https://github.com/Chevek/pixodrome/issues/84)).
 
 Reste pour la TUI (étape 7), l'ouverture automatique :
 
