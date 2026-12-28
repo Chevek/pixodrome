@@ -1461,6 +1461,9 @@ fn does_not_restart_into_a_secure_boot_that_would_refuse_a_kernel() {
             // In the plan, then at the end.
             assert_eq!(output.matches(not_yet).count(), 2, "{output}");
             assert_eq!(output.matches(why).count(), 2, "{output}");
+            // A kernel can also stay, if it is not the default one.
+            let keeps_it = output.contains("--add kernel-fedora-default");
+            assert_eq!(keeps_it, why == remove, "{output}");
             assert!(!output.contains("Restart now"), "{output}");
             assert_eq!(computer.restarts(), []);
         }

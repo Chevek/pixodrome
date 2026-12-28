@@ -1649,6 +1649,66 @@ fn a_signed_kernel_next_to_an_nvidia_card_refuses_its_driver() {
     }
 }
 
+/// Nothing can sign a CachyOS kernel next to an NVIDIA card: the plan names this kernel, and
+/// not a signature that it would leave out even if the user added it.
+#[test]
+fn a_signature_that_cannot_come_is_not_advised() {
+    let catalogue = catalogue();
+    let signing = "kernel-cachyos-signing";
+    let not_ready_in = |machine: &FakeMachine, added: &[&str], refused: &[&str]| {
+        let plan = plan_with(&catalogue, machine, added, refused);
+        assert!(!plan.ids_to_run().contains(&signing));
+        let not_ready = plan.warnings.into_iter().find_map(|warning| match warning {
+            Warning::NotReadyForSecureBoot { modifications, .. } => Some(modifications),
+            _ => None,
+        });
+        // The driver of an unknown card has no answer: another test.
+        let mut not_ready = not_ready.unwrap_or_default();
+        not_ready.retain(|one| one.reason != NotReadyReason::Undetermined);
+        not_ready
+    };
+    let one = |id: &str, reason| {
+        vec![NotReady {
+            id: id.into(),
+            reason,
+        }]
+    };
+    for kernel in ["kernel-cachyos-lto", "kernel-cachyos-lts"] {
+        let with_kernel = |card, secure_boot| {
+            let machine = machine(card, V3_FLAGS, secure_boot);
+            machine.command(&check_of(&catalogue, kernel), 0, "")
+        };
+        let with_key = |card, secure_boot| {
+            let machine = with_kernel(card, secure_boot).personal_key();
+            machine.command(PERSONAL_KEY_CHECK, 0, "")
+        };
+        for card in [RTX_5090, GTX_1070, UNKNOWN_NVIDIA] {
+            for machine in [
+                with_key(card, true),
+                with_key(card, false),
+                with_kernel(card, false).setup_mode(None),
+            ] {
+                let named = one(kernel, Incompatible);
+                for added in [&[][..], &[signing]] {
+                    let told = not_ready_in(&machine, added, &[FEDORA]);
+                    assert_eq!(told, named, "{kernel}, {card}");
+                }
+                // The other way out: the kernel stays, but is not the default one.
+                assert_eq!(not_ready_in(&machine, &[FEDORA], &[]), []);
+            }
+            let ids = vec![kernel.to_owned()];
+            assert_eq!(
+                before_secure_boot(&catalogue, &with_key(card, false)),
+                Err(Obstacle::NotReady { ids })
+            );
+        }
+        // Any other card: the signature can come, so it is still what is advised.
+        let machine = with_key(RADEON_RX_7900, true);
+        let told = not_ready_in(&machine, &[], &[FEDORA, signing]);
+        assert_eq!(told, one(signing, ToDo));
+    }
+}
+
 #[test]
 fn nothing_is_said_of_a_refused_kernel_on_a_guess() {
     let catalogue = catalogue();

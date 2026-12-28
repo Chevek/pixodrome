@@ -417,7 +417,8 @@ fn not_ready(modifications: &[NotReady], at_next_start: bool) -> String {
     let remove = format!(
         "remove the CachyOS kernels, with {REMOVE_REFUSED_KERNELS}. DNF keeps the kernel in use: if \
          it is this one, first restart and choose the kernel of Fedora in the startup menu, which \
-         Secure Boot accepts"
+         Secure Boot accepts. Or keep them, and make the kernel of Fedora the default one again, with \
+         --add kernel-fedora-default, and without refusing it"
     );
     for NotReady { id, reason } in modifications {
         text.push_str(&match reason {

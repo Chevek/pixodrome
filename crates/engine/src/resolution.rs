@@ -2,7 +2,9 @@
 //! need, then what comes by itself.
 
 use crate::eac::EAC_ENTRY;
-use crate::secure_boot::{KernelRefusal, RefusedKernels, kernel_refusal, way_back_to_fedora};
+use crate::secure_boot::{
+    KernelRefusal, RefusedKernels, kernel_refusal, signs_kernels, way_back_to_fedora,
+};
 use crate::states::{OlderKernel, Presence, Signer};
 use crate::suitability::{
     exclude_each_other, lift_of, may_have_its_hardware, same_group, suits, unsuited_reasons,
@@ -794,9 +796,13 @@ impl<'a, 'i> Resolution<'a, 'i> {
             let is_applied = |m: &Modification| m.id == *id && state(m).is_applied();
             selection.contains(id) || modifications().any(is_applied)
         };
+        // Even if the user added it, the plan would leave out what is not possible.
+        let can_sign =
+            |m: &Modification| m.requires.contains(&key.id) && self.possible(&m.id).is_some();
+        let kernels_can_be_signed =
+            modifications().any(|m| signs_kernels(m, self.catalogue) && can_sign(m));
         let lacks_signature = |m: &Modification| {
-            m.requires.contains(&key.id)
-                && suits(m, self.analysis)
+            can_sign(m)
                 && state(m) != State::Done
                 && !selection.contains(&m.id)
                 && (m.requires_any.is_empty() || m.requires_any.iter().any(will_be_there))
@@ -812,7 +818,8 @@ impl<'a, 'i> Resolution<'a, 'i> {
                     || *detection == Detection::NvidiaWithSecureBoot)
                     && self.analysis.detection(*detection) == Answer::Yes
             };
-            m.when_none.iter().any(refusing) && state(m).is_applied()
+            let is_never_signed = m.unsigned_kernel && !kernels_can_be_signed;
+            (is_never_signed || m.when_none.iter().any(refusing)) && state(m).is_applied()
         };
         // A kernel that is not the default one prevents nothing.
         let lacks_fedora = self.fedora_default_to_play(selection);

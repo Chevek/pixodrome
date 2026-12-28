@@ -292,8 +292,8 @@ Chaque élément de `modifications` a un `id`, celui d'une modification ou d'un 
 
 | `reason` | Sens | Conduite |
 |---|---|---|
-| `to-do` | une signature, ou le retour au noyau Fedora, que le plan laisse de côté | l'ajouter aux choix, sans la refuser |
-| `incompatible` | un noyau installé que Secure Boot refuse | `remove_command`. DNF garde le noyau en cours : s'il s'agit de lui, démarrer d'abord sur celui de Fedora |
+| `to-do` | une signature, ou le retour au noyau Fedora, que le plan laisse de côté, et qu'il retiendrait si l'utilisateur l'ajoutait | l'ajouter aux choix, sans la refuser |
+| `incompatible` | un noyau installé que Secure Boot refuse, et que ce plan ne peut pas faire signer, par exemple avec une carte NVIDIA | `remove_command`. DNF garde le noyau en cours : s'il s'agit de lui, démarrer d'abord sur celui de Fedora. Ou garder ce noyau, et ajouter `kernel-fedora-default` aux choix, sans la refuser |
 | `refuses-driver` | un noyau installé et signé, qui refuse le pilote de la carte NVIDIA avec Secure Boot | comme `incompatible`, sans dire qu'il n'est pas signé |
 | `other-key` | un pilote compilé ici avec une autre clé | une fois le plan appliqué : `sudo /usr/libexec/pixodrome/pixodrome-driver-key rebuild` |
 | `missing-key` | un pilote installé dont la clé n'est ni enrôlée, ni dans ce plan | ajouter cette modification aux choix |
