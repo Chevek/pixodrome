@@ -3168,13 +3168,18 @@ fn a_driver_that_secure_boot_refuses_gives_one_warning_with_the_ways_out() {
         };
         let off = WayOut::TurnSecureBootOff;
 
-        let ways = vec![protected_games.clone(), sign(true), off.clone()];
+        // Most often, the MOK screen was missed: its code comes before the Setup Mode.
+        let mok = "secure-boot-mok";
+        let ask_again = WayOut::SignDriver {
+            add: vec![mok.into()],
+            setup_mode: false,
+        };
+        let ways = vec![protected_games.clone(), ask_again, sign(true), off.clone()];
         assert_eq!(told(&applied(1), &[], &[]), [(None, ways)]);
         // The firmware settings can be avoided.
         let ways = vec![protected_games.clone(), sign(false), off.clone()];
         assert_eq!(told(&dell(applied(1)), &[], &[]), [(None, ways)]);
         // What the plan already does is not proposed again, nor what cannot be with it.
-        let mok = "secure-boot-mok";
         let ways = vec![off.clone()];
         let asked = Some(mok.to_owned());
         assert_eq!(told(&applied(1), &[mok], &[]), [(asked, ways)]);

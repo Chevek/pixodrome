@@ -151,7 +151,11 @@ impl<'a> Resolution<'a, '_> {
             ways.extend(self.protected_games_way(applied));
         }
         if planned_key.is_none() && !has_key {
-            ways.extend(applied.and_then(|driver| self.driver_signing_way(driver)));
+            let by_itself = applied.and_then(|driver| self.driver_signing_way(driver));
+            if matches!(&by_itself, Some(WayOut::SignDriver { setup_mode, .. }) if *setup_mode) {
+                ways.extend(keys.iter().find_map(|key| self.key_way(key)));
+            }
+            ways.extend(by_itself);
         }
         // The unknown MOK key is perhaps the one of akmods.
         if signer == Some(Signer::Another)
@@ -189,6 +193,17 @@ impl<'a> Resolution<'a, '_> {
         Some(WayOut::SignDriver {
             add,
             setup_mode: key.needs_setup_mode,
+        })
+    }
+
+    /// To have this key accepted without the Setup Mode, if the user asks for it by name.
+    fn key_way(&self, id: &String) -> Option<WayOut> {
+        let key = self.possible(id).filter(|key| !key.needs_setup_mode)?;
+        let add = vec![key.id.clone()];
+        let with = self.with_additions(&add)?;
+        with.contains(&key.id).then_some(WayOut::SignDriver {
+            add,
+            setup_mode: false,
         })
     }
 

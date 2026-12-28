@@ -503,7 +503,8 @@ case_driver_kernel() {
     inside 'rm /root/enrolled/akmods.der; show-keys' || fail "the key cannot be forgotten"
     expect_signature "its key was not confirmed" 1 module
     choices=()
-    expect_plan warnings "refused-kernels nvidia-key-missing"
+    # Without its key, the plan does not retain the driver, but the entry that it cannot be with.
+    expect_plan warnings "refused-kernels nvidia-key-missing applied-incompatible"
     expect "a refused driver does not put CachyOS back" "/etc/kernel/install.d/pixodrome-default-kernel fedora add
         /etc/kernel/install.d/pixodrome-default-kernel driver add"
     expect_default "with nouveau" "${last%.x86_64}"
@@ -537,10 +538,10 @@ case_signed_default() {
     install_kernel "kernel-core-$last"
     expect_default "then to the last one of Fedora" "$last"
 
-    expect "a personal key of the firmware signs one of them" "cd /root
-        openssl req -new -x509 -newkey rsa:2048 -nodes -subj /CN=personal -keyout own.key -out own.pem
-        sbsign --key own.key --cert own.pem --output /boot/vmlinuz-$old.x86_64 /boot/vmlinuz-$old.x86_64
-        { printf '\\7\\0\\0\\0'; openssl x509 -in own.pem -outform DER; } > $database
+    expect "a personal key of the firmware signs one of them" "own=/root/own
+        openssl req -new -x509 -newkey rsa:2048 -nodes -subj /CN=personal -keyout \$own.key -out \$own.pem
+        sbsign --key \$own.key --cert \$own.pem --output /boot/vmlinuz-$old.x86_64 /boot/vmlinuz-$old.x86_64
+        { printf '\\7\\0\\0\\0'; openssl x509 -in \$own.pem -outform DER; } > $database
         $hooks/pixodrome-default-kernel cachyos add"
     expect_default "this one starts, not the newer one" "$old"
 

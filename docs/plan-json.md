@@ -332,7 +332,7 @@ Les trois dernières ne viennent qu'avec `turn-secure-boot-back-on` ou `secure-b
 | `nvidia-too-old` | aucun | Une carte est trop ancienne pour tous les pilotes du catalogue. Elle garde son pilote actuel |
 | `nvidia-two-series` | aucun | Deux cartes, de la série actuelle et de la série 580. Un seul pilote est possible : l'autre carte n'en reçoit pas |
 | `nvidia-free-driver` | aucun | Le plan n'a pas de pilote NVIDIA, et aucun n'est connu sur l'ordinateur. Sauf pilote installé par l'utilisateur, la carte utilise `nouveau`, le pilote libre de Fedora |
-| `nvidia-key-missing` | `driver`, `keys` | Ce pilote est appliqué, mais Secure Boot est actif et aucune de ces clés n'est enrôlée, alors qu'une seule suffit. La carte ne peut pas s'en servir : ajouter `driver`, qui amène la clé. Jamais donné si une réponse manque |
+| `nvidia-key-missing` | `driver`, `keys`, `planned_key`, `ways` | Secure Boot est actif et refuse le pilote NVIDIA en place : la carte ne peut pas s'en servir. Voir [Pilote NVIDIA refusé](#pilote-nvidia-refusé). Jamais donné si une réponse manque |
 
 ### Ce qui est déjà là, et reste
 
@@ -401,6 +401,18 @@ L'assistant ne refuse pas `--update-system` pour cette raison : si la réparatio
 | `sign-driver` (`add`, `setup_mode`) | garder « Performance » et le signer. `setup_mode` à `true` : par le Setup Mode ; sinon par une clé MOK. Le noyau CachyOS reste refusé : le texte dépend de `cause` |
 | `sign-kernels` (`add`, `risky`) | signer le noyau CachyOS avec la clé personnelle, par le Setup Mode ; il redevient alors le noyau par défaut. `risky` : effacer les clés de cet ordinateur est risqué, et `add` contient donc aussi la clé |
 | `turn-secure-boot-off` | désactiver de nouveau Secure Boot, pour retrouver l'état précédent |
+
+## Pilote NVIDIA refusé
+
+`nvidia-key-missing` nomme `driver`, une modification ou le reste `nvidia-rpmfusion`. Il n'est donné qu'une fois : `not-ready-for-secure-boot` ne répète pas ce pilote avec `other-key`.
+
+- `keys` : les clés que Pixodrome sait faire accepter pour ce pilote. Une seule suffit. Vide pour un reste.
+- `planned_key` : celle que ce plan demande déjà, ou `null`. Dire de la confirmer à l'écran MOK du prochain démarrage.
+- `ways` : les autres solutions, dans l'ordre d'affichage, avec les codes de [Noyau refusé](#noyau-refusé) : `protected-games`, `sign-driver` (parfois deux fois : par une clé MOK, puis par le Setup Mode), `turn-secure-boot-off`, et :
+
+| Code | Sens |
+|---|---|
+| `rebuild-driver` (`command`) | la clé d'un autre jour a signé ce pilote, et une clé de cet ordinateur est enrôlée : le compiler de nouveau avec elle. Pixodrome n'exécute pas `command` |
 
 ## Usage en Setup Mode
 
