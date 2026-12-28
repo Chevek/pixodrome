@@ -37,9 +37,15 @@ built() {
     # shellcheck disable=SC2086
     [[ -n $command ]] && "$PIXODROME_ROOT"$command 2> /dev/null
 }
+# What the rule tells DNF before each command: the plugin splits its line as a shell does.
+limit() {
+    local command
+    command="$(sed -n "s/^pre_base_setup:::://p" "$rule" | sed "s#/run/#$PIXODROME_ROOT/run/#; s/|/\\\\|/g")"
+    eval "$command"
+}
 # A computer with these kernels: the last one is the default one.
 computer() {
-    rm -rf "${PIXODROME_ROOT:?}"/{boot,lib,var,etc/systemd,etc/kernel,etc/dnf,sys}
+    rm -rf "${PIXODROME_ROOT:?}"/{boot,lib,var,run,etc/systemd,etc/kernel,etc/dnf,sys}
     mkdir -p "$PIXODROME_ROOT/etc/default"; echo GRUB_DEFAULT=saved > "$PIXODROME_ROOT/etc/default/grub"
     card 0x10de; driver nvidia-driver 620.85.02; with_package akmod-nvidia 620.85.02
     for name in "$@"; do kernel "$name"; done
@@ -132,6 +138,20 @@ starts "the older kernel that is kept" $old
 is "the one in use waits" "$(cat "$PIXODROME_ROOT/var/lib/pixodrome/waiting-kernel")" "$new $old"
 built $new
 starts "and takes its place back once it has its module" $new
+
+# Until the restart, DNF would remove this older kernel first: it is not the one in use.
+fake uname "echo $new"
+computer $new; is "DNF removes the old kernels" "$(limit)" ""
+comes $old; module $old 620.85.02
+"$here/system/pixodrome-default-kernel" set $old $new
+is "until the kernel that is kept starts, DNF removes none" "$(limit)" conf.installonly_limit=0
+rm -r "$PIXODROME_ROOT/run"; fake uname "echo $old"
+is "after the restart, it does again" "$(limit)" ""
+comes $newest
+is "a new kernel that waits changes nothing" "$(limit)" ""
+"$here/system/pixodrome-default-kernel" set $old
+is "nor does the kernel in use" "$(limit)" ""
+rm "$PIXODROME_ROOT/bin/uname"
 
 # The choices of the user: the same rule keeps them, in any order.
 computer $old $cachyos $new; module $old 620.85.02; module $cachyos 620.85.02
