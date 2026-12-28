@@ -4,7 +4,7 @@
 #
 #   machine.sh install VERSION DESKTOP      a clean Fedora, without any question
 #   machine.sh update VERSION DESKTOP       updates the clean one; install does it
-#   machine.sh start MACHINE [--hidden] [--no-tpm] [--no-iommu]
+#   machine.sh start MACHINE [--hidden] [--no-tpm] [--no-iommu] [--low-memory]
 #                                           opens it, created from the clean one
 #   machine.sh pixodrome MACHINE [RPM]      installs this RPM, default: the last built
 #   machine.sh card MACHINE amd|nvidia      shows a false graphics card, until restart
@@ -31,6 +31,9 @@
 # Each machine has a TPM 2.0, from swtpm, and an IOMMU of the brand of this processor:
 # Easy Anti-Cheat asks for both. --no-tpm and --no-iommu leave one out until the machine is
 # turned off. The TPM keeps its content between two starts, and "reset" forgets it.
+#
+# A machine may take 6 GB of memory. None starts with less than 8 GB available, once the
+# machines that already run have taken all of theirs: --low-memory starts it all the same.
 #
 # "key" takes the names of QEMU, which are places on a US keyboard: on a French one,
 # ctrl-q presses Ctrl+A. "type" finds the keys of each character by itself.
@@ -255,20 +258,40 @@ iommu() {
     if grep -q AuthenticAMD /proc/cpuinfo; then echo amd-iommu,dma-remap=on; else echo intel-iommu; fi
 }
 
+# In MB: what is available, less what the running machines have not taken yet. One that has
+# just started uses little, and several at once would seem to fit.
+# PIXODROME_MEMINFO: another file for the memory, for tests/vm-machine.sh.
+free_memory() {
+    local free pid size used
+    free="$(awk '$1 == "MemAvailable:" { print int($2 / 1024) }' "${PIXODROME_MEMINFO:-/proc/meminfo}")"
+    for pid in $(pgrep -x -U "$UID" qemu-system-x86); do
+        size="$(tr '\0' '\n' < "/proc/$pid/cmdline" | awk -v ours="$directory/" '
+            index($0, ours) { found = 1 } last == "-m" { size = int($0) * 1024 } { last = $0 }
+            END { if (found) print size }')" 2> /dev/null || continue
+        used="$(awk '$1 == "VmRSS:" { print int($2 / 1024) }' "/proc/$pid/status" 2> /dev/null)" || continue
+        [[ -z $size || -z $used ]] || ((used >= size)) || free=$((free - size + used))
+    done
+    echo "$free"
+}
+
 start() {
     parse "${1:-}"
     shift
-    local display=(-display "gtk,zoom-to-fit=on") tpm=yes iommu=yes option
+    local display=(-display "gtk,zoom-to-fit=on") tpm=yes iommu=yes enough=8192 free option
     for option; do
         case $option in
             --hidden) display=(-display none) ;;
             --no-tpm) tpm=no ;;
             --no-iommu) iommu=no ;;
+            --low-memory) enough=0 ;;
             *) usage ;;
         esac
     done
     [[ -e $base ]] || die "first: machine.sh install $version $desktop"
     ! is_running || die "$machine is already running"
+    free="$(free_memory)"
+    [[ $enough == 0 || $free -ge $enough ]] || die "too little memory to start $machine: $free MB available once" \
+        "the running machines have taken theirs, $enough needed. Turn one off, or use --low-memory"
     if [[ ! -e $files/disk.qcow2 ]]; then
         mkdir -p "$files"
         chattr +C "$files" 2> /dev/null || true

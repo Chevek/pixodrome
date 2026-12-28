@@ -35,7 +35,7 @@ tests/vm/machine.sh screenshot 45-kde-off écran.png
 
 Pour lire des écrans entiers, taper d'abord dans ce terminal `kscreen-doctor output.1.mode.1920x1080@60` (KDE) ou `gdctl set -LpM Virtual-1 -m 1920x1080@60.000` (GNOME).
 
-**Une machine à la fois**, éteinte puis remise à neuf avant la suivante : cela suffit pour la mémoire et le disque. Deux ensemble vont aussi, avec 8 Go de mémoire disponibles avant d'ouvrir la seconde. `reset MACHINE` remet une machine à neuf. `delete` supprime tout à la fin.
+**Une machine à la fois**, éteinte puis remise à neuf avant la suivante : cela suffit pour la mémoire et le disque. Deux ensemble vont aussi. `start` refuse d'ouvrir une machine s'il reste moins de 8 Go de mémoire disponibles, une fois compté ce que les machines ouvertes peuvent encore prendre ; `--low-memory` l'ouvre quand même. `reset MACHINE` remet une machine à neuf. `delete` supprime tout à la fin.
 
 ## Les essais
 
