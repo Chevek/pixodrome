@@ -546,10 +546,10 @@ done
 # ntsync is loaded at once. A kernel without it is no failure: another one may have it.
 # shellcheck disable=SC2016
 fake modprobe 'echo "$*" > "'"$root"'/loaded"'
-run ntsync && [[ $(< "$root/loaded") == ntsync ]] || { echo "FAIL ntsync is not loaded at once"; exit 1; }
+if ! run ntsync || [[ $(< "$root/loaded") != ntsync ]]; then echo "FAIL ntsync is not loaded at once"; exit 1; fi
 echo "ok   ntsync is loaded at once"
 fake modprobe 'echo "modprobe: FATAL: Module ntsync not found" >&2; exit 1'
-run ntsync && grep -q "next start" "$root/log" || { echo "FAIL a kernel without ntsync: $(< "$root/log")"; exit 1; }
+if ! run ntsync || ! grep -q "next start" "$root/log"; then echo "FAIL a kernel without ntsync: $(< "$root/log")"; exit 1; fi
 echo "ok   a kernel without ntsync"
 fake dnf 'exit 1'
 if run ntsync; then echo "FAIL ntsync succeeds without its package"; exit 1; fi
