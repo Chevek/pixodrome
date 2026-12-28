@@ -309,7 +309,8 @@ pub struct NotReady {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum NotReadyReason {
-    /// It signs what is installed, and is not done.
+    /// It signs what is installed, or brings the kernel of Fedora back by default, and is
+    /// not done.
     ToDo,
     /// This kernel is installed, and Secure Boot would not let it start.
     Incompatible,
@@ -324,7 +325,7 @@ pub enum NotReadyReason {
     /// This leftover is a driver that another source brought: which key signed it is
     /// not known.
     UnknownSigner,
-    /// Whether it is applied, or which key signed it, is unknown.
+    /// Whether it is applied, or whether a key of the firmware signed it, is unknown.
     Undetermined,
 }
 

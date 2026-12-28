@@ -785,10 +785,8 @@ impl<'a, 'i> Resolution<'a, 'i> {
         let modifications = || self.catalogue.modifications.iter();
         let state = |m: &Modification| self.analysis.state(m);
         let key = modifications().find(|m| m.needs_setup_mode)?;
-        if state(key) != State::Done
-            && !self.are_detected(&[Detection::SetupMode])
-            && !self.are_detected(&[Detection::PersonalKey])
-        {
+        let key_can_come = state(key) == State::Done || self.are_detected(&[Detection::SetupMode]);
+        if !key_can_come && !self.are_detected(&[Detection::PersonalKey]) {
             return None;
         }
         // On the machine once the plan is applied.
@@ -801,12 +799,19 @@ impl<'a, 'i> Resolution<'a, 'i> {
             |m: &Modification| m.requires.contains(&key.id) && self.possible(&m.id).is_some();
         let kernels_can_be_signed =
             modifications().any(|m| signs_kernels(m, self.catalogue) && can_sign(m));
+        // The firmware has a personal key, but nothing says that it is this one. A signature
+        // would wait for the Setup Mode, and the kernels perhaps have it already.
+        let perhaps_signed = kernels_can_be_signed && !key_can_come;
         let lacks_signature = |m: &Modification| {
-            can_sign(m)
+            key_can_come
+                && can_sign(m)
                 && state(m) != State::Done
                 && !selection.contains(&m.id)
                 && (m.requires_any.is_empty() || m.requires_any.iter().any(will_be_there))
         };
+        // It is for all the CachyOS kernels but the one for Easy Anti-Cheat: once it is advised, none has to go.
+        let advises_signing =
+            modifications().any(|m| signs_kernels(m, self.catalogue) && lacks_signature(m));
         let refusal = kernel_refusal(self.catalogue, self.analysis, |m| {
             self.is_ensured(&m.id, selection)
         });
@@ -837,7 +842,11 @@ impl<'a, 'i> Resolution<'a, 'i> {
                 Some(NotReadyReason::ToDo)
             } else if m.unsigned_kernel && refusal != Some(KernelRefusal::NotSigned) {
                 refused_once_signed.filter(|_| state(m).is_applied())
-            } else if is_refused(m) {
+            } else if m.unsigned_kernel && perhaps_signed {
+                state(m)
+                    .is_applied()
+                    .then_some(NotReadyReason::Undetermined)
+            } else if is_refused(m) && !(m.unsigned_kernel && advises_signing) {
                 Some(NotReadyReason::Incompatible)
             } else if self.analysis.signer(m) == Some(Signer::Another)
                 && !(selection.contains(&m.id) && state(m).to_run())
@@ -867,11 +876,26 @@ impl<'a, 'i> Resolution<'a, 'i> {
         let other_kernels: Vec<_> = leftovers
             .filter(|l| l.unsigned_kernel && !starts_fedora && refusal.is_some())
             .collect();
-        let found = other_kernels.iter().filter(|l| self.is_found(l));
+        let found = other_kernels
+            .iter()
+            .filter(|l| self.is_found(l) && !advises_signing);
         not_ready.extend(found.map(|leftover| NotReady {
-            reason: refused_once_signed.unwrap_or(NotReadyReason::Incompatible),
+            reason: if perhaps_signed {
+                NotReadyReason::Undetermined
+            } else {
+                refused_once_signed.unwrap_or(NotReadyReason::Incompatible)
+            },
             id: leftover.id.clone(),
         }));
+        // Whatever the answer would be, this is enough.
+        if perhaps_signed && !not_ready.is_empty() && !starts_fedora {
+            let fedora = way_back_to_fedora(self.catalogue);
+            let fedora = fedora.filter(|m| self.possible(&m.id).is_some());
+            not_ready.extend(fedora.map(|m| NotReady {
+                reason: NotReadyReason::ToDo,
+                id: m.id.clone(),
+            }));
+        }
         // The settings of the firmware are proposed next, to turn it on: nothing is left
         // to a guess. A normal restart comes with a new analysis.
         let is_proposed = matches!(
