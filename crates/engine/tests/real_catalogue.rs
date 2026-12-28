@@ -905,38 +905,28 @@ fn with_two_cards_the_second_pass_keeps_the_chosen_driver() {
     }
 }
 
-/// The two drivers of Terra have the same files: the commands of one fail while the other is
-/// there. With another key, that one still counts.
+/// Every driver replaces every other one, of its series or not. The key of the one that leaves
+/// no longer counts.
 #[test]
-fn only_a_driver_that_can_be_replaced_no_longer_counts() {
+fn a_driver_that_is_replaced_no_longer_counts() {
     let catalogue = catalogue();
-    let (current, old) = ("nvidia-driver", "nvidia-driver-580xx");
     let cards = [RTX_5090, GTX_1070].map(|card| ("0x10de", card, "0x030000"));
-    let machine = machine(RTX_5090, V3_FLAGS, false)
-        .pci(&cards)
-        .setup_mode(None)
-        .command(&check_of(&catalogue, old), 0, "")
-        .command(DRIVER_KEY_CHECK, 1, "");
-    let told = |added: &str| plan_with(&catalogue, &machine, &[added], &[]).warnings;
-    let stays = Warning::AppliedIncompatible {
-        applied: old.into(),
-        with: vec![current.into()],
-    };
-    let warnings = told(current);
-    assert!(warnings.contains(&stays), "{warnings:?}");
-    assert!(
-        warnings.contains(&not_ready(old, OtherKey, true)),
-        "{warnings:?}"
-    );
-    for signed in ["nvidia-signed", "nvidia-signed-580xx"] {
-        let warnings = told(signed);
-        let replaced = Warning::AppliedReplaced {
-            applied: old.into(),
-            by: signed.into(),
-        };
-        assert!(warnings.contains(&replaced), "{warnings:?}");
-        let is_told = |w: &Warning| matches!(w, Warning::NotReadyForSecureBoot { .. });
-        assert!(!warnings.iter().any(is_told), "{warnings:?}");
+    for old in ["nvidia-driver", "nvidia-driver-580xx"] {
+        let machine = machine(RTX_5090, V3_FLAGS, false)
+            .pci(&cards)
+            .setup_mode(None)
+            .command(&check_of(&catalogue, old), 0, "")
+            .command(DRIVER_KEY_CHECK, 1, "");
+        for added in NVIDIA.into_iter().filter(|id| *id != old) {
+            let warnings = plan_with(&catalogue, &machine, &[added], &[]).warnings;
+            let replaced = Warning::AppliedReplaced {
+                applied: old.into(),
+                by: added.into(),
+            };
+            assert!(warnings.contains(&replaced), "{warnings:?}");
+            let is_told = |w: &Warning| matches!(w, Warning::NotReadyForSecureBoot { modifications, .. } if modifications.iter().any(|m| m.id == old));
+            assert!(!warnings.iter().any(is_told), "{warnings:?}");
+        }
     }
 }
 
@@ -2203,6 +2193,52 @@ fn without_its_module_only_an_nvidia_driver_and_what_it_needs_are_left() {
     }
 }
 
+/// The kernel in use may have lost the module of the old driver, or never had it.
+#[test]
+fn after_a_change_of_card_the_repair_is_the_driver_of_the_new_one() {
+    let catalogue = catalogue();
+    let in_place = |id| {
+        let mut all = catalogue.modifications.iter();
+        let driver = all.find(|m| m.id == id).unwrap();
+        driver.check_in_place.clone().unwrap()
+    };
+    for (card, old, terra, signed) in [
+        (
+            RTX_5090,
+            "nvidia-driver-580xx",
+            "nvidia-driver",
+            "nvidia-signed",
+        ),
+        (
+            GTX_1070,
+            "nvidia-driver",
+            "nvidia-driver-580xx",
+            "nvidia-signed-580xx",
+        ),
+    ] {
+        for (secure_boot, by, expected) in [
+            (false, terra, vec!["terra", terra]),
+            (true, signed, vec!["terra", SIGNED_KEY, signed]),
+        ] {
+            let machine = machine(card, V3_FLAGS, secure_boot)
+                .command(in_place(old).trim(), 0, "")
+                .command(DRIVER_MODULE_CHECK, 1, "")
+                .command(DRIVER_MODULE_KERNELS, 0, "");
+            let plan = plan_with(&catalogue, &machine, &[], &[]);
+            assert_eq!(plan.ids_to_run(), expected);
+            let missing = Warning::DriverModuleMissing {
+                kernels: Some(vec![]),
+                repair: Some(by.into()),
+                drivers: vec![],
+            };
+            assert_eq!(plan.warnings[0], missing);
+            let (applied, by) = (old.into(), by.into());
+            let replaced = Warning::AppliedReplaced { applied, by };
+            assert!(plan.warnings.contains(&replaced), "{:?}", plan.warnings);
+        }
+    }
+}
+
 #[test]
 fn never_changes_an_applied_driver_by_itself() {
     let catalogue = catalogue();
@@ -3152,13 +3188,11 @@ fn replaces_the_driver_of_a_card_that_is_gone() {
         delicate(&first),
         ["nvidia-driver", "cuda", "kernel-cachyos-gcc"]
     );
-    let applied = || "nvidia-driver-580xx".to_owned();
-    let with = vec!["nvidia-driver".into()];
     assert_eq!(
         other_warnings(&first),
-        [Warning::AppliedIncompatible {
-            applied: applied(),
-            with
+        [Warning::AppliedReplaced {
+            applied: "nvidia-driver-580xx".into(),
+            by: "nvidia-driver".into(),
         }]
     );
     // The card does not use the free driver as long as this one is there.

@@ -44,9 +44,12 @@ fake rpm 'packages="'"$root"'/packages"
 case "$1" in
     -E) echo 45 ;;
     -qp) for file in "${@: 4}"; do file="${file##*/}"; [[ $file != kmod-nvidia-* ]] || file=kmod-nvidia-1-1; echo "${file%-*-*}"; done ;;
-    -q) [[ $2 != --qf ]] || { while read -r p; do [[ $p != kmod-nvidia-[0-9]* ]] || { p="${p#kmod-nvidia-}"; echo "3:${p%.*}"; }; done < "$packages"; exit; }
-        while read -r p; do for name in "${@:2}"; do [[ ${p%-*-*} != "$name" ]] || echo "$p"; done; done < "$packages" ;;
-    -qa) while read -r p; do for glob in "${@:2}"; do [[ ${p%-*-*} != $glob ]] || { echo "$p"; break; }; done; done < "$packages" ;;
+    -q) [[ ${!#} != nvidia-driver ]] || { sed -n "s/^nvidia-driver-\([0-9][0-9.]*\)-.*/\1/p" "$packages" | grep .; exit; }
+        [[ $2 != --qf ]] || { while read -r p; do [[ $p != kmod-nvidia-[0-9]* ]] || { p="${p#kmod-nvidia-}"; echo "3:${p%.*}"; }; done < "$packages"; exit; }
+        while read -r p; do for name in "${@:2}"; do [[ ${p%-*-*} != "$name" ]] || echo "$p"; done; done < "$packages" | grep . ;;
+    -qa) [[ $3 != "[%{filenames}"* ]] || { printf "%s\n" /usr/lib/systemd/system/nvidia-suspend.service /usr/bin/nvidia; exit; }
+        names=""; [[ $2 != --qf ]] || { names=1; shift 2; }
+        while read -r p; do for glob in "${@:2}"; do [[ ${p%-*-*} != $glob ]] || { [[ -z $names ]] || p="${p%-*-*}"; echo "$p"; break; }; done; done < "$packages" ;;
 esac'
 fake modinfo '[[ " $(cat "'"$root"'/signed") " == *" $2 "* ]] && echo "ublue kernel" || echo fedora_1234'
 # Its transactions fail as many times as asked, and if a lock forbids them. As dnf
@@ -84,6 +87,12 @@ done
 printf "%s\n" "${new[@]}" >> "$packages"
 echo "'"$kernel"'" > "$root/signed"'
 
+# What the packages of a driver do when they come, that those that leave then undo.
+fake nvidia-boot-update 'echo "options $1" >> "'"$root"'/settled"'
+fake systemctl 'echo "$*" >> "'"$root"'/settled"'
+settled() { [[ "$(cat "$root/settled" 2> /dev/null | while read -r line; do printf "%s;" "$line"; done)" == "$1" ]]; }
+again="options post;preset nvidia-suspend.service;"
+
 # The enrolled keys are the files of a directory. --export writes them where it is run.
 mkdir -p "$root/enrolled" "$root/etc/pki/akmods/certs"
 akmods="$root/etc/pki/akmods/certs/public_key.der"
@@ -103,7 +112,7 @@ export PIXODROME_SHARE="$here/system"
 run() {
     local status=0
     echo "$1" > "$root/failures"
-    : > "$root/dnf.log"; : > "$root/signed"; rm -f "$root/grubby"
+    : > "$root/dnf.log"; : > "$root/signed"; rm -f "$root/grubby" "$root/settled"
     [[ -z ${signed:-} ]] || echo "$signed" > "$root/signed"
     PATH="$root/bin" "$here/system/pixodrome-nvidia-signed" "${@:2}" > "$root/output" 2>&1 || status=$?
     [[ $status == "${expected:-0}" ]] || fail "exit code $status"
@@ -153,6 +162,42 @@ installed "${terra[@]}" "${others[@]}"
 run 0 install lts
 expect "Terra, 580 series: replaced in one transaction" \
     '[[ $(transactions | wc -l) == 1 && $(removed) == "$(sorted "${terra[@]}")" ]]'
+expect "the options and the services that the old packages removed are back" 'settled "$again"'
+
+# What is in the way of the driver of each series: what does not leave by itself, never what
+# is shared, nor what is only named alike.
+in_the_way() {
+    local wanted=""
+    [[ $# -le 2 ]] || wanted="$(sorted "${@:3}")"
+    run 0 in-the-way "$2"
+    expect "in the way of the series $2: $1" '[[ $(cat "$root/output") == "$wanted" ]]'
+}
+current=(akmod-nvidia-620.85.02-1.fc45.x86_64 kmod-nvidia-7.3.9-300.fc45.x86_64-620.85.02-1.fc45.x86_64
+    libnvidia-fbc-620.85.02-1.fc45.i686 nvidia-driver-620.85.02-1.fc45.x86_64 nvidia-driver-common-620.85.02-1.fc45.x86_64
+    nvidia-settings-620.85.02-1.fc45.x86_64 xorg-x11-nvidia-620.85.02-1.fc45.x86_64)
+shared=(kernel-core-7.3.9-300.fc45.x86_64 libnvidia-container1-1.19.1-1.fc45.x86_64 nvidia-container-toolkit-1.20.3-1.fc45.x86_64
+    nvidia-driver-selinux-620.85.02-1.fc45.noarch nvidia-gpu-firmware-20261201-1.fc45.noarch)
+terra+=(xorg-x11-nvidia-580xx-580.196.11-1.fc45.x86_64)
+installed "${current[@]}" "${shared[@]}"
+in_the_way "the same one of Terra" open
+in_the_way "the current one of Terra" lts "${current[@]}"
+installed "${terra[@]}" "${shared[@]}"
+in_the_way "the 580 one of Terra" open "${terra[@]}"
+in_the_way "the same one of Terra" lts
+installed nvidia-{driver,driver-libs,modprobe}-580.196.11-1.fc45.x86_64 "${shared[@]}"
+in_the_way "the signed one of the series 580, that no other package updates" open nvidia-modprobe-580.196.11-1.fc45.x86_64
+installed "${rpmfusion[@]}" "${others[@]}"
+# Its module stays until the new one, which has the same name.
+in_the_way "the current one of RPM Fusion" open "${rpmfusion[@]:2}"
+in_the_way "the current one of RPM Fusion" lts "${rpmfusion[@]}" nvidia-settings-620.85.02-1.fc45.x86_64
+
+# The packages of the image replace those with the same names. The others make way.
+installed "${current[@]}" "${shared[@]}"
+run 0 install lts
+expect "Terra, current series, then the signed one of the series 580: one transaction" '[[ $(transactions | wc -l) == 1 ]]'
+expect "what the image does not have makes way" \
+    '[[ $(removed) == "$(printf "%s\n" "${current[@]}" | grep -v "^nvidia-driver-620" | sort)" ]]'
+expect "the services that nvidia-driver-common removed are back, under the same name of driver" 'settled "$again"'
 
 # The module of Universal Blue does not name its kernel.
 installed kmod-nvidia-620.85.02-3.fc45.x86_64 nvidia-driver-620.85.02-1.fc45.x86_64 "${others[@]}"
@@ -167,6 +212,7 @@ signed=$old expected=1 run 9 update
 expect "update that fails: the locks and the state are as before" 'cmp "$locks" "$root/locks-before" && cmp "$state" "$root/state-before"'
 signed=$old run 0 update
 expect "update: the packages of the same names replace the old ones" '! transactions | grep -e action=remove'
+expect "update: no package has undone anything" 'settled ""'
 expect "update: a single transaction, that no lock forbids" '[[ $(transactions | wc -l) == 1 ]]'
 expect "update: the locks follow, and those of the user stay" '[[ $(locked) == "$(sorted bash nvidia-gpu-firmware "${image[@]}")" ]]'
 expect "update: the kernel is locked at its new version" 'grep -qx "kernel-core $kernel" "$locks"'
@@ -228,6 +274,9 @@ cp "$locks" "$root/locks-before"
 run 0 leave dnf "do" -y --action=install nvidia-driver-640-1.fc45.x86_64
 expect "leaving what is not there: the command runs, the locks stay" \
     'cmp "$locks" "$root/locks-before" && [[ $(cat "$root/dnf.log") == "do -y --action=install nvidia-driver-640-1.fc45.x86_64" ]]'
+installed "${current[@]}"
+run 0 leave dnf "do" -y --action=remove "${current[@]}" --action=install "${terra[@]}"
+expect "another series of Terra: the options and the services are back too" 'settled "$again"'
 expected=7 run 0 leave bash -c "exit 7"
 expect "leaving returns the code of the command" true
 
