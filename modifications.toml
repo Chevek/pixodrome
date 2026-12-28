@@ -403,6 +403,8 @@ printf '%s\n' "$code" | /usr/libexec/pixodrome/pixodrome-mok --enroll /usr/share
 # replaces : tout pilote remplace les trois autres, aussi d'une série à l'autre. in-the-way
 # nomme ce que DNF ne remplace pas de lui-même : les deux séries ont les mêmes fichiers sous
 # d'autres noms, sans conflit déclaré (voir documentations/fedora.md).
+# nvidia-modprobe est retiré et installé par son nom : rien n'exige sa version, et celui de
+# l'image 580 resterait.
 # prefers : une fois ce pilote en place, la clé inconnue est sans doute celle
 # d'akmods, qui signe déjà le module. La garder évite le Setup Mode (docs/adr/0006).
 [[modification]]
@@ -440,7 +442,7 @@ dnf config-manager setopt terra-nvidia.includepkgs=
 old="$(/usr/libexec/pixodrome/pixodrome-nvidia-signed in-the-way open)"
 old+=" $(/usr/libexec/pixodrome/pixodrome-nvidia-signed packages | grep '^kmod-' || true)"
 /usr/libexec/pixodrome/pixodrome-nouveau install
-/usr/libexec/pixodrome/pixodrome-nvidia-signed leave dnf do -y --setopt=clean_requirements_on_remove=False $([[ -z ${old// } ]] || echo --action=remove $old) --action=install libva-nvidia-driver libva-utils --from-repo=terra-nvidia akmod-nvidia nvidia-driver nvidia-driver-libs.i686 nvidia-driver-cuda-libs.{x86_64,i686} || { dnf config-manager setopt terra-nvidia.includepkgs=nvidia-driver-selinux; exit 1; }
+/usr/libexec/pixodrome/pixodrome-nvidia-signed leave dnf do -y --setopt=clean_requirements_on_remove=False $([[ -z ${old// } ]] || echo --action=remove $old) --action=install libva-nvidia-driver libva-utils --from-repo=terra-nvidia akmod-nvidia nvidia-driver nvidia-modprobe nvidia-driver-libs.i686 nvidia-driver-cuda-libs.{x86_64,i686} || { dnf config-manager setopt terra-nvidia.includepkgs=nvidia-driver-selinux; exit 1; }
 dnf mark user -y akmod-nvidia
 kernel="$(/usr/libexec/pixodrome/pixodrome-driver-kernel)"
 timeout 600 bash -c 'until [[ "$(modinfo -k "$1" -F version nvidia)" == "$(rpm -q --qf "%{version}" nvidia-driver)" ]] && ! pgrep -U 0 -x akmods; do sleep 5; done' bash "$kernel"

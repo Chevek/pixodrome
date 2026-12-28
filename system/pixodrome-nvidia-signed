@@ -174,11 +174,12 @@ other_series() {
 }
 
 # Those that keep the driver of Terra for this series out: also all those of RPM Fusion. Its
-# module for the current series stays until the new one, which has the same name.
+# module for the current series stays until the new one, which has the same name. No package needs
+# a version of nvidia-modprobe: the one of the image of the series 580 would stay.
 in_the_way() {
     rpm -qa 'xorg-x11-drv-nvidia*'
     other_series "$1"
-    [[ $1 == lts ]] || return 0
+    [[ $1 == lts ]] || { rpm -qa nvidia-modprobe | grep -F -- '-580.' || true; return; }
     rpm -qa 'akmod-nvidia*' 'kmod-nvidia*' 'nvidia-settings*' 'nvidia-modprobe*' | grep -v -- '-580xx-' || true
 }
 

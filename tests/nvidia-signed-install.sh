@@ -184,6 +184,8 @@ in_the_way "the current one of Terra" lts "${current[@]}"
 installed "${terra[@]}" "${shared[@]}"
 in_the_way "the 580 one of Terra" open "${terra[@]}"
 in_the_way "the same one of Terra" lts
+installed nvidia-{driver,driver-libs,modprobe}-580.196.11-1.fc45.x86_64 "${shared[@]}"
+in_the_way "the signed one of the series 580, that no other package updates" open nvidia-modprobe-580.196.11-1.fc45.x86_64
 installed "${rpmfusion[@]}" "${others[@]}"
 # Its module stays until the new one, which has the same name.
 in_the_way "the current one of RPM Fusion" open "${rpmfusion[@]:2}"

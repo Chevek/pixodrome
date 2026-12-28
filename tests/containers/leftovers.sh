@@ -590,7 +590,7 @@ END
     [[ -n $kernel ]] || fail "no kernel has the module of $next"
     restart_with "$kernel"
     expect "the module has the version of the driver" \
-        "[[ \$(modinfo -F version nvidia) == \$(rpm -q --qf '%{version}' $new) ]]"
+        "[[ \$(modinfo -k $kernel -F version nvidia) == \$(rpm -q --qf '%{version}' $new) ]]"
     expect_plan "state $next" "done"
     echo "     Gone: $(packages | comm -23 "$work/before" - | xargs)"
 }
