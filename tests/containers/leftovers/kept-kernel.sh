@@ -24,6 +24,7 @@ case_kept_kernel_dnf_580xx() {
     pixodrome_updates
     expect "the last kernel was tried again" "grep -F 'could not be built for the kernel ${steps[5]}.x86_64' /root/update"
     expect_kernels "it still does not have the driver" "$kept" "${steps[@]:4:2}"
+    expect_announced yes
     mend_headers
     pixodrome_updates
     expect_module "${steps[5]}"
@@ -47,6 +48,7 @@ case_kept_kernel_updates_580xx() {
     inside "mv /root/pixodrome-next-kernel /run/" || fail "no more old kernels"
     pixodrome_updates
     expect_held_back "${steps[2]}"
+    expect_announced yes
 
     restart_on "$kept.x86_64"
     offer "${steps[3]}"
@@ -92,6 +94,14 @@ expect_held_back() {
 expect_released() {
     expect_default "once the driver can be built for it" "$1"
     expect "no older kernel is kept any more" "refute test -e /var/lib/pixodrome/waiting-kernel"
+    expect_announced no
+}
+# Whether the plan says that an older kernel is kept.
+expect_announced() {
+    local said=no
+    [[ " $(ask warnings) " != *" kernel-kept "* ]] || said=yes
+    [[ $said == "$1" ]] || fail "the plan says that an older kernel is kept: $said"
+    ok "the plan says that an older kernel is kept: $said"
 }
 
 # What the root helper runs for the updates of the system, but at once instead of at the next

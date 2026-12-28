@@ -325,6 +325,21 @@ Les trois dernières ne viennent qu'avec `turn-secure-boot-back-on` ou `secure-b
 
 `eac-entry-blocked` : `id` est retenue quand même, car l'option a pu partir depuis. L'appliquer refait le constat, et échoue si l'option est toujours là. Chaque élément de `options` a `option`, `from_tuned` et `times`, décrits dans [Options contraires](eac-json.md#options-contraires). **Ne pas conseiller de retirer l'option** : dire ce que cela permettrait et le risque, comme `blocking_option` dans `crates/cli/src/eac.rs`.
 
+### Ancien noyau de Fedora
+
+Un seul des deux, au plus. Juste avant ceux de la carte NVIDIA.
+
+| Code | Champs | Sens et conduite |
+|---|---|---|
+| `older-kernel-possible` | `driver`, `download`, `needed`, `protected_games` | *Information.* Ce plan lance `driver`, « Performance ». S'il ne se compile pour aucun noyau récent, un noyau plus ancien vient de l'archive de Fedora. Dire « peut-être » : seule la compilation le dira. À montrer avant l'accord, avec les tailles |
+| `kernel-kept` | `kernel`, `newest`, `driver_version`, `protected_games` | `kernel` est un [noyau gardé](../GLOSSARY.md) : le pilote `driver_version` ne s'est pas compilé pour `newest`, le dernier noyau de Fedora essayé ici, installé ou non. Dire que `kernel` ne reçoit plus de correctifs de sécurité. Donné aussi avant le redémarrage qui le démarre |
+
+- `download` : ce que cet ancien noyau peut faire télécharger en plus. `needed` : la place libre qu'il peut falloir dans `/` et dans `/boot`. En octets, et des maximums ([mesures](../documentations/nvidia.md#taille-du-noyau-repris)). Si `/boot` n'est pas une partition à part, les deux s'ajoutent.
+- `protected_games` : ce qu'il faut ajouter aux choix pour prendre plutôt « Protected Games », dont le noyau est encore suivi, à la place de tout autre pilote NVIDIA ajouté. Liste vide : impossible sur cet ordinateur, ne pas en parler.
+- Un noyau qui attend seulement qu'`akmods` compile son module ne donne aucun avertissement, ni une réponse inconnue.
+- Aucun des deux si le plan retient « Protected Games ».
+- Avec Secure Boot : `older-kernel-possible` ne vient que s'il accepte les noyaux de Fedora, et `kernel-kept` que s'il accepte ce noyau et son pilote, ou si la clé du pilote attend l'écran MOK. Un pilote compilé mais refusé n'est pas une compilation ratée : c'est `nvidia-key-missing`, seul.
+
 ### Carte NVIDIA
 
 | Code | Champs | Sens et conduite |

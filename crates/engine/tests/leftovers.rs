@@ -213,7 +213,10 @@ fn drivers(machine: &FakeMachine, choices: &Choices) -> Shown {
     let catalogue = load_catalogue(DRIVERS).unwrap();
     let mut analysis = analyse(machine).unwrap();
     analysis.check_states(machine, &catalogue);
-    let plan = compute_plan(&catalogue, &analysis, choices).unwrap();
+    let mut plan = compute_plan(&catalogue, &analysis, choices).unwrap();
+    // It comes with every driver to build: kept_kernel.rs tests it.
+    plan.warnings
+        .retain(|warning| !matches!(warning, Warning::OlderKernelPossible { .. }));
     let retained = plan.retained.iter().map(|r| r.modification.id.clone());
     let excluded = plan.excluded.into_iter().map(|e| {
         let reasons = [vec![e.reason], e.other_reasons].concat();

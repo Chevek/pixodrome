@@ -320,6 +320,9 @@ is "$("$script" kernels)" ""; is "$(held | cut -d " " -f 3-6)" "kernel $new not-
 what="a kernel of CachyOS that waits does not have the spare one tried again"
 computer "" $old $used $cachy; no_module $used; keeps $cachy $used; echo "$used 620.1" > "$failures"; plan "${app_comes[@]}"
 runs prepare; is "$("$script" kernels)" ""; ok
+what="nor one that has its module, and only waits for its key"
+computer "" $old $used; keeps $used $old; echo "$used 620.1" > "$failures"; plan "${app_comes[@]}"
+runs prepare; is "$("$script" kernels)" ""; ok
 what="with a new driver, the kernel that it is not built for is noted too"
 computer "" $old $used; no_module $used; keeps $used $old; echo "$used 620.1" > "$failures"; plan "${driver_comes[@]}"
 runs prepare; is "$("$script" kernels | xargs)" "build $old build $used" 

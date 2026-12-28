@@ -648,6 +648,7 @@ impl<'a, 'i> Resolution<'a, 'i> {
                 None => None,
             });
         }
+        warnings.extend(self.older_kernel_warning(selection));
         if detected(Detection::GpuNvidiaTooOld) {
             warnings.push(Warning::NvidiaTooOld);
         }

@@ -30,6 +30,7 @@ mod detections;
 mod driver_module;
 mod eac;
 mod expected_restart;
+mod kept_kernel;
 mod machine;
 mod plan;
 mod precautions;
@@ -57,6 +58,10 @@ pub use eac::{
     Startup, check_eac,
 };
 pub use expected_restart::{EXPECTED_RESTART, ExpectedRestart, MokRequest, MokScreen};
+pub use kept_kernel::{
+    FEDORA_SIGNATURE_CHECK, KEPT_KERNEL_CHECK, KeptKernel, OLDER_KERNEL_ROOM, OlderKernelRoom,
+    kept_kernel,
+};
 pub use machine::{CommandOutput, Machine, System};
 pub use plan::{
     ChoiceError, Choices, Excluded, ExcludedReason, FedoraDefault, LeftInPlaceReason,

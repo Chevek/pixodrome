@@ -46,7 +46,7 @@ Tout ce qui reste à y voir :
 - Remplacement du pilote de RPM Fusion, et changement de série après un changement de carte.
 - Ordinateur portable à deux cartes ; deux cartes NVIDIA de séries différentes.
 - L'entrée EAC avec le pilote signé, puis un jeu.
-- **Série 580** : en conteneur seulement. `machine.sh card MACHINE nvidia-580` montre une carte de cette série depuis le 28/12/2026, mais aucune machine virtuelle ne l'a encore essayée. À y essayer : le passage du noyau CachyOS courant au noyau LTS, suivi d'un vrai redémarrage ; le démarrage sur un noyau repris dans l'archive de Fedora, aussi avec Secure Boot actif, et une mise à jour de noyau avant puis après ce démarrage, avec la place prise dans `/boot`.
+- **Série 580** : en conteneur seulement. `machine.sh card MACHINE nvidia-580` montre une carte de cette série depuis le 28/12/2026, mais aucune machine virtuelle ne l'a encore essayée. À y essayer : le passage du noyau CachyOS courant au noyau LTS, suivi d'un vrai redémarrage ; le démarrage sur un noyau repris dans l'archive de Fedora, aussi avec Secure Boot actif, la place qu'il prend vraiment dans `/boot`, et une mise à jour de noyau avant puis après ce démarrage.
 
 ## Vrai matériel Intel
 

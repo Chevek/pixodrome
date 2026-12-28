@@ -9,8 +9,8 @@ use crate::states::Presence;
 use crate::suitability::is_relevant;
 use crate::{
     ActionKind, Analysis, Answer, Catalogue, ContraryOption, Desktop, Detection, Disposition,
-    ExpectedRestart, Leftover, Mode, Modification, OwnAction, RefusedKernels, SecureBoot, State,
-    UndeterminedReason,
+    ExpectedRestart, KeptKernel, Leftover, Mode, Modification, OwnAction, RefusedKernels,
+    SecureBoot, State, UndeterminedReason,
 };
 
 /// What the user decided, by identifier.
@@ -203,6 +203,21 @@ pub enum Warning {
     /// This modification of the plan brings its kernel, whose version is unknown: it may be
     /// older than those of this computer.
     UnknownKernel { id: String },
+    /// The plan runs this driver, which is built on this computer. If it cannot be for a
+    /// recent kernel, an older one of Fedora comes, and becomes the default one: see
+    /// [`crate::OLDER_KERNEL_ROOM`] for what it takes. An information: only the build tells.
+    OlderKernelPossible {
+        driver: String,
+        /// What to add to the choices for the driver that comes with its own kernel. Empty if
+        /// it is not possible here.
+        protected_games: Vec<String>,
+    },
+    /// This older kernel of Fedora stays the default one, and no longer receives security
+    /// fixes. In place of [`Warning::OlderKernelPossible`].
+    KernelKept {
+        kept: KeptKernel,
+        protected_games: Vec<String>,
+    },
     /// No driver of the catalogue suits an NVIDIA card of this machine.
     NvidiaTooOld,
     /// The machine has NVIDIA cards of the current series and of the series 580.

@@ -1,7 +1,7 @@
 //! What the root helper tells the interface, and the report at the end: every code of
 //! `docs/evenements-json.md`.
 
-use pixodrome_engine::{Objection, UndeterminedReason, UnknownCode};
+use pixodrome_engine::{KeptKernel, Objection, UndeterminedReason, UnknownCode};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -188,6 +188,10 @@ pub struct Report {
     /// Absent if no driver was being built, or if all went well.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub driver_build: Option<DriverBuild>,
+    /// The older kernel of Fedora that is now the default one, if this application ran the
+    /// driver that it is kept for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kept_kernel: Option<KeptKernel>,
     /// Absent if this application needed no code: there was no [`Event::MokCode`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mok_screen: Option<MokScreen>,
@@ -256,6 +260,13 @@ pub enum Outcome {
     /// That of a newer helper.
     #[serde(untagged)]
     Other(UnknownCode),
+}
+
+impl Outcome {
+    /// Whether its commands were started, whatever became of them.
+    pub(crate) fn was_run(&self) -> bool {
+        !matches!(self, Self::Skipped { .. } | Self::NotStarted)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]

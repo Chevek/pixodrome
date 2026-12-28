@@ -13,6 +13,7 @@ mod firmware_updates;
 mod flatpaks;
 mod held_back;
 mod json;
+mod kept_kernel;
 mod requirement;
 mod restart;
 mod resume;

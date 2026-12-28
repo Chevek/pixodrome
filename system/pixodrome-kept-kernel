@@ -1,0 +1,48 @@
+#!/usr/bin/bash
+# Tells which older kernel of Fedora is kept as the default one because the NVIDIA driver of
+# Terra could not be built for the newest one, without root: "KEPT NEWEST DRIVER_VERSION".
+# Nothing if there is none, or if nothing proves it: a kernel that only waits for akmods, which
+# has not tried yet, is not a reason, nor a module that was built and that Secure Boot refuses:
+# the plan tells that apart. pixodrome-default-kernel keeps this kernel, and
+# pixodrome-driver-kernel brings it.
+#
+# NEWEST is the newest one known here: it was tried, even if it is not installed.
+set -euo pipefail
+
+root="${PIXODROME_ROOT:-}"
+driver_module="${0%/*}/pixodrome-driver-module" signatures="${0%/*}/pixodrome-signatures"
+of_fedora='^[0-9]+(\.[0-9]+)+-[0-9]+\.fc[0-9]+\.x86_64$'
+
+read -r _ kept 2> /dev/null < "$root/var/lib/pixodrome/waiting-kernel" || exit 0
+[[ $kept =~ $of_fedora && -e $root/boot/vmlinuz-$kept && $("$driver_module" origin) == built ]] || exit 0
+# The driver of RPM Fusion has other names.
+driver="$(rpm -qa --nosignature --qf '%{version}\n' nvidia-driver 'nvidia-driver-[0-9]*xx' < /dev/null | xargs)"
+[[ -n $driver ]] && "$driver_module" check "$kept" || exit 0
+
+# Nothing without an answer. A key that waits for the MOK screen of the next start is enough.
+"$signatures" kernel "$kept" 2> /dev/null || exit 0
+status=0
+"$signatures" module "$kept" 2> /dev/null || status=$?
+[[ $status == 0 || $status == 10 ]] || exit 0
+
+# The kernels for which this version of the driver could not be built: noted by Pixodrome, or
+# by akmods when it was alone.
+failures() {
+    local log
+    awk -v driver="$driver" '$2 == driver { print $1 }' "$root/var/lib/pixodrome/driver-not-built" 2> /dev/null || true
+    for log in "$root"/var/cache/akmods/nvidia*/"$driver"-*-for-*.failed.log; do
+        log="${log##*-for-}"
+        echo "${log%.failed.log}"
+    done
+}
+installed() {
+    local file
+    for file in "$root"/boot/vmlinuz-*; do echo "${file##*/vmlinuz-}"; done
+}
+failed="$(failures)"
+newest="$({ installed; echo "$failed"; } | grep -E "$of_fedora" | sort -V | tail -n 1)"
+[[ $newest != "$kept" ]] && grep -qxF -- "$newest" <<< "$failed" || exit 0
+# akmods may have built it since.
+status=0
+"$driver_module" check "$newest" || status=$?
+[[ $status != 1 ]] || echo "$kept $newest $driver"
