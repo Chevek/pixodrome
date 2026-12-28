@@ -1,0 +1,132 @@
+#!/usr/bin/bash
+# The only place that knows whether Secure Boot, if it is on, accepts what an installed kernel
+# needs. Without root, and without any tool that Fedora does not have.
+#
+#   pixodrome-signatures kernel KERNEL      whether this computer starts it
+#   pixodrome-signatures module [KERNEL]    whether this kernel, by default the one in use, loads
+#                                           its NVIDIA module. Yes if it has none
+#
+# Exit 0: yes, or Secure Boot is off; 1: no; 10: not yet, the key of this module is only
+# requested, for the MOK screen of the next start; 126: no answer, which is never a no. The
+# output for errors says why.
+#
+# The keys are those of the next start: one that waits for its deletion does not count. A
+# certificate is looked for whole, as in pixodrome-personal-key, and not only its name. What it
+# signed is not computed again: a changed file would not be found out, but an incomplete one is.
+# Neither are the lists of revoked signatures read.
+#
+# A copy is next to pixodrome-default-kernel, in /etc/kernel/install.d, where it goes on working
+# without Pixodrome.
+set -uo pipefail
+
+root="${PIXODROME_ROOT:-}"
+efi="$root/sys/firmware/efi" variables="$root/sys/firmware/efi/efivars"
+vendor=8be4df61-93ca-11d2-aa0d-00e098032b8c shim=605dab50-e046-4300-abb6-3dd810dd8b23
+
+answer() { echo "pixodrome-signatures: $2" >&2; exit "$1"; }
+refused() { answer 1 "Secure Boot refuses $1"; }
+unknown() { answer 126 "$1"; }
+hexadecimal() { od -An -v -t x1 "$@" 2> /dev/null | tr -d ' \n'; }
+
+# Reads a variable of the firmware in $value. The kernel puts four bytes of attributes first, in
+# $attributes. Fails if there is no such variable.
+read_variable() {
+    [[ -e $variables/$1 ]] || return 1
+    value="$(hexadecimal "$variables/$1")" && [[ ${#value} -gt 8 ]] || unknown "the variable ${1%%-*} of the firmware cannot be read"
+    attributes="${value:0:8}" value="${value:8}"
+}
+
+# As the engine (firmware.rs), and the kernel itself.
+is_on() {
+    [[ -n "$(ls -A "$efi" 2> /dev/null)" ]] || return 1
+    [[ -n "$(ls -A "$variables" 2> /dev/null)" ]] || unknown "the variables of the firmware cannot be read"
+    read_variable "SecureBoot-$vendor" && [[ ${value:0:2} != 00 ]] || return 1
+    read_variable "SetupMode-$vendor" || unknown "the firmware does not say whether it is in Setup Mode"
+    [[ ${value:0:2} != 01 ]] || return 1
+    # The user turned the validation of shim off. Only shim can write this variable.
+    ! read_variable "MokSBStateRT-$shim" || (( 16#${attributes:0:2} & 1 )) || [[ ${value:0:2} != 01 ]]
+}
+
+# The keys of the "db" base of the firmware, and those of shim: its own, and the MOK keys.
+db="" mok=""
+read_keys() {
+    local file
+    ! read_variable db-d719b2cb-3d3a-4596-a3bc-dad00e67656f || db="$value"
+    # Shim cuts a list that is too long: MokListRT, MokListRT1...
+    for file in "$variables"/MokListRT*-"$shim"; do
+        if read_variable "${file##*/}"; then mok+=" $value"; fi
+    done
+    [[ -z $mok ]] || return 0
+    # Without shim, the kernel has no copy of its list either.
+    if ! file="$(ls -A "$efi/mok-variables" 2> /dev/null)" || grep -qx MokListRT <<< "$file"; then
+        unknown "the list of the MOK keys cannot be read"
+    fi
+}
+
+# Whether the keys have this part of a certificate.
+is_in_mok() { [[ $mok == *"$1"* ]] && ! { read_variable "MokDel-$shim" && [[ $value == *"$1"* ]]; }; }
+is_trusted() { [[ $db == *"$1"* ]] || is_in_mok "$1"; }
+
+# The file that the startup menu starts, a PE32+ program. One of its signatures is enough.
+check_kernel() {
+    local file="$root/boot/vmlinuz-$1" name="the kernel $1" size head at start length rest before certificate
+    # In hexadecimal: this many bytes, from this one.
+    bytes() { hexadecimal -j "$1" -N "$2" "$file" || unknown "$name cannot be read"; }
+    # The four bytes of a number, from this one of $head.
+    number() { local hex="${head:$((2 * $1)):8}"; echo $((16#${hex:6:2}${hex:4:2}${hex:2:2}${hex:0:2})); }
+    size="$(stat -L -c %s "$file" 2> /dev/null)" && [[ -r $file ]] || unknown "$name cannot be read"
+    [[ $size -ge 64 ]] || refused "$name, whose file is not whole"
+    head="$(bytes 0 64)" || exit
+    [[ $head == 4d5a* ]] || refused "$name, which is not a program for this firmware"
+    at="$(number 60)"
+    [[ $((at + 176)) -le $size ]] || refused "$name, whose file is not whole"
+    head="$(bytes "$at" 176)" || exit
+    [[ $head == 50450000* ]] || refused "$name, which is not a program for this firmware"
+    [[ ${head:48:4} == 0b02 ]] || unknown "$name has a format that Pixodrome does not know"
+    start="$(number 168)" length="$(number 172)"
+    [[ $length != 0 ]] || refused "$name, which has no signature"
+    [[ $((start + length)) -le $size ]] || refused "$name, whose file is not whole"
+
+    # A signature carries the certificate of its key: either the keys have it, or they have the
+    # one that certifies it, as for Fedora. This one is known by the identifier of its key.
+    rest="$(bytes "$start" "$length")" || exit
+    while [[ $rest =~ 3082([0-9a-f]{4})3082[0-9a-f]{4}a003020102 ]]; do
+        before="${rest%%"${BASH_REMATCH[0]}"*}"
+        certificate="${rest:${#before}:$((2 * 16#${BASH_REMATCH[1]} + 8))}"
+        rest="${rest:$((${#before} + 8))}"
+        # In the middle of a byte.
+        [[ $((${#before} % 2)) == 0 ]] || continue
+        ! is_trusted "$certificate" || exit 0
+        if [[ $certificate =~ 0603551d2304[0-9a-f]{2}30[0-9a-f]{2}8014([0-9a-f]{40}) ]] &&
+            is_trusted "0603551d0e04160414${BASH_REMATCH[1]}"; then exit 0; fi
+    done
+    refused "$name: this computer has no key that signed it"
+}
+
+# The number of the key that signed a module is all that it says of it.
+check_module() {
+    local name="the NVIDIA driver of the kernel $1" key
+    command -v modinfo > /dev/null || unknown "modinfo is missing"
+    key="$(modinfo -k "$1" -F sig_key nvidia 2> /dev/null)" || exit 0
+    key="$(tr -d ': \t\n' <<< "${key,,}")"
+    if [[ -z $key ]]; then
+        [[ -z "$(modinfo -k "$1" -F sig_id nvidia 2> /dev/null)" ]] || unknown "the signature of $name cannot be read"
+        refused "$name, which has no signature"
+    fi
+    # As a certificate writes it: a number never starts with a bit of one, nor with a useless zero.
+    key="${key#00}"
+    [[ $key != [89a-f]* ]] || key="00$key"
+    key="$(printf 'a00302010202%02x%s' $((${#key} / 2)) "$key")"
+    # The kernels of CachyOS do not take the keys of the firmware for a module
+    # (https://github.com/CachyOS/copr-linux-cachyos/issues/101).
+    if [[ $1 == *cachy* ]]; then ! is_in_mok "$key" || exit 0; else ! is_trusted "$key" || exit 0; fi
+    ! { read_variable "MokNew-$shim" && [[ $value == *"$key"* ]]; } ||
+        answer 10 "$name waits for its key, to confirm on the MOK screen of the next start"
+    refused "$name: this computer has no key that signed it"
+}
+
+case "${1:-}" in
+    kernel) is_on || exit 0; read_keys; check_kernel "${2:?a kernel}" ;;
+    module) is_on || exit 0; read_keys; check_module "${2:-$(uname -r)}" ;;
+    *) echo "usage: pixodrome-signatures kernel KERNEL, module [KERNEL]" >&2; exit 2 ;;
+esac
