@@ -63,7 +63,7 @@ END
 # terminal.py ACTION COMMAND...: the command in a terminal, and this action once
 # the slow step has begun, or once the password is asked.
 cat > "$work/terminal.py" <<'END'
-import os, pty, signal, sys, termios, time
+import os, pty, select, signal, sys, termios, time
 
 action, command = sys.argv[1], sys.argv[2:]
 child, terminal = pty.fork()
@@ -73,9 +73,16 @@ if child == 0:
     os.execvp(command[0], command)
 output = b""
 
-def read_until(done):
+def give_up(missing):
+    print(output.decode(errors="replace"))
+    sys.exit(f"terminal.py: {missing}, see what was shown above")
+
+def read_until(done, seconds, missing):
     global output
+    limit = time.monotonic() + seconds
     while not done():
+        if not select.select([terminal], [], [], max(0, limit - time.monotonic()))[0]:
+            give_up(f"{missing} after {seconds} s")
         try:
             output += os.read(terminal, 4096)
         except OSError:  # the other side is closed
@@ -84,15 +91,20 @@ def read_until(done):
 if action == "ctrl-c-at-the-password":
     # Another side kept open: the state of the terminal can be read at the end.
     kept = os.open(os.ptsname(terminal), os.O_RDWR | os.O_NOCTTY)
-    read_until(lambda: b"Password:" in output)
+    # Apart, as the search depends on the network.
+    search = b"This can take a few minutes..."
+    read_until(lambda: output.partition(search)[2].strip(), 180, "the search for updates does not end")
+    read_until(lambda: b"Password:" in output, 30, "the password is not asked")
     time.sleep(0.5)
     assert not termios.tcgetattr(kept)[3] & termios.ECHO
     os.write(terminal, b"\x03")
-    read_until(lambda: b"Nothing was changed.\r\n" in output)
+    read_until(lambda: b"Nothing was changed.\r\n" in output, 30, "Ctrl+C does not end the command")
 else:
     limit = time.monotonic() + 30
     while not os.path.exists("/root/begun"):
-        assert time.monotonic() < limit, "the slow step does not begin"
+        if time.monotonic() > limit:
+            read_until(lambda: False, 1, "the slow step does not begin")
+            give_up("the command ended before the slow step")
         time.sleep(0.05)
     if action == "close":
         os.close(terminal)
@@ -102,7 +114,7 @@ else:
         os.write(terminal, b"\x03")
         time.sleep(0.5)
         os.write(terminal, b"\x03")
-        read_until(lambda: False)
+        read_until(lambda: False, 60, "the command does not end")
 code = os.waitstatus_to_exitcode(os.waitpid(child, 0)[1])
 if action == "ctrl-c-at-the-password":
     assert termios.tcgetattr(kept)[3] & termios.ECHO, "the terminal hides what is typed"
@@ -113,7 +125,7 @@ END
 cat > "$work/lib.sh" <<'END'
 as_alice=(runuser -u alice -- env NO_COLOR=1 HOME=/home/alice XDG_CURRENT_DESKTOP=GNOME XDG_RUNTIME_DIR=/run/user/1000)
 apply=("${as_alice[@]}" pixodrome-cli apply --yes)
-in_terminal() { timeout 60 python3 /root/terminal.py "$@" 2>&1 | tee /root/output; }
+in_terminal() { timeout 300 python3 /root/terminal.py "$@" 2>&1 | tee /root/output; }
 # pgrep only knows the first 15 characters of a name.
 helper_ended() { for _ in {1..100}; do pgrep -x pixodrome-helpe > /dev/null || return 0; sleep 0.2; done; false; }
 begun() { for _ in {1..300}; do ! test -e /root/begun || return 0; sleep 0.1; done; false; }
