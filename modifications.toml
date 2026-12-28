@@ -51,6 +51,9 @@
 #              modifie rien ; réussit si la modification est déjà faite
 # check_needs_root  check lit ce que seul root peut lire : l'état est
 #              indéterminé sans root, et check n'est pas lancé
+# check_without_root  seulement avec check_needs_root : mêmes règles que check, lancé à sa
+#              place pour établir le plan. Compare avec ce que root a laissé lisible par
+#              tous. S'il ne sait pas (126), l'état reste indéterminé et root répondra
 # check_reports_updates  check rend aussi 10 si une mise à jour est disponible,
 #              11 si le réseau manque pour le savoir, 12 si une autre cause en
 #              empêche. Dans les trois cas, la modification est appliquée ; avec
@@ -273,6 +276,8 @@ on_demand = true
 needs_setup_mode = true
 requires = ["terra"]
 conflicts = ["secure-boot-mok"]
+# akmods signe ensuite avec la clé personnelle.
+undoes = ["secure-boot-mok"]
 guided = true
 title = "Personal Secure Boot Key (UEFI db)"
 notice = "Needs the firmware Setup Mode. Have your BitLocker and LUKS recovery keys at hand: Windows or an encrypted disk may ask for them once."
@@ -333,6 +338,11 @@ check = '''
 /usr/libexec/pixodrome/pixodrome-mok --trusted /etc/pki/akmods/certs/public_key.der
 '''
 check_needs_root = true
+# La copie que root laisse du certificat, à l'enrôlement et avant chaque action : voir
+# system/pixodrome-local-key. Une clé enrôlée hors de Pixodrome n'en a pas encore.
+check_without_root = '''
+/usr/libexec/pixodrome/pixodrome-mok --trusted /var/lib/pixodrome/local-key.der
+'''
 check_pending = '''
 mokutil --test-key /etc/pki/akmods/certs/public_key.der | grep -q 'already in the enrollment request'
 '''
@@ -343,6 +353,7 @@ commands = '''
 read -r code || true # given by Pixodrome, which shows it to you: the MOK screen asks for it
 dnf install -y kmodtool akmods mokutil openssl
 /usr/libexec/pixodrome/pixodrome-akmods-key
+/usr/libexec/pixodrome/pixodrome-local-key publish # its certificate only, for everyone
 printf '%s\n' "$code" | /usr/libexec/pixodrome/pixodrome-mok --enroll /etc/pki/akmods/certs/public_key.der
 '''
 
@@ -647,6 +658,7 @@ when = ["uefi", "unknown-mok"]
 on_demand = true
 requires_any = ["nvidia-signed", "nvidia-signed-580xx"]
 conflicts = ["secure-boot-mok"]
+undoes = ["secure-boot-mok"]
 guided = true
 title = "Remove the Secure Boot Key of akmods (MOK)"
 notice = """

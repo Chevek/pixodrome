@@ -396,7 +396,12 @@ fn recognises_the_local_key_by_the_copy_of_its_certificate() {
         ("enrolled", &with_local, [local, None], LocalKey::Enrolled),
         ("no copy", &with_local, [None, None], LocalKey::Unverified),
         ("another", &with_newer, [local, None], LocalKey::Absent),
-        ("made again", &with_local, [newer, local], LocalKey::Replaced),
+        (
+            "made again",
+            &with_local,
+            [newer, local],
+            LocalKey::Replaced,
+        ),
         ("both", &with_both, [newer, local], LocalKey::Enrolled),
         ("personal", &with_local, [None, local], LocalKey::Replaced),
         ("removed", &fedora, [newer, local], LocalKey::Absent),

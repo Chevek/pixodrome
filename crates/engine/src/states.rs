@@ -209,6 +209,14 @@ impl Modification {
         Some(interpret(run(script, LIMIT), self.check_reports_updates))
     }
 
+    /// The same, without root: undetermined if only root can tell.
+    pub(crate) fn verify_without_root(&self, run: &RunCheck) -> Option<State> {
+        if self.check.is_some() && self.check_needs_root {
+            return Some(ask_without_root(self.check_without_root.as_deref(), run));
+        }
+        self.verify(run)
+    }
+
     /// [`State::Done`] if what its commands asked for only waits for the restart,
     /// [`State::ToDo`] if not. `None` if it never has to wait to be confirmed.
     pub fn verify_pending(&self, run: &RunCheck) -> Option<State> {
@@ -247,6 +255,7 @@ struct Check<'a> {
     /// Without it, the modification is to do.
     script: Option<&'a str>,
     needs_root: bool,
+    without_root: Option<&'a str>,
     reports_updates: bool,
     signer: Option<&'a str>,
     in_place: Option<&'a str>,
@@ -259,6 +268,7 @@ impl<'a> From<&'a Modification> for Check<'a> {
             id: &modification.id,
             script: modification.check.as_deref(),
             needs_root: modification.check_needs_root,
+            without_root: modification.check_without_root.as_deref(),
             reports_updates: modification.check_reports_updates,
             signer: modification.check_signer.as_deref(),
             in_place: modification.check_in_place.as_deref(),
@@ -273,6 +283,7 @@ impl<'a> From<&'a Leftover> for Check<'a> {
             id: &leftover.id,
             script: Some(&leftover.check),
             needs_root: false,
+            without_root: None,
             reports_updates: false,
             signer: None,
             in_place: None,
@@ -372,11 +383,21 @@ fn run(machine: &dyn Machine, check: &Check) -> State {
         return State::ToDo;
     };
     if check.needs_root {
-        return State::Undetermined {
-            reason: UndeterminedReason::NeedsRoot,
-        };
+        return ask_without_root(check.without_root, &|script, limit| {
+            machine.run(script, limit)
+        });
     }
     interpret(machine.run(script, LIMIT), check.reports_updates)
+}
+
+/// What a `check_without_root` says of a check that needs root. Root answers the rest.
+fn ask_without_root(script: Option<&str>, run: &RunCheck) -> State {
+    match script.map(|script| interpret(run(script, LIMIT), false)) {
+        Some(state @ (State::Done | State::ToDo)) => state,
+        _ => State::Undetermined {
+            reason: UndeterminedReason::NeedsRoot,
+        },
+    }
 }
 
 pub(crate) fn interpret(result: io::Result<CommandOutput>, reports_updates: bool) -> State {

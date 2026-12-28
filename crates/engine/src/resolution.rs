@@ -11,7 +11,7 @@ use crate::suitability::{
 };
 use crate::{
     Analysis, Answer, Catalogue, ChoiceError, Choices, Detection, Disposition, ExcludedReason,
-    Leftover, Mode, Modification, NotReady, NotReadyReason, State, Warning,
+    Leftover, LocalKey, Mode, Modification, NotReady, NotReadyReason, State, Warning,
 };
 
 /// The group of the drivers for NVIDIA cards in the catalogue.
@@ -292,7 +292,10 @@ impl<'a, 'i> Resolution<'a, 'i> {
             let added = self.choices.added.contains(&candidate.id);
             let preferred = self.is_preferred_by_a_leftover(candidate);
             let risky = self.is_risk_avoided(candidate);
-            (!added, risky, !preferred, !anyway.contains(&candidate.id))
+            // A key that is enrolled is used again, rather than asking for another one.
+            let applied = self.analysis.is_applied(candidate);
+            let anyway = anyway.contains(&candidate.id);
+            (!added, risky, !applied, !preferred, !anyway)
         });
         Some((candidates, choice))
     }
@@ -669,7 +672,9 @@ impl<'a, 'i> Resolution<'a, 'i> {
             let id = &left_out.id;
             let refused = self.choices.refused.contains(id);
             let rivals = selection.rivals(left_out).map(|rival| rival.modification);
-            let staying = rivals.filter(|rival| !rival.undoes.contains(id));
+            // One of them is enough to undo it, whatever the others do.
+            let is_undone = selection.modifications().any(|m| m.undoes.contains(id));
+            let staying = rivals.filter(|_| !is_undone);
             let with: Vec<_> = staying.map(|rival| rival.id.clone()).collect();
             if let Some(by) = self.replacement_of(left_out, selection) {
                 let (applied, by) = (id.clone(), by.id.clone());
@@ -994,6 +999,11 @@ impl<'a, 'i> Resolution<'a, 'i> {
             let mut modifications = self.catalogue.modifications.iter();
             modifications.any(|m| m.id == *id && self.analysis.state(m) == State::ToDo)
         };
+        // The former local key is still enrolled, and signed this driver.
+        let still_loads = |m: &Modification| {
+            self.analysis.local_key() == LocalKey::Replaced
+                && self.analysis.signer(m) == Some(Signer::Accepted)
+        };
         let modifications = self.catalogue.modifications.iter();
         modifications
             .filter(move |m| {
@@ -1003,6 +1013,7 @@ impl<'a, 'i> Resolution<'a, 'i> {
                     && !keys.is_empty()
                     && keys.iter().all(missing)
                     && self.is_in_place(m)
+                    && !still_loads(m)
             })
             .map(|driver| Warning::NvidiaKeyMissing {
                 driver: driver.id.clone(),

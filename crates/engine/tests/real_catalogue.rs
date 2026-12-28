@@ -5,15 +5,17 @@ mod fake_machine;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::ErrorKind;
 
-use fake_machine::{FakeMachine, unknown_mok};
+use fake_machine::{
+    FakeMachine, LOCAL_CERTIFICATE, LOCAL_KEY_CHECK, enrolled_local_key, unknown_mok,
+};
 use pixodrome_engine::NotReadyReason::{Incompatible, OtherKey, ToDo};
 use pixodrome_engine::{
     ActionKind, Analysis, Answer, Catalogue, ChoiceError, Choices, DRIVER_MODULE_CHECK,
-    DRIVER_MODULE_KERNELS, Detection, EXPECTED_RESTART, ExcludedReason, FedoraDefault,
-    KernelRefusal, LeftInPlaceReason, LeftoverOutcome, Machine, NotReady, NotReadyReason,
-    Objection, Obstacle, Plan, RefusedKernels, RetainedReason, SecureBootEffect, SecureBootState,
-    State, UndeterminedReason, Usage, Warning, WayOut, analyse, compute_plan, load_catalogue,
-    objections, precautions,
+    DRIVER_MODULE_KERNELS, Detection, EXPECTED_RESTART, ExcludedReason, FORMER_LOCAL_KEY,
+    FedoraDefault, KernelRefusal, LOCAL_KEY, LeftInPlaceReason, LeftoverOutcome, Machine, NotReady,
+    NotReadyReason, Objection, Obstacle, Plan, RefusedKernels, RetainedReason, SecureBootEffect,
+    SecureBootState, State, UndeterminedReason, Usage, Warning, WayOut, analyse, compute_plan,
+    load_catalogue, objections, precautions,
 };
 
 const V2_FLAGS: &str = "cx16 lahf_lm pni popcnt sse4_1 sse4_2 ssse3";
@@ -3021,6 +3023,92 @@ fn performance_keeps_the_enrolled_key_once_applied() {
     }
 }
 
+/// The one that the documentation of Fedora has the user enrol, or that Pixodrome asked for.
+#[test]
+fn the_local_key_that_is_enrolled_is_used_again() {
+    let catalogue = catalogue();
+    let list = enrolled_local_key();
+    let (key, mok) = ("secure-boot-key", "secure-boot-mok");
+    for (card, suffix) in [(RTX_5090, ""), (GTX_1070, "-580xx")] {
+        let driver = format!("nvidia-driver{suffix}");
+        let driver = driver.as_str();
+        let signed = format!("nvidia-signed{suffix}");
+        let enrolled = || {
+            machine(card, V3_FLAGS, true)
+                .secure_boot(true, Some(&list))
+                .local_key()
+        };
+        // Without a driver, the user chooses it, as with any unknown key.
+        let plan = plan_with(&catalogue, &enrolled(), &[], &[]);
+        assert_eq!(delicate(&plan), [""; 0]);
+        assert_eq!(plan.warnings, [Warning::NvidiaFreeDriver]);
+        assert_eq!(*reason(&plan, &signed), unknown_key(Some(REMOVAL)));
+
+        let plan = plan_with(&catalogue, &enrolled(), &[driver], &[]);
+        assert!(delicate(&plan).contains(&mok.to_owned()), "{suffix}");
+        assert_eq!(set_aside(&plan), [""; 0]);
+        let list = plan.ids_to_run();
+        assert!(list.contains(&driver) && !list.contains(&mok), "{list:?}");
+        // The root helper finds it too, but not if akmods made another key since.
+        let refused = |machine: &FakeMachine| {
+            let run = |script: &str, limit| machine.run(script, limit);
+            objections(&list, &catalogue, &analyse(machine).unwrap(), &run)
+        };
+        assert_eq!(refused(&enrolled()), []);
+        let missing = Objection::MissingPrerequisite {
+            id: driver.into(),
+            candidates: vec![key.into(), mok.into()],
+        };
+        for code in [1, 126] {
+            let changed = enrolled().command(LOCAL_KEY_CHECK, code, "");
+            assert_eq!(refused(&changed), std::slice::from_ref(&missing));
+        }
+
+        // The user can still ask for the other key, or for the other driver. What is there
+        // is then not said to be in the way.
+        let in_the_way = |plan: &Plan| {
+            let mut warnings = plan.warnings.iter();
+            warnings.any(|w| matches!(w, Warning::AppliedIncompatible { .. }))
+        };
+        let plan = plan_with(&catalogue, &enrolled(), &[driver, key], &[]);
+        assert_eq!(set_aside(&plan)[0], key);
+        assert!(!in_the_way(&plan));
+        let plan = plan_with(&catalogue, &enrolled(), &[&signed], &[]);
+        assert_eq!(delicate(&plan), [SIGNED_KEY, &signed, REMOVAL]);
+        assert!(!in_the_way(&plan));
+
+        // A personal key that is already in the firmware stays the first.
+        let both = enrolled().command(PERSONAL_KEY_CHECK, 0, "");
+        let plan = plan_with(&catalogue, &both, &[driver], &[]);
+        assert!(delicate(&plan).contains(&key.to_owned()));
+        assert!(!in_the_way(&plan));
+    }
+}
+
+/// The driver that the former key signed still works: only the next one would be refused.
+#[test]
+fn a_local_key_made_again_is_to_enrol_without_a_false_alarm() {
+    let catalogue = catalogue();
+    let driver_check = "rpm -q akmod-nvidia nvidia-driver && /usr/libexec/pixodrome/pixodrome-driver-kernel check && /usr/libexec/pixodrome/pixodrome-nouveau check";
+    let with_signer = |code| {
+        machine(RTX_5090, V3_FLAGS, true)
+            .secure_boot(true, Some(&enrolled_local_key()))
+            .bytes(LOCAL_KEY, b"another certificate")
+            .bytes(FORMER_LOCAL_KEY, LOCAL_CERTIFICATE)
+            .command(LOCAL_KEY_CHECK, 1, "")
+            .command(driver_check, 0, "")
+            .command(DRIVER_KEY_CHECK, code, "")
+    };
+    let missing = |plan: &Plan| {
+        let mut warnings = plan.warnings.iter();
+        warnings.any(|w| matches!(w, Warning::NvidiaKeyMissing { .. }))
+    };
+    let plan = plan_with(&catalogue, &with_signer(0), &[], &[]);
+    assert!(!missing(&plan));
+    assert!(plan.ids_to_run().contains(&"secure-boot-mok"));
+    assert!(missing(&plan_with(&catalogue, &with_signer(1), &[], &[])));
+}
+
 /// The packages of the driver are there, but not its module: it is repaired, and neither
 /// the other driver nor another key takes the place of what is there.
 #[test]
@@ -4104,6 +4192,15 @@ fn simulate(random: &mut Random, catalogue: &[Entry], leftovers: &[Entry]) -> Si
         };
         let succeeds = random.one_in(if mostly_done { 2 } else { 8 })
             || entry.id == "secure-boot-key" && personal_key == Some(true);
+        if let Some(without_root) = entry.text("check_without_root") {
+            // Only a key that this list has can be the local key.
+            let known = succeeds && facts["unknown-mok"] == Some(true);
+            let code = if known { 0 } else { 126 };
+            machine = machine.command(without_root.trim(), code, "");
+            if known {
+                done.insert(entry.id.clone());
+            }
+        }
         if succeeds && !entry.flag("check_needs_root") {
             done.insert(entry.id.clone());
         }
@@ -4915,8 +5012,10 @@ fn violations(
             })
             .flatten()
             .collect();
-        // Except by one whose commands end what is applied, or replace it.
-        rivals.retain(|rival| !rival.list("undoes").contains(&id));
+        // Except if the commands of one of them end what is applied, or replace it.
+        if rivals.iter().any(|r| r.list("undoes").contains(&id)) {
+            rivals.clear();
+        }
         let to_run = plan.ids_to_run();
         let mut replacing = rivals.iter().filter(|rival| {
             rival.list("replaces").contains(&id) && to_run.contains(&rival.id.as_str())
@@ -5024,8 +5123,10 @@ fn violations(
     let secure_boot = simulated.facts["secure-boot"] == Some(true);
     let is_kept = secure_boot && (applied || replaced) && !has_other_key;
     if is_retained(mok) && !added(mok) {
+        // Known to be enrolled, it is used again.
+        let is_enrolled = simulated.done.contains(mok);
         check(
-            is_kept || refused(key) || simulated.dell && !has_other_key,
+            is_kept || refused(key) || (simulated.dell || is_enrolled) && !has_other_key,
             mok,
             "takes the place of the other key",
         );

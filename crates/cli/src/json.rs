@@ -409,6 +409,7 @@ fn modification(modification: &Modification, reason: Value, state: Value, to_run
         needed_to_start: _,
         check: _,
         check_needs_root: _,
+        check_without_root: _,
         check_reports_updates: _,
         check_pending: _,
         check_signer: _,

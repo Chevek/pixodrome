@@ -12,6 +12,10 @@ use pixodrome_engine::{
 /// Where the hook of the EAC entry says which startup options prevent it.
 pub const EAC_ENTRY_BLOCKED: &str = "/var/lib/pixodrome/eac-boot-entry-blocked";
 
+/// Whether the local key is enrolled, by the copy of its certificate.
+pub const LOCAL_KEY_CHECK: &str =
+    "/usr/libexec/pixodrome/pixodrome-mok --trusted /var/lib/pixodrome/local-key.der";
+
 const SIGNED_DRIVER: &str = "/usr/libexec/pixodrome/pixodrome-nvidia-signed";
 
 /// A simulated machine. Any access that the test did not describe panics, so a
@@ -43,6 +47,7 @@ impl FakeMachine {
             .unreadable(EAC_ENTRY_BLOCKED, io::ErrorKind::NotFound)
             .unreadable(LOCAL_KEY, io::ErrorKind::NotFound)
             .unreadable(FORMER_LOCAL_KEY, io::ErrorKind::NotFound)
+            .command(LOCAL_KEY_CHECK, 126, "")
             .command(DRIVER_MODULE_CHECK, 0, "")
             .command(&format!("{SIGNED_DRIVER} older-kernel open"), 0, "")
             .command(&format!("{SIGNED_DRIVER} older-kernel lts"), 0, "")
@@ -169,6 +174,13 @@ impl FakeMachine {
         .file("/var/lib/pixodrome/personal-key.pem", "RGF0YWJhc2UgS2V5\n")
     }
 
+    /// The local key is enrolled, and root left the copy of its certificate. After
+    /// `secure_boot` or `setup_mode` with [`enrolled_local_key`].
+    pub fn local_key(self) -> Self {
+        self.bytes(LOCAL_KEY, LOCAL_CERTIFICATE)
+            .command(LOCAL_KEY_CHECK, 0, "")
+    }
+
     pub fn file(self, path: &str, content: &str) -> Self {
         self.bytes(path, content.as_bytes())
     }
@@ -270,12 +282,32 @@ pub fn unknown_mok() -> Vec<u8> {
         0x26, 0x16, 0xc4, 0xc1, 0x4c, 0x50, 0x92, 0x40, 0xac, 0xa9, 0x41, 0xf9, 0x36, 0x93, 0x43,
         0x28,
     ];
-    let mut list = SHA256.to_vec();
-    for size in [76_u32, 0, 48] {
+    signature_list(SHA256, &[7; 32])
+}
+
+/// Stands for the certificate that akmods made.
+#[allow(dead_code)]
+pub const LOCAL_CERTIFICATE: &[u8] = b"the certificate of the local key";
+
+/// The list of enrolled keys with the local key.
+#[allow(dead_code)]
+pub fn enrolled_local_key() -> Vec<u8> {
+    const X509: [u8; 16] = [
+        0xa1, 0x59, 0xc0, 0xa5, 0xe4, 0x94, 0xa7, 0x4a, 0x87, 0xb5, 0xab, 0x15, 0x5c, 0x2b, 0xf0,
+        0x72,
+    ];
+    signature_list(X509, LOCAL_CERTIFICATE)
+}
+
+/// An `EFI_SIGNATURE_LIST` with one signature, as shim writes them.
+fn signature_list(kind: [u8; 16], signature: &[u8]) -> Vec<u8> {
+    let signature_size = 16 + signature.len() as u32;
+    let mut list = kind.to_vec();
+    for size in [28 + signature_size, 0, signature_size] {
         list.extend(size.to_le_bytes());
     }
     list.extend([0; 16]); // the owner
-    list.extend([7; 32]);
+    list.extend(signature);
     list
 }
 

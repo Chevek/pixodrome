@@ -222,7 +222,8 @@ impl<'a> Review<'a> {
     }
 
     /// Whether a modification outside the list is on the machine. One that only
-    /// root can check does not count: a plan always has it to run. Nor does what a key
+    /// root can check does not count: a plan always has it to run, unless what root left
+    /// for everyone was enough to know, so this reads the same. Nor does what a key
     /// signed, if this key is to enrol: it is then to sign again. Nor does what signs the
     /// kernels, if it is to update: it perhaps does not sign the next one.
     fn is_applied(&self, id: &'a str) -> bool {
@@ -230,8 +231,8 @@ impl<'a> Review<'a> {
             return *known;
         }
         let mut modifications = self.catalogue.modifications.iter();
-        let modification = modifications.find(|m| m.id == id && !m.check_needs_root);
-        let state = modification.and_then(|m| m.verify(self.run));
+        let modification = modifications.find(|m| m.id == id);
+        let state = modification.and_then(|m| m.verify_without_root(self.run));
         let signs = modification.is_some_and(|m| signs_kernels(m, self.catalogue));
         let mut applied =
             state.is_some_and(|state| state == State::Done || !signs && state.is_applied());

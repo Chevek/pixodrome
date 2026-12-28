@@ -178,6 +178,9 @@ pub struct Modification {
     pub check: Option<String>,
     /// The check reads what only root can read.
     pub check_needs_root: bool,
+    /// What the plan runs in its place, without root: it compares with what root left for
+    /// everyone. Unless it says yes or no, the plan leaves the answer to root.
+    pub check_without_root: Option<String>,
     /// The check can also report an available update, or that it could not look
     /// for one. The modification is then applied.
     pub check_reports_updates: bool,
@@ -632,6 +635,7 @@ fn read_modification(index: usize, table: Table, violations: &mut Vec<Violation>
         guided: fields.optional("guided").unwrap_or_default(),
         check: fields.optional("check"),
         check_needs_root: fields.optional("check_needs_root").unwrap_or_default(),
+        check_without_root: fields.optional("check_without_root"),
         check_reports_updates: fields.optional("check_reports_updates").unwrap_or_default(),
         summary: fields.required("summary").unwrap_or_default(),
         commands: fields.required("commands").unwrap_or_default(),
