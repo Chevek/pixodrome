@@ -661,8 +661,8 @@ fn a_signed_kernel_that_refuses_the_nvidia_driver_is_not_said_unsigned() {
     }
     let refused = ["--refuse", "kernel-fedora-default"];
     let (_, left_out) = apply(&FakeComputer::new(machine()), &refused, "");
-    let not_ready = "kernel-cachyos-gcc is installed. Once signed, it can start, but it refuses the NVIDIA driver with Secure Boot: \
-                     remove the CachyOS kernels";
+    let not_ready = "kernel-cachyos-gcc is installed. Once signed, it can start, but it refuses the NVIDIA driver with Secure Boot. \
+                     Remove the CachyOS kernels";
     assert!(left_out.contains(not_ready), "{left_out}");
     for text in [
         "bad shim signature",

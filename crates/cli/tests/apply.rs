@@ -1479,6 +1479,27 @@ fn does_not_restart_into_a_secure_boot_that_would_refuse_a_kernel() {
 }
 
 #[test]
+fn what_to_do_about_refused_kernels_is_said_once_for_all() {
+    let third = OTHER_KERNEL.replace("other-kernel", "third-kernel");
+    let third = third.replace("\"driver\"", "\"third-driver\"");
+    let catalogue = format!("{PERSONAL_KEY}{OTHER_KERNEL}{third}");
+    let mut computer = with_firmware_and(&catalogue, |m| m.setup_mode(None), 0);
+    computer.machine = std::mem::take(&mut computer.machine)
+        .command("check other-kernel", 0, "")
+        .command("check third-kernel", 0, "");
+    let (_, output, _) = apply(&computer, &["--yes", "--add", "key"], "y\n");
+    // In the plan, then at the end.
+    for told in [
+        "other-kernel is installed, and cannot be used with Secure Boot",
+        "third-kernel is installed, and cannot be used with Secure Boot",
+        "Remove the CachyOS kernels",
+        "Without a kernel of Fedora to start, this changes nothing",
+    ] {
+        assert_eq!(output.matches(told).count(), 2, "{told}: {output}");
+    }
+}
+
+#[test]
 fn secure_boot_stays_off_until_the_kernel_is_signed() {
     let unsigned = |result: Execution| {
         let catalogue = format!("{PERSONAL_KEY}{SIGNATURE}");
