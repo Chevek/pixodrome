@@ -212,9 +212,17 @@ pub enum Warning {
     /// driver is known to be applied, suited or not: unless another source brought one, the card uses
     /// nouveau, the free driver of Fedora.
     NvidiaFreeDriver,
-    /// This driver is applied, but Secure Boot is on and none of these keys, of
-    /// which one is enough, is enrolled: it cannot load. Never on a guess.
-    NvidiaKeyMissing { driver: String, keys: Vec<String> },
+    /// This driver, applied or a leftover, is there, but Secure Boot is on and accepts no key
+    /// that signed it: it cannot load. Never on a guess.
+    NvidiaKeyMissing {
+        driver: String,
+        /// Those that Pixodrome can have accepted, of which one is enough.
+        keys: Vec<String>,
+        /// The one of them that this plan asks for.
+        planned_key: Option<String>,
+        /// What else the user can do.
+        ways: Vec<WayOut>,
+    },
     /// It is applied and cannot be with these retained modifications. It stays
     /// on the system: nothing can be undone yet.
     AppliedIncompatible { applied: String, with: Vec<String> },
@@ -272,6 +280,8 @@ pub enum WayOut {
         /// With the personal key, through the Setup Mode. If not, with a MOK key.
         setup_mode: bool,
     },
+    /// Build this driver again with the present key: the key of another day signed it.
+    RebuildDriver { command: &'static str },
     /// Back to what the computer was before.
     TurnSecureBootOff,
 }

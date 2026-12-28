@@ -974,7 +974,7 @@ commands = '''
 dnf install -y libdnf5-plugin-actions
 dnf mark user -y libdnf5-plugin-actions
 /usr/libexec/pixodrome/pixodrome-default-kernel cachyos refresh
-install -m 755 /usr/libexec/pixodrome/pixodrome-{default-kernel,driver-module,signatures} /etc/kernel/install.d/
+install -m 755 /usr/libexec/pixodrome/pixodrome-default-kernel /usr/libexec/pixodrome/pixodrome-driver-module /usr/libexec/pixodrome/pixodrome-signatures /etc/kernel/install.d/
 rm -f /etc/kernel/install.d/98-pixodrome-fedora-default.install /etc/dnf/libdnf5-plugins/actions.d/pixodrome-fedora-default.actions
 mkdir -p /etc/dnf/libdnf5-plugins/actions.d
 cat > /etc/dnf/libdnf5-plugins/actions.d/cachy-default.actions <<'EOF'
@@ -1011,7 +1011,7 @@ done
 commands = '''
 /usr/libexec/pixodrome/98-pixodrome-fedora-default.install refresh
 dnf mark user -y libdnf5-plugin-actions
-install -m 755 /usr/libexec/pixodrome/{98-pixodrome-fedora-default.install,pixodrome-default-kernel,pixodrome-driver-module,pixodrome-signatures} /etc/kernel/install.d/
+install -m 755 /usr/libexec/pixodrome/98-pixodrome-fedora-default.install /usr/libexec/pixodrome/pixodrome-default-kernel /usr/libexec/pixodrome/pixodrome-driver-module /usr/libexec/pixodrome/pixodrome-signatures /etc/kernel/install.d/
 mkdir -p /etc/dnf/libdnf5-plugins/actions.d
 cat > /etc/dnf/libdnf5-plugins/actions.d/pixodrome-fedora-default.actions <<'EOF'
 # After installing the NVIDIA driver built for a kernel, set the latest Fedora kernel that has it as the default boot entry

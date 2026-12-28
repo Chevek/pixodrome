@@ -1193,8 +1193,8 @@ fn says_that_the_signed_driver_lacks_its_key() {
         .command(signed, 0, "");
     let (exit, output, _) = command(&["plan"], &machine);
     assert_eq!(exit, Exit::Success);
-    let warning = "\nWarning: nvidia-signed is applied, but its key is not enrolled, and Secure \
-                   Boot is on: the graphics card cannot use this driver.";
+    let warning = "\nWarning: Secure Boot is on, and refuses the NVIDIA driver nvidia-signed, which is \
+                   installed: no key that it accepts signs it.";
     assert_eq!(output.matches(warning).count(), 1, "{output}");
     let (_, key) = output.split_once("   universal-blue-key, ").unwrap();
     let (key, _) = key.split_once("\n\n").unwrap();
