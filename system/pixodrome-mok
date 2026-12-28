@@ -24,6 +24,14 @@ die() { echo "pixodrome-mok: $*" >&2; exit 1; }
 # The exit codes of mokutil do not say enough: only its text counts.
 answer() { mokutil --test-key "$1" || true; }
 
+# The firmware has no room for the list of shim, and only root can read the copy of the kernel:
+# mokutil then says that no key is enrolled.
+is_list_hidden() {
+    local list="${PIXODROME_ROOT:-}/sys/firmware/efi"
+    [[ -e $list/mok-variables/MokListRT && ! -r $list/mok-variables/MokListRT &&
+        ! -e $list/efivars/MokListRT-605dab50-e046-4300-abb6-3dd810dd8b23 ]]
+}
+
 # As mokutil writes the fingerprint of a certificate: aa:bb:cc...
 fingerprint() { sha1sum < "$1" | cut -c 1-40 | fold -w 2 | paste -sd :; }
 
@@ -50,7 +58,9 @@ if [[ ${1:-} == --trusted ]]; then
         *"already enrolled"*)
             status=0; waits_for_deletion "$2" || status=$?
             case $status in 0) exit 1 ;; 1) exit 0 ;; *) exit 126 ;; esac ;;
-        *"is not enrolled"* | *"already in the enrollment request"*) exit 1 ;;
+        *"is not enrolled"* | *"already in the enrollment request"*)
+            if is_list_hidden; then exit 126; fi
+            exit 1 ;;
         *) exit 126 ;;
     esac
 fi

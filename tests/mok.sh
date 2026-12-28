@@ -148,6 +148,19 @@ expect "its key waits to be deleted" 'known 1'
 rm "$copy"
 expect "no copy: only root can answer" 'known 126 && [[ $(answer secure-boot-mok check) == 0 ]]'
 
+# The firmware had no room for the list of shim: mokutil then sees no key, and says "not
+# enrolled". This is no answer, as for pixodrome-signatures.
+if [[ $EUID -ne 0 ]]; then
+    enrolled
+    kept_list="$root/sys/firmware/efi/mok-variables/MokListRT"
+    mkdir "${kept_list%/*}"
+    install -m 000 /dev/null "$kept_list"
+    expect "check, a list that only root can read" '[[ $(answer universal-blue-key check) == 126 ]]'
+    : > "$variables/MokListRT-605dab50-e046-4300-abb6-3dd810dd8b23"
+    expect "check, a list that everyone can read" '[[ $(answer universal-blue-key check) == 1 ]]'
+    rm -rf "${kept_list%/*}" "$variables"/MokListRT-*
+fi
+
 # mokutil can succeed without recording anything.
 enrolled
 fake mokutil '[[ $1 != --test-key ]] || echo "$2 is not enrolled"; [[ $1 != --import ]] || cat > /dev/null'
