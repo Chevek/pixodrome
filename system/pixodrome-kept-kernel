@@ -25,21 +25,11 @@ status=0
 "$signatures" module "$kept" 2> /dev/null || status=$?
 [[ $status == 0 || $status == 10 ]] || exit 0
 
-# The kernels for which this version of the driver could not be built: noted by Pixodrome, or
-# by akmods when it was alone.
-failures() {
-    local log
-    awk -v driver="$driver" '$2 == driver { print $1 }' "$root/var/lib/pixodrome/driver-not-built" 2> /dev/null || true
-    for log in "$root"/var/cache/akmods/nvidia*/"$driver"-*-for-*.failed.log; do
-        log="${log##*-for-}"
-        echo "${log%.failed.log}"
-    done
-}
 installed() {
     local file
     for file in "$root"/boot/vmlinuz-*; do echo "${file##*/vmlinuz-}"; done
 }
-failed="$(failures)"
+failed="$("$driver_module" failures)"
 newest="$({ installed; echo "$failed"; } | grep -E "$of_fedora" | sort -V | tail -n 1)"
 [[ $newest != "$kept" ]] && grep -qxF -- "$newest" <<< "$failed" || exit 0
 # akmods may have built it since.

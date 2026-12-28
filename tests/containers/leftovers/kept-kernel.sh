@@ -75,6 +75,72 @@ case_kept_kernel_updates_580xx() {
     expect "the older kernel, in use, is still there" "test -e '/lib/modules/$kept.x86_64/vmlinuz'; test -e '/usr/src/kernels/$kept.x86_64'"
 }
 
+# DNF alone brings a new version of the driver and a new kernel at once, as an update installed at
+# the next start: nothing is built before it. The kernel that is kept stays, and has the driver
+# again. Then an ordinary computer, whose driver builds for every kernel: the last one still comes.
+case_kept_kernel_new_driver_580xx() {
+    local driver=nvidia-driver-580xx steps kept commands older
+    start_with_kept_kernel
+    restart_on "$kept.x86_64"
+    podman cp "$here/tests/containers/older-driver.sh" "$container:/root/"
+    inside "dnf install -y --setopt=install_weak_deps=False rpm-build; /root/older-driver.sh 580xx" || fail "no older driver"
+    older="$(podman exec "$container" cat /root/older-version)"
+    older_driver "$kept"
+    expect_default "with the driver $older" "$kept"
+    dnf_brings_driver "${steps[2]}"
+    expect "no kernel has the module of the new driver" "[[ -z \$(/usr/libexec/pixodrome/pixodrome-driver-module kernels) ]]"
+    expect_default "the kernel that is kept stays" "$kept"
+    expect "the new one waits" "[[ \$(cat /var/lib/pixodrome/waiting-kernel) == '${steps[2]}.x86_64 $kept.x86_64' ]]"
+    start_akmods "$kept" "${steps[2]}"
+    expect_module "$kept"
+    expect_default "after this start, with its driver" "$kept"
+    expect_announced yes
+
+    mend_headers
+    inside "rm /var/cache/akmods/nvidia-580xx/*.failed.log"
+    start_akmods "${steps[2]}"
+    expect_released "${steps[2]}"
+    restart_on "${steps[2]}.x86_64"
+    older_driver "$kept" "${steps[2]}"
+    expect_default "an ordinary computer, with the driver $older" "${steps[2]}"
+    dnf_brings_driver "${steps[3]}"
+    expect_default "the last kernel that had the driver" "${steps[2]}"
+    start_akmods "${steps[2]}" "${steps[3]}"
+    expect_module "${steps[3]}"
+    expect_released "${steps[3]}"
+}
+# The version of before, built for these kernels.
+older_driver() {
+    # shellcheck disable=SC2016
+    inside 'dnf downgrade -y --setopt=tsflags=noscripts --allowerasing /root/older-packages/*/*.rpm
+        older="$(cat /root/older-version)"
+        rpm -q "akmod-nvidia-580xx-$older" "nvidia-driver-580xx-$older"
+        for kernel; do
+            /usr/sbin/akmods --from-kernel-posttrans --kernels "$kernel.x86_64"
+            [[ $(modinfo -k "$kernel.x86_64" -F version nvidia) == "$older" ]]
+        done' "$@" || fail "no older driver"
+}
+# In one transaction. The computer restarts before akmods, which its packages start in the
+# background, has built anything.
+dnf_brings_driver() {
+    offer "$1"
+    # shellcheck disable=SC2016
+    inside 'mv /usr/bin/akmods /root/akmods; ln -s /usr/bin/true /usr/bin/akmods
+        dnf upgrade -y "kernel*" "*nvidia*"
+        rm /usr/bin/akmods; mv /root/akmods /usr/bin/akmods
+        dnf history info --json last | tee /root/last
+        grep "kernel-core-0:$1" /root/last; grep "akmod-nvidia-580xx-3:" /root/last
+        refute rpm -q "akmod-nvidia-580xx-$(cat /root/older-version)"' "$1" || fail "DNF cannot bring $1 with the driver"
+}
+# What the services of the next start run, for these kernels.
+start_akmods() {
+    local kernel
+    for kernel; do
+        expect "akmods builds the driver for $kernel at the next start" "systemctl is-enabled 'akmods@$kernel.x86_64.service'"
+        inside "/usr/sbin/akmods --from-kernel-posttrans --kernels '$kernel.x86_64' || true"
+    done
+}
+
 dnf_brings() {
     offer "$1"
     inside "dnf upgrade -y 'kernel*'; rpm -q kernel-core-$1" || fail "DNF cannot bring $1"
