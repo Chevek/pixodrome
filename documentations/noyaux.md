@@ -64,7 +64,7 @@ Quand il arrive, changer ensemble :
 
 ## Comment le noyau CachyOS est-il signé ?
 
-`96-pixodrome-sign.install` signe avec la clé personnelle chaque noyau dont la version contient `cachyos`, sauf `cachyos-eac`, à son installation. Le noyau Fedora garde sa seule signature d'origine ([ADR 0005](../docs/adr/0005-entree-eac-avec-le-noyau-fedora.md)).
+`96-pixodrome-sign.install` signe avec la clé personnelle chaque noyau dont la version contient `cachy` (`cachyos1`, ou `cachylts1` pour le LTS), sauf `cachyos-eac`, à son installation. Le noyau Fedora garde sa seule signature d'origine ([ADR 0005](../docs/adr/0005-entree-eac-avec-le-noyau-fedora.md)).
 
 - Le certificat de `sbctl` est réservé à root : le crochet en publie une copie, `/var/lib/pixodrome/personal-key.pem`. `kernel-cachyos-signing` contrôle avec elle, sans root, **chaque** noyau CachyOS de `/boot` : un seul non signé, ou signé par une autre clé, et la signature est à faire.
 - L'essayer : `sbverify --cert /var/lib/pixodrome/personal-key.pem /boot/vmlinuz-VERSION`.

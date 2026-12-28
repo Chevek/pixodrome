@@ -24,6 +24,10 @@ for v in 7.3.9-300.fc45.x86_64 7.4.0-1.cachyos1.lto.fc45.x86_64; do
 done
 [[ $(grep -c SIGNED "$PIXODROME_ROOT/boot/vmlinuz-7.4.0-1.cachyos1.lto.fc45.x86_64") == 1 ]] && echo "ok   CachyOS kernel signed once"
 [[ $(grep -c SIGNED "$PIXODROME_ROOT/boot/vmlinuz-7.3.9-300.fc45.x86_64" || true) == 0 ]] && echo "ok   Fedora kernel untouched"
+lts=6.18.70-1.cachylts1.fc45.x86_64
+echo kernel > "$PIXODROME_ROOT/boot/vmlinuz-$lts"
+"$here/system/96-pixodrome-sign.install" add "$lts"
+expect "the LTS kernel, which has another name, is signed" 'grep -q SIGNED "$PIXODROME_ROOT/boot/vmlinuz-$lts"'
 eac=7.3.9-1-cachyos-eac
 echo kernel > "$PIXODROME_ROOT/boot/vmlinuz-$eac"
 "$here/system/96-pixodrome-sign.install" add "$eac"

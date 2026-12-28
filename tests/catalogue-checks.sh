@@ -269,7 +269,7 @@ expect "Vulkan driver from elsewhere" amd-codecs no
 signing=kernel-cachyos-signing
 hooks="$root/etc/kernel/install.d" public="$root/var/lib/pixodrome"
 certificate="$public/personal-key.pem"
-lto="$root/boot/vmlinuz-7.4.0-1.cachyos1.lto.fc45.x86_64" lts="$root/boot/vmlinuz-6.18.9-1.cachyos1.fc45.x86_64"
+lto="$root/boot/vmlinuz-7.4.0-1.cachyos1.lto.fc45.x86_64" lts="$root/boot/vmlinuz-6.18.9-1.cachylts1.fc45.x86_64"
 mkdir -p "$hooks" "$public" "$root/boot"
 # shellcheck disable=SC2016
 fake sbverify '[[ $1 == --cert && -r $2 && -r $3 ]] && grep -qx "signed by $(cat "$2")" "$3"'
