@@ -32,7 +32,7 @@ Réussi le 27/12/2026 : résultats dans `documentations/recherche-eac-v2.md`.
 
 Spécifié dans le [ticket nº 89](https://github.com/Chevek/pixodrome/issues/89), avec le pilote NVIDIA en retard sur le noyau. Preuves : `documentations/recherche-mises-a-jour.md` et `documentations/recherche-relance-apres-redemarrage.md`.
 
-En cours dans la [PR nº 106](https://github.com/Chevek/pixodrome/pull/106). Le prototype sur le pilote NVIDIA confirme le déroulement de la spec.
+Terminé dans la [PR nº 106](https://github.com/Chevek/pixodrome/pull/106), relue et essayée en conteneurs et en machines virtuelles, sur Fedora 44 et 45. Rien n'est vérifié sur une vraie carte NVIDIA : la liste est dans `documentations/essai-machine-virtuelle.md`. Le prototype sur le pilote NVIDIA confirme le déroulement de la spec.
 
 Décidé par le mainteneur pendant cette étape, le 28/12/2026, et corrigé dans la même PR :
 
