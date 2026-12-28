@@ -910,19 +910,22 @@ takes_effect = "restart"
 needed_to_start = true
 # sbctl réserve son certificat à root (mode 0400) : le crochet en publie une copie.
 # Chaque noyau est vérifié : une mise à jour a pu en installer un non signé. Le script copié
-# aussi : celui d'une version plus ancienne de Pixodrome ne signait pas les noyaux LTS.
+# aussi, en dernier : celui d'une autre version de Pixodrome est à remplacer (code 10), mais
+# les noyaux déjà signés le restent. Sans sbverify, rien ne dit s'ils le sont.
 # La clé est vérifiée en dernier, une fois la copie publiée : signer avec une clé que le
 # firmware n'a pas ne sert à rien, et l'analyse suivante demande alors de l'enrôler.
 check = '''
-test -x /etc/kernel/install.d/96-pixodrome-sign.install && test -f /var/lib/pixodrome/personal-key.pem && command -v sbverify || exit 1
-cmp -s /usr/libexec/pixodrome/96-pixodrome-sign.install /etc/kernel/install.d/96-pixodrome-sign.install || exit 1
+test -x /etc/kernel/install.d/96-pixodrome-sign.install && test -f /var/lib/pixodrome/personal-key.pem || exit 1
+command -v sbverify || exit 126
 for k in /boot/vmlinuz-*cachy*; do
     [[ $k != *cachyos-eac* ]] || continue
     test -e "$k" || exit 1
     test -r "$k" || exit 126
     sbverify --cert /var/lib/pixodrome/personal-key.pem "$k" || exit 1
 done
+cmp -s /usr/libexec/pixodrome/96-pixodrome-sign.install /etc/kernel/install.d/96-pixodrome-sign.install || exit 10
 '''
+check_reports_updates = true
 commands = '''
 dnf install -y sbsigntools
 install -m 755 /usr/libexec/pixodrome/96-pixodrome-sign.install /etc/kernel/install.d/

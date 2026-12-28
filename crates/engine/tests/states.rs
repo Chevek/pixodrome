@@ -259,7 +259,11 @@ fn the_real_catalogue_declares_what_its_checks_need() {
     );
     assert_eq!(
         having(|m| m.check_reports_updates),
-        ["nvidia-signed", "nvidia-signed-580xx"]
+        [
+            "nvidia-signed",
+            "nvidia-signed-580xx",
+            "kernel-cachyos-signing"
+        ]
     );
     assert_eq!(
         having(|m| m.check_in_place.is_some()),

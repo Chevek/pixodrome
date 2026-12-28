@@ -298,7 +298,7 @@ Chaque élément de `modifications` a un `id`, celui d'une modification ou d'un 
 | `other-key` | un pilote compilé ici avec une autre clé | une fois le plan appliqué : `sudo /usr/libexec/pixodrome/pixodrome-driver-key rebuild` |
 | `missing-key` | un pilote installé dont la clé n'est ni enrôlée, ni dans ce plan | ajouter cette modification aux choix |
 | `unknown-signer` | un reste : un pilote d'une autre source, dont la clé est inconnue | choisir un pilote de Pixodrome |
-| `undetermined` | présence ou signature sans réponse. Pour un noyau, aussi quand rien ne dit si la clé personnelle du firmware est la bonne, ou s'il y en a une | le dire. `kernel-fedora-default` suit alors avec `to-do`, si elle est possible |
+| `undetermined` | présence ou signature sans réponse. Pour un noyau, aussi quand rien ne dit si la clé personnelle du firmware est la bonne, s'il y en a une, ou si elle a signé ce noyau | le dire. `kernel-fedora-default` suit alors avec `to-do`, si elle est possible |
 
 Les trois dernières ne viennent qu'avec `turn-secure-boot-back-on` ou `secure-boot-still-off`, qui mènent aux réglages du firmware, sauf `undetermined` à cause de la clé personnelle.
 
@@ -367,9 +367,9 @@ L'assistant ne refuse pas `--update-system` pour cette raison : si la réparatio
 |---|---|
 | `not-signed` | aucune clé acceptée ne les signe : ils ne démarrent pas |
 | `refuses-driver` | la clé personnelle les signe, donc ils démarrent, mais ils refusent le pilote de la carte NVIDIA. Ne pas dire qu'ils ne sont pas signés, ni parler du message vu au démarrage |
-| `undetermined` | seulement avec une carte NVIDIA, ou peut-être : la vérification de la clé personnelle est sans réponse. C'est l'un ou l'autre des deux cas ci-dessus, donc ils ne conviennent pas. Ne dire ni qu'ils sont signés, ni qu'ils ne le sont pas |
+| `undetermined` | seulement avec une carte NVIDIA, ou peut-être : la vérification de la clé personnelle, ou celle de la signature, est sans réponse. C'est l'un ou l'autre des deux cas ci-dessus, donc ils ne conviennent pas. Ne dire ni qu'ils sont signés, ni qu'ils ne le sont pas |
 
-- Sans carte NVIDIA, une clé personnelle sans réponse ne donne pas cet avertissement : elle a peut-être signé ces noyaux. `not-ready-for-secure-boot` le dit, avec `undetermined`, et le noyau Fedora n'est pas remis d'office.
+- Sans carte NVIDIA, une clé personnelle ou une signature sans réponse ne donne pas cet avertissement : ces noyaux sont peut-être signés. Si le plan ne les signe pas, `not-ready-for-secure-boot` conseille la signature (`to-do`), ou dit qu'il ne sait pas (`undetermined`), et le noyau Fedora n'est pas remis d'office.
 - `kernels` nomme des modifications, ou le reste `other-cachyos-kernel` : un noyau CachyOS hors du catalogue, ou dont le paquet principal a été retiré.
 - Le noyau par défaut ne se lit pas sans root : ne rien affirmer sur le prochain démarrage.
 - Expliquer le message vu au démarrage, pour `not-signed`, ou comme une possibilité pour `undetermined`, et le choix du noyau Fedora dans le menu : [noyaux.md](../documentations/noyaux.md).
@@ -444,7 +444,7 @@ Ajouter soi-même l'entrée EAC, avec « Protected Games » si la carte est NVID
 | `no-driver` | les deux | le plan n'a pas de pilote NVIDIA, et aucun n'est connu sur l'ordinateur |
 | `refused-kernels-installed` (`kernels`, `cause`) | `on` | ces noyaux sont installés, et ne conviennent pas avec Secure Boot. `cause` : voir [Noyau refusé](#noyau-refusé). L'avertissement `refused-kernels`, lui, ne vient que si Secure Boot est actif |
 
-Rien n'est dit du noyau ou du pilote si Pixodrome ne peut pas l'établir, ou si le noyau CachyOS est possible mais écarté. Les codes du pilote ne viennent qu'avec une carte NVIDIA.
+Rien n'est dit du noyau ou du pilote si Pixodrome ne peut pas l'établir, par exemple si un noyau CachyOS installé est peut-être signé, ou si le noyau CachyOS est possible mais écarté. Les codes du pilote ne viennent qu'avec une carte NVIDIA.
 
 Autour de ces codes, l'interface dit de choisir avant d'appliquer, sans recommander un état, et que Pixodrome ne le change jamais lui-même ([ADR 0008](adr/0008-cachyos-sur-demande-avec-secure-boot.md)). Sur CachyOS : ni chiffre, ni gain promis.
 
