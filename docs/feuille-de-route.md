@@ -40,6 +40,7 @@ Décidé par le mainteneur pendant cette étape, le 28/12/2026, et corrigé dans
 - Changement de carte NVIDIA d'une série à l'autre ([ticket nº 84](https://github.com/Chevek/pixodrome/issues/84)) : Pixodrome remplace l'ancien pilote, au lieu de seulement guider l'utilisateur. Le module du nouveau pilote de Terra est compilé avant : s'il ne se compile pour aucun noyau, l'ancien pilote reste.
 - `akmods` du dépôt `kernel-cachyos-lto` ([ticket nº 108](https://github.com/Chevek/pixodrome/issues/108)) : gardé, car celui de Fedora ne sait pas compiler de module pour ce noyau, et annoncé à l'utilisateur. Preuves : `documentations/recherche-akmods-cachyos.md`.
   - Défaut de la clé signalé à CachyOS ([leur ticket nº 136](https://github.com/CachyOS/copr-linux-cachyos/issues/136)). Une fois corrigé chez eux, voir si `system/pixodrome-akmods-key` sert encore.
+  - Compilation lancée pendant une mise à jour au redémarrage : signalée à CachyOS ([leur ticket nº 137](https://github.com/CachyOS/copr-linux-cachyos/issues/137)). Rien à changer dans Pixodrome.
 
 - Rappel dans le terminal : il reste jusqu'à ce que les choix soient appliqués ou abandonnés, même si la reprise est interrompue.
 - Redémarrage normal lancé par Pixodrome : il annule une demande de redémarrage vers le firmware, même faite par un autre programme. Ctrl+C pendant l'attente l'annule aussi ; fermer le terminal, non.
