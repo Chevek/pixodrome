@@ -9,9 +9,10 @@ export PIXODROME_ROOT; PIXODROME_ROOT="$(mktemp -d)"
 trap 'rm -rf "${PIXODROME_ROOT:?}"' EXIT
 # shellcheck source=tests/fake-nvidia
 . "$here/tests/fake-nvidia"
+# shellcheck source=tests/fake-firmware
+. "$here/tests/fake-firmware"
 headers="$PIXODROME_ROOT/usr/src/kernels" plugins="$PIXODROME_ROOT/etc/kernel/install.d"
-firmware="$PIXODROME_ROOT/sys/firmware/efi/efivars"
-mkdir -p "$plugins"
+mkdir -p "$plugins" "$PIXODROME_ROOT/boot"
 card 0x10de; driver nvidia-driver 620.85.02
 fake uname 'echo 7.3.9-300.fc45.x86_64'
 fake pgrep 'exit 1'
@@ -30,11 +31,15 @@ fake dnf 'mkdir -p "$PIXODROME_ROOT/usr/src/kernels/7.3.11-300.fc45.x86_64"; ech
 export PATH="$PIXODROME_ROOT/bin:$PATH"
 
 fedora=7.3.10-300.fc45.x86_64 cachyos=7.4.0-3.cachyos1.fc45.x86_64
-# What the script writes, then what it has done, with these headers.
+# What the script writes, then what it has done, with these headers. The kernels of Fedora are
+# signed by the key $signed, or by none.
+signed=""
 expect() {
     local answer what="$1" wanted="$2" done="$3"; shift 3
     rm -rf "${headers:?}" "${PIXODROME_ROOT:?}"/{lib,var} "$PIXODROME_ROOT/done"; mkdir -p "$headers"; touch "$PIXODROME_ROOT/done"
     for kernel in "$@"; do mkdir "$headers/$kernel"; done
+    for kernel in "$fedora" 7.3.11-300.fc45.x86_64; do signed_by ${signed:+"$signed"} > "$PIXODROME_ROOT/boot/vmlinuz-$kernel"; done
+    signed_by > "$PIXODROME_ROOT/boot/vmlinuz-$cachyos"
     answer="$("$here/system/pixodrome-driver-kernel" 2> /dev/null)" || answer=failed
     [[ $answer == "$wanted" ]] || { echo "FAIL $what: expected $wanted, got $answer"; exit 1; }
     [[ $(paste -sd , "$PIXODROME_ROOT/done") == "$done" ]] ||
@@ -51,10 +56,8 @@ check() {
     echo "ok   $1"
 }
 
-secure_boot() { printf '\6\0\0\0%b' "$1" > "$firmware/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c"; }
 expect "without UEFI, the newest" "$cachyos" "built $cachyos,default $cachyos" "$fedora" "$cachyos"
-mkdir -p "$firmware"
-secure_boot '\0'
+firmware 0
 in_use=7.3.9-300.fc45.x86_64
 expect "the kernel in use has its headers" $in_use "built $in_use" $in_use "$cachyos"
 check "it has the driver" yes
@@ -110,11 +113,16 @@ touch "$plugins/98-pixodrome-fedora-default.install"
 expect "the kernel of Fedora is kept by default" "$fedora" "built $fedora,default $fedora" "$fedora" "$cachyos"
 rm "$plugins/98-pixodrome-fedora-default.install"
 installed="install -y kernel-devel-matched kernel-modules,built 7.3.11-300.fc45.x86_64,default 7.3.11-300.fc45.x86_64"
-for answer in '\1' ''; do
-    secure_boot "$answer"
-    expect "Secure Boot (${answer:-no answer}): the newest one of Fedora" "$fedora" "built $fedora,default $fedora" "$fedora" "$cachyos"
-    expect "Secure Boot (${answer:-no answer}): only the headers of CachyOS" 7.3.11-300.fc45.x86_64 "$installed" "$cachyos"
-done
+create_key fedora
+firmware 1; trust "$mok" fedora
+signed=fedora
+expect "Secure Boot: the newest one of Fedora" "$fedora" "built $fedora,default $fedora" "$fedora" "$cachyos"
+expect "Secure Boot: only the headers of CachyOS" 7.3.11-300.fc45.x86_64 "$installed" "$cachyos"
+signed=""
+expect "Secure Boot: nothing is built for a kernel that it refuses" failed "" "$fedora" "$cachyos"
+: > "$variables/SecureBoot-$vendor"; signed=fedora
+expect "Secure Boot, without an answer: the default kernel does not move" failed "" "$fedora" "$cachyos"
+firmware 1
 fake dnf 'exit 1'
 expect "the headers of Fedora cannot come" failed "" "$cachyos"
 
@@ -123,7 +131,7 @@ expect "the headers of Fedora cannot come" failed "" "$cachyos"
 fake dnf 'echo "$*" >> "$PIXODROME_ROOT/done"; [[ ! -e $PIXODROME_ROOT/fails ]] || exit 1
 printf "%s\n" "nvidia-driver 630.1" "akmod-nvidia 630.1" > "$PIXODROME_ROOT/driver"'
 scripts="$PIXODROME_ROOT/libexec"; mkdir "$scripts"
-cp "$here"/system/pixodrome-{driver-kernel,driver-module,default-kernel} "$scripts/"
+cp "$here"/system/pixodrome-{driver-kernel,driver-module,default-kernel,signatures} "$scripts/"
 cat > "$scripts/pixodrome-module-build" <<'END'
 #!/usr/bin/bash
 echo "module $*" >> "$PIXODROME_ROOT/done"
@@ -146,7 +154,7 @@ replaces() {
         { echo "FAIL $what: code $code, did $(paste -sd , "$PIXODROME_ROOT/done")"; exit 1; }
     echo "ok   $what"
 }
-mkdir -p "$PIXODROME_ROOT/boot"; card 0x10de; secure_boot '\0'
+card 0x10de; firmware 0
 installed="nvidia-driver-580xx 580.196.11"
 replaces "the module of the new driver comes with it" "$installed" 0 \
     "module fetch current,module build $in_use,module built $in_use,do --action=install /work/$in_use.rpm --action=install new,module copied" $in_use "$fedora"

@@ -100,7 +100,7 @@ check_kernel() {
         if [[ $certificate =~ 0603551d2304[0-9a-f]{2}30[0-9a-f]{2}8014([0-9a-f]{40}) ]] &&
             is_trusted "0603551d0e04160414${BASH_REMATCH[1]}"; then exit 0; fi
     done
-    refused "$name: this computer has no key that signed it"
+    refused "$name, signed by a key that it does not know"
 }
 
 # The number of the key that signed a module is all that it says of it.
@@ -122,7 +122,7 @@ check_module() {
     if [[ $1 == *cachy* ]]; then ! is_in_mok "$key" || exit 0; else ! is_trusted "$key" || exit 0; fi
     ! { read_variable "MokNew-$shim" && [[ $value == *"$key"* ]]; } ||
         answer 10 "$name waits for its key, to confirm on the MOK screen of the next start"
-    refused "$name: this computer has no key that signed it"
+    refused "$name, signed by a key that it does not know"
 }
 
 case "${1:-}" in

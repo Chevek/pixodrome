@@ -2,7 +2,8 @@
 # shellcheck disable=SC2016
 # Tests what comes with an NVIDIA driver of Pixodrome, in a fake root: no kernel becomes the
 # default one without its module, whatever the user has chosen, and nothing more happens once
-# the driver is gone. The choices themselves are in fedora-default.sh. The real tools are tried
+# the driver is gone. The choices themselves are in fedora-default.sh, and what Secure Boot
+# refuses in signed-default.sh. The real tools are tried
 # by the cases driver_default of tests/containers/leftovers.sh.
 set -eu
 here="$(cd "$(dirname "$0")/.." && pwd)"
@@ -16,7 +17,7 @@ fake pgrep 'exit 1'
 fake akmods 'exit 0'
 export PATH="$PIXODROME_ROOT/bin:$PATH"
 hooks="$PIXODROME_ROOT/etc/kernel/install.d" actions="$PIXODROME_ROOT/etc/dnf/libdnf5-plugins/actions.d"
-rule="$actions/pixodrome-driver-default.actions" efi="$PIXODROME_ROOT/sys/firmware/efi/efivars"
+rule="$actions/pixodrome-driver-default.actions"
 old=7.3.9-300.fc45.x86_64 new=7.3.10-300.fc45.x86_64 newest=7.4.0-300.fc45.x86_64
 cachyos=7.4.0-3.cachyos1.fc45.x86_64 lts=6.18.70-1.cachylts1.fc45.x86_64
 
@@ -103,12 +104,6 @@ comes $newest
 starts "a kernel of Fedora waits: another one of Fedora keeps its place" $new
 leaves $new $newest
 starts "without any, one of CachyOS that has the module" $cachyos
-mkdir -p "$efi"
-for answer in '\1' ''; do
-    printf '\6\0\0\0%b' "$answer" > "$efi/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c"
-    comes $newest
-    starts "Secure Boot (${answer:-no answer}): one of CachyOS may be refused, and does not take its place" $newest
-done
 
 # The series 580, whose driver is not built for the last kernels.
 computer $old; driver nvidia-driver-580xx 580.196.11; with_package akmod-nvidia-580xx 580.196.11

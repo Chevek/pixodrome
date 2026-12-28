@@ -3570,6 +3570,7 @@ fn no_command_escapes_the_control_of_the_transactions() {
         include_str!("../../../system/pixodrome-driver-module"),
         include_str!("../../../system/pixodrome-nouveau"),
         include_str!("../../../system/pixodrome-default-kernel"),
+        include_str!("../../../system/pixodrome-signatures"),
         include_str!("../../../system/98-pixodrome-driver-default.install"),
         include_str!("../../../system/98-pixodrome-fedora-default.install"),
     ];

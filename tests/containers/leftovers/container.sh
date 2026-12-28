@@ -84,7 +84,7 @@ install_pixodrome() {
     local file
     podman exec "$container" mkdir -p /usr/libexec/pixodrome /usr/share/pixodrome /root/enrolled
     podman cp "$here/system/keys" "$container:/usr/share/pixodrome/keys"
-    for file in pixodrome-{nvidia-signed,mok,akmods-key,personal-key,driver-kernel,driver-module,module-build,dnf-plan,default-kernel,nouveau} 96-pixodrome-sign.install \
+    for file in pixodrome-{nvidia-signed,mok,akmods-key,personal-key,driver-kernel,driver-module,module-build,dnf-plan,default-kernel,signatures,nouveau} 96-pixodrome-sign.install \
         96-pixodrome-nvidia-titles.install 97-pixodrome-eac.install 98-pixodrome-{driver,fedora}-default.install; do
         podman cp "$here/system/$file" "$container:/usr/libexec/pixodrome/"
     done

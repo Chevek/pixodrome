@@ -317,7 +317,7 @@ expect "no CachyOS kernel" $signing no
 actions="$root/etc/dnf/libdnf5-plugins/actions.d" keeper="$hooks/98-pixodrome-fedora-default.install"
 shipped="$root/usr/libexec/pixodrome"
 mkdir -p "$actions" "$shipped"
-for script in 98-pixodrome-fedora-default.install pixodrome-default-kernel pixodrome-driver-module; do
+for script in 98-pixodrome-fedora-default.install pixodrome-{default-kernel,driver-module,signatures}; do
     echo "new $script" > "$shipped/$script"
 done
 expect "nothing keeps the CachyOS kernel as default" kernel-cachyos-default no
@@ -333,8 +333,10 @@ rm "$hooks"/pixodrome-*
 expect "its scripts are missing" kernel-cachyos-default no
 install -m 755 "$shipped"/pixodrome-* "$hooks/"
 expect "the CachyOS kernel is kept as default" kernel-cachyos-default yes
-echo old > "$hooks/pixodrome-driver-module"
-expect "the CachyOS kernel is kept with an older script" kernel-cachyos-default no
+for script in pixodrome-driver-module pixodrome-signatures; do
+    install -m 755 "$shipped"/pixodrome-* "$hooks/"; echo old > "$hooks/$script"
+    expect "the CachyOS kernel is kept with an older $script" kernel-cachyos-default no
+done
 echo old > "$keeper"
 rm "$actions/cachy-default.actions"
 expect "the Fedora kernel is kept as default by an older Pixodrome" kernel-fedora-default no
