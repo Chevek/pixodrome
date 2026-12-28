@@ -210,12 +210,33 @@ update() {
         kill "$process"
         die "the update failed: see $files/log"
     }
+    start_as_installed_by_hand >> "$files/log" 2>&1 || {
+        kill "$process"
+        die "its start cannot be set: see $files/log"
+    }
     # The welcome of Plasma would ask for a user, who is already there.
     remote root "touch /etc/plasma-setup-done; dnf clean packages; systemctl poweroff" >> "$files/log" 2>&1 || true
     wait "$process"
     chmod 444 "$base"
     rm -rf "$files"
     echo "Fedora $version $desktop is ready"
+}
+
+# As the live image installs Fedora: with "rhgb quiet", and without the console=ttyS0 that the
+# installer keeps from its own start, for GRUB too. Otherwise, Plymouth reads a terminal that
+# systemd questions, and sometimes waits without end for an answer that systemd has already
+# read. Nothing empties the console any more, and the whole start hangs:
+# https://gitlab.freedesktop.org/plymouth/plymouth/-/merge_requests/523
+start_as_installed_by_hand() {
+    remote root bash -euo pipefail -s <<'END'
+grubby --update-kernel=ALL --remove-args=console=ttyS0 --args="rhgb quiet"
+sed -i -e '/^GRUB_SERIAL_COMMAND=/d' -e 's/^GRUB_TERMINAL=.*/GRUB_TERMINAL_OUTPUT="console"/' /etc/default/grub
+grub2-mkconfig -o /boot/grub2/grub.cfg
+if grep -rE 'ttyS0|^(serial|terminal_.*serial)' /etc/default/grub /etc/kernel/cmdline /boot/loader/entries /boot/grub2/grub.cfg; then exit 1; fi
+grep -q 'rhgb quiet' /etc/kernel/cmdline
+# The one of the rescue kernel too.
+for entry in /boot/loader/entries/*.conf; do grep -q '^options .*rhgb quiet' "$entry"; done
+END
 }
 
 # A TPM 2.0, which the firmware measures into as on a real computer. Its state stays with
