@@ -2,11 +2,13 @@
 
 Pour la personne ou l'agent qui relit une branche ou une PR. Seulement ce qu'aucun outil ne peut vérifier : le reste va dans `tools/check.sh`.
 
+Relire ce que la PR change, sans chercher de défauts plus anciens. Ceux qu'on croise suivent « Défaut trouvé en chemin » (`AGENTS.md`) : les signaler à part.
+
 ## Messages
 
 Concerne tout texte que l'utilisateur lit : les phrases de `crates/cli/src/` (surtout `text.rs`, `apply.rs` et `eac.rs`), et les champs `title`, `windows`, `summary` et `notice` de `modifications.toml`.
 
-- **Un message sur un résultat reste vrai dans chaque cas qui y mène** : échec, refus, étape non commencée après une interruption. Retrouver ces cas dans le code qui appelle, et chercher les phrases voisines qui ont le même défaut.
+- **Un message sur un résultat reste vrai dans chaque cas qui y mène** : échec, refus, étape non commencée après une interruption. Retrouver ces cas dans le code qui appelle, et chercher le même défaut dans les autres phrases que la PR change.
   Exemple : « kernel-cachyos-default did not succeed » s'affichait aussi quand l'étape n'avait pas commencé ; « is not done » convient aux deux.
 - **Quelqu'un qui vient de Windows le comprend** : un mot de Linux inévitable est expliqué (« the Linux kernel, the core of the system »).
 - **Il emploie les mots de `GLOSSARY.md`**, à la ligne « En anglais », et aucun de la ligne « Avoid ».

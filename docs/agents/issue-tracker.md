@@ -11,7 +11,7 @@ Pour toute skill ou tâche qui lit, crée ou ferme un ticket. Les tickets et les
 
 ## Un défaut laissé de côté
 
-Il devient un ticket avant la fin du travail, avec de quoi le reproduire. Une phrase dans la conversation ou dans une PR se perd.
+Règle : `AGENTS.md`, « Défaut trouvé en chemin ». Son ticket, créé avant la fin du travail, dit comment le reproduire, si le cas est probable et ce que l'utilisateur y perd.
 
 ## Une spec et ses tickets
 

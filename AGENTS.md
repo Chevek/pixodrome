@@ -56,6 +56,15 @@ Application qui prépare Fedora pour le jeu, le multimédia et la création de c
 - Dans une machine virtuelle : `tests/vm/README.md`, puis l'essai qui concerne le changement dans `documentations/essai-machine-virtuelle.md`
 - Avant de dire que quelque chose est vérifié : `documentations/reste-a-verifier.md`
 
+**Défaut trouvé en chemin**
+
+- Créé par le changement en cours : le corriger. Plus ancien : pas de code sans l'accord du mainteneur, sauf une ou deux lignes.
+- Un ticket `needs-triage` seulement si :
+  - il a été vu dans un essai (PC, machine virtuelle, conteneur ; pas un plan simulé), ou un usage ordinaire y mène, sans cumuler deux situations rares ;
+  - ou, même rare, il peut empêcher de démarrer ou d'avoir une image, faire perdre ou fuiter des données, affaiblir root ou Secure Boot, ou faire croire à tort que c'est réussi, à jour ou sûr.
+- Sinon : une ligne dans la PR, une seule par cause.
+- Avant de coder un ticket `needs-triage`, même demandé : dire au mainteneur si le cas est probable, ce que l'utilisateur y perd et ce que coûte la correction, puis attendre sa réponse.
+
 **Organiser le travail**
 
 - Avant toute spec ou toute nouvelle étape : `docs/feuille-de-route.md` (décisions déjà validées)
