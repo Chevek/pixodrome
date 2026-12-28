@@ -172,6 +172,18 @@ Marche à suivre [essai] :
 
 **Arrêt en cours** [essai] : tuer `runuser` laisse les compilateurs tourner et leurs fichiers dans `/tmp`. Dans un service temporaire (`systemd-run -p User=akmods`), `systemctl stop` arrête tout, mais laisse les fichiers. `PrivateTmp=yes` devrait les supprimer [déduit] ; un conteneur sans root ne permet pas de l'essayer.
 
+**Dans Pixodrome**, `system/pixodrome-module-build` suit cette marche avant la mise à jour préalable. Essais de `tests/containers/nvidia-update.sh`, avec le vrai assistant lancé par `pkexec` : réussis le 28/12/2026 dans des conteneurs Fedora 44 et 45, avec le pilote courant et la série 580, un noyau Fedora seul, CachyOS et CachyOS LTS. L'ancien pilote et l'ancien module y sont des paquets fabriqués ; le nouveau pilote, les noyaux et les compilations sont vrais. Sans vraie carte NVIDIA. Après deux démarrages de systemd, chaque noyau a le module compilé avant, au bit près, et `akmods` ne recompile rien. Les essais ont aussi montré :
+
+- les en-têtes du noyau que DNF retire partent avec lui, sans question : DNF ne le ferait plus lui-même, car ceux du nouveau noyau sont déjà là ;
+- après un arrêt ou un échec, les en-têtes installés pour rien sont retirés ;
+- quitter pendant une compilation arrête tous ses compilateurs en quelques secondes ; `PrivateTmp` est sans effet dans un conteneur sans root, donc le nettoyage de `/tmp` après un arrêt **reste à vérifier** en machine virtuelle ;
+- DNF garde sa copie des modules dans `/var/lib/dnf/offline/packages` : ceux de Pixodrome sont supprimés avant le redémarrage ;
+- `rpmkeys --checksig` accepte un paquet sans signature (« digests OK ») : il faut lire « signatures OK » ;
+- un noyau qui reste, sans en-têtes disponibles et sans module, est laissé tel quel ;
+- la place est comptée avant l'accord : 900 Mio dans `/tmp`, ou 3 000 Mio pour la série 580, et la source du pilote téléchargée deux fois (25 Mo, ou 397 Mo pour la série 580).
+
+Installer `akmods` sans les en-têtes d'un noyau Fedora amène ceux du noyau de débogage (`kernel-debug-devel`) [essai].
+
 **Si le module manque**, Terra ne prévoit aucun secours [code] : `nvidia-boot-update` bloque nouveau et nova-core dans toutes les entrées, `modprobe.d` aussi, et aucun service ne les réactive. Il retire par contre `nomodeset` et ce qui désactive `simpledrm` : un affichage de base, sans accélération, est probable [déduit]. RPM Fusion a un secours : `nvidia-fallback.service` charge nouveau après `akmods` et avant l'écran de connexion, si `/sys/module/nvidia` manque (lu dans `xorg-x11-drv-nvidia` 620.85.02-1, Fedora 45). Pixodrome apporte depuis le sien pour Terra et Universal Blue : `secure-boot-eac.md`, « Module NVIDIA absent au démarrage ».
 
 ## B. Que voient GNOME Software et Discover ?

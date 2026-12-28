@@ -129,6 +129,24 @@ fn only_the_oldest_kernels_may_leave_when_a_newer_one_comes() {
     refused(&[new, ("E", "kernel", "3-1")], "3"); // the newest one
 }
 
+/// Those of the new kernel came before it, to build its NVIDIA module.
+#[test]
+fn the_headers_of_an_old_kernel_leave_with_it() {
+    let judged = |packages: &[_]| {
+        let names = ["kernel-core", "kernel-devel"];
+        let installed = names.map(|name| ["1-1", "2-1", "3-1"].map(|evr| (name, evr)));
+        let (_, _, record) = run("headers", replies(packages, &installed.concat(), "3"));
+        record.unwrap().transaction
+    };
+    let (new, old) = (("I", "kernel-core", "4-1"), ("E", "kernel-core", "1-1"));
+    let transaction = judged(&[new, old, ("E", "kernel-devel", "1-1")]);
+    assert_eq!(transaction.unexpected, [""; 0]);
+    assert_eq!(transaction.removed[1].cause, RemovalCause::OldKernel);
+    for other in [("E", "kernel-devel", "2-1"), ("E", "kernel-tools", "1-1")] {
+        assert_eq!(judged(&[new, old, other]).unexpected, [other.1]);
+    }
+}
+
 #[test]
 fn neither_the_running_kernel_nor_the_newest_one_is_an_old_one() {
     let nevra = |evr: &str| format!("kernel-core-0:{evr}.x86_64");

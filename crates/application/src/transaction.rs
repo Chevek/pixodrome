@@ -366,7 +366,7 @@ fn is_running_kernel(package: &PlannedPackage, kernels: &Kernels) -> bool {
     is_install_only(package, kernels) && kernels.running == format!("{version}.{}", package.arch)
 }
 
-/// Whether this is one of these old kernels, or a module built for one of them.
+/// Whether this is one of these old kernels, its headers, or a module built for one of them.
 fn leaves_with(
     package: &PlannedPackage,
     old_kernels: &[&PlannedPackage],
@@ -377,7 +377,7 @@ fn leaves_with(
     }
     if old_kernels
         .iter()
-        .any(|kernel| kernel.full_nevra == package.full_nevra)
+        .any(|kernel| kernel.full_nevra == package.full_nevra || is_headers_of(package, kernel))
     {
         return true;
     }
@@ -387,6 +387,13 @@ fn leaves_with(
         let needed = format!("kernel-uname-r = {version}.{}", kernel.arch);
         requires.contains(&needed)
     })
+}
+
+/// DNF counts the headers apart from the kernels: they can leave without any others that come.
+fn is_headers_of(package: &PlannedPackage, kernel: &PlannedPackage) -> bool {
+    let flavour = package.name.strip_suffix("-devel");
+    flavour.is_some_and(|name| kernel.name.strip_suffix("-core") == Some(name))
+        && (&package.evr, &package.arch) == (&kernel.evr, &kernel.arch)
 }
 
 /// Without an epoch, it is 0.
