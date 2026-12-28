@@ -30,7 +30,7 @@ Application qui prépare Fedora pour le jeu, le multimédia et la création de c
 - Avant d'écrire, de changer ou de relire un écran ou un texte de l'interface GNOME, ses règles : `documentations/interface-gnome.md`
 - Avant d'écrire, de changer ou de relire un écran ou un texte de l'interface KDE, ses règles : `documentations/interface-kde.md`
 - Avant d'écrire, de changer ou de relire un écran ou un texte de la TUI, ses règles, à modifier dans la même PR que le code et ses tests : `documentations/interface-tui.md`
-- EAC v2, noyaux signés, mises à jour, relance après redémarrage, sources des règles TUI : les fichiers `documentations/recherche-*.md`, qui gardent les preuves ; les décisions sont dans la feuille de route et les ADR
+- EAC v2, noyaux signés, `akmods` de CachyOS, mises à jour, relance après redémarrage, sources des règles TUI : les fichiers `documentations/recherche-*.md`, qui gardent les preuves ; les décisions sont dans la feuille de route et les ADR
 - Relecture d'une branche ou d'une PR : `CODING_STANDARDS.md`
 
 Quand un essai apprend quelque chose que la documentation officielle ne dit pas, ajoute-le au fichier concerné.
