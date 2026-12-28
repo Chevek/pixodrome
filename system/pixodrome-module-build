@@ -13,6 +13,9 @@
 #                                        "room BYTES PATH"
 #   pixodrome-module-build prepare       as root: finds what the updates bring, and gets the
 #                                        headers of the kernels and the source of the driver
+#   pixodrome-module-build prepare again as root: the same after a build that failed, without
+#                                        what this holds back: the new kernel, or the new driver
+#                                        if a kernel that stays would lose its own
 #   pixodrome-module-build kernels       then: "build KERNEL" for each module to build, "ready
 #                                        KERNEL" for each one that is there. Nothing if neither
 #                                        the driver nor a kernel changes
@@ -20,9 +23,20 @@
 #   pixodrome-module-build stop          as root: ends the build in progress, compilers included
 #   pixodrome-module-build arguments     as root: what "dnf do" needs to install them, one word
 #                                        on each line
+#   pixodrome-module-build only-held     without root: succeeds if everything that comes, in what
+#                                        DNF shows on the input, was held back by the last update
 #   pixodrome-module-build copied        as root: DNF has its own copy of the modules
 #   pixodrome-module-build clean         as root: removes everything, with the headers of a
 #                                        kernel that did not come
+#
+# What is held back is in /var/lib/pixodrome/held-back, which everyone can read, until the next
+# update: that one tries everything again. Its lines, versions without their epoch:
+#   for AKMOD_PACKAGE                       the driver in use
+#   kernel KERNEL not-built KERNEL          this new kernel waits
+#   driver VERSION not-built KERNEL         this new driver waits, as it does not build for this
+#                                           kernel, which stays
+#   driver VERSION no-headers KERNEL        the same, without anything to build it
+#   package NAME VERSION.ARCH               what does not come because of that
 set -euo pipefail
 export LC_ALL=C.UTF-8
 
@@ -30,6 +44,7 @@ root="${PIXODROME_ROOT:-}"
 sources="$root/usr/src/kernels" modules="$root/lib/modules"
 # Only root can write there. The user akmods must be able to reach its own directory inside.
 work="$root/var/lib/pixodrome/module"
+held="$root/var/lib/pixodrome/held-back"
 logs="$root/var/log/pixodrome"
 unit=pixodrome-module.service
 # As the preparation of the update: only the repositories of Fedora must answer.
@@ -62,15 +77,19 @@ packages() {
     '
 }
 
+# Whether this package is the kernel itself, of Fedora or of CachyOS.
+is_core() { [[ $1 =~ ^kernel(-cachyos(-[a-z]+)*)?-core$ && $1 != *-modules-core ]]; }
+
 # What these packages change: the kernels that come and those that leave, with the packages
 # of their headers, and the new driver.
 new=() gone=() new_headers=() gone_headers=() new_driver=""
 read_changes() {
     local way name version headers
+    new=() gone=() new_headers=() gone_headers=() new_driver=""
     while read -r way name version; do
         version="${version#*:}"
         if [[ $way == in && $name == "akmod-nvidia$suffix" ]]; then new_driver="$name-$version"; fi
-        [[ $name =~ ^kernel(-cachyos(-[a-z]+)*)?-core$ && $name != *-modules-core ]] || continue
+        is_core "$name" || continue
         headers="${name%-core}-devel-$version"
         case "$way" in
             in) new+=("$version") new_headers+=("$headers") ;;
@@ -141,14 +160,118 @@ remove_headers() {
     if ((${#left[@]})); then printf '%s\n' "${left[@]}" > "$work/headers"; else unlink "$work/headers"; fi
 }
 
+# What DNF would do, in this file, without what is held back.
+plan() {
+    # Without the control of the transactions, which would judge this one too: --assumeno
+    # does nothing.
+    env -u PIXODROME_TRANSACTIONS dnf "do" --assumeno "${repositories[@]}" "${@:2}" --action=upgrade '*' \
+        > "$work/plan" 2> "$work/errors" ||
+        grep -qx 'Operation aborted by the user.' "$work/errors" || { cat "$work/errors" >&2; exit 1; }
+    packages < "$work/plan" > "$1"
+}
+
+# The option of DNF for what is held back: by name, as the repository of CachyOS keeps older
+# versions, and DNF would take the one just before.
+exclusion() {
+    local names=()
+    if [[ -e $work/held-names ]]; then mapfile -t names < "$work/held-names"; fi
+    ((${#names[@]})) || return 0
+    local IFS=,
+    echo "--setopt=excludepkgs=${names[*]}"
+}
+
+# Notes the names that come with this kernel, from its own kind only.
+hold_kernel() {
+    local name version headers
+    while read -r _ name version; do
+        is_core "$name" && [[ ${version#*:} == "$1" ]] || continue
+        name="${name%-core}"
+        printf '%s\n' "$name" "$name-core" "$name-modules*" "$name-devel*" >> "$work/held-names"
+        echo "kernel $1 not-built $1" >> "$work/held"
+        return
+    done < <(grep '^in kernel' "$work/packages")
+}
+
+# The new driver waits, because of $1 for the kernel $2. All its packages have its version, but
+# not always its release. A new kernel held back because of it gets another try.
+hold_driver() {
+    local version
+    version="$(awk -v name="akmod-nvidia$suffix" '$1 == "in" && $2 == name { print $3 }' "$work/packages")"
+    awk -v version="${version%-*}-" '$1 == "in" && index($3, version) == 1 { print $2 }' "$work/packages" |
+        sort -u > "$work/held-names"
+    version="${version#*:}"
+    echo "driver ${version%.*} $1 $2" > "$work/held"
+}
+
+has_module() { modinfo -k "$1" -F version nvidia > /dev/null 2>&1; }
+
+# Decides from the build that failed, if there is one.
+hold_back() {
+    local kernel
+    [[ -e $work/failed ]] || return 0
+    kernel="$(cat "$work/failed")"
+    unlink "$work/failed"
+    read_changes < "$work/packages"
+    if contains "$kernel" "${new[@]}"; then hold_kernel "$kernel"
+    elif has_module "$kernel"; then hold_driver not-built "$kernel"
+    # It loses nothing, and must not hold back the driver for ever.
+    else echo "$kernel" >> "$work/without"; fi
+}
+
+# Tells everyone what does not come: what DNF would do without the exclusion, and only then.
+publish() {
+    if [[ ! -e $work/held ]]; then rm -f "$held"; return; fi
+    plan "$work/everything"
+    {
+        echo "for akmod-nvidia$suffix"
+        cat "$work/held"
+        { grep '^in ' "$work/everything" || true; } | { grep -vxFf "$work/packages" || true; } |
+            sed -E 's/^in ([^ ]+) ([0-9]+:)?/package \1 /'
+    } > "$held.new"
+    chmod 644 "$held.new"
+    mv "$held.new" "$held"
+}
+
+only_held() {
+    local way name version
+    has_driver && [[ -r $held ]] && grep -qx "for akmod-nvidia$suffix" "$held" || return 1
+    while read -r way name version; do
+        [[ $way == out ]] || grep -qxF "package $name ${version#*:}" "$held" || return 1
+    done < <(packages)
+}
+
 # The package of the headers of an installed kernel.
 headers_of() {
     local name
     name="$(rpm -qf --qf '%{name}\n' "$modules/$1/vmlinuz")" && echo "${name%-core}-devel-$1"
 }
 
+# The kernels that stay and need the new driver, with the package of their headers if it is
+# not there. The new driver waits if one of them would lose its own.
+find_staying() {
+    local kernel package available
+    while read -r kernel; do
+        package=""
+        if [[ -e $work/without ]] && grep -qxF "$kernel" "$work/without"; then continue; fi
+        if [[ ! -e $sources/$kernel ]]; then
+            package="$(headers_of "$kernel")"
+            available="$(dnf -q repoquery "${repositories[@]}" "$package" < /dev/null)"
+            if [[ -z $available ]] && has_module "$kernel"; then
+                echo "The headers of the kernel $kernel are no longer available: the new NVIDIA driver waits."
+                hold_driver no-headers "$kernel"
+                return
+            elif [[ -z $available ]]; then
+                echo "The kernel $kernel has no NVIDIA driver, and its headers are no longer available: nothing is built for it."
+                continue
+            fi
+        fi
+        kernels+=("$kernel") headers+=("$package")
+    done < <(staying)
+}
+
+kernels=() headers=()
 prepare() {
-    local kernel kernels=() headers=() missing=() package source i
+    local kernel missing=() package source i refresh=(--refresh) excluded=()
     has_driver || die "the NVIDIA driver of Terra is not installed"
     # That of a program that was killed.
     systemctl stop "$unit" 2> /dev/null || true
@@ -156,15 +279,30 @@ prepare() {
     mkdir -p "$root/var/lib/pixodrome"
     install -d -m 711 "$work"
     rm -rf "${work:?}/build" "${work:?}/kernels" "${work:?}/stopped"
+    if [[ ${1:-} == again ]]; then
+        # With the same lists: only what is held back changes.
+        if [[ -e $work/failed ]]; then refresh=(); fi
+        hold_back
+    else
+        rm -f "${work:?}"/{failed,held,held-names,without}
+    fi
 
-    # Without the control of the transactions, which would judge this one too: --assumeno
-    # does nothing.
-    env -u PIXODROME_TRANSACTIONS dnf "do" --refresh --assumeno "${repositories[@]}" --action=upgrade '*' \
-        > "$work/plan" 2> "$work/errors" ||
-        grep -qx 'Operation aborted by the user.' "$work/errors" || { cat "$work/errors" >&2; exit 1; }
-    packages < "$work/plan" > "$work/packages"
+    mapfile -t excluded < <(exclusion)
+    plan "$work/packages" "${refresh[@]}" "${excluded[@]}"
     read_changes < "$work/packages"
+    if [[ -n $new_driver ]]; then
+        find_staying
+        if grep -qs '^driver' "$work/held"; then
+            kernels=() headers=()
+            mapfile -t excluded < <(exclusion)
+            plan "$work/packages" "${excluded[@]}"
+            read_changes < "$work/packages"
+        fi
+    fi
+    # Those that stay come first: if one fails, the others need the older driver.
+    kernels+=("${new[@]}") headers+=("${new_headers[@]}")
     remove_headers "${new[@]}"
+    publish
     source="${new_driver:-$(readlink -f "$root/usr/src/akmods/nvidia$suffix-kmod.latest")}"
     # Modules of another version are of no use.
     if [[ $(cat "$work/source" 2> /dev/null) != "$source" ]]; then
@@ -172,22 +310,6 @@ prepare() {
         echo "$source" > "$work/source"
     fi
 
-    kernels=("${new[@]}") headers=("${new_headers[@]}")
-    if [[ -n $new_driver ]]; then
-        while read -r kernel; do
-            package=""
-            if [[ ! -e $sources/$kernel ]]; then
-                package="$(headers_of "$kernel")"
-                # It loses nothing then. With the module of the older driver, it would.
-                if [[ -z $(dnf -q repoquery "${repositories[@]}" "$package" < /dev/null) ]] &&
-                    ! modinfo -k "$kernel" -F version nvidia > /dev/null 2>&1; then
-                    echo "The kernel $kernel has no NVIDIA driver, and its headers are no longer available: nothing is built for it."
-                    continue
-                fi
-            fi
-            kernels+=("$kernel") headers+=("$package")
-        done < <(staying)
-    fi
     for ((i = 0; i < ${#kernels[@]}; i++)); do
         kernel="${kernels[i]}" package="${headers[i]}"
         if [[ -n $(built "$kernel") ]]; then echo "ready $kernel"; continue; fi
@@ -287,6 +409,7 @@ build() {
         echo "All the messages: /var/log/pixodrome/nvidia-$kernel.log"
     fi
     rm -r "${work:?}/build"
+    echo "$kernel" > "$work/failed"
     exit 1
 }
 
@@ -296,8 +419,9 @@ arguments() {
     # DNF needs the space.
     rm -f "${work:?}/driver.src.rpm"
     mapfile -t modules_built < <(compgen -G "$work/kmod-nvidia*.rpm")
-    ((${#modules_built[@]})) || die "no module was built"
-    printf '%s\n' --action=install "${modules_built[@]}"
+    exclusion
+    if ((${#modules_built[@]})); then printf '%s\n' --action=install "${modules_built[@]}"
+    elif [[ ! -e $work/held ]]; then die "no module was built"; fi
     # They stayed above the limit when the new ones came: DNF no longer removes them with
     # their kernel.
     read_changes < "$work/packages"
@@ -310,7 +434,7 @@ arguments() {
 case "${1:-}" in
     needed) has_driver && "${0%/*}/pixodrome-driver-module" expected ;;
     space) space ;;
-    prepare) prepare ;;
+    prepare) prepare "${2:-}" ;;
     kernels) cat "$work/kernels" ;;
     build) build "${2:?a kernel}" ;;
     stop)
@@ -318,6 +442,7 @@ case "${1:-}" in
         systemctl stop "$unit" 2> /dev/null
         ;;
     arguments) arguments ;;
+    only-held) only_held ;;
     # The headers stay noted: they must leave if the next start does not install their kernel.
     copied) find "${work:?}" -mindepth 1 -maxdepth 1 ! -name headers -exec rm -r {} + ;;
     clean)
@@ -326,5 +451,5 @@ case "${1:-}" in
         remove_headers
         rm -rf "${work:?}"
         ;;
-    *) die "usage: needed, space, prepare, kernels, build KERNEL, stop, arguments, copied, clean" ;;
+    *) die "usage: needed, space, prepare, kernels, build KERNEL, stop, arguments, only-held, copied, clean" ;;
 esac

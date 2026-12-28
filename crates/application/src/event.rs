@@ -4,6 +4,7 @@ use serde_json::json;
 
 use crate::transaction::Transaction;
 use crate::update::flatpaks::Installation;
+use crate::update::held::HeldBack;
 use crate::{DriverBuild, MokScreen, Secret, UpdatePhase, UpdateReport};
 
 /// To increase when an interface that reads the events would no longer
@@ -108,6 +109,16 @@ pub enum Event {
         position: usize,
         total: usize,
     },
+    /// The build in progress failed. The update goes on: everything is looked for again,
+    /// without what this holds back.
+    ModuleNotBuilt {
+        kernel: String,
+        /// As in [`Outcome::Failed`], with the path of the whole log.
+        messages: Vec<String>,
+    },
+    /// What this update leaves out because the NVIDIA driver does not build, before it is
+    /// prepared. Never empty.
+    HeldBack(HeldBack),
     /// The updates are prepared, and nothing is armed. The helper waits for the
     /// agreement of the user on its input.
     UpdateReady,
@@ -258,7 +269,4 @@ pub enum FailureReason {
     /// Only for the preliminary update: DNF succeeded, but the next start will not
     /// install it. Another tool may have its own update for that start.
     NotArmed,
-    /// Only for the preliminary update: the NVIDIA driver does not build for this kernel. With
-    /// it, the card would display nothing.
-    ModuleNotBuilt { kernel: String },
 }

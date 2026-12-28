@@ -7,6 +7,7 @@ use std::thread;
 use std::time::Duration;
 
 use super::answers::Answers;
+use super::held::held_back;
 use super::helper::{Update, commands, failure};
 use super::scheduled::scheduled;
 use super::{PREPARE, STEP, UpdateOutcome, UpdatePhase};
@@ -26,6 +27,8 @@ macro_rules! module_build {
 pub const NEEDED: &str = module_build!("needed");
 /// Finds what the updates bring, and gets what the build needs.
 pub const GET: &str = module_build!("prepare");
+/// The same once more: with what is built, and without what a build that failed holds back.
+pub const GET_AGAIN: &str = module_build!("prepare again");
 /// Then prints the modules, one per line: [`TO_BUILD`] or [`READY`], then the kernel.
 pub const KERNELS: &str = module_build!("kernels");
 pub const TO_BUILD: &str = "build ";
@@ -70,8 +73,8 @@ pub fn build(kernel: &str) -> Option<String> {
 const PAUSE: Duration = Duration::from_millis(200);
 
 impl Update<'_, '_> {
-    /// Builds what the updates need, and gives the commands that prepare them: with the
-    /// modules, or [`PREPARE`] if there is nothing to build. DNF may install the headers of a
+    /// Builds what the updates need, tells what waits because it does not build, and gives the commands that prepare them: with the
+    /// modules and without what waits, or [`PREPARE`] if there is neither. DNF may install the headers of a
     /// kernel: this comes before the preparation, which that would invalidate.
     pub(super) fn build_modules(
         &mut self,
@@ -83,11 +86,42 @@ impl Update<'_, '_> {
         }
         // DNF is about to install the headers of a kernel.
         self.be_the_only_one()?;
+        let mut script = if self.has_module_files {
+            GET_AGAIN
+        } else {
+            GET
+        };
         self.has_module_files = true;
-        self.start(UpdatePhase::PreparingModule, GET);
+        // The script holds back something else after each failure, so this ends.
+        let has_modules = loop {
+            let modules = self.get_modules(script, answers)?;
+            if self.build_all(&modules, answers)? {
+                break !modules.is_empty();
+            }
+            script = GET_AGAIN;
+        };
+        let held = held_back(self.machine);
+        let is_plain = !has_modules && held.is_none();
+        if let Some(held) = held {
+            self.send(&Event::HeldBack(held));
+        }
+        Ok(if is_plain {
+            PREPARE
+        } else {
+            PREPARE_WITH_MODULE
+        })
+    }
+
+    /// Runs [`GET`] or [`GET_AGAIN`], and gives the modules that the updates need.
+    fn get_modules(
+        &mut self,
+        script: &str,
+        answers: &Answers,
+    ) -> Result<Vec<Module>, UpdateOutcome> {
+        self.start(UpdatePhase::PreparingModule, script);
         let channel = self.channel;
         let headers = headers();
-        let commands = commands(GET, self.user, Removals::Declared(&headers));
+        let commands = commands(script, self.user, Removals::Declared(&headers));
         let outcome = run_script(
             STEP,
             |on_output| self.control.execute(&commands, on_output),
@@ -95,29 +129,39 @@ impl Update<'_, '_> {
             &mut |event| lock(channel).send(event),
         );
         self.unless_stopped(answers, outcome)?;
-        let modules = self.modules().ok_or(UpdateOutcome::Failed {
+        self.modules().ok_or(UpdateOutcome::Failed {
             reason: FailureReason::StillToDo,
             messages: Vec::new(),
-        })?;
+        })
+    }
+
+    /// Returns whether all of them are built. Ends at the first one that does not build: it
+    /// may hold back the driver that the others would be built from.
+    fn build_all(&self, modules: &[Module], answers: &Answers) -> Result<bool, UpdateOutcome> {
         let to_build: Vec<_> = modules.iter().filter(|module| !module.is_ready).collect();
         if !to_build.is_empty() {
             let phase = UpdatePhase::BuildingModule;
             self.send(&Event::UpdatePhase { phase });
         }
         for (index, module) in to_build.iter().enumerate() {
+            let kernel = module.kernel.clone();
             self.send(&Event::ModuleBuild {
-                kernel: module.kernel.clone(),
+                kernel: kernel.clone(),
                 position: index + 1,
                 total: to_build.len(),
             });
-            let outcome = self.build_module(module, answers);
-            self.unless_stopped(answers, outcome)?;
+            match self.build_module(module, answers) {
+                Outcome::Failed {
+                    reason: FailureReason::CommandFailed { .. },
+                    messages,
+                } if !answers.is_stopped() => {
+                    self.send(&Event::ModuleNotBuilt { kernel, messages });
+                    return Ok(false);
+                }
+                outcome => self.unless_stopped(answers, outcome)?,
+            }
         }
-        Ok(if modules.is_empty() {
-            PREPARE
-        } else {
-            PREPARE_WITH_MODULE
-        })
+        Ok(true)
     }
 
     fn unless_stopped(&self, answers: &Answers, outcome: Outcome) -> Result<(), UpdateOutcome> {
@@ -146,7 +190,7 @@ impl Update<'_, '_> {
     fn build_module(&self, module: &Module, answers: &Answers) -> Outcome {
         lock(self.channel).log_commands(&module.build);
         let executor = self.executor;
-        let outcome = thread::scope(|scope| {
+        thread::scope(|scope| {
             let (over, is_over) = mpsc::channel::<()>();
             scope.spawn(move || {
                 while is_over.recv_timeout(PAUSE) == Err(RecvTimeoutError::Timeout) {
@@ -164,19 +208,7 @@ impl Update<'_, '_> {
             );
             drop(over);
             outcome
-        });
-        match outcome {
-            Outcome::Failed {
-                reason: FailureReason::CommandFailed { .. },
-                messages,
-            } => Outcome::Failed {
-                reason: FailureReason::ModuleNotBuilt {
-                    kernel: module.kernel.clone(),
-                },
-                messages,
-            },
-            outcome => outcome,
-        }
+        })
     }
 
     /// Once DNF keeps the modules for the next start. What stays only takes space, and the

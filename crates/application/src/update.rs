@@ -7,11 +7,13 @@
 //! - [`session`] is the side of the interface;
 //! - [`conditions`] is what the interface shows before: size, space, connection, battery;
 //! - [`module`] builds the NVIDIA module that the updates need;
+//! - [`held`] is what waits because this module does not build;
 //! - [`last`] tells what became of it after the restart.
 
 mod answers;
 pub mod conditions;
 pub mod flatpaks;
+pub mod held;
 pub(crate) mod helper;
 pub mod last;
 pub mod module;
