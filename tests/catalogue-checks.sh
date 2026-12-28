@@ -30,10 +30,14 @@ expect() {
 }
 
 # The check says that it cannot answer. The third argument replaces the real tools.
-unanswered() {
-    local code=0
+unanswered() { expect_code 126 "$@"; }
+# What the check finds is there, but its commands would bring a newer one.
+outdated() { expect_code 10 "$@"; }
+expect_code() {
+    local expected="$1" code=0
+    shift
     PATH="$root/bin:${3:-/usr/bin}" /usr/bin/bash -c "$(check "$2")" >/dev/null 2>&1 || code=$?
-    if [[ $code == 126 ]]; then echo "ok   $1"; else echo "FAIL $1: expected 126, got $code"; exit 1; fi
+    if [[ $code == "$expected" ]]; then echo "ok   $1"; else echo "FAIL $1: expected $expected, got $code"; exit 1; fi
 }
 
 configuration() { printf '[main]\n%s\n' "$1" > "$root/etc/dnf/dnf.conf"; }
@@ -279,7 +283,10 @@ echo "signed by Fedora" > "$root/boot/vmlinuz-7.3.10-300.fc45.x86_64"
 echo "signed by personal" | tee "$lto" > "$lts"
 expect "signed kernels, but nothing to sign the next ones" $signing no
 install -m 755 /dev/null "$hooks/96-pixodrome-sign.install"
-expect "the next ones would be signed by the script of another version" $signing no
+outdated "the next ones would be signed by the script of another version" $signing
+echo unsigned > "$lts"
+expect "this script has left a kernel unsigned" $signing no
+echo "signed by personal" > "$lts"
 install -m 755 "$here/system/96-pixodrome-sign.install" "$hooks/"
 expect "every CachyOS kernel is signed, not the one of Fedora" $signing yes
 echo "signed by CachyOS" > "$root/boot/vmlinuz-7.3.9-1-cachyos-eac"
@@ -296,7 +303,7 @@ fi
 rm -f "$lts"
 expect "the only CachyOS kernel is signed" $signing yes
 rm "$root/bin/sbverify"
-if [[ ! -e /usr/bin/sbverify ]]; then expect "the tools that sign are gone" $signing no; fi
+if [[ ! -e /usr/bin/sbverify ]]; then expect_code 127 "the tools that sign are gone" $signing; fi
 # shellcheck disable=SC2016
 fake sbverify '[[ $1 == --cert && -r $2 && -r $3 ]] && grep -qx "signed by $(cat "$2")" "$3"'
 rm "$certificate"

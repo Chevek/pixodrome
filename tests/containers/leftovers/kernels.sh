@@ -61,6 +61,15 @@ case_boot_states() {
     expect "DNF installs the kernel again" "dnf reinstall -y '${kernel}-core'"
     expect_plan "state $signing" "done"
 
+    # The hook of another version of Pixodrome: it is to replace, and the kernels stay signed.
+    inside 'echo "# older" >> /etc/kernel/install.d/96-pixodrome-sign.install; mv /usr/bin/sbverify /root' ||
+        fail "the hook cannot be changed"
+    expect_plan "state $signing" undetermined
+    inside 'mv /root/sbverify /usr/bin' || fail "sbverify cannot come back"
+    expect_plan "state $signing" update-available
+    apply $signing
+    expect_plan "state $signing" "done"
+
     # Its version has "cachylts1", not "cachyos1".
     expect "the hook signs a new LTS kernel" "dnf copr enable -y bieszczaders/kernel-cachyos
         dnf install -y --setopt=install_weak_deps=False kernel-cachyos-lts-core

@@ -1802,6 +1802,26 @@ fn no_kernel_has_to_go_if_the_advised_signature_is_for_it() {
     }
 }
 
+/// The installed kernels that the plan says Secure Boot refuses, whether it is on or not.
+fn installed(plan: &Plan) -> Option<RefusedKernels> {
+    let mut effects = plan.secure_boot.as_ref().unwrap().on.iter();
+    effects.find_map(|effect| match effect {
+        SecureBootEffect::RefusedKernelsInstalled(refused) => Some(refused.clone()),
+        _ => None,
+    })
+}
+
+/// What the plan says is not ready for Secure Boot.
+fn not_ready_in(plan: &Plan) -> Vec<(String, NotReadyReason)> {
+    let mut warnings = plan.warnings.iter();
+    let told = warnings.find_map(|warning| match warning {
+        Warning::NotReadyForSecureBoot { modifications, .. } => Some(modifications),
+        _ => None,
+    });
+    let told = told.into_iter().flatten();
+    told.map(|one| (one.id.clone(), one.reason)).collect()
+}
+
 /// The firmware has a personal key, but its check does not answer: this key has perhaps signed
 /// the kernel. Next to an NVIDIA card, it is refused either way, and only the cause is unknown.
 #[test]
@@ -1811,13 +1831,6 @@ fn a_kernel_is_not_said_unsigned_if_the_key_gives_no_answer() {
         let machine = machine(card, V3_FLAGS, secure_boot).personal_key();
         let machine = machine.command(PERSONAL_KEY_CHECK, 126, "");
         machine.command(&check_of(&catalogue, kernel), 0, "")
-    };
-    let installed = |plan: &Plan| {
-        let mut effects = plan.secure_boot.as_ref().unwrap().on.clone().into_iter();
-        effects.find_map(|effect| match effect {
-            SecureBootEffect::RefusedKernelsInstalled(refused) => Some(refused),
-            _ => None,
-        })
     };
     for secure_boot in [true, false] {
         for kernel in ["kernel-cachyos-lto", "kernel-cachyos-gcc"] {
@@ -1887,6 +1900,92 @@ fn a_kernel_is_not_said_unsigned_if_the_key_gives_no_answer() {
         assert_eq!(told, Some(&expected));
         let because = RetainedReason::RefusedKernels(expected.clone());
         assert_eq!(*retained_reason(&plan, FEDORA), because);
+    }
+}
+
+/// The personal key is the right one, but whether it signed the kernels is not known.
+#[test]
+fn a_kernel_is_not_said_unsigned_if_its_signature_gives_no_answer() {
+    let catalogue = catalogue();
+    let (lto, gcc) = ("kernel-cachyos-lto", "kernel-cachyos-gcc");
+    let signing = "kernel-cachyos-signing";
+    let with = |card, kernel, secure_boot, code| {
+        let machine = machine(card, V3_FLAGS, secure_boot).personal_key();
+        let machine = machine.command(PERSONAL_KEY_CHECK, 0, "");
+        let machine = machine.command(&check_of(&catalogue, signing), code, "");
+        machine.command(&check_of(&catalogue, kernel), 0, "")
+    };
+    let to_do = |id: &str| (id.to_owned(), ToDo);
+    let unknown = |id: &str| (id.to_owned(), NotReadyReason::Undetermined);
+    for secure_boot in [true, false] {
+        for (kernel, refused, told) in [
+            // The plan signs it.
+            (lto, &[][..], vec![]),
+            (lto, &[signing], vec![to_do(signing)]),
+            (gcc, &[lto], vec![unknown(gcc), to_do(FEDORA)]),
+        ] {
+            let machine = with(RADEON_RX_7900, kernel, secure_boot, 126);
+            let plan = plan_with(&catalogue, &machine, &[], refused);
+            assert_eq!((refusal(&plan), installed(&plan)), (None, None));
+            assert_eq!(not_ready_in(&plan), told, "{kernel} {refused:?}");
+            assert!(!plan.ids_to_run().contains(&FEDORA));
+        }
+        // Signed by the script of another version of Pixodrome: only this script is to replace.
+        let outdated = with(RADEON_RX_7900, lto, secure_boot, 10);
+        for refused in [&[][..], &[signing]] {
+            let plan = plan_with(&catalogue, &outdated, &[], refused);
+            assert_eq!((refusal(&plan), installed(&plan)), (None, None));
+            assert_eq!(not_ready_in(&plan), []);
+            assert_eq!(plan.ids_to_run().contains(&signing), refused.is_empty());
+        }
+    }
+    // But this script perhaps does not sign the kernel to come.
+    let outdated = with(RADEON_RX_7900, gcc, true, 10);
+    let plan = plan_with(&catalogue, &outdated, &[lto], &[signing]);
+    assert!(plan.ids_to_run().contains(&lto));
+    assert_eq!(refusal(&plan), None);
+    assert_eq!(not_ready_in(&plan), [to_do(signing)]);
+
+    for (code, cause) in [
+        (1, KernelRefusal::NotSigned),
+        (10, KernelRefusal::RefusesDriver),
+        (126, KernelRefusal::Undetermined),
+    ] {
+        let machine = with(RTX_5090, gcc, true, code);
+        let plan = plan_with(&catalogue, &machine, &[], &[]);
+        assert_eq!(installed(&plan).unwrap().cause, cause);
+        let kernels = vec![gcc.to_owned()];
+        let because = RetainedReason::RefusedKernels(RefusedKernels { kernels, cause });
+        assert_eq!(*retained_reason(&plan, FEDORA), because);
+    }
+}
+
+/// A CachyOS kernel that is there is perhaps signed: nothing says that the kernel is the one of
+/// Fedora, nor that this one has to go, even if no kernel of the catalogue suits the processor.
+#[test]
+fn a_doubt_on_the_key_neither_hides_an_installed_kernel_nor_removes_it() {
+    let catalogue = catalogue();
+    let other = catalogue.leftovers.iter().find(|l| l.id == OTHER_CACHYOS);
+    let other_check = other.unwrap().check.trim().to_owned();
+    let with = |flags| {
+        let machine = machine(RADEON_RX_7900, flags, true).personal_key();
+        machine.command(PERSONAL_KEY_CHECK, 126, "")
+    };
+    let on_request = |plan: &Plan| {
+        let on = &plan.secure_boot.as_ref().unwrap().on;
+        on.contains(&SecureBootEffect::CachyosOnRequest)
+    };
+    let plan = plan_with(&catalogue, &with(V3_FLAGS), &[], &[]);
+    assert!(on_request(&plan));
+    for flags in [V3_FLAGS, V2_FLAGS, "cx16"] {
+        let machine = with(flags).command(&other_check, 0, "");
+        let plan = plan_with(&catalogue, &machine, &[], &[]);
+        assert!(!on_request(&plan), "{flags}");
+        let told = [
+            (OTHER_CACHYOS.to_owned(), NotReadyReason::Undetermined),
+            (FEDORA.to_owned(), ToDo),
+        ];
+        assert_eq!(not_ready_in(&plan), told, "{flags}");
     }
 }
 
@@ -4052,6 +4151,7 @@ fn simulate(random: &mut Random, catalogue: &[Entry], leftovers: &[Entry]) -> Si
                 .filter(|e| e.list("requires").contains(&&*key.id));
             signed.for_each(|entry| {
                 done.remove(&entry.id);
+                outdated.remove(&entry.id);
                 unknown.remove(&entry.id);
             });
         }
@@ -4157,6 +4257,27 @@ fn suits(entry: &Entry, simulated: &Simulated) -> bool {
         && entry.list("when_none").iter().all(|name| is(name, false))
         && (when_any.is_empty() || when_any.iter().any(|name| is(name, true)))
         && !(depends_on_secure_boot && needs_signatures(simulated).is_none())
+}
+
+const SIGNING: &str = "kernel-cachyos-signing";
+
+/// Whether the CachyOS kernels are signed once these are applied: nothing if this is not
+/// known. The script of another version has perhaps not signed one that these bring.
+fn are_signed(
+    will_be_done: impl Fn(&str) -> bool,
+    catalogue: &[Entry],
+    simulated: &Simulated,
+) -> Option<bool> {
+    if !will_be_done("secure-boot-key") {
+        return Some(false);
+    }
+    let mut kernels = catalogue.iter().filter(|e| e.flag("unsigned_kernel"));
+    let brings_one = kernels.any(|e| will_be_done(&e.id) && !simulated.applied.contains(&e.id));
+    let is_there = simulated.applied.contains(SIGNING);
+    if will_be_done(SIGNING) || is_there && !brings_one {
+        return Some(true);
+    }
+    (!is_there && !simulated.unknown.contains(SIGNING)).then_some(false)
 }
 
 /// The prerequisites: one of each of these lists is needed.
@@ -4296,6 +4417,8 @@ fn is_acceptable(
         let needed = prerequisites(one, simulated);
         let ready = |id: &&str| match listed(id) {
             Some(place) => place < index,
+            // The script of another version perhaps does not sign the next kernel.
+            None if *id == SIGNING => simulated.done.contains(*id),
             None => simulated.applied.contains(*id) && !simulated.incomplete.contains(*id),
         };
         lift.map_or(suits(one, simulated), lift_comes)
@@ -4453,7 +4576,7 @@ fn violations(
 
     // A kernel that Secure Boot refuses, and still will, is never the default one.
     let will_be_done = |id: &str| is_retained(id) || simulated.done.contains(id);
-    let signed = will_be_done(key) && will_be_done("kernel-cachyos-signing");
+    let signed = are_signed(will_be_done, catalogue, simulated);
     let mut refused_kernels: Vec<_> = catalogue
         .iter()
         .filter(|one| one.flag("unsigned_kernel") && simulated.applied.contains(&one.id))
@@ -4462,7 +4585,7 @@ fn violations(
     if simulated.is_certain(OTHER_CACHYOS) {
         refused_kernels.push(OTHER_CACHYOS.into());
     }
-    let is_refused = !signed || !accept_the_driver(simulated);
+    let is_refused = signed == Some(false) || !accept_the_driver(simulated);
     refused_kernels.retain(|_| fact("secure-boot") == Some(true) && is_refused);
     let told = plan.warnings.iter().find_map(|warning| match warning {
         Warning::RefusedKernels {
@@ -4472,9 +4595,13 @@ fn violations(
         } => Some((refused, *fedora_default, ways)),
         _ => None,
     });
-    let cause = told.map(|(refused, ..)| refused.cause == KernelRefusal::RefusesDriver);
+    let expected = match signed {
+        Some(true) => KernelRefusal::RefusesDriver,
+        None => KernelRefusal::Undetermined,
+        Some(false) => KernelRefusal::NotSigned,
+    };
     check(
-        cause.is_none_or(|driver| driver == signed),
+        told.is_none_or(|(refused, ..)| refused.cause == expected),
         FEDORA,
         "wrong cause",
     );
@@ -4951,8 +5078,8 @@ fn accept_the_driver(simulated: &Simulated) -> bool {
 /// applied: the kernel that starts by default, or the driver of the NVIDIA card.
 fn not_accepted(ids: &[&str], catalogue: &[Entry], simulated: &Simulated) -> Option<String> {
     let will_be = |id: &str| ids.contains(&id) || simulated.done.contains(id);
-    let signing = "kernel-cachyos-signing";
-    let signs = will_be("secure-boot-key") && will_be(signing) && accept_the_driver(simulated);
+    let signs =
+        are_signed(will_be, catalogue, simulated) == Some(true) && accept_the_driver(simulated);
     let starts_fedora = will_be(FEDORA) && !ids.contains(&"kernel-cachyos-default");
     if !starts_fedora {
         let mut kernels = catalogue.iter().filter(|e| e.flag("unsigned_kernel"));
@@ -5047,7 +5174,7 @@ fn is_told(
 
     let has_kernel = |ids: &[String]| ids.iter().any(|id| entry(id).flag("unsigned_kernel"));
     let will_be = |id: &str| retained.iter().any(|r| r == id) || simulated.done.contains(id);
-    let signs = will_be("secure-boot-key") && will_be("kernel-cachyos-signing");
+    let signs = are_signed(will_be, catalogue, simulated) == Some(true);
     let is_there = catalogue
         .iter()
         .any(|e| e.flag("unsigned_kernel") && simulated.applied.contains(&e.id));

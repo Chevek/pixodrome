@@ -212,11 +212,16 @@ impl<'a, 'i> Prospect<'a, 'i> {
         let verdict = kernel_verdict(catalogue, analysis, |m| {
             self.resolution.is_ensured(&m.id, &self.ready)
         });
-        Some(if verdict == KernelVerdict::Usable {
-            SecureBootEffect::CachyosSigned
-        } else {
-            SecureBootEffect::CachyosOnRequest
-        })
+        match verdict {
+            KernelVerdict::Usable => Some(SecureBootEffect::CachyosSigned),
+            // It is perhaps signed, and the one that starts.
+            KernelVerdict::Undetermined if !installed_kernels(catalogue, analysis).is_empty() => {
+                None
+            }
+            KernelVerdict::Undetermined | KernelVerdict::Refused(_) => {
+                Some(SecureBootEffect::CachyosOnRequest)
+            }
+        }
     }
 
     fn kernel_if_off(&self) -> Option<SecureBootEffect> {
@@ -290,7 +295,7 @@ pub enum KernelRefusal {
     /// The personal key signs them, so they start, but they refuse the driver of the NVIDIA
     /// card. See `documentations/noyaux.md`.
     RefusesDriver,
-    /// One or the other: the card is NVIDIA, or perhaps, and nothing tells whether the personal key signs them.
+    /// One or the other: the card is NVIDIA, or perhaps, and nothing tells whether the personal key signed them.
     Undetermined,
 }
 
@@ -299,7 +304,7 @@ pub enum KernelRefusal {
 pub(crate) enum KernelVerdict {
     Usable,
     Refused(KernelRefusal),
-    /// The firmware has a personal key, or perhaps, and nothing tells whether it signs them.
+    /// The firmware has a personal key, or perhaps, and nothing tells whether it signed them.
     /// Never told as a refusal, but not to be relied on.
     Undetermined,
 }
@@ -362,14 +367,28 @@ pub(crate) fn kernel_verdict(
             .iter()
             .filter(|m| m.needs_setup_mode)
     };
-    let is_signed = keys().find(|key| is_done(key)).is_some_and(|key| {
-        let mut others = catalogue.modifications.iter();
-        others.any(|m| m.requires.contains(&key.id) && signs_kernels(m, catalogue) && is_done(m))
-    });
-    // The state of the signature would not tell: its check fails too if its script is an older one.
-    let is_unanswered = analysis.detection(Detection::PersonalKey) != Answer::No
-        && keys()
-            .any(|key| !is_done(key) && matches!(analysis.state(key), State::Undetermined { .. }));
+    let is_unknown = |m: &Modification| matches!(analysis.state(m), State::Undetermined { .. });
+    let (is_signed, is_unanswered) = match keys().find(|key| is_done(key)) {
+        Some(key) => {
+            let signatures = || {
+                let others = catalogue.modifications.iter();
+                others.filter(|m| m.requires.contains(&key.id) && signs_kernels(m, catalogue))
+            };
+            // To update, it has signed those that are there, but perhaps not the next one.
+            let is_there = |m: &Modification| analysis.state(m).is_applied();
+            let mut kernels = catalogue.modifications.iter().filter(|m| m.unsigned_kernel);
+            let is_kernel_to_come = kernels.any(|m| is_done(m) && !is_there(m));
+            let is_signed = signatures().any(|m| is_done(m) || is_there(m) && !is_kernel_to_come);
+            (
+                is_signed,
+                signatures().any(|m| is_unknown(m) || is_there(m)),
+            )
+        }
+        None => {
+            let may_be_there = analysis.detection(Detection::PersonalKey) != Answer::No;
+            (false, may_be_there && keys().any(is_unknown))
+        }
+    };
     let mut cards = [Detection::GpuNvidiaCurrent, Detection::GpuNvidia580xx].into_iter();
     let refuses_driver = cards.any(|card| analysis.detection(card) != Answer::No);
     match (is_signed, refuses_driver) {

@@ -805,13 +805,15 @@ impl<'a, 'i> Resolution<'a, 'i> {
             |m: &Modification| m.requires.contains(&key.id) && self.possible(&m.id).is_some();
         let kernels_can_be_signed =
             modifications().any(|m| signs_kernels(m, self.catalogue) && can_sign(m));
-        // The firmware has a personal key, or perhaps, but nothing says that it is this one. A signature
-        // would wait for the Setup Mode, and the kernels perhaps have it already.
-        let perhaps_signed = kernels_can_be_signed && !key_can_come;
+        // To update, it has signed the kernels that are there, but perhaps not the next one.
+        let is_kernel_to_come = selection
+            .modifications()
+            .any(|m| m.unsigned_kernel && !state(m).is_applied());
         let lacks_signature = |m: &Modification| {
             key_can_come
                 && can_sign(m)
                 && state(m) != State::Done
+                && (!state(m).is_applied() || is_kernel_to_come)
                 && !selection.contains(&m.id)
                 && (m.requires_any.is_empty() || m.requires_any.iter().any(will_be_there))
         };
@@ -821,6 +823,10 @@ impl<'a, 'i> Resolution<'a, 'i> {
         let verdict = kernel_verdict(self.catalogue, self.analysis, |m| {
             self.is_ensured(&m.id, selection)
         });
+        // Nothing says that the key of the firmware is this one, or that it signed the kernels.
+        // They perhaps have their signature, and none can come: it would wait for the Setup
+        // Mode, for example.
+        let perhaps_signed = verdict == KernelVerdict::Undetermined && !advises_signing;
         let refused_once_signed = (verdict == KernelVerdict::Refused(KernelRefusal::RefusesDriver))
             .then_some(NotReadyReason::RefusesDriver);
         let is_usable = verdict == KernelVerdict::Usable;
