@@ -35,7 +35,9 @@ for version in 44 45; do
     while read -r part; do "$trials/leftovers.sh" --list --part "$part" "$version"; done < "$work/parts" |
         cut -d ' ' -f 2 | sort | diff "$work/all" - || fail "GitHub does not try each case of leftovers.sh once for Fedora $version"
 done
-ok "GitHub tries each case of leftovers.sh"
+sed -n 's/.*trial: nvidia-update, fedora: \([0-9]*\), case: \([^ ]*\) .*/\1 \2/p' "$workflow" | sort |
+    diff <("$trials/nvidia-update.sh" --list | sort) - || fail "GitHub does not try each case of nvidia-update.sh"
+ok "GitHub tries each case of leftovers.sh and of nvidia-update.sh"
 
 processors="$(grep -c ^processor /proc/cpuinfo)"
 [[ $(few_processors 1 | grep -c processor) == 1 ]] || fail "one processor is not shown alone"
@@ -49,6 +51,21 @@ at_once=2
 run_tasks 3 2 1 4
 [[ ${failed[*]} == 2 && -e $work/done-1 && -e $work/done-3 && -e $work/done-4 ]] || fail "the failed tasks are ${failed[*]}"
 ok "the task that fails is known, and the others end"
+
+# Another program takes the memory.
+memory() { printf '%s\n' "MemTotal: 31457280 kB" "MemAvailable: $(($1 * 1048576)) kB" > "$work/meminfo"; }
+export PIXODROME_MEMINFO="$work/meminfo" PIXODROME_MEMORY_WAIT=0
+memory 7; failed=(); rm "$work"/done-*
+run_tasks 1 > "$work/output" 2>&1
+[[ ${failed[*]} == 1 && ! -e $work/done-1 ]] || fail "a task starts without enough memory"
+grep -qF "to start 1: 7 GB, 8 GB needed" "$work/output" || fail "the memory is not said"
+export PIXODROME_MEMORY_WAIT=60
+(sleep 1; memory 9) &
+failed=()
+run_tasks 1 3 > "$work/output" 2>&1
+[[ ${#failed[@]} == 0 && -e $work/done-1 && -e $work/done-3 ]] || fail "the tasks do not start once there is memory"
+grep -q "^waiting: " "$work/output" || fail "it does not say that it waits for memory"
+ok "no task starts while the memory is short"
 
 # The limit of the kernel is not changed: only a file that is read in its place.
 # shellcheck disable=SC2032,SC2317  # common.sh calls it

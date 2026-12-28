@@ -1724,7 +1724,8 @@ expect_removed() {
     ok "only removes ${expected:-nothing}"
 }
 
-# Minutes for the long cases, only to share the work: a case that is not here counts as 2.
+# About how many minutes the long cases take, only to share the work: a case that is not here
+# counts as 1.
 declare -A minutes=()
 
 # The cases with the longest first, and only those of the part K of N: each case goes, in
@@ -1732,7 +1733,7 @@ declare -A minutes=()
 share_out() {
     local case part least totals=()
     for ((part = 0; part < $2; part++)); do totals[part]=0; done
-    for case in "${cases[@]}"; do echo "${minutes[$case]:-2} $case"; done | sort --stable -k 1,1nr |
+    for case in "${cases[@]}"; do echo "${minutes[$case]:-1} $case"; done | sort --stable -k 1,1nr |
         while read -r length case; do
             least=0
             for part in "${!totals[@]}"; do ((totals[part] >= totals[least])) || least=$part; done
@@ -1741,12 +1742,10 @@ share_out() {
         done
 }
 
-usage() { echo "$1" >&2; exit 2; }
 versions=() cases=() part=1/1 list=
 while [[ $# -gt 0 ]]; do
     case "$1" in
-        --jobs) is_count "${2:-}" || usage "--jobs needs a number"; at_once="$2"; shift ;;
-        --compilers) is_count "${2:-}" || usage "--compilers needs a number"; compilers="$2"; shift ;;
+        --jobs | --compilers) read_bound "$1" "${2:-}"; shift ;;
         --part) part="${2:-}"; shift ;;
         --list) list=1 ;;
         *)  if [[ " ${all_versions[*]} " == *" $1 "* ]]; then versions+=("$1")
@@ -1888,29 +1887,33 @@ clean_run() {
     rm -rf "$run"
 }
 
-# What a run that was killed has left. The images are only for the runs that go on.
-others=
-for directory in "$cache"/run-*; do
-    [[ -d $directory ]] || continue
-    if kill -0 "${directory##*-}" 2> /dev/null; then others=1; else rm -rf "$directory"; fi
-done
-[[ -n $others ]] || find "$cache/images" -mindepth 1 -maxdepth 1 -mtime +14 -exec rm -rf {} +
+# Read whole before it runs, with its last line: this file may change meanwhile.
+main() {
+    local others="" directory task ready=()
+    # What a run that was killed has left. The images are only for the runs that go on.
+    for directory in "$cache"/run-*; do
+        [[ -d $directory ]] || continue
+        if kill -0 "${directory##*-}" 2> /dev/null; then others=1; else rm -rf "$directory"; fi
+    done
+    [[ -n $others ]] || find "$cache/images" -mindepth 1 -maxdepth 1 -mtime +14 -exec rm -rf {} +
 
-run="$cache/run-$$" bases="localhost/pixodrome-leftovers-$$"
-mkdir "$run"
-trap clean_run EXIT
-set_bounds "$cache"
-few_processors "$compilers" > "$run/cpuinfo"
-echo "     ${#tasks[@]} cases, $at_once at the same time with $compilers compilers each"
+    run="$cache/run-$$" bases="localhost/pixodrome-leftovers-$$"
+    mkdir "$run"
+    trap clean_run EXIT
+    remove_old_computers
+    set_bounds "$cache"
+    few_processors "$compilers" > "$run/cpuinfo"
+    echo "     ${#tasks[@]} cases, $at_once at the same time with $compilers compilers each"
 
-run_tasks "${versions[@]/%/ base}"
-ready=()
-for task in "${tasks[@]}"; do
-    if [[ " ${failed[*]} " == *" ${task% *} base "* ]]; then failed+=("$task"); else ready+=("$task"); fi
-done
-run_tasks "${ready[@]}"
-if [[ ${#failed[@]} -gt 0 ]]; then
-    printf 'FAILED or not tried: Fedora %s\n' "${failed[@]}"
-    exit 1
-fi
-echo "ok   everything, $(date +%F)"
+    run_tasks "${versions[@]/%/ base}"
+    for task in "${tasks[@]}"; do
+        if [[ " ${failed[*]} " == *" ${task% *} base "* ]]; then failed+=("$task"); else ready+=("$task"); fi
+    done
+    run_tasks "${ready[@]}"
+    if [[ ${#failed[@]} -gt 0 ]]; then
+        printf 'FAILED or not tried: Fedora %s\n' "${failed[@]}"
+        exit 1
+    fi
+    echo "ok   everything, $(date +%F)"
+}
+main; eval exit

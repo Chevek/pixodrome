@@ -3,29 +3,56 @@
 # the room for systemd. To source, not to run.
 
 # How many containers run at once, and how many compilers in each: at_once and compilers,
-# unless they are already set. A module needs about 150 MB for each compiler and more for the
-# links, a transaction of DNF 1 GB, and a container writes up to 6 GB. The first argument is
-# the directory of what is downloaded.
+# unless they are already set. A container is counted for 2 GB of memory, as a compiler takes
+# about 150 MB and a transaction of DNF 1 GB, and for 6 GB of disk. The first argument is the
+# directory of what is downloaded.
 #
 # Fewer compilers than processors would leave them idle: most of the time, a container
 # downloads, installs or waits for one process. Together they may ask for 1.5 times all.
 set_bounds() {
     local processors memory disk storage
     processors="$(nproc)"
-    memory="$(awk '/^MemAvailable:/ { print int($2 / 1048576) }' /proc/meminfo)"
+    memory=$(($(available_memory) - $(reserve) / 2))
     storage="$(podman info --format '{{.Store.GraphRoot}}')"
     disk="$(df --output=avail --block-size=1G "$storage" "$1" | tail -n +2 | sort -n | head -n 1)"
     if [[ -z ${at_once:-} ]]; then
-        at_once="$(smallest $((processors / 4)) $((memory / 3)) $((disk / 6)))"
+        at_once="$(smallest $((processors / 4)) $((memory / 2)) $((disk / 6)))"
         # A small computer still gains from two: one downloads while the other compiles.
-        if ((at_once < 2)); then at_once=$((memory >= 6 && disk >= 12 ? 2 : 1)); fi
+        if ((at_once < 2)); then at_once=$((memory >= 4 && disk >= 12 ? 2 : 1)); fi
     fi
     if [[ -z ${compilers:-} ]]; then
-        compilers="$(smallest "$processors" $((processors * 3 / 2 / at_once)))"
+        compilers="$(smallest "$processors" $((processors * 3 / 2 / at_once)) $((memory * 6 / at_once)))"
         ((compilers >= 2)) || compilers=2
     fi
 }
+
+# In GB. Other programs of this computer use the memory too, and what they need changes: no
+# container starts while less than the reserve is available, 8 GB or a third of all.
+# PIXODROME_MEMINFO: another file for the memory, for tests/containers-common.sh.
+memory_of() { awk -v name="$1:" '$1 == name { print int($2 / 1048576) }' "${PIXODROME_MEMINFO:-/proc/meminfo}"; }
+available_memory() { memory_of MemAvailable; }
+reserve() { smallest 8 $(($(memory_of MemTotal) / 3)); }
+# Fails after PIXODROME_MEMORY_WAIT seconds (45 minutes).
+wait_for_memory() {
+    local said="" waited=0
+    while (($(available_memory) < $(reserve))); do
+        if ((waited >= ${PIXODROME_MEMORY_WAIT:-2700})); then
+            echo "Too little memory is available to start $1: $(available_memory) GB, $(reserve) GB needed" >&2
+            return 1
+        fi
+        [[ -n $said ]] || echo "waiting: $(available_memory) GB of memory available, $(reserve) GB needed to start $1"
+        said=1
+        sleep 5
+        waited=$((waited + 5))
+    done
+}
 smallest() { printf '%s\n' "$@" | sort -n | head -n 1; }
+usage() { echo "$1" >&2; exit 2; }
+# The options --jobs N and --compilers N, that set these bounds.
+read_bound() {
+    is_count "${2:-}" || usage "$1 needs a number"
+    case "$1" in --jobs) at_once="$2" ;; --compilers) compilers="$2" ;; esac
+}
 is_count() { [[ $1 =~ ^[1-9][0-9]{0,2}$ ]]; }
 
 # The list of the processors to show in a container, in place of /proc/cpuinfo: this many of
@@ -65,14 +92,17 @@ run_tasks() {
     trap stop_tasks INT TERM
     for task in "$@"; do
         ((${#running[@]} < at_once)) || end_task
+        wait_for_memory "$task" || { failed+=("$task"); continue; }
         run_task "$task" &
         running[$!]="$task"
     done
     while ((${#running[@]} > 0)); do end_task; done
 }
 end_task() {
-    local ended="" code=0
-    wait -n -p ended "${!running[@]}" || code=$?
+    local ended="" code=0 pid
+    # One that ended during another command: wait -n may have forgotten it.
+    for pid in "${!running[@]}"; do kill -0 "$pid" 2> /dev/null || ended="$pid"; done
+    if [[ -n $ended ]]; then wait "$ended" || code=$?; else wait -n -p ended "${!running[@]}" || code=$?; fi
     [[ -n $ended ]] || { echo "Lost: ${running[*]}" >&2; exit 1; }
     [[ $code == 0 ]] || failed+=("${running[$ended]}")
     unset "running[$ended]"
@@ -88,6 +118,16 @@ stop_tasks() {
     podman ps --all --quiet --filter "label=pixodrome-run=$$" | xargs --no-run-if-empty podman rm --force --time 0 > /dev/null || true
     wait
     exit 130
+}
+
+# The computers that nvidia-update.sh keeps, about 3 GB each, are only good for one day.
+# Those that a container uses stay.
+remove_old_computers() {
+    local id day
+    podman images --filter label=pixodrome-day --format '{{.ID}} {{index .Labels "pixodrome-day"}}' | sort -u |
+        while read -r id day; do
+            [[ $day == "$(date +%F)" ]] || podman rmi "$id" > /dev/null 2>&1 || true
+        done
 }
 
 # systemd needs instances of inotify, which the kernel counts for each user, all containers
