@@ -402,8 +402,8 @@ fn the_kernel_in_use_never_leaves() {
     );
     assert!(
         output.contains(
-            "The updates failed: DNF was blocked, as it would have removed the kernel in use: \
-             kernel-core.\n"
+            "The updates failed: DNF was blocked, as it would have removed the kernel in use, or \
+             the one that starts by default: kernel-core. Restart the computer, then try again.\n"
         ),
         "{output}"
     );

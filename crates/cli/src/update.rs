@@ -458,7 +458,8 @@ fn failure(reason: &FailureReason, phase: Option<&UpdatePhase>) -> String {
         }
         FailureReason::CommandNotRun => format!("{program} could not be started"),
         FailureReason::UnexpectedRemoval { packages } => format!(
-            "DNF was blocked, as it would have removed the kernel in use: {}",
+            "DNF was blocked, as it would have removed the kernel in use, or the one that starts \
+             by default: {}. Restart the computer, then try again",
             printable(&packages.join(", "))
         ),
         FailureReason::TransactionsNotControlled => {

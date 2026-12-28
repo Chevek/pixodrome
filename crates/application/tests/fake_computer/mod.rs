@@ -591,6 +591,7 @@ impl FakeComputer {
         });
         let kernels = Kernels {
             running: "7.0-1.x86_64",
+            default: None,
             installed: &installed,
             limit: 3,
             requires: &|_| Vec::new(),

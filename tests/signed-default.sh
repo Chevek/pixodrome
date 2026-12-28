@@ -63,6 +63,18 @@ starts "a kernel of CachyOS without a signature" $new
 arrives $cachyos local; follows
 starts "a kernel of CachyOS signed by the key of this computer" $cachyos
 
+# The newest one is tried again while an older one is kept: only what is accepted ends that.
+computer fedora-ca local
+arrives $old fedora; module $old 620.85.02 local
+arrives $new fedora; result set $old $new > /dev/null
+starts "an older kernel is kept" $old
+module $new 620.85.02 other; follows
+starts "the driver was built for the newest one, but is refused: it stays" $old
+is "and the newest one goes on waiting" "$(cat "$PIXODROME_ROOT/var/lib/pixodrome/waiting-kernel")" "$new $old"
+module $new 620.85.02 local; follows
+starts "the driver is accepted" $new
+is "and nothing waits any more" "$(cat "$PIXODROME_ROOT/var/lib/pixodrome/waiting-kernel" 2> /dev/null)" ""
+
 # No kernel counts: one that starts comes before one that does not.
 computer fedora-ca
 arrives $old fedora; module $old 620.85.02 local

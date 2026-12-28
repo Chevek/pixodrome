@@ -147,6 +147,16 @@ Questions en lecture seule, sans root :
 modinfo -k NOYAU -F signer nvidia                             # qui l'a signé
 ```
 
+### Le noyau gardé pendant les mises à jour
+
+- **Une fois démarré, DNF le garde de lui-même**, avec ses en-têtes : c'est le noyau en cours. Pixodrome ne pose aucun verrou.
+- **Avant le redémarrage, il est le plus ancien et n'est pas en cours : DNF le retirerait en premier.** Constaté le 28/12/2026 sur Fedora 45 avec trois noyaux récents et le noyau gardé : un seul `dnf upgrade` retire deux noyaux, dont lui, avec ses en-têtes et son module. Plus aucun noyau n'a le pilote. Une ligne de `pixodrome-driver-default.actions` l'évite, même sans Pixodrome : tant que `/run/pixodrome-next-kernel` existe, donc jusqu'au redémarrage, DNF ne retire aucun ancien noyau (`installonly_limit=0`). La mise à jour suivante en retire alors plusieurs. La même ligne agit par `dnf5daemon-server`, qu'utilise GNOME Logiciels (essai à la main avec de petits paquets, Fedora 44 et 45).
+- Le contrôle des transactions de Pixodrome refuse en plus de retirer le noyau par défaut (ADR 0007).
+- **Chaque mise à jour préalable réessaie** : le nouveau noyau s'il y en a un, sinon le dernier installé. S'il a son module, il redevient le noyau par défaut, et l'ancien suit la règle ordinaire de DNF.
+- **Reste un cas non protégé** : démarrer à la main sur un autre noyau, puis mettre à jour avec DNF seul. « Performance » redevient alors « à faire », et l'appliquer reprend un noyau de l'archive.
+
+Vérifié le 29/12/2026 en conteneur, Fedora 44 et 45, avec les vrais noyaux 7.2.15 et 7.3.3 à 7.3.10 : quatre mises à jour de suite par DNF seul, dont deux avant le redémarrage (cas `kept_kernel_dnf_580xx`), puis par Pixodrome (cas `kept_kernel_updates_580xx`). Noyau en cours simulé, aucun démarrage ; les scripts de l'assistant sont lancés sans lui, et la transaction aussitôt, pas au démarrage.
+
 ## Comment le pilote signé est-il installé et mis à jour ?
 
 Universal Blue publie dans une image OCI le module, le pilote complet et le noyau Fedora correspondant. Constaté sur les images `main-45` du 24/12/2026, puis relu dans leurs étiquettes le 28/12/2026 :

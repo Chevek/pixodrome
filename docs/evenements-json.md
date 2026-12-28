@@ -179,7 +179,7 @@ Les codes de `reason`, dans `failed`, pour une étape comme pour la mise à jour
 | `command-failed` (`exit_code`) | une commande s'est terminée avec ce code. `null` si un signal l'a tuée |
 | `command-not-run` | commandes impossibles à lancer, ou code MOK impossible à tirer. `messages` est alors vide |
 | `still-to-do` | étape : commandes réussies, mais la vérification répond « à faire » ou « mise à jour disponible », ou le reste est toujours là. **Mise à jour préalable** : ce dont le module NVIDIA a besoin n'a pas pu être établi |
-| `unexpected-removal` (`packages`) | DNF aurait retiré ces paquets, que la modification ne déclare pas. Transaction bloquée, mais les précédentes de la même modification ont pu être faites |
+| `unexpected-removal` (`packages`) | DNF aurait retiré ces paquets, que la modification ne déclare pas, ou qui sont ceux du noyau en cours ou par défaut. Transaction bloquée, mais les précédentes de la même modification ont pu être faites |
 | `transactions-not-controlled` | le contrôle des transactions ne fonctionne plus, commandes non lancées |
 | `uncontrolled-transaction` | DNF a modifié des paquets pendant les commandes, sans passer par le contrôle. Un `dnf` lancé en même temps par l'utilisateur donne le même résultat ; celui d'un service (logithèque, `akmods`) est ignoré, sauf s'il retire un paquet ou le remplace par un autre d'un nom différent |
 | `not-armed` | mise à jour préalable seulement : le prochain démarrage n'installerait pas cette mise à jour. Aussi quand un autre outil, comme Discover, a programmé la sienne entre-temps, même avant la question : celle-ci reste en place |

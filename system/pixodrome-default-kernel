@@ -30,6 +30,10 @@
 #
 # After an update, a new kernel waits for its module: akmods builds it in the background or
 # at the next start, then this program runs again, because a package of the module arrives.
+#
+# DNF never removes the kernel in use, but removes the oldest of the others first. One that a
+# choice or a driver has just made the default one may be the oldest: until the next start, which
+# makes it the one in use, DNF removes no old kernel. Nothing is locked.
 set -eu
 
 choice="${1:-}" command="${2:-refresh}" version="${3:-}"
@@ -38,6 +42,8 @@ driver_module="$here/pixodrome-driver-module" signatures="$here/pixodrome-signat
 hooks="$root/etc/kernel/install.d" actions="$root/etc/dnf/libdnf5-plugins/actions.d"
 # The kernel that waits for its module, and the one that is the default one meanwhile.
 waiting="$root/var/lib/pixodrome/waiting-kernel"
+# There until the restart that starts the kernel that was chosen.
+chosen="$root/run/pixodrome-next-kernel"
 
 # What follows the updates without Pixodrome: the plugin of kernel-install when a kernel comes
 # or leaves, whatever installs it, and DNF, that akmods uses, when a module comes.
@@ -45,7 +51,9 @@ helpers=(98-pixodrome-driver-default.install pixodrome-default-kernel pixodrome-
 driver_rule="$actions/pixodrome-driver-default.actions"
 rule() {
     printf '%s\n' "# After installing the NVIDIA driver built for a kernel, this kernel may become the default boot entry" \
-        "post_transaction:kmod-nvidia*:in::/etc/kernel/install.d/pixodrome-default-kernel driver add"
+        "post_transaction:kmod-nvidia*:in::/etc/kernel/install.d/pixodrome-default-kernel driver add" \
+        "# Until the computer has restarted on the kernel chosen for this driver, no old kernel leaves: it could be that one" \
+        'pre_base_setup::::/usr/bin/sh -c [\ !\ -e\ /run/pixodrome-next-kernel\ ]\ ||\ echo\ conf.installonly_limit=0'
 }
 install_rule() {
     mkdir -p "$hooks" "$actions"
@@ -79,6 +87,8 @@ set_default() {
     grubby "$request" > /dev/null || unchanged "grubby failed"
     # Without a partition for /boot, grubby answers /boot/boot/vmlinuz-...
     [[ $(grubby --default-kernel) == */"vmlinuz-$1" ]] || unchanged "grubby did not change it"
+    # "set" too. After an update, the kernel in use is the one that must stay, or a newer one comes.
+    [[ $command != refresh || $1 == "$(uname -r)" ]] || install -D -m 644 /dev/stdin "$chosen" <<< "$1"
 }
 default_kernel() {
     local kernel

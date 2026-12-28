@@ -330,7 +330,7 @@ END
         prepare "release='${BASH_REMATCH[2]}' make kernel-core '${BASH_REMATCH[1]}' 'Provides: installonlypkg(kernel)'
             dnf install -y --refresh kernel-core; make new-kernel 1 'Obsoletes: kernel-core'"
         apply 7 $'y\ny'
-        shown "The updates failed: DNF was blocked, as it would have removed the kernel in use: kernel-core."
+        shown "The updates failed: DNF was blocked, as it would have removed the kernel in use, or the one that starts by default: kernel-core."
         expect "the kernel in use blocks the updates" "nothing_waits; rpm -q kernel-core"
         prepare "rm /srv/repo/*/new-kernel-*.rpm; createrepo_c --quiet /srv/repo"
     fi
