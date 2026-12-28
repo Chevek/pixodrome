@@ -28,7 +28,7 @@ pub enum Scheduled {
 
 /// What must be installed even before a preliminary update. If nothing can tell, the helper
 /// still looks at whose update it is once armed.
-pub fn before_an_update(machine: &dyn Machine) -> Option<Scheduled> {
+pub fn blocks_an_update(machine: &dyn Machine) -> Option<Scheduled> {
     scheduled(machine).filter(|scheduled| *scheduled != Scheduled::Updates)
 }
 

@@ -7,7 +7,7 @@ use pixodrome_engine::Machine;
 use serde::{Deserialize, Serialize};
 
 use super::IS_ARMED;
-use super::scheduled::before_an_update;
+use super::scheduled::blocks_an_update;
 use crate::HISTORY;
 use crate::control::LIMIT;
 use crate::log_file::utc;
@@ -99,7 +99,7 @@ pub fn waits_for_restart(machine: &dyn Machine) -> bool {
     };
     let is_armed = machine.run(IS_ARMED, LIMIT);
     is_armed.is_ok_and(|output| output.code == Some(0))
-        && before_an_update(machine).is_none()
+        && blocks_an_update(machine).is_none()
         && history(machine).is_some_and(|history| {
             let last = history.iter().map(|ran| ran.id).max();
             last.unwrap_or_default() == armed.last_transaction

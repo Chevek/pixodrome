@@ -577,8 +577,8 @@ fn an_update_of_gnome_software_comes_before_an_application_without_ours() {
         let (exit, output, _) = apply(&computer, &["--yes"], "");
         assert!(
             output.contains(
-                "Warning: an update is already scheduled for the next restart, by GNOME Software \
-                 or another tool that uses DNF."
+                "Warning: an update is already scheduled for the next restart, by GNOME Software, \
+                 another tool that uses DNF, or Pixodrome before other changes."
             ),
             "{output}"
         );

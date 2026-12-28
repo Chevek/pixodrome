@@ -458,7 +458,7 @@ fn refused_kernels(kernels: &[String], fedora: FedoraDefault, ways: &[WayOut]) -
          accepts signs it. If this kernel is the default one, the computer does not start by \
          itself. The screen shows \"bad shim signature\", then \"you need to load the kernel \
          first\". Press a key, or wait: the startup menu comes. Its lines look the same, except for the \
-         version: with the arrow keys, choose one without \"cachyos\", then press Enter. "
+         version: with the arrow keys, choose one without \"cachy\", then press Enter. "
     );
     text.push_str(match fedora {
         FedoraDefault::ToRun => {

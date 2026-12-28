@@ -573,7 +573,7 @@ fn about_the_kernel(machine: FakeMachine, options: &[&str]) -> String {
 const SCREEN: &str = "Warning: Secure Boot is on, and refuses to start kernel-cachyos-lto, which is installed: no key \
 that it accepts signs it. If this kernel is the default one, the computer does not start by itself. The screen shows \
 \"bad shim signature\", then \"you need to load the kernel first\". Press a key, or wait: the startup menu comes. Its \
-lines look the same, except for the version: with the arrow keys, choose one without \"cachyos\", then press Enter. ";
+lines look the same, except for the version: with the arrow keys, choose one without \"cachy\", then press Enter. ";
 const OFF: &str = "
    - turn Secure Boot off again, to find the computer as it was before: answer c when pixodrome-cli apply \
 asks about Secure Boot, which it does once no restart is expected. It shows the steps. Pixodrome then proposes the CachyOS kernel as the default one again;";

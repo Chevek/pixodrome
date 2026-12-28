@@ -40,7 +40,7 @@ Contenu des profils :
 | Matériel précis : `tsc=directsync`, `mt7921e.disable_aspm=Y`, `bluetooth.disable_ertm=1` | Pas dans la première version, seulement après un cas constaté | Non |
 | Écartés | « GPU reset », délai d'arrêt de 15 s, IPv6 temporaire, mémoire verrouillable | Tout le reste du paquet : sécurité, ou sans rapport avec le noyau. L'énergie NVIDIA est à traiter avec le pilote |
 
-`ananicy-cpp` et `scx_loader` recevraient une condition `*cachyos*`. Pour KSM, remplacer le paquet par une ligne du profil et des `MemoryKSM` : à étudier.
+`ananicy-cpp` et `scx_loader` recevraient une condition `*cachy*`. Pour KSM, remplacer le paquet par une ligne du profil et des `MemoryKSM` : à étudier.
 
 ## Comment le construire
 
@@ -61,7 +61,7 @@ Ordre au démarrage : initramfs (udev, modules, sysctl), générateurs (dont zra
 
 Noms : `7.3.11-300.fc45.x86_64`, `7.3.9-ogc2.1.fc45.x86_64`, `…cachyos1….fc45.x86_64`.
 
-- `ConditionKernelVersion=*-ogc*` et `=*cachyos*` donnent le résultat attendu sur 44 et 45. Le motif porte sur **toute** la version : `ogc` seul ne correspond jamais.
+- `ConditionKernelVersion=*-ogc*` et `=*cachyos*` donnent le résultat attendu sur 44 et 45. Pour CachyOS, écrire `*cachy*`, pas encore essayé : la version du noyau LTS contient `cachylts1`. Le motif porte sur **toute** la version : `ogc` seul ne correspond jamais.
 - Deux motifs dans une même ligne s'additionnent (ET). Pour OU, deux lignes avec `|`. `ConditionVersion=`, plus récent (systemd 258), n'apporte rien ici.
 
 ### Mécanismes comparés

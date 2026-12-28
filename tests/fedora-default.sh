@@ -180,7 +180,7 @@ expect "a menu with a fixed entry is a failure" "$(fails refresh)" failed
 expect "nothing has changed" "$(cat "$default")" /boot/vmlinuz-7.4.1-1.cachyos1.lto.fc45.x86_64
 # After an update, CachyOS still follows: GRUB may read this choice again later.
 expect "CachyOS: a menu with a fixed entry is a failure too" "$(state_of refresh)" failed
-expect "and says why" "$("$here/system/pixodrome-default-kernel" cachyos refresh 2>&1 | grep -c 'does not have GRUB_DEFAULT=saved')" 1
+expect "and says why" "$("$here/system/pixodrome-default-kernel" cachyos refresh 2>&1 | grep -c 'always starts the same entry')" 1
 expect "nothing has changed either" "$(cat "$default")" /boot/vmlinuz-7.4.1-1.cachyos1.lto.fc45.x86_64
 for command in add remove; do
     expect "but it never blocks an update: $command" "$(fails $command; state_of $command)" "succeeded

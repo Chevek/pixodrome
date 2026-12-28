@@ -88,7 +88,7 @@ Constaté sur `akmods-nvidia-open:ogc-45` (`sha256:deabd786…`, 24/12/2026, enc
 
 **NVIDIA.** Modules 620.85.02 et 580.196.11, signés par la clé interne du noyau, chacun pour son noyau exact. Un seul pilote sert tous les noyaux installés : il faudrait donc le verrouiller sur la version de CachyOS, même au quotidien.
 
-**Piège si un utilisateur l'installe lui-même** : `system/96-pixodrome-sign.install` signe les noyaux dont la version contient `cachyos`, et EAC refuserait celui-ci. Il laisse donc de côté `*cachyos-eac*` : sa version est `7.3.9-1-cachyos-eac` (liste des fichiers du dépôt de CachyOS, lue le 28/12/2026).
+**Piège si un utilisateur l'installe lui-même** : `system/96-pixodrome-sign.install` signe les noyaux dont la version contient `cachy`, et EAC refuserait celui-ci. Il laisse donc de côté `*cachyos-eac*` : sa version est `7.3.9-1-cachyos-eac` (liste des fichiers du dépôt de CachyOS, lue le 28/12/2026).
 
 ## Qui le fait déjà sur Fedora ?
 

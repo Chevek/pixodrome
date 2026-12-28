@@ -222,8 +222,8 @@ fn accept(
         .ok_or(vec![RefusalReason::InvalidCatalogue])?;
     let steps = read_list(ids, &catalogue, &user, machine, executor)?;
     // A transaction would cancel it, even one of Pixodrome: the interface proposes to restart
-    // for it first, so an application that comes here all the same is a mistake. The list can then only be the repair of the NVIDIA
-    // driver, if its module is missing: the user was told.
+    // for it first, so an application that comes here all the same is a mistake. The list can
+    // then only be the repair of the NVIDIA driver, if its module is missing: the user was told.
     let repairs = || {
         let module = machine.run(DRIVER_MODULE_CHECK, LIMIT);
         module.is_ok_and(|output| output.code == Some(1))

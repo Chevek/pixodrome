@@ -156,7 +156,7 @@ Lu dans les sources de DNF 5.4.10.0 le 28/12/2026, pas provoqué. Avec GNOME Log
 | `the default kernel stays as it is: no CachyOS kernel is installed` | Les noyaux ont été retirés |
 | `… stays as it is: grubby failed`, ou `grubby did not change it` | `grubby` : essayer `sudo grubby --info=ALL` |
 | `… stays as it is: the kernel X has no usual startup entry` | Il ne reste que l'entrée EAC pour ce noyau : réinstaller son paquet `-core` |
-| `… stays as it is: /etc/default/grub does not have GRUB_DEFAULT=saved` | À la demande, pour les deux choix. Après une mise à jour, choix de Fedora seulement |
+| `… stays as it is: the startup menu always starts the same entry…` | À la demande, pour les deux choix. Après une mise à jour, choix de Fedora seulement |
 | `akmods will not build the NVIDIA driver at startup for the kernel X` | `akmods@X.service` n'a pas pu être activé |
 
 ## Secure Boot refuse un noyau : que faire ?
@@ -165,7 +165,7 @@ L'utilisateur a installé CachyOS sans Secure Boot, puis l'a activé dans le fir
 
 1. L'écran affiche « bad shim signature », « you need to load the kernel first », puis « Press any key to continue... ». Viennent ensuite « Failed to boot both default and fallback entries. » et la même invitation.
 2. Sans rien toucher, le menu de démarrage apparaît après une vingtaine de secondes. Une touche l'affiche plus vite.
-3. Toutes les lignes commencent par « Fedora Linux ». Seule la version, entre parenthèses, distingue les noyaux : celle de CachyOS contient `cachyos`. Choisir une ligne sans ce mot : Fedora démarre, Secure Boot actif. Après `kernel-fedora-default`, il démarre seul, même si CachyOS est réinstallé ensuite.
+3. Toutes les lignes commencent par « Fedora Linux ». Seule la version, entre parenthèses, distingue les noyaux : celle de CachyOS contient `cachy`. Choisir une ligne sans ce mot : Fedora démarre, Secure Boot actif. Après `kernel-fedora-default`, il démarre seul, même si CachyOS est réinstallé ensuite.
 
 Le plan voit qu'un noyau CachyOS est installé et que la clé personnelle ne le signe pas. Il retient alors d'office `kernel-fedora-default`, que l'utilisateur peut refuser, et montre les autres issues sans les retenir (ADR 0008) :
 
