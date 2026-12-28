@@ -299,7 +299,8 @@ pub(crate) fn refused_kernels(catalogue: &Catalogue, analysis: &Analysis) -> Vec
 }
 
 /// Whether what signs this kernel with the personal key is done, that key included. It signs
-/// every CachyOS kernel of the machine, even one that it does not name in `requires_any`.
+/// every CachyOS kernel of the machine but the one for Easy Anti-Cheat, even one that it does
+/// not name in `requires_any`.
 pub(crate) fn will_be_signed(
     kernel: &String,
     catalogue: &Catalogue,
@@ -316,11 +317,11 @@ pub(crate) fn will_be_signed(
     // would still refuse the driver.
     let mut cards = [Detection::GpuNvidiaCurrent, Detection::GpuNvidia580xx].into_iter();
     let lacks_nvidia = cards.all(|card| analysis.detection(card) == Answer::No);
-    let is_signed_too = is_leftover || lacks_nvidia;
+    let counts_unnamed = is_leftover || lacks_nvidia;
     let mut others = catalogue.modifications.iter();
     others.any(|m| {
         m.requires.contains(&key.id)
-            && (m.requires_any.contains(kernel) || is_signed_too && signs_kernels(m, catalogue))
+            && (m.requires_any.contains(kernel) || counts_unnamed && signs_kernels(m, catalogue))
             && is_done(m)
     })
 }
