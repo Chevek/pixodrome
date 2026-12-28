@@ -69,13 +69,28 @@ rm "$eac"
 
 # Protected Games: only a kernel with the signed module gives a display.
 state="$PIXODROME_ROOT/var/lib/pixodrome/nvidia-signed"
-mkdir -p "${state%/*}"; touch "$state"
+mkdir -p "${state%/*}"; touch "$state"; driver nvidia-driver 620.85.02
 module 7.3.9-300.fc45.x86_64 620.85.02 "ublue kernel"
 "$hook" refresh
 expect "NVIDIA: takes the kernel of the signed driver" "$(cat "$default")" /boot/vmlinuz-7.3.9-300.fc45.x86_64
 no_module 7.3.9-300.fc45.x86_64
 expect "NVIDIA: without that kernel, it says what to do" "$("$hook" refresh 2>&1 | grep -c 'run Pixodrome again')" 1
-rm "$state"
+
+# A CachyOS kernel comes, which Fedora makes the default one: whatever the choice was before,
+# and without any choice, the display stays.
+module 7.3.9-300.fc45.x86_64 620.85.02 "ublue kernel"
+for choice in cachyos signed; do
+    echo /boot/vmlinuz-7.4.1-1.cachyos1.lto.fc45.x86_64 > "$default"
+    "$here/system/pixodrome-default-kernel" $choice add 2> /dev/null
+    expect "signed driver, choice $choice: only its kernel can be the default one" "$(cat "$default")" /boot/vmlinuz-7.3.9-300.fc45.x86_64
+done
+no_module 7.3.9-300.fc45.x86_64; echo /boot/vmlinuz-7.4.1-1.cachyos1.lto.fc45.x86_64 > "$default"
+"$here/system/pixodrome-default-kernel" cachyos add 2> /dev/null; "$here/system/pixodrome-default-kernel" signed add 2> /dev/null
+expect "signed driver: without any kernel for it, nothing changes" "$(cat "$default")" /boot/vmlinuz-7.4.1-1.cachyos1.lto.fc45.x86_64
+rm "$state"; module 7.3.9-300.fc45.x86_64 620.85.02
+"$here/system/pixodrome-default-kernel" signed add 2> /dev/null
+expect "without the signed driver, its rule does nothing" "$(cat "$default")" /boot/vmlinuz-7.4.1-1.cachyos1.lto.fc45.x86_64
+no_module 7.3.9-300.fc45.x86_64
 
 # Performance: the same with the module that akmods builds, for the version of the driver.
 fedora=(7.3.9-300.fc45.x86_64 7.3.10-300.fc45.x86_64) cachyos=(7.4.0-1.cachyos1.lto.fc45.x86_64 7.4.1-1.cachyos1.lto.fc45.x86_64)

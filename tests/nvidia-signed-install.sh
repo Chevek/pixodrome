@@ -141,9 +141,11 @@ expect "the kernel is the default one" 'grep -q "$kernel" "$root/grubby"'
 # The startup menu then names the kernels without this driver, as long as it is there.
 hooks="$root/etc/kernel/install.d" actions="$root/etc/dnf/libdnf5-plugins/actions.d/pixodrome-nvidia-titles.actions"
 expect "the titles of the startup menu follow the kernels" \
-    '[[ -x $hooks/96-pixodrome-nvidia-titles.install && -x $hooks/pixodrome-driver-module ]]'
+    '[[ -x $hooks/96-pixodrome-nvidia-titles.install && -x $hooks/pixodrome-driver-module && -x $hooks/pixodrome-default-kernel ]]'
 expect "and the packages of the module" \
     '[[ $(grep -c "^post_transaction:kmod-nvidia:\(in\|out\)::/etc/kernel/install.d/96-pixodrome-nvidia-titles.install refresh$" "$actions") == 2 ]]'
+expect "and a new kernel does not become the default one without it" \
+    'grep -qx "post_transaction:kernel\*:in::/etc/kernel/install.d/pixodrome-default-kernel signed add" "$actions"'
 entry="$root/boot/loader/entries/0123-7.3.11-300.fc45.x86_64.conf"
 mkdir -p "${entry%/*}"
 printf 'title Fedora Linux\nversion 7.3.11-300.fc45.x86_64\n' > "$entry"
@@ -264,7 +266,11 @@ cp "$locks" "$root/locks-before"; cp "$state" "$root/state-before"
 signed=$kernel expected=1 run 9 leave dnf "do" -y --action=install nvidia-driver-630-1.fc45.x86_64
 expect "leaving fails: the titles stay" '[[ $(title) == "[no NVIDIA driver] Fedora Linux" && -e $actions ]]'
 expect "leaving fails: the locks and the state are as before" 'cmp "$locks" "$root/locks-before" && cmp "$state" "$root/state-before"'
+printf '#!/usr/bin/bash\n[[ -e "%s" ]] || echo "$1" > "%s"\n' "$state" "$root/eac" > "$hooks/97-pixodrome-eac.install"
+chmod +x "$hooks/97-pixodrome-eac.install"
 signed=$kernel run 0 leave dnf "do" -y --action=install nvidia-driver-630-1.fc45.x86_64
+expect "leaving: the entry for Easy Anti-Cheat follows, once the state is gone" '[[ $(cat "$root/eac") == refresh ]]'
+rm "$hooks/97-pixodrome-eac.install"
 expect "leaving: only the locks of the user stay" '[[ $(locked) == "$(sorted bash nvidia-gpu-firmware)" && ! -e $state ]]'
 expect "leaving: the titles are the usual ones, and nothing changes them any more" \
     '[[ $(title) == "Fedora Linux" && ! -e $actions && ! -e $hooks/96-pixodrome-nvidia-titles.install ]]'

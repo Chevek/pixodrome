@@ -6,7 +6,13 @@ here="$(cd "$(dirname "$0")/.." && pwd)"
 hook="$here/system/97-pixodrome-eac.install"
 export PIXODROME_ROOT; PIXODROME_ROOT="$(mktemp -d)"
 trap 'rm -rf "$PIXODROME_ROOT"' EXIT
-entries="$PIXODROME_ROOT/boot/loader/entries"; mkdir -p "$entries" "$PIXODROME_ROOT/bin"
+entries="$PIXODROME_ROOT/boot/loader/entries"; mkdir -p "$entries"
+# shellcheck source=tests/fake-nvidia
+. "$here/tests/fake-nvidia"
+mv "$PIXODROME_ROOT/bin/rpm" "$PIXODROME_ROOT/bin/fake-rpm"
+# The real one compares versions.
+fake rpm '[[ $1 != --eval ]] || exec /usr/bin/rpm "$@"; exec "$PIXODROME_ROOT/bin/fake-rpm" "$@"'
+export PATH="$PIXODROME_ROOT/bin:$PATH"
 eac="$entries/Fedora-pixodrome-eac.conf"
 witness="$PIXODROME_ROOT/var/lib/pixodrome/eac-boot-entry"
 # Even if the user hides the files that they create.
@@ -172,17 +178,25 @@ expect "falls back when that kernel is removed" "$(target)" /vmlinuz-7.3.9-300.f
 expect "leaves normal entries alone" "$(grep -L lockdown "$entries/$id"-* | wc -l)" 5
 
 # NVIDIA: only a kernel with the signed module is usable.
-printf '#!/bin/bash\ncat "${@: -1}"\n' > "$PIXODROME_ROOT/bin/modinfo"; chmod +x "$PIXODROME_ROOT/bin/modinfo"
-export PATH="$PIXODROME_ROOT/bin:$PATH"
-module() { mkdir -p "$PIXODROME_ROOT/lib/modules/$1/extra"; echo "$2" > "$PIXODROME_ROOT/lib/modules/$1/extra/nvidia.ko.xz"; }
+card 0x10de; driver nvidia-driver 620.85.02
 mkdir -p "$PIXODROME_ROOT/var/lib/pixodrome"; touch "$PIXODROME_ROOT/var/lib/pixodrome/nvidia-signed"
-module 7.3.9-300.fc45.x86_64 "ublue kernel"; module 7.3.10-300.fc45.x86_64 "akmods local signing CA"
+module 7.3.9-300.fc45.x86_64 620.85.02 "ublue kernel"; module 7.3.10-300.fc45.x86_64 620.85.02 "akmods local signing CA"
 "$hook" refresh
 expect "NVIDIA: skips a locally signed module" "$(target)" /vmlinuz-7.3.9-300.fc45.x86_64
 rm -r "$PIXODROME_ROOT/lib/modules"; "$hook" refresh 2>/dev/null
 expect "NVIDIA: removes the entry without a signed module" "$(target)" ""
-module 7.3.9-300.fc45.x86_64 "ublue kernel"; "$hook" refresh
+module 7.3.9-300.fc45.x86_64 620.85.02 "ublue kernel"; "$hook" refresh
 expect "NVIDIA: the entry comes back with a signed module" "$(target)" /vmlinuz-7.3.9-300.fc45.x86_64
+# Another driver replaced it by hand, or by Pixodrome: its module has no recognised key, and
+# the old state file proves nothing.
+driver nvidia-driver 620.85.02; with_package akmod-nvidia 620.85.02
+"$hook" refresh 2> /dev/null
+expect "NVIDIA: no entry with a driver built here" "$(target)" ""
+rm "$PIXODROME_ROOT/var/lib/pixodrome/nvidia-signed"; "$hook" add 7.3.10-300.fc45.x86_64 2> /dev/null
+expect "NVIDIA: even without the state file" "$(target)" ""
+card 0x1002; "$hook" refresh
+expect "that driver without its card does not matter" "$(target)" /vmlinuz-7.3.10-300.fc45.x86_64
+card 0x10de; touch "$PIXODROME_ROOT/var/lib/pixodrome/nvidia-signed"; driver nvidia-driver 620.85.02; "$hook" refresh
 # Another cause: the reason would be false.
 sed -i 's/^options.*/& iommu=off/' "$usual"; "$hook" remove x 2> /dev/null
 expect "NVIDIA: an option prevents it too" "$(cat "$reason")" iommu=off

@@ -8,7 +8,7 @@ trap 'rm -rf "$PIXODROME_ROOT"' EXIT
 mkdir -p "$PIXODROME_ROOT"/{bin,var/lib/pixodrome}
 state="$PIXODROME_ROOT/var/lib/pixodrome/nvidia-signed"
 # Only the fake tools and these few real ones can be found.
-for tool in bash sort; do ln -s "/usr/bin/$tool" "$PIXODROME_ROOT/bin/$tool"; done
+for tool in bash cat cmp sort; do ln -s "/usr/bin/$tool" "$PIXODROME_ROOT/bin/$tool"; done
 fake() { printf '#!/usr/bin/bash\n%s\n' "$2" > "$PIXODROME_ROOT/bin/$1"; chmod +x "$PIXODROME_ROOT/bin/$1"; }
 
 # Runs the script, which must return this code.
@@ -38,6 +38,26 @@ image sha256:new "$kernel" "$driver"
 signer 'ublue kernel'
 expect "not installed" 1 check open
 installed sha256:new
+# What an older version of Pixodrome did not install yet, or installed in another way.
+hooks="$PIXODROME_ROOT/etc/kernel/install.d" actions="$PIXODROME_ROOT/etc/dnf/libdnf5-plugins/actions.d"
+expect "without the service of nouveau, the titles and the default kernel" 10 check open
+follow() {
+    ln -sf /usr/bin/install "$PIXODROME_ROOT/bin/"; fake systemctl 'exit 0'
+    PATH="$PIXODROME_ROOT/bin" "$here/system/pixodrome-nouveau" install; rm "$PIXODROME_ROOT/bin/install"
+    mkdir -p "$hooks" "$actions"
+    cp "$here"/system/{96-pixodrome-nvidia-titles.install,pixodrome-d{river-module,efault-kernel}} "$hooks/"
+    printf '%s\n' "# The startup menu names the kernels without the NVIDIA driver signed by Universal Blue" \
+        "post_transaction:kmod-nvidia:in::/etc/kernel/install.d/96-pixodrome-nvidia-titles.install refresh" \
+        "post_transaction:kmod-nvidia:out::/etc/kernel/install.d/96-pixodrome-nvidia-titles.install refresh" \
+        "# and none of them becomes the default one" \
+        "post_transaction:kernel*:in::/etc/kernel/install.d/pixodrome-default-kernel signed add" \
+        > "$actions/pixodrome-nvidia-titles.actions"
+}
+follow; echo "# older" >> "$hooks/pixodrome-driver-module"
+expect "with an older helper" 10 check open
+follow; rm "$PIXODROME_ROOT/etc/pixodrome/pixodrome-nouveau"
+expect "without the service of nouveau" 10 check open
+follow
 expect "up to date" 0 check open
 # After a change of graphics card, the other series does not suit it.
 expect "other series installed" 1 check lts

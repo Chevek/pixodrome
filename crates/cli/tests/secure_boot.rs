@@ -608,7 +608,7 @@ Fedora is in use: sudo dnf remove 'kernel-cachyos*-core' 'kernel-cachyos*-devel'
 fn proposes_protected_games_before_the_setup_mode_with_performance() {
     let applied = [
         "rpm -q kernel-cachyos",
-        "rpm -q akmod-nvidia nvidia-driver && /usr/libexec/pixodrome/pixodrome-driver-kernel check",
+        "rpm -q akmod-nvidia nvidia-driver && /usr/libexec/pixodrome/pixodrome-driver-kernel check && /usr/libexec/pixodrome/pixodrome-nouveau check",
     ];
     let nvidia = || refusing(("0x10de", "0x2b85"), &applied);
     let text = about_the_kernel(nvidia(), &[]);
