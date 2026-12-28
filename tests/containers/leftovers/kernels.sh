@@ -379,6 +379,7 @@ case_kept_kernel_580xx() {
 
     restart_with "$kept.x86_64"
     expect_plan "state $driver" "done"
+    expect_plan warnings "unsigned-kernels kernel-kept"
     inside "dnf reinstall -y kernel-core-$last" || fail "$last cannot be installed again"
     expect_default "after an update of the newest kernel" "$kept"
     # akmods alone, as after an update by DNF: only its own log tells it.
@@ -468,7 +469,8 @@ expect_kept() {
     expect_default "it is kept" "$1"
     expect "it is noted" "[[ \$(cat /var/lib/pixodrome/waiting-kernel) == '$last.x86_64 $1.x86_64' ]]
         grep '^$last.x86_64 580' /var/lib/pixodrome/driver-not-built"
-    expect_plan warnings "unsigned-kernels kernel-kept"
+    # Before the restart, which nothing notes here.
+    expect_plan warnings "driver-module-missing kernel-kept"
     # shellcheck disable=SC2016
     expect "only this kernel comes from the archive, signed by Fedora" 'dnf repoquery --installed --qf "%{from_repo} %{name} %{version}-%{release}\n" |
             grep "^updates-archive " | tee /tmp/archived
