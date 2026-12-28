@@ -293,7 +293,8 @@ fn a_module_that_does_not_build_holds_back_its_kernel() {
     has(json!({
         "event": "held-back",
         "causes": [
-            { "held": "kernel", "version": kernel, "reason": "not-built", "kernel": kernel },
+            { "held": "kernel", "version": kernel, "reason": "not-built", "kernel": kernel,
+              "log": "/var/log/pixodrome/nvidia-7.1-1.fc45.x86_64.log" },
         ],
         "packages": ["kernel-core 7.1-1.fc45.x86_64"],
     }));

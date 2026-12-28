@@ -36,14 +36,28 @@ pub const AGREEMENT: &str = "accept";
 /// The `id` of the events that a step of an application has too.
 pub const STEP: &str = "system-update";
 
+macro_rules! prepare {
+    ($refresh:literal) => {
+        concat!(
+            r#"
+if [[ "$(readlink /system-update)" == /usr/lib/sysimage/libdnf5/offline ]]; then rm /system-update; fi
+dnf upgrade --offline"#,
+            $refresh,
+            r#" -y --setopt='*.skip_if_unavailable=1' \
+    --setopt=fedora.skip_if_unavailable=0 --setopt=updates.skip_if_unavailable=0
+"#
+        )
+    };
+}
+
 /// Downloads the updates and tests their transaction, under the control. An update armed
 /// earlier by DNF is first disarmed: this one takes its place. Only the repositories of
 /// Fedora must answer, whatever their files say: see [`crate::system_updates`].
-pub const PREPARE: &str = r#"
-if [[ "$(readlink /system-update)" == /usr/lib/sysimage/libdnf5/offline ]]; then rm /system-update; fi
-dnf upgrade --offline --refresh -y --setopt='*.skip_if_unavailable=1' \
-    --setopt=fedora.skip_if_unavailable=0 --setopt=updates.skip_if_unavailable=0
-"#;
+pub const PREPARE: &str = prepare!(" --refresh");
+
+/// The same, with the lists that [`module`] has just read: with newer ones, a kernel could
+/// come without its NVIDIA module.
+pub const PREPARE_AS_READ: &str = prepare!("");
 
 /// Where DNF keeps the transaction that [`PREPARE`] leaves for the next start.
 pub const PREPARED: &str = "/usr/lib/sysimage/libdnf5/offline/transaction.json";
