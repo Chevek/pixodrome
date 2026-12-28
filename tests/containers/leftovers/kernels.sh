@@ -61,6 +61,13 @@ case_boot_states() {
     expect "DNF installs the kernel again" "dnf reinstall -y '${kernel}-core'"
     expect_plan "state $signing" "done"
 
+    # Its version has "cachylts1", not "cachyos1".
+    expect "the hook signs a new LTS kernel" "dnf copr enable -y bieszczaders/kernel-cachyos
+        dnf install -y --setopt=install_weak_deps=False kernel-cachyos-lts-core
+        sbverify --cert $public/personal-key.pem /boot/vmlinuz-*cachylts*"
+    expect_plan "state $signing" "done"
+    inside "dnf remove -y kernel-cachyos-lts-core" || fail "the LTS kernel cannot be removed"
+
     # What the first version of Pixodrome left: neither the certificate nor the witness.
     inside "rm -r $public" || fail "the public files cannot be removed"
     expect_plan "state $entry" to-do
