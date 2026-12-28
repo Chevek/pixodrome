@@ -92,7 +92,6 @@ En machine virtuelle ou en conteneur :
 - Installation de `kde-connect` : déjà présent dans les machines KDE.
 - Mise à jour du RPM pendant une application, ou depuis un dépôt. Le paquet n'est pas signé.
 - `pixodrome-nouveau.service` avec le pilote signé et avec la série 580.
-- `GRUB_DEFAULT` autre que `saved` avec le choix CachyOS : d'après le code, un autre noyau démarre sans avertissement (`noyaux.md`).
 - Où vont les messages des crochets de noyau : lu seulement dans la source de DNF.
 - Les titres `[no NVIDIA driver]` à l'écran de GRUB.
 - Les codes de `skopeo inspect` sur Fedora 44 (1.22.4).

@@ -5,7 +5,8 @@
 # nothing to sign, and say nothing.
 set -eu
 
-[[ ${1:-} == add && ${2:-} == *cachyos* ]] || exit 0
+# Also the one of CachyOS for Easy Anti-Cheat, 7.3.9-1-cachyos-eac, which a user may add.
+[[ ${1:-} == add && ${2:-} == *cachyos* && $2 != *cachyos-eac* ]] || exit 0
 root="${PIXODROME_ROOT:-}"
 kernel="$root/boot/vmlinuz-$2"
 keys="$root/var/lib/sbctl/keys/db"
