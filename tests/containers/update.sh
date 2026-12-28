@@ -213,6 +213,9 @@ try() {
     podman cp "$programs/pixodrome-cli" "$container:/usr/bin/"
     podman cp "$programs/pixodrome-helper" "$container:/usr/libexec/pixodrome/"
     podman cp "$programs/pixodrome-transaction-check" "$container:/usr/libexec/pixodrome/"
+    for script in update-needs check-updates dnf-plan; do
+        podman cp "$here/system/pixodrome-$script" "$container:/usr/libexec/pixodrome/"
+    done
     podman cp "$here/packaging/pixodrome.actions" "$container:/etc/dnf/libdnf5-plugins/actions.d/"
     podman cp "$here/packaging/io.github.chevek.pixodrome.policy" "$container:/usr/share/polkit-1/actions/"
     podman cp "$work/catalogue.toml" "$container:/usr/share/pixodrome/modifications.toml"
@@ -298,7 +301,8 @@ END
             > /root/output 2>&1 < /root/answers &
         exec 3> /root/answers
         echo y >&3; prepared /root/output
-        make new-name 1 "Obsoletes: old-name"
+        # As talkative in the journal as dracut for a kernel, after the failure of the other one.
+        make new-name 1 "Obsoletes: old-name" %pre "echo a success" %posttrans "for i in {1..40}; do logger line \$i; done"
         dnf upgrade --offline --refresh -y
         echo y >&3; prepared /root/output "Remove these packages, and restart now"
         grep -F "what was prepared has changed before your answer" /root/output
@@ -394,7 +398,10 @@ END
         [[ ! -L /system-update && \$(state) == 'status = \"transaction-incomplete\"' ]]"
     apply 10 "" --yes
     shown " failed during the restart."
-    shown "Transaction failed"
+    shown "| >>> Error in %pre scriptlet: app-"
+    not_shown "a success"
+    shown "| Transaction failed"
+    not_shown "| dnf5-offline-transaction.service"
 
     # Accepted, and the choices kept.
     apply 7 $'y\ny\ny'

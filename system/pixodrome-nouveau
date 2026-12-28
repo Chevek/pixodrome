@@ -4,6 +4,8 @@
 # packages of the driver only keep nouveau from loading by itself: asked by name, it loads.
 #
 #   pixodrome-nouveau install    as root: from the next start, before the login screen
+#   pixodrome-nouveau check      without root: whether the service is there, and is that of this
+#                                version of Pixodrome. A user may have turned it off
 #   pixodrome-nouveau start      what the service runs. Without any driver to replace, the
 #                                service goes away by itself
 #
@@ -17,13 +19,10 @@ unit="$root/etc/systemd/system/$service"
 copies="$root/etc/pixodrome"
 scripts=(pixodrome-nouveau pixodrome-driver-module)
 
-install_service() {
-    local script
-    install -d -m 755 "$copies" "${unit%/*}"
-    for script in "${scripts[@]}"; do install -m 755 "$here/$script" "$copies/"; done
-    # %v is the kernel in use. Its module may be built at this start, by one or the other.
-    # bash is named for SELinux, which has no rule for a program in /etc.
-    install -m 644 /dev/stdin "$unit" <<'EOF'
+# %v is the kernel in use. Its module may be built at this start, by one or the other.
+# bash is named for SELinux, which has no rule for a program in /etc.
+service_file() {
+    cat <<'EOF'
 [Unit]
 Description=Use nouveau if the NVIDIA driver is not loaded
 ConditionPathExists=!/sys/module/nvidia
@@ -37,7 +36,20 @@ ExecStart=/usr/bin/bash /etc/pixodrome/pixodrome-nouveau start
 [Install]
 WantedBy=graphical.target
 EOF
+}
+
+install_service() {
+    local script
+    install -d -m 755 "$copies" "${unit%/*}"
+    for script in "${scripts[@]}"; do install -m 755 "$here/$script" "$copies/"; done
+    service_file | install -m 644 /dev/stdin "$unit"
     systemctl enable "$service"
+}
+
+is_installed() {
+    local script
+    for script in "${scripts[@]}"; do cmp -s "$here/$script" "$copies/$script" || return 1; done
+    service_file | cmp -s - "$unit"
 }
 
 remove_service() {
@@ -62,12 +74,13 @@ start() {
     esac
     # The last chance of the driver: once nouveau has the card, only a restart gives it back.
     if "$here/pixodrome-driver-module" check && modprobe nvidia && is_loaded; then return; fi
+    modprobe nouveau || { echo "pixodrome-nouveau: the NVIDIA driver is installed, but not loaded, and nouveau could not take its place. To repair it: pixodrome-cli apply" >&2; return 1; }
     echo "pixodrome-nouveau: the NVIDIA driver is installed, but not loaded: nouveau takes its place until the next start. To repair it: pixodrome-cli apply" >&2
-    modprobe nouveau
 }
 
 case "${1:-}" in
     install) install_service ;;
+    check) is_installed ;;
     start) start ;;
-    *) echo "usage: pixodrome-nouveau install|start" >&2; exit 2 ;;
+    *) echo "usage: pixodrome-nouveau install|check|start" >&2; exit 2 ;;
 esac

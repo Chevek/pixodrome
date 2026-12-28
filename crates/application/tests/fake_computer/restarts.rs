@@ -40,6 +40,8 @@ struct State {
     accepted: Vec<Restart>,
     asked: Vec<&'static str>,
     opens_firmware: bool,
+    /// Whether the program knows that it must undo that if it is interrupted.
+    is_known: bool,
     /// How many more times KDE says that it is still closing the session.
     closing: u32,
 }
@@ -74,6 +76,12 @@ impl FakeComputer {
         self
     }
 
+    /// A program that was cut short asked for the settings of the firmware.
+    pub fn opening_firmware_next(self) -> Self {
+        self.restarts.state.lock().unwrap().opens_firmware = true;
+        self
+    }
+
     /// The restarts that took place, in order.
     pub fn restarts(&self) -> Vec<Restart> {
         self.restarts.state.lock().unwrap().accepted.clone()
@@ -100,6 +108,10 @@ impl FakeComputer {
 }
 
 impl Restarter for FakeComputer {
+    fn opens_firmware(&self, opens: bool) {
+        self.restarts.state.lock().unwrap().is_known = opens;
+    }
+
     fn run(&self, command: &[&str]) -> io::Result<CommandOutput> {
         let fake = &self.restarts;
         let mut state = fake.state.lock().unwrap();
@@ -131,6 +143,7 @@ impl Restarter for FakeComputer {
                 )
             }
             Some("org.freedesktop.login1.Manager.SetRebootToFirmwareSetup true") => {
+                assert!(state.is_known, "Ctrl+C would leave it");
                 state.opens_firmware = true;
                 ended(0, "()\n", "")
             }
@@ -138,6 +151,10 @@ impl Restarter for FakeComputer {
                 state.opens_firmware = false;
                 ended(0, "()\n", "")
             }
+            Some(
+                "org.freedesktop.DBus.Properties.Get org.freedesktop.login1.Manager \
+                 RebootToFirmwareSetup",
+            ) => ended(0, &format!("(<{}>,)\n", state.opens_firmware), ""),
             Some("org.gnome.SessionManager.Reboot") if absent("GNOME") => ended(1, "", ABSENT),
             Some("org.gnome.SessionManager.Reboot") => {
                 state.asked.push("GNOME");

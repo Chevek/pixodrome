@@ -389,7 +389,10 @@ printf '%s\n' "$code" | /usr/libexec/pixodrome/pixodrome-mok --enroll /usr/share
 # autre série partent aussi, sinon les deux pilotes seraient installés. Celui de RPM
 # Fusion laisse son module compilé jusqu'au nouveau.
 # clean_requirements_on_remove : ne retirer rien d'autre. En cas d'échec, le dépôt
-# est refermé pour ne pas mélanger les deux pilotes à la mise à jour suivante.
+# est refermé pour ne pas mélanger les deux pilotes à la mise à jour suivante, sauf si
+# l'ancien pilote en vient aussi.
+# « replace » : si un autre pilote fonctionne, le module du nouveau est compilé avant, et
+# entre dans la même transaction. S'il ne se compile pour aucun noyau, rien n'est remplacé.
 # Le module doit avoir la version du pilote : l'ancien répond aussi à modinfo. Le
 # nouveau répond avant la fin de sa propre installation : akmods doit avoir fini.
 # -U 0 : celui de root, car n'importe qui peut donner ce nom à un programme.
@@ -428,7 +431,7 @@ takes_effect = "restart"
 needed_to_start = true
 source = "https://docs.terrapkg.com/usage/installing"
 check = '''
-rpm -q akmod-nvidia nvidia-driver && /usr/libexec/pixodrome/pixodrome-driver-kernel check
+rpm -q akmod-nvidia nvidia-driver && /usr/libexec/pixodrome/pixodrome-driver-kernel check && /usr/libexec/pixodrome/pixodrome-nouveau check
 '''
 check_in_place = '''
 rpm -q akmod-nvidia nvidia-driver
@@ -442,7 +445,7 @@ dnf config-manager setopt terra-nvidia.includepkgs=
 old="$(/usr/libexec/pixodrome/pixodrome-nvidia-signed in-the-way open)"
 old+=" $(/usr/libexec/pixodrome/pixodrome-nvidia-signed packages | grep '^kmod-' || true)"
 /usr/libexec/pixodrome/pixodrome-nouveau install
-/usr/libexec/pixodrome/pixodrome-nvidia-signed leave dnf do -y --setopt=clean_requirements_on_remove=False $([[ -z ${old// } ]] || echo --action=remove $old) --action=install libva-nvidia-driver libva-utils --from-repo=terra-nvidia akmod-nvidia nvidia-driver nvidia-modprobe nvidia-driver-libs.i686 nvidia-driver-cuda-libs.{x86_64,i686} || { dnf config-manager setopt terra-nvidia.includepkgs=nvidia-driver-selinux; exit 1; }
+/usr/libexec/pixodrome/pixodrome-nvidia-signed leave /usr/libexec/pixodrome/pixodrome-driver-kernel replace current dnf do -y --setopt=clean_requirements_on_remove=False $([[ -z ${old// } ]] || echo --action=remove $old) --action=install libva-nvidia-driver libva-utils --from-repo=terra-nvidia akmod-nvidia nvidia-driver nvidia-modprobe nvidia-driver-libs.i686 nvidia-driver-cuda-libs.{x86_64,i686} || { rpm -q akmod-nvidia nvidia-driver || rpm -q akmod-nvidia-580xx nvidia-driver-580xx || dnf config-manager setopt terra-nvidia.includepkgs=nvidia-driver-selinux; exit 1; }
 dnf mark user -y akmod-nvidia
 kernel="$(/usr/libexec/pixodrome/pixodrome-driver-kernel)"
 timeout 600 bash -c 'until [[ "$(modinfo -k "$1" -F version nvidia)" == "$(rpm -q --qf "%{version}" nvidia-driver)" ]] && ! pgrep -U 0 -x akmods; do sleep 5; done' bash "$kernel"
@@ -479,7 +482,7 @@ takes_effect = "restart"
 needed_to_start = true
 source = "https://docs.terrapkg.com/usage/installing"
 check = '''
-rpm -q akmod-nvidia-580xx nvidia-driver-580xx && /usr/libexec/pixodrome/pixodrome-driver-kernel check
+rpm -q akmod-nvidia-580xx nvidia-driver-580xx && /usr/libexec/pixodrome/pixodrome-driver-kernel check && /usr/libexec/pixodrome/pixodrome-nouveau check
 '''
 check_in_place = '''
 rpm -q akmod-nvidia-580xx nvidia-driver-580xx
@@ -493,7 +496,7 @@ dnf config-manager setopt terra-nvidia.includepkgs=
 old="$(/usr/libexec/pixodrome/pixodrome-nvidia-signed in-the-way lts)"
 old+=" $(/usr/libexec/pixodrome/pixodrome-nvidia-signed packages)"
 /usr/libexec/pixodrome/pixodrome-nouveau install
-/usr/libexec/pixodrome/pixodrome-nvidia-signed leave dnf do -y --setopt=clean_requirements_on_remove=False $([[ -z ${old// } ]] || echo --action=remove $old) --action=install libva-nvidia-driver libva-utils --from-repo=terra-nvidia akmod-nvidia-580xx nvidia-driver-580xx nvidia-driver-580xx-libs.i686 nvidia-driver-580xx-cuda-libs.{x86_64,i686} || { dnf config-manager setopt terra-nvidia.includepkgs=nvidia-driver-selinux; exit 1; }
+/usr/libexec/pixodrome/pixodrome-nvidia-signed leave /usr/libexec/pixodrome/pixodrome-driver-kernel replace 580xx dnf do -y --setopt=clean_requirements_on_remove=False $([[ -z ${old// } ]] || echo --action=remove $old) --action=install libva-nvidia-driver libva-utils --from-repo=terra-nvidia akmod-nvidia-580xx nvidia-driver-580xx nvidia-driver-580xx-libs.i686 nvidia-driver-580xx-cuda-libs.{x86_64,i686} || { rpm -q akmod-nvidia nvidia-driver || rpm -q akmod-nvidia-580xx nvidia-driver-580xx || dnf config-manager setopt terra-nvidia.includepkgs=nvidia-driver-selinux; exit 1; }
 dnf mark user -y akmod-nvidia-580xx
 kernel="$(/usr/libexec/pixodrome/pixodrome-driver-kernel)"
 timeout 600 bash -c 'until [[ "$(modinfo -k "$1" -F version nvidia)" == "$(rpm -q --qf "%{version}" nvidia-driver-580xx)" ]] && ! pgrep -U 0 -x akmods; do sleep 5; done' bash "$kernel"
@@ -1098,10 +1101,13 @@ source = "https://onlineservices.epicgames.com/news/introducing-easy-anti-cheat-
 # témoin lisible par tous, présent seulement avec l'entrée. Un crochet différent de celui
 # du paquet vient d'une autre version de Pixodrome : l'entrée est à refaire.
 check = '''
-test -x /etc/kernel/install.d/97-pixodrome-eac.install && test -f /var/lib/pixodrome/eac-boot-entry && cmp -s /usr/libexec/pixodrome/97-pixodrome-eac.install /etc/kernel/install.d/97-pixodrome-eac.install
+test -x /etc/kernel/install.d/97-pixodrome-eac.install && test -f /var/lib/pixodrome/eac-boot-entry || exit 1
+for script in 97-pixodrome-eac.install pixodrome-driver-module; do
+    cmp -s /usr/libexec/pixodrome/$script /etc/kernel/install.d/$script || exit 1
+done
 '''
 commands = '''
-install -m 755 /usr/libexec/pixodrome/97-pixodrome-eac.install /etc/kernel/install.d/
+install -m 755 /usr/libexec/pixodrome/97-pixodrome-eac.install /usr/libexec/pixodrome/pixodrome-driver-module /etc/kernel/install.d/
 /etc/kernel/install.d/97-pixodrome-eac.install refresh
 '''
 

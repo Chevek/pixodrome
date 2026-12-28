@@ -118,7 +118,7 @@ Vérifié le 28 décembre 2026 en conteneur, sur Fedora 44 et 45 (cas `series_te
 
 - Une seule transaction retire l'ancien pilote et installe le nouveau ; `dnf check` ne signale rien, et aucun paquet de l'ancienne série ne reste. Si elle échoue, l'ancien pilote reste entier : essayé à chaque changement, avec un paquet qui l'exige.
 - Si le noyau en cours n'a pas le module de l'ancien pilote, le plan ne garde que la réparation, et propose le pilote de la nouvelle carte.
-- Le module d'un pilote de Terra est compilé après la transaction. S'il ne se compile pour aucun noyau, l'ancien n'est plus là, mais il ne convenait plus à la carte : nouveau affiche (`pixodrome-nouveau`).
+- Le module d'un pilote de Terra est compilé **avant** la transaction, et entre dedans, si un noyau a le module du pilote en place : la série 580 pilote encore des cartes récentes, et l'ancien pilote peut donc servir. S'il ne se compile pour aucun noyau, ou s'il ne peut pas être téléchargé, rien n'est remplacé (`pixodrome-driver-kernel replace`). Peuvent rester `akmods`, ce que la compilation demande (`gcc-c++`, par exemple), les en-têtes d'un noyau et, à défaut d'en-têtes de Fedora, un noyau de Fedora. Sans module en place, il n'y a rien à perdre : il est compilé après. Essayé dans les deux mêmes cas : avec des en-têtes abîmés exprès, l'ancien pilote et son module restent ; réparés, le module du nouveau est dans la même transaction que lui.
 
 Les deux séries ont les mêmes fichiers, sans conflit déclaré, et DNF ne remplace pas tout de lui-même. Constaté :
 

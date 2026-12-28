@@ -51,6 +51,11 @@ pub fn explanation(kernels: Option<&[String]>, repair: Option<&str>, drivers: &[
              --add {}",
             drivers.join(" or --add ")
         )),
+        None if !has_another => text.push_str(
+            ". This plan has no repair, and Pixodrome has no other driver to propose. Install the \
+             system updates with the app store of your desktop, then restart: they may bring a \
+             driver made for this kernel",
+        ),
         None => {}
     }
     text

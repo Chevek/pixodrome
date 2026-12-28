@@ -176,10 +176,12 @@ Marche à suivre [essai] :
 
 - les en-têtes du noyau que DNF retire partent avec lui, sans question : DNF ne le ferait plus lui-même, car ceux du nouveau noyau sont déjà là ;
 - après un arrêt, ou pour un noyau mis en attente, les en-têtes installés pour rien sont retirés ;
-- quitter pendant une compilation arrête tous ses compilateurs en quelques secondes ; `PrivateTmp` est sans effet dans un conteneur sans root, donc le nettoyage de `/tmp` après un arrêt **reste à vérifier** en machine virtuelle ;
+- quitter pendant une compilation arrête tous ses compilateurs en quelques secondes ; `PrivateTmp` est sans effet dans un conteneur sans root, mais en machine virtuelle un arrêt vide bien `/tmp`, de 279 Mo à 8 Ko [essai du 28/12/2026, Fedora 45] ;
 - DNF garde sa copie des modules dans `/var/lib/dnf/offline/packages` : ceux de Pixodrome sont supprimés avant le redémarrage ;
 - `rpmkeys --checksig` accepte un paquet sans signature (« digests OK ») : il faut lire « signatures OK » ;
 - un noyau qui reste, sans en-têtes disponibles et sans module, est laissé tel quel ;
+- sans nouveau pilote ni nouveau noyau Fedora, le noyau Fedora le plus récent reçoit aussi le module s'il ne l'a pas : c'est le noyau de secours. Un échec est noté dans `/var/lib/pixodrome/driver-not-built` et n'est retenté qu'avec un autre pilote (essayé dans une fausse racine seulement) ;
+- quand rien n'est à compiler, la préparation garde les listes déjà lues : plus récentes, elles pourraient amener un noyau sans son module ;
 - la place est comptée avant l'accord : 900 Mio dans `/tmp`, ou 3 000 Mio pour la série 580, et la source du pilote téléchargée deux fois (25 Mo, ou 397 Mo pour la série 580).
 
 **Module qui ne se compile pas** : `pixodrome-module-build` met en attente le nouveau noyau, ou le nouveau pilote si un noyau qui a son module aujourd'hui le perdait, puis prépare le reste. Le nouveau noyau est alors essayé avec l'ancien pilote. Cas `current-held` de `nvidia-update.sh`, réussi le 28/12/2026 dans des conteneurs Fedora 44 et 45, avec des en-têtes rendus invalides exprès, donc une compilation qui échoue vraiment, et sans vraie carte :
@@ -300,7 +302,7 @@ Une préparation refaite sur une mise à jour déjà armée la remplace, mais le
 - DNF ne compte pas `/boot`, où `kernel-install` copie le noyau et crée l'initramfs. Pixodrome l'estime d'après le plus gros noyau présent, plus un dixième. `kernel-core` retire l'ancien noyau dans `%preun` et ajoute le nouveau dans `%posttrans` [lu dans le paquet, Fedora 45] : la place de l'ancien est donc comptée comme libre ;
 - un `/boot` trop petit arrête Pixodrome avant tout téléchargement (`tests/containers/update.sh`).
 
-La connexion limitée (`Metered` de NetworkManager) et la batterie (`OnBattery` d'UPower) ne sont essayées que sur l'ordinateur simulé. Sur un PC AMD, Fedora 45 GNOME, les deux propriétés se lisent sans root (réponses `u 4` et `b false`).
+La connexion limitée (`Metered` de NetworkManager) et la batterie (`OnBattery` d'UPower) ne sont essayées que sur l'ordinateur simulé. Sur un PC AMD, Fedora 45 GNOME, les deux propriétés se lisent sans root.
 
 Non essayé : un vrai redémarrage de machine, de vrais Flatpak de Flathub, un vrai appareil dont le firmware attend une mise à jour, une coupure de courant, une vraie mise à jour complète de Fedora.
 
@@ -312,4 +314,4 @@ Non essayé : un vrai redémarrage de machine, de vrais Flatpak de Flathub, un v
 4. Une mise à jour hors ligne complète de Fedora, avec un vrai paquet remplacé par un autre nom.
 5. Un vrai noyau avec les paquets verrouillés d'Universal Blue, sur une carte NVIDIA.
 6. La durée de `check-upgrade --refresh` sur une connexion lente : la limite est de 5 minutes.
-7. La compilation d'avance du module NVIDIA : un vrai redémarrage, une vraie carte, trois noyaux déjà installés avec de vrais paquets, les paquets 32 bits du pilote, et `PrivateTmp=yes`.
+7. La compilation d'avance du module NVIDIA : un vrai redémarrage, une vraie carte, trois noyaux déjà installés avec de vrais paquets, et les paquets 32 bits du pilote. Le redémarrage et `PrivateTmp=yes` sont essayés en machine virtuelle depuis le 28/12/2026 (essais T et U).

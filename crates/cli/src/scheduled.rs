@@ -1,40 +1,110 @@
-//! `pixodrome-cli apply`, when another tool already scheduled an update for the next
-//! restart. It stays, and nothing can be applied before it.
+//! `pixodrome-cli apply`, when an update is already scheduled for the next restart. It stays,
+//! and nothing can be applied before it, except the repair of the NVIDIA driver.
 
 use std::io::{self, Write};
 
 use pixodrome_application::Awaited;
 use pixodrome_application::session::Restart;
-use pixodrome_application::update::scheduled::Scheduled;
+use pixodrome_application::update::last::waits_for_restart;
+use pixodrome_application::update::scheduled::{Scheduled, scheduled};
+use pixodrome_engine::Machine;
 
 use crate::apply::Situation;
 use crate::requirement::Requirement;
 use crate::restart::{self, Notes};
 use crate::resume;
 use crate::style::Style;
-use crate::update::asks;
+use crate::update::{UNDO, asks};
 use crate::update_conditions::warn_if_on_battery;
 use crate::{Exit, Session};
+
+/// What the next restart installs.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Waiting {
+    OfOther(Scheduled),
+    /// Prepared here, or by a tool that took the place of ours meanwhile: the user agreed to
+    /// it, and only the restart is missing.
+    Ours,
+}
+
+impl Waiting {
+    fn told(self) -> &'static str {
+        match self {
+            Self::OfOther(Scheduled::PackageKit) => {
+                "an update is already scheduled for the next restart, by Discover or another tool \
+                 that uses PackageKit"
+            }
+            Self::OfOther(Scheduled::FedoraUpgrade) => {
+                "the change to another version of Fedora is already scheduled for the next restart"
+            }
+            Self::OfOther(Scheduled::Other) => {
+                "an update is already scheduled for the next restart, by another tool"
+            }
+            Self::Ours => "system updates are already prepared and scheduled for the next restart",
+        }
+    }
+}
+
+pub fn waiting(machine: &dyn Machine) -> Option<Waiting> {
+    let of_other = scheduled(machine).map(Waiting::OfOther);
+    of_other.or_else(|| waits_for_restart(machine).then_some(Waiting::Ours))
+}
+
+/// Before the repair of the NVIDIA driver, which the update must not prevent. With `--yes`,
+/// returns `false`: that does not accept to lose the update.
+pub fn warn_of_loss(
+    situation: &Situation,
+    waiting: Waiting,
+    confirmed: bool,
+    output: &mut dyn Write,
+) -> io::Result<bool> {
+    let what = waiting.told();
+    writeln!(
+        output,
+        "\n{}: {what}. The repair of the NVIDIA driver cancels it: schedule it again once the \
+         driver works.",
+        situation.styles.paint(Style::Warning, "Warning")
+    )?;
+    if confirmed {
+        writeln!(
+            output,
+            "Nothing was changed. Run this command without --yes to repair the driver anyway."
+        )?;
+    }
+    Ok(!confirmed)
+}
+
+/// Whether nothing else was scheduled while the user was asked, which the application would
+/// cancel. `before` is what the user knows of.
+pub fn is_unchanged(
+    situation: &Situation,
+    before: Option<Waiting>,
+    unchanged: &str,
+    output: &mut dyn Write,
+) -> io::Result<bool> {
+    let now = waiting(situation.machine);
+    let Some(waiting) = now.filter(|_| now != before) else {
+        return Ok(true);
+    };
+    let what = waiting.told();
+    writeln!(
+        output,
+        "\n{}: {what}, since the question was asked. {unchanged} Run this command again.",
+        situation.styles.paint(Style::Warning, "Warning")
+    )?;
+    Ok(false)
+}
 
 /// Proposes to restart for this update. Without it, nothing is applied.
 pub fn comes_first(
     situation: &Situation,
-    scheduled: Scheduled,
+    waiting: Waiting,
     confirmed: bool,
     session: &mut Session,
     output: &mut dyn Write,
 ) -> io::Result<Requirement> {
     let styles = situation.styles;
-    let what = match scheduled {
-        Scheduled::PackageKit => {
-            "an update is already scheduled for the next restart, by Discover or another tool that \
-             uses PackageKit"
-        }
-        Scheduled::FedoraUpgrade => {
-            "the change to another version of Fedora is already scheduled for the next restart"
-        }
-        Scheduled::Other => "an update is already scheduled for the next restart, by another tool",
-    };
+    let what = waiting.told();
     writeln!(
         output,
         "\n{}: {what}. It must be installed first, as a change made before could cancel it. \
@@ -63,14 +133,16 @@ pub fn comes_first(
         )?;
         return Ok(Requirement::Ends(Exit::NothingApplied));
     }
-    let ids: Vec<_> = situation.plan.ids_to_run();
-    let ids: Vec<_> = ids.iter().map(|id| id.to_string()).collect();
+    let ids = situation.ids_to_run();
     let awaited = Awaited::OfflineUpdate;
     resume::offer(situation, awaited, &ids, session.input, output)?;
     let notes = Notes {
         during: "The update is installed before the login screen: do not turn off this computer.",
         waiting: "It stays scheduled: the next restart installs it.",
-        undo: "",
+        undo: match waiting {
+            Waiting::Ours => UNDO,
+            Waiting::OfOther(_) => "",
+        },
     };
     let normal = Restart::Normal;
     restart::restart(situation, session.restarter, normal, &notes, output)?;

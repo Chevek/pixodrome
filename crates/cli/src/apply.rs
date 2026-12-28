@@ -16,11 +16,13 @@ use pixodrome_engine::{Brand, Choices, Desktop, Machine, Objection, Plan, TakesE
 
 use crate::driver_module::{is_missing, write_nothing_allowed, write_rest};
 use crate::firmware::{write_secure_boot_steps, write_setup_mode_steps};
+use crate::flatpaks::Flatpaks;
 use crate::restart::{self, Notes};
 use crate::resume;
+use crate::scheduled::{is_unchanged, waiting, warn_of_loss};
 use crate::style::{Style, Styles};
 use crate::text::{additions, desktop, detection_names, not_yet, undetermined_reason, warning};
-use crate::update::come_first;
+use crate::update::{Before, come_first};
 use crate::{Exit, Session};
 
 /// What the user is about to apply, and where.
@@ -39,6 +41,17 @@ pub struct Situation<'a> {
     pub error_styles: Styles,
     /// Whether the plan only prepares the computer for Secure Boot, off for now.
     pub before_secure_boot: bool,
+    /// What only comes with Secure Boot, once this plan is applied. Often empty.
+    pub later: &'a [String],
+}
+
+impl Situation<'_> {
+    /// All that the user expects of Pixodrome: this plan, then what comes later.
+    pub fn ids_to_run(&self) -> Vec<String> {
+        let ids = self.plan.ids_to_run();
+        let ids = ids.iter().map(|id| id.to_string());
+        ids.chain(self.later.iter().cloned()).collect()
+    }
 }
 
 pub fn confirm_and_apply(
@@ -62,23 +75,38 @@ pub fn confirm_and_apply(
         finish(situation, &report, None, session, output)?;
         return Ok(Exit::Success);
     }
-    if !is_missing(plan)
-        && let Some(exit) = come_first(situation, confirmed, &mut session, output, errors)?
-    {
-        return Ok(exit);
-    }
+    // The repair of the NVIDIA driver waits for nothing.
+    let (flatpaks, scheduled) = if is_missing(plan) {
+        let scheduled = waiting(situation.machine);
+        if let Some(waiting) = scheduled
+            && !warn_of_loss(situation, waiting, confirmed, output)?
+        {
+            return Ok(Exit::UpdatesFirst);
+        }
+        (Flatpaks::default(), scheduled)
+    } else {
+        match come_first(situation, confirmed, &mut session, output, errors)? {
+            Before::GoesOn(flatpaks) => (flatpaks, None),
+            Before::Ends(exit) => return Ok(exit),
+        }
+    };
+    let unchanged = flatpaks.nothing_was("changed");
     if !confirmed {
         let count = counted(ids.len());
         let question = format!("Apply {count} to this machine? [y/N]");
         write!(output, "\n{} ", styles.paint(Style::Question, &question))?;
         output.flush()?;
         if !is_yes(&read_answer(session.input)?) {
-            writeln!(output, "\nNothing was changed.")?;
+            writeln!(output, "\n{unchanged}")?;
+            return Ok(Exit::NothingApplied);
+        }
+        if !is_unchanged(situation, scheduled, &unchanged, output)? {
             return Ok(Exit::NothingApplied);
         }
     }
     run_application(
         situation,
+        &unchanged,
         session,
         output,
         errors,
@@ -90,9 +118,11 @@ pub fn confirm_and_apply(
 }
 
 /// Applies the plan, which the user has confirmed, then shows the report and the logs.
-/// `then` comes last, if there is a report: nothing can be read after a restart.
+/// `then` comes last, if there is a report: nothing can be read after a restart. `unchanged`
+/// says what is true if the application does not start.
 pub fn run_application(
     situation: &Situation,
+    unchanged: &str,
     session: Session,
     output: &mut dyn Write,
     errors: &mut dyn Write,
@@ -139,12 +169,14 @@ pub fn run_application(
                 Ending::Dismissed => Style::Warning,
                 _ => Style::Failed,
             };
-            let why = situation.error_styles.paint_label(style, &no_report(other));
+            let why = situation
+                .error_styles
+                .paint_label(style, &no_report(other, unchanged));
             writeln!(errors, "{why}")
         }
     });
     if matches!(ending, Ending::Finished(_) | Ending::Interrupted) {
-        let told = write_logs(output, copy_path.as_deref());
+        let told = write_logs(output, copy_path.as_deref(), "Log of this application");
         let _ = told.and_then(|()| match (&ending, &mok_code) {
             (Ending::Finished(report), code) => then(report, code.as_ref(), session, output),
             (_, Some(code)) => write_uncertain_code(output, styles, plan, code),
@@ -170,11 +202,11 @@ pub fn create_copy(situation: &Situation, errors: &mut dyn Write) -> io::Result<
 }
 
 /// Where to find what was run. A log says more than the report: it helps to
-/// understand a failure, or to ask for help.
-pub fn write_logs(output: &mut dyn Write, copy: Option<&Path>) -> io::Result<()> {
+/// understand a failure, or to ask for help. `what` says of what it is.
+pub fn write_logs(output: &mut dyn Write, copy: Option<&Path>, what: &str) -> io::Result<()> {
     writeln!(output)?;
     if let Some(path) = copy {
-        writeln!(output, "Log of this application: {}", path.display())?;
+        writeln!(output, "{what}: {}", path.display())?;
     }
     writeln!(
         output,
@@ -280,10 +312,7 @@ pub fn write_progress(
         Event::LogIncomplete => writeln!(
             output,
             "   {}: it will be incomplete.",
-            styles.paint(
-                Style::Warning,
-                "A log of this application cannot be written any more"
-            )
+            styles.paint(Style::Warning, "A log cannot be written any more")
         ),
         // The report and the refusal come after, whole.
         Event::Started { .. } | Event::Refused { .. } | Event::Report(_) | Event::Unknown => Ok(()),
@@ -919,22 +948,21 @@ fn failure(reason: &FailureReason) -> String {
 }
 
 /// Why there is no report.
-fn no_report(ending: &Ending) -> String {
-    const UNCHANGED: &str = "Nothing was changed.";
+fn no_report(ending: &Ending, unchanged: &str) -> String {
     match ending {
         Ending::Finished(_) => String::new(),
         Ending::Refused(reasons) => {
             let reasons: Vec<_> = reasons.iter().map(refusal).collect();
             format!(
-                "The administrator program refused this list: {}. {UNCHANGED}",
+                "The administrator program refused this list: {}. {unchanged}",
                 reasons.join("; ")
             )
         }
-        Ending::Dismissed => format!("You did not give the password. {UNCHANGED}"),
+        Ending::Dismissed => format!("You did not give the password. {unchanged}"),
         Ending::NotAuthorised => {
-            format!("The administrator program was not authorised or could not start. {UNCHANGED}")
+            format!("The administrator program was not authorised or could not start. {unchanged}")
         }
-        Ending::NotLaunched(error) => format!("Cannot start pkexec: {error}. {UNCHANGED}"),
+        Ending::NotLaunched(error) => format!("Cannot start pkexec: {error}. {unchanged}"),
         Ending::Interrupted => "The administrator program ended without a report: the last \
              modification shown above may be incomplete. Run this command again to see what \
              remains."
@@ -951,8 +979,8 @@ pub fn refusal(reason: &RefusalReason) -> String {
             "the installed catalogue cannot be read or is invalid".into()
         }
         RefusalReason::AlreadyRunning => {
-            "Pixodrome is already applying modifications on this machine. Wait for the end of \
-             that application, then run this command again"
+            "Pixodrome is already applying modifications or preparing updates on this machine, \
+             perhaps in another terminal. Wait for its end, then run this command again"
                 .into()
         }
         RefusalReason::LockUnavailable => {

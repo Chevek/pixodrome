@@ -7,7 +7,7 @@
 
 use std::fs::File;
 use std::io::{self, ErrorKind, Read, Write};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, UNIX_EPOCH};
 
 use pixodrome_engine::{Choices, Machine};
 use rustix::fs::{AtFlags, FileType, Mode, OFlags, fstat, openat, renameat, unlinkat};
@@ -16,12 +16,12 @@ use serde::{Deserialize, Serialize};
 use crate::log_file::{open_directory, utc};
 use crate::next_steps::{NextSteps, waits};
 use crate::session::state_directory;
+use crate::start::{boot_id, now};
 use crate::{Outcome, Report};
 
 /// Beside the copies of the logs. packaging/pixodrome.sh names it too.
 const NAME: &str = "resume.json";
 const FORMAT: u32 = 1;
-const BOOT_ID: &str = "/proc/sys/kernel/random/boot_id";
 const DAY: u64 = 86_400;
 /// The choices are forgotten after that.
 const KEPT_DAYS: u64 = 30;
@@ -170,16 +170,6 @@ impl Content {
 fn is_id(id: &str) -> bool {
     let allowed = |c: char| c.is_ascii_alphanumeric() || "-_.".contains(c);
     (1..=100).contains(&id.len()) && id.chars().all(allowed)
-}
-
-fn now() -> u64 {
-    let since = SystemTime::now().duration_since(UNIX_EPOCH);
-    since.unwrap_or_default().as_secs()
-}
-
-/// It changes at every start of the computer.
-fn boot_id(machine: &dyn Machine) -> io::Result<String> {
-    Ok(machine.read_file(BOOT_ID)?.trim().to_owned())
 }
 
 /// What is still to do or to confirm after this application, by identifier. `None` if

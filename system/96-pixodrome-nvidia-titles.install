@@ -30,12 +30,16 @@ has_module() {
     return 1
 }
 
+# Without an answer, the titles do not blame any kernel.
+is_signed=""
+[[ $("${0%/*}/pixodrome-driver-module" origin) != signed ]] || is_signed=1
+
 with=() without=()
 for entry in "$root"/boot/loader/entries/*.conf; do
     # That of Easy Anti-Cheat has its own title.
     [[ -f $entry && $entry != *-pixodrome-eac.conf ]] || continue
     kernel="$(sed -n 's/^version[[:space:]]\+//p' "$entry")"
-    if [[ ! -e $root/var/lib/pixodrome/nvidia-signed ]] || has_module "$kernel"; then
+    if [[ -z $is_signed ]] || has_module "$kernel"; then
         with+=("$entry")
     else
         without+=("$entry")

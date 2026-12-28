@@ -51,7 +51,7 @@ pub fn offer(
         Ok(()) => writeln!(
             output,
             "\nSaved for 30 days. After the restart: pixodrome-cli apply --resume. A new terminal \
-             recalls it."
+             with bash or zsh recalls it."
         ),
         Err(error) => {
             let warning = format!(

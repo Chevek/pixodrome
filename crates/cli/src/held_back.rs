@@ -31,14 +31,14 @@ pub fn write_held_back(
                 format!("it could not be built for the Linux kernel {kernel}, which stays")
             }
             (Held::Driver, HeldReason::NoHeaders) => format!(
-                "it cannot be built for the Linux kernel {kernel}, which stays: the headers of \
-                 this kernel are no longer available"
+                "it cannot be built for the Linux kernel {kernel}, which stays: no headers \
+                 were found for this kernel"
             ),
         };
         let label = styles.paint(Style::Warning, "Held back");
         writeln!(output, "{label}: {what}, as {why}. {stays}.")?;
-        if let Some(log) = cause.log() {
-            writeln!(output, "   The messages of the build: {}", printable(&log))?;
+        if let Some(log) = &cause.log {
+            writeln!(output, "   The messages of the build: {}", printable(log))?;
         }
     }
     if !held_back.packages.is_empty() {

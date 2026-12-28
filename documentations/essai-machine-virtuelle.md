@@ -35,11 +35,11 @@ tests/vm/machine.sh screenshot 45-kde-off écran.png
 
 Pour lire des écrans entiers, taper d'abord dans ce terminal `kscreen-doctor output.1.mode.1920x1080@60` (KDE) ou `gdctl set -LpM Virtual-1 -m 1920x1080@60.000` (GNOME).
 
-**Une machine à la fois**, éteinte puis remise à neuf avant la suivante : cela suffit pour la mémoire et le disque. `reset MACHINE` remet une machine à neuf. `delete` supprime tout à la fin.
+**Une machine à la fois**, éteinte puis remise à neuf avant la suivante : cela suffit pour la mémoire et le disque. Deux ensemble vont aussi, avec 8 Go de mémoire disponibles avant d'ouvrir la seconde. `reset MACHINE` remet une machine à neuf. `delete` supprime tout à la fin.
 
 ## Les essais
 
-Le ticket demande quatre applications complètes. Les six premiers essais couvrent chaque critère une fois. Les essais G, H et I viennent du ticket #54 : le changement de Secure Boot, dans les deux sens. L'essai J vient du ticket #55 : Secure Boot activé sans Pixodrome. Les essais K, L, M et N viennent du ticket #81 : l'entrée EAC et son contrôle. L'essai O vient de la relecture finale de la spec #74. L'essai P vient du ticket #93, l'essai Q du ticket #100.
+Le ticket demande quatre applications complètes. Les six premiers essais couvrent chaque critère une fois. Les essais G, H et I viennent du ticket #54 : le changement de Secure Boot, dans les deux sens. L'essai J vient du ticket #55 : Secure Boot activé sans Pixodrome. Les essais K, L, M et N viennent du ticket #81 : l'entrée EAC et son contrôle. L'essai O vient de la relecture finale de la spec #74. L'essai P vient du ticket #93, l'essai Q du ticket #100, les essais R à U du ticket #105.
 
 ### A. `45-gnome-secure-boot` : clé personnelle, noyau signé, extensions
 
@@ -296,6 +296,55 @@ Même catalogue réduit que pour l'essai P. Pour avoir des mises à jour à volo
 4. À la question « Restart now to install them? », ouvrir Discover, « Tout mettre à jour », puis répondre `y`.
    - [x] « The updates failed: the next restart would not install them. » La mise à jour de Discover reste programmée, et rien de la nôtre ne reste.
 
+### R. `44-gnome-off`, `44-kde-off`, `45-gnome-off` et `45-kde-off` : mise à jour, redémarrage, reprise
+
+Une Fedora neuve est à jour : la vieillir d'abord. En root, démarrer sur le noyau du dépôt `fedora` (`grubby --set-default`), retirer le plus récent (`dnf remove --no-autoremove`), puis `dnf --repo=fedora downgrade` de quelques paquets, dont Firefox. Un dépôt local, avec un petit paquet dont `%pre` échoue tant que `/fails` existe, donne l'échec de l'étape 4. GNOME verrouille l'écran après cinq minutes : `gsettings set org.gnome.desktop.session idle-delay 0`.
+
+1. `pixodrome-cli apply --refuse coding-fonts --refuse warehouse`, avec le vrai catalogue :
+   - [x] les mises à jour sont exigées avant l'application, avec leur taille. Répondre `y`, puis le mot de passe.
+   - [x] À la fin, `y`, garder les choix, puis confirmer dans la fenêtre du bureau.
+2. - [x] La mise à jour s'installe, l'ordinateur redémarre seul une seconde fois, avec le nouveau noyau.
+3. Ouvrir Ptyxis ou Konsole.
+   - [x] « Pixodrome can continue: pixodrome-cli apply --resume (or --forget to give up) ».
+   - [x] `pixodrome-cli apply --resume` dit que les mises à jour sont installées, garde les deux refus, puis applique tout sans échec.
+   - [x] Après le redémarrage, le noyau CachyOS démarre et le rappel ne s'affiche plus.
+4. Échec au redémarrage : `touch /fails` avant de redémarrer.
+   - [x] `--resume` dit que la mise à jour a échoué **pendant le redémarrage**, nomme le paquet en cause, et exige de recommencer.
+   - [x] Retirer `/fails`, accepter : la mise à jour réussit, puis l'application se fait.
+
+### S. `45-kde-off` : Discover d'abord, puis la nôtre, jusqu'au bout
+
+Machine vieillie comme pour l'essai R. Avec le vrai catalogue et de vraies mises à jour, noyau compris.
+
+1. Dans Discover, « Tout mettre à jour », puis publier une version plus récente du petit paquet. `pixodrome-cli apply` :
+   - [x] il laisse passer d'abord la mise à jour de Discover, qui s'installe au redémarrage. Le rappel s'affiche.
+2. - [x] `--resume` prépare ce qui reste. Échec provoqué, puis nouvel essai réussi, comme à l'étape 4 de R.
+3. - [x] `--resume` applique tout, sans échec.
+
+### T. `45-gnome-off` : pilote NVIDIA de Terra, module construit d'avance
+
+Avec la fausse carte (`card … nvidia`, à relancer après chaque redémarrage). Machine vieillie comme pour R, puis pilote de Terra plus ancien, fait comme dans `tests/containers/nvidia-update.sh`.
+
+1. `pixodrome-cli apply`, et `Ctrl+C` pendant la compilation :
+   - [x] elle s'arrête en quelques secondes, avec ses compilateurs. `/tmp` est vide (`PrivateTmp`), les en-têtes du noyau à venir sont retirés, rien n'est programmé.
+2. Relancer, aller au bout, redémarrer.
+   - [x] Le module du nouveau pilote est là pour les deux noyaux dès le premier démarrage. `akmods` ne construit rien : moins d'une seconde.
+   - [x] `--resume` applique le reste, dont le noyau CachyOS, qui démarre avec son module.
+3. Retirer le module du noyau en cours : `sudo dnf remove "kmod-nvidia-$(uname -r)*"`, sans redémarrer, car `akmods` le referait au démarrage. `pixodrome-cli apply` :
+   - [x] il dit que le module manque, nomme les noyaux qui l'ont, et ne retient que la réparation, sans exiger de mise à jour.
+   - [x] Le module est refait. Après le redémarrage, le reste du plan est de nouveau proposé.
+
+### U. `44-gnome-off` : noyau retenu, Flatpak, connexion limitée, batterie
+
+1. Même départ que T, avec les en-têtes du nouveau noyau abîmés exprès, comme dans le cas `current-held` du même script. `pixodrome-cli apply` :
+   - [x] la compilation échoue pour le nouveau noyau : il est retenu, le texte dit pourquoi, et le reste se met à jour avec le nouveau pilote.
+   - [x] L'ordinateur redémarre sur le noyau qui reste, avec son module.
+   - [x] `--resume` rappelle ce qui est retenu, n'exige aucune mise à jour, et applique tout. Le noyau retenu n'arrive pas pendant l'application.
+2. Réparer la cause et publier une autre mise à jour. Revenir à un ancien commit d'une application Flatpak du système et d'une autre de l'utilisateur, `nmcli connection modify … connection.metered yes`, puis `modprobe test_power` avec `ac_online` et `usb_online` à `off`. Pour ne pas attendre 24 heures, déplacer `/var/lib/pixodrome/update.json`.
+   - [x] Il annonce les Flatpak, puis demande une seconde fois à cause de la connexion limitée.
+   - [x] Les deux Flatpak sont mis à jour, le noyau retenu est construit cette fois, et la batterie est signalée avant le redémarrage.
+   - [x] Le nouveau noyau est là au redémarrage, avec son module.
+
 ## Le firmware virtuel
 
 Activer ou désactiver Secure Boot (essais G, H, I et J) : « Device Manager », « Secure Boot Configuration », « Attempt Secure Boot », sans toucher aux clés. Vérifié le 26/12/2026 (essais G et H).
@@ -333,12 +382,31 @@ tests/vm/machine.sh screenshot $M echec.png
 
 Démarrage arrêté sur « Booting … », sans rien au clavier : vu deux fois le 27/12/2026, au premier démarrage d'une machine neuve (`45-gnome-secure-boot`, `44-gnome-secure-boot`), et pas pendant une vingtaine de démarrages faits exprès pour le revoir. Cause inconnue. La seconde fois, éteindre la machine et la relancer a suffi. Vu aussi le 28/12/2026 sur `45-kde-off`, au redémarrage qui suit une mise à jour hors ligne réussie : cette fois, le journal montre que le noyau avait démarré, et s'arrête après 5 secondes, juste après « clocksource: Watchdog remote CPU 5 read timed out ». L'écran garde donc « Booting » alors que GRUB a fini. Relancer la machine a suffi.
 
+Revu deux fois le 28/12/2026, sur un ordinateur très chargé : `44-kde-off` avec le noyau CachyOS 7.4.0-5, après un redémarrage ordinaire, et `45-kde-off` avec le noyau 7.3.11-300, au démarrage qui devait installer une mise à jour. Ce qui est établi :
+
+- L'écran « Booting » ne dit rien : ces machines démarrent avec `console=ttyS0`, repris de l'installateur, et l'écran reste ainsi pendant **tout** démarrage, réussi ou non.
+- GRUB et le noyau ne sont pas en cause au sens où on le croyait. La racine et `/boot` sont montés, puis plus aucun programme n'avance après 4 à 5 secondes, tous les processeurs au repos. Le noyau, lui, vit encore.
+- « Watchdog remote CPU … read timed out » n'est pas un indice : le message vient aussi dans des démarrages réussis.
+- Éteindre pendant ce blocage n'a rien perdu : la mise à jour, pas encore commencée, s'est installée au démarrage suivant.
+
+Piste non vérifiée : `systemd` attendrait pour écrire sur ce port série. Sans `console=ttyS0` (`grubby --update-kernel=ALL --remove-args=console=ttyS0`), le blocage n'est pas revenu, mais sur une dizaine de démarrages seulement.
+
 ## Ce que ces essais ne prouvent pas
 
 - Qu'un jeu protégé démarre : seules les conditions connues sont contrôlées.
 - Une vraie carte graphique : la fausse carte n'existe que dans `/sys`, sans pilote.
 - Un vrai firmware et un vrai clavier : ceux-ci sont OVMF et QEMU.
 - Les pilotes NVIDIA et Intel, qui restent « non vérifiés ».
+
+**Non vérifié, demande une vraie carte NVIDIA** (essais T et U) :
+
+- le module construit avant le redémarrage se charge, et la carte affiche une image dès le premier démarrage ;
+- sans module, l'affichage se rabat sur nouveau et la session s'ouvre, pour lancer la réparation ;
+- après la réparation, ou avec un noyau retenu, la carte fonctionne avec le nouveau pilote ;
+- le pilote 580 : essayé en conteneur seulement, pas en machine virtuelle ;
+- tout cela avec Secure Boot actif, où la clé d'`akmods` signe ces modules.
+
+Non essayé non plus : une vraie batterie et un vrai partage de connexion (simulés dans U), une mise à jour de firmware sur un vrai appareil.
 
 Ensuite seulement : l'essai sur le PC AMD du mainteneur, avec son accord ce jour-là.
 
@@ -384,5 +452,11 @@ Pour les lignes du commit 83a4ca8, le RPM essayé est `pixodrome-0.1.0-0.2026122
 | J | 27/12/2026 |commit d5749da |Étapes 1 à 3 et 7 OK avec `45-gnome-secure-boot`, par Claude. À l'étape 1, sans `dnf upgrade` |
 | N | 27/12/2026 |commit d5749da |OK, par Claude, sauf la case vide : pilote 620.85.02 signé « ublue kernel » |
 | O | 27/12/2026 |branche `review-fixes`, avant son premier commit |OK sur Fedora 44 et 45, par Claude, noyaux 7.3.11-200 et 7.3.11-300, `tuned` 2.29.0-1. L'entrée est posée avec le script du RPM, pas avec `apply`. Sur Fedora 45, un redémarrage à chaud sur l'entrée habituelle s'est arrêté une fois sur « Booting », avant le noyau, sans cause établie ; elle a démarré après extinction |
-| P | 27/12/2026 |branche `spec-89-ticket-93`, avant sa fusion |OK, par Claude. Étapes 1 à 3 sur Fedora 45, GNOME et KDE ; étape 4 en annulant dans GNOME et en acceptant dans KDE ; étape 5 sous GNOME seulement. Sur Fedora 44, GNOME seulement, sans document ouvert : annulation, puis firmware. KDE sur Fedora 44 non essayé. Un premier démarrage de `45-kde-secure-boot` arrêté sur « Booting », réussi en relançant la machine |
+| P | 27/12/2026 |branche `spec-89-ticket-93`, avant sa fusion |OK, par Claude. Étapes 1 à 3 sur Fedora 45, GNOME et KDE ; étape 4 en annulant dans GNOME et en acceptant dans KDE ; étape 5 sous GNOME seulement. Sur Fedora 44, GNOME seulement, sans document ouvert : annulation, puis firmware. KDE sur Fedora 44 essayé ensuite, le 28/12/2026. Un premier démarrage de `45-kde-secure-boot` arrêté sur « Booting », réussi en relançant la machine |
 | Q | 28/12/2026 |branche `spec-89-ticket-100`, avant sa fusion |OK, par Claude. Étapes 1 et 2 sur Fedora 44 et 45, étape 3 jusqu'à la préparation sur les deux et jusqu'à l'application sur Fedora 45, étape 4 sur Fedora 44. À l'étape 3, la première recherche croyait d'abord le système à jour, à cause des listes de root. Corrigé, puis refait |
+| P | 28/12/2026 |branche `spec-89-ticket-105`, avant sa fusion |OK sur Fedora 44 avec KDE, qui manquait, par Claude : étape 1 et 3 avec `44-kde-secure-boot`, étape 2 avec `44-kde-off`. `Ctrl+C` pendant l'attente, puis annulation : `RebootToFirmwareSetup` reste à `b true`. Corrigé depuis, ligne suivante |
+| P | 28/12/2026 |branche `spec-89-review-fixes`, avant sa fusion |OK avec `45-kde-secure-boot`, par Claude, pour cette correction seulement. `Ctrl+C` pendant l'attente : `RebootToFirmwareSetup` repasse à `b false`, le texte dit que le bureau peut encore redémarrer, et KDE redémarre en effet après deux minutes, sans ouvrir le firmware. Puis Konsole fermée pendant l'attente : le menu du firmware s'ouvre. Le retour à la ligne du texte est corrigé après cet essai |
+| R | 28/12/2026 |branche `spec-89-ticket-105`, avant sa fusion |OK, par Claude, sur les quatre machines, `dnf5` 5.4.10.0-1 : 31 modifications avec GNOME, 26 avec KDE, aucun échec. Noyaux 6.19.10-300 vers 7.3.11-200 (Fedora 44), 7.2.11-300 vers 7.3.11-300 (Fedora 45), puis CachyOS 7.4.0-5. Sur `45-gnome-off`, faite avec T ; sur `45-kde-off`, avec S. Étape 4 sur `44-gnome-off` et `45-kde-off`. Défaut trouvé : le texte ne montrait que la fin du journal, et pas le paquet en cause. Corrigé, puis revu sur `45-kde-off`, dont le journal est en français ; simplifié ensuite, et essayé en conteneur |
+| S | 28/12/2026 |branche `spec-89-ticket-105`, avant sa fusion |OK, par Claude |
+| T | 28/12/2026 |branche `spec-89-ticket-105`, avant sa fusion |OK, par Claude : pilote 620.73.04 vers 620.85.02. Arrêt en huit secondes au plus, 279 Mo dans `/tmp` avant, 8 Ko après. `akmods.service` : 477 ms au premier démarrage |
+| U | 28/12/2026 |branche `spec-89-ticket-105`, avant sa fusion |OK, par Claude : noyau 7.3.11-200 retenu, puis construit et installé à la mise à jour suivante. 33 modifications appliquées avec le noyau retenu, aucun échec |

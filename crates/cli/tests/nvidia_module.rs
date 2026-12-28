@@ -8,7 +8,7 @@ use harness::fake_computer::{Execution, FakeComputer};
 use harness::run_apply;
 use pixodrome_application::session::Restart;
 use pixodrome_application::update::module::{PREPARE_WITH_MODULE, build};
-use pixodrome_application::update::{ARM, PREPARE};
+use pixodrome_application::update::{ARM, PREPARE, PREPARE_AS_READ};
 use pixodrome_cli::Exit;
 use pixodrome_engine::INSTALLED_CATALOGUE;
 
@@ -80,10 +80,10 @@ fn builds_the_driver_for_each_kernel_and_says_how_it_goes() {
 fn builds_nothing_without_the_driver_or_without_a_change_for_it() {
     let without_driver = computer();
     let without_change = computer().with_modules_to_build(&[]);
-    for computer in [without_driver, without_change] {
+    for (computer, prepare) in [(without_driver, PREPARE), (without_change, PREPARE_AS_READ)] {
         let (_, output) = apply(&computer, "y\ny\n");
         assert!(!output.contains("Building"), "{output}");
-        assert!(computer.executed().contains(&PREPARE.trim().to_owned()));
+        assert!(computer.executed().contains(&prepare.trim().to_owned()));
         assert_eq!(computer.restarts(), [Restart::Normal]);
     }
 }
@@ -235,4 +235,15 @@ fn what_is_prepared_again_only_builds_what_is_missing() {
     let prepare = PREPARE_WITH_MODULE.trim();
     assert_eq!(executed.iter().filter(|run| *run == prepare).count(), 2);
     assert!(executed.contains(&ARM.to_owned()));
+}
+
+#[test]
+fn dnf_is_not_blamed_for_the_preparation_of_the_driver() {
+    let computer = computer()
+        .with_modules_to_build(&[KERNEL])
+        .failing_to_prepare_the_modules();
+    let (_, output) = apply(&computer, "y\ny\n");
+    let why = "The updates failed: what the NVIDIA driver needs could not be prepared (error 1).";
+    assert!(output.contains(why), "{output}");
+    assert_nothing_is_left(&computer);
 }

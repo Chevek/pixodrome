@@ -547,7 +547,7 @@ show_startup_menu() {
 # The new card, the driver that is there, and the one that replaces it. With repaired=1, the
 # kernel in use does not have the module of the first one.
 change_series() {
-    local present="$2" next="$3" commands old new kernel
+    local present="$2" next="$3" commands old new kernel built_before=""
     old="$(driver_package "$present")" new="$(driver_package "$next")"
     show_card "$1"
     choices=()
@@ -568,9 +568,25 @@ change_series() {
     everything > "$work/everything"
     if as_pixodrome "$next" "$commands"; then fail "the commands of $next succeeded"; fi
     grep -q "needs-the-leftover" "$work/log" || fail "the commands of $next failed for another reason"
-    everything | cmp -s "$work/everything" - || fail "the failed commands of $next changed the packages"
+    everything_stays "$next"
     ok "the commands of $next fail and keep $present when another package needs it"
     prepare "rpm -e needs-the-leftover"
+    # The driver of Terra is built here: before the other one leaves, if that one works.
+    if [[ $next == nvidia-driver* && -n $(podman exec "$container" /usr/libexec/pixodrome/pixodrome-driver-module kernels) ]]; then
+        # shellcheck disable=SC2016
+        inside 'for header in /usr/src/kernels/*/include/linux/module.h; do
+            cp "$header" "$header.kept"; echo "#error broken on purpose" >> "$header"; done' || fail "no headers"
+        everything > "$work/everything"
+        if as_pixodrome "$next" "$commands"; then fail "the commands of $next succeeded"; fi
+        grep -q "the new NVIDIA driver could not be built: the old one stays" "$work/log" ||
+            fail "the commands of $next failed for another reason"
+        everything_stays "$next"
+        expect "$present still has its module" "[[ -n \$(/usr/libexec/pixodrome/pixodrome-driver-module kernels) ]]"
+        ok "the commands of $next keep $present when the new driver builds for no kernel"
+        # shellcheck disable=SC2016
+        inside 'for header in /usr/src/kernels/*/include/linux/module.h; do mv "$header.kept" "$header"; done' || fail "no headers"
+        built_before=1
+    fi
 
     as_pixodrome "$next" "$commands" || fail "the commands of $next failed"
     ok "the commands of $next replace $present"
@@ -584,6 +600,14 @@ sys.exit(not any(has(done, sys.argv[2], ("Remove", "Replaced")) and has(done, sy
                  for done in history))
 END
     ok "one transaction replaces the driver"
+    if [[ $built_before ]]; then
+        python3 -I - "$work/history" "$new" <<'END' || fail "the module did not come with the driver"
+import json, sys
+names = [[p["nevra"] for p in done["packages"] if p["action"] in ("Install", "Upgrade", "Downgrade")] for done in json.load(open(sys.argv[1]))]
+sys.exit(not any(any(n.startswith(sys.argv[2] + "-3:") for n in done) and any(n.startswith("kmod-nvidia") for n in done) for done in names))
+END
+        ok "its module comes in the same transaction"
+    fi
     expect "nothing of $present is left" \
         "version=\$(rpm -q --qf '%{version}' $new)
         rpm -qa --qf '%{name} %{version}\n' 'akmod-nvidia*' 'kmod-nvidia*' 'nvidia-*' 'libnvidia-*' 'xorg-x11-nvidia*' > /tmp/driver
@@ -1472,7 +1496,7 @@ install_pixodrome() {
     local file
     podman exec "$container" mkdir -p /usr/libexec/pixodrome /usr/share/pixodrome /root/enrolled
     podman cp "$here/system/keys" "$container:/usr/share/pixodrome/keys"
-    for file in pixodrome-{nvidia-signed,mok,akmods-key,personal-key,driver-kernel,driver-module,default-kernel,nouveau} 96-pixodrome-sign.install \
+    for file in pixodrome-{nvidia-signed,mok,akmods-key,personal-key,driver-kernel,driver-module,module-build,dnf-plan,default-kernel,nouveau} 96-pixodrome-sign.install \
         96-pixodrome-nvidia-titles.install 97-pixodrome-eac.install 98-pixodrome-fedora-default.install; do
         podman cp "$here/system/$file" "$container:/usr/libexec/pixodrome/"
     done
@@ -1505,6 +1529,17 @@ END
         printf "#!/usr/bin/bash\n%s\n" "if [[ \$1 == --default-kernel ]]; then cut -d= -f2 /root/default-kernel; else echo \"\$*\" > /root/default-kernel; fi" > /usr/bin/grubby
         chmod +x /usr/bin/{skopeo,grubby}' || fail "Pixodrome cannot be installed"
     podman cp "$here/tests/fake-mokutil" "$container:/usr/bin/mokutil"
+    # The build of a module in a service of its own: here, only its user and its directory.
+    # shellcheck disable=SC2016
+    inside 'cat > /usr/bin/systemd-run <<"END"
+#!/usr/bin/bash
+for option; do
+    case "$option" in --property=WorkingDirectory=*) cd "${option##*=}" ;; --) break ;; esac
+    shift
+done
+exec runuser -u akmods "$@"
+END
+        chmod +x /usr/bin/systemd-run' || fail "nothing can build a module"
 }
 
 # UEFI, with Secure Boot (1) or without it (0), no enrolled key, and perhaps in
@@ -1595,6 +1630,14 @@ packages() { podman exec "$container" rpm -qa --qf '%{name}.%{arch}\n' | sort -u
 
 # With the versions and the dates of installation.
 everything() { podman exec "$container" rpm -qa --qf '%{nevra} %{installtime}\n' | sort; }
+
+# After commands that failed: at most, what builds the module of the driver of Terra came.
+everything_stays() {
+    local changes
+    changes="$(everything | comm -3 "$work/everything" -)"
+    [[ $1 != nvidia-driver* ]] || changes="$(grep -vP '^\t' <<< "$changes" || true)"
+    [[ -z $changes ]] || fail "the failed commands of $1 changed the packages: $changes"
+}
 
 prepare() {
     inside "set -o pipefail; $1" || fail "the leftover cannot be installed"

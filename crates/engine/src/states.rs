@@ -278,6 +278,15 @@ impl<'a> From<&'a Leftover> for Check<'a> {
     }
 }
 
+/// What the checks of one modification or leftover answered: see [`States`].
+struct Checked {
+    id: String,
+    state: State,
+    signer: Option<Signer>,
+    is_incomplete: bool,
+    older_kernel: Option<OlderKernel>,
+}
+
 /// Checks every leftover, and every modification that suits the machine or excludes one that does,
 /// retained or not, so that a later choice needs no new analysis.
 pub(crate) fn check_states(
@@ -314,13 +323,13 @@ pub(crate) fn check_states(
                 let older_kernel = check.older_kernel.filter(|_| !is_there);
                 let older_kernel =
                     older_kernel.and_then(|script| OlderKernel::read(machine.run(script, LIMIT)));
-                (
-                    check.id.to_owned(),
+                Checked {
+                    id: check.id.to_owned(),
                     state,
                     signer,
                     is_incomplete,
                     older_kernel,
-                )
+                }
             })
             .collect()
     };
@@ -332,7 +341,14 @@ pub(crate) fn check_states(
             .collect()
     });
     let mut states = States::default();
-    for (id, state, signer, is_incomplete, older_kernel) in results {
+    for checked in results {
+        let Checked {
+            id,
+            state,
+            signer,
+            is_incomplete,
+            older_kernel,
+        } = checked;
         if let Some(older_kernel) = older_kernel {
             states.older_kernels.insert(id.clone(), older_kernel);
         }

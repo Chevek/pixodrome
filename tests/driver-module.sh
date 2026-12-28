@@ -51,13 +51,30 @@ expect "without an answer about the card, the module counts" no check $old
 mv "$PIXODROME_ROOT/hidden" "$PIXODROME_ROOT/sys"
 
 state="$PIXODROME_ROOT/var/lib/pixodrome/nvidia-signed"
-mkdir -p "${state%/*}"; touch "$state"
+mkdir -p "${state%/*}"; touch "$state"; driver nvidia-driver 620.85.02
 expect "signed driver: a module built here is not its own" no check $new
 module $new 620.85.02 "ublue kernel"
 expect "signed driver: its module" yes check $new
 expect "signed driver: nothing builds it here" no build $old
 [[ ! -e $PIXODROME_ROOT/done ]] || { echo "FAIL something was built"; exit 1; }
-rm "$state"; no_module $new
+origin() { [[ $("$script" origin) == "$2" ]] || { echo "FAIL $1: $("$script" origin)"; exit 1; }; echo "ok   $1"; }
+origin "the driver is the signed one" signed
+# The user has replaced or removed it by hand: its state file is still there.
+no_module $new
+driver
+expect "signed driver removed by hand: no kernel needs a module" yes check $new
+origin "signed driver removed by hand: no driver" ""
+for name in "nvidia-driver akmod-nvidia" "xorg-x11-drv-nvidia akmod-nvidia" "nvidia-driver-580xx akmod-nvidia-580xx"; do
+    driver "${name% *}" 620.85.02; with_package "${name#* }" 620.85.02
+    expect "signed driver replaced by hand by ${name% *}: no module" no check $new
+    module $new 620.85.02
+    expect "signed driver replaced by hand by ${name% *}: the module built here is its own" yes check $new
+    origin "signed driver replaced by hand by ${name% *}: a driver built here" built
+    no_module $new
+done
+driver nvidia-driver 620.85.02
+rm "$state"
+origin "without the state file, a driver built here" built
 
 expect "builds the module" yes build $new
 expect "and it is there" yes check $new
@@ -108,3 +125,7 @@ expect "asks again" yes at-startup $old
 rm "$PIXODROME_ROOT/boot/vmlinuz-$old"
 expect "after the removal of this kernel" yes at-startup $new
 waiting "a removed kernel is forgotten" ""
+
+order() { printf '%s\n' $new 6.18.70-1.cachylts1.fc45.x86_64 $old | "$script" order "$@" | head -n 1; }
+[[ $(order) == "$new" && $(order current) == "$new" && $(order 580xx) == *cachylts* ]] || { echo "FAIL order"; exit 1; }
+echo "ok   the order of the kernels follows the series, even before its driver comes"

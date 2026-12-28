@@ -5,91 +5,9 @@ use std::time::Duration;
 
 use pixodrome_engine::Machine;
 
-/// What DNF would download and install, and the space for it. Prints `download BYTES`,
-/// then `place NEEDED FREE DEVICE MOUNT`, in bytes, where it downloads, where it installs
-/// and on `/boot`.
-///
-/// - The lists are read again, as [`super::PREPARE`] does: older ones would give another size.
-/// - DNF only gives rounded totals: the exact sizes come from the repositories, package by
-///   package.
-/// - An old version leaves its place as soon as the new one is there, but a package that
-///   is only removed leaves last: its space is not counted.
-/// - No package owns most of what a kernel puts on `/boot`: the new one is expected to take
-///   as much as the largest one there, and a tenth more. The kernels that DNF removes leave
-///   before it comes, as `kernel-install` only adds it at the very end.
-/// - Before, `pixodrome-module-build` may build the NVIDIA module: it says what this takes,
-///   with the headers of the kernel, and in `/tmp`, which then has its place too.
-pub const NEEDS: &str = r#"set -o pipefail
-work="$(mktemp -d)" || exit 1
-trap 'rm -rf -- "$work"' EXIT
-# As for the search, a repository that is down is only left out.
-skip='--setopt=*.skip_if_unavailable=1'
-dnf upgrade --refresh --assumeno "$skip" > "$work/plan" 2> "$work/errors" ||
-    grep -qx 'Operation aborted by the user.' "$work/errors" || exit 1
-
-# The packages that are skipped are listed too, under another title.
-awk '
-    /^[^ ]/ {
-        coming = /^(Installing|Upgrading|Downgrading|Reinstalling)( weak)?( dependencies)?:$/
-        leaving = /^Removing/
-        next
-    }
-    !NF { coming = leaving = 0; next }
-    coming && $1 == "replacing" {
-        replaced += $(NF - 1) * 1024 ^ (index("BKMGT", substr($NF, 1, 1)) - 1)
-        next
-    }
-    coming || leaving { print (coming ? "in" : "out"), $1, $3 "." $2 }
-    END { printf "replaced %.0f\n", replaced }
-' "$work/plan" > "$work/packages" || exit 1
-module=/usr/libexec/pixodrome/pixodrome-module-build
-: > "$work/module"
-if [[ -x $module ]]; then "$module" space < "$work/packages" > "$work/module" || exit 1; fi
-{
-    awk '$1 == "in" { sub(/^[0-9]+:/, "", $3); print $2 "-" $3 }' "$work/packages"
-    awk '$1 == "headers" { print $2 }' "$work/module"
-} | sort -u > "$work/coming"
-: > "$work/found"
-if [[ -s $work/coming ]]; then
-    xargs -a "$work/coming" -d '\n' dnf -q repoquery --available "$skip" \
-        --queryformat '%{full_nevra} %{downloadsize} %{installsize}\n' > "$work/found" || exit 1
-fi
-# Several repositories may have the same package.
-sort -u -k 1,1 "$work/found" > "$work/sizes"
-# Without one of them, the sums would be wrong.
-[[ $(wc -l < "$work/coming") == "$(wc -l < "$work/sizes")" ]] || exit 1
-read -r download install < <(awk '
-    FILENAME != ARGV[2] { if ($1 == "again") again[$2]; next }
-    { d += $2; i += $3; sub(/-[0-9]+:/, "-", $1); if ($1 in again) d += $2 }
-    END { printf "%.0f %.0f\n", d, i }
-' "$work/module" "$work/sizes")
-replaced="$(awk '$1 == "replaced" { print $2 }' "$work/packages")"
-
-on_boot() {
-    stat --format=%s -- /boot/*-"$1" /boot/*-"$1".* 2> /dev/null | awk '{ s += $1 } END { printf "%.0f\n", s }'
-}
-kernels() {
-    awk -v way="$1" '$1 == way && $2 ~ /^kernel(-.*)?-core$/ && $2 !~ /-modules-/ { sub(/^[0-9]+:/, "", $3); print $3 }' \
-        "$work/packages"
-}
-largest=0 freed=0
-for modules in /lib/modules/*/; do
-    size="$(on_boot "$(basename "$modules")")"
-    (( size <= largest )) || largest=$size
-done
-for version in $(kernels out); do (( freed += $(on_boot "$version") )); done
-
-place() {
-    local needed=$(( $1 > 0 ? $1 : 0 )) space
-    space="$(df --block-size=1 --output=avail,source,target -- "$2" | tail -n 1)" || exit 1
-    echo "place $needed $space"
-}
-room() { awk -v path="$1" '$1 == "room" && $3 == path { s += $2 } END { printf "%.0f\n", s }' "$work/module"; }
-echo "download $download"
-place "$(( download + $(room /var/lib) ))" /var/lib
-place "$(( install - replaced + $(room /usr) ))" /usr
-if [[ -s $work/module ]]; then place "$(room /tmp)" /tmp; fi
-place "$(( $(kernels in | wc -l) * largest * 11 / 10 - freed ))" /boot"#;
+/// What DNF would download and install, and the space for it: `download BYTES`, then lines
+/// `place NEEDED FREE DEVICE MOUNT`, in bytes. The script says how it counts.
+pub const NEEDS: &str = "/usr/libexec/pixodrome/pixodrome-update-needs";
 
 /// What NetworkManager knows of the main connection.
 pub const METERED: &str = "busctl --timeout=3 get-property org.freedesktop.NetworkManager \

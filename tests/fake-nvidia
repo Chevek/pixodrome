@@ -12,6 +12,8 @@ card() {
 }
 # The installed driver: the name of its package and its version, or nothing.
 driver() { echo "$*" > "$PIXODROME_ROOT/driver"; }
+# Another package that comes with it.
+with_package() { echo "$*" >> "$PIXODROME_ROOT/driver"; }
 # The module of a kernel: its version, and who signed it.
 module() {
     mkdir -p "$PIXODROME_ROOT/lib/modules/$1"
@@ -28,11 +30,12 @@ units() { (cd "$PIXODROME_ROOT/etc/systemd/system/multi-user.target.wants" 2> /d
 
 mkdir -p "$PIXODROME_ROOT/bin"
 : > "$PIXODROME_ROOT/driver"
-# rpm -qa --qf '%{version}\n' PATTERN..., for this package only.
-fake rpm 'read -r name version < "$PIXODROME_ROOT/driver"
-for pattern in "$@"; do
-    if [[ -n $name && $name == $pattern ]]; then echo "$version"; fi
-done'
+# rpm -qa --qf '%{version}\n' PATTERN..., for these packages only.
+fake rpm 'while read -r name version; do
+    for pattern in "$@"; do
+        if [[ -n $name && $name == $pattern ]]; then echo "$version"; fi
+    done
+done < "$PIXODROME_ROOT/driver"'
 # modinfo -k KERNEL -F FIELD nvidia
 fake modinfo 'read -r version signer 2> /dev/null < "$PIXODROME_ROOT/lib/modules/$2/nvidia" || exit 1
 if [[ $4 == version ]]; then echo "$version"; else echo "$signer"; fi'

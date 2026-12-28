@@ -60,10 +60,18 @@ expect "the kernel in use has its headers" $in_use "built $in_use" $in_use "$cac
 check "it has the driver" yes
 no_module $in_use
 check "its driver is gone" no
+rm -r "${headers:?}/$in_use"
+check "its headers too: another kernel would have to have the driver" no
+module "$cachyos" 620.85.02
+check "another kernel has it, but nothing makes it start by default" no
+no_module "$cachyos"; mkdir "$headers/$in_use"
 module "$cachyos" 620.85.02
 check "another kernel has it, but it can be built for the one in use" no
 expect "without Secure Boot, the newest" "$cachyos" "built $cachyos,default $cachyos" "$fedora" "$cachyos"
 check "before the restart, the kernel that will start has the driver" yes
+fake uname 'echo 7.3.8-300.fc45.x86_64'
+check "that choice was made for another kernel" no
+fake uname 'echo 7.3.9-300.fc45.x86_64'
 no_module "$cachyos"
 check "none has it" no
 module $in_use 620.85.02
@@ -109,3 +117,59 @@ for answer in '\1' ''; do
 done
 fake dnf 'exit 1'
 expect "the headers of Fedora cannot come" failed "" "$cachyos"
+
+# Another driver leaves: the module of the new one is built before. The real build is that of
+# module-build.sh; here, it fails for the kernels in the file "refuses".
+fake dnf 'echo "$*" >> "$PIXODROME_ROOT/done"; [[ ! -e $PIXODROME_ROOT/fails ]] || exit 1
+printf "%s\n" "nvidia-driver 630.1" "akmod-nvidia 630.1" > "$PIXODROME_ROOT/driver"'
+scripts="$PIXODROME_ROOT/libexec"; mkdir "$scripts"
+cp "$here"/system/pixodrome-{driver-kernel,driver-module,default-kernel} "$scripts/"
+cat > "$scripts/pixodrome-module-build" <<'END'
+#!/usr/bin/bash
+echo "module $*" >> "$PIXODROME_ROOT/done"
+case $1 in
+    fetch) [[ ! -e $PIXODROME_ROOT/offline ]] || exit 1; echo 630.1 ;;
+    build) ! grep -qsxF "$2" "$PIXODROME_ROOT/refuses" ;;
+    built) echo "/work/$2.rpm" ;;
+esac
+END
+chmod +x "$scripts/pixodrome-module-build"
+# The code of the command, then what it did, with these headers. The old driver is the first argument.
+replaces() {
+    local what="$1" old="$2" wanted="$3" done="$4" code=0; shift 4
+    rm -rf "${headers:?}" "${PIXODROME_ROOT:?}/"{lib,var,done}; mkdir -p "$headers"; : > "$PIXODROME_ROOT/done"
+    read -ra old <<< "$old"; driver "${old[@]}"
+    for kernel in "$@"; do mkdir "$headers/$kernel"; touch "$PIXODROME_ROOT/boot/vmlinuz-$kernel"; done
+    [[ -n ${without:-} ]] || module "$1" "${old[1]:-1}"
+    "$scripts/pixodrome-driver-kernel" replace current dnf "do" --action=install new > /dev/null 2>&1 || code=$?
+    [[ $code == "$wanted" && $(paste -sd , "$PIXODROME_ROOT/done") == "$done" ]] ||
+        { echo "FAIL $what: code $code, did $(paste -sd , "$PIXODROME_ROOT/done")"; exit 1; }
+    echo "ok   $what"
+}
+mkdir -p "$PIXODROME_ROOT/boot"; card 0x10de; secure_boot '\0'
+installed="nvidia-driver-580xx 580.196.11"
+replaces "the module of the new driver comes with it" "$installed" 0 \
+    "module fetch current,module build $in_use,module built $in_use,do --action=install /work/$in_use.rpm --action=install new,module copied" $in_use "$fedora"
+echo "$in_use" > "$PIXODROME_ROOT/refuses"
+replaces "it does not build for the kernel in use, but for another one" "$installed" 0 \
+    "module fetch current,module build $in_use,module build $fedora,module built $fedora,do --action=install /work/$fedora.rpm --action=install new,module copied" $in_use "$fedora"
+module "$fedora" 630.1; : > "$PIXODROME_ROOT/done"
+[[ $("$scripts/pixodrome-driver-kernel" 2> /dev/null | tail -n 1) == "$fedora" && $(cat "$PIXODROME_ROOT/done") == "default $fedora" ]] ||
+    { echo "FAIL then: $(cat "$PIXODROME_ROOT/done")"; exit 1; }
+echo "ok   then this one becomes the default one, and nothing is built twice"
+echo "$fedora" >> "$PIXODROME_ROOT/refuses"
+replaces "it builds for no kernel: the old driver stays" "$installed" 1 \
+    "module fetch current,module build $in_use,module build $fedora,module copied" $in_use "$fedora"
+touch "$PIXODROME_ROOT/offline"
+replaces "nothing can be downloaded: the old driver stays" "$installed" 1 "module fetch current,module copied" $in_use
+rm "$PIXODROME_ROOT/"{offline,refuses}
+touch "$PIXODROME_ROOT/fails"
+replaces "the transaction fails: nothing of the module stays" "$installed" 1 \
+    "module fetch current,module build $in_use,module built $in_use,do --action=install /work/$in_use.rpm --action=install new,module copied" $in_use
+rm "$PIXODROME_ROOT/fails"
+replaces "no driver to lose" "" 0 "do --action=install new" $in_use
+without=1 replaces "a driver that no kernel can use" "$installed" 0 "do --action=install new" $in_use
+driver nvidia-driver 620.85.02; with_package akmod-nvidia 620.85.02; : > "$PIXODROME_ROOT/done"
+"$scripts/pixodrome-driver-kernel" replace current dnf "do" --action=install new > /dev/null
+[[ $(cat "$PIXODROME_ROOT/done") == "do --action=install new" ]] || { echo "FAIL the same driver"; exit 1; }
+echo "ok   the same driver is only repaired"

@@ -8,10 +8,15 @@
 #                                                NVIDIA card or without its driver
 #   pixodrome-driver-module kernels              without root: the installed kernels that have
 #                                                it, the newest first
-#   pixodrome-driver-module order < KERNELS      without root: the newest first, but the LTS ones
-#                                                of CachyOS before all with a driver of the
-#                                                series 580, which is not built for the others
-#                                                for long
+#   pixodrome-driver-module order [SERIES] < KERNELS   without root: the newest first, but the
+#                                                LTS ones of CachyOS before all with a driver
+#                                                of the series 580, which is not built for the
+#                                                others for long. SERIES: "current" or "580xx",
+#                                                by default that of the installed driver
+#   pixodrome-driver-module origin               without root: "signed" for the driver of Universal
+#                                                Blue, "built" for one whose module is built
+#                                                here, nothing without a driver or a card.
+#                                                126: unknown
 #   pixodrome-driver-module expected             without root: whether this computer has an
 #                                                NVIDIA card and its driver. 10: no driver,
 #                                                11: no card, another code: unknown
@@ -29,7 +34,14 @@ set -euo pipefail
 
 root="${PIXODROME_ROOT:-}"
 
-is_signed_driver() { [[ -e $root/var/lib/pixodrome/nvidia-signed ]]; }
+# The state file stays if the user replaces the driver by hand: another one always comes with
+# one of these packages, which never go with the signed one.
+is_signed_driver() {
+    local others
+    [[ -e $root/var/lib/pixodrome/nvidia-signed ]] || return 1
+    others="$(rpm -qa --nosignature 'akmod-nvidia*' 'xorg-x11-drv-nvidia*' < /dev/null)" || return 0
+    [[ -z $others ]]
+}
 
 # As the detection of the engine (gpu.rs). Without the list of the devices, nothing says
 # that there is no card.
@@ -54,13 +66,13 @@ driver_versions() {
 has_module() {
     local versions version
     may_have_card || return 0
+    # Without an answer, nothing says that the module is missing.
+    versions="$(driver_versions)" || exit 126
+    [[ -n $versions ]] || return 0
     if is_signed_driver; then
         [[ "$(modinfo -k "$1" -F signer nvidia 2> /dev/null)" == "ublue kernel" ]]
         return
     fi
-    # Without an answer, nothing says that the module is missing.
-    versions="$(driver_versions)" || exit 126
-    [[ -n $versions ]] || return 0
     version="$(modinfo -k "$1" -F version nvidia 2> /dev/null)" || return 1
     [[ -n $version ]] && grep -qFx -- "$version" <<< "$versions"
 }
@@ -77,9 +89,19 @@ kernels() {
     done | sort -rV
 }
 
+origin() {
+    local versions
+    may_have_card || return 0
+    versions="$(driver_versions)" || exit 126
+    [[ -n $versions ]] || return 0
+    if is_signed_driver; then echo signed; else echo built; fi
+}
+
 order() {
-    local series=""
-    if may_have_card; then
+    local series="${1:-}"
+    if [[ -n $series ]]; then
+        series="${series#current}"
+    elif may_have_card; then
         # Without an answer, only the versions count.
         series="$(rpm -qa --nosignature --qf '%{version}\n' 'nvidia-driver-580xx' 'xorg-x11-drv-nvidia-580xx' < /dev/null)" || true
     fi
@@ -128,9 +150,10 @@ at_startup() {
 case "${1:-}" in
     check) has_module "${2:-$(uname -r)}" ;;
     kernels) kernels ;;
-    order) order ;;
+    order) order "${2:-}" ;;
+    origin) origin ;;
     expected) expected ;;
     build) build "${2:?a kernel}" ;;
     at-startup) at_startup "${2:?a kernel}" ;;
-    *) die "usage: check [KERNEL], kernels, order, expected, build KERNEL, at-startup KERNEL" ;;
+    *) die "usage: check [KERNEL], kernels, order [SERIES], origin, expected, build KERNEL, at-startup KERNEL" ;;
 esac

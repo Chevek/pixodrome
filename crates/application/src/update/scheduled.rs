@@ -36,13 +36,25 @@ pub fn scheduled(machine: &dyn Machine) -> Option<Scheduled> {
     }
 }
 
+/// The version of Fedora whose packages DNF has downloaded, but that no start installs yet:
+/// the preliminary update would take their place.
+pub fn downloaded_version(machine: &dyn Machine) -> Option<String> {
+    let link = machine.run(SCHEDULED, LIMIT).ok()?.stdout;
+    (link.trim_end() != OF_DNF && changes_version(machine)).then_some(())?;
+    let version = value(&machine.read_file(STATE).ok()?, "target_releasever")?;
+    let version = version.trim_matches('"');
+    let is_version = !version.is_empty() && version.chars().all(|c| c.is_ascii_alphanumeric());
+    is_version.then(|| version.to_owned())
+}
+
 /// Whether what DNF keeps for the next start is for another version of Fedora.
 fn changes_version(machine: &dyn Machine) -> bool {
     let state = machine.read_file(STATE).unwrap_or_default();
-    let value = |key: &str| {
-        let mut pairs = state.lines().filter_map(|line| line.split_once('='));
-        let (_, value) = pairs.find(|(name, _)| name.trim() == key)?;
-        Some(value.trim().to_owned())
-    };
-    value("target_releasever") != value("system_releasever")
+    value(&state, "target_releasever") != value(&state, "system_releasever")
+}
+
+fn value(state: &str, key: &str) -> Option<String> {
+    let mut pairs = state.lines().filter_map(|line| line.split_once('='));
+    let (_, value) = pairs.find(|(name, _)| name.trim() == key)?;
+    Some(value.trim().to_owned())
 }

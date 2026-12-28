@@ -7,7 +7,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use pixodrome_application::update::last::{LOG, STATE};
 use pixodrome_application::update::module::PREPARE_WITH_MODULE;
 use pixodrome_application::update::scheduled::SCHEDULED;
-use pixodrome_application::update::{ARM, CLEAN, IS_ARMED, PREPARE, PREPARED};
+use pixodrome_application::update::{ARM, CLEAN, IS_ARMED, PREPARE, PREPARE_AS_READ, PREPARED};
 use pixodrome_application::{
     CHANGED_SINCE_START, CHECK_UPDATES, Commands, HISTORY, ONLY_HELD_BACK, Output,
 };
@@ -31,8 +31,10 @@ pub struct Offline {
     /// The clock when the start installs them, in hours before now.
     hours_ago: u64,
     keeps_another: bool,
-    /// What happens while the user thinks about the first question.
+    /// What happens while the user thinks about the first question of the helper.
     meanwhile: Option<Meanwhile>,
+    /// What another tool arms while the user thinks about the next question of the command.
+    before_answer: Option<Other>,
 }
 
 /// How a start that should install the updates ends instead.
@@ -58,6 +60,11 @@ pub enum Other {
     /// A tool that Pixodrome does not know.
     Unknown,
 }
+
+/// As dnf 5.4.10.0 wrote it in a container, on 27/12/2026.
+const UPGRADE: &str = "[offline-transaction-state]\nverb = \"system-upgrade download\"\n\
+                       system_releasever = \"44\"\ntarget_releasever = \"45\"\n\
+                       status = \"ready\"\n";
 
 enum Meanwhile {
     Arms(Other),
@@ -100,6 +107,37 @@ impl FakeComputer {
         self
     }
 
+    /// The same, while the user thinks about the first question of the command.
+    pub fn with_an_update_before_the_answer_of(self, other: Other) -> Self {
+        self.offline.lock().unwrap().before_answer = Some(other);
+        self
+    }
+
+    pub fn wait_for_an_answer(&self) {
+        let mut offline = self.offline.lock().unwrap();
+        if let Some(other) = offline.before_answer.take() {
+            self.arm_other(&mut offline, other);
+        }
+    }
+
+    /// The packages of another version of Fedora are there, but no start installs them.
+    pub fn with_a_downloaded_fedora(self) -> Self {
+        self.machine.change_file(STATE, Ok(UPGRADE.as_bytes()));
+        self
+    }
+
+    /// The user updates the system without Pixodrome.
+    pub fn update_by_hand(&self) {
+        let mut history = self.history.lock().unwrap();
+        let id = history.len() + 1;
+        let done = json!({
+            "id": id, "user_id": 1000, "command_line": "dnf upgrade", "status": "Ok", "end_time": 0,
+        });
+        history.insert(0, done);
+        let list = Value::from(history.clone()).to_string();
+        self.machine.change_output(HISTORY, &list);
+    }
+
     /// GNOME Software has prepared its updates with DNF, for the next start.
     pub fn with_an_update_of_software(self) -> Self {
         let mut offline = self.offline.lock().unwrap();
@@ -113,11 +151,7 @@ impl FakeComputer {
     fn arm_other(&self, offline: &mut Offline, other: Other) {
         offline.other = Some(other);
         if other == Other::FedoraUpgrade {
-            // As dnf 5.4.10.0 wrote it in a container, on 27/12/2026.
-            let state = "[offline-transaction-state]\nverb = \"system-upgrade download\"\n\
-                         system_releasever = \"44\"\ntarget_releasever = \"45\"\n\
-                         status = \"ready\"\n";
-            self.machine.change_file(STATE, Ok(state.as_bytes()));
+            self.machine.change_file(STATE, Ok(UPGRADE.as_bytes()));
             let packages = br#"{"rpms":[]}"#;
             self.machine.change_file(PREPARED, Ok(packages));
         }
@@ -237,9 +271,9 @@ impl FakeComputer {
     ) -> Option<io::Result<Option<i32>>> {
         let mut offline = self.offline.lock().unwrap();
         let result = match commands.script {
-            PREPARE | PREPARE_WITH_MODULE => {
+            PREPARE | PREPARE_AS_READ | PREPARE_WITH_MODULE => {
                 assert!(!commands.script.contains("--allowerasing"));
-                self.assert_modules_are_ready(commands.script == PREPARE_WITH_MODULE);
+                self.assert_modules_are_ready(commands.script);
                 offline.is_armed = false;
                 if offline.other == Some(Other::FedoraUpgrade) {
                     offline.other = None;

@@ -211,7 +211,7 @@ END' || fail "the container cannot be prepared"
         "${apply[@]}" > /root/first 2>&1 & begun
         code=0; "${apply[@]}" > /root/output 2>&1 || code=$?
         tail -n 2 /root/output; [[ $code == 7 ]]
-        grep -F "Pixodrome is already applying modifications on this machine." /root/output
+        grep -F "Pixodrome is already applying modifications or preparing updates on this machine," /root/output
         refute "${as_alice[@]}" flock --nonblock /run/pixodrome.lock true
         refute systemctl poweroff --check-inhibitors=yes
         manager="org.freedesktop.login1 /org/freedesktop/login1 org.freedesktop.login1.Manager"
