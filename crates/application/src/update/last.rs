@@ -1,14 +1,17 @@
 //! What became of the last preliminary update that was armed, once the computer has
 //! restarted. The helper notes where DNF was before; its history tells the rest.
 
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, UNIX_EPOCH};
 
 use pixodrome_engine::Machine;
 use serde::{Deserialize, Serialize};
 
+use super::IS_ARMED;
+use super::scheduled::scheduled;
 use crate::HISTORY;
 use crate::control::LIMIT;
 use crate::log_file::utc;
+use crate::start::{boot_id, now};
 
 /// Only root can write there, and everyone can read it. It stays after a restart.
 pub const ARMED_UPDATE: &str = "/var/lib/pixodrome/update.json";
@@ -21,12 +24,10 @@ pub const STATE: &str = "/usr/lib/sysimage/libdnf5/offline/offline-transaction-s
 pub const LOG: &str = "journalctl --quiet --no-pager --output=cat --lines=10 \
                        --unit=dnf5-offline-transaction.service";
 
-const BOOT_ID: &str = "/proc/sys/kernel/random/boot_id";
-
 /// How long a successful update is enough.
 const ENOUGH: Duration = Duration::from_secs(24 * 3600);
 
-/// What the helper notes just before it arms an update.
+/// What the helper notes once an update is armed.
 #[derive(Debug, Deserialize, Serialize)]
 pub(super) struct Armed {
     /// In seconds, since 1970.
@@ -40,7 +41,7 @@ impl Armed {
     pub(super) fn now(machine: &dyn Machine, last_transaction: u64) -> Self {
         Self {
             at: now(),
-            boot_id: boot_id(machine),
+            boot_id: boot_id(machine).unwrap_or_default(),
             last_transaction,
         }
     }
@@ -71,14 +72,39 @@ pub enum LastResult {
     NotRun,
 }
 
-/// `None` if none was armed, or if the computer has not restarted since. Needs no root.
+fn armed(machine: &dyn Machine) -> Option<Armed> {
+    serde_json::from_str(&machine.read_file(ARMED_UPDATE).ok()?).ok()
+}
+
+fn is_of_this_start(armed: &Armed, machine: &dyn Machine) -> bool {
+    armed.boot_id == boot_id(machine).unwrap_or_default()
+}
+
+/// Whether the next start installs updates that the user already accepted, with the packages
+/// as they are now: only the restart is missing. Needs no root.
+pub fn waits_for_restart(machine: &dyn Machine) -> bool {
+    let Some(armed) = armed(machine).filter(|armed| is_of_this_start(armed, machine)) else {
+        return false;
+    };
+    let is_armed = machine.run(IS_ARMED, LIMIT);
+    is_armed.is_ok_and(|output| output.code == Some(0))
+        && scheduled(machine).is_none()
+        && history(machine).is_some_and(|history| {
+            let last = history.iter().map(|ran| ran.id).max();
+            last.unwrap_or_default() == armed.last_transaction
+        })
+}
+
+/// `None` if none was armed, if the computer has not restarted since, or if the system was
+/// updated in another way after a failure. Needs no root.
 pub fn last_update(machine: &dyn Machine) -> Option<LastUpdate> {
-    let armed: Armed = serde_json::from_str(&machine.read_file(ARMED_UPDATE).ok()?).ok()?;
-    if armed.boot_id == boot_id(machine) {
-        return None;
-    }
+    let armed = armed(machine).filter(|armed| !is_of_this_start(armed, machine))?;
     let [date, ..] = utc(UNIX_EPOCH + Duration::from_secs(armed.at));
-    let result = match ran_since(machine, armed.last_transaction)? {
+    let mut since = history(machine)?;
+    since.retain(|ran| ran.id > armed.last_transaction);
+    let ran = since.iter().filter(|ran| ran.has("--offline"));
+    let ran = ran.max_by_key(|ran| ran.id);
+    let result = match ran {
         Some(ran) if ran.status == "Ok" => LastResult::Installed {
             is_recent: now().abs_diff(ran.end_time) < ENOUGH.as_secs(),
         },
@@ -88,6 +114,14 @@ pub fn last_update(machine: &dyn Machine) -> Option<LastUpdate> {
             messages: messages(machine),
         },
     };
+    let is_over = |done: &Ran| {
+        done.status == "Ok"
+            && ran.is_none_or(|ran| done.id > ran.id)
+            && UPDATES.iter().any(|command| done.has(command))
+    };
+    if !matches!(result, LastResult::Installed { .. }) && since.iter().any(is_over) {
+        return None;
+    }
     Some(LastUpdate { date, result })
 }
 
@@ -98,15 +132,13 @@ pub(super) fn is_unfinished(machine: &dyn Machine) -> bool {
     lines.any(|line| line.trim() == r#"status = "transaction-incomplete""#)
 }
 
-/// The last offline transaction of DNF after this one. The outer `None`: the history gives
-/// no answer.
-fn ran_since(machine: &dyn Machine, last: u64) -> Option<Option<Ran>> {
+/// The commands of DNF that update the whole system.
+const UPDATES: [&str; 4] = ["upgrade", "update", "distro-sync", "dsync"];
+
+/// `None`: DNF gives no answer.
+fn history(machine: &dyn Machine) -> Option<Vec<Ran>> {
     let output = machine.run(HISTORY, LIMIT).ok()?;
-    let history: Vec<Ran> = serde_json::from_str(&output.stdout).ok()?;
-    // DNF keeps there the command that prepared it.
-    let is_offline = |ran: &Ran| ran.command_line.split(' ').any(|word| word == "--offline");
-    let since = history.into_iter().filter(|ran| ran.id > last);
-    Some(since.filter(is_offline).max_by_key(|ran| ran.id))
+    serde_json::from_str(&output.stdout).ok()
 }
 
 #[derive(Deserialize)]
@@ -120,21 +152,17 @@ struct Ran {
     end_time: u64,
 }
 
+impl Ran {
+    /// DNF keeps there the command of the user, or the one that prepared the transaction.
+    fn has(&self, word: &str) -> bool {
+        self.command_line.split(' ').any(|other| other == word)
+    }
+}
+
 fn messages(machine: &dyn Machine) -> Vec<String> {
     let output = machine.run(LOG, LIMIT).ok();
     let output = output.filter(|output| output.code == Some(0));
     let text = output.map(|output| output.stdout).unwrap_or_default();
     let lines = text.lines().filter(|line| !line.trim().is_empty());
     lines.map(str::to_owned).collect()
-}
-
-fn now() -> u64 {
-    let since = SystemTime::now().duration_since(UNIX_EPOCH);
-    since.unwrap_or_default().as_secs()
-}
-
-/// It changes at every start of the computer.
-fn boot_id(machine: &dyn Machine) -> String {
-    let id = machine.read_file(BOOT_ID).unwrap_or_default();
-    id.trim().to_owned()
 }

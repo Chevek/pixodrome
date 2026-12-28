@@ -31,6 +31,7 @@ pub(super) struct ModuleBuild {
     /// What the files made for the build become.
     files: Mutex<Files>,
     cannot_clean: bool,
+    cannot_prepare: bool,
     interrupted: (Mutex<bool>, Condvar),
 }
 
@@ -76,6 +77,12 @@ impl FakeComputer {
     /// The updates bring this kernel too, if they are prepared a second time.
     pub fn then_needing_a_module_for(self, kernel: &str) -> Self {
         self.module_build.then.lock().unwrap().push(kernel.into());
+        self
+    }
+
+    /// Its signature is not valid, for example.
+    pub fn failing_to_prepare_the_modules(mut self) -> Self {
+        self.module_build.cannot_prepare = true;
         self
     }
 
@@ -152,6 +159,7 @@ impl FakeComputer {
         let mut kernels = state.kernels.lock().unwrap();
         let mut files = state.files.lock().unwrap();
         match commands.script {
+            GET if state.cannot_prepare => Some(Ok(Some(1))),
             GET | GET_AGAIN => {
                 assert_eq!(*files == Files::Made, commands.script == GET_AGAIN);
                 if commands.script == GET {

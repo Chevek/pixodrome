@@ -1008,6 +1008,14 @@ fn mode(mode: Mode) -> &'static str {
     }
 }
 
+/// The application of this desktop that installs the updates.
+pub fn app_store(desktop: Desktop) -> &'static str {
+    match desktop {
+        Desktop::Gnome => "Software",
+        Desktop::Kde => "Discover",
+    }
+}
+
 pub fn desktop(desktop: Desktop) -> &'static str {
     match desktop {
         Desktop::Gnome => "GNOME",

@@ -3,7 +3,10 @@
 //! them at once, so it is only for a desktop that cannot be asked.
 
 use std::io;
+use std::os::unix::process::CommandExt;
 use std::process::{Command, Stdio};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use pixodrome_engine::{CommandOutput, Desktop};
 
@@ -31,19 +34,34 @@ pub trait Restarter {
     /// Runs this command to its end, however long, with the rights of the session and
     /// untranslated messages.
     fn run(&self, command: &[&str]) -> io::Result<CommandOutput>;
+
+    /// From now on, or no longer, neither Ctrl+C nor a terminal that closes may end this
+    /// program: something has to be undone if the restart does not take place.
+    fn must_end(&self, must: bool) {
+        let _ = must;
+    }
 }
 
 /// The real session. No root is needed.
-pub struct SessionRestarter;
+#[derive(Default)]
+pub struct SessionRestarter {
+    /// See [`Restarter::must_end`]: the program that receives the signals reads it.
+    pub must_end: Arc<AtomicBool>,
+}
 
 impl Restarter for SessionRestarter {
     fn run(&self, command: &[&str]) -> io::Result<CommandOutput> {
-        let output = Command::new(command[0])
+        let mut program = Command::new(command[0]);
+        program
             .args(&command[1..])
             .env("LC_ALL", "C")
             // systemctl may ask for a password there.
-            .stdin(Stdio::inherit())
-            .output()?;
+            .stdin(Stdio::inherit());
+        if self.must_end.load(Ordering::SeqCst) && command[0] != SYSTEMCTL {
+            // Ctrl+C would end the request too, whose answer has to be known.
+            program.process_group(0);
+        }
+        let output = program.output()?;
         let text = |bytes: Vec<u8>| String::from_utf8_lossy(&bytes).into_owned();
         Ok(CommandOutput {
             code: output.status.code(),
@@ -51,7 +69,13 @@ impl Restarter for SessionRestarter {
             stderr: text(output.stderr),
         })
     }
+
+    fn must_end(&self, must: bool) {
+        self.must_end.store(must, Ordering::SeqCst);
+    }
 }
+
+const SYSTEMCTL: &str = "/usr/bin/systemctl";
 
 /// Restarts the computer. The only way to do it, for every interface: only after the
 /// user has said yes. Returns once the restart is accepted, or once it is known that it
@@ -64,8 +88,13 @@ pub fn restart(
 ) -> Result<(), NotRestarted> {
     let opens_firmware = restart == Restart::FirmwareSettings;
     let result = if opens_firmware {
+        restarter.must_end(true);
         open_firmware_next(restarter, true).and_then(|()| ask_desktop(restarter, desktop))
     } else {
+        // An earlier request that was cut short may have left this.
+        if firmware_opens_next(restarter) {
+            let _ = open_firmware_next(restarter, false);
+        }
         ask_desktop(restarter, desktop)
     };
     let result = match result {
@@ -77,6 +106,7 @@ pub fn restart(
         // Otherwise a later restart, for another reason, would open them.
         let _ = open_firmware_next(restarter, false);
     }
+    restarter.must_end(false);
     result
 }
 
@@ -95,6 +125,21 @@ fn open_firmware_next(restarter: &dyn Restarter, opens: bool) -> Result<(), Refu
     let method = "org.freedesktop.login1.Manager.SetRebootToFirmwareSetup";
     let opens = if opens { "true" } else { "false" };
     call(restarter, LOGIND, method, &[opens]).map(drop)
+}
+
+fn firmware_opens_next(restarter: &dyn Restarter) -> bool {
+    let answer = logind_property(restarter, "RebootToFirmwareSetup");
+    answer.is_ok_and(|answer| answer.contains("true"))
+}
+
+fn logind_property(restarter: &dyn Restarter, name: &str) -> Result<String, Refusal> {
+    let get = "org.freedesktop.DBus.Properties.Get";
+    call(
+        restarter,
+        LOGIND,
+        get,
+        &["org.freedesktop.login1.Manager", name],
+    )
 }
 
 fn ask_desktop(restarter: &dyn Restarter, desktop: Desktop) -> Result<(), Refusal> {
@@ -121,20 +166,14 @@ fn follow_kde(restarter: &dyn Restarter) -> Result<(), NotRestarted> {
             Err(_) => return Ok(()),
         }
     }
-    let property = ["org.freedesktop.login1.Manager", "PreparingForShutdown"];
-    match call(
-        restarter,
-        LOGIND,
-        "org.freedesktop.DBus.Properties.Get",
-        &property,
-    ) {
+    match logind_property(restarter, "PreparingForShutdown") {
         Ok(answer) if answer.contains("false") => Err(NotRestarted::Cancelled),
         _ => Ok(()),
     }
 }
 
 fn ask_systemd(restarter: &dyn Restarter, opens_firmware: bool) -> Result<(), NotRestarted> {
-    let mut command = vec!["/usr/bin/systemctl", "reboot"];
+    let mut command = vec![SYSTEMCTL, "reboot"];
     if opens_firmware {
         command.push("--firmware-setup");
     }

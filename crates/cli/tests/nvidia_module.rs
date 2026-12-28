@@ -236,3 +236,14 @@ fn what_is_prepared_again_only_builds_what_is_missing() {
     assert_eq!(executed.iter().filter(|run| *run == prepare).count(), 2);
     assert!(executed.contains(&ARM.to_owned()));
 }
+
+#[test]
+fn dnf_is_not_blamed_for_the_preparation_of_the_driver() {
+    let computer = computer()
+        .with_modules_to_build(&[KERNEL])
+        .failing_to_prepare_the_modules();
+    let (_, output) = apply(&computer, "y\ny\n");
+    let why = "The updates failed: what the NVIDIA driver needs could not be prepared (error 1).";
+    assert!(output.contains(why), "{output}");
+    assert_nothing_is_left(&computer);
+}

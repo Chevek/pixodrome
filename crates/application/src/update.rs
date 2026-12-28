@@ -70,11 +70,12 @@ pub const IS_ARMED: &str = r#"[[ "$(readlink /system-update)" == /usr/lib/sysima
 grep -qx 'status = "ready"' /usr/lib/sysimage/libdnf5/offline/offline-transaction-state.toml"#;
 
 /// Removes what is prepared, armed or not. DNF would also disarm the update of another
-/// tool, such as Discover: its link is put back.
+/// tool, such as Discover: its link is put back, even if it came during this command.
 pub const CLEAN: &str = r#"
 other="$(readlink /system-update || true)"
 if [[ $other == /usr/lib/sysimage/libdnf5/offline ]]; then rm /system-update; other=; fi
 dnf offline clean
+if [[ -z $other && -e /var/lib/PackageKit/offline-update-action ]]; then other=/var/lib/PackageKit/prepared-update; fi
 if [[ $other && ! -L /system-update ]]; then ln -s -- "$other" /system-update; fi
 "#;
 

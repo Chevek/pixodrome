@@ -287,6 +287,13 @@ fn system_updates_come_before_what_secure_boot_needs() {
     );
     assert!(!after.contains("first? [y/N]"), "{after}");
     assert!(computer.has_installed_the_updates());
+
+    // What comes once Secure Boot is on is not forgotten.
+    let updates = Execution::succeeds().transaction(&["U app 2-1", "O app 1-1"]);
+    let computer = computer_with(off, &["check fast-kernel"]).with_updates(updates);
+    let (_, output) = apply(&computer, &[], "c\ny\ny\ny\n");
+    let all = "After the restart, still to do or to confirm: fedora-default, fonts.";
+    assert!(output.contains(all), "{output}");
 }
 
 #[test]

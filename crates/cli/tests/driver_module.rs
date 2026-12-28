@@ -4,7 +4,7 @@
 mod harness;
 
 use harness::fake_computer::fake_machine::FakeMachine;
-use harness::fake_computer::{Execution, FakeComputer};
+use harness::fake_computer::{Execution, FakeComputer, Other};
 use harness::{run_apply, run_command};
 use pixodrome_application::RefusalReason;
 use pixodrome_application::session::{self, Ending};
@@ -302,4 +302,46 @@ fn the_repair_keeps_the_saved_choices_for_the_rest() {
         computer.executed(),
         ["install performance", "install fonts", "remove old-tool"]
     );
+}
+
+#[test]
+fn the_repair_says_that_it_cancels_a_scheduled_update() {
+    let computer = computer(machine(OLD)).with_an_update_of(Other::Discover);
+    let told = "The repair of the NVIDIA driver cancels it";
+    let (exit, output) = apply(&computer, &["--yes"], "");
+    assert!(output.contains(told), "{output}");
+    assert_eq!(exit, Exit::UpdatesFirst);
+    assert_eq!(computer.executed(), [""; 0]);
+
+    let (exit, output) = apply(&computer, &[], "y\n");
+    let (before, _) = output.split_once("Apply 1 change").unwrap();
+    assert!(
+        before.contains("by Discover") && before.contains(told),
+        "{before}"
+    );
+    assert_eq!(exit, Exit::Success);
+    assert_eq!(computer.executed(), ["install performance"]);
+}
+
+#[test]
+fn the_root_helper_cancels_a_scheduled_update_for_nothing_else() {
+    let working = machine(OLD).command(DRIVER_MODULE_CHECK, 0, "");
+    let computer = computer(working).with_an_update_of(Other::Discover);
+    match helper(&computer, &["fonts"]) {
+        Ending::Refused(reasons) => {
+            assert_eq!(reasons, [RefusalReason::OtherUpdateScheduled]);
+        }
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(computer.executed(), [""; 0]);
+}
+
+#[test]
+fn says_what_to_do_without_any_repair() {
+    // No driver of the catalogue is for this card.
+    let old = machine("").pci(&[("0x10de", "0x0640", "0x030000")]);
+    let (_, output, _) = run_command(None, &computer(old), &["plan"], "");
+    let what = "This plan has no repair, and Pixodrome has no other driver to propose. Install the \
+                system updates";
+    assert!(output.contains(what), "{output}");
 }

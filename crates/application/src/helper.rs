@@ -6,9 +6,10 @@ use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 
-use pixodrome_engine::{INSTALLED_CATALOGUE, Machine, load_catalogue};
+use pixodrome_engine::{DRIVER_MODULE_CHECK, INSTALLED_CATALOGUE, Machine, load_catalogue};
 
-use crate::control::Control;
+use crate::control::{Control, LIMIT};
+use crate::update::scheduled::scheduled;
 use crate::{
     Event, Executor, FORMAT, Hold, Log, RefusalReason, StopRequest, User, apply, read_list, update,
 };
@@ -220,6 +221,15 @@ fn accept(
         .and_then(|source| load_catalogue(&source).ok())
         .ok_or(vec![RefusalReason::InvalidCatalogue])?;
     let steps = read_list(ids, &catalogue, &user, machine, executor)?;
+    // A transaction would cancel it. The list can then only be the repair of the NVIDIA
+    // driver, if its module is missing: the user was told.
+    let repairs = || {
+        let module = machine.run(DRIVER_MODULE_CHECK, LIMIT);
+        module.is_ok_and(|output| output.code == Some(1))
+    };
+    if scheduled(machine).is_some() && !repairs() {
+        return Err(vec![RefusalReason::OtherUpdateScheduled]);
+    }
     if !Control::new(&user, machine, executor).blocks() {
         return Err(vec![RefusalReason::TransactionsNotControlled]);
     }

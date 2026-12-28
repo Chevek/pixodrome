@@ -41,7 +41,12 @@ pub fn restart(
              that. If the terminal warns that pixodrome-cli is still running, close it anyway."
         }
     };
-    let told = sentences(&["Restarting.", notes.during, desktop_asks]);
+    // Otherwise nobody could undo the request to the firmware, once cancelled.
+    let interrupts = match restart {
+        Restart::Normal => "",
+        Restart::FirmwareSettings => "Ctrl+C cannot cancel it: only your desktop can.",
+    };
+    let told = sentences(&["Restarting.", notes.during, desktop_asks, interrupts]);
     writeln!(output, "\n{told}")?;
     output.flush()?;
     match session::restart(restarter, situation.desktop, restart) {

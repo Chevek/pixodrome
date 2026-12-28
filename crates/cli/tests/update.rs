@@ -582,6 +582,11 @@ fn the_update_of_another_tool_is_never_taken_for_ours() {
 fn updates_that_were_agreed_to_wait_for_a_restart_that_did_not_come() {
     let computer = computer(updates()).refusing_to_restart();
     let (_, output, _) = apply(&computer, &[], "y\ny\nn\n");
+    // Before the question that follows, which can be interrupted.
+    let scheduled = "\nThe updates are scheduled. The next restart installs them. To cancel them \
+                     instead: sudo dnf offline clean\n";
+    let (_, after) = output.split_once(scheduled).unwrap();
+    assert!(after.contains("Remember your choices"), "{after}");
     assert!(
         output.contains(
             "The computer did not restart (Operation inhibited by \"alice\"). The updates stay ready: the next restart \
@@ -664,5 +669,79 @@ fn a_helper_that_dies_is_never_a_success() {
         assert!(errors.contains("ended without a report"), "{errors}");
         assert!(!output.contains("Restarting."));
         assert_eq!(computer.restarts(), []);
+    }
+}
+
+#[test]
+fn updates_that_wait_for_their_restart_are_not_prepared_again() {
+    let computer = computer(updates()).refusing_to_restart();
+    apply(&computer, &[], "y\ny\nn\n");
+    let before = computer.executed();
+
+    let (exit, output, _) = apply(&computer, &[], "n\n");
+    let (told, after) = output.split_once(FOR_OTHER).unwrap();
+    assert!(told.contains("already prepared and scheduled"), "{told}");
+    assert!(!told.contains("Looking for system updates"), "{told}");
+    assert!(after.contains("stays scheduled"), "{after}");
+    assert_eq!(exit, Exit::NothingApplied);
+    let (exit, output, _) = apply(&computer, &["--yes"], "");
+    assert!(!output.contains(FOR_OTHER), "{output}");
+    assert_eq!(exit, Exit::UpdatesFirst);
+    assert_eq!(computer.executed(), before);
+
+    // DNF would refuse to install them: the packages are no longer the same.
+    computer.update_by_hand();
+    let (_, output, _) = apply(&computer, &[], "n\n");
+    assert!(output.contains(FIRST), "{output}");
+}
+
+#[test]
+fn says_that_a_downloaded_fedora_is_replaced() {
+    let told = "Warning: the packages of Fedora 45 are downloaded, but not scheduled. The system \
+                updates take their place.";
+    let downloaded = computer(updates()).with_a_downloaded_fedora();
+    let (_, output, _) = apply(&downloaded, &[], "n\n");
+    let (before, _) = output.split_once(FIRST).unwrap();
+    assert!(before.contains(told), "{before}");
+    let (_, output, _) = apply(&computer(updates()), &[], "n\n");
+    assert!(!output.contains("are downloaded"), "{output}");
+}
+
+#[test]
+fn an_update_scheduled_during_the_question_is_not_cancelled() {
+    let computer = computer(updates())
+        .checking_updates(0)
+        .with_an_update_before_the_answer_of(Other::Discover);
+    let (exit, output, _) = apply(&computer, &[], "y\n");
+    let (_, after) = output.split_once(APPLY).unwrap();
+    assert!(after.contains("by Discover"), "{after}");
+    assert!(after.contains("since the question was asked. Nothing was changed."));
+    assert_eq!(exit, Exit::NothingApplied);
+    assert_eq!(computer.executed(), [""; 0]);
+}
+
+#[test]
+fn an_update_that_was_never_scheduled_has_no_result() {
+    let computer = computer(updates()).with_an_update_meanwhile_of(Other::Discover);
+    apply(&computer, &[], "y\ny\n");
+    computer.start_again();
+    let (_, output, _) = apply(&computer, &[], "n\n");
+    assert!(output.contains(FIRST), "{output}");
+    assert!(!output.contains("were not installed"), "{output}");
+}
+
+#[test]
+fn an_older_failure_is_over_once_the_system_was_updated_by_hand() {
+    for start in [Start::Fails, Start::RunsNothing] {
+        let computer = computer(updates()).when_the_update_starts(start);
+        apply(&computer, &[], "y\ny\ny\n");
+        computer.update_by_hand();
+        computer.publish_updates(updates());
+        let (_, output, _) = apply(&computer, &[], "n\n");
+        assert!(output.contains(FIRST), "{output}");
+        assert!(
+            !output.contains("The system updates prepared on"),
+            "{output}"
+        );
     }
 }

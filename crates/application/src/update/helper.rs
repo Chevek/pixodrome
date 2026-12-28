@@ -213,13 +213,7 @@ impl Update<'_, '_> {
 
     fn arm(&self) -> UpdateOutcome {
         self.start(UpdatePhase::Arming, ARM);
-        // Without it, the next analysis cannot tell the result, but still finds what waits.
-        if let Some(last) = self.control.last_transaction() {
-            let armed = Armed::now(self.machine, last);
-            let _ = serde_json::to_string(&armed)
-                .map_err(Into::into)
-                .and_then(|armed| self.executor.remember_update(&armed));
-        }
+        let last = self.control.last_transaction();
         let outcome = run_script(
             STEP,
             |on_output| self.execute(ARM, on_output),
@@ -232,7 +226,17 @@ impl Update<'_, '_> {
             },
             &mut |event| self.send(event),
         );
-        failure(outcome).unwrap_or(UpdateOutcome::Armed)
+        if let Some(failed) = failure(outcome) {
+            return failed;
+        }
+        // Without it, the next analysis cannot tell the result, but still finds what waits.
+        if let Some(last) = last {
+            let armed = Armed::now(self.machine, last);
+            let _ = serde_json::to_string(&armed)
+                .map_err(Into::into)
+                .and_then(|armed| self.executor.remember_update(&armed));
+        }
+        UpdateOutcome::Armed
     }
 
     /// Returns whether nothing is left. Even if the control no longer works: it changes

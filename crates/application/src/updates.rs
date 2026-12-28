@@ -43,9 +43,9 @@ pub const ONLY_HELD_BACK: i32 = 101;
 /// All the lists may have to be downloaded, on a slow connection.
 const LIMIT: Duration = Duration::from_secs(300);
 
-/// The repositories that Fedora itself does not let DNF skip. All the others are only
-/// named, even that of Cisco, which comes with them.
-const OF_FEDORA: [&str; 3] = ["fedora", "updates", "updates-testing"];
+/// The repositories that must answer, as for [`crate::update::PREPARE`]. All the others are
+/// only named, even that of Cisco, which comes with them.
+const OF_FEDORA: [&str; 2] = ["fedora", "updates"];
 
 /// What the search for system updates found.
 #[derive(Debug, Clone, PartialEq, Eq)]

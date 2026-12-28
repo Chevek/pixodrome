@@ -40,6 +40,8 @@ struct State {
     accepted: Vec<Restart>,
     asked: Vec<&'static str>,
     opens_firmware: bool,
+    /// Whether a signal can no longer end the program that asks.
+    must_end: bool,
     /// How many more times KDE says that it is still closing the session.
     closing: u32,
 }
@@ -74,6 +76,17 @@ impl FakeComputer {
         self
     }
 
+    /// A program that was cut short asked for the settings of the firmware.
+    pub fn opening_firmware_next(self) -> Self {
+        self.restarts.state.lock().unwrap().opens_firmware = true;
+        self
+    }
+
+    /// Whether signals still cannot end the program that asked.
+    pub fn is_kept_alive(&self) -> bool {
+        self.restarts.state.lock().unwrap().must_end
+    }
+
     /// The restarts that took place, in order.
     pub fn restarts(&self) -> Vec<Restart> {
         self.restarts.state.lock().unwrap().accepted.clone()
@@ -100,6 +113,10 @@ impl FakeComputer {
 }
 
 impl Restarter for FakeComputer {
+    fn must_end(&self, must: bool) {
+        self.restarts.state.lock().unwrap().must_end = must;
+    }
+
     fn run(&self, command: &[&str]) -> io::Result<CommandOutput> {
         let fake = &self.restarts;
         let mut state = fake.state.lock().unwrap();
@@ -131,6 +148,7 @@ impl Restarter for FakeComputer {
                 )
             }
             Some("org.freedesktop.login1.Manager.SetRebootToFirmwareSetup true") => {
+                assert!(state.must_end, "a signal could leave it");
                 state.opens_firmware = true;
                 ended(0, "()\n", "")
             }
@@ -138,6 +156,10 @@ impl Restarter for FakeComputer {
                 state.opens_firmware = false;
                 ended(0, "()\n", "")
             }
+            Some(
+                "org.freedesktop.DBus.Properties.Get org.freedesktop.login1.Manager \
+                 RebootToFirmwareSetup",
+            ) => ended(0, &format!("(<{}>,)\n", state.opens_firmware), ""),
             Some("org.gnome.SessionManager.Reboot") if absent("GNOME") => ended(1, "", ABSENT),
             Some("org.gnome.SessionManager.Reboot") => {
                 state.asked.push("GNOME");

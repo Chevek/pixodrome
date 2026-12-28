@@ -3,7 +3,7 @@
 mod harness;
 
 use harness::fake_computer::fake_machine::FakeMachine;
-use harness::fake_computer::{Execution, FakeComputer};
+use harness::fake_computer::{Execution, FakeComputer, Other};
 use harness::run_apply;
 use pixodrome_application::FIRMWARE_UPDATES;
 use pixodrome_application::session::Restart;
@@ -283,4 +283,23 @@ fn says_nothing_of_the_firmware_without_an_answer() {
         computer.machine.change_output(FIRMWARE_UPDATES, answer);
         check(computer);
     }
+}
+
+#[test]
+fn never_says_that_nothing_changed_once_they_are_updated() {
+    // DNF then finds nothing, so the application is proposed at once.
+    let computer = || {
+        let nothing = Execution::succeeds().transaction(&[]);
+        up_to_date("GNOME")
+            .with_updates(nothing)
+            .with_flatpaks(Installation::User, Execution::succeeds())
+    };
+    let told = "No system package was changed, but Flatpak applications may already be updated.";
+    let (exit, output, _) = apply(&computer(), &[], "y\nn\n");
+    let (_, after) = output.split_once(APPLY).unwrap();
+    assert_eq!((exit, after.trim()), (Exit::NothingApplied, told));
+
+    let other = computer().with_an_update_meanwhile_of(Other::Unknown);
+    let (_, output, _) = apply(&other, &[], "y\nn\n");
+    assert!(!output.contains("Nothing was changed."), "{output}");
 }
