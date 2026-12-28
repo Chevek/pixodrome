@@ -175,7 +175,7 @@ impl<'a> Resolution<'a, '_> {
         Some((driver, warning))
     }
 
-    fn protected_games_way(&self, applied: Option<&Modification>) -> Option<WayOut> {
+    pub(crate) fn protected_games_way(&self, applied: Option<&Modification>) -> Option<WayOut> {
         let is_possible = |m: &Modification| self.possible(&m.id).is_some();
         let driver = driver_for_secure_boot(self.catalogue, applied, is_possible)?;
         let add = vec![driver.id.clone()];

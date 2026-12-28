@@ -78,7 +78,7 @@ pub fn warn_if_metered(
 
 /// As DNF writes it, with one decimal.
 #[expect(clippy::cast_precision_loss, reason = "only one decimal is shown")]
-fn size(bytes: u64) -> String {
+pub fn size(bytes: u64) -> String {
     const UNITS: [&str; 4] = ["KiB", "MiB", "GiB", "TiB"];
     let mut value = bytes as f64 / 1024.0;
     let mut units = UNITS.iter();

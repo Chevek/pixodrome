@@ -327,7 +327,7 @@ case_lts_580xx() {
     # Only the driver can be applied on this kernel, which will never have it.
     restart_with "$current.x86_64"
     expect_plan "state $driver" to-do
-    expect_plan warnings driver-module-missing
+    expect_plan warnings "driver-module-missing older-kernel-possible"
     as_pixodrome $driver "$commands" || fail "the commands of $driver failed on $current"
     expect "the driver cannot be built for $current" \
         "refute /usr/libexec/pixodrome/pixodrome-driver-module check '$current.x86_64'"
@@ -385,11 +385,19 @@ case_kept_kernel_580xx() {
 
     restart_with "$kept.x86_64"
     expect_plan "state $driver" "done"
+    expect_plan warnings "unsigned-kernels kernel-kept"
     inside "dnf reinstall -y kernel-core-$last" || fail "$last cannot be installed again"
     expect_default "after an update of the newest kernel" "$kept"
+    # akmods alone, as after an update by DNF: only its own log tells it.
+    inside "rm /var/lib/pixodrome/driver-not-built /var/cache/akmods/nvidia-580xx/*-for-$last.x86_64.failed.log"
+    expect_plan warnings unsigned-kernels
+    inside "/usr/sbin/akmods --kernels '$last.x86_64' || true"
+    expect_plan warnings "unsigned-kernels kernel-kept"
+    inside "rm /var/cache/akmods/nvidia-580xx/*-for-$last.x86_64.failed.log"
     mend_headers
     inside "/usr/sbin/akmods --from-kernel-posttrans --kernels '$last.x86_64'" || fail "akmods failed for $last"
     expect_default "once the driver can be built for the newest kernel" "$last"
+    expect_plan warnings unsigned-kernels
 }
 
 # The same when it replaces a driver that works: nothing changes as long as no kernel suits, or
@@ -467,6 +475,8 @@ expect_kept() {
     expect_default "it is kept" "$1"
     expect "it is noted" "[[ \$(cat /var/lib/pixodrome/waiting-kernel) == '$last.x86_64 $1.x86_64' ]]
         grep '^$last.x86_64 580' /var/lib/pixodrome/driver-not-built"
+    # Before the restart, which nothing notes here.
+    expect_plan warnings "driver-module-missing kernel-kept"
     # shellcheck disable=SC2016
     expect "only this kernel comes from the archive, signed by Fedora" 'dnf repoquery --installed --qf "%{from_repo} %{name} %{version}-%{release}\n" |
             grep "^updates-archive " | tee /tmp/archived
