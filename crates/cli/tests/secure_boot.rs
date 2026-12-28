@@ -8,7 +8,9 @@ use harness::fake_computer::{Build, Execution, FakeComputer};
 use harness::run_apply;
 use pixodrome_application::session::Restart;
 use pixodrome_cli::{Exit, Terminal};
-use pixodrome_engine::{Catalogue, INSTALLED_CATALOGUE, Modification, load_catalogue};
+use pixodrome_engine::{
+    Catalogue, DRIVER_SIGNATURE_CHECK, INSTALLED_CATALOGUE, Modification, load_catalogue,
+};
 
 /// The kernels and the drivers of the real catalogue, in short.
 const CATALOGUE: &str = r#"
@@ -634,6 +636,47 @@ kernel-cachyos-gcc;",
     let (_, output) = apply(&computer, &[], "\n\n");
     assert!(!output.contains("is to come later"), "{output}");
     assert!(!output.contains("firmware settings?"), "{output}");
+}
+
+#[test]
+fn a_driver_that_secure_boot_refuses_comes_with_the_ways_out() {
+    let catalogue = include_str!("../../../modifications.toml");
+    let catalogue = load_catalogue(catalogue).unwrap();
+    let checks = [check_of(&catalogue, "nvidia-driver")];
+    let machine = || {
+        refusing(("0x10de", "0x2b85"), &[&checks[0]])
+            .command(DRIVER_SIGNATURE_CHECK, 1, "")
+            .command("/usr/libexec/pixodrome/pixodrome-driver-key check", 1, "")
+    };
+    let about = |options: &[&str]| {
+        let (_, output) = apply(&FakeComputer::new(machine()), options, "");
+        let start = output
+            .find("Warning: Secure Boot is on, and refuses")
+            .unwrap();
+        let end = output[start..].find("\n\n").unwrap();
+        assert_eq!(output.matches("refuses the NVIDIA driver").count(), 1);
+        output[start..start + end].to_owned()
+    };
+    let refused = "Warning: Secure Boot is on, and refuses the NVIDIA driver nvidia-driver, which is \
+                   installed: no key that it accepts signs it. The graphics card cannot use this driver, \
+                   and games are slow. ";
+    let off = "
+   - turn Secure Boot off again, to find the computer as it was before: answer c when pixodrome-cli apply asks about \
+Secure Boot, which it does once no restart is expected. It shows the steps.";
+    let ways = "What you can do, as you prefer:
+   - change the NVIDIA driver for the one made for Secure Boot and the kernel of Fedora, \"Protected Games\", with \
+--add nvidia-signed. Nothing replaces your driver unless you ask;
+   - keep this driver, and have Secure Boot accept its key, with --add secure-boot-mok. It takes a code to type at \
+the next start, which Pixodrome gives;
+   - keep this driver, and have Secure Boot accept its key, with --add nvidia-driver. It takes a step in the \
+firmware settings, the Setup Mode, which Pixodrome explains;";
+    assert_eq!(about(&[]), [refused, ways, off].concat());
+    let asked = "This plan asks Secure Boot to accept its key, with secure-boot-mok: confirm it on the MOK screen, \
+                 a blue screen, at the next start. What else you can do:";
+    assert_eq!(
+        about(&["--add", "secure-boot-mok"]),
+        [refused, asked, off].concat()
+    );
 }
 
 #[test]

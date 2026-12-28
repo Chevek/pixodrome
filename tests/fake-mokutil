@@ -53,6 +53,7 @@ request() {
     echo
     grep -lsaF -f <(printf '%s\n' "$first") /proc/[0-9]*/{cmdline,environ} >> "$state/leaks"
     echo "$1 $2" >> "$requests"
+    ! command -v show-keys > /dev/null || show-keys
     # Every request of this kind now has this code.
     echo "$first" > "$state/${1#--}-code"
 }

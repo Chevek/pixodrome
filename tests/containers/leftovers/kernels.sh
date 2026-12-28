@@ -377,6 +377,12 @@ case_kept_kernel_580xx() {
         refute grep updates-archive /tmp/upgrade"
     expect_plan "state $driver" "done"
 
+    # The rest of this case has no Secure Boot: this is what it would answer.
+    show_firmware 1
+    expect_signature "the kernel of the archive has the signature of Fedora" 0 kernel "$kept.x86_64"
+    expect_signature "which can be known before it comes" 0 fedora
+    show_firmware 0
+
     restart_with "$kept.x86_64"
     expect_plan "state $driver" "done"
     inside "dnf reinstall -y kernel-core-$last" || fail "$last cannot be installed again"
@@ -601,4 +607,68 @@ case_driver_kernel() {
     expect "the default kernel is one of Fedora" "grubby --default-kernel | grep -E '$fedora_only'"
     expect "it has the driver" 'kernel="$(grubby --default-kernel)"; kernel="${kernel##*/vmlinuz-}"
         [[ $(modinfo -k "$kernel" -F version nvidia) == $(rpm -q --qf "%{version}" nvidia-driver) ]]'
+
+    # The real module, with the real key of akmods: requested, enrolled, then missed on the
+    # MOK screen.
+    last="$(podman exec "$container" grubby --default-kernel)" last="${last##*/vmlinuz-}"
+    restart_with "$last"
+    expect_signature "its key waits for the MOK screen" 10 module
+    expect_plan warnings refused-kernels
+    inside 'cp /etc/pki/akmods/certs/public_key.der /root/enrolled/akmods.der; rm /root/requests; show-keys' ||
+        fail "the key cannot be enrolled"
+    expect_signature "its key is enrolled" 0 module
+    expect_signature "CachyOS has no signature" 1 kernel "$newer.x86_64"
+    inside 'rm /root/enrolled/akmods.der; show-keys' || fail "the key cannot be forgotten"
+    expect_signature "its key was not confirmed" 1 module
+    choices=()
+    # Without its key, the plan does not retain the driver, but the entry that it cannot be with.
+    expect_plan warnings "refused-kernels nvidia-key-missing applied-incompatible"
+    expect "a refused driver does not put CachyOS back" "/etc/kernel/install.d/pixodrome-default-kernel fedora add
+        /etc/kernel/install.d/pixodrome-default-kernel driver add"
+    expect_default "with nouveau" "${last%.x86_64}"
+}
+# What the script answers, with real signatures.
+expect_signature() {
+    expect "signatures: $1" "code=0; /usr/libexec/pixodrome/pixodrome-signatures ${*:3} || code=\$?; [[ \$code == $2 ]]"
+}
+
+# Secure Boot was turned on, and Pixodrome is not used again: DNF alone installs the next
+# kernels. Real kernels with their real signatures, and the real grubby.
+# shellcheck disable=SC2016
+case_signed_default() {
+    local cachyos=kernel-cachyos-default kernel first last old newer hooks=/etc/kernel/install.d
+    local database=/sys/firmware/efi/efivars/db-d719b2cb-3d3a-4596-a3bc-dad00e67656f
+    start "$AMD"
+    install_pixodrome
+    show_firmware 0
+    kernel="$(ask retained kernel-cachyos-lto kernel-cachyos-lts)" || fail "no plan"
+    prepare_default_kernel
+    prepare "dnf install -y openssl sbsigntools"
+    install_kernel "kernel-core-$first"
+    install_kernel "$kernel-core-$old"
+    apply $cachyos
+    expect_default "with Secure Boot off" "$old"
+
+    show_firmware 1
+    install_kernel "$kernel-core-$newer"
+    expect_default "a kernel without a signature gives its place back to Fedora" "$first"
+    expect "and the reason is told" "$hooks/pixodrome-default-kernel cachyos add 2>&1 | grep 'Secure Boot refuses the kernel $newer.x86_64'"
+    install_kernel "kernel-core-$last"
+    expect_default "then to the last one of Fedora" "$last"
+
+    expect "a personal key of the firmware signs one of them" "own=/root/own
+        openssl req -new -x509 -newkey rsa:2048 -nodes -subj /CN=personal -keyout \$own.key -out \$own.pem
+        sbsign --key \$own.key --cert \$own.pem --output /boot/vmlinuz-$old.x86_64 /boot/vmlinuz-$old.x86_64
+        { printf '\\7\\0\\0\\0'; openssl x509 -in \$own.pem -outform DER; } > $database
+        $hooks/pixodrome-default-kernel cachyos add"
+    expect_default "this one starts, not the newer one" "$old"
+
+    expect "nothing can be read any more" ": > $database"
+    inside "dnf reinstall -y kernel-core-$last" || fail "$last cannot be installed again"
+    expect_default "the default kernel is the one that Fedora chose" "$last"
+    inside "grubby --set-default=/boot/vmlinuz-$newer.x86_64"
+    expect "the reason is told" "$hooks/pixodrome-default-kernel cachyos add 2>&1 | grep 'cannot be read'"
+    expect_default "nothing changes" "$newer"
+    expect "on request, this is a failure" "refute $hooks/pixodrome-default-kernel cachyos refresh"
+    expect_default "nothing changes either" "$newer"
 }
