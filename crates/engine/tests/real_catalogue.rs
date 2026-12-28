@@ -1537,6 +1537,63 @@ fn the_cachyos_kernel_is_the_default_one_again_only_once_signed() {
     assert_eq!(refusal(&plan), None);
 }
 
+/// The kernel made for an NVIDIA card, once that card is gone: what signs the other CachyOS
+/// kernels signs this one too.
+#[test]
+fn a_kernel_for_a_card_that_is_gone_is_signed_with_the_others() {
+    let catalogue = catalogue();
+    let (gcc, lto) = ("kernel-cachyos-gcc", "kernel-cachyos-lto");
+    let signing = "kernel-cachyos-signing";
+    let check = |id| check_of(&catalogue, id);
+    let with_gcc = |card, secure_boot| {
+        let machine = machine(card, V3_FLAGS, secure_boot);
+        machine.command(&check(gcc), 0, "")
+    };
+    let with_key = |machine: FakeMachine| {
+        let machine = machine.personal_key();
+        machine.command(PERSONAL_KEY_CHECK, 0, "")
+    };
+    let not_ready_in = |plan: &Plan| {
+        let mut warnings = plan.warnings.iter();
+        warnings.any(|w| matches!(w, Warning::NotReadyForSecureBoot { .. }))
+    };
+
+    // This plan signs it, then once it is signed.
+    let to_sign = with_key(with_gcc(RADEON_RX_7900, true));
+    let plan = plan_with(&catalogue, &to_sign, &[], &[FEDORA]);
+    for id in [lto, signing, "kernel-cachyos-default"] {
+        assert!(plan.ids_to_run().contains(&id), "{id}");
+    }
+    assert_eq!(refusal(&plan), None);
+    assert!(!not_ready_in(&plan), "{:?}", plan.warnings);
+    let signed = |secure_boot| {
+        let machine = with_key(with_gcc(RADEON_RX_7900, secure_boot));
+        machine.command(&check(signing), 0, "")
+    };
+    let plan = plan_with(&catalogue, &signed(true), &[], &[FEDORA]);
+    assert_eq!(refusal(&plan), None);
+    assert!(!not_ready_in(&plan), "{:?}", plan.warnings);
+    let ready = before_secure_boot(&catalogue, &signed(false));
+    assert_eq!(ready, first(&[], false));
+
+    // Without this signature, or without the key, it is still refused.
+    let plan = plan_with(&catalogue, &to_sign, &[], &[FEDORA, signing]);
+    assert!(refusal(&plan).is_some() && not_ready_in(&plan));
+    let without_key = with_gcc(RADEON_RX_7900, true);
+    let plan = plan_with(&catalogue, &without_key, &[], &[]);
+    let ways = [
+        WayOut::StayOnFedora,
+        sign_kernel(&[lto], false),
+        WayOut::TurnSecureBootOff,
+    ];
+    assert_eq!(refusal(&plan), Some((FedoraDefault::ToRun, &ways[..])));
+
+    // Signed or not, it does not let the NVIDIA driver load.
+    let nvidia = with_key(with_gcc(RTX_5090, true)).command(&check(signing), 0, "");
+    let plan = plan_with(&catalogue, &nvidia, &[], &[FEDORA]);
+    assert!(refusal(&plan).is_some() && not_ready_in(&plan));
+}
+
 #[test]
 fn nothing_is_said_of_a_refused_kernel_on_a_guess() {
     let catalogue = catalogue();
@@ -4087,7 +4144,7 @@ fn violations(
         .filter(|one| one.flag("unsigned_kernel") && simulated.applied.contains(&one.id))
         .filter(|one| {
             let signing = entry("kernel-cachyos-signing");
-            let signs = signing.list("requires_any").contains(&one.id.as_str());
+            let signs = can_sign(signing, &one.id, simulated);
             !(signs && will_be_done(key) && will_be_done(&signing.id))
         })
         .map(|one| one.id.clone())
@@ -4567,6 +4624,14 @@ fn violations(
     wrong
 }
 
+/// Whether Secure Boot accepts this kernel of the catalogue once `signing` is done. It signs
+/// them all, but one that it does not name would refuse the driver of an NVIDIA card.
+fn can_sign(signing: &Entry, kernel: &str, simulated: &Simulated) -> bool {
+    let mut cards = ["gpu-nvidia-current", "gpu-nvidia-580xx"].iter();
+    signing.list("requires_any").contains(&kernel)
+        || cards.all(|card| simulated.facts[card] == Some(false))
+}
+
 /// What Secure Boot would refuse, or what nothing says it would accept, once these are
 /// applied: the kernel that starts by default, or the driver of the NVIDIA card.
 fn not_accepted(ids: &[&str], catalogue: &[Entry], simulated: &Simulated) -> Option<String> {
@@ -4582,7 +4647,7 @@ fn not_accepted(ids: &[&str], catalogue: &[Entry], simulated: &Simulated) -> Opt
             let may_be_there = ids.contains(&id)
                 || simulated.applied.contains(id)
                 || simulated.unknown.contains(id);
-            may_be_there && !(signs && entry(signing).list("requires_any").contains(&id))
+            may_be_there && !(signs && can_sign(entry(signing), id, simulated))
         });
         if let Some(kernel) = refused {
             return Some(kernel.id.clone());

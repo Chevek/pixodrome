@@ -85,7 +85,12 @@ pub fn check(
         let cause = match updates {
             SystemUpdates::None => return propose_restart(situation, confirmed, session, output),
             SystemUpdates::HeldBack(held) => {
-                writeln!(output, "The rest of the system is up to date.")?;
+                let rest = if unreachable.is_empty() {
+                    "The rest of the system is up to date."
+                } else {
+                    "No other update was found in the repositories that answer."
+                };
+                writeln!(output, "{rest}")?;
                 write_held_back(output, styles, &held)?;
                 return propose_restart(situation, confirmed, session, output);
             }

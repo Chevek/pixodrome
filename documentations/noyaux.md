@@ -59,7 +59,7 @@ Quand il arrive, changer ensemble :
 - `kernel-cachyos-gcc` : retirer `secure-boot`, `setup-mode` et `personal-key` de `when_none`, ajouter `requires_if_secure_boot = ["secure-boot-key"]` comme les deux autres ;
 - `kernel-cachyos-lts` : retirer `nvidia-with-secure-boot` de `when_none` ;
 - `kernel-cachyos-signing` : ajouter `kernel-cachyos-gcc` à `requires_any` ;
-- le moteur, qui suppose qu'il n'y a pas de CachyOS avec NVIDIA : `cachyos_usage` dans `crates/engine/src/usages.rs`, `no_kernel` dans `crates/engine/src/secure_boot.rs` ;
+- le moteur, qui suppose qu'il n'y a pas de CachyOS avec NVIDIA : `cachyos_usage` dans `crates/engine/src/usages.rs`, `no_kernel` et `will_be_signed` dans `crates/engine/src/secure_boot.rs` ;
 - les textes et tableaux qui le disent : ADR 0008, `secure-boot.md`, ce document.
 
 ## Comment le noyau CachyOS est-il signé ?
@@ -67,6 +67,7 @@ Quand il arrive, changer ensemble :
 `96-pixodrome-sign.install` signe avec la clé personnelle chaque noyau dont la version contient `cachy` (`cachyos1`, ou `cachylts1` pour le LTS), sauf `cachyos-eac`, à son installation. Le noyau Fedora garde sa seule signature d'origine ([ADR 0005](../docs/adr/0005-entree-eac-avec-le-noyau-fedora.md)).
 
 - Le certificat de `sbctl` est réservé à root : le crochet en publie une copie, `/var/lib/pixodrome/personal-key.pem`. `kernel-cachyos-signing` contrôle avec elle, sans root, **chaque** noyau CachyOS de `/boot` : un seul non signé, ou signé par une autre clé, et la signature est à faire.
+- `kernel-cachyos-signing` ne nomme pas `kernel-cachyos-gcc` dans `requires_any`, mais le signe aussi s'il est là. Sans carte NVIDIA, par exemple après un changement de carte, le plan ne l'annonce donc plus comme refusé (`will_be_signed`, `crates/engine/src/secure_boot.rs`). S'il est le seul noyau CachyOS et que la clé n'est pas en place, le plan propose de le signer en ajoutant `kernel-cachyos-lto`, qui est donc installé aussi, comme pour un noyau hors du catalogue. Avec la clé, le plan retient `kernel-cachyos-lto` et signe les deux ; si l'utilisateur refuse `kernel-cachyos-lto`, rien ne signe l'autre et l'avertissement reste. Avec une carte NVIDIA de la série actuelle ou 580, ou une carte indéterminée, il reste annoncé : même signé, il refuserait le pilote. Vu dans le plan simulé le 28/12/2026, pas sur un vrai démarrage.
 - L'essayer : `sbverify --cert /var/lib/pixodrome/personal-key.pem /boot/vmlinuz-VERSION`.
 - La clé est vérifiée en dernier : signer avec une clé que le firmware n'a pas ne sert à rien, et l'analyse suivante demande alors de l'enrôler.
 - Le noyau EAC de CachyOS (`7.3.9-1-cachyos-eac`), qu'un utilisateur peut ajouter lui-même, garde sa seule signature : EAC refuserait une signature de plus. Il n'est donc ni signé, ni contrôlé, ni choisi par défaut. Pixodrome ne le propose pas ([ADR 0009](../docs/adr/0009-noyaux-reconnus-ogc-oui-cachyos-eac-non.md)).
