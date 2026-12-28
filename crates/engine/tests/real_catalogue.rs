@@ -95,12 +95,11 @@ fn delicate(plan: &Plan) -> Vec<String> {
 }
 
 /// Those that the plan retains, or sets aside until the Setup Mode: what would
-/// be done if the firmware were ready.
+/// be done if the firmware were ready. As well as what waits for the local key.
 fn decided(plan: &Plan) -> Vec<String> {
-    let (retained, set_aside) = (delicate(plan), set_aside(plan));
+    let planned = [delicate(plan), set_aside(plan), after_the_local_key(plan)].concat();
     let ids = DELICATE.iter().map(|id| id.to_string());
-    ids.filter(|id| retained.contains(id) || set_aside.contains(id))
-        .collect()
+    ids.filter(|id| planned.contains(id)).collect()
 }
 
 fn set_aside(plan: &Plan) -> Vec<String> {
@@ -121,6 +120,15 @@ fn blocked_by_the_key(plan: &Plan) -> Vec<String> {
                 ExcludedReason::AwaitingSetupMode { .. } | ExcludedReason::RiskySetupMode { .. }
             )
         })
+        .map(|e| e.modification.id.clone())
+        .collect()
+}
+
+/// Those that wait until the local key is enrolled.
+fn after_the_local_key(plan: &Plan) -> Vec<String> {
+    let excluded = plan.excluded.iter();
+    excluded
+        .filter(|e| matches!(e.reason, ExcludedReason::AwaitingLocalKey { .. }))
         .map(|e| e.modification.id.clone())
         .collect()
 }
@@ -2935,16 +2943,22 @@ fn performance_replaces_the_driver_of_rpm_fusion_and_keeps_its_enrolled_key() {
                 assert_eq!(*outcome(&plan, RPM_FUSION), left, "{case}");
                 continue;
             }
+            // Nor before the key that signs the new one is confirmed.
+            if secure_boot {
+                assert_eq!(after_the_local_key(&plan), ids[1..], "{case}");
+                let told = other_warnings(&plan);
+                assert!(
+                    matches!(told[..], [Warning::LocalKeyFirst { .. }]),
+                    "{case}"
+                );
+                continue;
+            }
             assert_eq!(other_warnings(&plan), [], "{case}");
-            let expected = match code {
-                0 => LeftoverOutcome::Replaced { by },
-                126 => LeftoverOutcome::ReplacedIfPresent {
-                    by,
-                    reason: UndeterminedReason::CheckNotRun,
-                },
-                _ => continue,
-            };
-            assert_eq!(*outcome(&plan, RPM_FUSION), expected, "{case}");
+            assert_eq!(
+                *outcome(&plan, RPM_FUSION),
+                LeftoverOutcome::Replaced { by },
+                "{case}"
+            );
         }
     }
 }
@@ -3172,7 +3186,7 @@ fn performance_keeps_the_personal_key_already_in_the_firmware() {
                 (&[driver], &[key], mok),
             ] {
                 let plan = plan_with(&catalogue, &machine, added, refused);
-                let mut ids = delicate(&plan);
+                let mut ids = decided(&plan);
                 assert!(ids.contains(&driver.to_owned()));
                 ids.retain(|id| id.starts_with("secure-boot"));
                 assert_eq!(ids, [expected], "{driver}, {added:?}, {refused:?}");
@@ -4037,6 +4051,26 @@ impl Simulated {
             })
     }
 
+    /// The drivers that are there, or perhaps, if this one, which the local key signs, would
+    /// replace them before this key is enrolled.
+    fn kept_until_the_local_key(&self, one: &Entry, catalogue: &[Entry]) -> Vec<String> {
+        if !["nvidia-driver", "nvidia-driver-580xx"].contains(&one.id.as_str())
+            || self.applied.contains(&one.id)
+            || self.done.contains(MOK)
+        {
+            return Vec::new();
+        }
+        let drivers = catalogue.iter().filter(|other| {
+            other.text("choice") == Some("nvidia")
+                && other.id != one.id
+                && may_have_its_hardware(other, self)
+                && (self.applied.contains(&other.id) || self.unknown.contains(&other.id))
+        });
+        let mut kept: Vec<_> = drivers.map(|driver| driver.id.clone()).collect();
+        kept.extend(self.shows(RPM_FUSION).then(|| RPM_FUSION.into()));
+        kept
+    }
+
     fn is_certain(&self, leftover: &str) -> bool {
         let mut leftovers = self.leftovers.iter();
         leftovers.any(|(id, undetermined)| id == leftover && undetermined.is_none())
@@ -4200,6 +4234,10 @@ fn simulate(random: &mut Random, catalogue: &[Entry], leftovers: &[Entry]) -> Si
             let code = if known { 0 } else { 126 };
             machine = machine.command(without_root.trim(), code, "");
             if known {
+                const LIST: &str =
+                    "/sys/firmware/efi/efivars/MokListRT-605dab50-e046-4300-abb6-3dd810dd8b23";
+                let list = [&[6, 0, 0, 0][..], &enrolled_local_key()].concat();
+                machine = machine.bytes(LIST, &list).local_key();
                 done.insert(entry.id.clone());
             }
         }
@@ -4359,6 +4397,7 @@ fn suits(entry: &Entry, simulated: &Simulated) -> bool {
 }
 
 const SIGNING: &str = "kernel-cachyos-signing";
+const MOK: &str = "secure-boot-mok";
 
 /// Whether the CachyOS kernels are signed once these are applied: nothing if this is not
 /// known. The script of another version has perhaps not signed one that these bring.
@@ -4524,6 +4563,10 @@ fn is_acceptable(
             && !(one.flag("needs_setup_mode") && simulated.facts["setup-mode"] != Some(true))
             && needed.iter().all(|candidates| candidates.iter().any(ready))
             && !earlier.contains(id)
+            && (listed(MOK).is_none()
+                || simulated
+                    .kept_until_the_local_key(one, catalogue)
+                    .is_empty())
             && !earlier
                 .iter()
                 .any(|other| in_conflict(one, modification(other).unwrap_or(one)))
@@ -4565,7 +4608,9 @@ fn violations(
         .iter()
         .map(|id| entry(id))
         .collect();
-    let planned = [&retained[..], &waiting[..]].concat();
+    let after_key = after_the_local_key(plan);
+    let after_key: Vec<_> = after_key.iter().map(|id| entry(id)).collect();
+    let planned = [&retained[..], &waiting[..], &after_key[..]].concat();
     let is_planned = |id: &str| planned.iter().any(|entry| entry.id == id);
     let blocked = blocked(&planned, simulated);
     let mut wrong = Vec::new();
@@ -4599,6 +4644,41 @@ fn violations(
     let once = warned.len() == waiting.len();
     let same = warned.into_iter().collect::<BTreeSet<_>>() == expected;
     check(once && same, "setup mode", "wrongly announced");
+    // A driver that is there is only replaced once the local key is enrolled.
+    let asks_for_it = is_retained(MOK) && !simulated.done.contains(MOK);
+    let ready = planned.iter().filter(|one| !blocked.contains(&*one.id));
+    let mut kept = Vec::new();
+    let first = ready.clone().find(|one| {
+        kept = simulated.kept_until_the_local_key(one, catalogue);
+        asks_for_it && !kept.is_empty()
+    });
+    let expected: BTreeSet<_> = ready
+        .filter(|one| !simulated.done.contains(&one.id))
+        .filter(|one| {
+            first.is_some_and(|first| {
+                one.id == first.id || one.list("requires").contains(&first.id.as_str())
+            })
+        })
+        .map(|one| one.id.clone())
+        .collect();
+    let told: BTreeSet<_> = after_key.iter().map(|one| one.id.clone()).collect();
+    check(told == expected, MOK, "does not come first");
+    let warned: Vec<_> = plan
+        .warnings
+        .iter()
+        .filter_map(|warning| match warning {
+            Warning::LocalKeyFirst { key, waiting, kept } => Some((key, waiting, kept)),
+            _ => None,
+        })
+        .collect();
+    let is_warned = match warned[..] {
+        [] => expected.is_empty(),
+        [(key, waiting, stays)] => {
+            key == MOK && BTreeSet::from_iter(waiting.iter().cloned()) == expected && *stays == kept
+        }
+        _ => false,
+    };
+    check(is_warned, MOK, "wrongly announced");
     // Nobody has to go through the Setup Mode without having asked for it.
     let fact_is_yes = |name: &str| simulated.facts[name] == Some(true);
     let missing = |name: &str| !fact_is_yes(name);
@@ -4745,7 +4825,9 @@ fn violations(
         let before = |id: &&str| place(id).is_some_and(|place| place < index);
         // One that is already done stays there without what waits.
         for candidates in prerequisites(one, simulated) {
-            let satisfied = candidates.iter().any(before) || blocked.contains(id);
+            let waits = |id: &&str| after_key.iter().any(|one| one.id == **id);
+            let satisfied = candidates.iter().any(|id| before(id) || waits(id));
+            let satisfied = satisfied || blocked.contains(id);
             check(satisfied, id, "no prerequisite before it");
         }
         // What rules it out is only lifted on request, and by what comes with it.
@@ -4850,6 +4932,13 @@ fn violations(
                     && !refused(id)
                     && excluded.other_reasons.is_empty()
                     && simulated.facts["secure-boot"] == Some(true)
+            }
+            // As above.
+            ExcludedReason::AwaitingLocalKey { key } => {
+                key == MOK
+                    && suits(one, simulated)
+                    && !refused(id)
+                    && excluded.other_reasons.is_empty()
             }
             ExcludedReason::KeyOnRequest { key } => {
                 // The other key for the driver is of no use without Secure Boot.
@@ -4980,7 +5069,7 @@ fn violations(
             .concat()
             .iter()
             .any(|id| !suits(entry(id), simulated));
-            let waits = waiting.iter().any(|one| one.id == id);
+            let waits = waiting.iter().chain(&after_key).any(|one| one.id == id);
             let undone = id == "kernel-cachyos-default" && !refused_kernels.is_empty();
             let excused = one.flag("on_demand") || needs_the_unsuited || waits || undone;
             check(excused, id, "added by the user, but left out");
@@ -5036,7 +5125,7 @@ fn violations(
             id,
             "replacement not reported",
         );
-        if expected.is_some() {
+        if expected.is_some() || !after_key.is_empty() && kept.iter().any(|kept| kept == id) {
             rivals.clear();
         }
         let as_expected =
@@ -5241,6 +5330,7 @@ fn is_told(
     let risky = |id: &String| matches!(reason(plan, id), ExcludedReason::RiskySetupMode { .. });
     let mut planned = blocked_by_the_key(plan);
     planned.retain(|id| !risky(id));
+    planned.extend(after_the_local_key(plan));
     planned.extend(retained.clone());
     let told: Vec<_> = effects.iter().map(|effect| format!("{effect:?}")).collect();
     let tells = |effect: SecureBootEffect| told.contains(&format!("{effect:?}"));
@@ -5326,6 +5416,7 @@ fn respects_every_rule_on_many_machines() {
     let mut perhaps_replaced = BTreeSet::new();
     let mut lifting = BTreeSet::new();
     let mut waiting = BTreeSet::new();
+    let mut after_key = BTreeSet::new();
     let mut own_outcomes = BTreeSet::new();
     let (mut plans, mut errors) = (0, BTreeMap::new());
     // Apart, so that the machines and the choices stay the same.
@@ -5407,6 +5498,7 @@ fn respects_every_rule_on_many_machines() {
                 let exclusive = |plan: &Plan| -> Vec<_> {
                     let retained = plan.retained.iter().map(|r| r.modification.id.clone());
                     let mut planned = Vec::from_iter(retained.chain(blocked_by_the_key(plan)));
+                    planned.extend(after_the_local_key(plan));
                     planned.retain(|id| {
                         let mut raw = raw.iter();
                         raw.any(|e| e.id == *id && e.text("choice").is_some())
@@ -5681,6 +5773,7 @@ fn respects_every_rule_on_many_machines() {
                                 reason,
                                 ExcludedReason::AwaitingSetupMode { .. }
                                     | ExcludedReason::RiskySetupMode { .. }
+                                    | ExcludedReason::AwaitingLocalKey { .. }
                             );
                             (replacement == Some(by.as_str())
                                 || waits
@@ -5722,6 +5815,7 @@ fn respects_every_rule_on_many_machines() {
             }
             plans += 1;
             waiting.extend(blocked_by_the_key(&plan));
+            after_key.extend(after_the_local_key(&plan));
             retained.extend(plan.retained.iter().map(|r| r.modification.id.clone()));
             excluded.extend(plan.excluded.iter().map(|e| e.modification.id.clone()));
         }
@@ -5748,6 +5842,9 @@ fn respects_every_rule_on_many_machines() {
     let expected = expected.iter().chain(&CACHYOS);
     let missing: Vec<_> = expected.filter(|id| !waiting.contains(**id)).collect();
     assert!(missing.is_empty(), "never set aside: {missing:?}");
+    let expected = ["nvidia-driver", "nvidia-driver-580xx", "cuda", "cuda-580xx"];
+    let expected = expected.map(String::from).into();
+    assert_eq!(after_key, expected, "never after the local key");
     // The removal with each signed driver, and the refusals that forbid both.
     let signed = ["nvidia-signed", "nvidia-signed-580xx"];
     let expected = signed
@@ -5772,7 +5869,7 @@ fn respects_every_rule_on_many_machines() {
     // Every objection and lists still right.
     assert_eq!(precautions_seen.len(), 8, "{precautions_seen:?}");
     println!("{precautions_seen:?}");
-    assert_eq!(tampered.len(), 14, "{tampered:?}");
+    assert_eq!(tampered.len(), 15, "{tampered:?}");
     assert_eq!(errors.len(), 4, "{errors:?}");
 }
 

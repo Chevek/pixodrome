@@ -4,6 +4,7 @@
 use serde::Serialize;
 
 use crate::driver_module::{is_driver, repair as repair_of_driver};
+use crate::local_key_first::NextPass;
 use crate::resolution::{Awaiting, Resolution, Selection, Takeover, is_preferred, is_preselected};
 use crate::states::Presence;
 use crate::suitability::is_relevant;
@@ -129,6 +130,17 @@ pub enum Warning {
     /// The same risk, but the user added this key. Always before
     /// [`Warning::SetupModeNeeded`].
     RiskySetupMode { key: String },
+    /// The local key comes first, in this plan: until the user confirms it on the MOK screen,
+    /// Secure Boot would refuse what it signs. So `waiting` replaces nothing yet, and `kept`
+    /// stays on this computer, or perhaps was not there. A new analysis then retains
+    /// `waiting`, with the same choices.
+    LocalKeyFirst {
+        key: String,
+        /// In the order of application, with what depends on them. Never empty.
+        waiting: Vec<String>,
+        /// Modifications and leftovers.
+        kept: Vec<String>,
+    },
     /// The firmware is in Setup Mode without a personal key, and the user did not say what
     /// this computer is for. The plan retains neither this key, nor what depends on it,
     /// nor a new driver for an NVIDIA card. Never empty: a usage that is not possible here
@@ -442,6 +454,12 @@ pub enum ExcludedReason {
     RiskySetupMode {
         key: String,
     },
+    /// It would be retained, but it would replace something that works before this local key,
+    /// which this plan asks to enrol, is confirmed, see [`Warning::LocalKeyFirst`]. Or it
+    /// depends on what waits so. This is its only reason.
+    AwaitingLocalKey {
+        key: String,
+    },
     /// It needs this personal key, which nothing enrols unless the user asks for this
     /// modification. Secure Boot is on, and the key takes the Setup Mode, or the firmware
     /// is in Setup Mode, see [`Warning::UsageToChoose`].
@@ -589,6 +607,11 @@ pub fn compute_plan<'a>(
 
     let awaiting = resolution.awaiting_setup_mode(&selection);
     let ready = selection.without(&awaiting);
+    let next_pass = NextPass::new(&resolution, &ready);
+    let ready = match &next_pass {
+        Some(next) => ready.keeping(|m| !next.has(m)),
+        None => ready,
+    };
     let refused_kernels = resolution.kernels_left_refused(&ready);
     let repair = resolution.repair(refused_kernels.as_ref(), &ready);
     let (selection, ready) = match repair {
@@ -651,6 +674,10 @@ pub fn compute_plan<'a>(
                         ExcludedReason::AwaitingSetupMode { key: id }
                     }]
                 }
+                None if let Some(next) = next_pass.as_ref().filter(|n| n.has(modification)) => {
+                    let key = next.key.id.clone();
+                    vec![ExcludedReason::AwaitingLocalKey { key }]
+                }
                 None if wanted.contains(&modification.id) => {
                     vec![ExcludedReason::DriverModuleMissing]
                 }
@@ -667,7 +694,7 @@ pub fn compute_plan<'a>(
         })
         .collect();
     let leftovers = planned_leftovers(&resolution, &ready, &excluded);
-    let mut warnings = resolution.warnings(&ready, &awaiting, refused_kernels);
+    let mut warnings = resolution.warnings(&ready, &awaiting, next_pass.as_ref(), refused_kernels);
     warnings.extend(leftovers.iter().filter_map(|planned| {
         let LeftoverOutcome::Uncertain { by, .. } = &planned.outcome else {
             return None;
@@ -768,6 +795,7 @@ fn found_outcome<'a>(
                             e.reason,
                             ExcludedReason::AwaitingSetupMode { .. }
                                 | ExcludedReason::RiskySetupMode { .. }
+                                | ExcludedReason::AwaitingLocalKey { .. }
                         )
                 });
                 if let Some(by) = ids.iter().find(|id| selection.contains(id)) {

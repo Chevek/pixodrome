@@ -8,9 +8,10 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::driver_module::{MissingModule, repair};
+use crate::local_key_first::{OnMachine, comes_too_early};
 use crate::resolution::alternatives;
 use crate::secure_boot::signs_kernels;
-use crate::states::Presence;
+use crate::states::{LIMIT, Presence, interpret};
 use crate::suitability::{exclude_each_other, lift_of, unsuited_reasons};
 use crate::{
     Analysis, Answer, Catalogue, Desktop, Detection, ExcludedReason, Leftover, Modification,
@@ -55,6 +56,11 @@ pub enum Objection {
     },
     /// Its commands need the firmware to be in Setup Mode.
     AwaitingSetupMode {
+        id: String,
+    },
+    /// The local key, which this list also asks to enrol, signs it: until the user confirms
+    /// this key, it would replace a driver that works, or perhaps.
+    AwaitingLocalKey {
         id: String,
     },
     /// They cannot be together.
@@ -145,7 +151,18 @@ pub fn objections(
     let repair = repair(catalogue, analysis, |m| ids.contains(&m.id.as_str()));
     let others = ids.iter().filter(|id| !repair.contains(*id));
     let ids: Vec<_> = others.map(|id| id.to_string()).collect();
-    if !ids.is_empty() && MissingModule::find(catalogue, analysis, run).is_some() {
+    let too_early = entries.iter().filter_map(|entry| match entry {
+        Step::Modification(m) => review.comes_too_early(m).then(|| m.id.clone()),
+        Step::Leftover(..) => None,
+    });
+    let too_early: Vec<_> = too_early.collect();
+    if ids.is_empty() && too_early.is_empty() {
+        return objections;
+    }
+    if MissingModule::find(catalogue, analysis, run).is_none() {
+        let too_early = too_early.into_iter();
+        objections.extend(too_early.map(|id| Objection::AwaitingLocalKey { id }));
+    } else if !ids.is_empty() {
         objections.push(Objection::DriverModuleMissing { ids });
     }
     objections
@@ -193,6 +210,29 @@ impl<'a> Review<'a> {
         for candidates in required.chain(alternatives(modification, self.analysis)) {
             objections.extend(self.prerequisite(modification, index, candidates));
         }
+    }
+
+    /// Whether it would replace a driver before the local key is enrolled. The answers are
+    /// those that the plan had.
+    fn comes_too_early(&self, modification: &Modification) -> bool {
+        let found = OnMachine {
+            modification: &|m| {
+                let state = m.verify_without_root(self.run).unwrap_or(State::ToDo);
+                let in_place = m.check_in_place.as_deref().filter(|_| state == State::ToDo);
+                match in_place.map(|script| interpret((self.run)(script, LIMIT), false)) {
+                    Some(State::Done) => Presence::Found,
+                    _ => state.into(),
+                }
+            },
+            leftover: &|leftover| leftover.verify(self.run).into(),
+        };
+        comes_too_early(
+            modification,
+            self.ids,
+            self.catalogue,
+            self.analysis,
+            &found,
+        )
     }
 
     /// What is wrong if none of these candidates comes before.

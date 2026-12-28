@@ -30,6 +30,7 @@ mod detections;
 mod driver_module;
 mod eac;
 mod expected_restart;
+mod local_key_first;
 mod machine;
 mod plan;
 mod precautions;

@@ -2,6 +2,7 @@
 //! need, then what comes by itself.
 
 use crate::eac::EAC_ENTRY;
+use crate::local_key_first::NextPass;
 use crate::secure_boot::{
     KernelRefusal, KernelVerdict, RefusedKernels, kernel_verdict, signs_kernels, way_back_to_fedora,
 };
@@ -192,16 +193,26 @@ impl<'a, 'i> Resolution<'a, 'i> {
         let is_blocked = |m: &Modification| m.needs_setup_mode && !is_done(m);
         let mut awaiting = Vec::new();
         for key in self.in_order(selection).filter(|m| is_blocked(m)) {
-            let ready = self.grow(Selection::default(), |m, _| {
-                selection.contains(&m.id) && m.id != key.id
-            });
-            let dependents = self
-                .in_order(selection)
-                .filter(|m| !ready.contains(&m.id) && !is_done(m) && m.id != key.id)
-                .collect();
+            let mut dependents = self.held_back_by(selection, |m| m.id == key.id);
+            dependents.retain(|m| m.id != key.id);
             awaiting.push(Awaiting { key, dependents });
         }
         awaiting
+    }
+
+    /// Those of the selection that are not done, and that cannot come without these: these
+    /// ones, then all that depends on them, in the order of application.
+    pub(crate) fn held_back_by(
+        &self,
+        selection: &Selection<'a>,
+        is_missing: impl Fn(&Modification) -> bool,
+    ) -> Vec<&'a Modification> {
+        let ready = self.grow(Selection::default(), |m, _| {
+            selection.contains(&m.id) && !is_missing(m)
+        });
+        self.in_order(selection)
+            .filter(|m| !ready.contains(&m.id) && self.analysis.state(m) != State::Done)
+            .collect()
     }
 
     /// Whether this key is left out rather than set aside: it is not enrolled yet, the
@@ -586,6 +597,7 @@ impl<'a, 'i> Resolution<'a, 'i> {
         &self,
         selection: &Selection<'a>,
         awaiting: &[Awaiting],
+        next_pass: Option<&NextPass>,
         refused_kernels: Option<RefusedKernels>,
     ) -> Vec<Warning> {
         let detected = |detection| self.analysis.detection(detection) == Answer::Yes;
@@ -601,7 +613,10 @@ impl<'a, 'i> Resolution<'a, 'i> {
                             || !self.undone_before_restart(m).is_empty())
                 })
             };
-            expected.unfinished.retain(|id| !settled(id));
+            // The driver in place does not need this key: failing to ask for it changes nothing.
+            let is_for_later = |id: &String| next_pass.is_some_and(|next| next.key.id == *id);
+            let is_left = |id: &String| !settled(id) && !is_for_later(id);
+            expected.unfinished.retain(is_left);
             warnings.push(Warning::RestartExpected(expected));
         }
         warnings.extend(default_kernel::warning(
@@ -624,6 +639,7 @@ impl<'a, 'i> Resolution<'a, 'i> {
             let key = id();
             warnings.push(Warning::SetupModeNeeded { key, dependents });
         }
+        warnings.extend(next_pass.map(Warning::from));
         warnings.extend(self.usage_to_choose(selection));
         warnings.extend(self.eac_entry_later(selection));
         let reminder = self.secure_boot_reminder(selection);
@@ -685,6 +701,8 @@ impl<'a, 'i> Resolution<'a, 'i> {
             if let Some(by) = self.replacement_of(left_out, selection) {
                 let (applied, by) = (id.clone(), by.id.clone());
                 warnings.push(Warning::AppliedReplaced { applied, by });
+            } else if next_pass.is_some_and(|next| next.keeps(id)) {
+                // `Warning::LocalKeyFirst` says that it stays for now.
             } else if !with.is_empty() {
                 let applied = id.clone();
                 warnings.push(Warning::AppliedIncompatible { applied, with });
