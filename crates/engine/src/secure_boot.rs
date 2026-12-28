@@ -209,10 +209,10 @@ impl<'a, 'i> Prospect<'a, 'i> {
             analysis,
             ..
         } = self.resolution;
-        let refusal = kernel_refusal(catalogue, analysis, |m| {
+        let verdict = kernel_verdict(catalogue, analysis, |m| {
             self.resolution.is_ensured(&m.id, &self.ready)
         });
-        Some(if refusal.is_none() {
+        Some(if verdict == KernelVerdict::Usable {
             SecureBootEffect::CachyosSigned
         } else {
             SecureBootEffect::CachyosOnRequest
@@ -290,14 +290,38 @@ pub enum KernelRefusal {
     /// The personal key signs them, so they start, but they refuse the driver of the NVIDIA
     /// card. See `documentations/noyaux.md`.
     RefusesDriver,
+    /// One or the other: the card is NVIDIA, or perhaps, and nothing tells whether the personal key signs them.
+    Undetermined,
 }
 
-/// Those that are refused as the machine is now, if Secure Boot is on.
+/// Whether the CachyOS kernels can be used with Secure Boot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum KernelVerdict {
+    Usable,
+    Refused(KernelRefusal),
+    /// The firmware has a personal key, or perhaps, and nothing tells whether it signs them.
+    /// Never told as a refusal, but not to be relied on.
+    Undetermined,
+}
+
+/// Those that are known to be refused as the machine is now, if Secure Boot is on.
 pub(crate) fn refused_kernels(
     catalogue: &Catalogue,
     analysis: &Analysis,
 ) -> Option<RefusedKernels> {
     refused_kernels_after(catalogue, analysis, |m| analysis.state(m) == State::Done)
+}
+
+/// Those that nothing says Secure Boot would accept: a doubt is enough to want the kernel of
+/// Fedora by default first.
+pub(crate) fn kernels_not_accepted(catalogue: &Catalogue, analysis: &Analysis) -> Vec<String> {
+    let is_done = |m: &Modification| analysis.state(m) == State::Done;
+    match kernel_verdict(catalogue, analysis, is_done) {
+        KernelVerdict::Usable => Vec::new(),
+        KernelVerdict::Refused(_) | KernelVerdict::Undetermined => {
+            installed_kernels(catalogue, analysis)
+        }
+    }
 }
 
 /// Those that are still refused after this is done.
@@ -306,38 +330,54 @@ pub(crate) fn refused_kernels_after(
     analysis: &Analysis,
     is_done: impl Fn(&Modification) -> bool,
 ) -> Option<RefusedKernels> {
-    let cause = kernel_refusal(catalogue, analysis, is_done)?;
+    let KernelVerdict::Refused(cause) = kernel_verdict(catalogue, analysis, is_done) else {
+        return None;
+    };
+    let kernels = installed_kernels(catalogue, analysis);
+    (!kernels.is_empty()).then_some(RefusedKernels { kernels, cause })
+}
+
+/// The CachyOS kernels of this machine: modifications, then leftovers.
+fn installed_kernels(catalogue: &Catalogue, analysis: &Analysis) -> Vec<String> {
     let modifications = catalogue.modifications.iter();
     let applied = modifications.filter(|m| m.unsigned_kernel && analysis.state(m).is_applied());
     let leftovers = catalogue.leftovers.iter();
     let found =
         leftovers.filter(|l| l.unsigned_kernel && matches!(analysis.presence(l), Presence::Found));
     let kernels = applied.map(|m| &m.id).chain(found.map(|l| &l.id));
-    let kernels: Vec<_> = kernels.cloned().collect();
-    (!kernels.is_empty()).then_some(RefusedKernels { kernels, cause })
+    kernels.cloned().collect()
 }
 
-/// Why no CachyOS kernel can be used with Secure Boot once this is done, if so. What signs one
+/// Whether the CachyOS kernels can be used with Secure Boot once this is done. What signs one
 /// of them with the personal key signs them all, but the one for Easy Anti-Cheat. An NVIDIA
 /// card that no list knows, probably a recent one, counts too.
-pub(crate) fn kernel_refusal(
+pub(crate) fn kernel_verdict(
     catalogue: &Catalogue,
     analysis: &Analysis,
     is_done: impl Fn(&Modification) -> bool,
-) -> Option<KernelRefusal> {
-    let mut keys = catalogue.modifications.iter();
-    let key = keys.find(|m| m.needs_setup_mode && is_done(m));
-    let is_signed = key.is_some_and(|key| {
+) -> KernelVerdict {
+    let keys = || {
+        catalogue
+            .modifications
+            .iter()
+            .filter(|m| m.needs_setup_mode)
+    };
+    let is_signed = keys().find(|key| is_done(key)).is_some_and(|key| {
         let mut others = catalogue.modifications.iter();
         others.any(|m| m.requires.contains(&key.id) && signs_kernels(m, catalogue) && is_done(m))
     });
+    // The state of the signature would not tell: its check fails too if its script is an older one.
+    let is_unanswered = analysis.detection(Detection::PersonalKey) != Answer::No
+        && keys()
+            .any(|key| !is_done(key) && matches!(analysis.state(key), State::Undetermined { .. }));
     let mut cards = [Detection::GpuNvidiaCurrent, Detection::GpuNvidia580xx].into_iter();
-    if !is_signed {
-        Some(KernelRefusal::NotSigned)
-    } else if cards.any(|card| analysis.detection(card) != Answer::No) {
-        Some(KernelRefusal::RefusesDriver)
-    } else {
-        None
+    let refuses_driver = cards.any(|card| analysis.detection(card) != Answer::No);
+    match (is_signed, refuses_driver) {
+        (true, true) => KernelVerdict::Refused(KernelRefusal::RefusesDriver),
+        (true, false) => KernelVerdict::Usable,
+        (false, true) if is_unanswered => KernelVerdict::Refused(KernelRefusal::Undetermined),
+        (false, false) if is_unanswered => KernelVerdict::Undetermined,
+        (false, _) => KernelVerdict::Refused(KernelRefusal::NotSigned),
     }
 }
 

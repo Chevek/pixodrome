@@ -1802,6 +1802,112 @@ fn no_kernel_has_to_go_if_the_advised_signature_is_for_it() {
     }
 }
 
+/// The firmware has a personal key, but its check does not answer: this key has perhaps signed
+/// the kernel. Next to an NVIDIA card, it is refused either way, and only the cause is unknown.
+#[test]
+fn a_kernel_is_not_said_unsigned_if_the_key_gives_no_answer() {
+    let catalogue = catalogue();
+    let with = |card, kernel, secure_boot| {
+        let machine = machine(card, V3_FLAGS, secure_boot).personal_key();
+        let machine = machine.command(PERSONAL_KEY_CHECK, 126, "");
+        machine.command(&check_of(&catalogue, kernel), 0, "")
+    };
+    let installed = |plan: &Plan| {
+        let mut effects = plan.secure_boot.as_ref().unwrap().on.clone().into_iter();
+        effects.find_map(|effect| match effect {
+            SecureBootEffect::RefusedKernelsInstalled(refused) => Some(refused),
+            _ => None,
+        })
+    };
+    for secure_boot in [true, false] {
+        for kernel in ["kernel-cachyos-lto", "kernel-cachyos-gcc"] {
+            let machine = with(RADEON_RX_7900, kernel, secure_boot);
+            let plan = plan_with(&catalogue, &machine, &[], &[]);
+            assert_eq!(refusal(&plan), None);
+            assert_eq!(installed(&plan), None);
+            assert_eq!(*reason(&plan, FEDORA), ExcludedReason::NotSelected);
+            // Nor does it become the default one on a guess.
+            assert!(!plan.ids_to_run().contains(&"kernel-cachyos-default"));
+            // The plan says that it does not know, and what is enough.
+            let is_told = |w: &&Warning| matches!(w, Warning::NotReadyForSecureBoot { .. });
+            let Some(Warning::NotReadyForSecureBoot { modifications, .. }) =
+                plan.warnings.iter().find(is_told)
+            else {
+                panic!("{:?}", plan.warnings);
+            };
+            let told: Vec<_> = modifications.iter().map(|m| (&*m.id, m.reason)).collect();
+            assert!(told.contains(&(kernel, NotReadyReason::Undetermined)));
+            assert!(told.contains(&(FEDORA, ToDo)));
+        }
+    }
+
+    let lto = "kernel-cachyos-lto";
+    // Some firmwares keep the other keys in Setup Mode.
+    let in_setup_mode = with(RADEON_RX_7900, lto, false)
+        .setup_mode(None)
+        .personal_key();
+    let plan = plan_with(&catalogue, &in_setup_mode, &[], &[]);
+    assert_eq!((refusal(&plan), installed(&plan)), (None, None));
+
+    // The keys of the firmware cannot be read: the detection does not answer either.
+    let unread = |card, kernel, secure_boot| {
+        let db = "/sys/firmware/efi/efivars/db-d719b2cb-3d3a-4596-a3bc-dad00e67656f";
+        with(card, kernel, secure_boot).unreadable(db, ErrorKind::PermissionDenied)
+    };
+    let plan = plan_with(&catalogue, &unread(RADEON_RX_7900, lto, false), &[], &[]);
+    assert_eq!((refusal(&plan), installed(&plan)), (None, None));
+    let plan = plan_with(&catalogue, &unread(RADEON_RX_7900, lto, true), &[], &[]);
+    assert_eq!((refusal(&plan), installed(&plan)), (None, None));
+    let one = |id: &str, reason| NotReady {
+        id: id.into(),
+        reason,
+    };
+    let not_ready = Warning::NotReadyForSecureBoot {
+        modifications: vec![one(lto, NotReadyReason::Undetermined), one(FEDORA, ToDo)],
+        at_next_start: true,
+    };
+    assert!(plan.warnings.contains(&not_ready), "{:?}", plan.warnings);
+
+    let kernel = "kernel-cachyos-gcc";
+    let expected = RefusedKernels {
+        kernels: vec![kernel.into()],
+        cause: KernelRefusal::Undetermined,
+    };
+    for machine in [
+        with(RTX_5090, kernel, true),
+        unread(RTX_5090, kernel, true),
+        with(UNKNOWN_NVIDIA, kernel, true),
+    ] {
+        let plan = plan_with(&catalogue, &machine, &[], &[]);
+        assert_eq!(installed(&plan).as_ref(), Some(&expected));
+        let told = plan.warnings.iter().find_map(|warning| match warning {
+            Warning::RefusedKernels { refused, .. } => Some(refused),
+            _ => None,
+        });
+        assert_eq!(told, Some(&expected));
+        let because = RetainedReason::RefusedKernels(expected.clone());
+        assert_eq!(*retained_reason(&plan, FEDORA), because);
+    }
+}
+
+/// Before Secure Boot is turned on, a doubt is enough to want the kernel of Fedora first, once
+/// the user has added it as the plan advises.
+#[test]
+fn the_kernel_of_fedora_still_comes_before_secure_boot_if_the_key_gives_no_answer() {
+    let catalogue = catalogue();
+    let machine = machine(RADEON_RX_7900, V3_FLAGS, false).personal_key();
+    let machine = machine.command(PERSONAL_KEY_CHECK, 126, "");
+    let machine = machine.command(&check_of(&catalogue, "kernel-cachyos-lto"), 0, "");
+    let analysis = analysis(&machine, &catalogue);
+    let choices = Choices {
+        added: vec![FEDORA.into()],
+        refused: Vec::new(),
+    };
+    let plan = compute_plan(&catalogue, &analysis, &choices).unwrap();
+    let before = precautions(&catalogue, &analysis, &choices, &plan).unwrap();
+    assert_eq!(before.plan.ids_to_run(), [FEDORA]);
+}
+
 #[test]
 fn nothing_is_said_of_a_refused_kernel_on_a_guess() {
     let catalogue = catalogue();

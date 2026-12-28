@@ -3,7 +3,7 @@
 
 use crate::eac::EAC_ENTRY;
 use crate::secure_boot::{
-    KernelRefusal, RefusedKernels, kernel_refusal, signs_kernels, way_back_to_fedora,
+    KernelRefusal, KernelVerdict, RefusedKernels, kernel_verdict, signs_kernels, way_back_to_fedora,
 };
 use crate::states::{OlderKernel, Presence, Signer};
 use crate::suitability::{
@@ -786,7 +786,13 @@ impl<'a, 'i> Resolution<'a, 'i> {
         let state = |m: &Modification| self.analysis.state(m);
         let key = modifications().find(|m| m.needs_setup_mode)?;
         let key_can_come = state(key) == State::Done || self.are_detected(&[Detection::SetupMode]);
-        if !key_can_come && !self.are_detected(&[Detection::PersonalKey]) {
+        // Unreadable, it is perhaps there: only Secure Boot itself then tells that this matters.
+        let has_personal_key = match self.analysis.detection(Detection::PersonalKey) {
+            Answer::Yes => true,
+            Answer::Undetermined => self.are_detected(&[Detection::SecureBoot]),
+            Answer::No => false,
+        };
+        if !key_can_come && !has_personal_key {
             return None;
         }
         // On the machine once the plan is applied.
@@ -799,7 +805,7 @@ impl<'a, 'i> Resolution<'a, 'i> {
             |m: &Modification| m.requires.contains(&key.id) && self.possible(&m.id).is_some();
         let kernels_can_be_signed =
             modifications().any(|m| signs_kernels(m, self.catalogue) && can_sign(m));
-        // The firmware has a personal key, but nothing says that it is this one. A signature
+        // The firmware has a personal key, or perhaps, but nothing says that it is this one. A signature
         // would wait for the Setup Mode, and the kernels perhaps have it already.
         let perhaps_signed = kernels_can_be_signed && !key_can_come;
         let lacks_signature = |m: &Modification| {
@@ -812,11 +818,13 @@ impl<'a, 'i> Resolution<'a, 'i> {
         // It is for all the CachyOS kernels but the one for Easy Anti-Cheat: once it is advised, none has to go.
         let advises_signing =
             modifications().any(|m| signs_kernels(m, self.catalogue) && lacks_signature(m));
-        let refusal = kernel_refusal(self.catalogue, self.analysis, |m| {
+        let verdict = kernel_verdict(self.catalogue, self.analysis, |m| {
             self.is_ensured(&m.id, selection)
         });
-        let refused_once_signed = (refusal == Some(KernelRefusal::RefusesDriver))
+        let refused_once_signed = (verdict == KernelVerdict::Refused(KernelRefusal::RefusesDriver))
             .then_some(NotReadyReason::RefusesDriver);
+        let is_usable = verdict == KernelVerdict::Usable;
+        let can_start = is_usable || refused_once_signed.is_some();
         let is_refused = |m: &Modification| {
             let refusing = |detection: &Detection| {
                 (Detection::SIGNATURES.contains(detection)
@@ -840,7 +848,7 @@ impl<'a, 'i> Resolution<'a, 'i> {
                 None
             } else if lacks_signature(m) {
                 Some(NotReadyReason::ToDo)
-            } else if m.unsigned_kernel && refusal != Some(KernelRefusal::NotSigned) {
+            } else if m.unsigned_kernel && can_start {
                 refused_once_signed.filter(|_| state(m).is_applied())
             } else if m.unsigned_kernel && perhaps_signed {
                 state(m)
@@ -874,7 +882,7 @@ impl<'a, 'i> Resolution<'a, 'i> {
         }));
         let leftovers = self.catalogue.leftovers.iter();
         let other_kernels: Vec<_> = leftovers
-            .filter(|l| l.unsigned_kernel && !starts_fedora && refusal.is_some())
+            .filter(|l| l.unsigned_kernel && !starts_fedora && !is_usable)
             .collect();
         let found = other_kernels
             .iter()

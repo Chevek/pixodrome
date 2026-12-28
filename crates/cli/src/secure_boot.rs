@@ -135,6 +135,9 @@ fn sentence(effect: &SecureBootEffect, is_change: bool) -> String {
             let why = match cause {
                 KernelRefusal::NotSigned => "not signed for Secure Boot, so it cannot start",
                 KernelRefusal::RefusesDriver => "it refuses the NVIDIA driver with Secure Boot",
+                KernelRefusal::Undetermined => {
+                    "it cannot be used with Secure Boot and the NVIDIA driver"
+                }
             };
             format!(
                 "Installed on this computer, but {why}: {}",

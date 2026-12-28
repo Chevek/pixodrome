@@ -469,26 +469,34 @@ fn not_ready(modifications: &[NotReady], at_next_start: bool) -> String {
 /// and of the menu was seen: `documentations/noyaux.md`.
 fn refused_kernels(refused: &RefusedKernels, fedora: FedoraDefault, ways: &[WayOut]) -> String {
     let kernels = refused.kernels.join(", ");
-    let is_signed = refused.cause == KernelRefusal::RefusesDriver;
-    let mut text = if is_signed {
-        format!(
+    let is_unsigned = refused.cause == KernelRefusal::NotSigned;
+    let mut text = match refused.cause {
+        KernelRefusal::RefusesDriver => format!(
             "Secure Boot is on. {kernels} is installed, and signed with your personal key: it can \
              start, but with Secure Boot it refuses the NVIDIA driver, which the graphics card then \
              cannot use. To start another kernel, choose it in the startup menu. Its lines look the \
              same, except for the version: with the arrow keys, choose one without \"cachy\", then \
              press Enter. "
-        )
-    } else {
-        format!(
+        ),
+        KernelRefusal::Undetermined => format!(
+            "Secure Boot is on. {kernels} is installed, and cannot be used with it and the NVIDIA \
+             driver. Pixodrome could not find out whether your personal key signs it. If not, Secure \
+             Boot refuses to start it: the screen shows \"bad shim signature\", and the startup menu \
+             comes once you press a key, or wait. If so, it can start, but it refuses the NVIDIA \
+             driver, which the graphics card then cannot use. In both cases, choose another kernel \
+             in the startup menu. Its lines look the same, except for the version: with the arrow \
+             keys, choose one without \"cachy\", then press Enter. "
+        ),
+        KernelRefusal::NotSigned => format!(
             "Secure Boot is on, and refuses to start {kernels}, which is installed: no key that it \
              accepts signs it. If this kernel is the default one, the computer does not start by \
              itself. The screen shows \"bad shim signature\", then \"you need to load the kernel \
              first\". Press a key, or wait: the startup menu comes. Its lines look the same, except \
              for the version: with the arrow keys, choose one without \"cachy\", then press Enter. "
-        )
+        ),
     };
     text.push_str(match fedora {
-        FedoraDefault::ToRun if is_signed => {
+        FedoraDefault::ToRun if !is_unsigned => {
             "This plan makes the kernel of Fedora the default one again, also after updates: see \
              kernel-fedora-default below. Without a kernel of Fedora to start, it changes nothing, \
              and tells what to do"
@@ -498,7 +506,7 @@ fn refused_kernels(refused: &RefusedKernels, fedora: FedoraDefault, ways: &[WayO
              starts by itself, also after updates: see kernel-fedora-default below. Without a \
              kernel of Fedora to start, it changes nothing, and tells what to do"
         }
-        FedoraDefault::Done if is_signed => {
+        FedoraDefault::Done if !is_unsigned => {
             "Pixodrome already keeps the kernel of Fedora as the default one"
         }
         FedoraDefault::Done => {
@@ -541,10 +549,12 @@ fn refused_kernels(refused: &RefusedKernels, fedora: FedoraDefault, ways: &[WayO
                 } else {
                     "a code to type at the next start, which Pixodrome gives"
                 };
-                let still = if is_signed {
-                    format!("{kernels} still refuses it")
-                } else {
-                    format!("Secure Boot still refuses {kernels}")
+                let still = match refused.cause {
+                    KernelRefusal::RefusesDriver => format!("{kernels} still refuses it"),
+                    KernelRefusal::NotSigned => format!("Secure Boot still refuses {kernels}"),
+                    KernelRefusal::Undetermined => {
+                        format!("{kernels} still cannot be used with it and Secure Boot")
+                    }
                 };
                 format!(
                     "keep the NVIDIA driver \"Performance\", and sign it with a key of your \
@@ -554,10 +564,10 @@ fn refused_kernels(refused: &RefusedKernels, fedora: FedoraDefault, ways: &[WayO
             }
             WayOut::TurnSecureBootOff => {
                 // The personal key keeps the CachyOS kernels out of the plan next to an NVIDIA card.
-                let then = if is_signed {
-                    ""
-                } else {
+                let then = if is_unsigned {
                     ". Pixodrome then proposes the CachyOS kernel as the default one again"
+                } else {
+                    ""
                 };
                 format!(
                     "turn Secure Boot off again, to find the computer as it was before: answer c \
@@ -879,6 +889,10 @@ fn retained_reason(reason: &RetainedReason) -> String {
                 KernelRefusal::RefusesDriver => format!(
                     "with Secure Boot, the NVIDIA driver is refused by {kernels}, which may be the \
                      default kernel"
+                ),
+                KernelRefusal::Undetermined => format!(
+                    "with Secure Boot, the NVIDIA driver cannot be used with {kernels}, which may be \
+                     the default kernel"
                 ),
             }
         }
