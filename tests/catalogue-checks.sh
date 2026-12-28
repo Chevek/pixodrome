@@ -270,7 +270,8 @@ signing=kernel-cachyos-signing
 hooks="$root/etc/kernel/install.d" public="$root/var/lib/pixodrome"
 certificate="$public/personal-key.pem"
 lto="$root/boot/vmlinuz-7.4.0-1.cachyos1.lto.fc45.x86_64" lts="$root/boot/vmlinuz-6.18.9-1.cachylts1.fc45.x86_64"
-mkdir -p "$hooks" "$public" "$root/boot"
+mkdir -p "$hooks" "$public" "$root/boot" "$root/usr/libexec/pixodrome"
+cp "$here/system/96-pixodrome-sign.install" "$root/usr/libexec/pixodrome/"
 # shellcheck disable=SC2016
 fake sbverify '[[ $1 == --cert && -r $2 && -r $3 ]] && grep -qx "signed by $(cat "$2")" "$3"'
 echo personal > "$certificate"
@@ -278,6 +279,8 @@ echo "signed by Fedora" > "$root/boot/vmlinuz-7.3.10-300.fc45.x86_64"
 echo "signed by personal" | tee "$lto" > "$lts"
 expect "signed kernels, but nothing to sign the next ones" $signing no
 install -m 755 /dev/null "$hooks/96-pixodrome-sign.install"
+expect "the next ones would be signed by the script of another version" $signing no
+install -m 755 "$here/system/96-pixodrome-sign.install" "$hooks/"
 expect "every CachyOS kernel is signed, not the one of Fedora" $signing yes
 echo "signed by CachyOS" > "$root/boot/vmlinuz-7.3.9-1-cachyos-eac"
 expect "the one for Easy Anti-Cheat keeps its own signature" $signing yes

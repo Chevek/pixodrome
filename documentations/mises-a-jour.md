@@ -78,7 +78,7 @@ L'exigence est tenue par l'interface, pas par l'assistant. Elle vaut avant toute
 | Des mises à jour | mise à jour préalable | code 10 |
 | État inconnu | bloquer, donner la cause, proposer un nouvel essai. Moins de 24 heures après une réussite : continuer | code 10, ou continue dans ces 24 heures |
 
-Si DNF n'a finalement rien à préparer, malgré l'annonce, l'application continue. `--yes` n'accepte que l'application : il ne lance donc jamais la mise à jour.
+Si DNF n'a finalement rien à préparer, malgré l'annonce, l'application continue. Celle que GNOME Software avait armée est alors déjà retirée, sans autre message [code]. `--yes` n'accepte que l'application : il ne lance donc jamais la mise à jour.
 
 ## Savoir s'il y a des mises à jour, sans root
 
