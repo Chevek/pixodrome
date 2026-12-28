@@ -34,15 +34,9 @@ pub(crate) fn warning(
     if driver.is_none() && kernel_choice.is_none() {
         return None;
     }
-    match answer {
-        Answer::Yes => None,
-        Answer::No => Some(Warning::DefaultKernelIgnored {
-            driver,
-            kernel_choice,
-        }),
-        Answer::Undetermined => Some(Warning::DefaultKernelUnknown {
-            driver,
-            kernel_choice,
-        }),
-    }
+    (answer != Answer::Yes).then_some(Warning::DefaultKernelIgnored {
+        is_known: answer == Answer::No,
+        driver,
+        kernel_choice,
+    })
 }

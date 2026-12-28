@@ -4,27 +4,30 @@ use std::io::{self, Write};
 use std::ops::Range;
 
 use pixodrome_engine::{
-    FOLLOW_DEFAULT_KERNEL, REMOVE_REFUSED_KERNELS, REMOVE_SUPERSEDED_KERNEL, SHOW_DEFAULT_ENTRY,
+    FOLLOW_DEFAULT_KERNEL, REBUILD_DRIVER, REMOVE_REFUSED_KERNELS, REMOVE_SUPERSEDED_KERNEL,
+    SHOW_DEFAULT_ENTRY,
 };
 
 use crate::eac::{MAKE_ENTRY_AGAIN, REMOVE_OPTIONS};
+use crate::update::SHOW_UPDATES;
 
 /// The commands that a text tells to run. Pasted in two parts, they would do something
 /// else: they stay whole, even if the terminal then cuts them, which a copy ignores.
-const WHOLE: [&str; 13] = [
+const WHOLE: [&str; 14] = [
     REMOVE_REFUSED_KERNELS,
     REMOVE_SUPERSEDED_KERNEL,
     FOLLOW_DEFAULT_KERNEL,
     SHOW_DEFAULT_ENTRY,
     "systemctl reboot --firmware-setup",
     "systemctl status 'akmods@*'",
-    "sudo /usr/libexec/pixodrome/pixodrome-driver-key rebuild",
+    REBUILD_DRIVER,
     "pixodrome-cli apply --add eac-boot-entry",
     "pixodrome-cli apply --add nvidia-signed",
     "pixodrome-cli apply --add nvidia-signed-580xx",
     "mokutil --list-enrolled",
     "sudo mokutil --enable-validation",
     MAKE_ENTRY_AGAIN,
+    SHOW_UPDATES,
 ];
 
 /// An output that fits its lines in these columns. What fits goes out as it is.

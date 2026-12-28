@@ -301,7 +301,7 @@ impl Record {
         transaction.to_confirm = to_confirm.into_iter().collect();
         let names = transaction.unexpected.join(", ");
         let refusal = (!names.is_empty())
-            .then(|| format!("Pixodrome [{token}] blocks removals that are not declared: {names}"));
+            .then(|| format!("Pixodrome [{token}] blocks these removals, not declared or of a kernel that must stay: {names}"));
         let changes = packages.iter().map(|package| Change {
             action: package.action,
             nevra: package.full_nevra.clone(),

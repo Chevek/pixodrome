@@ -137,13 +137,24 @@ impl<'a> Resolution<'a, '_> {
             return None;
         }
 
-        let keys = applied.map_or(&[][..], |driver| &driver.requires_if_secure_boot);
+        // Another program installed a leftover, but the same akmods builds and signs it.
+        let own_driver = || {
+            let mut modifications = self.catalogue.modifications.iter();
+            modifications.find(|m| {
+                m.choice.as_deref() == Some(NVIDIA_DRIVERS)
+                    && !m.is_driver_for_secure_boot()
+                    && self.possible(&m.id).is_some()
+            })
+        };
+        let keys = applied.or_else(own_driver);
+        let keys = keys.map_or(&[][..], |driver| &driver.requires_if_secure_boot);
+        let is_built_here = !applied.is_some_and(Modification::is_driver_for_secure_boot);
         let is_planned =
             |id: &&String| selection.contains(id) && state(id).is_some_and(|state| state.to_run());
         let planned_key = keys.iter().find(is_planned).cloned();
         let has_key = keys.iter().any(|id| state(id) == Some(State::Done));
         let mut ways = Vec::new();
-        if !applied.is_some_and(Modification::is_driver_for_secure_boot)
+        if is_built_here
             && !selection
                 .modifications()
                 .any(|m| m.is_driver_for_secure_boot())
@@ -152,15 +163,20 @@ impl<'a> Resolution<'a, '_> {
         }
         if planned_key.is_none() && !has_key {
             let by_itself = applied.and_then(|driver| self.driver_signing_way(driver));
-            if matches!(&by_itself, Some(WayOut::SignDriver { setup_mode, .. }) if *setup_mode) {
+            // Nothing signs a leftover by itself.
+            if applied.is_none()
+                || matches!(&by_itself, Some(WayOut::SignDriver { setup_mode, .. }) if *setup_mode)
+            {
                 ways.extend(keys.iter().find_map(|key| self.key_way(key)));
             }
             ways.extend(by_itself);
         }
         // The unknown MOK key is perhaps the one of akmods.
-        if signer == Some(Signer::Another)
-            && (has_key || self.are_detected(&[Detection::UnknownMok]))
-        {
+        let has_other_key = applied.is_none() || signer == Some(Signer::Another);
+        let rebuilds = has_other_key && (has_key || self.are_detected(&[Detection::UnknownMok]));
+        let asks = planned_key.is_some()
+            || (ways.iter()).any(|way| matches!(way, WayOut::SignDriver { .. }));
+        if rebuilds {
             ways.push(WayOut::RebuildDriver {
                 command: REBUILD_DRIVER,
             });
@@ -171,6 +187,7 @@ impl<'a> Resolution<'a, '_> {
             keys: keys.to_vec(),
             planned_key,
             ways,
+            rebuild_once_accepted: (is_built_here && asks && !rebuilds).then_some(REBUILD_DRIVER),
         };
         Some((driver, warning))
     }

@@ -110,12 +110,9 @@ pub fn prepare(
         }
     };
     let mut warnings = before.plan.warnings.iter();
-    if let Some(default_kernel) = warnings.find(|w| {
-        matches!(
-            w,
-            Warning::DefaultKernelIgnored { .. } | Warning::DefaultKernelUnknown { .. }
-        )
-    }) {
+    if let Some(default_kernel) =
+        warnings.find(|w| matches!(w, Warning::DefaultKernelIgnored { .. }))
+    {
         let warning = format!("Warning: {}.", self::warning(default_kernel));
         let warning = situation.styles.paint_label(Style::Warning, &warning);
         writeln!(output, "\n{warning}")?;

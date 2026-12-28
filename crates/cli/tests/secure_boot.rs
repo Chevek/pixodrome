@@ -666,16 +666,20 @@ Secure Boot, which it does once no restart is expected. It shows the steps.";
     let ways = "What you can do, as you prefer:
    - change the NVIDIA driver for the one made for Secure Boot and the kernel of Fedora, \"Protected Games\", with \
 --add nvidia-signed. Nothing replaces your driver unless you ask;
-   - keep this driver, and have Secure Boot accept its key, with --add secure-boot-mok. It takes a code to type at \
-the next start, which Pixodrome gives;
-   - keep this driver, and have Secure Boot accept its key, with --add nvidia-driver. It takes a step in the \
-firmware settings, the Setup Mode, which Pixodrome explains;";
-    assert_eq!(about(&[]), [refused, ways, off].concat());
-    let asked = "This plan asks Secure Boot to accept its key, with secure-boot-mok: confirm it on the MOK screen, \
-                 a blue screen, at the next start. What else you can do:";
+   - keep this driver, and have Secure Boot accept the key of this computer, which signs the drivers built here, with \
+--add secure-boot-mok. It takes a code to type at the next start, which Pixodrome gives;
+   - keep this driver, and have Secure Boot accept the key of this computer, which signs the drivers built here, with \
+--add nvidia-driver. It takes a step in the firmware settings, the Setup Mode, which Pixodrome explains;";
+    // True too for a driver without a signature, or signed by the key of another day.
+    let rebuild = "
+   If Secure Boot accepts the key of this computer and still refuses this driver, another key signed it, or none: build \
+it again with sudo /usr/libexec/pixodrome/pixodrome-driver-key rebuild. It takes a few minutes, then restart.";
+    assert_eq!(about(&[]), [refused, ways, off, rebuild].concat());
+    let asked = "This plan asks Secure Boot to accept the key of this computer, which signs the drivers built here, with \
+                 secure-boot-mok: confirm it on the MOK screen, a blue screen, at the next start. What else you can do:";
     assert_eq!(
         about(&["--add", "secure-boot-mok"]),
-        [refused, asked, off].concat()
+        [refused, asked, off, rebuild].concat()
     );
 }
 

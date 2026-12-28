@@ -55,17 +55,13 @@ fn told(machine: &FakeMachine, added: &[&str], refused: &[&str]) -> Vec<Warning>
 }
 
 fn about_the_default_kernel(mut warnings: Vec<Warning>) -> Vec<Warning> {
-    warnings.retain(|warning| {
-        matches!(
-            warning,
-            Warning::DefaultKernelIgnored { .. } | Warning::DefaultKernelUnknown { .. }
-        )
-    });
+    warnings.retain(|warning| matches!(warning, Warning::DefaultKernelIgnored { .. }));
     warnings
 }
 
 fn ignored(driver: Option<&str>, kernel_choice: Option<&str>) -> Vec<Warning> {
     vec![Warning::DefaultKernelIgnored {
+        is_known: true,
         driver: driver.map(str::to_owned),
         kernel_choice: kernel_choice.map(str::to_owned),
     }]
@@ -116,7 +112,8 @@ fn tells_it_again_once_the_choice_is_done() {
 #[test]
 fn an_unreadable_setting_is_neither_a_yes_nor_a_no() {
     let hidden = |card| machine(card, false).unreadable(SETTINGS, ErrorKind::PermissionDenied);
-    let unknown = Warning::DefaultKernelUnknown {
+    let unknown = Warning::DefaultKernelIgnored {
+        is_known: false,
         driver: Some("nvidia-driver".into()),
         kernel_choice: Some(CACHYOS.into()),
     };

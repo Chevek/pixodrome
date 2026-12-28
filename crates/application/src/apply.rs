@@ -107,19 +107,19 @@ pub fn apply(
     }
     // Even after a failure: the interface may propose to restart.
     let driver_build = background::wait(machine, &mut || listener(&Event::WaitingForBuild));
-    let was_run = |step: &Step| {
-        let mut reports = reports.iter();
-        reports.any(|report| report.id == step.id() && report.outcome.was_run())
-    };
-    let brings_kernel = steps.iter().any(|step| {
-        matches!(step, Step::Modification(m) if m.may_bring_older_kernel()) && was_run(step)
-    });
-    let report = Report {
-        kept_kernel: brings_kernel.then(|| kept_kernel(machine)).flatten(),
+    let mut report = Report {
+        kept_kernel: None,
         steps: reports,
         driver_build,
         mok_screen: mok_code.screen(machine),
     };
+    let brings_kernel = steps.iter().any(|step| {
+        matches!(step, Step::Modification(m) if m.may_bring_older_kernel())
+            && report.was_run(step.id())
+    });
+    if brings_kernel {
+        report.kept_kernel = kept_kernel(machine);
+    }
     listener(&Event::Report(report.clone()));
     report
 }

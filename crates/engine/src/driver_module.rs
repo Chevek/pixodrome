@@ -24,7 +24,7 @@ pub const REBUILD_DRIVER: &str = "sudo /usr/libexec/pixodrome/pixodrome-driver-k
 /// driver is not the one that the next start uses.
 pub(crate) fn is_accepted(catalogue: &Catalogue, analysis: &Analysis, run: &RunCheck) -> Answer {
     if analysis.detection(Detection::SecureBoot) != Answer::Yes
-        || !is_in_use(catalogue, analysis)
+        || !is_settled(catalogue, analysis)
         || interpret(run(DRIVER_MODULE_CHECK, LIMIT), false) != State::Done
     {
         return Answer::Undetermined;
@@ -36,8 +36,9 @@ pub(crate) fn is_accepted(catalogue: &Catalogue, analysis: &Analysis, run: &RunC
     }
 }
 
-/// Whether there may be an NVIDIA card, whose driver was not applied since this start.
-fn is_in_use(catalogue: &Catalogue, analysis: &Analysis) -> bool {
+/// Whether there may be an NVIDIA card, whose driver was not applied since this start: what the
+/// kernel in use says is then about the driver that is installed.
+fn is_settled(catalogue: &Catalogue, analysis: &Analysis) -> bool {
     let cards = [
         Detection::GpuNvidiaCurrent,
         Detection::GpuNvidia580xx,
@@ -62,7 +63,7 @@ impl MissingModule {
     /// Never on a guess. A driver applied since this start is not missing: it only waits for
     /// the restart, perhaps on another kernel.
     pub(crate) fn find(catalogue: &Catalogue, analysis: &Analysis, run: &RunCheck) -> Option<Self> {
-        if !is_in_use(catalogue, analysis)
+        if !is_settled(catalogue, analysis)
             || interpret(run(DRIVER_MODULE_CHECK, LIMIT), false) != State::ToDo
         {
             return None;

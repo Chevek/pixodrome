@@ -403,7 +403,10 @@ fn the_kernel_in_use_never_leaves() {
     assert!(
         output.contains(
             "The updates failed: DNF was blocked, as it would have removed the kernel in use, or \
-             the one that starts by default: kernel-core. Restart the computer, then try again.\n"
+             the one that starts by default: kernel-core. Restart the computer, then try again. If \
+             this comes back, either the startup menu does not start the default kernel, and the \
+             plan of Pixodrome says it, or another package takes this kernel away. This command \
+             shows what DNF would do, and changes nothing: sudo dnf upgrade --assumeno.\n"
         ),
         "{output}"
     );
