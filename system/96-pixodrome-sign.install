@@ -1,6 +1,8 @@
 #!/usr/bin/bash
 # kernel-install plugin: sign CachyOS kernels with the personal key.
 # The Fedora kernel must keep its original signature only (docs/adr/0005).
+# Its number matters: before the plugin that copies the kernel to /boot, it would find
+# nothing to sign, and say nothing.
 set -eu
 
 [[ ${1:-} == add && ${2:-} == *cachyos* ]] || exit 0

@@ -44,7 +44,7 @@ Lancer Fedora 44 et 45 côte à côte. Pendant un travail à plusieurs branches,
 ## Mémoire, disque, inotify
 
 - Le nombre de conteneurs et de compilateurs suit la mémoire et le disque libres. Plusieurs lancements peuvent se croiser. `--jobs N` et `--compilers N` le fixent, pour `leftovers.sh` et `nvidia-update.sh`.
-- Aucun conteneur ne démarre s'il reste moins de 8 Go de mémoire disponibles, ou un tiers du total si c'est moins. Le script l'écrit (« waiting: ») et abandonne après 45 minutes.
+- `leftovers.sh` et `nvidia-update.sh` ne démarrent aucun conteneur s'il reste moins de 8 Go de mémoire disponibles, ou un tiers du total si c'est moins. Le script l'écrit (« waiting: ») et abandonne après 45 minutes. Les autres ne regardent pas la mémoire : la vérifier avant de les lancer côte à côte.
 - Les conteneurs avec systemd (`apply`, `stop`, `update`, `gnome-extensions`, `nvidia-update`) attendent d'eux-mêmes si `fs.inotify.max_user_instances` (128 par défaut, pour tout l'utilisateur) est presque épuisé. Ce réglage appartient au mainteneur. Épuisé, il donne « Failed to connect to system scope bus: Connection refused » : ce n'est alors ni la charge ni le code.
 - `nvidia-update.sh` garde l'ordinateur de départ en image locale jusqu'au lendemain ; `--remake` le refait.
 - `leftovers.sh` garde ses téléchargements deux semaines au plus dans `~/.cache/pixodrome-tests`. Ce dossier peut être supprimé quand rien ne tourne.
@@ -59,7 +59,7 @@ Lancer Fedora 44 et 45 côte à côte. Pendant un travail à plusieurs branches,
    ```
 
    Chaque tâche porte le nom du script, la version de Fedora et le cas ou la part. `FAIL` nomme la vérification manquée ; les dernières lignes de `leftovers.sh` et de `nvidia-update.sh` nomment les cas échoués.
-2. Relancer ici ce cas seulement, par exemple `tests/containers/leftovers.sh 45 codecs_new`.
+2. Relancer ici ce cas seulement, par exemple `tests/containers/leftovers.sh 45 codecs_new`. `base` n'est pas un cas : la préparation de l'image a échoué, et aucun cas de cette version n'a été essayé. Relancer alors un cas court, comme `no_answer`.
 3. Il réussit : c'était sans doute un miroir en retard ou injoignable. Le journal montre alors une erreur de téléchargement ou une dépendance introuvable de DNF, avant toute vérification. Relancer la tâche : `gh run rerun ID --failed`.
 4. Il échoue de nouveau : comparer avec le dernier lancement réussi. Si aucun changement du dépôt ne l'explique, un paquet a changé dehors : regarder sa version avec `dnf repoquery`.
 

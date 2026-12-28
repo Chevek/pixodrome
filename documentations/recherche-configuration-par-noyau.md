@@ -8,7 +8,7 @@
 
 **Rien de ce qui est décidé ici n'est encore dans le code.** Au 28/12/2026, dans `modifications.toml` :
 
-- `cachyos-settings` installe toujours le paquet, dont les réglages s'appliquent avec tous les noyaux, et rien ne le défait ;
+- `cachyos-settings` installe toujours le paquet, dont les réglages s'appliquent avec tous les noyaux, et rien ne le défait (essayé par le cas `cachyos_settings` de `leftovers.sh`) ;
 - les trois noyaux CachyOS lancent toujours `setsebool -P domain_kernel_load_modules on`, inutile ;
 - `ntsync-autoload` n'y est pas, ni aucun profil ou noyau OGC.
 
@@ -36,7 +36,7 @@ Contenu des profils :
 | BBR et `tcp_mtu_probing`, inotify, récupération Btrfs | Oui | Non |
 | Swappiness, `page-cluster`, `vfs_cache_pressure`, `dirty_*` | Non | Oui |
 | Plafond d'écriture ; son sans économie d'énergie sur secteur | Non | Oui |
-| THP `defrag` | Non | Oui : `madvise`, la valeur du paquet depuis la 1.5.0. C'est celle de Fedora, mais le noyau CachyOS démarre avec `defer+madvise`, qui vide le cache et remplit le swap sans besoin ([nº 344](https://github.com/CachyOS/CachyOS-Settings/issues/344)) |
+| THP `defrag` | Non | Oui : `madvise`, la valeur du paquet depuis la 1.5.0. La décision était de garder la valeur du paquet ; elle a changé depuis (avant : `defer+madvise`). C'est celle de Fedora, mais le noyau CachyOS démarre avec `defer+madvise`, qui vide le cache et remplit le swap sans besoin ([nº 344](https://github.com/CachyOS/CachyOS-Settings/issues/344)) |
 | Matériel précis : `tsc=directsync`, `mt7921e.disable_aspm=Y`, `bluetooth.disable_ertm=1` | Pas dans la première version, seulement après un cas constaté | Non |
 | Écartés | « GPU reset », délai d'arrêt de 15 s, IPv6 temporaire, mémoire verrouillable | Tout le reste du paquet : sécurité, ou sans rapport avec le noyau. L'énergie NVIDIA est à traiter avec le pilote |
 

@@ -2,7 +2,7 @@
 
 Ce que l'assistant root reçoit et écrit quand il applique des modifications ou prépare la mise à jour préalable, et ce qu'une interface fait ensuite : bilan, écran MOK, redémarrage, reprise, journal. À lire pour écrire l'écran d'application d'une interface, ou un programme qui lit l'assistant.
 
-- **Une interface écrite en Rust ne lit pas ces lignes elle-même** : `session::apply` et `update::session::update`, dans `crates/application`, lancent l'assistant, donnent chaque événement et disent comment il s'est terminé. Les types Rust portent les noms de ce document.
+- **Une interface écrite en Rust ne lit pas ces lignes elle-même** : `session::apply` et `update::session::update`, dans `crates/application`, lancent l'assistant, donnent chaque événement et disent comment il s'est terminé. Elles ne rendent la main qu'à la fin : les appeler hors du fil de l'interface. Les types Rust portent les noms de ce document.
 - Dans quel ordre montrer tout cela, et quelles questions poser : [parcours commun aux interfaces](../documentations/interface-parcours.md).
 - Le plan, ses codes et ses avertissements : [plan-json.md](plan-json.md). Comment la mise à jour et le redémarrage marchent à l'intérieur, et leurs pannes : [mises-a-jour.md](../documentations/mises-a-jour.md). Où est quoi dans le code : [carte du code](architecture.md). Pourquoi l'assistant ne reçoit que des identifiants : [ADR 0002](adr/0002-assistant-root-par-identifiants.md).
 

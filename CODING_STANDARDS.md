@@ -10,6 +10,8 @@ Concerne tout texte que l'utilisateur lit : les phrases de `crates/cli/src/` (su
   Exemple : « kernel-cachyos-default did not succeed » s'affichait aussi quand l'étape n'avait pas commencé ; « is not done » convient aux deux.
 - **Quelqu'un qui vient de Windows le comprend** : un mot de Linux inévitable est expliqué (« the Linux kernel, the core of the system »).
 - **Il emploie les mots de `GLOSSARY.md`**, à la ligne « En anglais », et aucun de la ligne « Avoid ».
+- **Un message changé l'est aussi là où il est cité** : chercher l'ancien texte dans `documentations/`, `docs/` et `tests/`.
+- **La mise en forme de `pixodrome-cli`** (couleurs, largeur, symboles) suit `documentations/interface-tui.md`.
 
 ## Documentation
 

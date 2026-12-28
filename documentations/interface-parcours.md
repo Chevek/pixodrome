@@ -65,7 +65,7 @@ Chaque modification a son titre, son équivalent Windows, sa raison, son état, 
 | Rien à appliquer | le plan n'a rien à exécuter | « Rien à appliquer », puis l'étape 10 : une clé ou un redémarrage peut rester | `apply.rs`, `confirm_and_apply` |
 | Réparation du pilote | le module NVIDIA manque | seule la réparation est possible. Elle passe **avant** l'étape 6, et prévient si elle annule une mise à jour programmée | `driver_module.rs`, `scheduled.rs` |
 | 6. Firmwares | des mises à jour de firmware attendent | une note, avec l'outil du bureau à ouvrir. Pixodrome ne les installe pas | `firmware_updates.rs` |
-| 6. Mise à jour déjà programmée | par Pixodrome ou un autre outil | elle passe d'abord : redémarrer maintenant ? Sinon, rien n'est appliqué | `scheduled.rs` |
+| 6. Mise à jour déjà programmée | par Pixodrome, Discover ou un outil inconnu, ou changement de version de Fedora ([détail](mises-a-jour.md#quand-les-mises-à-jour-sont-exigées)) | elle passe d'abord : redémarrer maintenant ? Sinon, rien n'est appliqué | `scheduled.rs` |
 | 6. Recherche | toujours, sauf cas précédent | annoncer que cela peut durer quelques minutes ; ce qu'est devenue la mise à jour précédente ; dépôts tiers sans réponse, sans bloquer | `requirement.rs` |
 | 6. Résultat inconnu | Fedora ne répond pas | réessayer ? Rien n'est appliqué sans réponse, sauf si la dernière mise à jour a moins de 24 heures | `requirement.rs` |
 | 6. Système à jour, mais pas redémarré | des paquets importants ont changé depuis le démarrage | redémarrer maintenant ? Refuser n'empêche rien | `requirement.rs`, `propose_restart` |
@@ -98,9 +98,9 @@ Une interface garde le même défaut : la touche Entrée, une fenêtre fermée o
 |---|---|---|
 | Usage en Setup Mode | rien pour l'instant | non posée, rien n'est choisi |
 | Secure Boot | le garder ainsi | non posée, il reste ainsi |
-| Installer les mises à jour, réessayer, redémarrer pour elles | non | non posée : rien n'est fait, code de sortie 10. Pour « système pas redémarré » seulement, l'application continue |
+| Installer les mises à jour, réessayer, redémarrer pour elles | non | non posée : rien n'est fait, code de sortie 10. L'application continue si le système est à jour mais pas redémarré, s'il ne reste que des paquets en attente, ou si nos mises à jour datent de moins de 24 heures |
 | Télécharger sur une connexion limitée | non | jamais atteinte |
-| Appliquer | non | oui |
+| Appliquer | non | oui, sauf une réparation du pilote qui annulerait une mise à jour programmée : code 10 |
 | Code MOK noté | non, donc pas de redémarrage | posée quand même |
 | Retenir les choix | **oui**, sauf si personne ne peut répondre | posée quand même |
 | Redémarrer | non | posée quand même |

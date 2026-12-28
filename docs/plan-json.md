@@ -517,7 +517,7 @@ Les suivants ont aussi `modification` : son `id`, `#N` si elle n'en a pas, ou `n
 
 ## Détections
 
-`undetermined` veut dire illisible : ce n'est jamais un non.
+`undetermined` veut dire illisible ou, pour une carte NVIDIA, absente des listes connues, souvent parce qu'elle est plus récente : ce n'est jamais un non.
 
 | Code | Oui si |
 |---|---|

@@ -13,7 +13,7 @@
 | Décision | Où elle est écrite | Dans le code |
 |---|---|---|
 | Entrée de démarrage séparée, avec le noyau Fedora | [ADR 0005](../docs/adr/0005-entree-eac-avec-le-noyau-fedora.md) | `eac-boot-entry` dans `modifications.toml`, `system/97-pixodrome-eac.install` |
-| Garder `intel_iommu=on` sur AMD, retirer `module.sig_enforce=1` | [Feuille de route](../docs/feuille-de-route.md), étape 2 | `eac_args` dans ce crochet, `ARGUMENTS` dans `crates/engine/src/eac.rs` |
+| Garder `intel_iommu=on` sur AMD, retirer `module.sig_enforce=1` | Mainteneur, après l'essai du 27/12/2026 : [`eac.md`](eac.md#quexige-epic-) | `eac_args` dans ce crochet, `ARGUMENTS` dans `crates/engine/src/eac.rs` |
 | Laisser de côté les options contraires, ne pas créer l'entrée si l'IOMMU est coupée exprès | [Ticket nº 74](https://github.com/Chevek/pixodrome/issues/74) | Mêmes listes dans le crochet et dans `contrary_options` (`eac.rs`) |
 | Contrôle sans root, qui dit « conditions connues réunies », jamais « compatible » | Ticket nº 74 | `pixodrome-cli eac` |
 | En Setup Mode, demander l'usage | [ADR 0008](../docs/adr/0008-cachyos-sur-demande-avec-secure-boot.md) | `crates/engine/src/usages.rs`, `crates/cli/src/usage.rs` |
@@ -50,7 +50,7 @@
 Écartés :
 
 - `module.sig_enforce=1`, repris de la liste de CachyOS : sans effet, car Secure Boot l'active par la règle IMA et lockdown refuse déjà un module non signé [code]. Le jeu marche sans [essai].
-- `lsm=` : BPF est déjà dans la liste active de Fedora, avec SELinux [constaté]. La liste du wiki CachyOS omet SELinux : ne pas la copier.
+- `lsm=` : un responsable de CachyOS a compris d'Epic que seule la présence de BPF est contrôlée ([316](https://github.com/CachyOS/CachyOS-Settings/issues/316), [317](https://github.com/CachyOS/CachyOS-Settings/pull/317)) [rapporté]. BPF est déjà dans la liste active de Fedora, avec SELinux [constaté]. La liste du wiki CachyOS omet SELinux : ne pas la copier.
 - `amd_iommu=on` : **ce n'est pas une valeur valide**, le pilote répond « Unknown option - 'on' » [code].
 
 ### L'IOMMU dans le noyau [code]
@@ -60,6 +60,7 @@
 - Le mode traduit est le défaut (`CONFIG_IOMMU_DEFAULT_DMA_LAZY=y`). **`iommu=pt` équivaut à `iommu.passthrough=1`** : le DMA contourne la traduction, ce qu'Epic interdit.
 - Des groupes `identity` peuvent rester pour des GPU AMD [constaté] : le pilote AMD choisit ce mode lui-même pour un appareil compatible PASID sans chiffrement de la mémoire, et `iommu.passthrough=0` n'y change rien. Ce n'est pas un défaut de configuration, et le contrôle EAC ne les signale pas.
 - `lockdown=confidentiality` l'emporterait sur *integrity*, car le noyau refuse ensuite de baisser le niveau. L'entrée EAC le laisse donc de côté.
+- Le contrôle de Bazzite signale aussi `amd_iommu=pt`, que le nôtre ne regarde pas. Son effet pour EAC n'est pas établi.
 
 ### Témoignages sur le contrôle de la ligne de commande [rapporté]
 

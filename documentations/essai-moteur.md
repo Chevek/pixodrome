@@ -6,7 +6,7 @@ Ailleurs : les champs du catalogue sont expliqués en tête de `modifications.to
 
 ## Écrire une vérification
 
-**Ne jamais répondre « absent » quand on n'a pas pu lire.** Sans sa base, `rpm -q` échoue comme pour un paquet absent, et `rpm -qa` réussit sans rien dire. `flatpak info` échoue de même si le dépôt Flatpak est illisible. Chaque reste cherché avec RPM commence donc par `rpm -q rpm || exit 126` : ce paquet est toujours installé. Vérifié le 24/12/2026 en conteneur, Fedora 44 et 45 (`tests/containers/leftovers.sh`, cas `no_answer`). L'erreur de Flatpak n'est constatée que sur un PC, avec un dépôt factice illisible.
+**Ne jamais répondre « absent » quand on n'a pas pu lire.** Sans sa base, `rpm -q` échoue comme pour un paquet absent, et `rpm -qa` réussit sans rien dire. `flatpak info` échoue de même si le dépôt Flatpak est illisible. Chaque reste cherché avec RPM commence donc par `rpm -q rpm || exit 126`, car ce paquet est toujours installé, ou rend 126 si `rpm -qa` ne liste rien. Vérifié le 24/12/2026 en conteneur, Fedora 44 et 45 (`tests/containers/leftovers.sh`, cas `no_answer`). L'erreur de Flatpak n'est constatée que sur un PC, avec un dépôt factice illisible.
 
 **Ne pas se contenter d'un indice.** Ces cas passaient à tort pour « déjà fait » :
 
@@ -35,7 +35,7 @@ Ailleurs : les champs du catalogue sont expliqués en tête de `modifications.to
 
 ## Arrêt et perte du terminal
 
-Pendant une application, `Ctrl+C`, le terminal fermé, l'interface tuée ou la fin de la session ont le même effet : la modification en cours se finit, la suivante ne démarre pas (`tests/containers/stop.sh`, Fedora 44 et 45, 25/12/2026). Trois pièges :
+Pendant une application, `Ctrl+C`, le terminal fermé, l'interface tuée ou la fin de la session de bureau ont le même effet : la modification en cours se finit, la suivante ne démarre pas (`tests/containers/stop.sh`, Fedora 44 et 45, 25/12/2026). Trois pièges :
 
 - Fermer un terminal n'envoie pas toujours de signal : sous `su` ou `runuser`, la commande continue. `pixodrome-cli` surveille donc aussi la fermeture du terminal.
 - `Ctrl+C` pendant la question de `pkexec` laisse le terminal sans affichage de la frappe : `pixodrome-cli` le rétablit.

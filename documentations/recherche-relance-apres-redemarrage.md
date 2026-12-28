@@ -1,6 +1,6 @@
 # Recherche : ouvrir Pixodrome tout seul après un redémarrage
 
-La **relance** (`GLOSSARY.md`) : la fenêtre s'ouvre d'elle-même, une seule fois. **Rien n'en est écrit** : elle attend la TUI (étape 7). À lire avant de l'écrire, dans une interface ou une autre. Ce que le mainteneur en a décidé est dans la feuille de route, étape 3.
+La **relance** (`GLOSSARY.md`) : la fenêtre s'ouvre d'elle-même, une seule fois. **Rien n'en est écrit** : elle attend la TUI (étape 7). À lire avant de l'écrire, dans une interface ou une autre. Ce que le mainteneur en a décidé est dans la feuille de route, étape 7.
 
 Ce qui existe déjà, les choix retenus, le rappel dans le terminal, `apply --resume` et la demande de redémarrage au bureau, est dans `mises-a-jour.md`.
 
@@ -84,6 +84,7 @@ Une seule fenêtre par session (`GtkApplication`, `KDBusService`). Écrire le fi
 | Écran MOK ou Setup Mode refusé ou manqué | L'analyse le voit. Montrer de nouveau l'étape, sans autre relance automatique |
 | Session fermée sans redémarrage | Rien, les fichiers attendent. `resume.json` n'est écrit que pour un redémarrage |
 | Autre utilisateur | Rien ne s'ouvre chez lui |
+| Démarrage sur l'entrée EAC | L'utilisateur veut jouer : une notification, et les fichiers sont gardés pour le démarrage suivant |
 | Session ouverte automatiquement | La fenêtre s'ouvre, mais `pkexec` demande toujours le mot de passe |
 | Changement de bureau | `pixodrome` choisit l'interface. Si elle n'est pas installée, ouvrir la TUI. Autre bureau que GNOME et KDE : rien, les fichiers attendent |
 

@@ -26,6 +26,17 @@ Aucun essai en machine virtuelle ne prouve qu'un jeu protégé démarre : seules
 
 Rien n'y est vérifié. Les paquets, les scripts et la compilation le sont en conteneur, les étapes en machine virtuelle.
 
+**Ordre proposé pour une journée**, à confirmer par le mainteneur, qui lance lui-même chaque commande qui modifie le système ; un agent ne fait que des relevés. Construire le RPM la veille. Les lettres sont celles de [`essai-machine-virtuelle.md`](essai-machine-virtuelle.md).
+
+1. Secure Boot inactif, « Performance », redémarrer : une image à l'écran.
+2. Mise à jour avec le module compilé d'avance (T).
+3. Module retiré, nouveau, puis réparation (T, étape 3).
+4. « Protected Games », puis Secure Boot actif (I).
+5. Entrée EAC, puis un jeu.
+
+Tout ce qui reste à y voir :
+
+
 - Chaque pilote affiche une image : « Performance » et « Protected Games », série actuelle et série 580.
 - Le module compilé avant le redémarrage se charge, et la carte affiche une image dès le premier démarrage.
 - Sans module, `pixodrome-nouveau.service` charge nouveau, et la session s'ouvre pour lancer la réparation. Ensuite, ou avec un noyau retenu, la carte fonctionne avec le nouveau pilote.

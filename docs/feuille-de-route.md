@@ -41,6 +41,7 @@ Aujourd'hui, l'analyse refuse une session sans GNOME ni KDE (`crates/engine/src/
 
 - L'analyse et l'assistant acceptent une telle session, sans les modifications propres à un bureau. L'assistant refait ce constat lui-même ([ADR 0002](adr/0002-assistant-root-par-identifiants.md)).
 - Les bureaux testés restent GNOME et KDE. Ailleurs, la TUI le dit et ne montre que les modifications sans lien avec un bureau ([ADR 0001](adr/0001-moteur-commun-deux-interfaces-natives.md)).
+- Lire d'abord `documentations/essai-moteur.md`, « Trouver le bureau de la session » et « Arrêt et perte du terminal » : lancé depuis une console ou SSH, l'assistant est tué avec DNF à la fin de la session.
 - Pas encore décidé : ce que `pixodrome-cli` fait dans ce cas, et qui redémarre l'ordinateur, puisque la demande passe aujourd'hui par GNOME ou KDE (`crates/application/src/desktop_restart.rs`).
 
 ## 5. Infrastructure des logiciels
@@ -65,7 +66,7 @@ Aujourd'hui, le catalogue n'a pas encore cette catégorie. `steam` est déjà d�
 **Les réglages du système par noyau**
 
 - Chaque noyau vient avec les siens : ceux de CachyOS, ceux de Bazzite pour OGC, ceux de Fedora. Ils suivent le noyau démarré, et ceux de Fedora reviennent quand ces noyaux sont retirés. Aujourd'hui, `cachyos-settings` s'applique quel que soit le noyau démarré, et rien ne le défait.
-- Les huit décisions du 27/12/2026, avec le contenu exact des deux profils, sont dans `documentations/recherche-configuration-par-noyau.md`, « Décisions du mainteneur ». Elles comprennent les outils pour consoles portables, volants et adaptateur Xbox dans la v1, dont les modules viennent déjà signés des images d'Universal Blue : un module compilé ici empêcherait EAC.
+- Les décisions du 27/12/2026, avec le contenu exact des deux profils : [réglages selon le noyau](../documentations/recherche-configuration-par-noyau.md#ce-qui-est-décidé-mainteneur-27122026). Elles comprennent les outils pour consoles portables, volants et adaptateur Xbox dans la v1, dont les modules viennent déjà signés des images d'Universal Blue : un module compilé ici empêcherait EAC.
 - Changement du catalogue qui peut se faire seul, sans attendre : retirer `setsebool` des trois noyaux CachyOS, réglage déjà actif dans Fedora, et ajouter `ntsync-autoload` pour tous les noyaux.
 
 **Les mises à jour hors dépôts** (raisons : [ADR 0010](adr/0010-mises-a-jour-hors-depots-par-pixodrome.md))
@@ -85,8 +86,8 @@ La TUI vient d'abord : la plus simple à tester, elle éprouve le moteur avant l
 **Ouverture automatique après un redémarrage** (la « relance » du glossaire ; preuves : `documentations/recherche-relance-apres-redemarrage.md`)
 
 - Fichier de démarrage dans `~/.config/autostart`, à usage unique, annoncé avant le redémarrage par une case, cochée au départ.
-- Elle refait l'analyse, retrouve les choix et propose « Continuer ». Rien ne s'applique sans clic ni mot de passe.
-- Démarrage sur l'entrée EAC : une notification, pas de fenêtre. La ligne de rappel du terminal ne reste alors qu'en console et en SSH.
+- Elle refait l'analyse, retrouve les choix et propose « Continuer ». Rien ne s'applique sans clic ni mot de passe : `resume.json` est modifiable par l'utilisateur, donc non fiable, et aucune règle polkit ne doit supprimer le mot de passe.
+- Démarrage sur l'entrée EAC : une notification, pas de fenêtre, et les fichiers sont gardés pour le démarrage suivant. La ligne de rappel du terminal ne reste alors qu'en console et en SSH.
 
 ## 8. Logiciels, traductions, distribution
 

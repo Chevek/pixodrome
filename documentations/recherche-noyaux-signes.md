@@ -34,7 +34,7 @@ Constaté sur `akmods-nvidia-open:ogc-45` (`sha256:deabd786…`, 24/12/2026, enc
 
 - Noyau 7.3.9-ogc2.1.fc45 et module NVIDIA 620.85.02, tous deux signés « ublue kernel ». `sbverify` valide le noyau avec `system/keys/ublue-secure-boot.der`, **déjà livré par Pixodrome**.
 - L'image contient `kernel-core`, `kernel-modules`, `kernel-devel` et le pilote complet, en RPM. **`kernel-modules-core` et `kernel-modules-extra` n'y sont pas.**
-- Les RPM du noyau et du module ne sont pas signés : la confiance vient de la signature cosign de l'image, que `system/pixodrome-nvidia-signed` sait vérifier pour les images `main`.
+- Les RPM du noyau et du module ne sont pas signés : la confiance vient de la signature cosign de l'image, que `system/pixodrome-nvidia-signed` sait vérifier pour les images `main`. Elle n'a **pas été vérifiée** pour les images `ogc` : à faire avant de proposer ce noyau.
 - `CONFIG_LSM="yama,integrity,selinux,bpf,landlock,ipe"` : SELinux et BPF actifs par défaut.
 - Lockdown est compilé mais jamais activé d'office, même avec Secure Boot : l'argument `lockdown=integrity` est nécessaire. L'entrée EAC l'a.
 - GCC de Fedora, sans LTO, 1000 Hz, `sched_ext`, Btrfs intégré.

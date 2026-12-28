@@ -36,7 +36,7 @@ Fortnite a marché avec l'entrée EAC le 27/12/2026, sur un PC AMD, Fedora 45, p
 
 ## Qu'exige Epic ?
 
-- Secure Boot actif, TPM 2.0, démarrage mesuré, IOMMU active et sans passthrough.
+- Secure Boot actif, TPM 2.0, démarrage mesuré, IOMMU active et sans passthrough. Epic excepte les consoles portables de la règle sur l'IOMMU ; Pixodrome ne fait pas cette différence.
 - Noyau et modules signés par une clé reconnue. « Fedora Secure Boot CA » et « Universal Blue » sont dans la liste d'Epic.
 - Lockdown *integrity*, kexec désactivé, LSM BPF actif.
 - Aucune clé MOK inconnue, même inutilisée.
@@ -44,7 +44,7 @@ Fortnite a marché avec l'entrée EAC le 27/12/2026, sur un PC AMD, Fedora 45, p
 
 Le guide du joueur d'Epic (https://www.easy.ac/support/articles#linux-setup) a été lu par capture d'écran du mainteneur le 27/12/2026, car il refuse la lecture automatique. Il ne prévoit aucun cas particulier pour AMD. Avec un lanceur en Flatpak, il demande d'installer en plus le service d'EAC sur le système : Pixodrome ne le fait pas.
 
-Règles à ne pas défaire :
+Règles à ne pas défaire. Pour `intel_iommu=on` et `module.sig_enforce=1`, le mainteneur l'a décidé après l'essai du 27/12/2026 :
 
 - **`intel_iommu=on` reste, même sur AMD.** Il n'y a aucun effet technique, mais le jeu a refusé de démarrer sans lui sur un PC AMD (Fedora 45, 27/12/2026). `amd_iommu=on` n'est pas une valeur valide.
 - **Pas de `lsm=`** : BPF est déjà dans la liste de Fedora. Celle du wiki CachyOS omet SELinux.
@@ -69,7 +69,8 @@ Le noyau Fedora le plus récent parmi les utilisables. Les noms de noyaux doiven
 | Pilote en place | Noyaux utilisables |
 |---|---|
 | Aucun | tous ceux de Fedora |
-| Signé par Universal Blue, ou réponse inconnue | ceux qui ont ce module |
+| Signé par Universal Blue | ceux qui ont ce module |
+| Réponse inconnue | en pratique aucun : l'entrée est retirée |
 | Compilé sur la machine | aucun : l'entrée est retirée |
 
 `pixodrome-nvidia-signed` refait aussi l'entrée quand il installe ou quitte le pilote signé.

@@ -106,4 +106,4 @@ Codes d'`akmodsbuild` : 1, le code ne se compile pas ; 2, pas d'en-têtes ; 11, 
 - Les fenêtres de Software et de Discover avec un noyau verrouillé, et avec un paquet qui l'exige.
 - Un vrai noyau avec les paquets verrouillés d'Universal Blue, sur une carte NVIDIA.
 
-Ce qui manque à la mise à jour préalable elle-même, dont la coupure de courant : `mises-a-jour.md`, « Limites et non essayé ».
+Ce qui n'est pas essayé dans la mise à jour préalable elle-même, dont la coupure de courant : `reste-a-verifier.md`.

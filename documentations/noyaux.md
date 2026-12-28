@@ -119,7 +119,8 @@ Vérifié le 27/12/2026 en conteneur (cas `default_kernel_nvidia`), avec les vra
 uname -r                                         # le noyau en cours
 pixodrome-cli plan                               # état de kernel-cachyos-default, avertissements
 ls /etc/kernel/install.d /etc/dnf/libdnf5-plugins/actions.d
-/etc/kernel/install.d/pixodrome-driver-module kernels    # avec NVIDIA : les noyaux qui ont le module
+/usr/libexec/pixodrome/pixodrome-driver-module kernels   # avec NVIDIA : les noyaux qui ont le module
+/usr/libexec/pixodrome/pixodrome-driver-module origin    # signed : pilote d'Universal Blue ; built : compilé ici
 grep GRUB_DEFAULT /etc/default/grub
 sudo grubby --default-kernel; sudo grub2-editenv - list  # le choix enregistré, en root seulement
 ```

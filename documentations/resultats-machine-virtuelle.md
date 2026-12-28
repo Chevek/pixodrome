@@ -27,7 +27,7 @@ Les preuves : quel essai a réussi, à quelle date, avec quel code. À lire pour
 | H | 26/12/2026 | 9d1e733 | OK avec `45-gnome-secure-boot` |
 | H | 27/12/2026 | 103fa09 | OK avec `44-kde-secure-boot`, par Claude : 27 modifications, précaution refusée puis acceptée. La barre de progression de Flatpak remplissait l'écran |
 | I | 26/12/2026 | 3c81c35 | Trois défauts : clé d'Universal Blue notée en échec alors que la demande était enregistrée ; noyau CachyOS remis par défaut en relançant sans redémarrer ; mise à jour de « Protected Games » notée « non vérifiable » |
-| I | 26 et 27/12/2026 | e33148f | OK. Module `nvidia` 620.85.02 signé « ublue kernel », noyau 7.3.11-300. Les deux dernières corrections n'ont pas été mises à l'épreuve : la situation ne s'est pas reproduite |
+| I | 26 et 27/12/2026 | e33148f | OK, dont l'étape de la clé avec la première correction seulement. Module `nvidia` 620.85.02 signé « ublue kernel », noyau 7.3.11-300. Les deux dernières corrections n'ont pas été mises à l'épreuve : la situation ne s'est pas reproduite |
 | J | 26/12/2026 | 9d1e733 | OK avec `45-gnome-secure-boot`, étape 7 comprise |
 | J | 27/12/2026 | 103fa09, plus `flatpak install --noninteractive` | OK avec `44-kde-secure-boot`, par Claude, étape 7 comprise. Le menu de démarrage vient seul 24 à 27 secondes après la sortie du firmware |
 | J | 27/12/2026 | d5749da | Étapes 1 à 3 et 7 OK avec `45-gnome-secure-boot`, par Claude, sans `dnf upgrade` à l'étape 1 |

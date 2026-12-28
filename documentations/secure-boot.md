@@ -136,7 +136,7 @@ Commencer ici, **sans root**, car root peut voir les clés du démarrage précé
 pixodrome-cli plan --json | jq '.detections."personal-key"'
 ```
 
-Code 0 : reconnue. 1 : non, avec la raison. 126 : pas de réponse, sans message. Les deux commandes doivent concorder ; sinon, la règle a changé dans un seul des deux programmes.
+Code 0 : reconnue. 1 : non, avec la raison. 126 : pas de réponse, sans message. Les deux commandes doivent concorder, sauf dans deux cas : sans UEFI et avec la clé privée, le script rend 126 et le plan `no` ; si les variables du firmware sont illisibles et la clé privée absente, le script rend 1 et le plan `undetermined`. Tout autre écart : la règle a changé dans un seul des deux programmes.
 
 | Message ou code | Fichier | Cause |
 |---|---|---|
@@ -239,7 +239,7 @@ Si seule la suppression a été confirmée, le second passage redemande la clé 
 
 La réponse à cette question ajoute les mêmes modifications que `--add`. Avec NVIDIA, « CachyOS » n'apporte que « Performance », et la question le dit. Un usage impossible n'est pas proposé.
 
-Les demandes MOK marchent aussi quand Secure Boot est inactif : shim ouvre l'écran dès qu'une demande existe (`check_mok_request`, shim 16.1, lu le 27/12/2026). La clé MOK est gardée à part de celles du firmware, et reste après le retour aux clés d'usine. Vérifié le 27/12/2026 en machine virtuelle Fedora 45, avec une fausse carte et une vraie clé d'`akmods` (essai N), jusqu'au module `nvidia` accepté par le noyau. En conteneurs Fedora 44 et 45, avec un faux `mokutil` (cas `signed_rpmfusion`) : le pilote de RPM Fusion est vraiment remplacé, les deux demandes sont faites dans l'ordre, et une clé inconnue autre que celle d'`akmods` arrête tout avant le téléchargement.
+Les demandes MOK marchent aussi quand Secure Boot est inactif : shim ouvre l'écran dès qu'une demande existe (`check_mok_request`, shim 16.1, lu le 27/12/2026). La clé MOK est gardée à part de celles du firmware, et reste après le retour aux clés d'usine. Vérifié le 27/12/2026 en machine virtuelle Fedora 45, avec une fausse carte et une vraie clé d'`akmods` (essai N), jusqu'au module `nvidia` accepté par le noyau. En conteneurs Fedora 44 et 45, avec un faux `mokutil` (cas `signed_rpmfusion`) : le pilote de RPM Fusion est vraiment remplacé, les deux demandes sont faites dans l'ordre, et une clé inconnue arrête tout avant le téléchargement si celle d'`akmods` n'est pas enrôlée (limite : [`nvidia.md`](nvidia.md#passer-à--protected-games--avec-une-clé-mok-inconnue)).
 
 ## Que voit l'utilisateur à l'écran MOK ?
 

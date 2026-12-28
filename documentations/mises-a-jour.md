@@ -35,6 +35,7 @@ Le journal de root est le dernier fichier de `/var/log/pixodrome/`, sa copie dan
 | Pas de rappel dans le terminal après le redémarrage | voir juste après | `packaging/pixodrome.sh`, `crates/cli/src/resume.rs` (`write_reminder`), `crates/application/src/saved_choices.rs` (`read`) | `tests/reminder.sh`, `crates/cli/tests/resume.rs`, `tests/containers/package.sh` |
 | « Held back » : un noyau ou un pilote ne vient pas | `/var/lib/pixodrome/held-back` (la cause), `/var/log/pixodrome/nvidia-NOYAU.log` (la compilation, en root) | `system/pixodrome-module-build` (`hold_back`, `publish`), `crates/application/src/update/held.rs` | `tests/module-build.sh`, `tests/containers/nvidia-update.sh 45 current-held` |
 | « it would have removed other packages to prepare the NVIDIA driver », ou erreur pendant cette préparation | journal de root | `crates/application/src/update/module.rs` (`headers`), `system/pixodrome-module-build` (`prepare`) | `tests/containers/nvidia-update.sh 45 current-fedora` |
+| « DNF ended with the error », « they are not ready » | journal de root, après `preparing` ou `preparing-module` | `crates/application/src/update/module.rs` (`PREPARE_WITH_MODULE`), `system/pixodrome-module-build` (`exclusion`, `arguments`) | `tests/containers/nvidia-update.sh 45 current-held` |
 | « system updates are waiting » sans fin | `/usr/libexec/pixodrome/pixodrome-check-updates; echo $?` : 0 rien, 100 oui, 101 seulement des paquets en attente. Il affiche les dépôts sans réponse | `system/pixodrome-check-updates`, `crates/application/src/updates.rs` | `tests/check-updates.sh` |
 | « could not find out whether system updates are waiting » | la même commande | les mêmes, `crates/cli/src/requirement.rs` | `tests/check-updates.sh` |
 | « Not enough space » | `/usr/libexec/pixodrome/pixodrome-update-needs` : `place BESOIN LIBRE DISQUE DOSSIER` | `system/pixodrome-update-needs` | `tests/update-needs.sh` |
@@ -69,12 +70,12 @@ L'exigence est tenue par l'interface, pas par l'assistant. Elle vaut avant toute
 
 | Ce que trouve `apply` | Suite | Avec `--yes` |
 |---|---|---|
-| Mise à jour déjà programmée, la nôtre ou celle d'un autre outil | proposer de redémarrer pour elle ; sans accord, rien | code 10 |
+| Mise à jour déjà programmée : la nôtre, celle de PackageKit (Discover), un changement de version de Fedora ou un outil inconnu. Celle de GNOME Software n'est pas vue : voir plus bas | proposer de redémarrer pour elle ; sans accord, rien | code 10 |
 | Rien à installer | l'application continue. Si un paquet comme le noyau, glibc ou systemd a changé depuis le démarrage, proposer d'abord de redémarrer, sans l'exiger | continue, avec l'avertissement |
 | Il ne reste que des paquets en attente d'un module NVIDIA | les nommer, puis comme « rien à installer » | continue |
 | Des mises à jour, mais les nôtres sont installées depuis moins de 24 heures | avertir et continuer, pour ne pas redémarrer en chaîne | continue |
 | Des mises à jour | mise à jour préalable | code 10 |
-| État inconnu | bloquer, donner la cause, proposer un nouvel essai. Moins de 24 heures après une réussite : continuer | code 10 |
+| État inconnu | bloquer, donner la cause, proposer un nouvel essai. Moins de 24 heures après une réussite : continuer | code 10, ou continue dans ces 24 heures |
 
 Si DNF n'a finalement rien à préparer, malgré l'annonce, l'application continue. `--yes` n'accepte que l'application : il ne lance donc jamais la mise à jour.
 
@@ -103,7 +104,7 @@ La recherche a 5 minutes au plus ; au-delà, l'état est « inconnu ».
 
 ## Préparer, accepter, armer
 
-L'assistant est lancé avec `--update-system`, sans autre paramètre. Il refuse avant toute commande, entre autres, si une autre action de Pixodrome est en cours, si un autre outil a programmé une mise à jour, ou si le contrôle des transactions ne bloque pas.
+L'assistant est lancé avec `--update-system`, sans autre paramètre. Il refuse avant toute commande, entre autres, si une autre action de Pixodrome est en cours, si PackageKit, un outil inconnu ou un changement de version de Fedora est programmé, ou si le contrôle des transactions ne bloque pas.
 
 | État | `/system-update` | `status` de `offline-transaction-state.toml` |
 |---|---|---|
@@ -133,10 +134,10 @@ Une fois la mise à jour armée, **n'importe quel redémarrage l'installe**. Pou
 | PackageKit, donc Discover | elle passe d'abord. Ni remplacée ni annulée : proposer de redémarrer pour elle |
 | Changement de version de Fedora, armé | de même. DNF le garde au même endroit que nos mises à jour ; seul `target_releasever`, différent de `system_releasever`, le distingue |
 | Changement de version téléchargé, pas armé | prévenir avant l'accord : notre préparation le remplace |
-| GNOME Software (`dnf5daemon-server`), qui arme aussitôt | la nôtre la remplace |
+| GNOME Software (`dnf5daemon-server`), qui arme aussitôt | la nôtre la remplace : `scheduled()` rend `None` pour tout ce que DNF garde, sauf un changement de version. Si l'application passe sans mise à jour préalable (moins de 24 heures), rien ne prévient que ses transactions peuvent annuler celle-ci [code, pas essayé] |
 | La nôtre, déjà acceptée | proposer seulement le redémarrage, sans mot de passe ni nouvelle préparation |
 
-- Une transaction DNF ordinaire fait retirer par PackageKit son propre lien en quelques secondes [conteneur, VM Q]. L'assistant refuse donc aussi une **application** tant qu'un autre outil est programmé, sauf la réparation du pilote NVIDIA, dont l'interface annonce la perte avant l'accord.
+- Une transaction DNF ordinaire fait retirer par PackageKit son propre lien en quelques secondes [conteneur, VM Q]. L'assistant refuse donc aussi une **application** dans les deux premiers cas et pour un outil inconnu, sauf la réparation du pilote NVIDIA, dont l'interface annonce la perte avant l'accord.
 - Discover peut armer la sienne pendant notre question : la nôtre échoue avec `not-armed`, et la sienne reste [VM Q].
 - La fenêtre de Discover restée ouverte annonce encore une mise à jour annulée. Il faut la rouvrir [VM Q].
 
@@ -211,7 +212,7 @@ Toujours par `desktop_restart::restart`, après un oui, pour que le bureau laiss
 
 - Konsole demande s'il faut fermer la fenêtre où `pixodrome-cli` attend. C'est le prix pour pouvoir dire qu'un redémarrage a été annulé. Le texte affiché avant en prévient.
 - GNOME : si Logiciels a préparé des mises à jour, sa fenêtre propose de les installer, case cochée. Si DNF en a armé, le bouton devient « Redémarrer et installer les mises à jour », et annuler les laisse armées.
-- **Firmware** : `SetRebootToFirmwareSetup` de logind, puis la demande au bureau. logind garde ce choix. Il est effacé après une annulation, après `Ctrl+C`, et avant tout redémarrage normal, d'où qu'il vienne. La fermeture du terminal ne l'efface pas : KDE ferme Konsole pendant un redémarrage voulu.
+- **Firmware** : `SetRebootToFirmwareSetup` de logind, puis la demande au bureau. logind garde ce choix. Il est effacé après une annulation, après `Ctrl+C`, et avant tout redémarrage normal demandé par Pixodrome. La fermeture du terminal ne l'efface pas : KDE ferme Konsole pendant un redémarrage voulu. Un redémarrage depuis le menu du bureau peut alors encore ouvrir le firmware.
 
 Essayé [VM P] : GNOME et KDE, Fedora 44 et 45.
 
@@ -236,7 +237,7 @@ Les fichiers de Pixodrome et leur auteur : `docs/architecture.md`, « Fichiers �
 | `/system-update` | retiré au démarrage qui l'exécute, ou par `dnf offline clean` |
 | `/usr/lib/sysimage/libdnf5/offline/` : `transaction.json`, `offline-transaction-state.toml` | après une réussite ou un nettoyage. Lisibles sans root |
 | `/var/lib/dnf/offline/` : paquets téléchargés | de même |
-| `/var/lib/pixodrome/update.json` | jamais : remplacé à l'armement suivant |
+| `/var/lib/pixodrome/update.json` | au retrait du RPM ; sinon remplacé à l'armement suivant |
 | `/var/lib/pixodrome/held-back` | à la mise à jour préalable suivante, si plus rien n'attend |
 | `/var/lib/pixodrome/module/` | vidé une fois la mise à jour armée ou annulée. `headers` peut y rester après l'armement : il nomme les en-têtes à retirer si leur noyau ne vient pas |
 | `/var/log/pixodrome/nvidia-NOYAU.log` | à la compilation suivante pour ce noyau |
@@ -244,7 +245,6 @@ Les fichiers de Pixodrome et leur auteur : `docs/architecture.md`, « Fichiers �
 ## Limites
 
 - Sans session GNOME ou KDE, en console ou par SSH, l'assistant refuse (`unsupported-desktop`) : étape 4 de la feuille de route.
-- Après l'échec d'une de nos mises à jour, une réussite ultérieure de Discover n'efface pas le message d'échec tant que d'autres mises à jour attendent : Discover ne laisse aucune ligne de commande dans l'historique de DNF [code].
 - Coupure de courant pendant l'installation : l'état reste `transaction-incomplete`, donc un échec [code].
 
 Ce qui n'est pas essayé, sur une vraie carte NVIDIA ou ailleurs : `reste-a-verifier.md`.
