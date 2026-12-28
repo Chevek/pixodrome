@@ -383,11 +383,11 @@ case_kept_kernel_580xx() {
     inside "dnf reinstall -y kernel-core-$last" || fail "$last cannot be installed again"
     expect_default "after an update of the newest kernel" "$kept"
     # akmods alone, as after an update by DNF: only its own log tells it.
-    inside "rm /var/lib/pixodrome/driver-not-built"
+    inside "rm /var/lib/pixodrome/driver-not-built /var/cache/akmods/nvidia-580xx/*-for-$last.x86_64.failed.log"
     expect_plan warnings unsigned-kernels
     inside "/usr/sbin/akmods --kernels '$last.x86_64' || true"
     expect_plan warnings "unsigned-kernels kernel-kept"
-    inside "rm /var/cache/akmods/nvidia-580xx/*.failed.log"
+    inside "rm /var/cache/akmods/nvidia-580xx/*-for-$last.x86_64.failed.log"
     mend_headers
     inside "/usr/sbin/akmods --from-kernel-posttrans --kernels '$last.x86_64'" || fail "akmods failed for $last"
     expect_default "once the driver can be built for the newest kernel" "$last"
