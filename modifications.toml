@@ -400,9 +400,9 @@ printf '%s\n' "$code" | /usr/libexec/pixodrome/pixodrome-mok --enroll /usr/share
 # pixodrome-nouveau : si le module manque à un démarrage, nouveau affiche à sa place. Avant
 # la transaction, pour servir aussi quand la compilation échoue. Le service disparaît de
 # lui-même quand il n'y a plus de pilote. Le pilote signé fait de même.
-# replaces : d'une série à l'autre, un seul remplacement aboutit, de Terra 580 au pilote
-# signé actuel. Les autres échouent et laissent l'ancien (constaté le 27/12/2026 en
-# conteneur, Fedora 44 et 45 : voir documentations/fedora.md).
+# replaces : tout pilote remplace les trois autres, aussi d'une série à l'autre. in-the-way
+# nomme ce que DNF ne remplace pas de lui-même : les deux séries ont les mêmes fichiers sous
+# d'autres noms, sans conflit déclaré (voir documentations/fedora.md).
 # prefers : une fois ce pilote en place, la clé inconnue est sans doute celle
 # d'akmods, qui signe déjà le module. La garder évite le Setup Mode (docs/adr/0006).
 [[modification]]
@@ -410,7 +410,7 @@ id = "nvidia-driver"
 mode = "optional"
 default = true
 choice = "nvidia"
-replaces = ["nvidia-signed"]
+replaces = ["nvidia-driver-580xx", "nvidia-signed", "nvidia-signed-580xx"]
 category = "graphics"
 when = ["gpu-nvidia-current"]
 requires = ["terra"]
@@ -437,8 +437,7 @@ check_signer = '''
 commands = '''
 dnf install -y terra-release-nvidia
 dnf config-manager setopt terra-nvidia.includepkgs=
-old="$(rpm -qa 'xorg-x11-drv-nvidia*')"
-if [[ -n $old ]]; then old+=" $(rpm -qa 'akmod-nvidia*' 'kmod-nvidia*' 'nvidia-settings*' | grep -E -- '-[0-9]+xx-' || true)"; fi
+old="$(/usr/libexec/pixodrome/pixodrome-nvidia-signed in-the-way open)"
 old+=" $(/usr/libexec/pixodrome/pixodrome-nvidia-signed packages | grep '^kmod-' || true)"
 /usr/libexec/pixodrome/pixodrome-nouveau install
 /usr/libexec/pixodrome/pixodrome-nvidia-signed leave dnf do -y --setopt=clean_requirements_on_remove=False $([[ -z ${old// } ]] || echo --action=remove $old) --action=install libva-nvidia-driver libva-utils --from-repo=terra-nvidia akmod-nvidia nvidia-driver nvidia-driver-libs.i686 nvidia-driver-cuda-libs.{x86_64,i686} || { dnf config-manager setopt terra-nvidia.includepkgs=nvidia-driver-selinux; exit 1; }
@@ -446,14 +445,23 @@ dnf mark user -y akmod-nvidia
 kernel="$(/usr/libexec/pixodrome/pixodrome-driver-kernel)"
 timeout 600 bash -c 'until [[ "$(modinfo -k "$1" -F version nvidia)" == "$(rpm -q --qf "%{version}" nvidia-driver)" ]] && ! pgrep -U 0 -x akmods; do sleep 5; done' bash "$kernel"
 '''
-removes = ["xorg-x11-drv-nvidia*", "akmod-nvidia-*", "kmod-nvidia*", "nvidia-settings-*"]
+# Ceux de RPM Fusion, puis ceux de la série 580 : de Terra, dont le nom porte la série, et de
+# l'image signée d'Universal Blue, réunis dans nvidia-driver-common.
+removes = [
+    "xorg-x11-drv-nvidia*", "akmod-nvidia-*", "kmod-nvidia*", "nvidia-settings-*",
+    "libnvidia-cfg-580xx", "libnvidia-fbc-580xx", "libnvidia-gpucomp-580xx",
+    "libnvidia-ml-580xx", "nvidia-580xx-kmod-common", "nvidia-driver-580xx*",
+    "nvidia-libXNVCtrl-580xx*", "nvidia-modprobe-*", "nvidia-persistenced-580xx",
+    "nvidia-xconfig-580xx", "xorg-x11-nvidia-580xx",
+    "libnvidia-cfg", "libnvidia-gpucomp", "libnvidia-ml",
+]
 
 [[modification]]
 id = "nvidia-driver-580xx"
 mode = "optional"
 default = true
 choice = "nvidia"
-replaces = ["nvidia-signed-580xx"]
+replaces = ["nvidia-driver", "nvidia-signed", "nvidia-signed-580xx"]
 category = "graphics"
 when = ["gpu-nvidia-580xx"]
 requires = ["terra"]
@@ -480,8 +488,7 @@ check_signer = '''
 commands = '''
 dnf install -y terra-release-nvidia
 dnf config-manager setopt terra-nvidia.includepkgs=
-old="$(rpm -qa 'xorg-x11-drv-nvidia*')"
-if [[ -n $old ]]; then old+=" $(rpm -qa 'akmod-nvidia*' 'kmod-nvidia*' 'nvidia-settings*' 'nvidia-modprobe*' | grep -v -- -580xx || true)"; fi
+old="$(/usr/libexec/pixodrome/pixodrome-nvidia-signed in-the-way lts)"
 old+=" $(/usr/libexec/pixodrome/pixodrome-nvidia-signed packages)"
 /usr/libexec/pixodrome/pixodrome-nouveau install
 /usr/libexec/pixodrome/pixodrome-nvidia-signed leave dnf do -y --setopt=clean_requirements_on_remove=False $([[ -z ${old// } ]] || echo --action=remove $old) --action=install libva-nvidia-driver libva-utils --from-repo=terra-nvidia akmod-nvidia-580xx nvidia-driver-580xx nvidia-driver-580xx-libs.i686 nvidia-driver-580xx-cuda-libs.{x86_64,i686} || { dnf config-manager setopt terra-nvidia.includepkgs=nvidia-driver-selinux; exit 1; }
@@ -489,13 +496,15 @@ dnf mark user -y akmod-nvidia-580xx
 kernel="$(/usr/libexec/pixodrome/pixodrome-driver-kernel)"
 timeout 600 bash -c 'until [[ "$(modinfo -k "$1" -F version nvidia)" == "$(rpm -q --qf "%{version}" nvidia-driver-580xx)" ]] && ! pgrep -U 0 -x akmods; do sleep 5; done' bash "$kernel"
 '''
-# Ceux de RPM Fusion, puis ceux de l'image signée d'Universal Blue.
+# Ceux de RPM Fusion, puis ceux de la série actuelle de Terra et des deux images signées
+# d'Universal Blue.
 removes = [
     "xorg-x11-drv-nvidia*", "akmod-nvidia*", "kmod-nvidia*", "nvidia-settings-*",
     "nvidia-modprobe-*", "libnvidia-cfg", "libnvidia-fbc", "libnvidia-gpucomp",
-    "libnvidia-ml", "nvidia-driver", "nvidia-driver-cuda", "nvidia-driver-cuda-libs",
-    "nvidia-driver-libs", "nvidia-kmod-common", "nvidia-libXNVCtrl", "nvidia-modprobe",
-    "nvidia-persistenced", "nvidia-settings",
+    "libnvidia-ml", "nvidia-driver", "nvidia-driver-common", "nvidia-driver-cuda",
+    "nvidia-driver-cuda-libs", "nvidia-driver-libs", "nvidia-kmod-common", "nvidia-libXNVCtrl",
+    "nvidia-modprobe", "nvidia-persistenced", "nvidia-settings", "nvidia-xconfig",
+    "xorg-x11-nvidia",
 ]
 
 # Deux choix pour NVIDIA : voir docs/adr/0006. Le pilote signé vient d'Universal
@@ -511,7 +520,7 @@ default = false
 before_secure_boot = true
 default_when = ["secure-boot"]
 choice = "nvidia"
-replaces = ["nvidia-driver", "nvidia-driver-580xx"]
+replaces = ["nvidia-driver", "nvidia-driver-580xx", "nvidia-signed-580xx"]
 category = "graphics"
 when = ["gpu-nvidia-current", "uefi"]
 when_none = ["unknown-mok"]
@@ -546,13 +555,15 @@ rpm -q akmod-nvidia nvidia-driver || rpm -q akmod-nvidia-580xx nvidia-driver-580
 dnf config-manager setopt terra-nvidia.includepkgs=nvidia-driver-selinux
 printf '%s\n' "$code" | /usr/libexec/pixodrome/pixodrome-mok --enroll /usr/share/pixodrome/keys/ublue-secure-boot.der
 '''
-# Ceux de RPM Fusion, puis ceux de Terra dont le nom porte la série.
+# Ceux de RPM Fusion, puis ceux de Terra dont le nom porte la série, et ceux que nvidia-driver-common
+# réunit pour la série actuelle.
 removes = [
     "xorg-x11-drv-nvidia*", "akmod-nvidia*", "kmod-nvidia*", "libnvidia-cfg-580xx",
     "libnvidia-fbc-580xx", "libnvidia-gpucomp-580xx", "libnvidia-ml-580xx",
     "nvidia-580xx-kmod-common", "nvidia-driver-580xx*", "nvidia-libXNVCtrl-580xx*",
     "nvidia-modprobe-*", "nvidia-persistenced-580xx", "nvidia-settings-*",
-    "nvidia-xconfig-580xx",
+    "nvidia-xconfig-580xx", "xorg-x11-nvidia-580xx",
+    "libnvidia-cfg", "libnvidia-gpucomp", "libnvidia-ml",
 ]
 
 [[modification]]
@@ -562,7 +573,7 @@ default = false
 before_secure_boot = true
 default_when = ["secure-boot"]
 choice = "nvidia"
-replaces = ["nvidia-driver-580xx"]
+replaces = ["nvidia-driver", "nvidia-driver-580xx", "nvidia-signed"]
 category = "graphics"
 when = ["gpu-nvidia-580xx", "uefi"]
 when_none = ["unknown-mok"]
@@ -597,13 +608,15 @@ rpm -q akmod-nvidia nvidia-driver || rpm -q akmod-nvidia-580xx nvidia-driver-580
 dnf config-manager setopt terra-nvidia.includepkgs=nvidia-driver-selinux
 printf '%s\n' "$code" | /usr/libexec/pixodrome/pixodrome-mok --enroll /usr/share/pixodrome/keys/ublue-secure-boot.der
 '''
-# Ceux de RPM Fusion, puis ceux de Terra dont le nom porte la série.
+# Ceux de RPM Fusion, puis ceux de Terra dont le nom porte la série, et ceux de la série actuelle
+# que cette image n'a pas.
 removes = [
     "xorg-x11-drv-nvidia*", "akmod-nvidia*", "kmod-nvidia*", "libnvidia-cfg-580xx",
     "libnvidia-fbc-580xx", "libnvidia-gpucomp-580xx", "libnvidia-ml-580xx",
     "nvidia-580xx-kmod-common", "nvidia-driver-580xx*", "nvidia-libXNVCtrl-580xx*",
     "nvidia-modprobe-*", "nvidia-persistenced-580xx", "nvidia-settings-*",
-    "nvidia-xconfig-580xx",
+    "nvidia-xconfig-580xx", "xorg-x11-nvidia-580xx",
+    "nvidia-driver-common", "nvidia-xconfig", "xorg-x11-nvidia",
 ]
 
 # EAC v2 refuse toute clé MOK inconnue : celle d'akmods doit partir, une fois le

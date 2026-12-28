@@ -29,7 +29,7 @@ all_versions=(44 45)
 all_cases=(no_answer lact mesa_freeworld kernel_headers intel_drivers codecs_new codecs_rpmfusion codecs_mesa
     nvidia_rpmfusion nvidia_rpmfusion_580xx
     signed_rpmfusion signed_terra signed_terra_580xx
-    signed_update series_580xx_first series_580xx_signed_first series_current_first
+    signed_update series_terra series_signed
     cachyos_settings secure_boot_key akmods_cachyos
     eac_options boot_states default_kernel default_kernel_nvidia lts_580xx refused_kernel driver_kernel flathub)
 
@@ -483,33 +483,32 @@ make_old_image() {
         echo "{\"layers\": [{\"digest\": \"sha256:abc\"}]}" > "$image/manifest.json"' "$1" || fail "no old image"
 }
 
-# The computer changes its card for one of the other series. Without Secure Boot: the keys do
-# not depend on the series. Only the signed driver of the current series takes the place of
-# the one of Terra for the series 580. The others fail, and change nothing.
-case_series_580xx_first() {
-    local current="0x10de 0x2b85" old="0x10de 0x1b81"
-    with_terra_driver "$old" -580xx
-    show_card "$current"
-    fail_to_replace nvidia-driver-580xx nvidia-driver
-    take_the_place nvidia-driver-580xx nvidia-signed
-    show_card "$old"
-    fail_to_replace nvidia-signed nvidia-signed-580xx
-    # Nor can the kernel that comes with it be with the signed driver.
-    blocked=1 fail_to_replace nvidia-signed nvidia-driver-580xx kernel-cachyos-lts
+# The computer changes its card for one of the other series, four times: every driver takes the
+# place of the two of the other series. Without Secure Boot: the keys do not depend on the
+# series. These two cases together try all of them.
+CURRENT_CARD="0x10de 0x2b85" OLD_CARD="0x10de 0x1b81"
+case_series_terra() {
+    local entry=/boot/loader/entries/test.conf
+    with_terra_driver "$OLD_CARD" -580xx
+    show_startup_menu
+    # The kernel in use has lost its module: the repair is the driver of the new card.
+    inside "rpm -qa 'kmod-nvidia-580xx-*' | xargs rpm -e" || fail "the module cannot be removed"
+    repaired=1 change_series "$CURRENT_CARD" nvidia-driver-580xx nvidia-driver
+    change_series "$OLD_CARD" nvidia-driver nvidia-signed-580xx
+    change_series "$CURRENT_CARD" nvidia-signed-580xx nvidia-signed
+    change_series "$OLD_CARD" nvidia-signed nvidia-driver-580xx
 }
-case_series_580xx_signed_first() {
-    with_terra_driver "0x10de 0x1b81" -580xx
-    take_the_place nvidia-driver-580xx nvidia-signed-580xx
-    show_card "0x10de 0x2b85"
-    blocked=1 fail_to_replace nvidia-signed-580xx nvidia-signed
-    blocked=1 fail_to_replace nvidia-signed-580xx nvidia-driver kernel-cachyos-gcc
-}
-case_series_current_first() {
-    with_terra_driver "0x10de 0x2b85" ""
-    show_card "0x10de 0x1b81"
-    fail_to_replace nvidia-driver nvidia-driver-580xx
-    # The entry that comes with it cannot be with the driver of Terra either.
-    fail_to_replace nvidia-driver nvidia-signed-580xx eac-boot-entry
+case_series_signed() {
+    local first entry=/boot/loader/entries/test.conf
+    with_terra_driver "$OLD_CARD" -580xx
+    show_startup_menu
+    first="$(podman exec "$container" uname -r)"
+    change_series "$CURRENT_CARD" nvidia-driver-580xx nvidia-signed
+    change_series "$OLD_CARD" nvidia-signed nvidia-signed-580xx
+    # This kernel never had the signed module.
+    restart_with "$first"
+    repaired=1 change_series "$CURRENT_CARD" nvidia-signed-580xx nvidia-driver
+    change_series "$OLD_CARD" nvidia-driver nvidia-driver-580xx
 }
 
 # A computer with this card and the driver of Terra: the end of the names of its series.
@@ -527,50 +526,80 @@ with_terra_driver() {
     show_firmware 0
 }
 
-# The driver that is there, the one whose commands fail without changing anything, and what
-# else in the plan cannot be with the first one. With blocked=1, by the control of the
-# transactions.
-fail_to_replace() {
-    local present="$1" next="$2" commands
-    choices=(--add "$next")
-    expect_plan "replaced $present" ""
-    expect_plan "staying $present" "$next${3:+ $3}"
-    commands="$(driver_commands "$next")" || fail "no plan"
-    apply_needs "$next"
-    packages > "$work/before"
-    if as_pixodrome "$next" "$commands"; then fail "the commands of $next succeeded"; fi
-    ok "the commands of $next fail"
-    expect_removed
-    if [[ $present == nvidia-signed* ]]; then
-        expect_plan "applied $present" yes
-    else
-        expect "$present is still there" "rpm -q akmod-${present/-driver/} $present; modinfo nvidia"
+# What the packages of the driver change in the startup menu.
+show_startup_menu() {
+    inside "mkdir -p ${entry%/*}; echo 'GRUB_CMDLINE_LINUX=\"rhgb quiet\"' > /etc/default/grub
+        echo 'options root=UUID=test ro' > $entry; nvidia-boot-update post" || fail "no startup menu"
+}
+
+# The new card, the driver that is there, and the one that replaces it. With repaired=1, the
+# kernel in use does not have the module of the first one.
+change_series() {
+    local present="$2" next="$3" commands old new kernel
+    old="$(driver_package "$present")" new="$(driver_package "$next")"
+    show_card "$1"
+    choices=()
+    if [[ -n ${repaired:-} ]]; then
+        [[ "$(ask warnings)" == driver-module-missing* ]] || fail "the plan does not say that the module is missing"
+        [[ $next == nvidia-signed* ]] || expect_plan "to-run $next" "$next"
+        ok "the plan repairs the display with $next"
     fi
-}
-
-driver_commands() {
-    if [[ $1 == nvidia-driver* ]]; then terra_commands "${1#nvidia-driver}"; else ask commands "$1"; fi
-}
-
-# The driver that is there, and the one that replaces it.
-take_the_place() {
-    local present="$1" next="$2" commands package
     choices=(--add "$next")
     expect_plan "replaced $present" "$next"
     expect_plan "staying $present" ""
     commands="$(driver_commands "$next")" || fail "no plan"
     apply_needs "$next"
+
+    # Another package needs the old driver: it stays, whole.
+    make_package needs-the-leftover 1 1 "Requires: $old = $(podman exec "$container" rpm -q --qf '%{epoch}:%{version}' "$old")"
+    prepare "dnf install -y /root/rpms/needs-the-leftover-*.rpm"
+    everything > "$work/everything"
+    if as_pixodrome "$next" "$commands"; then fail "the commands of $next succeeded"; fi
+    grep -q "needs-the-leftover" "$work/log" || fail "the commands of $next failed for another reason"
+    everything | cmp -s "$work/everything" - || fail "the failed commands of $next changed the packages"
+    ok "the commands of $next fail and keep $present when another package needs it"
+    prepare "rpm -e needs-the-leftover"
+
     as_pixodrome "$next" "$commands" || fail "the commands of $next failed"
-    ok "the commands of $next succeed"
+    ok "the commands of $next replace $present"
     expect "dnf check finds no problem" "dnf check"
-    package=akmod-nvidia
-    case $present in
-        nvidia-signed*) [[ $next == nvidia-signed* ]] || expect "$present is gone" "refute rpm -q kmod-nvidia; [[ ! -e /var/lib/pixodrome/nvidia-signed ]]" ;;
-        *-580xx) package+=-580xx ;;&
-        *) expect "$present is gone" "refute rpm -q $package" ;;
-    esac
+    python3 -I - "$work/history" "$old" "$new" <<'END' || fail "not in one transaction"
+import json, sys
+def has(done, name, actions):
+    return any(p["action"] in actions and p["nevra"].startswith(name + "-3:") for p in done["packages"])
+history = json.load(open(sys.argv[1]))
+sys.exit(not any(has(done, sys.argv[2], ("Remove", "Replaced")) and has(done, sys.argv[3], ("Install", "Upgrade", "Downgrade"))
+                 for done in history))
+END
+    ok "one transaction replaces the driver"
+    expect "nothing of $present is left" \
+        "version=\$(rpm -q --qf '%{version}' $new)
+        rpm -qa --qf '%{name} %{version}\n' 'akmod-nvidia*' 'kmod-nvidia*' 'nvidia-*' 'libnvidia-*' 'xorg-x11-nvidia*' > /tmp/driver
+        refute grep -vE \"^nvidia-(driver-selinux|gpu-firmware) | \$version$\" /tmp/driver"
+    # The old packages leave after the new ones have come, with the same files.
+    expect "no file of $next is missing" "refute eval 'rpm -V --nodeps $new $new-libs | grep ^missing'"
+    expect "nouveau is still kept from starting first" "for file in /etc/default/grub $entry; do grep rd.driver.blacklist=nouveau \$file; done"
+    expect "the services of the driver are enabled" \
+        "services=\$(cat /usr/lib/systemd/system-preset/*nvidia* | sed -n 's/^enable \(nvidia-.*\.service\)/\1/p')
+        # The signed driver of the current series asks for none.
+        [[ \$services || $next == nvidia-signed ]]; for service in \$services; do systemctl is-enabled \$service; done"
+    # Any module of the first one is gone: only the right version counts.
+    # shellcheck disable=SC2016
+    kernel="$(podman exec "$container" bash -c 'for kernel in $(ls /usr/lib/modules | sort -rV); do
+        ! /usr/libexec/pixodrome/pixodrome-driver-module check "$kernel" || { echo "$kernel"; exit; }; done')"
+    [[ -n $kernel ]] || fail "no kernel has the module of $next"
+    restart_with "$kernel"
+    expect "the module has the version of the driver" \
+        "[[ \$(modinfo -F version nvidia) == \$(rpm -q --qf '%{version}' $new) ]]"
     expect_plan "state $next" "done"
-    [[ $next != nvidia-signed* ]] || restart_on_signed_kernel
+    echo "     Gone: $(packages | comm -23 "$work/before" - | xargs)"
+}
+
+# The signed drivers of both series have the names of the current one.
+driver_package() { if [[ $1 == nvidia-driver-580xx ]]; then echo "$1"; else echo nvidia-driver; fi; }
+
+driver_commands() {
+    if [[ $1 == nvidia-driver* ]]; then terra_commands "${1#nvidia-driver}"; else ask commands "$1"; fi
 }
 
 # The commands of the driver of Terra for a series, which the plan retains. The packages for
