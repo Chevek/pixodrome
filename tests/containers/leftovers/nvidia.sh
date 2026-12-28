@@ -173,7 +173,7 @@ replace_by_signed() {
     as_pixodrome $removal "$commands" || fail "the commands of $removal failed"
     expect "then the deletion of the key of akmods" "[[ \$(tail -n +2 /root/requests) == '--delete /etc/pki/akmods/certs/public_key.der' ]]"
     ! ask state eac-boot-entry > /dev/null 2>&1 || fail "the EAC entry comes before the restart"
-    inside 'rm /sys/firmware/efi/efivars/MokListRT-*' || fail "the key cannot be forgotten"
+    inside 'rm /root/unknown-key /root/enrolled/akmods.der; show-keys' || fail "the key cannot be forgotten"
     choices=()
     expect_plan "retained $signed eac-boot-entry $removal" "$signed eac-boot-entry"
     [[ $source != rpmfusion ]] || expect_plan "usage protected-games" "eac-boot-entry $signed"
@@ -235,13 +235,13 @@ update_signed() {
 
     # The request was not confirmed at the restart, then it is.
     restart_with "$old_kernel"
-    inside "rm /root/requests"
+    inside "rm /root/requests; show-keys"
     expect_plan "state $key" to-do
     expect_plan warnings nvidia-key-missing
     expect_plan "to-run $signed" "$key"
     apply_needs_only "$signed"
     expect "the key is asked for again" "[[ \$(cat /root/requests) == '--import /usr/share/pixodrome/keys/ublue-secure-boot.der' ]]"
-    inside "rm /root/requests; cp /usr/share/pixodrome/keys/ublue-secure-boot.der /root/enrolled/"
+    inside "rm /root/requests; cp /usr/share/pixodrome/keys/ublue-secure-boot.der /root/enrolled/; show-keys"
     expect_plan "state $key" "done"
     expect_plan warnings ""
 
@@ -321,6 +321,8 @@ make_old_image() {
     # shellcheck disable=SC2016
     inside 'image=/root/old-image; mkdir -p "$image" /root/layer/{rpms/{kmods,nvidia},kernel-rpms}
         ln -sf /usr/local/bin/modinfo /usr/bin/modinfo
+        # As the real one, this kernel has the signature of Fedora.
+        cp "$(find /lib/modules -name vmlinuz | head -n 1)" "/boot/vmlinuz-$1"
         cd /root/layer
         echo "KERNEL_VERSION=$1" > rpms/kmods/nvidia-vars
         mv /root/rpms/kmod-nvidia-*.rpm "rpms/kmods/kmod-nvidia-$1-100-1.x86_64.rpm"
