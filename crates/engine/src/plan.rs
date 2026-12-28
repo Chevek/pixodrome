@@ -72,6 +72,11 @@ impl Plan<'_> {
     }
 }
 
+/// What the user can run to remove the kernel of [`Warning::SupersededKernel`], with all its
+/// versions. The LTS one has other names. DNF keeps the kernel in use.
+pub const REMOVE_SUPERSEDED_KERNEL: &str =
+    "sudo dnf remove kernel-cachyos-core kernel-cachyos-devel";
+
 /// What the user must know before reading the plan.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Warning {
@@ -150,6 +155,10 @@ pub enum Warning {
     /// This plan installs these kernels, and Secure Boot is off: nothing signs them, so
     /// they will not start if the user turns it on later. To say in the report too.
     UnsignedKernels { kernels: Vec<String> },
+    /// This CachyOS kernel is installed, but the driver of the card, of the series 580, is
+    /// not built for its recent versions. The plan retains this other one instead, and
+    /// leaves the first installed: only the user removes it.
+    SupersededKernel { installed: String, by: String },
     /// Secure Boot is on and refuses these installed kernels, which this plan does not
     /// sign: the computer does not start by itself if one of them is the default one,
     /// which only root can know. Before what concerns the drivers.

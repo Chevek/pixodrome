@@ -201,7 +201,19 @@ fn gives_the_results_that_the_spec_expects() {
             "NVIDIA 580",
             machine(GTX_1070, V3_FLAGS, false),
             &[],
-            &["nvidia-driver-580xx", "cuda-580xx", "kernel-cachyos-gcc"],
+            &["nvidia-driver-580xx", "cuda-580xx", "kernel-cachyos-lts"],
+        ),
+        (
+            "NVIDIA 580, v2",
+            machine(GTX_1070, V2_FLAGS, false),
+            &[],
+            &["nvidia-driver-580xx", "cuda-580xx", "kernel-cachyos-lts"],
+        ),
+        (
+            "NVIDIA 580, older than v2",
+            machine(GTX_1070, "pni ssse3", false),
+            &[],
+            &["nvidia-driver-580xx", "cuda-580xx"],
         ),
         (
             "NVIDIA 580, Secure Boot",
@@ -3154,6 +3166,47 @@ fn replaces_the_driver_of_a_card_that_is_gone() {
     assert!(!none.warnings.contains(&Warning::NvidiaFreeDriver));
 }
 
+/// The 580 driver is not built for the recent kernels of CachyOS: only the LTS one is offered.
+#[test]
+fn moves_the_series_580_to_the_lts_kernel() {
+    const GCC: &str = "kernel-cachyos-gcc";
+    const LTS: &str = "kernel-cachyos-lts";
+    let catalogue = catalogue();
+    let both = [RTX_5090, GTX_1070].map(|card| ("0x10de", card, "0x030000"));
+    let with = |card, installed: &[&str]| {
+        let machine = machine(card, V3_FLAGS, false);
+        installed.iter().fold(machine, |machine, id| {
+            machine.command(&check_of(&catalogue, id), 0, "")
+        })
+    };
+    let moves = |machine: &FakeMachine, refused: &[&str]| {
+        let plan = plan_with(&catalogue, machine, &[], refused);
+        let retained = |id: &str| plan.retained.iter().any(|r| r.modification.id == id);
+        let told = Warning::SupersededKernel {
+            installed: GCC.into(),
+            by: LTS.into(),
+        };
+        (
+            [GCC, LTS].map(retained),
+            plan.warnings.contains(&told),
+            retained("sched-ext"),
+        )
+    };
+    let only_lts = [false, true];
+    assert_eq!(moves(&with(GTX_1070, &[]), &[]), (only_lts, false, true));
+    // Until the user removes the other one, which nothing else does.
+    for installed in [&[GCC][..], &[GCC, LTS]] {
+        let machine = with(GTX_1070, installed);
+        assert_eq!(moves(&machine, &[]), (only_lts, true, true));
+        assert_eq!(moves(&machine, &[LTS]), ([false; 2], false, false));
+    }
+    let two_cards = with(RTX_5090, &[GCC]).pci(&both);
+    assert_eq!(moves(&two_cards, &[]), (only_lts, true, true));
+    // Nothing changes for the current series.
+    let current = with(RTX_5090, &[GCC]);
+    assert_eq!(moves(&current, &[]), ([true, false], false, true));
+}
+
 #[test]
 fn warns_that_one_of_two_nvidia_series_gets_no_driver() {
     let catalogue = catalogue();
@@ -3388,7 +3441,9 @@ fn simulate(random: &mut Random, catalogue: &[Entry], leftovers: &[Entry]) -> Si
     if let Some(flags) = flags {
         machine = machine.file("/proc/cpuinfo", &format!("flags : {flags}\n"));
     }
+    let v2 = v3.zip(v2_only).map(|(v3, v2_only)| v3 || v2_only);
     facts.extend([("cpu-x86-64-v3", v3), ("cpu-x86-64-v2-only", v2_only)]);
+    facts.extend([("cpu-x86-64-v2", v2)]);
 
     let (uefi, secure_boot, setup_mode, unknown) = match random.below(11) {
         // A BIOS machine, then one whose firmware variables are hidden.

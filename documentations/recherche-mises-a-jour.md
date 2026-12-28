@@ -157,7 +157,7 @@ Marche à suivre [essai] :
 - Retirer aussi les en-têtes du noyau retenu.
 - Pilote retenu : le nouveau noyau peut quand même venir, avec un module de l'**ancien** pilote, compilé depuis `/usr/src/akmods`. Réussi pour les deux séries.
 - Avec les mêmes exclusions, DNF répond ensuite « Nothing to do », mais `check-upgrade` rend toujours 100.
-- **Cas réel** : le pilote 580.196.11 ne se compile pas pour le noyau 7.4 de CachyOS (`drm/drm_fb_helper.h` absent, fonctions `reset` retirées). Le noyau Fedora aura sans doute le même problème en passant à 7.4 [déduit].
+- **Cas réel** : le pilote 580.196.11 ne se compile pas pour le noyau 7.4 de CachyOS (`drm/drm_fb_helper.h` absent, fonctions `reset` retirées). Pixodrome ne propose donc que la version LTS de CachyOS avec cette série (`secure-boot-eac.md`, « La série 580 et le noyau CachyOS »). Le noyau Fedora aura sans doute le même problème en passant à 7.4 [déduit].
 
 **Durée et place**, sur un PC à 32 processeurs logiques occupé par d'autres essais :
 

@@ -137,6 +137,7 @@ fn gives_the_whole_plan() {
                 "gpu-nvidia-580xx": "undetermined",
                 "gpu-nvidia-too-old": "undetermined",
                 "cpu-x86-64-v3": "undetermined",
+                "cpu-x86-64-v2": "undetermined",
                 "cpu-x86-64-v2-only": "undetermined",
                 "uefi": "yes",
                 "secure-boot": "undetermined",
@@ -1606,6 +1607,23 @@ fn gives_the_kernels_that_nothing_signs() {
     let machine = machine_for_the_cachyos_kernel().secure_boot(false, None);
     let plan = plan_json(&[], &machine).1;
     let warning = json!({ "code": "unsigned-kernels", "kernels": ["kernel-cachyos-lto"] });
+    let warnings = plan["warnings"].as_array().unwrap();
+    assert!(warnings.contains(&warning), "{warnings:?}");
+}
+
+#[test]
+fn gives_the_kernel_that_the_lts_one_supersedes() {
+    let machine = machine_for_the_cachyos_kernel()
+        .secure_boot(false, None)
+        .pci(&[("0x10de", "0x1b81", "0x030000")])
+        .command("rpm -q kernel-cachyos", 0, "");
+    let plan = plan_json(&[], &machine).1;
+    let warning = json!({
+        "code": "superseded-kernel",
+        "installed": "kernel-cachyos-gcc",
+        "by": "kernel-cachyos-lts",
+        "remove_command": "sudo dnf remove kernel-cachyos-core kernel-cachyos-devel",
+    });
     let warnings = plan["warnings"].as_array().unwrap();
     assert!(warnings.contains(&warning), "{warnings:?}");
 }

@@ -196,7 +196,7 @@ impl<'a, 'i> Prospect<'a, 'i> {
 
     /// Why no CachyOS kernel is possible, if this is because of the card.
     fn no_kernel(&self) -> Option<SecureBootEffect> {
-        let has_processor = self.is(Detection::CpuV3) || self.is(Detection::CpuV2Only);
+        let has_processor = self.is(Detection::CpuV2);
         let is_there = |m: &Modification| self.resolution.analysis.state(m).is_applied();
         let is_off = !self.is(Detection::SecureBoot);
         (has_processor && self.has_nvidia() && !(is_off && self.kernels().any(is_there)))

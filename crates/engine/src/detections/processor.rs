@@ -27,5 +27,6 @@ pub(super) fn detect(machine: &dyn Machine, detections: &mut Detections) {
     let v2 = has(&V2);
     let v3 = v2 && has(&V3);
     detections.record(Detection::CpuV3, Answer::from(v3));
+    detections.record(Detection::CpuV2, Answer::from(v2));
     detections.record(Detection::CpuV2Only, Answer::from(v2 && !v3));
 }

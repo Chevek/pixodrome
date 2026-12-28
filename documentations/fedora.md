@@ -104,7 +104,7 @@ Constaté dans ces conteneurs :
 - `akmods` ne compile de lui-même que pour le noyau en cours et celui par défaut (lu dans son code). Avec un noyau en cours sans `kernel-devel`, et sans noyau par défaut connu, il n'a rien compilé. Ce peut être le cas d'un noyau resté verrouillé longtemps : les commandes demandent alors le module du plus récent, qui devient celui par défaut.
 
 - Un appel à `akmods` rend 0 même si la compilation a échoué : seul le module compte. Le crochet d'`akmods` lance `akmods@NOYAU.service` à l'installation d'un noyau, sauf pendant une mise à jour hors ligne (lu dans son code le 27/12/2026, version 0.6.2-14).
-- « Performance » n'est « déjà faite » que si le noyau en cours a le module à la version du pilote, ou, sans ses en-têtes, si le noyau qui va démarrer l'a. Sinon ses commandes le compilent de nouveau.
+- « Performance » n'est « déjà faite » que si le noyau en cours a le module à la version du pilote, ou, sans ses en-têtes ou après un échec de compilation pour lui, si le noyau qui va démarrer l'a. Sinon ses commandes le compilent de nouveau.
 
 ### D'une série NVIDIA à l'autre
 
