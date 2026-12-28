@@ -295,7 +295,7 @@ pub enum KernelRefusal {
     /// The personal key signs them, so they start, but they refuse the driver of the NVIDIA
     /// card. See `documentations/noyaux.md`.
     RefusesDriver,
-    /// One or the other: the card is NVIDIA, or perhaps, and nothing tells whether the personal key signs them.
+    /// One or the other: the card is NVIDIA, or perhaps, and nothing tells whether the personal key signed them.
     Undetermined,
 }
 
@@ -374,9 +374,15 @@ pub(crate) fn kernel_verdict(
                 let others = catalogue.modifications.iter();
                 others.filter(|m| m.requires.contains(&key.id) && signs_kernels(m, catalogue))
             };
-            // An update of what signs them changes nothing for those that are there.
-            let is_signed = signatures().any(|m| is_done(m) || analysis.state(m).is_applied());
-            (is_signed, signatures().any(is_unknown))
+            // To update, it has signed those that are there, but perhaps not the next one.
+            let is_there = |m: &Modification| analysis.state(m).is_applied();
+            let mut kernels = catalogue.modifications.iter().filter(|m| m.unsigned_kernel);
+            let is_kernel_to_come = kernels.any(|m| is_done(m) && !is_there(m));
+            let is_signed = signatures().any(|m| is_done(m) || is_there(m) && !is_kernel_to_come);
+            (
+                is_signed,
+                signatures().any(|m| is_unknown(m) || is_there(m)),
+            )
         }
         None => {
             let may_be_there = analysis.detection(Detection::PersonalKey) != Answer::No;

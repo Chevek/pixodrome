@@ -300,7 +300,7 @@ Chaque élément de `modifications` a un `id`, celui d'une modification ou d'un 
 | `unknown-signer` | un reste : un pilote d'une autre source, dont la clé est inconnue | choisir un pilote de Pixodrome |
 | `undetermined` | présence ou signature sans réponse. Pour un noyau, aussi quand rien ne dit si la clé personnelle du firmware est la bonne, s'il y en a une, ou si elle a signé ce noyau | le dire. `kernel-fedora-default` suit alors avec `to-do`, si elle est possible |
 
-Les trois dernières ne viennent qu'avec `turn-secure-boot-back-on` ou `secure-boot-still-off`, qui mènent aux réglages du firmware, sauf `undetermined` à cause de la clé personnelle.
+Les trois dernières ne viennent qu'avec `turn-secure-boot-back-on` ou `secure-boot-still-off`, qui mènent aux réglages du firmware, sauf `undetermined` à cause de la clé personnelle ou de la signature.
 
 ### Noyaux et entrée EAC
 

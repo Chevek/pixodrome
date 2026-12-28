@@ -805,10 +805,15 @@ impl<'a, 'i> Resolution<'a, 'i> {
             |m: &Modification| m.requires.contains(&key.id) && self.possible(&m.id).is_some();
         let kernels_can_be_signed =
             modifications().any(|m| signs_kernels(m, self.catalogue) && can_sign(m));
+        // To update, it has signed the kernels that are there, but perhaps not the next one.
+        let is_kernel_to_come = selection
+            .modifications()
+            .any(|m| m.unsigned_kernel && !state(m).is_applied());
         let lacks_signature = |m: &Modification| {
             key_can_come
                 && can_sign(m)
-                && !state(m).is_applied()
+                && state(m) != State::Done
+                && (!state(m).is_applied() || is_kernel_to_come)
                 && !selection.contains(&m.id)
                 && (m.requires_any.is_empty() || m.requires_any.iter().any(will_be_there))
         };

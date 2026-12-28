@@ -9,11 +9,12 @@ use serde::{Deserialize, Serialize};
 
 use crate::driver_module::{MissingModule, repair};
 use crate::resolution::alternatives;
+use crate::secure_boot::signs_kernels;
 use crate::states::Presence;
 use crate::suitability::{exclude_each_other, lift_of, unsuited_reasons};
 use crate::{
     Analysis, Answer, Catalogue, Desktop, Detection, ExcludedReason, Leftover, Modification,
-    OwnAction, RunCheck, Step, UndeterminedReason,
+    OwnAction, RunCheck, State, Step, UndeterminedReason,
 };
 
 /// Why a list cannot be applied, with the codes of the JSON of the events.
@@ -222,7 +223,8 @@ impl<'a> Review<'a> {
 
     /// Whether a modification outside the list is on the machine. One that only
     /// root can check does not count: a plan always has it to run. Nor does what a key
-    /// signed, if this key is to enrol: it is then to sign again.
+    /// signed, if this key is to enrol: it is then to sign again. Nor does what signs the
+    /// kernels, if it is to update: it perhaps does not sign the next one.
     fn is_applied(&self, id: &'a str) -> bool {
         if let Some(known) = self.applied.borrow().get(id) {
             return *known;
@@ -230,7 +232,9 @@ impl<'a> Review<'a> {
         let mut modifications = self.catalogue.modifications.iter();
         let modification = modifications.find(|m| m.id == id && !m.check_needs_root);
         let state = modification.and_then(|m| m.verify(self.run));
-        let mut applied = state.is_some_and(|state| state.is_applied());
+        let signs = modification.is_some_and(|m| signs_kernels(m, self.catalogue));
+        let mut applied =
+            state.is_some_and(|state| state == State::Done || !signs && state.is_applied());
         if applied && let Some(modification) = modification {
             let keys = self.catalogue.modifications.iter();
             applied = keys

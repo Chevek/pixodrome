@@ -417,8 +417,8 @@ fn not_ready(modifications: &[NotReady], at_next_start: bool) -> String {
     for NotReady { id, reason } in modifications {
         text.push_str(&match reason {
             NotReadyReason::ToDo => format!(
-                ". {id} is still to do, and this plan leaves it out: apply it too, with --add {id}, \
-                 and without refusing it nor what it needs"
+                ". {id} is needed, and this plan leaves it out: apply it too, \
+                 with --add {id}, and without refusing it nor what it needs"
             ),
             NotReadyReason::Incompatible => {
                 format!(". {id} is installed, and cannot be used with Secure Boot")

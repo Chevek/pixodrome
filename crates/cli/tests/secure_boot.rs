@@ -1052,7 +1052,7 @@ fn the_protected_games_also_change_the_default_kernel() {
     let output = declined(machine(), &["--add", "eac-boot-entry"], "n\n");
     assert!(!output.contains(USAGE), "{output}");
     assert!(!output.contains("depends on what you want"), "{output}");
-    let missing = "kernel-fedora-default is still to do, and this plan leaves it out: apply it \
+    let missing = "kernel-fedora-default is needed, and this plan leaves it out: apply it \
                    too, with --add kernel-fedora-default";
     assert!(output.contains(missing), "{output}");
 }

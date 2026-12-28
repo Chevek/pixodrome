@@ -303,7 +303,7 @@ fi
 rm -f "$lts"
 expect "the only CachyOS kernel is signed" $signing yes
 rm "$root/bin/sbverify"
-if [[ ! -e /usr/bin/sbverify ]]; then unanswered "the tools that sign are gone" $signing; fi
+if [[ ! -e /usr/bin/sbverify ]]; then expect_code 127 "the tools that sign are gone" $signing; fi
 # shellcheck disable=SC2016
 fake sbverify '[[ $1 == --cert && -r $2 && -r $3 ]] && grep -qx "signed by $(cat "$2")" "$3"'
 rm "$certificate"
