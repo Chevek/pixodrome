@@ -155,6 +155,18 @@ computer $old; module $old 620.85.02; driver; fedora_decides "once the driver is
 computer $old; module $old 620.85.02; driver xorg-x11-drv-nvidia 620.85.02; with_package akmod-nvidia 620.85.02
 fedora_decides "with the driver of RPM Fusion"
 
+# A menu that always starts the same entry: the plan says it. The driver comes all the same.
+for choice in none "$actions/cachy-default.actions" "$hooks/98-pixodrome-fedora-default.install"; do
+    computer $old $new; module $old 620.85.02
+    echo GRUB_DEFAULT=0 > "$PIXODROME_ROOT/etc/default/grub"
+    [[ $choice == none ]] || touch "$choice"
+    for request in install "set $old" "driver add"; do
+        # shellcheck disable=SC2086
+        is "a menu with a fixed entry, choice ${choice##*/}: $request" \
+            "$("$here/system/pixodrome-default-kernel" $request 2> /dev/null && echo succeeds)" succeeds
+    done
+done
+
 # It never stops the installation of a kernel.
 computer $old; module $old 620.85.02
 fake grubby 'exit 1'

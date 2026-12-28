@@ -95,6 +95,18 @@ secure_boot_is_off() {
     [[ ! -e $state || $(od -An -t u1 -j 4 -N 1 "$state" | tr -d ' ') == 0 ]]
 }
 
+# As the engine reads it (startup_menu.rs): the last value counts, with or without quotes.
+menu_follows() {
+    local value
+    value="$(sed -n 's/^[[:space:]]*GRUB_DEFAULT=//p' "$root/etc/default/grub" 2> /dev/null | tail -n 1)"
+    case "$value" in
+        \"*) value="${value#\"}" value="${value%%\"*}" ;;
+        \'*) value="${value#\'}" value="${value%%\'*}" ;;
+        *) read -r value _ <<< "$value" || true ;;
+    esac
+    [[ $value == saved ]]
+}
+
 # Nothing waits if the first one is the default one.
 note_waiting() {
     if [[ -n $1 && $1 != "$2" ]]; then
@@ -159,7 +171,7 @@ is_signed=""
 
 # With another value, GRUB does not read the default entry that grubby writes. "set" does not
 # look: it comes after a new driver, whose installation must not stop half-way.
-[[ $choice != fedora && $command != refresh ]] || grep -qE '^GRUB_DEFAULT="?saved"?$' "$root/etc/default/grub" 2>/dev/null ||
+[[ $choice != fedora && $command != refresh ]] || menu_follows ||
     unchanged "the startup menu always starts the same entry, whatever the default kernel is: GRUB_DEFAULT is not \"saved\" in /etc/default/grub"
 
 kind="$choice" name="" package=""

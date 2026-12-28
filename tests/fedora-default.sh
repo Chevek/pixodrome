@@ -177,6 +177,22 @@ for command in add remove; do
 succeeded"
 done
 expect "nor the replacement of a driver" "$("$here/system/pixodrome-default-kernel" set "${fedora[1]}" && cat "$default")" "/boot/vmlinuz-${fedora[1]}"
+# This file is a shell script: the same answers as the plan (startup_menu.rs).
+while IFS='|' read -r answer text; do
+    printf '%b\n' "$text" > "$PIXODROME_ROOT/etc/default/grub"
+    expect "GRUB_DEFAULT in $text: $answer" "$(fails refresh)" "$answer"
+done <<'END'
+succeeded|GRUB_DEFAULT='saved'
+succeeded|GRUB_DEFAULT=saved # the last one chosen
+succeeded|  GRUB_DEFAULT="saved" # the last one chosen
+succeeded|GRUB_DEFAULT=0\nGRUB_DEFAULT=saved
+failed|GRUB_DEFAULT=saved\nGRUB_DEFAULT=0
+failed|#GRUB_DEFAULT=saved
+failed|GRUB_DEFAULT="saved>1"
+failed|GRUB_TIMEOUT=5
+END
+rm "$PIXODROME_ROOT/etc/default/grub"
+expect "without this file, a failure" "$(fails refresh)" failed
 echo 'GRUB_DEFAULT="saved"' > "$PIXODROME_ROOT/etc/default/grub"
 rm "$PIXODROME_ROOT"/boot/vmlinuz-*.fc45.x86_64; kernel 7.4.1-1.cachyos1.lto.fc45.x86_64
 expect "without a Fedora kernel, it fails" "$(fails refresh)" failed
