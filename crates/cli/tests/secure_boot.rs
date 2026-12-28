@@ -193,7 +193,7 @@ Keep Secure Boot off, or turn it on?
   k, or Enter: keep it off, and go on with this plan
   c: turn it on yourself, in the firmware settings. This plan is not applied: Pixodrome first shows what to prepare
 Your answer [K/c]: ";
-const APPLY: &str = "Apply 2 changes to this machine? [y/N] ";
+const APPLY: &str = "Apply 2 changes to this computer? [y/N] ";
 
 #[test]
 fn keeping_secure_boot_as_it_is_goes_on_with_the_plan() {
@@ -389,7 +389,7 @@ fn off(machine: FakeMachine) -> FakeMachine {
 }
 
 const FIRST: &str = "\nBefore you turn Secure Boot on, this must change on this computer:\n";
-const AGREE: &str = "to this machine first? [y/N] ";
+const AGREE: &str = "to this computer first? [y/N] ";
 const NOT_ON: &str = "\nDo not turn Secure Boot on";
 
 #[test]

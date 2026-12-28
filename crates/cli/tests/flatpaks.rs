@@ -26,7 +26,7 @@ commands = "install fonts"
 "#;
 
 const RESTART: &str = "\nRestart now to install them? [y/N] ";
-const APPLY: &str = "\nApply 1 change to this machine? [y/N] ";
+const APPLY: &str = "\nApply 1 change to this computer? [y/N] ";
 
 fn up_to_date(desktop: &str) -> FakeComputer {
     let machine = FakeMachine::fedora("45", desktop)

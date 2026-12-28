@@ -203,7 +203,7 @@ check_mok() {
         [[ $sum == "$ublue" || ${sum%% *} == "$fedora_key" ]] || unknown=1
     done
     [[ -n $unknown ]] || return 0
-    [[ -f $akmods_key ]] || die "The key of akmods was not found on this machine ($akmods_key): the unknown key cannot be removed, and nothing is changed."
+    [[ -f $akmods_key ]] || die "The key of akmods was not found on this computer ($akmods_key): the unknown key cannot be removed, and nothing is changed."
     # Its exit code is the opposite of what one expects: only its text counts.
     [[ "$(mokutil --test-key "$akmods_key" || true)" == *"is already enrolled"* ]] ||
         die "The key of akmods is not enrolled: the unknown key is another one, and nothing is changed."

@@ -450,7 +450,7 @@ try_version() {
         [[ $(grep -cE "implicit (any|inactive|active): +auth_admin$" <<< "$shown") == 3 ]]'
 
     apply 7
-    shown "Apply 4 changes to this machine? [y/N]"
+    shown "Apply 4 changes to this computer? [y/N]"
     expect "nothing starts without an answer" "test -e /old-file; refute rpm -q tree"
 
     apply 7 --yes

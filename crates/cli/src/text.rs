@@ -55,7 +55,7 @@ pub fn write_plan(
     if let Some(part) = &plan.secure_boot {
         write_secure_boot(output, styles, part)?;
     }
-    writeln!(output, "\n{}", heading("Detected on this machine:"))?;
+    writeln!(output, "\n{}", heading("Detected on this computer:"))?;
     for found in Detection::ALL {
         let answer = match analysis.detection(found) {
             found @ Answer::Undetermined => styles.paint(Style::Undetermined, answer(found)),
@@ -254,7 +254,7 @@ fn write_leftover(
             format!("{by} would be applied, and its commands replace it"),
         ),
         LeftoverOutcome::ReplacedIfPresent { by, reason } => (
-            format!("replaced by {by} if it is on this machine"),
+            format!("replaced by {by} if it is on this computer"),
             format!(
                 "undetermined, {}; {by} would be applied, and its commands replace it",
                 undetermined_reason(reason)
@@ -280,7 +280,7 @@ fn write_leftover(
             };
             let absent = match absent.as_slice() {
                 [] => String::new(),
-                absent => format!("not found on this machine: {}; ", detection_names(absent)),
+                absent => format!("not found on this computer: {}; ", detection_names(absent)),
             };
             (
                 outcome.into(),
@@ -307,7 +307,7 @@ fn write_leftover(
 pub fn failure(failure: &Failure) -> String {
     match failure {
         Failure::Machine(refusal) => {
-            format!("No plan for this machine: {}.", self::refusal(refusal))
+            format!("No plan for this computer: {}.", self::refusal(refusal))
         }
         Failure::UnreadableCatalogue { path, error } => {
             format!("Cannot read the catalogue {path}: {error}")
@@ -740,12 +740,12 @@ pub fn warning(warning: &Warning) -> String {
              the one that this computer has now, and lack the latest security fixes"
         ),
         Warning::NvidiaTooOld => {
-            "the NVIDIA graphics card of this machine is too old for every driver that \
+            "the NVIDIA graphics card of this computer is too old for every driver that \
              Pixodrome can install. It keeps its present driver"
                 .into()
         }
         Warning::NvidiaTwoSeries => {
-            "this machine has NVIDIA graphics cards of two driver series, the current one and \
+            "this computer has NVIDIA graphics cards of two driver series, the current one and \
              580, and only one driver can be installed. The other card gets none from Pixodrome"
                 .into()
         }
@@ -773,7 +773,7 @@ pub fn warning(warning: &Warning) -> String {
              the system, and nothing replaces it unless you add another one of its group"
         ),
         Warning::LeftoverIncompatible { leftover, with } => format!(
-            "the leftover {leftover} is on this machine and incompatible with {}, retained below. \
+            "the leftover {leftover} is on this computer and incompatible with {}, retained below. \
              Nothing in this plan is known to replace it",
             with.join(", ")
         ),
@@ -802,10 +802,10 @@ pub fn with_dependents(dependents: &[String]) -> String {
 fn retained_reason(reason: &RetainedReason) -> String {
     match reason {
         RetainedReason::Essential => "essential, Pixodrome cannot work without it".into(),
-        RetainedReason::UsefulToEveryone => "useful on every machine".into(),
+        RetainedReason::UsefulToEveryone => "useful on every computer".into(),
         RetainedReason::MadeForDesktop(d) => format!("made for your desktop, {}", desktop(*d)),
         RetainedReason::Detected { detections } => {
-            format!("found on this machine: {}", detection_names(detections))
+            format!("found on this computer: {}", detection_names(detections))
         }
         RetainedReason::SelectedByDefault => "optional, selected at first".into(),
         RetainedReason::AlreadyApplied => {
@@ -813,7 +813,7 @@ fn retained_reason(reason: &RetainedReason) -> String {
         }
         RetainedReason::PreferredWith { detections } => {
             format!(
-                "the preferred choice on a machine with: {}",
+                "the preferred choice on a computer with: {}",
                 detection_names(detections)
             )
         }
@@ -837,7 +837,10 @@ fn excluded_reason(reason: &ExcludedReason) -> String {
             format!("made for another desktop: {}", names.join(", "))
         }
         ExcludedReason::NotDetected { detections } => {
-            format!("not found on this machine: {}", detection_names(detections))
+            format!(
+                "not found on this computer: {}",
+                detection_names(detections)
+            )
         }
         ExcludedReason::NoneDetected { detections } => {
             format!(
@@ -852,10 +855,10 @@ fn excluded_reason(reason: &ExcludedReason) -> String {
             let names = detection_names(detections);
             match lifted_by {
                 Some(id) => format!(
-                    "not suited to a machine with: {names}. If you add it, {id} comes with it to \
+                    "not suited to a computer with: {names}. If you add it, {id} comes with it to \
                      change that"
                 ),
-                None => format!("not suited to a machine with: {names}"),
+                None => format!("not suited to a computer with: {names}"),
             }
         }
         ExcludedReason::Undetermined { detections } => {
@@ -950,11 +953,11 @@ fn left_in_place_reason(reason: &LeftInPlaceReason) -> String {
         }
         LeftInPlaceReason::Refused => "you refused its own commands".into(),
         LeftInPlaceReason::RuledOut { detections } => format!(
-            "this machine may use it, with: {}",
+            "this computer may use it, with: {}",
             detection_names(detections)
         ),
         LeftInPlaceReason::UndeterminedDetections { detections } => format!(
-            "this machine may use it, Pixodrome could not determine: {}",
+            "this computer may use it, Pixodrome could not determine: {}",
             detection_names(detections)
         ),
     }

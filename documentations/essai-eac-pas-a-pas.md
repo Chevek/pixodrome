@@ -112,7 +112,7 @@ Pixodrome propose d'habitude beaucoup de changements. Pour cet essai, on n'en ve
 
    **S'il y a autre chose, appuyer sur Entrée à chaque question.** Rien n'est changé. S'arrêter là et le noter.
 3. À la question « Keep Secure Boot on, or turn it off? », appuyer sur **Entrée**.
-4. À la question « Apply 2 changes to this machine? », taper `y`, puis Entrée, puis son mot de passe.
+4. À la question « Apply 2 changes to this computer? », taper `y`, puis Entrée, puis son mot de passe.
 5. À la question « Restart now? », taper `y`, puis Entrée. Laisser le menu démarrer Fedora **comme d'habitude**.
 
 **Une version plus récente de Pixodrome** peut demander « Install the system updates first? ». Répondre `y`, laisser le PC redémarrer, puis refaire cette étape.

@@ -148,7 +148,7 @@ Secure Boot: undetermined. Pixodrome could not read it in the firmware, and assu
    - Games that need Easy Anti-Cheat v2, like Fortnite, do not start under Linux.
    Decide before applying a plan, because it depends on this. Both are possible: Pixodrome recommends neither, and never changes it itself.
 
-Detected on this machine:
+Detected on this computer:
    AMD graphics card: undetermined
    Intel graphics card: undetermined
    recent Intel graphics card: undetermined
@@ -212,7 +212,7 @@ fn warns_about_an_nvidia_card_too_old_before_the_plan() {
     let output = with_card("0x1004");
     let (before, _) = output.split_once("Would be applied").unwrap();
     assert!(
-        before.contains("\nWarning: the NVIDIA graphics card of this machine is too old"),
+        before.contains("\nWarning: the NVIDIA graphics card of this computer is too old"),
         "{output}"
     );
     assert!(!with_card("0x1b81").contains("Warning: the NVIDIA"));
@@ -418,7 +418,7 @@ fn tells_titles_states_and_warnings_apart_at_a_glance() {
         "\n\u{1b}[1;4mWould be applied, in this order (3):\u{1b}[0m\n",
         "\n\u{1b}[1m1. The fonts\u{1b}[0m\n",
         "   TPM 2.0: \u{1b}[35mundetermined\u{1b}[0m\n",
-        "\n\u{1b}[33mWarning\u{1b}[0m: the NVIDIA graphics card of this machine is too old",
+        "\n\u{1b}[33mWarning\u{1b}[0m: the NVIDIA graphics card of this computer is too old",
         "   \u{1b}[33mWarning\u{1b}[0m: Takes: time.\n",
         "   \u{1b}[7mGuided step\u{1b}[0m: this one",
         "   State: \u{1b}[32malready done\u{1b}[0m\n",
@@ -443,7 +443,7 @@ fn styles_an_error_only_in_a_terminal_and_never_the_json() {
     let (_, _, plain) = command(&["plan"], &machine);
     let (_, _, styled) = command_in(terminal(), &["plan"], &machine);
     assert!(
-        styled.starts_with("\u{1b}[31mNo plan for this machine\u{1b}[0m: "),
+        styled.starts_with("\u{1b}[31mNo plan for this computer\u{1b}[0m: "),
         "{styled}"
     );
     assert_eq!(unstyled(&styled), plain);
@@ -601,7 +601,7 @@ Already done, nothing to run (1):
 -  The overlay
    overlay, automatic
    On Windows: None
-   Why: useful on every machine
+   Why: useful on every computer
    State: already done
 
 Would be applied, in this order (3):
@@ -609,7 +609,7 @@ Would be applied, in this order (3):
 1. The fonts
    fonts, automatic
    On Windows: None
-   Why: useful on every machine
+   Why: useful on every computer
    State: to do
    What the commands do: Installs fonts.
    As administrator:
@@ -618,7 +618,7 @@ Would be applied, in this order (3):
 2. The driver
    driver, automatic
    On Windows: None
-   Why: useful on every machine
+   Why: useful on every computer
    State: undetermined, applied, but the network or the update server cannot be reached
    What the commands do: Installs driver.
    As administrator:
@@ -627,7 +627,7 @@ Would be applied, in this order (3):
 3. The entry
    entry, automatic
    On Windows: None
-   Why: useful on every machine
+   Why: useful on every computer
    State: undetermined, only root can check it
    What the commands do: Installs entry.
    As administrator:
@@ -847,13 +847,13 @@ fn explains_every_reason_and_an_applied_member_that_stays() {
     let (_, output, _) = command(&["plan", "--commands"], &machine);
 
     for text in [
-        "\nWarning: this machine has NVIDIA graphics cards of two driver series, the current one \
+        "\nWarning: this computer has NVIDIA graphics cards of two driver series, the current one \
          and 580, and only one driver can be installed. The other card gets none from Pixodrome.\n",
         "\nWarning: signed is already applied, but this plan cannot retain it: see why below. It \
          stays on the system, and nothing replaces it unless you add another one of its group.\n",
         "   Why not: it could replace signed, which is already applied, but only if you add it\n",
-        "   Why not: not suited to a machine with: UEFI firmware\n   State: already done\n",
-        "   Why not: not found on this machine: AMD graphics card\n   \
+        "   Why not: not suited to a computer with: UEFI firmware\n   State: already done\n",
+        "   Why not: not found on this computer: AMD graphics card\n   \
          Also: it needs extra, not retained\n   \
          Also: it needs one of extra, none retained\n",
         "       install entry\n",
@@ -1138,7 +1138,7 @@ fn says_what_a_chosen_driver_does_to_a_leftover_that_is_perhaps_there() {
         output
     };
     let performance = outcome("nvidia-driver", 126);
-    let expected = "   Outcome: replaced by nvidia-driver if it is on this machine\n   \
+    let expected = "   Outcome: replaced by nvidia-driver if it is on this computer\n   \
                     Why: undetermined, its check could not run; nvidia-driver would be applied, \
                     and its commands replace it\n";
     assert!(performance.contains(expected), "{performance}");
@@ -1205,7 +1205,7 @@ fn says_that_the_signed_driver_lacks_its_key() {
 fn explains_how_protected_games_removes_the_unknown_key() {
     let machine = with_rpm_fusion_driver(0).secure_boot(true, Some(&unknown_mok()));
     let (_, output, _) = command(&["plan"], &machine);
-    let line = "   Why not: not suited to a machine with: unknown MOK key. If you add it, \
+    let line = "   Why not: not suited to a computer with: unknown MOK key. If you add it, \
                 akmods-key-removal comes with it to change that\n";
     assert_eq!(output.matches(line).count(), 1, "{output}");
     assert!(!output.contains("Enroll MOK"), "{output}");
@@ -1286,7 +1286,7 @@ fn warns_of_what_is_incompatible_with_a_leftover() {
         (
             &["plan", "--add", "entry"][..],
             1,
-            "Warning: the leftover foreign is on this machine and incompatible with entry, \
+            "Warning: the leftover foreign is on this computer and incompatible with entry, \
              retained below. Nothing in this plan is known to replace it.",
         ),
         (
@@ -1351,7 +1351,7 @@ found or undetermined (2):
    old-snapshots
    Another tool.
    Outcome: left in place
-   Why: only snapshots replaces it, which is left out: not found on this machine: Btrfs root file system
+   Why: only snapshots replaces it, which is left out: not found on this computer: Btrfs root file system
 
 Add --commands to see the exact commands.
 "
@@ -1419,7 +1419,7 @@ found or undetermined (2):
    intel-driver
    A driver for Intel cards.
    Outcome: removed
-   Why: not found on this machine: Intel graphics card; its own commands would remove it
+   Why: not found on this computer: Intel graphics card; its own commands would remove it
    What the commands do: Removes the driver and its tools.
    As administrator:
        rpm -e intel-driver
@@ -1429,7 +1429,7 @@ found or undetermined (2):
     assert!(!leftovers(&[], "0x1002").contains("rpm -e"));
 
     let stays =
-        "Outcome: left in place\n   Why: this machine may use it, with: Intel graphics card";
+        "Outcome: left in place\n   Why: this computer may use it, with: Intel graphics card";
     assert!(leftovers(&[], "0x8086").contains(stays));
     let refused = "Outcome: left in place\n   Why: you refused its own commands\n";
     let text = leftovers(&["--refuse", "intel-driver"], "0x1002");
@@ -1442,7 +1442,7 @@ fn says_that_an_unread_card_keeps_a_leftover_in_place() {
     let machine = with_own_commands("0x1002")
         .unreadable_dir("/sys/bus/pci/devices", ErrorKind::PermissionDenied);
     let (_, output, _) = command(&["plan"], &machine);
-    let why = "Why: this machine may use it, Pixodrome could not determine: Intel graphics card\n";
+    let why = "Why: this computer may use it, Pixodrome could not determine: Intel graphics card\n";
     assert!(output.contains(why), "{output}");
 }
 
@@ -1705,7 +1705,7 @@ fn modern_machine() -> FakeMachine {
 fn secure_boot_part(machine: &FakeMachine) -> String {
     let (exit, output, _) = command(&["plan"], machine);
     assert_eq!(exit, Exit::Success);
-    let (part, _) = output.split_once("\nDetected on this machine:").unwrap();
+    let (part, _) = output.split_once("\nDetected on this computer:").unwrap();
     let (_, part) = part
         .split_once("nothing is changed on the system.\n")
         .unwrap();
@@ -1772,7 +1772,7 @@ fn says_what_secure_boot_would_change_without_assuming_its_state() {
     assert!(part.starts_with(start), "{part}");
     assert!(part.contains("\n   If it is off:\n   - "), "{part}");
     for text in [
-        "can start under Linux. But they also need this, not found on this machine: TPM 2.0.\n",
+        "can start under Linux. But they also need this, not found on this computer: TPM 2.0.\n",
         "\n   - Installed on this computer, but not signed for Secure Boot, so it cannot start: \
          kernel-cachyos-lto.\n",
     ] {

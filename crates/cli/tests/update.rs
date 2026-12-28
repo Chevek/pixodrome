@@ -30,7 +30,7 @@ commands = "install fonts"
 
 const FIRST: &str = "\nInstall the system updates first? [y/N] ";
 const RESTART: &str = "\nRestart now to install them? [y/N] ";
-const APPLY: &str = "\nApply 1 change to this machine? [y/N] ";
+const APPLY: &str = "\nApply 1 change to this computer? [y/N] ";
 
 fn computer(updates: Execution) -> FakeComputer {
     let machine = FakeMachine::fedora("45", "GNOME")
