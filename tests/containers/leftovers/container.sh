@@ -31,7 +31,8 @@ make_base() {
     podman commit --quiet "$container" "$base" >> "$work/log" 2>&1 || fail "the base cannot be kept"
 }
 
-# A new container whose only graphics card is this one: "VENDOR DEVICE".
+# A new container whose only graphics card is this one: "VENDOR DEVICE". Then more options
+# of podman, if any.
 start() {
     # --init: something must reap akmods, or it would seem to run for ever.
     # Neither the graphics cards, the firmware, the TPM nor the IOMMU of this machine can be
@@ -41,7 +42,7 @@ start() {
         --volume "$work/packages:/var/cache/libdnf5:z" \
         --security-opt unmask=/sys/firmware --tmpfs /sys/firmware:rw,notmpcopyup \
         --tmpfs /sys/class/tpm:rw,notmpcopyup --tmpfs /sys/class/iommu:rw,notmpcopyup \
-        --tmpfs /sys/bus/pci/devices:rw,notmpcopyup "$base" sleep infinity > "$work/log"
+        --tmpfs /sys/bus/pci/devices:rw,notmpcopyup "${@:2}" "$base" sleep infinity > "$work/log"
     podman cp "$cli" "$container:/usr/local/bin/pixodrome-cli"
     podman cp "$here/modifications.toml" "$container:/opt/modifications.toml"
     podman cp "$control" "$container:/usr/libexec/pixodrome/"
