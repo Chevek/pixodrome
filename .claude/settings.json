@@ -19,7 +19,8 @@
           {
             "type": "command",
             "command": "\"${CLAUDE_PROJECT_DIR}\"/.claude/hooks/judge-command.py",
-            "timeout": 30
+            "timeout": 60,
+            "onFailure": "block"
           }
         ]
       }

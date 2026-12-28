@@ -3032,6 +3032,49 @@ fn every_replacement_declares_what_it_removes() {
     }
 }
 
+/// The scripts of Pixodrome that a check compares with their copy: "cmp -s SOURCE COPY",
+/// alone or in a loop "for script in NAME...; do".
+fn compared_scripts(check: &str) -> BTreeSet<&str> {
+    let mut names = BTreeSet::new();
+    let mut in_loop = "";
+    for line in check.lines() {
+        if let Some(list) = line.trim().strip_prefix("for script in ") {
+            in_loop = list.trim_end_matches("; do");
+        }
+        if let Some((_, compared)) = line.split_once("cmp -s /usr/libexec/pixodrome/") {
+            match compared.split_whitespace().next() {
+                Some("$script") => names.extend(in_loop.split_whitespace()),
+                name => names.extend(name),
+            }
+        }
+    }
+    names
+}
+
+/// A computer prepared by an older version of Pixodrome keeps its copy: if the check only
+/// asks whether there is one, the new script never replaces it.
+#[test]
+fn a_copied_script_is_compared_with_the_one_of_this_version() {
+    let catalogue = catalogue();
+    let mut copies = 0;
+    for m in &catalogue.modifications {
+        let compared = compared_scripts(m.check.as_deref().unwrap_or_default());
+        for line in m.commands.lines() {
+            let line = line.trim();
+            if !line.starts_with("install ") && !line.starts_with("cp ") {
+                continue;
+            }
+            for word in line.split_whitespace() {
+                if let Some(name) = word.strip_prefix("/usr/libexec/pixodrome/") {
+                    copies += 1;
+                    assert!(compared.contains(name), "{}: {name} is not compared", m.id);
+                }
+            }
+        }
+    }
+    assert!(copies >= 8, "only {copies} copies found");
+}
+
 /// These would take a transaction out of the control, or let DNF remove what
 /// nothing needs any more (docs/adr/0007).
 #[test]

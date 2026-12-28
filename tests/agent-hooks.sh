@@ -165,7 +165,7 @@ refused "gh api repos/{owner}/{repo}/issues --input $work/body.md"
 refused $'git commit -F - <<E\nTried on a Secret Board 9000\nE'
 refused $'gh pr create --title x --body "$(cat <<\'E\'\nIt\'s on a Secret Board 9000 :)\nE\n)"'
 accepted $'gh pr create --title x --body "$(cat <<\'E\'\nIt\'s here :) sudo x\nE\n)"; ls'
-accepted "cd $HOME/x; gh issue create --title x --body-file $HOME/x/body.md"
+accepted "cd $HOME; gh issue create --title x --body-file $HOME/x/body.md"
 accepted "grep -r 'Secret Board 9000' ."
 
 # A merge: what tools/check.sh accepted, and nothing else.
@@ -188,6 +188,25 @@ refused "gh pr merge 3 --merge"
 refused "gh pr -R Chevek/pixodrome merge 3 --merge"
 refused "gh api -X PUT repos/Chevek/pixodrome/pulls/3/merge"
 accepted "gh pr merge --help"
+
+# A directory that is not there: what follows would run elsewhere.
+refused "cd $work/absent; tests/containers/apply.sh > ../log"
+refused $'cd absent\nls'
+accepted "cd $work/absent || exit 1; ls"
+accepted "cd $work/absent && ls"
+accepted "set -e; cd $work/absent; ls"
+accepted "mkdir -p $work/absent; cd $work/absent; ls"
+accepted "git worktree add -q $work/absent && ls; cd $work/absent; ls"
+accepted "cd $work; cd bin; ls"
+accepted 'cd "$S"; cd absent; ls'
+accepted "cd; cd -; ls"
+
+# Its own failure is told, and never lets a command go by.
+for input in null '[]' '{"tool_input": null}' 'not JSON'; do
+    CLAUDE_PROJECT_DIR="$here" bash -c "$hook" <<< "$input" | grep -q '"ask".*judged nothing' || { echo "FAIL silent on: $input"; exit 1; }
+done
+grep -q '"onFailure": "block"' "$here/.claude/settings.json" || { echo "FAIL a hook that cannot start lets everything by"; exit 1; }
+echo "ok   a failure of the hook is told"
 
 # A command that it cannot read is for bash to refuse.
 accepted "echo 'not closed"

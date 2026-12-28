@@ -33,4 +33,6 @@ Pour l'agent qui coordonne. Il donne à chaque sous-agent son ticket, la branche
 
 ### Rapport
 
+Un défaut trouvé et non corrigé y figure, avec de quoi le reproduire : le coordinateur en fait un ticket.
+
 20 lignes au plus : branche, commit, chaque critère d'acceptation atteint ou non, essais vraiment lancés et leurs résultats, décisions prises, pièges pour les tickets suivants.

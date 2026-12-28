@@ -9,6 +9,10 @@ Pour toute skill ou tâche qui lit, crée ou ferme un ticket. Les tickets et les
 - **Sous-ticket** : `gh issue create --parent PARENT …`, ou `gh issue edit PARENT --add-sub-issue ENFANT`.
 - **Blocage** : `gh issue create --blocked-by N,N …`, ou `gh issue edit ENFANT --add-blocked-by N`. Un ticket est libre quand `gh api repos/{owner}/{repo}/issues/N --jq .issue_dependencies_summary.blocked_by` rend 0.
 
+## Un défaut laissé de côté
+
+Il devient un ticket avant la fin du travail, avec de quoi le reproduire. Une phrase dans la conversation ou dans une PR se perd.
+
 ## Une spec et ses tickets
 
 - Une spec est un ticket nommé « Spec : … », avec l'étiquette `ready-for-agent`. Modèle terminé : le [nº 89](https://github.com/Chevek/pixodrome/issues/89), avec ses parties (problème, solution, récits, décisions, tests, hors périmètre) et ses sous-tickets.
