@@ -12,6 +12,7 @@ use pixodrome_application::{
 use pixodrome_engine::{Desktop, Warning};
 
 use crate::apply::{Situation, printable};
+use crate::held_back::write_held_back;
 use crate::restart::{self, Notes};
 use crate::resume;
 use crate::scheduled::comes_first;
@@ -75,6 +76,11 @@ pub fn check(
         }
         let cause = match updates {
             SystemUpdates::None => return propose_restart(situation, confirmed, session, output),
+            SystemUpdates::HeldBack(held) => {
+                writeln!(output, "The rest of the system is up to date.")?;
+                write_held_back(output, styles, &held)?;
+                return propose_restart(situation, confirmed, session, output);
+            }
             SystemUpdates::Available if is_recent => {
                 writeln!(
                     output,
@@ -156,7 +162,11 @@ fn write_last(
             writeln!(output, "{}", styles.paint(Style::Done, &installed))
         }
         LastResult::Installed { is_recent: false } => Ok(()),
-        LastResult::Failed { .. } | LastResult::NotRun if *updates == SystemUpdates::None => Ok(()),
+        LastResult::Failed { .. } | LastResult::NotRun
+            if matches!(updates, SystemUpdates::None | SystemUpdates::HeldBack(_)) =>
+        {
+            Ok(())
+        }
         LastResult::Failed { messages } => {
             let failed = format!("The system updates prepared on {date} failed");
             writeln!(

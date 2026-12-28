@@ -61,7 +61,7 @@ pub use secret::Secret;
 pub use stop::{Stop, StopRequest};
 pub use update::{UpdateOutcome, UpdatePhase, UpdateReport};
 pub use updates::{
-    CHANGED_SINCE_START, CHECK_UPDATES, SystemUpdates, UnknownUpdates, UpdateSearch,
-    changed_since_start, system_updates,
+    CHANGED_SINCE_START, CHECK_UPDATES, ONLY_HELD_BACK, SystemUpdates, UnknownUpdates,
+    UpdateSearch, changed_since_start, system_updates,
 };
 pub use user::User;

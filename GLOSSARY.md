@@ -128,6 +128,10 @@ _Avoid_: résidu, vestige, paquet obsolète
 Mise à jour des paquets du système et des Flatpak, exigée avant l'application. Elle ne comprend ni les firmwares ni le passage à une nouvelle version de Fedora.
 _Avoid_: mise à niveau, mise à jour disponible
 
+**Paquet en attente**:
+Paquet que la mise à jour préalable laisse de côté, parce que le pilote NVIDIA de Terra ne se compile pas : un nouveau noyau, ou le nouveau pilote. Il n'est pas verrouillé : la mise à jour préalable suivante réessaie. Il n'empêche pas l'application.
+_Avoid_: paquet retenu, bloqué, verrouillé
+
 **Application**:
 Exécution, en une fois, des modifications retenues qui sont à faire. Le programme, lui, s'appelle Pixodrome.
 _Avoid_: installation, exécution du script
