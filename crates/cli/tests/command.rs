@@ -168,6 +168,7 @@ Detected on this computer:
    Btrfs root file system: undetermined
    unknown MOK key: undetermined
    NVIDIA graphics card with Secure Boot on, or to be turned back on: undetermined
+   startup menu that starts the default kernel: yes
 
 Would be applied, in this order (2):
 

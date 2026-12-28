@@ -9,6 +9,7 @@ mod local_key;
 mod mok;
 mod processor;
 mod security;
+mod startup_menu;
 mod storage;
 
 use std::collections::BTreeMap;
@@ -79,6 +80,9 @@ pub enum Detection {
     /// With Secure Boot on, or to be turned back on.
     #[serde(rename = "nvidia-with-secure-boot")]
     NvidiaWithSecureBoot,
+    /// The startup menu starts the default kernel. If not, choosing one has no effect.
+    #[serde(rename = "default-kernel-followed")]
+    DefaultKernelFollowed,
 }
 
 impl Detection {
@@ -88,7 +92,7 @@ impl Detection {
 
     /// Every detection, in the order of display. The size refers to the last
     /// variant, so that a forgotten one does not compile.
-    pub const ALL: [Self; Self::NvidiaWithSecureBoot as usize + 1] = [
+    pub const ALL: [Self; Self::DefaultKernelFollowed as usize + 1] = [
         Self::GpuAmd,
         Self::GpuIntel,
         Self::GpuIntelRecent,
@@ -108,6 +112,7 @@ impl Detection {
         Self::Btrfs,
         Self::UnknownMok,
         Self::NvidiaWithSecureBoot,
+        Self::DefaultKernelFollowed,
     ];
 }
 
@@ -145,6 +150,7 @@ pub(crate) fn detect(machine: &dyn Machine) -> Detections {
     firmware::detect(machine, &mut detections);
     processor::detect(machine, &mut detections);
     security::detect(machine, &mut detections);
+    startup_menu::detect(machine, &mut detections);
     storage::detect(machine, &mut detections);
     gpu::detect(machine, &mut detections);
     // Last: it needs the answers of the others.

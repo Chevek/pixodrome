@@ -5,6 +5,7 @@ use std::io::{self, Write};
 use crate::Failure;
 use crate::apply::printable;
 use crate::commands::{Display, Steps};
+use crate::default_kernel;
 use crate::driver_module;
 use crate::eac::blocking_option;
 use crate::secure_boot::write_secure_boot;
@@ -687,6 +688,14 @@ pub fn warning(warning: &Warning) -> String {
             }
             text
         }
+        Warning::DefaultKernelIgnored {
+            driver,
+            kernel_choice,
+        } => default_kernel::ignored(driver.as_deref(), kernel_choice.as_deref()),
+        Warning::DefaultKernelUnknown {
+            driver,
+            kernel_choice,
+        } => default_kernel::unknown(driver.as_deref(), kernel_choice.as_deref()),
         Warning::SetupModeNeeded { key, dependents } => {
             let with = with_dependents(dependents);
             format!(
@@ -1143,5 +1152,6 @@ fn detection(detection: Detection) -> &'static str {
         Detection::NvidiaWithSecureBoot => {
             "NVIDIA graphics card with Secure Boot on, or to be turned back on"
         }
+        Detection::DefaultKernelFollowed => "startup menu that starts the default kernel",
     }
 }

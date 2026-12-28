@@ -25,6 +25,7 @@ pub const INSTALLED_CATALOGUE: &str = "/usr/share/pixodrome/modifications.toml";
 
 mod analysis;
 mod catalogue;
+mod default_kernel;
 mod detections;
 mod driver_module;
 mod eac;
@@ -46,6 +47,7 @@ pub use catalogue::{
     ActionKind, Catalogue, CatalogueError, Disposition, Leftover, Mode, Modification, OwnAction,
     Place, Rule, Step, TakesEffect, Violation, load_catalogue,
 };
+pub use default_kernel::{FOLLOW_DEFAULT_KERNEL, SHOW_DEFAULT_ENTRY};
 pub use detections::{Answer, Brand, Detection, FORMER_LOCAL_KEY, LOCAL_KEY, LocalKey};
 pub use driver_module::{DRIVER_MODULE_CHECK, DRIVER_MODULE_KERNELS};
 pub use eac::{

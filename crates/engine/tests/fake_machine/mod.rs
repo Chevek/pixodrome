@@ -48,6 +48,7 @@ impl FakeMachine {
             .unreadable(LOCAL_KEY, io::ErrorKind::NotFound)
             .unreadable(FORMER_LOCAL_KEY, io::ErrorKind::NotFound)
             .command(LOCAL_KEY_CHECK, 126, "")
+            .file("/etc/default/grub", "GRUB_DEFAULT=saved\n")
             .command(DRIVER_MODULE_CHECK, 0, "")
             .command(&format!("{SIGNED_DRIVER} older-kernel open"), 0, "")
             .command(&format!("{SIGNED_DRIVER} older-kernel lts"), 0, "")
