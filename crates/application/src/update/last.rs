@@ -17,9 +17,14 @@ pub const ARMED_UPDATE: &str = "/var/lib/pixodrome/update.json";
 pub const STATE: &str = "/usr/lib/sysimage/libdnf5/offline/offline-transaction-state.toml";
 
 /// What DNF wrote during the last start that ran an offline transaction, for a user who may
-/// read the journal of the system: an administrator, usually.
-pub const LOG: &str = "journalctl --quiet --no-pager --output=cat --lines=10 \
-                       --unit=dnf5-offline-transaction.service";
+/// read the journal of the system: an administrator, usually. First the scriptlets that
+/// failed, which `>>>` announces: with a new kernel, thousands of lines may follow them.
+/// Then the last lines, without those of systemd, which only repeat that it failed.
+pub const LOG: &str = r#"
+log="$(journalctl --quiet --no-pager --output=cat --invocation=0 --unit=dnf5-offline-transaction.service)" || exit 1
+grep '^>>> ' <<< "$log" | head -n 10
+grep -v -e '^>>> ' -e '^dnf5-offline-transaction\.service: ' -e '^Failed to start ' <<< "$log" | tail -n 5
+"#;
 
 const BOOT_ID: &str = "/proc/sys/kernel/random/boot_id";
 
