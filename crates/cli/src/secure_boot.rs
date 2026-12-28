@@ -4,7 +4,7 @@
 use std::io::{self, Write};
 
 use pixodrome_engine::{
-    KernelRefusal, RefusedKernels, SecureBoot, SecureBootEffect, SecureBootState,
+    KernelRefusal, LocalKey, RefusedKernels, SecureBoot, SecureBootEffect, SecureBootState,
 };
 
 use crate::style::{Style, Styles};
@@ -16,7 +16,12 @@ pub fn write_secure_boot(
     styles: Styles,
     part: &SecureBoot,
 ) -> io::Result<()> {
-    let SecureBoot { state, on, off } = part;
+    let SecureBoot {
+        state,
+        on,
+        off,
+        local_key,
+    } = part;
     let (title, now, other) = match state {
         SecureBootState::On => (
             "Secure Boot is on.",
@@ -65,11 +70,34 @@ pub fn write_secure_boot(
     if *state == SecureBootState::Unsupported {
         return Ok(());
     }
+    if let Some(text) = about_local_key(*local_key) {
+        writeln!(output, "   {text}")?;
+    }
     writeln!(
         output,
         "   Decide before applying a plan, because it depends on this. Both are possible: \
          Pixodrome recommends neither, and never changes it itself."
     )
+}
+
+/// Nothing if there is nothing to know: no such key, or a list that cannot be read.
+fn about_local_key(key: LocalKey) -> Option<&'static str> {
+    Some(match key {
+        LocalKey::Enrolled => {
+            "The key that akmods made on this computer is enrolled as a MOK key: Pixodrome uses it \
+             again, and asks for nothing on the MOK screen."
+        }
+        LocalKey::Unverified => {
+            "An unknown MOK key is enrolled, perhaps the one that akmods made on this computer. \
+             Pixodrome compares them the next time it changes something: if it is this one, it \
+             asks for nothing on the MOK screen."
+        }
+        LocalKey::Replaced => {
+            "akmods has made another key since one of its keys was enrolled as a MOK key. This \
+             computer does not trust the new one yet. The former one stays enrolled."
+        }
+        LocalKey::Absent | LocalKey::Undetermined => return None,
+    })
 }
 
 fn sentence(effect: &SecureBootEffect, is_change: bool) -> String {

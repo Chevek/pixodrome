@@ -11,8 +11,8 @@ export PIXODROME_ROOT="$root"
 variables="$root/sys/firmware/efi/efivars"
 mkdir -p "$root"/{bin,etc/pki/akmods/certs,share/keys} "$variables"
 # Only the fake tools and these few real ones can be found.
-for tool in bash cat cut fold grep paste sed sha1sum touch; do ln -s "/usr/bin/$tool" "$root/bin/$tool"; done
-ln -s "$here/system/pixodrome-mok" "$here/system/pixodrome-akmods-key" "$root/bin/"
+for tool in bash cat chmod cmp cut fold grep install mv od openssl paste readlink rm sed sha1sum touch tr; do ln -s "/usr/bin/$tool" "$root/bin/$tool"; done
+ln -s "$here"/system/pixodrome-{mok,akmods-key,local-key} "$root/bin/"
 real_mokutil() { ln -sf "$here/tests/fake-mokutil" "$root/bin/mokutil"; }
 real_mokutil
 # mv replaces a link, where a redirection would write in the real file.
@@ -46,7 +46,7 @@ import sys, tomllib
 catalogue = tomllib.load(open(sys.argv[1], "rb"))
 print(next(e[sys.argv[3]] for e in catalogue["modification"] if e["id"] == sys.argv[2]))
 ' "$here/modifications.toml" "$1" "$2" |
-        sed "s|/etc/|$root/etc/|g; s|/usr/libexec/pixodrome/||g; s|/usr/share/pixodrome/|$root/share/|g"
+        sed "s|/etc/|$root/etc/|g; s|/var/lib/|$root/var/lib/|g; s|/usr/libexec/pixodrome/||g; s|/usr/share/pixodrome/|$root/share/|g"
 }
 # The exit code of a check, with the real tools too.
 answer() {
@@ -134,6 +134,19 @@ for id in secure-boot-mok universal-blue-key nvidia-signed nvidia-signed-580xx; 
     expect "$id: it is said" 'grep -q "The deletion of $key is cancelled" "$root/log"'
     [[ $id == nvidia-* ]] || expect "$id: then it is done" '[[ $(answer $id check) == 0 ]]'
 done
+
+# What everyone can know once the certificate is there. Root needs no copy.
+copy="$root/var/lib/pixodrome/local-key.der"
+known() { [[ $(answer secure-boot-mok check_without_root) == "$1" ]]; }
+expect "the request leaves the certificate for everyone" 'cmp "$copy" "$akmods"'
+enrolled "$other"
+expect "its key is not enrolled" 'known 1'
+enrolled "$other" "$akmods"
+expect "its key is enrolled" 'known 0'
+echo "--delete $copy" > "$FAKE_MOKUTIL/requests"
+expect "its key waits to be deleted" 'known 1'
+rm "$copy"
+expect "no copy: only root can answer" 'known 126 && [[ $(answer secure-boot-mok check) == 0 ]]'
 
 # mokutil can succeed without recording anything.
 enrolled

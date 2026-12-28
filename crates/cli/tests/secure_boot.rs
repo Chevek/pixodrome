@@ -3,12 +3,16 @@
 
 mod harness;
 
-use harness::fake_computer::fake_machine::{FakeMachine, unknown_mok};
+use harness::fake_computer::fake_machine::{
+    FakeMachine, LOCAL_CERTIFICATE, enrolled_local_key, unknown_mok,
+};
 use harness::fake_computer::{Build, Execution, FakeComputer};
 use harness::run_apply;
 use pixodrome_application::session::Restart;
 use pixodrome_cli::{Exit, Terminal};
-use pixodrome_engine::{Catalogue, INSTALLED_CATALOGUE, Modification, load_catalogue};
+use pixodrome_engine::{
+    Catalogue, FORMER_LOCAL_KEY, INSTALLED_CATALOGUE, LOCAL_KEY, Modification, load_catalogue,
+};
 
 /// The kernels and the drivers of the real catalogue, in short.
 const CATALOGUE: &str = r#"
@@ -186,6 +190,40 @@ fn the_plan_and_the_report_say_that_the_kernel_is_not_signed() {
     assert!(!report.contains(UNSIGNED), "{output}");
     let (_, output) = apply(&computer(true), &["--yes"], "");
     assert!(!output.contains(UNSIGNED), "{output}");
+}
+
+/// Before the plan, as it decides whether the MOK screen comes.
+#[test]
+fn says_what_is_known_of_the_local_key() {
+    let with = |change: &dyn Fn(FakeMachine) -> FakeMachine| {
+        let mut computer = computer(true);
+        let machine = std::mem::take(&mut computer.machine);
+        computer.machine = change(machine.secure_boot(true, Some(&enrolled_local_key())));
+        apply(&computer, &["--yes"], "").1
+    };
+    let enrolled = "The key that akmods made on this computer is enrolled as a MOK key";
+    let unverified = "An unknown MOK key is enrolled, perhaps the one that akmods made";
+    let replaced = "akmods has made another key since";
+    let cases: [(&dyn Fn(FakeMachine) -> FakeMachine, &str); 3] = [
+        (&|machine| machine.local_key(), enrolled),
+        (&|machine| machine, unverified),
+        (
+            &|machine| {
+                let machine = machine.bytes(LOCAL_KEY, b"another certificate");
+                machine.bytes(FORMER_LOCAL_KEY, LOCAL_CERTIFICATE)
+            },
+            replaced,
+        ),
+    ];
+    for (change, expected) in cases {
+        let output = with(change);
+        let (before, _) = output.split_once("Decide before applying a plan").unwrap();
+        for text in [enrolled, unverified, replaced] {
+            assert_eq!(before.contains(text), text == expected, "{output}");
+        }
+    }
+    let (_, output) = apply(&computer(true), &["--yes"], "");
+    assert!(!output.contains("akmods"), "{output}");
 }
 
 const QUESTION: &str = "

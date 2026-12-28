@@ -6,7 +6,7 @@ use serde::Serialize;
 use crate::precautions::driver_to_prepare;
 use crate::resolution::{NVIDIA_DRIVERS, Resolution, Selection};
 use crate::states::Presence;
-use crate::{Analysis, Answer, Catalogue, Choices, Detection, Modification, State};
+use crate::{Analysis, Answer, Catalogue, Choices, Detection, LocalKey, Modification, State};
 
 /// How the user removes the refused kernels, for every interface to show: Pixodrome never
 /// runs it. The package that has the name of a kernel is empty, and removing it leaves the
@@ -21,6 +21,7 @@ pub struct SecureBoot {
     pub state: SecureBootState,
     pub on: Vec<SecureBootEffect>,
     pub off: Vec<SecureBootEffect>,
+    pub local_key: LocalKey,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -129,7 +130,12 @@ impl SecureBoot {
         if state == SecureBootState::Unsupported {
             on.clear();
         }
-        Some(Self { state, on, off })
+        Some(Self {
+            state,
+            on,
+            off,
+            local_key: analysis.local_key(),
+        })
     }
 }
 

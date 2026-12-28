@@ -81,8 +81,13 @@ pub fn write_plan(output: &mut dyn Write, analysis: &Analysis, plan: &Plan) -> i
 }
 
 fn secure_boot(part: &SecureBoot) -> Value {
-    let SecureBoot { state, on, off } = part;
-    json!({ "state": state, "on": on, "off": off })
+    let SecureBoot {
+        state,
+        on,
+        off,
+        local_key,
+    } = part;
+    json!({ "state": state, "on": on, "off": off, "local_key": local_key })
 }
 
 /// Neither the whole startup line nor what it says of the machine: only the options in

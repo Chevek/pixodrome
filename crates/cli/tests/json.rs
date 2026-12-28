@@ -6,11 +6,13 @@ mod fake_machine;
 
 use std::io::ErrorKind;
 
-use fake_machine::{EAC_ENTRY_BLOCKED, FakeMachine, unknown_mok};
+use fake_machine::{
+    EAC_ENTRY_BLOCKED, FakeMachine, LOCAL_CERTIFICATE, enrolled_local_key, unknown_mok,
+};
 use pixodrome_application::SessionExecutor;
 use pixodrome_application::session::{Helper, Restarter};
 use pixodrome_cli::{Exit, Session, Terminal, run};
-use pixodrome_engine::CommandOutput;
+use pixodrome_engine::{CommandOutput, FORMER_LOCAL_KEY, LOCAL_KEY};
 use serde_json::{Value, json};
 
 /// `plan` and `script` never start the root helper, and never restart.
@@ -162,6 +164,7 @@ fn gives_the_whole_plan() {
                     { "code": "startup-not-checked" },
                     { "code": "eac-v2-impossible" },
                 ],
+                "local_key": "undetermined",
             },
             "warnings": [],
             "retained": [
@@ -1603,6 +1606,25 @@ fn gives_what_secure_boot_changes_as_codes() {
         warnings.iter().all(|w| w["code"] != "unsigned-kernels"),
         "{warnings:?}"
     );
+}
+
+#[test]
+fn gives_what_is_known_of_the_local_key() {
+    let key = |machine: FakeMachine| plan_json(&[], &machine).1["secure_boot"]["local_key"].clone();
+    let with = |list: &[u8]| machine_for_the_cachyos_kernel().secure_boot(true, Some(list));
+    let made_again = |machine: FakeMachine| {
+        let machine = machine.bytes(LOCAL_KEY, b"another certificate");
+        machine.bytes(FORMER_LOCAL_KEY, LOCAL_CERTIFICATE)
+    };
+    let enrolled = enrolled_local_key();
+    assert_eq!(
+        key(machine_for_the_cachyos_kernel().secure_boot(true, None)),
+        "absent"
+    );
+    assert_eq!(key(with(&enrolled).local_key()), "enrolled");
+    assert_eq!(key(with(&enrolled)), "unverified");
+    assert_eq!(key(made_again(with(&enrolled))), "replaced");
+    assert_eq!(key(with(b"not a list")), "undetermined");
 }
 
 #[test]

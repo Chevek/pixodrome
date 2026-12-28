@@ -83,6 +83,24 @@ fn a_check_that_needs_root_is_not_run() {
     );
 }
 
+/// It only knows what root left for everyone: without an answer, root is still needed.
+#[test]
+fn another_check_can_answer_without_root() {
+    let fields = format!("{CHECK}\ncheck_needs_root = true\ncheck_without_root = 'is copy there'");
+    let needs_root = || undetermined(UndeterminedReason::NeedsRoot);
+    for (code, expected) in [
+        (0, State::Done),
+        (1, State::ToDo),
+        (126, needs_root()),
+        (127, needs_root()),
+    ] {
+        let machine = fedora().command("is copy there", code, "");
+        assert_eq!(state(&fields, &machine), expected, "{code}");
+    }
+    let late = fedora().failing_command("is copy there", ErrorKind::TimedOut);
+    assert_eq!(state(&fields, &late), needs_root());
+}
+
 #[test]
 fn a_missing_tool_is_not_a_no() {
     let missing = |tool: Option<&str>| {
@@ -256,6 +274,10 @@ fn the_real_catalogue_declares_what_its_checks_need() {
     assert_eq!(
         having(|m| m.check_needs_root),
         ["secure-boot-mok", "akmods-key-removal"]
+    );
+    assert_eq!(
+        having(|m| m.check_without_root.is_some()),
+        ["secure-boot-mok"]
     );
     assert_eq!(
         having(|m| m.check_reports_updates),
