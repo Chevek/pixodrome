@@ -8,6 +8,10 @@
 #                                                NVIDIA card or without its driver
 #   pixodrome-driver-module kernels              without root: the installed kernels that have
 #                                                it, the newest first
+#   pixodrome-driver-module order < KERNELS      without root: the newest first, but the LTS ones
+#                                                of CachyOS before all with a driver of the
+#                                                series 580, which is not built for the others
+#                                                for long
 #   pixodrome-driver-module expected             without root: whether this computer has an
 #                                                NVIDIA card and its driver. 10: no driver,
 #                                                11: no card, another code: unknown
@@ -73,6 +77,19 @@ kernels() {
     done | sort -rV
 }
 
+order() {
+    local series=""
+    if may_have_card; then
+        # Without an answer, only the versions count.
+        series="$(rpm -qa --nosignature --qf '%{version}\n' 'nvidia-driver-580xx' 'xorg-x11-drv-nvidia-580xx' < /dev/null)" || true
+    fi
+    if [[ -n $series ]]; then
+        sort -rV | awk '/cachylts/ { print; next } { others = others $0 "\n" } END { printf "%s", others }'
+    else
+        sort -rV
+    fi
+}
+
 expected() {
     local versions
     # rpm -qa succeeds without its database, and names nothing.
@@ -111,8 +128,9 @@ at_startup() {
 case "${1:-}" in
     check) has_module "${2:-$(uname -r)}" ;;
     kernels) kernels ;;
+    order) order ;;
     expected) expected ;;
     build) build "${2:?a kernel}" ;;
     at-startup) at_startup "${2:?a kernel}" ;;
-    *) die "usage: check [KERNEL], kernels, expected, build KERNEL, at-startup KERNEL" ;;
+    *) die "usage: check [KERNEL], kernels, order, expected, build KERNEL, at-startup KERNEL" ;;
 esac

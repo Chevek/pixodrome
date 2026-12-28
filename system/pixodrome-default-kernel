@@ -1,6 +1,7 @@
 #!/usr/bin/bash
 # Makes the newest kernel of Fedora, or of CachyOS, the default one, among those that have
-# the module of the installed NVIDIA driver (pixodrome-driver-module).
+# the module of the installed NVIDIA driver (pixodrome-driver-module). With a driver of the
+# series 580, the LTS kernels of CachyOS come before its other ones.
 #
 #   pixodrome-default-kernel fedora|cachyos refresh            as the user asks: builds the
 #                                                              missing module of the newest,
@@ -60,14 +61,14 @@ has_module() { "$driver_module" check "$1"; }
 [[ $choice != fedora ]] || grep -qE '^GRUB_DEFAULT="?saved"?$' "$root/etc/default/grub" 2>/dev/null ||
     unchanged "/etc/default/grub does not have GRUB_DEFAULT=saved"
 
-# The newest first. The rescue entry of Fedora is not a kernel that updates bring.
+# The preferred one first: the newest, or the LTS one for the series 580. The rescue entry of Fedora is not a kernel that updates bring.
 mapfile -t kernels < <(
     for file in "$root"/boot/vmlinuz-*; do
         kernel="${file##*/vmlinuz-}"
         [[ $kernel != "*" && $kernel != 0-rescue-* ]] || continue
         [[ $command != remove || $kernel != "$version" ]] || continue
         echo "$kernel"
-    done | sort -rV
+    done | "$driver_module" order
 )
 newest="" usable="" other=""
 for kernel in "${kernels[@]}"; do

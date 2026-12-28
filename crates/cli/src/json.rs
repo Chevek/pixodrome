@@ -12,8 +12,9 @@ use pixodrome_engine::{
     ActionKind, Analysis, Answer, CatalogueError, ChoiceError, ContraryOption, Detection, EacCheck,
     EacCondition, EacState, EacSubject, Excluded, ExcludedReason, ExpectedRestart, FaultyModule,
     LeftInPlaceReason, Leftover, LeftoverOutcome, Modification, ModuleSignature, NotReadyReason,
-    Place, Plan, PlannedLeftover, REMOVE_REFUSED_KERNELS, Refusal, Retained, RetainedReason, Rule,
-    SUPPORTED_FEDORA, SecureBoot, State, UndeterminedReason, Violation, Warning,
+    Place, Plan, PlannedLeftover, REMOVE_REFUSED_KERNELS, REMOVE_SUPERSEDED_KERNEL, Refusal,
+    Retained, RetainedReason, Rule, SUPPORTED_FEDORA, SecureBoot, State, UndeterminedReason,
+    Violation, Warning,
 };
 use serde_json::{Map, Value, json};
 
@@ -593,6 +594,12 @@ fn warning(warning: &Warning) -> Value {
         Warning::UnsignedKernels { kernels } => {
             json!({ "code": "unsigned-kernels", "kernels": kernels })
         }
+        Warning::SupersededKernel { installed, by } => json!({
+            "code": "superseded-kernel",
+            "installed": installed,
+            "by": by,
+            "remove_command": REMOVE_SUPERSEDED_KERNEL,
+        }),
         Warning::RefusedKernels {
             kernels,
             fedora_default,

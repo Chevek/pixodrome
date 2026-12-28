@@ -790,6 +790,8 @@ removes = ["lact-libadwaita"]
 # Le noyau Fedora reste installé : secours, et seul accepté par EAC v2.
 # En Setup Mode, ou avec la clé personnelle enrôlée, Secure Boot doit être
 # réactivé : les mêmes règles s'appliquent.
+# Le pilote NVIDIA 580 ne se compile pas pour le noyau CachyOS courant (7.4.0) : ses cartes
+# n'ont que la version LTS. Si l'autre est déjà installé, il le reste : le plan le dit.
 # NVIDIA avec Secure Boot est exclu tant que le correctif du ticket
 # CachyOS/copr-linux-cachyos#101 n'est pas dans le COPR.
 
@@ -824,9 +826,8 @@ mode = "optional"
 default = true
 category = "kernel"
 unsigned_kernel = true
-when = ["cpu-x86-64-v3"]
-when_any = ["gpu-nvidia-current", "gpu-nvidia-580xx"]
-when_none = ["secure-boot", "setup-mode", "personal-key"]
+when = ["cpu-x86-64-v3", "gpu-nvidia-current"]
+when_none = ["gpu-nvidia-580xx", "secure-boot", "setup-mode", "personal-key"]
 conflicts = ["nvidia-signed", "nvidia-signed-580xx"]
 title = "CachyOS Kernel (BORE)"
 windows = "No equivalent: Windows only has the kernel of Microsoft"
@@ -850,14 +851,15 @@ mode = "optional"
 default = true
 category = "kernel"
 unsigned_kernel = true
-when = ["cpu-x86-64-v2-only"]
+when = ["cpu-x86-64-v2"]
+when_any = ["cpu-x86-64-v2-only", "gpu-nvidia-580xx"]
 when_none = ["nvidia-with-secure-boot"]
 requires_if_secure_boot = ["secure-boot-key"]
 conflicts = ["nvidia-signed", "nvidia-signed-580xx"]
-title = "CachyOS LTS Kernel for Older Processors (BORE)"
+title = "CachyOS LTS Kernel (BORE)"
 windows = "No equivalent: Windows only has the kernel of Microsoft"
 notice = "May improve responsiveness when the processor is very busy. No gain in frames per second is demonstrated."
-summary = "Adds the software source of the CachyOS kernel, installs its long-term version for older processors next to the kernel of Fedora, and lets the system load the drivers it needs."
+summary = "Adds the software source of the CachyOS kernel, installs its long-term version, for older processors and older NVIDIA cards, next to the kernel of Fedora, and lets the system load the drivers it needs."
 takes_effect = "restart"
 needed_to_start = true
 source = "https://github.com/CachyOS/copr-linux-cachyos"
@@ -1022,7 +1024,9 @@ id = "sched-ext"
 mode = "optional"
 default = true
 category = "kernel"
-requires_any = ["kernel-cachyos-lto", "kernel-cachyos-gcc"]
+# Le noyau LTS le permet aussi, mais ces programmes ne sont pas essayés sans x86-64-v3.
+when = ["cpu-x86-64-v3"]
+requires_any = ["kernel-cachyos-lto", "kernel-cachyos-gcc", "kernel-cachyos-lts"]
 title = "Alternative CPU Schedulers (sched-ext, scx-manager)"
 windows = "Processor scheduling options"
 summary = "Adds the software source of the CachyOS tools, then installs other ways to share the processor between apps and an app to choose one, without changing the current one."

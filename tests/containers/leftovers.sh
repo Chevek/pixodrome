@@ -31,7 +31,7 @@ all_cases=(no_answer lact mesa_freeworld kernel_headers intel_drivers codecs_new
     signed_rpmfusion signed_terra signed_terra_580xx
     signed_update series_580xx_first series_580xx_signed_first series_current_first
     cachyos_settings secure_boot_key
-    eac_options boot_states default_kernel default_kernel_nvidia refused_kernel driver_kernel flathub)
+    eac_options boot_states default_kernel default_kernel_nvidia lts_580xx refused_kernel driver_kernel flathub)
 
 # ───────────────────────────── The cases ─────────────────────────────
 
@@ -495,7 +495,7 @@ case_series_580xx_first() {
     show_card "$old"
     fail_to_replace nvidia-signed nvidia-signed-580xx
     # Nor can the kernel that comes with it be with the signed driver.
-    blocked=1 fail_to_replace nvidia-signed nvidia-driver-580xx kernel-cachyos-gcc
+    blocked=1 fail_to_replace nvidia-signed nvidia-driver-580xx kernel-cachyos-lts
 }
 case_series_580xx_signed_first() {
     with_terra_driver "0x10de 0x1b81" -580xx
@@ -988,6 +988,60 @@ case_default_kernel_nvidia() {
     install_kernel "kernel-core-$last kernel-devel-matched-$last"
     expect_waiting "$last" "$first"
     expect_built "$last"
+}
+
+# The series 580, on a computer that already has the other kernel of CachyOS, for which its
+# driver cannot be built: the plan moves it to the LTS one, and removes nothing.
+case_lts_580xx() {
+    local cachyos=kernel-cachyos-default driver=nvidia-driver-580xx kernel=kernel-cachyos-lts
+    local first last old newer current commands
+    start "0x10de 0x1b81"
+    install_pixodrome
+    show_firmware 0
+    prepare_default_kernel
+    current="$(versions_of kernel-cachyos-core | tail -n 1)"
+    install_kernel "kernel-core-$last kernel-modules-$last kernel-devel-matched-$last"
+    show_running_kernel "$last.x86_64"
+    expect_plan "retained kernel-cachyos-lto kernel-cachyos-gcc $kernel" "$kernel"
+    apply_needs "$driver"
+    commands="$(terra_commands -580xx)"
+    as_pixodrome $driver "$commands" || fail "the commands of $driver failed"
+    expect_module "$last"
+    choices=()
+    install_kernel "kernel-cachyos-$current kernel-cachyos-devel-matched-$current"
+
+    # Only the driver can be applied on this kernel, which will never have it.
+    restart_with "$current.x86_64"
+    expect_plan "state $driver" to-do
+    expect_plan warnings driver-module-missing
+    as_pixodrome $driver "$commands" || fail "the commands of $driver failed on $current"
+    expect "the driver cannot be built for $current" \
+        "refute /usr/libexec/pixodrome/pixodrome-driver-module check '$current.x86_64'"
+    expect_default "the kernel of Fedora has the driver" "$last"
+    expect_plan "state $driver" "done"
+
+    restart_with "$last.x86_64"
+    expect_plan warnings "unsigned-kernels superseded-kernel"
+    expect_plan "retained kernel-cachyos-lto kernel-cachyos-gcc $kernel" "$kernel"
+    packages > "$work/before"
+    apply $kernel
+    apply $cachyos
+    expect_module "$newer"
+    expect_default "the move is done" "$newer"
+    expect_removed
+    expect_plan "state $kernel" "done"
+    expect_plan warnings superseded-kernel
+    inside "dnf reinstall -y kernel-cachyos-core-$current" || fail "$current cannot be installed again"
+    expect_default "after an update of the other kernel" "$newer"
+
+    restart_with "$newer.x86_64"
+    packages > "$work/before"
+    # The command that the warning gives.
+    expect "the other kernel can be removed" "dnf remove -y kernel-cachyos-core kernel-cachyos-devel; dnf check
+        [[ \$(ls /boot/vmlinuz-*cachy*) == /boot/vmlinuz-$newer.x86_64 ]]"
+    expect_removed kernel-cachyos{,-core,-modules,-devel,-devel-matched}.x86_64
+    expect_default "with the LTS kernel alone" "$newer"
+    expect_plan warnings ""
 }
 # Without the module, nouveau loads all the same: the packages only keep it from loading by
 # itself. No service runs here, and no module is really loaded.

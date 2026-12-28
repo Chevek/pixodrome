@@ -155,6 +155,7 @@ Detected on this machine:
    NVIDIA graphics card of the 580 driver series: undetermined
    NVIDIA graphics card too old for the drivers: undetermined
    x86-64-v3 processor: yes
+   x86-64-v2 processor or newer: yes
    x86-64-v2 processor without v3: no
    UEFI firmware: yes
    Secure Boot: undetermined

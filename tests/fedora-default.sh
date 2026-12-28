@@ -123,6 +123,19 @@ echo "${cachyos[1]}" > "$PIXODROME_ROOT/builds"
 expect "CachyOS: on request, it is built at once" "$(state_of refresh; cat "$default")" "succeeded
 /boot/vmlinuz-${cachyos[1]}"
 
+# The series 580: the LTS kernel, even next to a newer one that still has the driver.
+lts=6.18.70-1.cachylts1.fc45.x86_64
+kernel "$lts"
+driver nvidia-driver-580xx 620.85.02; module "${cachyos[0]}" 620.85.02; echo "$lts" > "$PIXODROME_ROOT/builds"
+no_module "${cachyos[1]}"; choose add
+expect "580: until the LTS kernel has the driver, another one of CachyOS" "$(cat "$default")" "/boot/vmlinuz-${cachyos[0]}"
+expect "580: akmods builds it at the next start" "$(units | grep -cF "akmods@$lts.service")" 1
+expect "580: on request, it is built at once" "$(state_of refresh; cat "$default")" "succeeded
+/boot/vmlinuz-$lts"
+driver nvidia-driver 620.85.02; choose add
+expect "the current series: the newest that has the driver" "$(cat "$default")" "/boot/vmlinuz-${cachyos[0]}"
+no_module "${cachyos[0]}"; no_module "$lts"; rm "$PIXODROME_ROOT/boot/vmlinuz-$lts"
+
 # Without the card, or without the driver, only the versions count.
 no_module "${cachyos[1]}"; rm "$PIXODROME_ROOT/builds"
 for situation in "0x1002 nvidia-driver" "0x10de"; do

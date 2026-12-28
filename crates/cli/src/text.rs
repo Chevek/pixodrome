@@ -12,8 +12,9 @@ use crate::style::{Style, Styles};
 use pixodrome_engine::{
     ActionKind, Analysis, Answer, ChoiceError, Desktop, Detection, Excluded, ExcludedReason,
     FedoraDefault, LeftInPlaceReason, LeftoverOutcome, Mode, Modification, NotReady,
-    NotReadyReason, Plan, PlannedLeftover, REMOVE_REFUSED_KERNELS, Refusal, Retained,
-    RetainedReason, SUPPORTED_FEDORA, State, UndeterminedReason, Usage, Warning, WayOut,
+    NotReadyReason, Plan, PlannedLeftover, REMOVE_REFUSED_KERNELS, REMOVE_SUPERSEDED_KERNEL,
+    Refusal, Retained, RetainedReason, SUPPORTED_FEDORA, State, UndeterminedReason, Usage, Warning,
+    WayOut,
 };
 
 /// What the user reads the plan for.
@@ -67,6 +68,7 @@ pub fn write_plan(
             Warning::UsageToChoose { .. }
             | Warning::EacEntryLater { .. }
             | Warning::AppliedReplaced { .. }
+            | Warning::SupersededKernel { .. }
             | Warning::CheckSecureBootAfterRestart { .. }
             | Warning::SecureBootStillOff { .. } => "Information",
             _ => "Warning",
@@ -703,6 +705,13 @@ pub fn warning(warning: &Warning) -> String {
              Secure Boot off again in the firmware settings",
             kernels.join(", ")
         ),
+        Warning::SupersededKernel { installed, by } => format!(
+            "{installed} is installed, but the NVIDIA driver of the 580 series, made for a \
+             card of this computer, cannot be built for its recent versions. This plan has {by} instead: with \
+             kernel-cachyos-default, the computer starts on it by default, once the driver is \
+             built for it. {installed} stays installed, and in the startup menu. To remove it \
+             yourself, once the computer has started on {by}: {REMOVE_SUPERSEDED_KERNEL}"
+        ),
         Warning::RefusedKernels {
             kernels,
             fedora_default,
@@ -1029,6 +1038,7 @@ fn detection(detection: Detection) -> &'static str {
         Detection::GpuNvidia580xx => "NVIDIA graphics card of the 580 driver series",
         Detection::GpuNvidiaTooOld => "NVIDIA graphics card too old for the drivers",
         Detection::CpuV3 => "x86-64-v3 processor",
+        Detection::CpuV2 => "x86-64-v2 processor or newer",
         Detection::CpuV2Only => "x86-64-v2 processor without v3",
         Detection::Uefi => "UEFI firmware",
         Detection::SecureBoot => "Secure Boot",

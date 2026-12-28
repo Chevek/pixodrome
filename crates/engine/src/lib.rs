@@ -55,8 +55,8 @@ pub use expected_restart::{EXPECTED_RESTART, ExpectedRestart, MokRequest, MokScr
 pub use machine::{CommandOutput, Machine, System};
 pub use plan::{
     ChoiceError, Choices, Excluded, ExcludedReason, FedoraDefault, LeftInPlaceReason,
-    LeftoverOutcome, NotReady, NotReadyReason, Plan, PlannedLeftover, Retained, RetainedReason,
-    Usage, Warning, WayOut, compute_plan,
+    LeftoverOutcome, NotReady, NotReadyReason, Plan, PlannedLeftover, REMOVE_SUPERSEDED_KERNEL,
+    Retained, RetainedReason, Usage, Warning, WayOut, compute_plan,
 };
 pub use precautions::{Obstacle, Precautions, precautions};
 pub use review::{Objection, objections};
