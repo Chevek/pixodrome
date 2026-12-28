@@ -6,9 +6,11 @@ use std::io::{self, Write};
 use pixodrome_application::session::{self, NotRestarted, Restart, Restarter};
 use pixodrome_engine::Desktop;
 
+use crate::Terminal;
 use crate::apply::Situation;
 use crate::style::Style;
 use crate::text::desktop;
+use crate::wrap::Wrapped;
 
 /// What the user must also know, in whole sentences. All can be empty.
 #[derive(Default)]
@@ -72,14 +74,20 @@ fn sentences(all: &[&str]) -> String {
     told.join(" ")
 }
 
-/// What the user must know after Ctrl+C, while the desktop was asked to restart into the
-/// settings of the firmware. `is_undone`: the next restart no longer opens them.
-pub fn interrupted(is_undone: bool) -> &'static str {
-    if is_undone {
+/// Says, after Ctrl+C, what remains of the restart into the settings of the firmware that
+/// the desktop was asked for. `is_undone`: the next restart no longer opens them.
+pub fn interrupted(
+    errors: &mut dyn Write,
+    terminal: Option<Terminal>,
+    is_undone: bool,
+) -> io::Result<()> {
+    let told = if is_undone {
         "Interrupted: the next restart does not open the firmware settings. Your desktop may still \
          restart this computer: to prevent that, cancel it there."
     } else {
         "Interrupted, but the next restart may still open the firmware settings, and your desktop \
          may still restart this computer: to prevent that, cancel it there."
-    }
+    };
+    let columns = terminal.map_or(usize::MAX, |terminal| terminal.columns);
+    writeln!(Wrapped::new(errors, columns), "\n{told}")
 }

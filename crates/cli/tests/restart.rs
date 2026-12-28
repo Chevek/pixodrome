@@ -8,7 +8,7 @@ use harness::fake_computer::restarts::DesktopAnswer;
 use harness::fake_computer::{Execution, FakeComputer};
 use harness::run_apply;
 use pixodrome_application::session::Restart;
-use pixodrome_cli::Exit;
+use pixodrome_cli::{Exit, Terminal, interrupted_restart};
 use pixodrome_engine::INSTALLED_CATALOGUE;
 
 const KERNEL: &str = r#"
@@ -161,4 +161,23 @@ fn does_not_restart_without_the_firmware_settings_that_were_asked_for() {
     assert!(output.contains(refused), "{output}");
     assert_eq!(computer.asked_to_restart(), [""; 0]);
     assert_eq!(computer.restarts(), []);
+}
+
+#[test]
+fn an_interrupted_restart_into_the_firmware_may_still_take_place() {
+    for (is_undone, firmware) in [
+        (true, "the next restart does not open the firmware settings"),
+        (
+            false,
+            "the next restart may still open the firmware settings",
+        ),
+    ] {
+        let mut errors = Vec::new();
+        interrupted_restart(&mut errors, Some(Terminal { columns: 40 }), is_undone).unwrap();
+        let told = String::from_utf8(errors).unwrap();
+        assert!(told.lines().all(|line| line.len() <= 40), "{told}");
+        let told = told.replace('\n', " ");
+        assert!(told.contains(firmware), "{told}");
+        assert!(told.contains("may still restart this computer"), "{told}");
+    }
 }
