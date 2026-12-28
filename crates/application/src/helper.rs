@@ -6,15 +6,19 @@ use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 
-use pixodrome_engine::{INSTALLED_CATALOGUE, Machine, Step, load_catalogue};
+use pixodrome_engine::{DRIVER_MODULE_CHECK, INSTALLED_CATALOGUE, Machine, load_catalogue};
 
-use crate::control::Control;
-use crate::{Event, Executor, FORMAT, Log, RefusalReason, StopRequest, User, apply, read_list};
+use crate::control::{Control, LIMIT};
+use crate::update::scheduled::scheduled;
+use crate::{
+    Event, Executor, FORMAT, Hold, Log, RefusalReason, StopRequest, User, apply, read_list, update,
+};
 
 /// Applies this list of identifiers and writes the events, one per line. The
 /// commands come from the installed catalogue, and the user from `pkexec`: the
 /// interface chooses neither. The input only serves to ask for the stop: its end
-/// does, as would anything written there.
+/// does, as would anything written there. [`update::ARGUMENT`] alone asks for the
+/// preliminary update instead.
 ///
 /// The application has its own thread. An interface that reads nothing for a
 /// while, or that is gone, holds back neither it nor its log.
@@ -25,16 +29,32 @@ pub fn run(
     input: impl Read + Send + 'static,
     output: &mut dyn Write,
 ) {
+    if ids == [update::ARGUMENT] {
+        return update::helper::run(machine, executor, input, output);
+    }
+    let stop = Arc::new(StopRequest::default());
+    serve(
+        output,
+        |channel| listen(input, Arc::clone(&stop), channel),
+        |channel| accept(ids, machine, executor, &stop, channel),
+    );
+}
+
+/// Does this work in its own thread, after `listen`, and writes its events as they come.
+pub(crate) fn serve(
+    output: &mut dyn Write,
+    listen: impl FnOnce(Arc<Mutex<Channel<'static>>>),
+    work: impl FnOnce(&Mutex<Channel<'static>>) -> Result<(), Vec<RefusalReason>> + Send,
+) {
     let (sender, lines) = mpsc::channel();
     let end = SaysTheEnd(sender.clone());
     let channel = Arc::new(Mutex::new(Channel::new(Lines(sender))));
-    let stop = Arc::new(StopRequest::default());
-    listen(input, Arc::clone(&stop), Arc::clone(&channel));
+    listen(Arc::clone(&channel));
     thread::scope(|scope| {
-        let (stop, channel) = (&*stop, &*channel);
+        let channel = &*channel;
         scope.spawn(move || {
             let _end = end;
-            if let Err(reasons) = accept(ids, machine, executor, stop, channel) {
+            if let Err(reasons) = work(channel) {
                 let format = FORMAT;
                 lock(channel).send(&Event::Refused { format, reasons });
             }
@@ -82,7 +102,7 @@ impl Drop for SaysTheEnd {
     }
 }
 
-fn lock<'a, 'b>(channel: &'a Mutex<Channel<'b>>) -> MutexGuard<'a, Channel<'b>> {
+pub(crate) fn lock<'a, 'b>(channel: &'a Mutex<Channel<'b>>) -> MutexGuard<'a, Channel<'b>> {
     channel.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
@@ -114,7 +134,7 @@ impl<'a> Channel<'a> {
     pub fn send(&mut self, event: &Event) {
         let failed = self.log.as_mut().is_some_and(|log| log.write(event));
         // It has its place between the first event and the report too.
-        let first = matches!(event, Event::Started { .. });
+        let first = matches!(event, Event::Started { .. } | Event::UpdateStarted { .. });
         if failed && !first {
             self.tell(&Event::LogIncomplete);
         }
@@ -123,30 +143,30 @@ impl<'a> Channel<'a> {
             self.tell(&Event::LogIncomplete);
         }
         match event {
-            Event::Started { .. } => {
+            Event::Started { .. } | Event::UpdateStarted { .. } => {
                 self.applying = true;
                 if self.stop_requested {
                     self.send(&Event::StopRequested);
                 }
             }
-            Event::Report(_) => self.applying = false,
+            Event::Report(_) | Event::UpdateReport(_) => self.applying = false,
             _ => {}
         }
     }
 
     /// Tells it in its place, or never if the application is over or refused.
-    fn request_stop(&mut self) {
+    pub(crate) fn request_stop(&mut self) {
         self.stop_requested = true;
         if self.applying {
             self.send(&Event::StopRequested);
         }
     }
 
-    fn log_commands(&mut self, step: &Step) {
+    pub(crate) fn log_commands(&mut self, commands: &str) {
         if self
             .log
             .as_mut()
-            .is_some_and(|log| log.write_commands(step.commands()))
+            .is_some_and(|log| log.write_commands(commands))
         {
             self.tell(&Event::LogIncomplete);
         }
@@ -163,6 +183,29 @@ impl<'a> Channel<'a> {
     }
 }
 
+/// Who asks, and what keeps any other action of the helper away: to call before reading a
+/// machine that another one may be changing.
+pub(crate) fn authorise(
+    machine: &dyn Machine,
+    executor: &dyn Executor,
+) -> Result<(User, Hold), Vec<RefusalReason>> {
+    let user = User::from_pkexec(machine).ok_or(vec![RefusalReason::NoSessionUser])?;
+    match executor.be_alone() {
+        Ok(Some(alone)) => Ok((user, alone)),
+        Ok(None) => Err(vec![RefusalReason::AlreadyRunning]),
+        Err(_) => Err(vec![RefusalReason::LockUnavailable]),
+    }
+}
+
+pub(crate) fn open_log(
+    executor: &dyn Executor,
+    channel: &Mutex<Channel>,
+) -> Result<(), Vec<RefusalReason>> {
+    let log = executor.create_log();
+    let log = log.and_then(|log| lock(channel).open_log(log));
+    log.map_err(|_| vec![RefusalReason::LogNotWritable])
+}
+
 /// Refuses before the first command, or applies the whole list.
 fn accept(
     ids: &[String],
@@ -171,26 +214,27 @@ fn accept(
     stop: &StopRequest,
     channel: &Mutex<Channel>,
 ) -> Result<(), Vec<RefusalReason>> {
-    let user = User::from_pkexec(machine).ok_or(vec![RefusalReason::NoSessionUser])?;
-    // Before reading a machine that another application is changing.
-    let _alone = match executor.be_alone() {
-        Ok(Some(alone)) => alone,
-        Ok(None) => return Err(vec![RefusalReason::AlreadyRunning]),
-        Err(_) => return Err(vec![RefusalReason::LockUnavailable]),
-    };
+    let (user, _alone) = authorise(machine, executor)?;
     let catalogue = machine
         .read_file(INSTALLED_CATALOGUE)
         .ok()
         .and_then(|source| load_catalogue(&source).ok())
         .ok_or(vec![RefusalReason::InvalidCatalogue])?;
     let steps = read_list(ids, &catalogue, &user, machine, executor)?;
+    // A transaction would cancel it. The list can then only be the repair of the NVIDIA
+    // driver, if its module is missing: the user was told.
+    let repairs = || {
+        let module = machine.run(DRIVER_MODULE_CHECK, LIMIT);
+        module.is_ok_and(|output| output.code == Some(1))
+    };
+    if scheduled(machine).is_some() && !repairs() {
+        return Err(vec![RefusalReason::OtherUpdateScheduled]);
+    }
     if !Control::new(&user, machine, executor).blocks() {
         return Err(vec![RefusalReason::TransactionsNotControlled]);
     }
     // Last: a refused list has no log.
-    let log = executor.create_log();
-    let log = log.and_then(|log| lock(channel).open_log(log));
-    log.map_err(|_| vec![RefusalReason::LogNotWritable])?;
+    open_log(executor, channel)?;
     apply(
         &steps,
         &catalogue,
@@ -204,7 +248,7 @@ fn accept(
             if let Event::StepStarted { id, .. } = event
                 && let Some(step) = steps.iter().find(|step| step.id() == id)
             {
-                channel.log_commands(step);
+                channel.log_commands(step.commands());
             }
         },
     );

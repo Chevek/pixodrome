@@ -11,7 +11,9 @@ use std::time::{Duration, Instant};
 use pixodrome_engine::{CommandOutput, EXPECTED_RESTART, System};
 
 use crate::check;
-use crate::transaction::Record;
+use crate::transaction::{Record, Removals};
+use crate::update::last::ARMED_UPDATE;
+use crate::update::module::STOP;
 use crate::{LogFile, Secret, User};
 
 /// What only root can do. Apart from [`pixodrome_engine::Machine`], which only
@@ -43,8 +45,16 @@ pub trait Executor: Sync {
     /// earlier one, until the computer restarts. Everyone can read it.
     fn remember_restart(&self, expected: &str) -> io::Result<()>;
 
+    /// Keeps this text in [`crate::update::last::ARMED_UPDATE`], instead of the earlier
+    /// one. Everyone can read it.
+    fn remember_update(&self, armed: &str) -> io::Result<()>;
+
     /// Creates the log of this application, that only root can read.
     fn create_log(&self) -> io::Result<Box<dyn Write + Send>>;
+
+    /// Ends the build of [`crate::update::module`] in progress, if there is one. Called while
+    /// [`Executor::execute`] runs it.
+    fn stop_module_build(&self);
 
     /// Waits before trying again.
     fn pause(&self, duration: Duration);
@@ -62,7 +72,7 @@ pub struct Commands<'a> {
     /// Whose name is in `TARGET_USER`.
     pub user: &'a User,
     /// The packages that DNF may remove: any other removal is blocked.
-    pub removes: &'a [String],
+    pub removes: Removals<'a>,
     /// The code of the MOK screen, alone on their input, which is empty without
     /// it. Never in an argument nor in the environment: other users can read the
     /// former in the list of the processes.
@@ -101,7 +111,7 @@ impl RootSystem {
 
     /// A new directory for the control, with what these commands may remove. Its
     /// name cannot be guessed: a refusal that shows it comes from the control.
-    fn prepare_control(&self, removes: &[String]) -> io::Result<PathBuf> {
+    fn prepare_control(&self, removes: Removals) -> io::Result<PathBuf> {
         let mut random = [0; 16];
         File::open("/dev/urandom")?.read_exact(&mut random)?;
         let name: String = random.iter().map(|byte| format!("{byte:02x}")).collect();
@@ -110,7 +120,14 @@ impl RootSystem {
         builder.mode(0o700);
         builder.recursive(true).create(&self.directory)?;
         builder.recursive(false).create(&directory)?;
-        let lines: String = removes.iter().map(|name| format!("{name}\n")).collect();
+        let declared = match removes {
+            Removals::Declared(declared) => declared,
+            Removals::ToConfirm => {
+                File::create_new(directory.join(check::TO_CONFIRM))?;
+                &[]
+            }
+        };
+        let lines: String = declared.iter().map(|name| format!("{name}\n")).collect();
         fs::write(directory.join(check::REMOVES), lines)?;
         Ok(directory)
     }
@@ -142,6 +159,14 @@ impl Records {
             .filter_map(|line| serde_json::from_slice(line).ok())
             .collect()
     }
+}
+
+/// Whole at any time for who reads it. Only root can write in its directory.
+fn write_for_everyone(path: &str, text: &str) -> io::Result<()> {
+    let new = format!("{path}.new");
+    fs::write(&new, text)?;
+    fs::set_permissions(&new, Permissions::from_mode(0o644))?;
+    fs::rename(&new, path)
 }
 
 /// How often to look for a new transaction while the commands print nothing.
@@ -226,17 +251,32 @@ impl Executor for RootSystem {
     }
 
     fn remember_restart(&self, expected: &str) -> io::Result<()> {
-        // Whole at any time for who reads it, and only root can write in /run.
-        let new = format!("{EXPECTED_RESTART}.new");
-        fs::write(&new, expected)?;
-        fs::set_permissions(&new, Permissions::from_mode(0o644))?;
-        fs::rename(&new, EXPECTED_RESTART)
+        write_for_everyone(EXPECTED_RESTART, expected)
+    }
+
+    fn remember_update(&self, armed: &str) -> io::Result<()> {
+        if let Some(directory) = Path::new(ARMED_UPDATE).parent() {
+            fs::create_dir_all(directory)?;
+        }
+        write_for_everyone(ARMED_UPDATE, armed)
     }
 
     fn create_log(&self) -> io::Result<Box<dyn Write + Send>> {
         let log = LogFile::create(Path::new(LOGS))?;
         log.remove_older();
         Ok(Box::new(log))
+    }
+
+    fn stop_module_build(&self) {
+        let _ = Command::new("/usr/bin/bash")
+            .args(["-p", "-c", STOP])
+            .env_clear()
+            .env("PATH", "/usr/bin:/usr/sbin")
+            .current_dir("/")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
     }
 
     fn pause(&self, duration: Duration) {

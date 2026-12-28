@@ -8,8 +8,11 @@ use pixodrome_engine::Machine;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
-use crate::transaction::{Change, Record, removes_a_package};
+use crate::transaction::{Change, Record, Removals, removes_a_package};
 use crate::{Commands, Executor, Output, User};
+
+/// For what DNF only has to read.
+pub(crate) const LIMIT: Duration = Duration::from_secs(60);
 
 /// Asks for a removal that is never declared. `--assumeno` answers no in place of
 /// the control if it does not block, so that nothing is ever removed.
@@ -59,7 +62,7 @@ impl<'a> Control<'a> {
         let commands = Commands {
             script: PROOF,
             user: self.user,
-            removes: &[],
+            removes: Removals::Declared(&[]),
             mok_code: None,
         };
         let (mut lines, mut refusals) = (Vec::new(), Vec::new());
@@ -110,7 +113,7 @@ impl<'a> Control<'a> {
     }
 
     /// The last transaction in the history, 0 if there is none yet.
-    fn last_transaction(&self) -> Option<u64> {
+    pub(crate) fn last_transaction(&self) -> Option<u64> {
         let done: Vec<Done> = self.read(HISTORY)?;
         Some(done.iter().map(|done| done.id).max().unwrap_or(0))
     }
@@ -149,7 +152,7 @@ impl<'a> Control<'a> {
     }
 
     fn read<T: DeserializeOwned>(&self, script: &str) -> Option<T> {
-        let output = self.machine.run(script, Duration::from_secs(60)).ok()?;
+        let output = self.machine.run(script, LIMIT).ok()?;
         (output.code == Some(0)).then_some(())?;
         serde_json::from_str(&output.stdout).ok()
     }

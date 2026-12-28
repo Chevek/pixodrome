@@ -13,7 +13,7 @@ state="$root/var/lib/pixodrome/nvidia-signed"
 locks="$root/etc/dnf/versionlock.toml"
 kernel=7.3.10-300.fc45.x86_64
 # Only the fake tools and these few real ones can be found.
-for tool in bash basename cat cp cut dirname grep mkdir mktemp mv python3 rm sed sha256sum sleep sort tar timeout; do
+for tool in bash basename cat cmp cp cut dirname grep install mkdir mktemp mv python3 rm sed sha256sum sleep sort tar timeout; do
     ln -s "/usr/bin/$tool" "$root/bin/$tool"
 done
 # Without rm, it would write through the link to the real tool.
@@ -30,12 +30,13 @@ tar -cf "$root/image/abc" -C "$root/image/layer" rpms kernel-rpms
 rm -r "$root/image/layer"
 echo '{"layers": [{"digest": "sha256:abc"}]}' > "$root/image/manifest.json"
 fake skopeo 'case "$*" in
-    *inspect*) echo sha256:new ;;
+    *inspect*) [[ ! -e "'"$root"'/no-labels" ]] || { printf "sha256:new\n\n\n"; exit; }
+        printf "%s\n" sha256:new "'"$kernel"'" "{\"nvidia_akmod_evr\":\"3:620.85.02-3.fc45\"}" ;;
     *copy*) target="${@: -1}"; cp -r "'"$root"'/image" "${target#dir:}" ;;
 esac'
 # A user runs a program with this name: only that of root counts.
 fake pgrep '[[ $* != "-U 0 -x akmods" ]]'
-fake grubby 'echo "$*" > "'"$root"'/grubby"'
+fake grubby 'case $1 in --default-kernel) cut -d= -f2 "'"$root"'/grubby" ;; *) echo "$*" > "'"$root"'/grubby" ;; esac'
 
 # The installed packages, one by line, and the kernels whose module is signed.
 installed() { printf '%s\n' "$@" > "$root/packages"; }
@@ -43,8 +44,12 @@ fake rpm 'packages="'"$root"'/packages"
 case "$1" in
     -E) echo 45 ;;
     -qp) for file in "${@: 4}"; do file="${file##*/}"; [[ $file != kmod-nvidia-* ]] || file=kmod-nvidia-1-1; echo "${file%-*-*}"; done ;;
-    -q) while read -r p; do for name in "${@:2}"; do [[ ${p%-*-*} != "$name" ]] || echo "$p"; done; done < "$packages" ;;
-    -qa) while read -r p; do for glob in "${@:2}"; do [[ ${p%-*-*} != $glob ]] || { echo "$p"; break; }; done; done < "$packages" ;;
+    -q) [[ ${!#} != nvidia-driver ]] || { sed -n "s/^nvidia-driver-\([0-9][0-9.]*\)-.*/\1/p" "$packages" | grep .; exit; }
+        [[ $2 != --qf ]] || { while read -r p; do [[ $p != kmod-nvidia-[0-9]* ]] || { p="${p#kmod-nvidia-}"; echo "3:${p%.*}"; }; done < "$packages"; exit; }
+        while read -r p; do for name in "${@:2}"; do [[ ${p%-*-*} != "$name" ]] || echo "$p"; done; done < "$packages" | grep . ;;
+    -qa) [[ $3 != "[%{filenames}"* ]] || { printf "%s\n" /usr/lib/systemd/system/nvidia-suspend.service /usr/bin/nvidia; exit; }
+        names=""; [[ $2 != --qf ]] || { names=1; shift 2; }
+        while read -r p; do for glob in "${@:2}"; do [[ ${p%-*-*} != $glob ]] || { [[ -z $names ]] || p="${p%-*-*}"; echo "$p"; break; }; done; done < "$packages" ;;
 esac'
 fake modinfo '[[ " $(cat "'"$root"'/signed") " == *" $2 "* ]] && echo "ublue kernel" || echo fedora_1234'
 # Its transactions fail as many times as asked, and if a lock forbids them. As dnf
@@ -82,6 +87,12 @@ done
 printf "%s\n" "${new[@]}" >> "$packages"
 echo "'"$kernel"'" > "$root/signed"'
 
+# What the packages of a driver do when they come, that those that leave then undo.
+fake nvidia-boot-update 'echo "options $1" >> "'"$root"'/settled"'
+fake systemctl 'echo "$*" >> "'"$root"'/settled"'
+settled() { [[ "$(cat "$root/settled" 2> /dev/null | while read -r line; do printf "%s;" "$line"; done)" == "$1" ]]; }
+again="options post;preset nvidia-suspend.service;"
+
 # The enrolled keys are the files of a directory. --export writes them where it is run.
 mkdir -p "$root/enrolled" "$root/etc/pki/akmods/certs"
 akmods="$root/etc/pki/akmods/certs/public_key.der"
@@ -101,7 +112,7 @@ export PIXODROME_SHARE="$here/system"
 run() {
     local status=0
     echo "$1" > "$root/failures"
-    : > "$root/dnf.log"; : > "$root/signed"; rm -f "$root/grubby"
+    : > "$root/dnf.log"; : > "$root/signed"; rm -f "$root/grubby" "$root/settled"
     [[ -z ${signed:-} ]] || echo "$signed" > "$root/signed"
     PATH="$root/bin" "$here/system/pixodrome-nvidia-signed" "${@:2}" > "$root/output" 2>&1 || status=$?
     [[ $status == "${expected:-0}" ]] || fail "exit code $status"
@@ -127,8 +138,23 @@ expect "the kernel and the packages of the image are locked, and nothing else" '
 expect "at the version of the image" 'grep -qx "kernel-core $kernel" "$locks" && grep -q "^nvidia-driver 620.85.02-" "$locks"'
 expect "the kernel is the default one" 'grep -q "$kernel" "$root/grubby"'
 
+# The startup menu then names the kernels without this driver, as long as it is there.
+hooks="$root/etc/kernel/install.d" actions="$root/etc/dnf/libdnf5-plugins/actions.d/pixodrome-nvidia-titles.actions"
+expect "the titles of the startup menu follow the kernels" \
+    '[[ -x $hooks/96-pixodrome-nvidia-titles.install && -x $hooks/pixodrome-driver-module && -x $hooks/pixodrome-default-kernel ]]'
+expect "and the packages of the module" \
+    '[[ $(grep -c "^post_transaction:kmod-nvidia:\(in\|out\)::/etc/kernel/install.d/96-pixodrome-nvidia-titles.install refresh$" "$actions") == 2 ]]'
+expect "and a new kernel does not become the default one without it" \
+    'grep -qx "post_transaction:kernel\*:in::/etc/kernel/install.d/pixodrome-default-kernel signed add" "$actions"'
+entry="$root/boot/loader/entries/0123-7.3.11-300.fc45.x86_64.conf"
+mkdir -p "${entry%/*}"
+printf 'title Fedora Linux\nversion 7.3.11-300.fc45.x86_64\n' > "$entry"
+printf 'title Fedora Linux\nversion %s\n' "$kernel" > "${entry%/*}/0123-$kernel.conf"
+title() { sed -n 's/^title //p' "$entry"; }
+
 # The kernel has left the repositories of Fedora.
 run 1 install open
+expect "a kernel without the driver says it in its title" '[[ $(title) == "[no NVIDIA driver] Fedora Linux" ]]'
 expect "the kernel of the image comes second" 'transactions | tail -1 | grep "/kernel-rpms/kernel-core-$kernel.rpm "'
 
 terra=(akmod-nvidia-580xx-580.196.11-1.fc45.x86_64 kmod-nvidia-580xx-7.3.9-300.fc45.x86_64-580.196.11-1.fc45.x86_64
@@ -138,6 +164,42 @@ installed "${terra[@]}" "${others[@]}"
 run 0 install lts
 expect "Terra, 580 series: replaced in one transaction" \
     '[[ $(transactions | wc -l) == 1 && $(removed) == "$(sorted "${terra[@]}")" ]]'
+expect "the options and the services that the old packages removed are back" 'settled "$again"'
+
+# What is in the way of the driver of each series: what does not leave by itself, never what
+# is shared, nor what is only named alike.
+in_the_way() {
+    local wanted=""
+    [[ $# -le 2 ]] || wanted="$(sorted "${@:3}")"
+    run 0 in-the-way "$2"
+    expect "in the way of the series $2: $1" '[[ $(cat "$root/output") == "$wanted" ]]'
+}
+current=(akmod-nvidia-620.85.02-1.fc45.x86_64 kmod-nvidia-7.3.9-300.fc45.x86_64-620.85.02-1.fc45.x86_64
+    libnvidia-fbc-620.85.02-1.fc45.i686 nvidia-driver-620.85.02-1.fc45.x86_64 nvidia-driver-common-620.85.02-1.fc45.x86_64
+    nvidia-settings-620.85.02-1.fc45.x86_64 xorg-x11-nvidia-620.85.02-1.fc45.x86_64)
+shared=(kernel-core-7.3.9-300.fc45.x86_64 libnvidia-container1-1.19.1-1.fc45.x86_64 nvidia-container-toolkit-1.20.3-1.fc45.x86_64
+    nvidia-driver-selinux-620.85.02-1.fc45.noarch nvidia-gpu-firmware-20261201-1.fc45.noarch)
+terra+=(xorg-x11-nvidia-580xx-580.196.11-1.fc45.x86_64)
+installed "${current[@]}" "${shared[@]}"
+in_the_way "the same one of Terra" open
+in_the_way "the current one of Terra" lts "${current[@]}"
+installed "${terra[@]}" "${shared[@]}"
+in_the_way "the 580 one of Terra" open "${terra[@]}"
+in_the_way "the same one of Terra" lts
+installed nvidia-{driver,driver-libs,modprobe}-580.196.11-1.fc45.x86_64 "${shared[@]}"
+in_the_way "the signed one of the series 580, that no other package updates" open nvidia-modprobe-580.196.11-1.fc45.x86_64
+installed "${rpmfusion[@]}" "${others[@]}"
+# Its module stays until the new one, which has the same name.
+in_the_way "the current one of RPM Fusion" open "${rpmfusion[@]:2}"
+in_the_way "the current one of RPM Fusion" lts "${rpmfusion[@]}" nvidia-settings-620.85.02-1.fc45.x86_64
+
+# The packages of the image replace those with the same names. The others make way.
+installed "${current[@]}" "${shared[@]}"
+run 0 install lts
+expect "Terra, current series, then the signed one of the series 580: one transaction" '[[ $(transactions | wc -l) == 1 ]]'
+expect "what the image does not have makes way" \
+    '[[ $(removed) == "$(printf "%s\n" "${current[@]}" | grep -v "^nvidia-driver-620" | sort)" ]]'
+expect "the services that nvidia-driver-common removed are back, under the same name of driver" 'settled "$again"'
 
 # The module of Universal Blue does not name its kernel.
 installed kmod-nvidia-620.85.02-3.fc45.x86_64 nvidia-driver-620.85.02-1.fc45.x86_64 "${others[@]}"
@@ -152,26 +214,75 @@ signed=$old expected=1 run 9 update
 expect "update that fails: the locks and the state are as before" 'cmp "$locks" "$root/locks-before" && cmp "$state" "$root/state-before"'
 signed=$old run 0 update
 expect "update: the packages of the same names replace the old ones" '! transactions | grep -e action=remove'
+expect "update: no package has undone anything" 'settled ""'
 expect "update: a single transaction, that no lock forbids" '[[ $(transactions | wc -l) == 1 ]]'
 expect "update: the locks follow, and those of the user stay" '[[ $(locked) == "$(sorted bash nvidia-gpu-firmware "${image[@]}")" ]]'
 expect "update: the kernel is locked at its new version" 'grep -qx "kernel-core $kernel" "$locks"'
+
+# The commands of the modification run again, to ask for its key again for example.
+signed=$kernel run 0 install open
+expect "installing it again: nothing is downloaded nor changed" '[[ ! -s $root/dnf.log ]] && grep -q "up to date" "$root/output"'
+sed -i 's/^digest=.*/digest=sha256:old/' "$state"
+signed=$kernel run 0 install open
+expect "the same versions, built again: neither" '[[ ! -s $root/dnf.log ]]'
+sed -i 's/^kernel=.*/kernel=7.3.11-300.fc45.x86_64/' "$state"
+signed=7.3.11-300.fc45.x86_64 run 0 install open
+expect "an image with an older kernel: neither" '[[ ! -s $root/dnf.log ]]'
+touch "$root/no-labels"
+signed=7.3.11-300.fc45.x86_64 expected=12 run 0 install open
+expect "an image that does not say its versions: neither" '[[ ! -s $root/dnf.log ]]'
+rm "$root/no-labels"
+sed -i "s/^kernel=.*/kernel=$kernel/" "$state"
+signed=$kernel run 0 install open
 
 run 0 packages
 expect "its packages are named, without the kernel nor those of others" \
     '[[ $(cat "$root/output") == "$(sorted kmod-nvidia-620.85.02-3.fc45.x86_64 nvidia-driver{,-libs}-620.85.02-1.fc45.x86_64)" ]]'
 
+# What the first installation would do to the kernel, said before.
+fake uname 'cat "'"$root"'/running"'
+mkdir -p "$root/boot"
+says_older() {
+    local before="$1" status="$2" answer="$3"
+    printf '%s\n' "$4" > "$root/running"
+    rm -f "$root"/boot/vmlinuz-*
+    for file in "${@:5}"; do touch "$root/boot/vmlinuz-$file"; done
+    expected=$status run 0 older-kernel open
+    expect "$before" '[[ $(grep -v "^pixodrome" "$root/output") == "$answer" && ! -s $root/dnf.log ]]'
+}
+newer=7.3.11-300.fc45.x86_64
+says_older "the same kernel" 0 "" "$kernel" "$kernel" 0-rescue-abc
+says_older "an older kernel in use" 0 "" "$old" "$old"
+says_older "a newer kernel in use" 10 "$kernel $newer" "$newer" "$newer" "$kernel"
+says_older "a newer Fedora kernel for the next start" 10 "$kernel $newer" "$old" "$old" "$newer"
+says_older "a newer kernel of CachyOS, not in use" 0 "" "$old" "$old" 7.4.0-3.cachyos1.fc45.x86_64
+says_older "a newer kernel of CachyOS in use" 10 "$kernel 7.4.0-3.cachyos1.fc45.x86_64" 7.4.0-3.cachyos1.fc45.x86_64 "$old"
+touch "$root/no-labels"
+says_older "no label" 12 "" "$kernel" "$kernel"
+rm "$root/no-labels"
+
 # Another driver comes instead: `leave` runs its commands without the locks.
 cp "$locks" "$root/locks-before"; cp "$state" "$root/state-before"
 signed=$kernel expected=1 run 9 leave dnf "do" -y --action=install nvidia-driver-630-1.fc45.x86_64
+expect "leaving fails: the titles stay" '[[ $(title) == "[no NVIDIA driver] Fedora Linux" && -e $actions ]]'
 expect "leaving fails: the locks and the state are as before" 'cmp "$locks" "$root/locks-before" && cmp "$state" "$root/state-before"'
+printf '#!/usr/bin/bash\n[[ -e "%s" ]] || echo "$1" > "%s"\n' "$state" "$root/eac" > "$hooks/97-pixodrome-eac.install"
+chmod +x "$hooks/97-pixodrome-eac.install"
 signed=$kernel run 0 leave dnf "do" -y --action=install nvidia-driver-630-1.fc45.x86_64
+expect "leaving: the entry for Easy Anti-Cheat follows, once the state is gone" '[[ $(cat "$root/eac") == refresh ]]'
+rm "$hooks/97-pixodrome-eac.install"
 expect "leaving: only the locks of the user stay" '[[ $(locked) == "$(sorted bash nvidia-gpu-firmware)" && ! -e $state ]]'
+expect "leaving: the titles are the usual ones, and nothing changes them any more" \
+    '[[ $(title) == "Fedora Linux" && ! -e $actions && ! -e $hooks/96-pixodrome-nvidia-titles.install ]]'
 run 0 packages
 expect "no package is named without the driver" '[[ ! -s $root/output ]]'
 cp "$locks" "$root/locks-before"
 run 0 leave dnf "do" -y --action=install nvidia-driver-640-1.fc45.x86_64
 expect "leaving what is not there: the command runs, the locks stay" \
     'cmp "$locks" "$root/locks-before" && [[ $(cat "$root/dnf.log") == "do -y --action=install nvidia-driver-640-1.fc45.x86_64" ]]'
+installed "${current[@]}"
+run 0 leave dnf "do" -y --action=remove "${current[@]}" --action=install "${terra[@]}"
+expect "another series of Terra: the options and the services are back too" 'settled "$again"'
 expected=7 run 0 leave bash -c "exit 7"
 expect "leaving returns the code of the command" true
 

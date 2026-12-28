@@ -40,6 +40,8 @@ Une seule fenêtre par session (`GtkApplication`, `KDBusService`). Un lancement 
 
 `/run/pixodrome-restart.json` ne suffit pas : tout démarrage le vide, ce qui est voulu. `/var/lib` serait commun à tous les utilisateurs et demanderait root. Le dossier d'état de l'utilisateur sert déjà à la copie du journal.
 
+**Fait le 27/12/2026** : `resume.json` et la ligne de rappel, avec `pixodrome-cli apply --resume` et `--forget`. Le format est dans `docs/evenements-json.md`. Trois différences avec ce qui précède : le fichier garde aussi les identifiants de ce qui restait à faire, pour dire ce qui a changé ; il reste tant que la reprise n'est pas appliquée, puisque rien ne s'ouvre tout seul ; un fichier illisible est ignoré, pas supprimé. L'ouverture automatique attend la TUI.
+
 ## Options comparées
 
 | Option | Avis |
@@ -70,7 +72,7 @@ Une seule fenêtre par session (`GtkApplication`, `KDBusService`). Un lancement 
 - `xdg-terminal-exec` est dans les dépôts de Fedora 44 et 45, mais aucun bureau ne l'exige, et sa [spécification](https://github.com/Vladimir-csp/xdg-terminal-exec) est encore une proposition.
 - `Terminal=true` ouvre Ptyxis sous GNOME grâce à un [correctif de Fedora](https://src.fedoraproject.org/rpms/glib2/blob/f45/f/default-terminal.patch) (essayé, 44 et 45).
 - Le plus sûr est que `pixodrome --resume` choisisse : `xdg-terminal-exec` s'il existe, sinon `ptyxis --standalone -- …` ou `konsole -e …` (ces deux commandes essayées), sinon une notification.
-- En tty ou SSH : un petit fichier `/etc/profile.d/pixodrome.sh` affiche une ligne si `resume.json` existe et que `boot_id` a changé. Seulement dans un shell de connexion interactif : lancer un programme là gênerait `scp`, les scripts et les connexions automatiques.
+- En tty ou SSH : un petit fichier `/etc/profile.d/pixodrome.sh` affiche une ligne si `resume.json` existe et que `boot_id` a changé. Seulement dans un shell de connexion interactif : lancer un programme là gênerait `scp`, les scripts et les connexions automatiques. Sur Fedora, bash et zsh lisent ce dossier aussi dans un shell interactif sans connexion, comme celui d'un onglet de terminal ; fish ne le lit pas. Essayé le 27/12/2026 dans un conteneur Fedora 45 pour zsh et fish, et avec le RPM sur Fedora 44 et 45 pour bash, `ssh` et `scp` (`tests/containers/package.sh`).
 - **Limite existante** : l'assistant root refuse une application sans session GNOME ou KDE ouverte (`unsupported-desktop`). En tty ou SSH seuls, reprendre permettrait de lire le plan, pas de l'appliquer.
 
 ## Scénarios limites
@@ -94,9 +96,15 @@ Une seule fenêtre par session (`GtkApplication`, `KDBusService`). Un lancement 
 
 ## Demander le redémarrage
 
-- Aujourd'hui, `systemctl reboot` : autorisé sans mot de passe dans une session active, sauf si un programme le bloque. Il ne laisse pas le bureau demander d'enregistrer les documents ouverts.
-- GNOME : `org.gnome.SessionManager.Reboot`, avec `SetRebootToFirmwareSetup` avant pour le firmware ([interface](https://gitlab.gnome.org/GNOME/gnome-session/-/blob/51.0/gnome-session/org.gnome.SessionManager.xml)). `Logout` existe aussi. Lu.
-- KDE : `org.kde.Shutdown.logoutAndReboot` et `logout`. Ils vérifient les blocages et ferment les fenêtres, mais ne demandent pas confirmation : Pixodrome doit le faire. Firmware : `SetRebootToFirmwareSetup` de logind d'abord. Lu.
+Fait dans le ticket nº 93 (`crates/application/src/desktop_restart.rs`). Essayé le 27/12/2026 en machine virtuelle : GNOME 50 (Fedora 44), GNOME 51 et Plasma 6.8.4 (Fedora 45). KDE sur Fedora 44 n'a pas été essayé.
+
+- `systemctl reboot` : autorisé sans mot de passe dans une session active, sauf si un programme le bloque. Il ne laisse pas le bureau demander d'enregistrer les documents ouverts. Il ne sert plus que si le bureau ne peut pas recevoir la demande.
+- GNOME : `org.gnome.SessionManager.Reboot` ouvre une fenêtre qui nomme les applications ayant un document non enregistré, et ne répond qu'après elle. Annuler donne l'erreur `org.gtk.GDBus.UnmappedGError.Quark._g_2dio_2derror_2dquark.Code19` (`G_IO_ERROR_CANCELLED`), au message traduit. **Sans réponse, il redémarre après 60 secondes**, document enregistré ou non.
+- Si Logiciels a préparé des mises à jour, cette fenêtre propose de les installer, case cochée au départ : le délai écoulé les installe. Si DNF en a déjà armé, elle devient « Redémarrer et installer les mises à jour », sans case, et l'annuler les laisse armées.
+- KDE : `org.kde.Shutdown.logoutAndReboot` répond aussitôt, puis ferme les fenêtres ; chaque application peut demander d'enregistrer. Le résultat n'est jamais donné : le nom `org.kde.Shutdown` quitte le bus si l'utilisateur annule, et reste jusqu'au redémarrage sinon.
+- KDE, après quelques secondes, montre une notification avec les applications encore ouvertes. **Sans réponse, il redémarre après 2 minutes et perd les documents**, même si l'utilisateur a répondu « Annuler » dans l'application : seule la notification annule.
+- Konsole demande s'il faut fermer la fenêtre où `pixodrome-cli` attend le résultat. C'est le prix pour pouvoir dire qu'un redémarrage a été annulé ; le texte affiché avant prévient l'utilisateur. Ptyxis ne demande rien.
+- Firmware : `SetRebootToFirmwareSetup` de logind d'abord, sans mot de passe dans une session active, puis la demande au bureau. logind garde ce choix : il faut l'effacer après une annulation, sinon un redémarrage ultérieur ouvrirait le firmware. `Ctrl+C` pendant l'attente laissait ce choix, même si le redémarrage était ensuite annulé dans KDE [essai du 28/12/2026, Fedora 44]. Depuis, `Ctrl+C` l'efface, et dit que le bureau peut encore redémarrer [essai du 28/12/2026, Fedora 45, KDE]. La fermeture du terminal ne l'efface pas : KDE ferme Konsole pendant un redémarrage voulu, et le firmware s'ouvre alors [même essai]. Avant tout redémarrage normal, le choix est lu (`RebootToFirmwareSetup`) et effacé, d'où qu'il vienne.
 - Redémarrage hors ligne : `dnf offline reboot`, en root, donc par l'assistant. Il prépare le lien `/system-update`, puis redémarre. Un redémarrage ordinaire ne lance pas cette transaction. PackageKit permet de déclencher sa propre mise à jour sans mot de passe dans une session active (`trigger-offline-update`), mais pas une montée de version.
 - Écrire les fichiers de reprise **avant** de demander le redémarrage, et les garder s'il est refusé.
 
@@ -114,6 +122,6 @@ Une seule fenêtre par session (`GtkApplication`, `KDBusService`). Un lancement 
 - [ ] Mise à jour DNF hors ligne réussie, puis en échec : une seule relance, après le second redémarrage.
 - [ ] Écran MOK accepté puis ignoré, et passage par le Setup Mode.
 - [ ] Redémarrage refusé, puis session fermée et rouverte : rien ne s'ouvre et les fichiers restent.
-- [ ] Boutons de redémarrage de GNOME et KDE avec un document non enregistré, et vers le firmware.
+- [x] Redémarrage demandé à GNOME et KDE avec un document non enregistré, et vers le firmware : essai P de `essai-machine-virtuelle.md`.
 - [ ] Connexion automatique, second utilisateur, changement de bureau, entrée EAC.
 - [ ] TUI : ouverture dans Ptyxis et Konsole, puis ligne affichée en tty et SSH, sans effet sur `scp`.

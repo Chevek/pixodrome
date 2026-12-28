@@ -5,21 +5,33 @@ use std::io::{self, BufRead, Write};
 use std::path::Path;
 
 use pixodrome_application::session::{self, Ending, LogCopy, Restart};
-use pixodrome_application::transaction::{Package, RemovalCause, Transaction, UpdateChange};
-use pixodrome_application::{
-    DriverBuild, Event, FailureReason, InSession, LOGS, MokRequest, MokScreen, NextSteps, Outcome,
-    RefusalReason, Report, Secret, SystemUpdates, system_updates, without_application,
+use pixodrome_application::transaction::{
+    Package, RemovalCause, Removed, Transaction, UpdateChange,
 };
-use pixodrome_engine::{Brand, Desktop, Machine, Objection, Plan, TakesEffect, Warning};
+use pixodrome_application::{
+    Awaited, DriverBuild, Event, FailureReason, InSession, LOGS, MokRequest, MokScreen, NextSteps,
+    Outcome, RefusalReason, Report, Secret, saved_choices, without_application,
+};
+use pixodrome_engine::{Brand, Choices, Desktop, Machine, Objection, Plan, TakesEffect, Warning};
 
+use crate::driver_module::{is_missing, write_nothing_allowed, write_rest};
 use crate::firmware::{write_secure_boot_steps, write_setup_mode_steps};
+use crate::flatpaks::Flatpaks;
+use crate::restart::{self, Notes};
+use crate::resume;
+use crate::scheduled::{is_unchanged, waiting, warn_of_loss};
 use crate::style::{Style, Styles};
 use crate::text::{additions, desktop, detection_names, not_yet, undetermined_reason, warning};
+use crate::update::{Before, come_first};
 use crate::{Exit, Session};
 
 /// What the user is about to apply, and where.
 pub struct Situation<'a> {
     pub plan: &'a Plan<'a>,
+    /// Those that the plan follows.
+    pub choices: &'a Choices,
+    /// Whether they were saved before a restart.
+    pub is_resumed: bool,
     pub desktop: Desktop,
     /// Whose firmware menus this computer has, if they are known.
     pub brand: Option<Brand>,
@@ -29,17 +41,32 @@ pub struct Situation<'a> {
     pub error_styles: Styles,
     /// Whether the plan only prepares the computer for Secure Boot, off for now.
     pub before_secure_boot: bool,
+    /// What only comes with Secure Boot, once this plan is applied. Often empty.
+    pub later: &'a [String],
+}
+
+impl Situation<'_> {
+    /// All that the user expects of Pixodrome: this plan, then what comes later.
+    pub fn ids_to_run(&self) -> Vec<String> {
+        let ids = self.plan.ids_to_run();
+        let ids = ids.iter().map(|id| id.to_string());
+        ids.chain(self.later.iter().cloned()).collect()
+    }
 }
 
 pub fn confirm_and_apply(
     situation: &Situation,
     confirmed: bool,
-    session: Session,
+    mut session: Session,
     output: &mut dyn Write,
     errors: &mut dyn Write,
 ) -> io::Result<Exit> {
     let (plan, styles) = (situation.plan, situation.styles);
     let ids = plan.ids_to_run();
+    if ids.is_empty() && is_missing(plan) {
+        write_nothing_allowed(situation, output)?;
+        return Ok(Exit::NothingApplied);
+    }
     if ids.is_empty() {
         let nothing = styles.paint(Style::Done, "Nothing to apply.");
         writeln!(output, "\n{nothing}")?;
@@ -48,30 +75,54 @@ pub fn confirm_and_apply(
         finish(situation, &report, None, session, output)?;
         return Ok(Exit::Success);
     }
-    write_updates(output, situation)?;
+    // The repair of the NVIDIA driver waits for nothing.
+    let (flatpaks, scheduled) = if is_missing(plan) {
+        let scheduled = waiting(situation.machine);
+        if let Some(waiting) = scheduled
+            && !warn_of_loss(situation, waiting, confirmed, output)?
+        {
+            return Ok(Exit::UpdatesFirst);
+        }
+        (Flatpaks::default(), scheduled)
+    } else {
+        match come_first(situation, confirmed, &mut session, output, errors)? {
+            Before::GoesOn(flatpaks) => (flatpaks, None),
+            Before::Ends(exit) => return Ok(exit),
+        }
+    };
+    let unchanged = flatpaks.nothing_was("changed");
     if !confirmed {
         let count = counted(ids.len());
         let question = format!("Apply {count} to this machine? [y/N]");
         write!(output, "\n{} ", styles.paint(Style::Question, &question))?;
         output.flush()?;
         if !is_yes(&read_answer(session.input)?) {
-            writeln!(output, "\nNothing was changed.")?;
+            writeln!(output, "\n{unchanged}")?;
+            return Ok(Exit::NothingApplied);
+        }
+        if !is_unchanged(situation, scheduled, &unchanged, output)? {
             return Ok(Exit::NothingApplied);
         }
     }
     run_application(
         situation,
+        &unchanged,
         session,
         output,
         errors,
-        |report, code, session, output| finish(situation, report, code, session, output),
+        |report, code, session, output| {
+            write_rest(situation, output)?;
+            finish(situation, report, code, session, output)
+        },
     )
 }
 
 /// Applies the plan, which the user has confirmed, then shows the report and the logs.
-/// `then` comes last, if there is a report: nothing can be read after a restart.
+/// `then` comes last, if there is a report: nothing can be read after a restart. `unchanged`
+/// says what is true if the application does not start.
 pub fn run_application(
     situation: &Situation,
+    unchanged: &str,
     session: Session,
     output: &mut dyn Write,
     errors: &mut dyn Write,
@@ -79,17 +130,8 @@ pub fn run_application(
 ) -> io::Result<Exit> {
     let (plan, styles) = (situation.plan, situation.styles);
     let ids = plan.ids_to_run();
-    // Told before the password, which can still be refused.
-    let copy = LogCopy::create(situation.machine);
-    let copy_path = copy.as_ref().ok().map(|copy| copy.path().to_owned());
-    if let Err(error) = &copy {
-        let warning = format!(
-            "Your copy of the log cannot be written: {error}. Only an administrator will be able \
-             to read the log."
-        );
-        let styles = situation.error_styles;
-        writeln!(errors, "{}", styles.paint_label(Style::Warning, &warning))?;
-    }
+    let copy = create_copy(situation, errors)?;
+    let copy_path = copy.as_ref().map(|copy| copy.path().to_owned());
     writeln!(output)?;
     output.flush()?;
 
@@ -100,7 +142,7 @@ pub fn run_application(
     };
     // Once started, the application goes on even if nobody reads the output.
     let (mut written, mut in_progress, mut mok_code) = (Ok(()), None, None);
-    let ending = session::apply(session.helper, &ids, copy.ok(), &in_session, &mut |event| {
+    let ending = session::apply(session.helper, &ids, copy, &in_session, &mut |event| {
         match event {
             Event::StepStarted { id, .. } => in_progress = Some(id.clone()),
             Event::StepFinished { .. } => in_progress = None,
@@ -127,12 +169,14 @@ pub fn run_application(
                 Ending::Dismissed => Style::Warning,
                 _ => Style::Failed,
             };
-            let why = situation.error_styles.paint_label(style, &no_report(other));
+            let why = situation
+                .error_styles
+                .paint_label(style, &no_report(other, unchanged));
             writeln!(errors, "{why}")
         }
     });
     if matches!(ending, Ending::Finished(_) | Ending::Interrupted) {
-        let told = write_logs(output, copy_path.as_deref());
+        let told = write_logs(output, copy_path.as_deref(), "Log of this application");
         let _ = told.and_then(|()| match (&ending, &mok_code) {
             (Ending::Finished(report), code) => then(report, code.as_ref(), session, output),
             (_, Some(code)) => write_uncertain_code(output, styles, plan, code),
@@ -142,12 +186,27 @@ pub fn run_application(
     Ok(exit)
 }
 
+/// Says if it is impossible: to call before the password, which can still be refused.
+pub fn create_copy(situation: &Situation, errors: &mut dyn Write) -> io::Result<Option<LogCopy>> {
+    let error = match LogCopy::create(situation.machine) {
+        Ok(copy) => return Ok(Some(copy)),
+        Err(error) => error,
+    };
+    let warning = format!(
+        "Your copy of the log cannot be written: {error}. Only an administrator will be able to \
+         read the log."
+    );
+    let styles = situation.error_styles;
+    writeln!(errors, "{}", styles.paint_label(Style::Warning, &warning))?;
+    Ok(None)
+}
+
 /// Where to find what was run. A log says more than the report: it helps to
-/// understand a failure, or to ask for help.
-fn write_logs(output: &mut dyn Write, copy: Option<&Path>) -> io::Result<()> {
+/// understand a failure, or to ask for help. `what` says of what it is.
+pub fn write_logs(output: &mut dyn Write, copy: Option<&Path>, what: &str) -> io::Result<()> {
     writeln!(output)?;
     if let Some(path) = copy {
-        writeln!(output, "Log of this application: {}", path.display())?;
+        writeln!(output, "{what}: {}", path.display())?;
     }
     writeln!(
         output,
@@ -177,7 +236,7 @@ fn title<'a>(plan: &'a Plan, id: &'a str) -> &'a str {
 }
 
 /// `in_progress` is the step whose commands are running.
-fn write_progress(
+pub fn write_progress(
     output: &mut dyn Write,
     styles: Styles,
     plan: &Plan,
@@ -253,19 +312,26 @@ fn write_progress(
         Event::LogIncomplete => writeln!(
             output,
             "   {}: it will be incomplete.",
-            styles.paint(
-                Style::Warning,
-                "A log of this application cannot be written any more"
-            )
+            styles.paint(Style::Warning, "A log cannot be written any more")
         ),
         // The report and the refusal come after, whole.
         Event::Started { .. } | Event::Refused { .. } | Event::Report(_) | Event::Unknown => Ok(()),
+        // Those of the preliminary update alone.
+        Event::UpdateStarted { .. }
+        | Event::UpdatePhase { .. }
+        | Event::FlatpaksNotUpdated { .. }
+        | Event::ModuleBuild { .. }
+        | Event::UpdateReady
+        | Event::UpdateChanged
+        | Event::ModuleNotBuilt { .. }
+        | Event::HeldBack(_)
+        | Event::UpdateReport(_) => Ok(()),
     }
 }
 
 /// What DNF is about to do: the removals, then the installations, then the updates,
 /// each with a word and a symbol.
-fn write_transaction(
+pub fn write_transaction(
     output: &mut dyn Write,
     styles: Styles,
     transaction: &Transaction,
@@ -275,9 +341,44 @@ fn write_transaction(
         installed,
         updated,
         unexpected,
+        // The question that follows shows them.
+        to_confirm: _,
     } = transaction;
-    let name = |package: &Package| format!("{}.{}", package.name, package.arch);
     writeln!(output, "   DNF transaction:")?;
+    write_removed(output, styles, removed, unexpected)?;
+    for package in installed {
+        let line = format!("+ install {} {}", full_name(package), package.version);
+        writeln!(output, "   {}", printable(&line))?;
+    }
+    for updated in updated {
+        let word = match updated.change {
+            UpdateChange::Upgrade => "^ update",
+            UpdateChange::Downgrade => "v downgrade",
+            UpdateChange::Reinstall => "= reinstall",
+        };
+        let package = &updated.package;
+        let from = match &updated.from {
+            Some(from) if *from != package.version => format!("{from} -> "),
+            _ => String::new(),
+        };
+        let line = format!("{word} {} {from}{}", full_name(package), package.version);
+        writeln!(output, "   {}", printable(&line))?;
+    }
+    if !unexpected.is_empty() {
+        let names = printable(&unexpected.join(", "));
+        let blocked = styles.paint(Style::Failed, "! blocked, nothing of it is done");
+        writeln!(output, "   {blocked}: {names}")?;
+    }
+    Ok(())
+}
+
+/// The packages that leave, one per line, with a word and a sign for each.
+pub fn write_removed(
+    output: &mut dyn Write,
+    styles: Styles,
+    removed: &[Removed],
+    unexpected: &[String],
+) -> io::Result<()> {
     for removed in removed {
         let package = &removed.package;
         let blocked = unexpected.contains(&package.name);
@@ -293,38 +394,19 @@ fn write_transaction(
             RemovalCause::OldKernel => " (old kernel)",
         };
         let remove = styles.paint(style, "- remove");
-        let line = printable(&format!("{} {}", name(package), package.version));
+        let line = printable(&format!("{} {}", full_name(package), package.version));
         writeln!(output, "   {remove} {line}{why}")?;
-    }
-    for package in installed {
-        let line = format!("+ install {} {}", name(package), package.version);
-        writeln!(output, "   {}", printable(&line))?;
-    }
-    for updated in updated {
-        let word = match updated.change {
-            UpdateChange::Upgrade => "^ update",
-            UpdateChange::Downgrade => "v downgrade",
-            UpdateChange::Reinstall => "= reinstall",
-        };
-        let package = &updated.package;
-        let from = match &updated.from {
-            Some(from) if *from != package.version => format!("{from} -> "),
-            _ => String::new(),
-        };
-        let line = format!("{word} {} {from}{}", name(package), package.version);
-        writeln!(output, "   {}", printable(&line))?;
-    }
-    if !unexpected.is_empty() {
-        let names = printable(&unexpected.join(", "));
-        let blocked = styles.paint(Style::Failed, "! blocked, nothing of it is done");
-        writeln!(output, "   {blocked}: {names}")?;
     }
     Ok(())
 }
 
+fn full_name(package: &Package) -> String {
+    format!("{}.{}", package.name, package.arch)
+}
+
 /// What the terminal can show of a line that a command wrote for itself: the last
 /// state of a progress bar, without the characters that command the terminal.
-fn printable(line: &str) -> String {
+pub fn printable(line: &str) -> String {
     let last = line.rsplit('\r').next().unwrap_or(line);
     let mut parts = last.split('\x1b');
     let mut text = parts.next().unwrap_or_default().to_owned();
@@ -394,6 +476,10 @@ pub fn finish(
 ) -> io::Result<()> {
     let styles = situation.styles;
     let steps = NextSteps::new(situation.plan, report);
+    let remaining = saved_choices::remaining(&steps, report);
+    if remaining.is_none() {
+        resume::settle(situation, report, output)?;
+    }
     let unfinished = steps.unfinished.join(", ");
     if steps.expected.is_some() {
         let waiting = steps.after_restart.join(", ");
@@ -521,7 +607,14 @@ pub fn finish(
             return Ok(());
         }
     }
-    propose_restart(&steps.restarts, session, output, styles)
+    if let (Some(remaining), false) = (&remaining, steps.restarts.is_empty()) {
+        let awaited = match steps.restarts[..] {
+            [Restart::FirmwareSettings] => Awaited::Firmware,
+            _ => Awaited::Restart,
+        };
+        resume::offer(situation, awaited, remaining, session.input, output)?;
+    }
+    propose_restart(situation, &steps.restarts, session, output)
 }
 
 pub fn write_driver_build(
@@ -729,11 +822,12 @@ pub fn is_yes(answer: &str) -> bool {
 
 /// Asks, even with `--yes`: that only answers the question before the application.
 pub fn propose_restart(
+    situation: &Situation,
     restarts: &[Restart],
     session: Session,
     output: &mut dyn Write,
-    styles: Styles,
 ) -> io::Result<()> {
+    let styles = situation.styles;
     const NORMAL: &str = "restart normally, without opening the firmware settings";
     const FIRMWARE: &str = "restart into the firmware settings, for what is above";
     let (question, choices, answers) = match restarts {
@@ -766,41 +860,13 @@ pub fn propose_restart(
     let Some(restart) = restart else {
         return writeln!(output, "\nNot restarted: do it when you are ready.");
     };
-    writeln!(output, "\nRestarting.")?;
-    output.flush()?;
-    if let Err(error) = session.restarter.restart(*restart) {
-        writeln!(
-            output,
-            "{} ({error}). Close your applications, then restart it \
-             from the menu of your desktop, or with systemctl reboot.",
-            styles.paint(Style::Failed, "The computer did not restart")
-        )?;
-    }
-    Ok(())
-}
-
-/// Warns about the system updates to install first, without preventing anything.
-pub fn write_updates(output: &mut dyn Write, situation: &Situation) -> io::Result<()> {
-    writeln!(output, "\nLooking for system updates...")?;
-    output.flush()?;
-    let tool = match situation.desktop {
-        Desktop::Gnome => "Software",
-        Desktop::Kde => "Discover",
-    };
-    let warning = situation.styles.paint(Style::Warning, "Warning");
-    match system_updates(situation.machine) {
-        SystemUpdates::None => Ok(()),
-        SystemUpdates::Available => writeln!(
-            output,
-            "{warning}: system updates are waiting. It is better to install them first with {tool}, \
-             then to run this command again. Pixodrome does not install them all."
-        ),
-        SystemUpdates::Unknown => writeln!(
-            output,
-            "{warning}: Pixodrome could not find out whether system updates are waiting. If {tool} \
-             shows some, it is better to install them first."
-        ),
-    }
+    restart::restart(
+        situation,
+        session.restarter,
+        *restart,
+        &Notes::default(),
+        output,
+    )
 }
 
 /// Its first words tell the outcome, and the rest explains it.
@@ -877,26 +943,26 @@ fn failure(reason: &FailureReason) -> String {
              \"dnf history info\""
                 .into()
         }
+        FailureReason::NotArmed => "the next restart would not install it".into(),
     }
 }
 
 /// Why there is no report.
-fn no_report(ending: &Ending) -> String {
-    const UNCHANGED: &str = "Nothing was changed.";
+fn no_report(ending: &Ending, unchanged: &str) -> String {
     match ending {
         Ending::Finished(_) => String::new(),
         Ending::Refused(reasons) => {
             let reasons: Vec<_> = reasons.iter().map(refusal).collect();
             format!(
-                "The administrator program refused this list: {}. {UNCHANGED}",
+                "The administrator program refused this list: {}. {unchanged}",
                 reasons.join("; ")
             )
         }
-        Ending::Dismissed => format!("You did not give the password. {UNCHANGED}"),
+        Ending::Dismissed => format!("You did not give the password. {unchanged}"),
         Ending::NotAuthorised => {
-            format!("The administrator program was not authorised or could not start. {UNCHANGED}")
+            format!("The administrator program was not authorised or could not start. {unchanged}")
         }
-        Ending::NotLaunched(error) => format!("Cannot start pkexec: {error}. {UNCHANGED}"),
+        Ending::NotLaunched(error) => format!("Cannot start pkexec: {error}. {unchanged}"),
         Ending::Interrupted => "The administrator program ended without a report: the last \
              modification shown above may be incomplete. Run this command again to see what \
              remains."
@@ -904,7 +970,7 @@ fn no_report(ending: &Ending) -> String {
     }
 }
 
-fn refusal(reason: &RefusalReason) -> String {
+pub fn refusal(reason: &RefusalReason) -> String {
     match reason {
         RefusalReason::NoSessionUser => {
             "it must be started from the session of an ordinary user, not as root".into()
@@ -913,12 +979,17 @@ fn refusal(reason: &RefusalReason) -> String {
             "the installed catalogue cannot be read or is invalid".into()
         }
         RefusalReason::AlreadyRunning => {
-            "Pixodrome is already applying modifications on this machine. Wait for the end of \
-             that application, then run this command again"
+            "Pixodrome is already applying modifications or preparing updates on this machine, \
+             perhaps in another terminal. Wait for its end, then run this command again"
                 .into()
         }
         RefusalReason::LockUnavailable => {
             "it cannot make sure that no other application is in progress".into()
+        }
+        RefusalReason::OtherUpdateScheduled => {
+            "another tool has already scheduled an update for the next restart. Restart this \
+             computer, then run this command again"
+                .into()
         }
         RefusalReason::EmptyList => "it is empty".into(),
         RefusalReason::TransactionsNotControlled => {
@@ -979,6 +1050,11 @@ fn objection(objection: &Objection) -> String {
             format!("{id} must come after {}", after.join(" or "))
         }
         Objection::LeftoverAbsent { id } => format!("{id} is no longer on this machine"),
+        Objection::DriverModuleMissing { ids } => format!(
+            "the Linux kernel in use does not have the module of the NVIDIA driver. Until it \
+             works, only its repair is possible, without {}",
+            ids.join(", ")
+        ),
         Objection::LeftoverUndetermined { id, reason } => {
             let reason = undetermined_reason(reason);
             format!("whether {id} is on this machine is undetermined, {reason}")

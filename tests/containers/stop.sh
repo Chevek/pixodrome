@@ -10,6 +10,8 @@
 # shellcheck disable=SC2016  # expanded in the container
 set -euo pipefail
 here="$(cd "$(dirname "$0")/../.." && pwd)"
+# shellcheck source=tests/containers/common.sh
+. "$here/tests/containers/common.sh"
 versions=("$@")
 [[ $# -gt 0 ]] || versions=(44 45)
 
@@ -24,6 +26,7 @@ trap 'exit 130' INT TERM
 fail() {
     echo "FAIL Fedora $version: $1" >&2
     tail -n 60 "$work/log" >&2
+    explain_inotify >&2
     exit 1
 }
 inside() { podman exec "$container" bash -euo pipefail -c "source /root/lib.sh; $1" >> "$work/log" 2>&1; }
@@ -150,8 +153,9 @@ try_version() {
     podman cp "$rpm" "$container:/root/pixodrome.rpm"
     podman cp "$work/lib.sh" "$container:/root/lib.sh"
     podman cp "$work/terminal.py" "$container:/root/terminal.py"
-    # The unit of polkit has a sandbox that a rootless container cannot set up.
-    inside 'dnf install -y /root/pixodrome.rpm systemd dbus-broker python3 procps-ng util-linux
+    # The unit of polkit has a sandbox that a rootless container cannot set up. Nothing is
+    # applied before the updates of the system.
+    inside 'dnf upgrade -y --refresh; dnf install -y /root/pixodrome.rpm systemd dbus-broker python3 procps-ng util-linux
         useradd -G wheel alice; echo alice:the-password | chpasswd
         cat > /etc/systemd/system/polkit.service <<END
 [Service]
@@ -164,13 +168,15 @@ END
 polkit.addRule(function(action, subject) {
     if (action.id == "io.github.chevek.pixodrome.apply" && subject.user == "alice") return "yes";
 });
-END
-        touch /root/ready' || fail "the container cannot be prepared"
+END' || fail "the container cannot be prepared"
     podman cp "$work/catalogue.toml" "$container:/usr/share/pixodrome/modifications.toml"
-    inside 'for _ in {1..100}; do
+    wait_for_inotify || fail "systemd cannot start"
+    inside 'touch /root/ready
+        for _ in {1..100}; do
             ! systemctl is-active systemd-logind || break; sleep 0.2
         done
         systemctl start polkit; log_into_gnome; systemctl start user@1000' || fail "logind and polkit do not start"
+    inotify_is_taken
 
     expect "Ctrl+C lets the step end, says so, and starts nothing else" '
         again; in_terminal ctrl-c "${apply[@]}"; finished_alone
@@ -205,7 +211,7 @@ END
         "${apply[@]}" > /root/first 2>&1 & begun
         code=0; "${apply[@]}" > /root/output 2>&1 || code=$?
         tail -n 2 /root/output; [[ $code == 7 ]]
-        grep -F "Pixodrome is already applying modifications on this machine." /root/output
+        grep -F "Pixodrome is already applying modifications or preparing updates on this machine," /root/output
         refute "${as_alice[@]}" flock --nonblock /run/pixodrome.lock true
         refute systemctl poweroff --check-inhibitors=yes
         manager="org.freedesktop.login1 /org/freedesktop/login1 org.freedesktop.login1.Manager"

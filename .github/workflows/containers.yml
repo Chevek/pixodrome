@@ -16,14 +16,37 @@ concurrency:
 
 jobs:
   containers:
-    name: ${{ matrix.trial }} ${{ matrix.fedora }}
+    name: ${{ matrix.trial }} ${{ matrix.fedora }} ${{ matrix.case }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
-        trial: [apply, dnf-actions, gnome-extensions, leftovers, package, stop]
+        trial: [apply, dnf-actions, gnome-extensions, package, stop, update]
         fedora: [44, 45]
+        case: [""]
+        include:
+          # The script shares the cases out, so that a new one cannot be forgotten.
+          # tests/containers-common.sh checks that all the parts are here.
+          - { trial: leftovers, fedora: 44, case: --part 1/4 }
+          - { trial: leftovers, fedora: 44, case: --part 2/4 }
+          - { trial: leftovers, fedora: 44, case: --part 3/4 }
+          - { trial: leftovers, fedora: 44, case: --part 4/4 }
+          - { trial: leftovers, fedora: 45, case: --part 1/4 }
+          - { trial: leftovers, fedora: 45, case: --part 2/4 }
+          - { trial: leftovers, fedora: 45, case: --part 3/4 }
+          - { trial: leftovers, fedora: 45, case: --part 4/4 }
+          # Each case builds many modules.
+          - { trial: nvidia-update, fedora: 44, case: current-fedora }
+          - { trial: nvidia-update, fedora: 44, case: 580xx-fedora }
+          - { trial: nvidia-update, fedora: 44, case: current-cachyos }
+          - { trial: nvidia-update, fedora: 44, case: 580xx-cachyos-lts }
+          - { trial: nvidia-update, fedora: 44, case: current-held }
+          - { trial: nvidia-update, fedora: 45, case: current-fedora }
+          - { trial: nvidia-update, fedora: 45, case: 580xx-fedora }
+          - { trial: nvidia-update, fedora: 45, case: current-cachyos }
+          - { trial: nvidia-update, fedora: 45, case: 580xx-cachyos-lts }
+          - { trial: nvidia-update, fedora: 45, case: current-held }
     steps:
       - uses: actions/checkout@v7
-      - run: tests/containers/${{ matrix.trial }}.sh ${{ matrix.fedora }}
+      - run: tests/containers/${{ matrix.trial }}.sh ${{ matrix.fedora }} ${{ matrix.case }}

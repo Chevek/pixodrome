@@ -8,8 +8,9 @@ use std::io::ErrorKind;
 
 use fake_machine::{EAC_ENTRY_BLOCKED, FakeMachine, unknown_mok};
 use pixodrome_application::SessionExecutor;
-use pixodrome_application::session::{Helper, Restart, Restarter};
+use pixodrome_application::session::{Helper, Restarter};
 use pixodrome_cli::{Exit, Session, Terminal, run};
+use pixodrome_engine::CommandOutput;
 use serde_json::{Value, json};
 
 /// `plan` and `script` never start the root helper, and never restart.
@@ -28,7 +29,9 @@ impl SessionExecutor for NoHelper {
 }
 
 impl Restarter for NoHelper {
-    fn restart(&self, _: Restart) -> std::io::Result<()> {
+    fn opens_firmware(&self, _: bool) {}
+
+    fn run(&self, _: &[&str]) -> std::io::Result<CommandOutput> {
         panic!("the computer must not restart");
     }
 }
@@ -136,6 +139,7 @@ fn gives_the_whole_plan() {
                 "gpu-nvidia-580xx": "undetermined",
                 "gpu-nvidia-too-old": "undetermined",
                 "cpu-x86-64-v3": "undetermined",
+                "cpu-x86-64-v2": "undetermined",
                 "cpu-x86-64-v2-only": "undetermined",
                 "uefi": "yes",
                 "secure-boot": "undetermined",
@@ -1478,8 +1482,11 @@ fn an_expected_restart_is_a_warning_with_its_details() {
 
 #[test]
 fn names_what_a_modification_would_undo_before_the_restart() {
-    let default = "test -x /etc/kernel/install.d/98-pixodrome-fedora-default.install && ! test -e \
-                   /etc/dnf/libdnf5-plugins/actions.d/cachy-default.actions";
+    let catalogue = include_str!("../../../modifications.toml");
+    let catalogue = pixodrome_engine::load_catalogue(catalogue).unwrap();
+    let mut modifications = catalogue.modifications.iter();
+    let default = modifications.find(|m| m.id == "kernel-fedora-default");
+    let default = default.unwrap().check.as_deref().unwrap().trim();
     let machine = machine_for_the_cachyos_kernel()
         .secure_boot(false, None)
         .command(default, 0, "")
@@ -1607,6 +1614,23 @@ fn gives_the_kernels_that_nothing_signs() {
 }
 
 #[test]
+fn gives_the_kernel_that_the_lts_one_supersedes() {
+    let machine = machine_for_the_cachyos_kernel()
+        .secure_boot(false, None)
+        .pci(&[("0x10de", "0x1b81", "0x030000")])
+        .command("rpm -q kernel-cachyos", 0, "");
+    let plan = plan_json(&[], &machine).1;
+    let warning = json!({
+        "code": "superseded-kernel",
+        "installed": "kernel-cachyos-gcc",
+        "by": "kernel-cachyos-lts",
+        "remove_command": "sudo dnf remove kernel-cachyos-core kernel-cachyos-devel",
+    });
+    let warnings = plan["warnings"].as_array().unwrap();
+    assert!(warnings.contains(&warning), "{warnings:?}");
+}
+
+#[test]
 fn gives_the_ways_out_of_a_refused_kernel_as_codes() {
     let amd = machine_for_the_cachyos_kernel()
         .secure_boot(true, None)
@@ -1640,7 +1664,7 @@ fn gives_the_ways_out_of_a_refused_kernel_as_codes() {
         .secure_boot(true, None)
         .pci(&[("0x10de", "0x2b85", "0x030000")])
         .command("rpm -q kernel-cachyos", 0, "")
-        .command("rpm -q akmod-nvidia nvidia-driver", 0, "");
+        .command("rpm -q akmod-nvidia nvidia-driver && /usr/libexec/pixodrome/pixodrome-driver-kernel check && /usr/libexec/pixodrome/pixodrome-nouveau check", 0, "");
     let plan = plan_json(&[], &nvidia).1;
     let ways = json!([
         { "code": "protected-games", "add": ["nvidia-signed"] },

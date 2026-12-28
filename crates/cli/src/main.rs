@@ -4,9 +4,9 @@ use std::process::ExitCode;
 use std::thread;
 use std::time::Duration;
 
-use pixodrome_application::session::{Pkexec, Systemd};
+use pixodrome_application::session::{Pkexec, SessionRestarter};
 use pixodrome_application::{Stop, UserSession};
-use pixodrome_cli::{Exit, Session, Terminal, run};
+use pixodrome_cli::{Exit, Session, Terminal, interrupted_restart, run};
 use pixodrome_engine::System;
 use rustix::event::{PollFd, PollFlags, poll};
 use rustix::io::Errno;
@@ -22,7 +22,8 @@ fn main() -> ExitCode {
         .collect();
     let stop = Stop::default();
     let applies = arguments.first().is_some_and(|command| command == "apply");
-    if applies && let Err(error) = stop_on_interrupt(stop.clone()) {
+    let restarter = SessionRestarter::default();
+    if applies && let Err(error) = stop_on_interrupt(stop.clone(), restarter.clone()) {
         eprintln!("pixodrome-cli: cannot listen to Ctrl+C: {error}");
         return ExitCode::FAILURE;
     }
@@ -37,7 +38,7 @@ fn main() -> ExitCode {
         input: &mut io::stdin().lock(),
         helper: &Pkexec { stop },
         executor: &UserSession,
-        restarter: &Systemd,
+        restarter: &restarter,
     };
     let result = run(&arguments, &System, session, &mut output, &mut io::stderr());
     if let Some(echo) = echo {
@@ -63,11 +64,15 @@ fn main() -> ExitCode {
 /// Ctrl+C asks the application in progress to stop, and this command goes on to its
 /// report. Without one, it ends the command as usual. The other signals always end
 /// it, which also asks for the stop.
-fn stop_on_interrupt(stop: Stop) -> io::Result<()> {
+fn stop_on_interrupt(stop: Stop, restarter: SessionRestarter) -> io::Result<()> {
     let mut signals = Signals::new([SIGINT])?;
     thread::spawn(move || {
         for signal in signals.forever() {
-            if !stop.request() {
+            if let Some(is_undone) = restarter.give_up() {
+                let _ = interrupted_restart(&mut io::stderr(), terminal(), is_undone);
+            }
+            // Nothing runs while the user is asked: the end of this command says no.
+            if stop.is_asking() || !stop.request() {
                 let _ = emulate_default_handler(signal);
             }
         }

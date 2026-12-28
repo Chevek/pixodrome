@@ -199,6 +199,13 @@ pub struct Modification {
     /// Fails if it is applied, but signed by a key that the firmware does not trust:
     /// Secure Boot would refuse it. Same rights as `check`.
     pub check_signer: Option<String>,
+    /// Succeeds if it is to do, but on the machine all the same: incomplete, such as a
+    /// driver without its module. Same rights as `check`.
+    pub check_in_place: Option<String>,
+    /// Run if the machine does not have it: whether it brings a kernel older than those of
+    /// the machine. 0: no, 10: yes, and it prints both versions, 11 or 12: unknown. Same
+    /// rights as `check`.
+    pub check_older_kernel: Option<String>,
     /// Succeeds, as root and just before the commands, if they will ask the MOK
     /// screen for something. They then read on their input the code to type there.
     pub mok_request: Option<String>,
@@ -631,6 +638,8 @@ fn read_modification(index: usize, table: Table, violations: &mut Vec<Violation>
         needed_to_start: fields.optional("needed_to_start").unwrap_or_default(),
         check_pending: fields.optional("check_pending"),
         check_signer: fields.optional("check_signer"),
+        check_in_place: fields.optional("check_in_place"),
+        check_older_kernel: fields.optional("check_older_kernel"),
         mok_request: fields.optional("mok_request"),
         check_extensions_off: fields.optional("check_extensions_off"),
     };

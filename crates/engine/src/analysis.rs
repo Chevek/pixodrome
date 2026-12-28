@@ -6,8 +6,9 @@ use crate::detections::{
     Detections, deduce_nvidia_with_secure_boot, detect, detect_brand, is_made_by_dell,
     lacks_secure_boot,
 };
+use crate::driver_module::MissingModule;
 use crate::eac::blocking_options;
-use crate::states::{Presence, Signer, States, check_states};
+use crate::states::{OlderKernel, Presence, Signer, States, check_states};
 use crate::{
     Answer, Brand, Catalogue, ContraryOption, Detection, ExpectedRestart, Leftover, Machine,
     Modification, State,
@@ -36,6 +37,8 @@ pub struct Analysis {
     /// The startup options that prevented the EAC entry. They may have changed since.
     pub(crate) eac_entry_blocked_by: Vec<ContraryOption>,
     states: States,
+    /// Without it, the driver of the NVIDIA card does nothing.
+    pub(crate) missing_module: Option<MissingModule>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
@@ -103,10 +106,30 @@ impl Analysis {
     /// machine is refused before the catalogue is read.
     pub fn check_states(&mut self, machine: &dyn Machine, catalogue: &Catalogue) {
         self.states = check_states(machine, catalogue, self);
+        let run = |script: &str, limit| machine.run(script, limit);
+        self.missing_module = MissingModule::find(catalogue, self, &run);
+    }
+
+    /// The same machine, once its NVIDIA driver works.
+    pub(crate) fn with_its_driver(&self) -> Self {
+        let mut other = self.clone();
+        other.missing_module = None;
+        other
     }
 
     pub(crate) fn state(&self, modification: &Modification) -> State {
         self.states.get(&modification.id)
+    }
+
+    /// Whether the machine has it. Incomplete, it is still to do, but nothing takes its
+    /// place without being asked.
+    pub(crate) fn is_applied(&self, modification: &Modification) -> bool {
+        self.states.is_applied(&modification.id)
+    }
+
+    /// What the kernel that it would bring is, if it is not at least as new as the others.
+    pub(crate) fn older_kernel(&self, modification: &Modification) -> Option<&OlderKernel> {
+        self.states.older_kernel(&modification.id)
     }
 
     pub(crate) fn presence(&self, leftover: &Leftover) -> Presence {
@@ -182,6 +205,7 @@ pub fn analyse_for(
         expected_restart: ExpectedRestart::read(machine),
         eac_entry_blocked_by: blocking_options(machine),
         states: States::default(),
+        missing_module: None,
     })
 }
 

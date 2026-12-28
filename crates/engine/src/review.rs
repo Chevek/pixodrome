@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use crate::driver_module::{MissingModule, repair};
 use crate::resolution::alternatives;
 use crate::states::Presence;
 use crate::suitability::{exclude_each_other, lift_of, unsuited_reasons};
@@ -78,6 +79,11 @@ pub enum Objection {
         id: String,
         reason: UndeterminedReason,
     },
+    /// The kernel in use does not have the module of the installed NVIDIA driver: these are
+    /// not for its repair, the only thing to apply until it works.
+    DriverModuleMissing {
+        ids: Vec<String>,
+    },
 }
 
 /// All that is wrong with this list on this machine: empty for every
@@ -134,6 +140,12 @@ pub fn objections(
                 }));
             }
         }
+    }
+    let repair = repair(catalogue, analysis, |m| ids.contains(&m.id.as_str()));
+    let others = ids.iter().filter(|id| !repair.contains(*id));
+    let ids: Vec<_> = others.map(|id| id.to_string()).collect();
+    if !ids.is_empty() && MissingModule::find(catalogue, analysis, run).is_some() {
+        objections.push(Objection::DriverModuleMissing { ids });
     }
     objections
 }

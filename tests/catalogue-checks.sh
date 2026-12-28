@@ -299,28 +299,66 @@ echo personal > "$certificate"
 rm "$lto"
 expect "no CachyOS kernel" $signing no
 
-# Two choices for the default kernel: each ends the other.
+# Two choices for the default kernel: each ends the other. A machine that an older Pixodrome
+# prepared has other files, or lacks some: its choice is to do again.
 actions="$root/etc/dnf/libdnf5-plugins/actions.d" keeper="$hooks/98-pixodrome-fedora-default.install"
-mkdir -p "$actions"
+shipped="$root/usr/libexec/pixodrome"
+mkdir -p "$actions" "$shipped"
+for script in 98-pixodrome-fedora-default.install pixodrome-default-kernel pixodrome-driver-module; do
+    echo "new $script" > "$shipped/$script"
+done
 expect "nothing keeps the CachyOS kernel as default" kernel-cachyos-default no
 expect "nothing keeps the Fedora kernel as default" kernel-fedora-default no
-touch "$actions/cachy-default.actions"
+# shellcheck disable=SC2016
+echo 'post_transaction:kernel*:in::/usr/bin/sh -c /usr/bin/grubby\ --set-default=/boot/$(ls\ /boot)' > "$actions/cachy-default.actions"
+expect "the CachyOS kernel is kept as default by an older Pixodrome" kernel-cachyos-default no
+echo 'post_transaction:kernel*:in::/etc/kernel/install.d/pixodrome-default-kernel cachyos add' > "$actions/cachy-default.actions"
+expect "its scripts are missing" kernel-cachyos-default no
+install -m 755 "$shipped"/pixodrome-* "$hooks/"
 expect "the CachyOS kernel is kept as default" kernel-cachyos-default yes
-install -m 755 /dev/null "$keeper"
+echo old > "$hooks/pixodrome-driver-module"
+expect "the CachyOS kernel is kept with an older script" kernel-cachyos-default no
+echo old > "$keeper"
+rm "$actions/cachy-default.actions"
+expect "the Fedora kernel is kept as default by an older Pixodrome" kernel-fedora-default no
+touch "$actions/pixodrome-fedora-default.actions"
+expect "the Fedora kernel is kept with older scripts" kernel-fedora-default no
+install -m 755 "$shipped"/{98-,}pixodrome-* "$hooks/"
+expect "the Fedora kernel is kept as default" kernel-fedora-default yes
+echo 'post_transaction:kernel*:in::/etc/kernel/install.d/pixodrome-default-kernel cachyos add' > "$actions/cachy-default.actions"
 expect "both are there: not the CachyOS one" kernel-cachyos-default no
 expect "both are there: not the Fedora one" kernel-fedora-default no
-rm "$actions/cachy-default.actions"
-expect "the Fedora kernel is kept as default" kernel-fedora-default yes
-rm "$keeper"
+rm "$actions"/*.actions "$hooks"/{98-,}pixodrome-* "$shipped"/{98-,}pixodrome-*
+
+# The packages of the driver do not say that its module could be built.
+# shellcheck disable=SC2016
+for series in "" -580xx; do
+    driver="nvidia-driver$series"
+    packages "akmod-nvidia$series $driver"
+    printf '#!/usr/bin/bash\n[[ $1 == check ]]\n' > "$shipped/pixodrome-nouveau"
+    chmod +x "$shipped/pixodrome-nouveau"
+    printf '#!/usr/bin/bash\n[[ $1 == check ]]\n' > "$shipped/pixodrome-driver-kernel"
+    chmod +x "$shipped/pixodrome-driver-kernel"
+    expect "$driver with its module" "$driver" yes
+    printf '#!/usr/bin/bash\nexit 1\n' > "$shipped/pixodrome-nouveau"
+    expect "$driver from before the service of nouveau" "$driver" no
+    printf '#!/usr/bin/bash\nexit 1\n' > "$shipped/pixodrome-driver-kernel"
+    expect "$driver without its module" "$driver" no
+    packages "$driver"
+    expect "$driver without what builds its module" "$driver" no
+done
+rm "$shipped"/pixodrome-{driver-kernel,nouveau}
 
 entry=eac-boot-entry shipped="$root/usr/libexec/pixodrome/97-pixodrome-eac.install"
 mkdir -p "${shipped%/*}"
-echo new > "$shipped"
+echo new > "$shipped"; echo new > "${shipped%/*}/pixodrome-driver-module"
 expect "no boot entry for Easy Anti-Cheat" $entry no
-install -m 755 "$shipped" "$hooks/97-pixodrome-eac.install"
+install -m 755 "$shipped" "${shipped%/*}/pixodrome-driver-module" "$hooks/"
 expect "its entry was removed, or never had a public witness" $entry no
 touch "$public/eac-boot-entry"
 expect "the boot entry for Easy Anti-Cheat" $entry yes
+rm "$hooks/pixodrome-driver-module"
+expect "without what tells the NVIDIA driver" $entry no
 echo old > "$hooks/97-pixodrome-eac.install"
 expect "its entry comes from an older Pixodrome" $entry no
 rm "$hooks/97-pixodrome-eac.install"
@@ -471,6 +509,7 @@ fi
 # always once the signed one is. An interruption during the download leaves it so.
 # shellcheck disable=SC2016
 fake dnf '[[ $1 != config-manager ]] || echo "$3" >> "'"$root"'/repository"'
+fake pixodrome-nouveau 'exit 0'
 for id in nvidia-signed nvidia-signed-580xx; do
     script="$(field $id commands | sed 's|/usr/libexec/pixodrome/||; /pixodrome-mok/d')"
     for driver in "" -580xx none; do

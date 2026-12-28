@@ -77,7 +77,7 @@ Noyau installé que Secure Boot, s'il est actif, ne laisse pas démarrer, parce 
 _Avoid_: noyau bloqué, noyau non signé, noyau incompatible
 
 **Noyau de secours**:
-Noyau Fedora gardé pour démarrer si le noyau habituel ne convient plus. Avec une carte NVIDIA, il n'a pas toujours le module du pilote : l'affichage passe alors par nouveau.
+Noyau Fedora gardé pour démarrer si le noyau habituel ne convient plus. Avec une carte NVIDIA, il n'a pas toujours le module du pilote : l'affichage passe alors par nouveau, et Pixodrome n'applique que la réparation du pilote.
 _Avoid_: noyau de récupération, entrée « rescue »
 
 **Entrée EAC**:
@@ -97,7 +97,7 @@ Situation d'une modification sur la machine : à faire, déjà faite, mise à jo
 _Avoid_: statut, résultat
 
 **À faire**:
-État d'une modification dont la vérification a répondu non, ou qui n'en a pas.
+État d'une modification dont la vérification a répondu non, ou qui n'en a pas. Elle peut être là, mais incomplète, comme un pilote sans son module : ses commandes la réparent, et rien ne la remplace sans demande.
 _Avoid_: absente, manquante
 
 **Déjà faite**:
@@ -128,6 +128,10 @@ _Avoid_: résidu, vestige, paquet obsolète
 Mise à jour des paquets du système et des Flatpak, exigée avant l'application. Elle ne comprend ni les firmwares ni le passage à une nouvelle version de Fedora.
 _Avoid_: mise à niveau, mise à jour disponible
 
+**Paquet en attente**:
+Paquet que la mise à jour préalable laisse de côté, parce que le pilote NVIDIA de Terra ne se compile pas : un nouveau noyau, ou le nouveau pilote. Il n'est pas verrouillé : la mise à jour préalable suivante réessaie. Il n'empêche pas l'application.
+_Avoid_: paquet retenu, bloqué, verrouillé
+
 **Application**:
 Exécution, en une fois, des modifications retenues qui sont à faire. Le programme, lui, s'appelle Pixodrome.
 _Avoid_: installation, exécution du script
@@ -147,6 +151,14 @@ _Avoid_: redémarrage en attente, redémarrage nécessaire
 **Relance**:
 Ouverture de Pixodrome, une seule fois et sans action de l'utilisateur, après un redémarrage ou une fermeture de session qu'il a demandés. Elle montre où l'on en est ; elle n'applique rien d'elle-même.
 _Avoid_: reprise automatique, démarrage automatique
+
+**Choix retenus**:
+Modifications ajoutées et refusées que Pixodrome garde avant un redémarrage, avec l'accord de l'utilisateur et pour 30 jours, s'il reste quelque chose à faire ou à confirmer.
+_Avoid_: session, sauvegarde, plan enregistré
+
+**Reprise**:
+Application que l'utilisateur lance lui-même après un redémarrage, avec ses choix retenus. Elle refait l'analyse, dit ce qui a changé, puis pose la question habituelle. La relance, elle, ne fait qu'ouvrir Pixodrome.
+_Avoid_: relance, continuation
 
 **TUI**:
 Interface de Pixodrome en plein écran dans un terminal, avec les mêmes possibilités que celles de GNOME et de KDE. La commande `pixodrome-cli`, qui répond sans écran interactif, n'en est pas une.

@@ -7,8 +7,9 @@ use std::io::ErrorKind;
 
 use fake_machine::{EAC_ENTRY_BLOCKED, FakeMachine, unknown_mok};
 use pixodrome_application::SessionExecutor;
-use pixodrome_application::session::{Helper, Restart, Restarter};
+use pixodrome_application::session::{Helper, Restarter};
 use pixodrome_cli::{Exit, Session, Terminal, run};
+use pixodrome_engine::CommandOutput;
 
 /// `plan` and `script` never start the root helper, and never restart.
 struct NoHelper;
@@ -26,7 +27,9 @@ impl SessionExecutor for NoHelper {
 }
 
 impl Restarter for NoHelper {
-    fn restart(&self, _: Restart) -> std::io::Result<()> {
+    fn opens_firmware(&self, _: bool) {}
+
+    fn run(&self, _: &[&str]) -> std::io::Result<CommandOutput> {
         panic!("the computer must not restart");
     }
 }
@@ -154,6 +157,7 @@ Detected on this machine:
    NVIDIA graphics card of the 580 driver series: undetermined
    NVIDIA graphics card too old for the drivers: undetermined
    x86-64-v3 processor: yes
+   x86-64-v2 processor or newer: yes
    x86-64-v2 processor without v3: no
    UEFI firmware: yes
    Secure Boot: undetermined

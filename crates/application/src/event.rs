@@ -3,7 +3,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::transaction::Transaction;
-use crate::{DriverBuild, MokScreen, Secret};
+use crate::update::flatpaks::Installation;
+use crate::update::held::HeldBack;
+use crate::{DriverBuild, MokScreen, Secret, UpdatePhase, UpdateReport};
 
 /// To increase when an interface that reads the events would no longer
 /// understand them. A new event, code or field does not increase it.
@@ -81,8 +83,51 @@ pub enum Event {
     /// A log cannot be written any more, and lacks what follows. The application
     /// goes on.
     LogIncomplete,
-    /// Always the last one.
+    /// The last one of an application.
     Report(Report),
+    /// The first one of the preliminary update, which is accepted: see
+    /// [`crate::update`].
+    UpdateStarted {
+        format: u32,
+    },
+    UpdatePhase {
+        phase: UpdatePhase,
+    },
+    /// Those Flatpaks could not be updated, or their repository did not answer. The update
+    /// goes on.
+    FlatpaksNotUpdated {
+        installation: Installation,
+        /// Without the branch, sorted. Empty if Flatpak did not say which ones.
+        names: Vec<String>,
+    },
+    /// During [`UpdatePhase::BuildingModule`], before each build: the module of the NVIDIA
+    /// driver for this kernel. The computer must not be turned off.
+    ModuleBuild {
+        /// As `uname -r` gives it.
+        kernel: String,
+        /// Counted from 1.
+        position: usize,
+        total: usize,
+    },
+    /// The build in progress failed. The update goes on: everything is looked for again,
+    /// without what this holds back.
+    ModuleNotBuilt {
+        kernel: String,
+        /// As in [`Outcome::Failed`], with the path of the whole log.
+        messages: Vec<String>,
+    },
+    /// What this update leaves out because the NVIDIA driver does not build, before it is
+    /// prepared. Never empty.
+    HeldBack(HeldBack),
+    /// The updates are prepared, and nothing is armed. The helper waits for the
+    /// agreement of the user on its input.
+    UpdateReady,
+    /// The user agreed, but what was prepared is no longer what was shown. It is removed,
+    /// everything is prepared again, and another [`Event::UpdateReady`] follows if all
+    /// goes well.
+    UpdateChanged,
+    /// The last one of the preliminary update.
+    UpdateReport(UpdateReport),
     /// An event of a newer helper: to ignore.
     #[serde(other)]
     Unknown,
@@ -120,6 +165,9 @@ pub enum RefusalReason {
     /// The control of the DNF transactions does not block an unexpected removal:
     /// its plugin is absent or disabled, or does not answer.
     TransactionsNotControlled,
+    /// Another tool has its own update for the next start: see [`crate::update::scheduled`].
+    /// Only for the preliminary update.
+    OtherUpdateScheduled,
     /// The log of this application cannot be created.
     LogNotWritable,
     /// With its own code, beside those above.
@@ -218,4 +266,7 @@ pub enum FailureReason {
     TransactionsNotControlled,
     /// DNF changed packages during the commands, without any record of the control.
     UncontrolledTransaction,
+    /// Only for the preliminary update: DNF succeeded, but the next start will not
+    /// install it. Another tool may have its own update for that start.
+    NotArmed,
 }

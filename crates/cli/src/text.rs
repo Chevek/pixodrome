@@ -4,6 +4,7 @@ use std::io::{self, Write};
 
 use crate::Failure;
 use crate::commands::{Display, Steps};
+use crate::driver_module;
 use crate::eac::blocking_option;
 use crate::secure_boot::write_secure_boot;
 use crate::style::{Style, Styles};
@@ -11,8 +12,9 @@ use crate::style::{Style, Styles};
 use pixodrome_engine::{
     ActionKind, Analysis, Answer, ChoiceError, Desktop, Detection, Excluded, ExcludedReason,
     FedoraDefault, LeftInPlaceReason, LeftoverOutcome, Mode, Modification, NotReady,
-    NotReadyReason, Plan, PlannedLeftover, REMOVE_REFUSED_KERNELS, Refusal, Retained,
-    RetainedReason, SUPPORTED_FEDORA, State, UndeterminedReason, Usage, Warning, WayOut,
+    NotReadyReason, Plan, PlannedLeftover, REMOVE_REFUSED_KERNELS, REMOVE_SUPERSEDED_KERNEL,
+    Refusal, Retained, RetainedReason, SUPPORTED_FEDORA, State, UndeterminedReason, Usage, Warning,
+    WayOut,
 };
 
 /// What the user reads the plan for.
@@ -66,6 +68,7 @@ pub fn write_plan(
             Warning::UsageToChoose { .. }
             | Warning::EacEntryLater { .. }
             | Warning::AppliedReplaced { .. }
+            | Warning::SupersededKernel { .. }
             | Warning::CheckSecureBootAfterRestart { .. }
             | Warning::SecureBootStillOff { .. } => "Information",
             _ => "Warning",
@@ -349,7 +352,7 @@ pub fn refusal(refusal: &Refusal) -> String {
     }
 }
 
-fn choice_error(error: &ChoiceError) -> String {
+pub fn choice_error(error: &ChoiceError) -> String {
     match error {
         ChoiceError::Unknown { id } => format!("the catalogue has no modification {id:?}"),
         ChoiceError::EssentialRefused { id } => {
@@ -601,6 +604,11 @@ pub const SETUP_MODE_RISK: &str = "this computer is made by Dell, whose brands i
 pub fn warning(warning: &Warning) -> String {
     const NO_UNDO: &str = "Pixodrome cannot undo a modification yet: it stays on the system";
     match warning {
+        Warning::DriverModuleMissing {
+            kernels,
+            repair,
+            drivers,
+        } => driver_module::explanation(kernels.as_deref(), repair.as_deref(), drivers),
         Warning::RestartExpected(expected) => {
             let mut text = format!(
                 "a restart is still expected, for: {}",
@@ -697,6 +705,13 @@ pub fn warning(warning: &Warning) -> String {
              Secure Boot off again in the firmware settings",
             kernels.join(", ")
         ),
+        Warning::SupersededKernel { installed, by } => format!(
+            "{installed} is installed, but the NVIDIA driver of the 580 series, made for a \
+             card of this computer, cannot be built for its recent versions. This plan has {by} instead: with \
+             kernel-cachyos-default, the computer starts on it by default, once the driver is \
+             built for it. {installed} stays installed, and in the startup menu. To remove it \
+             yourself, once the computer has started on {by}: {REMOVE_SUPERSEDED_KERNEL}"
+        ),
         Warning::RefusedKernels {
             kernels,
             fedora_default,
@@ -710,6 +725,20 @@ pub fn warning(warning: &Warning) -> String {
                 options.join(" ")
             )
         }
+        Warning::OlderKernel {
+            id,
+            kernel,
+            current,
+        } => format!(
+            "{id} brings the Linux kernel {kernel}, older than {current}, which this computer \
+             has now. This computer will start with the older one, without the latest fixes, \
+             security fixes included, until this driver has an update. The newer one stays in \
+             the startup menu, without the NVIDIA driver"
+        ),
+        Warning::UnknownKernel { id } => format!(
+            "Pixodrome could not find out which Linux kernel {id} brings. It may be older than \
+             the one that this computer has now, and lack the latest security fixes"
+        ),
         Warning::NvidiaTooOld => {
             "the NVIDIA graphics card of this machine is too old for every driver that \
              Pixodrome can install. It keeps its present driver"
@@ -852,6 +881,9 @@ fn excluded_reason(reason: &ExcludedReason) -> String {
              only comes if you add it",
             undone.join(", ")
         ),
+        ExcludedReason::DriverModuleMissing => {
+            "the NVIDIA driver must work first, see the first warning above".into()
+        }
         ExcludedReason::Refused => "you refused it".into(),
         ExcludedReason::OtherChoice { retained } => {
             format!("only one of its group is possible, and this plan takes {retained}")
@@ -913,6 +945,9 @@ fn left_in_place_reason(reason: &LeftInPlaceReason) -> String {
         LeftInPlaceReason::Undetermined(reason) => {
             format!("undetermined, {}", undetermined_reason(reason))
         }
+        LeftInPlaceReason::DriverModuleMissing => {
+            "the NVIDIA driver must work first, see the first warning above".into()
+        }
         LeftInPlaceReason::Refused => "you refused its own commands".into(),
         LeftInPlaceReason::RuledOut { detections } => format!(
             "this machine may use it, with: {}",
@@ -973,6 +1008,14 @@ fn mode(mode: Mode) -> &'static str {
     }
 }
 
+/// The application of this desktop that installs the updates.
+pub fn app_store(desktop: Desktop) -> &'static str {
+    match desktop {
+        Desktop::Gnome => "Software",
+        Desktop::Kde => "Discover",
+    }
+}
+
 pub fn desktop(desktop: Desktop) -> &'static str {
     match desktop {
         Desktop::Gnome => "GNOME",
@@ -1003,6 +1046,7 @@ fn detection(detection: Detection) -> &'static str {
         Detection::GpuNvidia580xx => "NVIDIA graphics card of the 580 driver series",
         Detection::GpuNvidiaTooOld => "NVIDIA graphics card too old for the drivers",
         Detection::CpuV3 => "x86-64-v3 processor",
+        Detection::CpuV2 => "x86-64-v2 processor or newer",
         Detection::CpuV2Only => "x86-64-v2 processor without v3",
         Detection::Uefi => "UEFI firmware",
         Detection::SecureBoot => "Secure Boot",

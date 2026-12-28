@@ -91,6 +91,13 @@ Mise à jour vérifiée le 27/12/2026 de la même façon, avec `dnf upgrade`. L'
 - `pixodrome.actions`, qui contrôle les transactions DNF, est remplacé même s'il a été modifié à la main ;
 - les journaux de `/var/log/pixodrome` sont gardés, et le plan fonctionne encore.
 
+Rappel des choix retenus, vérifié le 27/12/2026 de la même façon, avec les fichiers de configuration de bash fournis par Fedora et un `resume.json` écrit par l'essai :
+
+- un terminal interactif l'affiche une seule fois, shell de connexion ou non, et par `ssh` aussi ;
+- rien chez un autre utilisateur, ni pour `scp`, ni pour une commande lancée par `ssh`, ni pour un script.
+
+`tests/containers/apply.sh` vérifie le même jour, sur les deux versions, que ce fichier est écrit avant le redémarrage, pour l'utilisateur seul et sans le code MOK. Simulée seulement : la reprise. Non essayé : le rappel après un vrai redémarrage, dans Ptyxis et Konsole.
+
 Le bureau était simulé par `XDG_CURRENT_DESKTOP`. L'installation est aussi essayée dans de vraies sessions en machine virtuelle. Non essayé : une mise à jour pendant une application, ou depuis un dépôt. Le paquet n'est pas signé : DNF avertit qu'il n'a pas vérifié sa signature.
 
 ## Application d'un plan
@@ -114,7 +121,7 @@ Vérifié le 25/12/2026 dans des conteneurs Fedora 44 et 45 (`tests/containers/a
 
 Ajouté le même jour, sur les deux versions :
 
-- la recherche des mises à jour système répond pour un utilisateur ordinaire (`dnf -q -y check-upgrade`) ;
+- la recherche des mises à jour système répond pour un utilisateur ordinaire (`dnf -q -y check-upgrade` ; la recherche actuelle est essayée par `tests/containers/update.sh`) ;
 - une demande que seul le redémarrage applique est annoncée comme telle, et un processus `akmods` factice resté en arrière-plan finit avant le bilan ;
 - le redémarrage n'est demandé à `systemctl`, remplacé par un faux, qu'après une réponse ;
 - l'umask, les limites, la minuterie, les signaux ignorés ou bloqués et les processeurs imposés par l'utilisateur n'atteignent pas les commandes root (cas `inherited`). Sans cela, l'assistant recevait tout, et un `SIGCHLD` ignoré suffisait à le faire refuser la liste. Un conteneur sans root interdit de rétablir une limite « hard », la priorité, l'ordonnancement ou le score OOM : essayé à la main, sans script dans le dépôt, en machine virtuelle Fedora 44 et 45 (Cloud, SELinux actif) avec le vrai `pkexec`, tout est rétabli ;

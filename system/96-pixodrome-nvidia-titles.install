@@ -1,0 +1,62 @@
+#!/usr/bin/bash
+# kernel-install plugin: with the NVIDIA driver signed by Universal Blue, only one kernel has
+# its module. The startup menu says it of the others, in their title. Also run directly with
+# "refresh", and after each arrival or removal of this module.
+#
+# The text comes first: GRUB cuts the long titles. It is in English, as those of Fedora: its
+# menu does not have every letter.
+set -eu
+
+command="${1:-refresh}" version="${2:-}"
+[[ $command == add || $command == remove || $command == refresh ]] || exit 0
+
+# A title must not stop the installation of a kernel.
+[[ $command == refresh ]] || trap 'exit 0' EXIT
+
+root="${PIXODROME_ROOT:-}"
+mark="[no NVIDIA driver] "
+
+has_module() {
+    local file
+    [[ $command != remove || $1 != "$version" ]] || return 1
+    if [[ $1 != 0-rescue-* ]]; then "${0%/*}/pixodrome-driver-module" check "$1"; return; fi
+    # The rescue entry is a copy of a kernel, whose modules leave with it.
+    for file in "$root"/boot/vmlinuz-*; do
+        if [[ $file != */vmlinuz-0-rescue-* ]] && cmp -s "$root/boot/vmlinuz-$1" "$file"; then
+            has_module "${file##*/vmlinuz-}"
+            return
+        fi
+    done
+    return 1
+}
+
+# Without an answer, the titles do not blame any kernel.
+is_signed=""
+[[ $("${0%/*}/pixodrome-driver-module" origin) != signed ]] || is_signed=1
+
+with=() without=()
+for entry in "$root"/boot/loader/entries/*.conf; do
+    # That of Easy Anti-Cheat has its own title.
+    [[ -f $entry && $entry != *-pixodrome-eac.conf ]] || continue
+    kernel="$(sed -n 's/^version[[:space:]]\+//p' "$entry")"
+    if [[ -z $is_signed ]] || has_module "$kernel"; then
+        with+=("$entry")
+    else
+        without+=("$entry")
+    fi
+done
+# No kernel has it: the driver is gone, even if its state file is still there. The titles then
+# help nobody to choose.
+if [[ ${#with[@]} -eq 0 ]]; then with=("${without[@]}") without=(); fi
+
+# sed replaces the file in one step, and keeps its rights.
+for entry in "${with[@]}"; do
+    if grep -qE '^title[[:space:]]+\[no NVIDIA driver\] ' "$entry"; then
+        sed -i -E 's/^(title[[:space:]]+)\[no NVIDIA driver\] /\1/' "$entry"
+    fi
+done
+for entry in "${without[@]}"; do
+    if ! grep -qE '^title[[:space:]]+\[no NVIDIA driver\] ' "$entry"; then
+        sed -i -E "s/^(title[[:space:]]+)/\\1$mark/" "$entry"
+    fi
+done

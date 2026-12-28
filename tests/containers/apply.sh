@@ -17,6 +17,8 @@
 # shellcheck disable=SC2016  # expanded in the container
 set -euo pipefail
 here="$(cd "$(dirname "$0")/../.." && pwd)"
+# shellcheck source=tests/containers/common.sh
+. "$here/tests/containers/common.sh"
 versions=("$@")
 [[ $# -gt 0 ]] || versions=(44 45)
 
@@ -32,6 +34,7 @@ ok() { echo "ok   Fedora $version: $1"; }
 fail() {
     echo "FAIL Fedora $version: $1" >&2
     tail -n 60 "$work/log" >&2
+    explain_inotify >&2
     exit 1
 }
 # "! command" would not end a script run with "bash -e".
@@ -298,7 +301,7 @@ END
 
 # apply in a terminal of alice, who types her password when asked.
 cat > "$work/type-password.py" <<'END'
-import os, pty
+import os, pty, time
 
 child, terminal = pty.fork()
 if child == 0:
@@ -307,7 +310,7 @@ if child == 0:
     os.setuid(1000)
     os.environ.update(XDG_CURRENT_DESKTOP="GNOME", HOME="/home/alice", USER="alice")
     os.execvp("pixodrome-cli", ["pixodrome-cli", "apply", "--yes"])
-output, asked, refused = b"", 0, False
+output, asked, refused, offered = b"", 0, False, False
 while True:
     try:
         output += os.read(terminal, 4096)
@@ -315,7 +318,12 @@ while True:
         break
     if output.count(b"Password:") > asked:
         asked += 1
+        # The agent of polkit then turns the echo off, and forgets what was typed before.
+        time.sleep(1)
         os.write(terminal, b"the-password\n")
+    if not offered and b"to resume them after the restart? [Y/n]" in output:
+        offered = True
+        os.write(terminal, b"n\n")
     # The request of an earlier application still waits for a restart.
     if not refused and b"Your answer [y/N]:" in output:
         refused = True
@@ -419,13 +427,15 @@ try_version() {
         bash -c 'until [[ -e /ready ]]; do sleep 0.1; done; exec /sbin/init' \
         >> "$work/log" 2>&1 || fail "the container cannot start"
     podman cp "$rpm" "$container:/root/pixodrome.rpm"
-    # polkit.service asks for more isolation than this container can give.
-    inside "dnf install -y /root/pixodrome.rpm systemd dbus-daemon python3
+    # polkit.service asks for more isolation than this container can give. Nothing is applied
+    # before the updates of the system.
+    inside "dnf upgrade -y --refresh; dnf install -y /root/pixodrome.rpm systemd dbus-daemon python3
         ln -s /dev/null /etc/systemd/system/polkit.service
         useradd -G wheel alice; echo alice:the-password | chpasswd; touch /old-file" ||
         fail "the container cannot be prepared"
     # Only root can put it there: the helper reads no other catalogue.
     podman cp "$work/catalogue.toml" "$container:/usr/share/pixodrome/modifications.toml"
+    wait_for_inotify || fail "systemd cannot start"
     inside 'touch /ready
         for _ in {1..100}; do busctl status org.freedesktop.login1 && break; sleep 0.2; done
         systemd-run --unit=polkitd-test /usr/lib/polkit-1/polkitd --no-debug
@@ -433,6 +443,7 @@ try_version() {
             pkaction --action-id io.github.chevek.pixodrome.apply && exit; sleep 0.2
         done
         journalctl --no-pager --unit=polkitd-test; exit 1' || fail "polkit does not know the action"
+    inotify_is_taken
     expect "an administrator must authenticate each time" '
         shown="$(pkaction --verbose --action-id io.github.chevek.pixodrome.apply)"
         echo "$shown"
@@ -525,7 +536,8 @@ END
     shown "y: restart normally"
     expect "no restart without an answer, and the build was over before the question" \
         "test -e /built; refute test -e /tmp/restarts"
-    answer=y
+    # The first answer is about the choices.
+    answer=$'n\ny'
     apply 0 --add request --yes
     answer=""
     expect "the restart that the user accepts" '[[ $(< /tmp/restarts) == reboot ]]'
@@ -533,7 +545,7 @@ END
     # The code of the MOK screen, twice: the second one replaces the first.
     podman cp "$here/tests/fake-mokutil" "$container:/usr/bin/mokutil"
     inside "mkdir /root/enrolled; touch /root/codes" || fail "the firmware cannot be simulated"
-    for answer in $'n\ny' $'y\ny'; do
+    for answer in $'n\ny' $'y\ny\ny'; do
         apply 0 --add key --yes
         shown "- Key (key): requested, not active yet"
         mok_code="$(sed -n 's/.*or take a photo of it: //p' "$work/output")"
@@ -553,6 +565,12 @@ END
     ok "mokutil has the code that is shown, which no log and no process has"
     expect "each application has its code, and the restart waits until it is noted" '
         [[ $(sort -u /root/codes | wc -l) == 2 && $(xargs < /tmp/restarts) == "reboot reboot" ]]'
+
+    # The loop above has looked for the code in it.
+    expect "the choices are saved before that restart, for alice only" '
+        saved=/home/alice/.local/state/pixodrome/resume.json
+        [[ $(stat -c "%U:%G %a" "$saved") == "alice:alice 600" ]]
+        grep -F "\"remaining\":[\"key\"],\"added\":[\"key\"],\"refused\":[]" "$saved"'
 
     # Recalled to anyone, without the code.
     recalls() {

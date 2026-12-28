@@ -1,0 +1,484 @@
+//! `pixodrome-cli apply`, before the application: the preliminary update of the system,
+//! which the next start installs.
+
+use std::io::{self, BufRead, Write};
+
+use pixodrome_application::session::{Ending, LogCopy, Restart};
+use pixodrome_application::transaction::{RemovalCause, Removed, Transaction};
+use pixodrome_application::update::flatpaks::UserFlatpaks;
+use pixodrome_application::update::scheduled::downloaded_version;
+use pixodrome_application::update::session::{Interface, UpdateEnding, update};
+use pixodrome_application::{
+    Awaited, Event, FailureReason, UpdateOutcome, UpdatePhase, UpdateReport,
+};
+
+use crate::apply::{
+    Situation, create_copy, is_yes, printable, read_answer, refusal, write_logs, write_progress,
+    write_removed, write_transaction,
+};
+use crate::flatpaks::{self, Flatpaks};
+use crate::held_back::write_held_back;
+use crate::requirement::{self, Requirement};
+use crate::restart::{self, Notes};
+use crate::resume;
+use crate::style::{Style, Styles};
+use crate::update_conditions::{show_needs, warn_if_metered, warn_if_on_battery};
+use crate::{Exit, Session, firmware_updates};
+
+/// How to do without the updates once they are scheduled.
+pub const UNDO: &str = "To cancel them instead: sudo dnf offline clean";
+
+/// What the updates that come first lead to.
+pub enum Before {
+    /// The application can follow. The Flatpaks may have changed already.
+    GoesOn(Flatpaks),
+    Ends(Exit),
+}
+
+/// Proposes to install the system updates that must come first, and says whether the
+/// application may follow. With `--yes`, only says why not: that accepts nothing more than
+/// the application.
+pub fn come_first(
+    situation: &Situation,
+    confirmed: bool,
+    session: &mut Session,
+    output: &mut dyn Write,
+    errors: &mut dyn Write,
+) -> io::Result<Before> {
+    firmware_updates::announce(situation, output)?;
+    match requirement::check(situation, confirmed, session, output)? {
+        Requirement::Met => return Ok(Before::GoesOn(Flatpaks::default())),
+        Requirement::Ends(exit) => return Ok(Before::Ends(exit)),
+        Requirement::UpdatesFirst => {}
+    }
+    let styles = situation.styles;
+    writeln!(
+        output,
+        "{}: system updates are waiting, and must be installed first. Pixodrome can download them \
+         now with the password of an administrator, then proposes to restart: they are installed \
+         during this restart. Then run this command again.",
+        styles.paint(Style::Warning, "Warning")
+    )?;
+    if let Some(version) = downloaded_version(situation.machine) {
+        writeln!(
+            output,
+            "{}: the packages of Fedora {version} are downloaded, but not scheduled. The system \
+             updates take their place. To change to Fedora {version} instead, answer no, then: \
+             sudo dnf system-upgrade reboot",
+            styles.paint(Style::Warning, "Warning")
+        )?;
+    }
+    if !show_needs(situation.machine, styles, output)? {
+        return Ok(Before::Ends(Exit::NothingApplied));
+    }
+    flatpaks::announce(situation.machine, output)?;
+    let question = "Install the system updates first? [y/N]";
+    let on_metered = "Download on this connection anyway? [y/N]";
+    let agrees = asks(output, styles, question, session.input)?
+        && (!warn_if_metered(situation.machine, styles, output)?
+            || asks(output, styles, on_metered, session.input)?);
+    if !agrees {
+        writeln!(
+            output,
+            "\nNothing was changed. Your changes can be applied once the system is up to date."
+        )?;
+        return Ok(Before::Ends(Exit::NothingApplied));
+    }
+    install(situation, session, output, errors)
+}
+
+pub fn asks(
+    output: &mut dyn Write,
+    styles: Styles,
+    question: &str,
+    input: &mut dyn BufRead,
+) -> io::Result<bool> {
+    write!(output, "\n{} ", styles.paint(Style::Question, question))?;
+    output.flush()?;
+    Ok(is_yes(&read_answer(input)?))
+}
+
+fn install(
+    situation: &Situation,
+    session: &mut Session,
+    output: &mut dyn Write,
+    errors: &mut dyn Write,
+) -> io::Result<Before> {
+    let styles = situation.styles;
+    let copy = create_copy(situation, errors)?;
+    let copy_path = copy.as_ref().map(|copy: &LogCopy| copy.path().to_owned());
+    writeln!(output)?;
+    output.flush()?;
+    let mut progress = Progress {
+        situation,
+        input: &mut *session.input,
+        output: &mut *output,
+        written: Ok(()),
+        declined: false,
+        phase: UpdatePhase::Unknown,
+        flatpaks: Flatpaks::default(),
+    };
+    let user = UserFlatpaks {
+        machine: situation.machine,
+        executor: session.executor,
+    };
+    let ending = update(session.helper, copy, &user, &mut progress);
+    let Progress {
+        written,
+        phase,
+        mut flatpaks,
+        ..
+    } = progress;
+    let written = written.and_then(|()| flatpaks.write_failures(output, styles));
+    let report = match &ending {
+        UpdateEnding::Finished(report) => report,
+        UpdateEnding::WithoutReport(ending) => {
+            let style = match ending {
+                Ending::Dismissed => Style::Warning,
+                _ => Style::Failed,
+            };
+            let why = situation
+                .error_styles
+                .paint_label(style, &no_report(ending, &flatpaks));
+            writeln!(errors, "{why}")?;
+            if matches!(ending, Ending::Interrupted) {
+                write_logs(output, copy_path.as_deref(), OF_UPDATE)?;
+            }
+            return Ok(Before::Ends(Exit::NothingApplied));
+        }
+    };
+    if report.outcome == UpdateOutcome::Armed {
+        // The user has agreed, even if nobody reads the output any more.
+        let _ = written.and_then(|()| write_logs(output, copy_path.as_deref(), OF_UPDATE));
+        restart(situation, session, output)?;
+        return Ok(Before::Ends(Exit::NothingApplied));
+    }
+    written?;
+    write_report(output, styles, report, phase, &flatpaks)?;
+    write_logs(output, copy_path.as_deref(), OF_UPDATE)?;
+    // An update can be announced that DNF cannot install: it must not be in the way.
+    Ok(match report.outcome {
+        UpdateOutcome::NothingToDo => Before::GoesOn(flatpaks),
+        _ => Before::Ends(Exit::NothingApplied),
+    })
+}
+
+const OF_UPDATE: &str = "Log of this update";
+
+/// The user agreed to this restart, and the updates wait for it. The choices are only kept
+/// now: a cancelled update leaves nothing to resume.
+fn restart(situation: &Situation, session: &mut Session, output: &mut dyn Write) -> io::Result<()> {
+    // Whatever happens during the question that follows, they stay scheduled.
+    writeln!(
+        output,
+        "\n{} The next restart installs them. {UNDO}",
+        situation
+            .styles
+            .paint(Style::Done, "The updates are scheduled.")
+    )?;
+    let ids = situation.ids_to_run();
+    let awaited = Awaited::OfflineUpdate;
+    resume::offer(situation, awaited, &ids, session.input, output)?;
+    let notes = Notes {
+        during: "The updates are installed before the login screen: do not turn off this computer.",
+        waiting: "The updates stay ready: the next restart installs them.",
+        undo: UNDO,
+    };
+    let restart = Restart::Normal;
+    restart::restart(situation, session.restarter, restart, &notes, output)
+}
+
+/// Shows the update as it goes, and asks the last question.
+struct Progress<'a, 'b> {
+    situation: &'a Situation<'a>,
+    input: &'b mut dyn BufRead,
+    output: &'b mut dyn Write,
+    /// The update goes on even if nobody reads the output, but is not agreed to then.
+    written: io::Result<()>,
+    declined: bool,
+    /// The last one, apart from the cleaning that follows a failure.
+    phase: UpdatePhase,
+    flatpaks: Flatpaks,
+}
+
+impl Interface for Progress<'_, '_> {
+    fn tell(&mut self, event: &Event) {
+        self.flatpaks.note(event);
+        if self.written.is_ok() {
+            self.written = self.write(event).and_then(|()| self.output.flush());
+        }
+    }
+
+    fn agrees(&mut self, leaving: &[Removed]) -> bool {
+        if self.written.is_err() {
+            return false;
+        }
+        let answer = self.ask(leaving);
+        let agrees = matches!(answer, Ok(true));
+        self.declined = !agrees;
+        self.written = answer.map(|_| ());
+        agrees
+    }
+}
+
+impl Progress<'_, '_> {
+    fn write(&mut self, event: &Event) -> io::Result<()> {
+        let styles = self.situation.styles;
+        let output = &mut *self.output;
+        match event {
+            Event::UpdatePhase { phase } => {
+                if !matches!(phase, UpdatePhase::Cleaning | UpdatePhase::Unknown) {
+                    self.phase = *phase;
+                }
+                let (title, note) = match phase {
+                    UpdatePhase::UserFlatpaks => ("Updating your own Flatpak applications", ""),
+                    UpdatePhase::SystemFlatpaks => {
+                        ("Updating the Flatpak applications of the system", "")
+                    }
+                    UpdatePhase::PreparingModule => (
+                        "Looking for what the NVIDIA driver needs",
+                        " Its module must match the Linux kernel, the core of the system.",
+                    ),
+                    UpdatePhase::BuildingModule => (
+                        "Building the NVIDIA driver",
+                        " This can take several minutes. Do not turn off this computer.",
+                    ),
+                    UpdatePhase::Preparing => (
+                        "Preparing the system updates",
+                        " This can take several minutes. They are not installed yet.",
+                    ),
+                    UpdatePhase::Arming => ("Scheduling the updates for the restart", ""),
+                    UpdatePhase::Cleaning => ("Removing what was prepared", ""),
+                    UpdatePhase::Unknown => return Ok(()),
+                };
+                writeln!(output, "{}.{note}", styles.paint(Style::Entry, title))
+            }
+            Event::ModuleBuild {
+                kernel,
+                position,
+                total,
+            } => writeln!(
+                output,
+                "   {position} of {total}: for the Linux kernel {}",
+                printable(kernel)
+            ),
+            Event::ModuleNotBuilt { kernel, messages } => {
+                let failed = format!(
+                    "The NVIDIA driver could not be built for the Linux kernel {}.",
+                    printable(kernel)
+                );
+                writeln!(output, "{}", styles.paint(Style::Failed, &failed))?;
+                for message in messages {
+                    writeln!(output, "   | {}", printable(message))?;
+                }
+                writeln!(output, "The update goes on.")
+            }
+            Event::HeldBack(held) => write_held_back(output, styles, held),
+            Event::Transaction { transaction, .. } => write_summary(output, styles, transaction),
+            Event::UpdateChanged => writeln!(
+                output,
+                "\n{}: what was prepared has changed before your answer, so it is cancelled.",
+                styles.paint(Style::Warning, "Warning")
+            ),
+            // The answer has just said it.
+            Event::StopRequested if self.declined => Ok(()),
+            Event::StopRequested => {
+                // Nothing else can be interrupted.
+                let what = if self.phase == UpdatePhase::BuildingModule {
+                    "the build of the NVIDIA driver is interrupted"
+                } else {
+                    "what is in progress ends first"
+                };
+                let stopping = styles.paint(Style::Warning, "Stopping");
+                writeln!(
+                    output,
+                    "\n{stopping}: {what}, then the updates are cancelled."
+                )
+            }
+            event => write_progress(output, styles, self.situation.plan, event, None),
+        }
+    }
+
+    fn ask(&mut self, leaving: &[Removed]) -> io::Result<bool> {
+        let styles = self.situation.styles;
+        self.flatpaks.write_failures(self.output, styles)?;
+        writeln!(
+            self.output,
+            "\n{} They are installed while the computer restarts, which can take several \
+             minutes.\nSave your work before restarting. Without a yes, the updates are \
+             cancelled.",
+            styles.paint(Style::Done, "The updates are ready.")
+        )?;
+        warn_if_on_battery(self.situation.machine, styles, self.output)?;
+        let mut question = "Restart now to install them? [y/N]";
+        if !leaving.is_empty() {
+            writeln!(self.output, "\nThese packages leave with the updates:")?;
+            write_removed(self.output, styles, leaving, &[])?;
+            question = "Remove these packages, and restart now to install the updates? [y/N]";
+        }
+        asks(self.output, styles, question, self.input)
+    }
+}
+
+/// How many packages change, and the name of those that leave: DNF lists all the others.
+fn write_summary(
+    output: &mut dyn Write,
+    styles: Styles,
+    transaction: &Transaction,
+) -> io::Result<()> {
+    let removed = transaction.removed.iter();
+    let old_kernels = removed
+        .filter(|removed| removed.cause == RemovalCause::OldKernel)
+        .count();
+    let others = match transaction.removed.len() - old_kernels {
+        0 => "none".to_owned(),
+        others => others.to_string(),
+    };
+    let updated = transaction.updated.len();
+    let plural = if updated == 1 { "" } else { "s" };
+    write!(
+        output,
+        "   {updated} package{plural} to update, {} to install, {others} to remove",
+        transaction.installed.len()
+    )?;
+    if old_kernels > 0 {
+        write!(output, ", apart from the old kernels")?;
+    }
+    writeln!(output)?;
+    if transaction.removed.is_empty() {
+        return Ok(());
+    }
+    let leaving = Transaction {
+        removed: transaction.removed.clone(),
+        unexpected: transaction.unexpected.clone(),
+        ..Transaction::default()
+    };
+    write_transaction(output, styles, &leaving)
+}
+
+/// Why nothing is scheduled.
+fn write_report(
+    output: &mut dyn Write,
+    styles: Styles,
+    report: &UpdateReport,
+    phase: UpdatePhase,
+    flatpaks: &Flatpaks,
+) -> io::Result<()> {
+    writeln!(output)?;
+    match &report.outcome {
+        UpdateOutcome::Armed => {}
+        UpdateOutcome::NothingToDo => writeln!(
+            output,
+            "DNF finds nothing to install for now: the updates that it announced may need \
+             something that is held back."
+        )?,
+        UpdateOutcome::Cancelled => {
+            let cancelled = styles.paint(Style::Warning, "The updates are cancelled.");
+            writeln!(output, "{cancelled} {}", flatpaks.nothing_was("installed"))?;
+        }
+        UpdateOutcome::Failed { reason, messages } => {
+            let failed = format!("The updates failed: {}.", failure(reason, phase));
+            writeln!(output, "{}", styles.paint_label(Style::Failed, &failed))?;
+            if !messages.is_empty() {
+                writeln!(output, "The last messages:")?;
+                for message in messages {
+                    writeln!(output, "   | {}", printable(message))?;
+                }
+            }
+            writeln!(
+                output,
+                "Your changes can only be applied once the system is up to date. To try again, run \
+                 this command again."
+            )?;
+        }
+    }
+    if report.module_left_behind {
+        writeln!(
+            output,
+            "{}: files made to build the NVIDIA driver could not all be removed. They change \
+             nothing at the next restart, and the next update removes them.",
+            styles.paint(Style::Warning, "Warning")
+        )?;
+    }
+    if report.left_behind {
+        writeln!(
+            output,
+            "{}: what was prepared could not be removed, and the next restart may install it. To \
+             remove it: sudo dnf offline clean",
+            styles.paint(Style::Warning, "Warning")
+        )?;
+    }
+    Ok(())
+}
+
+/// The commands of the module of the NVIDIA driver do more than DNF.
+fn failure(reason: &FailureReason, phase: UpdatePhase) -> String {
+    let is_module = matches!(
+        phase,
+        UpdatePhase::PreparingModule | UpdatePhase::BuildingModule
+    );
+    match reason {
+        FailureReason::CommandFailed {
+            exit_code: Some(code),
+        } if is_module => {
+            format!("what the NVIDIA driver needs could not be prepared (error {code})")
+        }
+        FailureReason::CommandFailed { exit_code: None } if is_module => {
+            "the preparation of the NVIDIA driver was killed before its end".into()
+        }
+        FailureReason::CommandNotRun if is_module => {
+            "the preparation of the NVIDIA driver could not be started".into()
+        }
+        FailureReason::UnexpectedRemoval { packages } if is_module => format!(
+            "DNF was blocked, as it would have removed other packages to prepare the NVIDIA \
+             driver: {}",
+            printable(&packages.join(", "))
+        ),
+        FailureReason::StillToDo if is_module => {
+            "Pixodrome could not find out what the NVIDIA driver needs".into()
+        }
+        FailureReason::CommandFailed {
+            exit_code: Some(code),
+        } => format!("DNF ended with the error {code}"),
+        FailureReason::CommandFailed { exit_code: None } => "DNF was killed before its end".into(),
+        FailureReason::CommandNotRun => "DNF could not be started".into(),
+        FailureReason::UnexpectedRemoval { packages } => format!(
+            "DNF was blocked, as it would have removed the kernel in use: {}",
+            printable(&packages.join(", "))
+        ),
+        FailureReason::TransactionsNotControlled => {
+            "the control that blocks unexpected removals no longer works, so DNF was not run".into()
+        }
+        FailureReason::UncontrolledTransaction => {
+            "DNF worked without the control that blocks unexpected removals".into()
+        }
+        FailureReason::NotArmed => {
+            "the next restart would not install them. Another tool, such as Discover, may already \
+             have its own updates for this restart"
+                .into()
+        }
+        FailureReason::StillToDo => "they are not ready".into(),
+    }
+}
+
+fn no_report(ending: &Ending, flatpaks: &Flatpaks) -> String {
+    let unchanged = flatpaks.nothing_was("changed");
+    match ending {
+        Ending::Finished(_) => String::new(),
+        Ending::Refused(reasons) => {
+            let reasons: Vec<_> = reasons.iter().map(refusal).collect();
+            format!(
+                "The administrator program refused to update the system: {}. {unchanged}",
+                reasons.join("; ")
+            )
+        }
+        Ending::Dismissed => format!("You did not give the password. {unchanged}"),
+        Ending::NotAuthorised => {
+            format!("The administrator program was not authorised or could not start. {unchanged}")
+        }
+        Ending::NotLaunched(error) => format!("Cannot start pkexec: {error}. {unchanged}"),
+        Ending::Interrupted => "The administrator program ended without a report: the updates may \
+             be ready for the next restart. To cancel them: sudo dnf offline clean"
+            .into(),
+    }
+}

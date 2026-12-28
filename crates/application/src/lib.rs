@@ -12,14 +12,18 @@
 //!   helper through [`session::Helper`], gives back its events, then runs the
 //!   commands of the session through [`SessionExecutor`].
 //!
+//! [`update`] is the other action of the helper, before an application.
+//!
 //! The events are described in `docs/evenements-json.md`.
 
 mod apply;
 pub mod background;
 pub mod check;
 mod control;
+mod desktop_restart;
 mod event;
 mod executor;
+mod firmware;
 pub mod helper;
 mod in_session;
 mod inherited;
@@ -30,10 +34,13 @@ mod next_steps;
 mod request;
 mod restart;
 mod rules;
+pub mod saved_choices;
 mod secret;
 pub mod session;
+mod start;
 mod stop;
 pub mod transaction;
+pub mod update;
 mod updates;
 mod user;
 
@@ -42,6 +49,7 @@ pub use background::DriverBuild;
 pub use control::{HISTORY, PROOF};
 pub use event::{Event, FORMAT, FailureReason, Outcome, RefusalReason, Report, StepReport};
 pub use executor::{Commands, Executor, Hold, LOGS, Output, RootSystem};
+pub use firmware::{FIRMWARE_UPDATES, FirmwareUpdate, firmware_updates};
 pub use in_session::{InSession, SessionExecutor, UserSession};
 pub use inherited::forget_inherited;
 pub use log::Log;
@@ -49,7 +57,12 @@ pub use log_file::LogFile;
 pub use mok::{MokRequest, MokScreen};
 pub use next_steps::{NextSteps, without_application};
 pub use request::read_list;
+pub use saved_choices::{Awaited, SavedChoices};
 pub use secret::Secret;
 pub use stop::{Stop, StopRequest};
-pub use updates::{CHECK_UPDATES, SystemUpdates, system_updates};
+pub use update::{UpdateOutcome, UpdatePhase, UpdateReport};
+pub use updates::{
+    CHANGED_SINCE_START, CHECK_UPDATES, ONLY_HELD_BACK, SystemUpdates, UnknownUpdates,
+    UpdateSearch, changed_since_start, system_updates,
+};
 pub use user::User;

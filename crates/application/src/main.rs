@@ -1,5 +1,5 @@
 //! The root helper, started by `pkexec` for one application. Its arguments are
-//! the identifiers to apply, in order, and nothing else (docs/adr/0002).
+//! the identifiers to apply, in order, or the one of the preliminary update (docs/adr/0002).
 
 use std::io;
 use std::process::ExitCode;

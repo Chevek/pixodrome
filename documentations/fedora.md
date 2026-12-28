@@ -103,20 +103,30 @@ Constaté dans ces conteneurs :
 - `dnf versionlock delete` (DNF 5.4.10) n'accepte que des noms exacts. Avec un motif comme `'nvidia-*'` ou un nom complet avec version, il ne supprime rien, ne dit rien et réussit.
 - `akmods` ne compile de lui-même que pour le noyau en cours et celui par défaut (lu dans son code). Avec un noyau en cours sans `kernel-devel`, et sans noyau par défaut connu, il n'a rien compilé. Ce peut être le cas d'un noyau resté verrouillé longtemps : les commandes demandent alors le module du plus récent, qui devient celui par défaut.
 
+- Un appel à `akmods` rend 0 même si la compilation a échoué : seul le module compte. Le crochet d'`akmods` lance `akmods@NOYAU.service` à l'installation d'un noyau, sauf pendant une mise à jour hors ligne (lu dans son code le 27/12/2026, version 0.6.2-14).
+- « Performance » n'est « déjà faite » que si le noyau en cours a le module à la version du pilote, ou, sans ses en-têtes ou après un échec de compilation pour lui, si le noyau qui va démarrer l'a. Sinon ses commandes le compilent de nouveau.
+
 ### D'une série NVIDIA à l'autre
 
-Vérifié le 27 décembre 2026 en conteneur, sur Fedora 44 et 45 (cas `series_*`) : la fausse carte change, puis les commandes du catalogue essaient de remplacer le pilote. Sans Secure Boot. **Non vérifié sur une vraie carte.**
+Vérifié le 28 décembre 2026 en conteneur, sur Fedora 44 et 45 (cas `series_terra` et `series_signed`) : la fausse carte change quatre fois par cas, et les commandes du catalogue remplacent le pilote à chaque fois. Sans Secure Boot. **Non vérifié sur une vraie carte.**
 
 | Pilote en place | Vers | Résultat |
 |---|---|---|
-| Terra, série 580 | signé, série actuelle | Remplacé |
-| Terra, série 580 | Terra, série actuelle | Échec : mêmes fichiers dans les deux pilotes, sans conflit déclaré |
-| signé, série 580 | signé ou Terra, série actuelle | Échec : le contrôle des transactions bloque des retraits absents de `removes`, dont `libnvidia-ml` |
-| Terra, série actuelle | Terra, série 580 | Échec : mêmes fichiers |
-| signé ou Terra, série actuelle | signé, série 580 | Échec : DNF ne trouve pas de solution, car `nvidia-driver-common` rend obsolètes des paquets de l'image |
-| signé, série actuelle | Terra, série 580 | Échec : retraits absents de `removes`, dont `nvidia-driver-common` |
+| Terra, série 580 | signé ou Terra, série actuelle | Remplacé |
+| signé, série 580 | signé ou Terra, série actuelle | Remplacé |
+| signé ou Terra, série actuelle | signé ou Terra, série 580 | Remplacé |
 
-Chaque échec laisse l'ancien pilote en place, sans rien retirer. Le champ `replaces` du catalogue suit ce tableau. **Défaut connu, non corrigé** : après un changement de carte vers l'autre série, le plan retient quand même un pilote dont les commandes échouent, sauf dans le premier cas.
+- Une seule transaction retire l'ancien pilote et installe le nouveau ; `dnf check` ne signale rien, et aucun paquet de l'ancienne série ne reste. Si elle échoue, l'ancien pilote reste entier : essayé à chaque changement, avec un paquet qui l'exige.
+- Si le noyau en cours n'a pas le module de l'ancien pilote, le plan ne garde que la réparation, et propose le pilote de la nouvelle carte.
+- Le module d'un pilote de Terra est compilé **avant** la transaction, et entre dedans, si un noyau a le module du pilote en place : la série 580 pilote encore des cartes récentes, et l'ancien pilote peut donc servir. S'il ne se compile pour aucun noyau, ou s'il ne peut pas être téléchargé, rien n'est remplacé (`pixodrome-driver-kernel replace`). Peuvent rester `akmods`, ce que la compilation demande (`gcc-c++`, par exemple), les en-têtes d'un noyau et, à défaut d'en-têtes de Fedora, un noyau de Fedora. Sans module en place, il n'y a rien à perdre : il est compilé après. Essayé dans les deux mêmes cas : avec des en-têtes abîmés exprès, l'ancien pilote et son module restent ; réparés, le module du nouveau est dans la même transaction que lui.
+
+Les deux séries ont les mêmes fichiers, sans conflit déclaré, et DNF ne remplace pas tout de lui-même. Constaté :
+
+- La série 580 de Terra a des noms suffixés (`-580xx`) ; celle d'Universal Blue a les noms de la série actuelle. Seule la version les distingue.
+- `nvidia-driver-common`, propre à la série actuelle, rend obsolètes `libnvidia-cfg`, `libnvidia-gpucomp` et `libnvidia-ml` de l'image 580. Vers la série actuelle, DNF les retire donc : ils sont déclarés. Vers la série 580, il faut retirer `nvidia-driver-common`, sinon DNF ne trouve pas de solution.
+- `pixodrome-nvidia-signed in-the-way open|lts` nomme les paquets à retirer.
+- Aucun paquet n'exige une version de `nvidia-modprobe` : celui de l'image 580 restait avec le pilote actuel de Terra. `dnf do --action=install` ne met pas à jour un paquet déjà installé ; le retirer par son nom complet dans la même transaction donne une simple mise à jour.
+- **Options du noyau et services** : les paquets de l'ancien pilote partent après l'arrivée des nouveaux. Quand leurs noms diffèrent, leur script de retrait enlève `rd.driver.blacklist=nouveau` du menu de démarrage et désactive les services (`nvidia-powerd`, et ceux de la veille pour la série 580), que le nouveau pilote venait d'ajouter. Cela touchait aussi le passage de Terra 580 au pilote signé 580. Les commandes les remettent après la transaction.
 
 ### Retirer un paquet sans en emporter d'autre
 
@@ -127,9 +137,9 @@ Constaté le même jour, dans les mêmes conteneurs (DNF 5.4.10) :
 - Conséquences de `rpm -e` : le retrait n'est pas dans `dnf history`, et les bibliothèques devenues inutiles restent, jusqu'à un `dnf autoremove`.
 - `dnf swap` échoue de lui-même si un paquet exige celui qu'on remplace, mais retire aussi ce dont plus rien n'a besoin, sauf avec `--setopt=clean_requirements_on_remove=0`.
 
-Le script demande podman, sans root, et le réseau, avec quelques minutes, plus longtemps pour NVIDIA (centaines de Mo de paquets et compilation du module). Il accepte une version et un cas, par exemple `tests/containers/leftovers.sh 45 lact`. Fedora 44 et 45 sont essayées en même temps, un cas à la fois dans chacune. L'image de Fedora n'a pas le groupe `core`, que les commandes de Terra mettent à jour : le script en fait une image de base, refaite à chaque lancement et supprimée à la fin, comme celle de Fedora s'il l'a téléchargée.
+Le script demande podman, sans root, et le réseau, avec quelques minutes, plus longtemps pour NVIDIA (centaines de Mo de paquets et compilation du module). Il accepte une version et un cas, par exemple `tests/containers/leftovers.sh 45 lact`. Plusieurs cas tournent en même temps, selon les processeurs, la mémoire et le disque libres (`tests/containers/common.sh`) ; aucun ne démarre s'il reste moins de 8 Go de mémoire disponible, ou moins d'un tiers du total sur un petit ordinateur. `akmodsbuild` lance autant de compilateurs que `/proc/cpuinfo` montre de processeurs, et n'écoute ni `RPM_BUILD_NCPUS` ni les macros de RPM (constaté le 28/12/2026, Fedora 45) : les conteneurs voient donc une liste raccourcie. L'image de Fedora n'a pas le groupe `core`, que les commandes de Terra mettent à jour : le script en fait une image de base, refaite à chaque lancement et supprimée à la fin, comme celle de Fedora s'il l'a téléchargée.
 
-Les paquets téléchargés et les images d'Universal Blue (cas `signed_*`, environ 800 Mo chacune) sont gardés deux semaines au plus dans `~/.cache/pixodrome-tests`, ou dans le dossier `PIXODROME_TEST_CACHE`. Il peut être supprimé sans risque. Les listes des dépôts sont relues à chaque lancement : les versions essayées sont donc celles du jour.
+Les paquets téléchargés et les images d'Universal Blue (cas `signed_*`, environ 800 Mo chacune) sont gardés deux semaines au plus dans `~/.cache/pixodrome-tests`, ou dans le dossier `PIXODROME_TEST_CACHE`. Chaque cas travaille sur sa copie, sans place en plus sur Btrfs, et y remet ses nouveaux paquets. Le dossier peut être supprimé quand aucun essai ne tourne. Les listes des dépôts sont relues à chaque lancement : les versions essayées sont donc celles du jour.
 
 Simulé seulement, avec `dnf --assumeno`, le même jour :
 

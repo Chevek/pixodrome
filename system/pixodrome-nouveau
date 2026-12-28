@@ -1,0 +1,86 @@
+#!/usr/bin/bash
+# Loads nouveau, the free driver of Fedora, before the login screen when the NVIDIA driver is
+# installed but its module is not loaded: without it, the card would display nothing. The
+# packages of the driver only keep nouveau from loading by itself: asked by name, it loads.
+#
+#   pixodrome-nouveau install    as root: from the next start, before the login screen
+#   pixodrome-nouveau check      without root: whether the service is there, and is that of this
+#                                version of Pixodrome. A user may have turned it off
+#   pixodrome-nouveau start      what the service runs. Without any driver to replace, the
+#                                service goes away by itself
+#
+# The service runs copies in /etc/pixodrome: it goes with the driver, not with Pixodrome.
+set -euo pipefail
+
+root="${PIXODROME_ROOT:-}"
+here="${0%/*}"
+service=pixodrome-nouveau.service
+unit="$root/etc/systemd/system/$service"
+copies="$root/etc/pixodrome"
+scripts=(pixodrome-nouveau pixodrome-driver-module)
+
+# %v is the kernel in use. Its module may be built at this start, by one or the other.
+# bash is named for SELinux, which has no rule for a program in /etc.
+service_file() {
+    cat <<'EOF'
+[Unit]
+Description=Use nouveau if the NVIDIA driver is not loaded
+ConditionPathExists=!/sys/module/nvidia
+After=akmods.service akmods@%v.service systemd-modules-load.service
+Before=display-manager.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/bash /etc/pixodrome/pixodrome-nouveau start
+
+[Install]
+WantedBy=graphical.target
+EOF
+}
+
+install_service() {
+    local script
+    install -d -m 755 "$copies" "${unit%/*}"
+    for script in "${scripts[@]}"; do install -m 755 "$here/$script" "$copies/"; done
+    service_file | install -m 644 /dev/stdin "$unit"
+    systemctl enable "$service"
+}
+
+is_installed() {
+    local script
+    for script in "${scripts[@]}"; do cmp -s "$here/$script" "$copies/$script" || return 1; done
+    service_file | cmp -s - "$unit"
+}
+
+remove_service() {
+    local script
+    systemctl disable "$service"
+    rm -f "$unit"
+    for script in "${scripts[@]}"; do rm -f "$copies/$script"; done
+    rmdir --ignore-fail-on-non-empty "$copies"
+}
+
+is_loaded() { [[ -e $root/sys/module/nvidia ]]; }
+
+start() {
+    local status=0
+    ! is_loaded || return 0
+    "$here/pixodrome-driver-module" expected || status=$?
+    case $status in
+        0) ;;
+        10) remove_service; return ;;
+        11) return ;;
+        *) echo "pixodrome-nouveau: whether an NVIDIA driver is installed is unknown" >&2; return 1 ;;
+    esac
+    # The last chance of the driver: once nouveau has the card, only a restart gives it back.
+    if "$here/pixodrome-driver-module" check && modprobe nvidia && is_loaded; then return; fi
+    modprobe nouveau || { echo "pixodrome-nouveau: the NVIDIA driver is installed, but not loaded, and nouveau could not take its place. To repair it: pixodrome-cli apply" >&2; return 1; }
+    echo "pixodrome-nouveau: the NVIDIA driver is installed, but not loaded: nouveau takes its place until the next start. To repair it: pixodrome-cli apply" >&2
+}
+
+case "${1:-}" in
+    install) install_service ;;
+    check) is_installed ;;
+    start) start ;;
+    *) echo "usage: pixodrome-nouveau install|check|start" >&2; exit 2 ;;
+esac

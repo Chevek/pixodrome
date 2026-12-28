@@ -85,6 +85,14 @@
 # check_signer  mêmes règles et mêmes droits que check, lancé si elle est appliquée :
 #              échoue si elle est signée par une clé que le firmware n'accepte pas.
 #              N'en change pas l'état : le plan prévient, sans rien recompiler
+# check_in_place  mêmes règles et mêmes droits que check, lancé si elle est à faire :
+#              réussit si elle est là quand même, mais incomplète, comme un pilote sans
+#              son module. Ses commandes la réparent : le plan ne la remplace pas sans
+#              demande, et garde la clé qui la signe déjà
+# check_older_kernel  mêmes règles et mêmes droits que check, lancé si elle n'est pas là :
+#              dit si elle apporte un noyau plus ancien que ceux de la machine. 0 : non ;
+#              10 : oui, et elle écrit les deux versions, la sienne d'abord ; 11 ou 12 :
+#              inconnu. Le plan prévient, avant l'accord
 # check_extensions_off  seulement avec user_commands : mêmes règles que check, mais
 #              réussit si l'utilisateur a désactivé toutes les extensions GNOME.
 #              Lancé après check : le bilan le dit, et ce choix ne change pas
@@ -329,8 +337,7 @@ mok_request = '''
 commands = '''
 read -r code || true # given by Pixodrome, which shows it to you: the MOK screen asks for it
 dnf install -y kmodtool akmods mokutil openssl
-# openssl writes a dot or a plus for each number that it tries: not shown.
-test -f /etc/pki/akmods/certs/public_key.der || (set -o pipefail; kmodgenca -a 2>&1 | sed -E '/^[-.+*]+$/d')
+/usr/libexec/pixodrome/pixodrome-akmods-key
 printf '%s\n' "$code" | /usr/libexec/pixodrome/pixodrome-mok --enroll /etc/pki/akmods/certs/public_key.der
 '''
 
@@ -382,16 +389,25 @@ printf '%s\n' "$code" | /usr/libexec/pixodrome/pixodrome-mok --enroll /usr/share
 # autre série partent aussi, sinon les deux pilotes seraient installés. Celui de RPM
 # Fusion laisse son module compilé jusqu'au nouveau.
 # clean_requirements_on_remove : ne retirer rien d'autre. En cas d'échec, le dépôt
-# est refermé pour ne pas mélanger les deux pilotes à la mise à jour suivante.
+# est refermé pour ne pas mélanger les deux pilotes à la mise à jour suivante, sauf si
+# l'ancien pilote en vient aussi.
+# « replace » : si un autre pilote fonctionne, le module du nouveau est compilé avant, et
+# entre dans la même transaction. S'il ne se compile pour aucun noyau, rien n'est remplacé.
 # Le module doit avoir la version du pilote : l'ancien répond aussi à modinfo. Le
 # nouveau répond avant la fin de sa propre installation : akmods doit avoir fini.
 # -U 0 : celui de root, car n'importe qui peut donner ce nom à un programme.
 # Le pilote signé a pu garder longtemps un noyau dont le kernel-devel n'est plus
 # publié : pixodrome-driver-kernel le compile alors pour un autre, qui démarre par
-# défaut, mais jamais pour un noyau que Secure Boot refuse.
-# replaces : d'une série à l'autre, un seul remplacement aboutit, de Terra 580 au pilote
-# signé actuel. Les autres échouent et laissent l'ancien (constaté le 27/12/2026 en
-# conteneur, Fedora 44 et 45 : voir documentations/fedora.md).
+# défaut, mais jamais pour un noyau que Secure Boot refuse. Il relance aussi une
+# compilation manquante ou échouée : check regarde le module, pas seulement les paquets.
+# pixodrome-nouveau : si le module manque à un démarrage, nouveau affiche à sa place. Avant
+# la transaction, pour servir aussi quand la compilation échoue. Le service disparaît de
+# lui-même quand il n'y a plus de pilote. Le pilote signé fait de même.
+# replaces : tout pilote remplace les trois autres, aussi d'une série à l'autre. in-the-way
+# nomme ce que DNF ne remplace pas de lui-même : les deux séries ont les mêmes fichiers sous
+# d'autres noms, sans conflit déclaré (voir documentations/fedora.md).
+# nvidia-modprobe est retiré et installé par son nom : rien n'exige sa version, et celui de
+# l'image 580 resterait.
 # prefers : une fois ce pilote en place, la clé inconnue est sans doute celle
 # d'akmods, qui signe déjà le module. La garder évite le Setup Mode (docs/adr/0006).
 [[modification]]
@@ -399,7 +415,7 @@ id = "nvidia-driver"
 mode = "optional"
 default = true
 choice = "nvidia"
-replaces = ["nvidia-signed"]
+replaces = ["nvidia-driver-580xx", "nvidia-signed", "nvidia-signed-580xx"]
 category = "graphics"
 when = ["gpu-nvidia-current"]
 requires = ["terra"]
@@ -415,6 +431,9 @@ takes_effect = "restart"
 needed_to_start = true
 source = "https://docs.terrapkg.com/usage/installing"
 check = '''
+rpm -q akmod-nvidia nvidia-driver && /usr/libexec/pixodrome/pixodrome-driver-kernel check && /usr/libexec/pixodrome/pixodrome-nouveau check
+'''
+check_in_place = '''
 rpm -q akmod-nvidia nvidia-driver
 '''
 check_signer = '''
@@ -423,22 +442,31 @@ check_signer = '''
 commands = '''
 dnf install -y terra-release-nvidia
 dnf config-manager setopt terra-nvidia.includepkgs=
-old="$(rpm -qa 'xorg-x11-drv-nvidia*')"
-if [[ -n $old ]]; then old+=" $(rpm -qa 'akmod-nvidia*' 'kmod-nvidia*' 'nvidia-settings*' | grep -E -- '-[0-9]+xx-' || true)"; fi
+old="$(/usr/libexec/pixodrome/pixodrome-nvidia-signed in-the-way open)"
 old+=" $(/usr/libexec/pixodrome/pixodrome-nvidia-signed packages | grep '^kmod-' || true)"
-/usr/libexec/pixodrome/pixodrome-nvidia-signed leave dnf do -y --setopt=clean_requirements_on_remove=False $([[ -z ${old// } ]] || echo --action=remove $old) --action=install libva-nvidia-driver libva-utils --from-repo=terra-nvidia akmod-nvidia nvidia-driver nvidia-driver-libs.i686 nvidia-driver-cuda-libs.{x86_64,i686} || { dnf config-manager setopt terra-nvidia.includepkgs=nvidia-driver-selinux; exit 1; }
+/usr/libexec/pixodrome/pixodrome-nouveau install
+/usr/libexec/pixodrome/pixodrome-nvidia-signed leave /usr/libexec/pixodrome/pixodrome-driver-kernel replace current dnf do -y --setopt=clean_requirements_on_remove=False $([[ -z ${old// } ]] || echo --action=remove $old) --action=install libva-nvidia-driver libva-utils --from-repo=terra-nvidia akmod-nvidia nvidia-driver nvidia-modprobe nvidia-driver-libs.i686 nvidia-driver-cuda-libs.{x86_64,i686} || { rpm -q akmod-nvidia nvidia-driver || rpm -q akmod-nvidia-580xx nvidia-driver-580xx || dnf config-manager setopt terra-nvidia.includepkgs=nvidia-driver-selinux; exit 1; }
 dnf mark user -y akmod-nvidia
 kernel="$(/usr/libexec/pixodrome/pixodrome-driver-kernel)"
 timeout 600 bash -c 'until [[ "$(modinfo -k "$1" -F version nvidia)" == "$(rpm -q --qf "%{version}" nvidia-driver)" ]] && ! pgrep -U 0 -x akmods; do sleep 5; done' bash "$kernel"
 '''
-removes = ["xorg-x11-drv-nvidia*", "akmod-nvidia-*", "kmod-nvidia*", "nvidia-settings-*"]
+# Ceux de RPM Fusion, puis ceux de la série 580 : de Terra, dont le nom porte la série, et de
+# l'image signée d'Universal Blue, réunis dans nvidia-driver-common.
+removes = [
+    "xorg-x11-drv-nvidia*", "akmod-nvidia-*", "kmod-nvidia*", "nvidia-settings-*",
+    "libnvidia-cfg-580xx", "libnvidia-fbc-580xx", "libnvidia-gpucomp-580xx",
+    "libnvidia-ml-580xx", "nvidia-580xx-kmod-common", "nvidia-driver-580xx*",
+    "nvidia-libXNVCtrl-580xx*", "nvidia-modprobe-*", "nvidia-persistenced-580xx",
+    "nvidia-xconfig-580xx", "xorg-x11-nvidia-580xx",
+    "libnvidia-cfg", "libnvidia-gpucomp", "libnvidia-ml",
+]
 
 [[modification]]
 id = "nvidia-driver-580xx"
 mode = "optional"
 default = true
 choice = "nvidia"
-replaces = ["nvidia-signed-580xx"]
+replaces = ["nvidia-driver", "nvidia-signed", "nvidia-signed-580xx"]
 category = "graphics"
 when = ["gpu-nvidia-580xx"]
 requires = ["terra"]
@@ -454,6 +482,9 @@ takes_effect = "restart"
 needed_to_start = true
 source = "https://docs.terrapkg.com/usage/installing"
 check = '''
+rpm -q akmod-nvidia-580xx nvidia-driver-580xx && /usr/libexec/pixodrome/pixodrome-driver-kernel check && /usr/libexec/pixodrome/pixodrome-nouveau check
+'''
+check_in_place = '''
 rpm -q akmod-nvidia-580xx nvidia-driver-580xx
 '''
 check_signer = '''
@@ -462,21 +493,23 @@ check_signer = '''
 commands = '''
 dnf install -y terra-release-nvidia
 dnf config-manager setopt terra-nvidia.includepkgs=
-old="$(rpm -qa 'xorg-x11-drv-nvidia*')"
-if [[ -n $old ]]; then old+=" $(rpm -qa 'akmod-nvidia*' 'kmod-nvidia*' 'nvidia-settings*' 'nvidia-modprobe*' | grep -v -- -580xx || true)"; fi
+old="$(/usr/libexec/pixodrome/pixodrome-nvidia-signed in-the-way lts)"
 old+=" $(/usr/libexec/pixodrome/pixodrome-nvidia-signed packages)"
-/usr/libexec/pixodrome/pixodrome-nvidia-signed leave dnf do -y --setopt=clean_requirements_on_remove=False $([[ -z ${old// } ]] || echo --action=remove $old) --action=install libva-nvidia-driver libva-utils --from-repo=terra-nvidia akmod-nvidia-580xx nvidia-driver-580xx nvidia-driver-580xx-libs.i686 nvidia-driver-580xx-cuda-libs.{x86_64,i686} || { dnf config-manager setopt terra-nvidia.includepkgs=nvidia-driver-selinux; exit 1; }
+/usr/libexec/pixodrome/pixodrome-nouveau install
+/usr/libexec/pixodrome/pixodrome-nvidia-signed leave /usr/libexec/pixodrome/pixodrome-driver-kernel replace 580xx dnf do -y --setopt=clean_requirements_on_remove=False $([[ -z ${old// } ]] || echo --action=remove $old) --action=install libva-nvidia-driver libva-utils --from-repo=terra-nvidia akmod-nvidia-580xx nvidia-driver-580xx nvidia-driver-580xx-libs.i686 nvidia-driver-580xx-cuda-libs.{x86_64,i686} || { rpm -q akmod-nvidia nvidia-driver || rpm -q akmod-nvidia-580xx nvidia-driver-580xx || dnf config-manager setopt terra-nvidia.includepkgs=nvidia-driver-selinux; exit 1; }
 dnf mark user -y akmod-nvidia-580xx
 kernel="$(/usr/libexec/pixodrome/pixodrome-driver-kernel)"
 timeout 600 bash -c 'until [[ "$(modinfo -k "$1" -F version nvidia)" == "$(rpm -q --qf "%{version}" nvidia-driver-580xx)" ]] && ! pgrep -U 0 -x akmods; do sleep 5; done' bash "$kernel"
 '''
-# Ceux de RPM Fusion, puis ceux de l'image signée d'Universal Blue.
+# Ceux de RPM Fusion, puis ceux de la série actuelle de Terra et des deux images signées
+# d'Universal Blue.
 removes = [
     "xorg-x11-drv-nvidia*", "akmod-nvidia*", "kmod-nvidia*", "nvidia-settings-*",
     "nvidia-modprobe-*", "libnvidia-cfg", "libnvidia-fbc", "libnvidia-gpucomp",
-    "libnvidia-ml", "nvidia-driver", "nvidia-driver-cuda", "nvidia-driver-cuda-libs",
-    "nvidia-driver-libs", "nvidia-kmod-common", "nvidia-libXNVCtrl", "nvidia-modprobe",
-    "nvidia-persistenced", "nvidia-settings",
+    "libnvidia-ml", "nvidia-driver", "nvidia-driver-common", "nvidia-driver-cuda",
+    "nvidia-driver-cuda-libs", "nvidia-driver-libs", "nvidia-kmod-common", "nvidia-libXNVCtrl",
+    "nvidia-modprobe", "nvidia-persistenced", "nvidia-settings", "nvidia-xconfig",
+    "xorg-x11-nvidia",
 ]
 
 # Deux choix pour NVIDIA : voir docs/adr/0006. Le pilote signé vient d'Universal
@@ -492,7 +525,7 @@ default = false
 before_secure_boot = true
 default_when = ["secure-boot"]
 choice = "nvidia"
-replaces = ["nvidia-driver", "nvidia-driver-580xx"]
+replaces = ["nvidia-driver", "nvidia-driver-580xx", "nvidia-signed-580xx"]
 category = "graphics"
 when = ["gpu-nvidia-current", "uefi"]
 when_none = ["unknown-mok"]
@@ -512,6 +545,9 @@ check = '''
 /usr/libexec/pixodrome/pixodrome-nvidia-signed check open
 '''
 check_reports_updates = true
+check_older_kernel = '''
+/usr/libexec/pixodrome/pixodrome-nvidia-signed older-kernel open
+'''
 mok_request = '''
 ! mokutil --test-key /usr/share/pixodrome/keys/ublue-secure-boot.der | grep -qE 'already (enrolled|in db)'
 '''
@@ -519,17 +555,20 @@ commands = '''
 read -r code || true # given by Pixodrome, which shows it to you: the MOK screen asks for it
 dnf install -y skopeo mokutil terra-release-nvidia
 rpm -q akmod-nvidia nvidia-driver || rpm -q akmod-nvidia-580xx nvidia-driver-580xx || dnf config-manager setopt terra-nvidia.includepkgs=nvidia-driver-selinux
+/usr/libexec/pixodrome/pixodrome-nouveau install
 /usr/libexec/pixodrome/pixodrome-nvidia-signed install open
 dnf config-manager setopt terra-nvidia.includepkgs=nvidia-driver-selinux
 printf '%s\n' "$code" | /usr/libexec/pixodrome/pixodrome-mok --enroll /usr/share/pixodrome/keys/ublue-secure-boot.der
 '''
-# Ceux de RPM Fusion, puis ceux de Terra dont le nom porte la série.
+# Ceux de RPM Fusion, puis ceux de Terra dont le nom porte la série, et ceux que nvidia-driver-common
+# réunit pour la série actuelle.
 removes = [
     "xorg-x11-drv-nvidia*", "akmod-nvidia*", "kmod-nvidia*", "libnvidia-cfg-580xx",
     "libnvidia-fbc-580xx", "libnvidia-gpucomp-580xx", "libnvidia-ml-580xx",
     "nvidia-580xx-kmod-common", "nvidia-driver-580xx*", "nvidia-libXNVCtrl-580xx*",
     "nvidia-modprobe-*", "nvidia-persistenced-580xx", "nvidia-settings-*",
-    "nvidia-xconfig-580xx",
+    "nvidia-xconfig-580xx", "xorg-x11-nvidia-580xx",
+    "libnvidia-cfg", "libnvidia-gpucomp", "libnvidia-ml",
 ]
 
 [[modification]]
@@ -539,7 +578,7 @@ default = false
 before_secure_boot = true
 default_when = ["secure-boot"]
 choice = "nvidia"
-replaces = ["nvidia-driver-580xx"]
+replaces = ["nvidia-driver", "nvidia-driver-580xx", "nvidia-signed"]
 category = "graphics"
 when = ["gpu-nvidia-580xx", "uefi"]
 when_none = ["unknown-mok"]
@@ -559,6 +598,9 @@ check = '''
 /usr/libexec/pixodrome/pixodrome-nvidia-signed check lts
 '''
 check_reports_updates = true
+check_older_kernel = '''
+/usr/libexec/pixodrome/pixodrome-nvidia-signed older-kernel lts
+'''
 mok_request = '''
 ! mokutil --test-key /usr/share/pixodrome/keys/ublue-secure-boot.der | grep -qE 'already (enrolled|in db)'
 '''
@@ -566,17 +608,20 @@ commands = '''
 read -r code || true # given by Pixodrome, which shows it to you: the MOK screen asks for it
 dnf install -y skopeo mokutil terra-release-nvidia
 rpm -q akmod-nvidia nvidia-driver || rpm -q akmod-nvidia-580xx nvidia-driver-580xx || dnf config-manager setopt terra-nvidia.includepkgs=nvidia-driver-selinux
+/usr/libexec/pixodrome/pixodrome-nouveau install
 /usr/libexec/pixodrome/pixodrome-nvidia-signed install lts
 dnf config-manager setopt terra-nvidia.includepkgs=nvidia-driver-selinux
 printf '%s\n' "$code" | /usr/libexec/pixodrome/pixodrome-mok --enroll /usr/share/pixodrome/keys/ublue-secure-boot.der
 '''
-# Ceux de RPM Fusion, puis ceux de Terra dont le nom porte la série.
+# Ceux de RPM Fusion, puis ceux de Terra dont le nom porte la série, et ceux de la série actuelle
+# que cette image n'a pas.
 removes = [
     "xorg-x11-drv-nvidia*", "akmod-nvidia*", "kmod-nvidia*", "libnvidia-cfg-580xx",
     "libnvidia-fbc-580xx", "libnvidia-gpucomp-580xx", "libnvidia-ml-580xx",
     "nvidia-580xx-kmod-common", "nvidia-driver-580xx*", "nvidia-libXNVCtrl-580xx*",
     "nvidia-modprobe-*", "nvidia-persistenced-580xx", "nvidia-settings-*",
-    "nvidia-xconfig-580xx",
+    "nvidia-xconfig-580xx", "xorg-x11-nvidia-580xx",
+    "nvidia-driver-common", "nvidia-xconfig", "xorg-x11-nvidia",
 ]
 
 # EAC v2 refuse toute clé MOK inconnue : celle d'akmods doit partir, une fois le
@@ -762,6 +807,8 @@ removes = ["lact-libadwaita"]
 # Le noyau Fedora reste installé : secours, et seul accepté par EAC v2.
 # En Setup Mode, ou avec la clé personnelle enrôlée, Secure Boot doit être
 # réactivé : les mêmes règles s'appliquent.
+# Le pilote NVIDIA 580 ne se compile pas pour le noyau CachyOS courant (7.4.0) : ses cartes
+# n'ont que la version LTS. Si l'autre est déjà installé, il le reste : le plan le dit.
 # NVIDIA avec Secure Boot est exclu tant que le correctif du ticket
 # CachyOS/copr-linux-cachyos#101 n'est pas dans le COPR.
 
@@ -776,7 +823,7 @@ when_none = ["gpu-nvidia-current", "gpu-nvidia-580xx"]
 requires_if_secure_boot = ["secure-boot-key"]
 title = "CachyOS Kernel (BORE, ThinLTO)"
 windows = "No equivalent: Windows only has the kernel of Microsoft"
-notice = "May improve responsiveness when the processor is very busy. No gain in frames per second is demonstrated."
+notice = "May improve responsiveness when the processor is very busy. No gain in frames per second is demonstrated. This source also replaces akmods, the tool of Fedora that builds drivers on this computer, with its own version, which this kernel needs."
 summary = "Adds the software source of the CachyOS kernel, installs this other core of the system next to the one of Fedora, and lets the system load the drivers it needs."
 takes_effect = "restart"
 needed_to_start = true
@@ -784,6 +831,9 @@ source = "https://github.com/CachyOS/copr-linux-cachyos"
 check = '''
 rpm -q kernel-cachyos-lto
 '''
+# Ce COPR fournit aussi son akmods, qui remplace celui de Fedora. Ne pas l'exclure : celui
+# de Fedora ne sait pas compiler un module pour ce noyau, et ne le dit pas
+# (documentations/recherche-akmods-cachyos.md).
 commands = '''
 dnf copr enable -y bieszczaders/kernel-cachyos-lto
 dnf install -y kernel-cachyos-lto kernel-cachyos-lto-devel-matched
@@ -796,9 +846,8 @@ mode = "optional"
 default = true
 category = "kernel"
 unsigned_kernel = true
-when = ["cpu-x86-64-v3"]
-when_any = ["gpu-nvidia-current", "gpu-nvidia-580xx"]
-when_none = ["secure-boot", "setup-mode", "personal-key"]
+when = ["cpu-x86-64-v3", "gpu-nvidia-current"]
+when_none = ["gpu-nvidia-580xx", "secure-boot", "setup-mode", "personal-key"]
 conflicts = ["nvidia-signed", "nvidia-signed-580xx"]
 title = "CachyOS Kernel (BORE)"
 windows = "No equivalent: Windows only has the kernel of Microsoft"
@@ -822,14 +871,15 @@ mode = "optional"
 default = true
 category = "kernel"
 unsigned_kernel = true
-when = ["cpu-x86-64-v2-only"]
+when = ["cpu-x86-64-v2"]
+when_any = ["cpu-x86-64-v2-only", "gpu-nvidia-580xx"]
 when_none = ["nvidia-with-secure-boot"]
 requires_if_secure_boot = ["secure-boot-key"]
 conflicts = ["nvidia-signed", "nvidia-signed-580xx"]
-title = "CachyOS LTS Kernel for Older Processors (BORE)"
+title = "CachyOS LTS Kernel (BORE)"
 windows = "No equivalent: Windows only has the kernel of Microsoft"
 notice = "May improve responsiveness when the processor is very busy. No gain in frames per second is demonstrated."
-summary = "Adds the software source of the CachyOS kernel, installs its long-term version for older processors next to the kernel of Fedora, and lets the system load the drivers it needs."
+summary = "Adds the software source of the CachyOS kernel, installs its long-term version, for older processors and older NVIDIA cards, next to the kernel of Fedora, and lets the system load the drivers it needs."
 takes_effect = "restart"
 needed_to_start = true
 source = "https://github.com/CachyOS/copr-linux-cachyos"
@@ -875,6 +925,11 @@ for k in /boot/vmlinuz-*cachyos*; do /etc/kernel/install.d/96-pixodrome-sign.ins
 /usr/libexec/pixodrome/pixodrome-personal-key
 '''
 
+# D'abord le noyau, puis la règle : si aucun noyau CachyOS ne convient, le choix précédent
+# reste. Avec un pilote NVIDIA compilé ici, un nouveau noyau attend son module, et l'arrivée
+# de kmod-nvidia* dit qu'il est là. Les scripts sont copiés : ils servent encore sans
+# Pixodrome. Une copie différente de celle du paquet vient d'une autre version de Pixodrome :
+# le choix est à refaire.
 [[modification]]
 id = "kernel-cachyos-default"
 mode = "auto"
@@ -886,22 +941,27 @@ conflicts = ["kernel-fedora-default"]
 undoes = ["kernel-fedora-default"]
 title = "Start on the CachyOS Kernel by Default"
 windows = "Default boot entry (msconfig)"
-summary = "Starts the computer with the newest CachyOS kernel by default, and keeps this choice after each update."
+summary = "Starts the computer with the newest CachyOS kernel by default, and keeps this choice after each update. With an NVIDIA card, a new kernel waits until the installed driver is built for it."
 takes_effect = "restart"
 needed_to_start = true
 source = "https://github.com/CachyOS/copr-linux-cachyos"
 check = '''
-test -f /etc/dnf/libdnf5-plugins/actions.d/cachy-default.actions && ! test -e /etc/kernel/install.d/98-pixodrome-fedora-default.install
+grep -q 'pixodrome-default-kernel cachyos' /etc/dnf/libdnf5-plugins/actions.d/cachy-default.actions && ! test -e /etc/kernel/install.d/98-pixodrome-fedora-default.install || exit 1
+for script in pixodrome-default-kernel pixodrome-driver-module; do
+    cmp -s /usr/libexec/pixodrome/$script /etc/kernel/install.d/$script || exit 1
+done
 '''
 commands = '''
 dnf install -y libdnf5-plugin-actions
-rm -f /etc/kernel/install.d/98-pixodrome-fedora-default.install
+/usr/libexec/pixodrome/pixodrome-default-kernel cachyos refresh
+install -m 755 /usr/libexec/pixodrome/pixodrome-default-kernel /usr/libexec/pixodrome/pixodrome-driver-module /etc/kernel/install.d/
+rm -f /etc/kernel/install.d/98-pixodrome-fedora-default.install /etc/dnf/libdnf5-plugins/actions.d/pixodrome-fedora-default.actions
 mkdir -p /etc/dnf/libdnf5-plugins/actions.d
 cat > /etc/dnf/libdnf5-plugins/actions.d/cachy-default.actions <<'EOF'
-# After installing any kernel* package, set the latest CachyOS kernel as the default boot entry
-post_transaction:kernel*:in::/usr/bin/sh -c /usr/bin/grubby\ --set-default=/boot/$(ls\ /boot\ |\ grep\ vmlinuz.*cachy\ |\ sort\ -V\ |\ tail\ -1)
+# After installing any kernel* package, or the NVIDIA driver built for a kernel, set the latest CachyOS kernel as the default boot entry. With an NVIDIA driver, only a kernel that has it
+post_transaction:kernel*:in::/etc/kernel/install.d/pixodrome-default-kernel cachyos add
+post_transaction:kmod-nvidia*:in::/etc/kernel/install.d/pixodrome-default-kernel cachyos add
 EOF
-grubby --set-default="$(ls /boot/vmlinuz-*cachy* | sort -V | tail -1)"
 '''
 
 # L'inverse de la précédente : avant d'activer Secure Boot avec un noyau CachyOS que rien
@@ -918,15 +978,23 @@ conflicts = ["kernel-cachyos-default"]
 undoes = ["kernel-cachyos-default"]
 title = "Start on the Fedora Kernel by Default"
 windows = "Default boot entry (msconfig)"
-summary = "Starts the computer with the newest Fedora kernel by default, and keeps this choice after each update. Any other kernel stays installed, and in the startup menu."
+summary = "Starts the computer with the newest Fedora kernel by default, and keeps this choice after each update. With an NVIDIA card, a new kernel waits until it has the installed driver. Any other kernel stays installed, and in the startup menu."
 takes_effect = "restart"
 needed_to_start = true
 check = '''
-test -x /etc/kernel/install.d/98-pixodrome-fedora-default.install && ! test -e /etc/dnf/libdnf5-plugins/actions.d/cachy-default.actions
+test -f /etc/dnf/libdnf5-plugins/actions.d/pixodrome-fedora-default.actions && ! test -e /etc/dnf/libdnf5-plugins/actions.d/cachy-default.actions || exit 1
+for script in 98-pixodrome-fedora-default.install pixodrome-default-kernel pixodrome-driver-module; do
+    cmp -s /usr/libexec/pixodrome/$script /etc/kernel/install.d/$script || exit 1
+done
 '''
 commands = '''
 /usr/libexec/pixodrome/98-pixodrome-fedora-default.install refresh
-install -m 755 /usr/libexec/pixodrome/98-pixodrome-fedora-default.install /etc/kernel/install.d/
+install -m 755 /usr/libexec/pixodrome/98-pixodrome-fedora-default.install /usr/libexec/pixodrome/pixodrome-default-kernel /usr/libexec/pixodrome/pixodrome-driver-module /etc/kernel/install.d/
+mkdir -p /etc/dnf/libdnf5-plugins/actions.d
+cat > /etc/dnf/libdnf5-plugins/actions.d/pixodrome-fedora-default.actions <<'EOF'
+# After installing the NVIDIA driver built for a kernel, set the latest Fedora kernel that has it as the default boot entry
+post_transaction:kmod-nvidia*:in::/etc/kernel/install.d/pixodrome-default-kernel fedora add
+EOF
 rm -f /etc/dnf/libdnf5-plugins/actions.d/cachy-default.actions
 '''
 
@@ -976,7 +1044,9 @@ id = "sched-ext"
 mode = "optional"
 default = true
 category = "kernel"
-requires_any = ["kernel-cachyos-lto", "kernel-cachyos-gcc"]
+# Le noyau LTS le permet aussi, mais ces programmes ne sont pas essayés sans x86-64-v3.
+when = ["cpu-x86-64-v3"]
+requires_any = ["kernel-cachyos-lto", "kernel-cachyos-gcc", "kernel-cachyos-lts"]
 title = "Alternative CPU Schedulers (sched-ext, scx-manager)"
 windows = "Processor scheduling options"
 summary = "Adds the software source of the CachyOS tools, then installs other ways to share the processor between apps and an app to choose one, without changing the current one."
@@ -1031,10 +1101,13 @@ source = "https://onlineservices.epicgames.com/news/introducing-easy-anti-cheat-
 # témoin lisible par tous, présent seulement avec l'entrée. Un crochet différent de celui
 # du paquet vient d'une autre version de Pixodrome : l'entrée est à refaire.
 check = '''
-test -x /etc/kernel/install.d/97-pixodrome-eac.install && test -f /var/lib/pixodrome/eac-boot-entry && cmp -s /usr/libexec/pixodrome/97-pixodrome-eac.install /etc/kernel/install.d/97-pixodrome-eac.install
+test -x /etc/kernel/install.d/97-pixodrome-eac.install && test -f /var/lib/pixodrome/eac-boot-entry || exit 1
+for script in 97-pixodrome-eac.install pixodrome-driver-module; do
+    cmp -s /usr/libexec/pixodrome/$script /etc/kernel/install.d/$script || exit 1
+done
 '''
 commands = '''
-install -m 755 /usr/libexec/pixodrome/97-pixodrome-eac.install /etc/kernel/install.d/
+install -m 755 /usr/libexec/pixodrome/97-pixodrome-eac.install /usr/libexec/pixodrome/pixodrome-driver-module /etc/kernel/install.d/
 /etc/kernel/install.d/97-pixodrome-eac.install refresh
 '''
 

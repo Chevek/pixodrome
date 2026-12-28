@@ -1,5 +1,6 @@
 use serde::Serialize;
 
+use crate::driver_module::{is_driver, repair as repair_of_driver};
 use crate::resolution::{Awaiting, Resolution, Selection, Takeover, is_preferred, is_preselected};
 use crate::states::Presence;
 use crate::suitability::is_relevant;
@@ -71,9 +72,26 @@ impl Plan<'_> {
     }
 }
 
+/// What the user can run to remove the kernel of [`Warning::SupersededKernel`], with all its
+/// versions. The LTS one has other names. DNF keeps the kernel in use.
+pub const REMOVE_SUPERSEDED_KERNEL: &str =
+    "sudo dnf remove kernel-cachyos-core kernel-cachyos-devel";
+
 /// What the user must know before reading the plan.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Warning {
+    /// The NVIDIA driver is installed, but the kernel in use does not have its module.
+    /// Always first. The plan retains nothing to run but the repair, and the root helper
+    /// refuses anything else.
+    DriverModuleMissing {
+        /// Those that have it, the newest first: the user can start one of them. `None` if
+        /// this is unknown.
+        kernels: Option<Vec<String>>,
+        /// The driver that this plan applies.
+        repair: Option<String>,
+        /// Without a repair, those that the user can add.
+        drivers: Vec<String>,
+    },
     /// Earlier applications wait for a restart, which has not happened. Whether it
     /// is safe also depends on the drivers being built, which the plan does not know.
     RestartExpected(ExpectedRestart),
@@ -137,6 +155,10 @@ pub enum Warning {
     /// This plan installs these kernels, and Secure Boot is off: nothing signs them, so
     /// they will not start if the user turns it on later. To say in the report too.
     UnsignedKernels { kernels: Vec<String> },
+    /// This CachyOS kernel is installed, but the driver of the card, of the series 580, is
+    /// not built for its recent versions. The plan retains this other one instead, and
+    /// leaves the first installed: only the user removes it.
+    SupersededKernel { installed: String, by: String },
     /// Secure Boot is on and refuses these installed kernels, which this plan does not
     /// sign: the computer does not start by itself if one of them is the default one,
     /// which only root can know. Before what concerns the drivers.
@@ -154,6 +176,16 @@ pub enum Warning {
         id: String,
         options: Vec<ContraryOption>,
     },
+    /// The kernel that this modification of the plan brings is older than `current`, the
+    /// newest that this computer can start now. It becomes the default one.
+    OlderKernel {
+        id: String,
+        kernel: String,
+        current: String,
+    },
+    /// This modification of the plan brings its kernel, whose version is unknown: it may be
+    /// older than those of this computer.
+    UnknownKernel { id: String },
     /// No driver of the catalogue suits an NVIDIA card of this machine.
     NvidiaTooOld,
     /// The machine has NVIDIA cards of the current series and of the series 580.
@@ -401,6 +433,9 @@ pub enum ExcludedReason {
     UndoesBeforeRestart {
         undone: Vec<String>,
     },
+    /// The kernel in use does not have the module of the NVIDIA driver, see
+    /// [`Warning::DriverModuleMissing`]. It would be retained, and this is its only reason.
+    DriverModuleMissing,
     /// The user refused it.
     Refused,
     /// Only one modification of its group can be retained: this one.
@@ -512,6 +547,8 @@ pub enum LeftInPlaceReason {
     Undetermined(UndeterminedReason),
     /// The user refused its own commands.
     Refused,
+    /// Its own commands wait for the NVIDIA driver, see [`Warning::DriverModuleMissing`].
+    DriverModuleMissing,
     /// These detections are present: the machine may use it.
     RuledOut { detections: Vec<Detection> },
     /// These detections gave no answer: the machine may use it.
@@ -537,6 +574,17 @@ pub fn compute_plan<'a>(
     let (selection, ready) = match repair {
         Some(repair) => (selection.with(repair), ready.with(repair)),
         None => (selection, ready),
+    };
+
+    // Until the driver works, only what repairs it.
+    let wanted = ready;
+    let to_run = |m: &Modification| wanted.contains(&m.id) && analysis.state(m).to_run();
+    let ready = match &analysis.missing_module {
+        Some(_) => {
+            let repair = repair_of_driver(catalogue, analysis, to_run);
+            wanted.keeping(|m| !to_run(m) || repair.contains(m.id.as_str()))
+        }
+        None => wanted.clone(),
     };
 
     let is_retained = |m: &Modification| ready.contains(&m.id);
@@ -581,6 +629,9 @@ pub fn compute_plan<'a>(
                         ExcludedReason::AwaitingSetupMode { key: id }
                     }]
                 }
+                None if wanted.contains(&modification.id) => {
+                    vec![ExcludedReason::DriverModuleMissing]
+                }
                 None => resolution.excluded_reasons(modification, &selection, &ready, &given_up),
             };
             let mut reasons = reasons.into_iter();
@@ -602,8 +653,26 @@ pub fn compute_plan<'a>(
         let (leftover, by) = (planned.leftover.id.clone(), by.clone());
         Some(Warning::UnsupportedReplacement { leftover, by })
     }));
+    if let Some(missing) = &analysis.missing_module {
+        // It comes once the driver works, and its answer would change nothing before.
+        warnings.retain(|warning| !matches!(warning, Warning::UsageToChoose { .. }));
+        let mut drivers = retained.iter().filter(|r| r.to_run());
+        let repair = drivers.find(|r| is_driver(r.modification));
+        let repair = repair.map(|retained| retained.modification.id.clone());
+        let possible = catalogue
+            .modifications
+            .iter()
+            .filter(|m| repair.is_none() && is_driver(m) && resolution.possible(&m.id).is_some());
+        let missing = Warning::DriverModuleMissing {
+            kernels: missing.kernels.clone(),
+            drivers: possible.map(|m| m.id.clone()).collect(),
+            repair,
+        };
+        warnings.insert(0, missing);
+    }
     Ok(Plan {
-        secure_boot: SecureBoot::new(catalogue, analysis, choices),
+        // What it changes once the driver works.
+        secure_boot: SecureBoot::new(catalogue, &analysis.with_its_driver(), choices),
         warnings,
         retained,
         excluded,
@@ -756,6 +825,8 @@ fn own_outcome(action: &OwnAction, refused: bool, analysis: &Analysis) -> Leftov
         }
     } else if !open.is_empty() {
         LeftInPlaceReason::UndeterminedDetections { detections: open }
+    } else if analysis.missing_module.is_some() {
+        LeftInPlaceReason::DriverModuleMissing
     } else {
         return LeftoverOutcome::OwnAction {
             kind: action.kind,

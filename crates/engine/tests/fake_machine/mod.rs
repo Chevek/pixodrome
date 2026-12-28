@@ -5,10 +5,12 @@ use std::io;
 use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 
-use pixodrome_engine::{CommandOutput, EXPECTED_RESTART, Machine};
+use pixodrome_engine::{CommandOutput, DRIVER_MODULE_CHECK, EXPECTED_RESTART, Machine};
 
 /// Where the hook of the EAC entry says which startup options prevent it.
 pub const EAC_ENTRY_BLOCKED: &str = "/var/lib/pixodrome/eac-boot-entry-blocked";
+
+const SIGNED_DRIVER: &str = "/usr/libexec/pixodrome/pixodrome-nvidia-signed";
 
 /// A simulated machine. Any access that the test did not describe panics, so a
 /// forgotten one is noticed at once.
@@ -37,6 +39,9 @@ impl FakeMachine {
             .unreadable("/run/ostree-booted", io::ErrorKind::NotFound)
             .unreadable(EXPECTED_RESTART, io::ErrorKind::NotFound)
             .unreadable(EAC_ENTRY_BLOCKED, io::ErrorKind::NotFound)
+            .command(DRIVER_MODULE_CHECK, 0, "")
+            .command(&format!("{SIGNED_DRIVER} older-kernel open"), 0, "")
+            .command(&format!("{SIGNED_DRIVER} older-kernel lts"), 0, "")
             .env("XDG_CURRENT_DESKTOP", Some(desktop))
             .dir("/sys/firmware/efi", &["efivars"])
             .unreadable_dir("/sys/firmware/efi/efivars", io::ErrorKind::PermissionDenied)
@@ -211,7 +216,14 @@ impl FakeMachine {
             stdout: String::new(),
             stderr: stderr.into(),
         };
-        self.commands().insert(script.into(), Ok(output));
+        self.commands().insert(script.trim().into(), Ok(output));
+    }
+
+    /// What this known command prints, whatever its exit code.
+    pub fn print_also(&self, script: &str, stdout: &str) {
+        let mut commands = self.commands();
+        let output = commands.get_mut(script.trim()).unwrap().as_mut().unwrap();
+        output.stdout = stdout.into();
     }
 
     /// A command that succeeds and prints this.
@@ -227,11 +239,11 @@ impl FakeMachine {
             stdout: stdout.into(),
             stderr: String::new(),
         };
-        self.commands().insert(script.into(), Ok(output));
+        self.commands().insert(script.trim().into(), Ok(output));
     }
 
     pub fn failing_command(self, script: &str, error: io::ErrorKind) -> Self {
-        self.commands().insert(script.into(), Err(error));
+        self.commands().insert(script.trim().into(), Err(error));
         self
     }
 

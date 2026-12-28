@@ -3,7 +3,7 @@
 
 use crate::eac::EAC_ENTRY;
 use crate::secure_boot::{way_back_to_fedora, will_be_signed};
-use crate::states::{Presence, Signer};
+use crate::states::{OlderKernel, Presence, Signer};
 use crate::suitability::{
     exclude_each_other, lift_of, may_have_its_hardware, same_group, suits, unsuited_reasons,
 };
@@ -43,6 +43,12 @@ impl<'a> Selection<'a> {
             let id = &selected.modification.id;
             !awaiting.iter().any(|awaiting| awaiting.contains(id))
         });
+        rest
+    }
+
+    pub(crate) fn keeping(&self, is_kept: impl Fn(&Modification) -> bool) -> Self {
+        let mut rest = self.clone();
+        rest.0.retain(|selected| is_kept(selected.modification));
         rest
     }
 
@@ -360,7 +366,7 @@ impl<'a, 'i> Resolution<'a, 'i> {
                 .collect();
             // The sort is stable: the order of the file settles the rest.
             members.sort_by_key(|m| {
-                let applied = self.analysis.state(m).is_applied();
+                let applied = self.analysis.is_applied(m);
                 let preferred = is_preferred(m, self.analysis);
                 (!applied, !preferred, !m.default)
             });
@@ -459,8 +465,7 @@ impl<'a, 'i> Resolution<'a, 'i> {
 
     /// Whether it is applied, and not for hardware that is gone.
     pub(crate) fn is_in_place(&self, modification: &Modification) -> bool {
-        self.analysis.state(modification).is_applied()
-            && may_have_its_hardware(modification, self.analysis)
+        self.analysis.is_applied(modification) && may_have_its_hardware(modification, self.analysis)
     }
 
     /// The leftover that takes the place of a group of exclusive choices. One
@@ -534,7 +539,7 @@ impl<'a, 'i> Resolution<'a, 'i> {
     /// alternative prerequisites. Never on a guess either.
     fn is_preferred_by(&self, dependent: &Modification, id: &String) -> bool {
         dependent.prefers.contains(id)
-            && self.analysis.state(dependent).is_applied()
+            && self.analysis.is_applied(dependent)
             && self.are_detected(&dependent.prefers_when)
             && !self.has_applied_alternative(id)
     }
@@ -545,7 +550,7 @@ impl<'a, 'i> Resolution<'a, 'i> {
         let mut modifications = self.catalogue.modifications.iter();
         modifications.any(|other| {
             other.id != *id
-                && self.analysis.state(other).is_applied()
+                && self.analysis.is_applied(other)
                 && !self.choices.refused.contains(&other.id)
                 && self.catalogue.modifications.iter().any(|dependent| {
                     alternatives(dependent, self.analysis)
@@ -614,11 +619,24 @@ impl<'a, 'i> Resolution<'a, 'i> {
         warnings.extend(self.not_ready_for_secure_boot(selection, reminder.as_ref()));
         warnings.extend(reminder);
         warnings.extend(self.unsigned_kernels(selection));
+        warnings.extend(self.superseded_kernels(selection));
         let blocked_by = &self.analysis.eac_entry_blocked_by;
         if !blocked_by.is_empty() && selection.contains(EAC_ENTRY) {
             warnings.push(Warning::EacEntryBlocked {
                 id: EAC_ENTRY.into(),
                 options: blocked_by.clone(),
+            });
+        }
+        for modification in selection.modifications() {
+            let id = modification.id.clone();
+            warnings.extend(match self.analysis.older_kernel(modification) {
+                Some(OlderKernel::Older { kernel, current }) => Some(Warning::OlderKernel {
+                    id,
+                    kernel: kernel.clone(),
+                    current: current.clone(),
+                }),
+                Some(OlderKernel::Unknown) => Some(Warning::UnknownKernel { id }),
+                None => None,
             });
         }
         if detected(Detection::GpuNvidiaTooOld) {
@@ -643,8 +661,8 @@ impl<'a, 'i> Resolution<'a, 'i> {
             }
         }
         let modifications = self.catalogue.modifications.iter();
-        for left_out in modifications
-            .filter(|m| !selection.contains(&m.id) && self.analysis.state(m).is_applied())
+        for left_out in
+            modifications.filter(|m| !selection.contains(&m.id) && self.analysis.is_applied(m))
         {
             let id = &left_out.id;
             let refused = self.choices.refused.contains(id);
@@ -731,6 +749,28 @@ impl<'a, 'i> Resolution<'a, 'i> {
         let kernels = selected.filter(|m| m.unsigned_kernel && self.analysis.state(m).to_run());
         let kernels: Vec<_> = kernels.map(|kernel| kernel.id.clone()).collect();
         (!kernels.is_empty()).then_some(Warning::UnsignedKernels { kernels })
+    }
+
+    /// The installed kernels that a card of the series 580 rules out, if this selection has
+    /// another one.
+    fn superseded_kernels(&self, selection: &Selection<'a>) -> Vec<Warning> {
+        let Some(by) = selection.modifications().find(|m| m.unsigned_kernel) else {
+            return Vec::new();
+        };
+        let series = Detection::GpuNvidia580xx;
+        let modifications = self.catalogue.modifications.iter();
+        let superseded = modifications.filter(|m| {
+            m.unsigned_kernel
+                && m.when_none.contains(&series)
+                && self.are_detected(&[series])
+                && self.analysis.is_applied(m)
+        });
+        superseded
+            .map(|m| Warning::SupersededKernel {
+                installed: m.id.clone(),
+                by: by.id.clone(),
+            })
+            .collect()
     }
 
     /// What Secure Boot would refuse to start, and that this plan leaves so. Only with a
@@ -934,7 +974,7 @@ impl<'a, 'i> Resolution<'a, 'i> {
         drivers.iter().any(|m| suits(m, self.analysis))
             && !drivers
                 .iter()
-                .any(|m| selection.contains(&m.id) || self.analysis.state(m).is_applied())
+                .any(|m| selection.contains(&m.id) || self.analysis.is_applied(m))
     }
 
     /// The selected modifications that need this one.

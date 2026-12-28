@@ -1,0 +1,159 @@
+#!/usr/bin/bash
+# The only place that knows whether a kernel has the module of the installed NVIDIA driver,
+# without which the card displays nothing with it.
+#
+#   pixodrome-driver-module check [KERNEL]       without root. Fails if this kernel, by
+#                                                default the one in use, needs the module
+#                                                and does not have it. Succeeds without an
+#                                                NVIDIA card or without its driver
+#   pixodrome-driver-module kernels              without root: the installed kernels that have
+#                                                it, the newest first
+#   pixodrome-driver-module order [SERIES] < KERNELS   without root: the newest first, but the
+#                                                LTS ones of CachyOS before all with a driver
+#                                                of the series 580, which is not built for the
+#                                                others for long. SERIES: "current" or "580xx",
+#                                                by default that of the installed driver
+#   pixodrome-driver-module origin               without root: "signed" for the driver of Universal
+#                                                Blue, "built" for one whose module is built
+#                                                here, nothing without a driver or a card.
+#                                                126: unknown
+#   pixodrome-driver-module expected             without root: whether this computer has an
+#                                                NVIDIA card and its driver. 10: no driver,
+#                                                11: no card, another code: unknown
+#   pixodrome-driver-module build KERNEL         as root: builds it now if it is missing.
+#                                                Fails if it is still missing afterwards
+#   pixodrome-driver-module at-startup KERNEL    as root: if it is missing, has akmods build
+#                                                it at the next start, whatever kernel
+#                                                starts. Ends what an earlier call asked for
+#                                                and is no longer useful
+#
+# A copy is next to the kernel-install plugins that use it, in /etc/kernel/install.d, where
+# they go on working without Pixodrome. kernel-install only runs the files in .install.
+# pixodrome-nouveau has its own, for the same reason.
+set -euo pipefail
+
+root="${PIXODROME_ROOT:-}"
+
+# The state file stays if the user replaces the driver by hand: another one always comes with
+# one of these packages, which never go with the signed one.
+is_signed_driver() {
+    local others
+    [[ -e $root/var/lib/pixodrome/nvidia-signed ]] || return 1
+    others="$(rpm -qa --nosignature 'akmod-nvidia*' 'xorg-x11-drv-nvidia*' < /dev/null)" || return 0
+    [[ -z $others ]]
+}
+
+# As the detection of the engine (gpu.rs). Without the list of the devices, nothing says
+# that there is no card.
+may_have_card() {
+    local device vendor class
+    [[ -d $root/sys/bus/pci/devices ]] || return 0
+    for device in "$root"/sys/bus/pci/devices/*; do
+        { read -r vendor < "$device/vendor" && read -r class < "$device/class"; } 2> /dev/null || continue
+        [[ $vendor != 0x10de || $class != 0x03* ]] || return 0
+    done
+    return 1
+}
+
+# The versions of the drivers of Terra and of RPM Fusion that are installed. As akmods does,
+# --nosignature: rpm then needs no lock, even during a transaction.
+driver_versions() {
+    rpm -qa --nosignature --qf '%{version}\n' nvidia-driver 'nvidia-driver-[0-9]*xx' \
+        xorg-x11-drv-nvidia 'xorg-x11-drv-nvidia-[0-9]*xx' < /dev/null
+}
+
+# A module of another version does not work with the driver.
+has_module() {
+    local versions version
+    may_have_card || return 0
+    # Without an answer, nothing says that the module is missing.
+    versions="$(driver_versions)" || exit 126
+    [[ -n $versions ]] || return 0
+    if is_signed_driver; then
+        [[ "$(modinfo -k "$1" -F signer nvidia 2> /dev/null)" == "ublue kernel" ]]
+        return
+    fi
+    version="$(modinfo -k "$1" -F version nvidia 2> /dev/null)" || return 1
+    [[ -n $version ]] && grep -qFx -- "$version" <<< "$versions"
+}
+
+die() { echo "pixodrome-driver-module: $*" >&2; exit 1; }
+
+# The rescue entry of Fedora is another name for a kernel.
+kernels() {
+    local file version
+    for file in "$root"/boot/vmlinuz-*; do
+        version="${file##*/vmlinuz-}"
+        [[ $version != "*" && $version != 0-rescue-* ]] || continue
+        if has_module "$version"; then echo "$version"; fi
+    done | sort -rV
+}
+
+origin() {
+    local versions
+    may_have_card || return 0
+    versions="$(driver_versions)" || exit 126
+    [[ -n $versions ]] || return 0
+    if is_signed_driver; then echo signed; else echo built; fi
+}
+
+order() {
+    local series="${1:-}"
+    if [[ -n $series ]]; then
+        series="${series#current}"
+    elif may_have_card; then
+        # Without an answer, only the versions count.
+        series="$(rpm -qa --nosignature --qf '%{version}\n' 'nvidia-driver-580xx' 'xorg-x11-drv-nvidia-580xx' < /dev/null)" || true
+    fi
+    if [[ -n $series ]]; then
+        sort -rV | awk '/cachylts/ { print; next } { others = others $0 "\n" } END { printf "%s", others }'
+    else
+        sort -rV
+    fi
+}
+
+expected() {
+    local versions
+    # rpm -qa succeeds without its database, and names nothing.
+    rpm -q rpm > /dev/null || exit 1
+    versions="$(driver_versions)" || exit 1
+    [[ -n $versions ]] || exit 10
+    may_have_card || exit 11
+}
+
+build() {
+    # The installation of the driver starts one in the background. Only that of root: anyone
+    # can give this name to a program.
+    timeout 600 bash -c 'while pgrep -U 0 -x akmods > /dev/null; do sleep 5; done' ||
+        die "akmods is still building a module"
+    if has_module "$1"; then return; fi
+    ! is_signed_driver || die "the kernel $1 does not have the signed NVIDIA driver, which cannot be built here"
+    # It succeeds even if it built nothing: only the module counts.
+    akmods --kernels "$1" >&2 || true
+    has_module "$1" ||
+        die "the kernel $1 does not have the NVIDIA driver. If akmods tried to build it, the reason is in /var/cache/akmods"
+}
+
+at_startup() {
+    local wants="$root/etc/systemd/system/multi-user.target.wants" unit kernel
+    may_have_card || return 0
+    for unit in "$wants"/akmods@*.service; do
+        [[ -L $unit ]] || continue
+        unit="${unit##*/}" kernel="${unit#akmods@}" kernel="${kernel%.service}"
+        if [[ ! -e $root/boot/vmlinuz-$kernel ]] || has_module "$kernel"; then systemctl disable "$unit"; fi
+    done
+    unit="akmods@$1.service"
+    if has_module "$1" || is_signed_driver || [[ -L $wants/$unit ]]; then return; fi
+    if command -v akmods > /dev/null; then systemctl enable "$unit"; fi
+}
+
+case "${1:-}" in
+    check) has_module "${2:-$(uname -r)}" ;;
+    kernels) kernels ;;
+    order) order "${2:-}" ;;
+    origin) origin ;;
+    expected) expected ;;
+    build) build "${2:?a kernel}" ;;
+    at-startup) at_startup "${2:?a kernel}" ;;
+    *) die "usage: check [KERNEL], kernels, order [SERIES], origin, expected, build KERNEL, at-startup KERNEL" ;;
+esac

@@ -1,7 +1,7 @@
 //! Whether each modification is already applied, and each leftover present,
 //! according to its check. The checks only read the system: they never change it and never run as root.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, ErrorKind};
 use std::panic::resume_unwind;
 use std::sync::Mutex;
@@ -14,7 +14,7 @@ use crate::suitability::is_relevant;
 use crate::{Analysis, Catalogue, CommandOutput, Leftover, Machine, Modification};
 
 /// Enough for a check that asks a registry over a slow network.
-const LIMIT: Duration = Duration::from_secs(15);
+pub(crate) const LIMIT: Duration = Duration::from_secs(15);
 
 /// How many checks run at the same time.
 const WORKERS: usize = 8;
@@ -69,6 +69,38 @@ pub(crate) struct States {
     answers: BTreeMap<String, State>,
     /// For those that are applied and declare a `check_signer`.
     signers: BTreeMap<String, Signer>,
+    /// Those that are to do, but whose `check_in_place` finds them.
+    incomplete: BTreeSet<String>,
+    /// For those that the machine does not have and declare a `check_older_kernel`.
+    older_kernels: BTreeMap<String, OlderKernel>,
+}
+
+/// A modification brings a kernel older than those of the machine, or perhaps.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum OlderKernel {
+    Older {
+        /// What it brings.
+        kernel: String,
+        current: String,
+    },
+    Unknown,
+}
+
+impl OlderKernel {
+    fn read(result: io::Result<CommandOutput>) -> Option<Self> {
+        let output = result.ok()?;
+        match output.code? {
+            UPDATE_AVAILABLE => {
+                let (kernel, current) = output.stdout.trim().split_once(' ')?;
+                Some(Self::Older {
+                    kernel: kernel.into(),
+                    current: current.into(),
+                })
+            }
+            NETWORK_UNAVAILABLE | UPDATE_UNKNOWN => Some(Self::Unknown),
+            _ => None,
+        }
+    }
 }
 
 /// The key that signed what is applied, as its `check_signer` answers.
@@ -130,6 +162,15 @@ impl States {
 
     pub(crate) fn signer(&self, id: &str) -> Option<Signer> {
         self.signers.get(id).copied()
+    }
+
+    pub(crate) fn older_kernel(&self, id: &str) -> Option<&OlderKernel> {
+        self.older_kernels.get(id)
+    }
+
+    /// Whether the machine has it, even in an older version or incomplete.
+    pub(crate) fn is_applied(&self, id: &str) -> bool {
+        self.get(id).is_applied() || self.incomplete.contains(id)
     }
 
     /// A check compares signatures with the last known certificate. If its key is to
@@ -205,6 +246,8 @@ struct Check<'a> {
     needs_root: bool,
     reports_updates: bool,
     signer: Option<&'a str>,
+    in_place: Option<&'a str>,
+    older_kernel: Option<&'a str>,
 }
 
 impl<'a> From<&'a Modification> for Check<'a> {
@@ -215,6 +258,8 @@ impl<'a> From<&'a Modification> for Check<'a> {
             needs_root: modification.check_needs_root,
             reports_updates: modification.check_reports_updates,
             signer: modification.check_signer.as_deref(),
+            in_place: modification.check_in_place.as_deref(),
+            older_kernel: modification.check_older_kernel.as_deref(),
         }
     }
 }
@@ -227,8 +272,19 @@ impl<'a> From<&'a Leftover> for Check<'a> {
             needs_root: false,
             reports_updates: false,
             signer: None,
+            in_place: None,
+            older_kernel: None,
         }
     }
+}
+
+/// What the checks of one modification or leftover answered: see [`States`].
+struct Checked {
+    id: String,
+    state: State,
+    signer: Option<Signer>,
+    is_incomplete: bool,
+    older_kernel: Option<OlderKernel>,
 }
 
 /// Checks every leftover, and every modification that suits the machine or excludes one that does,
@@ -250,7 +306,12 @@ pub(crate) fn check_states(
         std::iter::from_fn(next)
             .map(|check| {
                 let state = run(machine, &check);
-                let signer = check.signer.filter(|_| state.is_applied());
+                let in_place = check.in_place.filter(|_| state == State::ToDo);
+                let is_incomplete = in_place.is_some_and(|script| {
+                    interpret(machine.run(script, LIMIT), false) == State::Done
+                });
+                let is_there = state.is_applied() || is_incomplete;
+                let signer = check.signer.filter(|_| is_there);
                 let signer =
                     signer.map(
                         |script| match interpret(machine.run(script, LIMIT), false) {
@@ -259,7 +320,16 @@ pub(crate) fn check_states(
                             _ => Signer::Undetermined,
                         },
                     );
-                (check.id.to_owned(), state, signer)
+                let older_kernel = check.older_kernel.filter(|_| !is_there);
+                let older_kernel =
+                    older_kernel.and_then(|script| OlderKernel::read(machine.run(script, LIMIT)));
+                Checked {
+                    id: check.id.to_owned(),
+                    state,
+                    signer,
+                    is_incomplete,
+                    older_kernel,
+                }
             })
             .collect()
     };
@@ -271,7 +341,20 @@ pub(crate) fn check_states(
             .collect()
     });
     let mut states = States::default();
-    for (id, state, signer) in results {
+    for checked in results {
+        let Checked {
+            id,
+            state,
+            signer,
+            is_incomplete,
+            older_kernel,
+        } = checked;
+        if let Some(older_kernel) = older_kernel {
+            states.older_kernels.insert(id.clone(), older_kernel);
+        }
+        if is_incomplete {
+            states.incomplete.insert(id.clone());
+        }
         if let Some(signer) = signer {
             states.signers.insert(id.clone(), signer);
         }
@@ -293,7 +376,7 @@ fn run(machine: &dyn Machine, check: &Check) -> State {
     interpret(machine.run(script, LIMIT), check.reports_updates)
 }
 
-fn interpret(result: io::Result<CommandOutput>, reports_updates: bool) -> State {
+pub(crate) fn interpret(result: io::Result<CommandOutput>, reports_updates: bool) -> State {
     let undetermined = |reason| State::Undetermined { reason };
     let output = match result {
         Ok(output) => output,

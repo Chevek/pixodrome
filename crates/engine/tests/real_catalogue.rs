@@ -8,11 +8,11 @@ use std::io::ErrorKind;
 use fake_machine::{FakeMachine, unknown_mok};
 use pixodrome_engine::NotReadyReason::{Incompatible, OtherKey, ToDo};
 use pixodrome_engine::{
-    ActionKind, Analysis, Answer, Catalogue, ChoiceError, Choices, Detection, EXPECTED_RESTART,
-    ExcludedReason, FedoraDefault, LeftInPlaceReason, LeftoverOutcome, Machine, NotReady,
-    NotReadyReason, Objection, Obstacle, Plan, RetainedReason, SecureBootEffect, SecureBootState,
-    State, UndeterminedReason, Usage, Warning, WayOut, analyse, compute_plan, load_catalogue,
-    objections, precautions,
+    ActionKind, Analysis, Answer, Catalogue, ChoiceError, Choices, DRIVER_MODULE_CHECK,
+    DRIVER_MODULE_KERNELS, Detection, EXPECTED_RESTART, ExcludedReason, FedoraDefault,
+    LeftInPlaceReason, LeftoverOutcome, Machine, NotReady, NotReadyReason, Objection, Obstacle,
+    Plan, RetainedReason, SecureBootEffect, SecureBootState, State, UndeterminedReason, Usage,
+    Warning, WayOut, analyse, compute_plan, load_catalogue, objections, precautions,
 };
 
 const V2_FLAGS: &str = "cx16 lahf_lm pni popcnt sse4_1 sse4_2 ssse3";
@@ -201,7 +201,19 @@ fn gives_the_results_that_the_spec_expects() {
             "NVIDIA 580",
             machine(GTX_1070, V3_FLAGS, false),
             &[],
-            &["nvidia-driver-580xx", "cuda-580xx", "kernel-cachyos-gcc"],
+            &["nvidia-driver-580xx", "cuda-580xx", "kernel-cachyos-lts"],
+        ),
+        (
+            "NVIDIA 580, v2",
+            machine(GTX_1070, V2_FLAGS, false),
+            &[],
+            &["nvidia-driver-580xx", "cuda-580xx", "kernel-cachyos-lts"],
+        ),
+        (
+            "NVIDIA 580, older than v2",
+            machine(GTX_1070, "pni ssse3", false),
+            &[],
+            &["nvidia-driver-580xx", "cuda-580xx"],
         ),
         (
             "NVIDIA 580, Secure Boot",
@@ -893,38 +905,28 @@ fn with_two_cards_the_second_pass_keeps_the_chosen_driver() {
     }
 }
 
-/// The two drivers of Terra have the same files: the commands of one fail while the other is
-/// there. With another key, that one still counts.
+/// Every driver replaces every other one, of its series or not. The key of the one that leaves
+/// no longer counts.
 #[test]
-fn only_a_driver_that_can_be_replaced_no_longer_counts() {
+fn a_driver_that_is_replaced_no_longer_counts() {
     let catalogue = catalogue();
-    let (current, old) = ("nvidia-driver", "nvidia-driver-580xx");
     let cards = [RTX_5090, GTX_1070].map(|card| ("0x10de", card, "0x030000"));
-    let machine = machine(RTX_5090, V3_FLAGS, false)
-        .pci(&cards)
-        .setup_mode(None)
-        .command(&check_of(&catalogue, old), 0, "")
-        .command(DRIVER_KEY_CHECK, 1, "");
-    let told = |added: &str| plan_with(&catalogue, &machine, &[added], &[]).warnings;
-    let stays = Warning::AppliedIncompatible {
-        applied: old.into(),
-        with: vec![current.into()],
-    };
-    let warnings = told(current);
-    assert!(warnings.contains(&stays), "{warnings:?}");
-    assert!(
-        warnings.contains(&not_ready(old, OtherKey, true)),
-        "{warnings:?}"
-    );
-    for signed in ["nvidia-signed", "nvidia-signed-580xx"] {
-        let warnings = told(signed);
-        let replaced = Warning::AppliedReplaced {
-            applied: old.into(),
-            by: signed.into(),
-        };
-        assert!(warnings.contains(&replaced), "{warnings:?}");
-        let is_told = |w: &Warning| matches!(w, Warning::NotReadyForSecureBoot { .. });
-        assert!(!warnings.iter().any(is_told), "{warnings:?}");
+    for old in ["nvidia-driver", "nvidia-driver-580xx"] {
+        let machine = machine(RTX_5090, V3_FLAGS, false)
+            .pci(&cards)
+            .setup_mode(None)
+            .command(&check_of(&catalogue, old), 0, "")
+            .command(DRIVER_KEY_CHECK, 1, "");
+        for added in NVIDIA.into_iter().filter(|id| *id != old) {
+            let warnings = plan_with(&catalogue, &machine, &[added], &[]).warnings;
+            let replaced = Warning::AppliedReplaced {
+                applied: old.into(),
+                by: added.into(),
+            };
+            assert!(warnings.contains(&replaced), "{warnings:?}");
+            let is_told = |w: &Warning| matches!(w, Warning::NotReadyForSecureBoot { modifications, .. } if modifications.iter().any(|m| m.id == old));
+            assert!(!warnings.iter().any(is_told), "{warnings:?}");
+        }
     }
 }
 
@@ -1948,7 +1950,7 @@ fn tells_before_the_enrolment_what_secure_boot_would_refuse() {
     let driver = |answer| {
         machine(RTX_5090, V3_FLAGS, false)
             .setup_mode(None)
-            .command("rpm -q akmod-nvidia nvidia-driver", 0, "")
+            .command("rpm -q akmod-nvidia nvidia-driver && /usr/libexec/pixodrome/pixodrome-driver-kernel check && /usr/libexec/pixodrome/pixodrome-nouveau check", 0, "")
             .command(
                 "/usr/libexec/pixodrome/pixodrome-driver-key check",
                 answer,
@@ -2122,6 +2124,121 @@ fn refusing_the_preselected_driver_leaves_the_free_one() {
     assert_eq!(other_warnings(&plan_with(&catalogue, &amd, &[], &[])), []);
 }
 
+const NVIDIA: [&str; 4] = [
+    "nvidia-driver",
+    "nvidia-driver-580xx",
+    "nvidia-signed",
+    "nvidia-signed-580xx",
+];
+
+/// The net is there even when the driver does not come after all.
+#[test]
+fn every_nvidia_driver_first_installs_what_replaces_a_missing_module() {
+    let catalogue = catalogue();
+    for id in NVIDIA {
+        let mut all = catalogue.modifications.iter();
+        let commands = &all.find(|m| m.id == id).unwrap().commands;
+        let install = "/usr/libexec/pixodrome/pixodrome-nouveau install";
+        let position = |start| commands.lines().position(|line| line.starts_with(start));
+        let driver = position("/usr/libexec/pixodrome/pixodrome-nvidia-signed").unwrap();
+        assert!(position(install).unwrap() < driver, "{id}");
+    }
+}
+
+/// The root helper accepts this list, whatever driver repairs the display.
+#[test]
+fn without_its_module_only_an_nvidia_driver_and_what_it_needs_are_left() {
+    let catalogue = catalogue();
+    for (card, by_itself, others) in [
+        (
+            RTX_5090,
+            "nvidia-driver",
+            ["nvidia-driver", "nvidia-signed"],
+        ),
+        (
+            GTX_1070,
+            "nvidia-driver-580xx",
+            ["nvidia-driver-580xx", "nvidia-signed-580xx"],
+        ),
+    ] {
+        let machine = || {
+            machine(card, V3_FLAGS, false)
+                .command(DRIVER_MODULE_CHECK, 1, "")
+                .command(DRIVER_MODULE_KERNELS, 0, "")
+        };
+        let review = |plan: &Plan| {
+            let (machine, ids) = (machine(), plan.ids_to_run());
+            let run = |script: &str, limit| machine.run(script, limit);
+            let analysis = analysis(&machine, &catalogue);
+            assert_eq!(objections(&ids, &catalogue, &analysis, &run), []);
+        };
+        let plan = plan_with(&catalogue, &machine(), &[], &[]);
+        assert_eq!(plan.ids_to_run(), ["terra", by_itself]);
+        review(&plan);
+        for driver in others {
+            let plan = plan_with(&catalogue, &machine(), &[driver], &[]);
+            let ids = plan.ids_to_run();
+            assert!(ids.contains(&driver), "{ids:?}");
+            assert!(!ids.contains(&EAC) && !ids.contains(&"multimedia-codecs"));
+            let missing = Warning::DriverModuleMissing {
+                kernels: Some(vec![]),
+                repair: Some(driver.into()),
+                drivers: vec![],
+            };
+            assert_eq!(plan.warnings[0], missing);
+            review(&plan);
+        }
+        let plan = plan_with(&catalogue, &machine(), &[], &others);
+        assert_eq!(plan.ids_to_run(), [""; 0]);
+    }
+}
+
+/// The kernel in use may have lost the module of the old driver, or never had it.
+#[test]
+fn after_a_change_of_card_the_repair_is_the_driver_of_the_new_one() {
+    let catalogue = catalogue();
+    let in_place = |id| {
+        let mut all = catalogue.modifications.iter();
+        let driver = all.find(|m| m.id == id).unwrap();
+        driver.check_in_place.clone().unwrap()
+    };
+    for (card, old, terra, signed) in [
+        (
+            RTX_5090,
+            "nvidia-driver-580xx",
+            "nvidia-driver",
+            "nvidia-signed",
+        ),
+        (
+            GTX_1070,
+            "nvidia-driver",
+            "nvidia-driver-580xx",
+            "nvidia-signed-580xx",
+        ),
+    ] {
+        for (secure_boot, by, expected) in [
+            (false, terra, vec!["terra", terra]),
+            (true, signed, vec!["terra", SIGNED_KEY, signed]),
+        ] {
+            let machine = machine(card, V3_FLAGS, secure_boot)
+                .command(in_place(old).trim(), 0, "")
+                .command(DRIVER_MODULE_CHECK, 1, "")
+                .command(DRIVER_MODULE_KERNELS, 0, "");
+            let plan = plan_with(&catalogue, &machine, &[], &[]);
+            assert_eq!(plan.ids_to_run(), expected);
+            let missing = Warning::DriverModuleMissing {
+                kernels: Some(vec![]),
+                repair: Some(by.into()),
+                drivers: vec![],
+            };
+            assert_eq!(plan.warnings[0], missing);
+            let (applied, by) = (old.into(), by.into());
+            let replaced = Warning::AppliedReplaced { applied, by };
+            assert!(plan.warnings.contains(&replaced), "{:?}", plan.warnings);
+        }
+    }
+}
+
 #[test]
 fn never_changes_an_applied_driver_by_itself() {
     let catalogue = catalogue();
@@ -2134,7 +2251,7 @@ fn never_changes_an_applied_driver_by_itself() {
             .count();
         (decided(&plan), applied, other_warnings(&plan))
     };
-    let driver = "rpm -q akmod-nvidia nvidia-driver";
+    let driver = "rpm -q akmod-nvidia nvidia-driver && /usr/libexec/pixodrome/pixodrome-driver-kernel check && /usr/libexec/pixodrome/pixodrome-nouveau check";
     let signed = "/usr/libexec/pixodrome/pixodrome-nvidia-signed check open";
 
     // Secure Boot is on without a key for it: nothing asks for one by itself.
@@ -2344,7 +2461,9 @@ fn performance_keeps_the_enrolled_key_once_applied() {
     for (card, suffix) in [(RTX_5090, ""), (GTX_1070, "-580xx")] {
         let driver = format!("nvidia-driver{suffix}");
         let driver = driver.as_str();
-        let check = format!("rpm -q akmod-nvidia{suffix} nvidia-driver{suffix}");
+        let check = format!(
+            "rpm -q akmod-nvidia{suffix} nvidia-driver{suffix} && /usr/libexec/pixodrome/pixodrome-driver-kernel check && /usr/libexec/pixodrome/pixodrome-nouveau check"
+        );
         let enrolled = || {
             let machine = machine(card, V3_FLAGS, true).secure_boot(true, Some(&list));
             with_rpm_fusion_answer(&catalogue, machine, 1)
@@ -2408,6 +2527,41 @@ fn performance_keeps_the_enrolled_key_once_applied() {
     }
 }
 
+/// The packages of the driver are there, but not its module: it is repaired, and neither
+/// the other driver nor another key takes the place of what is there.
+#[test]
+fn a_driver_without_its_module_is_repaired_and_not_replaced() {
+    let catalogue = catalogue();
+    let list = unknown_mok();
+    for (card, suffix) in [(RTX_5090, ""), (GTX_1070, "-580xx")] {
+        let driver = format!("nvidia-driver{suffix}");
+        let packages = format!("rpm -q akmod-nvidia{suffix} nvidia-driver{suffix}");
+        let without_module = |secure_boot| {
+            machine(card, V3_FLAGS, secure_boot)
+                .secure_boot(secure_boot, secure_boot.then_some(&list))
+                .command(&packages, 0, "")
+        };
+        for (secure_boot, keys) in [(false, &[][..]), (true, &["secure-boot-mok"])] {
+            let plan = plan_with(&catalogue, &without_module(secure_boot), &[], &[]);
+            let state = |id: &str| {
+                let mut retained = plan.retained.iter();
+                retained
+                    .find(|r| r.modification.id == id)
+                    .map(|r| r.state.clone())
+            };
+            assert_eq!(state(&driver), Some(State::ToDo), "{secure_boot}");
+            let ids = decided(&plan);
+            assert!(!ids.contains(&format!("nvidia-signed{suffix}")), "{ids:?}");
+            let retained = ids.iter().filter(|id| id.starts_with("secure-boot"));
+            assert_eq!(Vec::from_iter(retained), keys);
+        }
+        // It stays if the user refuses the repair.
+        let plan = plan_with(&catalogue, &without_module(false), &[], &[&driver]);
+        let id = driver.clone();
+        assert!(plan.warnings.contains(&Warning::AppliedRefused { id }));
+    }
+}
+
 #[test]
 fn performance_keeps_the_personal_key_already_in_the_firmware() {
     let catalogue = catalogue();
@@ -2416,7 +2570,9 @@ fn performance_keeps_the_personal_key_already_in_the_firmware() {
     for (card, suffix) in [(RTX_5090, ""), (GTX_1070, "-580xx")] {
         let driver = format!("nvidia-driver{suffix}");
         let driver = driver.as_str();
-        let driver_check = format!("rpm -q akmod-nvidia{suffix} nvidia-driver{suffix}");
+        let driver_check = format!(
+            "rpm -q akmod-nvidia{suffix} nvidia-driver{suffix} && /usr/libexec/pixodrome/pixodrome-driver-kernel check && /usr/libexec/pixodrome/pixodrome-nouveau check"
+        );
         let with_key = || {
             machine(card, V3_FLAGS, true)
                 .secure_boot(true, Some(&list))
@@ -2596,7 +2752,9 @@ fn protected_games_removes_the_akmods_key_when_an_unknown_one_is_enrolled() {
     for (card, suffix) in [(RTX_5090, ""), (GTX_1070, "-580xx")] {
         let [signed, driver] = ["nvidia-signed", "nvidia-driver"].map(|id| format!("{id}{suffix}"));
         let (signed, driver) = (signed.as_str(), driver.as_str());
-        let driver_check = format!("rpm -q akmod-nvidia{suffix} nvidia-driver{suffix}");
+        let driver_check = format!(
+            "rpm -q akmod-nvidia{suffix} nvidia-driver{suffix} && /usr/libexec/pixodrome/pixodrome-driver-kernel check && /usr/libexec/pixodrome/pixodrome-nouveau check"
+        );
         let enrolled = |secure_boot, code| {
             let machine =
                 machine(card, V3_FLAGS, secure_boot).secure_boot(secure_boot, Some(&list));
@@ -2861,10 +3019,14 @@ fn no_command_escapes_the_control_of_the_transactions() {
         include_str!("../../../system/pixodrome-nvidia-signed"),
         include_str!("../../../system/pixodrome-mok"),
         include_str!("../../../system/96-pixodrome-sign.install"),
+        include_str!("../../../system/96-pixodrome-nvidia-titles.install"),
         include_str!("../../../system/97-pixodrome-eac.install"),
         include_str!("../../../system/pixodrome-personal-key"),
         include_str!("../../../system/pixodrome-driver-key"),
         include_str!("../../../system/pixodrome-driver-kernel"),
+        include_str!("../../../system/pixodrome-driver-module"),
+        include_str!("../../../system/pixodrome-nouveau"),
+        include_str!("../../../system/pixodrome-default-kernel"),
         include_str!("../../../system/98-pixodrome-fedora-default.install"),
     ];
     for (id, commands) in commands.chain(scripts.map(|script| ("a script", script))) {
@@ -3016,7 +3178,7 @@ fn keeps_the_signed_driver_when_an_unknown_key_appears() {
 fn replaces_the_driver_of_a_card_that_is_gone() {
     let catalogue = catalogue();
     let machine = machine(RTX_5090, V3_FLAGS, false).command(
-        "rpm -q akmod-nvidia-580xx nvidia-driver-580xx",
+        "rpm -q akmod-nvidia-580xx nvidia-driver-580xx && /usr/libexec/pixodrome/pixodrome-driver-kernel check && /usr/libexec/pixodrome/pixodrome-nouveau check",
         0,
         "",
     );
@@ -3025,18 +3187,57 @@ fn replaces_the_driver_of_a_card_that_is_gone() {
         delicate(&first),
         ["nvidia-driver", "cuda", "kernel-cachyos-gcc"]
     );
-    let applied = || "nvidia-driver-580xx".to_owned();
-    let with = vec!["nvidia-driver".into()];
     assert_eq!(
         other_warnings(&first),
-        [Warning::AppliedIncompatible {
-            applied: applied(),
-            with
+        [Warning::AppliedReplaced {
+            applied: "nvidia-driver-580xx".into(),
+            by: "nvidia-driver".into(),
         }]
     );
     // The card does not use the free driver as long as this one is there.
     let none = plan_with(&catalogue, &machine, &[], &["nvidia-driver"]);
     assert!(!none.warnings.contains(&Warning::NvidiaFreeDriver));
+}
+
+/// The 580 driver is not built for the recent kernels of CachyOS: only the LTS one is offered.
+#[test]
+fn moves_the_series_580_to_the_lts_kernel() {
+    const GCC: &str = "kernel-cachyos-gcc";
+    const LTS: &str = "kernel-cachyos-lts";
+    let catalogue = catalogue();
+    let both = [RTX_5090, GTX_1070].map(|card| ("0x10de", card, "0x030000"));
+    let with = |card, installed: &[&str]| {
+        let machine = machine(card, V3_FLAGS, false);
+        installed.iter().fold(machine, |machine, id| {
+            machine.command(&check_of(&catalogue, id), 0, "")
+        })
+    };
+    let moves = |machine: &FakeMachine, refused: &[&str]| {
+        let plan = plan_with(&catalogue, machine, &[], refused);
+        let retained = |id: &str| plan.retained.iter().any(|r| r.modification.id == id);
+        let told = Warning::SupersededKernel {
+            installed: GCC.into(),
+            by: LTS.into(),
+        };
+        (
+            [GCC, LTS].map(retained),
+            plan.warnings.contains(&told),
+            retained("sched-ext"),
+        )
+    };
+    let only_lts = [false, true];
+    assert_eq!(moves(&with(GTX_1070, &[]), &[]), (only_lts, false, true));
+    // Until the user removes the other one, which nothing else does.
+    for installed in [&[GCC][..], &[GCC, LTS]] {
+        let machine = with(GTX_1070, installed);
+        assert_eq!(moves(&machine, &[]), (only_lts, true, true));
+        assert_eq!(moves(&machine, &[LTS]), ([false; 2], false, false));
+    }
+    let two_cards = with(RTX_5090, &[GCC]).pci(&both);
+    assert_eq!(moves(&two_cards, &[]), (only_lts, true, true));
+    // Nothing changes for the current series.
+    let current = with(RTX_5090, &[GCC]);
+    assert_eq!(moves(&current, &[]), ([true, false], false, true));
 }
 
 #[test]
@@ -3154,7 +3355,7 @@ struct Simulated {
     facts: Facts,
     /// The modifications whose check succeeds.
     done: BTreeSet<String>,
-    /// Those, and the ones that are there in a version perhaps outdated.
+    /// Those, and the ones that are there in a version perhaps outdated, or incomplete.
     applied: BTreeSet<String>,
     /// Those whose check gives no answer.
     unknown: BTreeSet<String>,
@@ -3273,7 +3474,9 @@ fn simulate(random: &mut Random, catalogue: &[Entry], leftovers: &[Entry]) -> Si
     if let Some(flags) = flags {
         machine = machine.file("/proc/cpuinfo", &format!("flags : {flags}\n"));
     }
+    let v2 = v3.zip(v2_only).map(|(v3, v2_only)| v3 || v2_only);
     facts.extend([("cpu-x86-64-v3", v3), ("cpu-x86-64-v2-only", v2_only)]);
+    facts.extend([("cpu-x86-64-v2", v2)]);
 
     let (uefi, secure_boot, setup_mode, unknown) = match random.below(11) {
         // A BIOS machine, then one whose firmware variables are hidden.
@@ -3347,6 +3550,7 @@ fn simulate(random: &mut Random, catalogue: &[Entry], leftovers: &[Entry]) -> Si
     let mut done = BTreeSet::new();
     let mut outdated = BTreeSet::new();
     let mut unknown = BTreeSet::new();
+    let mut perhaps_incomplete = Vec::new();
     let mostly_done = random.one_in(4);
     let (signer, signature_accepted) = *random.pick(&[
         (0, Some(true)),
@@ -3380,6 +3584,23 @@ fn simulate(random: &mut Random, catalogue: &[Entry], leftovers: &[Entry]) -> Si
             4 => machine.command(check.trim(), 12, ""),
             _ => machine.command(check.trim(), 1, ""),
         };
+        if let Some(in_place) = entry.text("check_in_place") {
+            machine = machine.command(in_place.trim(), 1, "");
+            if !succeeds && code == 5 {
+                perhaps_incomplete.push(entry);
+            }
+        }
+    }
+    // Its packages take the place of those of another driver.
+    for entry in perhaps_incomplete {
+        let mut group = catalogue
+            .iter()
+            .filter(|e| e.text("choice") == entry.text("choice"));
+        if !group.any(|e| done.contains(&e.id) || outdated.contains(&e.id)) {
+            let in_place = entry.text("check_in_place").unwrap();
+            machine = machine.command(in_place.trim(), 0, "");
+            outdated.insert(entry.id.clone());
+        }
     }
     // What a key signed is to sign again if this key is to enrol.
     for key in catalogue.iter().filter(|e| e.flag("needs_setup_mode")) {
@@ -3965,6 +4186,8 @@ fn violations(
                     && !added(id)
                     && prerequisites(one, simulated).iter().any(only_this)
             }
+            // The driver has its module here.
+            ExcludedReason::DriverModuleMissing => false,
             // No restart is expected here.
             ExcludedReason::UndoesBeforeRestart { .. } => false,
             ExcludedReason::Refused => refused(id),
@@ -4755,6 +4978,7 @@ fn respects_every_rule_on_many_machines() {
                     LeftoverOutcome::OwnAction { .. } => false,
                     LeftoverOutcome::LeftInPlace(reason) => match reason {
                         LeftInPlaceReason::Refused
+                        | LeftInPlaceReason::DriverModuleMissing
                         | LeftInPlaceReason::RuledOut { .. }
                         | LeftInPlaceReason::UndeterminedDetections { .. } => false,
                         LeftInPlaceReason::Undetermined(_) => false,

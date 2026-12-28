@@ -278,7 +278,7 @@ Testé sur machine simulée seulement (25/12/2026), jamais sur un vrai Dell.
 
 ## Correctif des modules signés (ticket 101)
 
-Le noyau CachyOS du COPR refuse un module signé par une clé de la base « db », ce que Fedora accepte grâce à un correctif maison. Deux utilisateurs ont confirmé que ce correctif règle le problème (19 et 20/12/2026). Il n'est pas encore dans le COPR officiel : CachyOS avec NVIDIA et Secure Boot reste donc exclu du catalogue. Quand il arrive, retirer `when_none = ["secure-boot", "setup-mode", "personal-key"]` de `kernel-cachyos-gcc` et `nvidia-with-secure-boot` de `kernel-cachyos-lts`, et ajouter ces noyaux à `kernel-cachyos-signing`.
+Le noyau CachyOS du COPR refuse un module signé par une clé de la base « db », ce que Fedora accepte grâce à un correctif maison. Deux utilisateurs ont confirmé que ce correctif règle le problème (19 et 20/12/2026). Il n'est pas encore dans le COPR officiel : CachyOS avec NVIDIA et Secure Boot reste donc exclu du catalogue. Quand il arrive, retirer `secure-boot`, `setup-mode` et `personal-key` de `when_none` dans `kernel-cachyos-gcc` et `nvidia-with-secure-boot` de `kernel-cachyos-lts`, et ajouter ces noyaux à `kernel-cachyos-signing`.
 
 ## NVIDIA et EAC v2
 
@@ -296,6 +296,16 @@ Module, pilote et noyau doivent correspondre : `system/pixodrome-nvidia-signed` 
 
 NV Guardian (GPL-3.0, KDE, Fedora 45) fait un travail proche. Aucun code n'en a été repris.
 
+**Quand une mise à jour est annoncée.** `check` compare les versions, sans télécharger l'image : le noyau dans l'étiquette `ostree.linux`, et le module (`nvidia_akmod_evr`, par exemple `3:620.85.02-3.fc45`) dans `io.github.ublue-os.akmods.fingerprint-inputs`, la même que celle du paquet `kmod-nvidia`. Étiquettes lues le 27/12/2026 sur les images `open` et `lts`, 44 et 45. Universal Blue reconstruit souvent une image à l'identique, et l'empreinte seule faisait alors télécharger 800 Mo pour rien.
+
+- Noyau plus récent, ou même noyau et pilote plus récent : mise à jour disponible. Un noyau plus ancien n'en est jamais une, même avec un pilote plus récent.
+- Étiquette absente ou illisible : réponse indéterminée (12). Le pilote en place reste.
+- Relancer les commandes de la modification ne télécharge rien si rien n'est plus récent.
+- Avant la première installation, `older-kernel` compare le noyau de l'image au plus récent parmi celui en cours et les noyaux Fedora installés. Le plan prévient s'il est plus ancien ou inconnu (`docs/plan-json.md`). `skopeo` vient donc avec le paquet de Pixodrome.
+
+**Dans GRUB**, le titre des noyaux sans ce module commence par `[no NVIDIA driver]`, au début, car GRUB coupe les titres longs. `system/96-pixodrome-nvidia-titles.install`, copié dans `/etc/kernel/install.d` avec `pixodrome-driver-module`, suit les ajouts et retraits de noyaux ; le greffon `actions` de DNF le relance quand `kmod-nvidia` arrive ou part. Sans carte NVIDIA, sans ce pilote, ou si aucun noyau n'a son module, les titres sont ceux de Fedora. L'entrée EAC garde le sien. Une installation faite par un Pixodrome plus ancien n'a ces titres qu'à la prochaine exécution des commandes du pilote.
+
+Vérifié le 28/12/2026 en conteneur, Fedora 44 et 45 (`tests/containers/leftovers.sh`, cas `signed_update`), avec une image factice plus ancienne, puis la vraie : noyau plus ancien annoncé, mise à jour annoncée puis faite, titres après chaque étape, y compris un `dnf remove kmod-nvidia` à la main et une entrée refaite par `kernel-install`, puis titres d'origine avec le pilote de Terra. DNF n'y propose ni noyau ni pilote plus récents tant qu'ils sont verrouillés : le retard d'Universal Blue ne bloque pas la mise à jour préalable. Non vérifié : le menu de GRUB à l'écran, une vraie carte.
 ### Garder la clé MOK en passant à « Performance »
 
 Avec Secure Boot actif, une clé MOK inconnue et le pilote de RPM Fusion, le plan retient la clé MOK au lieu de la clé personnelle, qui demande le Setup Mode, sauf si cette clé est déjà dans le firmware. Les deux pilotes signent avec la même clé, `/etc/pki/akmods/certs/public_key.der` : vérifié en conteneur le 24/12/2026, sur Fedora 44 et 45, pour les remplacements réussis (voir `fedora.md`). Les commandes n'enrôlent la clé que si `mokutil --test-key` ne la dit pas « already enrolled » : essayé avec un faux `mokutil` seulement. Non vérifié sur une vraie carte ni avec Secure Boot actif.
@@ -448,7 +458,7 @@ Essayé le 25/12/2026 dans des conteneurs Fedora 44 et 45 (`grubby` 8.40-88.fc44
 - Avec `cachy-default.actions` (`kernel-cachyos-default`), CachyOS revient aussi par défaut après une mise à jour du noyau Fedora. Retirer ce fichier ne suffit donc pas pour revenir à Fedora.
 - `UPDATEDEFAULT=no` ne suffit pas non plus : le défaut reste sur l'ancien noyau. Quand DNF le retire, `saved_entry` ne désigne plus rien et `grubby` prend la première entrée, celle de CachyOS.
 
-`kernel-fedora-default` installe donc `98-pixodrome-fedora-default.install`, qui passe après ces crochets et remet par défaut le noyau Fedora le plus récent. Avec le pilote signé, il ne prend qu'un noyau qui possède le module d'Universal Blue. Vérifié le 25/12/2026 sur Fedora 44 et 45 (`tests/containers/leftovers.sh`, cas `default_kernel`) :
+`kernel-fedora-default` installe donc `98-pixodrome-fedora-default.install`, qui passe après ces crochets et remet par défaut le noyau Fedora le plus récent. Avec un pilote NVIDIA, il ne prend qu'un noyau qui a son module (voir plus bas). Vérifié le 25/12/2026 sur Fedora 44 et 45 (`tests/containers/leftovers.sh`, cas `default_kernel`) :
 
 - le noyau Fedora reste par défaut après une mise à jour de CachyOS, et suit celles de Fedora ;
 - si le noyau par défaut est retiré, un autre noyau Fedora prend sa place ;
@@ -456,13 +466,57 @@ Essayé le 25/12/2026 dans des conteneurs Fedora 44 et 45 (`grubby` 8.40-88.fc44
 - sans noyau Fedora utilisable, la modification échoue et ne change rien ;
 - `kernel-cachyos-default` l'annule, et inversement.
 
+**Deux entrées pour un noyau.** `grubby --set-default=/boot/vmlinuz-…` prend la première entrée de ce noyau dans son propre ordre (`sort -Vr` sur les noms de fichiers). Celle d'EAC, `Fedora-pixodrome-eac`, passe avant les entrées habituelles si l'identifiant de la machine commence par un chiffre, soit 10 fois sur 16 : elle devenait alors l'entrée par défaut. Constaté le 27/12/2026 en conteneur, Fedora 44 et 45. `system/pixodrome-default-kernel` choisit donc l'entrée habituelle par son numéro (`--set-default-index`), et tout ce qui change le noyau par défaut passe par lui.
+
 La modification échoue aussi, sans rien changer, si `/etc/default/grub` n'a pas `GRUB_DEFAULT=saved` : GRUB ne lirait pas ce choix. Essayé dans une fausse racine seulement (`tests/fedora-default.sh`).
+
+### Jamais un noyau sans son module NVIDIA
+
+Avec une carte NVIDIA et un pilote installé, un noyau ne devient celui par défaut que s'il a le module de ce pilote : signé par Universal Blue pour le pilote signé, de la même version que le pilote pour ceux de Terra et de RPM Fusion. `system/pixodrome-driver-module check [NOYAU]` est seul à le dire, sans root. Les deux choix, Fedora et CachyOS, suivent les mêmes règles (`system/pixodrome-default-kernel`) :
+
+- à la demande, le module qui manque au noyau le plus récent est compilé aussitôt. S'il ne se compile pas, un noyau plus ancien du même choix convient ; sinon la modification échoue ;
+- après une mise à jour, le nouveau noyau attend son module. `akmods` le compile en arrière-plan, puis l'arrivée du paquet `kmod-nvidia*` déclenche le changement (greffon `actions` de DNF) ;
+- pendant une mise à jour hors ligne, le crochet d'`akmods` ne compile rien, et `akmods.service` ne compile au démarrage que pour le noyau en cours : le nouveau noyau n'aurait jamais son module. Pixodrome active donc `akmods@NOYAU.service`, qui le compile au démarrage suivant, quel que soit le noyau démarré, puis le désactive. Le nouveau noyau ne sert alors qu'au redémarrage d'après ;
+- si plus aucun noyau du choix n'a le module, comme après une mise à jour du pilote : avec CachyOS, un noyau Fedora qui l'a prend la place ; sinon le plus récent du choix reste par défaut, et `akmods` compile son module au démarrage, comme avant.
+
+Les scripts sont copiés dans `/etc/kernel/install.d`, et une copie différente de celle du paquet rend la modification « à faire » : une machine déjà préparée reçoit ainsi la nouvelle règle.
+
+Vérifié le 27/12/2026 en conteneur, Fedora 44 et 45 (`tests/containers/leftovers.sh`, cas `default_kernel_nvidia`), avec les vrais noyaux Fedora et CachyOS, `grubby`, `akmods` et le pilote de Terra de la série actuelle : pilote « à faire » sans son module puis réparé, compilation à la demande, attente du module, puis changement à l'arrivée de `kmod-nvidia`. Rien n'exécute les services dans un conteneur : `akmods@NOYAU.service` est seulement activé, et sa commande lancée à la main. Non vérifié : un vrai démarrage, une vraie mise à jour hors ligne, une vraie carte NVIDIA. La série 580 et l'échec de compilation sont essayés dans une fausse racine seulement.
+
+### Module NVIDIA absent au démarrage
+
+Les paquets de Terra bloquent nouveau et nova-core, dans `modprobe.d` et sur la ligne de démarrage. Cela empêche seulement leur chargement automatique : `modprobe nouveau`, par son nom, reste possible.
+
+Les quatre pilotes du catalogue installent donc `pixodrome-nouveau.service` (`system/pixodrome-nouveau`), avant leur transaction, pour qu'il serve même si la compilation échoue. À chaque démarrage sans `/sys/module/nvidia`, après `akmods.service` et `akmods@NOYAU.service`, et avant l'écran de connexion :
+
+- sans carte NVIDIA, il ne fait rien ; sans pilote installé, il se retire lui-même. Il ne part donc pas dans la transaction qui retire le pilote, mais au démarrage suivant ;
+- si le module est là, il essaie de le charger ; sinon, ou si cela échoue, il charge nouveau.
+
+Ses scripts sont copiés dans `/etc/pixodrome` : il marche encore si Pixodrome est désinstallé. SELinux n'a pas de règle pour un programme de `/etc` : le service lance donc `/usr/bin/bash` avec le script en argument (règles lues avec `sesearch` sur Fedora 44 et 45, le 27/12/2026 ; pas essayé au démarrage).
+
+Un pilote déjà installé par une version précédente, sans ce service ou avec d'anciennes copies, redevient « à faire » pour Terra et « mise à jour disponible » pour le pilote signé, dont les titres du menu sont comparés de même.
+
+Pendant ce temps, Pixodrome n'applique que la réparation du pilote, avant toute mise à jour du système (`docs/plan-json.md`, « Module NVIDIA manquant »). Pour choisir l'ancien noyau : `sudo grub2-editenv - set menu_show_once=1` montre une fois, pendant 60 secondes, le menu que Fedora cache (lu dans `/etc/grub.d/12_menu_auto_hide`, Fedora 45).
+
+Essayé dans une fausse racine (`tests/nouveau.sh`) et sur l'ordinateur simulé (`crates/cli/tests/driver_module.rs`). Vérifié le 27/12/2026 en conteneur, Fedora 44 et 45 (`tests/containers/leftovers.sh`, cas `default_kernel_nvidia`), avec le pilote de Terra de la série actuelle : le service est activé et `systemd-analyze verify` l'accepte, nouveau est bloqué mais `modprobe -n nouveau` le chargerait, et le noyau qui a le module est nommé. nouveau est dans `kernel-modules`, pas dans `kernel-core`. Le pilote signé et la série 580 n'ont pas été essayés avec ce service. **Non vérifié : l'affichage réel**, le chargement de nouveau et l'ordre des services pendant un vrai démarrage, faute de vraie carte NVIDIA.
 
 ### Le pilote « Performance » et le noyau par défaut
 
-Les commandes de « Performance » compilent le pilote pour le noyau en cours. Si ses en-têtes manquent, `system/pixodrome-driver-kernel` le compile pour le plus récent qui a les siens, et met ce noyau par défaut avec `grubby --set-default`. Jusqu'au 25/12/2026, ce choix ignorait l'origine du noyau. Constaté ce jour-là dans des conteneurs Fedora 44 et 45 : avec Secure Boot actif, le retour au noyau Fedora fait et les seuls en-têtes de CachyOS présents, `grubby` remettait par défaut le noyau CachyOS 7.4.0-3, que Secure Boot refuse. `akmods` se contente en effet des en-têtes de CachyOS.
+Les commandes de « Performance » compilent le pilote pour le noyau en cours. Si ses en-têtes manquent, `system/pixodrome-driver-kernel` le compile pour le plus récent qui a les siens, et met ce noyau par défaut, seulement si le module est là : `akmods` rend 0 même après un échec. Jusqu'au 25/12/2026, ce choix ignorait l'origine du noyau. Constaté ce jour-là dans des conteneurs Fedora 44 et 45 : avec Secure Boot actif, le retour au noyau Fedora fait et les seuls en-têtes de CachyOS présents, `grubby` remettait par défaut le noyau CachyOS 7.4.0-3, que Secure Boot refuse. `akmods` se contente en effet des en-têtes de CachyOS.
 
-Le script ne prend donc qu'un noyau Fedora si Secure Boot est actif, ou illisible, ou si `98-pixodrome-fedora-default.install` est en place. Sans en-têtes de Fedora, il installe `kernel-devel-matched`, qui apporte aussi son noyau. Vérifié le 25/12/2026 sur Fedora 44 et 45 (`tests/containers/leftovers.sh`, cas `driver_kernel`), avec les vrais noyaux, `grubby` et `akmods`, et un firmware simulé : le noyau par défaut reste celui de Fedora, et il a le pilote. Non essayé : une vraie carte.
+Le script ne prend donc qu'un noyau Fedora si Secure Boot est actif, ou illisible, ou si `98-pixodrome-fedora-default.install` est en place. Sans en-têtes de Fedora, il installe `kernel-devel-matched`, qui apporte aussi son noyau, et `kernel-modules` depuis le 28/12/2026 : sans lui, ce noyau n'a ni nouveau ni la plupart des pilotes. Vérifié le 25/12/2026 sur Fedora 44 et 45 (`tests/containers/leftovers.sh`, cas `driver_kernel`), avec les vrais noyaux, `grubby` et `akmods`, et un firmware simulé : le noyau par défaut reste celui de Fedora, et il a le pilote. Non essayé : une vraie carte.
+
+### La série 580 et le noyau CachyOS
+
+Le pilote 580.196.11 ne se compile pas pour le noyau CachyOS courant, 7.4.0 (`recherche-mises-a-jour.md`). Avec une carte de cette série, même à côté d'une carte récente, le catalogue ne propose donc que `kernel-cachyos-lts`, aux processeurs x86-64-v2 et plus récents (décision du mainteneur, 28/12/2026). Le COPR le compile pour x86-64-v2, avec `sched_ext` (configuration du paquet 6.18.70 lue le 28/12/2026, Fedora 44 et 45).
+
+Si le noyau courant est déjà installé :
+
+- le plan retient le noyau LTS, et dit que l'autre reste installé (`superseded-kernel`). Aucune commande ne le retire. L'utilisateur peut le faire une fois démarré sur le noyau LTS : `sudo dnf remove kernel-cachyos-core kernel-cachyos-devel` ;
+- `pixodrome-default-kernel cachyos` met le noyau LTS avant les autres noyaux CachyOS tant que le pilote 580 est là, même si un autre a encore son module (`pixodrome-driver-module order`) ;
+- si l'ordinateur tourne justement sur le noyau sans module, seule la réparation du pilote est permise, et elle ne peut pas aboutir pour ce noyau. `pixodrome-driver-kernel` essaie alors les autres noyaux qui ont leurs en-têtes, et met par défaut le premier qui réussit. `/var/lib/pixodrome/driver-not-built` note les échecs et `/var/lib/pixodrome/driver-kernel` le noyau choisi, pour que le pilote compte ensuite comme fait. Après le redémarrage sur ce noyau, le plan propose le noyau LTS.
+
+Vérifié le 28/12/2026 en conteneur, Fedora 44 et 45 (`tests/containers/leftovers.sh`, cas `lts_580xx`), avec les vrais noyaux, `grubby`, `akmods` et le pilote 580.196.11 de Terra : réparation sur le noyau 7.4.0-5, qui rend le noyau Fedora 7.3.11 par défaut, puis passage au noyau LTS 6.18.70, compilé et mis par défaut sans aucun retrait, gardé par défaut après une réinstallation de l'autre, et enfin retrait de l'autre par la commande montrée. `uname -r` et la carte étaient simulés. **Non vérifié sur une vraie carte**, ni avec un vrai redémarrage.
 
 Sans partition séparée pour `/boot`, `grubby --default-kernel` répond `/boot/boot/vmlinuz-…` : le crochet ne compare donc que le nom du fichier.
 
@@ -514,6 +568,8 @@ Vérifié le 25/12/2026 dans des conteneurs Fedora 44 et 45 (`tests/containers/l
 ## LTO ou GCC
 
 Les deux recettes du COPR ne diffèrent que par l'option LTO. Phoronix (Linux 6.19) : peu de changement sur la plupart des 163 tests, environ 6 % sur une vingtaine. Aucune mesure trouvée en jeu. LTO pour AMD et Intel ; GCC pour NVIDIA, dont le module devrait sinon être compilé avec Clang.
+
+Le COPR du noyau LTO remplace aussi `akmods` de Fedora par le sien. **Ne pas l'exclure (`excludepkgs`) et ne pas remettre celui de Fedora** : lui seul compile avec Clang les modules de ce noyau. Avec celui de Fedora, ils échouent tous, et `akmods` rend quand même 0. Preuves, différences et création de la clé : `recherche-akmods-cachyos.md`. Le COPR `kernel-cachyos` ne fournit que des noyaux, aucun paquet de Fedora (`dnf repoquery` du 28/12/2026, Fedora 44 et 45).
 
 ## À tester
 

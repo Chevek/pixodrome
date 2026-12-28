@@ -2,8 +2,16 @@
 //! simulates their successes, their failures and what they change. It never
 //! touches the real system.
 
+mod conditions;
 #[path = "../../../engine/tests/fake_machine/mod.rs"]
 pub mod fake_machine;
+mod flatpaks;
+mod module;
+mod offline;
+pub mod restarts;
+
+#[allow(unused_imports)]
+pub use offline::{Other, Start};
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs;
@@ -16,13 +24,20 @@ use std::time::Duration;
 use fake_machine::FakeMachine;
 use pixodrome_application::background::{BUILD_FAILED, BUILDING, BUILDING_ENDS};
 use pixodrome_application::mok::{MOK_DELETIONS, MOK_ENROLMENTS};
-use pixodrome_application::session::{Helper, Restart, Restarter};
-use pixodrome_application::transaction::{Change, Kernels, PlannedPackage, Record};
+use pixodrome_application::session::Helper;
+use pixodrome_application::transaction::{
+    Change, InstallOnly, Kernels, PlannedPackage, Record, Removals,
+};
+use pixodrome_application::update::flatpaks::{HAS_SYSTEM, HAS_USER};
+use pixodrome_application::update::last::{ARMED_UPDATE, STATE};
+use pixodrome_application::update::module::NEEDED;
+use pixodrome_application::update::scheduled::SCHEDULED;
 use pixodrome_application::{
-    CHECK_UPDATES, Commands, Executor, HISTORY, Hold, InSession, LogFile, Output, PROOF, Secret,
-    SessionExecutor, Stop, User, helper,
+    CHANGED_SINCE_START, CHECK_UPDATES, Commands, Executor, FIRMWARE_UPDATES, HISTORY, Hold,
+    InSession, LogFile, Output, PROOF, Secret, SessionExecutor, Stop, User, helper,
 };
 use pixodrome_engine::{CommandOutput, EXPECTED_RESTART, Machine, Modification};
+use restarts::Restarts;
 use serde_json::{Value, json};
 
 /// Finds the processes that the display manager started for the session of alice.
@@ -63,10 +78,11 @@ pub struct FakeComputer {
     already_applying: bool,
     without_logind: bool,
     awake: Arc<AtomicBool>,
-    restarts: Mutex<Vec<Restart>>,
-    refuses_to_restart: bool,
+    restarts: Restarts,
     forgets_restarts: bool,
     root_log: RootLog,
+    offline: Mutex<offline::Offline>,
+    module_build: module::ModuleBuild,
     /// The logs of root and the state directory of alice.
     files: TestDirectory,
 }
@@ -112,12 +128,17 @@ impl Drop for TestDirectory {
     }
 }
 
+/// Changes at every start of the computer.
+const BOOT_ID: &str = "/proc/sys/kernel/random/boot_id";
+
 /// The text of each log of this directory, the oldest first.
 fn logs(directory: &Path) -> Vec<String> {
     let Ok(entries) = fs::read_dir(directory) else {
         return Vec::new();
     };
     let mut paths: Vec<_> = entries.map(|entry| entry.unwrap().path()).collect();
+    // The saved choices are there too.
+    paths.retain(|path| path.extension().is_some_and(|end| end == "log"));
     paths.sort();
     let texts = paths.iter().map(|path| fs::read_to_string(path).unwrap());
     texts.collect()
@@ -142,6 +163,17 @@ struct Planned {
     /// With `--no-plugins` for example, by this login identifier.
     uncontrolled_by: Option<u32>,
     late: bool,
+}
+
+impl Planned {
+    /// What the history of DNF says of it once it is done.
+    fn changes(&self) -> BTreeSet<Change> {
+        let changes = self.packages.iter().map(|package| Change {
+            action: package.action,
+            nevra: package.full_nevra.clone(),
+        });
+        changes.collect()
+    }
 }
 
 /// What root commands do when they run.
@@ -291,13 +323,14 @@ impl Execution {
 #[allow(dead_code)]
 impl FakeComputer {
     /// This machine, where alice asks for the application, from the desktop that
-    /// it announces. No system update waits, and no driver is being built.
+    /// it announces. No system update waits, no Flatpak is installed, no
+    /// tool answers for the firmware, and no driver is being built.
     pub fn new(machine: FakeMachine) -> Self {
         let desktop = machine.env_var("XDG_CURRENT_DESKTOP");
         let files = TestDirectory::new();
         let state = files.path().join("state");
         let computer = Self {
-            machine: machine
+            machine: conditions::usual(machine)
                 .env("PKEXEC_UID", Some("1000"))
                 .env("XDG_STATE_HOME", state.to_str())
                 .printing_command(
@@ -305,8 +338,17 @@ impl FakeComputer {
                     "alice:x:1000:1001:Alice:/home/alice:/bin/bash\n",
                 )
                 .file("/proc/self/loginuid", "1000")
+                .file(BOOT_ID, "the-first-start\n")
                 .printing_command(HISTORY, "[]")
                 .command(CHECK_UPDATES, 0, "")
+                .printing_command(SCHEDULED, "")
+                .command(CHANGED_SINCE_START, 1, "")
+                .unreadable(ARMED_UPDATE, io::ErrorKind::NotFound)
+                .unreadable(STATE, io::ErrorKind::NotFound)
+                .command(FIRMWARE_UPDATES, 127, "")
+                .command(HAS_SYSTEM, 1, "")
+                .command(HAS_USER, 1, "")
+                .command(NEEDED, 1, "")
                 .command(BUILDING, 1, "")
                 .command(BUILD_FAILED, 1, ""),
             executions: HashMap::new(),
@@ -327,10 +369,11 @@ impl FakeComputer {
             already_applying: false,
             without_logind: false,
             awake: Arc::default(),
-            restarts: Mutex::default(),
-            refuses_to_restart: false,
+            restarts: Restarts::default(),
             forgets_restarts: false,
             root_log: RootLog::Possible,
+            offline: Mutex::default(),
+            module_build: module::ModuleBuild::default(),
             files,
         };
         computer.logged_into(desktop.as_deref())
@@ -410,12 +453,6 @@ impl FakeComputer {
         self
     }
 
-    /// As when an application asks not to be interrupted.
-    pub fn refusing_to_restart(mut self) -> Self {
-        self.refuses_to_restart = true;
-        self
-    }
-
     /// `/run` is full: what an application leaves there is lost.
     pub fn forgetting_restarts(mut self) -> Self {
         self.forgets_restarts = true;
@@ -424,13 +461,10 @@ impl FakeComputer {
 
     /// The computer starts again, whatever restarted it: `/run` is empty then.
     pub fn start_again(&self) {
+        self.install_what_is_armed();
+        self.machine.change_file(BOOT_ID, Ok(b"another-start\n"));
         let error = io::ErrorKind::NotFound;
         self.machine.change_file(EXPECTED_RESTART, Err(error));
-    }
-
-    /// The restarts that were asked for, in order.
-    pub fn restarts(&self) -> Vec<Restart> {
-        self.restarts.lock().unwrap().clone()
     }
 
     /// `pkexec` ends with this code, without starting the helper.
@@ -499,6 +533,11 @@ impl FakeComputer {
         logs(&self.files.path().join("state/pixodrome"))
     }
 
+    /// Where the choices of alice are kept for after a restart.
+    pub fn saved_choices(&self) -> PathBuf {
+        self.files.path().join("state/pixodrome/resume.json")
+    }
+
     /// What the control does from the beginning.
     pub fn control(self, control: Control) -> Self {
         *self.control.lock().unwrap() = control;
@@ -522,12 +561,17 @@ impl FakeComputer {
     fn ask_control(
         &self,
         planned: &Planned,
-        removes: &[String],
+        removes: Removals,
         on_output: &mut dyn FnMut(Output),
     ) -> Option<BTreeSet<Change>> {
+        let installed = ["6.8-1", "6.9-1", "7.0-1"].map(|version| InstallOnly {
+            name: "kernel-core".into(),
+            arch: "x86_64".into(),
+            full_nevra: format!("kernel-core-0:{version}.x86_64"),
+        });
         let kernels = Kernels {
             running: "7.0-1.x86_64",
-            installed: &[],
+            installed: &installed,
             limit: 3,
             requires: &|_| Vec::new(),
         };
@@ -611,6 +655,13 @@ impl Executor for FakeComputer {
         self.executed.lock().unwrap().push(script.into());
         let code = commands.mok_code.cloned();
         self.mok_codes.lock().unwrap().push(code.clone());
+        if let Some(result) = self.execute_offline(commands, on_output) {
+            assert_ne!(self.awake.load(Ordering::SeqCst), self.without_logind);
+            return result;
+        }
+        if let Some(result) = self.execute_module_build(commands, on_output) {
+            return result;
+        }
         let Some(execution) = self.executions.get(script) else {
             panic!("unexpected root commands {script}");
         };
@@ -671,6 +722,11 @@ impl Executor for FakeComputer {
         Ok(())
     }
 
+    fn remember_update(&self, armed: &str) -> io::Result<()> {
+        self.machine.change_file(ARMED_UPDATE, Ok(armed.as_bytes()));
+        Ok(())
+    }
+
     fn create_log(&self) -> io::Result<Box<dyn Write + Send>> {
         match self.root_log {
             RootLog::Possible => {
@@ -681,6 +737,10 @@ impl Executor for FakeComputer {
             RootLog::Impossible => Err(io::ErrorKind::ReadOnlyFilesystem.into()),
             RootLog::FullAfter(lines) => Ok(Box::new(SmallDisk(lines))),
         }
+    }
+
+    fn stop_module_build(&self) {
+        self.interrupt_module_build();
     }
 
     fn pause(&self, _duration: Duration) {}
@@ -738,17 +798,6 @@ pub enum Build {
     NeverEnds,
 }
 
-impl Restarter for FakeComputer {
-    fn restart(&self, restart: Restart) -> io::Result<()> {
-        self.restarts.lock().unwrap().push(restart);
-        if self.refuses_to_restart {
-            return Err(io::Error::other("inhibited"));
-        }
-        self.start_again();
-        Ok(())
-    }
-}
-
 /// Gives each whole line that the helper writes, at once.
 struct Lines<'a> {
     computer: &'a FakeComputer,
@@ -770,9 +819,16 @@ impl io::Write for Lines<'_> {
                 self.computer.stopping.1.notify_all();
             }
             if self.left == Some(0) {
+                // A dead helper would not wait for an answer.
+                if line == br#"{"event":"update-ready"}"# {
+                    self.computer.stop.request();
+                }
                 continue;
             }
             self.left = self.left.map(|left| left - 1);
+            if line == br#"{"event":"update-ready"}"# {
+                self.computer.let_time_pass();
+            }
             (self.on_line)(std::str::from_utf8(&line).unwrap());
         }
         Ok(bytes.len())
@@ -784,6 +840,10 @@ impl io::Write for Lines<'_> {
 }
 
 impl Helper for FakeComputer {
+    fn stop(&self) -> Stop {
+        self.stop.clone()
+    }
+
     fn run(&self, ids: &[String], on_line: &mut dyn FnMut(&str)) -> io::Result<Option<i32>> {
         if let Authorisation::Refused(code) = self.authorisation {
             return Ok(Some(code));

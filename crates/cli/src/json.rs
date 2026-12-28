@@ -12,8 +12,9 @@ use pixodrome_engine::{
     ActionKind, Analysis, Answer, CatalogueError, ChoiceError, ContraryOption, Detection, EacCheck,
     EacCondition, EacState, EacSubject, Excluded, ExcludedReason, ExpectedRestart, FaultyModule,
     LeftInPlaceReason, Leftover, LeftoverOutcome, Modification, ModuleSignature, NotReadyReason,
-    Place, Plan, PlannedLeftover, REMOVE_REFUSED_KERNELS, Refusal, Retained, RetainedReason, Rule,
-    SUPPORTED_FEDORA, SecureBoot, State, UndeterminedReason, Violation, Warning,
+    Place, Plan, PlannedLeftover, REMOVE_REFUSED_KERNELS, REMOVE_SUPERSEDED_KERNEL, Refusal,
+    Retained, RetainedReason, Rule, SUPPORTED_FEDORA, SecureBoot, State, UndeterminedReason,
+    Violation, Warning,
 };
 use serde_json::{Map, Value, json};
 
@@ -411,6 +412,8 @@ fn modification(modification: &Modification, reason: Value, state: Value, to_run
         check_reports_updates: _,
         check_pending: _,
         check_signer: _,
+        check_in_place: _,
+        check_older_kernel: _,
         mok_request: _,
         check_extensions_off: _,
     } = modification;
@@ -527,6 +530,7 @@ fn left_in_place_reason(reason: &LeftInPlaceReason, check: &str) -> Value {
             json!({ "code": "repository-perhaps-filtered", "repository": repository, "by": by })
         }
         LeftInPlaceReason::Undetermined(reason) => left_undetermined(reason, check),
+        LeftInPlaceReason::DriverModuleMissing => json!({ "code": "driver-module-missing" }),
         LeftInPlaceReason::Refused => json!({ "code": "refused" }),
         LeftInPlaceReason::RuledOut { detections } => {
             json!({ "code": "ruled-out", "detections": detections })
@@ -539,6 +543,16 @@ fn left_in_place_reason(reason: &LeftInPlaceReason, check: &str) -> Value {
 
 fn warning(warning: &Warning) -> Value {
     match warning {
+        Warning::DriverModuleMissing {
+            kernels,
+            repair,
+            drivers,
+        } => json!({
+            "code": "driver-module-missing",
+            "kernels": kernels,
+            "repair": repair,
+            "drivers": drivers,
+        }),
         Warning::RestartExpected(ExpectedRestart {
             modifications,
             unfinished,
@@ -580,6 +594,12 @@ fn warning(warning: &Warning) -> Value {
         Warning::UnsignedKernels { kernels } => {
             json!({ "code": "unsigned-kernels", "kernels": kernels })
         }
+        Warning::SupersededKernel { installed, by } => json!({
+            "code": "superseded-kernel",
+            "installed": installed,
+            "by": by,
+            "remove_command": REMOVE_SUPERSEDED_KERNEL,
+        }),
         Warning::RefusedKernels {
             kernels,
             fedora_default,
@@ -610,6 +630,12 @@ fn warning(warning: &Warning) -> Value {
             let options = Vec::from_iter(options.iter().map(startup_option));
             json!({ "code": "eac-entry-blocked", "id": id, "options": options })
         }
+        Warning::OlderKernel {
+            id,
+            kernel,
+            current,
+        } => json!({ "code": "older-kernel", "id": id, "kernel": kernel, "current": current }),
+        Warning::UnknownKernel { id } => json!({ "code": "unknown-kernel", "id": id }),
         Warning::NvidiaTooOld => json!({ "code": "nvidia-too-old" }),
         Warning::NvidiaTwoSeries => json!({ "code": "nvidia-two-series" }),
         Warning::NvidiaFreeDriver => json!({ "code": "nvidia-free-driver" }),
@@ -703,6 +729,7 @@ fn excluded_reason(reason: &ExcludedReason) -> Value {
         ExcludedReason::UndoesBeforeRestart { undone } => {
             json!({ "code": "undoes-before-restart", "undone": undone })
         }
+        ExcludedReason::DriverModuleMissing => json!({ "code": "driver-module-missing" }),
         ExcludedReason::Refused => json!({ "code": "refused" }),
         ExcludedReason::OtherChoice { retained } => {
             json!({ "code": "other-choice", "retained": retained })

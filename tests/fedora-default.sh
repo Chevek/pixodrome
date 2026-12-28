@@ -1,28 +1,39 @@
 #!/usr/bin/bash
 # shellcheck disable=SC2016
-# Tests what keeps the Fedora kernel as the default one, in a fake root. Changes nothing
+# Tests what keeps the Fedora kernel, or the one of CachyOS, as the default one, in a fake root. Changes nothing
 # on the system. The real grubby is tried by the case default_kernel of
 # tests/containers/leftovers.sh.
 set -eu
 here="$(cd "$(dirname "$0")/.." && pwd)"
 hook="$here/system/98-pixodrome-fedora-default.install"
 export PIXODROME_ROOT; PIXODROME_ROOT="$(mktemp -d)"
-trap 'rm -rf "$PIXODROME_ROOT"' EXIT
-mkdir -p "$PIXODROME_ROOT"/{boot,bin,etc/default}
+trap 'rm -rf "${PIXODROME_ROOT:?}"' EXIT
+# shellcheck source=tests/fake-nvidia
+. "$here/tests/fake-nvidia"
+fake_akmods_units
+fake pgrep 'exit 1'
+# Builds what the file "builds" allows. As the real one, it always succeeds.
+fake akmods 'if grep -qsxF "$2" "$PIXODROME_ROOT/builds"; then
+    mkdir -p "$PIXODROME_ROOT/lib/modules/$2"; echo "620.85.02 akmods" > "$PIXODROME_ROOT/lib/modules/$2/nvidia"; fi'
+mkdir -p "$PIXODROME_ROOT"/{boot,etc/default}
 default="$PIXODROME_ROOT/default"
 echo 'GRUB_DEFAULT=saved' > "$PIXODROME_ROOT/etc/default/grub"
 
-# Remembers the default kernel, as the variables of GRUB do.
+# Remembers the default kernel, as the variables of GRUB do. For a kernel, the entry of Easy
+# Anti-Cheat comes first, as with the real one. Here, its index is 0, and that of the usual
+# entry is 1.
 cat > "$PIXODROME_ROOT/bin/grubby" <<'STUB'
 #!/bin/bash
 case $1 in
     --set-default=*) [[ ! -e $PIXODROME_ROOT/broken ]] || exit 0; echo "${1#*=}" > "$PIXODROME_ROOT/default" ;;
+    --info=*) printf 'index=0\nkernel="%s"\nid="Fedora-pixodrome-eac"\nindex=1\nkernel="%s"\nid="0123-usual"\n' "${1#*=}" "${1#*=}"
+        echo "${1#*=}" > "$PIXODROME_ROOT/asked" ;;
+    --set-default-index=1) cp "$PIXODROME_ROOT/asked" "$PIXODROME_ROOT/default"; touch "$PIXODROME_ROOT/usual" ;;
     # Without a partition for /boot, the real one answers /boot/boot/vmlinuz-...
     --default-kernel) echo "$(cat "$PIXODROME_ROOT/prefix" 2> /dev/null)$(cat "$PIXODROME_ROOT/default")" ;;
 esac
 STUB
-printf '#!/bin/bash\ncat "${@: -1}"\n' > "$PIXODROME_ROOT/bin/modinfo"
-chmod +x "$PIXODROME_ROOT"/bin/*
+chmod +x "$PIXODROME_ROOT/bin/grubby"
 export PATH="$PIXODROME_ROOT/bin:$PATH"
 
 kernel() { touch "$PIXODROME_ROOT/boot/vmlinuz-$1"; echo "/boot/vmlinuz-$1" > "$default"; }
@@ -46,15 +57,110 @@ echo /boot > "$PIXODROME_ROOT/prefix"
 expect "accepts the answer of grubby without a partition for /boot" "$(fails refresh)" succeeded
 rm "$PIXODROME_ROOT/prefix"
 
+# The entry of Easy Anti-Cheat has the same kernel as the usual one.
+eac="$PIXODROME_ROOT/boot/loader/entries/Fedora-pixodrome-eac.conf"
+mkdir -p "${eac%/*}"; echo "version 7.3.10-300.fc45.x86_64" > "$eac"
+echo /boot/vmlinuz-7.3.9-300.fc45.x86_64 > "$default"
+"$hook" remove 7.3.11-300.fc45.x86_64
+expect "the entry of Easy Anti-Cheat is not the default one" "$(cat "$default"; ls "$PIXODROME_ROOT/usual")" \
+    "/boot/vmlinuz-7.3.10-300.fc45.x86_64
+$PIXODROME_ROOT/usual"
+rm "$eac"
+
 # Protected Games: only a kernel with the signed module gives a display.
-mkdir -p "$PIXODROME_ROOT/var/lib/pixodrome" "$PIXODROME_ROOT/lib/modules/7.3.9-300.fc45.x86_64/extra"
-touch "$PIXODROME_ROOT/var/lib/pixodrome/nvidia-signed"
-echo "ublue kernel" > "$PIXODROME_ROOT/lib/modules/7.3.9-300.fc45.x86_64/extra/nvidia.ko.xz"
+state="$PIXODROME_ROOT/var/lib/pixodrome/nvidia-signed"
+mkdir -p "${state%/*}"; touch "$state"; driver nvidia-driver 620.85.02
+module 7.3.9-300.fc45.x86_64 620.85.02 "ublue kernel"
 "$hook" refresh
 expect "NVIDIA: takes the kernel of the signed driver" "$(cat "$default")" /boot/vmlinuz-7.3.9-300.fc45.x86_64
-rm "$PIXODROME_ROOT/lib/modules/7.3.9-300.fc45.x86_64/extra/nvidia.ko.xz"
+no_module 7.3.9-300.fc45.x86_64
 expect "NVIDIA: without that kernel, it says what to do" "$("$hook" refresh 2>&1 | grep -c 'run Pixodrome again')" 1
-rm -r "${PIXODROME_ROOT:?}"/{lib,var}
+
+# A CachyOS kernel comes, which Fedora makes the default one: whatever the choice was before,
+# and without any choice, the display stays.
+module 7.3.9-300.fc45.x86_64 620.85.02 "ublue kernel"
+for choice in cachyos signed; do
+    echo /boot/vmlinuz-7.4.1-1.cachyos1.lto.fc45.x86_64 > "$default"
+    "$here/system/pixodrome-default-kernel" $choice add 2> /dev/null
+    expect "signed driver, choice $choice: only its kernel can be the default one" "$(cat "$default")" /boot/vmlinuz-7.3.9-300.fc45.x86_64
+done
+no_module 7.3.9-300.fc45.x86_64; echo /boot/vmlinuz-7.4.1-1.cachyos1.lto.fc45.x86_64 > "$default"
+"$here/system/pixodrome-default-kernel" cachyos add 2> /dev/null; "$here/system/pixodrome-default-kernel" signed add 2> /dev/null
+expect "signed driver: without any kernel for it, nothing changes" "$(cat "$default")" /boot/vmlinuz-7.4.1-1.cachyos1.lto.fc45.x86_64
+rm "$state"; module 7.3.9-300.fc45.x86_64 620.85.02
+"$here/system/pixodrome-default-kernel" signed add 2> /dev/null
+expect "without the signed driver, its rule does nothing" "$(cat "$default")" /boot/vmlinuz-7.4.1-1.cachyos1.lto.fc45.x86_64
+no_module 7.3.9-300.fc45.x86_64
+
+# Performance: the same with the module that akmods builds, for the version of the driver.
+fedora=(7.3.9-300.fc45.x86_64 7.3.10-300.fc45.x86_64) cachyos=(7.4.0-1.cachyos1.lto.fc45.x86_64 7.4.1-1.cachyos1.lto.fc45.x86_64)
+rm "$PIXODROME_ROOT/boot/vmlinuz-7.3.11-300.fc45.x86_64"
+card 0x10de; driver nvidia-driver 620.85.02
+module "${fedora[0]}" 620.85.02; module "${cachyos[1]}" 620.85.02
+"$hook" add "${fedora[1]}"
+expect "Terra: a new Fedora kernel waits for its module" "$(cat "$default")" "/boot/vmlinuz-${fedora[0]}"
+expect "Terra: akmods builds it at the next start" "$(units)" "akmods@${fedora[1]}.service"
+module "${fedora[1]}" 610.10; "$hook" add
+expect "Terra: the module of an older driver does not count" "$(cat "$default")" "/boot/vmlinuz-${fedora[0]}"
+module "${fedora[1]}" 620.85.02; "$hook" add
+expect "Terra: once built, it becomes the default one" "$(cat "$default")" "/boot/vmlinuz-${fedora[1]}"
+expect "Terra: nothing is left to build" "$(units)" ""
+no_module "${fedora[1]}"; echo "${fedora[1]}" > "$PIXODROME_ROOT/builds"; "$hook" refresh
+expect "Terra: on request, it is built at once" "$(cat "$default")" "/boot/vmlinuz-${fedora[1]}"
+rm "$PIXODROME_ROOT/builds"; no_module "${fedora[1]}"
+expect "Terra: if it cannot be built, the older one that has it is enough" "$(fails refresh)" succeeded
+expect "Terra: and it is the default one" "$(cat "$default")" "/boot/vmlinuz-${fedora[0]}"
+no_module "${fedora[0]}"; echo "/boot/vmlinuz-${cachyos[1]}" > "$default"
+expect "Terra: no Fedora kernel has it: a failure" "$(fails refresh)" failed
+expect "Terra: and nothing has changed" "$(cat "$default")" "/boot/vmlinuz-${cachyos[1]}"
+# After an update of the driver, no kernel has its module yet: akmods builds it at startup.
+"$hook" add "${cachyos[1]}"
+expect "Terra: a CachyOS update does not take the place back meanwhile" "$(cat "$default")" "/boot/vmlinuz-${fedora[1]}"
+
+# The other choice, with the same rules.
+choose() { "$here/system/pixodrome-default-kernel" cachyos "$@" 2> /dev/null; }
+state_of() { if choose "$@"; then echo succeeded; else echo failed; fi; }
+expect "CachyOS: on request, the newest one that has the driver" "$(state_of refresh; cat "$default")" "succeeded
+/boot/vmlinuz-${cachyos[1]}"
+module "${cachyos[0]}" 620.85.02; no_module "${cachyos[1]}"; echo "/boot/vmlinuz-${cachyos[1]}" > "$default"
+choose add
+expect "CachyOS: a new kernel waits for its module" "$(cat "$default")" "/boot/vmlinuz-${cachyos[0]}"
+expect "CachyOS: akmods builds it at the next start" "$(units | grep -cF "akmods@${cachyos[1]}.service")" 1
+no_module "${cachyos[0]}"; module "${fedora[0]}" 620.85.02; echo "/boot/vmlinuz-${cachyos[1]}" > "$default"
+choose add
+expect "CachyOS: without any, a kernel that has the driver" "$(cat "$default")" "/boot/vmlinuz-${fedora[0]}"
+echo "/boot/vmlinuz-${cachyos[1]}" > "$default"
+expect "CachyOS: on request, this is a failure" "$(state_of refresh)" failed
+expect "CachyOS: which leaves a kernel that has the driver" "$(cat "$default")" "/boot/vmlinuz-${fedora[0]}"
+no_module "${fedora[0]}"; choose add
+expect "CachyOS: no kernel has it: akmods builds it for the one that starts" "$(cat "$default")" "/boot/vmlinuz-${cachyos[1]}"
+echo "${cachyos[1]}" > "$PIXODROME_ROOT/builds"
+expect "CachyOS: on request, it is built at once" "$(state_of refresh; cat "$default")" "succeeded
+/boot/vmlinuz-${cachyos[1]}"
+
+# The series 580: the LTS kernel, even next to a newer one that still has the driver.
+lts=6.18.70-1.cachylts1.fc45.x86_64
+kernel "$lts"
+driver nvidia-driver-580xx 620.85.02; module "${cachyos[0]}" 620.85.02; echo "$lts" > "$PIXODROME_ROOT/builds"
+no_module "${cachyos[1]}"; choose add
+expect "580: until the LTS kernel has the driver, another one of CachyOS" "$(cat "$default")" "/boot/vmlinuz-${cachyos[0]}"
+expect "580: akmods builds it at the next start" "$(units | grep -cF "akmods@$lts.service")" 1
+expect "580: on request, it is built at once" "$(state_of refresh; cat "$default")" "succeeded
+/boot/vmlinuz-$lts"
+driver nvidia-driver 620.85.02; choose add
+expect "the current series: the newest that has the driver" "$(cat "$default")" "/boot/vmlinuz-${cachyos[0]}"
+no_module "${cachyos[0]}"; no_module "$lts"; rm "$PIXODROME_ROOT/boot/vmlinuz-$lts"
+
+# Without the card, or without the driver, only the versions count.
+no_module "${cachyos[1]}"; rm "$PIXODROME_ROOT/builds"
+for situation in "0x1002 nvidia-driver" "0x10de"; do
+    read -r vendor name <<< "$situation"
+    card "$vendor"; driver ${name:+"$name" 620.85.02}
+    "$hook" add
+    expect "$situation: the newest Fedora kernel" "$(cat "$default")" "/boot/vmlinuz-${fedora[1]}"
+    choose add
+    expect "$situation: the newest CachyOS kernel" "$(cat "$default")" "/boot/vmlinuz-${cachyos[1]}"
+done
 
 # Nothing is claimed that is not so.
 touch "$PIXODROME_ROOT/broken"; echo /boot/vmlinuz-7.4.1-1.cachyos1.lto.fc45.x86_64 > "$default"
@@ -68,4 +174,7 @@ rm "$PIXODROME_ROOT"/boot/vmlinuz-*.fc45.x86_64; kernel 7.4.1-1.cachyos1.lto.fc4
 expect "without a Fedora kernel, it fails" "$(fails refresh)" failed
 expect "and says what to do" "$("$hook" refresh 2>&1 | grep -c 'dnf install kernel-core')" 1
 expect "and changes nothing" "$(cat "$default")" /boot/vmlinuz-7.4.1-1.cachyos1.lto.fc45.x86_64
+expect "CachyOS is still possible" "$(state_of refresh)" succeeded
+rm "$PIXODROME_ROOT/boot/vmlinuz-7.4.1-1.cachyos1.lto.fc45.x86_64"
+expect "without a CachyOS kernel, it is not" "$(state_of refresh)" failed
 expect "but it never blocks the installation of a kernel" "$(fails add 7.4.1-1.cachyos1.lto.fc45.x86_64)" succeeded

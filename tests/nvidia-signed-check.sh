@@ -8,7 +8,7 @@ trap 'rm -rf "$PIXODROME_ROOT"' EXIT
 mkdir -p "$PIXODROME_ROOT"/{bin,var/lib/pixodrome}
 state="$PIXODROME_ROOT/var/lib/pixodrome/nvidia-signed"
 # Only the fake tools and these few real ones can be found.
-ln -s /usr/bin/bash "$PIXODROME_ROOT/bin/bash"
+for tool in bash cat cmp sort; do ln -s "/usr/bin/$tool" "$PIXODROME_ROOT/bin/$tool"; done
 fake() { printf '#!/usr/bin/bash\n%s\n' "$2" > "$PIXODROME_ROOT/bin/$1"; chmod +x "$PIXODROME_ROOT/bin/$1"; }
 
 # Runs the script, which must return this code.
@@ -17,16 +17,47 @@ expect() {
     PATH="$PIXODROME_ROOT/bin" "$here/system/pixodrome-nvidia-signed" "${@:3}" >/dev/null 2>&1 || status=$?
     if [[ $status == "$2" ]]; then echo "ok   $1"; else echo "FAIL $1: expected $2, got $status"; exit 1; fi
 }
-installed() { printf 'series=open\ndigest=%s\nkernel=7.3.9\n' "$1" > "$state"; }
+installed() { printf 'series=open\ndigest=%s\nkernel=7.3.9-300.fc45.x86_64\n' "$1" > "$state"; }
 # As modinfo answers for the kernel of the state file, and for no other.
-signer() { fake modinfo "[[ \"\$*\" == '-k 7.3.9 -F signer nvidia' ]] && echo '$1'"; }
+signer() { fake modinfo "[[ \"\$*\" == '-k 7.3.9-300.fc45.x86_64 -F signer nvidia' ]] && echo '$1'"; }
 skopeo_fails() { fake skopeo "echo 'Error: $2' >&2; exit $1"; }
 
-fake rpm 'echo 45'
-fake skopeo 'echo sha256:new'
+# The latest image: its digest, then what its labels say of its kernel and of its driver. The
+# second one is a long text, as on the registry.
+image() {
+    local inputs='{"kernel_flavor":"main","kernel_release":"9.9.9","nvidia_akmod_evr":"'"${3-}"'","version":"45"}'
+    fake skopeo "$(printf 'printf "%%s\\n" %q %q %q' "$1" "${2-}" "${3+$inputs}")"
+}
+fake rpm 'case "$*" in
+    "-E %fedora") echo 45 ;;
+    *" kmod-nvidia") echo 3:620.85.02-3.fc45 ;;
+    *) exit 1 ;;
+esac'
+kernel=7.3.9-300.fc45.x86_64 driver=3:620.85.02-3.fc45
+image sha256:new "$kernel" "$driver"
 signer 'ublue kernel'
 expect "not installed" 1 check open
 installed sha256:new
+# What an older version of Pixodrome did not install yet, or installed in another way.
+hooks="$PIXODROME_ROOT/etc/kernel/install.d" actions="$PIXODROME_ROOT/etc/dnf/libdnf5-plugins/actions.d"
+expect "without the service of nouveau, the titles and the default kernel" 10 check open
+follow() {
+    ln -sf /usr/bin/install "$PIXODROME_ROOT/bin/"; fake systemctl 'exit 0'
+    PATH="$PIXODROME_ROOT/bin" "$here/system/pixodrome-nouveau" install; rm "$PIXODROME_ROOT/bin/install"
+    mkdir -p "$hooks" "$actions"
+    cp "$here"/system/{96-pixodrome-nvidia-titles.install,pixodrome-d{river-module,efault-kernel}} "$hooks/"
+    printf '%s\n' "# The startup menu names the kernels without the NVIDIA driver signed by Universal Blue" \
+        "post_transaction:kmod-nvidia:in::/etc/kernel/install.d/96-pixodrome-nvidia-titles.install refresh" \
+        "post_transaction:kmod-nvidia:out::/etc/kernel/install.d/96-pixodrome-nvidia-titles.install refresh" \
+        "# and none of them becomes the default one" \
+        "post_transaction:kernel*:in::/etc/kernel/install.d/pixodrome-default-kernel signed add" \
+        > "$actions/pixodrome-nvidia-titles.actions"
+}
+follow; echo "# older" >> "$hooks/pixodrome-driver-module"
+expect "with an older helper" 10 check open
+follow; rm "$PIXODROME_ROOT/etc/pixodrome/pixodrome-nouveau"
+expect "without the service of nouveau" 10 check open
+follow
 expect "up to date" 0 check open
 # After a change of graphics card, the other series does not suit it.
 expect "other series installed" 1 check lts
@@ -45,7 +76,35 @@ signer 'ublue kernel'
 expect "update: up to date" 0 update
 
 installed sha256:old
-expect "update available" 10 check open
+expect "the same versions, built again" 0 check open
+expect "update: the same versions, built again" 0 update
+image sha256:new 7.3.10-300.fc45.x86_64 "$driver"
+expect "newer kernel" 10 check open
+image sha256:new "$kernel" 3:620.90-1.fc45
+expect "newer driver" 10 check open
+image sha256:new "$kernel" 3:620.85.02-10.fc45
+expect "driver packaged again" 10 check open
+for older in "7.3.8-300.fc45.x86_64 $driver" "$kernel 3:610.99.01-1.fc45" "7.3.8-300.fc45.x86_64 3:620.90-1.fc45"; do
+    # shellcheck disable=SC2086
+    image sha256:new $older
+    expect "older image: $older" 0 check open
+    expect "update: older image: $older" 0 update
+done
+# The updates of the kernel matter most.
+image sha256:new 7.3.10-300.fc45.x86_64 3:610.99.01-1.fc45
+expect "newer kernel with an older driver" 10 check open
+image sha256:new
+expect "no label" 12 check open
+expect "update: no label" 12 update
+image sha256:new "" "$driver"
+expect "no label for the kernel" 12 check open
+image sha256:new 7.3.10-300.fc45.x86_64
+expect "no label for the driver" 12 check open
+image sha256:new "7.3.10-300.fc45.x86_64;true" "$driver"
+expect "a label that is not a version" 12 check open
+# What is installed is known without any label.
+image sha256:old
+expect "the very same image, without its labels" 0 check open
 
 ping='pinging container registry ghcr.io: Get "https://ghcr.io/v2/"'
 for cause in \

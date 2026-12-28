@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use pixodrome_application::check::check;
 use pixodrome_application::transaction::{
-    Action, InstallOnly, Kernels, PlannedPackage, Record, RemovalCause,
+    Action, InstallOnly, Kernels, PlannedPackage, Record, RemovalCause, Removals,
 };
 
 /// What the control wrote for the plugin.
@@ -129,6 +129,24 @@ fn only_the_oldest_kernels_may_leave_when_a_newer_one_comes() {
     refused(&[new, ("E", "kernel", "3-1")], "3"); // the newest one
 }
 
+/// Those of the new kernel came before it, to build its NVIDIA module.
+#[test]
+fn the_headers_of_an_old_kernel_leave_with_it() {
+    let judged = |packages: &[_]| {
+        let names = ["kernel-core", "kernel-devel"];
+        let installed = names.map(|name| ["1-1", "2-1", "3-1"].map(|evr| (name, evr)));
+        let (_, _, record) = run("headers", replies(packages, &installed.concat(), "3"));
+        record.unwrap().transaction
+    };
+    let (new, old) = (("I", "kernel-core", "4-1"), ("E", "kernel-core", "1-1"));
+    let transaction = judged(&[new, old, ("E", "kernel-devel", "1-1")]);
+    assert_eq!(transaction.unexpected, [""; 0]);
+    assert_eq!(transaction.removed[1].cause, RemovalCause::OldKernel);
+    for other in [("E", "kernel-devel", "2-1"), ("E", "kernel-tools", "1-1")] {
+        assert_eq!(judged(&[new, old, other]).unexpected, [other.1]);
+    }
+}
+
 #[test]
 fn neither_the_running_kernel_nor_the_newest_one_is_an_old_one() {
     let nevra = |evr: &str| format!("kernel-core-0:{evr}.x86_64");
@@ -157,7 +175,7 @@ fn neither_the_running_kernel_nor_the_newest_one_is_an_old_one() {
             limit: 3,
             requires: &|_| Vec::new(),
         };
-        let record = Record::judge(&packages, &kernels, &[], "token");
+        let record = Record::judge(&packages, &kernels, Removals::Declared(&[]), "token");
         record.refusal.is_none()
     };
     let old = versions.map(|evr| is_old(evr, "7.8-300.fc45.x86_64"));
@@ -218,4 +236,56 @@ fn does_not_wait_for_ever() {
     );
     assert!(result.unwrap_err().contains("no answer"));
     assert!(start.elapsed() < Duration::from_secs(10));
+}
+
+#[test]
+fn only_the_running_kernel_is_blocked_when_the_user_confirms_the_removals() {
+    let (running, arch) = ("7.0-300.fc45", "x86_64");
+    let judge = |removed: &[&str]| {
+        let packages = removed.iter().map(|name| PlannedPackage {
+            action: Action::Remove,
+            name: (*name).into(),
+            arch: arch.into(),
+            evr: running.into(),
+            full_nevra: format!("{name}-0:{running}.{arch}"),
+        });
+        let packages: Vec<_> = packages.collect();
+        let installed = [InstallOnly {
+            name: "kernel-core".into(),
+            arch: arch.into(),
+            full_nevra: format!("kernel-core-0:{running}.{arch}"),
+        }];
+        let kernels = Kernels {
+            installed: &installed,
+            running: &format!("{running}.{arch}"),
+            limit: 3,
+            requires: &|_| Vec::new(),
+        };
+        Record::judge(&packages, &kernels, Removals::ToConfirm, "token")
+    };
+    // Tools with the version of the kernel are not the kernel.
+    let accepted = judge(&["kernel-tools", "game"]);
+    assert_eq!(accepted.refusal, None);
+    assert_eq!(accepted.transaction.to_confirm, ["game", "kernel-tools"]);
+    let refused = judge(&["kernel-core", "game"]);
+    assert_eq!(refused.transaction.unexpected, ["kernel-core"]);
+    assert!(refused.refusal.unwrap().ends_with(": kernel-core"));
+}
+
+#[test]
+fn a_file_of_the_helper_says_that_the_user_confirms_the_removals() {
+    let directory = directory("to-confirm");
+    fs::write(directory.join("removals-to-confirm"), "").unwrap();
+    let requests = Requests::default();
+    let result = check(
+        directory.clone(),
+        Cursor::new(replies(&[("E", "game", "1-1")], &[], "3")),
+        requests.clone(),
+        Duration::from_secs(10),
+    );
+    assert_eq!(result, Ok(()));
+    let record = fs::read_to_string(directory.join("transactions.jsonl")).unwrap();
+    let record: Record = serde_json::from_str(&record).unwrap();
+    assert_eq!(record.refusal, None);
+    assert_eq!(record.transaction.to_confirm, ["game"]);
 }

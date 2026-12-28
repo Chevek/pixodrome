@@ -5,15 +5,24 @@
 #   pixodrome-nvidia-signed install open|lts   open: GTX 16 and newer, lts: GTX 900 and 10
 #   pixodrome-nvidia-signed check [open|lts]   exit 1: not installed, or not for this
 #                                              series; otherwise it is installed:
-#                                              0: up to date, 10: update available,
+#                                              0: up to date, 10: update available, or
+#                                              an older version of Pixodrome installed it,
 #                                              11: network missing to compare,
 #                                              12: not comparable for another reason
 #   pixodrome-nvidia-signed update
+#   pixodrome-nvidia-signed older-kernel open|lts   before the installation, without root.
+#                                              0: its kernel is not older than those of this
+#                                              computer, 10: it is older, and both are
+#                                              written, 11 and 12: unknown, as for check
 #   pixodrome-nvidia-signed check-mok          before the installation, exit 1 if a key
 #                                              is enrolled that keeps protected games
 #                                              out and that Pixodrome cannot remove
 #   pixodrome-nvidia-signed packages           those of the driver, without the kernel:
 #                                              none if it was not installed
+#   pixodrome-nvidia-signed in-the-way open|lts   the packages of other NVIDIA drivers that
+#                                              those of Terra for this series do not
+#                                              replace: DNF must remove them in the same
+#                                              transaction
 #   pixodrome-nvidia-signed leave COMMAND...   runs the command that installs another
 #                                              driver, without the locks of this one;
 #                                              they come back if it fails
@@ -46,15 +55,19 @@ image() {
 # proves nothing: another driver may have come since, or the kernel may be gone.
 has_signed_module() { [[ $(modinfo -k "$1" -F signer nvidia) == "ublue kernel" ]]; }
 
-# Exit 11 when the registry cannot be reached, 12 when the version is unknown for any
-# other reason: no skopeo, no such image, access denied. skopeo only tells them apart
+# The digest of the latest image and two of its labels, one on each line: nothing is
+# downloaded. Exit 11 when the registry cannot be reached, 12 when the answer is unknown for
+# any other reason: no skopeo, no such image, access denied. skopeo only tells them apart
 # in its message, with the words of the network errors of Go. --no-tags: listing every
 # tag takes several seconds and is not needed. The limit is below the one of the
 # engine (15 s).
-remote_digest() {
+inspect() {
     local reference error status=0
+    local format='{{.Digest}}
+{{index .Labels "ostree.linux"}}
+{{index .Labels "io.github.ublue-os.akmods.fingerprint-inputs"}}'
     reference="$(image "$1")" || return 12
-    { error="$(skopeo --command-timeout 10s inspect --no-tags --format '{{.Digest}}' \
+    { error="$(skopeo --command-timeout 10s inspect --no-tags --format "$format" \
         "docker://$reference" 2>&1 >&3)" || status=$?; } 3>&1
     [[ $status -ne 0 ]] || return 0
     echo "$error" >&2
@@ -63,6 +76,43 @@ remote_digest() {
             *"TLS handshake timeout"* | *"context deadline exceeded"*) return 11 ;;
         *) return 12 ;;
     esac
+}
+
+# Sets latest, the digest of the latest image, latest_kernel and latest_driver, the version of
+# its module. These two are empty if the labels do not give them. Same exit codes.
+look_for_latest() {
+    local answer labels
+    answer="$(inspect "$1")" || return
+    mapfile -t labels <<< "$answer"
+    latest="${labels[0]}" latest_kernel="${labels[1]:-}" latest_driver=""
+    is_fedora_kernel "$latest_kernel" || latest_kernel=""
+    if [[ ${labels[2]:-} =~ \"nvidia_akmod_evr\":\"([0-9]+:[0-9.]+-[0-9A-Za-z.]+)\" ]]; then latest_driver="${BASH_REMATCH[1]}"; fi
+}
+
+is_fedora_kernel() { [[ $1 =~ ^[0-9]+(\.[0-9]+)+-[0-9]+\.fc[0-9]+\.x86_64$ ]]; }
+
+is_newer() {
+    local newest
+    newest="$(printf '%s\n' "$1" "$2" | sort -rV)"
+    [[ $1 != "$2" && ${newest%%$'\n'*} == "$1" ]]
+}
+
+# compare DIGEST SERIES KERNEL: whether the latest image brings something newer than the
+# installed one. An image is often built again with the same versions, and downloading
+# it again would be useless. The kernel comes first: an older one is never an update, and the
+# fixes of a newer one matter more than the driver.
+# Exit 0: nothing newer, 10: something newer, 11 or 12: unknown, as above.
+compare() {
+    local driver
+    look_for_latest "$2" || return
+    [[ $latest != "$1" ]] || return 0
+    driver="$(rpm -q --qf '%{epoch}:%{version}-%{release}\n' kmod-nvidia)" || driver=""
+    if [[ -z $latest_kernel || -z $latest_driver || -z $driver ]]; then
+        echo "pixodrome-nvidia-signed: the versions of the latest driver of Universal Blue, or of the installed one, are unknown" >&2
+        return 12
+    fi
+    if is_newer "$latest_kernel" "$3"; then return 10; fi
+    if [[ $latest_kernel == "$3" ]] && is_newer "$latest_driver" "$driver"; then return 10; fi
 }
 
 # Refuse any image that is not signed with the Universal Blue key.
@@ -112,6 +162,28 @@ other_driver() {
     rpm -qa 'nvidia-*' 'libnvidia-*' | grep -E -- '-[0-9]+xx-' || true
 }
 
+# The packages of the driver of the other series, which has the same files under other names,
+# without any declared conflict. Those of the older series name it. The current one is known by
+# the version of its driver, that all its packages share. nvidia-driver-selinux serves both.
+driver_globs=('akmod-nvidia*' 'kmod-nvidia*' 'nvidia-*' 'libnvidia-*' 'xorg-x11-nvidia*')
+other_series() {
+    local version own='-580xx-'
+    [[ $1 != open ]] || own=' '
+    rpm -qa "${driver_globs[@]}" | grep -E -- '-[0-9]+xx-' | grep -vF -- "$own" || true
+    [[ $1 == lts ]] && version="$(rpm -q --qf '%{version}\n' nvidia-driver)" && [[ $version != 580.* ]] || return 0
+    rpm -qa "${driver_globs[@]}" | grep -F -- "-$version-" | grep -v '^nvidia-driver-selinux-' || true
+}
+
+# Those that keep the driver of Terra for this series out: also all those of RPM Fusion. Its
+# module for the current series stays until the new one, which has the same name. No package needs
+# a version of nvidia-modprobe: the one of the image of the series 580 would stay.
+in_the_way() {
+    rpm -qa 'xorg-x11-drv-nvidia*'
+    other_series "$1"
+    [[ $1 == lts ]] || { rpm -qa nvidia-modprobe | grep -F -- '-580.' || true; return; }
+    rpm -qa 'akmod-nvidia*' 'kmod-nvidia*' 'nvidia-settings*' 'nvidia-modprobe*' | grep -v -- '-580xx-' || true
+}
+
 # If an unknown key is enrolled, it must be the one of akmods, which can then be
 # removed. If the enrolled keys cannot be read, nothing says that there is one.
 check_mok() {
@@ -137,6 +209,30 @@ check_mok() {
         die "The key of akmods is not enrolled: the unknown key is another one, and nothing is changed."
 }
 
+# not_replaced SERIES NAME...: the packages of the other series that the image, which has
+# these names, does not replace.
+not_replaced() {
+    local package
+    other_series "$1" | while read -r package; do
+        # Without the version, the release and the architecture.
+        [[ " ${*:2} " == *" ${package%-*-*} "* ]] || echo "$package"
+    done
+}
+
+# The packages of the driver set the options of the kernel and enable their services when they
+# come. Those of the old one leave last, and undo this if they have other names: do it again.
+driver_names() { rpm -qa --qf '%{name}\n' nvidia-driver nvidia-driver-common 'nvidia-driver-[0-9]*xx' 'xorg-x11-drv-nvidia*'; }
+settle() {
+    local name gone="" services
+    for name in $1; do rpm -q "$name" > /dev/null || gone=1; done
+    [[ -n $gone ]] || return 0
+    nvidia-boot-update post || echo "pixodrome-nvidia-signed: could not set the options of the kernel for the driver" >&2
+    services="$(rpm -qa --qf '[%{filenames}\n]' 'nvidia-driver*' 'nvidia-persistenced*' | sed -n 's#^/usr/lib/systemd/system/\([^/]*\.service\)$#\1#p')" || true
+    # shellcheck disable=SC2086
+    [[ -z $services ]] || systemctl preset $services ||
+        echo "pixodrome-nvidia-signed: could not enable the services of the driver" >&2
+}
+
 # In one transaction, so that the machine always has a driver: if it fails, the
 # old one stays. Nothing else may be removed. Terra only gives what the image lacks.
 replace_driver() {
@@ -145,8 +241,41 @@ replace_driver() {
         "$work"/rpms/rpms/kmods/kmod-nvidia-*.rpm "$work"/rpms/rpms/nvidia/*.rpm
 }
 
+# Has the startup menu name the kernels that do not have this driver, and keeps one that has it
+# as the default one, now and after each update: Fedora takes the last kernel installed. Without
+# it, the driver works all the same.
+hooks="${PIXODROME_ROOT:-}/etc/kernel/install.d"
+titles=96-pixodrome-nvidia-titles.install
+helpers=("$titles" pixodrome-driver-module pixodrome-default-kernel)
+actions="${PIXODROME_ROOT:-}/etc/dnf/libdnf5-plugins/actions.d/pixodrome-nvidia-titles.actions"
+rules() {
+    local command="/etc/kernel/install.d/$titles refresh"
+    printf '%s\n' "# The startup menu names the kernels without the NVIDIA driver signed by Universal Blue" \
+        "post_transaction:kmod-nvidia:in::$command" "post_transaction:kmod-nvidia:out::$command" \
+        "# and none of them becomes the default one" \
+        "post_transaction:kernel*:in::/etc/kernel/install.d/pixodrome-default-kernel signed add"
+}
+follow_titles() {
+    # The other ones run pixodrome-driver-module, next to them.
+    mkdir -p "$hooks" "${actions%/*}" && install -m 755 "${helpers[@]/#/${0%/*}/}" "$hooks/" &&
+        rules > "$actions" && "$hooks/$titles" refresh ||
+        echo "pixodrome-nvidia-signed: the startup menu will not say which kernels lack the NVIDIA driver, and may start one of them by default" >&2
+}
+# Whether an older version of Pixodrome installed this driver: what goes with it has to follow.
+is_followed() {
+    local name
+    for name in "${helpers[@]}"; do cmp -s "${0%/*}/$name" "$hooks/$name" || return 1; done
+    rules | cmp -s - "$actions" && "${0%/*}/pixodrome-nouveau" check
+}
+
+# To call once the state file is gone. Other modifications use the other scripts.
+restore_titles() {
+    "${0%/*}/$titles" refresh || echo "pixodrome-nvidia-signed: could not restore the titles of the startup menu" >&2
+    rm -f "$hooks/$titles" "$actions"
+}
+
 deploy() {
-    local series="$1" digest="$2" kernel name old names removal=() kernels=() versions
+    local series="$1" digest="$2" kernel name old names removal=() kernels=() versions before
     download "$series" "$digest"
     # shellcheck disable=SC1091
     kernel="$(. "$work/rpms/rpms/kmods/nvidia-vars" && echo "$KERNEL_VERSION")"
@@ -155,21 +284,23 @@ deploy() {
     # A module that akmods is still building would be installed afterwards. Only that
     # of root: anyone can give this name to a program.
     timeout 600 bash -c 'while pgrep -U 0 -x akmods >/dev/null; do sleep 5; done' || die "akmods is still building a module"
-    mapfile -t old < <(other_driver)
-    [[ ${#old[@]} -eq 0 ]] || removal=(--action=remove "${old[@]}")
     mapfile -t names < <(rpm -qp --qf '%{name}\n' "$work"/rpms/rpms/{kmods,nvidia}/*.rpm | sort -u)
     [[ ${#names[@]} -gt 0 ]] || die "the packages of the image cannot be read"
+    mapfile -t old < <({ other_driver; not_replaced "$series" "${names[@]}"; } | sort -u)
+    [[ ${#old[@]} -eq 0 ]] || removal=(--action=remove "${old[@]}")
     # Those of the image in place may have other names.
     read -ra old <<< "${locked:-}"
     unlock "${kernel_packages[@]}" "${names[@]}" "${old[@]}"
     # Prefer the kernel from the Fedora repositories, use the one in the image
     # when Fedora has already replaced it.
     for name in "${kernel_packages[@]}"; do kernels+=("$name-$kernel"); done
+    before="$(driver_names)"
     replace_driver "${kernels[@]}" || {
         kernels=("${kernels[@]/#/$work/rpms/kernel-rpms/}")
         replace_driver "${kernels[@]/%/.rpm}"
     }
 
+    settle "$before"
     has_signed_module "$kernel" || die "the installed module is not signed by Universal Blue"
     mapfile -t versions < <(rpm -q "${kernel_packages[@]}" | grep -F "$kernel"; rpm -qa "${names[@]}")
     dnf versionlock add "${versions[@]}"
@@ -177,17 +308,33 @@ deploy() {
     mkdir -p "$(dirname "$state")"
     printf "series=%s\ndigest=%s\nkernel=%s\nlocked='%s'\n" "$series" "$digest" "$kernel" \
         "${kernel_packages[*]} ${names[*]}" > "$state"
-    grubby --set-default="/boot/vmlinuz-$kernel"
-    if [[ -x /etc/kernel/install.d/97-pixodrome-eac.install ]]; then /etc/kernel/install.d/97-pixodrome-eac.install refresh; fi
+    follow_titles
+    "${0%/*}/pixodrome-default-kernel" set "$kernel"
+    refresh_eac_entry
+}
+
+# Its entry only exists with this driver, or without any other.
+refresh_eac_entry() {
+    if [[ -x $hooks/97-pixodrome-eac.install ]]; then "$hooks/97-pixodrome-eac.install" refresh; fi
 }
 
 case "${1:-}" in
     install)
         new_work
         check_mok
-        latest="$(remote_digest "${2:?open or lts}")"
+        : "${2:?open or lts}"
         # shellcheck disable=SC1090
         [[ ! -f $state ]] || . "$state"
+        # Already there: these commands run again to finish something else, or for an update.
+        if [[ ${series:-} == "$2" ]] && has_signed_module "$kernel"; then
+            follow_titles
+            status=0
+            compare "$digest" "$2" "$kernel" || status=$?
+            [[ $status != 0 ]] || { echo "up to date"; exit 0; }
+            [[ $status == 10 ]] || exit "$status"
+        else
+            look_for_latest "$2"
+        fi
         deploy "$2" "$latest"
         ;;
     check | update)
@@ -196,11 +343,29 @@ case "${1:-}" in
         . "$state"
         has_signed_module "$kernel" || die "the kernel $kernel no longer has the signed driver"
         [[ $1 == update || ${2:-$series} == "$series" ]] || die "the signed driver is installed for the series $series"
-        current="$digest" latest="$(remote_digest "$series")"
-        if [[ $current == "$latest" ]]; then echo "up to date"; exit 0; fi
-        [[ $1 == update ]] || { echo "update available"; exit 10; }
+        if ! is_followed; then
+            [[ $1 == update ]] || { echo "update available: what an older version of Pixodrome installed with it"; exit 10; }
+            follow_titles
+        fi
+        status=0
+        compare "$digest" "$series" "$kernel" || status=$?
+        case $status in
+            0) echo "up to date"; exit 0 ;;
+            10) [[ $1 == update ]] || { echo "update available"; exit 10; } ;;
+            *) exit "$status" ;;
+        esac
         new_work
         deploy "$series" "$latest"
+        ;;
+    older-kernel)
+        look_for_latest "${2:?open or lts}"
+        [[ -n $latest_kernel ]] || { echo "pixodrome-nvidia-signed: the image does not say its kernel" >&2; exit 12; }
+        current="$(uname -r)"
+        for file in "${PIXODROME_ROOT:-}"/boot/vmlinuz-*; do
+            kernel="${file##*/vmlinuz-}"
+            if is_fedora_kernel "$kernel" && is_newer "$kernel" "$current"; then current="$kernel"; fi
+        done
+        if is_newer "$current" "$latest_kernel"; then echo "$latest_kernel $current"; exit 10; fi
         ;;
     check-mok)
         new_work
@@ -213,9 +378,11 @@ case "${1:-}" in
         read -ra old <<< "${locked:-}"
         for name in "${old[@]}"; do [[ $name == kernel* ]] || rpm -qa "$name"; done | sort
         ;;
+    in-the-way) in_the_way "${2:?open or lts}" | sort -u ;;
     leave)
         shift
-        [[ -f $state ]] || exec "$@"
+        before="$(driver_names)"
+        [[ -f $state ]] || { "$@"; settle "$before"; exit; }
         # shellcheck disable=SC1090
         . "$state"
         new_work
@@ -224,6 +391,9 @@ case "${1:-}" in
         "$@"
         unlocked=""
         rm -f "$state"
+        restore_titles
+        refresh_eac_entry || echo "pixodrome-nvidia-signed: could not remove the entry for Easy Anti-Cheat" >&2
+        settle "$before"
         ;;
-    *) die "usage: install open|lts, check, update, check-mok, packages, leave COMMAND" ;;
+    *) die "usage: install open|lts, check, update, older-kernel open|lts, check-mok, packages, in-the-way open|lts, leave COMMAND" ;;
 esac

@@ -4,7 +4,15 @@
 # looks at the packages. Slow and needs the network, hence apart from the other
 # tests.
 #
-#   tests/containers/leftovers.sh [44|45]... [CASE]...     default: everything
+#   tests/containers/leftovers.sh [OPTION]... [44|45]... [CASE]...     default: everything
+#
+#   --jobs N        containers at the same time, both versions together
+#   --compilers N   compilers at the same time in each container
+#   --part K/N      only one of N parts of the cases, that take about the same time
+#   --list          only shows the versions and the cases that would run
+#
+# Without --jobs and --compilers, common.sh takes them from the processors, the memory and
+# the disk that are free.
 #
 # A container has neither systemd nor a graphics card: a restarted service is
 # only noted, and the card is a fake one, shown through /sys. The modules of the
@@ -16,22 +24,26 @@
 # must run nothing else than what it accepted. as_pixodrome only imitates the root
 # helper, which would refuse these fake machines: apply.sh tries the real one.
 #
-# Both versions of Fedora are tried at the same time, one case at a time in each.
-# What is downloaded is kept for the next cases and the next runs, two weeks at
-# most, in PIXODROME_TEST_CACHE (default: ~/.cache/pixodrome-tests): the packages,
-# and the images of the signed driver, about 800 MB for each series and version of
-# Fedora. The lists of the repositories are read again at every run, and dnf still
-# checks each package that it takes from there. The directory can be deleted.
+# Several cases run at the same time, and the longest ones start first. A case that fails
+# does not stop the others. Several runs of this script can go on at once.
+# What is downloaded is kept for the next cases and the next runs, two weeks at most, in
+# PIXODROME_TEST_CACHE (default: ~/.cache/pixodrome-tests): the packages, and the images of
+# the signed driver, about 800 MB for each series and version of Fedora. Each case has its
+# own copy of the packages, which takes no space on Btrfs or XFS. The lists of the
+# repositories are read again at every run, and dnf still checks each package that it takes
+# from there. The directory can be deleted when nothing runs.
 set -euo pipefail
 here="$(cd "$(dirname "$0")/../.." && pwd)"
+# shellcheck source=tests/containers/common.sh
+. "$here/tests/containers/common.sh"
 image=registry.fedoraproject.org/fedora
 all_versions=(44 45)
 all_cases=(no_answer lact mesa_freeworld kernel_headers intel_drivers codecs_new codecs_rpmfusion codecs_mesa
     nvidia_rpmfusion nvidia_rpmfusion_580xx
     signed_rpmfusion signed_terra signed_terra_580xx
-    signed_update series_580xx_first series_580xx_signed_first series_current_first
-    cachyos_settings secure_boot_key
-    eac_options boot_states default_kernel refused_kernel driver_kernel flathub)
+    signed_update series_terra series_signed
+    cachyos_settings secure_boot_key akmods_cachyos
+    eac_options boot_states default_kernel default_kernel_nvidia lts_580xx refused_kernel driver_kernel flathub)
 
 # ───────────────────────────── The cases ─────────────────────────────
 
@@ -319,6 +331,8 @@ replace_by_signed() {
     expect_plan "leftover nvidia-rpmfusion" absent
     expect_plan "state $signed" "done"
 
+    # The plan would only repair the driver while a kernel without its module runs.
+    restart_on_signed_kernel
     # The request for the new key is not asked for twice.
     commands="$(ask commands $removal)"
     as_pixodrome $removal "$commands" || fail "the commands of $removal failed"
@@ -329,11 +343,11 @@ replace_by_signed() {
     expect_plan "retained $signed eac-boot-entry $removal" "$signed eac-boot-entry"
     [[ $source != rpmfusion ]] || expect_plan "usage protected-games" "eac-boot-entry $signed"
 
-    # An update to the same image: the locks are lifted, then put back.
+    # The image was built again with the same versions: its real labels say so.
     packages > "$work/before"
     expect "an update changes no package" \
         "sed -i 's/^digest=.*/digest=old/' /var/lib/pixodrome/nvidia-signed
-        /usr/libexec/pixodrome/pixodrome-nvidia-signed update; /usr/libexec/pixodrome/pixodrome-nvidia-signed check $flavour
+        /usr/libexec/pixodrome/pixodrome-nvidia-signed update | grep -x 'up to date'; /usr/libexec/pixodrome/pixodrome-nvidia-signed check $flavour
         dnf versionlock list | grep kernel-core; dnf check"
     expect_removed
 }
@@ -347,25 +361,45 @@ update_signed() {
     local series="$2" signed="nvidia-signed$2" driver="nvidia-driver$2" flavour=open commands key=universal-blue-key
     local names="dnf versionlock list | sed -n 's/^Package name: //p' | sort"
     local old_kernel="7.0.0-1.fc$version.x86_64"
+    local entries=/boot/loader/entries new mark="[no NVIDIA driver] "
     [[ -z $series ]] || flavour=lts
     start "$1"
     use_installed_kernel
+    new="$(podman exec "$container" ls /usr/src/kernels)"
     install_pixodrome
+    # Its entry in the startup menu, which needs what comes with grubby.
+    prepare "mkdir -p /etc/kernel $entries; systemd-machine-id-setup; echo 'root=UUID=test ro' > /etc/kernel/cmdline
+        kernel-install add $new /lib/modules/$new/vmlinuz"
     show_firmware 1
     make_old_image "$old_kernel"
     # The user locked a package, and has another one named like those of the driver.
     prepare "dnf install -y nvidia-gpu-firmware; dnf versionlock add bash"
 
     expect_plan "retained $key $signed" "$key $signed"
-    expect_plan warnings ""
+    expect_plan warnings older-kernel
+    # The small packages of this kernel make no entry.
+    inside "sed 's/$new/$old_kernel/g' $entries/*-$new.conf > $entries/test-$old_kernel.conf" || fail "no usual entry"
     apply "$signed"
     expect "the old image is installed" "[[ \$(rpm -q --qf '%{version}' nvidia-driver) == 100 ]]
         grep -x 'kernel=$old_kernel' /var/lib/pixodrome/nvidia-signed"
     expect "only its packages and the kernel are locked" \
         "[[ \$($names | xargs) == 'bash kernel kernel-core kernel-modules kernel-modules-core kernel-modules-extra kmod-nvidia libnvidia-gone nvidia-driver nvidia-driver-libs' ]]"
+    expect_title "the new kernel has no driver" "$new" "$mark"
+    expect_title "the old one has it" "$old_kernel" ""
+    expect "the title follows when the entry is made again" \
+        "kernel-install add $new /lib/modules/$new/vmlinuz"
+    expect_title "made again" "$new" "$mark"
+    expect "DNF does not offer the newer kernel, nor another driver" \
+        "dnf upgrade --assumeno > /tmp/upgrade 2>&1 || true; dnf -q check-upgrade >> /tmp/upgrade || [[ \$? == 100 ]]
+        refute grep -E '^ *(kernel(-core|-modules.*)?|kmod-nvidia|nvidia-driver.*)[. ]' /tmp/upgrade"
+    expect "the module is removed by hand" "cp /etc/dnf/versionlock.toml /root/locks; dnf remove -y kmod-nvidia"
+    expect_title "without the module, the usual title is back" "$new" ""
+    expect "it comes back" "dnf install -y /root/layer/rpms/kmods/kmod-nvidia-*.rpm; cmp /root/locks /etc/dnf/versionlock.toml"
+    expect_title "with the module" "$new" "$mark"
     expect "the key is asked for once, with the code" "[[ \$(cat /root/import-code) == bcdfgh && ! -s /root/leaks && \$(cat /root/requests) == '--import /usr/share/pixodrome/keys/ublue-secure-boot.der' ]]"
 
     # The request was not confirmed at the restart, then it is.
+    restart_with "$old_kernel"
     inside "rm /root/requests"
     expect_plan "state $key" to-do
     expect_plan warnings nvidia-key-missing
@@ -383,12 +417,15 @@ update_signed() {
     as_pixodrome "$signed" "/usr/libexec/pixodrome/pixodrome-nvidia-signed update" || fail "the update fails"
     ok "the update succeeds"
     expect_removed
+    restart_with "$new"
     expect "dnf check finds no problem" "dnf check"
     expect "the driver and its module are the new ones" \
         ". /var/lib/pixodrome/nvidia-signed; [[ \$kernel != $old_kernel ]]
         [[ \$(modinfo -k \$kernel -F signer nvidia) == 'ublue kernel' ]]
         [[ \$(modinfo -k \$kernel -F version nvidia) == \$(rpm -q --qf '%{version}' nvidia-driver) ]]
         dnf versionlock list | grep -x \"evr = \${kernel%.*}\"; refute eval 'dnf versionlock list | grep 7.0.0'"
+    expect_title "the new kernel has the driver" "$new" ""
+    expect_title "the old one has lost it" "$old_kernel" "$mark"
     expect "the lock of the user stays, and no lock is left behind" \
         "$names > /tmp/names; grep -x bash /tmp/names; refute grep -x -e nvidia-gpu-firmware -e libnvidia-gone /tmp/names"
     expect_plan "state $signed" "done"
@@ -396,8 +433,7 @@ update_signed() {
     # Then the driver of Terra. Secure Boot would need another key. The running
     # kernel was locked for long: no repository has what builds a module for it.
     show_firmware 0
-    inside "sed -i 's/echo .*; else/echo $old_kernel; else/' /usr/bin/uname; [[ \$(uname -r) == $old_kernel ]]" ||
-        fail "the old kernel cannot be shown"
+    restart_with "$old_kernel"
     choices=(--add "$driver")
     apply_needs "$driver"
     expect_plan "replaced $signed" "$driver"
@@ -420,9 +456,23 @@ update_signed() {
         "[[ \$(modinfo -F signer nvidia) != 'ublue kernel' ]]
         [[ \$(modinfo -F version nvidia) == \$(rpm -q --qf '%{version}' $driver) ]]"
     expect "the driver of Universal Blue is gone" "refute rpm -q kmod-nvidia; [[ ! -e /var/lib/pixodrome/nvidia-signed ]]"
+    expect "and nothing changes the titles any more" \
+        "refute grep -rF '$mark' $entries; refute ls /etc/kernel/install.d/96-pixodrome-nvidia-titles.install"
     expect_plan "state $driver" "done"
     echo "     Gone: $(packages | comm -23 "$work/before" - | xargs)"
 }
+
+restart_with() {
+    inside "sed -i 's/echo .*; else/echo $1; else/' /usr/bin/uname; [[ \$(uname -r) == $1 ]]" ||
+        fail "the kernel $1 cannot be shown as the running one"
+}
+
+# The only one with the module of the signed driver.
+restart_on_signed_kernel() {
+    restart_with "$(podman exec "$container" sed -n 's/^kernel=//p' /var/lib/pixodrome/nvidia-signed)"
+}
+
+expect_title() { expect "$1: the title of $2" "grep -E '^title ' $entries/*-$2.conf | grep -F 'title $3Fedora'"; }
 
 # An image as those of Universal Blue, with an older version, for this kernel. Its
 # module is only the name of its signer, that the fake modinfo reads.
@@ -445,33 +495,32 @@ make_old_image() {
         echo "{\"layers\": [{\"digest\": \"sha256:abc\"}]}" > "$image/manifest.json"' "$1" || fail "no old image"
 }
 
-# The computer changes its card for one of the other series. Without Secure Boot: the keys do
-# not depend on the series. Only the signed driver of the current series takes the place of
-# the one of Terra for the series 580. The others fail, and change nothing.
-case_series_580xx_first() {
-    local current="0x10de 0x2b85" old="0x10de 0x1b81"
-    with_terra_driver "$old" -580xx
-    show_card "$current"
-    fail_to_replace nvidia-driver-580xx nvidia-driver
-    take_the_place nvidia-driver-580xx nvidia-signed
-    show_card "$old"
-    fail_to_replace nvidia-signed nvidia-signed-580xx
-    # Nor can the kernel that comes with it be with the signed driver.
-    blocked=1 fail_to_replace nvidia-signed nvidia-driver-580xx kernel-cachyos-gcc
+# The computer changes its card for one of the other series, four times: every driver takes the
+# place of the two of the other series. Without Secure Boot: the keys do not depend on the
+# series. These two cases together try all of them.
+CURRENT_CARD="0x10de 0x2b85" OLD_CARD="0x10de 0x1b81"
+case_series_terra() {
+    local entry=/boot/loader/entries/test.conf
+    with_terra_driver "$OLD_CARD" -580xx
+    show_startup_menu
+    # The kernel in use has lost its module: the repair is the driver of the new card.
+    inside "rpm -qa 'kmod-nvidia-580xx-*' | xargs rpm -e" || fail "the module cannot be removed"
+    repaired=1 change_series "$CURRENT_CARD" nvidia-driver-580xx nvidia-driver
+    change_series "$OLD_CARD" nvidia-driver nvidia-signed-580xx
+    change_series "$CURRENT_CARD" nvidia-signed-580xx nvidia-signed
+    change_series "$OLD_CARD" nvidia-signed nvidia-driver-580xx
 }
-case_series_580xx_signed_first() {
-    with_terra_driver "0x10de 0x1b81" -580xx
-    take_the_place nvidia-driver-580xx nvidia-signed-580xx
-    show_card "0x10de 0x2b85"
-    blocked=1 fail_to_replace nvidia-signed-580xx nvidia-signed
-    blocked=1 fail_to_replace nvidia-signed-580xx nvidia-driver kernel-cachyos-gcc
-}
-case_series_current_first() {
-    with_terra_driver "0x10de 0x2b85" ""
-    show_card "0x10de 0x1b81"
-    fail_to_replace nvidia-driver nvidia-driver-580xx
-    # The entry that comes with it cannot be with the driver of Terra either.
-    fail_to_replace nvidia-driver nvidia-signed-580xx eac-boot-entry
+case_series_signed() {
+    local first entry=/boot/loader/entries/test.conf
+    with_terra_driver "$OLD_CARD" -580xx
+    show_startup_menu
+    first="$(podman exec "$container" uname -r)"
+    change_series "$CURRENT_CARD" nvidia-driver-580xx nvidia-signed
+    change_series "$OLD_CARD" nvidia-signed nvidia-signed-580xx
+    # This kernel never had the signed module.
+    restart_with "$first"
+    repaired=1 change_series "$CURRENT_CARD" nvidia-signed-580xx nvidia-driver
+    change_series "$OLD_CARD" nvidia-driver nvidia-driver-580xx
 }
 
 # A computer with this card and the driver of Terra: the end of the names of its series.
@@ -489,49 +538,104 @@ with_terra_driver() {
     show_firmware 0
 }
 
-# The driver that is there, the one whose commands fail without changing anything, and what
-# else in the plan cannot be with the first one. With blocked=1, by the control of the
-# transactions.
-fail_to_replace() {
-    local present="$1" next="$2" commands
-    choices=(--add "$next")
-    expect_plan "replaced $present" ""
-    expect_plan "staying $present" "$next${3:+ $3}"
-    commands="$(driver_commands "$next")" || fail "no plan"
-    apply_needs "$next"
-    packages > "$work/before"
-    if as_pixodrome "$next" "$commands"; then fail "the commands of $next succeeded"; fi
-    ok "the commands of $next fail"
-    expect_removed
-    if [[ $present == nvidia-signed* ]]; then
-        expect_plan "applied $present" yes
-    else
-        expect "$present is still there" "rpm -q akmod-${present/-driver/} $present; modinfo nvidia"
+# What the packages of the driver change in the startup menu.
+show_startup_menu() {
+    inside "mkdir -p ${entry%/*}; echo 'GRUB_CMDLINE_LINUX=\"rhgb quiet\"' > /etc/default/grub
+        echo 'options root=UUID=test ro' > $entry; nvidia-boot-update post" || fail "no startup menu"
+}
+
+# The new card, the driver that is there, and the one that replaces it. With repaired=1, the
+# kernel in use does not have the module of the first one.
+change_series() {
+    local present="$2" next="$3" commands old new kernel built_before=""
+    old="$(driver_package "$present")" new="$(driver_package "$next")"
+    show_card "$1"
+    choices=()
+    if [[ -n ${repaired:-} ]]; then
+        [[ "$(ask warnings)" == driver-module-missing* ]] || fail "the plan does not say that the module is missing"
+        [[ $next == nvidia-signed* ]] || expect_plan "to-run $next" "$next"
+        ok "the plan repairs the display with $next"
     fi
-}
-
-driver_commands() {
-    if [[ $1 == nvidia-driver* ]]; then terra_commands "${1#nvidia-driver}"; else ask commands "$1"; fi
-}
-
-# The driver that is there, and the one that replaces it.
-take_the_place() {
-    local present="$1" next="$2" commands package
     choices=(--add "$next")
     expect_plan "replaced $present" "$next"
     expect_plan "staying $present" ""
     commands="$(driver_commands "$next")" || fail "no plan"
     apply_needs "$next"
+
+    # Another package needs the old driver: it stays, whole.
+    make_package needs-the-leftover 1 1 "Requires: $old = $(podman exec "$container" rpm -q --qf '%{epoch}:%{version}' "$old")"
+    prepare "dnf install -y /root/rpms/needs-the-leftover-*.rpm"
+    everything > "$work/everything"
+    if as_pixodrome "$next" "$commands"; then fail "the commands of $next succeeded"; fi
+    grep -q "needs-the-leftover" "$work/log" || fail "the commands of $next failed for another reason"
+    everything_stays "$next"
+    ok "the commands of $next fail and keep $present when another package needs it"
+    prepare "rpm -e needs-the-leftover"
+    # The driver of Terra is built here: before the other one leaves, if that one works.
+    if [[ $next == nvidia-driver* && -n $(podman exec "$container" /usr/libexec/pixodrome/pixodrome-driver-module kernels) ]]; then
+        # shellcheck disable=SC2016
+        inside 'for header in /usr/src/kernels/*/include/linux/module.h; do
+            cp "$header" "$header.kept"; echo "#error broken on purpose" >> "$header"; done' || fail "no headers"
+        everything > "$work/everything"
+        if as_pixodrome "$next" "$commands"; then fail "the commands of $next succeeded"; fi
+        grep -q "the new NVIDIA driver could not be built: the old one stays" "$work/log" ||
+            fail "the commands of $next failed for another reason"
+        everything_stays "$next"
+        expect "$present still has its module" "[[ -n \$(/usr/libexec/pixodrome/pixodrome-driver-module kernels) ]]"
+        ok "the commands of $next keep $present when the new driver builds for no kernel"
+        # shellcheck disable=SC2016
+        inside 'for header in /usr/src/kernels/*/include/linux/module.h; do mv "$header.kept" "$header"; done' || fail "no headers"
+        built_before=1
+    fi
+
     as_pixodrome "$next" "$commands" || fail "the commands of $next failed"
-    ok "the commands of $next succeed"
+    ok "the commands of $next replace $present"
     expect "dnf check finds no problem" "dnf check"
-    package=akmod-nvidia
-    case $present in
-        nvidia-signed*) [[ $next == nvidia-signed* ]] || expect "$present is gone" "refute rpm -q kmod-nvidia; [[ ! -e /var/lib/pixodrome/nvidia-signed ]]" ;;
-        *-580xx) package+=-580xx ;;&
-        *) expect "$present is gone" "refute rpm -q $package" ;;
-    esac
+    python3 -I - "$work/history" "$old" "$new" <<'END' || fail "not in one transaction"
+import json, sys
+def has(done, name, actions):
+    return any(p["action"] in actions and p["nevra"].startswith(name + "-3:") for p in done["packages"])
+history = json.load(open(sys.argv[1]))
+sys.exit(not any(has(done, sys.argv[2], ("Remove", "Replaced")) and has(done, sys.argv[3], ("Install", "Upgrade", "Downgrade"))
+                 for done in history))
+END
+    ok "one transaction replaces the driver"
+    if [[ $built_before ]]; then
+        python3 -I - "$work/history" "$new" <<'END' || fail "the module did not come with the driver"
+import json, sys
+names = [[p["nevra"] for p in done["packages"] if p["action"] in ("Install", "Upgrade", "Downgrade")] for done in json.load(open(sys.argv[1]))]
+sys.exit(not any(any(n.startswith(sys.argv[2] + "-3:") for n in done) and any(n.startswith("kmod-nvidia") for n in done) for done in names))
+END
+        ok "its module comes in the same transaction"
+    fi
+    expect "nothing of $present is left" \
+        "version=\$(rpm -q --qf '%{version}' $new)
+        rpm -qa --qf '%{name} %{version}\n' 'akmod-nvidia*' 'kmod-nvidia*' 'nvidia-*' 'libnvidia-*' 'xorg-x11-nvidia*' > /tmp/driver
+        refute grep -vE \"^nvidia-(driver-selinux|gpu-firmware) | \$version$\" /tmp/driver"
+    # The old packages leave after the new ones have come, with the same files.
+    expect "no file of $next is missing" "refute eval 'rpm -V --nodeps $new $new-libs | grep ^missing'"
+    expect "nouveau is still kept from starting first" "for file in /etc/default/grub $entry; do grep rd.driver.blacklist=nouveau \$file; done"
+    expect "the services of the driver are enabled" \
+        "services=\$(cat /usr/lib/systemd/system-preset/*nvidia* | sed -n 's/^enable \(nvidia-.*\.service\)/\1/p')
+        # The signed driver of the current series asks for none.
+        [[ \$services || $next == nvidia-signed ]]; for service in \$services; do systemctl is-enabled \$service; done"
+    # Any module of the first one is gone: only the right version counts.
+    # shellcheck disable=SC2016
+    kernel="$(podman exec "$container" bash -c 'for kernel in $(ls /usr/lib/modules | sort -rV); do
+        ! /usr/libexec/pixodrome/pixodrome-driver-module check "$kernel" || { echo "$kernel"; exit; }; done')"
+    [[ -n $kernel ]] || fail "no kernel has the module of $next"
+    restart_with "$kernel"
+    expect "the module has the version of the driver" \
+        "[[ \$(modinfo -k $kernel -F version nvidia) == \$(rpm -q --qf '%{version}' $new) ]]"
     expect_plan "state $next" "done"
+    echo "     Gone: $(packages | comm -23 "$work/before" - | xargs)"
+}
+
+# The signed drivers of both series have the names of the current one.
+driver_package() { if [[ $1 == nvidia-driver-580xx ]]; then echo "$1"; else echo nvidia-driver; fi; }
+
+driver_commands() {
+    if [[ $1 == nvidia-driver* ]]; then terra_commands "${1#nvidia-driver}"; else ask commands "$1"; fi
 }
 
 # The commands of the driver of Terra for a series, which the plan retains. The packages for
@@ -630,6 +734,45 @@ enrol_another_key() {
         -outform DER -out /root/another.der
         { printf "\47\0\0\0"; cat /root/another.der; } \
             > /sys/firmware/efi/efivars/db-d719b2cb-3d3a-4596-a3bc-dad00e67656f' || fail "another key cannot be enrolled"
+}
+
+# The COPR of the LTO kernel replaces the akmods of Fedora by its own. The key must be created
+# with both, in the language of the root helper. The one of the COPR stays: only that one
+# builds a module for this kernel, with Clang, and it still builds those of Fedora's.
+case_akmods_cachyos() {
+    local key=/etc/pki/akmods/certs/public_key.der kernel commands
+    start "0x10de 0x2b85"
+    install_pixodrome
+    show_firmware 1
+    choices=(--add secure-boot-mok)
+    commands="export LC_ALL=C.UTF-8; $(ask commands secure-boot-mok)"
+    prepare "dnf install -y akmods"
+    expect_key_from "Fedora Project"
+    # As after a creation that failed: a private key alone.
+    prepare "rm $key; dnf copr enable -y bieszczaders/kernel-cachyos-lto; dnf upgrade -y akmods
+        rm -f /etc/pki/akmods/private/private_key.priv /root/requests"
+    expect_key_from "Fedora Copr - user bieszczaders"
+
+    inside "$(rpmfusion free)
+        echo dracut_rescue_image=no > /etc/dracut.conf.d/99-no-rescue.conf
+        dnf install -y --setopt=install_weak_deps=False kernel-core kernel-devel-matched \
+            kernel-cachyos-lto-core kernel-cachyos-lto-devel-matched akmod-v4l2loopback" || fail "the kernels cannot be installed"
+    for kernel in kernel-core kernel-cachyos-lto-core; do
+        expect "akmods builds a module for $kernel, signed with this key" \
+            "kernel=\$(rpm -q --qf '%{version}-%{release}.%{arch}\n' $kernel | tail -n 1)
+            akmods --force --kernels \$kernel
+            module=\$(find /lib/modules/\$kernel/extra -name 'v4l2loopback.ko*')
+            serial=\$(openssl x509 -inform DER -in $key -noout -serial | cut -d= -f2)
+            [[ -n \$serial && \$(modinfo -F sig_key \$module | tr -d :) == \$serial ]]"
+    done
+}
+
+# The commands of secure-boot-mok, with the akmods of this vendor.
+expect_key_from() {
+    expect "akmods comes from $1" "[[ \$(rpm -q --qf '%{vendor}' akmods) == '$1' ]]"
+    as_pixodrome secure-boot-mok "$commands" || fail "the commands of secure-boot-mok failed"
+    ok "the commands of secure-boot-mok succeed"
+    expect "its new key is requested" "openssl x509 -inform DER -in $key -noout; grep -qx -- '--import $key' /root/requests"
 }
 
 # The entry for Easy Anti-Cheat without the options that contradict it: real kernels of
@@ -862,6 +1005,13 @@ case_default_kernel() {
     expect_default "Fedora takes the last one installed" "$old"
 
     apply $cachyos
+    # As an older Pixodrome prepared it: the new rule comes when it is applied again.
+    # shellcheck disable=SC2016
+    inside 'rm /etc/kernel/install.d/pixodrome-*
+        echo "post_transaction:kernel*:in::/usr/bin/sh -c /usr/bin/true" > "$1"' "$actions" || fail "no older rule"
+    expect_plan "state $cachyos" to-do
+    apply $cachyos
+    expect_plan "state $cachyos" "done"
     choices=(--add "$fedora")
     expect_plan "state $fedora" to-do
     inside 'install -m 755 /usr/libexec/pixodrome/97-pixodrome-eac.install /etc/kernel/install.d/
@@ -897,6 +1047,128 @@ case_default_kernel() {
     apply_in_vain $fedora
     expect_default "without a kernel of Fedora" "$newer"
     expect "nothing else has changed" "test -e $actions; refute test -e $keeper"
+}
+
+# With the NVIDIA driver of Terra, built for real: a kernel only becomes the default one with
+# its module, for each choice, and the driver is not done without it.
+case_default_kernel_nvidia() {
+    local cachyos=kernel-cachyos-default fedora=kernel-fedora-default driver=nvidia-driver
+    local kernel=kernel-cachyos first last old newer commands
+    start "0x10de 0x2b85"
+    install_pixodrome
+    show_firmware 0
+    prepare_default_kernel
+    # Without these headers, akmods would bring those of CachyOS, with their kernel.
+    # nouveau is in kernel-modules, which every installation of Fedora has.
+    install_kernel "kernel-core-$first kernel-modules-$first kernel-devel-matched-$first"
+    show_running_kernel "$first.x86_64"
+    choices=(--add "$driver")
+    apply_needs "$driver"
+    commands="$(terra_commands "")"
+    as_pixodrome $driver "$commands" || fail "the commands of $driver failed"
+    expect_plan "state $driver" "done"
+    expect "a kernel without a module is found" "refute /usr/libexec/pixodrome/pixodrome-driver-module check 7.0.0-1.fc$version.x86_64"
+    expect "the module is gone" "rpm -e \$(rpm -qa 'kmod-nvidia-$first*')"
+    expect_plan "state $driver" to-do
+    as_pixodrome $driver "$commands" || fail "the commands of $driver do not repair it"
+    ok "the commands of $driver build it again"
+    expect_plan "state $driver" "done"
+    expect "names the kernel that has the module" "[[ \$(/usr/libexec/pixodrome/pixodrome-driver-module kernels) == $first.x86_64 ]]"
+    expect_nouveau
+
+    choices=()
+    install_kernel "$kernel-$old $kernel-core-$old $kernel-devel-matched-$old"
+    expect_default "Fedora takes the last one installed, even without its module" "$old"
+    apply $cachyos
+    expect_default "CachyOS, once its module is built" "$old"
+    expect_module "$old"
+    install_kernel "$kernel-$newer $kernel-core-$newer $kernel-devel-matched-$newer"
+    expect_waiting "$newer" "$old"
+    expect_built "$newer"
+
+    choices=(--add "$fedora")
+    apply $fedora
+    expect_default "Fedora again" "$first"
+    install_kernel "kernel-core-$last kernel-devel-matched-$last"
+    expect_waiting "$last" "$first"
+    expect_built "$last"
+}
+
+# The series 580, on a computer that already has the other kernel of CachyOS, for which its
+# driver cannot be built: the plan moves it to the LTS one, and removes nothing.
+case_lts_580xx() {
+    local cachyos=kernel-cachyos-default driver=nvidia-driver-580xx kernel=kernel-cachyos-lts
+    local first last old newer current commands
+    start "0x10de 0x1b81"
+    install_pixodrome
+    show_firmware 0
+    prepare_default_kernel
+    current="$(versions_of kernel-cachyos-core | tail -n 1)"
+    install_kernel "kernel-core-$last kernel-modules-$last kernel-devel-matched-$last"
+    show_running_kernel "$last.x86_64"
+    expect_plan "retained kernel-cachyos-lto kernel-cachyos-gcc $kernel" "$kernel"
+    apply_needs "$driver"
+    commands="$(terra_commands -580xx)"
+    as_pixodrome $driver "$commands" || fail "the commands of $driver failed"
+    expect_module "$last"
+    choices=()
+    install_kernel "kernel-cachyos-$current kernel-cachyos-devel-matched-$current"
+
+    # Only the driver can be applied on this kernel, which will never have it.
+    restart_with "$current.x86_64"
+    expect_plan "state $driver" to-do
+    expect_plan warnings driver-module-missing
+    as_pixodrome $driver "$commands" || fail "the commands of $driver failed on $current"
+    expect "the driver cannot be built for $current" \
+        "refute /usr/libexec/pixodrome/pixodrome-driver-module check '$current.x86_64'"
+    expect_default "the kernel of Fedora has the driver" "$last"
+    expect_plan "state $driver" "done"
+
+    restart_with "$last.x86_64"
+    expect_plan warnings "unsigned-kernels superseded-kernel"
+    expect_plan "retained kernel-cachyos-lto kernel-cachyos-gcc $kernel" "$kernel"
+    packages > "$work/before"
+    apply $kernel
+    apply $cachyos
+    expect_module "$newer"
+    expect_default "the move is done" "$newer"
+    expect_removed
+    expect_plan "state $kernel" "done"
+    expect_plan warnings superseded-kernel
+    inside "dnf reinstall -y kernel-cachyos-core-$current" || fail "$current cannot be installed again"
+    expect_default "after an update of the other kernel" "$newer"
+
+    restart_with "$newer.x86_64"
+    packages > "$work/before"
+    # The command that the warning gives.
+    expect "the other kernel can be removed" "dnf remove -y kernel-cachyos-core kernel-cachyos-devel; dnf check
+        [[ \$(ls /boot/vmlinuz-*cachy*) == /boot/vmlinuz-$newer.x86_64 ]]"
+    expect_removed kernel-cachyos{,-core,-modules,-devel,-devel-matched}.x86_64
+    expect_default "with the LTS kernel alone" "$newer"
+    expect_plan warnings ""
+}
+# Without the module, nouveau loads all the same: the packages only keep it from loading by
+# itself. No service runs here, and no module is really loaded.
+expect_nouveau() {
+    expect "the service of nouveau starts with the computer" \
+        "systemctl is-enabled pixodrome-nouveau.service; systemd-analyze verify pixodrome-nouveau.service"
+    expect "nouveau is kept from loading by itself, but not when asked by name" \
+        "modprobe --showconfig | grep -qx 'blacklist nouveau'
+        modprobe -S '$first.x86_64' -n -v nouveau | grep -q '/nouveau.ko'"
+}
+expect_module() { expect "$1 has the module of the driver" "/usr/libexec/pixodrome/pixodrome-driver-module check '$1.x86_64'"; }
+# Nothing runs the services here: this is the moment before akmods, or an update at startup.
+expect_waiting() {
+    expect "$1 has no module yet" "refute /usr/libexec/pixodrome/pixodrome-driver-module check '$1.x86_64'"
+    expect_default "$1 waits" "$2"
+    expect "akmods will build it at startup" "systemctl is-enabled 'akmods@$1.x86_64.service'"
+}
+# What this service runs.
+expect_built() {
+    inside "/usr/sbin/akmods --from-kernel-posttrans --kernels '$1.x86_64'" || fail "akmods failed for $1"
+    expect_module "$1"
+    expect_default "once its module is there" "$1"
+    expect "nothing is left to build at startup" "refute compgen -G '/etc/systemd/system/multi-user.target.wants/akmods@*'"
 }
 
 # Secure Boot was turned on by hand after the CachyOS kernel: the plan gives the default
@@ -1149,7 +1421,7 @@ ok() { echo "ok   Fedora $version, $name: $1"; }
 fail() {
     echo "FAIL Fedora $version, $name: $1"
     echo "     The last lines of the log:"
-    tail -n 40 "$work/log" | sed 's/^/     /'
+    tail -n 40 "$work/log"
     exit 1
 }
 
@@ -1157,16 +1429,20 @@ fail() {
 # a group that the image lacks, but that every real machine has and that the
 # commands of the catalogue upgrade.
 make_base() {
-    podman build --quiet --no-cache --volume "$cache/packages-$version:/var/cache/libdnf5:z" --tag "$base" - \
-        > "$work/log" 2>&1 <<END || fail "the base cannot be made"
-FROM $image:$version
-RUN mkdir -p /etc/dnf/libdnf5.conf.d && printf '[main]\nkeepcache=1\n' > /etc/dnf/libdnf5.conf.d/90-tests.conf
-# Nothing runs the services here. The rest works without them.
-RUN printf '%s\n' '#!/usr/bin/bash' \
-    'if [[ \$1 == @(start|stop|restart) ]]; then echo "\$*" >> /var/log/services-not-run; exit; fi' \
-    'exec /usr/bin/systemctl "\$@"' > /usr/local/bin/systemctl && chmod +x /usr/local/bin/systemctl
-RUN dnf install -y --setopt=install_weak_deps=False @core libdnf5-plugin-actions && mkdir -p /usr/libexec/pixodrome
-END
+    # Not "podman build": one that is interrupted leaves its containers.
+    podman run --detach --init --name "$container" --label "pixodrome-run=$$" \
+        --volume "$run/packages-$version:/var/cache/libdnf5:z" "$image:$version" sleep infinity > "$work/log" 2>&1 ||
+        fail "the base cannot start"
+    # Nothing runs the services here. The rest works without them.
+    # shellcheck disable=SC2016
+    inside 'mkdir -p /etc/dnf/libdnf5.conf.d && printf "[main]\nkeepcache=1\n" > /etc/dnf/libdnf5.conf.d/90-tests.conf
+        printf "%s\n" "#!/usr/bin/bash" \
+            "if [[ \$1 == @(start|stop|restart) ]]; then echo \"\$*\" >> /var/log/services-not-run; exit; fi" \
+            "exec /usr/bin/systemctl \"\$@\"" > /usr/local/bin/systemctl
+        chmod +x /usr/local/bin/systemctl
+        dnf install -y --setopt=install_weak_deps=False @core libdnf5-plugin-actions
+        mkdir -p /usr/libexec/pixodrome' || fail "the base cannot be made"
+    podman commit --quiet "$container" "$base" >> "$work/log" 2>&1 || fail "the base cannot be kept"
 }
 
 # A new container whose only graphics card is this one: "VENDOR DEVICE".
@@ -1174,8 +1450,9 @@ start() {
     # --init: something must reap akmods, or it would seem to run for ever.
     # Neither the graphics cards, the firmware, the TPM nor the IOMMU of this machine can be
     # seen: the results must not depend on it.
-    podman run --detach --rm --init --name "$container" --volume "$cache/images:/var/cache/images:z" \
-        --volume "$cache/packages-$version:/var/cache/libdnf5:z" \
+    podman run --detach --rm --init --name "$container" --label "pixodrome-run=$$" \
+        --volume "$run/cpuinfo:/proc/cpuinfo:ro,z" --volume "$cache/images:/var/cache/images:z" \
+        --volume "$work/packages:/var/cache/libdnf5:z" \
         --security-opt unmask=/sys/firmware --tmpfs /sys/firmware:rw,notmpcopyup \
         --tmpfs /sys/class/tpm:rw,notmpcopyup --tmpfs /sys/class/iommu:rw,notmpcopyup \
         --tmpfs /sys/bus/pci/devices:rw,notmpcopyup "$base" sleep infinity > "$work/log"
@@ -1213,13 +1490,14 @@ make_package() {
 }
 
 # The files of system/, where the package will put them, and three fake tools. The
-# images are checked and downloaded by the real skopeo, but only once.
+# images are checked and downloaded by the real skopeo, but only once: the other containers
+# wait for it.
 install_pixodrome() {
     local file
     podman exec "$container" mkdir -p /usr/libexec/pixodrome /usr/share/pixodrome /root/enrolled
     podman cp "$here/system/keys" "$container:/usr/share/pixodrome/keys"
-    for file in pixodrome-{nvidia-signed,mok,personal-key,driver-kernel} 96-pixodrome-sign.install 97-pixodrome-eac.install \
-        98-pixodrome-fedora-default.install; do
+    for file in pixodrome-{nvidia-signed,mok,akmods-key,personal-key,driver-kernel,driver-module,module-build,dnf-plan,default-kernel,nouveau} 96-pixodrome-sign.install \
+        96-pixodrome-nvidia-titles.install 97-pixodrome-eac.install 98-pixodrome-fedora-default.install; do
         podman cp "$here/system/$file" "$container:/usr/libexec/pixodrome/"
     done
     # shellcheck disable=SC2016
@@ -1229,21 +1507,39 @@ install_pixodrome() {
         cat > /usr/bin/skopeo <<"END"
 #!/usr/bin/bash
 if [[ -e /root/old-image ]]; then
-    if [[ " $* " == *" copy "* ]]; then target="${*: -1}"; exec cp -r /root/old-image "${target#dir:}"; else echo sha256:old; exit; fi
+    if [[ " $* " == *" copy "* ]]; then target="${*: -1}"; exec cp -r /root/old-image "${target#dir:}"; fi
+    # Its digest and its labels, as they are asked for.
+    . /root/layer/rpms/kmods/nvidia-vars
+    printf "%s\n" sha256:old "$KERNEL_VERSION" "{\"nvidia_akmod_evr\":\"3:100-1\"}"
+    exit
 fi
 [[ " $* " == *" copy "* ]] || exec /usr/bin/skopeo.real "$@"
 source="${*: -2:1}" target="${*: -1}"
 kept="/var/cache/images/${source##*:}"
+exec 7> "$kept.lock"
+flock 7
 if [[ ! -e $kept ]]; then
+    rm -rf "$kept.part"
     /usr/bin/skopeo.real "${@:1:$#-1}" "dir:$kept.part" || { rm -rf "$kept.part"; exit 1; }
     mv "$kept.part" "$kept"
 fi
 ln -s "$kept" "${target#dir:}"
 END
         # The container has no boot entry.
-        printf "#!/usr/bin/bash\necho \"\$*\" > /root/default-kernel\n" > /usr/bin/grubby
+        printf "#!/usr/bin/bash\n%s\n" "if [[ \$1 == --default-kernel ]]; then cut -d= -f2 /root/default-kernel; else echo \"\$*\" > /root/default-kernel; fi" > /usr/bin/grubby
         chmod +x /usr/bin/{skopeo,grubby}' || fail "Pixodrome cannot be installed"
     podman cp "$here/tests/fake-mokutil" "$container:/usr/bin/mokutil"
+    # The build of a module in a service of its own: here, only its user and its directory.
+    # shellcheck disable=SC2016
+    inside 'cat > /usr/bin/systemd-run <<"END"
+#!/usr/bin/bash
+for option; do
+    case "$option" in --property=WorkingDirectory=*) cd "${option##*=}" ;; --) break ;; esac
+    shift
+done
+exec runuser -u akmods "$@"
+END
+        chmod +x /usr/bin/systemd-run' || fail "nothing can build a module"
 }
 
 # UEFI, with Secure Boot (1) or without it (0), no enrolled key, and perhaps in
@@ -1334,6 +1630,14 @@ packages() { podman exec "$container" rpm -qa --qf '%{name}.%{arch}\n' | sort -u
 
 # With the versions and the dates of installation.
 everything() { podman exec "$container" rpm -qa --qf '%{nevra} %{installtime}\n' | sort; }
+
+# After commands that failed: at most, what builds the module of the driver of Terra came.
+everything_stays() {
+    local changes
+    changes="$(everything | comm -3 "$work/everything" -)"
+    [[ $1 != nvidia-driver* ]] || changes="$(grep -vP '^\t' <<< "$changes" || true)"
+    [[ -z $changes ]] || fail "the failed commands of $1 changed the packages: $changes"
+}
 
 prepare() {
     inside "set -o pipefail; $1" || fail "the leftover cannot be installed"
@@ -1496,14 +1800,47 @@ expect_removed() {
     ok "only removes ${expected:-nothing}"
 }
 
-versions=() cases=()
-for argument in "$@"; do
-    if [[ " ${all_versions[*]} " == *" $argument "* ]]; then versions+=("$argument")
-    elif [[ " ${all_cases[*]} " == *" $argument "* ]]; then cases+=("$argument")
-    else echo "Neither a version (${all_versions[*]}) nor a case (${all_cases[*]}): $argument" >&2; exit 2; fi
+# About how many minutes the long cases take, with 12 compilers for each, only to share the
+# work: a case that is not here counts as 1.
+declare -A minutes=([nvidia_rpmfusion]=2 [nvidia_rpmfusion_580xx]=3 [signed_rpmfusion]=3 [signed_terra]=4
+    [signed_terra_580xx]=4 [signed_update]=3 [series_terra]=8 [series_signed]=8 [boot_states]=2
+    [default_kernel]=1 [default_kernel_nvidia]=8 [lts_580xx]=6 [refused_kernel]=3 [driver_kernel]=3)
+
+# The cases with the longest first, and only those of the part K of N: each case goes, in
+# this order, to the part that has the least to do.
+share_out() {
+    local case part least totals=()
+    for ((part = 0; part < $2; part++)); do totals[part]=0; done
+    for case in "${cases[@]}"; do echo "${minutes[$case]:-1} $case"; done | sort --stable -k 1,1nr |
+        while read -r length case; do
+            least=0
+            for part in "${!totals[@]}"; do ((totals[part] >= totals[least])) || least=$part; done
+            totals[least]=$((totals[least] + length))
+            [[ $least != "$(($1 - 1))" ]] || echo "$case"
+        done
+}
+
+versions=() cases=() part=1/1 list=
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --jobs | --compilers) read_bound "$1" "${2:-}"; shift ;;
+        --part) part="${2:-}"; shift ;;
+        --list) list=1 ;;
+        *)  if [[ " ${all_versions[*]} " == *" $1 "* ]]; then versions+=("$1")
+            elif [[ " ${all_cases[*]} " == *" $1 "* ]]; then cases+=("$1")
+            else usage "Neither a version (${all_versions[*]}) nor a case (${all_cases[*]}): $1"; fi ;;
+    esac
+    shift
 done
 [[ ${#versions[@]} -gt 0 ]] || versions=("${all_versions[@]}")
 [[ ${#cases[@]} -gt 0 ]] || cases=("${all_cases[@]}")
+is_count "${part%/*}" && is_count "${part#*/}" && [[ $part == */* && ${part%/*} -le ${part#*/} ]] ||
+    usage "--part needs K/N, such as 2/4: $part"
+mapfile -t cases < <(share_out "${part%/*}" "${part#*/}")
+tasks=()
+for case in "${cases[@]}"; do for version in "${versions[@]}"; do tasks+=("$version $case"); done; done
+if [[ -n $list ]]; then printf '%s\n' "${tasks[@]}"; exit; fi
+[[ ${#tasks[@]} -gt 0 ]] || usage "No case in the part $part"
 
 [[ $EUID -ne 0 ]] || { echo "Not as root: the containers must be rootless." >&2; exit 2; }
 cache="${PIXODROME_TEST_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/pixodrome-tests}"
@@ -1513,49 +1850,155 @@ cargo build --locked --quiet --manifest-path "$here/Cargo.toml" --package pixodr
     --target-dir "$here/target"
 cli="$here/target/debug/pixodrome-cli" control="$here/target/debug/pixodrome-transaction-check"
 
-# Only what this script created.
-clean() {
-    podman rm --force --ignore --time 0 "$container" > /dev/null
-    podman rmi --ignore "$base" "${pulled[@]}" > /dev/null || true
-    rm -rf "$work"
+# ───────────────────────── What is downloaded ─────────────────────────
+
+# Copies the files of a directory that find selects: with the same blocks on the disk if it
+# can, or else the packages, which nobody changes in place, are the same files.
+copy_files() {
+    local from="$1" to="$2"
+    shift 2
+    mkdir -p "$to"
+    cd "$from"
+    find . -type f "$@" -print0 | xargs -0 --no-run-if-empty cp -p --reflink=always --parents -t "$to" 2> /dev/null || {
+        find . -type f "$@" -name '*.rpm' -print0 | xargs -0 --no-run-if-empty cp -pfl --parents -t "$to"
+        find . -type f "$@" ! -name '*.rpm' -print0 | xargs -0 --no-run-if-empty cp -pf --parents -t "$to"
+    }
+    cd - > /dev/null
 }
 
-# The cases of one version, in a subshell.
-try_version() {
-    version="$1" name=base pulled=() choices=() not_tried=() asker=root
-    work="$(mktemp -d)" container="pixodrome-leftovers-$$-$version" base="localhost/pixodrome-leftovers-$$:$version"
-    trap clean EXIT
-    trap 'exit 130' INT TERM
-    # Two containers must not write the same packages.
-    exec 9> "$cache/lock-$version"
-    flock --nonblock 9 || { echo "Fedora $version: waiting for another run to end"; flock 9; }
-    mkdir -p "$cache/packages-$version"
-    # Old packages, then all that dnf knows of the repositories.
-    find "$cache/packages-$version" -name '*.rpm' -mtime +14 -delete
-    find "$cache/packages-$version" -mindepth 1 -type f ! -name '*.rpm' -delete
+# Runs a command alone on what is kept for this version, by every run or by this one.
+alone() {
+    local descriptor lock="$1/lock-$version"
+    shift
+    (
+        exec {descriptor}> "$lock"
+        flock --timeout 60 "$descriptor" || { echo "waiting for $lock"; flock "$descriptor"; }
+        "$@"
+    )
+}
 
+# The packages for this run, without the old ones nor what dnf knew of the repositories.
+take_packages() {
+    mkdir -p "$cache/packages-$version"
+    find "$cache/packages-$version" -name '*.rpm' -mtime +14 -delete
+    copy_files "$cache/packages-$version" "$run/packages-$version" -name '*.rpm'
+}
+
+packages_in() { (cd "$1" && find . -name '*.rpm' -size +0 -printf '%P\t%s %T@\n' | sort); }
+# After a case: its new packages, for the next cases and the next runs. Each one appears
+# whole, in place of any other.
+keep_packages() {
+    local package kept="$run/packages-$version"
+    comm -23 <(packages_in "$work/packages") <(packages_in "$kept") | cut -f 1 > "$work/new-packages"
+    while IFS= read -r package; do
+        mkdir -p "$(dirname "$kept/$package")" "$(dirname "$cache/packages-$version/$package")"
+        ln -f "$work/packages/$package" "$kept/$package"
+        mv -f "$work/packages/$package" "$cache/packages-$version/$package"
+    done < "$work/new-packages"
+}
+# The lists of a repository that no other case of this run has read, for the next ones.
+keep_lists() {
+    local repository kept
+    for repository in "$work/packages"/*/; do
+        kept="$run/packages-$version/$(basename "$repository")"
+        [[ -d $repository/repodata && ! -d $kept/repodata ]] || continue
+        mkdir -p "$kept"
+        find "$repository" -mindepth 1 -maxdepth 1 ! -name packages -exec cp -a --reflink=auto -t "$kept" {} +
+    done
+}
+
+# ───────────────────────────── The runs ─────────────────────────────
+
+run_task() {
+    version="${1% *}" name="${1#* }"
+    case $name in base) try_base ;; *) try_case ;; esac
+}
+
+try_base() {
+    work="$run/$version-$name" base="$bases:$version" container="pixodrome-leftovers-$$-$version-$name"
+    mkdir "$work"
+    start_label
+    trap clean_base EXIT
+    trap 'exit 130' INT TERM
+    alone "$cache" take_packages
     if ! podman image exists "$image:$version"; then
+        touch "$run/pulled-$version"
         podman pull --quiet "$image:$version" > /dev/null
-        pulled=("$image:$version")
     fi
     make_base
-    for name in "${cases[@]}"; do
-        choices=() asker=root
-        "case_$name"
-        podman rm --force --time 0 "$container" > /dev/null
-    done
+}
+clean_base() {
+    local code=$?
+    trap '' INT TERM
+    podman rm --force --ignore --time 0 "$container" > /dev/null || true
+    end_label
+    exit "$code"
+}
+
+# Only what this case created.
+clean() {
+    local code=$?
+    trap '' INT TERM
+    podman rm --force --ignore --time 0 "$container" > /dev/null || true
+    if [[ $code != 130 ]]; then alone "$cache" alone "$run" keep_packages || echo "The new packages are not kept"; fi
+    if [[ $code == 0 ]]; then alone "$run" keep_lists || echo "The lists of the repositories are not kept"; fi
+    end_label
+    rm -rf "$work"
+    exit "$code"
+}
+
+try_case() {
+    choices=() not_tried=() asker=root SECONDS=0
+    work="$run/$version-$name" base="$bases:$version" container="pixodrome-leftovers-$$-$version-$name"
+    mkdir "$work"
+    start_label
+    trap clean EXIT
+    trap 'exit 130' INT TERM
+    alone "$run" copy_files "$run/packages-$version" "$work/packages"
+    "case_$name"
+    echo "     ends after $SECONDS s"
     [[ ${#not_tried[@]} -gt 0 ]] || return 0
     printf 'NOT TRIED %s\n' "${not_tried[@]}"
     exit 1
 }
 
-find "$cache/images" -mindepth 1 -maxdepth 1 -mtime +14 -exec rm -rf {} +
-workers=() status=0
-trap 'kill "${workers[@]}" 2> /dev/null || true; wait' INT TERM
-for version in "${versions[@]}"; do
-    try_version "$version" &
-    workers+=($!)
-done
-for worker in "${workers[@]}"; do wait "$worker" || status=1; done
-[[ $status -eq 0 ]] || exit 1
-echo "ok   everything, $(date +%F)"
+# Only what this run created.
+clean_run() {
+    local version
+    for version in "${versions[@]}"; do
+        podman rmi --ignore "$bases:$version" > /dev/null || true
+        [[ ! -e $run/pulled-$version ]] || podman rmi --ignore "$image:$version" > /dev/null 2>&1 || true
+    done
+    rm -rf "$run"
+}
+
+# Read whole before it runs, with its last line: this file may change meanwhile.
+main() {
+    local others="" directory task ready=()
+    # What a run that was killed has left. The images are only for the runs that go on.
+    for directory in "$cache"/run-*; do
+        [[ -d $directory ]] || continue
+        if kill -0 "${directory##*-}" 2> /dev/null; then others=1; else rm -rf "$directory"; fi
+    done
+    [[ -n $others ]] || find "$cache/images" -mindepth 1 -maxdepth 1 -mtime +14 -exec rm -rf {} +
+
+    run="$cache/run-$$" bases="localhost/pixodrome-leftovers-$$"
+    mkdir "$run"
+    trap clean_run EXIT
+    remove_old_computers
+    set_bounds "$cache"
+    few_processors "$compilers" > "$run/cpuinfo"
+    echo "     ${#tasks[@]} cases, $at_once at the same time with $compilers compilers each"
+
+    run_tasks "${versions[@]/%/ base}"
+    for task in "${tasks[@]}"; do
+        if [[ " ${failed[*]} " == *" ${task% *} base "* ]]; then failed+=("$task"); else ready+=("$task"); fi
+    done
+    run_tasks "${ready[@]}"
+    if [[ ${#failed[@]} -gt 0 ]]; then
+        printf 'FAILED or not tried: Fedora %s\n' "${failed[@]}"
+        exit 1
+    fi
+    echo "ok   everything, $(date +%F)"
+}
+main; eval exit
