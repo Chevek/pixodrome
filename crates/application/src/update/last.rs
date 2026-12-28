@@ -18,12 +18,18 @@ pub const STATE: &str = "/usr/lib/sysimage/libdnf5/offline/offline-transaction-s
 
 /// What DNF wrote during the last start that ran an offline transaction, for a user who may
 /// read the journal of the system: an administrator, usually. First the scriptlets that
-/// failed, which `>>>` announces: with a new kernel, thousands of lines may follow them.
-/// Then the last lines, without those of systemd, which only repeat that it failed.
+/// failed, as thousands of lines may follow them with a new kernel. DNF announces them in
+/// the language of the system, which its translations give. Then the last lines, without
+/// those of systemd, which only repeat that it failed.
 pub const LOG: &str = r#"
 log="$(journalctl --quiet --no-pager --output=cat --invocation=0 --unit=dnf5-offline-transaction.service)" || exit 1
-grep '^>>> ' <<< "$log" | head -n 10
-grep -v -e '^>>> ' -e '^dnf5-offline-transaction\.service: ' -e '^Failed to start ' <<< "$log" | tail -n 5
+error="$(. /etc/locale.conf 2> /dev/null
+    LC_ALL="${LC_MESSAGES:-${LANG:-C}}" TEXTDOMAIN=dnf5 bash -c 'echo $"Error in {} scriptlet: {}"' 2> /dev/null)"
+error=">>> ${error//'{}'/*}"
+while read -r line; do
+    if [[ $line == $error ]]; then echo "$line"; fi
+done < <(grep '^>>> ' <<< "$log") | head -n 5
+grep -v -e '^>>>' -e '^dnf5-offline-transaction\.service: ' -e '^Failed to start ' <<< "$log" | tail -n 5
 "#;
 
 const BOOT_ID: &str = "/proc/sys/kernel/random/boot_id";
