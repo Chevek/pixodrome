@@ -234,8 +234,8 @@ C'est un choix d'usage. Pixodrome part de l'état qu'il trouve, dit ce qu'il per
 
 | | Secure Boot actif | Secure Boot inactif |
 |---|---|---|
-| NVIDIA | noyau Fedora, « Protected Games », jeux EAC v2 | noyau CachyOS, « Performance », pas de jeux EAC v2 |
-| AMD, Intel | noyau Fedora, jeux EAC v2 ; CachyOS en plus, sur demande | noyau CachyOS, pas de jeux EAC v2 |
+| NVIDIA | noyau Fedora, « Protected Games », jeux EAC v2 | noyau Fedora, « Performance », pas de jeux EAC v2 ; CachyOS en plus, sur demande |
+| AMD, Intel | noyau Fedora, jeux EAC v2 ; CachyOS en plus, sur demande, avec une étape dans le firmware | noyau Fedora, pas de jeux EAC v2 ; CachyOS en plus, sur demande |
 
 Sources des phrases affichées, lues le 25/12/2026 :
 

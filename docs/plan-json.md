@@ -141,7 +141,7 @@ Conséquence : le JSON seul ne dit pas quels redémarrages sont sans danger, car
 | `made-for-desktop` (`desktop`) | faite pour ce bureau |
 | `detected` (`detections`) | utile à cause de ce qui a été trouvé |
 | `selected-by-default` | optionnelle, cochée au départ |
-| `already-applied` | déjà appliquée : elle reste celle de son groupe |
+| `already-applied` | déjà appliquée : elle reste celle de son groupe, ou c'est un noyau CachyOS installé |
 | `preferred-with` (`detections`) | la première de son groupe, à cause de ce qui a été trouvé |
 | `first-of-group` | la première possible de son groupe, sans autre raison |
 | `chosen` | l'utilisateur l'a ajoutée |
@@ -152,6 +152,8 @@ Conséquence : le JSON seul ne dit pas quels redémarrages sont sans danger, car
 ## Pourquoi une modification est écartée
 
 Mêmes codes dans `reason`, dans `other_reasons`, et dans la raison `replacement-excluded` d'un reste.
+
+**Le noyau CachyOS est un seul choix.** Le catalogue en a trois variantes, de même titre, mais le plan ne nomme que celle de cet ordinateur, et celles qui y sont installées. Elle n'est jamais retenue d'office, sauf si elle est installée. `--add` et `--refuse` acceptent le nom de n'importe quelle variante, et l'appliquent à celle de l'ordinateur : ne pas demander à l'utilisateur laquelle il veut.
 
 **Elle ne convient pas à l'ordinateur**
 
@@ -191,7 +193,7 @@ Une modification mise de côté peut en écarter une autre, qui a alors `other-c
 
 | Code | Sens |
 |---|---|
-| `incompatible` (`with`) | incompatible avec ces modifications retenues |
+| `incompatible` (`with`) | incompatible avec ces modifications retenues, ou avec ce pilote en place : voir `kernel-needs-driver` |
 | `missing-prerequisites` (`missing`) | il lui faut ces modifications, qui ne sont pas retenues |
 | `no-alternative-prerequisite` (`candidates`) | il lui faut l'une de ces modifications, et aucune n'est retenue |
 | `leftover-in-place` (`leftover`) | ce reste tient la place du groupe, ou peut-être si sa présence est indéterminée. Seul l'utilisateur peut le remplacer, en l'ajoutant |
@@ -466,9 +468,9 @@ Ajouter soi-même l'entrée EAC, avec « Protected Games » si la carte est NVID
 | `eac-v2-possible` (`missing`, `unknown_key`) | `on` | les jeux à EAC v2, comme Fortnite, peuvent démarrer sous Linux. `missing` : `tpm2` ou `iommu` s'ils sont absents, car il les faut aussi ; liste souvent vide. `unknown_key` à `true` : une clé MOK inconnue les en empêche |
 | `eac-v2-impossible` | `off` | ils ne démarrent pas sous Linux |
 | `windows-games-possible` | `on` | certains jeux sous Windows l'exigent, comme Battlefield 6 |
-| `cachyos-signed` | `on` | la clé personnelle signe CachyOS |
+| `cachyos-signed` | `on` | la clé personnelle signe CachyOS, ou le signerait si l'utilisateur l'ajoutait |
 | `cachyos-on-request` | `on` | noyau Fedora ; CachyOS seulement sur demande, avec une étape dans le firmware |
-| `cachyos-without-firmware-step` | `off` | CachyOS s'installe sans étape dans le firmware |
+| `cachyos-without-firmware-step` | `off` | CachyOS est dans le plan, ou possible sur demande, sans étape dans le firmware |
 | `cachyos-impossible` | les deux | noyau Fedora ; pas de CachyOS avec cette carte NVIDIA. Dans `off`, avec la clé personnelle ou en Setup Mode |
 | `protected-games` | les deux | le plan a le pilote NVIDIA « Protected Games ». Avant d'activer Secure Boot, il remplace l'autre |
 | `performance-driver` | les deux | le plan a le pilote NVIDIA « Performance » |
@@ -488,7 +490,7 @@ Ajouter soi-même l'entrée EAC, avec « Protected Games » si la carte est NVID
 
 Limite : `enrolled` date de la dernière action de l'assistant root. Si `akmods` a changé de clé depuis, ou si l'ancienne copie n'a pas pu être retirée (disque en lecture seule), le plan ne le voit pas. L'assistant, lui, interroge toujours la clé d'`akmods` : il refuse alors ce qui en dépend, avec `missing-prerequisite`.
 
-Rien n'est dit du noyau ou du pilote si Pixodrome ne peut pas l'établir, par exemple si un noyau CachyOS installé est peut-être signé, ou si le noyau CachyOS est possible mais écarté. Les codes du pilote ne viennent qu'avec une carte NVIDIA.
+Rien n'est dit du noyau ou du pilote si Pixodrome ne peut pas l'établir, par exemple si un noyau CachyOS installé est peut-être signé, ou si le noyau CachyOS est possible mais refusé, ou laissé de côté à cause du pilote. Les codes du pilote ne viennent qu'avec une carte NVIDIA.
 
 Autour de ces codes, l'interface dit de choisir avant d'appliquer, sans recommander un état, et que Pixodrome ne le change jamais lui-même ([ADR 0008](adr/0008-cachyos-sur-demande-avec-secure-boot.md)). Sur CachyOS : ni chiffre, ni gain promis.
 
