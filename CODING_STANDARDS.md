@@ -2,6 +2,8 @@
 
 Pour la personne ou l'agent qui relit une branche ou une PR. Seulement ce qu'aucun outil ne peut vérifier : le reste va dans `tools/check.sh`.
 
+Pour chaque défaut signalé, dire s'il compte, et pourquoi (`AGENTS.md`, « Organiser le travail »).
+
 ## Messages
 
 Concerne tout texte que l'utilisateur lit : les phrases de `crates/cli/src/` (surtout `text.rs`, `apply.rs` et `eac.rs`), et les champs `title`, `windows`, `summary` et `notice` de `modifications.toml`.

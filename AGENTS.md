@@ -58,6 +58,7 @@ Application qui prépare Fedora pour le jeu, le multimédia et la création de c
 
 **Organiser le travail**
 
+- Un défaut trouvé en chemin, par exemple en relisant, **compte** s'il a été vu sur un ordinateur, si un usage courant y mène (une mise à jour de Pixodrome, un refus de l'utilisateur), ou s'il peut empêcher de démarrer, faire perdre des données ou affaiblir ce que root contrôle. Celui qui compte se corrige ou devient un ticket (`docs/agents/issue-tracker.md`). Les autres : une ligne dans la PR, sans code ni ticket.
 - Avant toute spec ou toute nouvelle étape : `docs/feuille-de-route.md` (décisions déjà validées)
 - Nommer quelque chose, écrire un message ou un ticket : `GLOSSARY.md`, avec le terme anglais du code
 - Relecture d'une branche ou d'une PR : `CODING_STANDARDS.md`
