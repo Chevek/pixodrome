@@ -17,6 +17,8 @@
 # shellcheck disable=SC2016  # expanded in the container
 set -euo pipefail
 here="$(cd "$(dirname "$0")/../.." && pwd)"
+# shellcheck source=tests/containers/common.sh
+. "$here/tests/containers/common.sh"
 versions=("$@")
 [[ $# -gt 0 ]] || versions=(44 45)
 
@@ -32,6 +34,7 @@ ok() { echo "ok   Fedora $version: $1"; }
 fail() {
     echo "FAIL Fedora $version: $1" >&2
     tail -n 60 "$work/log" >&2
+    explain_inotify >&2
     exit 1
 }
 # "! command" would not end a script run with "bash -e".
@@ -432,6 +435,7 @@ try_version() {
         fail "the container cannot be prepared"
     # Only root can put it there: the helper reads no other catalogue.
     podman cp "$work/catalogue.toml" "$container:/usr/share/pixodrome/modifications.toml"
+    wait_for_inotify || fail "systemd cannot start"
     inside 'touch /ready
         for _ in {1..100}; do busctl status org.freedesktop.login1 && break; sleep 0.2; done
         systemd-run --unit=polkitd-test /usr/lib/polkit-1/polkitd --no-debug
@@ -439,6 +443,7 @@ try_version() {
             pkaction --action-id io.github.chevek.pixodrome.apply && exit; sleep 0.2
         done
         journalctl --no-pager --unit=polkitd-test; exit 1' || fail "polkit does not know the action"
+    inotify_is_taken
     expect "an administrator must authenticate each time" '
         shown="$(pkaction --verbose --action-id io.github.chevek.pixodrome.apply)"
         echo "$shown"

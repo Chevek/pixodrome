@@ -10,6 +10,8 @@
 # shellcheck disable=SC2016  # expanded in the container
 set -euo pipefail
 here="$(cd "$(dirname "$0")/../.." && pwd)"
+# shellcheck source=tests/containers/common.sh
+. "$here/tests/containers/common.sh"
 versions=("$@")
 [[ $# -gt 0 ]] || versions=(44 45)
 
@@ -24,6 +26,7 @@ trap 'exit 130' INT TERM
 fail() {
     echo "FAIL Fedora $version: $1" >&2
     tail -n 60 "$work/log" >&2
+    explain_inotify >&2
     exit 1
 }
 inside() { podman exec "$container" bash -euo pipefail -c "source /root/lib.sh; $1" >> "$work/log" 2>&1; }
@@ -165,13 +168,15 @@ END
 polkit.addRule(function(action, subject) {
     if (action.id == "io.github.chevek.pixodrome.apply" && subject.user == "alice") return "yes";
 });
-END
-        touch /root/ready' || fail "the container cannot be prepared"
+END' || fail "the container cannot be prepared"
     podman cp "$work/catalogue.toml" "$container:/usr/share/pixodrome/modifications.toml"
-    inside 'for _ in {1..100}; do
+    wait_for_inotify || fail "systemd cannot start"
+    inside 'touch /root/ready
+        for _ in {1..100}; do
             ! systemctl is-active systemd-logind || break; sleep 0.2
         done
         systemctl start polkit; log_into_gnome; systemctl start user@1000' || fail "logind and polkit do not start"
+    inotify_is_taken
 
     expect "Ctrl+C lets the step end, says so, and starts nothing else" '
         again; in_terminal ctrl-c "${apply[@]}"; finished_alone

@@ -2,10 +2,20 @@
 # Tries the update of a computer with the NVIDIA driver of Terra in rootless containers of
 # Fedora 44 and 45: an older driver and older kernels, then the real updates of Fedora, of
 # Terra and of CachyOS. pixodrome-cli builds the modules, the start of systemd installs
-# everything, and akmods must have nothing left to build. Slow, 10 to 20 minutes for each
-# case, and needs the network, hence apart from the other tests.
+# everything, and akmods must have nothing left to build. Slow, and needs the network, hence
+# apart from the other tests.
 #
-#   tests/containers/nvidia-update.sh [44|45]... [CASE]...     default: everything
+#   tests/containers/nvidia-update.sh [OPTION]... [44|45]... [CASE]...     default: everything
+#
+#   --jobs N        cases at the same time, both versions together
+#   --compilers N   compilers at the same time in each container
+#   --remake        makes the computers again, even if this day already has them
+#   --list          only shows the versions and the cases that would run
+#
+# The computer to update takes about 5 minutes to make. It is kept as a local image, without
+# the programs of Pixodrome, for the other runs of the day that make it the same way from the
+# same image of Fedora. The next run of this script or of leftovers.sh on another day removes
+# it. GitHub keeps none.
 #
 # A case is a series of the driver, then the kernels: fedora alone, or with cachyos or
 # cachyos-lts. In current-held, the module does not build, for the new kernel, then for the
@@ -14,13 +24,12 @@
 # that the modules load. The older driver is made of empty packages, except for its module,
 # which is a real one. The kernel in use is a fake answer of uname.
 #
-# PIXODROME_SYSTEMD_LOCK: a file to lock while systemd runs in the containers, on a computer
-# where several trials run at once. The computers are made without it.
-#
 # Never try this outside a container: it arms an update for the next start.
 # shellcheck disable=SC2016  # expanded in the container
 set -euo pipefail
 here="$(cd "$(dirname "$0")/../.." && pwd)"
+# shellcheck source=tests/containers/common.sh
+. "$here/tests/containers/common.sh"
 image=registry.fedoraproject.org/fedora
 all_versions=(44 45)
 # On 27/12/2026, the 580 series did not build for the newest kernel of CachyOS: only for its
@@ -31,7 +40,8 @@ nvidia=https://download.nvidia.com/XFree86
 ok() { echo "ok   Fedora $version, $name: $1"; }
 fail() {
     echo "FAIL Fedora $version, $name: $1"
-    tail -n 60 "$work/log" | sed 's/^/     /'
+    tail -n 60 "$work/log"
+    explain_inotify
     exit 1
 }
 inside() { podman exec "$container" bash -euo pipefail -c "source /root/lib.sh; $1" >> "$work/log" 2>&1; }
@@ -168,6 +178,10 @@ make_computer() {
             [[ $(modinfo -k "$kernel" -F version nvidia) == "$older" ]]
         done
         dnf clean packages'
+}
+
+# In a computer just made, or in one that was kept.
+install_pixodrome() {
     podman exec "$container" mkdir -p /usr/libexec/pixodrome /usr/share/pixodrome
     podman cp "$programs/pixodrome-cli" "$container:/usr/bin/"
     podman cp "$programs/pixodrome-helper" "$container:/usr/libexec/pixodrome/"
@@ -351,30 +365,87 @@ try() {
 
 # ───────────────────────────────── The runs ──────────────────────────────────
 
-versions=() cases=()
-for argument in "$@"; do
-    if [[ " ${all_versions[*]} " == *" $argument "* ]]; then versions+=("$argument")
-    elif [[ " ${all_cases[*]} " == *" $argument "* ]]; then cases+=("$argument")
-    else echo "Neither a version (${all_versions[*]}) nor a case (${all_cases[*]}): $argument" >&2; exit 2; fi
+versions=() cases=() remake="" list=""
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --jobs | --compilers) read_bound "$1" "${2:-}"; shift ;;
+        --remake) remake=1 ;;
+        --list) list=1 ;;
+        *)  if [[ " ${all_versions[*]} " == *" $1 "* ]]; then versions+=("$1")
+            elif [[ " ${all_cases[*]} " == *" $1 "* ]]; then cases+=("$1")
+            else usage "Neither a version (${all_versions[*]}) nor a case (${all_cases[*]}): $1"; fi ;;
+    esac
+    shift
 done
 [[ ${#versions[@]} -gt 0 ]] || versions=("${all_versions[@]}")
 [[ ${#cases[@]} -gt 0 ]] || cases=("${all_cases[@]}")
+tasks=()
+for case in "${cases[@]}"; do for version in "${versions[@]}"; do tasks+=("$version $case"); done; done
+if [[ -n $list ]]; then printf '%s\n' "${tasks[@]}"; exit; fi
 [[ $EUID -ne 0 ]] || { echo "Not as root: the containers must be rootless." >&2; exit 2; }
 
 cargo build --locked --quiet --manifest-path "$here/Cargo.toml" --package pixodrome-application \
     --package pixodrome-cli --target-dir "$here/target"
 programs="$here/target/debug"
 
-# Only what this script created.
+# Only what this case created.
 clean() {
-    podman rm --force --ignore --time 0 "$container" > /dev/null
-    [[ -z $pulled ]] || podman rmi --ignore "$pulled" > /dev/null || true
+    local code=$?
+    trap '' INT TERM
+    podman rm --force --ignore --time 0 "$container" > /dev/null || true
+    end_label
     rm -rf "${work:?}"
+    exit "$code"
+}
+
+# The container, from an image. systemd takes over once everything is installed.
+start_container() {
+    podman run --detach --volume "$work/journal:/var/log/journal:Z" --systemd=always --cap-add=SYS_PTRACE \
+        --label "pixodrome-run=$$" --volume "$run/cpuinfo:/proc/cpuinfo:ro,z" \
+        --tmpfs /sys/bus/pci/devices:rw,notmpcopyup --name "$container" "$1" \
+        bash -c 'until [[ -e /ready ]]; do sleep 0.1; done; exec /sbin/init' >> "$work/log" 2>&1 ||
+        fail "the container cannot start"
+    podman cp "$work/lib.sh" "$container:/root/lib.sh"
+}
+
+# The computer to update: the one of this day if it is there, or else a new one, that is kept.
+# The cases with the same one wait for the first of them to make it.
+start_computer() {
+    local kept lock recipe
+    if [[ -n ${GITHUB_ACTIONS:-} ]]; then start_container "$image:$version"; make_computer; return; fi
+    recipe="$(
+        declare -f library make_computer inside prepare start_container
+        echo "$version $flavour $suffix $older $source $(date +%F)"
+        podman image inspect --format '{{.Id}}' "$image:$version"
+    )"
+    kept="localhost/pixodrome-nvidia-computer:$version-$flavour$suffix-$(sha256sum <<< "$recipe" | cut -c 1-16)"
+    exec {lock}> "$locks/${kept##*:}"
+    flock --nonblock "$lock" || { echo "waiting for the same computer, that another case makes"; flock "$lock"; }
+    # Made again once in this run, not by each of its cases.
+    if [[ -n $remake && ! -e $run/${kept##*:} ]]; then podman rmi --ignore "$kept" > /dev/null || fail "$kept is in use"; fi
+    touch "$run/${kept##*:}"
+    if podman image exists "$kept"; then
+        exec {lock}>&-
+        start_container "$kept"
+        # As in a new one, DNF has just read the lists.
+        prepare "dnf makecache --refresh"
+        ok "starts from the computer already made today"
+        return
+    fi
+    # Without the lock for the container, which lives longer.
+    start_container "$image:$version" {lock}>&-
+    make_computer
+    # All of them take about 20 GB.
+    if (($(free_disk "$(podman info --format '{{.Store.GraphRoot}}')") < 20)) ||
+        ! podman commit --quiet --change "LABEL pixodrome-day=$(date +%F)" "$container" "$kept" >> "$work/log" 2>&1; then
+        echo "The computer is not kept: the next run will make it again"
+    fi
+    exec {lock}>&-
 }
 
 # One case for one version, in a subshell.
-try_case() {
-    version="$1" name="$2" pulled=""
+run_task() {
+    version="${1% *}" name="${1#* }" SECONDS=0
     flavour="${name#*-}"
     [[ $name != current-held ]] || flavour=fedora
     suffix="" older=620.73.04
@@ -383,39 +454,47 @@ try_case() {
         suffix=-580xx older=580.196.07
         source="$nvidia/Linux-x86_64/$older/NVIDIA-Linux-x86_64-$older.run"
     fi
-    work="$(mktemp -d)" container="pixodrome-nvidia-$$-$version-$name"
+    work="$run/$version-$name" container="pixodrome-nvidia-$$-$version-$name"
+    mkdir -p "$work/journal"
+    start_label
     trap clean EXIT
     trap 'exit 130' INT TERM
     library > "$work/lib.sh"
-    if ! podman image exists "$image:$version"; then
-        podman pull --quiet "$image:$version" > /dev/null
-        pulled="$image:$version"
-    fi
-    # systemd takes over once everything is installed.
-    mkdir "$work/journal"
-    podman run --detach --volume "$work/journal:/var/log/journal:Z" --systemd=always --cap-add=SYS_PTRACE \
-        --tmpfs /sys/bus/pci/devices:rw,notmpcopyup --name "$container" "$image:$version" \
-        bash -c 'until [[ -e /ready ]]; do sleep 0.1; done; exec /sbin/init' > "$work/log" 2>&1 ||
-        fail "the container cannot start"
-    podman cp "$work/lib.sh" "$container:/root/lib.sh"
-    make_computer
-    if [[ -n ${PIXODROME_SYSTEMD_LOCK:-} ]]; then
-        exec 9> "$PIXODROME_SYSTEMD_LOCK"
-        flock 9
-    fi
+    start_computer
+    install_pixodrome
+    wait_for_inotify || fail "systemd cannot start"
     prepare 'touch /ready; for _ in {1..600}; do [[ $(< /proc/1/comm) != systemd ]] || exit 0; sleep 0.1; done; exit 1'
+    prepare 'for _ in {1..300}; do ! busctl status org.freedesktop.login1 || break; sleep 0.2; done'
+    inotify_is_taken
     try
+    echo "     ends after $SECONDS s"
 }
 
-status=0 workers=()
-trap 'kill "${workers[@]}" 2> /dev/null || true; wait' INT TERM
-for case in "${cases[@]}"; do
-    workers=()
+# Only what this run created.
+clean_run() {
+    local version
     for version in "${versions[@]}"; do
-        try_case "$version" "$case" &
-        workers+=($!)
+        [[ ! -e $run/pulled-$version ]] || podman rmi --ignore "$image:$version" > /dev/null 2>&1 || true
     done
-    for worker in "${workers[@]}"; do wait "$worker" || status=1; done
+    rm -rf "$run"
+}
+
+run="$(mktemp -d)" locks="${XDG_RUNTIME_DIR:-/tmp}/pixodrome-computers-$UID"
+trap clean_run EXIT
+mkdir -p "$locks"
+remove_old_computers
+set_bounds
+few_processors "$compilers" > "$run/cpuinfo"
+echo "     ${#tasks[@]} cases, $at_once at the same time with $compilers compilers each"
+for version in "${versions[@]}"; do
+    if ! podman image exists "$image:$version"; then
+        touch "$run/pulled-$version"
+        podman pull --quiet "$image:$version" > /dev/null
+    fi
 done
-[[ $status -eq 0 ]] || exit 1
+run_tasks "${tasks[@]}"
+if [[ ${#failed[@]} -gt 0 ]]; then
+    printf 'FAILED: Fedora %s\n' "${failed[@]}"
+    exit 1
+fi
 echo "ok   everything, $(date +%F)"
