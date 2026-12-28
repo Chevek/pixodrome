@@ -455,18 +455,37 @@ def merge(words, cwd):
         )
 
 
+def directory_after(words, before, text, cwd):
+    """Where the next commands run. None: only the shell knows."""
+    if words[0] != "cd":
+        return cwd
+    target = words[1] if len(words) > 1 else "~"
+    path = Path(target).expanduser()
+    if re.search(r"[$`*?]|^-", target) or not (path.is_absolute() or cwd):
+        return None
+    path = Path(cwd or "/", path)
+    is_made = any(path.name in word for other, _ in before for word in other[1:])
+    stops = re.search(rf"\bcd\s+[\"']?{re.escape(target)}[\"']?\s*(&&|\|\|)|\bset -\w*e", text)
+    if not (path.is_dir() or is_made or stops):
+        refuse(
+            f"{target} does not exist: what follows would run in another directory. Create it first, or write: "
+            f"cd {target} || exit"
+        )
+    return str(path) if path.is_dir() else None
+
+
 def judge(call):
     text = call["tool_input"].get("command") or ""
-    cwd = repository = call.get("cwd") or "."
+    repository = place = call.get("cwd") or "."
     try:
         all_commands = each(text)
     except (ValueError, IndexError):
         return  # bash will say what is wrong
     kills(all_commands, text)
     branch = None
-    for words, _ in all_commands:
-        if words[0] == "cd" and len(words) > 1:
-            cwd = str(Path(cwd, words[1]).expanduser()) if Path(cwd, words[1]).expanduser().is_dir() else cwd
+    for i, (words, _) in enumerate(all_commands):
+        place = directory_after(words, all_commands[:i], text, place)
+        cwd = place or repository
         computer(words)
         slow(words, bool(call["tool_input"].get("run_in_background")))
         if name_of(words[0]) == "git":
@@ -480,7 +499,12 @@ def judge(call):
 
 
 try:
-    judge(json.load(sys.stdin))
+    try:
+        judge(json.load(sys.stdin))
+    except Decision:
+        raise
+    except Exception as error:  # otherwise every rule would be off, and nobody would know
+        raise Decision("ask", f"{Path(__file__).name} failed and judged nothing: {error!r}. Repair it.") from error
 except Decision as decision:
     answer = {
         "hookEventName": "PreToolUse",

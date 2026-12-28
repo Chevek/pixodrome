@@ -71,6 +71,8 @@ Lancer Fedora 44 et 45 côte à côte. Pendant un travail à plusieurs branches,
 2. L'ajouter à `all_cases` et, s'il dépasse 1 minute, à `minutes`, dans `leftovers.sh`.
 3. Lancer `tests/containers-common.sh`, qui contrôle que chaque cas est lancé, ici et sur GitHub.
 
+Après un changement du dépôt local pendant l'essai, `dnf5daemon-server` garde ses anciennes listes, même après `dnf clean all` : l'arrêter, puis supprimer aussi `/var/cache/dnf5daemon-server` (exemple dans `update.sh`). Un dépôt local volontairement cassé fait aussi échouer ce service : l'écarter avant.
+
 Une commande qui retire ou remplace un paquet le déclare dans `removes`, d'après ce que `leftovers.sh` affiche.
 
 ## Paquet RPM local
