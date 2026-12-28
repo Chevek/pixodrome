@@ -235,7 +235,7 @@ case_default_kernel_nvidia() {
 
     choices=()
     install_kernel "$kernel-$old $kernel-core-$old $kernel-devel-matched-$old"
-    expect_default "Fedora takes the last one installed, even without its module" "$old"
+    expect_default "without any choice yet, the new kernel waits for its module" "$first"
     apply $cachyos
     expect_default "CachyOS, once its module is built" "$old"
     expect_module "$old"

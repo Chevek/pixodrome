@@ -125,6 +125,8 @@ Avec une carte NVIDIA et un pilote installé, un noyau ne devient celui par déf
 - avec un choix, la même commande suit ce choix : l'ordre des crochets ne compte pas ;
 - sans carte, sans pilote, ou avec celui de RPM Fusion : rien, et Fedora décide seule.
 
+Vérifié le 28/12/2026 en conteneur, Fedora 44 et 45, séries actuelle et 580 (cas `driver_default`, `driver_default_580xx`), avec les vrais noyaux, `grubby`, `akmods` et le pilote de Terra : attente puis changement, aussi sans Pixodrome ; noyau CachyOS 7.4.0, qui n'a jamais la place avec la série 580 ; pilote retiré. Carte et `uname -r` simulés, aucun démarrage. RPM Fusion et Secure Boot : fausse racine seulement (`tests/driver-default.sh`).
+
 La mise à jour préalable de Pixodrome évite cette attente : elle compile le module avant de redémarrer.
 
 Vérifié le 27/12/2026 en conteneur (cas `default_kernel_nvidia`), avec les vrais noyaux, `grubby`, `akmods` et le pilote de Terra de la série actuelle : pilote sans son module puis réparé, compilation à la demande, attente, changement à l'arrivée de `kmod-nvidia`. `akmods@NOYAU.service` n'y est qu'activé, et sa commande lancée à la main. La série 580 et l'échec de compilation : fausse racine seulement.
