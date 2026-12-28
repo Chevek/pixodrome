@@ -1,19 +1,17 @@
 use std::fs::File;
 use std::io::{self, BufWriter, ErrorKind, IsTerminal, Write};
 use std::process::ExitCode;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::Duration;
 
 use pixodrome_application::session::{Pkexec, SessionRestarter};
 use pixodrome_application::{Stop, UserSession};
-use pixodrome_cli::{Exit, Session, Terminal, run};
+use pixodrome_cli::{Exit, Session, Terminal, interrupted_restart, run};
 use pixodrome_engine::System;
 use rustix::event::{PollFd, PollFlags, poll};
 use rustix::io::Errno;
 use rustix::termios::{LocalModes, OptionalActions, Termios, tcgetattr, tcgetwinsize, tcsetattr};
-use signal_hook::consts::{SIGHUP, SIGINT};
+use signal_hook::consts::SIGINT;
 use signal_hook::iterator::Signals;
 use signal_hook::low_level::emulate_default_handler;
 
@@ -25,8 +23,7 @@ fn main() -> ExitCode {
     let stop = Stop::default();
     let applies = arguments.first().is_some_and(|command| command == "apply");
     let restarter = SessionRestarter::default();
-    let must_end = Arc::clone(&restarter.must_end);
-    if applies && let Err(error) = stop_on_interrupt(stop.clone(), must_end) {
+    if applies && let Err(error) = stop_on_interrupt(stop.clone(), restarter.clone()) {
         eprintln!("pixodrome-cli: cannot listen to Ctrl+C: {error}");
         return ExitCode::FAILURE;
     }
@@ -66,33 +63,21 @@ fn main() -> ExitCode {
 
 /// Ctrl+C asks the application in progress to stop, and this command goes on to its
 /// report. Without one, it ends the command as usual. The other signals always end
-/// it, which also asks for the stop. But none does while `must_end` is true.
-fn stop_on_interrupt(stop: Stop, must_end: Arc<AtomicBool>) -> io::Result<()> {
+/// it, which also asks for the stop.
+fn stop_on_interrupt(stop: Stop, restarter: SessionRestarter) -> io::Result<()> {
     let mut signals = Signals::new([SIGINT])?;
-    // `nohup` has asked to ignore it.
-    if !ignores_hangup() {
-        signals.add_signal(SIGHUP)?;
-    }
     thread::spawn(move || {
         for signal in signals.forever() {
-            if must_end.load(Ordering::SeqCst) {
-                continue;
+            if let Some(is_undone) = restarter.give_up() {
+                eprintln!("\n{}", interrupted_restart(is_undone));
             }
             // Nothing runs while the user is asked: the end of this command says no.
-            if signal == SIGHUP || stop.is_asking() || !stop.request() {
+            if stop.is_asking() || !stop.request() {
                 let _ = emulate_default_handler(signal);
             }
         }
     });
     Ok(())
-}
-
-fn ignores_hangup() -> bool {
-    let status = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
-    let ignored = status.lines().find_map(|line| line.strip_prefix("SigIgn:"));
-    let ignored = ignored.and_then(|mask| u64::from_str_radix(mask.trim(), 16).ok());
-    // A signal is the bit of its number, from 1.
-    ignored.is_some_and(|mask| mask & (1 << (SIGHUP - 1)) != 0)
 }
 
 /// A terminal that closes asks for the stop too. Its signal is not enough: under

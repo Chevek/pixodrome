@@ -3,10 +3,11 @@
 //! them at once, so it is only for a desktop that cannot be asked.
 
 use std::io;
-use std::os::unix::process::CommandExt;
 use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread;
+use std::time::Duration;
 
 use pixodrome_engine::{CommandOutput, Desktop};
 
@@ -35,33 +36,56 @@ pub trait Restarter {
     /// untranslated messages.
     fn run(&self, command: &[&str]) -> io::Result<CommandOutput>;
 
-    /// From now on, or no longer, neither Ctrl+C nor a terminal that closes may end this
-    /// program: something has to be undone if the restart does not take place.
-    fn must_end(&self, must: bool) {
-        let _ = must;
-    }
+    /// From now on, or no longer, the next restart opens the settings of the firmware because
+    /// of this request: see [`SessionRestarter::give_up`].
+    fn opens_firmware(&self, opens: bool);
 }
 
 /// The real session. No root is needed.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct SessionRestarter {
-    /// See [`Restarter::must_end`]: the program that receives the signals reads it.
-    pub must_end: Arc<AtomicBool>,
+    opens_firmware: Arc<AtomicBool>,
+}
+
+impl SessionRestarter {
+    /// To call before this program ends because the user interrupts it, from any thread: the
+    /// next restart no longer opens the settings of the firmware. `None` if no request
+    /// waits, and whether it could be undone otherwise. The desktop may still restart.
+    ///
+    /// Not when the terminal closes: a desktop that restarts does it, and the settings must
+    /// open then.
+    pub fn give_up(&self) -> Option<bool> {
+        let waits = self.opens_firmware.swap(false, Ordering::SeqCst);
+        waits.then(|| open_firmware_next(&Programs, false).is_ok())
+    }
 }
 
 impl Restarter for SessionRestarter {
     fn run(&self, command: &[&str]) -> io::Result<CommandOutput> {
-        let mut program = Command::new(command[0]);
-        program
+        let output = Programs.run(command)?;
+        // Ctrl+C ended it, and ends this program too: nothing else must be said meanwhile.
+        if output.code.is_none() {
+            thread::sleep(Duration::from_secs(10));
+        }
+        Ok(output)
+    }
+
+    fn opens_firmware(&self, opens: bool) {
+        self.opens_firmware.store(opens, Ordering::SeqCst);
+    }
+}
+
+/// Only runs the commands.
+struct Programs;
+
+impl Restarter for Programs {
+    fn run(&self, command: &[&str]) -> io::Result<CommandOutput> {
+        let output = Command::new(command[0])
             .args(&command[1..])
             .env("LC_ALL", "C")
             // systemctl may ask for a password there.
-            .stdin(Stdio::inherit());
-        if self.must_end.load(Ordering::SeqCst) && command[0] != SYSTEMCTL {
-            // Ctrl+C would end the request too, whose answer has to be known.
-            program.process_group(0);
-        }
-        let output = program.output()?;
+            .stdin(Stdio::inherit())
+            .output()?;
         let text = |bytes: Vec<u8>| String::from_utf8_lossy(&bytes).into_owned();
         Ok(CommandOutput {
             code: output.status.code(),
@@ -70,12 +94,8 @@ impl Restarter for SessionRestarter {
         })
     }
 
-    fn must_end(&self, must: bool) {
-        self.must_end.store(must, Ordering::SeqCst);
-    }
+    fn opens_firmware(&self, _: bool) {}
 }
-
-const SYSTEMCTL: &str = "/usr/bin/systemctl";
 
 /// Restarts the computer. The only way to do it, for every interface: only after the
 /// user has said yes. Returns once the restart is accepted, or once it is known that it
@@ -88,7 +108,8 @@ pub fn restart(
 ) -> Result<(), NotRestarted> {
     let opens_firmware = restart == Restart::FirmwareSettings;
     let result = if opens_firmware {
-        restarter.must_end(true);
+        // Before the request: Ctrl+C may come at any time.
+        restarter.opens_firmware(true);
         open_firmware_next(restarter, true).and_then(|()| ask_desktop(restarter, desktop))
     } else {
         // An earlier request that was cut short may have left this.
@@ -106,7 +127,7 @@ pub fn restart(
         // Otherwise a later restart, for another reason, would open them.
         let _ = open_firmware_next(restarter, false);
     }
-    restarter.must_end(false);
+    restarter.opens_firmware(false);
     result
 }
 
@@ -173,7 +194,7 @@ fn follow_kde(restarter: &dyn Restarter) -> Result<(), NotRestarted> {
 }
 
 fn ask_systemd(restarter: &dyn Restarter, opens_firmware: bool) -> Result<(), NotRestarted> {
-    let mut command = vec![SYSTEMCTL, "reboot"];
+    let mut command = vec!["/usr/bin/systemctl", "reboot"];
     if opens_firmware {
         command.push("--firmware-setup");
     }

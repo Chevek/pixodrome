@@ -40,8 +40,8 @@ struct State {
     accepted: Vec<Restart>,
     asked: Vec<&'static str>,
     opens_firmware: bool,
-    /// Whether a signal can no longer end the program that asks.
-    must_end: bool,
+    /// Whether the program knows that it must undo that if it is interrupted.
+    is_known: bool,
     /// How many more times KDE says that it is still closing the session.
     closing: u32,
 }
@@ -82,11 +82,6 @@ impl FakeComputer {
         self
     }
 
-    /// Whether signals still cannot end the program that asked.
-    pub fn is_kept_alive(&self) -> bool {
-        self.restarts.state.lock().unwrap().must_end
-    }
-
     /// The restarts that took place, in order.
     pub fn restarts(&self) -> Vec<Restart> {
         self.restarts.state.lock().unwrap().accepted.clone()
@@ -113,8 +108,8 @@ impl FakeComputer {
 }
 
 impl Restarter for FakeComputer {
-    fn must_end(&self, must: bool) {
-        self.restarts.state.lock().unwrap().must_end = must;
+    fn opens_firmware(&self, opens: bool) {
+        self.restarts.state.lock().unwrap().is_known = opens;
     }
 
     fn run(&self, command: &[&str]) -> io::Result<CommandOutput> {
@@ -148,7 +143,7 @@ impl Restarter for FakeComputer {
                 )
             }
             Some("org.freedesktop.login1.Manager.SetRebootToFirmwareSetup true") => {
-                assert!(state.must_end, "a signal could leave it");
+                assert!(state.is_known, "Ctrl+C would leave it");
                 state.opens_firmware = true;
                 ended(0, "()\n", "")
             }

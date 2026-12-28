@@ -135,9 +135,7 @@ fn a_cancelled_restart_leaves_the_next_one_as_usual() {
         let cancelled = computer(desktop, DesktopAnswer::Cancelled);
         let output = restart_into_firmware(&cancelled);
         assert!(output.contains("Not restarted: it was cancelled in"));
-        assert!(output.contains("Ctrl+C cannot cancel it"), "{output}");
         assert!(!cancelled.next_restart_opens_firmware());
-        assert!(!cancelled.is_kept_alive());
     }
     let refused = computer("GNOME", DesktopAnswer::Restarts).refusing_to_restart();
     let output = restart_into_firmware(&refused);

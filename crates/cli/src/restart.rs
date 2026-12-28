@@ -41,12 +41,7 @@ pub fn restart(
              that. If the terminal warns that pixodrome-cli is still running, close it anyway."
         }
     };
-    // Otherwise nobody could undo the request to the firmware, once cancelled.
-    let interrupts = match restart {
-        Restart::Normal => "",
-        Restart::FirmwareSettings => "Ctrl+C cannot cancel it: only your desktop can.",
-    };
-    let told = sentences(&["Restarting.", notes.during, desktop_asks, interrupts]);
+    let told = sentences(&["Restarting.", notes.during, desktop_asks]);
     writeln!(output, "\n{told}")?;
     output.flush()?;
     match session::restart(restarter, situation.desktop, restart) {
@@ -75,4 +70,16 @@ pub fn restart(
 fn sentences(all: &[&str]) -> String {
     let told: Vec<_> = all.iter().copied().filter(|one| !one.is_empty()).collect();
     told.join(" ")
+}
+
+/// What the user must know after Ctrl+C, while the desktop was asked to restart into the
+/// settings of the firmware. `is_undone`: the next restart no longer opens them.
+pub fn interrupted(is_undone: bool) -> &'static str {
+    if is_undone {
+        "Interrupted: the next restart does not open the firmware settings. Your desktop may still \
+         restart this computer: to prevent that, cancel it there."
+    } else {
+        "Interrupted, but the next restart may still open the firmware settings, and your desktop \
+         may still restart this computer: to prevent that, cancel it there."
+    }
 }

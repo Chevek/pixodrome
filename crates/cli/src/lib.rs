@@ -24,6 +24,8 @@ mod update_conditions;
 mod usage;
 mod wrap;
 
+pub use restart::interrupted as interrupted_restart;
+
 use std::io::{self, BufRead, Write};
 
 use commands::{Display, SCRIPTS};

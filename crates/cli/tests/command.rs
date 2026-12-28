@@ -27,6 +27,8 @@ impl SessionExecutor for NoHelper {
 }
 
 impl Restarter for NoHelper {
+    fn opens_firmware(&self, _: bool) {}
+
     fn run(&self, _: &[&str]) -> std::io::Result<CommandOutput> {
         panic!("the computer must not restart");
     }
