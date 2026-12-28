@@ -320,7 +320,7 @@ replace_by_signed() {
     expect_plan "state $signed" "done"
 
     # The plan would only repair the driver while a kernel without its module runs.
-    restart_with "$(podman exec "$container" sed -n 's/^kernel=//p' /var/lib/pixodrome/nvidia-signed)"
+    restart_on_signed_kernel
     # The request for the new key is not asked for twice.
     commands="$(ask commands $removal)"
     as_pixodrome $removal "$commands" || fail "the commands of $removal failed"
@@ -455,6 +455,11 @@ restart_with() {
         fail "the kernel $1 cannot be shown as the running one"
 }
 
+# The only one with the module of the signed driver.
+restart_on_signed_kernel() {
+    restart_with "$(podman exec "$container" sed -n 's/^kernel=//p' /var/lib/pixodrome/nvidia-signed)"
+}
+
 expect_title() { expect "$1: the title of $2" "grep -E '^title ' $entries/*-$2.conf | grep -F 'title $3Fedora'"; }
 
 # An image as those of Universal Blue, with an older version, for this kernel. Its
@@ -565,6 +570,7 @@ take_the_place() {
         *) expect "$present is gone" "refute rpm -q $package" ;;
     esac
     expect_plan "state $next" "done"
+    [[ $next != nvidia-signed* ]] || restart_on_signed_kernel
 }
 
 # The commands of the driver of Terra for a series, which the plan retains. The packages for
