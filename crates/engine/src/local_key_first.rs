@@ -1,15 +1,19 @@
-//! The local key first: what works is only replaced by what this key signs once shim has it.
+//! The local key first: what works is only replaced by what this key signs once Secure Boot has it.
 //! The user may miss the MOK screen, and would then have neither. The first pass asks for
-//! the key, the next one does what waited. The plan and the root helper follow the same rule.
+//! the key, the next one does what waited. The plan and the root helper follow the same rule,
+//! but each asks in its own way whether the key is still to enrol: root never trusts the copy of
+//! its certificate that the plan reads.
+//!
+//! For something else than a driver, only [`kept_instead_of`] changes.
 
 use crate::driver_module::is_driver;
 use crate::resolution::{NVIDIA_DRIVERS, Resolution, Selection};
 use crate::states::Presence;
 use crate::suitability::may_have_its_hardware;
-use crate::{Analysis, Catalogue, Leftover, LocalKey, Modification, Warning};
+use crate::{Analysis, Catalogue, Leftover, Modification, Warning};
 
-/// What asks to enrol the local key.
-const LOCAL_KEY_REQUEST: &str = "secure-boot-mok";
+/// What asks to enrol the local key. Where this has nothing to do, Secure Boot accepts this key.
+pub(crate) const LOCAL_KEY_REQUEST: &str = "secure-boot-mok";
 
 /// What a plan leaves for the pass that comes after the MOK screen.
 pub(crate) struct NextPass<'a> {
@@ -81,9 +85,9 @@ pub(crate) struct OnMachine<'f> {
     pub(crate) leftover: &'f dyn Fn(&Leftover) -> Presence,
 }
 
-/// The rule: what this computer keeps instead of this modification until the local key is
-/// enrolled. `None` if it does not have to wait. A doubt keeps what is perhaps there.
-fn kept_instead_of<'a>(
+/// The rule: what this computer keeps instead of this modification as long as the local key is
+/// to enrol. `None` if it does not have to wait. A doubt keeps what is perhaps there.
+pub(crate) fn kept_instead_of<'a>(
     modification: &Modification,
     catalogue: &'a Catalogue,
     analysis: &Analysis,
@@ -93,7 +97,7 @@ fn kept_instead_of<'a>(
         .requires_if_secure_boot
         .iter()
         .any(|key| key == LOCAL_KEY_REQUEST);
-    if !is_signed_by_it || analysis.local_key() == LocalKey::Enrolled || !is_driver(modification) {
+    if !is_signed_by_it || !is_driver(modification) {
         return None;
     }
     let may_be_there = |presence| !matches!(presence, Presence::Absent);
@@ -113,16 +117,4 @@ fn kept_instead_of<'a>(
     let ids = drivers.map(|m| &m.id).chain(leftovers.map(|l| &l.id));
     let kept: Vec<_> = ids.map(String::as_str).collect();
     (!kept.is_empty()).then_some(kept)
-}
-
-/// Whether this modification of a list that also asks for the local key comes too early.
-pub(crate) fn comes_too_early(
-    modification: &Modification,
-    ids: &[&str],
-    catalogue: &Catalogue,
-    analysis: &Analysis,
-    found: &OnMachine,
-) -> bool {
-    ids.contains(&LOCAL_KEY_REQUEST)
-        && kept_instead_of(modification, catalogue, analysis, found).is_some()
 }

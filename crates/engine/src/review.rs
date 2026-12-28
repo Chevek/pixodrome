@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::driver_module::{MissingModule, repair};
-use crate::local_key_first::{OnMachine, comes_too_early};
+use crate::local_key_first::{LOCAL_KEY_REQUEST, OnMachine, kept_instead_of};
 use crate::resolution::alternatives;
 use crate::secure_boot::signs_kernels;
 use crate::states::{LIMIT, Presence, interpret};
@@ -216,12 +216,15 @@ impl<'a> Review<'a> {
         }
     }
 
-    /// Whether it would replace a driver before the local key is enrolled. The answers are
-    /// those that the plan had.
+    /// Whether it would replace a driver before the local key, which the list asks for, is
+    /// enrolled.
     fn comes_too_early(&self, modification: &Modification) -> bool {
+        if !self.ids.contains(&LOCAL_KEY_REQUEST) || self.is_applied(LOCAL_KEY_REQUEST) {
+            return false;
+        }
         let found = OnMachine {
             modification: &|m| {
-                let state = m.verify_without_root(self.run).unwrap_or(State::ToDo);
+                let state = self.state(m).unwrap_or(State::ToDo);
                 let in_place = m.check_in_place.as_deref().filter(|_| state == State::ToDo);
                 match in_place.map(|script| interpret((self.run)(script, LIMIT), false)) {
                     Some(State::Done) => Presence::Found,
@@ -230,13 +233,13 @@ impl<'a> Review<'a> {
             },
             leftover: &|leftover| leftover.verify(self.run).into(),
         };
-        comes_too_early(
-            modification,
-            self.ids,
-            self.catalogue,
-            self.analysis,
-            &found,
-        )
+        kept_instead_of(modification, self.catalogue, self.analysis, &found).is_some()
+    }
+
+    /// What its check says now, to root if it needs root.
+    fn state(&self, modification: &Modification) -> Option<State> {
+        let as_root = modification.check_needs_root;
+        modification.verify(if as_root { self.run_as_root } else { self.run })
     }
 
     /// What is wrong if none of these candidates comes before.
@@ -276,10 +279,7 @@ impl<'a> Review<'a> {
         }
         let mut modifications = self.catalogue.modifications.iter();
         let modification = modifications.find(|m| m.id == id);
-        let state = modification.and_then(|m| {
-            let as_root = m.check_needs_root;
-            m.verify(if as_root { self.run_as_root } else { self.run })
-        });
+        let state = modification.and_then(|m| self.state(m));
         let signs = modification.is_some_and(|m| signs_kernels(m, self.catalogue));
         let mut applied =
             state.is_some_and(|state| state == State::Done || !signs && state.is_applied());

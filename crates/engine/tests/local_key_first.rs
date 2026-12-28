@@ -3,11 +3,13 @@
 
 mod fake_machine;
 
-use fake_machine::{FakeMachine, enrolled_local_key, unknown_mok};
+use fake_machine::{
+    FakeMachine, LOCAL_CERTIFICATE, LOCAL_KEY_CHECK, enrolled_local_key, unknown_mok,
+};
 use pixodrome_engine::{
     Catalogue, Choices, DRIVER_MODULE_CHECK, DRIVER_MODULE_KERNELS, EXPECTED_RESTART,
-    ExcludedReason, LeftInPlaceReason, LeftoverOutcome, Objection, Plan, Warning, analyse,
-    compute_plan, load_catalogue, objections,
+    ExcludedReason, FORMER_LOCAL_KEY, LOCAL_KEY, LeftInPlaceReason, LeftoverOutcome, LocalKey,
+    Objection, Plan, Warning, analyse, compute_plan, load_catalogue, objections,
 };
 
 const RTX_5090: &str = "0x2b85";
@@ -42,8 +44,9 @@ fn machine(catalogue: &Catalogue, card: &str, secure_boot: bool, there: &[&str])
 }
 
 /// The user confirmed the local key on the MOK screen.
-fn confirmed(machine: FakeMachine) -> FakeMachine {
+fn confirmed(catalogue: &Catalogue, machine: FakeMachine) -> FakeMachine {
     machine
+        .command(&check(catalogue, KEY), 0, "")
         .secure_boot(true, Some(&enrolled_local_key()))
         .local_key()
 }
@@ -73,7 +76,7 @@ fn to_run(plan: &Plan) -> Vec<String> {
 fn refusals(catalogue: &Catalogue, machine: &FakeMachine, ids: &[&str]) -> Vec<Objection> {
     use pixodrome_engine::Machine;
     let run = |script: &str, limit| machine.run(script, limit);
-    objections(ids, catalogue, &analyse(machine).unwrap(), &run)
+    objections(ids, catalogue, &analyse(machine).unwrap(), &run, &run)
 }
 
 fn local_key_first(waiting: &[&str], kept: &str) -> Warning {
@@ -124,7 +127,7 @@ fn a_driver_that_works_waits_for_the_local_key_before_it_is_replaced() {
             }
 
             // The second one replaces the driver.
-            let second = plan(&catalogue, &confirmed(before()), &choices);
+            let second = plan(&catalogue, &confirmed(&catalogue, before()), &choices);
             assert_eq!(to_run(&second), [driver, cuda], "{kept}");
             assert!(!second.warnings.contains(&first.warnings[0]));
         }
@@ -144,8 +147,14 @@ fn the_root_helper_refuses_to_replace_the_driver_before_the_key() {
             let before = || machine(&catalogue, card, true, &["terra", there]);
             assert_eq!(refusals(&catalogue, &before(), &both), too_early, "{there}");
             assert_eq!(refusals(&catalogue, &before(), &[KEY]), []);
-            // Published since the plan, the copy says that shim has it.
-            assert_eq!(refusals(&catalogue, &confirmed(before()), &both), []);
+            // The copy of the certificate, which the plan reads, may be out of date.
+            let copy = confirmed(&catalogue, before()).command(&check(&catalogue, KEY), 1, "");
+            assert_eq!(refusals(&catalogue, &copy, &both), too_early, "{there}");
+            // Confirmed since the plan.
+            assert_eq!(
+                refusals(&catalogue, &confirmed(&catalogue, before()), &both),
+                []
+            );
         }
         let without = machine(&catalogue, card, true, &["terra"]);
         assert_eq!(refusals(&catalogue, &without, &both), []);
@@ -186,11 +195,8 @@ fn one_pass_is_enough_when_there_is_nothing_to_lose() {
         &all[1..],
         "Secure Boot is off",
     );
-    let confirmed = confirmed(with(true, &[signed]));
-    one_pass(confirmed.copy(), both, &all[1..], "the key is enrolled");
-    // Its commands cancel the deletion that waits: shim has the key all along.
-    let to_delete = confirmed.command(fake_machine::LOCAL_KEY_CHECK, 1, "");
-    one_pass(to_delete, both, all, "the key waits for its deletion");
+    let confirmed = confirmed(&catalogue, with(true, &[signed]));
+    one_pass(confirmed, both, &all[1..], "the key is enrolled");
     // The one in place does nothing without its module: this is the repair.
     let without_module = with(true, &[signed])
         .command(DRIVER_MODULE_CHECK, 1, "")
@@ -226,6 +232,31 @@ fn a_doubt_keeps_what_is_perhaps_there() {
     assert!(warnings.contains(&local_key_first(&[driver, cuda], signed)));
     let list = [KEY, driver];
     assert!(!refusals(&catalogue, &no_answer, &list).is_empty());
+}
+
+/// Shim has the key that akmods signed with before, or has to remove the one of today at the next
+/// start: what is built now would be refused then.
+#[test]
+fn an_enrolled_key_that_will_not_do_changes_nothing() {
+    let catalogue = catalogue();
+    let [(card, [driver, signed, _]), _] = SERIES;
+    let with = || machine(&catalogue, card, true, &["terra", signed]);
+    let enrolled = || with().secure_boot(true, Some(&enrolled_local_key()));
+    let replaced = enrolled()
+        .bytes(LOCAL_KEY, b"another certificate")
+        .bytes(FORMER_LOCAL_KEY, LOCAL_CERTIFICATE);
+    let to_delete = enrolled().local_key();
+    for (machine, expected) in [
+        (replaced, LocalKey::Replaced),
+        (to_delete, LocalKey::Enrolled),
+    ] {
+        let machine = machine.command(LOCAL_KEY_CHECK, 1, "");
+        assert_eq!(analyse(&machine).unwrap().local_key(), expected);
+        let plan = plan(&catalogue, &machine, &[driver, KEY]);
+        assert_eq!(to_run(&plan), [KEY], "{expected:?}");
+        assert_eq!(refusals(&catalogue, &machine, &plan.ids_to_run()), []);
+        assert!(!refusals(&catalogue, &machine, &[KEY, driver]).is_empty());
+    }
 }
 
 /// Asked for again to get a new code, the request may fail. The present driver does not need
