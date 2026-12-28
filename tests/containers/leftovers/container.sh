@@ -1,0 +1,387 @@
+# shellcheck shell=bash
+# What the cases of leftovers.sh share: the container of a case, its false hardware, the plan,
+# the commands of the catalogue and what is expected after them.
+# To source, not to run.
+
+ok() { echo "ok   Fedora $version, $name: $1"; }
+fail() {
+    echo "FAIL Fedora $version, $name: $1"
+    echo "     The last lines of the log:"
+    tail -n 40 "$work/log"
+    exit 1
+}
+
+# What every case starts from, made again at every run: Fedora as it is today, with
+# a group that the image lacks, but that every real machine has and that the
+# commands of the catalogue upgrade.
+make_base() {
+    # Not "podman build": one that is interrupted leaves its containers.
+    podman run --detach --init --name "$container" --label "pixodrome-run=$$" \
+        --volume "$run/packages-$version:/var/cache/libdnf5:z" "$image:$version" sleep infinity > "$work/log" 2>&1 ||
+        fail "the base cannot start"
+    # Nothing runs the services here. The rest works without them.
+    # shellcheck disable=SC2016
+    inside 'mkdir -p /etc/dnf/libdnf5.conf.d && printf "[main]\nkeepcache=1\n" > /etc/dnf/libdnf5.conf.d/90-tests.conf
+        printf "%s\n" "#!/usr/bin/bash" \
+            "if [[ \$1 == @(start|stop|restart) ]]; then echo \"\$*\" >> /var/log/services-not-run; exit; fi" \
+            "exec /usr/bin/systemctl \"\$@\"" > /usr/local/bin/systemctl
+        chmod +x /usr/local/bin/systemctl
+        dnf install -y --setopt=install_weak_deps=False @core libdnf5-plugin-actions
+        mkdir -p /usr/libexec/pixodrome' || fail "the base cannot be made"
+    podman commit --quiet "$container" "$base" >> "$work/log" 2>&1 || fail "the base cannot be kept"
+}
+
+# A new container whose only graphics card is this one: "VENDOR DEVICE".
+start() {
+    # --init: something must reap akmods, or it would seem to run for ever.
+    # Neither the graphics cards, the firmware, the TPM nor the IOMMU of this machine can be
+    # seen: the results must not depend on it.
+    podman run --detach --rm --init --name "$container" --label "pixodrome-run=$$" \
+        --volume "$run/cpuinfo:/proc/cpuinfo:ro,z" --volume "$cache/images:/var/cache/images:z" \
+        --volume "$work/packages:/var/cache/libdnf5:z" \
+        --security-opt unmask=/sys/firmware --tmpfs /sys/firmware:rw,notmpcopyup \
+        --tmpfs /sys/class/tpm:rw,notmpcopyup --tmpfs /sys/class/iommu:rw,notmpcopyup \
+        --tmpfs /sys/bus/pci/devices:rw,notmpcopyup "$base" sleep infinity > "$work/log"
+    podman cp "$cli" "$container:/usr/local/bin/pixodrome-cli"
+    podman cp "$here/modifications.toml" "$container:/opt/modifications.toml"
+    podman cp "$control" "$container:/usr/libexec/pixodrome/"
+    podman cp "$here/packaging/pixodrome.actions" "$container:/etc/dnf/libdnf5-plugins/actions.d/"
+    inside 'mkdir /sys/class/tpm/tpm0 /sys/class/iommu/ivhd0
+        echo 2 > /sys/class/tpm/tpm0/tpm_version_major' || fail "the TPM and the IOMMU cannot be shown"
+    show_card "$1"
+}
+
+# Replaces the graphics card of the container.
+show_card() {
+    local vendor device
+    read -r vendor device <<< "$1"
+    # shellcheck disable=SC2016
+    inside 'card=/sys/bus/pci/devices/0000:00:00.0
+        mkdir -p "$card"
+        echo "$1" > "$card/vendor"; echo "$2" > "$card/device"; echo 0x030000 > "$card/class"' \
+        "$vendor" "$device" || fail "the card cannot be shown"
+}
+
+# An empty package: NAME VERSION RELEASE, lines for its description, and perhaps the
+# path of a file, which names a signer.
+make_package() {
+    # shellcheck disable=SC2016
+    inside 'rpm -q rpm-build || dnf install -y rpm-build
+        printf "%s\n" "Name: $1" "Version: $2" "Release: $3" "$4" "Summary: Test" "License: MIT" \
+            "%description" "Test" "%install" "[ -z \"$5\" ] || install -D /root/signer \"%{buildroot}$5\"" \
+            "%files" "$5" > "/root/$1.spec"
+        echo "ublue kernel" > /root/signer
+        rpmbuild -bb --define "_rpmdir /root/rpms" --define "_build_name_fmt %%{NAME}-%%{VERSION}-%%{RELEASE}.%%{ARCH}.rpm" \
+            "/root/$1.spec"' "$1" "$2" "$3" "$4" "${5:-}" || fail "the package $1 cannot be made"
+}
+
+# The files of system/, where the package will put them, and three fake tools. The
+# images are checked and downloaded by the real skopeo, but only once: the other containers
+# wait for it.
+install_pixodrome() {
+    local file
+    podman exec "$container" mkdir -p /usr/libexec/pixodrome /usr/share/pixodrome /root/enrolled
+    podman cp "$here/system/keys" "$container:/usr/share/pixodrome/keys"
+    for file in pixodrome-{nvidia-signed,mok,akmods-key,personal-key,driver-kernel,driver-module,module-build,dnf-plan,default-kernel,nouveau} 96-pixodrome-sign.install \
+        96-pixodrome-nvidia-titles.install 97-pixodrome-eac.install 98-pixodrome-fedora-default.install; do
+        podman cp "$here/system/$file" "$container:/usr/libexec/pixodrome/"
+    done
+    # shellcheck disable=SC2016
+    inside 'dnf install -y skopeo mokutil grubby
+        # In place of the real tools: the checks only look there.
+        mv /usr/bin/skopeo /usr/bin/skopeo.real
+        cat > /usr/bin/skopeo <<"END"
+#!/usr/bin/bash
+if [[ -e /root/old-image ]]; then
+    if [[ " $* " == *" copy "* ]]; then target="${*: -1}"; exec cp -r /root/old-image "${target#dir:}"; fi
+    # Its digest and its labels, as they are asked for.
+    . /root/layer/rpms/kmods/nvidia-vars
+    printf "%s\n" sha256:old "$KERNEL_VERSION" "{\"nvidia_akmod_evr\":\"3:100-1\"}"
+    exit
+fi
+[[ " $* " == *" copy "* ]] || exec /usr/bin/skopeo.real "$@"
+source="${*: -2:1}" target="${*: -1}"
+kept="/var/cache/images/${source##*:}"
+exec 7> "$kept.lock"
+flock 7
+if [[ ! -e $kept ]]; then
+    rm -rf "$kept.part"
+    /usr/bin/skopeo.real "${@:1:$#-1}" "dir:$kept.part" || { rm -rf "$kept.part"; exit 1; }
+    mv "$kept.part" "$kept"
+fi
+ln -s "$kept" "${target#dir:}"
+END
+        # The container has no boot entry.
+        printf "#!/usr/bin/bash\n%s\n" "if [[ \$1 == --default-kernel ]]; then cut -d= -f2 /root/default-kernel; else echo \"\$*\" > /root/default-kernel; fi" > /usr/bin/grubby
+        chmod +x /usr/bin/{skopeo,grubby}' || fail "Pixodrome cannot be installed"
+    podman cp "$here/tests/fake-mokutil" "$container:/usr/bin/mokutil"
+    # The build of a module in a service of its own: here, only its user and its directory.
+    # shellcheck disable=SC2016
+    inside 'cat > /usr/bin/systemd-run <<"END"
+#!/usr/bin/bash
+for option; do
+    case "$option" in --property=WorkingDirectory=*) cd "${option##*=}" ;; --) break ;; esac
+    shift
+done
+exec runuser -u akmods "$@"
+END
+        chmod +x /usr/bin/systemd-run' || fail "nothing can build a module"
+}
+
+# UEFI, with Secure Boot (1) or without it (0), no enrolled key, and perhaps in
+# Setup Mode (1).
+show_firmware() {
+    # shellcheck disable=SC2016
+    inside 'cd "$(mkdir -p /sys/firmware/efi/{efivars,mok-variables} && echo /sys/firmware/efi/efivars)"
+        global=8be4df61-93ca-11d2-aa0d-00e098032b8c
+        printf "\6\0\0\0\\$1" > "SecureBoot-$global"
+        printf "\6\0\0\0\\$2" > "SetupMode-$global"' "$1" "${2:-0}" || fail "the firmware cannot be shown"
+}
+
+# Secure Boot is on, the key of akmods is enrolled, and the firmware lists the
+# fingerprint of an unknown key.
+show_unknown_key() {
+    show_firmware 1
+    # shellcheck disable=SC2016
+    inside 'cd /sys/firmware/efi/efivars
+        cp /etc/pki/akmods/certs/public_key.der /root/enrolled/akmods.der
+        shim=605dab50-e046-4300-abb6-3dd810dd8b23
+        {
+            printf "\6\0\0\0"
+            printf "\x26\x16\xc4\xc1\x4c\x50\x92\x40\xac\xa9\x41\xf9\x36\x93\x43\x28"
+            printf "\x4c\0\0\0\0\0\0\0\x30\0\0\0"
+            head -c 16 /dev/zero; head -c 32 /dev/zero | tr "\0" "\7"
+        } > "MokListRT-$shim"' || fail "the firmware cannot be shown"
+}
+
+# Installs a kernel, and shows it as the running one instead of the one of the
+# host: akmods builds the modules for it, and modinfo looks for them there.
+use_installed_kernel() {
+    # No rescue entry: the kernel of the release of Fedora 44 lacks a file for it.
+    # shellcheck disable=SC2016
+    inside 'mkdir -p /etc/dracut.conf.d
+        echo "dracut_rescue_image=no" > /etc/dracut.conf.d/99-no-rescue.conf
+        dnf install -y --setopt=install_weak_deps=False "$@" kernel-core kernel-devel
+        kernel="$(ls /usr/src/kernels)"
+        test -d "/lib/modules/$kernel"' "$@" || fail "the kernel cannot be installed"
+    show_running_kernel "$(podman exec "$container" ls /usr/src/kernels)"
+}
+show_running_kernel() {
+    # shellcheck disable=SC2016
+    inside 'kernel="$1"
+        cp /usr/bin/uname /usr/bin/uname.real
+        printf "#!/usr/bin/bash\nif [[ \$* == -r ]]; then echo %s; else exec /usr/bin/uname.real \"\$@\"; fi\n" "$kernel" > /tmp/uname
+        printf "#!/usr/bin/bash\n[[ \$1 != -k || ! -e /lib/modules/\$2/nvidia-signer ]] || exec cat /lib/modules/\$2/nvidia-signer\n" > /tmp/modinfo
+        printf "exec -a modinfo /usr/bin/kmod -k %s \"\$@\"\n" "$kernel" >> /tmp/modinfo
+        install -m 755 /tmp/uname /usr/bin/uname
+        install -m 755 /tmp/modinfo /usr/local/bin/modinfo' "$1" || fail "the kernel cannot be shown as the running one"
+}
+
+# "! command" would not end a script run with "bash -e".
+refute='refute() { if "$@"; then echo "succeeds: $*"; return 1; fi; }'
+# Runs a script as root in the container, as the commands of the catalogue: with a
+# code for the MOK screen on the input.
+inside() { podman exec --interactive --env TARGET_USER=root "$container" bash -e -c "$refute; $1" bash "${@:2}" >> "$work/log" 2>&1 <<< bcdfgh; }
+
+# The same for the commands of the catalogue: the identifier that declares what may be
+# removed, then the commands.
+as_pixodrome() {
+    local removes last status=0
+    removes="$(ask removes "$1")" || fail "no plan"
+    last="$(podman exec "$container" dnf history list --json)"
+    # shellcheck disable=SC2016
+    inside 'rm -rf /run/control; mkdir -p -m 700 /run/control
+        printf "%s\n" "$1" > /run/control/removes
+        PIXODROME_TRANSACTIONS=/run/control exec bash -e -c "$2"' "$removes" "$2" || status=$?
+    podman exec "$container" sh -c 'cat /run/control/transactions.jsonl 2> /dev/null || true' > "$work/transactions"
+    podman exec "$container" sh -c 'dnf history info --json 1..last' > "$work/history"
+    python3 -I - "$work/transactions" "$work/history" "$last" "$1" "${blocked:-}" <<'END' || fail "the control of $1"
+import json, sys
+records = [json.loads(line) for line in open(sys.argv[1])]
+last = max((done["id"] for done in json.loads(sys.argv[3])), default=0)
+changes = lambda packages: sorted({(p["action"], p["nevra"]) for p in packages})
+allowed = [changes(record["changes"]) for record in records if not record["refusal"]]
+for record in records:
+    transaction = record["transaction"]
+    names = sorted({p["name"] for p in transaction["removed"]})
+    if names: print(f"     {sys.argv[4]}, removals:", *names, f"({'refused' if record['refusal'] else 'accepted'})")
+wrong = [d for d in json.load(open(sys.argv[2])) if d["id"] > last and changes(d["packages"]) not in allowed]
+for done in wrong: print("     not recorded:", done["description"])
+sys.exit(bool(wrong) or any(record["refusal"] for record in records) != bool(sys.argv[5]))
+END
+    return "$status"
+}
+
+packages() { podman exec "$container" rpm -qa --qf '%{name}.%{arch}\n' | sort -u; }
+
+# With the versions and the dates of installation.
+everything() { podman exec "$container" rpm -qa --qf '%{nevra} %{installtime}\n' | sort; }
+
+# After commands that failed: at most, what builds the module of the driver of Terra came.
+everything_stays() {
+    local changes
+    changes="$(everything | comm -3 "$work/everything" -)"
+    [[ $1 != nvidia-driver* ]] || changes="$(grep -vP '^\t' <<< "$changes" || true)"
+    [[ -z $changes ]] || fail "the failed commands of $1 changed the packages: $changes"
+}
+
+prepare() {
+    inside "set -o pipefail; $1" || fail "the leftover cannot be installed"
+    packages > "$work/before"
+}
+
+# Asks the plan, through the command, for one fact.
+ask() {
+    podman exec --user "$asker" --env XDG_CURRENT_DESKTOP=GNOME "$container" \
+        pixodrome-cli plan --json --catalogue /opt/modifications.toml "${choices[@]}" > "$work/plan.json"
+    python3 -I - "$work/plan.json" "$@" <<'END'
+import json, sys
+plan = json.load(open(sys.argv[1]))
+kind, wanted = sys.argv[2], (sys.argv[3:] or [None])[0]
+retained = {entry["id"]: entry for entry in plan["retained"]}
+if kind == "leftover":
+    outcomes = {entry["id"]: entry["outcome"] for entry in plan["leftovers"]}
+    outcome = outcomes.get(wanted, {"code": "absent"})
+    print(outcome["code"], *(["by", outcome["by"]] if outcome.get("by") else []))
+elif kind == "reason":
+    reason = next(entry["reason"] for entry in plan["leftovers"] if entry["id"] == wanted)
+    print(*(reason[k] for k in sorted(reason)))
+elif kind == "undetermined":
+    print(*sorted(entry["id"] for entry in plan["leftovers"] if entry["reason"]["code"] == "undetermined"))
+elif kind == "leftover-commands":
+    print(next(entry["commands"] for entry in plan["leftovers"] if entry["id"] == wanted and entry["to_run"]))
+elif kind == "retained":
+    # Those that are retained among these, in the order of the plan.
+    print(*(id for id in retained if id in sys.argv[3:]))
+elif kind == "blocked":
+    blocked = [w for w in plan["warnings"] if w["code"] == "eac-entry-blocked"]
+    print(*(word for w in blocked for word in [w["id"], *(o["option"] for o in w["options"])]))
+elif kind == "usage":
+    usages = [u for w in plan["warnings"] if w["code"] == "usage-to-choose" for u in w["usages"]]
+    print(*(id for usage in usages if usage["code"] == wanted for id in usage["add"]))
+elif kind == "state":
+    print(retained[wanted]["state"]["code"])
+elif kind == "to-run":
+    # With what it needs, in the order of the plan.
+    needed, left = set(), [wanted]
+    while left:
+        needed.add(id := left.pop())
+        left += retained[id]["requires"]
+        # One of several is enough: those that are retained.
+        left += [other for other in retained[id].get("requires_if_secure_boot", []) if other in retained]
+    print(*(id for id, entry in retained.items() if id in needed and entry["to_run"]))
+elif kind == "later":
+    print(*(w["after"] for w in plan["warnings"] if w["code"] == "eac-entry-later"))
+elif kind == "applied":
+    excluded = {entry["id"]: entry for entry in plan["excluded"]}
+    print("yes" if (excluded[wanted]["state"] or {}).get("code") in ("done", "update-available") else "no")
+elif kind == "replaced":
+    print(*(w["by"] for w in plan["warnings"] if w["code"] == "applied-replaced" and w["applied"] == wanted))
+elif kind == "staying":
+    print(*(id for w in plan["warnings"] if w["code"] == "applied-incompatible" and w["applied"] == wanted for id in w["with"]))
+elif kind == "warnings":
+    print(*(warning["code"] for warning in plan["warnings"]))
+elif kind == "commands":
+    print(retained[wanted]["commands"])
+elif kind == "removes":
+    leftovers = {entry["id"]: entry for entry in plan["leftovers"]}
+    print(*(retained.get(wanted) or leftovers[wanted])["removes"], sep="\n")
+END
+}
+
+expect_plan() {
+    local question answer
+    read -ra question <<< "$1"
+    answer="$(ask "${question[@]}")" || fail "no plan"
+    [[ $answer == "$2" ]] || fail "$1: expected $2, got $answer"
+    ok "$1: $2"
+}
+
+# In Setup Mode, the plan retains neither the personal key nor what it signs by itself: adds
+# what the plan names for CachyOS.
+choose_cachyos() {
+    local add id
+    expect_plan "retained secure-boot-key kernel-cachyos-signing" ""
+    add="$(ask usage cachyos)" || fail "no plan"
+    [[ -n $add ]] || fail "the plan does not offer CachyOS"
+    for id in $add; do choices+=(--add "$id"); done
+    expect_plan "retained secure-boot-key kernel-cachyos-signing" "secure-boot-key kernel-cachyos-signing"
+}
+
+# Runs the commands of a modification, after those of what it needs.
+apply() {
+    local commands
+    apply_needs "$1"
+    commands="$(ask commands "$1")" || fail "no plan"
+    as_pixodrome "$1" "$commands" || fail "the commands of $1 failed"
+    ok "the commands of $1 succeed"
+    expect "dnf check finds no problem" "dnf check"
+}
+
+# The same, when the commands of the modification itself must fail.
+apply_in_vain() {
+    local commands
+    apply_needs "$1"
+    commands="$(ask commands "$1")" || fail "no plan"
+    if as_pixodrome "$1" "$commands"; then fail "the commands of $1 succeeded"; fi
+    ok "the commands of $1 fail"
+}
+
+# Runs the commands of what a modification needs.
+apply_needs() {
+    local ids
+    ids="$(ask to-run "$1")" || fail "no plan"
+    [[ " $ids " == *" $1 "* ]] || fail "$1 is not to run"
+    apply_needs_only "$1"
+}
+# The same for a modification that is done itself.
+apply_needs_only() {
+    local ids id commands
+    ids="$(ask to-run "$1")" || fail "no plan"
+    for id in $ids; do
+        [[ $id != "$1" ]] || continue
+        commands="$(ask commands "$id")" || fail "no plan"
+        as_pixodrome "$id" "$commands" || fail "the commands of $id failed"
+        ok "the commands of $id succeed"
+    done
+}
+
+# Runs the own commands of a leftover.
+apply_leftover() {
+    local commands
+    commands="$(ask leftover-commands "$1")" || fail "$1 is not to run"
+    as_pixodrome "$1" "$commands" || fail "the commands of $1 failed"
+    ok "the commands of $1 succeed"
+    expect "dnf check finds no problem" "dnf check"
+}
+
+# The own commands of a leftover fail, and not one package changes.
+expect_refused() {
+    local commands
+    commands="$(ask leftover-commands "$1")" || fail "$1 is not to run"
+    everything > "$work/everything"
+    if as_pixodrome "$1" "$commands"; then fail "the commands of $1 take another package with it"; fi
+    tail -n 5 "$work/log" | grep -q "needs-the-" || fail "the commands of $1 failed for another reason"
+    everything | cmp -s "$work/everything" - || fail "the failed commands of $1 changed the packages"
+    ok "the commands of $1 fail and change nothing when another package needs it"
+}
+
+# Runs the commands of a modification that is already done.
+run_again() {
+    local commands
+    commands="$(ask commands "$1")" || fail "no plan"
+    as_pixodrome "$1" "$commands" || fail "the commands of $1 failed the second time"
+    ok "the commands of $1 succeed again"
+}
+
+expect() { if inside "$2"; then ok "$1"; else fail "not true: $1"; fi; }
+expect_installed() { expect "$1 is installed" "rpm -q $1"; }
+
+# The packages that are gone since the preparation: these ones and no other.
+expect_removed() {
+    local gone expected
+    gone="$(packages | comm -23 "$work/before" - | xargs)"
+    expected="$(printf '%s\n' "$@" | sort | xargs)"
+    [[ $gone == "$expected" ]] || fail "expected to remove only $expected, removed $gone"
+    ok "only removes ${expected:-nothing}"
+}

@@ -1,0 +1,171 @@
+# shellcheck shell=bash
+# The cases of leftovers.sh about small programs, hardware and repositories.
+# To source, not to run.
+
+AMD="0x1002 0x744c"
+# Haswell, too old for the recent driver.
+OLD_INTEL="0x8086 0x0412"
+# The package of the former script. No repository has it.
+LACT_LIBADWAITA=https://github.com/ilya-zlobintsev/LACT/releases/download/v0.6.0/lact-libadwaita-0.6.0-0.x86_64.fedora-41.rpm
+
+# Without its database, then without rpm itself, nothing is said to be absent.
+case_no_answer() {
+    local by_package=(davinci-helper extra-firmware intel-media-driver kernel-cachyos-headers lact-libadwaita lha
+        libva-intel-driver mesa-freeworld nvidia-rpmfusion other-cachyos-kernel rpmfusion-free-packages unace)
+    start "$AMD"
+    # The image has no flatpak.
+    expect_plan undetermined font-downloader
+    # shellcheck disable=SC2016
+    inside 'mv "$(rpm -E %_dbpath)" /root/database' || fail "the database cannot be moved"
+    expect "rpm -qa succeeds without its database" "[[ -z \$(rpm -qa) ]]"
+    expect_unanswered
+    # shellcheck disable=SC2016
+    inside 'database="$(rpm -E %_dbpath)"; rm -rf "$database"; mv /root/database "$database"; rpm -q rpm
+        mv /usr/bin/rpm /root/rpm' || fail "rpm cannot be moved"
+    expect_unanswered
+    inside 'mv /root/rpm /usr/bin/rpm' || fail "rpm cannot be moved back"
+    expect_plan undetermined font-downloader
+}
+
+expect_unanswered() {
+    expect_plan undetermined "$(printf '%s\n' "${by_package[@]}" font-downloader | LC_ALL=C sort | xargs)"
+    expect_plan "leftover lact-libadwaita" "replaced-if-present by lact"
+    expect_plan "leftover mesa-freeworld" "replaced-if-present by amd-codecs"
+    expect_plan "leftover intel-media-driver" left-in-place
+}
+
+case_lact() {
+    start "$AMD"
+    prepare "dnf install -y $LACT_LIBADWAITA && systemctl enable lactd"
+    expect_plan "leftover lact-libadwaita" "replaced by lact"
+    expect_plan "state lact" to-do
+    apply lact
+    expect_installed lact
+    expect_removed lact-libadwaita.x86_64
+    expect "lactd is enabled" "systemctl is-enabled lactd"
+    expect "a restart of lactd is asked for" "grep -qx 'restart lactd' /var/log/services-not-run"
+    expect_plan "leftover lact-libadwaita" absent
+    expect_plan "state lact" "done"
+}
+
+# No repository has the real package any more: this one has its name, its version
+# and what it provides, but none of its files.
+case_kernel_headers() {
+    local leftover=kernel-cachyos-headers
+    start "$AMD"
+    make_package companion 1 1 ""
+    make_package $leftover 6.12.9 "cb1.0.fc$version" "Provides: kernel-headers = 6.12.9"
+    prepare "dnf install -y /root/rpms/$leftover-*.rpm"
+    expect_plan "leftover $leftover" absent
+    make_package $leftover 6.12.9 cb1.0.fc41 "Provides: kernel-headers = 6.12.9
+Requires: companion"
+    make_package needs-the-leftover 1 1 "Requires: $leftover"
+    prepare "rpm -e $leftover
+        dnf install -y /root/rpms/$leftover-*.fc41.*.rpm /root/rpms/companion-*.rpm
+        dnf mark dependency -y companion
+        dnf install -y glibc-devel /root/rpms/needs-the-leftover-*.rpm"
+    expect_plan "leftover $leftover" replaced
+    expect "a plain dnf swap would take what nothing needs any more" \
+        "rpm -e needs-the-leftover; dnf swap --assumeno $leftover kernel-headers 2>&1 | grep -A 1 'Removing unused dependencies' | grep companion
+        dnf install -y /root/rpms/needs-the-leftover-*.rpm"
+    expect_refused $leftover
+    prepare "rpm -e needs-the-leftover"
+    apply_leftover $leftover
+    expect_installed kernel-headers
+    expect "kernel-headers comes from Fedora" "[[ \$(rpm -q --qf '%{vendor}' kernel-headers) == 'Fedora Project' ]]"
+    expect_removed $leftover.x86_64
+    expect_plan "leftover $leftover" absent
+}
+
+case_intel_drivers() {
+    local driver
+    start "$OLD_INTEL"
+    make_package needs-the-leftover 1 1 "Requires: intel-media-driver"
+    make_package needs-the-old-one 1 1 "Requires: libva-intel-driver(x86-32)"
+    prepare "for part in free nonfree; do
+            dnf install -y https://mirrors.rpmfusion.org/\$part/fedora/rpmfusion-\$part-release-$version.noarch.rpm
+        done
+        dnf install -y {intel-media,libva-intel}-driver.{x86_64,i686} /root/rpms/needs-*.rpm"
+    for driver in intel-media-driver libva-intel-driver; do
+        expect_plan "leftover $driver" left-in-place
+        show_card "$AMD"
+        expect_plan "leftover $driver" removed
+        # What dnf would do instead, as the libraries came with the drivers.
+        expect "dnf remove $driver would take what needs it" \
+            "dnf remove --assumeno $driver 2>&1 | grep -q 'Removing dependent packages'"
+        expect "dnf remove $driver would take what nothing needs any more" \
+            "dnf remove --assumeno {intel-media,libva-intel}-driver 2>&1 | grep -q 'Removing unused dependencies'"
+        expect_refused "$driver"
+        show_card "$OLD_INTEL"
+    done
+    show_card "$AMD"
+    prepare "rpm -e needs-the-leftover needs-the-old-one"
+    for driver in intel-media-driver libva-intel-driver; do
+        apply_leftover "$driver"
+        expect_removed "$driver".{x86_64,i686}
+        expect_plan "leftover $driver" absent
+        packages > "$work/before"
+    done
+}
+
+# A Fedora machine has the memory settings that the ones of CachyOS replace.
+case_cachyos_settings() {
+    start "$AMD"
+    use_installed_kernel
+    prepare "dnf install -y zram-generator-defaults systemd-oomd-defaults"
+    expect_plan "state cachyos-settings" to-do
+    apply cachyos-settings
+    expect_installed cachyos-settings
+    expect_removed zram-generator-defaults.noarch systemd-oomd-defaults.noarch
+    # shellcheck disable=SC2016
+    expect "the files needed to start are rebuilt" 'test -s "/boot/initramfs-$(uname -r).img" || test -s "/lib/modules/$(uname -r)/initrd"'
+    expect_plan "state cachyos-settings" "done"
+}
+
+# Flathub alone among the sources that Fedora suggests, on a new machine, then on one
+# where all of them were turned on.
+case_flathub() {
+    local flathub=third-party-repositories
+    local enabled="dnf -q repo list --enabled | awk 'NR > 1 { print \$1 }' | sort > /tmp/enabled"
+    local cut="$enabled; refute grep -E 'rpmfusion-nonfree-(nvidia-driver|steam)' /tmp/enabled"
+    local remote="flatpak remotes --system --columns=name,filter | grep -xP 'flathub\t-'"
+    start "$AMD"
+    prepare "dnf install -y --setopt=install_weak_deps=False flatpak fedora-flathub-remote"
+    expect "the repositories of RPM Fusion are absent" "refute eval 'dnf repo list --all | grep rpmfusion'"
+    expect_plan "state $flathub" to-do
+    apply $flathub
+    expect "Flathub is there, whole" "$remote"
+    expect_plan "state $flathub" "done"
+
+    # What Fedora leaves if its suggestions are declined: Flathub, but turned off.
+    prepare "flatpak remote-delete --system --force flathub
+        dnf install -y fedora-workstation-repositories
+        fedora-third-party disable
+        flatpak remotes --system --show-disabled --columns=name,options | grep -P 'flathub\t.*disabled'"
+    expect_plan "state $flathub" to-do
+    prepare "$enabled; cp /tmp/enabled /root/enabled"
+    apply $flathub
+    expect "Flathub is there, whole" "$remote"
+    expect "no repository is turned on nor off" "$enabled; cmp /tmp/enabled /root/enabled"
+    expect_plan "state $flathub" "done"
+
+    prepare "fedora-third-party enable; $enabled; grep -x google-chrome /tmp/enabled
+        [[ \$(grep -cE 'rpmfusion-nonfree-(nvidia-driver|steam)' /tmp/enabled) == 2 ]]
+        grep -v rpmfusion-nonfree- /tmp/enabled > /root/enabled"
+    expect "Flathub is already there" "$remote"
+    expect_plan "state $flathub" to-do
+    apply $flathub
+    expect "both repositories of RPM Fusion are off" "$cut"
+    expect "the others stay on" "cmp /tmp/enabled /root/enabled"
+    [[ $version != 44 ]] || expect "PyCharm too" "grep PyCharm /tmp/enabled"
+    expect_plan "state $flathub" "done"
+
+    prepare "dnf config-manager setopt rpmfusion-nonfree-steam.enabled=1"
+    expect_plan "state $flathub" to-do
+    apply $flathub
+    expect "both repositories of RPM Fusion are off" "$cut"
+    expect "a user without rights gets the same answer" \
+        "useradd someone; su someone -c 'dnf -q repo list --enabled' | grep google-chrome"
+    run_again $flathub
+    expect_plan "state $flathub" "done"
+}

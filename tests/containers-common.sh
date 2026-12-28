@@ -13,7 +13,7 @@ trap 'rm -rf "$work"' EXIT
 fail() { echo "FAIL $1"; exit 1; }
 ok() { echo "ok   $1"; }
 
-written="$(sed -n 's/^case_\([a-z0-9_]*\)().*/\1/p' "$trials/leftovers.sh" | sort)"
+written="$(sed -n 's/^case_\([a-z0-9_]*\)().*/\1/p' "$trials"/leftovers/*.sh | sort)"
 "$trials/leftovers.sh" --list 44 | cut -d ' ' -f 2 | sort > "$work/all"
 diff <(echo "$written") "$work/all" || fail "a case of leftovers.sh is not in all_cases"
 ok "leftovers.sh runs every case that is written"

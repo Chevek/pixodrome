@@ -42,6 +42,8 @@ scripts=(shellcheck -x system/pixodrome-* system/*.install tests/*.sh tests/fake
 # cargo already uses every processor, and its commands wait for each other.
 check format cargo fmt --check
 check shellcheck "${scripts[@]}"
+# Its cases are in files that only make sense with it.
+check shellcheck-leftovers shellcheck -x -a tests/containers/leftovers.sh
 for test in tests/*.sh; do
     check "$(basename "$test" .sh)" bash "$test"
 done

@@ -25,8 +25,8 @@ Lancer Fedora 44 et 45 côte à côte. Pendant un travail à plusieurs branches,
 
 ## Ajouter un cas à `leftovers.sh`
 
-1. Écrire une fonction `case_…`.
-2. L'ajouter à `all_cases` et, s'il dépasse 1 minute, à `minutes`.
+1. Écrire une fonction `case_…` dans le fichier de `leftovers/` qui en traite le thème. Les outils communs sont dans `leftovers/container.sh`.
+2. L'ajouter à `all_cases` et, s'il dépasse 1 minute, à `minutes`, dans `leftovers.sh`.
 3. Lancer `tests/containers-common.sh`, qui contrôle que chaque cas est lancé, ici et sur GitHub.
 
 Une commande qui retire ou remplace un paquet le déclare dans `removes`, d'après ce que `leftovers.sh` affiche.
