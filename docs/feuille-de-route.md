@@ -41,6 +41,9 @@ Décidé par le mainteneur pendant cette étape, le 28/12/2026, et corrigé dans
 - `akmods` du dépôt `kernel-cachyos-lto` ([ticket nº 108](https://github.com/Chevek/pixodrome/issues/108)) : gardé, car celui de Fedora ne sait pas compiler de module pour ce noyau, et annoncé à l'utilisateur. Preuves : `documentations/recherche-akmods-cachyos.md`.
   - Défaut de la clé signalé à CachyOS ([leur ticket nº 136](https://github.com/CachyOS/copr-linux-cachyos/issues/136)). Une fois corrigé chez eux, voir si `system/pixodrome-akmods-key` sert encore.
 
+- Rappel dans le terminal : il reste jusqu'à ce que les choix soient appliqués ou abandonnés, même si la reprise est interrompue.
+- Redémarrage normal lancé par Pixodrome : il annule une demande de redémarrage vers le firmware, même faite par un autre programme. Ctrl+C pendant l'attente l'annule aussi ; fermer le terminal, non.
+
 Reste pour la TUI (étape 7), l'ouverture automatique :
 
 - Fichier de démarrage dans `~/.config/autostart`, à usage unique, annoncé avant le redémarrage par une case, cochée au départ.
