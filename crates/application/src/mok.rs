@@ -12,7 +12,7 @@ use rustix::rand::{GetRandomFlags, getrandom};
 use crate::Secret;
 
 /// At the same place on the default keyboards of all our languages, see
-/// `documentations/secure-boot-eac.md`.
+/// `documentations/secure-boot.md`.
 const LETTERS: &[u8; 19] = b"bcdefghjklnoprstuvx";
 const LENGTH: usize = 6;
 

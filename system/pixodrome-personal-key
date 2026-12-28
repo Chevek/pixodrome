@@ -7,7 +7,7 @@
 # The engine follows the same rules (crates/engine/src/detections/firmware.rs).
 #
 # Not with "mokutil --db": to root, it shows the keys of the last start, without the one
-# just enrolled (documentations/secure-boot-eac.md).
+# just enrolled (documentations/secure-boot.md).
 set -uo pipefail
 
 root="${PIXODROME_ROOT:-}"

@@ -449,7 +449,7 @@ fn not_ready(modifications: &[NotReady], at_next_start: bool) -> String {
 }
 
 /// Secure Boot refuses these kernels, which are installed. What is said of the screen and of
-/// the menu was seen: `documentations/secure-boot-eac.md`.
+/// the menu was seen: `documentations/noyaux.md`.
 fn refused_kernels(kernels: &[String], fedora: FedoraDefault, ways: &[WayOut]) -> String {
     let kernels = kernels.join(", ");
     let mut text = format!(
@@ -594,7 +594,7 @@ pub fn additions(ids: &[String]) -> String {
 }
 
 /// Why the Setup Mode is risky on a computer made by Dell. The sources are in
-/// `documentations/secure-boot-eac.md`.
+/// `documentations/secure-boot.md`.
 pub const SETUP_MODE_RISK: &str = "this computer is made by Dell, whose brands include Alienware. \
      Some Dell computers no longer start once their Secure Boot keys are erased. An XPS 8950 or \
      8960 then shows a black screen, with the monitor on the graphics card. Some Dell 14, 15 and \

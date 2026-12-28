@@ -1,3 +1,5 @@
+//! The only access of the engine to the machine: files, variables and scripts that only read.
+
 use std::io::Read;
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::process::{Command, Stdio};

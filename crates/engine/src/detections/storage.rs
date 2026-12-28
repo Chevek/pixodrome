@@ -1,3 +1,5 @@
+//! The file system of the root directory.
+
 use super::{Answer, Detection, Detections};
 use crate::Machine;
 

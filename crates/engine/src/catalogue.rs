@@ -1,3 +1,6 @@
+//! Reads `modifications.toml`, whose head describes each field, and refuses a catalogue that
+//! breaks a rule.
+
 use std::fmt;
 
 use serde::de::DeserializeOwned;

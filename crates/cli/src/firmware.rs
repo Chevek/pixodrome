@@ -1,6 +1,6 @@
 //! The steps to follow in the settings of the firmware, where Pixodrome is no
 //! longer there to help. The sources of each path are in
-//! `documentations/secure-boot-eac.md`.
+//! `documentations/secure-boot.md`.
 
 use std::io::{self, Write};
 

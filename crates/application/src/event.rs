@@ -1,3 +1,6 @@
+//! What the root helper tells the interface, and the report at the end: every code of
+//! `docs/evenements-json.md`.
+
 use pixodrome_engine::{Objection, UndeterminedReason};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -153,7 +156,7 @@ pub enum RefusalReason {
     NoSessionUser,
     /// The installed catalogue cannot be read, or is invalid.
     InvalidCatalogue,
-    /// Another application is in progress on this machine.
+    /// Another application or preliminary update is in progress on this machine.
     AlreadyRunning,
     /// Whether another application is in progress cannot be known.
     LockUnavailable,
@@ -166,7 +169,6 @@ pub enum RefusalReason {
     /// its plugin is absent or disabled, or does not answer.
     TransactionsNotControlled,
     /// Another tool has its own update for the next start: see [`crate::update::scheduled`].
-    /// Only for the preliminary update.
     OtherUpdateScheduled,
     /// The log of this application cannot be created.
     LogNotWritable,

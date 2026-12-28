@@ -1,5 +1,5 @@
 //! What the user reads about Secure Boot before the plan. The facts and their sources
-//! are in `documentations/secure-boot-eac.md`. No figure, no advice.
+//! are in `documentations/secure-boot.md`. No figure, no advice.
 
 use std::io::{self, Write};
 

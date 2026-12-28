@@ -1,3 +1,6 @@
+//! Whether the machine is supported, and what is known of it. The supported versions of
+//! Fedora are here.
+
 use std::io::ErrorKind;
 
 use serde::{Deserialize, Serialize};

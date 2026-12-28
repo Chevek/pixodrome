@@ -1,3 +1,5 @@
+//! Whether DNF has updates to install, and whether some already wait for a restart.
+
 use std::collections::BTreeSet;
 use std::io::ErrorKind;
 use std::time::Duration;

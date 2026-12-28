@@ -1,3 +1,6 @@
+//! The user who asks for the application, and the desktop of their session, as root finds
+//! them without trusting the interface.
+
 use std::time::Duration;
 
 use pixodrome_engine::Machine;

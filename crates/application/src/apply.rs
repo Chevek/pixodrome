@@ -1,3 +1,6 @@
+//! Runs a list of steps in order: the commands, the check after them, and what a failure
+//! stops.
+
 use std::collections::VecDeque;
 use std::time::Duration;
 

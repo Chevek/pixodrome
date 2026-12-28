@@ -1,3 +1,5 @@
+//! The level of x86-64 of the processor, which some kernels need.
+
 use super::{Answer, Detection, Detections};
 use crate::Machine;
 
