@@ -135,7 +135,8 @@ has_room() {
     local image size free needed=0
     free="$(df --output=avail -B1 "$root/boot" | tail -n 1)" && [[ $free =~ [0-9] ]] || return 0
     for image in "$root"/boot/initramfs-*.img; do
-        [[ $image != */initramfs-0-rescue-* ]] && size="$(stat -c %s "$image" 2> /dev/null)" || continue
+        [[ $image != */initramfs-0-rescue-* ]] || continue
+        size="$(stat -c %s "$image" 2> /dev/null)" || continue
         ((size <= needed)) || needed="$size"
     done
     free=$((free / 1024 / 1024)) needed=$((needed / 1024 / 1024 + 35))
