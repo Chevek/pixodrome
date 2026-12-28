@@ -5,6 +5,7 @@ mod brand;
 mod firmware;
 mod gpu;
 mod gpu_ids;
+mod local_key;
 mod mok;
 mod processor;
 mod security;
@@ -21,6 +22,8 @@ pub use brand::Brand;
 pub(crate) use brand::{detect as detect_brand, is_dell as is_made_by_dell};
 pub(crate) use firmware::lacks_secure_boot;
 pub(crate) use gpu::deduce_nvidia_with_secure_boot;
+pub(crate) use local_key::detect as detect_local_key;
+pub use local_key::{FORMER_LOCAL_KEY, LOCAL_KEY, LocalKey};
 pub(crate) use security::active_iommu;
 
 /// A finding about the machine that makes a modification relevant.

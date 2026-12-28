@@ -46,7 +46,7 @@ pub use catalogue::{
     ActionKind, Catalogue, CatalogueError, Disposition, Leftover, Mode, Modification, OwnAction,
     Place, Rule, Step, TakesEffect, Violation, load_catalogue,
 };
-pub use detections::{Answer, Brand, Detection};
+pub use detections::{Answer, Brand, Detection, FORMER_LOCAL_KEY, LOCAL_KEY, LocalKey};
 pub use driver_module::{DRIVER_MODULE_CHECK, DRIVER_MODULE_KERNELS};
 pub use eac::{
     ContraryOption, EacCheck, EacCondition, EacState, EacSubject, FaultyModule, ModuleSignature,

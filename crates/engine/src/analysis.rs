@@ -6,15 +6,15 @@ use std::io::ErrorKind;
 use serde::{Deserialize, Serialize};
 
 use crate::detections::{
-    Detections, deduce_nvidia_with_secure_boot, detect, detect_brand, is_made_by_dell,
-    lacks_secure_boot,
+    Detections, deduce_nvidia_with_secure_boot, detect, detect_brand, detect_local_key,
+    is_made_by_dell, lacks_secure_boot,
 };
 use crate::driver_module::MissingModule;
 use crate::eac::blocking_options;
 use crate::states::{OlderKernel, Presence, Signer, States, check_states};
 use crate::{
-    Answer, Brand, Catalogue, ContraryOption, Detection, ExpectedRestart, Leftover, Machine,
-    Modification, State,
+    Answer, Brand, Catalogue, ContraryOption, Detection, ExpectedRestart, Leftover, LocalKey,
+    Machine, Modification, State,
 };
 
 const OS_RELEASE: &str = "/etc/os-release";
@@ -35,6 +35,7 @@ pub struct Analysis {
     /// This firmware is UEFI, but does not know Secure Boot.
     pub(crate) lacks_secure_boot: bool,
     detections: Detections,
+    local_key: LocalKey,
     /// By earlier applications.
     pub expected_restart: Option<ExpectedRestart>,
     /// The startup options that prevented the EAC entry. They may have changed since.
@@ -66,6 +67,11 @@ impl Analysis {
 
     pub fn detection(&self, detection: Detection) -> Answer {
         self.detections.get(detection)
+    }
+
+    /// Whether the key that signs what is built on this computer is enrolled as a MOK key.
+    pub fn local_key(&self) -> LocalKey {
+        self.local_key
     }
 
     /// The same machine, if Secure Boot was in this state.
@@ -205,6 +211,7 @@ pub fn analyse_for(
         made_by_dell: is_made_by_dell(machine),
         lacks_secure_boot: lacks_secure_boot(machine),
         detections: detect(machine),
+        local_key: detect_local_key(machine),
         expected_restart: ExpectedRestart::read(machine),
         eac_entry_blocked_by: blocking_options(machine),
         states: States::default(),

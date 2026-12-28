@@ -6,7 +6,8 @@ use std::io::ErrorKind;
 
 use fake_machine::FakeMachine;
 use pixodrome_engine::{
-    Answer, Brand, Choices, Detection, ExcludedReason, analyse, compute_plan, load_catalogue,
+    Answer, Brand, Choices, Detection, ExcludedReason, FORMER_LOCAL_KEY, LOCAL_KEY, LocalKey,
+    analyse, compute_plan, load_catalogue,
 };
 
 fn answer(machine: &FakeMachine, detection: Detection) -> Answer {
@@ -362,6 +363,91 @@ fn without_shim_no_key_is_enrolled() {
     assert_eq!(answer(&full, Detection::UnknownMok), Answer::Undetermined);
 }
 
+/// What the analysis says of the local key, with these keys in the list of shim and these
+/// copies of the certificate of akmods: the one of today, then the former one.
+fn local_key_with(list: &[u8], copies: [Option<&[u8]>; 2]) -> LocalKey {
+    let machine = with_variables(&[("MokListRT", SHIM, 6, list)]);
+    let copies = [LOCAL_KEY, FORMER_LOCAL_KEY].into_iter().zip(copies);
+    let machine = copies.fold(machine, |machine, (path, copy)| match copy {
+        Some(copy) => machine.bytes(path, copy),
+        None => machine,
+    });
+    analyse(&machine).unwrap().local_key()
+}
+
+/// Another key made on this computer.
+fn newer_key() -> Vec<u8> {
+    let mut key = local_key();
+    key[100] ^= 1;
+    key
+}
+
+#[test]
+fn recognises_the_local_key_by_the_copy_of_its_certificate() {
+    let fedora = enrolled(X509, FEDORA_KEY);
+    let (local, newer) = (local_key(), newer_key());
+    let with_local = [&fedora[..], &enrolled(X509, &local)].concat();
+    let with_newer = [&fedora[..], &enrolled(X509, &newer)].concat();
+    let with_both = [&with_local[..], &enrolled(X509, &newer)].concat();
+    let (local, newer) = (Some(&local[..]), Some(&newer[..]));
+    for (case, list, copies, expected) in [
+        ("no key", &fedora, [None, None], LocalKey::Absent),
+        ("not enrolled", &fedora, [local, None], LocalKey::Absent),
+        ("enrolled", &with_local, [local, None], LocalKey::Enrolled),
+        ("no copy", &with_local, [None, None], LocalKey::Unverified),
+        ("another", &with_newer, [local, None], LocalKey::Absent),
+        ("made again", &with_local, [newer, local], LocalKey::Replaced),
+        ("both", &with_both, [newer, local], LocalKey::Enrolled),
+        ("personal", &with_local, [None, local], LocalKey::Replaced),
+        ("removed", &fedora, [newer, local], LocalKey::Absent),
+    ] {
+        assert_eq!(local_key_with(list, copies), expected, "{case}");
+    }
+}
+
+/// The CachyOS kernel does not accept the modules that such a key signed.
+#[test]
+fn a_local_key_only_in_the_firmware_is_not_enrolled() {
+    const DATABASE: &str = "d719b2cb-3d3a-4596-a3bc-dad00e67656f";
+    let key = local_key();
+    let machine = with_variables(&[
+        ("MokListRT", SHIM, 6, &enrolled(X509, FEDORA_KEY)),
+        ("db", DATABASE, 0x27, &enrolled(X509, &key)),
+    ])
+    .bytes(LOCAL_KEY, &key)
+    .dir("/var/lib/sbctl/keys/db", &[]);
+    assert_eq!(analyse(&machine).unwrap().local_key(), LocalKey::Absent);
+}
+
+#[test]
+fn what_cannot_be_read_never_says_that_the_local_key_is_absent() {
+    let of = |machine: &FakeMachine| analyse(machine).unwrap().local_key();
+    let key = local_key();
+    assert_eq!(of(&fedora().bytes(LOCAL_KEY, &key)), LocalKey::Undetermined);
+    let list = enrolled(X509, &key);
+    let truncated = &list[..list.len() - 1];
+    assert_eq!(
+        local_key_with(truncated, [Some(&key), None]),
+        LocalKey::Undetermined
+    );
+    // The first part has an unknown key, and the second one cannot be read.
+    let half = with_variables(&[
+        ("MokListRT", SHIM, 6, &enrolled(X509, &newer_key())),
+        ("MokListRT1", SHIM, 6, truncated),
+    ])
+    .bytes(LOCAL_KEY, &key);
+    assert_eq!(of(&half), LocalKey::Undetermined);
+    let hidden = with_variables(&[("MokListRT", SHIM, 6, &list)]);
+    for error in [ErrorKind::PermissionDenied, ErrorKind::NotFound] {
+        let hidden = hidden.copy().unreadable(LOCAL_KEY, error);
+        assert_eq!(of(&hidden), LocalKey::Unverified);
+    }
+    let hidden = hidden
+        .bytes(LOCAL_KEY, &newer_key())
+        .unreadable(FORMER_LOCAL_KEY, ErrorKind::PermissionDenied);
+    assert_eq!(of(&hidden), LocalKey::Unverified);
+}
+
 #[test]
 fn a_machine_without_uefi_has_neither_secure_boot_nor_enrolled_keys() {
     // The fake machine panics if the variables of the firmware are read.
@@ -376,6 +462,7 @@ fn a_machine_without_uefi_has_neither_secure_boot_nor_enrolled_keys() {
     ] {
         assert_eq!(answer(&machine, detection), Answer::No, "{detection:?}");
     }
+    assert_eq!(analyse(&machine).unwrap().local_key(), LocalKey::Absent);
 }
 
 const CATALOGUE: &str = include_str!("../../../modifications.toml");

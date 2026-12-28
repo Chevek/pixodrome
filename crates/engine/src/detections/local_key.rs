@@ -1,0 +1,69 @@
+//! The local key: the one that `akmods` made on this computer, which signs what is built here,
+//! once it is enrolled as a MOK key. Only root can read it: the root helper leaves a copy of
+//! its certificate for everyone (`system/pixodrome-local-key`), and never its private key.
+
+use std::io::ErrorKind;
+
+use serde::Serialize;
+
+use super::firmware::{Variables, is_uefi};
+use super::{Answer, mok};
+use crate::Machine;
+
+/// What `akmods` signs with, enrolled or not. In DER.
+pub const LOCAL_KEY: &str = "/var/lib/pixodrome/local-key.der";
+/// What it signed with before, if that one was still enrolled the last time that root looked.
+pub const FORMER_LOCAL_KEY: &str = "/var/lib/pixodrome/former-local-key.der";
+
+/// Whether shim accepts the local key. A key that is only in the "db" base of the firmware is
+/// not enrolled: the CachyOS kernel refuses the modules that it signed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum LocalKey {
+    /// Shim does not have it. An unknown MOK key, if there is one, is another key.
+    Absent,
+    Enrolled,
+    /// An unknown MOK key is enrolled, perhaps this one: there is no copy to compare. The next
+    /// action of the root helper leaves one.
+    Unverified,
+    /// Shim has the key that `akmods` signed with before, and not the one of today:
+    /// [`FORMER_LOCAL_KEY`] tells which one.
+    Replaced,
+    /// The list of shim could not be read.
+    Undetermined,
+}
+
+pub(crate) fn detect(machine: &dyn Machine) -> LocalKey {
+    match is_uefi(machine) {
+        Some(false) => return LocalKey::Absent,
+        None => return LocalKey::Undetermined,
+        Some(true) => {}
+    }
+    let Some(variables) = Variables::list(machine) else {
+        return LocalKey::Undetermined;
+    };
+    let copy = machine.read_bytes(LOCAL_KEY);
+    let former = machine.read_bytes(FORMER_LOCAL_KEY);
+    let has = |copy: &std::io::Result<Vec<u8>>| {
+        let copy = copy.as_ref();
+        copy.map_or(Answer::No, |key| mok::has_certificate(&variables, key))
+    };
+    if has(&copy) == Answer::Yes {
+        return LocalKey::Enrolled;
+    }
+    if has(&former) == Answer::Yes {
+        return LocalKey::Replaced;
+    }
+    let is_known = |copy: &std::io::Result<Vec<u8>>| match copy {
+        Ok(_) => true,
+        Err(error) => error.kind() == ErrorKind::NotFound,
+    };
+    match mok::unknown_mok(&variables) {
+        Answer::No => LocalKey::Absent,
+        Answer::Undetermined => LocalKey::Undetermined,
+        Answer::Yes if copy.is_err() || !is_known(&former) => LocalKey::Unverified,
+        // A part that cannot be read could have it.
+        Answer::Yes if has(&copy) == Answer::Undetermined => LocalKey::Undetermined,
+        Answer::Yes => LocalKey::Absent,
+    }
+}
