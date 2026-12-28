@@ -167,7 +167,7 @@ En machine virtuelle, Secure Boot se réactive seul au redémarrage. Certains vr
 
 - **Secure Boot actif** : rien n'est demandé.
 - **Clé enrôlée, Secure Boot inactif, hors Setup Mode** : une information montre comment le réactiver et propose de redémarrer dans le firmware. Elle s'affiche aussi si l'utilisateur l'a désactivé exprès, ou seulement dans shim (`mokutil --disable-validation`) : il est alors déjà actif dans le firmware, et les étapes disent de ne rien changer.
-- **Le plan laisse quelque chose que Secure Boot refuserait** : pas d'invitation. Dès que la clé est enrôlée ou va l'être, le redémarrage normal n'est pas proposé non plus, car il peut réactiver Secure Boot tout seul. Le plan dit quoi faire : appliquer la signature refusée, retirer un noyau CachyOS incompatible après avoir démarré sur Fedora, signer de nouveau un pilote. Un noyau refusé ne compte plus si celui de Fedora est par défaut, ou va l'être.
+- **Le plan laisse quelque chose que Secure Boot refuserait** : pas d'invitation. Dès que la clé est enrôlée ou va l'être, le redémarrage normal n'est pas proposé non plus, car il peut réactiver Secure Boot tout seul. Le plan dit quoi faire : appliquer la signature refusée, retirer un noyau CachyOS incompatible après avoir démarré sur Fedora, ou le garder et remettre celui de Fedora par défaut, signer de nouveau un pilote. Un noyau refusé ne compte plus si celui de Fedora est par défaut, ou va l'être.
 - La clé enrôlée compte comme Secure Boot actif pour les règles du catalogue : la signature reste retenue, et le noyau CachyOS pour NVIDIA reste exclu.
 
 Ne pas restaurer les clés d'usine : cela effacerait la clé personnelle.

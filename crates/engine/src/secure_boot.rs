@@ -342,7 +342,7 @@ pub(crate) fn kernel_refusal(
 }
 
 /// Whether it is for one of the kernels of the catalogue.
-fn signs_kernels(modification: &Modification, catalogue: &Catalogue) -> bool {
+pub(crate) fn signs_kernels(modification: &Modification, catalogue: &Catalogue) -> bool {
     let mut kernels = catalogue.modifications.iter().filter(|m| m.unsigned_kernel);
     kernels.any(|kernel| modification.requires_any.contains(&kernel.id))
 }

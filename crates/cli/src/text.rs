@@ -414,23 +414,18 @@ fn not_ready(modifications: &[NotReady], at_next_start: bool) -> String {
     } else {
         "Do not turn Secure Boot back on yet: this computer is not ready for it"
     });
-    let remove = format!(
-        "remove the CachyOS kernels, with {REMOVE_REFUSED_KERNELS}. DNF keeps the kernel in use: if \
-         it is this one, first restart and choose the kernel of Fedora in the startup menu, which \
-         Secure Boot accepts"
-    );
     for NotReady { id, reason } in modifications {
         text.push_str(&match reason {
             NotReadyReason::ToDo => format!(
                 ". {id} is still to do, and this plan leaves it out: apply it too, with --add {id}, \
                  and without refusing it nor what it needs"
             ),
-            NotReadyReason::Incompatible => format!(
-                ". {id} is installed, and cannot start with Secure Boot: {remove}"
-            ),
+            NotReadyReason::Incompatible => {
+                format!(". {id} is installed, and cannot be used with Secure Boot")
+            }
             NotReadyReason::RefusesDriver => format!(
                 ". {id} is installed. Once signed, it can start, but it refuses the NVIDIA driver \
-                 with Secure Boot: {remove}"
+                 with Secure Boot"
             ),
             NotReadyReason::OtherKey => format!(
                 ". {id} was built on this computer with another key: once nothing is left to \
@@ -450,6 +445,21 @@ fn not_ready(modifications: &[NotReady], at_next_start: bool) -> String {
                  would accept it"
             ),
         });
+    }
+    // The same for all of them: said once.
+    if modifications.iter().any(|one| {
+        matches!(
+            one.reason,
+            NotReadyReason::Incompatible | NotReadyReason::RefusesDriver
+        )
+    }) {
+        text.push_str(&format!(
+            ". Remove the CachyOS kernels, with {REMOVE_REFUSED_KERNELS}. DNF keeps the kernel in \
+             use: if it is one of them, first restart and choose the kernel of Fedora in the \
+             startup menu, which Secure Boot accepts. Or keep them, and make the kernel of Fedora \
+             the default one again, with --add kernel-fedora-default, and without refusing it. \
+             Without a kernel of Fedora to start, this changes nothing, and tells what to do"
+        ));
     }
     text.push_str(". Then run pixodrome-cli apply again");
     text

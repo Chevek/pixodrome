@@ -1444,7 +1444,7 @@ fn does_not_restart_into_a_secure_boot_that_would_refuse_a_kernel() {
     assert_eq!(ready.restarts(), [Restart::Normal]);
 
     let sign = "signature is still to do, and this plan leaves it out";
-    let remove = "other-kernel is installed, and cannot start with Secure Boot";
+    let remove = "other-kernel is installed, and cannot be used with Secure Boot";
     for (options, other_kernel, why) in [
         (
             &["--yes", "--add", "key", "--refuse", "signature"][..],
@@ -1461,6 +1461,9 @@ fn does_not_restart_into_a_secure_boot_that_would_refuse_a_kernel() {
             // In the plan, then at the end.
             assert_eq!(output.matches(not_yet).count(), 2, "{output}");
             assert_eq!(output.matches(why).count(), 2, "{output}");
+            // A kernel can also stay, if it is not the default one.
+            let keeps_it = output.contains("--add kernel-fedora-default");
+            assert_eq!(keeps_it, why == remove, "{output}");
             assert!(!output.contains("Restart now"), "{output}");
             assert_eq!(computer.restarts(), []);
         }
@@ -1473,6 +1476,27 @@ fn does_not_restart_into_a_secure_boot_that_would_refuse_a_kernel() {
     let (_, output, _) = apply(&computer, &["--yes", "--add", "key"], "n\ny\n");
     assert!(!output.contains(not_yet), "{output}");
     assert_eq!(computer.restarts(), [Restart::Normal]);
+}
+
+#[test]
+fn what_to_do_about_refused_kernels_is_said_once_for_all() {
+    let third = OTHER_KERNEL.replace("other-kernel", "third-kernel");
+    let third = third.replace("\"driver\"", "\"third-driver\"");
+    let catalogue = format!("{PERSONAL_KEY}{OTHER_KERNEL}{third}");
+    let mut computer = with_firmware_and(&catalogue, |m| m.setup_mode(None), 0);
+    computer.machine = std::mem::take(&mut computer.machine)
+        .command("check other-kernel", 0, "")
+        .command("check third-kernel", 0, "");
+    let (_, output, _) = apply(&computer, &["--yes", "--add", "key"], "y\n");
+    // In the plan, then at the end.
+    for told in [
+        "other-kernel is installed, and cannot be used with Secure Boot",
+        "third-kernel is installed, and cannot be used with Secure Boot",
+        "Remove the CachyOS kernels",
+        "Without a kernel of Fedora to start, this changes nothing",
+    ] {
+        assert_eq!(output.matches(told).count(), 2, "{told}: {output}");
+    }
 }
 
 #[test]
