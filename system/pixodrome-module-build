@@ -77,19 +77,8 @@ has_driver() {
     return 1
 }
 
-# The packages that come and leave in what DNF shows. Those that it skips are listed too,
-# under another title.
-packages() {
-    awk '
-        /^[^ ]/ {
-            coming = /^(Installing|Upgrading|Downgrading|Reinstalling)( weak)?( dependencies)?:$/
-            leaving = /^Removing/
-            next
-        }
-        !NF { coming = leaving = 0; next }
-        (coming || leaving) && $1 != "replacing" { print (coming ? "in" : "out"), $1, $3 "." $2 }
-    '
-}
+# The packages that come and leave in what DNF shows.
+packages() { "${0%/*}/pixodrome-dnf-plan" | sed '/^replaced /d'; }
 
 # Whether this package is the kernel itself, of Fedora or of CachyOS.
 is_core() { [[ $1 =~ ^kernel(-cachyos(-[a-z]+)*)?-core$ && $1 != *-modules-core ]]; }
@@ -415,7 +404,8 @@ fetch() {
         packages+=(kernel-devel-matched kernel-modules)
     fi
     dnf install -y "${repositories[@]}" --setopt=installonly_limit=0 "${packages[@]}" >&2
-    new_driver="$(dnf -q repoquery "${repositories[@]}" "${from[@]}" --latest-limit=1 --qf '%{name}-%{version}-%{release}.%{arch}\n' \
+    # Terra also has it for other processors.
+    new_driver="$(dnf -q repoquery "${repositories[@]}" "${from[@]}" --arch=x86_64 --latest-limit=1 --qf '%{name}-%{version}-%{release}.%{arch}\n' \
         "akmod-nvidia$suffix" < /dev/null)"
     [[ -n $new_driver ]] || die "Terra has no driver for this series"
     get_source "" >&2
