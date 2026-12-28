@@ -1376,16 +1376,20 @@ fail() {
 # a group that the image lacks, but that every real machine has and that the
 # commands of the catalogue upgrade.
 make_base() {
-    podman build --quiet --no-cache --label "pixodrome-run=$$" --volume "$run/packages-$version:/var/cache/libdnf5:z" --tag "$base" - \
-        > "$work/log" 2>&1 <<END || fail "the base cannot be made"
-FROM $image:$version
-RUN mkdir -p /etc/dnf/libdnf5.conf.d && printf '[main]\nkeepcache=1\n' > /etc/dnf/libdnf5.conf.d/90-tests.conf
-# Nothing runs the services here. The rest works without them.
-RUN printf '%s\n' '#!/usr/bin/bash' \
-    'if [[ \$1 == @(start|stop|restart) ]]; then echo "\$*" >> /var/log/services-not-run; exit; fi' \
-    'exec /usr/bin/systemctl "\$@"' > /usr/local/bin/systemctl && chmod +x /usr/local/bin/systemctl
-RUN dnf install -y --setopt=install_weak_deps=False @core libdnf5-plugin-actions && mkdir -p /usr/libexec/pixodrome
-END
+    # Not "podman build": one that is interrupted leaves its containers.
+    podman run --detach --init --name "$container" --label "pixodrome-run=$$" \
+        --volume "$run/packages-$version:/var/cache/libdnf5:z" "$image:$version" sleep infinity > "$work/log" 2>&1 ||
+        fail "the base cannot start"
+    # Nothing runs the services here. The rest works without them.
+    # shellcheck disable=SC2016
+    inside 'mkdir -p /etc/dnf/libdnf5.conf.d && printf "[main]\nkeepcache=1\n" > /etc/dnf/libdnf5.conf.d/90-tests.conf
+        printf "%s\n" "#!/usr/bin/bash" \
+            "if [[ \$1 == @(start|stop|restart) ]]; then echo \"\$*\" >> /var/log/services-not-run; exit; fi" \
+            "exec /usr/bin/systemctl \"\$@\"" > /usr/local/bin/systemctl
+        chmod +x /usr/local/bin/systemctl
+        dnf install -y --setopt=install_weak_deps=False @core libdnf5-plugin-actions
+        mkdir -p /usr/libexec/pixodrome' || fail "the base cannot be made"
+    podman commit --quiet "$container" "$base" >> "$work/log" 2>&1 || fail "the base cannot be kept"
 }
 
 # A new container whose only graphics card is this one: "VENDOR DEVICE".
@@ -1837,10 +1841,10 @@ run_task() {
 }
 
 try_base() {
-    work="$run/$version-$name" base="$bases:$version"
+    work="$run/$version-$name" base="$bases:$version" container="pixodrome-leftovers-$$-$version-$name"
     mkdir "$work"
     start_label
-    trap end_label EXIT
+    trap clean_base EXIT
     trap 'exit 130' INT TERM
     alone "$cache" take_packages
     if ! podman image exists "$image:$version"; then
@@ -1848,6 +1852,13 @@ try_base() {
         podman pull --quiet "$image:$version" > /dev/null
     fi
     make_base
+}
+clean_base() {
+    local code=$?
+    trap '' INT TERM
+    podman rm --force --ignore --time 0 "$container" > /dev/null || true
+    end_label
+    exit "$code"
 }
 
 # Only what this case created.
