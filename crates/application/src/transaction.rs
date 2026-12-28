@@ -51,7 +51,7 @@ pub struct Removed {
     pub cause: RemovalCause,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum RemovalCause {
     /// Asked for, or in the way of another package.
@@ -60,6 +60,9 @@ pub enum RemovalCause {
     Replaced,
     /// A kernel that DNF removes when a newer one comes, or a module for it.
     OldKernel,
+    /// That of a newer helper.
+    #[serde(untagged)]
+    Other(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
@@ -71,12 +74,15 @@ pub struct Updated {
     pub change: UpdateChange,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum UpdateChange {
     Upgrade,
     Downgrade,
     Reinstall,
+    /// That of a newer helper.
+    #[serde(untagged)]
+    Other(String),
 }
 
 /// What DNF does of a package. The names are those of the plugin when it lists a

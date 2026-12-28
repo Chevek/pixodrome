@@ -11,7 +11,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 
 use crate::suitability::is_relevant;
-use crate::{Analysis, Catalogue, CommandOutput, Leftover, Machine, Modification};
+use crate::{Analysis, Catalogue, CommandOutput, Leftover, Machine, Modification, UnknownCode};
 
 /// Enough for a check that asks a registry over a slow network.
 pub(crate) const LIMIT: Duration = Duration::from_secs(15);
@@ -60,6 +60,9 @@ pub enum UndeterminedReason {
     /// The check could not start, or crashed. A check that fails is an answer:
     /// the modification is to do.
     CheckNotRun,
+    /// That of a newer helper.
+    #[serde(untagged)]
+    Other(UnknownCode),
 }
 
 /// The answers of the checks, by identifier: a modification and a leftover

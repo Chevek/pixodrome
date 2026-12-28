@@ -131,7 +131,9 @@ impl Update<'_, '_> {
         };
         let is_left = match outcome {
             UpdateOutcome::Armed | UpdateOutcome::NothingToDo => false,
-            UpdateOutcome::Cancelled | UpdateOutcome::Failed { .. } => !self.clean(),
+            UpdateOutcome::Cancelled | UpdateOutcome::Failed { .. } | UpdateOutcome::Other(_) => {
+                !self.clean()
+            }
         };
         let is_module_left = if outcome == UpdateOutcome::Armed {
             self.forget_modules();

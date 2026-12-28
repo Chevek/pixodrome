@@ -33,11 +33,14 @@ impl ExpectedRestart {
 }
 
 /// What the MOK screen will ask to confirm, in the order to follow there.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum MokRequest {
     Enroll,
     Delete,
+    /// That of a newer helper.
+    #[serde(untagged)]
+    Other(String),
 }
 
 /// What waits for the MOK screen once the application has ended.

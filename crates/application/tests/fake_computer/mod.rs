@@ -70,6 +70,8 @@ pub struct FakeComputer {
     history: Mutex<Vec<Value>>,
     /// The helper is killed after this many lines.
     killed_after: Option<usize>,
+    /// What a newer helper writes instead, in its lines.
+    newer: Vec<(String, String)>,
     /// What the interface of the test uses to stop.
     pub stop: Stop,
     stopped_from_the_start: bool,
@@ -363,6 +365,7 @@ impl FakeComputer {
             control: Mutex::new(Control::Blocks),
             history: Mutex::default(),
             killed_after: None,
+            newer: Vec::new(),
             stop: Stop::default(),
             stopped_from_the_start: false,
             stopping: Default::default(),
@@ -476,6 +479,13 @@ impl FakeComputer {
     /// The interface receives only this many lines: the helper is killed then.
     pub fn killed_after(mut self, lines: usize) -> Self {
         self.killed_after = Some(lines);
+        self
+    }
+
+    /// The helper is newer than the interface: it writes `newer` instead of `known` in its
+    /// lines, of which it may make several.
+    pub fn writing_instead(mut self, known: &str, newer: &str) -> Self {
+        self.newer.push((known.to_owned(), newer.to_owned()));
         self
     }
 
@@ -829,7 +839,11 @@ impl io::Write for Lines<'_> {
             if line == br#"{"event":"update-ready"}"# {
                 self.computer.let_time_pass();
             }
-            (self.on_line)(std::str::from_utf8(&line).unwrap());
+            let mut text = String::from_utf8(line).unwrap();
+            for (known, newer) in &self.computer.newer {
+                text = text.replace(known, newer);
+            }
+            text.split('\n').for_each(&mut *self.on_line);
         }
         Ok(bytes.len())
     }

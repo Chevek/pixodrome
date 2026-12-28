@@ -38,6 +38,7 @@ mod review;
 mod secure_boot;
 mod states;
 mod suitability;
+mod unknown_code;
 mod usages;
 
 pub use analysis::{Analysis, Desktop, Refusal, SUPPORTED_FEDORA, analyse, analyse_for};
@@ -62,3 +63,4 @@ pub use precautions::{Obstacle, Precautions, precautions};
 pub use review::{Objection, objections};
 pub use secure_boot::{REMOVE_REFUSED_KERNELS, SecureBoot, SecureBootEffect, SecureBootState};
 pub use states::{RunCheck, State, UndeterminedReason};
+pub use unknown_code::UnknownCode;
