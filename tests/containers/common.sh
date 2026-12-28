@@ -7,8 +7,9 @@
 # about 150 MB and a transaction of DNF 1 GB, and for 6 GB of disk. The first argument is the
 # directory of what is downloaded.
 #
-# Fewer compilers than processors would leave them idle: most of the time, a container
-# downloads, installs or waits for one process. Together they may ask for 1.5 times all.
+# Together they may ask for 2.5 times the processors: most of the time, a container downloads,
+# installs or waits for one process. With 1.5 times, a module took three times longer to
+# build, and the longest case with it.
 set_bounds() {
     local processors memory disk storage
     processors="$(nproc)"
@@ -16,12 +17,12 @@ set_bounds() {
     storage="$(podman info --format '{{.Store.GraphRoot}}')"
     disk="$(smallest "$(free_disk "$storage")" "$(free_disk "$1")")"
     if [[ -z ${at_once:-} ]]; then
-        at_once="$(smallest $((processors / 4)) $((memory / 2)) $((disk / 6)))"
+        at_once="$(smallest $((processors / 5)) $((memory / 2)) $((disk / 6)))"
         # A small computer still gains from two: one downloads while the other compiles.
         if ((at_once < 2)); then at_once=$((memory >= 4 && disk >= 12 ? 2 : 1)); fi
     fi
     if [[ -z ${compilers:-} ]]; then
-        compilers="$(smallest "$processors" $((processors * 3 / 2 / at_once)) $((memory * 6 / at_once)))"
+        compilers="$(smallest "$processors" $((processors * 5 / 2 / at_once)) $((memory * 5 / at_once)))"
         ((compilers >= 2)) || compilers=2
     fi
 }

@@ -1760,7 +1760,7 @@ expect_removed() {
 # About how many minutes the long cases take, with 12 compilers for each, only to share the
 # work: a case that is not here counts as 1.
 declare -A minutes=([nvidia_rpmfusion]=2 [nvidia_rpmfusion_580xx]=3 [signed_rpmfusion]=3 [signed_terra]=4
-    [signed_terra_580xx]=4 [signed_update]=3 [series_terra]=6 [series_signed]=6 [boot_states]=2
+    [signed_terra_580xx]=4 [signed_update]=3 [series_terra]=8 [series_signed]=8 [boot_states]=2
     [default_kernel]=1 [default_kernel_nvidia]=8 [lts_580xx]=6 [refused_kernel]=3 [driver_kernel]=3)
 
 # The cases with the longest first, and only those of the part K of N: each case goes, in
