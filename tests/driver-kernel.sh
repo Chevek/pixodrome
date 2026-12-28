@@ -1,8 +1,8 @@
 #!/usr/bin/bash
 # shellcheck disable=SC2016
 # Tests for which kernel the NVIDIA driver is built, and which one becomes the default,
-# in a fake root. The real tools are tried by the case driver_kernel of
-# tests/containers/leftovers.sh.
+# in a fake root. The real tools are tried by the cases driver_kernel, kept_kernel_580xx and
+# no_kernel_580xx of tests/containers/leftovers.sh.
 set -eu
 here="$(cd "$(dirname "$0")/.." && pwd)"
 export PIXODROME_ROOT; PIXODROME_ROOT="$(mktemp -d)"
@@ -26,16 +26,57 @@ fake grubby 'case $1 in
     --default-kernel) sed -n "s#^default #/boot/vmlinuz-#p" "$PIXODROME_ROOT/done" ;;
     *) echo "default ${1##*/vmlinuz-}" | tee -a "$PIXODROME_ROOT/done" ;;
 esac'
-fake dnf 'mkdir -p "$PIXODROME_ROOT/usr/src/kernels/7.3.11-300.fc45.x86_64"; echo "$*" | tee -a "$PIXODROME_ROOT/done"'
 export PATH="$PIXODROME_ROOT/bin:$PATH"
+# The other scripts, with two fake ones. The real build is that of module-build.sh: here, it
+# fails for the kernels in the file "refuses". The real search is that of fedora-kernel.sh.
+scripts="$PIXODROME_ROOT/libexec"; mkdir "$scripts"
+cp "$here"/system/pixodrome-{driver-kernel,driver-module,default-kernel} "$scripts/"
+cat > "$scripts/pixodrome-module-build" <<'END'
+#!/usr/bin/bash
+echo "module $*" >> "$PIXODROME_ROOT/done"
+case $1 in
+    fetch) [[ ! -e $PIXODROME_ROOT/offline ]] || exit 1; echo 630.1 ;;
+    build) echo "Still building"; [[ ! -e $PIXODROME_ROOT/broken ]] && ! grep -qsxF "$2" "$PIXODROME_ROOT/refuses" ;;
+    headers) echo "Complete!" ;;
+    built) echo "/work/$2.rpm" ;;
+esac
+END
+cat > "$scripts/pixodrome-fedora-kernel" <<'END'
+#!/usr/bin/bash
+case $1 in
+    latest | archived) cat "$PIXODROME_ROOT/$1" 2> /dev/null ;;
+    options) echo "--for=$2" ;;
+    packages) echo "kernel-$2" ;;
+esac
+END
+chmod +x "$scripts"/*
+# A kernel comes with its headers, its startup image, and the module given with it.
+fake dnf 'echo "$*" | tee -a "$PIXODROME_ROOT/done"
+[[ ! -e $PIXODROME_ROOT/fails ]] || exit 1
+read -r _ version < "$PIXODROME_ROOT/driver"
+for word; do
+    [[ $word == kernel-[0-9]* ]] || continue
+    kernel="${word#kernel-}"
+    mkdir -p "$PIXODROME_ROOT"/{boot,usr/src/kernels/$kernel,lib/modules/$kernel}
+    touch "$PIXODROME_ROOT/boot/vmlinuz-$kernel" "$PIXODROME_ROOT/lib/modules/$kernel/vmlinuz"
+    [[ -e $PIXODROME_ROOT/full ]] || touch "$PIXODROME_ROOT/boot/initramfs-$kernel.img"
+    echo "$version akmods" > "$PIXODROME_ROOT/lib/modules/$kernel/nvidia"
+done'
+
+# A kernel that is there, with its headers.
+installed() {
+    mkdir -p "$headers/$1" "$PIXODROME_ROOT/lib/modules/$1" "$PIXODROME_ROOT/boot"
+    touch "$PIXODROME_ROOT/boot/"{vmlinuz-"$1",initramfs-"$1".img} "$PIXODROME_ROOT/lib/modules/$1/vmlinuz"
+}
 
 fedora=7.3.10-300.fc45.x86_64 cachyos=7.4.0-3.cachyos1.fc45.x86_64
 # What the script writes, then what it has done, with these headers.
 expect() {
     local answer what="$1" wanted="$2" done="$3"; shift 3
     rm -rf "${headers:?}" "${PIXODROME_ROOT:?}"/{lib,var} "$PIXODROME_ROOT/done"; mkdir -p "$headers"; touch "$PIXODROME_ROOT/done"
-    for kernel in "$@"; do mkdir "$headers/$kernel"; done
-    answer="$("$here/system/pixodrome-driver-kernel" 2> /dev/null)" || answer=failed
+    rm -rf "${PIXODROME_ROOT:?}/boot"
+    for kernel in "$@"; do installed "$kernel"; done
+    answer="$("$scripts/pixodrome-driver-kernel" 2> "$PIXODROME_ROOT/errors")" || answer=failed
     [[ $answer == "$wanted" ]] || { echo "FAIL $what: expected $wanted, got $answer"; exit 1; }
     [[ $(paste -sd , "$PIXODROME_ROOT/done") == "$done" ]] ||
         { echo "FAIL $what: expected $done, did $(paste -sd , "$PIXODROME_ROOT/done")"; exit 1; }
@@ -45,7 +86,7 @@ expect() {
 check() {
     local answer=yes before after
     before="$(find "$PIXODROME_ROOT" | sort)"
-    "$here/system/pixodrome-driver-kernel" check > /dev/null 2>&1 || answer=no
+    "$scripts/pixodrome-driver-kernel" check > /dev/null 2>&1 || answer=no
     after="$(find "$PIXODROME_ROOT" | sort)"
     [[ $answer == "$2" && $before == "$after" ]] || { echo "FAIL $1: expected $2, got $answer"; exit 1; }
     echo "ok   $1"
@@ -64,7 +105,7 @@ rm -r "${headers:?}/$in_use"
 check "its headers too: another kernel would have to have the driver" no
 module "$cachyos" 620.85.02
 check "another kernel has it, but nothing makes it start by default" no
-no_module "$cachyos"; mkdir "$headers/$in_use"
+no_module "$cachyos"; installed $in_use
 module "$cachyos" 620.85.02
 check "another kernel has it, but it can be built for the one in use" no
 expect "without Secure Boot, the newest" "$cachyos" "built $cachyos,default $cachyos" "$fedora" "$cachyos"
@@ -76,10 +117,17 @@ no_module "$cachyos"
 check "none has it" no
 module $in_use 620.85.02
 check "the kernel in use has it, without its headers" yes
-expect "no headers at all" failed ""
+new=7.3.11-300.fc45.x86_64
+# What gets a kernel of Fedora that is not there: its headers, the module, then the rest.
+got() { echo "module headers $1,module build $1,module built $1,install -y --for=$1 /work/$1.rpm kernel-$1,default $1"; }
+echo $new > "$PIXODROME_ROOT/latest"
+expect "no headers at all: the newest one of Fedora" $new "module fetch installed,$(got $new),module copied"
+check "it will start, with its driver" yes
+rm "$PIXODROME_ROOT/latest"
+expect "nor any answer" failed ""
 check "neither headers nor driver" no
 touch "$PIXODROME_ROOT/broken"
-expect "a kernel without the driver does not become the default one" failed "install -y kernel-devel-matched kernel-modules" "$cachyos"
+expect "a kernel without the driver does not become the default one" failed "" "$cachyos"
 expect "the driver cannot be built for the kernel in use" failed "" $in_use
 check "no other kernel has it" no
 rm "$PIXODROME_ROOT/broken"
@@ -96,8 +144,50 @@ driver nvidia-driver-580xx 580.196.11
 no_module "$fedora"
 check "580: or until no kernel has it" no
 expect "580: the LTS kernel first" $lts "built $lts,default $lts" "$fedora" "$cachyos" $lts
-expect "580: with the headers of CachyOS alone" 7.3.11-300.fc45.x86_64 \
-    "install -y kernel-devel-matched kernel-modules,built 7.3.11-300.fc45.x86_64,default 7.3.11-300.fc45.x86_64" "$cachyos"
+echo $new > "$PIXODROME_ROOT/latest"
+expect "580: with CachyOS alone, the newest one of Fedora" $new "module fetch installed,$(got $new),module copied" "$cachyos"
+check "580: before the restart, there is nothing left to repair" yes
+
+# The kernel that is kept: no recent one has the driver, and the archive of Fedora is the last
+# resort. What fails leaves nothing, and is not tried again.
+recent=7.4.2-300.fc45.x86_64 last=7.4.3-300.fc45.x86_64 older=7.3.12-300.fc45.x86_64 oldest=7.2.15-300.fc45.x86_64
+dropped() { echo "module headers $1,module build $1,module drop $1"; }
+echo $last > "$PIXODROME_ROOT/latest"; printf '%s\n' $older $oldest > "$PIXODROME_ROOT/archived"
+echo $last > "$PIXODROME_ROOT/refuses"
+fake uname "echo $recent"
+expect "580: the last one before the kernels 7.4, from the archive" $older \
+    "module fetch installed,$(dropped $last),$(got $older),module copied" $recent "$cachyos"
+is_noted() { [[ $(cat "$PIXODROME_ROOT/var/lib/pixodrome/$1") == "$2" ]] || { echo "FAIL $1"; cat "$PIXODROME_ROOT/var/lib/pixodrome/$1"; exit 1; }; echo "ok   noted in $1"; }
+is_noted driver-not-built "$recent 580.196.11
+$cachyos 580.196.11
+$last 580.196.11"
+is_noted driver-kernel "$recent $older"
+check "580: before the restart, the kernel that is kept has the driver" yes
+fake uname "echo $older"
+check "580: after it too" yes
+fake uname "echo $recent"
+echo $older >> "$PIXODROME_ROOT/refuses"
+expect "580: the branch before it" $oldest \
+    "module fetch installed,$(dropped $last),$(dropped $older),$(got $oldest),module copied" $recent
+echo $oldest >> "$PIXODROME_ROOT/refuses"
+expect "580: no kernel at all, after two tries" failed \
+    "module fetch installed,$(dropped $last),$(dropped $older),$(dropped $oldest),module copied" $recent
+grep -qF "nor for the older ones tried from its archive" "$PIXODROME_ROOT/errors" || { cat "$PIXODROME_ROOT/errors"; exit 1; }
+: > "$PIXODROME_ROOT/done"
+"$scripts/pixodrome-driver-kernel" > /dev/null 2>&1 && exit 1
+[[ ! -s $PIXODROME_ROOT/done ]] || { echo "FAIL tried again: $(cat "$PIXODROME_ROOT/done")"; exit 1; }
+echo "ok   580: the same call builds nothing again"
+echo $last > "$PIXODROME_ROOT/refuses"
+touch "$PIXODROME_ROOT/fails"; echo $older > "$PIXODROME_ROOT/archived"
+expect "580: a kernel that cannot be downloaded leaves no headers, and nothing by default" failed \
+    "module fetch installed,$(dropped $last),module headers $older,module build $older,module built $older,install -y --for=$older /work/$older.rpm kernel-$older,module drop $older,module copied" $recent
+rm "$PIXODROME_ROOT/fails"; touch "$PIXODROME_ROOT/full"
+expect "580: without its startup image, it is not the default one" failed \
+    "module fetch installed,$(dropped $last),$(got $older | sed 's/,default.*//'),module drop $older,module copied" $recent
+rm "$PIXODROME_ROOT/full" "$PIXODROME_ROOT/archived"
+expect "580: the archive does not answer" failed "module fetch installed,$(dropped $last),module copied" $recent
+rm "$PIXODROME_ROOT/refuses"; echo $new > "$PIXODROME_ROOT/latest"
+fake uname "echo $cachyos"
 fake uname 'echo 7.3.9-300.fc45.x86_64'
 expect "580: the same order on a kernel without its headers" $lts "built $lts,default $lts" "$fedora" "$cachyos" $lts
 fake uname "echo $cachyos"
@@ -109,37 +199,24 @@ expect "the current series: the newest" "$cachyos" "built $cachyos,default $cach
 touch "$plugins/98-pixodrome-fedora-default.install"
 expect "the kernel of Fedora is kept by default" "$fedora" "built $fedora,default $fedora" "$fedora" "$cachyos"
 rm "$plugins/98-pixodrome-fedora-default.install"
-installed="install -y kernel-devel-matched kernel-modules,built 7.3.11-300.fc45.x86_64,default 7.3.11-300.fc45.x86_64"
 for answer in '\1' ''; do
     secure_boot "$answer"
     expect "Secure Boot (${answer:-no answer}): the newest one of Fedora" "$fedora" "built $fedora,default $fedora" "$fedora" "$cachyos"
-    expect "Secure Boot (${answer:-no answer}): only the headers of CachyOS" 7.3.11-300.fc45.x86_64 "$installed" "$cachyos"
+    expect "Secure Boot (${answer:-no answer}): only CachyOS" $new "module fetch installed,$(got $new),module copied" "$cachyos"
 done
-fake dnf 'exit 1'
-expect "the headers of Fedora cannot come" failed "" "$cachyos"
+touch "$PIXODROME_ROOT/offline"
+expect "nothing can be downloaded" failed "module fetch installed,module copied" "$cachyos"
+rm "$PIXODROME_ROOT/offline" "$PIXODROME_ROOT/latest"
 
-# Another driver leaves: the module of the new one is built before. The real build is that of
-# module-build.sh; here, it fails for the kernels in the file "refuses".
+# Another driver leaves: the module of the new one is built before.
 fake dnf 'echo "$*" >> "$PIXODROME_ROOT/done"; [[ ! -e $PIXODROME_ROOT/fails ]] || exit 1
 printf "%s\n" "nvidia-driver 630.1" "akmod-nvidia 630.1" > "$PIXODROME_ROOT/driver"'
-scripts="$PIXODROME_ROOT/libexec"; mkdir "$scripts"
-cp "$here"/system/pixodrome-{driver-kernel,driver-module,default-kernel} "$scripts/"
-cat > "$scripts/pixodrome-module-build" <<'END'
-#!/usr/bin/bash
-echo "module $*" >> "$PIXODROME_ROOT/done"
-case $1 in
-    fetch) [[ ! -e $PIXODROME_ROOT/offline ]] || exit 1; echo 630.1 ;;
-    build) ! grep -qsxF "$2" "$PIXODROME_ROOT/refuses" ;;
-    built) echo "/work/$2.rpm" ;;
-esac
-END
-chmod +x "$scripts/pixodrome-module-build"
 # The code of the command, then what it did, with these headers. The old driver is the first argument.
 replaces() {
     local what="$1" old="$2" wanted="$3" done="$4" code=0; shift 4
     rm -rf "${headers:?}" "${PIXODROME_ROOT:?}/"{lib,var,done}; mkdir -p "$headers"; : > "$PIXODROME_ROOT/done"
     read -ra old <<< "$old"; driver "${old[@]}"
-    for kernel in "$@"; do mkdir "$headers/$kernel"; touch "$PIXODROME_ROOT/boot/vmlinuz-$kernel"; done
+    for kernel in "$@"; do installed "$kernel"; done
     [[ -n ${without:-} ]] || module "$1" "${old[1]:-1}"
     "$scripts/pixodrome-driver-kernel" replace current dnf "do" --action=install new > /dev/null 2>&1 || code=$?
     [[ $code == "$wanted" && $(paste -sd , "$PIXODROME_ROOT/done") == "$done" ]] ||
@@ -147,28 +224,39 @@ replaces() {
     echo "ok   $what"
 }
 mkdir -p "$PIXODROME_ROOT/boot"; card 0x10de; secure_boot '\0'
-installed="nvidia-driver-580xx 580.196.11"
-replaces "the module of the new driver comes with it" "$installed" 0 \
+old_driver="nvidia-driver-580xx 580.196.11"
+replaces "the module of the new driver comes with it" "$old_driver" 0 \
     "module fetch current,module build $in_use,module built $in_use,do --action=install /work/$in_use.rpm --action=install new,module copied" $in_use "$fedora"
 echo "$in_use" > "$PIXODROME_ROOT/refuses"
-replaces "it does not build for the kernel in use, but for another one" "$installed" 0 \
+replaces "it does not build for the kernel in use, but for another one" "$old_driver" 0 \
     "module fetch current,module build $in_use,module build $fedora,module built $fedora,do --action=install /work/$fedora.rpm --action=install new,module copied" $in_use "$fedora"
 module "$fedora" 630.1; : > "$PIXODROME_ROOT/done"
 [[ $("$scripts/pixodrome-driver-kernel" 2> /dev/null | tail -n 1) == "$fedora" && $(cat "$PIXODROME_ROOT/done") == "default $fedora" ]] ||
     { echo "FAIL then: $(cat "$PIXODROME_ROOT/done")"; exit 1; }
 echo "ok   then this one becomes the default one, and nothing is built twice"
 echo "$fedora" >> "$PIXODROME_ROOT/refuses"
-replaces "it builds for no kernel: the old driver stays" "$installed" 1 \
+replaces "it builds for no kernel: the old driver stays" "$old_driver" 1 \
     "module fetch current,module build $in_use,module build $fedora,module copied" $in_use "$fedora"
+echo $older > "$PIXODROME_ROOT/latest"; echo $oldest > "$PIXODROME_ROOT/archived"; echo $older >> "$PIXODROME_ROOT/refuses"
+replaces "an older kernel comes in the same transaction as the driver" "$old_driver" 0 \
+    "module fetch current,module build $in_use,$(dropped $older),module headers $oldest,module build $oldest,module built $oldest,do --for=$oldest --action=install /work/$oldest.rpm kernel-$oldest --action=install new,module copied" $in_use
+: > "$PIXODROME_ROOT/done"; installed $oldest; module $oldest 630.1
+[[ $("$scripts/pixodrome-driver-kernel" 2> /dev/null) == "$oldest" && $(cat "$PIXODROME_ROOT/done") == "default $oldest" ]] ||
+    { echo "FAIL then: $(cat "$PIXODROME_ROOT/done")"; exit 1; }
+echo "ok   then it becomes the default one"
+touch "$PIXODROME_ROOT/fails"
+replaces "or not at all, with its headers" "$old_driver" 1 \
+    "module fetch current,module build $in_use,$(dropped $older),module headers $oldest,module build $oldest,module built $oldest,do --for=$oldest --action=install /work/$oldest.rpm kernel-$oldest --action=install new,module drop $oldest,module copied" $in_use
+rm "$PIXODROME_ROOT/"{fails,latest,archived}
 touch "$PIXODROME_ROOT/offline"
-replaces "nothing can be downloaded: the old driver stays" "$installed" 1 "module fetch current,module copied" $in_use
+replaces "nothing can be downloaded: the old driver stays" "$old_driver" 1 "module fetch current,module copied" $in_use
 rm "$PIXODROME_ROOT/"{offline,refuses}
 touch "$PIXODROME_ROOT/fails"
-replaces "the transaction fails: nothing of the module stays" "$installed" 1 \
+replaces "the transaction fails: nothing of the module stays" "$old_driver" 1 \
     "module fetch current,module build $in_use,module built $in_use,do --action=install /work/$in_use.rpm --action=install new,module copied" $in_use
 rm "$PIXODROME_ROOT/fails"
 replaces "no driver to lose" "" 0 "do --action=install new" $in_use
-without=1 replaces "a driver that no kernel can use" "$installed" 0 "do --action=install new" $in_use
+without=1 replaces "a driver that no kernel can use" "$old_driver" 0 "do --action=install new" $in_use
 driver nvidia-driver 620.85.02; with_package akmod-nvidia 620.85.02; : > "$PIXODROME_ROOT/done"
 "$scripts/pixodrome-driver-kernel" replace current dnf "do" --action=install new > /dev/null
 [[ $(cat "$PIXODROME_ROOT/done") == "do --action=install new" ]] || { echo "FAIL the same driver"; exit 1; }
