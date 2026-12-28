@@ -1,10 +1,12 @@
+//! The brand of the computer or of its motherboard, for the steps to follow in the firmware.
+
 use serde::Serialize;
 
 use crate::Machine;
 
 /// A family of computers whose firmware menus are documented well enough to name
 /// them. The brand alone is not enough: the menus of a laptop differ from those
-/// of a motherboard. The sources are in `documentations/secure-boot-eac.md`.
+/// of a motherboard. The sources are in `documentations/secure-boot.md`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Brand {

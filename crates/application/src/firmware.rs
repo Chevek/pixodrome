@@ -1,3 +1,5 @@
+//! The firmware updates that the desktop already knows. They are only announced.
+
 use std::time::Duration;
 
 use pixodrome_engine::Machine;

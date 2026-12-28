@@ -1,4 +1,26 @@
-> **[Pixodrome](https://github.com/Chevek/pixodrome)** est le nouveau nom de Fedora-CCG. Une application GNOME et KDE est en préparation ; le script ci-dessous est l'ancienne version, conçue pour Fedora 39 à 41.
+# Pixodrome
+
+[English version](./README-English.md)
+
+Pixodrome prépare Fedora 44 et 45, avec GNOME ou KDE Plasma, pour le jeu, le multimédia et la création de contenu : pilotes, codecs, noyau, outils de jeu, Easy Anti-Cheat v2. Il analyse l'ordinateur, montre ce qu'il propose avec la raison et les commandes exactes, puis l'applique si vous êtes d'accord.
+
+**Où en est le projet (décembre 2026)** : en développement, sans version publique. Une commande de terminal, `pixodrome-cli`, fait déjà tout ce parcours, en anglais ; elle a été essayée en machine virtuelle. Les interfaces pour GNOME, KDE et le terminal ne sont pas commencées.
+
+**Voir ce que Pixodrome ferait chez vous**, sans rien changer et sans mot de passe d'administrateur. Il faut `git` et `cargo` :
+
+```bash
+git clone https://github.com/Chevek/pixodrome
+cd pixodrome
+cargo run --locked -q -p pixodrome-cli -- plan --catalogue modifications.toml
+```
+
+- Suite prévue : [feuille de route](./docs/feuille-de-route.md). Problèmes et idées : [tickets](https://github.com/Chevek/pixodrome/issues).
+- Pour participer au code : [AGENTS.md](./AGENTS.md) et la [carte du code](./docs/architecture.md).
+- Licence AGPL-3.0 ou ultérieure. Pixodrome vient de Fedora-CCG, un script de Chevek et Cardiac : voir [CREDITS](./CREDITS).
+
+---
+
+La suite de cette page décrit **l'ancien script**, conçu pour Fedora 39 à 41. Il n'est pas prévu pour Fedora 44 ni 45.
 
 # Fedora-CCG
 [![lang-fr](https://img.shields.io/badge/lang-fr-blue.svg)]() Un script qui modifie Fedora Linux pour la Création de Contenus et le Gaming.

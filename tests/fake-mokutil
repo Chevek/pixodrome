@@ -1,6 +1,6 @@
 #!/usr/bin/bash
 # Stands for mokutil in the tests and the containers: the real one writes in the
-# firmware. It answers as version 0.7.2 does (documentations/secure-boot-eac.md).
+# firmware. It answers as version 0.7.2 does (documentations/secure-boot.md).
 #
 # In the directory $FAKE_MOKUTIL, /root by default:
 #   enrolled/      the keys that the firmware trusts

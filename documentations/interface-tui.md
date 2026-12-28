@@ -1,6 +1,10 @@
 # Interface TUI
 
-Les règles communes aux trois interfaces sont dans `AGENTS.md`. Aucun guide reconnu n'existe pour les TUI : ces règles sont celles du projet, tirées de `recherche-interface-tui.md` (décision du mainteneur, 27/12/2026).
+Les règles de l'interface en plein écran dans un terminal, `pixodrome-tui`. À lire avant d'écrire, de changer ou de relire un de ses écrans ou de ses textes. Aucun guide reconnu n'existe pour les TUI : ces règles sont celles du projet, tirées de [recherche-interface-tui.md](recherche-interface-tui.md) (décision du mainteneur, 27/12/2026).
+
+- Le contenu de chaque écran, dans l'ordre, et les règles communes aux trois interfaces : [interface-parcours.md](interface-parcours.md), à lire d'abord.
+- Quand la faire, et ce qui est décidé : étape 7 de la [feuille de route](../docs/feuille-de-route.md).
+- La sortie de `pixodrome-cli`, qui n'est pas une TUI : « Ce que `pixodrome-cli` fait déjà », plus bas.
 
 ## Tenir ce document à jour
 
@@ -10,7 +14,18 @@ Ce document a la même autorité que `interface-gnome.md` et `interface-kde.md`,
 - Une règle qu'un test peut vérifier a son test, qui la cite. Les autres sont vérifiées à la relecture ou dans « À essayer ».
 - Une règle contredite par un essai est corrigée ici, avec la date, au lieu d'être contournée dans le code.
 
-État au 27/12/2026 : aucune ligne de la TUI n'est écrite, aucune règle n'a encore de test.
+État au 28/12/2026 : aucune ligne de la TUI n'est écrite, aucune règle n'a encore de test.
+
+## Ce que `pixodrome-cli` fait déjà
+
+À reprendre plutôt qu'à refaire. Tests : `crates/cli/tests/`.
+
+- **Styles nommés par leur sens**, dans `crates/cli/src/style.rs` : `Failed`, `Warning`, `Action`… Aucun texte ne choisit une couleur. Rien hors d'un terminal, ni avec `NO_COLOR` non vide.
+- **Couleurs** : celles du thème, sans le bleu, illisible sur fond noir dans plusieurs thèmes, ni couleurs en gras. Seule exception à la règle « jamais de couleur en dur » : les options et les citations d'un script, en bleu et orange fixes, choisis pour leur contraste.
+- **Retour à la ligne** aux mots, à la largeur du terminal (`wrap.rs`). Une commande à recopier n'est jamais coupée.
+- **Sorties des commandes** sans caractère de contrôle, avec le dernier état d'une barre de progression (`printable`, dans `apply.rs`).
+- **Transactions DNF** : un mot et un symbole par paquet, `- remove`, `+ install`, `^ update`, `! blocked`.
+- **Ctrl+C et fermeture du terminal** demandent l'arrêt pendant l'application, et l'écho du terminal est rétabli après `pkexec` (`main.rs`).
 
 ## Règles
 
@@ -38,7 +53,7 @@ En mode brut, Ctrl+C et Ctrl+Z n'envoient plus de signal ([termios](https://man7
 |---|---|
 | Complet en 80×24, sans perte. Plus petit : message avec la taille voulue, jamais de plantage. Se redessiner au redimensionnement | C, taille du VT100 dans terminfo ; P |
 | Une colonne ; volet de détail seulement si la largeur le permet | P |
-| Les 16 couleurs du thème, fond et texte par défaut du terminal ; jamais de fond imposé ni de couleur en dur | N pour le principe (WCAG2ICT, B.3) ; C, [GitHub CLI](https://github.blog/engineering/user-experience/building-a-more-accessible-github-cli/) |
+| Les 16 couleurs du thème, fond et texte par défaut du terminal ; jamais de fond imposé ni de couleur en dur | N pour le principe (WCAG2ICT, B.3) ; C, [GitHub CLI](https://blog.github.com/engineering/user-experience/building-a-more-accessible-github-cli/) |
 | `NO_COLOR` non vide : aucune couleur ; gras et inversion restent permis | C, [no-color.org](https://no-color.org/) |
 | Tout état a un mot et un symbole, jamais la couleur seule. L'élément actif a un repère texte (`>`), et le vrai curseur du terminal s'y trouve | N, WCAG 1.4.1 ; WCAG2ICT, B.3 pour le curseur |
 | Repli ASCII pour cadres et symboles : `[x]`, `[ ]`, `>`, `-`, `...` | P |
@@ -50,7 +65,7 @@ En mode brut, Ctrl+C et Ctrl+Z n'envoient plus de signal ([termios](https://man7
 
 | Règle | Statut et source |
 |---|---|
-| Même contenu que les autres interfaces : analyse, choix, résumé avec commandes exactes, progression, bilan ; terme Linux et équivalent Windows | P, `AGENTS.md` |
+| Même contenu que les autres interfaces | P, [parcours commun](interface-parcours.md) |
 | Résumé puis confirmation avant d'appliquer ; le focus initial n'est pas sur « Appliquer » | N pour la confirmation, WCAG 3.3.4 par analogie ; P pour le focus |
 | Mode **lignes simples**, sans plein écran ni réécriture, au même contenu : option et variable d'environnement, annoncés dans l'aide | C naissante, `huh` et simpleline |
 | Sans terminal en entrée et en sortie, ou avec `TERM=dumb` : ne pas ouvrir le plein écran, indiquer `pixodrome-cli` | P |
@@ -66,7 +81,7 @@ Lu dans [`pkexec.c`](https://github.com/polkit-org/polkit/blob/127/src/programs/
 - Cet agent écrit directement sur le terminal de contrôle, coupe l'écho, puis lit jusqu'à `\n`. Dans une TUI, il abîmerait l'écran. Surtout, en mode brut, Entrée envoie `\r` : **la question ne finirait jamais**. Essayé ici avec un pseudo-terminal et les mêmes réglages, sans `pkexec`.
 - Sans terminal de contrôle, il échoue.
 
-**Règle (P)** : avant `pkexec`, quitter l'écran secondaire et le mode brut, cesser de lire le clavier, écrire une phrase qui annonce la demande. Reprendre le plein écran au premier événement `started`. Si `pkexec` finit avant (126, 127 ou `refused`), rétablir l'écho et expliquer. Faire de même avec un agent graphique, car la TUI ne sait pas lequel répondra. Ratatui documente cette [suspension](https://ratatui.rs/recipes/apps/spawn-vim/). Ne jamais demander ni transmettre le mot de passe soi-même.
+**Règle (P)** : avant `pkexec`, quitter l'écran secondaire et le mode brut, cesser de lire le clavier, écrire une phrase qui annonce la demande. Reprendre le plein écran au premier événement de l'assistant : `started` pour une application, `update-started` pour la mise à jour préalable. Pour celle-ci, `update::session::update` met d'abord à jour les Flatpak de l'utilisateur, puis lance `pkexec` sans prévenir : suspendre l'écran dans `Helper::run`, en enveloppant `Pkexec`. Si `pkexec` finit avant (126, 127 ou `refused`), rétablir l'écho et expliquer. Faire de même avec un agent graphique, car la TUI ne sait pas lequel répondra. Ratatui documente cette [suspension](https://ratatui.rs/recipes/apps/spawn-vim/). Ne jamais demander ni transmettre le mot de passe soi-même.
 
 ### Console, SSH, tmux
 
@@ -93,12 +108,8 @@ Lu dans [`pkexec.c`](https://github.com/polkit-org/polkit/blob/127/src/programs/
 
 - **Paquet et commande** : `pixodrome-tui`, à part. `pixodrome` l'ouvre aussi quand il n'y a ni GNOME ni KDE (ADR 0001).
 - **Lignes simples** : option `--plain` de la TUI, une question à la fois, même contenu. `pixodrome-cli` reste réservé aux scripts et au diagnostic.
-- **Sans GNOME ni KDE** : la TUI prévient que ce bureau n'est pas testé et n'affiche que les modifications sans lien avec un bureau. Aujourd'hui, l'analyse et l'assistant root refusent ce cas (`unsupported-desktop`) : le moteur doit changer d'abord.
+- **Sans GNOME ni KDE** : la TUI prévient que ce bureau n'est pas testé et n'affiche que les modifications sans lien avec un bureau. Aujourd'hui, l'analyse et l'assistant root refusent ce cas (`unsupported-desktop`) : le moteur doit changer d'abord, à l'étape 4 de la feuille de route.
 - **`tui-a11y`** est écarté tant qu'il reste expérimental.
-
-## Parcours
-
-Le même que GNOME : analyse, modifications automatiques, choix et logiciels, résumé avec commandes exactes, progression, bilan.
 
 ## À essayer, en machine virtuelle
 
@@ -106,7 +117,3 @@ Le même que GNOME : analyse, modifications automatiques, choix et logiciels, r�
 - Orca dans Ptyxis et Konsole, BRLTTY ou Speakup en console, avec et sans kmscon ; mode plein écran, puis mode lignes simples. Au mieux avec une personne qui les utilise.
 - zh_CN, ja et ko : alignement dans Ptyxis, Konsole, tmux et kmscon.
 - 80×24, redimensionnement, thèmes clair et sombre, `NO_COLOR`, `TERM=linux`, fermeture brutale du terminal.
-
-## Expérience
-
-Rien pour l'instant.

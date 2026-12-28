@@ -1,59 +1,48 @@
 # Feuille de route
 
-Décisions validées pour les étapes qui n'ont pas encore de spec. Quand une étape est spécifiée dans un ticket GitHub, retirer d'ici ce que la spec reprend, pour garder une seule source.
+Ce qui reste à faire, et ce que le mainteneur a déjà décidé pour chaque étape. À lire avant toute spec et toute nouvelle étape. Ce qui existe est décrit ailleurs : [carte du code](architecture.md), [ADR](adr/), `documentations/`.
 
-Terminé : moteur en lecture seule ([ticket nº 1](https://github.com/Chevek/pixodrome/issues/1)), reprise de l'ancien script ([ticket nº 11](https://github.com/Chevek/pixodrome/issues/11)), corrections EAC v2 ([ticket nº 74](https://github.com/Chevek/pixodrome/issues/74)). En cours : application des modifications ([ticket nº 23](https://github.com/Chevek/pixodrome/issues/23)).
+**Prochaine étape à spécifier : la 4, le moteur ouvert aux autres bureaux.** Rien ne la bloque : les étapes 1 à 3 sont faites.
 
-Ordre des étapes suivantes (décisions du mainteneur, 27/12/2026) :
+## Tenir ce document à jour
 
-1. Corrections EAC v2
-2. Essai EAC v2 sur la machine AMD
-3. Mise à jour préalable et relance
-4. Moteur ouvert aux autres bureaux, à la console et à SSH
-5. Infrastructure des logiciels
-6. Noyau OGC, et mises à jour hors dépôts
-7. Interfaces : TUI, puis GNOME, puis KDE
-8. Première liste de logiciels, traductions, distribution
+- Une décision du mainteneur y entre dès qu'elle est prise, avec sa date.
+- Quand une étape est spécifiée dans un ticket GitHub, retirer d'ici ce que la spec reprend.
+- Quand elle est faite, vérifier que ses décisions sont dans un ADR ou dans le document du sujet, puis retirer la section. Les numéros restent les mêmes.
+
+## Ordre des étapes
+
+Décidé par le mainteneur le 27/12/2026.
+
+| Étape | État |
+|---|---|
+| 1. Corrections EAC v2 | Fait, [ticket nº 74](https://github.com/Chevek/pixodrome/issues/74) |
+| 2. Essai EAC v2 sur la machine AMD | Réussi le 27/12/2026, un essai reste (voir plus bas) |
+| 3. Mise à jour préalable et relance | Fait, [ticket nº 89](https://github.com/Chevek/pixodrome/issues/89), sauf l'ouverture automatique, reportée à l'étape 7 |
+| 4. Moteur ouvert aux autres bureaux, à la console et à SSH | **À spécifier maintenant** |
+| 5. Infrastructure des logiciels | À spécifier |
+| 6. Noyau OGC, et mises à jour hors dépôts | À spécifier |
+| 7. Interfaces : TUI, puis GNOME, puis KDE | À spécifier, après les étapes 4 à 6 dans cet ordre |
+| 8. Première liste de logiciels, traductions, distribution | À spécifier |
 
 La v1 demande GNOME et KDE. Elle peut sortir sans la TUI si celle-ci prend du retard.
 
-## 1. Corrections EAC v2
+La TUI a besoin de l'étape 4 pour servir hors de GNOME et de KDE, et de l'étape 5 pour sa page « Logiciels ». Rien dans le code ne la lie à l'étape 6 : seul l'ordre décidé la place après.
 
-Terminé : [ticket nº 74](https://github.com/Chevek/pixodrome/issues/74).
+## Restes des étapes faites
 
-## 2. Essai EAC v2 sur la machine AMD
-
-Réussi le 27/12/2026 : résultats dans `documentations/recherche-eac-v2.md`.
-
-- Décidé : `module.sig_enforce=1` sort de l'entrée EAC, `intel_iommu=on` y reste, même sur AMD.
-- Reste à voir : jouer après une mise à jour du noyau (essai E).
-
-## 3. Mise à jour préalable et relance
-
-Spécifié dans le [ticket nº 89](https://github.com/Chevek/pixodrome/issues/89), avec le pilote NVIDIA en retard sur le noyau. Preuves : `documentations/recherche-mises-a-jour.md` et `documentations/recherche-relance-apres-redemarrage.md`.
-
-Terminé dans la [PR nº 106](https://github.com/Chevek/pixodrome/pull/106), relue et essayée en conteneurs et en machines virtuelles, sur Fedora 44 et 45. Rien n'est vérifié sur une vraie carte NVIDIA : la liste est dans `documentations/essai-machine-virtuelle.md`. Le prototype sur le pilote NVIDIA confirme le déroulement de la spec.
-
-Décidé par le mainteneur pendant cette étape, le 28/12/2026, et corrigé dans la même PR :
-
-- Carte limitée au pilote 580 ([ticket nº 107](https://github.com/Chevek/pixodrome/issues/107)) : seul le noyau CachyOS LTS est proposé. Si le noyau CachyOS courant est déjà là, Pixodrome propose de passer à la version LTS et laisse l'autre installé.
-- Changement de carte NVIDIA d'une série à l'autre ([ticket nº 84](https://github.com/Chevek/pixodrome/issues/84)) : Pixodrome remplace l'ancien pilote, au lieu de seulement guider l'utilisateur. Le module du nouveau pilote de Terra est compilé avant : s'il ne se compile pour aucun noyau, l'ancien pilote reste.
-- `akmods` du dépôt `kernel-cachyos-lto` ([ticket nº 108](https://github.com/Chevek/pixodrome/issues/108)) : gardé, car celui de Fedora ne sait pas compiler de module pour ce noyau, et annoncé à l'utilisateur. Preuves : `documentations/recherche-akmods-cachyos.md`.
-  - Défaut de la clé signalé à CachyOS ([leur ticket nº 136](https://github.com/CachyOS/copr-linux-cachyos/issues/136)). Une fois corrigé chez eux, voir si `system/pixodrome-akmods-key` sert encore.
-  - Compilation lancée pendant une mise à jour au redémarrage : signalée à CachyOS ([leur ticket nº 137](https://github.com/CachyOS/copr-linux-cachyos/issues/137)). Rien à changer dans Pixodrome.
-
-- Rappel dans le terminal : il reste jusqu'à ce que les choix soient appliqués ou abandonnés, même si la reprise est interrompue.
-- Redémarrage normal lancé par Pixodrome : il annule une demande de redémarrage vers le firmware, même faite par un autre programme. Ctrl+C pendant l'attente l'annule aussi ; fermer le terminal, non.
-
-Reste pour la TUI (étape 7), l'ouverture automatique :
-
-- Fichier de démarrage dans `~/.config/autostart`, à usage unique, annoncé avant le redémarrage par une case, cochée au départ.
-- Elle refait l'analyse, retrouve les choix et propose « Continuer ». Rien ne s'applique sans clic ni mot de passe.
-- Démarrage sur l'entrée EAC : une notification, pas de fenêtre. La ligne de rappel ne reste alors qu'en console et en SSH.
+- **Tickets ouverts** : la spec de l'application ([nº 23](https://github.com/Chevek/pixodrome/issues/23)) n'attend plus que l'essai complet ([nº 39](https://github.com/Chevek/pixodrome/issues/39)), dont la fin est un essai sur le PC AMD du mainteneur, avec son accord ce jour-là.
+- **Essais sur du vrai matériel** : EAC v2 après une mise à jour du noyau, toute carte NVIDIA, et le reste, dans `documentations/reste-a-verifier.md`.
+- **`akmods` de CachyOS** : deux défauts signalés, encore ouverts le 28/12/2026. Une fois le [nº 136](https://github.com/CachyOS/copr-linux-cachyos/issues/136) corrigé chez eux, voir si `system/pixodrome-akmods-key` sert encore. Le [nº 137](https://github.com/CachyOS/copr-linux-cachyos/issues/137) ne demande rien à Pixodrome. Preuves : `documentations/recherche-akmods-cachyos.md`.
 
 ## 4. Moteur ouvert aux autres bureaux, à la console et à SSH
 
-- L'analyse et l'assistant root acceptent une session sans GNOME ni KDE, sans les modifications propres à un bureau. L'assistant refait ce constat lui-même (ADR 0002).
+Aujourd'hui, l'analyse refuse une session sans GNOME ni KDE (`crates/engine/src/analysis.rs`), et l'assistant root aussi (`unsupported-desktop`, `crates/application/src/request.rs`).
+
+- L'analyse et l'assistant acceptent une telle session, sans les modifications propres à un bureau. L'assistant refait ce constat lui-même ([ADR 0002](adr/0002-assistant-root-par-identifiants.md)).
+- Les bureaux testés restent GNOME et KDE. Ailleurs, la TUI le dit et ne montre que les modifications sans lien avec un bureau ([ADR 0001](adr/0001-moteur-commun-deux-interfaces-natives.md)).
+- Lire d'abord `documentations/essai-moteur.md`, « Trouver le bureau de la session » et « Arrêt et perte du terminal » : lancé depuis une console ou SSH, l'assistant est tué avec DNF à la fin de la session.
+- Pas encore décidé : ce que `pixodrome-cli` fait dans ce cas, et qui redémarre l'ordinateur, puisque la demande passe aujourd'hui par GNOME ou KDE (`crates/application/src/desktop_restart.rs`).
 
 ## 5. Infrastructure des logiciels
 
@@ -61,28 +50,44 @@ Reste pour la TUI (étape 7), l'ouverture automatique :
 - Installer seulement : ni mise à jour ni désinstallation. Une sélection courte, pas un magasin.
 - Deux formes nouvelles : l'étape guidée (Pixodrome ouvre la page officielle, l'utilisateur indique le fichier téléchargé) et l'AppImage installée sans root dans le dossier personnel, avec son raccourci.
 
+Aujourd'hui, le catalogue n'a pas encore cette catégorie. `steam` est déjà décoché au départ, mais d'autres applications viennent d'office (`protonplus`, `warehouse`, `sitra`, `embellish`) ou sont cochées (`flatseal`) : ne pas les prendre pour modèles. Seuls Steam et ProtonPlus ont une décision ; pour les autres, elle reste à prendre.
+
 ## 6. Noyau OGC, et mises à jour hors dépôts
 
-- Noyau OGC proposé dès la v1 (ADR 0009) : noyau par défaut et noyau de l'entrée EAC. Le noyau Fedora reste installé, en secours.
+**Le noyau** (raisons : [ADR 0009](adr/0009-noyaux-reconnus-ogc-oui-cachyos-eac-non.md))
+
+- Proposé dès la v1, comme noyau par défaut et noyau de l'entrée EAC. Le noyau Fedora reste installé, en secours.
 - Jamais coché au départ. Recommandé, avec sa raison, si un matériel qu'il est seul à gérer est détecté : liste dans `documentations/recherche-configuration-par-noyau.md`.
-- Avec une carte NVIDIA, seulement avec le pilote signé par Universal Blue, jamais celui de Terra. Le noyau Fedora avec ce pilote reste le choix d'office ; OGC n'est que recommandé, si le matériel en a besoin.
-- Proposer les noyaux d'après l'usage ; l'utilisateur en choisit un, qui reçoit le pilote, et Fedora reste en secours. Jeux EAC v2 ou Secure Boot actif : Fedora ou OGC. Sans Secure Boot : Fedora, OGC ou CachyOS. Avec NVIDIA, les modules d'Universal Blue pour Fedora et pour OGC ont les mêmes nom et version de paquet : un seul peut être installé (images `main-45` et `ogc-45` lues le 27/12/2026).
+- Groupe de choix exclusifs avec les noyaux CachyOS.
+- Proposer les noyaux d'après l'usage : jeux EAC v2 ou Secure Boot actif, Fedora ou OGC ; sans Secure Boot, Fedora, OGC ou CachyOS.
+- Avec une carte NVIDIA : seulement avec le pilote signé par Universal Blue, jamais celui de Terra. Le noyau Fedora avec ce pilote reste le choix d'office. L'utilisateur choisit un noyau, qui reçoit le pilote : les modules d'Universal Blue pour Fedora et pour OGC ont les mêmes nom et version de paquet, donc un seul peut être installé (images `main-45` et `ogc-45` lues le 27/12/2026).
+- Avec une carte limitée au pilote 580, seule la version LTS du noyau OGC est proposée.
+
+**Les réglages du système par noyau**
+
+- Chaque noyau vient avec les siens : ceux de CachyOS, ceux de Bazzite pour OGC, ceux de Fedora. Ils suivent le noyau démarré, et ceux de Fedora reviennent quand ces noyaux sont retirés. Aujourd'hui, `cachyos-settings` s'applique quel que soit le noyau démarré, et rien ne le défait.
+- Les décisions du 27/12/2026, avec le contenu exact des deux profils : [réglages selon le noyau](../documentations/recherche-configuration-par-noyau.md#ce-qui-est-décidé-mainteneur-27122026). Elles comprennent les outils pour consoles portables, volants et adaptateur Xbox dans la v1, dont les modules viennent déjà signés des images d'Universal Blue : un module compilé ici empêcherait EAC.
+- Changement du catalogue qui peut se faire seul, sans attendre : retirer `setsebool` des trois noyaux CachyOS, réglage déjà actif dans Fedora, et ajouter `ntsync-autoload` pour tous les noyaux.
+
+**Les mises à jour hors dépôts** (raisons : [ADR 0010](adr/0010-mises-a-jour-hors-depots-par-pixodrome.md))
+
+- Vérification quotidienne et notification, pour les noyaux et pilotes que le bureau ne voit pas. Condition de la première version publique.
 - Prévenir quand Universal Blue a plus de 7 jours de retard sur le noyau de Fedora.
-- Groupe de choix exclusifs avec les noyaux CachyOS. Avec une carte limitée au pilote 580, seule la version LTS du noyau OGC est proposée.
-- **Réglages du système par noyau.** Chaque noyau vient avec les siens : ceux de CachyOS pour CachyOS, ceux de Bazzite pour OGC, ceux de Fedora pour le noyau Fedora. Ils suivent le noyau démarré, et ceux de Fedora reviennent quand ces noyaux sont retirés. Aujourd'hui, `cachyos-settings` s'applique quel que soit le noyau démarré, et rien ne le défait. Preuves, liste complète des réglages et décisions : `documentations/recherche-configuration-par-noyau.md`.
-  - Bazzite fait autorité pour le jeu. *Lockdown* n'est pas ajouté au quotidien avec OGC. En mode « Performances », `tuned` garde la main sur la mémoire, et Pixodrome le signale.
-  - Un profil de Pixodrome remplace le paquet `cachyos-settings`, un autre reprend les valeurs de Bazzite pour OGC. Le contenu des deux est fixé.
-- Outils pour consoles portables, volants et adaptateur Xbox : dans la v1. Les modules viennent déjà signés des images d'Universal Blue, car un module compilé ici empêcherait EAC.
-- Catalogue : retirer `setsebool` des trois noyaux CachyOS, déjà actif dans Fedora ; ajouter `ntsync-autoload` pour tous les noyaux.
-- Vérification quotidienne et notification, pour les noyaux et pilotes que le bureau ne voit pas (ADR 0010). Condition de la première version publique.
 
 ## 7. Interfaces
 
-- Les parcours et règles sont dans `documentations/interface-tui.md`, `interface-gnome.md` et `interface-kde.md`. La TUI vient d'abord : la plus simple à tester, elle éprouve le moteur avant les deux autres.
+La TUI vient d'abord : la plus simple à tester, elle éprouve le moteur avant les deux autres. Le parcours commun, tel que `pixodrome-cli` le suit déjà, est dans `documentations/interface-parcours.md` ; les règles de chaque interface, dans `interface-tui.md`, `interface-gnome.md` et `interface-kde.md`.
+
 - Les modifications automatiques se refusent dans un volet au nom explicite, jamais « Avancé ». Les indispensables ne se refusent pas.
 - Chaque modification automatique affiche sa raison, par exemple « Carte AMD détectée ».
-- Le code MOK, tiré par Pixodrome, s'affiche avec les touches à presser, et l'utilisateur confirme l'avoir noté avant de continuer ([ticket nº 20](https://github.com/Chevek/pixodrome/issues/20)).
+- Code MOK : le tirage, l'affichage et la confirmation existent. Restent le dessin des touches à presser et le champ d'essai ([ticket nº 20](https://github.com/Chevek/pixodrome/issues/20)).
 - L'envoi du journal sur 0x0.st est une fonction de l'application, décochée au départ. Prévenir avant l'envoi : le journal contient le nom d'utilisateur et le détail du matériel.
+
+**Ouverture automatique après un redémarrage** (la « relance » du glossaire ; preuves : `documentations/recherche-relance-apres-redemarrage.md`)
+
+- Fichier de démarrage dans `~/.config/autostart`, à usage unique, annoncé avant le redémarrage par une case, cochée au départ.
+- Elle refait l'analyse, retrouve les choix et propose « Continuer ». Rien ne s'applique sans clic ni mot de passe : `resume.json` est modifiable par l'utilisateur, donc non fiable, et aucune règle polkit ne doit supprimer le mot de passe.
+- Démarrage sur l'entrée EAC : une notification, pas de fenêtre, et les fichiers sont gardés pour le démarrage suivant. La ligne de rappel du terminal ne reste alors qu'en console et en SSH.
 
 ## 8. Logiciels, traductions, distribution
 
@@ -95,13 +100,13 @@ Reste pour la TUI (étape 7), l'ouverture automatique :
 
 **Traductions**
 
-- Les 11 langues sont visées dès la v1. Une relecture par des locuteurs natifs est souhaitée.
+- Rien n'existe encore : ni gettext, ni fichier `.po`. Les textes sont en anglais dans `crates/cli/src/` et dans `modifications.toml` (`title`, `windows`, `summary`, `notice`).
+- Les 11 langues d'`AGENTS.md` sont visées dès la v1. Une relecture par des locuteurs natifs est souhaitée.
 
 **Distribution**
 
-- RPM dans un COPR au nom du mainteneur, ce qui demande un compte Fedora (ADR 0003).
-- `modifications.toml` et les scripts installés appartiennent à root.
-- L'API libadwaita 1.9 reste la base jusqu'à l'abandon de Fedora 44.
+- RPM dans un COPR au nom du mainteneur, ce qui demande un compte Fedora ([ADR 0003](adr/0003-rpm-copr-plutot-que-flatpak.md)). Le RPM se construit déjà : `packaging/build-rpm.sh`.
+- L'API libadwaita 1.9 reste la base jusqu'à l'abandon de Fedora 44. La date de cet abandon n'est pas décidée.
 
 ## Fin de l'ancien script
 

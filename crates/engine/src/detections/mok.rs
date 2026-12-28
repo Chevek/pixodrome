@@ -14,7 +14,7 @@ const SHIM_VENDOR: &str = "-605dab50-e046-4300-abb6-3dd810dd8b23";
 const COPIES: &str = "/sys/firmware/efi/mok-variables";
 
 /// The SHA-256 fingerprints of the recognised certificates. Their sources are
-/// in `documentations/secure-boot-eac.md`.
+/// in `documentations/secure-boot.md`.
 const RECOGNISED: [&str; 2] = [
     // Fedora Secure Boot CA 20200709
     "a3b384810d48f1666d5df01c0684c5f5325b57ef5dee5223d9bf66aeefef332e",

@@ -1,3 +1,6 @@
+//! The program `pixodrome-cli`: the terminal, Ctrl+C and the exit code. The rest is in
+//! `lib.rs`.
+
 use std::fs::File;
 use std::io::{self, BufWriter, ErrorKind, IsTerminal, Write};
 use std::process::ExitCode;

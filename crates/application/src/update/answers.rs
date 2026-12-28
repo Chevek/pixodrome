@@ -1,3 +1,6 @@
+//! What the interface answers to the root helper during the preliminary update: its
+//! agreement, or a request to stop.
+
 use std::io::{BufRead, BufReader, Read};
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 

@@ -1,0 +1,201 @@
+# Noyaux : lequel est installé, lequel démarre, lequel est refusé
+
+Quel noyau Pixodrome propose, comment il devient celui par défaut et le reste, et que faire quand Secure Boot en refuse un. À lire avant de toucher aux modifications `kernel-*`, à `system/pixodrome-default-kernel` ou à un crochet de `kernel-install`, ou quand le mauvais noyau démarre.
+
+Ailleurs :
+
+- entrée EAC : [`eac.md`](eac.md) ; clé personnelle et Setup Mode : [`secure-boot.md`](secure-boot.md) ;
+- pilote NVIDIA, réparation, série 580 côté pilote : [`nvidia.md`](nvidia.md) ; module compilé avant un redémarrage : [`mises-a-jour.md`](mises-a-jour.md#module-nvidia-compilé-davance) ;
+- `akmods` du COPR de CachyOS, preuves : [`recherche-akmods-cachyos.md`](recherche-akmods-cachyos.md) ;
+- noyau OGC et noyau EAC de CachyOS : [`recherche-noyaux-signes.md`](recherche-noyaux-signes.md) et [ADR 0009](../docs/adr/0009-noyaux-reconnus-ogc-oui-cachyos-eac-non.md) ; réglages propres à un noyau : [`recherche-configuration-par-noyau.md`](recherche-configuration-par-noyau.md) ;
+- CachyOS sur demande avec Secure Boot : [ADR 0008](../docs/adr/0008-cachyos-sur-demande-avec-secure-boot.md) ; ce qui n'est pas essayé : [`reste-a-verifier.md`](reste-a-verifier.md).
+
+« Essai J » : essai en machine virtuelle, daté dans [`resultats-machine-virtuelle.md`](resultats-machine-virtuelle.md). « Cas … » : `tests/containers/leftovers.sh`, sur Fedora 44 et 45.
+
+| Question | Code | Tests |
+|---|---|---|
+| Quel noyau proposer | `kernel-cachyos-*` dans `modifications.toml` | `crates/engine/tests/real_catalogue.rs` |
+| Noyau par défaut | `system/pixodrome-default-kernel`, `system/98-pixodrome-fedora-default.install` | `tests/fedora-default.sh`, cas `default_kernel`, `default_kernel_nvidia`, `lts_580xx` |
+| Quels noyaux ont le module NVIDIA | `system/pixodrome-driver-module` | `tests/driver-module.sh` |
+| Signature de CachyOS | `system/96-pixodrome-sign.install`, `kernel-cachyos-signing` | `tests/signing.sh`, cas `boot_states`, `secure_boot_key` |
+| Noyau refusé | `crates/engine/src/refused_kernels.rs` | `crates/engine/tests/real_catalogue.rs`, cas `refused_kernel` |
+
+## Quel noyau CachyOS, pour quel ordinateur ?
+
+| Modification | Paquet, COPR `bieszczaders/…` | Processeur | Carte | Secure Boot |
+|---|---|---|---|---|
+| `kernel-cachyos-lto` | `kernel-cachyos-lto` | x86-64-v3 | aucune NVIDIA | signé par la clé personnelle, sur demande |
+| `kernel-cachyos-gcc` | `kernel-cachyos` | x86-64-v3 | NVIDIA, série actuelle | jamais : [ticket 101 de CachyOS](#cachyos-avec-nvidia-et-secure-boot--quattend-on-) |
+| `kernel-cachyos-lts` | `kernel-cachyos-lts`, COPR `kernel-cachyos` | x86-64-v2 seulement, ou v2 et plus avec la série 580 | toutes | sans carte NVIDIA : signé, sur demande. Avec : jamais |
+
+Un processeur sous x86-64-v2 garde le noyau Fedora. Le niveau vient de `flags` dans `/proc/cpuinfo`, où LZCNT se nomme `abm` et SSE3 `pni` ([définition des niveaux](https://gitlab.com/x86-psABIs/x86-64-ABI)).
+
+**LTO ou GCC ?** Les deux recettes ne diffèrent que par l'option LTO. Phoronix (Linux 6.19) : peu de changement sur la plupart de 163 tests, environ 6 % sur une vingtaine. Aucune mesure trouvée en jeu. LTO pour AMD et Intel ; GCC pour NVIDIA, dont le module devrait sinon être compilé avec Clang.
+
+**Ne pas exclure l'`akmods` du COPR LTO** (`excludepkgs`), et ne pas remettre celui de Fedora : lui seul compile avec Clang les modules de ce noyau. Celui de Fedora échoue pour tous, et rend quand même 0. Le COPR `kernel-cachyos` ne fournit que des noyaux (`dnf repoquery` du 28/12/2026, Fedora 44 et 45).
+
+`setsebool -P domain_kernel_load_modules on`, dans les trois modifications, est inutile : c'est le réglage d'origine. La feuille de route prévoit de le retirer.
+
+### Série 580 : seulement le noyau LTS
+
+Décision du mainteneur, 28/12/2026 ([ticket nº 107](https://github.com/Chevek/pixodrome/issues/107)) : une carte limitée au pilote 580 ne se voit proposer que `kernel-cachyos-lts`, même à côté d'une carte récente. Si le noyau CachyOS courant est déjà là, Pixodrome propose le LTS et **laisse l'autre installé**.
+
+Raison : le pilote 580.196.11 ne se compile pas pour le noyau courant, 7.4.0. Le COPR compile le LTS pour x86-64-v2, avec `sched_ext` (configuration du paquet 6.18.70 lue le 28/12/2026).
+
+Quand le noyau courant est déjà installé :
+
+- le plan dit que l'autre reste (`superseded-kernel`), et aucune commande ne le retire. L'utilisateur peut le faire une fois démarré sur le LTS : `sudo dnf remove kernel-cachyos-core kernel-cachyos-devel` ;
+- `pixodrome-default-kernel cachyos` met le LTS avant les autres noyaux CachyOS tant que le pilote 580 est là, même si un autre a encore son module (`pixodrome-driver-module order`) ;
+- si l'ordinateur tourne justement sur le noyau sans module, seule la réparation du pilote est permise. Elle met par défaut un autre noyau, voir [`nvidia.md`](nvidia.md#pour-quel-noyau-le-pilote-est-il-compilé-). Après le redémarrage sur ce noyau, le plan propose le LTS.
+
+Vérifié le 28/12/2026 en conteneur (cas `lts_580xx`), avec les vrais noyaux, `grubby`, `akmods` et le pilote de Terra : réparation sur 7.4.0-5, qui rend le noyau Fedora 7.3.11 par défaut ; passage au LTS 6.18.70, compilé et mis par défaut sans aucun retrait, gardé après une réinstallation de l'autre ; retrait de l'autre par la commande montrée. `uname -r` et la carte étaient simulés.
+
+### CachyOS avec NVIDIA et Secure Boot : qu'attend-on ?
+
+Le noyau CachyOS du COPR refuse un module signé par une clé de « db », ce que Fedora accepte grâce à un correctif maison. Deux utilisateurs ont confirmé que ce correctif règle le problème (19 et 20/12/2026). Il n'est pas dans le COPR : le [ticket 101](https://github.com/CachyOS/copr-linux-cachyos/issues/101) est toujours ouvert au 28/12/2026. CachyOS avec NVIDIA et Secure Boot reste donc exclu.
+
+Quand il arrive, changer ensemble :
+
+- `kernel-cachyos-gcc` : retirer `secure-boot`, `setup-mode` et `personal-key` de `when_none`, ajouter `requires_if_secure_boot = ["secure-boot-key"]` comme les deux autres ;
+- `kernel-cachyos-lts` : retirer `nvidia-with-secure-boot` de `when_none` ;
+- `kernel-cachyos-signing` : ajouter `kernel-cachyos-gcc` à `requires_any` ;
+- le moteur, qui suppose qu'il n'y a pas de CachyOS avec NVIDIA : `cachyos_usage` dans `crates/engine/src/usages.rs`, `no_kernel` dans `crates/engine/src/secure_boot.rs` ;
+- les textes et tableaux qui le disent : ADR 0008, `secure-boot.md`, ce document.
+
+## Comment le noyau CachyOS est-il signé ?
+
+`96-pixodrome-sign.install` signe avec la clé personnelle chaque noyau dont la version contient `cachyos`, à son installation. Le noyau Fedora garde sa seule signature d'origine ([ADR 0005](../docs/adr/0005-entree-eac-avec-le-noyau-fedora.md)).
+
+- Le certificat de `sbctl` est réservé à root : le crochet en publie une copie, `/var/lib/pixodrome/personal-key.pem`. `kernel-cachyos-signing` contrôle avec elle, sans root, **chaque** noyau CachyOS de `/boot` : un seul non signé, ou signé par une autre clé, et la signature est à faire.
+- L'essayer : `sbverify --cert /var/lib/pixodrome/personal-key.pem /boot/vmlinuz-VERSION`.
+- La clé est vérifiée en dernier : signer avec une clé que le firmware n'a pas ne sert à rien, et l'analyse suivante demande alors de l'enrôler.
+- **À surveiller** : le noyau `cachyos-eac` serait signé aussi, d'après son nom. L'ADR 0009 l'écarte aujourd'hui.
+
+Vérifié le 25/12/2026 en conteneur (cas `boot_states`), plan lancé par un utilisateur ordinaire, avec de vrais noyaux, de vraies signatures et les crochets lancés par DNF : noyau non signé, signé par une autre clé, réinstallé, fichiers absents puis rétablis, dernier noyau Fedora retiré. Démarré avec Secure Boot : essais A, B et J.
+
+## Comment un noyau devient-il celui par défaut ?
+
+**Fedora met par défaut le dernier noyau installé, quelle que soit son origine** (`UPDATEDEFAULT=yes` dans `/etc/sysconfig/kernel`). À chaque installation, `20-grub.install` puis `95-set-boot-entry.install` écrivent `saved_entry` dans `grubenv`. Constaté le 25/12/2026 en conteneur, `grubby` 8.40-88.fc44 et 8.40-91.fc45, en alternant quatre noyaux Fedora et CachyOS : le dernier, à chaque fois. Donc :
+
+- une mise à jour de CachyOS le remet par défaut, même sans réglage de Pixodrome ;
+- retirer `cachy-default.actions` ne suffit pas pour revenir à Fedora ;
+- `UPDATEDEFAULT=no` non plus : le défaut reste sur l'ancien noyau. Quand DNF le retire, `saved_entry` ne désigne plus rien et `grubby` prend la première entrée, celle de CachyOS.
+
+Pixodrome a donc deux choix, qui s'annulent l'un l'autre. Tout passe par `pixodrome-default-kernel` :
+
+| Choix | Ce qui le garde après une mise à jour | Fichiers dans `/etc` |
+|---|---|---|
+| `kernel-cachyos-default` | le greffon `actions` de DNF, à l'arrivée de `kernel*` ou de `kmod-nvidia*` | `dnf/libdnf5-plugins/actions.d/cachy-default.actions` |
+| `kernel-fedora-default` | un crochet de `kernel-install`, après ceux de Fedora, à chaque ajout ou retrait ; et le greffon à l'arrivée de `kmod-nvidia*` | `kernel/install.d/98-pixodrome-fedora-default.install`, `dnf/libdnf5-plugins/actions.d/pixodrome-fedora-default.actions` |
+| Pilote signé, sans aucun des deux | le greffon à l'arrivée de `kernel*` (`signed add`) | `dnf/libdnf5-plugins/actions.d/pixodrome-nvidia-titles.actions` |
+
+Les scripts sont copiés dans `/etc/kernel/install.d` pour servir encore sans Pixodrome. Une copie différente de celle du paquet rend la modification « à faire » : une machine déjà préparée reçoit ainsi la nouvelle règle.
+
+Vérifié le 25/12/2026 (cas `default_kernel`) : le noyau Fedora reste par défaut après une mise à jour de CachyOS et suit celles de Fedora ; retiré, un autre noyau Fedora prend sa place ; l'entrée EAC n'est jamais choisie ; sans noyau Fedora utilisable, la modification échoue sans rien changer. Avec de vrais démarrages : essais J et R.
+
+### Pièges
+
+- **Deux entrées pour un noyau.** `grubby --set-default=/boot/vmlinuz-…` prend la première entrée de ce noyau dans son propre ordre (`sort -Vr` sur les noms de fichiers). Celle d'EAC passe avant les habituelles si l'identifiant de la machine commence par un chiffre, soit 10 fois sur 16, et devenait l'entrée par défaut (constaté le 27/12/2026, Fedora 44 et 45). Le script choisit donc l'entrée habituelle par son numéro (`--set-default-index`). Ne jamais appeler `grubby --set-default` ailleurs.
+- **`/boot/boot/vmlinuz-…`** : réponse de `grubby --default-kernel` sans partition séparée pour `/boot`. Ne comparer que le nom du fichier.
+- **`GRUB_DEFAULT`** : si `/etc/default/grub` n'a pas `GRUB_DEFAULT=saved`, GRUB ne lit pas le choix de `grubby`. `kernel-fedora-default` le vérifie et échoue sans rien changer (`tests/fedora-default.sh`). **`kernel-cachyos-default` ne le vérifie pas** : il réussit, `grubby --default-kernel` confirme, et un autre noyau démarre (lu dans `pixodrome-default-kernel` et dans `grubby` 8.40-91, le 28/12/2026 ; pas essayé).
+- **Retrait à la main du noyau CachyOS par défaut** : les règles de DNF ne réagissent qu'à une arrivée (`:in`). Rien ne choisit alors de nouveau avant la prochaine installation d'un noyau.
+
+### Jamais un noyau sans son module NVIDIA
+
+Avec une carte NVIDIA et un pilote installé, un noyau ne devient celui par défaut que s'il a le module de ce pilote : signé par Universal Blue pour le pilote signé, de la même version que le pilote pour ceux de Terra et de RPM Fusion. `system/pixodrome-driver-module check [NOYAU]` est seul à le dire, sans root. Les deux choix suivent ces règles :
+
+- **à la demande**, le module qui manque au noyau le plus récent est compilé aussitôt. S'il ne se compile pas, un noyau plus ancien du même choix convient ; sinon la modification échoue ;
+- **après une mise à jour faite hors de Pixodrome**, le nouveau noyau attend son module. `akmods` le compile en arrière-plan, puis l'arrivée de `kmod-nvidia*` déclenche le changement ;
+- **après une mise à jour hors ligne**, le crochet d'`akmods` ne compile rien, et `akmods.service` ne compile au démarrage que pour le noyau en cours : le nouveau n'aurait jamais son module. Pixodrome active donc `akmods@NOYAU.service`, qui le compile au démarrage suivant, puis le désactive. Le nouveau noyau ne sert qu'au redémarrage d'après ;
+- **plus aucun noyau du choix n'a le module**, comme après une mise à jour du pilote : avec CachyOS, un noyau Fedora qui l'a prend la place ; sinon le plus récent du choix reste par défaut, et `akmods` compile son module au démarrage.
+
+La mise à jour préalable de Pixodrome évite cette attente : elle compile le module avant de redémarrer.
+
+Vérifié le 27/12/2026 en conteneur (cas `default_kernel_nvidia`), avec les vrais noyaux, `grubby`, `akmods` et le pilote de Terra de la série actuelle : pilote sans son module puis réparé, compilation à la demande, attente, changement à l'arrivée de `kmod-nvidia`. `akmods@NOYAU.service` n'y est qu'activé, et sa commande lancée à la main. La série 580 et l'échec de compilation : fausse racine seulement.
+
+## Diagnostiquer : le noyau CachyOS n'est plus celui par défaut
+
+```bash
+uname -r                                         # le noyau en cours
+pixodrome-cli plan                               # état de kernel-cachyos-default, avertissements
+ls /etc/kernel/install.d /etc/dnf/libdnf5-plugins/actions.d
+/usr/libexec/pixodrome/pixodrome-driver-module kernels   # avec NVIDIA : les noyaux qui ont le module
+/usr/libexec/pixodrome/pixodrome-driver-module origin    # signed : pilote d'Universal Blue ; built : compilé ici
+grep GRUB_DEFAULT /etc/default/grub
+sudo grubby --default-kernel; sudo grub2-editenv - list  # le choix enregistré, en root seulement
+```
+
+Aucune de ces commandes ne modifie le système. Le plan ne peut pas lire le noyau par défaut sans root : `kernel-cachyos-default` peut être « déjà faite » alors qu'un autre noyau démarre.
+
+| Constat | Cause | Suite |
+|---|---|---|
+| `98-pixodrome-fedora-default.install` est là, `cachy-default.actions` non | `kernel-fedora-default` a été appliqué : d'office si Secure Boot refuse un noyau, ou avant de l'activer | Normal tant que CachyOS n'est pas signé. Ensuite `kernel-cachyos-default` revient dans le plan. Voir [« Secure Boot refuse un noyau »](#secure-boot-refuse-un-noyau--que-faire-) |
+| Ni l'un ni l'autre | La règle a été supprimée, ou jamais posée : Fedora met par défaut le dernier noyau installé | Appliquer `kernel-cachyos-default` |
+| `cachy-default.actions` est là, mais `dnf --version` ne montre pas le greffon `actions`, ou le montre en version `0.0.0` | Greffon absent, ou coupé dans `/etc/dnf` | Voir [`fedora.md`](fedora.md#comment-bloquer-ou-rejouer-une-transaction-) |
+| `kernels` ne nomme aucun noyau CachyOS | Le module NVIDIA manque : en attente d'`akmods`, ou compilation en échec | `/var/cache/akmods/nvidia/` (journaux `*.failed.log`), `/var/lib/pixodrome/driver-not-built`. Puis [`nvidia.md`](nvidia.md#pour-quel-noyau-le-pilote-est-il-compilé-) |
+| `/var/lib/pixodrome/driver-kernel` existe | La réparation du pilote a choisi un autre noyau | De même |
+| `origin` répond `signed` | Le pilote « Protected Games » impose le noyau de son image | Normal : CachyOS et ce pilote sont incompatibles |
+| Série 580, le noyau par défaut est le LTS | Voulu | Voir plus haut |
+| `GRUB_DEFAULT` n'est pas `saved` | GRUB ignore le choix de `grubby` | Remettre `saved`, puis `sudo grub2-mkconfig -o /boot/grub2/grub.cfg` |
+| `saved_entry` vide, ou d'un noyau disparu | Le noyau par défaut a été retiré à la main | `sudo /etc/kernel/install.d/pixodrome-default-kernel cachyos refresh` |
+
+### Où vont les messages des crochets ?
+
+Toutes les phrases commencent par « pixodrome: ». Une mise à jour ne s'arrête jamais à cause d'elles.
+
+| Qui écrit | Mise à jour dans un terminal | Mise à jour hors ligne |
+|---|---|---|
+| Crochets de `kernel-install` (96, 97, 98) | sous « Scriptlet output: », et dans `/var/log/dnf5.log`, lisible par tous, sur les lignes `[scriptlet]` | `/var/log/dnf5.log` |
+| Règles du greffon `actions` (`pixodrome-default-kernel … add`, titres de GRUB) | le terminal seulement | `sudo journalctl --unit=dnf5-offline-transaction.service` |
+
+Lu dans les sources de DNF 5.4.10.0 le 28/12/2026, pas provoqué. Avec GNOME Logiciels ou Discover, le second serait dans le journal de `dnf5daemon-server` (déduit). Pendant une application de Pixodrome, tout est dans son journal : `/var/log/pixodrome/`, et la copie de l'utilisateur dans `~/.local/state/pixodrome/`.
+
+| Message | Sens |
+|---|---|
+| `no CachyOS kernel has the NVIDIA driver: X is the default kernel` | X, souvent de Fedora, a pris la place. CachyOS revient à l'arrivée de `kmod-nvidia*` |
+| `the default kernel stays as it is: no CachyOS kernel is installed` | Les noyaux ont été retirés |
+| `… stays as it is: grubby failed`, ou `grubby did not change it` | `grubby` : essayer `sudo grubby --info=ALL` |
+| `… stays as it is: the kernel X has no usual startup entry` | Il ne reste que l'entrée EAC pour ce noyau : réinstaller son paquet `-core` |
+| `… stays as it is: /etc/default/grub does not have GRUB_DEFAULT=saved` | Choix de Fedora seulement |
+| `akmods will not build the NVIDIA driver at startup for the kernel X` | `akmods@X.service` n'a pas pu être activé |
+
+## Secure Boot refuse un noyau : que faire ?
+
+L'utilisateur a installé CachyOS sans Secure Boot, puis l'a activé dans le firmware, sans Pixodrome. Vu en machine virtuelle le 25/12/2026, Fedora 44 (7.3.11-200) et 45 (7.3.11-300), noyau CachyOS LTO 7.4.0-3 par défaut, puis par les essais J :
+
+1. L'écran affiche « bad shim signature », « you need to load the kernel first », puis « Press any key to continue... ». Viennent ensuite « Failed to boot both default and fallback entries. » et la même invitation.
+2. Sans rien toucher, le menu de démarrage apparaît après une vingtaine de secondes. Une touche l'affiche plus vite.
+3. Toutes les lignes commencent par « Fedora Linux ». Seule la version, entre parenthèses, distingue les noyaux : celle de CachyOS contient `cachyos`. Choisir une ligne sans ce mot : Fedora démarre, Secure Boot actif. Après `kernel-fedora-default`, il démarre seul, même si CachyOS est réinstallé ensuite.
+
+Le plan voit qu'un noyau CachyOS est installé et que la clé personnelle ne le signe pas. Il retient alors d'office `kernel-fedora-default`, que l'utilisateur peut refuser, et montre les autres issues sans les retenir (ADR 0008) :
+
+| Machine | Issues, dans l'ordre |
+|---|---|
+| AMD, Intel | rester sur le noyau Fedora ; CachyOS signé, par le Setup Mode ; désactiver Secure Boot |
+| NVIDIA avec « Performance » | « Protected Games » ; signer « Performance », par le Setup Mode ; désactiver Secure Boot |
+| NVIDIA avec « Performance » déjà signé par une clé MOK | « Protected Games » ; rester sur le noyau Fedora ; désactiver Secure Boot |
+
+- Signer « Performance » ne fait pas démarrer le noyau CachyOS, qui reste écarté avec une carte NVIDIA.
+- Une fois CachyOS signé, `kernel-cachyos-default` revient dans le plan et retire le crochet de Fedora. Il revient aussi si Secure Boot est désactivé, mais jamais avant le redémarrage qu'attend `kernel-fedora-default`.
+- **Le noyau CachyOS n'est pas désinstallé.** `dnf remove kernel-cachyos-lto` ne retire que le paquet vide de ce nom. La commande montrée est `sudo dnf remove 'kernel-cachyos*-core' 'kernel-cachyos*-devel'`.
+- Un noyau resté sans ce paquet, ou une variante hors du catalogue (`-rt`, `-server`, `-lts-lto`, présentes dans les COPR le 28/12/2026), est le reste `other-cachyos-kernel` : il compte comme les autres noyaux refusés, et est signé avec eux.
+- `dracut` s'est arrêté une fois à l'installation de CachyOS, sur une image de Fedora pas à jour : `zstd` et `libzstd` de versions différentes. `dnf upgrade`, puis la réinstallation du noyau, ont suffi.
+- Enrôler la clé personnelle peut aussi mettre CachyOS à jour : `akmods` exige des en-têtes (`kernel-devel-matched`), que CachyOS fournit aussi.
+
+Vérifié le 25/12/2026 en conteneur (cas `refused_kernel`), avec de vrais noyaux et un firmware simulé : retour retenu d'office, noyau Fedora gardé après les mises à jour des deux, échec sans rien changer faute de noyau Fedora puis réparation, noyau toujours vu une fois `kernel-cachyos-lto` retiré seul, retrait, puis CachyOS signé de nouveau par défaut. Les variantes hors du catalogue : faux `rpm` seulement (`tests/catalogue-checks.sh`). En machine virtuelle, jusqu'au démarrage du noyau CachyOS signé après la réparation : essai J, étape 7, Fedora 44 et 45, 26 et 27/12/2026.
+
+## Comment choisir un autre noyau au démarrage ?
+
+Fedora cache le menu. `sudo grub2-editenv - set menu_show_once=1` le montre une fois, pendant 60 secondes (lu dans `/etc/grub.d/12_menu_auto_hide`, Fedora 45). C'est utile quand le noyau en cours n'a pas son module NVIDIA : le plan nomme ceux qui l'ont.
+
+## Combien de noyaux DNF garde-t-il ?
+
+Trois par **nom de paquet** (`installonly_limit`). Il reste donc toujours les trois derniers noyaux Fedora et les trois derniers noyaux CachyOS : aucun ne chasse l'autre. Vérifié le 25/12/2026 en conteneur, à la main, Fedora 44 et 45 (DNF 5.4.10), avec de faux paquets `kernel` et `kernel-cachyos-lto` et cinq mises à jour de chacun, en alternance.
+
+Le pilote signé verrouille son noyau : voir [`nvidia.md`](nvidia.md#comment-le-pilote-signé-est-il-installé-et-mis-à-jour-).
+
+## Sources
+
+- https://github.com/CachyOS/copr-linux-cachyos et son ticket 101
+- https://www.phoronix.com/review/linux-kernel-llvm-clang-lto (refuse la lecture automatique)
+- `grubby` 8.40, `/usr/lib/kernel/install.d/` de Fedora 44 et 45

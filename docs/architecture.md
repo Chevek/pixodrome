@@ -1,0 +1,144 @@
+# Carte du code
+
+Où se trouve chaque chose, et quels fichiers changer ensemble. À lire avant de toucher au code Rust, au catalogue ou aux scripts. Le rôle détaillé de chaque fichier est dans ses premières lignes, et `tools/code-map.sh` en affiche la première phrase ; `tools/code-map.sh MOT` ne garde que les fichiers dont l'en-tête contient ce mot. Les formats JSON ont leurs propres documents : [plan](plan-json.md), [événements](evenements-json.md), [EAC](eac-json.md).
+
+## Le trajet d'une modification
+
+```
+modifications.toml ─┐
+                    ├─> crates/engine : analyse, états, plan        lit seulement, sans root
+l'ordinateur ───────┘            │
+                                 ▼
+                     crates/cli : affiche, demande l'accord         session de l'utilisateur
+                                 │  identifiants seulement (ADR 0002)
+                                 ▼  pkexec
+                     pixodrome-helper : refait l'analyse, exécute   root
+                                 │  chaque transaction DNF
+                                 ▼
+                     pixodrome-transaction-check : accepte ou bloque (ADR 0007)
+```
+
+- **Le moteur** (`crates/engine`) ne change jamais rien et n'a jamais besoin de root. Il lit l'ordinateur à travers `Machine`. Ses quatre opérations publiques sont en tête de `crates/engine/src/lib.rs`.
+- **L'application** (`crates/application`) contient tout ce qui change le système : derrière `Executor` en root, `Restarter` pour le redémarrage. Elle fournit `pixodrome-helper`, `pixodrome-transaction-check` et la bibliothèque que chaque interface appelle.
+- **La commande** (`crates/cli`) met le plan en phrases ou en JSON. Aucune règle n'y vit : une future interface graphique doit donner le même plan.
+- **Une interface écrite en Rust appelle ces bibliothèques**, sans passer par le JSON : celui-ci sert aux autres programmes, et aux rapports de bogue.
+- **L'assistant root ne croit pas l'interface.** Il reçoit des identifiants, jamais une commande, et juge la liste avec `crates/engine/src/review.rs`.
+
+## Où chercher
+
+Le point d'entrée pour chaque question.
+
+| Question | Fichier |
+|---|---|
+| Fedora ou bureau refusé | `crates/engine/src/analysis.rs` |
+| Ce que la machine contient (carte, firmware, clés, TPM) | `crates/engine/src/detections/` ; listes de cartes : `gpu_ids.rs`, généré par `tools/generate-gpu-ids.py` |
+| Champs du catalogue et règles de validité | en-tête de `modifications.toml`, puis `crates/engine/src/catalogue.rs` |
+| « Déjà fait », « à faire », « indéterminé » | `crates/engine/src/states.rs` |
+| Pourquoi une modification est retenue ou écartée | `crates/engine/src/resolution.rs`, `suitability.rs` ; codes : `plan.rs` |
+| Secure Boot dans le plan | `crates/engine/src/secure_boot.rs`, `precautions.rs`, `refused_kernels.rs`, `usages.rs` |
+| Contrôle EAC | `crates/engine/src/eac.rs`, `eac/signatures.rs` ; phrases : `crates/cli/src/eac.rs` ; mêmes règles dans `system/97-pixodrome-eac.install` |
+| Déroulement d'une application, échec, arrêt | `crates/application/src/apply.rs`, `rules.rs`, `stop.rs` |
+| Assistant root : entrée, refus, verrou | `crates/application/src/helper.rs`, `request.rs`, `executor.rs` |
+| Retrait de paquet bloqué | `crates/application/src/transaction.rs`, `check.rs`, `control.rs`, `packaging/pixodrome.actions` |
+| Mise à jour préalable | `crates/application/src/update.rs` et `update/` ; écran : `crates/cli/src/update.rs`, `requirement.rs`, `scheduled.rs` |
+| Redémarrage, reprise, rappel dans le terminal | `crates/application/src/desktop_restart.rs`, `saved_choices.rs` ; écran : `crates/cli/src/resume.rs` ; `packaging/pixodrome.sh` ; tests : `tests/reminder.sh`, `crates/cli/tests/resume.rs` |
+| Noyau ou pilote laissé de côté par la mise à jour | `system/pixodrome-module-build`, `crates/application/src/update/held.rs` ; écran : `crates/cli/src/held_back.rs` |
+| Code de l'écran MOK | `crates/application/src/mok.rs`, `system/pixodrome-mok` ; à l'écran, `write_mok_screen` dans `crates/cli/src/apply.rs` ; tests, `tests/mok.sh` et `crates/application/tests/mok_code.rs` ; `documentations/secure-boot.md` |
+| Journal | `crates/application/src/log.rs`, `log_file.rs` |
+| Phrases du plan et du bilan | `crates/cli/src/text.rs`, `apply.rs` ; étapes dans le firmware : `firmware.rs` |
+
+## Fichiers écrits sur l'ordinateur
+
+| Chemin | Contenu | Écrit par |
+|---|---|---|
+| `/run/pixodrome.lock` | une seule application à la fois | assistant root |
+| `/run/pixodrome-restart.json` | un redémarrage est attendu | assistant root |
+| `/var/log/pixodrome/` | un journal par application, et ceux de la compilation du module NVIDIA | assistant root |
+| `/var/lib/pixodrome/update.json` | dernière mise à jour armée | assistant root |
+| `/var/lib/pixodrome/held-back` | noyau ou pilote laissé de côté par cette mise à jour | `system/pixodrome-module-build` |
+| `/var/lib/pixodrome/module` | dossier de travail où le module NVIDIA est compilé | `system/pixodrome-module-build` |
+| `/var/lib/pixodrome/driver-not-built` | noyaux pour lesquels ce pilote ne se compile pas | `system/pixodrome-module-build`, `system/pixodrome-driver-kernel` |
+| `/var/lib/pixodrome/driver-kernel` | noyau mis par défaut à la place de celui en cours, faute de module | `system/pixodrome-driver-kernel` |
+| `/var/lib/pixodrome/nvidia-signed` | le pilote signé par Universal Blue, et son noyau | `system/pixodrome-nvidia-signed` |
+| `/var/lib/pixodrome/personal-key.pem` | partie publique de la clé personnelle | catalogue, `system/96-pixodrome-sign.install` |
+| `/var/lib/pixodrome/eac-boot-entry` | l'entrée EAC est en place | `system/97-pixodrome-eac.install` |
+| `/var/lib/pixodrome/eac-boot-entry-blocked` | pourquoi l'entrée EAC manque | `system/97-pixodrome-eac.install` |
+| `~/.local/state/pixodrome/` | choix à reprendre (`resume.json`), copies des journaux | session de l'utilisateur |
+
+Installés par le RPM : les scripts de `system/` et les deux programmes root dans `/usr/libexec/pixodrome/`, le catalogue et les clés dans `/usr/share/pixodrome/`.
+
+## Ce qui change ensemble
+
+### Une modification ou un reste
+
+1. L'en-tête de `modifications.toml` explique chaque champ. Modèle d'un Flatpak décoché au départ : `refine`, sans sa ligne `desktops` si l'application sert aux deux bureaux.
+2. Vérifier que le paquet existe sur chaque Fedora : `dnf repoquery`, ou `flatpak remote-info flathub ID`.
+3. Ajouter un cas à `crates/engine/tests/real_catalogue.rs` si la modification dépend de la machine ou d'une autre.
+4. Lancer `tests/containers/leftovers.sh` si ses commandes remplacent ou retirent un paquet : il affiche ce qui va dans `removes`. Aucun cas n'installe un Flatpak : le cas `flathub` n'essaie que le dépôt.
+
+### Une détection
+
+`crates/engine/src/detections/` et l'énumération de `crates/engine/src/detections.rs`, puis sa place dans `crates/cli/src/json.rs` et `text.rs`, et dans `docs/plan-json.md`. Une réponse illisible est « indéterminée », jamais « non ».
+
+### Un avertissement ou un code du plan
+
+1. `Warning` dans `crates/engine/src/plan.rs`, émis par le fichier qui décide, souvent `resolution.rs`.
+2. `crates/cli/src/json.rs` et la phrase dans `crates/cli/src/text.rs` : le compilateur les réclame.
+3. Son étiquette dans `text.rs` : sans l'ajouter à la liste « Information », il s'affiche comme « Warning », et **le compilateur ne dit rien**.
+4. `crates/application/src/next_steps.rs`, s'il doit revenir après l'application.
+5. `crates/cli/tests/json.rs`, `crates/cli/tests/command.rs` pour le texte affiché, et `docs/plan-json.md`. `format` n'augmente pas pour un nouveau code.
+
+### Une demande à l'assistant root
+
+Lire d'abord l'[ADR 0002](adr/0002-assistant-root-par-identifiants.md) : des identifiants, ou une action fixe sans paramètre, jamais une commande. Modèle d'une seconde action : `crates/application/src/update/helper.rs`.
+
+L'assistant refuse **avant** la première commande, dans cet ordre :
+
+1. `forget_inherited` : rien de la session ne survit dans le processus root.
+2. `authorise` : l'utilisateur vient de `pkexec`, et une seule action tourne à la fois.
+3. Une nouvelle analyse de la machine, et le jugement de la liste (`request.rs`).
+4. Aucune mise à jour programmée par PackageKit, par un outil inconnu ou pour changer de version de Fedora, sauf pour réparer le module NVIDIA. L'assistant ne refuse ni la nôtre, que l'interface arrête, ni celle de GNOME Software.
+5. Le contrôle DNF bloque vraiment (`Control::blocks`).
+6. Le journal s'ouvre, en dernier : une liste refusée n'en a pas.
+
+L'aiguillage est dans `helper::run` (`crates/application/src/helper.rs`), le côté interface dans `crates/application/src/update/session.rs`. Compléter `docs/evenements-json.md`, « Lancer l'assistant » et « Refus ». Une demande avec un paramètre contredit l'ADR 0002 : la décision revient au mainteneur.
+
+Tests : `crates/application/tests/refusals.rs`, `root_system.rs`, `update.rs`. Droits : `packaging/io.github.chevek.pixodrome.policy`.
+
+### Un événement de l'assistant
+
+`crates/application/src/event.rs`, `crates/application/tests/events.rs` et `docs/evenements-json.md`.
+
+### Un script de `system/`
+
+- Son nom est `pixodrome-…` ou finit par `.install`, sinon `shellcheck` l'oublie.
+- `PIXODROME_ROOT` y désigne la fausse racine des tests. Son essai est dans `tests/*.sh`, que `tools/check.sh` lance d'office.
+- Ses premières lignes disent son rôle, sinon `tools/check.sh` échoue.
+- Il entre seul dans le RPM ; un programme nouveau qu'il appelle demande un `Requires:` dans `packaging/pixodrome.spec`. Essai du paquet : `tests/containers/package.sh`. Le catalogue l'appelle par `/usr/libexec/pixodrome/NOM`.
+
+### Une nouvelle interface
+
+- Son crate dans `members` de `Cargo.toml` ; ses programmes dans `%build`, `%install` et `%files` de `packaging/pixodrome.spec` ([ADR 0001](adr/0001-moteur-commun-deux-interfaces-natives.md) pour les paquets).
+- Ses bibliothèques de compilation dans `BuildRequires`, et partout où le projet est compilé : `packaging/build-rpm.sh`, `.github/workflows/checks.yml`.
+- Les phrases et les styles de `crates/cli` sont privés : décider dans la spec où va ce qui est partagé.
+
+### Une version de Fedora, ajoutée ou retirée
+
+- **Code :** `SUPPORTED_FEDORA` dans `crates/engine/src/analysis.rs`. `crates/engine/tests/analysis.rs` attend le refus de la version suivante, et `crates/cli/tests/` cite les versions acceptées.
+- **Essais :** les versions de `tests/containers/*.sh`, `tests/containers-common.sh`, `tests/vm/machine.sh`, `tests/vm-machine.sh` et `.github/workflows/`.
+- **RPM :** `packaging/build-rpm.sh` construit sur la plus ancienne version acceptée.
+- **À vérifier dehors :** chaque paquet et chaque dépôt du catalogue avec `dnf repoquery` (Terra, RPM Fusion, les COPR), les images `akmods-nvidia-*:main-VERSION` d'Universal Blue, la clé de Fedora qui signe le noyau (`fedora_key` dans `system/pixodrome-nvidia-signed`, et `crates/engine/src/detections/mok.rs`).
+- **Documents :** `grep -nE '44 (et|ni|and|or) (Fedora )?45|44.{1,2}45' AGENTS.md README*.md docs/*.md tests/*/README.md`. Dans `documentations/`, les constats datés valent pour la version essayée : ne pas les changer.
+
+## Tests
+
+- Moteur : `crates/engine/tests/`, avec l'ordinateur simulé `fake_machine`. Le vrai catalogue y passe sur beaucoup de machines, dans `real_catalogue.rs`.
+- Application et commande : `crates/application/tests/` et `crates/cli/tests/`, avec `fake_computer`, qui simule aussi les commandes. `crates/cli/tests/harness` lance `apply` de bout en bout avec le vrai assistant.
+- Un script de `system/` : `tests/*.sh`.
+- Vraies commandes : `tests/containers/README.md`. Vraie session et vrai démarrage : `tests/vm/`.
+
+## Garder cette carte à jour
+
+`tests/documentation.sh`, lancé par `tools/check.sh`, échoue si un lien ou un chemin cité dans un document n'existe plus, si un commentaire nomme un document disparu, si un fichier source ne dit pas son rôle, si la table des fichiers écrits ne correspond plus au code (`/run` et `/var/lib` seulement), ou si l'en-tête de `modifications.toml` n'explique pas un champ ou une catégorie.
+
+Il ne juge pas le sens : « Où chercher » et « Ce qui change ensemble » se corrigent dans la PR qui déplace un rôle.

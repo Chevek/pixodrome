@@ -1,3 +1,6 @@
+//! The plan, and every reason and warning code that it can hold. What decides is in
+//! `resolution.rs`.
+
 use serde::Serialize;
 
 use crate::driver_module::{is_driver, repair as repair_of_driver};

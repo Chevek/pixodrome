@@ -1,6 +1,6 @@
 #!/usr/bin/bash
 # Virtual machines to try Pixodrome by hand, on real sessions of Fedora 44 and 45,
-# with GNOME and KDE. The steps are in documentations/essai-machine-virtuelle.md.
+# with GNOME and KDE. How to use them: tests/vm/README.md.
 #
 #   machine.sh install VERSION DESKTOP      a clean Fedora, without any question
 #   machine.sh update VERSION DESKTOP       updates the clean one; install does it

@@ -1,3 +1,5 @@
+//! A text that must enter neither a log nor an event, such as the MOK code.
+
 use std::fmt;
 
 use serde::Deserialize;
