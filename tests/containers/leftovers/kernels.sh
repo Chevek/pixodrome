@@ -166,12 +166,20 @@ case_default_kernel() {
     expect_plan "state $cachyos" to-do
     # Only that the plan installs the kernel whole, unsigned: not that $fedora stays.
     expect_plan warnings unsigned-kernels
+    inside "sed -i 's/^GRUB_DEFAULT=.*/GRUB_DEFAULT=0/' /etc/default/grub" || fail "the menu cannot be changed"
+    apply_in_vain $cachyos
+    inside "sed -i 's/^GRUB_DEFAULT=.*/GRUB_DEFAULT=saved/' /etc/default/grub" || fail "the menu cannot be changed back"
+    expect_default "with a fixed entry, nothing changes" "$last"
     apply $cachyos
     expect_default "CachyOS again" "$newer"
     expect_plan "state $cachyos" "done"
     expect "nothing keeps the Fedora kernel any more" "refute test -e $keeper"
     inside "dnf reinstall -y kernel-core-$last" || fail "$last cannot be installed again"
     expect_default "after an update of Fedora" "$newer"
+    inside "dnf remove -y --setopt=protect_running_kernel=False $kernel-core-$newer" || fail "$newer cannot be removed"
+    expect_default "once this one is removed" "$old"
+    install_kernel "$kernel-core-$newer"
+    expect_default "installed again" "$newer"
 
     # Without a kernel of Fedora, everything stays as it is.
     inside "dnf remove -y --setopt=protect_running_kernel=False kernel-core" || fail "Fedora cannot be removed"

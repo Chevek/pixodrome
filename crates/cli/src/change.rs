@@ -86,7 +86,7 @@ pub fn prepare(
     errors: &mut dyn Write,
 ) -> io::Result<Exit> {
     if let Some(build) = background::now(situation.machine) {
-        write_driver_build(output, situation.styles, build)?;
+        write_driver_build(output, situation.styles, &build)?;
         writeln!(output, "Nothing was changed.")?;
         return Ok(Exit::NothingApplied);
     }

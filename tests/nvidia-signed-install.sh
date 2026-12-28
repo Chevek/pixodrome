@@ -229,9 +229,19 @@ sed -i 's/^kernel=.*/kernel=7.3.11-300.fc45.x86_64/' "$state"
 signed=7.3.11-300.fc45.x86_64 run 0 install open
 expect "an image with an older kernel: neither" '[[ ! -s $root/dnf.log ]]'
 touch "$root/no-labels"
-signed=7.3.11-300.fc45.x86_64 expected=12 run 0 install open
-expect "an image that does not say its versions: neither" '[[ ! -s $root/dnf.log ]]'
+signed=7.3.11-300.fc45.x86_64 run 0 install open
+expect "an image that does not say its versions: neither, and it says so" \
+    '[[ ! -s $root/dnf.log ]] && grep -q "could not look for an update" "$root/output"'
 rm "$root/no-labels"
+mv "$root/bin/skopeo" "$root/skopeo"
+fake skopeo 'echo "Get \"https://ghcr.io/v2/\": dial tcp: lookup ghcr.io: no such host" >&2; exit 1'
+signed=7.3.11-300.fc45.x86_64 run 0 install open
+expect "without the network: neither, and it says so" \
+    '[[ ! -s $root/dnf.log ]] && grep -q "could not look for an update" "$root/output"'
+cp "$state" "$root/state-before"
+expected=11 run 0 install open
+expect "without the network and the driver: a failure" '[[ ! -s $root/dnf.log ]] && cmp "$state" "$root/state-before"'
+mv "$root/skopeo" "$root/bin/skopeo"
 sed -i "s/^kernel=.*/kernel=$kernel/" "$state"
 signed=$kernel run 0 install open
 
@@ -333,6 +343,9 @@ signed=$kernel run 0 check-mok
 expect "another unknown key, with the driver in place: check-mok goes on" true
 rm "$state" "$root/enrolled/another"; cp "$akmods" "$root/enrolled/akmods"
 accepts "the key of akmods"
+echo another > "$root/enrolled/another"
+refuses "the key of akmods and another unknown key" "another unknown key is enrolled"
+rm "$root/enrolled/another"
 rm "$root/enrolled/akmods" "$akmods"
 accepts "no key"
 cp "$ublue" "$root/enrolled/ublue"

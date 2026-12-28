@@ -66,15 +66,17 @@ is_chosen() {
 }
 has_module() { "$driver_module" check "$1"; }
 
-# With another value, GRUB does not read the default entry that grubby writes.
-[[ $choice != fedora ]] || grep -qE '^GRUB_DEFAULT="?saved"?$' "$root/etc/default/grub" 2>/dev/null ||
+# With another value, GRUB does not read the default entry that grubby writes. "set" does not
+# look: it comes after a new driver, whose installation must not stop half-way.
+[[ $choice != fedora && $command != refresh ]] || grep -qE '^GRUB_DEFAULT="?saved"?$' "$root/etc/default/grub" 2>/dev/null ||
     unchanged "/etc/default/grub does not have GRUB_DEFAULT=saved"
 
 # The preferred one first: the newest, or the LTS one for the series 580. The rescue entry of Fedora is not a kernel that updates bring.
+# The one of CachyOS for Easy Anti-Cheat is not signed with the personal key: Secure Boot may refuse it.
 mapfile -t kernels < <(
     for file in "$root"/boot/vmlinuz-*; do
         kernel="${file##*/vmlinuz-}"
-        [[ $kernel != "*" && $kernel != 0-rescue-* ]] || continue
+        [[ $kernel != "*" && $kernel != 0-rescue-* && $kernel != *cachyos-eac* ]] || continue
         [[ $command != remove || $kernel != "$version" ]] || continue
         echo "$kernel"
     done | "$driver_module" order

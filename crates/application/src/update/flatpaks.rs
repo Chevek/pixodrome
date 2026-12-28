@@ -15,7 +15,7 @@ use crate::control::Problem;
 use crate::{Event, Outcome, Output, SessionExecutor};
 
 /// Where Flatpaks are installed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Installation {
     /// For all the users. Updated by the helper.
@@ -23,8 +23,8 @@ pub enum Installation {
     /// Updated in the session, never as root.
     User,
     /// That of a newer helper.
-    #[serde(other)]
-    Unknown,
+    #[serde(untagged)]
+    Other(String),
 }
 
 /// Ends with 1 if there is no Flatpak: then there is nothing to do nor to say.
@@ -120,7 +120,7 @@ pub(super) fn update(
     let (phase, has_some, script) = match installation {
         Installation::System => (UpdatePhase::SystemFlatpaks, HAS_SYSTEM, UPDATE_SYSTEM),
         Installation::User => (UpdatePhase::UserFlatpaks, HAS_USER, UPDATE_USER),
-        Installation::Unknown => return,
+        Installation::Other(_) => return,
     };
     if !may_have_some(machine, has_some) {
         return;

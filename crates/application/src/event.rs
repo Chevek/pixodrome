@@ -1,7 +1,7 @@
 //! What the root helper tells the interface, and the report at the end: every code of
 //! `docs/evenements-json.md`.
 
-use pixodrome_engine::{Objection, UndeterminedReason};
+use pixodrome_engine::{Objection, UndeterminedReason, UnknownCode};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -168,13 +168,17 @@ pub enum RefusalReason {
     /// The control of the DNF transactions does not block an unexpected removal:
     /// its plugin is absent or disabled, or does not answer.
     TransactionsNotControlled,
-    /// Another tool has its own update for the next start: see [`crate::update::scheduled`].
+    /// The next start installs an update that this action would cancel: that of another tool
+    /// or, for an application, any update. See [`crate::update::scheduled`].
     OtherUpdateScheduled,
     /// The log of this application cannot be created.
     LogNotWritable,
     /// With its own code, beside those above.
     #[serde(untagged)]
     List(Objection),
+    /// That of a newer helper.
+    #[serde(untagged)]
+    Other(UnknownCode),
 }
 
 /// What the application did of each step, in the order of the list.
@@ -249,6 +253,9 @@ pub enum Outcome {
     Skipped { failed: Vec<String> },
     /// The application ended before it, after a request to stop or a failure.
     NotStarted,
+    /// That of a newer helper.
+    #[serde(untagged)]
+    Other(UnknownCode),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
@@ -271,4 +278,7 @@ pub enum FailureReason {
     /// Only for the preliminary update: DNF succeeded, but the next start will not
     /// install it. Another tool may have its own update for that start.
     NotArmed,
+    /// That of a newer helper.
+    #[serde(untagged)]
+    Other(UnknownCode),
 }

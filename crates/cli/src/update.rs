@@ -22,6 +22,7 @@ use crate::requirement::{self, Requirement};
 use crate::restart::{self, Notes};
 use crate::resume;
 use crate::style::{Style, Styles};
+use crate::text::not_known;
 use crate::update_conditions::{show_needs, warn_if_metered, warn_if_on_battery};
 use crate::{Exit, Session, firmware_updates};
 
@@ -115,7 +116,7 @@ fn install(
         output: &mut *output,
         written: Ok(()),
         declined: false,
-        phase: UpdatePhase::Unknown,
+        phase: None,
         flatpaks: Flatpaks::default(),
     };
     let user = UserFlatpaks {
@@ -154,7 +155,7 @@ fn install(
         return Ok(Before::Ends(Exit::NothingApplied));
     }
     written?;
-    write_report(output, styles, report, phase, &flatpaks)?;
+    write_report(output, styles, report, phase.as_ref(), &flatpaks)?;
     write_logs(output, copy_path.as_deref(), OF_UPDATE)?;
     // An update can be announced that DNF cannot install: it must not be in the way.
     Ok(match report.outcome {
@@ -197,7 +198,7 @@ struct Progress<'a, 'b> {
     written: io::Result<()>,
     declined: bool,
     /// The last one, apart from the cleaning that follows a failure.
-    phase: UpdatePhase,
+    phase: Option<UpdatePhase>,
     flatpaks: Flatpaks,
 }
 
@@ -227,8 +228,8 @@ impl Progress<'_, '_> {
         let output = &mut *self.output;
         match event {
             Event::UpdatePhase { phase } => {
-                if !matches!(phase, UpdatePhase::Cleaning | UpdatePhase::Unknown) {
-                    self.phase = *phase;
+                if *phase != UpdatePhase::Cleaning {
+                    self.phase = Some(phase.clone());
                 }
                 let (title, note) = match phase {
                     UpdatePhase::UserFlatpaks => ("Updating your own Flatpak applications", ""),
@@ -249,7 +250,7 @@ impl Progress<'_, '_> {
                     ),
                     UpdatePhase::Arming => ("Scheduling the updates for the restart", ""),
                     UpdatePhase::Cleaning => ("Removing what was prepared", ""),
-                    UpdatePhase::Unknown => return Ok(()),
+                    UpdatePhase::Other(code) => (&*not_known("In progress: a phase", code), ""),
                 };
                 writeln!(output, "{}.{note}", styles.paint(Style::Entry, title))
             }
@@ -284,7 +285,7 @@ impl Progress<'_, '_> {
             Event::StopRequested if self.declined => Ok(()),
             Event::StopRequested => {
                 // Nothing else can be interrupted.
-                let what = if self.phase == UpdatePhase::BuildingModule {
+                let what = if self.phase == Some(UpdatePhase::BuildingModule) {
                     "the build of the NVIDIA driver is interrupted"
                 } else {
                     "what is in progress ends first"
@@ -361,7 +362,7 @@ fn write_report(
     output: &mut dyn Write,
     styles: Styles,
     report: &UpdateReport,
-    phase: UpdatePhase,
+    phase: Option<&UpdatePhase>,
     flatpaks: &Flatpaks,
 ) -> io::Result<()> {
     writeln!(output)?;
@@ -391,6 +392,14 @@ fn write_report(
                  this command again."
             )?;
         }
+        UpdateOutcome::Other(unknown) => {
+            let ended = not_known("The updates ended with a result", &unknown.code);
+            writeln!(
+                output,
+                "{}: the next restart may install them. To cancel them: sudo dnf offline clean",
+                styles.paint(Style::Undetermined, &ended)
+            )?;
+        }
     }
     if report.module_left_behind {
         writeln!(
@@ -412,11 +421,15 @@ fn write_report(
 }
 
 /// The commands of the module of the NVIDIA driver do more than DNF.
-fn failure(reason: &FailureReason, phase: UpdatePhase) -> String {
+fn failure(reason: &FailureReason, phase: Option<&UpdatePhase>) -> String {
     let is_module = matches!(
         phase,
-        UpdatePhase::PreparingModule | UpdatePhase::BuildingModule
+        Some(UpdatePhase::PreparingModule | UpdatePhase::BuildingModule)
     );
+    let program = match phase {
+        Some(UpdatePhase::Other(_)) => "a command",
+        _ => "DNF",
+    };
     match reason {
         FailureReason::CommandFailed {
             exit_code: Some(code),
@@ -439,9 +452,11 @@ fn failure(reason: &FailureReason, phase: UpdatePhase) -> String {
         }
         FailureReason::CommandFailed {
             exit_code: Some(code),
-        } => format!("DNF ended with the error {code}"),
-        FailureReason::CommandFailed { exit_code: None } => "DNF was killed before its end".into(),
-        FailureReason::CommandNotRun => "DNF could not be started".into(),
+        } => format!("{program} ended with the error {code}"),
+        FailureReason::CommandFailed { exit_code: None } => {
+            format!("{program} was killed before its end")
+        }
+        FailureReason::CommandNotRun => format!("{program} could not be started"),
         FailureReason::UnexpectedRemoval { packages } => format!(
             "DNF was blocked, as it would have removed the kernel in use: {}",
             printable(&packages.join(", "))
@@ -458,6 +473,7 @@ fn failure(reason: &FailureReason, phase: UpdatePhase) -> String {
                 .into()
         }
         FailureReason::StillToDo => "they are not ready".into(),
+        FailureReason::Other(unknown) => not_known("for a reason", &unknown.code),
     }
 }
 

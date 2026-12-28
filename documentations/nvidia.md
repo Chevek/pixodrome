@@ -109,7 +109,7 @@ Module, pilote et noyau doivent correspondre. `pixodrome-nvidia-signed install` 
 
 - Noyau plus récent, ou même noyau et pilote plus récent : mise à jour disponible (code 10). Un noyau plus ancien n'en est jamais une.
 - Installé par un Pixodrome plus ancien, sans les scripts ou les règles d'aujourd'hui : mise à jour disponible aussi.
-- Réseau absent : 11. Étiquette absente ou illisible, `skopeo` absent : 12. Le pilote en place reste.
+- Réseau absent : 11. Étiquette absente ou illisible, `skopeo` absent : 12. Le pilote en place reste. `check` et `update` rendent ces codes ; `install` réussit si le pilote est déjà là, et dit qu'il n'a pas pu chercher de mise à jour.
 - Avant la première installation, `older-kernel` compare le noyau de l'image au plus récent parmi celui en cours et les noyaux Fedora installés, et le plan prévient. `skopeo` vient donc avec le paquet de Pixodrome.
 - `skopeo inspect` rend 2 si l'étiquette n'existe pas, et 1 pour tout le reste : seul son message distingue un réseau absent (`dial tcp`, `context deadline exceeded`…) d'un accès refusé (`403 Forbidden`). Vu avec la version 1.25.1 ; Fedora 44 livre 1.22.4. Il liste toutes les étiquettes de l'image en 6 à 11 s, et répond en 1 s avec `--no-tags`.
 
@@ -147,7 +147,7 @@ Ce pilote entraîne `akmods-key-removal`, après lui (ADR 0006). Sa commande :
 - ne vise que `/etc/pki/akmods/certs/public_key.der`, et échoue si ce fichier manque ou si `mokutil --test-key` ne le dit pas « already enrolled » ;
 - demande l'enrôlement avant la suppression, si le premier manque.
 
-`pixodrome-nvidia-signed check-mok` fait ces vérifications avant toute demande et tout téléchargement. Il lit les clés avec `mokutil --export`, et ne bloque rien s'il ne peut pas les lire. Une clé inconnue arrête tout si celle d'`akmods` n'est pas enrôlée. Si elle l'est, une seconde clé inconnue n'est pas signalée : elle reste, et l'entrée EAC est écartée.
+`pixodrome-nvidia-signed check-mok` fait ces vérifications avant toute demande et tout téléchargement. Il lit les clés avec `mokutil --export`, et ne bloque rien s'il ne peut pas les lire. Une clé inconnue arrête tout si celle d'`akmods` n'est pas enrôlée. Il en va de même si une seconde clé inconnue est enrôlée à côté d'elle : Pixodrome ne peut pas la supprimer, et EAC refuserait encore. Il compare pour cela chaque clé exportée au fichier de celle d'`akmods`, tous deux en DER.
 
 Limites :
 

@@ -3,6 +3,7 @@
 use std::io::{self, Write};
 
 use crate::Failure;
+use crate::apply::printable;
 use crate::commands::{Display, Steps};
 use crate::driver_module;
 use crate::eac::blocking_option;
@@ -1000,7 +1001,14 @@ pub fn undetermined_reason(reason: &UndeterminedReason) -> String {
             "applied, but whether an update exists could not be checked".into()
         }
         UndeterminedReason::CheckNotRun => "its check could not run".into(),
+        UndeterminedReason::Other(unknown) => not_known("for a reason", &unknown.code),
     }
+}
+
+/// `what` has a code of a newer Pixodrome: see [`pixodrome_engine::UnknownCode`].
+pub fn not_known(what: &str, code: &str) -> String {
+    let code = printable(code);
+    format!("{what} that this version of Pixodrome does not know ({code})")
 }
 
 fn mode(mode: Mode) -> &'static str {
