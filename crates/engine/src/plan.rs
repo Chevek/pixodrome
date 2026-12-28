@@ -3,9 +3,10 @@
 
 use serde::Serialize;
 
+use crate::cachyos::{self, NeedsDriver};
 use crate::driver_module::{is_driver, repair as repair_of_driver};
 use crate::local_key_first::NextPass;
-use crate::resolution::{Awaiting, Resolution, Selection, Takeover, is_preferred, is_preselected};
+use crate::resolution::{Awaiting, Resolution, Selection, Takeover, is_preferred};
 use crate::states::Presence;
 use crate::suitability::is_relevant;
 use crate::{
@@ -239,6 +240,14 @@ pub enum Warning {
     /// It is applied and cannot be with these retained modifications. It stays
     /// on the system: nothing can be undone yet.
     AppliedIncompatible { applied: String, with: Vec<String> },
+    /// The user asks for this CachyOS kernel, but `applied`, the driver "Protected Games", is
+    /// only for the kernel of Fedora: the plan leaves the kernel out. Adding all of `add`, the
+    /// kernel included, replaces this driver.
+    KernelNeedsDriver {
+        kernel: String,
+        applied: String,
+        add: Vec<String>,
+    },
     /// It is applied, and the commands of this retained modification of its group are to
     /// run: they replace it, if they succeed.
     AppliedReplaced { applied: String, by: String },
@@ -385,7 +394,8 @@ pub enum RetainedReason {
     Essential,
     UsefulToEveryone,
     SelectedByDefault,
-    /// Already applied, it stays the first of its group of exclusive choices.
+    /// Already applied, it stays the first of its group of exclusive choices. Or it is an
+    /// installed CachyOS kernel.
     AlreadyApplied,
     /// These detections make it the first of its group.
     PreferredWith {
@@ -512,7 +522,8 @@ pub enum ExcludedReason {
     UnsupportedReplacement {
         leftover: String,
     },
-    /// These retained modifications cannot be with it.
+    /// These retained modifications cannot be with it. Or this driver, which is there, see
+    /// [`Warning::KernelNeedsDriver`].
     Incompatible {
         with: Vec<String>,
     },
@@ -611,7 +622,11 @@ pub fn compute_plan<'a>(
     analysis: &Analysis,
     choices: &Choices,
 ) -> Result<Plan<'a>, ChoiceError> {
+    let choices = &cachyos::follow_hardware(choices, catalogue, analysis);
     check_choices(catalogue, choices)?;
+    let resolution = Resolution::new(catalogue, analysis, choices);
+    let needs_driver = NeedsDriver::find(&resolution)?;
+    let choices = needs_driver.as_ref().map_or(choices, |needs| &needs.others);
     let resolution = Resolution::new(catalogue, analysis, choices);
     let (without_additions, _) = resolution.preselect(resolution.essentials.clone());
     let (selection, given_up) = resolution.preselect(resolution.follow_choices()?);
@@ -660,7 +675,10 @@ pub fn compute_plan<'a>(
                 {
                     RetainedReason::RefusedKernels(refused.clone())
                 }
-                _ if modification.on_demand || only_as_a_prerequisite(modification) => {
+                _ if modification.on_demand
+                    || !resolution.is_preselected(modification)
+                        && modification.choice.is_none() =>
+                {
                     RetainedReason::NeededBy {
                         modifications: resolution.dependents(modification, &selection),
                     }
@@ -674,6 +692,7 @@ pub fn compute_plan<'a>(
         .modifications
         .iter()
         .filter(|modification| !is_retained(modification))
+        .filter(|modification| !cachyos::is_for_others(modification, catalogue, analysis))
         .filter_map(|modification| {
             let mut keys = awaiting.iter().filter(|a| a.contains(&modification.id));
             let reasons = match keys.next() {
@@ -692,6 +711,11 @@ pub fn compute_plan<'a>(
                 None if wanted.contains(&modification.id) => {
                     vec![ExcludedReason::DriverModuleMissing]
                 }
+                None if let Some(reason) =
+                    needs_driver.as_ref().and_then(|n| n.reason(modification)) =>
+                {
+                    vec![reason]
+                }
                 None => resolution.excluded_reasons(modification, &selection, &ready, &given_up),
             };
             let mut reasons = reasons.into_iter();
@@ -706,6 +730,10 @@ pub fn compute_plan<'a>(
         .collect();
     let leftovers = planned_leftovers(&resolution, &ready, &excluded);
     let mut warnings = resolution.warnings(&ready, &awaiting, next_pass.as_ref(), refused_kernels);
+    // Installed, it may be retained without being asked for.
+    let is_left_out = |_: &&NeedsDriver| !ready.modifications().any(|m| m.unsigned_kernel);
+    let needs_driver = needs_driver.as_ref().filter(is_left_out);
+    warnings.extend(needs_driver.map(|needs| needs.warning.clone()));
     warnings.extend(leftovers.iter().filter_map(|planned| {
         let LeftoverOutcome::Uncertain { by, .. } = &planned.outcome else {
             return None;
@@ -921,14 +949,11 @@ fn check_choices(catalogue: &Catalogue, choices: &Choices) -> Result<(), ChoiceE
     Ok(())
 }
 
-/// Whether nothing but a modification that prefers it retains it without being
-/// asked.
-fn only_as_a_prerequisite(modification: &Modification) -> bool {
-    !is_preselected(modification) && modification.choice.is_none()
-}
-
 /// Why it is retained without being asked for.
 fn preselection_reason(modification: &Modification, analysis: &Analysis) -> RetainedReason {
+    if cachyos::is_installed(modification, analysis) {
+        return RetainedReason::AlreadyApplied;
+    }
     if modification.choice.is_some() {
         if analysis.state(modification).is_applied() {
             return RetainedReason::AlreadyApplied;

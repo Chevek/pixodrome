@@ -3,6 +3,7 @@
 
 use serde::Serialize;
 
+use crate::cachyos::{NeedsDriver, driver_in_the_way};
 use crate::precautions::driver_to_prepare;
 use crate::resolution::{NVIDIA_DRIVERS, Resolution, Selection};
 use crate::states::Presence;
@@ -62,6 +63,8 @@ pub enum SecureBootEffect {
     CachyosSigned,
     /// No CachyOS kernel is possible, because of the NVIDIA card.
     CachyosImpossible,
+    /// The plan has the CachyOS kernel, or would if the user asked for it, without a step in
+    /// the firmware.
     CachyosWithoutFirmwareStep,
     /// The plan has the driver "Protected Games" for the NVIDIA card. If Secure Boot is
     /// to be turned on, it comes first, in place of another one.
@@ -70,9 +73,7 @@ pub enum SecureBootEffect {
     PerformanceDriver,
     /// The plan has none, and leaves this one, which is there or perhaps there: a
     /// modification or a leftover.
-    DriverKept {
-        id: String,
-    },
+    DriverKept { id: String },
     /// The plan has none, and none is known to be there.
     NoDriver,
     /// These kernels are on this machine, and refused, whether Secure Boot is on or not.
@@ -122,6 +123,9 @@ impl SecureBoot {
                 with.driver()
             });
         }
+        let needs_driver = NeedsDriver::find(&Resolution::new(catalogue, &if_off, choices));
+        let needs_driver = needs_driver.ok().flatten();
+        let choices = needs_driver.as_ref().map_or(choices, |needs| &needs.others);
         if let Some(without) = Prospect::new(catalogue, &if_off, choices) {
             off.extend(without.kernel_if_off());
             off.extend(without.driver());
@@ -206,17 +210,29 @@ impl<'a, 'i> Prospect<'a, 'i> {
 
     fn kernel_if_on(&self) -> Option<SecureBootEffect> {
         let is_possible = |m: &Modification| self.resolution.possible(&m.id).is_some();
-        let mut possible = self.kernels().filter(|m| is_possible(m)).peekable();
-        if possible.peek().is_none() {
+        let Some(kernel) = self.kernels().find(|m| is_possible(m)) else {
             return self.no_kernel();
-        }
+        };
         let Resolution {
             catalogue,
             analysis,
             ..
         } = self.resolution;
+        // Once the key is enrolled, the kernel that the user asks for comes signed.
+        let has_key = catalogue
+            .modifications
+            .iter()
+            .any(|m| m.needs_setup_mode && analysis.state(m) == State::Done);
+        let once_asked = has_key
+            .then(|| {
+                self.resolution
+                    .with_additions(std::slice::from_ref(&kernel.id))
+            })
+            .flatten()
+            .filter(|with| with.contains(&kernel.id));
+        let selection = once_asked.as_ref().unwrap_or(&self.ready);
         let verdict = kernel_verdict(catalogue, analysis, |m| {
-            self.resolution.is_ensured(&m.id, &self.ready)
+            self.resolution.is_ensured(&m.id, selection)
         });
         match verdict {
             KernelVerdict::Usable => Some(SecureBootEffect::CachyosSigned),
@@ -231,15 +247,22 @@ impl<'a, 'i> Prospect<'a, 'i> {
     }
 
     fn kernel_if_off(&self) -> Option<SecureBootEffect> {
-        if self.selection.modifications().any(|m| m.unsigned_kernel) {
-            return Some(SecureBootEffect::CachyosWithoutFirmwareStep);
-        }
-        // Possible, but refused, or incompatible with the driver.
-        let is_possible = |m: &Modification| self.resolution.possible(&m.id).is_some();
-        if self.kernels().any(is_possible) {
-            return None;
-        }
-        self.no_kernel()
+        let is_possible = |m: &&Modification| self.resolution.possible(&m.id).is_some();
+        let Some(kernel) = self.kernels().find(is_possible) else {
+            return self.no_kernel();
+        };
+        let would_come = || {
+            let with = self
+                .resolution
+                .with_additions(std::slice::from_ref(&kernel.id));
+            with.is_some_and(|with| {
+                with.contains(&kernel.id)
+                    && driver_in_the_way(kernel, &self.resolution, &with).is_none()
+            })
+        };
+        // If not, it is refused, or incompatible with the driver.
+        (self.selection.contains(&kernel.id) || would_come())
+            .then_some(SecureBootEffect::CachyosWithoutFirmwareStep)
     }
 
     fn driver(&self) -> Option<SecureBootEffect> {

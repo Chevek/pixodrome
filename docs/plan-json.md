@@ -352,6 +352,7 @@ Les trois dernières ne viennent qu'avec `turn-secure-boot-back-on` ou `secure-b
 |---|---|---|
 | `leftover-incompatible` | `leftover`, `with` | Ce reste est là, et incompatible avec ces modifications, retenues à la demande de l'utilisateur. Rien dans ce plan ne le remplace |
 | `applied-replaced` | `applied`, `by` | *Information.* Les commandes de `by`, retenue et à exécuter, remplacent `applied`. Ne dire ni qu'elle reste, ni qu'elle est partie : si `by` échoue ou ne commence pas, elle peut être encore là |
+| `kernel-needs-driver` | `kernel`, `applied`, `add` | `kernel`, le noyau CachyOS demandé, a besoin du pilote « Performance », mais « Protected Games », `applied`, est là et ne va qu'avec le noyau Fedora. Le plan garde ce pilote et laisse ce noyau de côté. Proposer d'ajouter `add`, qui contient les deux |
 | `applied-incompatible` | `applied`, `with` | `applied` est incompatible avec ces modifications retenues, et reste en place |
 | `applied-kept` | `id` | Appliquée, dans un groupe exclusif, mais impossible à retenir. Elle reste, et rien ne la remplace sauf si l'utilisateur en ajoute une autre du groupe |
 | `applied-incompatible-leftover` | `applied`, `leftovers` | `applied` est écartée, car incompatible avec ces restes. Tout reste en place |

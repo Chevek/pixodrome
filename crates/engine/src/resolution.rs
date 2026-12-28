@@ -1,6 +1,7 @@
 //! Which modifications are retained together: the choices of the user, what they
 //! need, then what comes by itself.
 
+use crate::cachyos;
 use crate::eac::EAC_ENTRY;
 use crate::local_key_first::NextPass;
 use crate::secure_boot::{
@@ -406,7 +407,7 @@ impl<'a, 'i> Resolution<'a, 'i> {
         }
         for modification in on_their_own() {
             if modification.choice.is_none()
-                && is_preselected(modification)
+                && self.is_preselected(modification)
                 && let Some(extended) =
                     self.select_by_itself(&selection, modification, &self.choices.refused)
             {
@@ -414,6 +415,13 @@ impl<'a, 'i> Resolution<'a, 'i> {
             }
         }
         (selection, given_up)
+    }
+
+    /// Whether it comes without being asked for, if nothing prevents it.
+    pub(crate) fn is_preselected(&self, modification: &Modification) -> bool {
+        modification.mode != Mode::Optional
+            || modification.default
+            || cachyos::is_installed(modification, self.analysis)
     }
 
     /// Whether the usage that the user has still to choose decides of this group.
@@ -447,7 +455,7 @@ impl<'a, 'i> Resolution<'a, 'i> {
             }
             let mut modifications = self.catalogue.modifications.iter();
             let prerequisite = modifications.find(|m| m.id == *id)?;
-            let automatic = is_preselected(prerequisite) && prerequisite.choice.is_none();
+            let automatic = self.is_preselected(prerequisite) && prerequisite.choice.is_none();
             (automatic || self.is_preferred_by(modification, id))
                 .then(|| self.select_by_itself(selection, prerequisite, refused))
                 .flatten()
@@ -1082,7 +1090,7 @@ impl<'a, 'i> Resolution<'a, 'i> {
             reasons.push(ExcludedReason::Refused);
         }
         let undone = self.undone_before_restart(modification);
-        let comes_by_itself = is_preselected(modification) || modification.choice.is_some();
+        let comes_by_itself = self.is_preselected(modification) || modification.choice.is_some();
         if comes_by_itself && !added && !undone.is_empty() {
             reasons.push(ExcludedReason::UndoesBeforeRestart { undone });
         }
@@ -1122,6 +1130,14 @@ impl<'a, 'i> Resolution<'a, 'i> {
             true => reason,
             false => self.with_its_key(reason),
         }));
+        // To know before asking for it: this key takes a step in the firmware.
+        if modification.unsigned_kernel && reasons == [ExcludedReason::NotSelected] {
+            let available = |id: &str| self.is_available(id, selection, false);
+            let unmet = self.unmet_prerequisites(modification, &available);
+            let key = unmet.into_iter().map(|reason| self.with_its_key(reason));
+            let key = key.filter(|r| matches!(r, ExcludedReason::KeyOnRequest { .. }));
+            reasons.splice(..0, key);
+        }
         let group = modification.choice.as_deref();
         if suited
             && same_group.is_empty()
@@ -1232,7 +1248,7 @@ impl<'a, 'i> Resolution<'a, 'i> {
             return true;
         }
         self.possible(id).is_some_and(|prerequisite| {
-            let automatic = is_preselected(prerequisite) && prerequisite.choice.is_none();
+            let automatic = self.is_preselected(prerequisite) && prerequisite.choice.is_none();
             (on_request || automatic && !self.is_key_on_request(prerequisite))
                 && !self.choices.refused.contains(&prerequisite.id)
                 && !selection.has_rival_of(prerequisite)
@@ -1249,10 +1265,6 @@ impl<'a, 'i> Resolution<'a, 'i> {
                     .is_empty()
         })
     }
-}
-
-pub(crate) fn is_preselected(modification: &Modification) -> bool {
-    modification.mode != Mode::Optional || modification.default
 }
 
 /// Whether the detections make it the first choice of its group.
