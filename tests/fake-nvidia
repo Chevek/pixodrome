@@ -28,6 +28,27 @@ case $1 in enable) mkdir -p "$wants"; ln -s akmods@.service "$wants/$2" ;; disab
 }
 units() { (cd "$PIXODROME_ROOT/etc/systemd/system/multi-user.target.wants" 2> /dev/null && ls) | xargs; }
 
+# Remembers the default kernel, as the variables of GRUB do. For a kernel, the entry of Easy
+# Anti-Cheat comes first, as with the real one. Here, its index is 0, and that of the usual
+# entry is 1.
+fake_grubby() {
+    default="$PIXODROME_ROOT/default"
+    fake grubby 'case $1 in
+    --set-default=*) [[ ! -e $PIXODROME_ROOT/broken ]] || exit 0; echo "${1#*=}" > "$PIXODROME_ROOT/default" ;;
+    --info=*) printf "index=0\nkernel=\"%s\"\nid=\"Fedora-pixodrome-eac\"\nindex=1\nkernel=\"%s\"\nid=\"0123-usual\"\n" "${1#*=}" "${1#*=}"
+        echo "${1#*=}" > "$PIXODROME_ROOT/asked" ;;
+    --set-default-index=1) cp "$PIXODROME_ROOT/asked" "$PIXODROME_ROOT/default"; touch "$PIXODROME_ROOT/usual" ;;
+    # Without a partition for /boot, the real one answers /boot/boot/vmlinuz-...
+    --default-kernel) echo "$(cat "$PIXODROME_ROOT/prefix" 2> /dev/null)$(cat "$PIXODROME_ROOT/default")" ;;
+esac'
+}
+# A kernel comes, with its startup image: Fedora makes it the default one.
+kernel() {
+    mkdir -p "$PIXODROME_ROOT/boot"
+    touch "$PIXODROME_ROOT/boot/"{vmlinuz-"$1",initramfs-"$1".img}
+    echo "/boot/vmlinuz-$1" > "$default"
+}
+
 mkdir -p "$PIXODROME_ROOT/bin"
 : > "$PIXODROME_ROOT/driver"
 # rpm -qa --qf '%{version}\n' PATTERN..., for these packages only.
