@@ -56,9 +56,17 @@ Application qui prépare Fedora pour le jeu, le multimédia et la création de c
 - Dans une machine virtuelle : `tests/vm/README.md`, puis l'essai qui concerne le changement dans `documentations/essai-machine-virtuelle.md`
 - Avant de dire que quelque chose est vérifié : `documentations/reste-a-verifier.md`
 
+**Défaut trouvé en chemin**
+
+- Créé par le changement en cours : le corriger. Plus ancien : pas de code sans l'accord du mainteneur, sauf une ou deux lignes.
+- Un ticket `needs-triage` seulement si :
+  - il a été vu dans un essai (PC, machine virtuelle, conteneur ; pas un plan simulé), ou un usage ordinaire y mène, sans cumuler deux situations rares ;
+  - ou, même rare, il peut empêcher de démarrer ou d'avoir une image, faire perdre ou fuiter des données, affaiblir root ou Secure Boot, ou faire croire à tort que c'est réussi, à jour ou sûr.
+- Sinon : une ligne dans la PR, une seule par cause.
+- Avant de coder un ticket `needs-triage`, même demandé : dire au mainteneur si le cas est probable, ce que l'utilisateur y perd et ce que coûte la correction, puis attendre sa réponse.
+
 **Organiser le travail**
 
-- Un défaut trouvé en chemin, par exemple en relisant, **compte** s'il a été vu sur un ordinateur, si un usage courant y mène (une mise à jour de Pixodrome, un refus de l'utilisateur), ou s'il peut empêcher de démarrer, faire perdre des données ou affaiblir ce que root contrôle. Celui qui compte se corrige ou devient un ticket (`docs/agents/issue-tracker.md`). Les autres : une ligne dans la PR, sans code ni ticket.
 - Avant toute spec ou toute nouvelle étape : `docs/feuille-de-route.md` (décisions déjà validées)
 - Nommer quelque chose, écrire un message ou un ticket : `GLOSSARY.md`, avec le terme anglais du code
 - Relecture d'une branche ou d'une PR : `CODING_STANDARDS.md`
