@@ -552,12 +552,53 @@ fn an_update_of_another_tool_waits_for_a_restart_that_did_not_come() {
 
 #[test]
 fn takes_the_place_of_an_update_of_gnome_software() {
-    let computer = computer(updates()).with_an_update_of_software();
+    let computer = computer(updates()).with_an_update_of(Other::Software);
     let (exit, output, errors) = apply(&computer, &[], "y\ny\ny\n");
     assert!(!output.contains(FOR_OTHER), "{output}");
     assert!(output.contains("\nRestarting."), "{output}");
     assert_eq!((exit, errors.as_str()), (Exit::NothingApplied, ""));
     assert!(computer.has_installed_the_updates());
+}
+
+/// Nothing takes its place then, and an application would cancel it.
+#[test]
+fn an_update_of_gnome_software_comes_before_an_application_without_ours() {
+    let up_to_date = || computer(updates()).checking_updates(0);
+    let updated_today = |code| {
+        let computer = computer(updates());
+        apply(&computer, &[], "y\ny\nn\n");
+        assert!(computer.has_installed_the_updates());
+        computer.publish_updates(updates());
+        computer.checking_updates(code)
+    };
+    for computer in [up_to_date(), updated_today(100), updated_today(1)] {
+        let computer = computer.with_an_update_of(Other::Software);
+        let (executed, restarts) = (computer.executed(), computer.restarts());
+        let (exit, output, _) = apply(&computer, &["--yes"], "");
+        assert!(
+            output.contains(
+                "Warning: an update is already scheduled for the next restart, by GNOME Software \
+                 or another tool that uses DNF."
+            ),
+            "{output}"
+        );
+        assert!(!output.contains(FOR_OTHER), "{output}");
+        assert_eq!(exit, Exit::UpdatesFirst);
+
+        let (exit, output, _) = apply(&computer, &[], "n\ny\ny\n");
+        let (_, after) = output.split_once(FOR_OTHER).unwrap();
+        assert!(after.starts_with("\nNothing was changed."), "{after}");
+        assert_eq!(exit, Exit::NothingApplied);
+        assert_eq!(computer.executed(), executed);
+        assert_eq!(computer.restarts(), restarts);
+        assert!(computer.has_an_update_of(Other::Software));
+
+        apply(&computer, &[], "y\nn\n");
+        assert_eq!(computer.restarts().len(), restarts.len() + 1);
+        assert!(!computer.has_an_update_of(Other::Software));
+        let (exit, output, _) = apply(&computer, &[], "y\n");
+        assert_eq!(exit, Exit::Success, "{output}");
+    }
 }
 
 /// It came once the question was asked, too late to be seen before.
@@ -709,15 +750,21 @@ fn says_that_a_downloaded_fedora_is_replaced() {
 
 #[test]
 fn an_update_scheduled_during_the_question_is_not_cancelled() {
-    let computer = computer(updates())
-        .checking_updates(0)
-        .with_an_update_before_the_answer_of(Other::Discover);
-    let (exit, output, _) = apply(&computer, &[], "y\n");
-    let (_, after) = output.split_once(APPLY).unwrap();
-    assert!(after.contains("by Discover"), "{after}");
-    assert!(after.contains("since the question was asked. Nothing was changed."));
-    assert_eq!(exit, Exit::NothingApplied);
-    assert_eq!(computer.executed(), [""; 0]);
+    for (other, by) in [
+        (Other::Discover, "by Discover"),
+        (Other::Software, "by GNOME Software"),
+    ] {
+        let computer = computer(updates())
+            .checking_updates(0)
+            .with_an_update_before_the_answer_of(other);
+        let (exit, output, _) = apply(&computer, &[], "y\n");
+        let (_, after) = output.split_once(APPLY).unwrap();
+        assert!(after.contains(by), "{after}");
+        assert!(after.contains("since the question was asked. Nothing was changed."));
+        assert_eq!(exit, Exit::NothingApplied);
+        assert_eq!(computer.executed(), [""; 0]);
+        assert!(computer.has_an_update_of(other));
+    }
 }
 
 #[test]

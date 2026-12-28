@@ -10,7 +10,7 @@ use super::answers::Answers;
 use super::flatpaks::{self, Installation, Told};
 use super::last::{Armed, is_unfinished};
 use super::prepared::Prepared;
-use super::scheduled::{Scheduled, scheduled};
+use super::scheduled::{Scheduled, before_an_update, scheduled};
 use super::{ARM, CLEAN, IS_ARMED, STEP, UpdateOutcome, UpdatePhase, UpdateReport};
 use crate::apply::run_script;
 use crate::control::{Control, LIMIT, Problem};
@@ -50,7 +50,7 @@ fn accept(
 ) -> Result<(), Vec<RefusalReason>> {
     let (user, _alone) = authorise(machine, executor)?;
     analyse_session(&user, machine)?;
-    if scheduled(machine).is_some() {
+    if before_an_update(machine).is_some() {
         return Err(vec![RefusalReason::OtherUpdateScheduled]);
     }
     let mut control = Control::new(&user, machine, executor);
@@ -161,7 +161,7 @@ impl Update<'_, '_> {
 
     /// Fails if another tool has its update for the next start: DNF would cancel it.
     pub(super) fn be_the_only_one(&self) -> Result<(), UpdateOutcome> {
-        match scheduled(self.machine) {
+        match before_an_update(self.machine) {
             None => Ok(()),
             Some(_) => Err(UpdateOutcome::Failed {
                 reason: FailureReason::NotArmed,
