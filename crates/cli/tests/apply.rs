@@ -1444,7 +1444,7 @@ fn does_not_restart_into_a_secure_boot_that_would_refuse_a_kernel() {
     assert_eq!(ready.restarts(), [Restart::Normal]);
 
     let sign = "signature is still to do, and this plan leaves it out";
-    let remove = "other-kernel is installed, and cannot start with Secure Boot";
+    let remove = "other-kernel is installed, and cannot be used with Secure Boot";
     for (options, other_kernel, why) in [
         (
             &["--yes", "--add", "key", "--refuse", "signature"][..],

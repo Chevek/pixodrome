@@ -818,8 +818,8 @@ impl<'a, 'i> Resolution<'a, 'i> {
                     || *detection == Detection::NvidiaWithSecureBoot)
                     && self.analysis.detection(*detection) == Answer::Yes
             };
-            let is_never_signed = m.unsigned_kernel && !kernels_can_be_signed;
-            (is_never_signed || m.when_none.iter().any(refusing)) && state(m).is_applied()
+            let cannot_be_signed = m.unsigned_kernel && !kernels_can_be_signed;
+            (cannot_be_signed || m.when_none.iter().any(refusing)) && state(m).is_applied()
         };
         // A kernel that is not the default one prevents nothing.
         let lacks_fedora = self.fedora_default_to_play(selection);

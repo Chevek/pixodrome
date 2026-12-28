@@ -427,7 +427,7 @@ fn not_ready(modifications: &[NotReady], at_next_start: bool) -> String {
                  and without refusing it nor what it needs"
             ),
             NotReadyReason::Incompatible => format!(
-                ". {id} is installed, and cannot start with Secure Boot: {remove}"
+                ". {id} is installed, and cannot be used with Secure Boot: {remove}"
             ),
             NotReadyReason::RefusesDriver => format!(
                 ". {id} is installed. Once signed, it can start, but it refuses the NVIDIA driver \
