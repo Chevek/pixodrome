@@ -42,6 +42,7 @@ Tout ce qui reste à y voir :
 - Sans module, `pixodrome-nouveau.service` charge nouveau, et la session s'ouvre pour lancer la réparation. Ensuite, ou avec un noyau retenu, la carte fonctionne avec le nouveau pilote.
 - Les mêmes, avec Secure Boot actif : module signé par la clé d'`akmods`, par la clé personnelle, puis par Universal Blue.
 - `pixodrome-nvidia-signed check` avec un pilote en place.
+- L'écran MOK manqué pendant le passage à « Performance » : l'ancien pilote affiche encore.
 - Remplacement du pilote de RPM Fusion, et changement de série après un changement de carte.
 - Ordinateur portable à deux cartes ; deux cartes NVIDIA de séries différentes.
 - L'entrée EAC avec le pilote signé, puis un jeu.
@@ -84,6 +85,7 @@ Tout ce qui reste à y voir :
 En machine virtuelle ou en conteneur :
 
 - N, étape 6 : l'entrée EAC avec le pilote d'Universal Blue installé.
+- « Performance » à la place d'un autre pilote, Secure Boot actif : manquer l'écran MOK, retrouver le même pilote, puis confirmer la clé et finir avec `apply --resume`.
 - Q, étapes 3 et 4, jusqu'au bout sur les deux versions de Fedora.
 - Sur KDE : un échec de la mise à jour de Discover au redémarrage, ou un changement de version de Fedora lancé par Discover, puis Pixodrome.
 - Une mise à jour complète de Fedora avec un vrai paquet remplacé par un autre nom : fait seulement avec de petits paquets, en conteneur.

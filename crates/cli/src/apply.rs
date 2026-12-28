@@ -651,8 +651,8 @@ fn next_pass(next: &NextPass) -> String {
              the same options, to apply {waiting}. No restart is needed for that"
         ),
         NextPassStart::OnceKeyIsAskedFor => format!(
-            "{key} did not succeed, so {waiting} {are} still to come, and nothing replaces {kept}. \
-             Run this command again with the same options"
+            "{waiting} {are} still to come: {key} has to be done first. Nothing replaces {kept} \
+             until then. Run this command again with the same options"
         ),
     }
 }

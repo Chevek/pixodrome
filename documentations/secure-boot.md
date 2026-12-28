@@ -90,7 +90,7 @@ Un pilote en place compte même si Secure Boot le refuse : Pixodrome ne sait pas
 
 Le plan et l'assistant root suivent la même règle. L'assistant refuse une liste qui ferait les deux à la fois, et demande à root si la clé est déjà acceptée, sans croire la copie. Une clé qui n'est que dans « db » rend `secure-boot-mok` déjà faite : il n'y a rien à attendre, et le noyau de Fedora accepte ce qu'elle signe.
 
-Testé sur machine simulée, série actuelle et série 580, depuis « Protected Games » et depuis RPM Fusion, écran manqué compris (28/12/2026). Pas encore essayé avec un vrai écran MOK.
+Testé sur machine simulée, série actuelle et série 580, depuis « Protected Games » et depuis RPM Fusion, écran manqué compris (28/12/2026). En conteneurs Fedora 44 et 45, avec un faux `mokutil`, depuis le vrai pilote de RPM Fusion des deux séries : la demande de clé ne change pas ce pilote, et il est remplacé une fois la clé dans la liste de `shim` (cas `nvidia_rpmfusion` et `nvidia_rpmfusion_580xx`, 28/12/2026). Pas encore essayé avec un vrai écran MOK, ni avec une vraie carte.
 
 ## Comment la clé personnelle est-elle enrôlée ?
 

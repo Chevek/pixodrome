@@ -254,8 +254,8 @@ fn a_request_that_fails_leaves_the_driver_and_does_not_forbid_to_restart() {
     assert_eq!(case.executed(), [KEY]);
     assert!(case.has("nvidia-signed"));
     let next = format!(
-        "\nRemaining step: {KEY} did not succeed, so nvidia-driver, cuda are still to come, and \
-         nothing replaces nvidia-signed. Run this command again with the same options.\n"
+        "\nRemaining step: nvidia-driver, cuda are still to come: {KEY} has to be done first. \
+         Nothing replaces nvidia-signed until then. Run this command again with the same options.\n"
     );
     assert!(output.contains(&next), "{output}");
     assert!(!output.contains("Better not restart yet"), "{output}");
