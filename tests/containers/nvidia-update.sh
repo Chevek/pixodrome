@@ -8,7 +8,9 @@
 #   tests/containers/nvidia-update.sh [44|45]... [CASE]...     default: everything
 #
 # A case is a series of the driver, then the kernels: fedora alone, or with cachyos or
-# cachyos-lts. There is no card here, only its line in the list of the devices: nothing says
+# cachyos-lts. In current-held, the module does not build, for the new kernel, then for the
+# current one too: their headers are broken on purpose, since a real incompatibility ends
+# one day. There is no card here, only its line in the list of the devices: nothing says
 # that the modules load. The older driver is made of empty packages, except for its module,
 # which is a real one. The kernel in use is a fake answer of uname.
 #
@@ -23,7 +25,7 @@ image=registry.fedoraproject.org/fedora
 all_versions=(44 45)
 # On 27/12/2026, the 580 series did not build for the newest kernel of CachyOS: only for its
 # LTS one.
-all_cases=(current-fedora 580xx-fedora current-cachyos 580xx-cachyos-lts)
+all_cases=(current-fedora 580xx-fedora current-cachyos 580xx-cachyos-lts current-held)
 nvidia=https://download.nvidia.com/XFree86
 
 ok() { echo "ok   Fedora $version, $name: $1"; }
@@ -160,7 +162,7 @@ make_computer() {
         rm /root/older/*/kmod-nvidia*.rpm
         dnf install -y --setopt=tsflags=noscripts /root/older/*/*.rpm
         rpm -q akmod-nvidia'"$suffix"'-$older $driver-$older
-        rm -r /root/older /root/rpmbuild
+        mv /root/older /root/older-packages; rm -r /root/rpmbuild
         for kernel in $(kernels); do
             akmods --kernels "$kernel"
             [[ $(modinfo -k "$kernel" -F version nvidia) == "$older" ]]
@@ -199,7 +201,7 @@ END
     ok "a computer to update: $(podman exec "$container" bash -c 'source /root/lib.sh; kernels | xargs'), driver $older"
 }
 
-# Refused, stopped, or failed: the computer stays as it was. In one case, as a build takes
+# Refused or stopped: the computer stays as it was. In one case, as a build takes
 # a while.
 leaves_nothing() {
     # Not enough space for the build, where only it needs so much.
@@ -219,25 +221,95 @@ leaves_nothing() {
         cat /root/output; pgrep -u akmods -c
         pkill -KILL -x pixodrome-cli; SECONDS=0; helper_ended; echo "stopped after $SECONDS s"
         (( SECONDS < 60 )); no_build; nothing_waits'
+}
 
-    # The headers come first, by hand: nothing else can break them before the build.
-    prepare 'version="$(version_of kernel-devel | tail -n 1)"
-        dnf install -y --setopt=installonly_limit=0 "kernel-devel-$version"
-        header="/usr/src/kernels/${version#*:}.$(uname -m)/include/linux/module.h"
-        cp "$header" /root/header; echo "#error broken on purpose" >> "$header"; echo "$header" > /root/broken'
-    apply 7 y
-    shown "The updates failed: the NVIDIA driver could not be built for the Linux kernel "
+# Starts the updates, then the computer without them. $1 prints the kernel in use then.
+restart() {
+    prepare "$1 > /root/next; cat /root/next | tee /etc/fake/running; [[ -s /etc/fake/running ]]"
+    podman stop --time 10 "$container" >> "$work/log" 2>&1
+    podman start "$container" >> "$work/log" 2>&1 || fail "the container does not start again"
+    for _ in {1..900}; do
+        [[ $(podman inspect --format '{{.State.Running}}' "$container") == true ]] || break
+        sleep 1
+    done
+    [[ $(podman inspect --format '{{.State.Running}}' "$container") == false ]] || fail "the update does not restart the computer"
+    podman start "$container" >> "$work/log" 2>&1
+    prepare 'log_into_gnome; for _ in {1..600}; do [[ $(systemctl is-active akmods.service) == activating ]] || break; sleep 1; done
+        systemctl show akmods.service --property=ActiveState,Result; dnf history list | head -n 3'
+}
+
+# The module does not build for the new kernel, then for the current one either.
+hold_back() {
+    local new current code=0
+    # Any headers that come from now on for a kernel that is not there yet.
+    prepare 'cat > /root/break <<"END"
+#!/usr/bin/bash
+for header in /usr/src/kernels/*/include/linux/module.h; do
+    kernel="${header#/usr/src/kernels/}" kernel="${kernel%%/*}"
+    [[ -e /lib/modules/$kernel/vmlinuz ]] || grep -q "broken on purpose" "$header" || echo "#error broken on purpose" >> "$header"
+done
+END
+        chmod +x /root/break
+        echo "post_transaction:kernel-devel:in::/root/break" > /etc/dnf/libdnf5-plugins/actions.d/break.actions
+        kernels > /root/kernels
+        new="$(version_of kernel-core | tail -n 1)"; echo "${new#*:}.$(uname -m)" > /root/new
+        ! grep -xF "$(< /root/new)" /root/kernels'
+    new="$(podman exec "$container" cat /root/new)" current="$(podman exec "$container" cat /etc/fake/running)"
+    apply 7 $'y\ny\nn'
+    shown "The NVIDIA driver could not be built for the Linux kernel $new."
     shown "broken on purpose"
-    shown "All the messages: /var/log/pixodrome/nvidia-"
-    expect "a build that fails cancels the update, and keeps its log" '
-        grep -l "broken on purpose" /var/log/pixodrome/nvidia-*.log; nothing_waits
-        if pgrep -u akmods -a; then exit 1; fi
-        dnf remove -y --no-autoremove "$(rpm -qf "$(< /root/broken)")"; no_build'
+    shown "Held back: the Linux kernel $new, as the NVIDIA driver could not be built for it."
+    shown "The messages of the build: /var/log/pixodrome/nvidia-$new.log"
+    shown " kernel-core "
+    not_shown "Held back: the NVIDIA driver"
+    shown "Restarting."
+    expect "the log of the build is there, and the headers of the new kernel are not" '
+        grep "broken on purpose" /var/log/pixodrome/nvidia-"$(< /root/new)".log; no_build
+        [[ $(readlink /system-update) == /usr/lib/sysimage/libdnf5/offline ]]
+        cat /var/lib/pixodrome/held-back'
+    restart 'cat /etc/fake/running'
+    expect "everything else is up to date, with the new driver on the kernel that stays" '
+        kernels | diff /root/kernels -
+        driver="$(rpm -q --qf "%{version}" nvidia-driver)"; [[ $driver != '"$older"' ]]
+        /usr/libexec/pixodrome/pixodrome-driver-module check "$(< /etc/fake/running)"
+        dnf upgrade --assumeno > /root/left 2>&1 || true; cat /root/left; grep "^ kernel-core " /root/left
+        ! grep -E "^ (akmod-)?nvidia" /root/left; no_build'
+
+    # Nothing else is left: the application may start, even after more than a day.
+    prepare 'mv /var/lib/pixodrome/update.json /root/'
+    podman exec --user alice --env XDG_CURRENT_DESKTOP=GNOME "$container" pixodrome-cli apply --yes \
+        > "$work/output" 2>&1 || code=$?
+    cat "$work/output" >> "$work/log"
+    [[ $code == 0 ]] || fail "apply --yes ends with $code"
+    shown "The rest of the system is up to date."
+    shown "Held back: the Linux kernel $new"
+    expect "what is held back does not prevent an application" 'test -e /change; rm /change'
+
+    # Back to the older driver. The new one now fails for the current kernel, which stays,
+    # and the older one builds for the new kernel.
+    prepare 'rm /etc/dnf/libdnf5-plugins/actions.d/break.actions
+        dnf downgrade -y --setopt=tsflags=noscripts --allowerasing /root/older-packages/*/*.rpm
+        rpm -q akmod-nvidia-'"$older"'
+        akmods --force --kernels "$(< /etc/fake/running)"
+        [[ $(modinfo -k "$(< /etc/fake/running)" -F version nvidia) == '"$older"' ]]
+        echo "#error broken on purpose" >> /usr/src/kernels/"$(< /etc/fake/running)"/include/linux/module.h
+        ls /var/cache/akmods/nvidia*/ > /root/built-before'
+    apply 7 $'y\ny\nn'
+    shown "Held back: the NVIDIA driver "
+    shown "as it could not be built for the Linux kernel $current, which stays."
+    not_shown "Held back: the Linux kernel"
+    shown "Restarting."
+    restart 'cat /root/new'
+    expect "the new kernel came with the older driver, and the current one keeps its own" '
+        rpm -q nvidia-driver-'"$older"' akmod-nvidia-'"$older"'; kernels | grep -xF "$(< /root/new)"
+        for kernel in $(kernels); do [[ $(modinfo -k "$kernel" -F version nvidia) == '"$older"' ]]; done
+        ls /var/cache/akmods/nvidia*/ | diff /root/built-before -; no_build'
 }
 
 try() {
     prepare 'log_into_gnome
         ls /var/cache/akmods/nvidia*/ > /root/built-before'
+    if [[ $name == current-held ]]; then hold_back; return; fi
     [[ $name != current-fedora ]] || leaves_nothing
     apply 7 $'y\ny\nn'
     shown "Building the NVIDIA driver. This can take several minutes. Do not turn off this computer."
@@ -255,17 +327,7 @@ try() {
         if [[ -e /etc/fake/leaves ]]; then ! grep -F "$(< /etc/fake/leaves)" /root/sums; fi'
     # The next one that starts is the newest of the same kind.
     case "$flavour" in fedora) kind='[-][0-9]*\.fc' ;; cachyos) kind='\.cachyos' ;; cachyos-lts) kind='\.cachylts' ;; esac
-    prepare "awk '{ print \$2 }' /root/sums | grep '$kind' | sort -V | tail -n 1 | tee /etc/fake/running; [[ -s /etc/fake/running ]]"
-    podman stop --time 10 "$container" >> "$work/log" 2>&1
-    podman start "$container" >> "$work/log" 2>&1 || fail "the container does not start again"
-    for _ in {1..900}; do
-        [[ $(podman inspect --format '{{.State.Running}}' "$container") == true ]] || break
-        sleep 1
-    done
-    [[ $(podman inspect --format '{{.State.Running}}' "$container") == false ]] || fail "the update does not restart the computer"
-    podman start "$container" >> "$work/log" 2>&1
-    prepare 'log_into_gnome; for _ in {1..600}; do [[ $(systemctl is-active akmods.service) == activating ]] || break; sleep 1; done
-        systemctl show akmods.service --property=ActiveState,Result; dnf history list | head -n 3'
+    restart "awk '{ print \$2 }' /root/sums | grep '$kind' | sort -V | tail -n 1"
     expect "each kernel has the module that was built before, for the new driver" '
         driver="$(rpm -q --qf "%{version}" nvidia-driver'"$suffix"')"; [[ $driver != '"$older"' ]]
         kernels; [[ $(kernels | sort) == "$(awk "{ print \$2 }" /root/sums | sort)" ]]
@@ -312,7 +374,9 @@ clean() {
 # One case for one version, in a subshell.
 try_case() {
     version="$1" name="$2" pulled=""
-    flavour="${name#*-}" suffix="" older=620.73.04
+    flavour="${name#*-}"
+    [[ $name != current-held ]] || flavour=fedora
+    suffix="" older=620.73.04
     source="$nvidia/NVIDIA-kernel-module-source/NVIDIA-kernel-module-source-$older.tar.xz"
     if [[ $name == 580xx-* ]]; then
         suffix=-580xx older=580.196.07

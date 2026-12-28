@@ -12,10 +12,11 @@ use pixodrome_application::{
 };
 
 use crate::apply::{
-    Situation, create_copy, is_yes, module_not_built, printable, read_answer, refusal, write_logs,
-    write_progress, write_removed, write_transaction,
+    Situation, create_copy, is_yes, printable, read_answer, refusal, write_logs, write_progress,
+    write_removed, write_transaction,
 };
 use crate::flatpaks::{self, Flatpaks};
+use crate::held_back::write_held_back;
 use crate::requirement::{self, Requirement};
 use crate::restart::{self, Notes};
 use crate::resume;
@@ -227,6 +228,18 @@ impl Progress<'_, '_> {
                 "   {position} of {total}: for the Linux kernel {}",
                 printable(kernel)
             ),
+            Event::ModuleNotBuilt { kernel, messages } => {
+                let failed = format!(
+                    "The NVIDIA driver could not be built for the Linux kernel {}.",
+                    printable(kernel)
+                );
+                writeln!(output, "{}", styles.paint(Style::Failed, &failed))?;
+                for message in messages {
+                    writeln!(output, "   | {}", printable(message))?;
+                }
+                writeln!(output, "The update goes on.")
+            }
+            Event::HeldBack(held) => write_held_back(output, styles, held),
             Event::Transaction { transaction, .. } => write_summary(output, styles, transaction),
             Event::UpdateChanged => writeln!(
                 output,
@@ -384,7 +397,6 @@ fn failure(reason: &FailureReason) -> String {
              have its own updates for this restart"
                 .into()
         }
-        FailureReason::ModuleNotBuilt { kernel } => module_not_built(kernel),
         FailureReason::StillToDo => "they are not ready".into(),
     }
 }

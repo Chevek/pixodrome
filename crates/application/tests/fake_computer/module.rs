@@ -5,8 +5,9 @@ use std::io;
 use std::sync::{Condvar, Mutex};
 use std::time::Duration;
 
+use pixodrome_application::update::held::HELD_BACK;
 use pixodrome_application::update::module::{
-    CLEAN_MODULE, COPIED, GET, KERNELS, NEEDED, READY, TO_BUILD, build,
+    CLEAN_MODULE, COPIED, GET, GET_AGAIN, KERNELS, NEEDED, READY, TO_BUILD, build,
 };
 use pixodrome_application::{Commands, Output};
 
@@ -16,8 +17,13 @@ use super::{Execution, FakeComputer};
 pub(super) struct ModuleBuild {
     /// The kernels that the updates need a module for, and whether it is built.
     kernels: Mutex<Vec<(String, bool)>>,
-    /// What the build does for this kernel, instead of succeeding.
-    others: Vec<(String, Execution)>,
+    /// What each build does for this kernel, in order, instead of succeeding.
+    others: Mutex<Vec<(String, Execution)>>,
+    /// The kernels that stay, with the older driver.
+    installed: Vec<String>,
+    failed: Mutex<Option<String>>,
+    /// The lines of the list of what is held back.
+    held: Mutex<Vec<String>>,
     /// Another kernel comes if everything is prepared again.
     then: Mutex<Vec<String>>,
     /// What the files made for the build become.
@@ -43,10 +49,25 @@ impl FakeComputer {
         self
     }
 
-    /// The build of the module for this kernel ends this way. With
+    /// The next update needs its module for these kernels.
+    pub fn needing_modules_again(&self, kernels: &[&str]) {
+        let kernels = kernels.iter().map(|kernel| (kernel.to_string(), false));
+        *self.module_build.kernels.lock().unwrap() = kernels.collect();
+    }
+
+    /// A new driver comes, and these kernels stay: they need its module too.
+    pub fn with_a_new_driver_for(mut self, kernels: &[&str]) -> Self {
+        let installed = kernels.iter().map(|kernel| kernel.to_string());
+        self.module_build.installed = installed.collect();
+        self.with_modules_to_build(kernels)
+    }
+
+    /// The next build of the module for this kernel ends this way. With
     /// [`Execution::stopped_meanwhile`], it goes on until something interrupts it.
-    pub fn when_the_module_is_built(mut self, kernel: &str, execution: Execution) -> Self {
-        self.module_build.others.push((kernel.into(), execution));
+    pub fn when_the_module_is_built(self, kernel: &str, execution: Execution) -> Self {
+        let mut others = self.module_build.others.lock().unwrap();
+        others.push((kernel.into(), execution));
+        drop(others);
         self
     }
 
@@ -66,11 +87,43 @@ impl FakeComputer {
         *self.module_build.files.lock().unwrap() != Files::None
     }
 
+    /// Whether what waits after an update is only what it held back.
+    pub(super) fn holds_something_back(&self) -> bool {
+        !self.module_build.held.lock().unwrap().is_empty()
+    }
+
+    /// As `pixodrome-module-build` decides after a build that failed.
+    fn hold_back(&self, kernels: &mut Vec<(String, bool)>) {
+        let state = &self.module_build;
+        let Some(failed) = state.failed.lock().unwrap().take() else {
+            return;
+        };
+        let mut held = state.held.lock().unwrap();
+        if state.installed.contains(&failed) {
+            // The modules of the new driver are of no use, and those that stay have one.
+            kernels.retain(|(kernel, _)| !state.installed.contains(kernel));
+            kernels
+                .iter_mut()
+                .for_each(|(_, is_built)| *is_built = false);
+            *held = vec![
+                format!("driver 620.2-1.fc45 not-built {failed}"),
+                "package nvidia-driver 620.2-1.fc45.x86_64".into(),
+            ];
+        } else {
+            kernels.retain(|(kernel, _)| *kernel != failed);
+            held.push(format!("kernel {failed} not-built {failed}"));
+            held.push(format!("package kernel-core {failed}"));
+        }
+        let list = format!("for akmod-nvidia\n{}\n", held.join("\n"));
+        self.machine.change_file(HELD_BACK, Ok(list.as_bytes()));
+    }
+
     /// DNF must not prepare a kernel without its module.
     pub(super) fn assert_modules_are_ready(&self, with_modules: bool) {
         let kernels = self.module_build.kernels.lock().unwrap();
         assert!(kernels.iter().all(|(_, is_built)| *is_built), "{kernels:?}");
-        assert_eq!(!kernels.is_empty(), with_modules);
+        let is_plain = kernels.is_empty() && !self.holds_something_back();
+        assert_eq!(!is_plain, with_modules);
     }
 
     pub(super) fn interrupt_module_build(&self) {
@@ -89,7 +142,15 @@ impl FakeComputer {
         let mut kernels = state.kernels.lock().unwrap();
         let mut files = state.files.lock().unwrap();
         match commands.script {
-            GET => {
+            GET | GET_AGAIN => {
+                assert_eq!(*files == Files::Made, commands.script == GET_AGAIN);
+                if commands.script == GET {
+                    // The script forgets it at each new update.
+                    state.held.lock().unwrap().clear();
+                    let nothing = std::io::ErrorKind::NotFound;
+                    self.machine.change_file(HELD_BACK, Err(nothing));
+                }
+                self.hold_back(&mut kernels);
                 if *files == Files::Made {
                     let then = state.then.lock().unwrap().drain(..).collect::<Vec<_>>();
                     kernels.extend(then.into_iter().map(|kernel| (kernel, false)));
@@ -123,8 +184,9 @@ impl FakeComputer {
             script => {
                 let is_this = |kernel: &str| build(kernel).as_deref() == Some(script);
                 let (kernel, is_built) = kernels.iter_mut().find(|(kernel, _)| is_this(kernel))?;
-                let other = state.others.iter().find(|(other, _)| other == kernel);
-                let Some((_, execution)) = other else {
+                let mut others = state.others.lock().unwrap();
+                let other = others.iter().position(|(other, _)| other == kernel);
+                let Some((_, execution)) = other.map(|other| others.remove(other)) else {
                     *is_built = true;
                     return Some(Ok(Some(0)));
                 };
@@ -138,6 +200,7 @@ impl FakeComputer {
                     return Some(Ok(Some(1)));
                 }
                 let print = &mut |line: &str| on_output(Output::Line(line));
+                *state.failed.lock().unwrap() = Some(kernel.clone());
                 Some(execution.run(&self.machine, print))
             }
         }

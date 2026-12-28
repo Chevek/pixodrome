@@ -294,6 +294,8 @@ pub fn write_progress(
         | Event::ModuleBuild { .. }
         | Event::UpdateReady
         | Event::UpdateChanged
+        | Event::ModuleNotBuilt { .. }
+        | Event::HeldBack(_)
         | Event::UpdateReport(_) => Ok(()),
     }
 }
@@ -913,16 +915,7 @@ fn failure(reason: &FailureReason) -> String {
                 .into()
         }
         FailureReason::NotArmed => "the next restart would not install it".into(),
-        FailureReason::ModuleNotBuilt { kernel } => module_not_built(kernel),
     }
-}
-
-pub fn module_not_built(kernel: &str) -> String {
-    format!(
-        "the NVIDIA driver could not be built for the Linux kernel {}, which would display \
-         nothing without it",
-        printable(kernel)
-    )
 }
 
 /// Why there is no report.

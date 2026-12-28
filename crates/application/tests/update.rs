@@ -8,7 +8,7 @@ use fake_computer::{Execution, FakeComputer, Other};
 use pixodrome_application::session::Helper;
 use pixodrome_application::update::flatpaks::{Installation, UPDATE_SYSTEM};
 use pixodrome_application::update::module::{
-    COPIED, GET, PREPARE_WITH_MODULE, build as build_module,
+    COPIED, GET, GET_AGAIN, PREPARE_WITH_MODULE, build as build_module,
 };
 use pixodrome_application::update::{ARGUMENT, ARM, CLEAN, PREPARE};
 use serde_json::{Value, json};
@@ -277,20 +277,32 @@ fn builds_the_nvidia_modules_before_the_preparation() {
 }
 
 #[test]
-fn a_module_that_does_not_build_has_its_code() {
+fn a_module_that_does_not_build_holds_back_its_kernel() {
     let kernel = "7.1-1.fc45.x86_64";
     let failure = Execution::fails(1).printing("nv.c:1:2: error: unknown thing");
     let computer = computer()
         .with_modules_to_build(&[kernel])
-        .when_the_module_is_built(kernel, failure)
-        .without_cleaning_the_modules();
+        .when_the_module_is_built(kernel, failure);
+    let events = events(&computer, &[ARGUMENT], true);
+    let has = |event| assert!(events.contains(&event), "{events:?}");
+    has(json!({
+        "event": "module-not-built",
+        "kernel": kernel,
+        "messages": ["nv.c:1:2: error: unknown thing"],
+    }));
+    has(json!({
+        "event": "held-back",
+        "causes": [
+            { "held": "kernel", "version": kernel, "reason": "not-built", "kernel": kernel },
+        ],
+        "packages": ["kernel-core 7.1-1.fc45.x86_64"],
+    }));
+    assert_eq!(events.last().unwrap()["outcome"]["code"], "armed");
+    let build = build_module(kernel).unwrap();
+    let prepare = PREPARE_WITH_MODULE.trim();
     assert_eq!(
-        events(&computer, &[ARGUMENT], true).pop().unwrap(),
-        json!({ "event": "update-report", "module_left_behind": true, "outcome": {
-            "code": "failed",
-            "reason": { "code": "module-not-built", "kernel": kernel },
-            "messages": ["nv.c:1:2: error: unknown thing"],
-        }})
+        computer.executed(),
+        [GET, &build, GET_AGAIN, prepare, ARM, COPIED]
     );
 }
 

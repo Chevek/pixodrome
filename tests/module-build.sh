@@ -27,9 +27,17 @@ case "$1" in
     -q) for name in "${@:2}"; do [[ $name != rpm ]] || continue; grep -qxF -- "$name" "$installed" || exit 1; done ;;
 esac'
 # The plan of the update, the headers that come and leave, and the package of the driver.
-fake dnf 'case " $* " in
-    *" --assumeno "*) cat "$PIXODROME_ROOT/plan"; echo "Operation aborted by the user." >&2; exit 1 ;;
-    *" repoquery "*) grep -F -- "${*: -1}" "$PIXODROME_ROOT/available" || true; exit ;;
+fake dnf 'excluded=
+for word; do [[ $word != --setopt=excludepkgs=* ]] || excluded=${word#*excludepkgs=}; done
+case " $* " in
+    *" --assumeno "*)
+        while IFS= read -r line; do
+            read -r name _ <<< "$line"
+            for pattern in ${excluded//,/ }; do [[ $line != " "* || $name != $pattern ]] || continue 2; done
+            echo "$line"
+        done < "$PIXODROME_ROOT/plan"
+        echo "Operation aborted by the user." >&2; exit 1 ;;
+    *" repoquery "*) [[ ! -e $PIXODROME_ROOT/offline ]] || exit 1; grep -F -- "${*: -1}" "$PIXODROME_ROOT/available" || true; exit ;;
     *" download "*) touch "$3/${*: -1}.rpm" ;;
 esac
 echo "$1 $(printf "%s\n" "${@:2}" | grep -v "skip_if\|^-y\|^/" | xargs)" >> "$PIXODROME_ROOT/calls"
@@ -134,7 +142,8 @@ computer "" $old $used
 plan "${driver_comes[@]}" "${kernel_comes[@]}" " kernel-cachyos-lts-core x86_64 0:7.4.0-2.cachylts1.fc45 copr 1.0 MiB" \
     "Removing:" " kernel-core x86_64 0:7.1.0-300.fc45 updates 1.0 MiB"
 runs prepare || fail "fails"
-is "$("$script" kernels | xargs)" "build $new build $cachy build $used"
+# Those that stay come first: if one fails, the new driver waits, and the others need the older one.
+is "$("$script" kernels | xargs)" "build $used build $new build $cachy"
 is "$(calls)" "install --setopt=installonly_limit=0 kernel-devel-$new kernel-cachyos-lts-devel-$cachy download --destdir akmod-nvidia-620.2-1.fc45.x86_64"
 for kernel in $new $cachy $used; do runs build "$kernel" || fail "$kernel is not built"; done
 is "$(calls)" "built $new from new built $cachy from new built $used from new"
@@ -173,6 +182,75 @@ grep -q 'CC a.o' "$PIXODROME_ROOT/var/log/pixodrome/nvidia-$new.log" || fail "no
 calls > /dev/null; runs clean || fail "cannot clean"
 is "$(calls)" "remove --no-autoremove kernel-devel-$new"
 [[ ! -e $work && ! -e $headers/$new && -e $headers/$used ]] || fail "wrong files after the cleaning"; ok
+
+# What is held back: the packages of the plan that do not come, after the reasons.
+held="$PIXODROME_ROOT/var/lib/pixodrome/held-back"
+held() { xargs < "$held"; }
+fails() { touch "$PIXODROME_ROOT/broken"; ! runs build "$1" || fail "$1 is built"; rm "$PIXODROME_ROOT/broken"; }
+again() { : > "$PIXODROME_ROOT/calls"; runs prepare again || fail "fails"; }
+kernel_waits="--setopt=excludepkgs=kernel,kernel-core,kernel-modules*,kernel-devel*"
+app_comes=("Upgrading:" " app x86_64 0:2-1.fc45 updates 1.0 MiB")
+
+what="the driver does not build for the new kernel: only this kernel waits"
+computer "" $used; plan "${kernel_comes[@]}" "${app_comes[@]}" " kernel-tools x86_64 0:7.3.0-300.fc45 updates 1.0 MiB"
+runs prepare || fail "fails"; [[ ! -e $held ]] || fail "holds something"
+fails $new; again
+is "$("$script" kernels)" ""; is "$(calls)" "remove --no-autoremove kernel-devel-$new"
+is "$("$script" arguments)" "$kernel_waits"
+is "$(held)" "for akmod-nvidia kernel $new not-built $new package kernel-core 7.3.0-300.fc45.x86_64 package kernel-modules-core 7.3.0-300.fc45.x86_64"
+[[ $(stat --format=%a "$held") == 644 ]] || fail "not readable by everyone"; ok
+
+only_held() { runs only-held < "$PIXODROME_ROOT/plan"; }
+what="nothing else waits, once the rest is installed"
+runs copied; ! only_held || fail "the rest is forgotten"; plan "${kernel_comes[@]}"; only_held || fail "it does"; ok
+what="a newer kernel deserves another try"
+plan "${kernel_comes[@]//7.3.0-300/7.3.1-300}"; ! only_held || fail "it is held too"; ok
+what="another driver could build"; plan "${kernel_comes[@]}"
+sed -i 's/$/-580xx/' "$PIXODROME_ROOT/packages"; ! only_held || fail "still held"
+sed -i 's/-580xx$//' "$PIXODROME_ROOT/packages"; ok
+what="the next update tries again"; runs prepare || fail "fails"
+is "$("$script" kernels)" "build $new"; [[ ! -e $held ]] || fail "still held"
+runs build $new || fail "is not built"; ok
+
+what="the new driver builds for the current kernel only: the new kernel waits, and nothing is built twice"
+computer "" $used; plan "${driver_comes[@]}" "${kernel_comes[@]}"; runs prepare
+runs build $used || fail "is not built"; fails $new; again
+is "$("$script" kernels)" "ready $used"
+is "$("$script" arguments | xargs)" "$kernel_waits --action=install $work/kmod-nvidia-$used-9-1.x86_64.rpm"; ok
+
+driver_waits="--setopt=excludepkgs=akmod-nvidia,nvidia-driver"
+what="the new driver does not build for the current kernel: it waits, and the new kernel gets the older one"
+computer "" $used; plan "${driver_comes[@]}" " nvidia-driver x86_64 3:620.2-4.fc45 terra-nvidia 1.0 MiB" "${kernel_comes[@]}"
+runs prepare; fails $used; again
+is "$("$script" kernels)" "build $new"; runs build $new || fail "is not built"
+is "$(tail -n 1 "$PIXODROME_ROOT/calls")" "built $new from installed"
+is "$("$script" arguments | xargs)" "$driver_waits --action=install $work/kmod-nvidia-$new-9-1.x86_64.rpm"
+is "$(held)" "for akmod-nvidia driver 620.2-1.fc45 not-built $used package akmod-nvidia 620.2-1.fc45.x86_64 package nvidia-driver 620.2-4.fc45.x86_64"; ok
+what="the older driver does not build for the new kernel either: both wait"
+computer "" $used; plan "${driver_comes[@]}" "${kernel_comes[@]}"; runs prepare; fails $used; again; fails $new; again
+is "$("$script" kernels)" ""; is "$("$script" arguments)" "--setopt=excludepkgs=akmod-nvidia,${kernel_waits#*=*=}"
+is "$(grep -v package "$held" | xargs)" "for akmod-nvidia driver 620.2-1.fc45 not-built $used kernel $new not-built $new"; ok
+
+what="a kernel that waited for the new driver is tried with the older one"
+computer "" $old $used; plan "${driver_comes[@]}" "${kernel_comes[@]}" "Removing:" " kernel-core x86_64 0:7.1.0-300.fc45 updates 1.0 MiB"
+runs prepare; is "$("$script" kernels | xargs)" "build $used build $new"; runs build $used; fails $new
+# It no longer takes the place of the oldest one.
+plan "${driver_comes[@]}" "${kernel_comes[@]}"; again
+is "$("$script" kernels | xargs)" "build $old ready $used"; fails $old; again
+is "$("$script" kernels)" "build $new"; is "$("$script" arguments 2> /dev/null)" "--setopt=excludepkgs=akmod-nvidia"; ok
+
+what="a kernel that never had the driver holds nothing back"
+computer "" $old $used; no_module $old; plan "${driver_comes[@]}"; runs prepare; fails $old; again
+is "$("$script" kernels)" "build $used"; [[ ! -e $held ]] || fail "holds something"; ok
+
+what="a kernel that would lose its driver, without headers any more: the new driver waits"
+computer "" $old $used; without_headers $old; plan "${driver_comes[@]}" "${kernel_comes[@]}"
+runs prepare || fail "fails"
+is "$("$script" kernels)" "build $new"
+is "$(head -n 2 "$held" | xargs)" "for akmod-nvidia driver 620.2-1.fc45 no-headers $old"; ok
+what="without an answer about these headers, nothing is decided"
+computer "" $old $used; without_headers $old; plan "${driver_comes[@]}"; touch "$PIXODROME_ROOT/offline"
+! runs prepare || fail "succeeds"; rm "$PIXODROME_ROOT/offline"; ok
 
 what="a stop is not a failure to explain"; computer "" $used; plan "${kernel_comes[@]}"; runs prepare
 touch "$PIXODROME_ROOT/broken" "$PIXODROME_ROOT/stops"

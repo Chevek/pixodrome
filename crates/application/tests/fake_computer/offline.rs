@@ -8,7 +8,9 @@ use pixodrome_application::update::last::{LOG, STATE};
 use pixodrome_application::update::module::PREPARE_WITH_MODULE;
 use pixodrome_application::update::scheduled::SCHEDULED;
 use pixodrome_application::update::{ARM, CLEAN, IS_ARMED, PREPARE, PREPARED};
-use pixodrome_application::{CHANGED_SINCE_START, CHECK_UPDATES, Commands, HISTORY, Output};
+use pixodrome_application::{
+    CHANGED_SINCE_START, CHECK_UPDATES, Commands, HISTORY, ONLY_HELD_BACK, Output,
+};
 use serde_json::{Value, json};
 
 use super::{Execution, FakeComputer, Planned};
@@ -326,7 +328,12 @@ impl FakeComputer {
             offline.is_prepared = false;
             offline.is_installed = true;
             offline.updates = None;
-            self.machine.change_command(CHECK_UPDATES, 0, "");
+            let code = if self.holds_something_back() {
+                ONLY_HELD_BACK
+            } else {
+                0
+            };
+            self.machine.change_command(CHECK_UPDATES, code, "");
         }
     }
 
