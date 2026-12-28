@@ -31,7 +31,7 @@ La TUI a besoin de l'étape 4 pour servir hors de GNOME et de KDE, et de l'étap
 
 ## Restes des étapes faites
 
-- **Tickets ouverts** : la spec de l'application ([nº 23](https://github.com/Chevek/pixodrome/issues/23)) n'attend plus que l'essai complet ([nº 39](https://github.com/Chevek/pixodrome/issues/39)), dont la fin est un essai sur le PC AMD du mainteneur, avec son accord ce jour-là.
+- **Application des modifications** : la spec ([nº 23](https://github.com/Chevek/pixodrome/issues/23)) est fermée depuis le 28/12/2026, par décision du mainteneur, sans attendre l'application complète sur son PC AMD. Cet essai reste à faire, avec son accord ce jour-là.
 - **Essais sur du vrai matériel** : EAC v2 après une mise à jour du noyau, toute carte NVIDIA, et le reste, dans `documentations/reste-a-verifier.md`.
 - **`akmods` de CachyOS** : deux défauts signalés, encore ouverts le 28/12/2026. Une fois le [nº 136](https://github.com/CachyOS/copr-linux-cachyos/issues/136) corrigé chez eux, voir si `system/pixodrome-akmods-key` sert encore. Le [nº 137](https://github.com/CachyOS/copr-linux-cachyos/issues/137) ne demande rien à Pixodrome. Preuves : `documentations/recherche-akmods-cachyos.md`.
 

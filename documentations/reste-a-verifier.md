@@ -54,7 +54,7 @@ Tout ce qui reste à y voir :
 
 ## Vrai PC AMD
 
-- L'application complète, sur le PC du mainteneur, avec son accord ce jour-là : dernier critère ouvert du [ticket nº 39](https://github.com/Chevek/pixodrome/issues/39).
+- L'application complète, sur le PC du mainteneur, avec son accord ce jour-là.
 - Un jeu protégé après une mise à jour du noyau (essai E de `recherche-eac-v2.md`), et avec la clé personnelle dans « db ». En machine virtuelle, les 15 conditions sont remplies avec cette clé ; ce qu'en pense EAC n'est pas connu.
 - Accélération vidéo, Steam.
 - `ntsync` : module chargé dès l'application, puis au démarrage suivant, avec les noyaux Fedora et CachyOS.
