@@ -125,7 +125,7 @@ Conséquence : le JSON seul ne dit pas quels redémarrages sont sans danger, car
 | Code | Sens |
 |---|---|
 | `not-checked` | la vérification n'a pas été faite |
-| `needs-root` | seul root peut le savoir. L'assistant vérifiera avant d'exécuter quoi que ce soit |
+| `needs-root` | seul root peut le savoir, ou il n'a pas encore laissé de quoi répondre. L'assistant vérifiera avant d'exécuter quoi que ce soit |
 | `missing-tool` (`tool`) | il manque cet outil. `null` s'il ne peut pas être nommé |
 | `timed-out` | plus de 15 secondes |
 | `network-unavailable` | appliquée, mais le réseau ou le serveur manque pour savoir si une mise à jour existe |
@@ -443,6 +443,16 @@ Ajouter soi-même l'entrée EAC, avec « Protected Games » si la carte est NVID
 | `driver-kept` (`id`) | les deux | le plan n'a pas de pilote NVIDIA, et laisse celui-ci, modification ou reste, présent ou peut-être présent |
 | `no-driver` | les deux | le plan n'a pas de pilote NVIDIA, et aucun n'est connu sur l'ordinateur |
 | `refused-kernels-installed` (`kernels`, `cause`) | `on` | ces noyaux sont installés, et ne conviennent pas avec Secure Boot. `cause` : voir [Noyau refusé](#noyau-refusé). L'avertissement `refused-kernels`, lui, ne vient que si Secure Boot est actif |
+
+`secure_boot.local_key` : la clé locale, celle d'`akmods`, est-elle dans la liste de `shim` ?
+
+| Valeur | Sens |
+|---|---|
+| `absent` | non. Une clé MOK inconnue, s'il y en a une, en est une autre |
+| `enrolled` | oui : Pixodrome la réutilise, sans nouvel écran MOK |
+| `unverified` | une clé MOK inconnue est là, peut-être celle-ci. Le dire ainsi. La première action de l'assistant root les compare |
+| `replaced` | `akmods` a créé une autre clé depuis : l'ancienne est enrôlée, pas la nouvelle. Le dire |
+| `undetermined` | la liste est illisible. Ne rien supposer |
 
 Rien n'est dit du noyau ou du pilote si Pixodrome ne peut pas l'établir, par exemple si un noyau CachyOS installé est peut-être signé, ou si le noyau CachyOS est possible mais écarté. Les codes du pilote ne viennent qu'avec une carte NVIDIA.
 

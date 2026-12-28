@@ -1,5 +1,7 @@
 # Avec Secure Boot actif, CachyOS ne vient que sur demande
 
+> Remplacé en partie par l'[ADR 0011](0011-une-seule-cle-locale-enrolee-en-mok.md) (28/12/2026) : la clé personnelle, qui signe CachyOS depuis le firmware. Restent valables : CachyOS sur demande, et aucun état de Secure Boot recommandé. Le code suit encore ce texte tant que la clé personnelle n'est pas retirée.
+
 Quand Secure Boot est actif et qu'aucune clé personnelle n'est enrôlée, Pixodrome ne retient plus d'office ni le noyau CachyOS, ni cette clé, ni ce qui en dépend. Le noyau Fedora reste. L'utilisateur peut ajouter CachyOS : il retrouve alors le chemin du Setup Mode, avec son avertissement et l'obligation d'ajouter la clé elle-même sur un Dell (décision du mainteneur, 25/12/2026).
 
 Le plan d'avant invitait tout le monde à effacer des clés du firmware. C'est l'étape la plus délicate de Pixodrome, et son gain n'est pas démontré :

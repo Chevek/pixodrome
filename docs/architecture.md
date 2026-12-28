@@ -43,6 +43,7 @@ Le point d'entrée pour chaque question.
 | Mise à jour préalable | `crates/application/src/update.rs` et `update/` ; écran : `crates/cli/src/update.rs`, `requirement.rs`, `scheduled.rs` |
 | Redémarrage, reprise, rappel dans le terminal | `crates/application/src/desktop_restart.rs`, `saved_choices.rs` ; écran : `crates/cli/src/resume.rs` ; `packaging/pixodrome.sh` ; tests : `tests/reminder.sh`, `crates/cli/tests/resume.rs` |
 | Noyau ou pilote laissé de côté par la mise à jour | `system/pixodrome-module-build`, `crates/application/src/update/held.rs` ; écran : `crates/cli/src/held_back.rs` |
+| Clé locale : la reconnaître sans root, publier son certificat | `crates/engine/src/detections/local_key.rs`, `system/pixodrome-local-key` ; tests, `tests/local-key.sh` et `crates/application/tests/local_key.rs` |
 | Code de l'écran MOK | `crates/application/src/mok.rs`, `system/pixodrome-mok` ; à l'écran, `write_mok_screen` dans `crates/cli/src/apply.rs` ; tests, `tests/mok.sh` et `crates/application/tests/mok_code.rs` ; `documentations/secure-boot.md` |
 | Journal | `crates/application/src/log.rs`, `log_file.rs` |
 | Phrases du plan et du bilan | `crates/cli/src/text.rs`, `apply.rs` ; étapes dans le firmware : `firmware.rs` |
@@ -61,6 +62,8 @@ Le point d'entrée pour chaque question.
 | `/var/lib/pixodrome/driver-kernel` | noyau mis par défaut à la place de celui en cours, faute de module | `system/pixodrome-driver-kernel` |
 | `/var/lib/pixodrome/nvidia-signed` | le pilote signé par Universal Blue, et son noyau | `system/pixodrome-nvidia-signed` |
 | `/var/lib/pixodrome/personal-key.pem` | partie publique de la clé personnelle | catalogue, `system/96-pixodrome-sign.install` |
+| `/var/lib/pixodrome/local-key.der` | certificat de la clé locale, enrôlée ou non | `system/pixodrome-local-key` |
+| `/var/lib/pixodrome/former-local-key.der` | certificat de l'ancienne, tant qu'elle est enrôlée | `system/pixodrome-local-key` |
 | `/var/lib/pixodrome/eac-boot-entry` | l'entrée EAC est en place | `system/97-pixodrome-eac.install` |
 | `/var/lib/pixodrome/eac-boot-entry-blocked` | pourquoi l'entrée EAC manque | `system/97-pixodrome-eac.install` |
 | `~/.local/state/pixodrome/` | choix à reprendre (`resume.json`), copies des journaux | session de l'utilisateur |
@@ -96,10 +99,11 @@ L'assistant refuse **avant** la première commande, dans cet ordre :
 
 1. `forget_inherited` : rien de la session ne survit dans le processus root.
 2. `authorise` : l'utilisateur vient de `pkexec`, et une seule action tourne à la fois.
-3. Une nouvelle analyse de la machine, et le jugement de la liste (`request.rs`).
-4. Pour une application : aucune mise à jour programmée, de qui que ce soit, sauf pour réparer le module NVIDIA. Pour une mise à jour préalable : aucune de PackageKit, d'un outil inconnu ou pour changer de version de Fedora ; elle remplace les autres.
-5. Le contrôle DNF bloque vraiment (`Control::blocks`).
-6. Le journal s'ouvre, en dernier : une liste refusée n'en a pas.
+3. `publish_local_key` : le certificat de la clé locale est publié, pour juger avec la clé du moment. Un échec n'arrête rien.
+4. Une nouvelle analyse de la machine, et le jugement de la liste (`request.rs`).
+5. Pour une application : aucune mise à jour programmée, de qui que ce soit, sauf pour réparer le module NVIDIA. Pour une mise à jour préalable : aucune de PackageKit, d'un outil inconnu ou pour changer de version de Fedora ; elle remplace les autres.
+6. Le contrôle DNF bloque vraiment (`Control::blocks`).
+7. Le journal s'ouvre, en dernier : une liste refusée n'en a pas.
 
 L'aiguillage est dans `helper::run` (`crates/application/src/helper.rs`), le côté interface dans `crates/application/src/update/session.rs`. Compléter `docs/evenements-json.md`, « Lancer l'assistant » et « Refus ». Une demande avec un paramètre contredit l'ADR 0002 : la décision revient au mainteneur.
 

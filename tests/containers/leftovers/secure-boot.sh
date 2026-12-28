@@ -101,6 +101,10 @@ expect_key_from() {
     as_pixodrome secure-boot-mok "$commands" || fail "the commands of secure-boot-mok failed"
     ok "the commands of secure-boot-mok succeed"
     expect "its new key is requested" "openssl x509 -inform DER -in $key -noout; grep -qx -- '--import $key' /root/requests"
+    # The new one, if akmods made another key since.
+    expect "everyone can read its certificate, and nothing secret" "cmp $key /var/lib/pixodrome/local-key.der
+        [[ \$(stat -c %a /var/lib/pixodrome /var/lib/pixodrome/local-key.der | xargs) == '755 644' ]]
+        refute grep -rq PRIVATE /var/lib/pixodrome"
 }
 
 # The entry for Easy Anti-Cheat without the options that contradict it: real kernels of

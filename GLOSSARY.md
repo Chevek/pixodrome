@@ -270,6 +270,11 @@ Clé Secure Boot propre à la machine, enregistrée dans la base « db » du fir
 _En anglais_: personal key
 _Avoid_: MOK, clé akmods
 
+**Clé locale**:
+Unique clé propre à l'ordinateur, qui signe ce qui y est fabriqué : celle d'`akmods`, enrôlée comme **clé MOK**. Elle remplace la clé personnelle, dont le retrait n'est pas encore fait. Son certificat est public, sa clé secrète reste à root.
+_En anglais_: local key
+_Avoid_: clé personnelle, clé d'akmods seule, clé MOK seule
+
 **Clés d'usine**:
 Clés Secure Boot que le fabricant a mises dans le firmware. Les restaurer met fin au Setup Mode sans clé personnelle.
 _En anglais_: factory keys
@@ -281,7 +286,7 @@ _En anglais_: recognised key
 _Avoid_: clé officielle, clé de confiance
 
 **Clé MOK**:
-Clé ajoutée par l'utilisateur à la liste de `shim`, le programme de démarrage de Fedora, sans toucher au firmware. **Inconnue**, elle n'est pas une clé reconnue, et Easy Anti-Cheat v2 la refuse même inutilisée ; c'est souvent celle d'`akmods`.
+Clé ajoutée par l'utilisateur à la liste de `shim`, le programme de démarrage de Fedora, sans toucher au firmware. **Inconnue**, elle n'est pas une clé reconnue, et Easy Anti-Cheat v2 la refuse même inutilisée ; c'est souvent la **clé locale**.
 _En anglais_: MOK key
 _Avoid_: clé personnelle, clé du firmware
 

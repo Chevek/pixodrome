@@ -8,7 +8,7 @@ Ailleurs :
 - noyau CachyOS, noyau refusé par Secure Boot : [`noyaux.md`](noyaux.md) ;
 - pilotes NVIDIA et leurs clés, passage à « Protected Games » : [`nvidia.md`](nvidia.md) ;
 - quand poser quelle question, et sa réponse par défaut : [`interface-parcours.md`](interface-parcours.md) ; codes du plan : [`docs/plan-json.md`](../docs/plan-json.md) ;
-- décisions : ADR [0006](../docs/adr/0006-deux-choix-pour-nvidia.md) et [0008](../docs/adr/0008-cachyos-sur-demande-avec-secure-boot.md) ;
+- décisions : ADR [0011](../docs/adr/0011-une-seule-cle-locale-enrolee-en-mok.md), [0006](../docs/adr/0006-deux-choix-pour-nvidia.md) et [0008](../docs/adr/0008-cachyos-sur-demande-avec-secure-boot.md) ;
 - le firmware des machines virtuelles : [`tests/vm/README.md`](../tests/vm/README.md) ; ce qui n'est pas essayé : [`reste-a-verifier.md`](reste-a-verifier.md).
 
 « Essai A » : essai en machine virtuelle, daté dans [`resultats-machine-virtuelle.md`](resultats-machine-virtuelle.md).
@@ -17,6 +17,7 @@ Ailleurs :
 |---|---|---|
 | État, Setup Mode, clé personnelle | `crates/engine/src/detections/firmware.rs` | `crates/engine/tests/detections.rs` |
 | Clés MOK inconnues | `crates/engine/src/detections/mok.rs` | le même |
+| Clé locale | `crates/engine/src/detections/local_key.rs`, `system/pixodrome-local-key` | le même, `tests/local-key.sh`, `crates/application/tests/local_key.rs` |
 | Marque, Dell | `crates/engine/src/detections/brand.rs`, `is_setup_mode_risky` dans `crates/engine/src/analysis.rs` | le même |
 | Clé personnelle reconnue, en shell | `system/pixodrome-personal-key` | `tests/personal-key.sh` |
 | Étapes dans le firmware | `crates/cli/src/firmware.rs` | `crates/cli/tests/secure_boot.rs` |
@@ -48,6 +49,23 @@ En Setup Mode, le noyau considère Secure Boot comme inactif.
 |---|---|---|
 | Fedora Secure Boot CA 20200709 | `a3b384810d48f1666d5df01c0684c5f5325b57ef5dee5223d9bf66aeefef332e` | Extraite le 24/12/2026 de `shimx64.efi`, `shim-x64` 16.1-5 (Fedora 44) et 16.1-7 (44 et 45). `openssl verify` confirme qu'elle a émis le certificat qui signe le noyau 7.3.9-300.fc45 |
 | Universal Blue, `KSIGN_20240711` | `4e5c68474cb133fd8984d9599762cece9100c3e6cd8a9709aeaabd85dd9e70d1` | `system/keys/ublue-secure-boot.der` |
+
+### La clé locale
+
+`/etc/pki/akmods/certs` est réservé à root et à `akmods`. `pixodrome-local-key publish` en laisse le certificat dans `/var/lib/pixodrome`, lisible par tous : `local-key.der`, ce avec quoi `akmods` signe maintenant, et `former-local-key.der`, ce avec quoi il signait avant, tant que cette clé est enrôlée ou attend l'écran MOK. `openssl` réécrit le certificat : une clé secrète mise là par erreur n'est pas copiée. Quand `akmods` signe avec la clé personnelle, elle n'est pas publiée comme clé locale.
+
+Il est lancé par `secure-boot-mok`, et par l'assistant root avant de juger chaque demande, mise à jour préalable comprise.
+
+| L'analyse trouve | `secure_boot.local_key` | Effet |
+|---|---|---|
+| la copie dans la liste de `shim` | `enrolled` | `secure-boot-mok` est déjà faite. « Performance » l'utilise, sans clé personnelle |
+| une clé inconnue, sans copie | `unverified` | « peut-être celle d'`akmods` » ; `secure-boot-mok` reste `needs-root` |
+| l'ancienne copie, pas la nouvelle | `replaced` | la nouvelle est à enrôler. Un pilote signé par l'ancienne marche encore |
+| rien de tout cela | `absent` | l'inconnue, s'il y en a une, est une autre clé |
+
+La clé locale compte aussi comme une clé MOK inconnue (`unknown-mok`) : sans pilote, l'utilisateur le choisit, et Easy Anti-Cheat la refuse.
+
+Piège : `mokutil --test-key`, donc `pixodrome-mok --trusted`, accepte aussi une clé qui n'est que dans « db ». `secure_boot.local_key` ne la compte pas comme enrôlée.
 
 ## Comment la clé personnelle est-elle enrôlée ?
 
