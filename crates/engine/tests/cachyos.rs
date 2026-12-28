@@ -434,3 +434,20 @@ fn next_to_protected_games_the_kernel_asks_for_performance() {
         assert_eq!(told(&[kernel, performance]), [replaced]);
     }
 }
+
+/// The personal key is only for what it signs: asked for alone, it brings nothing.
+#[test]
+fn the_key_only_comes_with_the_kernel_that_needs_it() {
+    const KEY: &str = "secure-boot-key";
+    let catalogue = catalogue();
+    let machine = machine(&[RADEON_RX_7900], V3).setup_mode(None);
+    let key_and_kernel = [KEY, LTO];
+    for (added, expected) in [
+        (&[KEY][..], &[][..]),
+        (&[LTO], &key_and_kernel),
+        (&key_and_kernel, &key_and_kernel),
+    ] {
+        let plan = plan(&catalogue, &machine, added);
+        assert_eq!(among(&plan, &key_and_kernel), expected, "{added:?}");
+    }
+}

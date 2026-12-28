@@ -170,7 +170,7 @@ Mêmes codes dans `reason`, dans `other_reasons`, et dans la raison `replacement
 | Code | Sens |
 |---|---|
 | `awaiting-setup-mode` (`key`) | **mise de côté** : elle serait retenue si le firmware était en Setup Mode. Elle est cette clé, ou en dépend. Ni un échec, ni un refus : la montrer à part. Toujours seule raison |
-| `risky-setup-mode` (`key`) | elle est cette clé ou en dépend, et le Setup Mode est risqué sur cet ordinateur : voir `risky-setup-mode-avoided`. Toujours seule raison. Ajouter `key` la lève, pas ajouter une modification qui en dépend |
+| `risky-setup-mode` (`key`) | elle est cette clé ou en dépend, et le Setup Mode est risqué sur cet ordinateur : voir `risky-setup-mode-avoided`. Toujours seule raison. Ajouter aussi `key` la lève, pas seulement une modification qui en dépend |
 | `awaiting-local-key` (`key`) | **mise de côté** : elle remplacerait un pilote en place avant que cette clé locale, demandée par ce plan, soit confirmée. Ou elle dépend d'une telle modification. Voir l'avertissement `local-key-first`. La montrer à part. Toujours seule raison |
 | `key-on-request` (`key`) | elle a besoin de cette clé personnelle, qui n'est pas enrôlée, et Secure Boot est actif ou le firmware est en Setup Mode. Rien ne la retient d'office ([ADR 0008](adr/0008-cachyos-sur-demande-avec-secure-boot.md)) : la proposer comme un choix, sans la conseiller |
 | `driver-module-missing` | elle serait retenue, mais le pilote NVIDIA doit d'abord être réparé. Toujours seule raison |
@@ -183,7 +183,7 @@ Une modification mise de côté peut en écarter une autre, qui a alors `other-c
 | Code | Sens |
 |---|---|
 | `not-selected` | optionnelle, décochée au départ |
-| `not-required` | sur demande, et rien dans ce plan n'en a besoin |
+| `not-required` | sur demande, et rien dans ce plan n'en a besoin, même si l'utilisateur l'a ajoutée |
 | `refused` | l'utilisateur l'a refusée |
 | `other-choice` (`retained`) | une seule de son groupe est possible, et c'est celle-ci |
 | `no-substitute` (`preselected`) | elle pourrait remplacer celle que le refus de l'utilisateur écarte, mais seulement s'il l'ajoute : un refus n'en amène jamais une autre |

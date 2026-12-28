@@ -780,7 +780,7 @@ pub fn warning(warning: &Warning) -> String {
             "{key} is left out{}. Enrolling this key means erasing Secure Boot keys of the \
              firmware first, and {SETUP_MODE_RISK}. Leave these keys as they are: the rest of the \
              plan does not need this. If you know that your model is safe, or accept the risk, \
-             ask for it with --add {key}",
+             add --add {key} to the same options",
             with_dependents(dependents)
         ),
         Warning::RiskySetupMode { key } => format!(

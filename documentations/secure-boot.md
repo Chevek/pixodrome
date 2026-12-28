@@ -144,7 +144,7 @@ En effaçant la clé PK, souvent dans un menu « Custom Mode », qui n'est pas c
 
 Certains ordinateurs Dell ne démarrent plus une fois leurs clés effacées, et Pixodrome ne sait pas lesquels sont sûrs. Si `sys_vendor` **ou** `board_vendor` commence par « Dell » ou « Alienware », hors Setup Mode et sans clé déjà enrôlée, la clé et ce qui en dépend sont écartés, sans invitation au Setup Mode. Le noyau Fedora reste.
 
-- **Demander la clé** : `--add secure-boot-key` rend le parcours habituel, avec un avertissement dans le plan et juste avant les étapes. Ajouter seulement le noyau CachyOS ne suffit pas.
+- **Demander la clé** : ajouter le noyau CachyOS **et** `secure-boot-key` rend le parcours habituel, avec un avertissement dans le plan et juste avant les étapes. L'un sans l'autre ne suffit pas : le noyau seul est écarté, et la clé seule ne vient pas, car rien n'en a besoin (`not-required`).
 - **NVIDIA** : « Performance » ajouté sans la clé personnelle est signé par la clé MOK, qui ne demande pas d'effacer de clés.
 - **« Reset All Keys »** est le nom Dell du choix à éviter pour garder le Setup Mode ou la clé personnelle. C'est aussi la réparation : il remet les clés d'usine. L'application le montre à qui demande la clé.
 - Effacer la clé PK seule, si le firmware le permet : conseil déduit de la page 258764, écrit nulle part et pas essayé.
