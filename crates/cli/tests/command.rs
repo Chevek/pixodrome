@@ -1771,13 +1771,11 @@ fn says_what_secure_boot_would_change_without_assuming_its_state() {
                  If it is on:\n   - ";
     assert!(part.starts_with(start), "{part}");
     assert!(part.contains("\n   If it is off:\n   - "), "{part}");
-    for text in [
-        "can start under Linux. But they also need this, not found on this computer: TPM 2.0.\n",
-        "\n   - Installed on this computer, but not signed for Secure Boot, so it cannot start: \
-         kernel-cachyos-lto.\n",
-    ] {
-        assert!(part.contains(text), "{text}\n{part}");
-    }
+    let missing =
+        "can start under Linux. But they also need this, not found on this computer: TPM 2.0.\n";
+    assert!(part.contains(missing), "{part}");
+    // The personal key could not be read either: it has perhaps signed this kernel.
+    assert!(!part.contains("not signed for Secure Boot"), "{part}");
     let list = unknown_mok();
     let unknown = secure_boot_part(&modern_machine().secure_boot(true, Some(&list)));
     let refused = "But they refuse the unknown MOK key of this computer.\n";

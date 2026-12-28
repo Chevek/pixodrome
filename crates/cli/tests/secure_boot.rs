@@ -678,6 +678,45 @@ fn a_signed_kernel_that_refuses_the_nvidia_driver_is_not_said_unsigned() {
     }
 }
 
+#[test]
+fn a_kernel_is_said_neither_signed_nor_unsigned_if_the_key_gives_no_answer() {
+    let catalogue = load_catalogue(REAL_CATALOGUE).unwrap();
+    let checks = ["kernel-cachyos-gcc", "nvidia-driver"].map(|id| check_of(&catalogue, id));
+    let checks = checks.each_ref().map(String::as_str);
+    let key = check_of(&catalogue, "secure-boot-key");
+    let machine = |card| {
+        let machine = refusing(card, &checks).personal_key();
+        machine.command(&key, 126, "")
+    };
+    let affirmed = [
+        "Secure Boot is on, and refuses",
+        "no key that it accepts",
+        "not signed for Secure Boot",
+        "signed with your personal key: it can",
+        "Secure Boot refuses to start kernel-cachyos-gcc,",
+        "Secure Boot still refuses",
+        "kernel-cachyos-gcc still refuses",
+        "Pixodrome then proposes the CachyOS kernel",
+    ];
+    let nvidia = apply(&FakeComputer::new(machine(("0x10de", "0x2b85"))), &[], "").1;
+    for text in [
+        "Installed on this computer, but it cannot be used with Secure Boot and the NVIDIA driver: kernel-cachyos-gcc",
+        "Warning: Secure Boot is on. kernel-cachyos-gcc is installed, and cannot be used with it and the NVIDIA \
+         driver. Pixodrome could not find out whether your personal key signs it.",
+        "with Secure Boot, the NVIDIA driver cannot be used with kernel-cachyos-gcc, which may be the default",
+        "This plan makes the kernel of Fedora the default one again, also after updates",
+    ] {
+        assert!(nvidia.contains(text), "{text}\n{nvidia}");
+    }
+    let amd = apply(&FakeComputer::new(machine(("0x1002", "0x744c"))), &[], "").1;
+    let unknown = "Pixodrome could not find out whether kernel-cachyos-gcc is installed, or whether Secure Boot would accept it";
+    assert!(amd.contains(unknown), "{amd}");
+    for text in affirmed {
+        assert!(!nvidia.contains(text), "{text}\n{nvidia}");
+        assert!(!amd.contains(text), "{text}\n{amd}");
+    }
+}
+
 fn on(machine: FakeMachine) -> FakeMachine {
     machine.secure_boot(true, None)
 }

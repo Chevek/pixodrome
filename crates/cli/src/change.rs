@@ -249,6 +249,10 @@ fn write_refused_kernels(situation: &Situation, output: &mut dyn Write) -> io::R
                     "Warning: with Secure Boot, this refuses the NVIDIA driver: {kernels}. It stays \
                      installed."
                 ),
+                KernelRefusal::Undetermined => format!(
+                    "Warning: this cannot be used with Secure Boot and the NVIDIA driver: {kernels}. \
+                     It stays installed."
+                ),
             };
             let warning = situation.styles.paint_label(Style::Warning, &warning);
             writeln!(output, "\n{warning}")?;

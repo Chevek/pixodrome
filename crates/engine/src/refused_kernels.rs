@@ -4,7 +4,7 @@
 
 use crate::resolution::{NVIDIA_DRIVERS, Resolution, Selection};
 use crate::secure_boot::{
-    RefusedKernels, driver_for_secure_boot, kernel_refusal, refused_kernels_after,
+    KernelVerdict, RefusedKernels, driver_for_secure_boot, kernel_verdict, refused_kernels_after,
     way_back_to_fedora,
 };
 use crate::{Detection, FedoraDefault, Modification, State, Warning, WayOut};
@@ -137,9 +137,8 @@ impl<'a> Resolution<'a, '_> {
             add.insert(0, key.id.clone());
         }
         let with = self.with_additions(&add)?;
-        kernel_refusal(self.catalogue, self.analysis, |m| with.contains(&m.id))
-            .is_none()
-            .then_some(WayOut::SignKernels { add, risky })
+        let verdict = kernel_verdict(self.catalogue, self.analysis, |m| with.contains(&m.id));
+        (verdict == KernelVerdict::Usable).then_some(WayOut::SignKernels { add, risky })
     }
 
     /// What the plan would come to if the user added these too: nothing if that is

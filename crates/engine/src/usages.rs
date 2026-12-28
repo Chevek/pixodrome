@@ -5,7 +5,7 @@
 use crate::eac::EAC_ENTRY;
 use crate::resolution::{NVIDIA_DRIVERS, Resolution, Selection};
 use crate::secure_boot::{
-    driver_for_secure_boot, kernel_refusal, refused_kernels, way_back_to_fedora,
+    KernelVerdict, driver_for_secure_boot, kernel_verdict, kernels_not_accepted, way_back_to_fedora,
 };
 use crate::suitability::may_have_its_hardware;
 use crate::{Detection, Modification, State, Usage, Warning};
@@ -85,10 +85,10 @@ impl<'a> Resolution<'a, '_> {
             .filter(|m| !selection.contains(&m.id))
     }
 
-    /// Nothing if no kernel that is there would be refused, or if this is done.
+    /// Nothing if every kernel that is there would be accepted, or if this is done.
     fn missing_fedora_default(&self) -> Option<&'a Modification> {
         let default = way_back_to_fedora(self.catalogue)?;
-        (refused_kernels(self.catalogue, self.analysis).is_some()
+        (!kernels_not_accepted(self.catalogue, self.analysis).is_empty()
             && self.possible(&default.id).is_some()
             && self.analysis.state(default) != State::Done)
             .then_some(default)
@@ -177,7 +177,8 @@ impl<'a> Resolution<'a, '_> {
         let add = vec![main.id.clone()];
         let with = self.with_additions(&add)?;
         let is_done = |m: &Modification| self.is_ensured(&m.id, &with);
-        let is_signed = kernel_refusal(self.catalogue, self.analysis, is_done).is_none();
+        let is_signed =
+            kernel_verdict(self.catalogue, self.analysis, is_done) == KernelVerdict::Usable;
         (with.contains(&main.id) && with.contains(&key.id) && (!kernel || is_signed))
             .then_some(Usage::Cachyos { add, kernel })
     }

@@ -3,7 +3,7 @@
 //! receives their identifiers, as for any plan.
 
 use crate::resolution::alternatives;
-use crate::secure_boot::{driver_for_secure_boot, refused_kernels, way_back_to_fedora};
+use crate::secure_boot::{driver_for_secure_boot, kernels_not_accepted, way_back_to_fedora};
 use crate::states::{Presence, Signer};
 use crate::suitability::{lift_of, may_have_its_hardware, suits};
 use crate::{
@@ -128,10 +128,10 @@ fn kernel_to_prepare<'a>(
     undetermined(kernels, analysis)?;
     let leftovers = catalogue.leftovers.iter().filter(|l| l.unsigned_kernel);
     first_present(leftovers, analysis)?;
-    let Some(refused) = refused_kernels(catalogue, analysis) else {
+    let ids = kernels_not_accepted(catalogue, analysis);
+    if ids.is_empty() {
         return Ok(None);
-    };
-    let ids = refused.kernels;
+    }
     let default = way_back_to_fedora(catalogue);
     default.map(Some).ok_or(Obstacle::NotReady { ids })
 }
