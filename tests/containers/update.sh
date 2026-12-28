@@ -418,7 +418,10 @@ END
 
     # Ours is less than 24 hours old, so nothing takes the place of that of GNOME Software.
     expect "GNOME Software prepares newer updates" '
-        make app 3; dnf clean all; dnf5daemon-client --assumeyes upgrade --offline app
+        # It needs every repository, and one is down here. It copies the lists of packages of DNF.
+        mv /srv/repos/third.repo /srv/; make app 3; systemctl stop dnf5daemon-server
+        dnf clean all; rm -r /var/cache/dnf5daemon-server
+        dnf5daemon-client --assumeyes upgrade --offline app
         [[ $(readlink /system-update) == "$offline" && $(state) == "status = \"ready\"" ]]'
     apply 10 "" --yes
     shown "an update is already scheduled for the next restart, by GNOME Software"
@@ -426,7 +429,8 @@ END
     shown "Restart now to install it?"
     expect "an application does not cancel them" '
         [[ $(readlink /system-update) == "$offline" && $(state) == "status = \"ready\"" && ! -e /change ]]
-        dnf offline clean; nothing_waits; rm /srv/repo/*/app-3-*.rpm; createrepo_c --quiet /srv/repo'
+        dnf offline clean; nothing_waits; rm /srv/repo/*/app-3-*.rpm; createrepo_c --quiet /srv/repo
+        mv /srv/third.repo /srv/repos/'
 
     apply 0 y
     shown " are installed."
