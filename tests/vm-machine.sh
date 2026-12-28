@@ -15,6 +15,9 @@ stop() {
     done
 }
 trap 'stop; rm -rf "$work"' EXIT
+memory() { echo "MemAvailable: $(($1 * 1048576)) kB" > "$PIXODROME_MEMINFO"; }
+export PIXODROME_MEMINFO="$work/meminfo"
+memory 30
 mkdir -p "$work/bin" "$CALLS" "$PIXODROME_VM_DIRECTORY/base" "$PIXODROME_VM_FIRMWARE"
 touch "$PIXODROME_VM_DIRECTORY/base/45-gnome.qcow2"
 touch "$PIXODROME_VM_FIRMWARE"/OVMF_{CODE,VARS}_4M{,.secboot}.qcow2
@@ -95,6 +98,19 @@ stop
 machine reset $name > /dev/null
 machine start $name --hidden > /dev/null
 expect "reset gives the machine another TPM" "$([[ $(< "$files/tpm/tpm2-00.permall") != "$identity" ]] && echo another)" another
+stop
+
+memory 7
+refused="$(machine start $name --hidden || true)"
+expect "a machine does not start without memory" \
+    "$(grep -c '7168 MB available.*--low-memory' <<< "$refused") $([[ -e $CALLS/qemu.pid ]] && echo started)" "1 "
+machine start $name --hidden --low-memory > /dev/null
+expect "--low-memory starts it all the same" "$([[ -e $CALLS/qemu.pid ]] && echo started)" started
+# The false one has taken nearly nothing of its 6 GB.
+memory 13
+touch "$PIXODROME_VM_DIRECTORY/base/45-kde.qcow2"
+expect "what a running machine will still take is counted" \
+    "$(machine start 45-kde-off --hidden | grep -c 'too little memory')" 1
 stop
 
 touch "$CALLS/QEMU_FAILS"
