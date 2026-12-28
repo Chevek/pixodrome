@@ -18,6 +18,10 @@
 #                                              out and that Pixodrome cannot remove
 #   pixodrome-nvidia-signed packages           those of the driver, without the kernel:
 #                                              none if it was not installed
+#   pixodrome-nvidia-signed in-the-way open|lts   the packages of other NVIDIA drivers that
+#                                              those of Terra for this series do not
+#                                              replace: DNF must remove them in the same
+#                                              transaction
 #   pixodrome-nvidia-signed leave COMMAND...   runs the command that installs another
 #                                              driver, without the locks of this one;
 #                                              they come back if it fails
@@ -157,6 +161,28 @@ other_driver() {
     rpm -qa 'nvidia-*' 'libnvidia-*' | grep -E -- '-[0-9]+xx-' || true
 }
 
+# The packages of the driver of the other series, which has the same files under other names,
+# without any declared conflict. Those of the older series name it. The current one is known by
+# the version of its driver, that all its packages share. nvidia-driver-selinux serves both.
+driver_globs=('akmod-nvidia*' 'kmod-nvidia*' 'nvidia-*' 'libnvidia-*' 'xorg-x11-nvidia*')
+other_series() {
+    local version own='-580xx-'
+    [[ $1 != open ]] || own=' '
+    rpm -qa "${driver_globs[@]}" | grep -E -- '-[0-9]+xx-' | grep -vF -- "$own" || true
+    [[ $1 == lts ]] && version="$(rpm -q --qf '%{version}\n' nvidia-driver)" && [[ $version != 580.* ]] || return 0
+    rpm -qa "${driver_globs[@]}" | grep -F -- "-$version-" | grep -v '^nvidia-driver-selinux-' || true
+}
+
+# Those that keep the driver of Terra for this series out: also all those of RPM Fusion. Its
+# module for the current series stays until the new one, which has the same name. No package needs
+# a version of nvidia-modprobe: the one of the image of the series 580 would stay.
+in_the_way() {
+    rpm -qa 'xorg-x11-drv-nvidia*'
+    other_series "$1"
+    [[ $1 == lts ]] || { rpm -qa nvidia-modprobe | grep -F -- '-580.' || true; return; }
+    rpm -qa 'akmod-nvidia*' 'kmod-nvidia*' 'nvidia-settings*' 'nvidia-modprobe*' | grep -v -- '-580xx-' || true
+}
+
 # If an unknown key is enrolled, it must be the one of akmods, which can then be
 # removed. If the enrolled keys cannot be read, nothing says that there is one.
 check_mok() {
@@ -180,6 +206,30 @@ check_mok() {
     # Its exit code is the opposite of what one expects: only its text counts.
     [[ "$(mokutil --test-key "$akmods_key" || true)" == *"is already enrolled"* ]] ||
         die "The key of akmods is not enrolled: the unknown key is another one, and nothing is changed."
+}
+
+# not_replaced SERIES NAME...: the packages of the other series that the image, which has
+# these names, does not replace.
+not_replaced() {
+    local package
+    other_series "$1" | while read -r package; do
+        # Without the version, the release and the architecture.
+        [[ " ${*:2} " == *" ${package%-*-*} "* ]] || echo "$package"
+    done
+}
+
+# The packages of the driver set the options of the kernel and enable their services when they
+# come. Those of the old one leave last, and undo this if they have other names: do it again.
+driver_names() { rpm -qa --qf '%{name}\n' nvidia-driver nvidia-driver-common 'nvidia-driver-[0-9]*xx' 'xorg-x11-drv-nvidia*'; }
+settle() {
+    local name gone="" services
+    for name in $1; do rpm -q "$name" > /dev/null || gone=1; done
+    [[ -n $gone ]] || return 0
+    nvidia-boot-update post || echo "pixodrome-nvidia-signed: could not set the options of the kernel for the driver" >&2
+    services="$(rpm -qa --qf '[%{filenames}\n]' 'nvidia-driver*' 'nvidia-persistenced*' | sed -n 's#^/usr/lib/systemd/system/\([^/]*\.service\)$#\1#p')" || true
+    # shellcheck disable=SC2086
+    [[ -z $services ]] || systemctl preset $services ||
+        echo "pixodrome-nvidia-signed: could not enable the services of the driver" >&2
 }
 
 # In one transaction, so that the machine always has a driver: if it fails, the
@@ -213,7 +263,7 @@ restore_titles() {
 }
 
 deploy() {
-    local series="$1" digest="$2" kernel name old names removal=() kernels=() versions
+    local series="$1" digest="$2" kernel name old names removal=() kernels=() versions before
     download "$series" "$digest"
     # shellcheck disable=SC1091
     kernel="$(. "$work/rpms/rpms/kmods/nvidia-vars" && echo "$KERNEL_VERSION")"
@@ -222,21 +272,23 @@ deploy() {
     # A module that akmods is still building would be installed afterwards. Only that
     # of root: anyone can give this name to a program.
     timeout 600 bash -c 'while pgrep -U 0 -x akmods >/dev/null; do sleep 5; done' || die "akmods is still building a module"
-    mapfile -t old < <(other_driver)
-    [[ ${#old[@]} -eq 0 ]] || removal=(--action=remove "${old[@]}")
     mapfile -t names < <(rpm -qp --qf '%{name}\n' "$work"/rpms/rpms/{kmods,nvidia}/*.rpm | sort -u)
     [[ ${#names[@]} -gt 0 ]] || die "the packages of the image cannot be read"
+    mapfile -t old < <({ other_driver; not_replaced "$series" "${names[@]}"; } | sort -u)
+    [[ ${#old[@]} -eq 0 ]] || removal=(--action=remove "${old[@]}")
     # Those of the image in place may have other names.
     read -ra old <<< "${locked:-}"
     unlock "${kernel_packages[@]}" "${names[@]}" "${old[@]}"
     # Prefer the kernel from the Fedora repositories, use the one in the image
     # when Fedora has already replaced it.
     for name in "${kernel_packages[@]}"; do kernels+=("$name-$kernel"); done
+    before="$(driver_names)"
     replace_driver "${kernels[@]}" || {
         kernels=("${kernels[@]/#/$work/rpms/kernel-rpms/}")
         replace_driver "${kernels[@]/%/.rpm}"
     }
 
+    settle "$before"
     has_signed_module "$kernel" || die "the installed module is not signed by Universal Blue"
     mapfile -t versions < <(rpm -q "${kernel_packages[@]}" | grep -F "$kernel"; rpm -qa "${names[@]}")
     dnf versionlock add "${versions[@]}"
@@ -304,9 +356,11 @@ case "${1:-}" in
         read -ra old <<< "${locked:-}"
         for name in "${old[@]}"; do [[ $name == kernel* ]] || rpm -qa "$name"; done | sort
         ;;
+    in-the-way) in_the_way "${2:?open or lts}" | sort -u ;;
     leave)
         shift
-        [[ -f $state ]] || exec "$@"
+        before="$(driver_names)"
+        [[ -f $state ]] || { "$@"; settle "$before"; exit; }
         # shellcheck disable=SC1090
         . "$state"
         new_work
@@ -316,6 +370,7 @@ case "${1:-}" in
         unlocked=""
         rm -f "$state"
         restore_titles
+        settle "$before"
         ;;
-    *) die "usage: install open|lts, check, update, older-kernel open|lts, check-mok, packages, leave COMMAND" ;;
+    *) die "usage: install open|lts, check, update, older-kernel open|lts, check-mok, packages, in-the-way open|lts, leave COMMAND" ;;
 esac

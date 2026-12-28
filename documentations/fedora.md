@@ -108,18 +108,25 @@ Constaté dans ces conteneurs :
 
 ### D'une série NVIDIA à l'autre
 
-Vérifié le 27 décembre 2026 en conteneur, sur Fedora 44 et 45 (cas `series_*`) : la fausse carte change, puis les commandes du catalogue essaient de remplacer le pilote. Sans Secure Boot. **Non vérifié sur une vraie carte.**
+Vérifié le 28 décembre 2026 en conteneur, sur Fedora 44 et 45 (cas `series_terra` et `series_signed`) : la fausse carte change quatre fois par cas, et les commandes du catalogue remplacent le pilote à chaque fois. Sans Secure Boot. **Non vérifié sur une vraie carte.**
 
 | Pilote en place | Vers | Résultat |
 |---|---|---|
-| Terra, série 580 | signé, série actuelle | Remplacé |
-| Terra, série 580 | Terra, série actuelle | Échec : mêmes fichiers dans les deux pilotes, sans conflit déclaré |
-| signé, série 580 | signé ou Terra, série actuelle | Échec : le contrôle des transactions bloque des retraits absents de `removes`, dont `libnvidia-ml` |
-| Terra, série actuelle | Terra, série 580 | Échec : mêmes fichiers |
-| signé ou Terra, série actuelle | signé, série 580 | Échec : DNF ne trouve pas de solution, car `nvidia-driver-common` rend obsolètes des paquets de l'image |
-| signé, série actuelle | Terra, série 580 | Échec : retraits absents de `removes`, dont `nvidia-driver-common` |
+| Terra, série 580 | signé ou Terra, série actuelle | Remplacé |
+| signé, série 580 | signé ou Terra, série actuelle | Remplacé |
+| signé ou Terra, série actuelle | signé ou Terra, série 580 | Remplacé |
 
-Chaque échec laisse l'ancien pilote en place, sans rien retirer. Le champ `replaces` du catalogue suit ce tableau. **Défaut connu, non corrigé** : après un changement de carte vers l'autre série, le plan retient quand même un pilote dont les commandes échouent, sauf dans le premier cas.
+- Une seule transaction retire l'ancien pilote et installe le nouveau ; `dnf check` ne signale rien, et aucun paquet de l'ancienne série ne reste. Si elle échoue, l'ancien pilote reste entier : essayé à chaque changement, avec un paquet qui l'exige.
+- Si le noyau en cours n'a pas le module de l'ancien pilote, le plan ne garde que la réparation, et propose le pilote de la nouvelle carte.
+- Le module d'un pilote de Terra est compilé après la transaction. S'il ne se compile pour aucun noyau, l'ancien n'est plus là, mais il ne convenait plus à la carte : nouveau affiche (`pixodrome-nouveau`).
+
+Les deux séries ont les mêmes fichiers, sans conflit déclaré, et DNF ne remplace pas tout de lui-même. Constaté :
+
+- La série 580 de Terra a des noms suffixés (`-580xx`) ; celle d'Universal Blue a les noms de la série actuelle. Seule la version les distingue.
+- `nvidia-driver-common`, propre à la série actuelle, rend obsolètes `libnvidia-cfg`, `libnvidia-gpucomp` et `libnvidia-ml` de l'image 580. Vers la série actuelle, DNF les retire donc : ils sont déclarés. Vers la série 580, il faut retirer `nvidia-driver-common`, sinon DNF ne trouve pas de solution.
+- `pixodrome-nvidia-signed in-the-way open|lts` nomme les paquets à retirer.
+- Aucun paquet n'exige une version de `nvidia-modprobe` : celui de l'image 580 restait avec le pilote actuel de Terra. `dnf do --action=install` ne met pas à jour un paquet déjà installé ; le retirer par son nom complet dans la même transaction donne une simple mise à jour.
+- **Options du noyau et services** : les paquets de l'ancien pilote partent après l'arrivée des nouveaux. Quand leurs noms diffèrent, leur script de retrait enlève `rd.driver.blacklist=nouveau` du menu de démarrage et désactive les services (`nvidia-powerd`, et ceux de la veille pour la série 580), que le nouveau pilote venait d'ajouter. Cela touchait aussi le passage de Terra 580 au pilote signé 580. Les commandes les remettent après la transaction.
 
 ### Retirer un paquet sans en emporter d'autre
 
