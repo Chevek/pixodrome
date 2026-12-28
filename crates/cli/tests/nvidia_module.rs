@@ -34,6 +34,7 @@ fn computer() -> FakeComputer {
         .file(INSTALLED_CATALOGUE, CATALOGUE)
         .command("check fonts", 1, "");
     FakeComputer::new(machine)
+        .when_run("install fonts", Execution::succeeds())
         .with_updates(Execution::succeeds().transaction(&["I kernel-core 7.1-1"]))
 }
 
@@ -87,23 +88,101 @@ fn builds_nothing_without_the_driver_or_without_a_change_for_it() {
     }
 }
 
-#[test]
-fn a_build_that_fails_cancels_the_update_with_its_reason() {
-    let failure = Execution::fails(1)
+fn failure() -> Execution {
+    Execution::fails(1)
         .printing("nv.c:1:2: error: unknown thing")
-        .printing("All the messages: /var/log/pixodrome/nvidia-7.1-1.fc45.x86_64.log");
+        .printing("All the messages: /var/log/pixodrome/nvidia-7.1-1.fc45.x86_64.log")
+}
+
+#[test]
+fn a_new_kernel_without_its_driver_waits_and_the_rest_is_installed() {
     let computer = computer()
         .with_modules_to_build(&[KERNEL, FALLBACK])
-        .when_the_module_is_built(KERNEL, failure);
-    let (exit, output) = apply(&computer, "y\ny\n");
-    let reason = "The updates failed: the NVIDIA driver could not be built for the Linux kernel \
-                  7.1-1.fc45.x86_64, which would display nothing without it.\nThe last messages:\n   \
+        .when_the_module_is_built(KERNEL, failure());
+    let (_, output) = apply(&computer, "y\ny\n");
+    let failed = "The NVIDIA driver could not be built for the Linux kernel 7.1-1.fc45.x86_64.\n   \
                   | nv.c:1:2: error: unknown thing\n   \
-                  | All the messages: /var/log/pixodrome/nvidia-7.1-1.fc45.x86_64.log\n";
-    assert!(output.contains(reason), "{output}");
-    assert_eq!(exit, Exit::NothingApplied);
-    assert_eq!(computer.restarts(), []);
-    assert_nothing_is_left(&computer);
+                  | All the messages: /var/log/pixodrome/nvidia-7.1-1.fc45.x86_64.log\n\
+                  The update goes on.\n";
+    assert!(output.contains(failed), "{output}");
+    assert!(
+        output.contains("   1 of 1: for the Linux kernel 7.2-1.fc45.x86_64\n"),
+        "{output}"
+    );
+    let held = "Held back: the Linux kernel 7.1-1.fc45.x86_64, as the NVIDIA driver could not be \
+                built for it. The kernels already installed stay.\n   \
+                The messages of the build: /var/log/pixodrome/nvidia-7.1-1.fc45.x86_64.log\n   \
+                Packages: kernel-core 7.1-1.fc45.x86_64\n\
+                The next update of the system by Pixodrome tries again.\n\
+                Preparing the system updates.";
+    assert!(output.contains(held), "{output}");
+    assert_eq!(builds_of(&computer, FALLBACK), 1);
+    assert_eq!(computer.restarts(), [Restart::Normal]);
+    computer.start_again();
+    assert!(computer.has_installed_the_updates());
+}
+
+#[test]
+fn a_new_driver_that_fails_for_the_current_kernel_waits_and_the_new_kernel_gets_the_older_one() {
+    let computer = computer()
+        .with_a_new_driver_for(&[FALLBACK])
+        .then_needing_a_module_for(KERNEL)
+        .when_the_module_is_built(FALLBACK, failure());
+    let (_, output) = apply(&computer, "y\ny\n");
+    let held = "Held back: the NVIDIA driver 620.2-1.fc45, as it could not be built for the Linux \
+                kernel 7.2-1.fc45.x86_64, which stays. The installed one stays.\n";
+    assert!(output.contains(held), "{output}");
+    assert!(!output.contains("Held back: the Linux kernel"), "{output}");
+    assert_eq!(builds_of(&computer, FALLBACK), 1);
+    assert_eq!(builds_of(&computer, KERNEL), 1);
+    assert_eq!(computer.restarts(), [Restart::Normal]);
+}
+
+#[test]
+fn both_wait_if_the_older_driver_does_not_build_for_the_new_kernel_either() {
+    let computer = computer()
+        .with_a_new_driver_for(&[FALLBACK])
+        .then_needing_a_module_for(KERNEL)
+        .when_the_module_is_built(FALLBACK, failure())
+        .when_the_module_is_built(KERNEL, failure());
+    let (_, output) = apply(&computer, "y\ny\n");
+    assert!(output.contains("Held back: the NVIDIA driver"), "{output}");
+    assert!(output.contains("Held back: the Linux kernel"), "{output}");
+    assert_eq!(computer.restarts(), [Restart::Normal]);
+}
+
+/// The computer after an update that held back a kernel.
+fn updated_without_the_kernel() -> FakeComputer {
+    let computer = computer()
+        .with_modules_to_build(&[KERNEL])
+        .when_the_module_is_built(KERNEL, failure())
+        // Not enough by itself to apply anything.
+        .installing_the_updates_hours_ago(48);
+    apply(&computer, "y\ny\n");
+    computer.start_again();
+    computer
+}
+
+#[test]
+fn what_is_held_back_does_not_prevent_the_application() {
+    let computer = updated_without_the_kernel();
+    let (_, output) = apply(&computer, "y\n");
+    let held = "The rest of the system is up to date.\nHeld back: the Linux kernel 7.1-1.fc45.x86_64, as the \
+                NVIDIA driver could not be built for it.";
+    assert!(output.contains(held), "{output}");
+    assert!(!output.contains("must be installed first"), "{output}");
+    assert!(computer.executed().contains(&"install fonts".to_owned()));
+}
+
+#[test]
+fn the_next_update_tries_again_to_build_what_was_held_back() {
+    let computer = updated_without_the_kernel();
+    computer.publish_updates(Execution::succeeds().transaction(&["I kernel-core 7.1-1"]));
+    computer.needing_modules_again(&[KERNEL]);
+    let (_, output) = apply(&computer, "y\ny\n");
+    assert!(!output.contains("Held back"), "{output}");
+    assert_eq!(builds_of(&computer, KERNEL), 2);
+    assert_eq!(computer.restarts(), [Restart::Normal, Restart::Normal]);
 }
 
 #[test]

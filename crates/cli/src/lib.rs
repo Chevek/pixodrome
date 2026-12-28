@@ -10,6 +10,7 @@ mod eac;
 mod firmware;
 mod firmware_updates;
 mod flatpaks;
+mod held_back;
 mod json;
 mod requirement;
 mod restart;

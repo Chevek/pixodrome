@@ -41,10 +41,12 @@ jobs:
           - { trial: nvidia-update, fedora: 44, case: 580xx-fedora }
           - { trial: nvidia-update, fedora: 44, case: current-cachyos }
           - { trial: nvidia-update, fedora: 44, case: 580xx-cachyos-lts }
+          - { trial: nvidia-update, fedora: 44, case: current-held }
           - { trial: nvidia-update, fedora: 45, case: current-fedora }
           - { trial: nvidia-update, fedora: 45, case: 580xx-fedora }
           - { trial: nvidia-update, fedora: 45, case: current-cachyos }
           - { trial: nvidia-update, fedora: 45, case: 580xx-cachyos-lts }
+          - { trial: nvidia-update, fedora: 45, case: current-held }
     steps:
       - uses: actions/checkout@v7
       - run: tests/containers/${{ matrix.trial }}.sh ${{ matrix.fedora }} ${{ matrix.case }}

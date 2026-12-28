@@ -175,12 +175,18 @@ Marche à suivre [essai] :
 **Dans Pixodrome**, `system/pixodrome-module-build` suit cette marche avant la mise à jour préalable. Essais de `tests/containers/nvidia-update.sh`, avec le vrai assistant lancé par `pkexec` : réussis le 28/12/2026 dans des conteneurs Fedora 44 et 45, avec le pilote courant et la série 580, un noyau Fedora seul, CachyOS et CachyOS LTS. L'ancien pilote et l'ancien module y sont des paquets fabriqués ; le nouveau pilote, les noyaux et les compilations sont vrais. Sans vraie carte NVIDIA. Après deux démarrages de systemd, chaque noyau a le module compilé avant, au bit près, et `akmods` ne recompile rien. Les essais ont aussi montré :
 
 - les en-têtes du noyau que DNF retire partent avec lui, sans question : DNF ne le ferait plus lui-même, car ceux du nouveau noyau sont déjà là ;
-- après un arrêt ou un échec, les en-têtes installés pour rien sont retirés ;
+- après un arrêt, ou pour un noyau mis en attente, les en-têtes installés pour rien sont retirés ;
 - quitter pendant une compilation arrête tous ses compilateurs en quelques secondes ; `PrivateTmp` est sans effet dans un conteneur sans root, donc le nettoyage de `/tmp` après un arrêt **reste à vérifier** en machine virtuelle ;
 - DNF garde sa copie des modules dans `/var/lib/dnf/offline/packages` : ceux de Pixodrome sont supprimés avant le redémarrage ;
 - `rpmkeys --checksig` accepte un paquet sans signature (« digests OK ») : il faut lire « signatures OK » ;
 - un noyau qui reste, sans en-têtes disponibles et sans module, est laissé tel quel ;
 - la place est comptée avant l'accord : 900 Mio dans `/tmp`, ou 3 000 Mio pour la série 580, et la source du pilote téléchargée deux fois (25 Mo, ou 397 Mo pour la série 580).
+
+**Module qui ne se compile pas** : `pixodrome-module-build` met en attente le nouveau noyau, ou le nouveau pilote si un noyau qui a son module aujourd'hui le perdait, puis prépare le reste. Le nouveau noyau est alors essayé avec l'ancien pilote. Cas `current-held` de `nvidia-update.sh`, réussi le 28/12/2026 dans des conteneurs Fedora 44 et 45, avec des en-têtes rendus invalides exprès, donc une compilation qui échoue vraiment, et sans vraie carte :
+
+- noyau en attente : le noyau en cours reçoit le nouveau pilote et son module, et le reste est à jour ; `apply --yes` passe ensuite, même sans mise à jour récente ;
+- pilote en attente : le nouveau noyau s'installe avec le module de l'ancien pilote, et le noyau en cours garde le sien ;
+- `dnf upgrade --assumeno` propose toujours ce qui attend. L'exigence se lève parce que tout ce qu'il propose est dans la liste gardée, à la même version : un noyau plus récent la rétablit.
 
 Installer `akmods` sans les en-têtes d'un noyau Fedora amène ceux du noyau de débogage (`kernel-debug-devel`) [essai].
 

@@ -4,8 +4,11 @@ use std::time::Duration;
 
 use pixodrome_engine::Machine;
 
+use crate::update::held::{HeldBack, held_back};
+
 /// Whether DNF has something to install, without root: it only writes to the cache of dnf
-/// in the home directory. Ends with 0 if not, 100 if so, or another code if it cannot tell.
+/// in the home directory. Ends with 0 if not, 100 if so, [`ONLY_HELD_BACK`] if the last
+/// update left out all of it, or another code if it cannot tell.
 /// Prints the repositories that do not answer, which are never a failure here.
 ///
 /// `check-upgrade` alone announces without end a package that needs something held back:
@@ -26,10 +29,16 @@ for repository in $(sort -u <<< "$unreachable"); do
 done
 (( code == 100 )) || exit "$code"
 answer="$(dnf -q upgrade --assumeno "${options[@]}" 2>&1)" && exit 0
-[[ $answer != *"Operation aborted by the user."* ]] || exit 100
+if [[ $answer == *"Operation aborted by the user."* ]]; then
+    /usr/libexec/pixodrome/pixodrome-module-build only-held <<< "$answer" 2> /dev/null && exit 101
+    exit 100
+fi
 echo "$answer" >&2
 exit 1
 "#;
+
+/// How [`CHECK_UPDATES`] ends if only what [`held_back`] gives is left.
+pub const ONLY_HELD_BACK: i32 = 101;
 
 /// All the lists may have to be downloaded, on a slow connection.
 const LIMIT: Duration = Duration::from_secs(300);
@@ -51,6 +60,8 @@ pub struct UpdateSearch {
 pub enum SystemUpdates {
     None,
     Available,
+    /// All that is left waits because the NVIDIA driver does not build: nothing is required.
+    HeldBack(HeldBack),
     /// Never to take for [`Self::None`].
     Unknown(UnknownUpdates),
 }
@@ -91,6 +102,9 @@ pub fn system_updates(machine: &dyn Machine) -> UpdateSearch {
             SystemUpdates::Unknown(UnknownUpdates::Unreachable(of_fedora))
         }
         Some(0) => SystemUpdates::None,
+        Some(ONLY_HELD_BACK) => {
+            held_back(machine).map_or(SystemUpdates::Available, SystemUpdates::HeldBack)
+        }
         Some(100) => SystemUpdates::Available,
         _ => {
             let mut lines = output.stderr.lines().rev();
