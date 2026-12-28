@@ -101,12 +101,12 @@ La TUI vient d'abord : la plus simple à tester, elle éprouve le moteur avant l
 **Traductions**
 
 - Rien n'existe encore : ni gettext, ni fichier `.po`. Les textes sont en anglais dans `crates/cli/src/` et dans `modifications.toml` (`title`, `windows`, `summary`, `notice`).
-- Les 11 langues d'`AGENTS.md` sont visées dès la v1. Une relecture par des locuteurs natifs est souhaitée.
+- 11 langues sont visées dès la v1, avec gettext et l'anglais pour source : en, zh_CN, ru, es, pt_BR, de, fr, ja, pl, ko, tr. Une relecture par des locuteurs natifs est souhaitée.
 
 **Distribution**
 
 - RPM dans un COPR au nom du mainteneur, ce qui demande un compte Fedora ([ADR 0003](adr/0003-rpm-copr-plutot-que-flatpak.md)). Le RPM se construit déjà : `packaging/build-rpm.sh`.
-- L'API libadwaita 1.9 reste la base jusqu'à l'abandon de Fedora 44. La date de cet abandon n'est pas décidée.
+- L'API libadwaita 1.9 reste la base jusqu'à l'abandon de Fedora 44. Une version de Fedora est abandonnée à sa fin de vie officielle ([carte du code](architecture.md)).
 
 ## Fin de l'ancien script
 

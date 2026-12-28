@@ -44,10 +44,12 @@ Lancer Fedora 44 et 45 côte à côte. Pendant un travail à plusieurs branches,
 ## Mémoire, disque, inotify
 
 - Le nombre de conteneurs et de compilateurs suit la mémoire et le disque libres. Plusieurs lancements peuvent se croiser. `--jobs N` et `--compilers N` le fixent, pour `leftovers.sh` et `nvidia-update.sh`.
-- `leftovers.sh` et `nvidia-update.sh` ne démarrent aucun conteneur s'il reste moins de 8 Go de mémoire disponibles, ou un tiers du total si c'est moins. Le script l'écrit (« waiting: ») et abandonne après 45 minutes. Les autres ne regardent pas la mémoire : la vérifier avant de les lancer côte à côte.
+- Aucun script ne démarre de conteneur s'il reste moins de 8 Go de mémoire disponibles, ou un tiers du total si c'est moins. Le script l'écrit (« waiting: ») et abandonne après 45 minutes.
 - Les conteneurs avec systemd (`apply`, `stop`, `update`, `gnome-extensions`, `nvidia-update`) attendent d'eux-mêmes si `fs.inotify.max_user_instances` (128 par défaut, pour tout l'utilisateur) est presque épuisé. Ce réglage appartient au mainteneur. Épuisé, il donne « Failed to connect to system scope bus: Connection refused » : ce n'est alors ni la charge ni le code.
 - `nvidia-update.sh` garde l'ordinateur de départ en image locale jusqu'au lendemain ; `--remake` le refait.
 - `leftovers.sh` garde ses téléchargements deux semaines au plus dans `~/.cache/pixodrome-tests`. Ce dossier peut être supprimé quand rien ne tourne.
+- Sous 3 % de disque libre, ostree refuse d'écrire : `update.sh` échoue alors à son étape Flatpak.
+- Chaque conteneur copie `system/` et `modifications.toml` à son démarrage : ne pas les modifier pendant un essai, ou le lancer depuis un autre worktree.
 
 ## Un essai de la nuit a échoué
 

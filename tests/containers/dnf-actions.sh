@@ -12,6 +12,8 @@
 #   transactions.jsonl   what the control read and answered, one line per transaction
 set -euo pipefail
 here="$(cd "$(dirname "$0")/../.." && pwd)"
+# shellcheck source=tests/containers/common.sh
+. "$here/tests/containers/common.sh"
 image=registry.fedoraproject.org/fedora
 all_versions=(44 45)
 
@@ -293,6 +295,7 @@ try_version() {
         podman pull --quiet "$image:$version" > /dev/null
         pulled="$image:$version"
     fi
+    wait_for_memory "Fedora $version" || fail "the memory is short"
     podman run --detach --rm --init --name "$container" "$image:$version" sleep infinity > "$work/log"
     try
 }

@@ -67,6 +67,8 @@ kernels() { local kernel; for kernel in /lib/modules/*/vmlinuz; do kernel="${ker
 version_of() { dnf repoquery -q --qf '%{evr}\n' "$@" | sort -V; }
 nothing_waits() { ls -l / /usr/lib/sysimage/libdnf5/offline || true; [[ ! -L /system-update && ! -e $work ]]; }
 # Nothing of a build is left: neither a process, nor a file, nor the headers of an absent kernel.
+# "! command" would not end a script run with "bash -e".
+refute() { if "$@"; then echo "succeeds: $*"; return 1; fi; }
 no_build() {
     local headers
     if pgrep -u akmods -a; then return 1; fi
@@ -268,7 +270,7 @@ END
         echo "post_transaction:kernel-devel:in::/root/break" > /etc/dnf/libdnf5-plugins/actions.d/break.actions
         kernels > /root/kernels
         new="$(version_of kernel-core | tail -n 1)"; echo "${new#*:}.$(uname -m)" > /root/new
-        ! grep -xF "$(< /root/new)" /root/kernels'
+        refute grep -xF "$(< /root/new)" /root/kernels'
     new="$(podman exec "$container" cat /root/new)" current="$(podman exec "$container" cat /etc/fake/running)"
     apply 7 $'y\ny\nn'
     shown "The NVIDIA driver could not be built for the Linux kernel $new."
@@ -288,7 +290,7 @@ END
         driver="$(rpm -q --qf "%{version}" nvidia-driver)"; [[ $driver != '"$older"' ]]
         /usr/libexec/pixodrome/pixodrome-driver-module check "$(< /etc/fake/running)"
         dnf upgrade --assumeno > /root/left 2>&1 || true; cat /root/left; grep "^ kernel-core " /root/left
-        ! grep -E "^ (akmod-)?nvidia" /root/left; no_build'
+        refute grep -E "^ (akmod-)?nvidia" /root/left; no_build'
 
     # Nothing else is left: the application may start, even after more than a day.
     prepare 'mv /var/lib/pixodrome/update.json /root/'
@@ -339,7 +341,7 @@ try() {
         mkdir /root/kept; cd /root/kept
         while read -r package; do (set +o pipefail; rpm2cpio "$package" | cpio -idm --quiet); done < /root/modules
         find . -name "nvidia.ko*" | sort | xargs sha256sum | sed -E "s, [^ ]*/modules/([^/]*)/.*, \1," | tee /root/sums
-        if [[ -e /etc/fake/leaves ]]; then ! grep -F "$(< /etc/fake/leaves)" /root/sums; fi'
+        if [[ -e /etc/fake/leaves ]]; then refute grep -F "$(< /etc/fake/leaves)" /root/sums; fi'
     # The next one that starts is the newest of the same kind.
     case "$flavour" in fedora) kind='[-][0-9]*\.fc' ;; cachyos) kind='\.cachyos' ;; cachyos-lts) kind='\.cachylts' ;; esac
     restart "awk '{ print \$2 }' /root/sums | grep '$kind' | sort -V | tail -n 1"
@@ -354,7 +356,7 @@ try() {
         done'
     expect "akmods built nothing again" '
         ls /var/cache/akmods/nvidia*/ | diff /root/built-before -
-        journalctl --no-pager --boot --unit "akmods*" --output cat; ! pgrep -U 0 -x akmods'
+        journalctl --no-pager --boot --unit "akmods*" --output cat; refute pgrep -U 0 -x akmods'
     if [[ $flavour == cachyos ]]; then
         expect "the headers of the kernel that left went with it" '
             leaves="$(< /etc/fake/leaves)"; [[ ! -e /lib/modules/$leaves/vmlinuz && ! -e /usr/src/kernels/$leaves ]]

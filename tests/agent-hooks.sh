@@ -1,17 +1,48 @@
 #!/usr/bin/bash
 # shellcheck disable=SC2016  # commands to judge, not to run
-# Tests which commands the hook of Claude Code refuses. None of them runs.
+# Tests what the hooks of Claude Code (.claude/settings.json) refuse, submit to the
+# maintainer or accept. None of these commands runs. Most come from real sessions.
 set -euo pipefail
 here="$(cd "$(dirname "$0")/.." && pwd)"
-hook="$(python3 -I -c 'import json, sys
-print(json.load(open(sys.argv[1]))["hooks"]["PreToolUse"][0]["hooks"][0]["command"])' "$here/.claude/settings.json")"
-answer() {
-    python3 -I -c 'import json, sys; print(json.dumps({"tool_input": {"command": sys.argv[1]}}))' "$1" |
-        CLAUDE_PROJECT_DIR="$here" bash -c "$hook" 2>&1 && echo accepted
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+command_of() {
+    python3 -I -c 'import json, sys
+[entry] = json.load(open(sys.argv[1]))["hooks"][sys.argv[2]]
+print(entry["hooks"][0]["command"])' "$here/.claude/settings.json" "$1"
 }
-refused() { [[ $(answer "$1") == *"kill NUMBER"* ]] || { echo "FAIL not refused: $1"; exit 1; }; echo "ok   refused: ${1//$'\n'/ }"; }
-accepted() { [[ $(answer "$1") == accepted ]] || { echo "FAIL not accepted: $1"; exit 1; }; echo "ok   accepted: ${1//$'\n'/ }"; }
+hook="$(command_of PreToolUse)"
 
+# A repository of its own: a branch, words to keep private, and later the checked trees.
+repository="$work/repository"
+git init -q -b main "$repository"
+git -C "$repository" -c user.name=test -c user.email=test@example.org commit -q --allow-empty -m first
+commit="$(git -C "$repository" rev-parse HEAD)"
+echo "Secret Board 9000" > "$repository/.git/private-words"
+mkdir "$work/bin"
+printf '#!/usr/bin/bash\n[[ $* == "pr view"* ]] && echo %s\n' "$commit" > "$work/bin/gh"
+chmod +x "$work/bin/gh"
+
+background=""
+answer() {
+    python3 -I -c 'import json, sys
+print(json.dumps({"cwd": sys.argv[2], "tool_input": {"command": sys.argv[1], "run_in_background": bool(sys.argv[3])}}))' \
+        "$1" "$repository" "$background" | PATH="$work/bin:$PATH" CLAUDE_PROJECT_DIR="$here" bash -c "$hook" |
+        python3 -I -c 'import json, sys
+text = sys.stdin.read()
+print(json.loads(text)["hookSpecificOutput"]["permissionDecision"] if text else "accepted")'
+}
+is() {
+    local got shown="${2//$'\n'/ }"
+    got="$(answer "$2")"
+    [[ $got == "$1" ]] || { echo "FAIL $got, not $1: $2"; exit 1; }
+    echo "ok   $1: ${shown:0:110}"
+}
+refused() { is deny "$1"; }
+submitted() { is ask "$1"; }
+accepted() { is accepted "$1"; }
+
+# Processes found by their command line.
 refused "pkill -f 'target/debug/deps/update-'"
 refused "pkill -9 -f trial.sh"
 refused "pkill -fx trial.sh"
@@ -19,9 +50,117 @@ refused "pkill --full trial.sh"
 refused $'cd /tmp\npkill -f trial.sh; ls'
 refused "ls && pkill -f trial.sh"
 refused 'kill $(pgrep -f trial.sh)'
+refused 'kill $(cat /dev/null; pgrep -f trial.sh) 2>/dev/null'
+refused "P=\$(pgrep -f 'qemu.*x'); [[ \$P ]] && kill \$P"
+refused "for p in \$(pgrep -f 'trial.sh 4'); do kill \$p; done"
+refused "pgrep -f trial.sh > /tmp/list; xargs kill < /tmp/list"
+refused "bash -c 'pkill -f trial.sh'"
 accepted "pkill -x swtpm"
 accepted "pkill -TERM -P 1234"
 accepted "pkill -F /run/a.pid"
-accepted "pgrep -f trial.sh"
+accepted "pgrep -af 'leftovers.sh akmods_cachyos'"
+accepted "pgrep -af trial.sh; kill 1234"
+accepted 'sleep 9 & kill $!; pgrep -f trial.sh'
 accepted "kill 1234; tail -f log"
 accepted "grep -rn 'pkill -f' tests"
+accepted "podman exec \"\$container\" bash -c 'pkill -f trial.sh'"
+
+# What changes this computer.
+refused "cargo run --locked -q -p pixodrome-cli -- apply --yes"
+refused "timeout 60 ./target/debug/pixodrome-cli apply"
+refused "pixodrome-cli --catalogue modifications.toml apply"
+refused "/usr/libexec/pixodrome/pixodrome-helper --update-system"
+refused "cargo run -p pixodrome-cli --bin pixodrome-helper -- --update-system"
+refused "bash system/pixodrome-gnome-extension UUID"
+refused "sudo dnf install tree"
+refused "ls | pkexec tee /etc/x"
+refused $'echo $((1 << 2))\nsudo ls'
+refused $'cat <<< text\nsudo ls'
+refused $'cat <<E\ntext\nE\nsudo ls'
+accepted "cargo run --locked -q -p pixodrome-cli -- apply --help 2>&1 | head -40"
+accepted "cargo run --locked -q -p pixodrome-cli -- plan --catalogue modifications.toml --json"
+accepted "cargo test --locked -p pixodrome-cli --test apply"
+accepted "m type \$'clear; pixodrome-cli apply\\n'"
+accepted $'$V type "clear; pixodrome-cli apply --add caffeine\n"'
+accepted 'podman exec --user alice "$container" pixodrome-cli apply --yes'
+accepted 'grep -rn "checking_updates\|pixodrome-cli apply" tests/containers/*.sh'
+accepted $'cat > doc.md <<\'E\'\npixodrome-cli apply\nsudo dnf install tree\npkill -f x\nE\nls'
+accepted $'cat > a <<A > b <<-"B"\nsudo x\nA\n\tpkexec y\n\tB\nls'
+accepted "cat system/pixodrome-gnome-extension; chmod +x tests/gnome-extension.sh system/pixodrome-gnome-extension"
+accepted "bash -n system/pixodrome-gnome-extension"
+accepted '$M ssh root@$O "sudo systemctl poweroff"'
+accepted "command -v sudo # pkexec, sudo"
+
+# Where the work goes.
+refused "git push codeberg main"
+refused "git -C . push https://codeberg.org/Chevek/Fedora-CCG.git topic"
+refused "git push origin HEAD:main"
+refused "git push origin main"
+refused "git push -q 2>&1"
+refused "git push -u origin HEAD"
+accepted "git push -qu origin topic"
+accepted "git switch -c topic && git push -u origin HEAD"
+accepted "git push origin --delete topic"
+accepted "git push origin v0.2.0"
+accepted "git clone https://codeberg.org/bloudraad/akasia"
+git -C "$repository" switch -qc topic
+accepted "git push -q"
+
+# Slow trials without their case, and waiting for GitHub.
+refused "tests/containers/leftovers.sh"
+refused "tests/containers/leftovers.sh 45 > log 2>&1"
+refused "bash tests/containers/leftovers.sh --jobs 4 44 45"
+refused "tests/containers/nvidia-update.sh 44"
+accepted "tests/containers/leftovers.sh 45 lact"
+accepted "tests/containers/leftovers.sh --list 44"
+accepted 'tests/containers/leftovers.sh 45 "$@"'
+accepted "wc -l tests/containers/leftovers.sh"
+refused "gh pr checks 115 --watch"
+refused "timeout 100 gh run watch 1234"
+accepted "gh pr checks 115"
+background=1
+accepted "gh pr checks 115 --watch"
+background=""
+
+# What others read.
+submitted "gh issue create --repo CachyOS/copr-linux-cachyos --title x --body y"
+submitted "gh issue comment https://github.com/CachyOS/copr-linux-cachyos/issues/136 --body y"
+submitted "gh api repos/terrapkg/packages/issues -f title=x"
+submitted "gh api -X POST repos/terrapkg/packages/issues --input file"
+accepted "gh issue view 136 -R CachyOS/copr-linux-cachyos"
+accepted "gh api repos/ratatui/ratatui/issues/2651"
+accepted "gh api -X GET search/issues -f q=x"
+accepted "gh api repos/{owner}/{repo}/issues/3/comments -f body=x"
+accepted "gh issue create --title x --body y"
+accepted "gh issue comment 3 -R Chevek/pixodrome --body y"
+refused "gh issue create --title x --body 'A secret  board 9000 with it'"
+echo "On a Secret Board 9000" > "$work/body.md"
+refused "gh pr edit 3 --body-file $work/body.md"
+refused "gh pr edit 3 -F$work/body.md"
+refused $'git commit -F - <<E\nTried on a Secret Board 9000\nE'
+refused $'gh pr create --title x --body "$(cat <<\'E\'\nIt\'s on a Secret Board 9000 :)\nE\n)"'
+accepted $'gh pr create --title x --body "$(cat <<\'E\'\nIt\'s here :) sudo x\nE\n)"; ls'
+accepted "cd $HOME/x; gh issue create --title x --body-file $HOME/x/body.md"
+accepted "grep -r 'Secret Board 9000' ."
+
+# A merge: what tools/check.sh accepted, and nothing else.
+refused "gh pr merge 3 --merge"
+refused "gh pr merge 3 --merge --match-head-commit $commit"
+git -C "$repository" rev-parse "$commit^{tree}" > "$repository/.git/checked-trees"
+accepted "gh pr merge 3 --merge --delete-branch"
+accepted "gh pr merge 3 --merge --match-head-commit $commit"
+accepted 'gh pr merge 3 --merge --match-head-commit "$(git rev-parse topic)"'
+
+# A command that it cannot read is for bash to refuse.
+accepted "echo 'not closed"
+accepted ""
+
+# The start of a session: only a last run that failed.
+session="$(command_of SessionStart)"
+start_session() { PATH="$work/bin:$PATH" CLAUDE_PROJECT_DIR="$here" bash -c "$session" < /dev/null; }
+printf '#!/usr/bin/bash\n[[ $* != *containers.yml* ]] || echo "Containers 2026-12-27 https://example.org/1"\n' > "$work/bin/gh"
+[[ $(start_session) == *"Containers 2026-12-27 https://example.org/1"* ]] || { echo "FAIL the failed night is not told"; exit 1; }
+echo "ok   a failed night is told"
+printf '#!/usr/bin/bash\nexit 1\n' > "$work/bin/gh"
+[[ -z $(start_session) ]] || { echo "FAIL something is told without a network"; exit 1; }
+echo "ok   without a network, nothing is told"

@@ -42,6 +42,8 @@ Ailleurs :
 
 - `dnf groupupdate` et `dnf config-manager --enable` n'existent plus.
 - `dnf config-manager setopt` échoue (code 1) si un seul des dépôts nommés est absent. Il écrit les options d'un dépôt dans `/etc/dnf/repos.override.d/99-config_manager.repo`, lisible sans root ; `unsetopt` n'y retire que l'option nommée, et réussit même si elle n'y est pas. Les options générales, comme `max_parallel_downloads` et `countme`, vont dans `/etc/dnf/dnf.conf` (essayé en machine virtuelle, 27/12/2026).
+- `dnf repoquery` n'a pas l'option `--showduplicates` : il montre déjà toutes les versions. `dnf list --showduplicates` existe.
+- Sur Fedora 45, les fichiers `.repo` de Fedora sont dans `/usr/share/dnf5/repos.d`, plus dans `/etc/yum.repos.d`.
 - `dnf versionlock delete` n'accepte que des noms exacts : voir [`nvidia.md`](nvidia.md#comment-le-pilote-signé-est-il-installé-et-mis-à-jour-).
 
 ### Retirer un paquet sans en emporter d'autre
@@ -110,6 +112,7 @@ Ce que fait le greffon :
 Pièges :
 
 - **Tout passe, sans erreur**, si le greffon ou les greffons sont désactivés, si le fichier `.actions` ou `raise_error=1` manque, si la ligne contient une variable `${…}` inconnue, ou avec `--no-plugins`, `--disable-plugin`, `--setopt=pluginconfpath=` et `LIBDNF_PLUGINS_CONFIG_DIR`.
+- **Tout passe aussi** si un fichier `.actions` lu avant le nôtre, dans l'ordre alphabétique, contient la même commande sans `raise_error=1` : le greffon saute la nôtre comme un doublon (constaté sur Fedora 44, 25/12/2026). La vérification faite avant chaque modification le détecte.
 - `dnf --version` liste aussi un greffon désactivé, en version `0.0.0`.
 - Si le fichier `actions.so` manque, ou si un seul fichier `.actions` est mal écrit, **plus aucun `dnf` ne fonctionne**.
 - Programme de contrôle absent, non exécutable, en échec, tué ou incohérent : la transaction est bloquée. S'il ne finissait jamais, DNF attendrait sans limite : le nôtre s'arrête après 30 s.

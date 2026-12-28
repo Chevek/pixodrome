@@ -71,6 +71,7 @@ Elles ont les mêmes fichiers, sans conflit déclaré. Constaté le 28/12/2026 (
 - `nvidia-driver-common`, propre à la série actuelle, rend obsolètes `libnvidia-cfg`, `libnvidia-gpucomp` et `libnvidia-ml` de l'image 580 : ils sont déclarés dans `removes`. Vers la série 580, il faut retirer `nvidia-driver-common`, sinon DNF ne trouve pas de solution.
 - Aucun paquet n'exige une version de `nvidia-modprobe` : celui de l'image 580 restait avec le pilote actuel. `dnf do --action=install` ne met pas à jour un paquet déjà installé ; le retirer par son nom complet dans la même transaction donne une simple mise à jour.
 - **Options du noyau et services** : les paquets de l'ancien pilote partent après l'arrivée des nouveaux. Leur script de retrait enlève `rd.driver.blacklist=nouveau` du menu de démarrage et désactive les services (`nvidia-powerd`, et ceux de la veille pour la série 580) que le nouveau venait d'ajouter. Les commandes les remettent après la transaction.
+- Un paquet ajouté par l'utilisateur et absent de `removes`, comme `nvidia-libXNVCtrl-devel` ou `libnvidia-fmdrv`, bloque la transaction : l'ancien pilote reste [lu dans le code, pas essayé].
 - `pixodrome-nvidia-signed in-the-way open|lts` nomme ce que DNF ne remplace pas de lui-même.
 
 ## Pour quel noyau le pilote est-il compilé ?

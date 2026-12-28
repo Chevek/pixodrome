@@ -37,6 +37,7 @@ tests/vm/machine.sh ssh root@45-kde-off mokutil --sb-state
 - `key` nomme des **places** d'un clavier américain : sur un clavier français, `ctrl-q` donne Ctrl+A. `type` trouve seul les touches de chaque caractère.
 - Ne rien taper dans la fenêtre pendant qu'un agent la pilote. `Ctrl+Alt+G` rend la souris et le clavier à l'ordinateur.
 - Écran plus grand, à taper dans la session : `kscreen-doctor output.1.mode.1920x1080@60` (KDE), `gdctl set -LpM Virtual-1 -m 1920x1080@60.000` (GNOME).
+- `machine.sh` ne sait pas cliquer : tout faire au clavier. Sous GNOME, taper deux fois Échap après l'ouverture d'une fenêtre, sinon la vue d'ensemble reçoit les touches.
 - GNOME verrouille l'écran après cinq minutes : `gsettings set org.gnome.desktop.session idle-delay 0`.
 
 ## Le firmware virtuel

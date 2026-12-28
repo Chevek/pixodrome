@@ -1,0 +1,426 @@
+#!/usr/bin/python3 -I
+"""Claude Code asks this before each command of its Bash tool (.claude/settings.json).
+
+Refuses what this project never does on this computer, and submits to the maintainer what
+goes to other projects. Each rule says what to do instead. Tests: tests/agent-hooks.sh.
+
+It guards against a mistake, not against a will: a script in a file is not read. What runs
+in a container, in a machine or in a text (quotes, heredoc) is not judged.
+"""
+
+import json
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+OURS = "chevek/pixodrome"
+PROJECT = Path(__file__).resolve().parents[2]
+
+
+class Decision(Exception):
+    def __init__(self, decision, reason):
+        super().__init__(reason)
+        self.decision, self.reason = decision, reason
+
+
+def refuse(reason):
+    raise Decision("deny", reason)
+
+
+# --- Reading the shell -------------------------------------------------------------------
+
+SEPARATORS = set(";&|()\n")
+KEYWORDS = {"do", "then", "else", "elif", "if", "while", "until", "!", "{", "}", "time"}
+ASSIGNMENT = re.compile(r"[A-Za-z_]\w*\+?=")
+HEREDOC = re.compile(r"<<(-?)[ \t]*['\"\\]?([\w.-]+)['\"]?")
+# The commands that run another, and their options that take a value.
+WRAPPERS = {
+    "timeout": {"-k", "-s", "--kill-after", "--signal"},
+    "env": {"-u", "-C", "--unset", "--chdir"},
+    "nice": {"-n"},
+    "ionice": {"-c", "-n"},
+    "nohup": set(),
+    "setsid": set(),
+    "exec": {"-a"},
+    "command": set(),
+    "stdbuf": {"-i", "-o", "-e"},
+    "xargs": {"-n", "-P", "-I", "-L", "-s", "-d", "-a", "-E"},
+}
+
+
+def end_of_substitution(text, start):
+    """The index after the ")" that closes the "$(" whose content starts here."""
+    depth, i, heredocs = 1, start, []
+    while i < len(text):
+        c = text[i]
+        if heredoc := HEREDOC.match(text, i):
+            heredocs.append((heredoc[2], bool(heredoc[1])))
+            i = heredoc.end()
+            continue
+        if c == "\n" and heredocs:
+            i, heredocs = after_heredocs(text, i + 1, heredocs), []
+            continue
+        if c == "\\":
+            i += 1
+        elif c == "'":
+            i = text.index("'", i + 1)
+        elif c == '"':
+            i = end_of_quotes(text, i + 1) - 1
+        elif c == "(":
+            depth += 1
+        elif c == ")":
+            depth -= 1
+            if depth == 0:
+                return i + 1
+        i += 1
+    raise ValueError("not closed")
+
+
+def end_of_quotes(text, start):
+    i = start
+    while i < len(text):
+        if text[i] == "\\":
+            i += 1
+        elif text[i] == '"':
+            return i + 1
+        elif text.startswith("$(", i):
+            i = end_of_substitution(text, i + 2) - 1
+        i += 1
+    raise ValueError("not closed")
+
+
+def substitutions(text):
+    """The commands of each $(...) and `...` of a word."""
+    found, i = [], 0
+    while i < len(text):
+        if text[i] == "\\":
+            i += 1
+        elif text.startswith("$((", i):
+            i = end_of_substitution(text, i + 2) - 1
+        elif text.startswith("$(", i):
+            end = end_of_substitution(text, i + 2)
+            found += commands(text[i + 2 : end - 1])
+            i = end - 1
+        elif text[i] == "`":
+            end = text.index("`", i + 1)
+            found += commands(text[i + 1 : end])
+            i = end
+        i += 1
+    return found
+
+
+def after_heredocs(text, i, heredocs):
+    for mark, tabs in heredocs:
+        while i < len(text):
+            line = text[i:].partition("\n")[0]
+            i += len(line) + 1
+            if (line.lstrip("\t") if tabs else line) == mark:
+                break
+    return i
+
+
+def commands(text):
+    """The simple commands of a script, each a list of words without their quotes."""
+    found, words, word, heredocs = [], [], None, []
+    i = 0
+    while i < len(text):
+        c, piece, end = text[i], None, i + 1
+        if c == "\\":
+            end = i + 2
+            piece = None if text[i + 1 : end] == "\n" else text[i + 1 : end]
+        elif c == "'":
+            end = text.index("'", i + 1)
+            while (word or "").endswith("$") and text[end - 1] == "\\":  # $'it\'s'
+                end = text.index("'", end + 1)
+            piece = text[i + 1 : end]
+            end += 1
+        elif c == '"':
+            end = end_of_quotes(text, i + 1)
+            piece = text[i + 1 : end - 1]
+            found += substitutions(piece)
+        elif c == "`" or text.startswith("$(", i):
+            end = text.index("`", i + 1) + 1 if c == "`" else end_of_substitution(text, i + 2)
+            piece = text[i:end]
+            found += substitutions(piece)
+        elif text.startswith("${", i):
+            end = text.index("}", i) + 1
+            piece = text[i:end]
+        elif text.startswith("<<<", i):
+            piece, end = "<<<", i + 3
+        elif heredoc := HEREDOC.match(text, i):
+            heredocs.append((heredoc[2], bool(heredoc[1])))
+            end = heredoc.end()
+        elif c == "#" and word is None:
+            end = text.find("\n", i)
+            end = len(text) if end < 0 else end
+        elif c == "&" and (text[i + 1 : i + 2] == ">" or text[i - 1 : i] in {">", "<"}):
+            piece = c
+        elif c in SEPARATORS or c.isspace():
+            if word is not None:
+                words.append(word)
+            word = None
+            if c in SEPARATORS and words:
+                found.append(words)
+                words = []
+            if c == "\n" and heredocs:
+                end = after_heredocs(text, end, heredocs)
+                heredocs = []
+        else:
+            piece = c
+        if piece is not None:
+            word = (word or "") + piece
+        i = end
+    if word is not None:
+        words.append(word)
+    return [*found, words] if words else found
+
+
+def name_of(word):
+    return word.rsplit("/", 1)[-1]
+
+
+def without_redirections(words):
+    kept, skip = [], False
+    for word in words:
+        if skip:
+            skip = False
+        elif re.fullmatch(r"(\d*|&)(>>?|<<?<?|>\||<>)", word):
+            skip = True
+        elif not re.match(r"(\d*|&)[<>]", word):
+            kept.append(word)
+    return kept
+
+
+def simple(words):
+    """What really runs, as (words, whether xargs completes them): without the keywords, the
+    variables and the commands that run another. "bash -c" gives several."""
+    words = without_redirections(words)
+    by_xargs = False
+    while words:
+        first = name_of(words[0])
+        if words[0] in KEYWORDS or ASSIGNMENT.match(words[0]):
+            words.pop(0)
+        elif first in WRAPPERS:
+            if first == "command" and words[1:2] in (["-v"], ["-V"]):
+                return []
+            by_xargs = by_xargs or first == "xargs"
+            words.pop(0)
+            while words and words[0].startswith("-"):
+                del words[: 2 if words[0] in WRAPPERS[first] else 1]
+            if first == "timeout" and words:
+                words.pop(0)
+        elif first in {"bash", "sh"}:
+            words.pop(0)
+            while words and words[0].startswith("-"):
+                option = words.pop(0)
+                if option.startswith("--"):
+                    continue
+                if "n" in option:
+                    return []
+                if "c" in option:
+                    return each(words[0]) if words else []
+                if option.endswith("o"):
+                    del words[:1]
+        else:
+            return [(words, by_xargs)]
+    return []
+
+
+def each(text):
+    return [command for words in commands(text) for command in simple(words)]
+
+
+# --- The rules ---------------------------------------------------------------------------
+
+
+def has_flag(words, letter, long):
+    return any(w == long or re.fullmatch(rf"-[a-zA-Z]*{letter}[a-zA-Z]*", w) for w in words)
+
+
+def kills(all_commands):
+    by_line = any(name_of(w[0]) == "pgrep" and has_flag(w[1:], "f", "--full") for w, _ in all_commands)
+    for words, by_xargs in all_commands:
+        name, rest = name_of(words[0]), words[1:]
+        full = name == "pkill" and has_flag(rest, "f", "--full")
+        computed = by_xargs or any("$" in w.replace("$!", "") or "`" in w for w in rest)
+        if full or (name == "kill" and by_line and computed):
+            refuse(
+                "A search in command lines also finds the shell that runs it, and the processes of others. "
+                "Keep the number of what you start ($!) and use: kill NUMBER. For a background task, use TaskStop."
+            )
+
+
+def computer(words):
+    name, rest = name_of(words[0]), words[1:]
+    if name in {"sudo", "pkexec"}:
+        refuse(
+            "This computer stays as it is: try it in a container (tests/containers) or a machine (tests/vm). "
+            "If something must change here, give the maintainer the command to run."
+        )
+    if name == "cargo" and "run" in rest and "--" in rest:
+        before, rest = rest[: rest.index("--")], rest[rest.index("--") + 1 :]
+        programs = [w for w in before if w in {"pixodrome-cli", "pixodrome-helper"}]
+        name = programs[-1] if programs else name
+    changes = name in {"pixodrome-helper", "pixodrome-gnome-extension"} or (name == "pixodrome-cli" and "apply" in rest)
+    if changes and not {"--help", "-h", "--version"} & set(rest):
+        refuse(
+            f"{name} would change this computer or its session: run it in a container (tests/containers) or a "
+            "machine (tests/vm). To see a plan: pixodrome-cli plan."
+        )
+
+
+def slow(words, in_background):
+    name, rest = name_of(words[0]), words[1:]
+    if name in {"leftovers.sh", "nvidia-update.sh"}:
+        cases = [w for i, w in enumerate(rest) if rest[i - 1 : i] not in (["--jobs"], ["--compilers"])]
+        if all(w in {"44", "45", "--jobs", "--compilers", "--remake"} for w in cases):
+            refuse(
+                f"All the cases of {name} take hours, and GitHub runs them each night. Name those of this "
+                "change: tests/containers/README.md says which, and --list shows them."
+            )
+    waits = rest[:2] == ["run", "watch"] or (rest[:2] == ["pr", "checks"] and "--watch" in rest)
+    if name == "gh" and waits and not in_background:
+        refuse(
+            "The work does not wait for GitHub: tools/check.sh and the trial of the change, run here, are enough. "
+            "If the maintainer asked to wait for GitHub, run this in the background."
+        )
+
+
+def run(*command, cwd):
+    result = subprocess.run(command, cwd=cwd, capture_output=True, text=True, timeout=20)
+    return result.stdout.strip() if result.returncode == 0 else ""
+
+
+def after_git(words):
+    """The subcommand of git and what follows, without the general options."""
+    rest = words[1:]
+    while rest and rest[0].startswith("-"):
+        del rest[: 2 if rest[0] in {"-C", "-c", "--git-dir", "--work-tree"} else 1]
+    return rest
+
+
+def push(words, cwd, changes_branch):
+    rest = after_git(words)
+    if rest[:1] != ["push"]:
+        return
+    options = {w for w in rest[1:] if w.startswith("-")}
+    remote, *refs = [w for w in rest[1:] if not w.startswith("-")] or [""]
+    if "codeberg" in remote:
+        refuse("codeberg is the old repository, which does not accept code written with an AI. Push to origin.")
+    targets = {ref.rsplit(":", 1)[-1].lstrip("+").removeprefix("refs/heads/") for ref in refs}
+    if (not targets or "HEAD" in targets) and not changes_branch and "--tags" not in options:
+        targets.add(run("git", "branch", "--show-current", cwd=cwd))
+    if remote in {"", "origin"} and ("main" in targets or {"--all", "--mirror"} & options):
+        refuse("main only changes by a pull request that the maintainer accepts. Push a branch, then: gh pr create.")
+
+
+WRITES = {
+    "issue": {"create", "comment", "edit", "close", "reopen", "delete", "lock", "transfer"},
+    "pr": {"create", "comment", "edit", "close", "reopen", "merge", "review", "ready"},
+    "release": {"create", "edit", "upload", "delete"},
+    "discussion": {"create", "comment", "edit", "close"},
+}
+
+
+def value_of(words, *names):
+    """The value of an option: "--name value", "--name=value", "-n value" or "-nvalue"."""
+    for i, word in enumerate(words):
+        for name in names:
+            if word == name:
+                return words[i + 1] if i + 1 < len(words) else ""
+            long = name.startswith("--")
+            if word.startswith(name + "=" if long else name):
+                return word[len(name) + long :]
+    return None
+
+
+def written_by_gh(rest):
+    """Whether gh writes something, and in which repository if the command says it."""
+    kind, action = (rest + ["", ""])[:2]
+    if kind == "api":
+        if "graphql" in rest:
+            return any("mutation" in w for w in rest), "GitHub, by GraphQL"
+        fields = value_of(rest, "-f", "-F", "--field", "--raw-field", "--input")
+        method = value_of(rest, "-X", "--method") or ("GET" if fields is None else "POST")
+        path = next((w for w in rest[1:] if re.match(r"/?repos/", w)), "")
+        where = "/".join(path.strip("/").split("/")[1:3])
+        return method.upper() != "GET", None if where == "{owner}/{repo}" else where
+    links = [link[1] for w in rest if (link := re.match(r"https://github\.com/([^/]+/[^/]+)/", w))]
+    return action in WRITES.get(kind, set()), value_of(rest, "-R", "--repo") or (links + [None])[0]
+
+
+def publication(words, text, cwd):
+    if name_of(words[0]) == "gh":
+        writes, where = written_by_gh(words[1:])
+    else:
+        writes, where = name_of(words[0]) == "git" and after_git(words)[:1] in (["commit"], ["tag"]), None
+    if not writes:
+        return
+    file = value_of(words, "-F", "--body-file", "--notes-file", "--file")
+    # The rest of the script may name the home directory without publishing it.
+    text = text.replace(str(Path.home()), "~") + "\n" + "\n".join(w for w in words if w != file)
+    if file and (path := Path(cwd, file)).is_file():
+        text += "\n" + path.read_text(errors="replace")
+    found = subprocess.run(
+        [PROJECT / "tools/private-details.py", "--text"], input=text, cwd=cwd, capture_output=True, text=True, timeout=20
+    )
+    if found.returncode == 1 and found.stdout:
+        refuse(
+            f"This text is public and holds a private detail: {found.stdout.strip()}. Write « un PC AMD, Fedora 45 "
+            "GNOME » and the result, nothing more."
+        )
+    if where and where.lower() != OURS:
+        raise Decision(
+            "ask", f"This writes in {where}, outside of this project. Has the maintainer read this very text and agreed?"
+        )
+
+
+def merge(words, cwd):
+    rest = words[1:]
+    if rest[:2] != ["pr", "merge"]:
+        return
+    head = value_of(rest, "--match-head-commit")
+    if not head or "$" in head:
+        number = [w for w in rest[2:] if not w.startswith("-")][:1]
+        head = run("gh", "pr", "view", *number, "--json", "headRefOid", "--jq", ".headRefOid", cwd=cwd)
+    tree = run("git", "rev-parse", "--verify", "--quiet", f"{head}^{{tree}}", cwd=cwd)
+    checked = Path(cwd, run("git", "rev-parse", "--git-common-dir", cwd=cwd), "checked-trees")
+    if not tree or not checked.is_file() or tree not in checked.read_text().split():
+        refuse(
+            "tools/check.sh has not passed on the content of this pull request. Get its branch, run tools/check.sh "
+            "without changing anything after it, then merge."
+        )
+
+
+def judge(call):
+    text = call["tool_input"].get("command", "")
+    cwd = call.get("cwd") or "."
+    try:
+        all_commands = each(text)
+    except (ValueError, IndexError):
+        return  # bash will say what is wrong
+    kills(all_commands)
+    changes_branch = any(
+        name_of(w[0]) == "git" and after_git(w)[:1] in (["switch"], ["checkout"]) for w, _ in all_commands
+    )
+    for words, _ in all_commands:
+        computer(words)
+        slow(words, bool(call["tool_input"].get("run_in_background")))
+        if name_of(words[0]) == "git":
+            push(words, cwd, changes_branch)
+        if name_of(words[0]) == "gh":
+            merge(words, cwd)
+    for words, _ in all_commands:
+        publication(words, text, cwd)
+
+
+try:
+    judge(json.load(sys.stdin))
+except Decision as decision:
+    answer = {
+        "hookEventName": "PreToolUse",
+        "permissionDecision": decision.decision,
+        "permissionDecisionReason": decision.reason,
+    }
+    print(json.dumps({"hookSpecificOutput": answer}))

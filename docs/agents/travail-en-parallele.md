@@ -8,7 +8,7 @@ Pour l'agent qui coordonne. Il donne à chaque sous-agent son ticket, la branche
 - Seul le coordinateur pousse, ouvre une PR, change les tickets et tient `docs/feuille-de-route.md` à jour.
 - Avant de lancer des travaux lourds ensemble, compter leur mémoire : 6 Go par machine virtuelle, 2 Go par conteneur. Quelqu'un se sert de l'ordinateur.
 - Après la dernière fusion, lancer une fois tous les essais touchés.
-- Notes partagées hors du dépôt, dans `~/.cache/pixodrome-notes/spec-N/`, un fichier court par ticket.
+- Notes partagées hors du dépôt, dans `~/.cache/pixodrome-notes/spec-N/`, un fichier court par ticket. Après la fusion, porter dans la documentation ce qui n'est que là, puis supprimer le dossier.
 
 ## Consignes de chaque sous-agent
 
@@ -27,10 +27,8 @@ Pour l'agent qui coordonne. Il donne à chaque sous-agent son ticket, la branche
 
 ### Sécurité
 
-- Cet ordinateur reste inchangé : tout s'essaie avec l'ordinateur simulé, une fausse racine, un conteneur sans root ou une machine virtuelle. Ni `sudo`, ni vraie transaction DNF, ni demande de redémarrage.
-- Le dépôt est public : écrire « un PC AMD, Fedora 45 GNOME », sans autre détail de l'ordinateur ou de son utilisateur.
+- Suivre « Sécurité de cet ordinateur » et « Ce que les autres voient » d'`AGENTS.md`.
 - Arrêter et supprimer seulement ce qu'on a créé : processus par leur numéro, conteneurs, images, machines.
-- Avant une machine virtuelle ou un conteneur qui compile, lire `MemAvailable` : sous 8 Go, attendre ou arrêter une de ses machines.
 - Fichiers temporaires dans un sous-dossier `ticket-M`, car le dossier temporaire est partagé.
 
 ### Rapport

@@ -478,6 +478,7 @@ try_version() {
     # always read the environment of a process of alice.
     # Podman would empty the journal at each start.
     mkdir "$work/journal"
+    wait_for_memory "Fedora $version" || fail "the memory is short"
     podman run --detach --volume "$work/journal:/var/log/journal:Z" --systemd=always --tmpfs /boot:size=20M --cap-add=SYS_PTRACE --name "$container" "$image:$version" \
         bash -c 'until [[ -e /ready ]]; do sleep 0.1; done; exec /sbin/init' > "$work/log" 2>&1 ||
         fail "the container cannot start"

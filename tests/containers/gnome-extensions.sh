@@ -96,6 +96,7 @@ assert len(wanted) == 3
 print("format = 1\n\n" + "".join(re.split(r"(?m)^# ──", e)[0] for e in wanted))
 ' "$here/modifications.toml" > "$work/catalogue.toml"
 
+    wait_for_memory "Fedora $version" || fail "the memory is short"
     podman run --detach --rm --systemd=always --cap-add=SYS_PTRACE --name "$container" \
         "registry.fedoraproject.org/fedora:$version" \
         bash -c 'until [[ -e /ready ]]; do sleep 0.1; done; exec /sbin/init' \

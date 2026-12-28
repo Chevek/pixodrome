@@ -6,6 +6,8 @@
 # shellcheck disable=SC2016  # expanded in the container
 set -euo pipefail
 here="$(cd "$(dirname "$0")/../.." && pwd)"
+# shellcheck source=tests/containers/common.sh
+. "$here/tests/containers/common.sh"
 versions=("$@")
 [[ $# -gt 0 ]] || versions=(44 45)
 
@@ -29,6 +31,7 @@ expect() { if inside "$2" "${@:3}"; then ok "$1"; else fail "not true: $1"; fi; 
 try_version() {
     version="$1"
     : > "$work/log"
+    wait_for_memory "Fedora $version" || fail "the memory is short"
     podman run --detach --rm --init --name "$container" "registry.fedoraproject.org/fedora:$version" \
         sleep infinity >> "$work/log" 2>&1 || fail "the container cannot start"
     inside "dnf install -y diffutils findutils" || fail "the tools of this script cannot be installed"

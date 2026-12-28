@@ -422,6 +422,7 @@ try_version() {
     : > "$work/log"
     # systemd takes over once everything is installed. Outside of a container, root
     # may always read the environment of a process of alice.
+    wait_for_memory "Fedora $version" || fail "the memory is short"
     podman run --detach --rm --systemd=always --cap-add=SYS_PTRACE --name "$container" \
         "registry.fedoraproject.org/fedora:$version" \
         bash -c 'until [[ -e /ready ]]; do sleep 0.1; done; exec /sbin/init' \
@@ -583,7 +584,7 @@ END
     shown "a blue screen in English will ask for the code that Pixodrome gave you"
     expect "a refused restart is recalled without root, by a file that only root can write" '
         [[ $(stat -c "%U:%G %a" /run/pixodrome-restart.json) == "root:root 644" ]]
-        ! grep -F -f <(cat /root/codes) /run/pixodrome-restart.json'
+        refute grep -F -f /root/codes /run/pixodrome-restart.json'
 
     inside "rm /run/pixodrome-restart.json" || fail "nothing was recorded"
     apply 8 --add request --add crash --yes

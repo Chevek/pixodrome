@@ -159,6 +159,7 @@ try_version() {
     version="$1"
     : > "$work/log"
     # Outside of a container, root may always read the environment of alice.
+    wait_for_memory "Fedora $version" || fail "the memory is short"
     podman run --detach --rm --systemd=always --cap-add=SYS_PTRACE --name "$container" "registry.fedoraproject.org/fedora:$version" \
         bash -c 'until test -e /root/ready; do sleep 0.2; done; exec /usr/sbin/init' >> "$work/log" 2>&1 ||
         fail "the container cannot start"
