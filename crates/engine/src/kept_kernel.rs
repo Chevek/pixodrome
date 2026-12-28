@@ -7,12 +7,16 @@ use serde::{Deserialize, Serialize};
 
 use crate::driver_module::is_driver;
 use crate::resolution::{Resolution, Selection};
-use crate::states::LIMIT;
-use crate::{Machine, Modification, Warning, WayOut};
+use crate::states::{LIMIT, RunCheck};
+use crate::{Analysis, Answer, Detection, Machine, Modification, Warning, WayOut};
 
 /// The kernel that is kept, the newest one and the version of the driver, without root.
 /// Nothing if no kernel is kept, or if a newer one only waits for its module.
 pub const KEPT_KERNEL_CHECK: &str = "/usr/libexec/pixodrome/pixodrome-kept-kernel";
+
+/// Whether Secure Boot, if it is on, accepts the kernels of Fedora, even one that is not there.
+/// `pixodrome-driver-kernel` asks the same before it downloads one.
+pub const FEDORA_SIGNATURE_CHECK: &str = "/usr/libexec/pixodrome/pixodrome-signatures fedora";
 
 /// The most that an older kernel takes, in bytes, with what is tried before it. Measured, with
 /// some margin: documentations/nvidia.md.
@@ -57,6 +61,12 @@ pub fn kept_kernel(machine: &dyn Machine) -> Option<KeptKernel> {
     })
 }
 
+/// Whether an older kernel can come: without an answer, none does.
+pub(crate) fn accepts_fedora(analysis: &Analysis, run: &RunCheck) -> bool {
+    analysis.detection(Detection::SecureBoot) == Answer::No
+        || run(FEDORA_SIGNATURE_CHECK, LIMIT).is_ok_and(|output| output.code == Some(0))
+}
+
 impl Modification {
     /// Whether it is a driver for an NVIDIA card that is built on this computer. The other
     /// one, for Secure Boot, brings the kernel that it was made for.
@@ -97,6 +107,9 @@ impl<'a> Resolution<'a, '_> {
                 kept,
                 protected_games: protected_games(),
             });
+        }
+        if !self.analysis.accepts_fedora {
+            return None;
         }
         Some(Warning::OlderKernelPossible {
             driver: to_run?,

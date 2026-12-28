@@ -57,6 +57,12 @@ fake rpm 'while read -r name version; do
         if [[ -n $name && $name == $pattern ]]; then echo "$version"; fi
     done
 done < "$PIXODROME_ROOT/driver"'
-# modinfo -k KERNEL -F FIELD nvidia
+# modinfo -k KERNEL -F FIELD nvidia. The number of a key is in capitals, twenty bytes a line. The
+# signer may be "unsigned", or "unreadable": modinfo then only shows that there is a signature.
 fake modinfo 'read -r version signer 2> /dev/null < "$PIXODROME_ROOT/lib/modules/$2/nvidia" || exit 1
-if [[ $4 == version ]]; then echo "$version"; else echo "$signer"; fi'
+case $4 in
+    version) echo "$version" ;;
+    signer) echo "$signer" ;;
+    sig_id) [[ $signer == unsigned ]] || echo PKCS#7 ;;
+    sig_key) if [[ -e $PIXODROME_ROOT/keys/$signer.serial ]]; then fold -w 2 "$PIXODROME_ROOT/keys/$signer.serial" | paste -sd : | fold -w 60; fi ;;
+esac'

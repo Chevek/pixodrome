@@ -33,8 +33,7 @@ pub fn kept(kept: &KeptKernel, protected_games: &[String]) -> String {
     format!(
         "Pixodrome keeps {kernel}, an older version of the Linux kernel, the core of the system, \
          as the default one: the NVIDIA driver {driver_version} could not be built for {newest}, \
-         the newest kernel of Fedora tried on this computer. The older kernel works with your graphics card, but \
-         no longer receives security fixes. A newer kernel takes its place by itself as soon as it \
+         the newest kernel of Fedora tried on this computer. This older kernel no longer receives security fixes. A newer kernel takes its place by itself as soon as it \
          has the driver{}",
         other_way(protected_games)
     )

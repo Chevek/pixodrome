@@ -9,6 +9,8 @@ export PIXODROME_ROOT; PIXODROME_ROOT="$(mktemp -d)"
 trap 'rm -rf "${PIXODROME_ROOT:?}"' EXIT
 # shellcheck source=tests/fake-nvidia
 . "$here/tests/fake-nvidia"
+# shellcheck source=tests/fake-firmware
+. "$here/tests/fake-firmware"
 fake_grubby
 export PATH="$PIXODROME_ROOT/bin:$PATH"
 state="$PIXODROME_ROOT/var/lib/pixodrome" logs="$PIXODROME_ROOT/var/cache/akmods/nvidia-580xx"
@@ -82,3 +84,33 @@ driver nvidia-driver-580xx $driver; echo x > "$state/nvidia-signed"; module $kep
 says "the driver of Universal Blue brings its own kernel" ""
 rm "$state/nvidia-signed"; card 0x1002
 says "the card is gone" ""
+
+# With Secure Boot. The messages about what it refuses are not those of a build that failed.
+create_key fedora-ca
+create_certified_key fedora fedora-ca
+create_key local
+arrives() { kernel "$1"; signed_by fedora > "$PIXODROME_ROOT/boot/vmlinuz-$1"; }
+secure() {
+    computer $kept
+    firmware 1; trust "$mok" "$@"; rm -f "$variables/MokNew-$shim"
+    arrives $kept; arrives $newest; module $kept $driver local
+    waits $newest $kept
+}
+secure fedora-ca local; failed $newest
+says "Secure Boot accepts the kept kernel and its driver" "$kept $newest $driver"
+module $newest $driver other
+says "the driver was built for the newest one, and Secure Boot refuses it" ""
+trust "MokNew-$shim" local; module $newest $driver local
+says "or it waits for its key" ""
+rm "$state/driver-not-built"; no_module $newest
+says "nothing failed" ""
+secure fedora-ca; failed $newest
+says "Secure Boot refuses the driver of the kept kernel" ""
+trust "MokNew-$shim" local
+says "its key only waits for the MOK screen" "$kept $newest $driver"
+secure local; failed $newest
+says "Secure Boot refuses the kept kernel" ""
+secure fedora-ca local; failed $newest; rm "$variables/$mok"
+says "nothing tells which keys it accepts" ""
+firmware 0
+says "Secure Boot is off" "$kept $newest $driver"

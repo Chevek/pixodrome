@@ -26,7 +26,7 @@ set -euo pipefail
 
 root="${PIXODROME_ROOT:-}"
 headers="$root/usr/src/kernels"
-driver_module="${0%/*}/pixodrome-driver-module" module_build="${0%/*}/pixodrome-module-build"
+driver_module="${0%/*}/pixodrome-driver-module" signatures="${0%/*}/pixodrome-signatures" module_build="${0%/*}/pixodrome-module-build"
 fedora_kernel="${0%/*}/pixodrome-fedora-kernel"
 series=""
 
@@ -100,10 +100,12 @@ make_default() {
         echo "pixodrome-driver-kernel: the kernel $1 has no startup image (initramfs)" >&2
         return 1
     fi
-    "${0%/*}/pixodrome-default-kernel" set "$1" "$in_use" >&2
+    "${0%/*}/pixodrome-default-kernel" set "$1" "$in_use" >&2 || return 1
     install -D -m 644 /dev/stdin "$chosen" <<< "$in_use $1"
 }
 take() {
+    # pixodrome-default-kernel would not make it the default one either.
+    "$signatures" kernel "$1" >&2 || return 1
     try "$1" || return 1
     [[ $mode == replace ]] || make_default "$1" || return 1
     echo "$1"
@@ -150,6 +152,8 @@ choose() {
     for kernel in $(others); do
         if take "$kernel"; then return; fi
     done
+    # Nothing comes that Secure Boot would refuse, or perhaps refuse.
+    "$signatures" fedora >&2 || return 1
     latest="$("$fedora_kernel" latest)" || return 1
     if bring "$latest"; then return; fi
     archived="$("$fedora_kernel" archived "$latest")" || return 1

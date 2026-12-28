@@ -15,9 +15,10 @@ Ailleurs :
 | Question | Code | Tests |
 |---|---|---|
 | Quel noyau proposer | `kernel-cachyos-*` dans `modifications.toml` | `crates/engine/tests/real_catalogue.rs` |
-| Noyau par défaut | `system/pixodrome-default-kernel`, `system/98-pixodrome-driver-default.install`, `system/98-pixodrome-fedora-default.install` | `tests/driver-default.sh`, `tests/fedora-default.sh`, cas `driver_default`, `driver_default_580xx`, `default_kernel`, `default_kernel_nvidia`, `lts_580xx` |
+| Noyau par défaut | `system/pixodrome-default-kernel`, `system/98-pixodrome-driver-default.install`, `system/98-pixodrome-fedora-default.install` | `tests/driver-default.sh`, `tests/fedora-default.sh`, `tests/signed-default.sh`, cas `signed_default`, `driver_default`, `driver_default_580xx`, `default_kernel`, `default_kernel_nvidia`, `lts_580xx` |
 | Noyau repris dans l'archive de Fedora | `system/pixodrome-fedora-kernel`, `system/pixodrome-driver-kernel` | `tests/fedora-kernel.sh`, `tests/driver-kernel.sh`, cas `kept_kernel_580xx`, `no_kernel_580xx` |
 | Quels noyaux ont le module NVIDIA | `system/pixodrome-driver-module` | `tests/driver-module.sh` |
+| Secure Boot accepte-t-il un noyau, ou son module NVIDIA ? | `system/pixodrome-signatures` | `tests/signatures.sh`, cas `signed_default`, `driver_kernel` |
 | Signature de CachyOS | `system/96-pixodrome-sign.install`, `kernel-cachyos-signing` | `tests/signing.sh`, cas `boot_states`, `secure_boot_key` |
 | Noyau refusé | `crates/engine/src/refused_kernels.rs` | `crates/engine/tests/real_catalogue.rs`, cas `refused_kernel` |
 
@@ -97,7 +98,7 @@ Pixodrome a donc deux choix, qui s'annulent l'un l'autre, et une règle qui vien
 | `kernel-fedora-default` | un crochet de `kernel-install`, après ceux de Fedora, à chaque ajout ou retrait ; et le greffon à l'arrivée de `kmod-nvidia*` | `kernel/install.d/98-pixodrome-fedora-default.install`, `dnf/libdnf5-plugins/actions.d/pixodrome-fedora-default.actions` |
 | « Performance » et « Protected Games » (`driver`) | un crochet de `kernel-install`, à chaque ajout ou retrait ; et le greffon à l'arrivée de `kmod-nvidia*` | `kernel/install.d/98-pixodrome-driver-default.install`, `dnf/libdnf5-plugins/actions.d/pixodrome-driver-default.actions` |
 
-Les scripts sont copiés dans `/etc/kernel/install.d` pour servir encore sans Pixodrome. Retirer Pixodrome emporterait `libdnf5-plugin-actions`, dont lui seul a besoin : les quatre pilotes le marquent donc comme installé par l'utilisateur. Une copie différente de celle du paquet rend la modification « à faire » : une machine déjà préparée reçoit ainsi la nouvelle règle.
+Les scripts sont copiés dans `/etc/kernel/install.d` pour servir encore sans Pixodrome. Retirer Pixodrome emporterait `libdnf5-plugin-actions`, dont lui seul a besoin : les quatre pilotes et les deux choix le marquent donc comme installé par l'utilisateur. Une copie différente de celle du paquet rend la modification « à faire » : une machine déjà préparée reçoit ainsi la nouvelle règle.
 
 Vérifié le 25/12/2026 (cas `default_kernel`) : le noyau Fedora reste par défaut après une mise à jour de CachyOS et suit celles de Fedora ; retiré, un autre noyau Fedora prend sa place ; l'entrée EAC n'est jamais choisie ; sans noyau Fedora utilisable, la modification échoue sans rien changer. Avec de vrais démarrages : essais J et R.
 
@@ -121,16 +122,44 @@ Avec une carte NVIDIA et un pilote installé, un noyau ne devient celui par déf
 
 - le noyau par défaut compte : rien ne change, même si l'utilisateur en a choisi un ancien à la main ;
 - sinon, le plus récent de la même origine qui compte prend sa place, ou à défaut celui d'une autre origine. `/var/lib/pixodrome/waiting-kernel` note celui qui attend, et il revient dès que son module arrive ;
-- rien ici ne lit les signatures : si Secure Boot est actif ou illisible, seul un noyau Fedora peut remplacer celui d'une autre origine ;
 - aucun noyau n'a le module : le nouveau démarre, et `akmods` le compile à ce démarrage ;
 - avec un choix, la même commande suit ce choix : l'ordre des crochets ne compte pas ;
 - sans carte, sans pilote, ou avec celui de RPM Fusion : rien, et Fedora décide seule.
 
-Vérifié le 28/12/2026 en conteneur, Fedora 44 et 45, séries actuelle et 580 (cas `driver_default`, `driver_default_580xx`), avec les vrais noyaux, `grubby`, `akmods` et le pilote de Terra : attente puis changement, aussi sans Pixodrome ; noyau CachyOS 7.4.0, qui n'a jamais la place avec la série 580 ; pilote retiré. Carte et `uname -r` simulés, aucun démarrage. RPM Fusion et Secure Boot : fausse racine seulement (`tests/driver-default.sh`).
+Vérifié le 28/12/2026 en conteneur, Fedora 44 et 45, séries actuelle et 580 (cas `driver_default`, `driver_default_580xx`), avec les vrais noyaux, `grubby`, `akmods` et le pilote de Terra : attente puis changement, aussi sans Pixodrome ; noyau CachyOS 7.4.0, qui n'a jamais la place avec la série 580 ; pilote retiré. Carte et `uname -r` simulés, aucun démarrage. RPM Fusion : fausse racine seulement (`tests/driver-default.sh`).
 
 La mise à jour préalable de Pixodrome évite cette attente : elle compile le module avant de redémarrer.
 
 Vérifié le 27/12/2026 en conteneur (cas `default_kernel_nvidia`), avec les vrais noyaux, `grubby`, `akmods` et le pilote de Terra de la série actuelle : pilote sans son module puis réparé, compilation à la demande, attente, changement à l'arrivée de `kmod-nvidia`. `akmods@NOYAU.service` n'y est qu'activé, et sa commande lancée à la main. La série 580 et l'échec de compilation : fausse racine seulement.
+
+### Jamais un noyau ni un pilote que Secure Boot refuse
+
+Secure Boot actif, un noyau ne compte que si sa signature est acceptée, et, avec un pilote NVIDIA, si celle du module l'est aussi. C'est vrai pour les deux choix et pour la règle du pilote ([ticket nº 137](https://github.com/Chevek/pixodrome/issues/137)). `system/pixodrome-signatures` répond, sans root :
+
+```bash
+/usr/libexec/pixodrome/pixodrome-signatures kernel VERSION; echo $?
+/usr/libexec/pixodrome/pixodrome-signatures module [VERSION]; echo $?   # sans version : le noyau en cours
+/usr/libexec/pixodrome/pixodrome-signatures fedora; echo $?   # un noyau Fedora pas encore installé
+```
+
+| Code | Sens |
+|---|---|
+| 0 | accepté, ou Secure Boot inactif, ou pas de module |
+| 1 | refusé : pas de signature, fichier incomplet, ou clé inconnue de cet ordinateur |
+| 10 | module seulement : sa clé attend l'écran MOK |
+| 126 | sans réponse : variable du firmware, fichier ou signature illisible |
+
+- **Noyau** : accepté si le certificat d'une de ses signatures, ou celui qui l'a émis, est dans « db » ou dans `MokListRT`. Une clé personnelle de « db » compte donc.
+- **Module** : la clé est comparée par son numéro de série (`modinfo -F sig_key`). Un noyau CachyOS n'accepte que les clés MOK ([ticket 101](#cachyos-avec-nvidia-et-secure-boot--quattend-on-)).
+- Une clé qui attend d'être supprimée à l'écran MOK (`MokDel`) ne compte plus.
+- **Aucun noyau ne remplit tout** : dans l'ordre, un noyau dont le module attend seulement l'écran MOK, puis le plus récent que Secure Boot accepte, où nouveau affiche. Un noyau refusé ne passe jamais avant.
+- **Sans réponse** : le noyau par défaut ne bouge pas, et la raison est écrite. Seul compte ce qu'il faut lire : un noyau moins bon et illisible n'empêche pas de choisir le meilleur.
+- `pixodrome-default-kernel set`, appelé quand un pilote arrive, échoue pour un noyau refusé ou illisible. Si Fedora venait déjà de mettre par défaut ce noyau refusé, celui en cours reprend la place. `pixodrome-driver-kernel` ne compile rien pour un tel noyau.
+- **Noyau repris dans l'archive de Fedora** : même règle. Rien n'est téléchargé si l'ordinateur n'a pas la clé de Fedora, ou si ses clés sont illisibles.
+
+Limites : la signature est reconnue par son certificat, sans refaire le calcul. Un noyau modifié après sa signature, une clé révoquée (`dbx`) ou une version bloquée par SBAT ne sont pas vus.
+
+Vérifié le 28/12/2026 en lecture seule sur un PC, Fedora 45 : noyaux de Fedora, et celui de l'image d'Universal Blue, qui a deux signatures (Fedora et Universal Blue) et compte avec l'une ou l'autre. En conteneur, Fedora 44 et 45, vrais noyaux, vraies signatures, vrai `grubby` et variables simulées (cas `signed_default`, `driver_kernel`) : CachyOS non signé, signé par une clé de « db », variable vide, module d'`akmods` demandé, enrôlé puis oublié. Aucun démarrage.
 
 ## Diagnostiquer : le noyau CachyOS n'est plus celui par défaut
 
@@ -139,6 +168,7 @@ uname -r                                         # le noyau en cours
 pixodrome-cli plan                               # état de kernel-cachyos-default, avertissements
 ls /etc/kernel/install.d /etc/dnf/libdnf5-plugins/actions.d
 /usr/libexec/pixodrome/pixodrome-driver-module kernels   # avec NVIDIA : les noyaux qui ont le module
+/usr/libexec/pixodrome/pixodrome-signatures kernel VERSION  # Secure Boot l'accepte-t-il ? et « module VERSION »
 /usr/libexec/pixodrome/pixodrome-driver-module origin    # signed : pilote d'Universal Blue ; built : compilé ici
 grep GRUB_DEFAULT /etc/default/grub
 sudo grubby --default-kernel; sudo grub2-editenv - list  # le choix enregistré, en root seulement
@@ -173,8 +203,10 @@ Lu dans les sources de DNF 5.4.10.0 le 28/12/2026, pas provoqué. Avec GNOME Log
 
 | Message | Sens |
 |---|---|
-| `no CachyOS kernel has the NVIDIA driver: X is the default kernel` | X, souvent de Fedora, a pris la place. CachyOS revient à l'arrivée de `kmod-nvidia*` |
-| `the kernel X waits for the NVIDIA driver: Y is the default kernel` | Sans choix de noyau : X prend la place à l'arrivée de son module |
+| `the kernel X waits for the NVIDIA driver: Y is the default kernel` | X prend la place à l'arrivée de son module |
+| `Secure Boot refuses the kernel X, …: Y is the default kernel` | X n'a pas de signature, ou d'une clé que cet ordinateur n'a pas |
+| `Secure Boot refuses the NVIDIA driver of the kernel X, …` | La clé du module n'est pas enrôlée : voir [`nvidia.md`](nvidia.md#diagnostiquer) |
+| `… stays as it is: nothing tells whether Secure Boot accepts the kernel X: …` | Une variable du firmware, le noyau ou sa signature est illisible. La suite dit quoi |
 | `the default kernel stays as it is: no CachyOS kernel is installed with its startup image (initramfs)` | Les noyaux ont été retirés, ou leur `initramfs` manque : réinstaller leur paquet `-core` |
 | `… stays as it is: grubby failed`, ou `grubby did not change it` | `grubby` : essayer `sudo grubby --info=ALL` |
 | `… stays as it is: the kernel X has no usual startup entry` | Il ne reste que l'entrée EAC pour ce noyau : réinstaller son paquet `-core` |

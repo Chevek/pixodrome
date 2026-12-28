@@ -79,6 +79,7 @@ Elles ont les mêmes fichiers, sans conflit déclaré. Constaté le 28/12/2026 (
 
 Pour le noyau en cours, si ses en-têtes sont là. Sinon, ou si la compilation échoue, `pixodrome-driver-kernel` essaie les autres noyaux qui ont les leurs, le plus récent d'abord (le LTS de CachyOS d'abord avec la série 580). Le premier qui réussit devient celui par défaut, car lui seul affiche.
 
+- Jamais pour un noyau que Secure Boot refuse, ou dont la signature est illisible ([`noyaux.md`](noyaux.md#jamais-un-noyau-ni-un-pilote-que-secure-boot-refuse)).
 - Parmi ces autres noyaux, **seulement un noyau Fedora** si Secure Boot est actif ou illisible, ou si `98-pixodrome-fedora-default.install` est en place. Sans cette règle, `grubby` remettait par défaut un noyau CachyOS que Secure Boot refuse, car `akmods` se contente des en-têtes de CachyOS (constaté le 25/12/2026 ; cas `driver_kernel`).
 - Un noyau sans son image de démarrage (`initramfs`) ne compte pas.
 - Si aucun ne convient, Pixodrome cherche un noyau Fedora ailleurs : voir [plus bas](#aucun-noyau-récent-ne-convient--le-noyau-gardé).
@@ -109,7 +110,7 @@ Pour 2 et 3 :
 - `/var/lib/pixodrome/waiting-kernel` : « ATTEND GARDÉ », aussi pour une attente ordinaire ;
 - les compilations ratées de cette version du pilote : `/var/lib/pixodrome/driver-not-built`, une ligne « NOYAU PILOTE » chacune, et `/var/cache/akmods/nvidia*/PILOTE-…-for-NOYAU.failed.log`, qu'`akmods` laisse quand DNF seul a apporté le noyau. Tous peuvent les lire (vérifié le 28/12/2026, `akmods` 0.6.2-14).
 
-Un noyau est gardé si le dernier noyau de Fedora connu ici, installé ou seulement essayé, est plus récent que lui, a échoué, et n'a toujours pas le module. Un plus récent encore, pas essayé, fait taire le message : on ne sait pas. Limite : un noyau mis par défaut à la main n'est pas vu, car seul root peut lire ce choix.
+Un noyau est gardé si le dernier noyau de Fedora connu ici, installé ou seulement essayé, est plus récent que lui, a échoué, et n'a toujours pas le module, même refusé par Secure Boot. Il faut aussi que Secure Boot accepte le noyau gardé et son module (`pixodrome-signatures`), ou que la clé attende l'écran MOK. Un plus récent encore, pas essayé, fait taire le message : on ne sait pas. Limite : un noyau mis par défaut à la main n'est pas vu, car seul root peut lire ce choix.
 
 Un nouveau noyau dont le module se compile reprend la place : [`noyaux.md`](noyaux.md#jamais-un-noyau-sans-son-module-nvidia).
 
@@ -220,6 +221,16 @@ Essayé en conteneur le 24/12/2026, faux `mokutil`, puis en machine virtuelle av
 
 `pixodrome-driver-key check` compare ce numéro avec ceux de `mokutil --db` et `--list-enrolled`, pour chaque noyau installé. `rebuild` recompile ce qui est refusé. Le plan prévient seulement : l'utilisateur lance `rebuild` une fois le reste appliqué. Non essayé avec la série 580, ni le chargement du module ensuite.
 
+### Secure Boot refuse le pilote en place
+
+Le plan donne un seul avertissement, `nvidia-key-missing`, avec les solutions ([`docs/plan-json.md`](../docs/plan-json.md#pilote-nvidia-refusé)). `pixodrome-signatures module` le décide pour le noyau en cours, sans root : la clé d'`akmods` est réservée à root, et l'état de `secure-boot-mok` ne disait donc rien. Sans réponse, l'ancienne règle reste : toutes les clés du pilote sont connues, et absentes.
+
+- Code 10, la clé attend l'écran MOK : pas d'avertissement.
+- Un pilote appliqué depuis le démarrage, ou un module absent : pas de question. D'autres messages le disent déjà.
+- Le noyau en cours est un CachyOS signé, qui refuse un pilote pourtant bien signé : seul `refused-kernels` le dit.
+
+Vérifié le 28/12/2026 en conteneur (cas `driver_kernel`), vrai module d'`akmods`, `mokutil` et firmware simulés. Le texte : `crates/cli/tests/secure_boot.rs`. Rien n'est vu sur un vrai démarrage.
+
 ## Que se passe-t-il si le module manque au démarrage ?
 
 Les paquets de Terra bloquent nouveau et nova-core, dans `modprobe.d` et sur la ligne de démarrage. Cela empêche seulement leur chargement automatique : `modprobe nouveau`, par son nom, reste possible.
@@ -302,7 +313,7 @@ Puis changer ensemble :
 | Symptôme | Regarder | Cause possible |
 |---|---|---|
 | Écran en basse définition, `nouveau` chargé | `pixodrome-driver-module check`, puis `kernels` | Le noyau en cours n'a pas le module : appliquer la réparation que le plan propose, ou démarrer sur un noyau nommé |
-| Module présent, mais pas chargé, Secure Boot actif | `pixodrome-driver-key check` ; `mokutil --list-enrolled` | Signé par une clé que le firmware n'accepte pas, ou demande MOK jamais confirmée |
+| Module présent, mais pas chargé, Secure Boot actif | `pixodrome-signatures module`, pour le noyau en cours ; `pixodrome-driver-key check`, pour tous ; `mokutil --list-enrolled` | Signé par une clé que le firmware n'accepte pas, ou demande MOK jamais confirmée. Le plan le dit (`nvidia-key-missing`) |
 | « Performance » reste « à faire » | `/var/cache/akmods/nvidia/*.failed.log`, `/var/lib/pixodrome/driver-not-built` | Compilation en échec pour ce noyau |
 | Le pilote signé ne se met pas à jour | `pixodrome-nvidia-signed check; echo $?` | 11 ou 12 : comparaison impossible. 0 : Universal Blue n'a rien de plus récent |
 | DNF ne met plus à jour le noyau | `/etc/dnf/versionlock.toml` | Voulu avec le pilote signé |

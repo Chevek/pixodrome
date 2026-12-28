@@ -5,8 +5,8 @@ mod fake_machine;
 
 use fake_machine::{FakeMachine, unknown_mok};
 use pixodrome_engine::{
-    Catalogue, Choices, KEPT_KERNEL_CHECK, KeptKernel, Warning, analyse, compute_plan,
-    load_catalogue,
+    Catalogue, Choices, DRIVER_SIGNATURE_CHECK, FEDORA_SIGNATURE_CHECK, KEPT_KERNEL_CHECK,
+    KeptKernel, Warning, analyse, compute_plan, load_catalogue,
 };
 
 const RADEON_RX_7900: (&str, &str, &str) = ("0x1002", "0x744c", "0x030000");
@@ -180,5 +180,50 @@ fn the_other_way_is_shown_to_who_added_performance() {
     assert_eq!(
         told(&machine(GTX_1070), &[DRIVER], &[SIGNED]),
         possible(DRIVER, &[])
+    );
+}
+
+/// `pixodrome-driver-kernel` then downloads no kernel of Fedora, and "Protected Games" has one
+/// too.
+#[test]
+fn nothing_is_promised_that_secure_boot_would_refuse() {
+    for (secure_boot, code, is_told) in [
+        (true, 0, true),
+        (true, 1, false),
+        (true, 126, false),
+        (false, 1, true),
+    ] {
+        let machine = machine(GTX_1070).secure_boot(secure_boot, None).command(
+            FEDORA_SIGNATURE_CHECK,
+            code,
+            "",
+        );
+        let told = told(&machine, &[DRIVER, "secure-boot-mok"], &[]);
+        assert_eq!(!told.is_empty(), is_told, "{secure_boot} {code}: {told:?}");
+    }
+}
+
+/// `pixodrome-kept-kernel` says nothing of a kernel whose driver is refused.
+#[test]
+fn a_refused_driver_is_explained_once() {
+    let machine = with_driver("")
+        .secure_boot(true, None)
+        .command(DRIVER_SIGNATURE_CHECK, 1, "");
+    let catalogue = catalogue();
+    let mut analysis = analyse(&machine).unwrap();
+    analysis.check_states(&machine, &catalogue);
+    let plan = compute_plan(&catalogue, &analysis, &Choices::default()).unwrap();
+    let about_driver = plan.warnings.iter().filter(|w| {
+        matches!(
+            w,
+            Warning::NvidiaKeyMissing { .. }
+                | Warning::KernelKept { .. }
+                | Warning::OlderKernelPossible { .. }
+        )
+    });
+    let told: Vec<_> = about_driver.collect();
+    assert!(
+        matches!(told[..], [Warning::NvidiaKeyMissing { .. }]),
+        "{told:?}"
     );
 }

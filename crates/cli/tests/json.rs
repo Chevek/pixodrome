@@ -853,6 +853,11 @@ fn gives_what_lifts_the_exclusion_of_an_unknown_key() {
         "code": "nvidia-key-missing",
         "driver": "nvidia-signed",
         "keys": ["universal-blue-key"],
+        "planned_key": null,
+        "ways": [
+            { "code": "sign-driver", "add": ["nvidia-signed"], "setup_mode": false },
+            { "code": "turn-secure-boot-off" },
+        ],
     });
     let kept = json!({ "code": "applied-kept", "id": "nvidia-signed" });
     assert_eq!(plan["warnings"], json!([missing, kept]));

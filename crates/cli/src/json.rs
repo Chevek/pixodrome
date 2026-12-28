@@ -685,9 +685,18 @@ fn warning(warning: &Warning) -> Value {
         Warning::NvidiaTooOld => json!({ "code": "nvidia-too-old" }),
         Warning::NvidiaTwoSeries => json!({ "code": "nvidia-two-series" }),
         Warning::NvidiaFreeDriver => json!({ "code": "nvidia-free-driver" }),
-        Warning::NvidiaKeyMissing { driver, keys } => {
-            json!({ "code": "nvidia-key-missing", "driver": driver, "keys": keys })
-        }
+        Warning::NvidiaKeyMissing {
+            driver,
+            keys,
+            planned_key,
+            ways,
+        } => json!({
+            "code": "nvidia-key-missing",
+            "driver": driver,
+            "keys": keys,
+            "planned_key": planned_key,
+            "ways": ways,
+        }),
         Warning::AppliedIncompatible { applied, with } => {
             json!({ "code": "applied-incompatible", "applied": applied, "with": with })
         }
