@@ -197,7 +197,7 @@ impl<'a> Resolution<'a, '_> {
     }
 
     /// To have this key accepted without the Setup Mode, if the user asks for it by name.
-    fn key_way(&self, id: &String) -> Option<WayOut> {
+    fn key_way(&self, id: &str) -> Option<WayOut> {
         let key = self.possible(id).filter(|key| !key.needs_setup_mode)?;
         let add = vec![key.id.clone()];
         let with = self.with_additions(&add)?;
