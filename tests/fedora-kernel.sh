@@ -33,8 +33,9 @@ case " $* " in
     *) echo "$*" >> "$PIXODROME_ROOT/calls"
         [[ ! -e $PIXODROME_ROOT/broken ]] || exit 1
         case "$*" in
-            *install*fedora-repos-archive) echo enabled > "$PIXODROME_ROOT/archive" ;;
-            *enabled=0) echo disabled > "$PIXODROME_ROOT/archive" ;;
+            *install*fedora-repos-archive)
+                if grep -qsx "enabled=0" "$PIXODROME_ROOT"/etc/dnf/repos.override.d/*.repo; then echo disabled; else echo enabled; fi > "$PIXODROME_ROOT/archive"
+                [[ ! -e $PIXODROME_ROOT/interrupted ]] || kill -KILL $PPID ;;
         esac ;;
 esac'
 state() { cat "$PIXODROME_ROOT/archive" 2> /dev/null || echo absent; }
@@ -50,10 +51,14 @@ is "the options for it: DNF removes no other kernel" "$("$script" options $lates
 
 is "the last version of the two branches before it" "$("$script" archived $latest | xargs)" \
     "7.3.12-300.fc45.x86_64 7.2.15-301.fc45.x86_64"
-is "the archive comes from its package, and is closed at once" "$(calls) $(state)" \
-    "install -y fedora-repos-archive config-manager setopt updates-archive.enabled=0 disabled"
+is "the archive comes from its package, already closed" "$(calls) $(state)" \
+    "install -y fedora-repos-archive disabled"
 "$script" archived $latest > /dev/null
 is "only once" "$(calls)" ""
+rm "$PIXODROME_ROOT/archive"; touch "$PIXODROME_ROOT/interrupted"
+("$script" archived $latest || true) > /dev/null 2>&1
+is "stopped just after its package has come: it is closed all the same" "$(calls) $(state)" "install -y fedora-repos-archive disabled"
+rm "$PIXODROME_ROOT/interrupted"
 is "the branches are numbers" "$(printf '%s.fc45.x86_64\n' 7.9.4-300 7.10.2-300 7.11.1-300 6.20.1-300 > "$PIXODROME_ROOT/old"
     "$script" archived 7.11.3-300.fc45.x86_64 | xargs)" "7.10.2-300.fc45.x86_64 7.9.4-300.fc45.x86_64"
 is "across a new major version" "$("$script" archived 7.9.4-300.fc45.x86_64 | xargs)" "6.20.1-300.fc45.x86_64"
