@@ -7,7 +7,7 @@
 #   machine.sh start MACHINE [--hidden] [--no-tpm] [--no-iommu] [--low-memory]
 #                                           opens it, created from the clean one
 #   machine.sh pixodrome MACHINE [RPM]      installs this RPM, default: the last built
-#   machine.sh card MACHINE amd|nvidia      shows a false graphics card, until restart
+#   machine.sh card MACHINE CARD            shows a false graphics card, until restart
 #   machine.sh ssh MACHINE [COMMAND]        as the user; root@MACHINE for root
 #   machine.sh screenshot MACHINE FILE.png
 #   machine.sh type MACHINE TEXT            types it in the window; $'\n' is Enter
@@ -21,6 +21,7 @@
 #   FIRMWARE secure-boot: turned on, with the keys of Microsoft
 #            setup-mode: without any key, as after they are erased in the firmware
 #            off: a firmware without Secure Boot
+#   CARD amd|nvidia|nvidia-580: the last two for the current driver and the series 580
 #
 # The user is "test", with the password "pixodrome". The files are in
 # PIXODROME_VM_DIRECTORY (default: ~/.cache/pixodrome-vm): about 10 GB for each clean
@@ -353,6 +354,7 @@ card() {
     case ${2:-} in
         amd) vendor=0x1002 device=0x73bf ;;
         nvidia) vendor=0x10de device=0x2684 ;;
+        nvidia-580) vendor=0x10de device=0x1b81 ;;
         *) usage ;;
     esac
     connect "root@$machine" bash -euo pipefail -s "$vendor" "$device" <<'END'

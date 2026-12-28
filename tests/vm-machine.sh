@@ -113,6 +113,15 @@ expect "what a running machine will still take is counted" \
     "$(machine start 45-kde-off --hidden | grep -c 'too little memory')" 1
 stop
 
+# The card that Pixodrome will read, as the machine receives it by SSH.
+printf '#!/usr/bin/bash\nprintf "%%s\\n" "$*" > "$CALLS/ssh"\n' > "$work/bin/ssh"
+chmod +x "$work/bin/ssh"
+for card in "amd 0x1002 0x73bf" "nvidia 0x10de 0x2684" "nvidia-580 0x10de 0x1b81"; do
+    machine card $name "${card%% *}" > /dev/null || true
+    expect "card ${card%% *}" "$(grep -oE '0x[0-9a-f]{4} 0x[0-9a-f]{4}$' "$CALLS/ssh")" "${card#* }"
+    rm -f "$CALLS/ssh"
+done
+
 touch "$CALLS/QEMU_FAILS"
 expect "a machine that does not start says why" "$(machine start $name --hidden | grep -c 'no KVM here')" 1
 expect "it leaves no TPM behind" "$(state_of "$(< "$CALLS/swtpm.pid")")" stopped

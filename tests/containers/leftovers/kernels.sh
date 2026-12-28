@@ -18,7 +18,6 @@ case_boot_states() {
     apply_needs secure-boot-key
     fake_sbctl
     prepare "useradd alice
-        printf '#!/usr/bin/bash\n' > /usr/sbin/setsebool; chmod +x /usr/sbin/setsebool
         mkdir -p /etc/dracut.conf.d /etc/kernel
         echo dracut_rescue_image=no > /etc/dracut.conf.d/99-no-rescue.conf
         systemd-machine-id-setup; echo 'root=UUID=test ro' > /etc/kernel/cmdline
