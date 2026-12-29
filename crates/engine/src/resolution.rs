@@ -2,21 +2,17 @@
 //! need, then what comes by itself.
 
 use crate::cachyos;
-use crate::driver_module::is_driver;
 use crate::eac::EAC_ENTRY;
+use crate::former_key::is_signed_by_former_key;
 use crate::local_key_first::{LOCAL_KEY_REQUEST, NextPass};
-use crate::secure_boot::{
-    KernelRefusal, KernelVerdict, RefusedKernels, kernel_verdict, may_have_nvidia_card,
-    signature_verdict, signs_kernels, way_back_to_fedora,
-};
-use crate::states::{OlderKernel, Presence, Signer};
+use crate::secure_boot::{RefusedKernels, may_have_nvidia_card};
+use crate::states::{OlderKernel, Presence};
 use crate::suitability::{
     exclude_each_other, lift_of, may_have_its_hardware, same_group, suits, unsuited_reasons,
 };
 use crate::{
     Analysis, Answer, Catalogue, ChoiceError, Choices, Detection, Disposition, ExcludedReason,
-    Leftover, LocalKey, Mode, Modification, NotReady, NotReadyReason, State, Warning,
-    default_kernel,
+    Leftover, LocalKey, Mode, Modification, State, Warning, default_kernel,
 };
 
 /// The group of the drivers for NVIDIA cards in the catalogue.
@@ -116,20 +112,8 @@ impl<'a, 'i> Resolution<'a, 'i> {
             m.mode == Mode::Essential && suits(m) && !selection.has_rival_of(m)
         });
         let essentials = &resolution.essentials;
-        // Next to an NVIDIA card, a CachyOS kernel that the personal key signs refuses the driver.
-        let is_of_no_use = |m: &Modification| {
-            let mut keys = catalogue
-                .modifications
-                .iter()
-                .filter(|m| m.needs_setup_mode);
-            may_have_nvidia_card(analysis)
-                && signs_kernels(m, catalogue)
-                && keys.any(|key| m.requires.contains(&key.id))
-        };
         let mut possible = resolution.grow(essentials.clone(), |m, _| {
-            (suits(m) || resolution.lift_of(m).is_some())
-                && !essentials.has_rival_of(m)
-                && !is_of_no_use(m)
+            (suits(m) || resolution.lift_of(m).is_some()) && !essentials.has_rival_of(m)
         });
         // Nothing is lifted by a modification that cannot come.
         let all = possible.clone();
@@ -593,13 +577,7 @@ impl<'a, 'i> Resolution<'a, 'i> {
         warnings.extend(self.protected_games_on_request(selection));
         warnings.extend(self.other_unknown_key(selection));
         warnings.extend(self.in_setup_mode().then(|| self.factory_keys(selection)));
-        let reminder = self.secure_boot_reminder();
-        let told = refused_driver.as_ref().map(|(driver, _)| *driver);
-        warnings.extend(self.not_ready_for_secure_boot(selection, reminder.as_ref(), told));
-        warnings.extend(reminder);
-        let former_key = self.former_key(selection);
-        let tells_former_key = former_key.is_some();
-        warnings.extend(former_key);
+        warnings.extend(self.former_key(selection));
         warnings.extend(self.unsigned_kernels(selection));
         warnings.extend(self.superseded_kernels(selection));
         let blocked_by = &self.analysis.eac_entry_blocked_by;
@@ -659,11 +637,6 @@ impl<'a, 'i> Resolution<'a, 'i> {
                 warnings.push(Warning::AppliedReplaced { applied, by });
             } else if next_pass.is_some_and(|next| next.keeps(id)) {
                 // `Warning::LocalKeyFirst` says that it stays for now.
-            } else if left_out.needs_setup_mode
-                && tells_former_key
-                && selection.contains(LOCAL_KEY_REQUEST)
-            {
-                // `Warning::FormerPersonalKey` says what becomes of it.
             } else if !with.is_empty() {
                 let applied = id.clone();
                 warnings.push(Warning::AppliedIncompatible { applied, with });
@@ -695,30 +668,12 @@ impl<'a, 'i> Resolution<'a, 'i> {
         selected.find(|m| m.replaces.contains(&modification.id) && self.analysis.state(m).to_run())
     }
 
-    /// What to do about Secure Boot, if it is off although the firmware has the personal key.
-    fn secure_boot_reminder(&self) -> Option<Warning> {
-        if self.analysis.detection(Detection::SecureBoot) != Answer::No {
-            return None;
-        }
-        let mut keys = self.catalogue.modifications.iter();
-        let key = keys.find(|m| m.needs_setup_mode && self.analysis.state(m) == State::Done)?;
-        let expected = self.analysis.expected_restart.as_ref();
-        let awaits_restart = expected.is_some_and(|e| e.modifications.contains(&key.id));
-        let key = key.id.clone();
-        Some(if awaits_restart {
-            Warning::CheckSecureBootAfterRestart { key }
-        } else {
-            Warning::SecureBootStillOff { key }
-        })
-    }
-
     /// The kernels to install that nothing signs: with the local key enrolled, their own commands
-    /// have them signed. Where Secure Boot already matters, they come signed, or
-    /// [`Self::not_ready_for_secure_boot`] tells.
+    /// have them signed. Where Secure Boot is on, they come signed.
     fn unsigned_kernels(&self, selection: &Selection<'a>) -> Option<Warning> {
         if !self.are_detected(&[Detection::Uefi])
             || self.analysis.lacks_secure_boot
-            || self.analysis.needs_signatures() != Answer::No
+            || self.analysis.detection(Detection::SecureBoot) != Answer::No
             || self.analysis.local_key() == LocalKey::Enrolled
         {
             return None;
@@ -751,211 +706,10 @@ impl<'a, 'i> Resolution<'a, 'i> {
             .collect()
     }
 
-    /// What cannot be used with Secure Boot, and that this plan leaves so. Only with a
-    /// personal key: Secure Boot is then on, or to be turned back on. In Setup Mode,
-    /// [`Self::factory_keys`] tells.
-    fn not_ready_for_secure_boot(
-        &self,
-        selection: &Selection<'a>,
-        reminder: Option<&Warning>,
-        refused_driver: Option<&str>,
-    ) -> Option<Warning> {
-        let modifications = || self.catalogue.modifications.iter();
-        let state = |m: &Modification| self.analysis.state(m);
-        let key = modifications().find(|m| m.needs_setup_mode)?;
-        let is_key_done = state(key) == State::Done;
-        // Unreadable, it is perhaps there: only Secure Boot itself then tells that this matters.
-        let has_personal_key = match self.analysis.detection(Detection::PersonalKey) {
-            Answer::Yes => true,
-            Answer::Undetermined => self.are_detected(&[Detection::SecureBoot]),
-            Answer::No => false,
-        };
-        if !is_key_done && !has_personal_key {
-            return None;
-        }
-        // On the machine once the plan is applied.
-        let will_be_there = |id: &String| {
-            let is_applied = |m: &Modification| m.id == *id && state(m).is_applied();
-            selection.contains(id) || modifications().any(is_applied)
-        };
-        // Even if the user added it, the plan would leave out what is not possible.
-        let can_sign =
-            |m: &Modification| m.requires.contains(&key.id) && self.possible(&m.id).is_some();
-        // To update, it has signed the kernels that are there, but perhaps not the next one.
-        let is_kernel_to_come = selection
-            .modifications()
-            .any(|m| m.unsigned_kernel && !state(m).is_applied());
-        let lacks_signature = |m: &Modification| {
-            is_key_done
-                && can_sign(m)
-                && state(m) != State::Done
-                && (!state(m).is_applied() || is_kernel_to_come)
-                && !selection.contains(&m.id)
-                && (m.requires_any.is_empty() || m.requires_any.iter().any(will_be_there))
-        };
-        // It is for all the CachyOS kernels but the one for Easy Anti-Cheat: once it is advised, none has to go.
-        let advises_signing =
-            modifications().any(|m| signs_kernels(m, self.catalogue) && lacks_signature(m));
-        let verdict = kernel_verdict(self.catalogue, self.analysis, |m| {
-            self.is_ensured(&m.id, selection)
-        });
-        // Nothing says that the key of the firmware is this one, or that it signed the kernels.
-        // They perhaps have their signature, and none can come.
-        let perhaps_signed = verdict == KernelVerdict::Undetermined && !advises_signing;
-        let refused_once_signed = (verdict == KernelVerdict::Refused(KernelRefusal::RefusesDriver))
-            .then_some(NotReadyReason::RefusesDriver);
-        let is_usable = verdict == KernelVerdict::Usable;
-        let can_start = is_usable || refused_once_signed.is_some();
-        let is_refused = |m: &Modification| {
-            let refusing = |detection: &Detection| {
-                Detection::SIGNATURES.contains(detection)
-                    && self.analysis.detection(*detection) == Answer::Yes
-            };
-            (m.unsigned_kernel || m.when_none.iter().any(refusing)) && state(m).is_applied()
-        };
-        // A kernel that is not the default one prevents nothing.
-        let starts_fedora = way_back_to_fedora(self.catalogue).is_some_and(|m| {
-            selection.contains(&m.id) || state(m) == State::Done && !selection.has_rival_of(m)
-        });
-        let is_kernel = |id: &String| modifications().any(|m| m.unsigned_kernel && m.id == *id);
-        let can_wait = |m: &Modification| {
-            starts_fedora && (m.unsigned_kernel || m.requires_any.iter().any(is_kernel))
-        };
-        let reason = |m: &Modification| {
-            if can_wait(m) {
-                None
-            } else if lacks_signature(m) {
-                Some(NotReadyReason::ToDo)
-            } else if m.unsigned_kernel && can_start {
-                refused_once_signed.filter(|_| state(m).is_applied())
-            } else if m.unsigned_kernel && perhaps_signed {
-                state(m)
-                    .is_applied()
-                    .then_some(NotReadyReason::Undetermined)
-            } else if is_refused(m) && !(m.unsigned_kernel && advises_signing) {
-                Some(NotReadyReason::Incompatible)
-            } else if self.analysis.signer(m) == Some(Signer::Another)
-                && refused_driver != Some(m.id.as_str())
-                && !(selection.contains(&m.id) && state(m).to_run())
-                && self.replacement_of(m, selection).is_none()
-            {
-                Some(NotReadyReason::OtherKey)
-            } else {
-                None
-            }
-        };
-        let mut not_ready: Vec<_> = modifications()
-            .filter(|m| m.needed_to_start)
-            .filter_map(|m| {
-                Some(NotReady {
-                    reason: reason(m)?,
-                    id: m.id.clone(),
-                })
-            })
-            .collect();
-        let leftovers = self.catalogue.leftovers.iter();
-        // One that is perhaps there may have come before the key that signs the next ones.
-        let are_signed = KernelVerdict::Usable
-            == signature_verdict(self.catalogue, self.analysis, |m| {
-                self.is_ensured(&m.id, selection)
-            });
-        let other_kernels: Vec<_> = leftovers
-            .filter(|l| l.unsigned_kernel && !starts_fedora && !are_signed)
-            .collect();
-        let found = other_kernels
-            .iter()
-            .filter(|l| self.is_found(l) && !advises_signing);
-        not_ready.extend(found.map(|leftover| NotReady {
-            reason: if perhaps_signed {
-                NotReadyReason::Undetermined
-            } else {
-                refused_once_signed.unwrap_or(NotReadyReason::Incompatible)
-            },
-            id: leftover.id.clone(),
-        }));
-        // Whatever the answer would be, this is enough.
-        if perhaps_signed && !not_ready.is_empty() && !starts_fedora {
-            let fedora = way_back_to_fedora(self.catalogue);
-            let fedora = fedora.filter(|m| self.possible(&m.id).is_some());
-            not_ready.extend(fedora.map(|m| NotReady {
-                reason: NotReadyReason::ToDo,
-                id: m.id.clone(),
-            }));
-        }
-        // The settings of the firmware are proposed next, to turn it on: nothing is left
-        // to a guess. A normal restart comes with a new analysis.
-        let is_proposed = matches!(reminder, Some(Warning::SecureBootStillOff { .. }));
-        if is_proposed {
-            let kernels = modifications().filter(|m| m.unsigned_kernel && !starts_fedora);
-            let unknown = kernels.filter(|m| self.is_unknown(m) && !selection.contains(&m.id));
-            let perhaps = other_kernels.iter().filter(|leftover| {
-                matches!(self.analysis.presence(leftover), Presence::Undetermined(_))
-            });
-            let ids = unknown.map(|m| &m.id).chain(perhaps.map(|l| &l.id));
-            not_ready.extend(ids.map(|id| NotReady {
-                reason: NotReadyReason::Undetermined,
-                id: id.clone(),
-            }));
-            let driver = self.driver_not_established(selection);
-            not_ready.extend(driver.filter(|driver| not_ready.iter().all(|n| n.id != driver.id)));
-        }
-        (!not_ready.is_empty()).then_some(Warning::NotReadyForSecureBoot {
-            modifications: not_ready,
-            at_next_start: !is_proposed,
-        })
-    }
-
     /// Whether nothing tells if it is on the machine.
     pub(crate) fn is_unknown(&self, modification: &Modification) -> bool {
         let state = self.analysis.state(modification);
         !state.is_applied() && state != State::ToDo
-    }
-
-    /// The driver for the NVIDIA card, if this selection leaves the one that is there, or
-    /// perhaps there, and nothing says that Secure Boot would accept it.
-    fn driver_not_established(&self, selection: &Selection<'a>) -> Option<NotReady> {
-        let drivers = || {
-            let modifications = self.catalogue.modifications.iter();
-            modifications.filter(|m| m.choice.as_deref() == Some(NVIDIA_DRIVERS))
-        };
-        let not_ready = |id: &String, reason| {
-            let id = id.clone();
-            Some(NotReady { id, reason })
-        };
-        if let Some(leftover) = self.leftover_in(NVIDIA_DRIVERS)
-            && self.takeover(leftover, selection).is_none()
-        {
-            let found = self.is_found(leftover);
-            return not_ready(
-                &leftover.id,
-                if found {
-                    NotReadyReason::UnknownSigner
-                } else {
-                    NotReadyReason::Undetermined
-                },
-            );
-        }
-        // Its commands install it again, or replace the other one.
-        if drivers().any(|m| selection.contains(&m.id) && self.analysis.state(m).to_run()) {
-            return None;
-        }
-        if let Some(driver) = self.driver_not_looked_for() {
-            return not_ready(&driver.id, NotReadyReason::Undetermined);
-        }
-        let may_be_there =
-            |m: &&Modification| self.is_unknown(m) && may_have_its_hardware(m, self.analysis);
-        let Some(driver) = drivers().find(|m| self.is_in_place(m)) else {
-            let perhaps = drivers().find(may_be_there)?;
-            return not_ready(&perhaps.id, NotReadyReason::Undetermined);
-        };
-        let mut keys = driver.requires_if_secure_boot.iter();
-        if !keys.any(|key| self.is_ensured(key, selection)) {
-            return not_ready(&driver.id, NotReadyReason::MissingKey);
-        }
-        match self.analysis.signer(driver) {
-            Some(Signer::Undetermined) => not_ready(&driver.id, NotReadyReason::Undetermined),
-            _ => None,
-        }
     }
 
     fn leaves_nvidia_free(&self, selection: &Selection<'a>) -> bool {
@@ -1212,24 +966,17 @@ pub(crate) fn is_preferred(modification: &Modification, analysis: &Analysis) -> 
         && detections.all(|detection| analysis.detection(*detection) == Answer::Yes)
 }
 
-/// The groups of prerequisites of which one is enough on this machine. Next to an NVIDIA card, a
-/// CachyOS kernel and what makes it start by default only take the local key: it refuses a driver
-/// that a key of the firmware signed (https://github.com/CachyOS/copr-linux-cachyos/issues/101).
+/// The groups of prerequisites of which one is enough on this machine.
 pub(crate) fn alternatives<'a>(
     modification: &'a Modification,
     analysis: &Analysis,
 ) -> impl Iterator<Item = &'a [String]> + use<'a> {
-    let signed = analysis.needs_signatures() == Answer::Yes;
+    let needs_key = analysis.detection(Detection::SecureBoot) == Answer::Yes
+        && !is_signed_by_former_key(modification, analysis);
     let nvidia = may_have_nvidia_card(analysis);
-    let keys = modification.requires_if_secure_boot.as_slice();
-    let local_key = keys.iter().find(|key| *key == LOCAL_KEY_REQUEST);
-    let keys = match local_key.filter(|_| nvidia && !is_driver(modification)) {
-        Some(key) => std::slice::from_ref(key),
-        None => keys,
-    };
     let alternatives = [
         Some(modification.requires_any.as_slice()),
-        signed.then_some(keys),
+        needs_key.then_some(modification.requires_if_secure_boot.as_slice()),
         nvidia.then_some(modification.requires_if_nvidia.as_slice()),
     ];
     alternatives.into_iter().flatten()

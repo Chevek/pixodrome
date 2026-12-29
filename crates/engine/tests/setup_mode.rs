@@ -11,19 +11,17 @@ use fake_machine::{
 };
 use pixodrome_engine::{
     Answer, Catalogue, Choices, DRIVER_ELSEWHERE_CHECK, DRIVER_MODULE_CHECK, DRIVER_MODULE_KERNELS,
-    DRIVER_SIGNATURE_CHECK, Detection, EXPECTED_RESTART, FORMER_PERSONAL_KEY, FedoraDefault,
-    KERNEL_IN_USE_CHECK, KernelRefusal, NotReady, NotReadyReason, Objection, Plan, RefusedKernels,
-    SecureBootEffect, SecureBootState, Warning, WayOut, analyse, compute_plan, load_catalogue,
-    objections,
+    DRIVER_SIGNATURE_CHECK, Detection, EXPECTED_RESTART, FORMER_KEY_KERNELS_CHECK,
+    FORMER_PERSONAL_KEY, FedoraDefault, KERNEL_IN_USE_CHECK, KernelRefusal, NotReady,
+    NotReadyReason, Objection, Plan, RefusedKernels, SecureBootEffect, SecureBootState, Warning,
+    WayOut, analyse, compute_plan, load_catalogue, objections,
 };
 
 const RADEON: (&str, &str) = ("0x1002", "0x744c");
 const RTX_5090: (&str, &str) = ("0x10de", "0x2b85");
 const GTX_1070: (&str, &str) = ("0x10de", "0x1b81");
 const LOCAL: &str = "secure-boot-mok";
-const PERSONAL: &str = "secure-boot-key";
 const LTO: &str = "kernel-cachyos-lto";
-const SIGNING: &str = "kernel-cachyos-signing";
 const LOCAL_SIGNING: &str = "kernel-cachyos-local-signing";
 const DEFAULT: &str = "kernel-cachyos-default";
 const FEDORA: &str = "kernel-fedora-default";
@@ -135,12 +133,7 @@ fn too_early(plan: &Plan) -> Vec<(String, NotReadyReason)> {
             "{:?}",
             plan.warnings
         );
-        if let Warning::NotReadyForSecureBoot {
-            modifications,
-            at_next_start,
-        } = warning
-        {
-            assert!(!at_next_start);
+        if let Warning::NotReadyForSecureBoot { modifications } = warning {
             let modifications = modifications.iter();
             found.extend(modifications.map(|NotReady { id, reason }| (id.clone(), *reason)));
         }
@@ -496,15 +489,16 @@ fn a_leftover_driver_is_judged_by_its_signature() {
 }
 
 /// The personal key of an older Pixodrome is still there, but the factory keys erase it: what it
-/// signed does not count, and this plan never enrols it again.
+/// signed does not count, not even if the firmware still has it.
 #[test]
 fn a_former_personal_key_counts_for_nothing() {
     let catalogue = catalogue();
     let with_key = |machine: FakeMachine| {
         let machine = machine.personal_key();
-        having(&catalogue, machine, &[PERSONAL, FORMER_PERSONAL_KEY])
+        let machine = machine.command(FORMER_KEY_KERNELS_CHECK, 0, "");
+        having(&catalogue, machine, &[FORMER_PERSONAL_KEY])
     };
-    let there = [LTO, SIGNING, DEFAULT];
+    let there = [LTO, DEFAULT];
     let first = with_key(machine(&catalogue, RADEON, None, &there));
     let analysis = analyse(&first).unwrap();
     assert_eq!(analysis.detection(Detection::PersonalKey), Answer::No);
@@ -517,11 +511,11 @@ fn a_former_personal_key_counts_for_nothing() {
     assert_eq!(first.warnings.iter().find(is_former), None);
 
     // Nor does the root helper take this signature for a good one.
-    let machine_with_key = with_key(machine(&catalogue, RADEON, None, &[LTO, SIGNING]));
+    let machine_with_key = with_key(machine(&catalogue, RADEON, None, &[LTO]));
     assert!(!refusals(&catalogue, &machine_with_key, &[DEFAULT]).is_empty());
 
     // With the local key, nothing needs it any more.
-    let there = [LTO, SIGNING, LOCAL_SIGNING, DEFAULT];
+    let there = [LTO, LOCAL_SIGNING, DEFAULT];
     let ready = plan(
         &catalogue,
         &with_key(confirmed(&catalogue, RADEON, &there)),
@@ -531,36 +525,6 @@ fn a_former_personal_key_counts_for_nothing() {
         erases: Some(FORMER_PERSONAL_KEY.into()),
     };
     assert!(ready.warnings.contains(&restore), "{:?}", ready.warnings);
-
-    let new = machine(&catalogue, RADEON, None, &[]);
-    for added in [&[PERSONAL][..], &[PERSONAL, LTO]] {
-        let plan = plan(&catalogue, &new, added);
-        assert!(!to_run(&plan).contains(&PERSONAL.into()));
-    }
-    assert!(!refusals(&catalogue, &new, &[PERSONAL]).is_empty());
-}
-
-/// Neither the brand nor the usage changes anything: the plan never leads to the Setup Mode.
-#[test]
-fn nothing_ever_leads_to_the_setup_mode() {
-    let catalogue = catalogue();
-    let machine = FakeMachine::fedora("45", "KDE")
-        .pci(&[(RADEON.0, RADEON.1, "0x030000")])
-        .file(
-            "/proc/cpuinfo",
-            "flags : cx16 lahf_lm pni popcnt sse4_1 sse4_2 ssse3\n",
-        )
-        .secure_boot(true, None)
-        .made_by("Dell Inc.", "Dell Inc.", 3, "")
-        .other_commands(1);
-    let plan = plan(&catalogue, &machine, &[PERSONAL]);
-    assert!(!to_run(&plan).contains(&PERSONAL.into()));
-    assert_eq!(plan.warnings, []);
-    let objection = Objection::NotDetected {
-        id: PERSONAL.into(),
-        detections: vec![Detection::PersonalKey],
-    };
-    assert!(refusals(&catalogue, &machine, &[PERSONAL]).contains(&objection));
 }
 
 /// The protected games, from a computer whose MOK list they refuse: the local key goes first, then

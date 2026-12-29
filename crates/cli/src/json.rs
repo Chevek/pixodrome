@@ -409,7 +409,6 @@ fn modification(modification: &Modification, reason: Value, state: Value, to_run
         ruled_out_unless: _,
         prefers: _,
         prefers_when: _,
-        needs_setup_mode: _,
         undoes: _,
         replaces: _,
         unsigned_kernel: _,
@@ -630,9 +629,6 @@ fn warning(warning: &Warning) -> Value {
             "erases": erases,
             "rebuild_modules_command": REBUILD_OTHER_MODULES,
         }),
-        Warning::CheckSecureBootAfterRestart { key } => {
-            json!({ "code": "check-secure-boot-after-restart", "key": key })
-        }
         Warning::UnsignedKernels { kernels } => {
             json!({ "code": "unsigned-kernels", "kernels": kernels })
         }
@@ -654,19 +650,12 @@ fn warning(warning: &Warning) -> Value {
             "ways": ways,
             "remove_command": REMOVE_REFUSED_KERNELS,
         }),
-        Warning::SecureBootStillOff { key } => {
-            json!({ "code": "secure-boot-still-off", "key": key })
-        }
-        Warning::NotReadyForSecureBoot {
-            modifications,
-            at_next_start,
-        } => json!({
+        Warning::NotReadyForSecureBoot { modifications } => json!({
             "code": "not-ready-for-secure-boot",
             "modifications": modifications,
-            "at_next_start": at_next_start,
             "remove_command": modifications
                 .iter()
-                .any(|one| matches!(one.reason, NotReadyReason::Incompatible | NotReadyReason::RefusesDriver))
+                .any(|one| one.reason == NotReadyReason::Incompatible)
                 .then_some(REMOVE_REFUSED_KERNELS),
         }),
         Warning::EacEntryBlocked { id, options } => {

@@ -20,17 +20,15 @@ pub struct NextSteps<'a> {
     /// Those that the next start needs, but that did not succeed: a kernel without
     /// its signature or a driver without its key may not start.
     pub unfinished: Vec<&'a str>,
-    /// What to say about the settings of the firmware: [`Warning::TurnSecureBootBackOn`],
-    /// [`Warning::SecureBootStillOff`], or [`Warning::CheckSecureBootAfterRestart`], where nothing
-    /// is to be done yet. To turn Secure Boot back on, only once nothing is unfinished and without
-    /// `not_ready`. To restore the factory keys, not before `after_restart` either: what this
+    /// What to say about the settings of the firmware: [`Warning::TurnSecureBootBackOn`]. Only once
+    /// nothing is unfinished, without `not_ready`, and not before `after_restart` either: what this
     /// application changed is only judged after it.
     pub firmware: Option<&'a Warning>,
     /// [`Warning::NotReadyForSecureBoot`], if something is not: what Secure Boot would
-    /// refuse, and whether that prevents any restart or only turning it back on.
+    /// refuse once it is back on.
     pub not_ready: Option<&'a Warning>,
     /// [`Warning::EacEntryLater`], if it waits for this restart: to say
-    /// that Pixodrome is to run again after it. It changes nothing to the restarts.
+    /// that Pixodrome is to run again after it. It changes nothing to the restart.
     pub eac_entry_later: Option<&'a Warning>,
     /// What waits for the local key, if the plan has [`Warning::LocalKeyFirst`]: to say how the
     /// next pass applies it, with the same choices.
@@ -44,9 +42,9 @@ pub struct NextSteps<'a> {
     /// [`Warning::KernelKept`], if this application ran the driver and an older kernel of
     /// Fedora is now kept for it.
     pub kept_kernel: Option<Warning>,
-    /// The restarts to propose, never to do without an answer. Empty if there is
+    /// The restart to propose, never to do without an answer. None if there is
     /// no reason to restart, or if it is not safe yet.
-    pub restarts: Vec<Restart>,
+    pub restart: Option<Restart>,
     /// The requests of an earlier application that wait for the MOK screen, with the
     /// code that it gave: Pixodrome does not know it any more. `None` if this
     /// application has its own code, which replaces that one.
@@ -141,37 +139,18 @@ impl<'a> NextSteps<'a> {
             Warning::EacEntryLater { after, .. } => after_restart.contains(&after.as_str()),
             _ => false,
         });
-        let firmware = plan.warnings.iter().find(|warning| {
-            matches!(
-                warning,
-                Warning::TurnSecureBootBackOn { .. }
-                    | Warning::CheckSecureBootAfterRestart { .. }
-                    | Warning::SecureBootStillOff { .. }
-            )
-        });
+        let mut warnings = plan.warnings.iter();
+        let firmware = warnings.find(|w| matches!(w, Warning::TurnSecureBootBackOn { .. }));
         let mut warnings = plan.warnings.iter();
         let not_ready = warnings.find(|w| matches!(w, Warning::NotReadyForSecureBoot { .. }));
-        let opens_firmware = match firmware {
-            Some(Warning::SecureBootStillOff { .. }) => true,
-            Some(Warning::TurnSecureBootBackOn { .. }) => after_restart.is_empty(),
-            _ => false,
+        let restart = if !unfinished.is_empty() || report.driver_build.is_some() {
+            None
+        } else if !after_restart.is_empty() {
+            Some(Restart::Normal)
+        } else {
+            let is_ready = firmware.is_some() && not_ready.is_none();
+            is_ready.then_some(Restart::FirmwareSettings)
         };
-        let refused_at_next_start = matches!(
-            not_ready,
-            Some(Warning::NotReadyForSecureBoot {
-                at_next_start: true,
-                ..
-            })
-        );
-        let mut restarts = Vec::new();
-        if unfinished.is_empty() && report.driver_build.is_none() {
-            if !after_restart.is_empty() && !refused_at_next_start {
-                restarts.push(Restart::Normal);
-            }
-            if opens_firmware && not_ready.is_none() {
-                restarts.push(Restart::FirmwareSettings);
-            }
-        }
         let is_installed = |kernel: &&String| {
             let mut steps = report.steps.iter();
             steps.any(|step| step.id == **kernel && waits(&step.outcome).is_some())
@@ -238,7 +217,7 @@ impl<'a> NextSteps<'a> {
             unsigned_kernels,
             default_kernel,
             kept_kernel,
-            restarts,
+            restart,
             earlier_mok_screen,
             gives_new_mok_code,
         }
@@ -250,7 +229,7 @@ impl<'a> NextSteps<'a> {
 /// while a driver is being built. Needs no root.
 pub fn without_application(plan: &Plan, machine: &dyn Machine) -> Report {
     let mut report = Report::default();
-    if !NextSteps::new(plan, &report).restarts.is_empty() {
+    if NextSteps::new(plan, &report).restart.is_some() {
         report.driver_build = background::now(machine);
     }
     report

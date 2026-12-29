@@ -10,9 +10,9 @@ use fake_machine::{
 use pixodrome_engine::{
     Catalogue, ChoiceError, Choices, DRIVER_ELSEWHERE_CHECK, DRIVER_MODULE_CHECK,
     DRIVER_MODULE_KERNELS, DRIVER_SIGNATURE_CHECK, EXPECTED_RESTART, ExcludedReason,
-    FORMER_LOCAL_KEY, LOCAL_KEY, LeftInPlaceReason, LeftoverOutcome, LocalKey, Objection, Plan,
-    SecureBootEffect, Warning, WayOut, analyse, compute_plan, load_catalogue, objections,
-    precautions,
+    FORMER_KEY_KERNELS_CHECK, FORMER_LOCAL_KEY, LOCAL_KEY, LeftInPlaceReason, LeftoverOutcome,
+    LocalKey, Objection, Plan, SecureBootEffect, Warning, WayOut, analyse, compute_plan,
+    load_catalogue, objections, precautions,
 };
 
 const RTX_5090: &str = "0x2b85";
@@ -20,6 +20,7 @@ const GTX_1070: &str = "0x1b81";
 const KEY: &str = "secure-boot-mok";
 const SIGNED_KEY: &str = "universal-blue-key";
 const RPM_FUSION: &str = "nvidia-rpmfusion";
+const DRIVER_KEY_CHECK: &str = "/usr/libexec/pixodrome/pixodrome-driver-key check";
 
 fn catalogue() -> Catalogue {
     load_catalogue(include_str!("../../../modifications.toml")).unwrap()
@@ -308,15 +309,11 @@ fn a_driver_that_secure_boot_refuses_is_replaced_in_one_pass() {
             let plan = plan(&catalogue, &machine, &[driver, KEY]);
             assert_eq!(to_run(&plan), [KEY, driver, cuda], "{refused}");
             assert_eq!(refusals(&catalogue, &machine, &plan.ids_to_run()), []);
-            // Those that sign a leftover are those of the new driver too.
-            let keys = if refused == signed {
-                &[SIGNED_KEY][..]
-            } else {
-                &["secure-boot-key", KEY]
-            };
+            // What signs a leftover signs the new driver too.
+            let key = if refused == signed { SIGNED_KEY } else { KEY };
             let told = Warning::NvidiaKeyMissing {
                 driver: refused.into(),
-                keys: keys.iter().map(|id| id.to_string()).collect(),
+                keys: vec![key.into()],
                 planned_key: Some(KEY.into()),
                 replaced_by: Some(driver.into()),
                 replaced_later: false,
@@ -483,10 +480,6 @@ fn a_cachyos_kernel_waits_for_the_local_key() {
 #[test]
 fn the_root_helper_refuses_a_kernel_before_its_key() {
     let catalogue = catalogue();
-    let missing = |id: &str, candidates: &[&str]| Objection::MissingPrerequisite {
-        id: id.into(),
-        candidates: candidates.iter().map(|id| id.to_string()).collect(),
-    };
     for (card, flags, kernel) in WITHOUT_NVIDIA {
         let machine = without_nvidia(card, flags);
         let too_early = |ids: &[&str]| {
@@ -497,7 +490,10 @@ fn the_root_helper_refuses_a_kernel_before_its_key() {
         assert_eq!(found, too_early(&[kernel, DEFAULT]));
         assert_eq!(
             refusals(&catalogue, &machine, &[kernel]),
-            [missing(kernel, &[KEY, "secure-boot-key"])]
+            [Objection::MissingPrerequisite {
+                id: kernel.into(),
+                candidates: vec![KEY.into()],
+            }]
         );
         // It is there without a signature: only the kernel of Fedora may start by default.
         let there = machine.command(&check(&catalogue, kernel), 0, "");
@@ -521,19 +517,6 @@ fn a_key_that_shim_does_not_keep_is_asked_for_again() {
         assert_eq!(kernels_to_run(&first), [KEY]);
         assert!(!refusals(&catalogue, &machine, &[KEY, LTO]).is_empty());
     }
-}
-
-/// It goes on signing the kernels, and lets the protected games start.
-#[test]
-fn a_personal_key_that_is_there_is_enough() {
-    let catalogue = catalogue();
-    let personal = check(&catalogue, "secure-boot-key");
-    let machine = amd().personal_key().command(&personal, 0, "");
-    let one_pass = plan(&catalogue, &machine, &[LTO, EAC]);
-    let expected = [LTO, "kernel-cachyos-signing", DEFAULT, EAC];
-    assert_eq!(kernels_to_run(&one_pass), expected);
-    let refused = refusals(&catalogue, &machine, &one_pass.ids_to_run());
-    assert_eq!(refused, []);
 }
 
 /// Secure Boot was turned on after this kernel: the key signs it at the next pass, and it then
@@ -566,9 +549,6 @@ fn a_kernel_that_is_there_is_signed_once_the_key_is_confirmed() {
 
 // ─────────────────── The CachyOS kernel with an NVIDIA card ───────────────────
 
-const PERSONAL_KEY: &str = "secure-boot-key";
-const PERSONAL_SIGNING: &str = "kernel-cachyos-signing";
-
 /// A card of each series, with its kernel, "Performance", "Protected Games" and CUDA.
 const NVIDIA: [(&str, &str, [&str; 3]); 2] = [
     (RTX_5090, "kernel-cachyos-gcc", SERIES[0].1),
@@ -581,6 +561,14 @@ fn nvidia(catalogue: &Catalogue, card: &str, there: &[&str]) -> FakeMachine {
     there.iter().fold(bare, |machine, id| {
         machine.command(&check(catalogue, id), 0, "")
     })
+}
+
+/// The firmware has the personal key of an older Pixodrome, which signed the kernels, or not.
+fn with_former_key(machine: FakeMachine, code: i32) -> FakeMachine {
+    let machine = machine.personal_key();
+    machine
+        .command(FORMER_KEY_KERNELS_CHECK, code, "")
+        .command(DRIVER_KEY_CHECK, 0, "")
 }
 
 /// The local key is not a definitive choice.
@@ -725,14 +713,15 @@ fn protected_games_and_the_cachyos_kernel_cannot_be_asked_for_together() {
     }
 }
 
-/// The CachyOS kernels only take the keys of shim for the module of the driver
+/// The firmware has the personal key of an older Pixodrome, and the driver has its signature, but the
+/// CachyOS kernels only take the keys of shim for this module
 /// (https://github.com/CachyOS/copr-linux-cachyos/issues/101).
 #[test]
-fn a_personal_key_is_not_enough_next_to_an_nvidia_card() {
+fn a_former_personal_key_is_not_enough_next_to_an_nvidia_card() {
     let catalogue = catalogue();
     for (card, kernel, [driver, ..]) in NVIDIA {
-        let there = ["terra", driver, PERSONAL_KEY];
-        let machine = || nvidia(&catalogue, card, &there).personal_key();
+        let there = ["terra", driver];
+        let machine = || with_former_key(nvidia(&catalogue, card, &there), 0);
         assert!(!all_to_run(&plan(&catalogue, &machine(), &[])).contains(&KEY.into()));
         let first = plan(&catalogue, &machine(), &[kernel]);
         assert_eq!(kernels_to_run(&first), [KEY]);
@@ -745,9 +734,7 @@ fn a_personal_key_is_not_enough_next_to_an_nvidia_card() {
             [missing(kernel)]
         );
         // Even once this key has signed it.
-        let signed = [kernel, PERSONAL_SIGNING]
-            .iter()
-            .fold(machine(), |m, id| m.command(&check(&catalogue, id), 0, ""));
+        let signed = machine().command(&check(&catalogue, kernel), 0, "");
         assert_eq!(
             refusals(&catalogue, &signed, &[DEFAULT]),
             [missing(DEFAULT)]
@@ -755,14 +742,14 @@ fn a_personal_key_is_not_enough_next_to_an_nvidia_card() {
     }
 }
 
-/// The personal key signed this kernel, which starts but refuses the driver: it only becomes the
+/// The former personal key signed this kernel, which starts but refuses the driver: it only becomes the
 /// default one once the local key has signed both.
 #[test]
 fn next_to_an_nvidia_card_a_signed_kernel_waits_for_the_local_key_to_start_by_default() {
     let catalogue = catalogue();
     for (card, kernel, [driver, ..]) in NVIDIA {
-        let there = ["terra", driver, kernel, PERSONAL_KEY, PERSONAL_SIGNING];
-        let machine = nvidia(&catalogue, card, &there).personal_key();
+        let machine = nvidia(&catalogue, card, &["terra", driver, kernel]);
+        let machine = with_former_key(machine, 0);
         let plan = plan(&catalogue, &machine, &[KEY]);
         assert_eq!(waiting(&plan), Some((vec![DEFAULT.into()], vec![])));
         assert_eq!(kernels_to_run(&plan), [KEY, FEDORA]);
@@ -775,42 +762,27 @@ fn next_to_an_nvidia_card_a_signed_kernel_waits_for_the_local_key_to_start_by_de
     }
 }
 
-/// Without an NVIDIA card, this signature is enough, whether what made it is up to date or not, or
-/// if nothing tells.
+/// Without an NVIDIA card, this signature is enough. If it is missing, or if nothing tells, the
+/// kernel waits for the local key, and that of Fedora only takes its place if it is refused.
 #[test]
-fn a_kernel_that_the_personal_key_signed_does_not_wait_for_the_local_key() {
+fn a_kernel_that_the_former_key_signed_does_not_wait_for_the_local_key() {
     let catalogue = catalogue();
-    for code in [0, 10, 11, 12] {
-        let machine = [LTO, PERSONAL_KEY]
-            .iter()
-            .fold(amd(), |m, id| m.command(&check(&catalogue, id), 0, ""))
-            .personal_key()
-            .command(&check(&catalogue, PERSONAL_SIGNING), code, "");
+    let after_key = Some((vec![DEFAULT.into()], vec![]));
+    for (code, waits, expected) in [
+        (0, None, &[KEY, DEFAULT][..]),
+        (1, after_key.clone(), &[KEY, FEDORA]),
+        (126, after_key, &[KEY]),
+    ] {
+        let machine = amd().command(&check(&catalogue, LTO), 0, "");
+        let machine = with_former_key(machine, code);
         let plan = plan(&catalogue, &machine, &[KEY]);
-        assert_eq!(waiting(&plan), None, "{code}");
-        assert!(kernels_to_run(&plan).contains(&DEFAULT.into()), "{code}");
+        assert_eq!(waiting(&plan), waits, "{code}");
+        assert_eq!(kernels_to_run(&plan), expected, "{code}");
         assert_eq!(refusals(&catalogue, &machine, &plan.ids_to_run()), []);
+        // Root finds it out by itself.
+        let refused = refusals(&catalogue, &machine, &[KEY, DEFAULT]);
+        assert_eq!(refused.is_empty(), code == 0, "{refused:?}");
     }
-}
-
-/// The user asks for this kernel, and refuses what the personal key would sign it with.
-#[test]
-fn refusing_the_signature_of_the_personal_key_asks_for_the_local_key() {
-    let catalogue = catalogue();
-    let personal = check(&catalogue, PERSONAL_KEY);
-    let machine = amd().personal_key().command(&personal, 0, "");
-    let machine = machine.command(&check(&catalogue, LTO), 0, "");
-    let mut analysis = analyse(&machine).unwrap();
-    analysis.check_states(&machine, &catalogue);
-    let choices = Choices {
-        added: vec![DEFAULT.into()],
-        refused: vec![PERSONAL_SIGNING.into()],
-    };
-    let plan = compute_plan(&catalogue, &analysis, &choices).unwrap();
-    assert_eq!(waiting(&plan), Some((vec![DEFAULT.into()], vec![])));
-    // Until then, nothing has signed the kernel that is there: the one of Fedora starts.
-    assert_eq!(kernels_to_run(&plan), [KEY, FEDORA]);
-    assert_eq!(refusals(&catalogue, &machine, &plan.ids_to_run()), []);
 }
 
 /// The kernel gives way to "Protected Games": that is why it does not start by default. The kernel

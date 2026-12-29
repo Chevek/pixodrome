@@ -80,9 +80,7 @@ pub fn write_plan(
             | Warning::OtherUnknownKey { .. }
             | Warning::AppliedReplaced { .. }
             | Warning::SupersededKernel { .. }
-            | Warning::OlderKernelPossible { .. }
-            | Warning::CheckSecureBootAfterRestart { .. }
-            | Warning::SecureBootStillOff { .. } => "Information",
+            | Warning::OlderKernelPossible { .. } => "Information",
             _ => "Warning",
         };
         let warning = format!("{label}: {}.", self::warning(warning));
@@ -433,14 +431,11 @@ pub fn not_yet(unfinished: &str) -> String {
 }
 
 /// What cannot be used with Secure Boot, and what to do about it.
-fn not_ready(modifications: &[NotReady], at_next_start: bool) -> String {
-    let mut text = String::from(if at_next_start {
-        "Do not restart yet: Secure Boot is on, or may turn itself back on at the next start, and \
-         this computer is not ready for it"
-    } else {
+fn not_ready(modifications: &[NotReady]) -> String {
+    let mut text = String::from(
         "Do not turn Secure Boot back on yet, nor restore the factory keys in the firmware \
-         settings: this computer is not ready for it"
-    });
+         settings: this computer is not ready for it",
+    );
     let restart_first = modifications.iter();
     let restart_first =
         restart_first.filter(|not_ready| not_ready.reason == NotReadyReason::RestartFirst);
@@ -456,10 +451,6 @@ fn not_ready(modifications: &[NotReady], at_next_start: bool) -> String {
             NotReadyReason::Incompatible => {
                 format!(". {id} is installed, and cannot be used with Secure Boot")
             }
-            NotReadyReason::RefusesDriver => format!(
-                ". {id} is installed. Once signed, it can start, but it refuses the NVIDIA driver \
-                 with Secure Boot"
-            ),
             NotReadyReason::OtherKey => format!(
                 ". {id} was built on this computer with another key: once nothing is left to \
                  apply, build it again with the key of this computer, which takes a few minutes, with \
@@ -501,12 +492,8 @@ fn not_ready(modifications: &[NotReady], at_next_start: bool) -> String {
         ));
     }
     // The same for all of them: said once.
-    if modifications.iter().any(|one| {
-        matches!(
-            one.reason,
-            NotReadyReason::Incompatible | NotReadyReason::RefusesDriver
-        )
-    }) {
+    let mut reasons = modifications.iter().map(|one| &one.reason);
+    if reasons.any(|reason| *reason == NotReadyReason::Incompatible) {
         text.push_str(&format!(
             ". Remove the CachyOS kernels, with {REMOVE_REFUSED_KERNELS}. DNF keeps the kernel in \
              use: if it is one of them, first restart and choose the kernel of Fedora in the \
@@ -547,9 +534,10 @@ fn refused_kernels(refused: &RefusedKernels, fedora: FedoraDefault, ways: &[WayO
         ),
         KernelRefusal::Undetermined => format!(
             "{kernels} is installed, and cannot be used with it and the NVIDIA \
-             driver. Pixodrome could not find out whether your personal key signs it. If not, Secure \
-             Boot refuses to start it: the screen shows \"bad shim signature\", and the startup menu \
-             comes once you press a key, or wait. If so, it can start, but it refuses the NVIDIA \
+             driver. Pixodrome could not find out whether the personal key of an older \
+             Pixodrome, in the firmware, signs it. If not, Secure Boot refuses to start it: the \
+             screen shows \"bad shim signature\", and the startup menu \
+            comes once you press a key, or wait. If so, it can start, but it refuses the NVIDIA \
              driver, which the graphics card then cannot use. In both cases, choose another kernel \
              in the startup menu. Its lines look the same, except for the version: with the arrow \
              keys, choose one without \"cachy\", then press Enter. "
@@ -622,15 +610,10 @@ fn refused_kernels(refused: &RefusedKernels, fedora: FedoraDefault, ways: &[WayO
                     additions(add)
                 )
             }
-            WayOut::TurnSecureBootOff => {
-                // The personal key keeps the CachyOS kernels out of the plan next to an NVIDIA card.
-                let then = if is_unsigned {
-                    ". Pixodrome then proposes the CachyOS kernel as the default one again"
-                } else {
-                    ""
-                };
-                format!("{TURN_SECURE_BOOT_OFF}{then}")
-            }
+            WayOut::TurnSecureBootOff => format!(
+                "{TURN_SECURE_BOOT_OFF}. Pixodrome then proposes the CachyOS kernel as the default \
+                 one again"
+            ),
             // For a driver only.
             WayOut::RebuildDriver { .. } => continue,
         };
@@ -838,22 +821,7 @@ pub fn warning(warning: &Warning) -> String {
              may need it. To see the keys: {LIST_ENROLLED_KEYS}"
         ),
         Warning::TurnSecureBootBackOn { erases } => restore_factory_keys(erases.as_deref()),
-        Warning::CheckSecureBootAfterRestart { key } => format!(
-            "Secure Boot stays off at least until the computer restarts with your personal key, \
-             {key}. There is nothing to do in the firmware settings for now. Once this plan is \
-             applied, and if nothing above asks to wait, restart normally, then run Pixodrome \
-             again: it checks whether Secure Boot is back on, and shows what to do if it is not"
-        ),
-        Warning::SecureBootStillOff { key } => format!(
-            "your personal key, {key}, is enrolled, but Secure Boot is off. The computer starts \
-             without it. Once nothing is left to apply, pixodrome-cli apply shows how to turn it \
-             back on in the firmware settings. Do not restore the factory keys there: that would \
-             erase your personal key"
-        ),
-        Warning::NotReadyForSecureBoot {
-            modifications,
-            at_next_start,
-        } => not_ready(modifications, *at_next_start),
+        Warning::NotReadyForSecureBoot { modifications } => not_ready(modifications),
         Warning::UnsignedKernels { kernels } => format!(
             "nothing signs {} for Secure Boot, which is off. If you turn Secure Boot on later, it \
              will not start any more. Before that, run pixodrome-cli apply and answer that you want \
@@ -1016,9 +984,10 @@ fn former_personal_key(leftover: &str, signed: &[String], next: &FormerKeyStep) 
     }
     let step = match next {
         FormerKeyStep::TurnSecureBootOn => {
-            "To do without this personal key, Secure Boot has to be on first: turn it on in the \
-             firmware settings (systemctl reboot --firmware-setup), without restoring the factory \
-             keys. Then run pixodrome-cli apply again: it shows what comes next"
+            "To do without this personal key, Secure Boot has to be on first. Run pixodrome-cli \
+             apply and answer that you want to change Secure Boot: it checks that this computer is \
+             ready, then shows how to turn it on without losing this key. Once it is on, run \
+             pixodrome-cli apply again: it shows what comes next"
                 .into()
         }
         FormerKeyStep::AskForLocalKey { add } => format!(

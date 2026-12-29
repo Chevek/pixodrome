@@ -32,9 +32,9 @@ pub struct Inputs<'a> {
 }
 
 /// Whether the user wants to change the state of Secure Boot rather than to apply the
-/// plan. Not asked if the answer could not be followed: the
-/// state is not known, the firmware is in Setup Mode or has no Secure Boot, or a restart is expected. Except to
-/// resume what failed before Secure Boot is turned on: only this answer tries it again.
+/// plan. Not asked if the answer could not be followed: the state is not known, the firmware is in
+/// Setup Mode or has no Secure Boot, or a restart is expected. Except to resume what failed before
+/// Secure Boot is turned on: only this answer tries it again.
 pub fn ask(
     situation: &Situation,
     input: &mut dyn BufRead,
@@ -240,7 +240,7 @@ fn show_steps(
     let remaining = prepared.unwrap_or_else(|| situation.ids_to_run());
     let firmware = Awaited::Firmware;
     resume::offer(situation, firmware, &remaining, session.input, output)?;
-    propose_restart(situation, &[Restart::FirmwareSettings], session, output)
+    propose_restart(situation, Restart::FirmwareSettings, session, output)
 }
 
 /// As they are now: this plan, which could sign them, is not applied.

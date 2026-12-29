@@ -5,17 +5,24 @@
 
 use serde::Serialize;
 
+use crate::detections::Detections;
 use crate::driver_module::{is_driver, may_have_card};
 use crate::local_key_first::LOCAL_KEY_REQUEST;
 use crate::local_key_removal::is_leaving;
 use crate::resolution::{NVIDIA_DRIVERS, Resolution, Selection};
-use crate::secure_boot::{has_local_key, installed_kernels, kernels_without_local_signature};
-use crate::states::{LIMIT, RunCheck};
+use crate::secure_boot::{
+    has_local_key, installed_kernels, kernels_without_local_signature, may_have_nvidia_card,
+};
+use crate::states::{LIMIT, RunCheck, Signer};
 use crate::suitability::may_have_its_hardware;
-use crate::{Analysis, Answer, Detection, LocalKey, Modification, Warning};
+use crate::{Analysis, Answer, Detection, LocalKey, Machine, Modification, Warning};
 
 /// The leftover of the catalogue that stands for this key.
 pub const FORMER_PERSONAL_KEY: &str = "former-personal-key";
+
+/// Whether the keys of the firmware, among them this one, accept every CachyOS kernel that is there,
+/// whether Secure Boot is on or not. Without root.
+pub const FORMER_KEY_KERNELS_CHECK: &str = "/usr/libexec/pixodrome/pixodrome-signatures cachyos";
 
 /// Whether the local key signed every NVIDIA driver built on this computer, without root.
 pub const DRIVER_LOCAL_KEY_CHECK: &str = "/usr/libexec/pixodrome/pixodrome-driver-key check-local";
@@ -58,6 +65,35 @@ pub(crate) fn is_driver_signed_locally(analysis: &Analysis, run: &RunCheck) -> b
         && analysis.local_key() == LocalKey::Enrolled
         && may_have_card(analysis)
         && run(DRIVER_LOCAL_KEY_CHECK, LIMIT).is_ok_and(|output| output.code == Some(0))
+}
+
+/// No without this key, or without a kernel.
+pub(crate) fn former_key_signs_kernels(machine: &dyn Machine, detections: &Detections) -> Answer {
+    if detections.get(Detection::PersonalKey) == Answer::No {
+        return Answer::No;
+    }
+    match machine.run(FORMER_KEY_KERNELS_CHECK, LIMIT).map(|o| o.code) {
+        Ok(Some(0)) => Answer::Yes,
+        Ok(Some(1)) => Answer::No,
+        _ => Answer::Undetermined,
+    }
+}
+
+/// Whether this key already signed what this modification is for, which then does not need the
+/// local key: a driver that is there, a CachyOS kernel that is there, or what makes it start by
+/// default. Nothing new gets its signature. Next to an NVIDIA card, a signed kernel is not enough:
+/// it refuses a driver that a key of the firmware signed
+/// (https://github.com/CachyOS/copr-linux-cachyos/issues/101).
+pub(crate) fn is_signed_by_former_key(modification: &Modification, analysis: &Analysis) -> bool {
+    let is_there = || analysis.state(modification).is_applied();
+    if is_driver(modification) {
+        return analysis.detection(Detection::PersonalKey) == Answer::Yes
+            && is_there()
+            && analysis.signer(modification) == Some(Signer::Accepted);
+    }
+    analysis.former_key_signs_kernels == Answer::Yes
+        && !may_have_nvidia_card(analysis)
+        && (!modification.unsigned_kernel || is_there())
 }
 
 impl<'a> Resolution<'a, '_> {

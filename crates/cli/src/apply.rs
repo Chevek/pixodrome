@@ -16,7 +16,6 @@ use pixodrome_application::{
 use pixodrome_engine::{Brand, Choices, Desktop, Machine, Objection, Plan, TakesEffect, Warning};
 
 use crate::driver_module::{is_missing, write_nothing_allowed, write_rest};
-use crate::firmware::write_secure_boot_steps;
 use crate::flatpaks::Flatpaks;
 use crate::restart::{self, Notes};
 use crate::resume;
@@ -491,29 +490,13 @@ pub fn finish(
         let expected = format!("Restart expected: it is still needed for {waiting}.");
         writeln!(output, "\n{}", styles.paint_label(Style::Action, &expected))?;
     }
-    // Only if this restart is proposed, and then as close to the question as possible.
-    let guided = steps.firmware.filter(|firmware| {
-        let has_steps = matches!(firmware, Warning::SecureBootStillOff { .. });
-        has_steps && steps.restarts.contains(&Restart::FirmwareSettings)
-    });
     let is_unsafe = !steps.unfinished.is_empty() || report.driver_build.is_some();
     if let (Some(not_ready), false) = (steps.not_ready, is_unsafe) {
         let not_ready = format!("{}.", warning(not_ready));
         let not_ready = styles.paint_label(Style::Warning, &not_ready);
         writeln!(output, "\n{not_ready}")?;
-    } else if let (Some(firmware), None) = (steps.firmware, guided) {
-        if let (Warning::CheckSecureBootAfterRestart { .. }, false) = (firmware, is_unsafe) {
-            // Without this restart, the key is not enrolled: nothing to check.
-            if steps.restarts.contains(&Restart::Normal) {
-                writeln!(
-                    output,
-                    "\n{}: restart normally, then run Pixodrome again. It checks whether Secure \
-                     Boot is back on, and shows what to do if it is not. There is nothing to do in \
-                     the firmware settings for now.",
-                    styles.paint(Style::Action, "Remaining step")
-                )?;
-            }
-        } else if is_unsafe {
+    } else if let Some(firmware) = steps.firmware {
+        if is_unsafe {
             writeln!(
                 output,
                 "\n{}: first run this command again, until what is above is finished.",
@@ -522,9 +505,7 @@ pub fn finish(
                     "Secure Boot is still off. Do not turn it back on yet"
                 )
             )?;
-        } else if let Warning::TurnSecureBootBackOn { .. } = firmware
-            && !steps.after_restart.is_empty()
-        {
+        } else if !steps.after_restart.is_empty() {
             writeln!(
                 output,
                 "\n{}: restart normally, then run Pixodrome again. The firmware is in Setup Mode: \
@@ -574,9 +555,6 @@ pub fn finish(
             steps.new_session.join(", ")
         )?;
     }
-    if guided.is_some() {
-        write_secure_boot_steps(output, styles, situation.brand)?;
-    }
     let lost = if situation.before_secure_boot {
         LostCode::KeyBeforeSecureBoot
     } else if steps.gives_new_mok_code {
@@ -594,7 +572,7 @@ pub fn finish(
             )?,
             Some(screen) if screen.code_is_certain => {
                 write_mok_screen(output, styles, Some(code), screen, lost)?;
-                if !steps.restarts.is_empty()
+                if steps.restart.is_some()
                     && !confirm_code(Some(code), session.input, output, styles)?
                 {
                     return Ok(());
@@ -616,18 +594,21 @@ pub fn finish(
                 options_again(situation.plan, "the options that you used then")
             )?;
         }
-        if !steps.restarts.is_empty() && !confirm_code(None, session.input, output, styles)? {
+        if steps.restart.is_some() && !confirm_code(None, session.input, output, styles)? {
             return Ok(());
         }
     }
-    if let (Some(remaining), false) = (&remaining, steps.restarts.is_empty()) {
-        let awaited = match steps.restarts[..] {
-            [Restart::FirmwareSettings] => Awaited::Firmware,
-            _ => Awaited::Restart,
+    let Some(restart) = steps.restart else {
+        return Ok(());
+    };
+    if let Some(remaining) = &remaining {
+        let awaited = match restart {
+            Restart::FirmwareSettings => Awaited::Firmware,
+            Restart::Normal => Awaited::Restart,
         };
         resume::offer(situation, awaited, remaining, session.input, output)?;
     }
-    propose_restart(situation, &steps.restarts, session, output)
+    propose_restart(situation, restart, session, output)
 }
 
 /// How to come to what waits for the local key.
@@ -875,50 +856,34 @@ pub fn is_yes(answer: &str) -> bool {
 /// Asks, even with `--yes`: that only answers the question before the application.
 pub fn propose_restart(
     situation: &Situation,
-    restarts: &[Restart],
+    restart: Restart,
     session: Session,
     output: &mut dyn Write,
 ) -> io::Result<()> {
     let styles = situation.styles;
-    const NORMAL: &str = "restart normally, without opening the firmware settings";
-    const FIRMWARE: &str = "restart into the firmware settings, for what is above";
-    let (question, choices, answers) = match restarts {
-        [] => return Ok(()),
-        [Restart::Normal] => ("Restart now?", &[("y", NORMAL)][..], "y/N"),
-        [Restart::FirmwareSettings] => (
-            "Restart now into the firmware settings?",
-            &[("y", FIRMWARE)][..],
-            "y/N",
-        ),
-        _ => (
+    let (question, effect) = match restart {
+        Restart::Normal => (
             "Restart now?",
-            &[("y", NORMAL), ("f", FIRMWARE)][..],
-            "y/f/N",
+            "restart normally, without opening the firmware settings",
+        ),
+        Restart::FirmwareSettings => (
+            "Restart now into the firmware settings?",
+            "restart into the firmware settings, for what is above",
         ),
     };
     let question = styles.paint(Style::Question, question);
-    writeln!(output, "\nSave your work before restarting.\n{question}")?;
-    for (answer, effect) in choices {
-        writeln!(output, "  {answer}: {effect}")?;
-    }
-    let prompt = styles.paint(Style::Question, &format!("Your answer [{answers}]:"));
-    write!(output, "  n, or Enter: do not restart now\n{prompt} ")?;
-    output.flush()?;
-    let restart = match read_answer(session.input)?.as_str() {
-        answer if is_yes(answer) => restarts.first(),
-        "f" => restarts.iter().find(|r| **r == Restart::FirmwareSettings),
-        _ => None,
-    };
-    let Some(restart) = restart else {
-        return writeln!(output, "\nNot restarted: do it when you are ready.");
-    };
-    restart::restart(
-        situation,
-        session.restarter,
-        *restart,
-        &Notes::default(),
+    let prompt = styles.paint(Style::Question, "Your answer [y/N]:");
+    write!(
         output,
-    )
+        "\nSave your work before restarting.\n{question}\n  y: {effect}\n  n, or Enter: do not \
+         restart now\n{prompt} "
+    )?;
+    output.flush()?;
+    if !is_yes(&read_answer(session.input)?) {
+        return writeln!(output, "\nNot restarted: do it when you are ready.");
+    }
+    let notes = Notes::default();
+    restart::restart(situation, session.restarter, restart, &notes, output)
 }
 
 /// Its first words tell the outcome, and the rest explains it.

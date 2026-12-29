@@ -11,8 +11,8 @@ use harness::run_apply;
 use pixodrome_application::session::Restart;
 use pixodrome_cli::Exit;
 use pixodrome_engine::{
-    Catalogue, DRIVER_SIGNATURE_CHECK, FORMER_LOCAL_KEY, INSTALLED_CATALOGUE, LOCAL_KEY,
-    Modification, load_catalogue,
+    Catalogue, DRIVER_SIGNATURE_CHECK, FORMER_KEY_KERNELS_CHECK, FORMER_LOCAL_KEY,
+    INSTALLED_CATALOGUE, LOCAL_KEY, Modification, load_catalogue,
 };
 
 /// The kernels and the drivers of the real catalogue, in short.
@@ -421,6 +421,30 @@ fn names_the_menus_that_a_source_gives() {
     }
 }
 
+/// Some menus have a choice next to this one that erases the keys of the user.
+#[test]
+fn the_personal_key_of_an_older_pixodrome_stays_in_the_firmware() {
+    const MSI: &str = "Micro-Star International Co., Ltd.";
+    let steps = |has_key: bool| {
+        let firmware = |m: FakeMachine| {
+            let machine = m.secure_boot(false, None).made_by(MSI, MSI, 3, "");
+            if has_key {
+                machine.personal_key()
+            } else {
+                machine
+            }
+        };
+        apply(&computer_with(firmware, &[]), &[], "c\n").1
+    };
+    let custom = "Turn \"Secure Boot\" on. Leave \"Secure Boot Mode\" on \"Custom\": \"Standard\" loads the factory keys.";
+    let erases = "\nDo not restore the factory keys, even if the firmware offers it: that would erase your personal key.";
+    for has_key in [true, false] {
+        let output = steps(has_key);
+        assert_eq!(output.contains(custom), has_key, "{output}");
+        assert_eq!(output.contains(erases), has_key, "{output}");
+    }
+}
+
 const KERNEL: &[&str] = &["check fonts", "check fast-kernel"];
 
 fn off(machine: FakeMachine) -> FakeMachine {
@@ -718,17 +742,15 @@ it again with sudo /usr/libexec/pixodrome/pixodrome-driver-key rebuild. It takes
 
 #[test]
 fn a_signed_kernel_that_refuses_the_nvidia_driver_is_not_said_unsigned() {
-    let ids = [
-        "kernel-cachyos-gcc",
-        "nvidia-driver",
-        "kernel-cachyos-signing",
-        "secure-boot-key",
-    ];
+    let ids = ["kernel-cachyos-gcc", "nvidia-driver"];
     let catalogue = include_str!("../../../modifications.toml");
     let catalogue = load_catalogue(catalogue).unwrap();
     let checks = ids.map(|id| check_of(&catalogue, id));
     let checks = checks.each_ref().map(String::as_str);
-    let machine = || refusing(("0x10de", "0x2b85"), &checks).personal_key();
+    let machine = || {
+        let machine = refusing(("0x10de", "0x2b85"), &checks).personal_key();
+        machine.command(FORMER_KEY_KERNELS_CHECK, 0, "")
+    };
     let (_, output) = apply(&FakeComputer::new(machine()), &[], "");
     for text in [
         "Installed on this computer, but it refuses the NVIDIA driver with Secure Boot: kernel-cachyos-gcc",
@@ -741,13 +763,18 @@ fn a_signed_kernel_that_refuses_the_nvidia_driver_is_not_said_unsigned() {
     }
     let refused = ["--refuse", "kernel-fedora-default"];
     let (_, left_out) = apply(&FakeComputer::new(machine()), &refused, "");
-    let not_ready = "kernel-cachyos-gcc is installed. Once signed, it can start, but it refuses the NVIDIA driver with Secure Boot. \
-                     Remove the CachyOS kernels";
-    assert!(left_out.contains(not_ready), "{left_out}");
+    let turned_off = apply(
+        &FakeComputer::new(machine().secure_boot(false, None)),
+        &[],
+        "",
+    )
+    .1;
+    assert!(output.contains("Pixodrome then proposes the CachyOS kernel as the default one again"));
+    let (before, _) = turned_off.split_once("Would not be applied").unwrap();
+    assert!(before.contains("kernel-cachyos-default"), "{turned_off}");
     for text in [
         "bad shim signature",
         "refuses to start",
-        "Pixodrome then proposes the CachyOS kernel",
         "No key of this computer",
         "cannot start with",
     ] {
@@ -763,10 +790,9 @@ fn a_kernel_is_said_neither_signed_nor_unsigned_if_the_key_gives_no_answer() {
     let catalogue = load_catalogue(REAL_CATALOGUE).unwrap();
     let checks = ["kernel-cachyos-gcc", "nvidia-driver"].map(|id| check_of(&catalogue, id));
     let checks = checks.each_ref().map(String::as_str);
-    let key = check_of(&catalogue, "secure-boot-key");
     let machine = |card| {
         let machine = refusing(card, &checks).personal_key();
-        machine.command(&key, 126, "")
+        machine.command(FORMER_KEY_KERNELS_CHECK, 126, "")
     };
     let affirmed = [
         "Secure Boot refuses the NVIDIA driver",
@@ -776,21 +802,18 @@ fn a_kernel_is_said_neither_signed_nor_unsigned_if_the_key_gives_no_answer() {
         "Secure Boot refuses to start kernel-cachyos-gcc,",
         "Secure Boot still refuses",
         "kernel-cachyos-gcc still refuses",
-        "Pixodrome then proposes the CachyOS kernel",
     ];
     let nvidia = apply(&FakeComputer::new(machine(("0x10de", "0x2b85"))), &[], "").1;
     for text in [
         "Installed on this computer, but it cannot be used with Secure Boot and the NVIDIA driver: kernel-cachyos-gcc",
         "Warning: Secure Boot is on. kernel-cachyos-gcc is installed, and cannot be used with it and the NVIDIA \
-         driver. Pixodrome could not find out whether your personal key signs it.",
+         driver. Pixodrome could not find out whether the personal key of an older Pixodrome, in the firmware, signs it.",
         "with Secure Boot, the NVIDIA driver cannot be used with kernel-cachyos-gcc, which may be the default",
         "This plan makes the kernel of Fedora the default one again, also after updates",
     ] {
         assert!(nvidia.contains(text), "{text}\n{nvidia}");
     }
     let amd = apply(&FakeComputer::new(machine(("0x1002", "0x744c"))), &[], "").1;
-    let unknown = "Pixodrome could not find out whether kernel-cachyos-gcc is installed, or whether Secure Boot would accept it";
-    assert!(amd.contains(unknown), "{amd}");
     for text in affirmed {
         assert!(!nvidia.contains(text), "{text}\n{nvidia}");
         assert!(!amd.contains(text), "{text}\n{amd}");
@@ -996,7 +1019,7 @@ fn in_setup_mode_the_factory_keys_only_come_back_after_a_normal_restart() {
         let mut machine = in_setup_mode(AMD).command(LTO, 0, "");
         let catalogue = load_catalogue(REAL_CATALOGUE).unwrap();
         for m in &catalogue.modifications {
-            let done = !m.id.contains("kernel") && m.id != EAC && !m.needs_setup_mode;
+            let done = !m.id.contains("kernel") && m.id != EAC;
             if let (Some(check), true) = (&m.check, done && m.id != "secure-boot-mok") {
                 machine = machine.command(check.trim(), 0, "");
             }
@@ -1069,7 +1092,7 @@ fn with_the_driver(mut machine: FakeMachine, driver: &str) -> (Catalogue, FakeCo
         [EAC, UBLUE, REMOVAL].contains(&id) || m.choice.is_some() || m.id.contains("kernel")
     };
     for m in &catalogue.modifications {
-        if let (Some(check), false) = (&m.check, ours(m) || m.needs_setup_mode) {
+        if let (Some(check), false) = (&m.check, ours(m)) {
             machine = machine.command(check.trim(), 0, "");
         }
         if let (Some(request), true) = (&m.mok_request, [UBLUE, REMOVAL].contains(&m.id.as_str())) {

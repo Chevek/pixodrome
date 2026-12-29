@@ -30,15 +30,13 @@ const VARIANTS: [&str; 3] = [LTO, GCC, LTS];
 const DEFAULT: &str = "kernel-cachyos-default";
 const FEDORA: &str = "kernel-fedora-default";
 /// All that comes with the kernel, and never without it.
-const SETTINGS: [&str; 6] = [
-    "kernel-cachyos-signing",
+const SETTINGS: [&str; 5] = [
     DEFAULT,
     "cachyos-settings",
     "ananicy-cpp",
     "sched-ext",
     "ksm",
 ];
-const PERSONAL_KEY_CHECK: &str = "/usr/libexec/pixodrome/pixodrome-personal-key";
 
 fn catalogue() -> Catalogue {
     load_catalogue(include_str!("../../../modifications.toml")).unwrap()
@@ -129,10 +127,7 @@ fn new_machines() -> Vec<(String, FakeMachine)> {
                 ("off", new()),
                 ("on", new().secure_boot(true, None)),
                 ("Setup Mode", new().setup_mode(None)),
-                (
-                    "personal key",
-                    new().personal_key().command(PERSONAL_KEY_CHECK, 0, ""),
-                ),
+                ("personal key", new().personal_key()),
                 (
                     "unreadable",
                     new().unreadable_dir("/sys/firmware/efi/efivars", PermissionDenied),
@@ -254,25 +249,6 @@ fn an_installed_kernel_stays_with_its_settings_and_its_default_place() {
         let plan = self::plan(&catalogue, &outdated, &[]);
         assert!(plan.ids_to_run().contains(&DEFAULT), "{kernel}");
     }
-}
-
-/// With a personal key, the kernels that come later are signed too.
-#[test]
-fn an_installed_kernel_keeps_its_signature() {
-    let catalogue = catalogue();
-    let key = |machine: FakeMachine| {
-        let machine = machine.secure_boot(true, None).personal_key();
-        machine.command(PERSONAL_KEY_CHECK, 0, "")
-    };
-    let installed = key(having(
-        &catalogue,
-        machine(&[RADEON_RX_7900], V3),
-        &[LTO, DEFAULT],
-    ));
-    let plan = plan(&catalogue, &installed, &[]);
-    assert_eq!(among(&plan, &SETTINGS[..2]), SETTINGS[..2]);
-    assert!(plan.ids_to_run().contains(&"kernel-cachyos-signing"));
-    assert!(!plan.ids_to_run().contains(&FEDORA));
 }
 
 /// Nothing is known of what this card needs.
@@ -448,22 +424,4 @@ fn an_installed_kernel_that_stays_brings_what_needs_it() {
     let with = plan(&catalogue, &machine, &["ksm"]);
     assert_eq!(among(&with, &[GCC, "ksm"]), [GCC, "ksm"]);
     assert_eq!(with.warnings, without.warnings);
-}
-
-/// The personal key is only for what it signs: asked for alone, it brings nothing.
-#[test]
-fn the_key_only_comes_with_the_kernel_that_needs_it() {
-    const KEY: &str = "secure-boot-key";
-    let catalogue = catalogue();
-    let machine = machine(&[RADEON_RX_7900], V3).personal_key();
-    let machine = having(&catalogue, machine, &[KEY]);
-    let key_and_kernel = [KEY, LTO];
-    for (added, expected) in [
-        (&[KEY][..], &[][..]),
-        (&[LTO], &key_and_kernel),
-        (&key_and_kernel, &key_and_kernel),
-    ] {
-        let plan = plan(&catalogue, &machine, added);
-        assert_eq!(among(&plan, &key_and_kernel), expected, "{added:?}");
-    }
 }

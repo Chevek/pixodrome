@@ -37,7 +37,6 @@ impl<'a> Resolution<'a, '_> {
         if !not_ready.is_empty() {
             return Warning::NotReadyForSecureBoot {
                 modifications: not_ready,
-                at_next_start: false,
             };
         }
         let mut leftovers = self.catalogue.leftovers.iter();
@@ -73,12 +72,9 @@ impl<'a> Resolution<'a, '_> {
         let is_done = |m: &Modification| analysis.state(m) == State::Done;
         let reason = match kernel_verdict(self.catalogue, analysis, is_done) {
             KernelVerdict::Usable => None,
-            KernelVerdict::Refused(KernelRefusal::RefusesDriver) => {
-                Some(NotReadyReason::RefusesDriver)
-            }
-            KernelVerdict::Refused(KernelRefusal::NotSigned | KernelRefusal::LosesKey) => {
-                Some(NotReadyReason::Incompatible)
-            }
+            KernelVerdict::Refused(
+                KernelRefusal::NotSigned | KernelRefusal::LosesKey | KernelRefusal::RefusesDriver,
+            ) => Some(NotReadyReason::Incompatible),
             KernelVerdict::Refused(KernelRefusal::Undetermined) | KernelVerdict::Undetermined => {
                 Some(NotReadyReason::Undetermined)
             }
@@ -201,7 +197,7 @@ impl<'a> Resolution<'a, '_> {
 
     /// Without the list of the cards, some drivers are not looked for. One of them is perhaps the
     /// one in use, even next to another.
-    pub(crate) fn driver_not_looked_for(&self) -> Option<&'a Modification> {
+    fn driver_not_looked_for(&self) -> Option<&'a Modification> {
         let not_checked = State::Undetermined {
             reason: UndeterminedReason::NotChecked,
         };

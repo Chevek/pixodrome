@@ -10,7 +10,6 @@ use serde::{Deserialize, Serialize};
 use crate::driver_module::{DriverSignature, MissingModule, repair};
 use crate::local_key_first::{LOCAL_KEY_REQUEST, OnMachine, kept_instead_of};
 use crate::resolution::alternatives;
-use crate::secure_boot::signs_kernels;
 use crate::states::{LIMIT, Presence, interpret};
 use crate::suitability::{exclude_each_other, lift_of, unsuited_reasons};
 use crate::{
@@ -266,8 +265,6 @@ impl<'a> Review<'a> {
     /// Whether a modification outside the list is on the machine. One that only root can check
     /// is asked to root, never to what root left for everyone (`check_without_root`): that is
     /// enough for a plan, but it may be out of date. Without an answer, it does not count.
-    /// Nor does the personal key in Setup Mode, as the factory keys erase it, nor what it signed, if the
-    /// firmware does not keep it. Nor does what signs the kernels, if it is to update: it perhaps does not sign the next one.
     fn is_applied(&self, id: &'a str) -> bool {
         if let Some(known) = self.applied.borrow().get(id) {
             return *known;
@@ -275,17 +272,7 @@ impl<'a> Review<'a> {
         let mut modifications = self.catalogue.modifications.iter();
         let modification = modifications.find(|m| m.id == id);
         let state = modification.and_then(|m| self.state(m));
-        let signs = modification.is_some_and(|m| signs_kernels(m, self.catalogue));
-        let mut applied =
-            state.is_some_and(|state| state == State::Done || !signs && state.is_applied());
-        let in_setup_mode = self.analysis.detection(Detection::SetupMode) == Answer::Yes;
-        if applied && let Some(modification) = modification {
-            let keys = self.catalogue.modifications.iter();
-            applied = keys
-                .filter(|key| key.needs_setup_mode && modification.requires.contains(&key.id))
-                .all(|key| self.is_applied(&key.id))
-                && !(modification.needs_setup_mode && in_setup_mode);
-        }
+        let applied = state.is_some_and(|state| state.is_applied());
         self.applied.borrow_mut().insert(id, applied);
         applied
     }

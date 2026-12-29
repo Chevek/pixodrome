@@ -7,18 +7,17 @@ use harness::fake_computer::FakeComputer;
 use harness::fake_computer::fake_machine::{FakeMachine, enrolled_local_key};
 use harness::run_command;
 use pixodrome_cli::Exit;
-use pixodrome_engine::{Catalogue, DRIVER_SIGNATURE_CHECK, INSTALLED_CATALOGUE, load_catalogue};
+use pixodrome_engine::{
+    Catalogue, DRIVER_SIGNATURE_CHECK, EXPECTED_RESTART, FORMER_KEY_KERNELS_CHECK,
+    INSTALLED_CATALOGUE, load_catalogue,
+};
 use serde_json::{Value, json};
 
 const REAL_CATALOGUE: &str = include_str!("../../../modifications.toml");
 const RADEON: (&str, &str) = ("0x1002", "0x744c");
 const RTX_5090: (&str, &str) = ("0x10de", "0x2b85");
 const ASK: &[&str] = &["--add", "secure-boot-mok"];
-const KERNEL: &[&str] = &[
-    "kernel-cachyos-lto",
-    "kernel-cachyos-signing",
-    "kernel-cachyos-default",
-];
+const KERNEL: &[&str] = &["kernel-cachyos-lto", "kernel-cachyos-default"];
 /// Without the kernels, akmods only takes the default one and the one in use.
 const MODULES: &str =
     r#"for k in /usr/src/kernels/*; do sudo akmods --force --rebuild --kernels "${k##*/}"; done"#;
@@ -50,11 +49,14 @@ fn with_key(card: (&str, &str), is_on: bool, is_confirmed: bool, there: &[&str])
         .other_commands(1)
         .command("/usr/libexec/pixodrome/pixodrome-driver-key check", 0, "")
         .command(DRIVER_SIGNATURE_CHECK, 0, "");
+    if there.iter().any(|id| id.starts_with("kernel-cachyos")) {
+        machine = machine.command(FORMER_KEY_KERNELS_CHECK, 0, "");
+    }
     if there.contains(&KERNEL[0]) {
         machine = machine.dir("/boot", &["vmlinuz-7.4.0-1.cachyos1.lto.fc45.x86_64"]);
     }
     let mut there = Vec::from(there);
-    there.extend(["secure-boot-key", "former-personal-key"]);
+    there.push("former-personal-key");
     if is_confirmed {
         machine = machine.local_key();
         there.push("secure-boot-mok");
@@ -75,11 +77,6 @@ fn text(machine: FakeMachine, options: &[&str]) -> String {
     let line = line.unwrap_or_else(|| panic!("{output}")).to_owned();
     assert!(
         output.contains("- Personal Secure Boot Key in the Firmware\n   former-personal-key\n")
-    );
-    // The leftover says what becomes of it: no other text calls this a conflict.
-    assert!(
-        !output.contains("secure-boot-key is already applied"),
-        "{output}"
     );
     assert!(
         line.contains("Pixodrome converts nothing by itself"),
@@ -167,8 +164,7 @@ fn without_secure_boot_the_factory_keys_stay_away() {
     let off = || with_key(RADEON, false, false, KERNEL);
     let line = text(off(), &[]);
     assert!(line.contains(DO_NOT_RESTORE), "{line}");
-    let first = "turn it on in the firmware settings (systemctl reboot --firmware-setup), without \
-                 restoring the factory keys";
+    let first = "Run pixodrome-cli apply and answer that you want to change Secure Boot";
     assert!(line.contains(first), "{line}");
     let turn_on = json!({ "code": "turn-secure-boot-on" });
     assert_eq!(json(off(), &[]), expected(&["kernel-cachyos-lto"], turn_on));
@@ -176,12 +172,7 @@ fn without_secure_boot_the_factory_keys_stay_away() {
 
 #[test]
 fn with_protected_games_the_kernel_that_would_stop_is_named() {
-    let there = &[
-        "nvidia-signed",
-        "universal-blue-key",
-        "kernel-cachyos-gcc",
-        "kernel-cachyos-signing",
-    ];
+    let there = &["nvidia-signed", "universal-blue-key", "kernel-cachyos-gcc"];
     let line = text(with_key(RTX_5090, true, false, there), &[]);
     let stops = "Without this personal key, Secure Boot refuses kernel-cachyos-gcc";
     assert!(line.contains(stops), "{line}");
@@ -199,4 +190,23 @@ fn a_driver_is_built_again_by_the_user() {
     );
     let rebuild = json!({ "code": "rebuild-driver", "command": command });
     assert_eq!(json(machine(), &[]), expected(&["nvidia-driver"], rebuild));
+}
+
+/// Pixodrome was updated between the application of an older version and its restart.
+#[test]
+fn what_an_older_pixodrome_left_to_a_restart_is_still_told() {
+    let expected = r#"{ "modifications": ["secure-boot-key", "kernel-cachyos-signing"] }"#;
+    let there = with_key(RADEON, false, false, &["kernel-cachyos-lto"]);
+    let computer = FakeComputer::new(there.file(EXPECTED_RESTART, expected));
+    let (exit, output, errors) = run_command(None, &computer, &["plan"], "");
+    assert_eq!((exit, errors.as_str()), (Exit::Success, ""));
+    let told = "secure-boot-key, kernel-cachyos-signing";
+    assert!(output.contains(told), "{output}");
+
+    // An interface or a script may still ask for them.
+    let options = ["plan", "--add", "secure-boot-key"];
+    let (exit, _, errors) = run_command(None, &computer, &options, "");
+    assert_eq!(exit, Exit::WrongUsage);
+    let unknown = "the catalogue has no modification \"secure-boot-key\"";
+    assert!(errors.contains(unknown), "{errors}");
 }
