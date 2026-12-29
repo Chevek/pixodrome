@@ -112,7 +112,6 @@ id = "snapshots"
 mode = "optional"
 default = true
 when = ["btrfs"]
-requires_if_secure_boot = ["key"]
 title = "Snapshots"
 notice = "Needs free space."
 windows = "System Restore"
@@ -193,8 +192,7 @@ Would not be applied (1):
 -  Snapshots
    snapshots, optional
    On Windows: System Restore
-   Why not: Pixodrome could not determine: Btrfs root file system, Secure Boot
-   With Secure Boot or in Setup Mode, after one of: key
+   Why not: Pixodrome could not determine: Btrfs root file system
    Warning: Needs free space.
 
 Add --commands to see the exact commands.
@@ -775,7 +773,7 @@ fn explains_exclusive_choices_and_what_cannot_be_undone() {
         "format = 1\n".to_owned(),
         modification("key", "mode = \"auto\"\non_demand = true"),
         modification("fast", &format!("{member}\ncheck = \"check fast\"")),
-        modification("signed", &format!("{member}\ndefault_when = [\"uefi\"]")),
+        modification("signed", member),
         modification("signing", "mode = \"auto\"\nrequires = [\"key\"]"),
         modification("fonts", "mode = \"auto\"\ncheck = \"check fonts\""),
     ]
@@ -1125,8 +1123,8 @@ fn says_what_a_chosen_driver_does_to_a_leftover_that_is_perhaps_there() {
         // As if the commands of the signed driver were not made for it.
         let real = include_str!("../../../modifications.toml");
         let catalogue = real.replace(
-            ", \"nvidia-signed\", \"nvidia-signed-580xx\"]\n# Sa",
-            "]\n# Sa",
+            ", \"nvidia-signed\", \"nvidia-signed-580xx\"]\ntitle",
+            "]\ntitle",
         );
         assert_ne!(catalogue, real);
         let machine = with_rpm_fusion_driver_and(&catalogue, code);

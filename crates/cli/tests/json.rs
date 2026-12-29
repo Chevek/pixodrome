@@ -385,11 +385,11 @@ fn gives_all_the_errors_of_the_catalogue() {
     let inconsistent = r#"
 format = 2
 modification = [
-    { id = "low", mode = "auto", title = "", windows = "", summary = "", commands = "", requires = ["high"], conflicts = ["high"], undoes = ["last"] },
+    { id = "low", mode = "auto", title = "", windows = "", summary = "", commands = "", requires = ["high"], conflicts = ["high"] },
     { id = "high", mode = "optional", title = "", windows = "", summary = "", commands = "", requires = ["none"], typo = 1, check_pending = "", needed_to_start = true, check_extensions_off = "" },
-    { id = "high", mode = "wrong", windows = "", summary = "", commands = "", default = true, default_when = [] },
-    { id = "last", mode = "auto", title = "", windows = "", summary = "", commands = "", default = true, ruled_out_unless = "base" },
-    { id = "base", mode = "essential", title = "", windows = "", summary = "", commands = "", requires = ["last"], prefers = ["last"] },
+    { id = "high", mode = "wrong", windows = "", summary = "", commands = "", default = true },
+    { id = "last", mode = "auto", title = "", windows = "", summary = "", commands = "", default = true },
+    { id = "base", mode = "essential", title = "", windows = "", summary = "", commands = "", requires = ["last"] },
 ]
 leftover = [
     { id = "low", title = "", explanation = "", check = "", windows = "" },
@@ -425,16 +425,12 @@ leftover = [
                 { "modification": "high", "code": "check-pending-without-restart" },
                 { "modification": "high", "code": "needed-to-start-without-restart" },
                 { "modification": "high", "code": "check-extensions-off-without-user-commands" },
-                { "modification": "high", "code": "default-when-without-choice" },
                 { "modification": "high", "code": "invalid-value", "field": "mode" },
                 { "modification": "high", "code": "missing-field", "field": "title" },
                 { "modification": "last", "code": "misplaced-default" },
-                { "modification": "last", "code": "cannot-lift", "id": "base" },
                 { "modification": "base", "code": "essential-needs-refusable", "field": "requires", "id": "last" },
-                { "modification": "base", "code": "not-an-alternative", "id": "last" },
                 { "modification": "low", "code": "prerequisite-below", "field": "requires", "id": "high" },
                 { "modification": "low", "code": "one-sided-conflict", "id": "high" },
-                { "modification": "low", "code": "undone-without-conflict", "id": "last" },
                 { "modification": "high", "code": "unknown-reference", "field": "requires", "id": "none" },
                 { "modification": "high", "code": "duplicate-id" },
                 { "modification": null, "leftover": "low", "code": "unknown-field", "field": "windows" },
@@ -514,11 +510,6 @@ fn gives_each_reason_and_state_with_its_parameters() {
             "choice = \"one\"\ncheck_reports_updates = true",
         ),
         optional("other", false, "choice = \"one\""),
-        optional(
-            "preferred",
-            false,
-            "choice = \"two\"\ndefault_when = [\"uefi\"]",
-        ),
         optional("first", false, "choice = \"three\""),
         auto("old-card", "when = [\"gpu-amd\"]"),
         auto("any-card", "when_any = [\"gpu-amd\", \"gpu-intel-recent\"]"),
@@ -573,7 +564,6 @@ fn gives_each_reason_and_state_with_its_parameters() {
             ["detected", { "code": "detected", "detections": ["uefi"] }, to_do],
             ["selected", { "code": "selected-by-default" }, to_do],
             ["applied", { "code": "already-applied" }, { "code": "update-available" }],
-            ["preferred", { "code": "preferred-with", "detections": ["uefi"] }, to_do],
             ["first", { "code": "first-of-group" }, to_do],
         ])
     );

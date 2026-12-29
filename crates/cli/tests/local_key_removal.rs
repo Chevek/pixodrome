@@ -50,6 +50,20 @@ fn find<'a>(catalogue: &'a Catalogue, id: &str) -> &'a Modification {
     modifications.find(|m| m.id == id).unwrap()
 }
 
+/// What the commands of this one end, or replace.
+fn undone_by(modification: &Modification) -> Vec<&'static str> {
+    match &modification.id[..] {
+        FEDORA => vec![CACHYOS_DEFAULT],
+        CACHYOS_DEFAULT => vec![FEDORA],
+        REMOVAL => vec!["secure-boot-mok", LOCAL_SIGNING],
+        id if modification.choice.is_some() => {
+            let drivers = NVIDIA.iter().flat_map(|(_, drivers)| *drivers);
+            drivers.filter(|driver| *driver != id).collect()
+        }
+        _ => Vec::new(),
+    }
+}
+
 /// With Secure Boot on, all that the protected games need, and the local key enrolled. `there` is
 /// what this key signs. The rest of the real catalogue is done. All succeeds.
 fn case(card: (&str, &str), there: &[&str], mok_list: &[u8]) -> Case {
@@ -94,8 +108,8 @@ fn case(card: (&str, &str), there: &[&str], mok_list: &[u8]) -> Case {
             continue;
         };
         let mut done = Execution::succeeds().changing(own, 0);
-        for undone in m.undoes.iter().chain(&m.replaces) {
-            if there.contains(&undone.as_str()) {
+        for undone in undone_by(m) {
+            if there.contains(&undone) {
                 done = done.changing(&check(undone), 1);
             }
         }
