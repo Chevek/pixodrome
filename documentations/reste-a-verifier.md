@@ -69,6 +69,7 @@ Tout ce qui reste à y voir :
 - Retour aux clés d'usine, puis clé MOK gardée.
 - Écran MOK avec un vrai clavier AZERTY.
 - Noyau CachyOS avec la clé locale, toutes les cartes : écran MOK manqué, le noyau de Fedora démarre ; puis confirmé, le noyau CachyOS arrive signé et démarre. Relever alors `/sys/kernel/security/lockdown`.
+- Revenir aux jeux protégés depuis la clé locale, avec et sans carte NVIDIA : « Delete MOK » manqué, puis confirmé. L'ordinateur démarre les deux fois sur le noyau de Fedora, le plan propose ensuite l'entrée EAC, et `pixodrome-cli eac` réussit. Seulement en conteneur le 29/12/2026.
 - Clé d'`akmods` présente seulement dans « db » : son nouveau certificat confirmé à l'écran MOK, puis un module compilé avant qui se charge encore.
 - Variables du firmware pleines ; dbx rétablie par `fwupd`.
 

@@ -136,7 +136,7 @@ L'assistant root refuse toute liste dans un autre ordre. `pixodrome-local-key-re
 
 **Écran manqué** : la clé reste enrôlée, et le noyau de Fedora démarre. Refaire la demande donne un nouveau code. Un plan sans choix remet plutôt CachyOS par défaut, car la clé le signe encore.
 
-Testé sur ordinateur simulé, cartes AMD, Intel et NVIDIA des deux séries, avec et sans noyau CachyOS, écran confirmé et manqué (`crates/cli/tests/local_key_removal.rs`, 29/12/2026). En conteneurs Fedora 44 et 45, le même jour, carte AMD, vrais noyaux, vraies signatures, vrai `grubby`, faux `mokutil` et firmware simulé (cas `cachyos_local_key`) : la commande refuse tant que CachyOS démarre par défaut ; après une nouvelle clé d'`akmods` et à côté d'une autre clé inconnue, seule l'ancienne est demandée ; écran manqué, puis confirmé. Aucun démarrage, aucun vrai écran MOK.
+Testé sur ordinateur simulé, cartes AMD, Intel et NVIDIA des deux séries, avec et sans noyau CachyOS, écran confirmé et manqué (`crates/cli/tests/local_key_removal.rs`, 29/12/2026). En conteneurs Fedora 44 et 45, le même jour, carte AMD, vrais noyaux, vraies signatures, vrai `grubby`, faux `mokutil` et firmware simulé (cas `cachyos_local_key`) : la commande refuse tant que CachyOS démarre par défaut ; après une nouvelle clé d'`akmods` et à côté d'une autre clé inconnue, seule l'ancienne est demandée ; écran manqué, puis confirmé. Avec une carte NVIDIA (cas `signed_terra`) : la commande refuse avant le pilote signé, puis tant que le menu de démarrage ne suit pas le noyau par défaut. Aucun démarrage, aucun vrai écran MOK.
 
 ## Comment la clé personnelle est-elle enrôlée ?
 
