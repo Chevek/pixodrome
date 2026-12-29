@@ -10,10 +10,12 @@ use pixodrome_application::transaction::{
 };
 use pixodrome_application::{
     Awaited, DriverBuild, Event, FailureReason, InSession, LOGS, MokRequest, MokScreen, NextPass,
-    NextPassStart, NextSteps, Outcome, RefusalReason, Report, Secret, saved_choices,
+    NextPassStart, NextSteps, Outcome, RefusalReason, Report, Secret, kernel_choice, saved_choices,
     without_application,
 };
-use pixodrome_engine::{Brand, Choices, Desktop, Machine, Objection, Plan, TakesEffect, Warning};
+use pixodrome_engine::{
+    Brand, Catalogue, Choices, Desktop, Machine, Objection, Plan, TakesEffect, Warning,
+};
 
 use crate::driver_module::{is_missing, write_nothing_allowed, write_rest};
 use crate::flatpaks::Flatpaks;
@@ -33,6 +35,7 @@ pub struct Situation<'a> {
     pub plan: &'a Plan<'a>,
     /// Those that the plan follows.
     pub choices: &'a Choices,
+    pub catalogue: &'a Catalogue,
     /// Whether they were saved before a restart.
     pub is_resumed: bool,
     pub desktop: Desktop,
@@ -484,6 +487,14 @@ pub fn finish(
     let remaining = saved_choices::remaining(&steps, report);
     if remaining.is_none() {
         resume::settle(situation, report, output)?;
+    }
+    let kept = kernel_choice::keep(situation.machine, situation.catalogue, situation.choices);
+    if let Err(error) = kept {
+        let warning = format!(
+            "Your choice of the default kernel cannot be saved: {error}. The next plan may change it: \
+             add this choice again then."
+        );
+        writeln!(output, "\n{}", styles.paint_label(Style::Warning, &warning))?;
     }
     let unfinished = steps.unfinished.join(", ");
     if steps.expected.is_some() {

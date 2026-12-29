@@ -58,7 +58,9 @@ pub use catalogue::{
     ActionKind, Catalogue, CatalogueError, Disposition, Leftover, Mode, Modification, OwnAction,
     Place, Rule, Step, TakesEffect, Violation, load_catalogue,
 };
-pub use default_kernel::{FOLLOW_DEFAULT_KERNEL, SHOW_DEFAULT_ENTRY};
+pub use default_kernel::{
+    FOLLOW_DEFAULT_KERNEL, SHOW_DEFAULT_ENTRY, asks_for_fedora, with_fedora_kept,
+};
 pub use detections::{
     Answer, Brand, Detection, FORMER_LOCAL_KEY, LOCAL_KEY, LocalKey, NO_LOCAL_KEY, known_local_key,
 };

@@ -411,6 +411,12 @@ Les choix de l'utilisateur, gardés avant un redémarrage pour les reprendre apr
 
 Ni commande ni code MOK. L'utilisateur, ou un programme à lui, peut modifier ce fichier : seuls des identifiants de forme simple sont acceptés, et l'assistant juge la liste comme d'habitude.
 
+**Le noyau Fedora par défaut** est un autre choix retenu, dans un fichier vide du même dossier, `fedora-kernel` (`crates/application/src/kernel_choice.rs`). Le système ne le distingue pas de ce que Pixodrome fait de lui-même quand Secure Boot refuserait un noyau, et là, CachyOS reprend sa place une fois signé.
+
+- `kernel_choice::with_kept` : à appeler avant tout calcul d'un plan. Ajoute `kernel-fedora-default` aux choix, sauf si l'utilisateur demande CachyOS ou refuse Fedora, ou si CachyOS a été remis par défaut depuis.
+- `kernel_choice::keep` : à appeler une fois le plan accepté, même s'il n'y a rien à appliquer. Retient ce choix, ou l'oublie. Il n'a pas de durée. Un échec est à dire.
+- Il est propre à chaque utilisateur, et l'assistant root ne le lit pas.
+
 **Le rappel** vient de `/etc/profile.d/pixodrome.sh` (`packaging/pixodrome.sh`), qui lance `pixodrome-cli reminder` dans un terminal interactif si le fichier existe et appartient à l'utilisateur. bash et zsh le lisent, pas fish.
 
 ## Journal

@@ -226,7 +226,7 @@ Aucune de ces commandes ne modifie le système. Le plan ne peut pas lire le noya
 
 | Constat | Cause | Suite |
 |---|---|---|
-| `98-pixodrome-fedora-default.install` est là, `cachy-default.actions` non | `kernel-fedora-default` a été appliqué : d'office si Secure Boot refuse un noyau, ou avant de l'activer | Normal tant que CachyOS n'est pas signé. Ensuite, `kernel-cachyos-default` revient dans le plan. Voir [« Secure Boot refuse un noyau »](#secure-boot-refuse-un-noyau--que-faire-) |
+| `98-pixodrome-fedora-default.install` est là, `cachy-default.actions` non | `kernel-fedora-default` a été appliqué : d'office si Secure Boot refuse un noyau, ou avant de l'activer | Normal tant que CachyOS n'est pas signé. Ensuite, `kernel-cachyos-default` revient dans le plan, sauf si l'utilisateur a choisi Fedora (`~/.local/state/pixodrome/fedora-kernel`). Voir [« Secure Boot refuse un noyau »](#secure-boot-refuse-un-noyau--que-faire-) |
 | Ni l'un ni l'autre | Aucun choix : le dernier noyau installé démarre par défaut, une fois que Secure Boot l'accepte et qu'il a son module si `98-pixodrome-driver-default.install` est là | Normal si CachyOS n'a pas été demandé. Sinon, appliquer `kernel-cachyos-default` |
 | `cachy-default.actions` est là, mais `dnf --version` ne montre pas le greffon `actions`, ou le montre en version `0.0.0` | Greffon absent, ou coupé dans `/etc/dnf` | Voir [`fedora.md`](fedora.md#comment-bloquer-ou-rejouer-une-transaction-) |
 | `kernels` ne nomme aucun noyau CachyOS | Le module NVIDIA manque : en attente d'`akmods`, ou compilation en échec | `/var/cache/akmods/nvidia/` (journaux `*.failed.log`), `/var/lib/pixodrome/driver-not-built`. Puis [`nvidia.md`](nvidia.md#pour-quel-noyau-le-pilote-est-il-compilé-) |
@@ -282,6 +282,7 @@ Le plan voit qu'un noyau CachyOS est installé et que la clé locale ne le signe
 
 - En Setup Mode, le plan est le même que si Secure Boot était actif : un noyau que la clé locale n'a pas signé laisse sa place par défaut à celui de Fedora, et le plan dit de ne pas restaurer les clés d'usine avant ([règle](secure-boot.md#le-setup-mode)).
 - Une fois CachyOS signé par la clé locale, `kernel-cachyos-default` revient dans le plan et retire le crochet de Fedora. Il revient aussi si Secure Boot est désactivé, mais jamais avant le redémarrage qu'attend `kernel-fedora-default`.
+- **Si l'utilisateur a lui-même choisi le noyau Fedora** (`--add kernel-fedora-default`), CachyOS ne revient que s'il le demande (décision du mainteneur, 29/12/2026). Une mise à jour de CachyOS par DNF seul n'y change rien non plus : le crochet de Fedora reste.
 - **Le noyau CachyOS n'est pas désinstallé.** `dnf remove kernel-cachyos-lto` ne retire que le paquet vide de ce nom. La commande montrée est `sudo dnf remove 'kernel-cachyos*-core' 'kernel-cachyos*-devel'`.
 - Un noyau resté sans ce paquet, ou une variante hors du catalogue (`-rt`, `-server`, `-lts-lto`, présentes dans les COPR le 28/12/2026), est le reste `other-cachyos-kernel` : il compte comme les autres noyaux refusés, et est signé avec eux.
 - `dracut` s'est arrêté une fois à l'installation de CachyOS, sur une image de Fedora pas à jour : `zstd` et `libzstd` de versions différentes. `dnf upgrade`, puis la réinstallation du noyau, ont suffi.

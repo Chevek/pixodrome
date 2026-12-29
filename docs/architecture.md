@@ -49,6 +49,7 @@ Le point d'entrée pour chaque question.
 | Retrait de paquet bloqué | `crates/application/src/transaction.rs`, `check.rs`, `control.rs`, `packaging/pixodrome.actions` |
 | Mise à jour préalable | `crates/application/src/update.rs` et `update/` ; écran : `crates/cli/src/update.rs`, `requirement.rs`, `scheduled.rs` |
 | Redémarrage, reprise, rappel dans le terminal | `crates/application/src/desktop_restart.rs`, `saved_choices.rs` ; écran : `crates/cli/src/resume.rs` ; `packaging/pixodrome.sh` ; tests : `tests/reminder.sh`, `crates/cli/tests/resume.rs` |
+| Choix du noyau Fedora par défaut, retenu d'un passage à l'autre | `crates/application/src/kernel_choice.rs`, `crates/engine/src/default_kernel.rs` |
 | Noyau ou pilote laissé de côté par la mise à jour | `system/pixodrome-module-build`, `crates/application/src/update/held.rs` ; écran : `crates/cli/src/held_back.rs` |
 | Clé locale : la reconnaître sans root, publier son certificat | `crates/engine/src/detections/local_key.rs`, `system/pixodrome-local-key` ; tests, `tests/local-key.sh` et `crates/application/tests/local_key.rs` |
 | Signature des noyaux CachyOS par la clé locale | `system/96-pixodrome-sign.install`, qui interroge `system/pixodrome-signatures` ; `kernel-cachyos-local-signing` dans `modifications.toml` ; tests, `tests/signing.sh` ; `documentations/noyaux.md` |
@@ -84,7 +85,7 @@ Le point d'entrée pour chaque question.
 | `/var/lib/pixodrome/no-local-key` | vide : `akmods` n'a pas de clé à lui | `system/pixodrome-local-key` |
 | `/var/lib/pixodrome/eac-boot-entry` | l'entrée EAC est en place | `system/97-pixodrome-eac.install` |
 | `/var/lib/pixodrome/eac-boot-entry-blocked` | pourquoi l'entrée EAC manque | `system/97-pixodrome-eac.install` |
-| `~/.local/state/pixodrome/` | choix à reprendre (`resume.json`), copies des journaux | session de l'utilisateur |
+| `~/.local/state/pixodrome/` | choix à reprendre (`resume.json`), noyau Fedora choisi par défaut (`fedora-kernel`), copies des journaux | session de l'utilisateur |
 
 Installés par le RPM : les scripts de `system/` et les deux programmes root dans `/usr/libexec/pixodrome/`, le catalogue et les clés dans `/usr/share/pixodrome/`.
 

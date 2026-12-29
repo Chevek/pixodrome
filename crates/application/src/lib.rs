@@ -27,6 +27,7 @@ mod firmware;
 pub mod helper;
 mod in_session;
 mod inherited;
+pub mod kernel_choice;
 mod log;
 mod log_file;
 pub mod mok;

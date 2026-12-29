@@ -12,7 +12,7 @@ use pixodrome_engine::{
     DRIVER_MODULE_KERNELS, DRIVER_SIGNATURE_CHECK, EXPECTED_RESTART, ExcludedReason,
     FORMER_KEY_KERNELS_CHECK, FORMER_LOCAL_KEY, LOCAL_KEY, LeftInPlaceReason, LeftoverOutcome,
     LocalKey, MOK_KERNELS_CHECK, Objection, OlderKernelPossible, Plan, SecureBootEffect, Warning,
-    WayOut, analyse, compute_plan, load_catalogue, objections, precautions,
+    WayOut, analyse, compute_plan, load_catalogue, objections, precautions, with_fedora_kept,
 };
 
 const RTX_5090: &str = "0x2b85";
@@ -882,6 +882,33 @@ fn refusing_performance_leaves_the_driver_in_place() {
             let plan = compute_plan(&catalogue, &analysis, &choices).unwrap();
             assert!(plan.retained.iter().any(|r| r.modification.id == signed));
             assert_eq!(all_to_run(&plan), [EAC]);
+        }
+    }
+}
+
+/// The choice of the kernel of Fedora, kept from before, never makes another choice impossible.
+#[test]
+fn the_kept_kernel_of_fedora_goes_with_every_other_choice() {
+    let catalogue = catalogue();
+    let mut machines = vec![without_nvidia(WITHOUT_NVIDIA[0].0, V3_FLAGS)];
+    for (card, kernel, [driver, signed, _]) in NVIDIA {
+        machines.push(nvidia(&catalogue, card, &[driver, kernel, FEDORA]));
+        machines.push(nvidia(&catalogue, card, &[signed, SIGNED_KEY, FEDORA]));
+    }
+    for machine in &machines {
+        let mut analysis = analyse(machine).unwrap();
+        analysis.check_states(machine, &catalogue);
+        for m in &catalogue.modifications {
+            for is_added in [true, false] {
+                let (mut added, mut refused) = (Vec::new(), Vec::new());
+                let ids = if is_added { &mut added } else { &mut refused };
+                ids.push(m.id.clone());
+                let choices = Choices { added, refused };
+                let is_possible = compute_plan(&catalogue, &analysis, &choices).is_ok();
+                let kept = with_fedora_kept(&catalogue, &analysis, choices);
+                let with_it = compute_plan(&catalogue, &analysis, &kept);
+                assert_eq!(with_it.is_ok(), is_possible, "{kept:?}: {with_it:?}");
+            }
         }
     }
 }

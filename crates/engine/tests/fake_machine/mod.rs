@@ -68,6 +68,9 @@ impl FakeMachine {
             .command(FORMER_KEY_KERNELS_CHECK, 1, "")
             // Only asked next to an unknown MOK key.
             .command(MOK_KERNELS_CHECK, 1, "")
+            // No choice of the user was kept.
+            .env("XDG_STATE_HOME", None)
+            .env("HOME", None)
             // That of Fedora. Only asked in Setup Mode.
             .command(KERNEL_IN_USE_CHECK, 0, "")
             .command(OTHER_KERNELS_CHECK, 0, "")

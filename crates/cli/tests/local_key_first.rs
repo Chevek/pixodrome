@@ -643,3 +643,67 @@ fn next_to_protected_games_the_cachyos_kernel_asks_for_performance() {
         );
     }
 }
+
+/// The user chooses the kernel of Fedora, and keeps that of CachyOS: the next plans leave both where
+/// they are, until the user asks for CachyOS.
+#[test]
+fn the_kernel_of_fedora_that_the_user_chose_stays_by_default() {
+    const FEDORA: &str = "kernel-fedora-default";
+    for card in OTHER_CARDS {
+        let mut case = case_without_driver(card, None);
+        let checks = [LTO, DEFAULT, FEDORA].map(|id| check_of(&case.catalogue, id));
+        let [lto, cachyos, fedora] = &checks;
+        let machine = std::mem::take(&mut case.computer.machine);
+        case.computer.machine = machine
+            .secure_boot(false, None)
+            .dir("/boot", &["vmlinuz-7.4.0-1.cachyos1.fc45.x86_64"])
+            .command(lto, 0, "")
+            .command(cachyos, 0, "");
+        for (id, other) in [(FEDORA, cachyos), (DEFAULT, fedora)] {
+            let check = check_of(&case.catalogue, id);
+            let chosen = Execution::succeeds().changing(&check, 0).changing(other, 1);
+            let commands = &find(&case.catalogue, id).commands;
+            case.computer = case.computer.when_run(commands, chosen);
+        }
+        let planned = |case: &Case, options: &[&str]| {
+            let arguments = [&["plan", "--json"], options].concat();
+            let (_, output, errors) = run_command(None, &case.computer, &arguments, "");
+            assert_eq!(errors, "");
+            let plan: Value = serde_json::from_str(&output).unwrap();
+            let mut retained = plan["retained"].as_array().unwrap().iter();
+            retained.any(|m| m["id"] == DEFAULT && m["to_run"] == true)
+        };
+
+        // Pixodrome had put it there, for a kernel that could not start: that one comes back.
+        case.computer.machine.change_command(cachyos, 1, "");
+        case.computer.machine.change_command(fedora, 0, "");
+        assert!(planned(&case, &[]));
+
+        // The user asks for what is already there, then for what is not.
+        for is_there in [true, false] {
+            if !is_there {
+                case.computer.machine.change_command(cachyos, 0, "");
+                case.computer.machine.change_command(fedora, 1, "");
+            }
+            let (exit, output) = case.apply(&["--add", FEDORA], "\ny\ny\nn\n");
+            assert_eq!(exit, Exit::Success, "{output}");
+            for _ in 0..2 {
+                case.computer.start_again();
+                assert!(!planned(&case, &[]));
+                let (exit, output) = case.apply(&[], "\ny\ny\nn\n");
+                assert_eq!(exit, Exit::Success, "{output}");
+                assert!(case.has(FEDORA) && !case.has(DEFAULT), "{output}");
+            }
+
+            // Either choice of CachyOS undoes it, for good.
+            assert!(planned(&case, &["--add", LTO]));
+            let (exit, output) = case.apply(&["--add", DEFAULT], "\ny\ny\nn\n");
+            assert_eq!(exit, Exit::Success, "{output}");
+            assert!(case.has(DEFAULT) && !case.has(FEDORA), "{output}");
+            case.computer.machine.change_command(cachyos, 1, "");
+            case.computer.machine.change_command(fedora, 0, "");
+            case.computer.start_again();
+            assert!(planned(&case, &[]));
+        }
+    }
+}
