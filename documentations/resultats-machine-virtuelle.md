@@ -46,6 +46,8 @@ Les preuves : quel essai a réussi, à quelle date, avec quel code. À lire pour
 | S | 28/12/2026 | branche `spec-89-ticket-105`, avant sa fusion | OK, par Claude |
 | T | 28/12/2026 | branche `spec-89-ticket-105`, avant sa fusion | OK, par Claude : pilote 620.73.04 vers 620.85.02. Arrêt en huit secondes au plus, 279 Mo dans `/tmp` avant, 8 Ko après. `akmods.service` : 477 ms au premier démarrage |
 | U | 28/12/2026 | branche `spec-89-ticket-105`, avant sa fusion | OK, par Claude : noyau 7.3.11-200 retenu, puis construit et installé à la mise à jour suivante. 33 modifications appliquées avec le noyau retenu |
+| V | 29/12/2026 | branche `spec-135-ticket-149` (16b211c) | OK sur `45-gnome-secure-boot`, par Claude, variante LTO 7.4.0-5. Premier passage : la clé seule. Écran MOK manqué (« Continue boot ») : Fedora 7.3.11-300 démarre, aucune clé enrôlée, `apply --resume` donne un nouveau code. Écran confirmé, `apply --resume` : noyau installé, signé, par défaut ; il démarre avec Secure Boot actif. `lockdown` : `none` avec CachyOS, `integrity` avec Fedora |
+| W | 29/12/2026 | le même | OK sur la même machine. 7.4.0-4, encore dans le dépôt, installé par `dnf install` : signé par le crochet, démarre. `dnf upgrade` seul vers 7.4.0-5 : signé, par défaut, démarre |
 
 ## Démarrages figés
 
