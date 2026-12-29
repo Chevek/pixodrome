@@ -38,7 +38,7 @@ Application qui prépare Fedora pour le jeu, le multimédia et la création de c
 - DNF, dépôts, codecs, Flathub, extensions GNOME, polices : `documentations/fedora.md`
 - Pilote NVIDIA, ses séries, ses modules, sa signature ; listes de cartes graphiques : `documentations/nvidia.md`
 - Noyau par défaut, noyaux CachyOS : `documentations/noyaux.md`
-- Clé personnelle, Setup Mode, clés et écran MOK, état de Secure Boot : `documentations/secure-boot.md`
+- Clé locale, Setup Mode, clés et écran MOK, état de Secure Boot, ancienne clé personnelle : `documentations/secure-boot.md`
 - Easy Anti-Cheat, son entrée de démarrage, son contrôle : `documentations/eac.md`
 - Mise à jour préalable, module compilé d'avance, redémarrage, rappel et reprise : `documentations/mises-a-jour.md`
 - Preuves et options écartées, avant de rouvrir une décision : `documentations/recherche-*.md`

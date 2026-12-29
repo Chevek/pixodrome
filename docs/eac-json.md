@@ -32,7 +32,7 @@ Ne jamais afficher « compatible », mais « conditions connues réunies » : Ep
 | `overall` | `met`, `missing`, `undetermined` | `missing` si au moins une condition manque, même si d'autres sont indéterminées |
 | `startup` | voir ci-dessous | si ce démarrage peut être l'**entrée EAC** |
 | `entry_installed` | `yes`, `no`, `undetermined` | si l'entrée est installée. Elle n'est lisible que par root : ne rien affirmer de ses options actuelles, seulement de celles avec lesquelles elle est faite |
-| `personal_key` | `yes`, `no`, `undetermined` | si le firmware a la **clé personnelle**. Une remarque, qui ne change ni `overall` ni le code de sortie. Avec `yes`, dire qu'Epic refuse les clés créées par l'utilisateur, mais ne dit pas si en avoir une suffit : si le jeu ne démarre pas, c'est une cause possible |
+| `personal_key` | `yes`, `no`, `undetermined` | si le firmware a une ancienne **clé personnelle**. Une remarque, qui ne change ni `overall` ni le code de sortie. Avec `yes`, dire qu'Epic refuse les clés créées par l'utilisateur, mais ne dit pas si en avoir une suffit : si le jeu ne démarre pas, c'est une cause possible |
 | `conditions` | liste | toujours toutes les 15, dans l'ordre d'affichage. Voir [Conditions](#conditions) |
 
 ### Est-ce l'entrée EAC ?

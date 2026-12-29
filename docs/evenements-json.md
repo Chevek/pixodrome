@@ -338,11 +338,11 @@ Les phrases et les étapes de l'écran sont dans `crates/cli/src/apply.rs`, fonc
 
 ## Après le bilan
 
-`NextSteps` (`crates/application/src/next_steps.rs`) croise le plan et le bilan, et dit quoi montrer et quels redémarrages proposer. **Une interface ne le décide pas elle-même.**
+`NextSteps` (`crates/application/src/next_steps.rs`) croise le plan et le bilan, et dit quoi montrer et quel redémarrage proposer. **Une interface ne le décide pas elle-même.**
 
 | Champ | Ce que l'interface en fait |
 |---|---|
-| `restarts` | les redémarrages à proposer : `Normal`, `FirmwareSettings`, les deux, ou aucun |
+| `restart` | le redémarrage à proposer : `Normal`, `FirmwareSettings`, ou aucun (`None`) |
 | `after_restart`, `new_session` | ce qui attend un redémarrage, ou la prochaine session |
 | `unfinished` | ce dont le démarrage a besoin et qui n'a pas abouti. Déconseiller de redémarrer, dire d'appliquer de nouveau **sans refuser la modification** : la refuser ne lève pas la prudence |
 | `not_ready` | l'avertissement `not-ready-for-secure-boot`. Dire quoi faire pour chaque élément |
@@ -356,16 +356,13 @@ Les phrases et les étapes de l'écran sont dans `crates/cli/src/apply.rs`, fonc
 | `earlier_mok_screen` | des demandes attendent l'écran MOK avec le code d'une application précédente. Voir [Redémarrage refusé](#redémarrage-refusé) |
 | `gives_new_mok_code` | voir [Le code MOK](#le-code-mok) |
 
-Quand `restarts` est vide :
+Quand `restart` est vide :
 
 - rien n'attend de redémarrage ;
 - ou un redémarrage pourrait laisser la machine sans affichage ou incapable de démarrer : pilote non compilé (`driver_build`), ou `unfinished` non vide, c'est-à-dire une modification marquée `needed_to_start` dans le catalogue (pilote, noyau, clé de signature). L'échec d'une autre, un réglage de la mémoire par exemple, n'empêche rien ;
-- ou `not_ready` l'interdit : jamais de redémarrage dans les réglages du firmware tant qu'il est là, ni de redémarrage normal si `at_next_start` vaut `true`.
+- ou `not_ready` l'interdit : jamais de redémarrage dans les réglages du firmware tant qu'il est là.
 
-Deux cas où seul le redémarrage normal est proposé, même si le firmware doit suivre :
-
-- une clé personnelle vient d'être enrôlée : `firmware` vaut `check-secure-boot-after-restart` ;
-- en Setup Mode, quelque chose attend le redémarrage : ce que cette application a changé n'est jugé qu'après lui. Les clés d'usine ne sont proposées qu'au passage suivant, si `not_ready` est alors vide.
+En Setup Mode, si quelque chose attend le redémarrage, seul le redémarrage normal est proposé : ce que cette application a changé n'est jugé qu'après lui. Les clés d'usine ne sont proposées qu'au passage suivant, si `not_ready` est alors vide.
 
 ### Demander le redémarrage
 

@@ -40,7 +40,7 @@ Tout ce qui reste à y voir :
 - Chaque pilote affiche une image : « Performance » et « Protected Games », série actuelle et série 580.
 - Le module compilé avant le redémarrage se charge, et la carte affiche une image dès le premier démarrage.
 - Sans module, `pixodrome-nouveau.service` charge nouveau, et la session s'ouvre pour lancer la réparation. Ensuite, ou avec un noyau retenu, la carte fonctionne avec le nouveau pilote.
-- Les mêmes, avec Secure Boot actif : module signé par la clé d'`akmods`, par la clé personnelle, puis par Universal Blue.
+- Les mêmes, avec Secure Boot actif : module signé par la clé d'`akmods`, puis par Universal Blue.
 - Une mise à jour de noyau faite par la logithèque ou hors ligne : l'ancien noyau démarre, puis le nouveau au redémarrage qui suit la compilation de son module.
 - `pixodrome-nvidia-signed check` avec un pilote en place.
 - L'écran MOK manqué pendant le passage à « Performance » : l'ancien pilote affiche encore.
@@ -58,7 +58,7 @@ Tout ce qui reste à y voir :
 ## Vrai PC AMD
 
 - L'application complète, sur le PC du mainteneur, avec son accord ce jour-là.
-- Un jeu protégé après une mise à jour du noyau (essai E de `recherche-eac-v2.md`), et avec la clé personnelle dans « db ». En machine virtuelle, les 15 conditions sont remplies avec cette clé ; ce qu'en pense EAC n'est pas connu.
+- Un jeu protégé après une mise à jour du noyau (essai E de `recherche-eac-v2.md`), et avec une ancienne clé personnelle dans « db ». En machine virtuelle, les 15 conditions sont remplies avec cette clé ; ce qu'en pense EAC n'est pas connu.
 - Accélération vidéo, Steam.
 - `ntsync` : module chargé dès l'application, puis au démarrage suivant, avec les noyaux Fedora et CachyOS.
 
@@ -101,6 +101,7 @@ En machine virtuelle ou en conteneur :
 - Les codes de `skopeo inspect` sur Fedora 44 (1.22.4).
 - `pixodrome-driver-key rebuild` et `rebuild-local` avec la série 580.
 - Quitter une ancienne clé personnelle par le retour aux clés d'usine : la clé a seulement été retirée de « db » à la main.
+- Une ancienne clé personnelle avec un Pixodrome qui ne signe plus avec elle (essai Z, étape 4, refaite avec la version d'après le 29/12/2026) : en conteneur seulement.
 - En Setup Mode, avec une carte NVIDIA (essai N), et avec une ancienne clé personnelle : vus en conteneur seulement depuis le 29/12/2026.
 - Clé locale : une seule des deux demandes confirmée à l'écran MOK ; GCC sur Fedora 44, LTS sur Fedora 45 ; Fedora 44 GNOME et 45 KDE ; une mise à jour du noyau CachyOS par DNF avec le module NVIDIA.
 - Le verrou du noyau (`versionlock`) avec le temps, et la nouvelle tentative après le trousseau RPM occupé : simulés seulement.

@@ -79,7 +79,7 @@ Options:
 - Installation of a tool to add fonts [Font Downloader](https://github.com/GustavoPeredo/font-downloader)
 - Installation of [XWayland Video Bridge](https://invent.kde.org/system/xwaylandvideobridge) for screen sharing under wayland
 ### Support hardware
-- Management of [Secure Boot](https://en.wikipedia.org/wiki/UEFI#Secure_Boot) for NVIDIA cards with the addition of a personal key if it is active
+- Management of [Secure Boot](https://en.wikipedia.org/wiki/UEFI#Secure_Boot) for NVIDIA cards with the addition of a key made on the computer if it is active
 - Install [GNOME Firmware](https://gitlab.gnome.org/World/gnome-firmware) to manage firmware updates.
 - Installation of proprietary firmwares (b43, broadcom-bt, dvb, nouveau)
 - Installation of [OpenRGB](https://openrgb.org/) to manage peripheral lights

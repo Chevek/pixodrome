@@ -46,7 +46,7 @@ Dans chaque essai, les lignes à puce sont ce qu'on doit voir.
 
 ## A et B. Clé personnelle
 
-Retirés le 29/12/2026 : Pixodrome n'enrôle plus cette clé ([ticket nº 151](https://github.com/Chevek/pixodrome/issues/151)). Pour ce que devient une clé déjà là, voir Z.
+Retirés le 29/12/2026 : Pixodrome n'enrôle plus cette clé, et ne signe plus avec elle ([ticket nº 152](https://github.com/Chevek/pixodrome/issues/152)). Pour ce que devient une clé déjà là, voir Z.
 
 ## C. Fedora sans Secure Boot
 
