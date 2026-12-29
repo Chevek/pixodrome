@@ -230,6 +230,10 @@ impl<'a> Entry<'a> {
                 "   With Secure Boot or in Setup Mode, after one of: {candidates}"
             )?;
         }
+        if !modification.requires_if_nvidia.is_empty() {
+            let candidates = modification.requires_if_nvidia.join(", ");
+            writeln!(output, "   With an NVIDIA card, after one of: {candidates}")?;
+        }
         if let Some(notice) = &modification.notice {
             let warning = styles.paint(Style::Warning, "Warning");
             writeln!(output, "   {warning}: {notice}")?;
@@ -1323,5 +1327,6 @@ fn detection(detection: Detection) -> &'static str {
         }
         Detection::DefaultKernelFollowed => "startup menu that starts the default kernel",
         Detection::CachyosWithLocalKey => "CachyOS kernel that the key of this computer can sign",
+        Detection::RemovableMok => "key made on this computer, enrolled as a MOK key",
     }
 }

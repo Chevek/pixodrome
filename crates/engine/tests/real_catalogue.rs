@@ -620,7 +620,7 @@ fn protected_games_and_its_key_come_before_secure_boot() {
         assert_eq!(before(&rpm_fusion), first(&all, true));
         // The key that keeps protected games out goes away with it.
         let akmods = installed.secure_boot(false, Some(&list));
-        let with_removal = [SIGNED_KEY, signed, REMOVAL];
+        let with_removal = [SIGNED_KEY, signed, FEDORA, REMOVAL];
         assert_eq!(before(&akmods), first(&with_removal, true));
         // The kernel comes last, once the one of the driver is there.
         let both =
@@ -1250,10 +1250,11 @@ fn the_first_pass_brings_the_kernel_of_fedora_back_too() {
     assert_eq!(usages(&plan), None);
     assert!(plan.ids_to_run().contains(&FEDORA));
 
-    // The driver alone tells enough what this computer is for.
+    // The driver alone tells enough what this computer is for. The removal of the key brings
+    // the kernel of Fedora back.
     let plan = plan_with(&catalogue, &machine, &["nvidia-signed"], &[]);
     assert_eq!(usages(&plan), None);
-    assert!(plan.warnings.contains(&not_ready(FEDORA, ToDo, false)));
+    assert!(plan.ids_to_run().contains(&FEDORA));
 }
 
 #[test]
@@ -3845,10 +3846,12 @@ fn says_what_all_the_commands_do_in_one_plain_sentence() {
 fn a_machine_where_everything_is_done_has_nothing_to_run() {
     let catalogue = catalogue();
     let all = || catalogue.modifications.iter();
-    // Without a check, a modification is always to do. This one only comes with the
-    // signed driver, when an unknown key is enrolled: no longer once it is done.
+    // Without a check, a modification is always to do. This one only comes on request, when the
+    // local key is enrolled: no longer once it is done.
     let unchecked: Vec<_> = all().filter(|m| m.check.is_none()).collect();
-    assert!(unchecked.iter().all(|m| m.id == REMOVAL && m.on_demand));
+    assert!(unchecked.iter().all(|m| m.id == REMOVAL));
+    assert_eq!(unchecked[0].mode, pixodrome_engine::Mode::Optional);
+    assert!(!unchecked[0].default);
 
     for (card, secure_boot) in [
         (RADEON_RX_7900, true),
@@ -4126,8 +4129,7 @@ fn the_akmods_key_is_never_removed_on_a_guess() {
         // Whether a key is unknown cannot be read, or none is.
         hidden,
         machine(RTX_5090, V3_FLAGS, true),
-        // Without an NVIDIA card, the signed driver cannot come.
-        machine(RADEON_RX_7900, V3_FLAGS, true).secure_boot(true, Some(&unknown_mok())),
+        machine(RADEON_RX_7900, V3_FLAGS, true),
     ] {
         for added in [
             &["nvidia-signed"][..],
@@ -4586,6 +4588,8 @@ fn simulate(random: &mut Random, catalogue: &[Entry], leftovers: &[Entry]) -> Si
         ("secure-boot", secure_boot),
         ("setup-mode", setup_mode),
         ("unknown-mok", unknown),
+        // No machine has the copy of the local key and another key.
+        ("removable-mok", unknown),
     ]);
     let dell = random.one_in(4);
     if dell {
@@ -4909,6 +4913,9 @@ fn prerequisites<'e>(entry: &'e Entry, simulated: &Simulated) -> Vec<Vec<&'e str
     if needs_signatures(simulated) == Some(true) {
         lists.push(entry.list("requires_if_secure_boot"));
     }
+    if !accept_the_driver(simulated) {
+        lists.push(entry.list("requires_if_nvidia"));
+    }
     lists.retain(|list| !list.is_empty());
     lists
 }
@@ -5068,11 +5075,17 @@ fn is_acceptable(
     })
 }
 
+const NEEDS: [&str; 4] = [
+    "requires",
+    "requires_any",
+    "requires_if_secure_boot",
+    "requires_if_nvidia",
+];
+
 /// Whether the user added it, or something retained that needs it.
 fn is_asked(one: &Entry, retained: &[&Entry], choices: &Choices) -> bool {
     let needs = |other: &Entry| {
-        let fields = ["requires", "requires_any", "requires_if_secure_boot"];
-        fields
+        NEEDS
             .iter()
             .any(|field| other.list(field).contains(&one.id.as_str()))
     };
@@ -5348,7 +5361,7 @@ fn violations(
         let lift = one.text("ruled_out_unless");
         let follows = lift.is_some_and(|lift| place(lift).is_some_and(|place| place > index));
         check(
-            suits(one, simulated) || lifts && added(id) && follows,
+            suits(one, simulated) || lifts && is_asked(one, &retained, choices) && follows,
             id,
             "does not suit the machine",
         );
@@ -5356,8 +5369,7 @@ fn violations(
 
         // What the user must ask for, directly or not, never comes by itself.
         let needs = |other: &Entry| {
-            let fields = ["requires", "requires_any", "requires_if_secure_boot"];
-            fields.iter().any(|field| other.list(field).contains(&id))
+            NEEDS.iter().any(|field| other.list(field).contains(&id))
                 || other.text("ruled_out_unless") == Some(id)
                     && !lifted(other, catalogue, simulated).is_empty()
         };
@@ -5598,6 +5610,7 @@ fn violations(
                 one.list("requires"),
                 one.list("requires_any"),
                 one.list("requires_if_secure_boot"),
+                one.list("requires_if_nvidia"),
             ]
             .concat()
             .iter()
@@ -6433,7 +6446,9 @@ fn respects_every_rule_on_many_machines() {
             if plan.retained.iter().any(|r| r.modification.id == REMOVAL) {
                 let retained = plan.retained.iter().map(|r| r.modification);
                 let mut drivers = retained.filter(|m| m.choice.as_deref() == Some("nvidia"));
-                lifting.insert((drivers.next().unwrap().id.as_str(), "retained"));
+                // With another card, the removal comes without a driver.
+                let driver = drivers.next().map_or("none", |driver| &driver.id);
+                lifting.insert((driver, "retained"));
                 assert_eq!(simulated.facts["unknown-mok"], Some(true), "{}", case());
             }
             plans += 1;
@@ -6476,6 +6491,7 @@ fn respects_every_rule_on_many_machines() {
     let expected = signed
         .iter()
         .flat_map(|id| ["retained", "refused"].map(|end| (*id, end)));
+    let expected = expected.chain([("none", "retained")]);
     assert_eq!(lifting, expected.collect(), "never lifted or never refused");
     for leftover in raw_leftovers
         .iter()

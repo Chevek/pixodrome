@@ -144,6 +144,7 @@ fn refuses_references_to_nothing() {
         "requires",
         "requires_any",
         "requires_if_secure_boot",
+        "requires_if_nvidia",
         "conflicts",
     ] {
         let fields = format!("{field} = [\"key\", \"kye\"]");
@@ -162,7 +163,12 @@ fn refuses_references_to_nothing() {
 
 #[test]
 fn refuses_prerequisites_placed_lower() {
-    for field in ["requires", "requires_any", "requires_if_secure_boot"] {
+    for field in [
+        "requires",
+        "requires_any",
+        "requires_if_secure_boot",
+        "requires_if_nvidia",
+    ] {
         // A modification is not above itself either.
         for id in ["key", "some"] {
             let fields = format!("{field} = [\"{id}\"]");
@@ -307,7 +313,12 @@ fn accepts_the_real_catalogue() {
 
 #[test]
 fn an_essential_modification_only_requires_essential_ones() {
-    for field in ["requires", "requires_any", "requires_if_secure_boot"] {
+    for field in [
+        "requires",
+        "requires_any",
+        "requires_if_secure_boot",
+        "requires_if_nvidia",
+    ] {
         let requires = format!("{field} = [\"update\", \"key\"]");
         let source = |mode| {
             catalogue(&[
@@ -642,9 +653,26 @@ fn what_lifts_an_exclusion_ends_a_detection_of_it_and_only_comes_with_it() {
     let when_none = "when_none = [\"unknown-mok\"]";
     let signed = format!("{when_none}\nruled_out_unless = \"removal\"");
     let (on_demand, after) = ("on_demand = true", "requires_any = [\"signed\"]");
+    let if_nvidia = "requires_if_nvidia = [\"signed\"]";
     let when = "when = [\"unknown-mok\"]";
+    let removal = [on_demand, if_nvidia, when].join("\n");
+    assert_eq!(violations(&source(&signed, &removal)), []);
     let removal = [on_demand, after, when].join("\n");
     assert_eq!(violations(&source(&signed, &removal)), []);
+    // Or only if the user asks for it.
+    let optional = |default| {
+        let source = source(&signed, &[after, when, default].join("\n"));
+        source.replace(
+            "id = \"removal\"\nmode = \"auto\"",
+            "id = \"removal\"\nmode = \"optional\"",
+        )
+    };
+    assert_eq!(violations(&optional("default = false")), []);
+    let id = "removal".into();
+    assert_eq!(
+        violations(&optional("default = true")),
+        [of("signed", Rule::CannotLift { id })]
+    );
 
     let refused = || {
         [of(
@@ -658,7 +686,7 @@ fn what_lifts_an_exclusion_ends_a_detection_of_it_and_only_comes_with_it() {
     assert_eq!(violations(&source(nothing_to_lift, &removal)), refused());
     for removal in [
         [on_demand, after, "when = [\"uefi\"]"],
-        // It could come for something else, or first.
+        // It could come by itself, for something else, or first.
         [after, when, ""],
         [on_demand, when, "requires_any = [\"other\"]"],
     ] {
@@ -666,7 +694,7 @@ fn what_lifts_an_exclusion_ends_a_detection_of_it_and_only_comes_with_it() {
         assert_eq!(violations(&source), refused(), "{removal:?}");
         assert_eq!(
             load_catalogue(&source).unwrap_err().to_string(),
-            "1 error\n- signed: `ruled_out_unless` names `removal`, which must be on demand, need \
+            "1 error\n- signed: `ruled_out_unless` names `removal`, which must never come by itself, need \
              this one, and name in `when` a detection of its `when_none`"
         );
     }

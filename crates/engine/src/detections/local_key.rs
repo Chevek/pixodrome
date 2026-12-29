@@ -72,9 +72,21 @@ pub(crate) fn detect(machine: &dyn Machine) -> LocalKey {
     }
 }
 
+/// What depends on the local key: its removal, and the kernels that it signs.
+pub(super) fn detect_uses(machine: &dyn Machine, detections: &mut Detections) {
+    let key = detect(machine);
+    let is_removable = match key {
+        LocalKey::Enrolled | LocalKey::Replaced | LocalKey::Unverified => Answer::Yes,
+        LocalKey::Absent => Answer::No,
+        LocalKey::Undetermined => Answer::Undetermined,
+    };
+    detections.record(Detection::RemovableMok, is_removable);
+    detections.record(Detection::CachyosWithLocalKey, detect_kernels(machine, key));
+}
+
 /// Whether the local key is to sign a kernel of CachyOS that is installed. The one for Easy
 /// Anti-Cheat keeps its only signature (`system/96-pixodrome-sign.install`).
-pub(super) fn detect_kernels(machine: &dyn Machine, detections: &mut Detections) {
+fn detect_kernels(machine: &dyn Machine, key: LocalKey) -> Answer {
     let is_to_sign = |name: &String| {
         name.starts_with("vmlinuz-") && name.contains("cachy") && !name.contains("cachyos-eac")
     };
@@ -82,7 +94,7 @@ pub(super) fn detect_kernels(machine: &dyn Machine, detections: &mut Detections)
         Some(names) => names.iter().any(is_to_sign).into(),
         None => Answer::Undetermined,
     };
-    let answer = match (is_there, detect(machine)) {
+    match (is_there, key) {
         (Answer::No, _) | (_, LocalKey::Absent | LocalKey::Replaced) => Answer::No,
         (_, LocalKey::Enrolled) => match is_to_delete(machine) {
             Answer::No => is_there,
@@ -90,8 +102,7 @@ pub(super) fn detect_kernels(machine: &dyn Machine, detections: &mut Detections)
             Answer::Undetermined => Answer::Undetermined,
         },
         (_, LocalKey::Unverified | LocalKey::Undetermined) => Answer::Undetermined,
-    };
-    detections.record(Detection::CachyosWithLocalKey, answer);
+    }
 }
 
 /// Whether the next start may remove it: it is then of no use to sign with it.

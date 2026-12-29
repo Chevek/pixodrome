@@ -170,6 +170,7 @@ Detected on this computer:
    NVIDIA graphics card with Secure Boot on, or to be turned back on: undetermined
    startup menu that starts the default kernel: yes
    CachyOS kernel that the key of this computer can sign: no
+   key made on this computer, enrolled as a MOK key: undetermined
 
 Would be applied, in this order (2):
 
@@ -1210,7 +1211,10 @@ fn explains_how_protected_games_removes_the_unknown_key() {
     let line = "   Why not: not suited to a computer with: unknown MOK key. If you add it, \
                 akmods-key-removal comes with it to change that\n";
     assert_eq!(output.matches(line).count(), 1, "{output}");
-    assert!(!output.contains("Enroll MOK"), "{output}");
+    // The user can also ask for the removal itself.
+    let (_, left_out) = output.split_once("\nWould not be applied").unwrap();
+    let removal = "   akmods-key-removal, optional\n";
+    assert!(left_out.contains(removal), "{output}");
 
     let (exit, output, _) = command(&["plan", "--add", "nvidia-signed"], &machine);
     assert_eq!(exit, Exit::Success);

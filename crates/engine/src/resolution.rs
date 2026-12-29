@@ -5,7 +5,8 @@ use crate::cachyos;
 use crate::eac::EAC_ENTRY;
 use crate::local_key_first::{LOCAL_KEY_REQUEST, NextPass};
 use crate::secure_boot::{
-    KernelRefusal, KernelVerdict, RefusedKernels, kernel_verdict, signs_kernels, way_back_to_fedora,
+    KernelRefusal, KernelVerdict, RefusedKernels, kernel_verdict, may_have_nvidia_card,
+    signs_kernels, way_back_to_fedora,
 };
 use crate::states::{OlderKernel, Presence, Signer};
 use crate::suitability::{
@@ -1306,9 +1307,11 @@ pub(crate) fn alternatives<'a>(
     analysis: &Analysis,
 ) -> impl Iterator<Item = &'a [String]> + use<'a> {
     let signed = analysis.needs_signatures() == Answer::Yes;
+    let nvidia = may_have_nvidia_card(analysis);
     let alternatives = [
         Some(&modification.requires_any),
         signed.then_some(&modification.requires_if_secure_boot),
+        nvidia.then_some(&modification.requires_if_nvidia),
     ];
     alternatives.into_iter().flatten().map(Vec::as_slice)
 }
