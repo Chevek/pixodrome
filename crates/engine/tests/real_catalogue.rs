@@ -3188,6 +3188,7 @@ fn a_local_key_made_again_is_to_enrol_without_a_false_alarm() {
         driver: "nvidia-driver".into(),
         keys: vec!["secure-boot-key".into(), "secure-boot-mok".into()],
         planned_key: Some("secure-boot-mok".into()),
+        replaced_by: None,
         ways: vec![
             WayOut::ProtectedGames {
                 add: vec!["nvidia-signed".into()],
@@ -3339,9 +3340,11 @@ fn a_driver_that_secure_boot_refuses_gives_one_warning_with_the_ways_out() {
         let ways = vec![off.clone()];
         let asked = Some(mok.to_owned());
         assert_eq!(told(&applied(1), &[mok], &[]), [(asked, ways)]);
+        // Replaced in this pass, it needs no key: the one of the new driver is told.
+        let new = Some(SIGNED_KEY.to_owned());
         assert_eq!(
             told(&applied(1), &[signed], &[]),
-            [(None, vec![off.clone()])]
+            [(new, vec![off.clone()])]
         );
 
         // The personal key is there: only this driver has the one of another day.
@@ -3389,6 +3392,7 @@ fn a_leftover_driver_that_secure_boot_refuses_is_told_too() {
         driver: RPM_FUSION.into(),
         keys: vec![],
         planned_key: None,
+        replaced_by: None,
         ways: vec![
             WayOut::ProtectedGames {
                 add: vec!["nvidia-signed".into()],
@@ -3451,6 +3455,7 @@ fn asks_for_the_missing_key_of_the_signed_driver_and_nothing_else() {
             driver: signed.into(),
             keys: vec![SIGNED_KEY.into()],
             planned_key: planned.then(|| SIGNED_KEY.into()),
+            replaced_by: None,
             ways: [ways, &[WayOut::TurnSecureBootOff]].concat(),
         };
         let accept = WayOut::SignDriver {
@@ -4401,6 +4406,8 @@ impl Simulated {
         if !["nvidia-driver", "nvidia-driver-580xx"].contains(&one.id.as_str())
             || self.applied.contains(&one.id)
             || self.done.contains(MOK)
+            // It does not work.
+            || self.driver_accepted == Some(false)
         {
             return Vec::new();
         }
@@ -5602,6 +5609,7 @@ fn violations(
                 driver,
                 keys,
                 planned_key,
+                replaced_by,
                 ways,
             } => {
                 let no_key = keys.iter().all(|key| !simulated.applied.contains(key));
@@ -5612,11 +5620,23 @@ fn violations(
                 let on = simulated.facts["secure-boot"] == Some(true);
                 let there = driver == RPM_FUSION || is_applied(entry(driver));
                 let planned = planned_key.as_ref();
-                let is_to_replace = |key: &String| key == MOK && kept.contains(driver);
+                let signs = |key: &String| {
+                    let new = replaced_by.iter().map(|by| entry(by));
+                    let mut keys = new.flat_map(|by| by.list("requires_if_secure_boot"));
+                    keys.any(|signs| signs == key)
+                };
+                let is_to_replace =
+                    |key: &String| key == MOK && kept.contains(driver) || signs(key);
                 let planned = planned.is_none_or(|key| {
                     is_retained(key) && (keys.contains(key) || is_to_replace(key))
                 });
                 check(planned, driver, "wrong key of the plan");
+                let mut others = retained
+                    .iter()
+                    .filter(|one| one.text("choice") == Some("nvidia") && one.id != *driver);
+                let other = others.find(|one| plan.ids_to_run().contains(&one.id.as_str()));
+                let is_right = replaced_by.as_ref() == other.map(|one| &one.id);
+                check(is_right, driver, "wrong driver in its place");
                 check(
                     ways.last() == Some(&WayOut::TurnSecureBootOff),
                     driver,

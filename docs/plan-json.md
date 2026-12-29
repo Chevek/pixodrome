@@ -344,7 +344,7 @@ Les trois dernières ne viennent qu'avec `turn-secure-boot-back-on` ou `secure-b
 | `nvidia-too-old` | aucun | Une carte est trop ancienne pour tous les pilotes du catalogue. Elle garde son pilote actuel |
 | `nvidia-two-series` | aucun | Deux cartes, de la série actuelle et de la série 580. Un seul pilote est possible : l'autre carte n'en reçoit pas |
 | `nvidia-free-driver` | aucun | Le plan n'a pas de pilote NVIDIA, et aucun n'est connu sur l'ordinateur. Sauf pilote installé par l'utilisateur, la carte utilise `nouveau`, le pilote libre de Fedora |
-| `nvidia-key-missing` | `driver`, `keys`, `planned_key`, `ways` | Secure Boot est actif et refuse le pilote NVIDIA en place : la carte ne peut pas s'en servir. Voir [Pilote NVIDIA refusé](#pilote-nvidia-refusé). Jamais donné si une réponse manque |
+| `nvidia-key-missing` | `driver`, `keys`, `planned_key`, `replaced_by`, `ways` | Secure Boot est actif et refuse le pilote NVIDIA en place : la carte ne peut pas s'en servir. Voir [Pilote NVIDIA refusé](#pilote-nvidia-refusé). Jamais donné si une réponse manque |
 
 ### Ce qui est déjà là, et reste
 
@@ -420,7 +420,8 @@ L'assistant ne refuse pas `--update-system` pour cette raison : si la réparatio
 `nvidia-key-missing` nomme `driver`, une modification ou le reste `nvidia-rpmfusion`. Il n'est donné qu'une fois : `not-ready-for-secure-boot` ne répète pas ce pilote avec `other-key`.
 
 - `keys` : les clés que Pixodrome sait faire accepter pour ce pilote. Une seule suffit. Vide pour un reste.
-- `planned_key` : celle que ce plan demande déjà, ou `null`. Dire de la confirmer à l'écran MOK du prochain démarrage. Si elle n'est pas dans `keys`, c'est celle du pilote qui remplacera celui-ci au passage suivant : `local-key-first`, qui précède, l'explique, et il suffit d'y renvoyer.
+- `planned_key` : celle que ce plan demande déjà, ou `null`. Dire de la confirmer à l'écran MOK du prochain démarrage. Si elle n'est pas dans `keys`, c'est celle du pilote qui remplace celui-ci : dans ce plan, si `replaced_by` le nomme ; sinon au passage suivant, et `local-key-first`, qui précède, l'explique déjà.
+- `replaced_by` : le pilote de ce plan qui remplace celui-ci, ou `null`. Le plan peut demander sa clé en même temps ([pourquoi](../documentations/secure-boot.md#la-clé-locale-dabord)). Dire qu'un écran MOK manqué ne fait rien perdre, et que la clé est alors redemandée.
 - `ways` : les autres solutions, dans l'ordre d'affichage, avec les codes de [Noyau refusé](#noyau-refusé) : `protected-games`, `sign-driver` (parfois deux fois : par une clé MOK, puis par le Setup Mode), `turn-secure-boot-off`, et :
 
 | Code | Sens |

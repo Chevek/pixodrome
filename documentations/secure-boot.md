@@ -85,10 +85,12 @@ Un écran MOK manqué perd la demande. Si le pilote avait déjà été remplacé
 | `secure-boot-mok` est déjà faite, ou Secure Boot est inactif | un |
 | « Performance » est déjà en place, même incomplète | un |
 | le module du pilote en place manque : le remplacer est la réparation | un |
+| Secure Boot refuse à coup sûr le pilote en place (`pixodrome-signatures module` rend 1) | un : la clé et le nouveau pilote ensemble |
+| la clé du pilote en place attend l'écran MOK (code 10), ou rien ne répond (126) | deux |
 | une clé inconnue est enrôlée, sans copie à comparer (`unverified`) | deux. Si l'assistant root reconnaît la clé locale, le second peut suivre tout de suite, sans redémarrer |
 | une ancienne clé d'`akmods` est enrôlée (`replaced`), ou la suppression de la clé locale attend l'écran MOK | deux |
 
-Un pilote en place compte même si Secure Boot le refuse. Le plan le dit alors ([`nvidia-key-missing`](../docs/plan-json.md#pilote-nvidia-refusé)), mais l'attente reste : la réponse peut manquer, et la même clé signe le pilote de RPM Fusion, qui remarche donc souvent dès le premier passage.
+Un pilote que Secure Boot refuse ne marche déjà pas : un écran MOK manqué ne fait rien perdre (décision du mainteneur, 29/12/2026). L'assistant root pose lui-même la question au noyau en cours, sans croire l'interface. Le plan le dit avec [`nvidia-key-missing`](../docs/plan-json.md#pilote-nvidia-refusé), dont `replaced_by` nomme le nouveau pilote. Un pilote appliqué depuis le démarrage n'est pas jugé : il attend, comme sans réponse.
 
 Le plan et l'assistant root suivent la même règle. L'assistant refuse une liste qui ferait les deux à la fois, et demande à root si la clé est déjà acceptée, sans croire la copie. Une clé qui n'est que dans « db » rend `secure-boot-mok` déjà faite : il n'y a rien à attendre, et le noyau de Fedora accepte ce qu'elle signe.
 

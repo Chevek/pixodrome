@@ -149,9 +149,17 @@ impl<'a> Resolution<'a, '_> {
         let keys = applied.map_or(&[][..], |driver| &driver.requires_if_secure_boot);
         let is_planned =
             |id: &&String| selection.contains(id) && state(id).is_some_and(|state| state.to_run());
-        // Or the one of the driver that replaces it at the next pass.
+        let replacement = selection.modifications().find(|m| {
+            let replaces = match applied {
+                Some(applied) => m.replaces.contains(&applied.id),
+                None => leftover.is_some_and(|l| l.replacements().contains(&m.id)),
+            };
+            replaces && self.analysis.state(m).to_run()
+        });
+        // Or the one of the driver that replaces it, now or at the next pass.
+        let new_keys = replacement.map_or(&[][..], |by| &by.requires_if_secure_boot);
         let next_key = next_pass.filter(|next| next.keeps(driver));
-        let planned_key = keys.iter().find(is_planned);
+        let planned_key = keys.iter().chain(new_keys).find(is_planned);
         let planned_key = planned_key.or(next_key.map(|next| &next.key.id)).cloned();
         let has_key = keys.iter().any(|id| state(id) == Some(State::Done));
         let mut ways = Vec::new();
@@ -162,7 +170,7 @@ impl<'a> Resolution<'a, '_> {
         {
             ways.extend(self.protected_games_way(applied));
         }
-        if planned_key.is_none() && !has_key {
+        if planned_key.is_none() && !has_key && replacement.is_none() {
             let by_itself = applied.and_then(|driver| self.driver_signing_way(driver));
             if matches!(&by_itself, Some(WayOut::SignDriver { setup_mode, .. }) if *setup_mode) {
                 ways.extend(keys.iter().find_map(|key| self.key_way(key)));
@@ -171,6 +179,7 @@ impl<'a> Resolution<'a, '_> {
         }
         // Of no use as long as the present key is known not to be enrolled.
         if signer == Some(Signer::Another)
+            && replacement.is_none()
             && (has_key || self.analysis.local_key() == LocalKey::Unverified)
         {
             ways.push(WayOut::RebuildDriver {
@@ -182,6 +191,7 @@ impl<'a> Resolution<'a, '_> {
             driver: driver.clone(),
             keys: keys.to_vec(),
             planned_key,
+            replaced_by: replacement.map(|m| m.id.clone()),
             ways,
         };
         Some((driver, warning))

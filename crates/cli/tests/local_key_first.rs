@@ -264,21 +264,52 @@ fn a_request_that_fails_leaves_the_driver_and_does_not_forbid_to_restart() {
     assert_eq!(case.computer.restarts(), []);
 }
 
-/// Its own key was never confirmed. The plan does not leave the user to repair it first.
+/// Its own key was never confirmed, so it displays nothing: one pass replaces it and asks for the
+/// key, and missing the MOK screen only leaves the key to ask for again.
 #[test]
-fn a_refused_driver_that_waits_to_be_replaced_is_told_once() {
-    let mut case = case(RTX_5090, RPM_FUSION, None);
-    let machine = std::mem::take(&mut case.computer.machine);
-    case.computer.machine = machine.command(DRIVER_SIGNATURE_CHECK, 1, "");
-    let arguments = ["plan", "--add", "nvidia-driver", "--add", KEY];
-    let (_, output, _) = run_command(None, &case.computer, &arguments, "");
-    let (first, refused) = output.split_once("\nWarning: Secure Boot is on").unwrap();
-    assert!(first.contains("so nothing replaces nvidia-rpmfusion"));
-    let (refused, _) = refused.split_once("\n\n").unwrap();
-    let told = "games are slow. The driver that is to come later, as said above, replaces it: there is \
-                nothing to repair before. What else you can do:\n   - turn Secure Boot off again";
-    assert!(refused.contains(told), "{refused}");
-    assert_eq!(refused.matches("\n   - ").count(), 1, "{refused}");
+fn a_driver_that_secure_boot_refuses_is_replaced_at_once() {
+    for (card, [driver, signed, cuda]) in SERIES {
+        for refused in [signed, RPM_FUSION] {
+            let mut case = case(card, refused, None);
+            let machine = std::mem::take(&mut case.computer.machine);
+            case.computer.machine = machine.command(DRIVER_SIGNATURE_CHECK, 1, "");
+            let options = ["--add", driver, "--add", KEY];
+            let (_, json, _) = run_command(
+                None,
+                &case.computer,
+                &[&["plan", "--json"], &options[..]].concat(),
+                "",
+            );
+            let plan: Value = serde_json::from_str(&json).unwrap();
+            let mut warnings = plan["warnings"].as_array().unwrap().iter();
+            let told = warnings
+                .find(|w| w["code"] == "nvidia-key-missing")
+                .unwrap();
+            assert_eq!(told["driver"], refused);
+            assert_eq!(told["planned_key"], KEY);
+            assert_eq!(told["replaced_by"], driver);
+
+            let (exit, output) = case.apply(&options, "\ny\ny\n\ny\n");
+            assert_eq!(exit, Exit::Success, "{output}");
+            let (plan, _) = output.split_once("Apply 3 changes").expect(&output);
+            let told = format!(
+                "games are slow. This plan replaces it with {driver}. It also asks Secure Boot to \
+                 accept the key of the new driver, with {KEY}: confirm it on the MOK screen, a \
+                 blue screen, at the next start. If you miss that screen, games stay slow, as now, \
+                 and Pixodrome asks for the key again. What else you can do:\n   - turn Secure \
+                 Boot off again"
+            );
+            assert!(plan.contains(&told), "{plan}");
+            assert!(!output.contains("to come later"), "{output}");
+            assert_eq!(case.executed(), [KEY, driver, cuda], "{output}");
+
+            // The key is still to confirm: the next pass only asks for it.
+            case.miss_the_mok_screen();
+            let (exit, output) = case.apply(&["--resume"], "\ny\ny\n\ny\n");
+            assert_eq!(exit, Exit::Success, "{output}");
+            assert_eq!(case.executed(), [KEY, driver, cuda, KEY], "{output}");
+        }
+    }
 }
 
 #[test]

@@ -6,7 +6,7 @@
 //!
 //! For something else than a driver, only [`kept_instead_of`] changes.
 
-use crate::driver_module::is_driver;
+use crate::driver_module::{DriverSignature, is_driver};
 use crate::resolution::{NVIDIA_DRIVERS, Resolution, Selection};
 use crate::states::Presence;
 use crate::suitability::may_have_its_hardware;
@@ -41,6 +41,7 @@ impl<'a> NextPass<'a> {
                 presence => presence,
             },
             leftover: &|leftover| analysis.presence(leftover),
+            refuses_driver: &|| analysis.driver_signature == DriverSignature::Refused,
         };
         let mut kept = Vec::new();
         let mut waits = |m: &Modification| {
@@ -83,6 +84,9 @@ impl From<&NextPass<'_>> for Warning {
 pub(crate) struct OnMachine<'f> {
     pub(crate) modification: &'f dyn Fn(&Modification) -> Presence,
     pub(crate) leftover: &'f dyn Fn(&Leftover) -> Presence,
+    /// Whether Secure Boot refuses the driver in use, for certain. Not if its key only waits for
+    /// the MOK screen, nor without an answer.
+    pub(crate) refuses_driver: &'f dyn Fn() -> bool,
 }
 
 /// The rule: what this computer keeps instead of this modification as long as the local key is
@@ -116,5 +120,6 @@ pub(crate) fn kept_instead_of<'a>(
     });
     let ids = drivers.map(|m| &m.id).chain(leftovers.map(|l| &l.id));
     let kept: Vec<_> = ids.map(String::as_str).collect();
-    (!kept.is_empty()).then_some(kept)
+    // One that Secure Boot refuses does nothing already: missing the MOK screen loses nothing.
+    (!kept.is_empty() && !(found.refuses_driver)()).then_some(kept)
 }

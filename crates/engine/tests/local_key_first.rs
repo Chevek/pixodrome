@@ -279,30 +279,66 @@ fn a_key_that_nothing_uses_yet_is_not_needed_to_start() {
     assert_eq!(unfinished(&[]), [KEY]);
 }
 
-/// Secure Boot refuses the driver in place too, as its own key was never confirmed. It still
-/// stays until the next pass, and nothing says that this plan does nothing about it.
+/// Secure Boot refuses the driver in place, as its own key was never confirmed: it displays nothing,
+/// so missing the MOK screen loses nothing. The root helper finds this out itself.
 #[test]
-fn a_refused_driver_that_is_to_be_replaced_is_told_with_the_key_of_this_plan() {
+fn a_driver_that_secure_boot_refuses_is_replaced_in_one_pass() {
     let catalogue = catalogue();
     for (card, [driver, signed, cuda]) in SERIES {
-        for kept in [signed, RPM_FUSION] {
-            let machine = machine(&catalogue, card, true, &[kept]);
+        for refused in [signed, RPM_FUSION] {
+            let machine = machine(&catalogue, card, true, &[refused]);
             let machine = machine.command(DRIVER_SIGNATURE_CHECK, 1, "");
             let plan = plan(&catalogue, &machine, &[driver, KEY]);
-            assert_eq!(to_run(&plan), [KEY], "{kept}");
-            let keys = if kept == signed {
+            assert_eq!(to_run(&plan), [KEY, driver, cuda], "{refused}");
+            assert_eq!(refusals(&catalogue, &machine, &plan.ids_to_run()), []);
+            let keys = if refused == signed {
                 &[SIGNED_KEY][..]
             } else {
                 &[]
             };
-            let refused = Warning::NvidiaKeyMissing {
-                driver: kept.into(),
+            let told = Warning::NvidiaKeyMissing {
+                driver: refused.into(),
                 keys: keys.iter().map(|id| id.to_string()).collect(),
                 planned_key: Some(KEY.into()),
+                replaced_by: Some(driver.into()),
                 ways: vec![WayOut::TurnSecureBootOff],
             };
-            let first = local_key_first(&[driver, cuda], kept);
-            assert_eq!(plan.warnings, [first, refused], "{kept}");
+            assert!(plan.warnings.contains(&told), "{:?}", plan.warnings);
+            let mut warnings = plan.warnings.iter();
+            assert!(!warnings.any(|w| matches!(w, Warning::LocalKeyFirst { .. })));
         }
     }
+}
+
+/// It works, its key waits for the MOK screen of the next start, or nothing tells.
+#[test]
+fn only_a_certain_refusal_spares_the_second_pass() {
+    let catalogue = catalogue();
+    for (card, [driver, signed, _]) in SERIES {
+        for kept in [signed, RPM_FUSION] {
+            for answer in [0, 10, 126, 127] {
+                let machine = machine(&catalogue, card, true, &["terra", kept]);
+                let machine = machine.command(DRIVER_SIGNATURE_CHECK, answer, "");
+                let plan = plan(&catalogue, &machine, &[driver, KEY]);
+                assert_eq!(to_run(&plan), [KEY], "{kept}, {answer}");
+                let id = driver.into();
+                let too_early = [Objection::AwaitingLocalKey { id }];
+                let found = refusals(&catalogue, &machine, &[KEY, driver]);
+                assert_eq!(found, too_early, "{kept}, {answer}");
+            }
+        }
+    }
+}
+
+/// The kernel in use does not say it if the driver came since its start.
+#[test]
+fn a_driver_that_waits_for_the_restart_is_not_refused_yet() {
+    let catalogue = catalogue();
+    let [(card, [driver, signed, _]), _] = SERIES;
+    let expected = format!(r#"{{"modifications":["{signed}"],"unfinished":[]}}"#);
+    let machine = machine(&catalogue, card, true, &["terra", signed])
+        .command(DRIVER_SIGNATURE_CHECK, 1, "")
+        .file(EXPECTED_RESTART, &expected);
+    assert_eq!(to_run(&plan(&catalogue, &machine, &[driver, KEY])), [KEY]);
+    assert!(!refusals(&catalogue, &machine, &[KEY, driver]).is_empty());
 }

@@ -676,12 +676,14 @@ fn warning(warning: &Warning) -> Value {
             driver,
             keys,
             planned_key,
+            replaced_by,
             ways,
         } => json!({
             "code": "nvidia-key-missing",
             "driver": driver,
             "keys": keys,
             "planned_key": planned_key,
+            "replaced_by": replaced_by,
             "ways": ways,
         }),
         Warning::KernelNeedsDriver {

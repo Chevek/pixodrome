@@ -588,6 +588,7 @@ fn refused_driver(
     driver: &str,
     keys: &[String],
     planned_key: Option<&str>,
+    replaced_by: Option<&str>,
     ways: &[WayOut],
 ) -> String {
     let mut text = format!(
@@ -595,7 +596,16 @@ fn refused_driver(
          that it accepts signs it. The graphics card cannot use this driver, and \
          games are slow. "
     );
+    if let Some(by) = replaced_by {
+        text.push_str(&format!("This plan replaces it with {by}. "));
+    }
     match planned_key {
+        // Missing that screen loses nothing: the present driver does not work either.
+        Some(key) if replaced_by.is_some() => text.push_str(&format!(
+            "It also asks Secure Boot to accept the key of the new driver, with {key}: confirm it \
+             on the MOK screen, a blue screen, at the next start. If you miss that screen, \
+             games stay slow, as now, and Pixodrome asks for the key again. "
+        )),
         Some(key) if keys.iter().any(|own| own == key) => text.push_str(&format!(
             "This plan asks Secure Boot to accept its key, with {key}: confirm it on the MOK \
              screen, a blue screen, at the next start. "
@@ -607,7 +617,7 @@ fn refused_driver(
         ),
         None => {}
     }
-    text.push_str(if planned_key.is_some() {
+    text.push_str(if planned_key.is_some() || replaced_by.is_some() {
         "What else you can do:"
     } else {
         "What you can do, as you prefer:"
@@ -905,8 +915,15 @@ pub fn warning(warning: &Warning) -> String {
             driver,
             keys,
             planned_key,
+            replaced_by,
             ways,
-        } => refused_driver(driver, keys, planned_key.as_deref(), ways),
+        } => refused_driver(
+            driver,
+            keys,
+            planned_key.as_deref(),
+            replaced_by.as_deref(),
+            ways,
+        ),
         Warning::KernelNeedsDriver {
             kernel,
             applied,

@@ -858,6 +858,7 @@ fn gives_what_lifts_the_exclusion_of_an_unknown_key() {
         "driver": "nvidia-signed",
         "keys": ["universal-blue-key"],
         "planned_key": null,
+        "replaced_by": null,
         "ways": [
             { "code": "sign-driver", "add": ["nvidia-signed"], "setup_mode": false },
             { "code": "turn-secure-boot-off" },

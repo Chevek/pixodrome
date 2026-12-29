@@ -232,8 +232,10 @@ pub enum Warning {
         /// Those that Pixodrome can have accepted, of which one is enough.
         keys: Vec<String>,
         /// The one of them that this plan asks for. Or another one, that signs the driver which
-        /// is to replace this one: see [`Warning::LocalKeyFirst`].
+        /// is to replace this one: `replaced_by`, or later, see [`Warning::LocalKeyFirst`].
         planned_key: Option<String>,
+        /// The driver of this plan whose commands replace it.
+        replaced_by: Option<String>,
         /// What else the user can do.
         ways: Vec<WayOut>,
     },

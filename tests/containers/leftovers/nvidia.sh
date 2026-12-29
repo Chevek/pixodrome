@@ -21,27 +21,31 @@ replace_nvidia() {
     [[ -n $signer ]] || fail "the first module is not signed"
 
     expect_plan "leftover nvidia-rpmfusion" left-in-place
-    # With Secure Boot on, the first pass only asks for the key that signs the new driver.
     show_firmware 1
     choices=(--add "$driver" --add secure-boot-mok)
-    expect_plan "retained secure-boot-mok $driver" secure-boot-mok
-    expect_plan "leftover nvidia-rpmfusion" left-in-place
-    # Its key was never confirmed either.
-    expect_plan warnings "local-key-first nvidia-key-missing"
-    apply secure-boot-mok
-    expect "the key is requested" "grep -q -- --import /root/requests"
-    expect_plan warnings local-key-first
-    # The MOK screen is missed.
-    inside "rm /root/requests; show-keys" || fail "the request cannot be lost"
-    expect_plan "retained secure-boot-mok $driver" secure-boot-mok
-    expect_plan warnings "local-key-first nvidia-key-missing"
-    for package in "${old[@]}"; do expect_installed "$package"; done
-    expect "the module of the old driver is there" "modinfo nvidia"
-    enrol_local_key
-    expect_plan "state secure-boot-mok" "done"
-    choices=(--add "$driver")
+    # Its key was never confirmed: Secure Boot refuses it, and one pass replaces it.
+    expect_plan "retained secure-boot-mok $driver" "secure-boot-mok $driver"
     expect_plan "leftover nvidia-rpmfusion" "replaced by $driver"
-    expect_plan warnings ""
+    expect_plan warnings nvidia-key-missing
+    # For one series, that is what follows. For the other one, the key alone first: the driver in
+    # place works once it is confirmed, so it waits for the next pass.
+    if [[ -n $series ]]; then
+        apply secure-boot-mok
+        expect "the key is requested" "grep -q -- --import /root/requests"
+        expect_plan "retained secure-boot-mok $driver" secure-boot-mok
+        expect_plan "leftover nvidia-rpmfusion" left-in-place
+        expect_plan warnings local-key-first
+        for package in "${old[@]}"; do expect_installed "$package"; done
+        expect "the module of the old driver is there" "modinfo nvidia"
+        # The MOK screen is missed: nothing works any less than before.
+        inside "rm /root/requests; show-keys" || fail "the request cannot be lost"
+        expect_plan "retained secure-boot-mok $driver" "secure-boot-mok $driver"
+        enrol_local_key
+        expect_plan "state secure-boot-mok" "done"
+        choices=(--add "$driver")
+        expect_plan "leftover nvidia-rpmfusion" "replaced by $driver"
+        expect_plan warnings ""
+    fi
     if ! same_version_in_terra "$driver-libs"; then
         # DNF refuses to install both. The machine must then keep its driver.
         apply_in_vain "$driver"
@@ -65,6 +69,11 @@ replace_nvidia() {
     expect "the module has the version of the driver" \
         "[[ \$(modinfo -F version nvidia) == \$(rpm -q --qf '%{version}' $driver) ]]"
     expect "the same key signs the module" "[[ \$(modinfo -F signer nvidia) == '$signer' ]]"
+    if [[ -z $series ]]; then
+        expect "the key is requested" "grep -q -- --import /root/requests"
+        expect "its key waits for the MOK screen" "status=0; /usr/libexec/pixodrome/pixodrome-signatures module || status=\$?; [[ \$status == 10 ]]"
+        enrol_local_key
+    fi
     expect "Secure Boot accepts it" "/usr/libexec/pixodrome/pixodrome-signatures module"
     expect_plan "leftover nvidia-rpmfusion" absent
     expect_plan "state $driver" "done"
