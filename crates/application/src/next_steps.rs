@@ -20,17 +20,16 @@ pub struct NextSteps<'a> {
     /// Those that the next start needs, but that did not succeed: a kernel without
     /// its signature or a driver without its key may not start.
     pub unfinished: Vec<&'a str>,
-    /// What to say about the settings of the firmware: [`Warning::SetupModeNeeded`],
-    /// [`Warning::TurnSecureBootBackOn`], [`Warning::SecureBootStillOff`], or
-    /// [`Warning::CheckSecureBootAfterRestart`] and, in Setup Mode,
-    /// [`Warning::EacEntryLater`], where nothing is to be done yet. To turn Secure Boot back on, only once nothing is
-    /// unfinished and without `not_ready`.
+    /// What to say about the settings of the firmware: [`Warning::TurnSecureBootBackOn`],
+    /// [`Warning::SecureBootStillOff`], or [`Warning::CheckSecureBootAfterRestart`], where nothing
+    /// is to be done yet. To turn Secure Boot back on, only once nothing is unfinished and without
+    /// `not_ready`. To restore the factory keys, not before `after_restart` either: what this
+    /// application changed is only judged after it.
     pub firmware: Option<&'a Warning>,
     /// [`Warning::NotReadyForSecureBoot`], if something is not: what Secure Boot would
-    /// refuse, and whether that prevents any restart or only turning it back on. `None` if
-    /// the EAC entry waits for this restart in Setup Mode: the next analysis tells it then.
+    /// refuse, and whether that prevents any restart or only turning it back on.
     pub not_ready: Option<&'a Warning>,
-    /// [`Warning::EacEntryLater`] with Secure Boot on, if it waits for this restart: to say
+    /// [`Warning::EacEntryLater`], if it waits for this restart: to say
     /// that Pixodrome is to run again after it. It changes nothing to the restarts.
     pub eac_entry_later: Option<&'a Warning>,
     /// What waits for the local key, if the plan has [`Warning::LocalKeyFirst`]: to say how the
@@ -138,7 +137,6 @@ impl<'a> NextSteps<'a> {
                 effect.push(id);
             }
         }
-        // The EAC entry comes before the factory keys, and the MOK screen before both.
         let entry_later = plan.warnings.iter().find(|warning| match warning {
             Warning::EacEntryLater { after, .. } => after_restart.contains(&after.as_str()),
             _ => false,
@@ -146,32 +144,18 @@ impl<'a> NextSteps<'a> {
         let firmware = plan.warnings.iter().find(|warning| {
             matches!(
                 warning,
-                Warning::SetupModeNeeded { .. }
-                    | Warning::TurnSecureBootBackOn { .. }
+                Warning::TurnSecureBootBackOn { .. }
                     | Warning::CheckSecureBootAfterRestart { .. }
                     | Warning::SecureBootStillOff { .. }
             )
         });
-        let before_factory_keys = entry_later.filter(|warning| {
-            matches!(
-                warning,
-                Warning::EacEntryLater {
-                    setup_mode: true,
-                    ..
-                }
-            )
-        });
-        let firmware = before_factory_keys.or(firmware);
         let mut warnings = plan.warnings.iter();
         let not_ready = warnings.find(|w| matches!(w, Warning::NotReadyForSecureBoot { .. }));
-        // Judged again after this restart: only then is Secure Boot to be turned on.
-        let not_ready = not_ready.filter(|_| before_factory_keys.is_none());
-        let opens_firmware = !matches!(
-            firmware,
-            None | Some(
-                Warning::CheckSecureBootAfterRestart { .. } | Warning::EacEntryLater { .. }
-            )
-        );
+        let opens_firmware = match firmware {
+            Some(Warning::SecureBootStillOff { .. }) => true,
+            Some(Warning::TurnSecureBootBackOn { .. }) => after_restart.is_empty(),
+            _ => false,
+        };
         let refused_at_next_start = matches!(
             not_ready,
             Some(Warning::NotReadyForSecureBoot {
@@ -249,7 +233,7 @@ impl<'a> NextSteps<'a> {
             unfinished,
             firmware,
             not_ready,
-            eac_entry_later: entry_later.filter(|_| before_factory_keys.is_none()),
+            eac_entry_later: entry_later,
             next_pass,
             unsigned_kernels,
             default_kernel,

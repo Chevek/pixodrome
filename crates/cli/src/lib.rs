@@ -23,7 +23,6 @@ mod style;
 mod text;
 mod update;
 mod update_conditions;
-mod usage;
 mod wrap;
 
 pub use restart::interrupted as interrupted_restart;
@@ -367,19 +366,12 @@ fn show_and_apply(
     if let Some(saved) = resumed {
         (choices, left_out) = resume::still_valid(saved, &catalogue, &analysis);
     }
-    let mut plan = match compute_plan(&catalogue, &analysis, &choices) {
+    let plan = match compute_plan(&catalogue, &analysis, &choices) {
         Ok(plan) => plan,
         Err(error) => return Ok(Err(Failure::Choices(error))),
     };
     if let Some(saved) = resumed {
         resume::write_changes(saved, &left_out, &plan, styles, output)?;
-    }
-    if !confirmed && let Some(add) = usage::ask(&plan, styles, session.input, output)? {
-        choices.added.extend(add);
-        plan = match compute_plan(&catalogue, &analysis, &choices) {
-            Ok(plan) => plan,
-            Err(error) => return Ok(Err(Failure::Choices(error))),
-        };
     }
     let display = Display::new(session.terminal, machine);
     let purpose = Purpose::Apply;

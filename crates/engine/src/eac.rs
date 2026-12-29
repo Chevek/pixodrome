@@ -8,7 +8,7 @@ use std::io::ErrorKind;
 
 use serde::Serialize;
 
-use crate::detections::{active_iommu, names_in};
+use crate::detections::{active_iommu, checks_what_starts, names_in};
 use crate::secure_boot::state_of_secure_boot;
 use crate::{Analysis, Answer, Detection, Machine, SecureBootState};
 
@@ -187,16 +187,13 @@ pub fn check_eac(machine: &dyn Machine, analysis: &Analysis) -> EacCheck {
         state: is_met.into(),
     };
 
-    // The detection counts the Setup Mode as on, for what the plan has to prepare.
-    let secure_boot = state_of_secure_boot(analysis);
-    let is_secure_boot_on = match secure_boot {
-        Some(SecureBootState::SetupMode) => Answer::No,
-        _ => analysis.detection(Detection::SecureBoot),
-    };
     let mut conditions = vec![
         condition(
-            EacSubject::SecureBoot { state: secure_boot },
-            is_secure_boot_on,
+            EacSubject::SecureBoot {
+                state: state_of_secure_boot(analysis),
+            },
+            // Not the detection, which counts the Setup Mode as on.
+            checks_what_starts(machine),
         ),
         condition(
             EacSubject::MokKeys,

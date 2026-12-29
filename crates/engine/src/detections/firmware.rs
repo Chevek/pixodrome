@@ -106,6 +106,26 @@ impl<'a> Variables<'a> {
     }
 }
 
+/// Whether the firmware checks what starts now: the Setup Mode, or what cannot be read there next to
+/// a Secure Boot that is off, is not that.
+pub(crate) fn checks_what_starts(machine: &dyn Machine) -> Answer {
+    if is_uefi(machine) == Some(false) {
+        return Answer::No;
+    }
+    let Some(variables) = Variables::list(machine) else {
+        return Answer::Undetermined;
+    };
+    if let Variable::Present { value, .. } = variables.read(SECURE_BOOT)
+        && value[0] == 0
+    {
+        return Answer::No;
+    }
+    match setup_mode(&variables) {
+        Answer::Yes => Answer::No,
+        setup_mode => secure_boot(&variables, setup_mode),
+    }
+}
+
 /// Follows `efi_get_secureboot` of the kernel, except that what cannot be read is undetermined,
 /// and that the Setup Mode counts as on. `system/pixodrome-signatures` does the same.
 fn secure_boot(variables: &Variables, setup_mode: Answer) -> Answer {

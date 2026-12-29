@@ -573,12 +573,6 @@ fn warning(warning: &Warning) -> Value {
             "unfinished": unfinished,
             "mok_screen": mok_screen,
         }),
-        Warning::SetupModeNeeded { key, dependents } => {
-            json!({ "code": "setup-mode-needed", "key": key, "dependents": dependents })
-        }
-        Warning::RiskySetupModeAvoided { key, dependents } => {
-            json!({ "code": "risky-setup-mode-avoided", "key": key, "dependents": dependents })
-        }
         Warning::DefaultKernelIgnored {
             is_known: true,
             driver,
@@ -600,7 +594,6 @@ fn warning(warning: &Warning) -> Value {
             "check_command": SHOW_DEFAULT_ENTRY,
             "command": FOLLOW_DEFAULT_KERNEL,
         }),
-        Warning::RiskySetupMode { key } => json!({ "code": "risky-setup-mode", "key": key }),
         Warning::LocalKeyFirst { key, waiting, kept } => json!({
             "code": "local-key-first",
             "key": key,
@@ -618,20 +611,11 @@ fn warning(warning: &Warning) -> Value {
             "next": next,
             "rebuild_modules_command": REBUILD_OTHER_MODULES,
         }),
-        Warning::UsageToChoose { usages } => {
-            json!({ "code": "usage-to-choose", "usages": usages })
-        }
-        Warning::EacEntryLater {
-            id,
-            after,
-            add,
-            setup_mode,
-        } => json!({
+        Warning::EacEntryLater { id, after, add } => json!({
             "code": "eac-entry-later",
             "id": id,
             "after": after,
             "add": add,
-            "setup_mode": setup_mode,
         }),
         Warning::ProtectedGamesOnRequest { add } => {
             json!({ "code": "protected-games-on-request", "add": add })
@@ -641,9 +625,11 @@ fn warning(warning: &Warning) -> Value {
             "id": id,
             "check_command": LIST_ENROLLED_KEYS,
         }),
-        Warning::TurnSecureBootBackOn { key } => {
-            json!({ "code": "turn-secure-boot-back-on", "key": key })
-        }
+        Warning::TurnSecureBootBackOn { erases } => json!({
+            "code": "turn-secure-boot-back-on",
+            "erases": erases,
+            "rebuild_modules_command": REBUILD_OTHER_MODULES,
+        }),
         Warning::CheckSecureBootAfterRestart { key } => {
             json!({ "code": "check-secure-boot-after-restart", "key": key })
         }
@@ -826,20 +812,10 @@ fn excluded_reason(reason: &ExcludedReason) -> Value {
         }
         ExcludedReason::NotSelected => json!({ "code": "not-selected" }),
         ExcludedReason::NotRequired => json!({ "code": "not-required" }),
-        ExcludedReason::AwaitingSetupMode { key } => {
-            json!({ "code": "awaiting-setup-mode", "key": key })
-        }
-        ExcludedReason::RiskySetupMode { key } => {
-            json!({ "code": "risky-setup-mode", "key": key })
-        }
         ExcludedReason::AwaitingLocalKey { key } => {
             json!({ "code": "awaiting-local-key", "key": key })
         }
-        ExcludedReason::KeyOnRequest { key, setup_mode } => json!({
-            "code": "key-on-request",
-            "key": key,
-            "setup_mode": setup_mode,
-        }),
+        ExcludedReason::KeyOnRequest { key } => json!({ "code": "key-on-request", "key": key }),
         ExcludedReason::UndoesBeforeRestart { undone } => {
             json!({ "code": "undoes-before-restart", "undone": undone })
         }

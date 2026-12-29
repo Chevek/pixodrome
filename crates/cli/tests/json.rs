@@ -864,7 +864,7 @@ fn gives_what_lifts_the_exclusion_of_an_unknown_key() {
         "replaced_by": null,
         "replaced_later": false,
         "ways": [
-            { "code": "sign-driver", "add": ["nvidia-signed"], "setup_mode": false },
+            { "code": "sign-driver", "add": ["nvidia-signed"] },
             { "code": "turn-secure-boot-off" },
         ],
         "rebuild_once_accepted": null,
@@ -1279,129 +1279,89 @@ fn machine_for_the_cachyos_kernel() -> FakeMachine {
 }
 
 #[test]
-fn gives_the_steps_of_the_setup_mode() {
+fn gives_what_comes_before_the_factory_keys_in_setup_mode() {
     let entry = |plan: &Value, list: &str, id: &str| {
         let mut entries = plan[list].as_array().unwrap().iter();
         entries.find(|entry| entry["id"] == id).unwrap().clone()
     };
-    let machine = || machine_for_the_cachyos_kernel();
-    // Only on request.
-    let plan = plan_json(&[], &machine().secure_boot(true, None)).1;
+    let on = machine_for_the_cachyos_kernel().secure_boot(true, None);
+    let plan = plan_json(&[], &on).1;
     assert_eq!(plan["warnings"], json!([]));
     let kernel = entry(&plan, "excluded", "kernel-cachyos-lto");
-    let reason = json!({ "code": "key-on-request", "key": "secure-boot-mok", "setup_mode": false });
+    let reason = json!({ "code": "key-on-request", "key": "secure-boot-mok" });
     assert_eq!(kernel["reason"], reason);
-    let added = &["--add", "kernel-cachyos-lto", "--add", "secure-boot-key"];
-    let plan = plan_json(added, &machine().secure_boot(true, None)).1;
-    assert_eq!(plan["detections"]["setup-mode"], "no");
+
+    let machine = machine_for_the_cachyos_kernel().setup_mode(None);
+    let plan = plan_json(&[], &machine).1;
+    assert_eq!(plan["detections"]["setup-mode"], "yes");
+    assert_eq!(plan["detections"]["secure-boot"], "yes");
+    assert_eq!(plan["secure_boot"]["state"], "setup-mode");
+    let restore = |erases| {
+        json!({
+            "code": "turn-secure-boot-back-on",
+            "erases": erases,
+            "rebuild_modules_command": pixodrome_engine::REBUILD_OTHER_MODULES,
+        })
+    };
+    assert_eq!(plan["warnings"], json!([restore(Value::Null)]));
+    let kernel = entry(&plan, "excluded", "kernel-cachyos-lto");
+    assert_eq!(kernel["reason"], reason);
+
+    // A personal key that the firmware kept.
+    let mut leftovers = include_str!("../../../modifications.toml").split("[[leftover]]");
+    let former = leftovers
+        .find(|l| l.contains("id = \"former-personal-key\""))
+        .unwrap();
+    let (_, check) = former.split_once("check = '''\n").unwrap();
+    let (check, _) = check.split_once("\n'''").unwrap();
+    let with_key = machine.personal_key().command(check, 0, "");
+    let plan = plan_json(&[], &with_key).1;
     assert_eq!(
         plan["warnings"],
-        json!([{
-            "code": "setup-mode-needed",
-            "key": "secure-boot-key",
-            "dependents": [
-                "kernel-cachyos-lto",
-                "kernel-cachyos-signing",
-                "kernel-cachyos-default",
-                "cachyos-settings",
-                "ananicy-cpp",
-                "sched-ext",
-            ],
-        }])
+        json!([restore(json!("former-personal-key"))])
     );
-    for id in ["secure-boot-key", "kernel-cachyos-lto"] {
-        let entry = entry(&plan, "excluded", id);
-        let reason = json!({ "code": "awaiting-setup-mode", "key": "secure-boot-key" });
-        assert_eq!(entry["reason"], reason);
-        assert_eq!(entry["other_reasons"], json!([]));
-        assert_eq!(entry["to_run"], json!(false));
-    }
 
-    let machine = machine().setup_mode(None);
-    let plan = plan_json(added, &machine).1;
-    assert_eq!(plan["detections"]["setup-mode"], "yes");
-    let check = |key: &str| json!([{ "code": "check-secure-boot-after-restart", "key": key }]);
-    assert_eq!(plan["warnings"], check("secure-boot-key"));
-    let key = entry(&plan, "retained", "secure-boot-key");
-    assert_eq!(key["to_run"], json!(true));
-    let plan = plan_json(&["--refuse", "kernel-cachyos-lto"], &machine).1;
-    let reminder = json!([{ "code": "turn-secure-boot-back-on", "key": null }]);
-    assert_eq!(plan["warnings"], reminder);
+    // Its driver, or its kernel, comes first.
+    let nvidia = machine_for_the_cachyos_kernel()
+        .pci(&[("0x10de", "0x2b85", "0x030000")])
+        .setup_mode(None);
+    let plan = plan_json(&[], &nvidia).1;
+    let one = |id: &str| json!({ "id": id, "reason": "restart-first" });
+    let not_ready = json!({
+        "code": "not-ready-for-secure-boot",
+        "modifications": [one("universal-blue-key"), one("nvidia-signed")],
+        "at_next_start": false,
+        "remove_command": null,
+    });
+    assert_eq!(plan["warnings"], json!([not_ready]));
 }
 
 #[test]
-fn gives_the_usages_and_what_to_add_in_setup_mode() {
-    let machine = |vendor: &str, card: &str| {
-        machine_for_the_cachyos_kernel()
-            .pci(&[(vendor, card, "0x030000")])
-            .dir("/sys/class/tpm", &["tpm0"])
-            .file("/sys/class/tpm/tpm0/tpm_version_major", "2\n")
-            .dir("/sys/class/iommu", &["ivhd0"])
-            .setup_mode(None)
-    };
-    let reason = |plan: &Value, id: &str| {
-        let mut entries = plan["excluded"].as_array().unwrap().iter();
-        entries.find(|entry| entry["id"] == id).unwrap()["reason"].clone()
-    };
-    let on_request =
-        json!({ "code": "key-on-request", "key": "secure-boot-key", "setup_mode": true });
-    let factory_keys = json!({ "code": "turn-secure-boot-back-on", "key": null });
-
-    let amd = machine("0x1002", "0x744c");
-    let plan = plan_json(&[], &amd).1;
-    let usages = json!([
-        { "code": "protected-games", "add": ["eac-boot-entry"], "entry": true, "fedora_default": false },
-        { "code": "cachyos", "add": ["kernel-cachyos-lto"], "kernel": true },
-    ]);
-    let to_choose = json!({ "code": "usage-to-choose", "usages": usages });
-    assert_eq!(plan["warnings"], json!([to_choose, factory_keys]));
-    assert_eq!(reason(&plan, "kernel-cachyos-lto"), on_request);
-    let plan = plan_json(&["--add", "eac-boot-entry"], &amd).1;
-    assert_eq!(plan["warnings"], json!([factory_keys]));
-
+fn gives_what_the_entry_for_the_protected_games_waits_for() {
+    let list = fake_machine::unknown_mok();
     for (card, performance, protected) in [
         ("0x2b85", "nvidia-driver", "nvidia-signed"),
         ("0x1b81", "nvidia-driver-580xx", "nvidia-signed-580xx"),
     ] {
-        let nvidia = machine("0x10de", card);
-        let plan = plan_json(&[], &nvidia).1;
-        let usages = json!([
-            { "code": "protected-games", "add": ["eac-boot-entry", protected], "entry": true, "fedora_default": false },
-            { "code": "cachyos", "add": [performance], "kernel": false },
-        ]);
-        let to_choose = json!({ "code": "usage-to-choose", "usages": usages });
-        assert_eq!(plan["warnings"][0], to_choose);
-        assert_eq!(reason(&plan, performance), on_request);
-        assert_eq!(reason(&plan, protected), json!({ "code": "not-selected" }));
-        let added = ["--add", "eac-boot-entry", "--add", protected];
-        let plan = plan_json(&added, &nvidia).1;
-        assert_eq!(plan["warnings"], json!([factory_keys]));
-
-        // With the key of akmods, the entry only comes with the next plan.
-        let list = fake_machine::unknown_mok();
-        let nvidia = nvidia.setup_mode(Some(&list));
-        let plan = plan_json(&[], &nvidia).1;
-        let to_play = json!({ "code": "protected-games", "add": [protected], "entry": false, "fedora_default": false });
-        assert_eq!(plan["warnings"][0]["usages"][0], to_play);
+        // This driver replaces the one of Terra.
+        let check = format!(
+            "rpm -q akmod-{} {performance}",
+            performance.replace("-driver", "")
+        );
+        let nvidia = machine_for_the_cachyos_kernel()
+            .pci(&[("0x10de", card, "0x030000")])
+            .dir("/sys/class/tpm", &["tpm0"])
+            .file("/sys/class/tpm/tpm0/tpm_version_major", "2\n")
+            .dir("/sys/class/iommu", &["ivhd0"])
+            .secure_boot(true, Some(&list))
+            .command(&check, 0, "");
         let plan = plan_json(&["--add", protected], &nvidia).1;
         let later = json!({
             "code": "eac-entry-later",
             "id": "eac-boot-entry",
             "after": "akmods-key-removal",
             "add": [protected],
-            "setup_mode": true,
         });
-        assert_eq!(plan["warnings"], json!([later, factory_keys]));
-
-        // The same with Secure Boot on, where this driver replaces the one of Terra.
-        let check = format!(
-            "rpm -q akmod-{} {performance}",
-            performance.replace("-driver", "")
-        );
-        let nvidia = nvidia.secure_boot(true, Some(&list)).command(&check, 0, "");
-        let plan = plan_json(&["--add", protected], &nvidia).1;
-        let mut later = later;
-        later["setup_mode"] = json!(false);
         let replaced =
             json!({ "code": "applied-replaced", "applied": performance, "by": protected });
         assert_eq!(plan["warnings"], json!([later, replaced]));
@@ -1517,34 +1477,6 @@ fn names_what_a_modification_would_undo_before_the_restart() {
     let undone = json!(["kernel-fedora-default"]);
     let reason = json!({ "code": "undoes-before-restart", "undone": undone });
     assert_eq!(cachyos.unwrap()["reason"], reason);
-}
-
-#[test]
-fn gives_the_risk_of_the_setup_mode_on_a_dell() {
-    let machine = machine_for_the_cachyos_kernel()
-        .pci(&[("0x10de", "0x2b85", "0x030000")])
-        .secure_boot(true, None)
-        .made_by("Dell Inc.", "Dell Inc.", 3, "");
-    let plan = plan_json(
-        &["--add", "nvidia-driver", "--refuse", "secure-boot-mok"],
-        &machine,
-    )
-    .1;
-    assert_eq!(plan["brand"], Value::Null);
-    let warnings = plan["warnings"].as_array().unwrap();
-    assert_eq!(warnings[0]["code"], "risky-setup-mode-avoided");
-    assert_eq!(warnings[0]["key"], "secure-boot-key");
-    assert_eq!(warnings[0]["dependents"][0], "nvidia-driver");
-    let mut excluded = plan["excluded"].as_array().unwrap().iter();
-    let driver = excluded.find(|e| e["id"] == "nvidia-driver").unwrap();
-    let reason = json!({ "code": "risky-setup-mode", "key": "secure-boot-key" });
-    assert_eq!(driver["reason"], reason);
-    assert_eq!(driver["other_reasons"], json!([]));
-
-    let added = ["--add", "secure-boot-key", "--add", "nvidia-driver"];
-    let plan = plan_json(&added, &machine).1;
-    assert_eq!(plan["warnings"][0], reason);
-    assert_eq!(plan["warnings"][1]["code"], "setup-mode-needed");
 }
 
 #[test]

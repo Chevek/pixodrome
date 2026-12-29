@@ -16,7 +16,7 @@ use pixodrome_application::{
 use pixodrome_engine::{Brand, Choices, Desktop, Machine, Objection, Plan, TakesEffect, Warning};
 
 use crate::driver_module::{is_missing, write_nothing_allowed, write_rest};
-use crate::firmware::{write_secure_boot_steps, write_setup_mode_steps};
+use crate::firmware::write_secure_boot_steps;
 use crate::flatpaks::Flatpaks;
 use crate::restart::{self, Notes};
 use crate::resume;
@@ -493,10 +493,7 @@ pub fn finish(
     }
     // Only if this restart is proposed, and then as close to the question as possible.
     let guided = steps.firmware.filter(|firmware| {
-        let has_steps = matches!(
-            firmware,
-            Warning::SetupModeNeeded { .. } | Warning::SecureBootStillOff { .. }
-        );
+        let has_steps = matches!(firmware, Warning::SecureBootStillOff { .. });
         has_steps && steps.restarts.contains(&Restart::FirmwareSettings)
     });
     let is_unsafe = !steps.unfinished.is_empty() || report.driver_build.is_some();
@@ -505,8 +502,7 @@ pub fn finish(
         let not_ready = styles.paint_label(Style::Warning, &not_ready);
         writeln!(output, "\n{not_ready}")?;
     } else if let (Some(firmware), None) = (steps.firmware, guided) {
-        let too_early = is_unsafe && !matches!(firmware, Warning::SetupModeNeeded { .. });
-        if let (Warning::CheckSecureBootAfterRestart { .. }, false) = (firmware, too_early) {
+        if let (Warning::CheckSecureBootAfterRestart { .. }, false) = (firmware, is_unsafe) {
             // Without this restart, the key is not enrolled: nothing to check.
             if steps.restarts.contains(&Restart::Normal) {
                 writeln!(
@@ -517,7 +513,7 @@ pub fn finish(
                     styles.paint(Style::Action, "Remaining step")
                 )?;
             }
-        } else if too_early {
+        } else if is_unsafe {
             writeln!(
                 output,
                 "\n{}: first run this command again, until what is above is finished.",
@@ -525,6 +521,15 @@ pub fn finish(
                     Style::Warning,
                     "Secure Boot is still off. Do not turn it back on yet"
                 )
+            )?;
+        } else if let Warning::TurnSecureBootBackOn { .. } = firmware
+            && !steps.after_restart.is_empty()
+        {
+            writeln!(
+                output,
+                "\n{}: restart normally, then run Pixodrome again. The firmware is in Setup Mode: \
+                 do not restore the factory keys before Pixodrome says that this computer is ready.",
+                styles.paint(Style::Action, "Remaining step")
             )?;
         } else {
             let remaining = styles.paint(Style::Action, "Remaining step");
@@ -569,14 +574,8 @@ pub fn finish(
             steps.new_session.join(", ")
         )?;
     }
-    match guided {
-        Some(Warning::SetupModeNeeded { key, dependents }) => {
-            let mut warnings = situation.plan.warnings.iter();
-            let is_risky = warnings.any(|w| matches!(w, Warning::RiskySetupMode { .. }));
-            write_setup_mode_steps(output, styles, key, dependents, situation.brand, is_risky)?;
-        }
-        Some(_) => write_secure_boot_steps(output, styles, situation.brand)?,
-        None => {}
+    if guided.is_some() {
+        write_secure_boot_steps(output, styles, situation.brand)?;
     }
     let lost = if situation.before_secure_boot {
         LostCode::KeyBeforeSecureBoot
@@ -1094,9 +1093,6 @@ fn objection(objection: &Objection) -> String {
         Objection::Undetermined { id, detections } => {
             let names = detection_names(detections);
             format!("{id} may not suit this computer, Pixodrome could not determine: {names}")
-        }
-        Objection::AwaitingSetupMode { id } => {
-            format!("{id} needs the firmware to be in Setup Mode")
         }
         Objection::AwaitingLocalKey { id } => format!(
             "{id} would come before Secure Boot accepts the key that signs it, which the same list \
