@@ -163,7 +163,7 @@ install_pixodrome() {
     podman cp "$programs/pixodrome-cli" "$container:/usr/bin/"
     podman cp "$programs/pixodrome-helper" "$container:/usr/libexec/pixodrome/"
     podman cp "$programs/pixodrome-transaction-check" "$container:/usr/libexec/pixodrome/"
-    for script in driver-module module-build akmods-key update-needs check-updates dnf-plan; do
+    for script in driver-module module-build build-place akmods-key update-needs check-updates dnf-plan; do
         podman cp "$here/system/pixodrome-$script" "$container:/usr/libexec/pixodrome/"
     done
     podman cp "$here/packaging/pixodrome.actions" "$container:/etc/dnf/libdnf5-plugins/actions.d/"

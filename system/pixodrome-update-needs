@@ -2,7 +2,7 @@
 # What the updates of the system would download and install, and the space for it, for the
 # user who runs it: no root is needed, and nothing changes. Prints "download BYTES", then
 # "place NEEDED FREE DEVICE MOUNT", in bytes, where DNF downloads, where it installs and on
-# /boot, and in /tmp if the module of the NVIDIA driver is built. Fails if it cannot tell.
+# /boot, and where the module of the NVIDIA driver is built, if it is. Fails if it cannot tell.
 #
 # - The lists are read again, as for the update: older ones would give another size.
 # - DNF only gives rounded totals: the exact sizes come from the repositories, package by
@@ -72,5 +72,8 @@ room() { awk -v path="$1" '$1 == "room" && $3 == path { s += $2 } END { printf "
 echo "download $download"
 place "$(( download + $(room /var/lib) ))" /var/lib
 place "$(( install - replaced + $(room /usr) ))" /usr
-if [[ -s $work/module ]]; then place "$(room /tmp)" /tmp; fi
+# On the disk if /tmp is too small.
+for directory in /tmp /var/tmp; do
+    if grep -q " $directory\$" "$work/module"; then place "$(room "$directory")" "$directory"; fi
+done
 place "$(( $(kernels in | wc -l) * largest * 11 / 10 - freed ))" /boot
