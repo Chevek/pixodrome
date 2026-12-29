@@ -389,7 +389,8 @@ case_small_tmp_580xx() {
     expect_plan "state $driver" "done"
     expect "nothing of the build stays" '[[ -z $(find /tmp /var/tmp -maxdepth 1 -name "akmods*") ]]'
 
-    # While the largest module is signed, everything but 40 MiB is taken.
+    # While the largest module is signed, everything but 40 MiB is taken. Then the build looks for
+    # the signature of one of the five modules, at random: never of this one here.
     inside 'mount -o remount,size=4g /tmp
         cd "/usr/src/kernels/$(uname -r)/scripts"; mv sign-file sign-file.real
         cat > sign-file <<"END"
@@ -400,7 +401,8 @@ fallocate -l $(($(df --output=avail -B1 /tmp | tail -n 1) - 40 * 1024 * 1024)) /
 rm /tmp/akmods-filler
 exit $code
 END
-        chmod +x sign-file' || fail "nothing can fill /tmp"
+        chmod +x sign-file
+        grep "sort -R" /usr/lib/rpm/brp-kmodsign; sed -i "s,sort -R,grep -v /nvidia.ko," /usr/lib/rpm/brp-kmodsign' || fail "nothing can fill /tmp"
     inside "/usr/libexec/pixodrome/pixodrome-module-build fetch installed" || fail "no source"
     expect "a module cut short before its installation is refused" "code=0
         /usr/libexec/pixodrome/pixodrome-module-build build $last.x86_64 > /root/build || code=\$?
