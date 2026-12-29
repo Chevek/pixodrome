@@ -658,14 +658,13 @@ removes = [
     "nvidia-driver-common", "nvidia-xconfig", "xorg-x11-nvidia",
 ]
 
-# EAC v2 refuse toute clé MOK inconnue : celle d'akmods doit partir, une fois le
-# pilote signé en place. Une demande non confirmée est perdue, et la suppression
-# seule ne laisserait aucune clé pour ce pilote : l'enrôlement est donc redemandé
-# ici s'il manque. Étapes de l'écran MOK : documentations/secure-boot.md.
-# mokutil --delete réussit même pour une clé qui n'est pas enrôlée, et le code de
-# --test-key est inversé : seul son texte compte. La clé visée est celle qu'akmods
-# utilise, jamais une autre : si la clé inconnue en est une autre, elle reste.
-# Pas de check : tant qu'une clé inconnue est détectée, il reste à faire. Mais
+# EAC v2 refuse toute clé MOK inconnue : celle qu'akmods a créée sur cet ordinateur doit partir,
+# mais seulement une fois que rien de ce qu'elle signe ne sert plus au démarrage : le noyau Fedora
+# par défaut, et le pilote signé si la carte est NVIDIA. Une demande non confirmée est perdue, et la
+# suppression seule ne laisserait aucune clé pour ce pilote : son enrôlement est redemandé dans le
+# même appel. pixodrome-local-key-removal constate tout cela, et ne vise que la clé d'akmods, celle
+# d'aujourd'hui ou l'ancienne : une autre clé inconnue reste. Étapes de l'écran MOK :
+# documentations/secure-boot.md. Pas de check : tant que la clé est enrôlée, il reste à faire. Mais
 # mokutil réussit aussi sans rien enregistrer : check_pending lit les demandes.
 [[modification]]
 id = "akmods-key-removal"
@@ -680,35 +679,26 @@ undoes = ["secure-boot-mok"]
 guided = true
 title = "Remove the Secure Boot Key of akmods (MOK)"
 notice = """
-At the next start, a blue screen in English, the MOK screen, asks for the same code for two requests: Pixodrome \
+At the next start, a blue screen in English, the MOK screen, asks you to confirm with a code: Pixodrome \
 creates it, shows it as soon as it needs it, and again at the end. Write it down or take a photo of it. If another \
 program already asked for something on that screen, its request is cancelled: ask that program for it again. \
-Confirm both requests in this order: "Enroll MOK" first, then "Delete MOK" \
-("Reboot" is selected in between: do not press Enter on it), and only then "Reboot". An unconfirmed request is \
-lost. If only the deletion is confirmed, the NVIDIA driver cannot load with Secure Boot. Other modules built on \
-this computer stop loading with Secure Boot."""
+With an NVIDIA card, there are two requests with the same code. Confirm both, in this order: "Enroll MOK" first, \
+then "Delete MOK" ("Reboot" is selected in between: do not press Enter on it), and only then "Reboot". If only the \
+deletion is confirmed, the NVIDIA driver cannot load with Secure Boot. With another card, "Delete MOK" is the only \
+request. An unconfirmed request is lost: the computer starts all the same, and you can ask for it again. Once the \
+key is gone, Secure Boot refuses what it signed on this computer: a CachyOS kernel no longer starts, and other \
+modules built here no longer load."""
 windows = "Driver signature enforcement"
-summary = "Checks that the signed NVIDIA driver is installed, then asks Secure Boot to trust its key and to forget the key made on this computer at the next start, in place of any earlier request."
+summary = "Checks that the kernel of Fedora starts by default, and that an NVIDIA card has its signed driver. Then asks Secure Boot to forget the key made on this computer at the next start and, with that driver, to trust its key, in place of any earlier request."
 takes_effect = "restart"
 needed_to_start = true
 source = "https://onlineservices.epicgames.com/news/introducing-easy-anti-cheat-linux-v2"
 check_needs_root = true
-check_pending = '''
-mokutil --test-key /usr/share/pixodrome/keys/ublue-secure-boot.der | grep -qE 'already (enrolled|in db|in the enrollment request)' || exit 1
-fingerprint="$(openssl x509 -inform DER -in /etc/pki/akmods/certs/public_key.der -noout -fingerprint -sha1)" || exit 126
-mokutil --list-delete | grep -qiF "${fingerprint#*=}"
-'''
-mok_request = '''
-mokutil --test-key /etc/pki/akmods/certs/public_key.der | grep -q 'already enrolled'
-'''
+check_pending = "/usr/libexec/pixodrome/pixodrome-local-key-removal is-asked"
+mok_request = "/usr/libexec/pixodrome/pixodrome-local-key-removal is-needed"
 commands = '''
 read -r code || true # given by Pixodrome, which shows it to you: the MOK screen asks for it
-status=0; /usr/libexec/pixodrome/pixodrome-nvidia-signed check || status=$?
-[[ $status =~ ^(0|10|11|12)$ ]] || { echo "The driver signed by Universal Blue is not installed: the key of akmods stays." >&2; exit 1; }
-key=/etc/pki/akmods/certs/public_key.der
-test -f "$key" || { echo "The key of akmods was not found on this computer ($key): no key is removed." >&2; exit 1; }
-mokutil --test-key "$key" | grep -q 'is already enrolled' || { echo "The key of akmods is not enrolled: the unknown key is another one, and no key is removed." >&2; exit 1; }
-printf '%s\n' "$code" | /usr/libexec/pixodrome/pixodrome-mok --enroll /usr/share/pixodrome/keys/ublue-secure-boot.der --delete "$key"
+printf '%s\n' "$code" | /usr/libexec/pixodrome/pixodrome-local-key-removal ask
 '''
 
 [[modification]]

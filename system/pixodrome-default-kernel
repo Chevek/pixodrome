@@ -24,6 +24,8 @@
 #                                                              and fails if no kernel of this
 #                                                              kind can be the default one
 #   pixodrome-default-kernel fedora|cachyos add|remove [KERNEL]   after an update: never fails
+#   pixodrome-default-kernel fedora|cachyos is-default         changes nothing: whether the kernel
+#                                                              that starts by default is of this kind
 #   pixodrome-default-kernel set KERNEL [IN_USE]   this one, whatever it is. If it already is
 #                                                the default one, as it has just come, the
 #                                                kernel IN_USE may wait for its module, or takes
@@ -142,6 +144,13 @@ menu_follows() {
     [[ $value == saved ]]
 }
 
+# Without a doubt: it is there, Secure Boot starts it, and the startup menu follows this setting.
+is_default() {
+    local kernel
+    kernel="$(default_kernel)" && [[ $(kind_of "$kernel") == "$choice" ]] && has_image "$kernel" &&
+        "$signatures" kernel "$kernel" && menu_follows
+}
+
 # Nothing waits if the first one is the default one.
 note_waiting() {
     if [[ -n $1 && $1 != "$2" ]]; then
@@ -173,6 +182,7 @@ find_wanted() {
 case "$choice" in
     install) install_rule; exit ;;
     check) is_installed; exit ;;
+    fedora | cachyos) if [[ $command == is-default ]]; then is_default; exit; fi ;;
 esac
 # What installed the driver: "signed", "built", or nothing. Without an answer, nothing too.
 driver="$("$driver_module" origin)" || driver=""
@@ -211,7 +221,7 @@ case "$choice" in
         elif [[ -e $actions/cachy-default.actions ]]; then choice=cachyos; fi
         ;;
     fedora | cachyos) ;;
-    *) echo "usage: pixodrome-default-kernel driver add|remove [KERNEL], fedora|cachyos refresh|add|remove [KERNEL], set KERNEL [IN_USE], install, check" >&2; exit 2 ;;
+    *) echo "usage: pixodrome-default-kernel driver add|remove [KERNEL], fedora|cachyos refresh|add|remove [KERNEL], fedora|cachyos is-default, set KERNEL [IN_USE], install, check" >&2; exit 2 ;;
 esac
 is_signed=""
 [[ $driver != signed ]] || is_signed=1

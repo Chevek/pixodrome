@@ -3757,7 +3757,13 @@ fn protected_games_removes_the_akmods_key_when_an_unknown_one_is_enrolled() {
 
 #[test]
 fn every_request_for_the_mok_screen_uses_the_code_that_pixodrome_gives() {
-    const SCRIPT: &str = "/usr/libexec/pixodrome/pixodrome-mok";
+    const SCRIPTS: &str = "/usr/libexec/pixodrome";
+    // The second one looks at the facts first, then gives the code to the first one: see
+    // tests/mok.sh.
+    let ask = |id: &str| match id {
+        REMOVAL => format!("{SCRIPTS}/pixodrome-local-key-removal ask"),
+        _ => format!("{SCRIPTS}/pixodrome-mok --enroll "),
+    };
     let catalogue = catalogue();
     let mut ids = Vec::new();
     for m in &catalogue.modifications {
@@ -3770,7 +3776,7 @@ fn every_request_for_the_mok_screen_uses_the_code_that_pixodrome_gives() {
             );
         }
         assert_eq!(
-            m.commands.contains(SCRIPT),
+            m.commands.contains(&ask(&m.id)),
             m.mok_request.is_some(),
             "{}",
             m.id
@@ -3784,7 +3790,7 @@ fn every_request_for_the_mok_screen_uses_the_code_that_pixodrome_gives() {
             "{}",
             m.id
         );
-        let given = format!("printf '%s\\n' \"$code\" | {SCRIPT} --enroll ");
+        let given = format!("printf '%s\\n' \"$code\" | {}", ask(&m.id));
         assert_eq!(m.commands.matches(&given).count(), 1, "{}", m.id);
         assert_eq!(m.commands.matches("$code").count(), 1, "{}", m.id);
         assert!(!m.commands.contains("export") && !m.commands.contains("set -x"));
