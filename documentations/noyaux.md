@@ -133,6 +133,8 @@ Avec une carte NVIDIA et un pilote installé, un noyau ne devient celui par déf
 - un noyau pour lequel cette version du pilote ne se compile pas (`pixodrome-driver-module failures`) n'est plus préféré : au noyau suivant, le plus récent est essayé, et l'ordinateur ne reste pas sur un vieux noyau pour rien ;
 - sans `akmods`, ou si aucun noyau n'a jamais eu le module : le plus récent démarre, et `akmods` compile à ce démarrage.
 
+Vérifié le 29/12/2026 en conteneur, Fedora 44 et 45 (cas `kept_kernel_new_driver_580xx`) : pilote 580.196.07 puis 580.196.11 de Terra, avec un nouveau noyau dans la même transaction de DNF. 7.2.15, gardé, le reste et retrouve son module ; sur un ordinateur ordinaire, 7.3.7 prend la place de 7.3.6 une fois son module compilé. L'ancien pilote est fait de paquets vides, sauf son module ; `akmods` est lancé à la main, sans vrai démarrage. La suite d'échecs et l'absence d'`akmods` : fausse racine seulement (`tests/driver-default.sh`).
+
 Vérifié le 28/12/2026 en conteneur, Fedora 44 et 45, séries actuelle et 580 (cas `driver_default`, `driver_default_580xx`), avec les vrais noyaux, `grubby`, `akmods` et le pilote de Terra : attente puis changement, aussi sans Pixodrome ; noyau CachyOS 7.4.0, qui n'a jamais la place avec la série 580 ; pilote retiré. Carte et `uname -r` simulés, aucun démarrage. RPM Fusion : fausse racine seulement (`tests/driver-default.sh`).
 
 La mise à jour préalable de Pixodrome évite cette attente : elle compile le module avant de redémarrer.

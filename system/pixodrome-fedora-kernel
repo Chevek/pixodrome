@@ -12,8 +12,8 @@
 #   pixodrome-fedora-kernel packages KERNEL   without root: its packages, with its headers
 #
 # The archive is the repository updates-archive. Its package opens it for the whole system: a file
-# closes it before this package comes, as other packages must never go back. Only these options open it, for one
-# command and one kernel. If it was already there, the setting of the user stays.
+# closes it before this package comes, as other packages must never go back. Only these options
+# open it, for one command and one kernel. If it was already there, the setting of the user stays.
 set -euo pipefail
 
 archive=updates-archive

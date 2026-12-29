@@ -326,8 +326,8 @@ elif [[ -n $other && ( -z $is_signed || $command != refresh ) ]]; then
     follow "$other"
     give_up "$(why_not "$waits"): $other is the default kernel"
 elif [[ -z $is_signed && $command != refresh ]] || is_better_than_now; then
-    # akmods builds the module at startup for the kernel that starts. The other kinds of kernel have no module either, or are next to the choice of
-    # Fedora.
+    # akmods builds the module at startup for the kernel that starts. The other kinds of kernel
+    # have no module either, or are next to the choice of Fedora.
     best="${requested:-${rebuildable:-${newest:-$startable}}}"
     follow "$best"
     [[ -n $newest ]] || give_up "$(why_not "$first"): $best is the default kernel"
