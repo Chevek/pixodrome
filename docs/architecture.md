@@ -36,6 +36,7 @@ Le point d'entrée pour chaque question.
 | « Déjà fait », « à faire », « indéterminé » | `crates/engine/src/states.rs` |
 | Pourquoi une modification est retenue ou écartée | `crates/engine/src/resolution.rs`, `suitability.rs` ; codes : `plan.rs` |
 | Le noyau CachyOS : un seul choix, sa variante, le pilote qu'il lui faut | `crates/engine/src/cachyos.rs` |
+| Ce que tout cela décide pour une carte, un noyau et un état de Secure Boot | [`decisions-materiel.md`](decisions-materiel.md), produit par `tools/decision-map.py` |
 | Secure Boot dans le plan | `crates/engine/src/secure_boot.rs`, `precautions.rs`. Leurs « comme si » (Secure Boot actif, autre réponse) appellent la décision avec d'autres faits |
 | Setup Mode : quand conseiller de restaurer les clés d'usine | `crates/engine/src/decided/readiness.rs`, `setup_mode.rs` ; phrases, `restore_factory_keys` et `not_ready` dans `crates/cli/src/text.rs` ; redémarrages, `crates/application/src/next_steps.rs` ; tests, `crates/engine/tests/setup_mode.rs` et `crates/cli/tests/secure_boot.rs` ; `documentations/secure-boot.md` |
 | Noyau ou pilote NVIDIA que Secure Boot refuse | `system/pixodrome-signatures`, appelé par `system/pixodrome-default-kernel` et `crates/engine/src/driver_module.rs` ; avertissements : `crates/engine/src/decided/explained.rs` |
@@ -184,6 +185,8 @@ Une version est retirée à sa fin de vie officielle (décision du mainteneur, 2
 ## Garder cette carte à jour
 
 `tests/documentation.sh`, lancé par `tools/check.sh`, échoue si un lien ou un chemin cité dans un document n'existe plus, si un commentaire nomme un document disparu, si un fichier source ne dit pas son rôle, si la table des fichiers écrits ne correspond plus au code (`/run` et `/var/lib` seulement), ou si l'en-tête de `modifications.toml` n'explique pas un champ ou une catégorie.
+
+`tests/decision-map.sh` interroge le moteur sur des ordinateurs simulés (`crates/cli/examples/decision-map.rs`), et échoue si un seul plan change sans que `docs/decisions-materiel.md` suive, ou si un nom du code n'y a pas de définition : corriger `tools/decision-map/words.toml`, puis lancer `tools/decision-map.py`. Une nouvelle différence entre ordinateurs, que le moteur se met à voir, s'ajoute à la main dans `AXES` de cet exemple.
 
 Les règles des agents ont leur propre filet :
 

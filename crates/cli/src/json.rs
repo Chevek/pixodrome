@@ -441,7 +441,7 @@ fn modification(modification: &Modification, reason: Value, state: Value, to_run
     })
 }
 
-fn leftover(planned: &PlannedLeftover) -> Value {
+pub fn leftover(planned: &PlannedLeftover) -> Value {
     let PlannedLeftover { leftover, outcome } = planned;
     let Leftover {
         id,
@@ -535,7 +535,7 @@ fn left_in_place_reason(reason: &LeftInPlaceReason, check: &str) -> Value {
     }
 }
 
-fn warning(warning: &Warning) -> Value {
+pub fn warning(warning: &Warning) -> Value {
     match warning {
         Warning::DriverModuleMissing {
             kernels,
@@ -755,7 +755,7 @@ fn older_kernel(possible: &OlderKernelPossible) -> Value {
     })
 }
 
-fn retained_reason(reason: &RetainedReason) -> Value {
+pub fn retained_reason(reason: &RetainedReason) -> Value {
     match reason {
         RetainedReason::Essential => json!({ "code": "essential" }),
         RetainedReason::UsefulToEveryone => json!({ "code": "useful-to-everyone" }),
@@ -784,7 +784,7 @@ fn retained_reason(reason: &RetainedReason) -> Value {
     }
 }
 
-fn excluded_reason(reason: &ExcludedReason) -> Value {
+pub fn excluded_reason(reason: &ExcludedReason) -> Value {
     match reason {
         ExcludedReason::OtherDesktop { desktops } => {
             json!({ "code": "other-desktop", "desktops": desktops })
@@ -850,7 +850,7 @@ fn excluded_reason(reason: &ExcludedReason) -> Value {
     }
 }
 
-fn state(state: &State, check: Option<&str>) -> Value {
+pub fn state(state: &State, check: Option<&str>) -> Value {
     match state {
         State::ToDo => json!({ "code": "to-do" }),
         State::Done => json!({ "code": "done" }),

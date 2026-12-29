@@ -1,0 +1,213 @@
+# Carte des décisions : carte graphique, noyau, Secure Boot
+
+Ce que Pixodrome décide selon la carte graphique, le noyau et l'état de Secure Boot, ce qui se passe ensuite, et le sens de chaque paramètre. À lire pour comprendre ces décisions, ou avant d'en changer une.
+
+**Ce fichier est produit par `tools/decision-map.py` : ne pas le modifier à la main.** Les réponses viennent du vrai moteur, interrogé sur {{cases}} situations simulées : {{computers}} ordinateurs, et ce que l'utilisateur demande. Les mots viennent de `tools/decision-map/words.toml`, le texte de `tools/decision-map/document.md.in`.
+
+| Besoin | Commande |
+|---|---|
+| Mettre ce fichier à jour après un changement du code ou du catalogue | `tools/decision-map.py` |
+| Explorer un ordinateur précis, dans un navigateur | `tools/decision-map.py --page DOSSIER`, puis ouvrir `index.html` (demande Graphviz) |
+| Voir ce qu'une décision changerait, avant de la coder | copier `modifications.toml`, changer la copie, puis `tools/decision-map.py --compare COPIE` |
+
+`tools/check.sh` échoue si un seul des {{plans}} plans simulés change, même sans effet sur un dessin (empreinte : `{{fingerprint}}`), ou si un nom du code n'a pas de définition. Il ne vérifie pas le sens des phrases écrites à la main : les relire alors. Pourquoi ces choix, et ce qui a été écarté : [`recherche-decisions-materiel.md`](../documentations/recherche-decisions-materiel.md).
+
+## L'idée en une minute
+
+Au démarrage, chaque maillon vérifie le suivant. Avec Secure Boot actif, un noyau non signé ne démarre pas, et un module non signé n'est pas chargé.
+
+```mermaid
+flowchart LR
+  firmware["Firmware<br>clés « db »"] -->|"vérifie"| shim["shim<br>signé par Microsoft"]
+  shim -->|"clé de Fedora, « db » ou MOK"| kernel["Noyau"]
+  kernel -->|"ses clés, MOK, et « db » chez Fedora"| module["Module NVIDIA"]
+  module --> card["Carte graphique"]
+  kernel -->|"AMD, Intel : pilote déjà dedans"| card
+  eac(["Easy Anti-Cheat v2"]) -.->|"exige des clés reconnues partout"| kernel
+  eac -.-> module
+```
+
+- **AMD et Intel** : le pilote est dans le noyau. Il reste deux questions : le noyau CachyOS, que Secure Boot refuse s'il n'est pas signé, et l'entrée EAC, qui dépend du matériel et des clés MOK.
+- **NVIDIA** : le pilote est un module à part. Il doit exister pour chaque noyau et, avec Secure Boot actif, être signé par une clé que ce noyau connaît. Cette clé décide aussi des jeux protégés. Trois contraintes sur un seul objet : toute la difficulté est là.
+
+### Qui va avec qui
+
+| Pilote | Noyau Fedora | Noyau CachyOS, sur demande | Jeux protégés |
+|---|---|---|---|
+| AMD, Intel | toujours | oui ; avec Secure Boot, signé par la clé locale | oui, avec le noyau Fedora et sans la clé locale |
+| NVIDIA « Performance » | oui, au besoin un noyau gardé, plus ancien ; avec Secure Boot, il faut la clé locale | oui, tous deux signés par la clé locale | jamais |
+| NVIDIA « Protected Games » | un noyau précis, verrouillé | jamais : pas de module | oui, selon des utilisateurs ; pas essayé ici |
+| NVIDIA, nouveau | toujours | seulement si la carte est trop ancienne ; sinon il faut « Performance » | l'entrée EAC est possible ; pas essayé en jeu |
+
+- **Jeux protégés** : il faut aussi l'UEFI, Secure Boot actif, le TPM 2.0, l'IOMMU, et aucune clé MOK inconnue.
+- **Une seule clé est créée ici, la clé locale.** Elle sert à « Performance » et à CachyOS, et empêche les jeux protégés tant qu'elle est enrôlée. Pour y revenir, le plan dit quoi ajouter.
+- **CachyOS ne vient jamais d'office.**
+- Le noyau OGC n'y est pas : il est décidé, pas encore codé.
+
+### Les priorités du moteur
+
+1. Un pilote NVIDIA sans son module : tout le reste attend la réparation.
+2. Ce que l'utilisateur ajoute passe avant tout choix d'office. Ce qu'il refuse ne vient jamais ; si un ajout en a besoin, le plan est refusé.
+3. Un pilote déjà en place n'est jamais remplacé sans demande, sauf s'il ne convient plus au matériel : carte changée, ou démarrage en BIOS.
+4. Secure Boot actif, ou Setup Mode : « Protected Games ». Sinon : « Performance ». Avec une clé MOK inconnue ou la clé locale et Secure Boot, c'est à l'utilisateur de choisir.
+5. **La clé d'abord** : ce que la clé demandée doit signer attend le passage suivant, sauf un pilote que Secure Boot refuse déjà sûrement, remplacé en une fois.
+6. Le pilote NVIDIA est choisi d'abord : il peut écarter le noyau CachyOS et l'entrée EAC.
+7. Après coup : si Secure Boot refuse un noyau CachyOS installé, retour au noyau Fedora.
+
+## Un ordinateur neuf, sans demande
+
+Processeur x86-64-v3, TPM 2.0 et IOMMU présents. Intel suit la colonne AMD.
+
+{{overview}}
+
+## Les questions, une par une
+
+Chaque arbre donne toujours la même réponse que le moteur ; une question qui ne change rien n'y est pas. Il concerne un ordinateur neuf, sans demande.
+
+### Quel pilote ?
+
+{{drawing-driver}}
+
+### Quelle clé ?
+
+{{drawing-keys}}
+
+### CachyOS est demandé : quand vient-il ?
+
+Sans demande, un ordinateur neuf garde toujours le noyau Fedora.
+
+{{drawing-cachyos}}
+
+### Une entrée pour les jeux protégés ?
+
+{{drawing-entry}}
+
+## Ce qui est déjà là change la réponse
+
+### Un pilote NVIDIA est en place
+
+Carte de la série actuelle, noyau Fedora, sans demande.
+
+{{drawing-driver-in-place}}
+
+### Un noyau CachyOS est en place
+
+« Reste, sans être retenu » : il est toujours installé et par défaut. Sans clé pour le signer, un avertissement dit qu'il serait refusé si Secure Boot était activé.
+
+Le noyau Fedora gardé n'est pas dans cet arbre : [« Performance » ne se compile pas](#-performance--ne-se-compile-pas-pour-le-dernier-noyau).
+
+{{drawing-kernel-in-place}}
+
+## Ce que l'utilisateur peut demander
+
+### Avec une carte NVIDIA actuelle
+
+{{wishes-nvidia}}
+
+- « Au passage suivant » : ce passage demande seulement la clé, et l'ancien pilote ou le noyau Fedora sert d'ici là.
+- Sans Secure Boot, « Protected Games » demande lui-même la clé d'Universal Blue à l'écran MOK.
+
+### Avec une carte AMD
+
+{{wishes-amd}}
+
+## Après la décision
+
+Ces schémas sont relus à la main dans les scripts de `system/` : le moteur ne les connaît pas. L'outil vérifie seulement que chaque script cité existe.
+
+### « Performance »
+
+{{life-performance}}
+
+### « Performance » ne se compile pas pour le dernier noyau
+
+{{life-kept}}
+
+### « Protected Games »
+
+{{life-protected}}
+
+### CachyOS et la clé locale
+
+{{life-cachyos}}
+
+### À chaque démarrage
+
+{{life-start}}
+
+### Une mise à jour du noyau
+
+{{life-update}}
+
+### Secure Boot
+
+{{life-firmware}}
+
+## Où est la complexité
+
+{{progress}}
+
+- **Décision** : les pilotes, clés, noyaux et entrée EAC à appliquer. Une ancienne clé personnelle ne compte pas : elle n'est pas sur un ordinateur neuf.
+- **Les mêmes situations que ce jour-là** : sans la clé locale reconnue, le noyau gardé, ni CachyOS et « Performance » demandés ensemble. Celles qui ne changeaient aucun nombre, comme la marque de l'ordinateur, ne sont plus simulées. La troisième ligne les ajoute : elle n'a pas de mesure d'avant à laquelle se comparer.
+- La limite vient de la spec [nº 135](https://github.com/Chevek/pixodrome/issues/135) : ce qu'une simulation avait donné avant d'écrire le code. Aucun contrôle ne la fait respecter : la relire quand ces nombres changent.
+
+Nombre de résultats différents selon la carte, toutes situations comprises :
+
+{{measures}}
+
+## Tous les paramètres
+
+### Les mots à connaître
+
+{{words-notion}}
+
+### Les clés
+
+{{words-key}}
+
+### Les noyaux
+
+{{words-kernel}}
+
+### Ce qui est détecté
+
+{{words-detection}}
+
+### Ce qui peut être appliqué
+
+{{words-modification}}
+
+### Les champs du catalogue
+
+« reste » : champ propre à ce qui est déjà installé (`[[leftover]]`).
+
+{{words-field}}
+
+### Pourquoi une modification est retenue
+
+{{words-retained}}
+
+### Pourquoi une modification est écartée
+
+{{words-excluded}}
+
+### Les avertissements
+
+Champs et conduite à tenir : [`plan-json.md`](plan-json.md).
+
+{{words-warning}}
+
+### Les états
+
+{{words-state}}
+
+### Les scripts
+
+{{words-script}}
+
+## Ce que cette carte ne montre pas
+
+- **Non simulé** : les refus de l'utilisateur, un redémarrage attendu, une mise à jour disponible, un pilote signé par une autre clé (sauf une clé que Secure Boot refuse), une carte changée, un menu de démarrage qui ne suit pas le noyau par défaut, l'entrée EAC ou le noyau Fedora par défaut déjà en place, la validation de shim coupée, les autres restes, une panne du réseau.
+- **Sans effet ici** : la version de Fedora, le bureau et la marque de l'ordinateur. Une carte AMD ou Intel à côté d'une NVIDIA n'ajoute que ses codecs : simulée seulement sans pilote ni noyau CachyOS déjà là.
+- **Illisible** : une réponse sans valeur est simulée, une à la fois. Les tableaux ne montrent que le firmware illisible. Le reste compte dans l'empreinte et les mesures, sans être dessiné.
+- **Rien n'est vérifié sur une vraie carte NVIDIA** : [`reste-a-verifier.md`](../documentations/reste-a-verifier.md).
