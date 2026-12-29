@@ -11,9 +11,9 @@ fail() {
     exit 1
 }
 
-# What every case starts from, made again at every run: Fedora as it is today, with
-# a group that the image lacks, but that every real machine has and that the
-# commands of the catalogue upgrade.
+# What every case starts from: Fedora as it is today, with a group that the image lacks, but that
+# every real machine has and that the commands of the catalogue upgrade. The arguments are options
+# of "podman commit".
 make_base() {
     # Not "podman build": one that is interrupted leaves its containers.
     podman run --detach --init --name "$container" --label "pixodrome-run=$$" \
@@ -32,7 +32,7 @@ make_base() {
         podman cp "$here/tests/containers/shortcuts.sh" "$container:/root/"
         inside '/root/shortcuts.sh; install -d -m 1777 /var/cache/inspected' || fail "the base cannot be made"
     fi
-    podman commit --quiet "$container" "$base" >> "$work/log" 2>&1 || fail "the base cannot be kept"
+    podman commit --quiet "$@" "$container" "$base" >> "$work/log" 2>&1 || fail "the base cannot be kept"
 }
 
 # A new container whose only graphics card is this one: "VENDOR DEVICE". Then more options

@@ -31,12 +31,12 @@
 # What is downloaded is kept for the next cases and the next runs, two weeks at most, in
 # PIXODROME_TEST_CACHE (default: ~/.cache/pixodrome-tests): the packages, and the images of
 # the signed driver, about 800 MB for each series and version of Fedora. Each case has its
-# own copy of the packages, which takes no space on Btrfs or XFS. The lists of the
-# repositories are read again at every run, and dnf still checks each package that it takes
-# from there. The directory can be deleted when nothing runs.
+# own copy of the packages, which takes no space on Btrfs or XFS, and dnf still checks each package
+# that it takes from there. The directory can be deleted when nothing runs.
 #
-# On this computer, the shortcuts of shortcuts.sh are in every container. GitHub has none, nor has
-# this computer with PIXODROME_NO_SHORTCUTS=1.
+# On this computer, the shortcuts of shortcuts.sh are in every container. The lists of the
+# repositories are read again after three hours, or as soon as a case fails. The base image is made
+# again every day. On GitHub, or with PIXODROME_NO_SHORTCUTS=1, every run reads and makes all that.
 set -euo pipefail
 here="$(cd "$(dirname "$0")/../.." && pwd)"
 # shellcheck source=tests/containers/common.sh
@@ -144,11 +144,14 @@ alone() {
     )
 }
 
-# The packages for this run, without the old ones nor what dnf knew of the repositories.
+# The packages for this run, without the old ones, and the lists of the repositories if they are
+# recent.
 take_packages() {
-    mkdir -p "$cache/packages-$version"
+    mkdir -p "$cache/packages-$version" "$cache/lists-$version"
     find "$cache/packages-$version" -name '*.rpm' -mtime +14 -delete
     copy_files "$cache/packages-$version" "$run/packages-$version" -name '*.rpm'
+    find "$cache/lists-$version" -mindepth 2 -maxdepth 2 -name repodata -mmin +180 -printf '%h\0' | xargs -0r rm -rf
+    ! has_shortcuts || cp -a --reflink=auto "$cache/lists-$version/." "$run/packages-$version"
 }
 
 packages_in() { (cd "$1" && find . -name '*.rpm' -size +0 -printf '%P\t%s %T@\n' | sort); }
@@ -163,11 +166,12 @@ keep_packages() {
         mv -f "$work/packages/$package" "$cache/packages-$version/$package"
     done < "$work/new-packages"
 }
-# The lists of a repository that no other case of this run has read, for the next ones.
+# The lists of a repository that no other case has read, for the next ones of this run, or of the
+# next runs: the argument is their directory.
 keep_lists() {
     local repository kept
     for repository in "$work/packages"/*/; do
-        kept="$run/packages-$version/$(basename "$repository")"
+        kept="$1/$(basename "$repository")"
         [[ -d $repository/repodata && ! -d $kept/repodata ]] || continue
         mkdir -p "$kept"
         find "$repository" -mindepth 1 -maxdepth 1 ! -name packages -exec cp -a --reflink=auto -t "$kept" {} +
@@ -182,6 +186,7 @@ run_task() {
 }
 
 try_base() {
+    local recipe kept
     work="$run/$version-$name" base="$bases:$version" container="pixodrome-leftovers-$$-$version-$name"
     mkdir "$work"
     start_label
@@ -192,7 +197,18 @@ try_base() {
         touch "$run/pulled-$version"
         podman pull --quiet "$image:$version" > /dev/null
     fi
-    make_base
+    if ! has_shortcuts; then make_base; return; fi
+    # The one of this day, if it is there: made the same way, from the same image of Fedora.
+    recipe="$(
+        declare -f make_base inside
+        date +%F
+        cat "$here/tests/containers/shortcuts.sh"
+        podman image inspect --format '{{.Id}}' "$image:$version"
+    )"
+    kept="localhost/pixodrome-leftovers-base:$version-$(sha256sum <<< "$recipe" | cut -c 1-16)"
+    if podman image exists "$kept"; then podman tag "$kept" "$base"; return; fi
+    make_base --change "LABEL pixodrome-day=$(date +%F)"
+    podman tag "$base" "$kept"
 }
 clean_base() {
     local code=$?
@@ -208,7 +224,11 @@ clean() {
     trap '' INT TERM
     podman rm --force --ignore --time 0 "$container" > /dev/null || true
     if [[ $code != 130 ]]; then alone "$cache" alone "$run" keep_packages || echo "The new packages are not kept"; fi
-    if [[ $code == 0 ]]; then alone "$run" keep_lists || echo "The lists of the repositories are not kept"; fi
+    if [[ $code == 0 ]]; then
+        alone "$run" keep_lists "$run/packages-$version" || echo "The lists of the repositories are not kept"
+        ! has_shortcuts || alone "$cache" keep_lists "$cache/lists-$version" || echo "The lists of the repositories are not kept"
+    # Perhaps because of them: a repository may have removed a package since.
+    elif [[ $code != 130 ]]; then alone "$cache" rm -rf "$cache/lists-$version"; fi
     end_label
     rm -rf "$work"
     exit "$code"

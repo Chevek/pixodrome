@@ -144,7 +144,8 @@ stop_tasks() {
     exit 130
 }
 
-# The computers that nvidia-update.sh keeps, about 3 GB each, are only good for one day.
+# The computers that nvidia-update.sh keeps, about 3 GB each, and the base images of leftovers.sh,
+# 0.5 GB each, are only good for one day.
 # Those that a container uses stay.
 remove_old_computers() {
     local id day
