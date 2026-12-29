@@ -151,7 +151,6 @@ fn gives_the_whole_plan() {
                 "iommu": "undetermined",
                 "btrfs": "undetermined",
                 "unknown-mok": "undetermined",
-                "nvidia-with-secure-boot": "undetermined",
                 "default-kernel-followed": "yes",
                 "cachyos-with-local-key": "no",
             },
@@ -1603,7 +1602,7 @@ fn gives_what_secure_boot_changes_as_codes() {
         .pci(&[("0x10de", "0x2b85", "0x030000")]);
     let part = &plan_json(&[], &nvidia).1["secure_boot"];
     assert_eq!(part["state"], "on");
-    assert_eq!(part["on"][3]["code"], "cachyos-impossible");
+    assert_eq!(part["on"][3]["code"], "cachyos-on-request");
     assert_eq!(part["on"][4]["code"], "protected-games");
     assert_eq!(part["off"][3]["code"], "performance-driver");
 
@@ -1754,7 +1753,7 @@ fn gives_the_ways_out_of_a_refused_kernel_as_codes() {
     let plan = plan_json(&[], &nvidia).1;
     let ways = json!([
         { "code": "protected-games", "add": ["nvidia-signed"] },
-        { "code": "sign-driver", "add": ["nvidia-driver"], "setup_mode": true },
+        { "code": "sign-kernels", "add": ["secure-boot-mok"] },
         { "code": "turn-secure-boot-off" },
     ]);
     assert_eq!(plan["warnings"][0]["ways"], ways);

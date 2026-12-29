@@ -47,6 +47,7 @@ Tout ce qui reste à y voir :
 - Remplacement du pilote de RPM Fusion, et changement de série après un changement de carte.
 - Ordinateur portable à deux cartes ; deux cartes NVIDIA de séries différentes.
 - L'entrée EAC avec le pilote signé, puis un jeu.
+- **CachyOS et « Performance » avec Secure Boot actif**, tous deux signés par la clé locale : l'ordinateur démarre sur ce noyau, la carte affiche, puis encore après une mise à jour du noyau et une du pilote. Série actuelle et série 580. Seulement en conteneur le 29/12/2026.
 - **Série 580** : en conteneur seulement. `machine.sh card MACHINE nvidia-580` montre une carte de cette série depuis le 28/12/2026, mais aucune machine virtuelle ne l'a encore essayée. À y essayer : le passage du noyau CachyOS courant au noyau LTS, suivi d'un vrai redémarrage ; le démarrage sur un noyau repris dans l'archive de Fedora, aussi avec Secure Boot actif, la place qu'il prend vraiment dans `/boot`, et une mise à jour de noyau avant puis après ce démarrage.
 
 ## Vrai matériel Intel
@@ -67,7 +68,7 @@ Tout ce qui reste à y voir :
 - Enrôlement avec `--firmware-builtin`, quand le firmware expose ses clés d'usine.
 - Retour aux clés d'usine, puis clé MOK gardée.
 - Écran MOK avec un vrai clavier AZERTY.
-- Noyau CachyOS avec la clé locale, carte AMD ou Intel : écran MOK manqué, le noyau de Fedora démarre ; puis confirmé, le noyau CachyOS arrive signé et démarre. Relever alors `/sys/kernel/security/lockdown`.
+- Noyau CachyOS avec la clé locale, toutes les cartes : écran MOK manqué, le noyau de Fedora démarre ; puis confirmé, le noyau CachyOS arrive signé et démarre. Relever alors `/sys/kernel/security/lockdown`.
 - Clé d'`akmods` présente seulement dans « db » : son nouveau certificat confirmé à l'écran MOK, puis un module compilé avant qui se charge encore.
 - Variables du firmware pleines ; dbx rétablie par `fwupd`.
 

@@ -2,10 +2,12 @@
 //! need, then what comes by itself.
 
 use crate::cachyos;
+use crate::driver_module::is_driver;
 use crate::eac::EAC_ENTRY;
 use crate::local_key_first::{LOCAL_KEY_REQUEST, NextPass};
 use crate::secure_boot::{
-    KernelRefusal, KernelVerdict, RefusedKernels, kernel_verdict, signs_kernels, way_back_to_fedora,
+    KernelRefusal, KernelVerdict, RefusedKernels, kernel_verdict, may_have_nvidia_card,
+    signs_kernels, way_back_to_fedora,
 };
 use crate::states::{OlderKernel, Presence, Signer};
 use crate::suitability::{
@@ -136,8 +138,20 @@ impl<'a, 'i> Resolution<'a, 'i> {
             m.mode == Mode::Essential && suits(m) && !selection.has_rival_of(m)
         });
         let essentials = &resolution.essentials;
+        // Next to an NVIDIA card, a CachyOS kernel that the personal key signs refuses the driver.
+        let is_of_no_use = |m: &Modification| {
+            let mut keys = catalogue
+                .modifications
+                .iter()
+                .filter(|m| m.needs_setup_mode);
+            may_have_nvidia_card(analysis)
+                && signs_kernels(m, catalogue)
+                && keys.any(|key| m.requires.contains(&key.id))
+        };
         let mut possible = resolution.grow(essentials.clone(), |m, _| {
-            (suits(m) || resolution.lift_of(m).is_some()) && !essentials.has_rival_of(m)
+            (suits(m) || resolution.lift_of(m).is_some())
+                && !essentials.has_rival_of(m)
+                && !is_of_no_use(m)
         });
         // Nothing is lifted by a modification that cannot come.
         let all = possible.clone();
@@ -872,8 +886,6 @@ impl<'a, 'i> Resolution<'a, 'i> {
         // Even if the user added it, the plan would leave out what is not possible.
         let can_sign =
             |m: &Modification| m.requires.contains(&key.id) && self.possible(&m.id).is_some();
-        let kernels_can_be_signed =
-            modifications().any(|m| signs_kernels(m, self.catalogue) && can_sign(m));
         // To update, it has signed the kernels that are there, but perhaps not the next one.
         let is_kernel_to_come = selection
             .modifications()
@@ -902,12 +914,10 @@ impl<'a, 'i> Resolution<'a, 'i> {
         let can_start = is_usable || refused_once_signed.is_some();
         let is_refused = |m: &Modification| {
             let refusing = |detection: &Detection| {
-                (Detection::SIGNATURES.contains(detection)
-                    || *detection == Detection::NvidiaWithSecureBoot)
+                Detection::SIGNATURES.contains(detection)
                     && self.analysis.detection(*detection) == Answer::Yes
             };
-            let cannot_be_signed = m.unsigned_kernel && !kernels_can_be_signed;
-            (cannot_be_signed || m.when_none.iter().any(refusing)) && state(m).is_applied()
+            (m.unsigned_kernel || m.when_none.iter().any(refusing)) && state(m).is_applied()
         };
         // A kernel that is not the default one prevents nothing.
         let lacks_fedora = self.fedora_default_to_play(selection);
@@ -1160,8 +1170,13 @@ impl<'a, 'i> Resolution<'a, 'i> {
             true => reason,
             false => self.with_its_key(reason, modification),
         }));
-        // To know before asking for it: this key takes a restart, or a step in the firmware.
-        if modification.unsigned_kernel && reasons == [ExcludedReason::NotSelected] {
+        // To know before asking for it: this key takes a restart, or a step in the firmware. What
+        // nobody asked for gives way to it.
+        let is_open = selection
+            .rivals(modification)
+            .all(|rival| rival.choice.is_none());
+        let is_not_selected = reasons.first() == Some(&ExcludedReason::NotSelected);
+        if modification.unsigned_kernel && is_not_selected && is_open {
             let available = |id: &str| self.is_available(id, selection, false);
             let unmet = self.unmet_prerequisites(modification, &available);
             let key = unmet
@@ -1187,6 +1202,11 @@ impl<'a, 'i> Resolution<'a, 'i> {
         if reasons.is_empty() {
             // Each prerequisite could come, but not all of them together.
             reasons = self.unmet_prerequisites(modification, &|id| selection.contains(id));
+        }
+        if reasons.is_empty() {
+            // What it needs only came afterwards, for something else: the enrolled local key, for
+            // example, with a CachyOS kernel that is there. The user may still ask for this one.
+            reasons.push(ExcludedReason::NotSelected);
         }
         reasons
     }
@@ -1285,7 +1305,10 @@ impl<'a, 'i> Resolution<'a, 'i> {
             let automatic = self.is_preselected(prerequisite) && prerequisite.choice.is_none();
             (on_request || automatic && !self.is_key_on_request(prerequisite))
                 && !self.choices.refused.contains(&prerequisite.id)
-                && !selection.has_rival_of(prerequisite)
+                // On request, it comes before what nobody asked for.
+                && selection
+                    .rivals(prerequisite)
+                    .all(|rival| on_request && rival.choice.is_none())
                 && (on_request
                     || self
                         .leftovers_against(prerequisite, selection)
@@ -1308,17 +1331,26 @@ pub(crate) fn is_preferred(modification: &Modification, analysis: &Analysis) -> 
         && detections.all(|detection| analysis.detection(*detection) == Answer::Yes)
 }
 
-/// The groups of prerequisites of which one is enough on this machine.
+/// The groups of prerequisites of which one is enough on this machine. Next to an NVIDIA card, a
+/// CachyOS kernel and what makes it start by default only take the local key: it refuses a driver
+/// that a key of the firmware signed (https://github.com/CachyOS/copr-linux-cachyos/issues/101).
 pub(crate) fn alternatives<'a>(
     modification: &'a Modification,
     analysis: &Analysis,
 ) -> impl Iterator<Item = &'a [String]> + use<'a> {
     let signed = analysis.needs_signatures() == Answer::Yes;
+    let keys = modification.requires_if_secure_boot.as_slice();
+    let local_key = keys.iter().find(|key| *key == LOCAL_KEY_REQUEST);
+    let only_local = !is_driver(modification) && may_have_nvidia_card(analysis);
+    let keys = match local_key.filter(|_| only_local) {
+        Some(key) => std::slice::from_ref(key),
+        None => keys,
+    };
     let alternatives = [
-        Some(&modification.requires_any),
-        signed.then_some(&modification.requires_if_secure_boot),
+        Some(modification.requires_any.as_slice()),
+        signed.then_some(keys),
     ];
-    alternatives.into_iter().flatten().map(Vec::as_slice)
+    alternatives.into_iter().flatten()
 }
 
 /// Alternative prerequisites of which one is needed and none is selected.

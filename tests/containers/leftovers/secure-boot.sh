@@ -201,40 +201,58 @@ case_former_personal_key() {
 }
 
 # The driver "Performance", built and signed by akmods with the personal key: only the command that
-# the plan gives builds it again, and not before the local key is enrolled.
+# the plan gives builds it again, and not before the local key is enrolled. Except for the CachyOS
+# kernel that is to start by default, which refuses it.
 # shellcheck disable=SC2016
 case_former_personal_key_driver() {
-    local driver=nvidia-driver key=secure-boot-mok kernel
+    local driver=nvidia-driver key=secure-boot-mok default=kernel-cachyos-default signing=kernel-cachyos-local-signing
+    local kernel=kernel-cachyos first last old newer module certificate=/etc/pki/akmods/certs/public_key.der
     local script=/usr/libexec/pixodrome/pixodrome-driver-key personal=/etc/pki/akmods/certs/pixodrome-db.der
     start "0x10de 0x2b85"
     install_pixodrome
     podman cp "$here/system/pixodrome-driver-key" "$container:$script"
-    use_installed_kernel
-    kernel="$(podman exec "$container" uname -r)"
+    prepare_default_kernel
+    install_kernel "kernel-core-$last kernel-modules-$last kernel-devel-matched-$last"
+    show_running_kernel "$last.x86_64"
     show_firmware 0 1
     choices=(--add secure-boot-key --add "$driver")
     apply_needs secure-boot-key
     fake_sbctl
     apply secure-boot-key
-    apply $driver
-    expect_driver_key "akmods builds the driver" "$personal"
+    apply "$driver"
+    # With Secure Boot off, a CachyOS kernel came next to it.
+    install_kernel "$kernel-$newer $kernel-core-$newer $kernel-devel-matched-$newer"
+    inside "akmods --kernels '$newer.x86_64'; grubby --set-default '/boot/vmlinuz-$last.x86_64'" || fail "no module for $newer"
+    for module in "$last" "$newer"; do expect_driver_key "akmods builds the driver of $module" "$personal" "$module"; done
     show_firmware 1
     inside "mkdir -p /root/db; cp $personal /root/db/personal.der" || fail "db cannot be shown"
-    expect_signature "Secure Boot accepts it" 0 module "$kernel"
+    expect_signature "Secure Boot accepts it" 0 module "$last.x86_64"
     choices=()
-    expect_plan former-key "ask-for-local-key $driver"
+    expect_plan former-key "ask-for-local-key kernel-cachyos-gcc $driver"
     choices=(--add "$key")
-    apply $key
+    apply "$key"
     expect "it is not built again before the MOK screen" "refute $script rebuild-local"
-    expect_driver_key "the driver is still the one of before" "$personal"
-    expect_signature "Secure Boot still accepts it" 0 module "$kernel"
+    expect_driver_key "the driver is still the one of before" "$personal" "$last"
+    expect_signature "Secure Boot still accepts it" 0 module "$last.x86_64"
+
     enrol_local_key
+    choices=(--add kernel-cachyos-gcc)
+    expect_plan former-key "sign-kernels kernel-cachyos-gcc $driver"
+    apply "$signing"
+    expect_locally_signed "the kernel of CachyOS" "$newer"
+    expect_signature "it refuses the driver of the personal key" 1 module "$newer.x86_64"
+    apply "$default"
+    expect_driver_key "its driver is built again" "$certificate" "$newer"
+    expect_signature "which it accepts" 0 module "$newer.x86_64"
+    expect_default "with its driver" "$newer"
+    expect_driver_key "that of Fedora is still the one of before" "$personal" "$last"
     choices=()
     expect_plan former-key "rebuild-driver $driver"
     expect "the command of the plan builds it again" "$(ask former-driver)"
-    expect_driver_key "the local key signs it" /etc/pki/akmods/certs/public_key.der
+    expect_driver_key "the local key signs it" "$certificate" "$last"
+    expect_plan former-key restore-factory-keys
     inside "rm /sys/firmware/efi/efivars/db-* /root/db/personal.der" || fail "db cannot be restored"
-    expect_signature "Secure Boot accepts it without the personal key" 0 module "$kernel"
+    expect_signature "Secure Boot accepts it without the personal key" 0 module "$last.x86_64"
     expect_plan "leftover former-personal-key" absent
     expect_plan "state $driver" "done"
 }
@@ -256,10 +274,11 @@ expect_module_key() {
         serial="$(openssl x509 -inform DER -in "$1" -noout -serial | cut -d= -f2)"
         [[ -n $serial && $(modinfo -F sig_key "$module" | tr -d :) == "$serial" ]]' "$2" "$last.x86_64"
 }
+# WHAT CERTIFICATE KERNEL
 # shellcheck disable=SC2016
 expect_driver_key() {
     expect "$1, signed by $2" 'serial="$(openssl x509 -inform DER -in "$1" -noout -serial | cut -d= -f2)"
-        [[ -n $serial && $(modinfo -k "$2" -F sig_key nvidia | tr -d :) == "$serial" ]]' "$2" "$kernel"
+        [[ -n $serial && $(modinfo -k "$2" -F sig_key nvidia | tr -d :) == "$serial" ]]' "$2" "$3.x86_64"
 }
 
 # The COPR of the LTO kernel replaces the akmods of Fedora by its own. The key must be created

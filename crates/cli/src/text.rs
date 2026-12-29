@@ -1392,9 +1392,6 @@ fn detection(detection: Detection) -> &'static str {
         Detection::Iommu => "IOMMU",
         Detection::Btrfs => "Btrfs root file system",
         Detection::UnknownMok => "unknown MOK key",
-        Detection::NvidiaWithSecureBoot => {
-            "NVIDIA graphics card with Secure Boot on, or to be turned back on"
-        }
         Detection::DefaultKernelFollowed => "startup menu that starts the default kernel",
         Detection::CachyosWithLocalKey => "CachyOS kernel that the key of this computer can sign",
     }

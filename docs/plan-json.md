@@ -336,8 +336,8 @@ Chaque élément de `modifications` a un `id`, celui d'une modification ou d'un 
 | `reason` | Sens | Conduite |
 |---|---|---|
 | `to-do` | une signature, ou le retour au noyau Fedora, que le plan laisse de côté, et qu'il retiendrait si l'utilisateur l'ajoutait. Une signature vaut pour tous les noyaux CachyOS installés, sauf `cachyos-eac`, que Fedora n'a pas : aucun n'est alors `incompatible` | l'ajouter aux choix, sans la refuser |
-| `incompatible` | un noyau installé, inutilisable avec Secure Boot, et que ce plan ne fait pas signer, par exemple parce que la carte est NVIDIA | `remove_command`. DNF garde le noyau en cours : s'il s'agit de lui, démarrer d'abord sur celui de Fedora. Ou garder ce noyau, et ajouter `kernel-fedora-default` aux choix, sans la refuser |
-| `refuses-driver` | un noyau installé et signé, qui refuse le pilote de la carte NVIDIA avec Secure Boot | comme `incompatible`, sans dire qu'il n'est pas signé |
+| `incompatible` | un noyau installé, inutilisable avec Secure Boot, et que ce plan ne fait pas signer | `remove_command`. DNF garde le noyau en cours : s'il s'agit de lui, démarrer d'abord sur celui de Fedora. Ou garder ce noyau, et ajouter `kernel-fedora-default` aux choix, sans la refuser |
+| `refuses-driver` | un noyau installé et signé par la seule clé personnelle, qui refuse le pilote de la carte NVIDIA avec Secure Boot | comme `incompatible`, sans dire qu'il n'est pas signé |
 | `other-key` | un pilote compilé ici avec une autre clé | une fois le plan appliqué : `sudo /usr/libexec/pixodrome/pixodrome-driver-key rebuild` |
 | `missing-key` | un pilote installé dont la clé n'est ni enrôlée, ni dans ce plan | ajouter cette modification aux choix |
 | `unknown-signer` | un reste : un pilote d'une autre source, dont la clé est inconnue | choisir un pilote de Pixodrome |
@@ -425,7 +425,7 @@ L'assistant ne refuse pas `--update-system` pour cette raison : si la réparatio
 | Valeur | Sens |
 |---|---|
 | `not-signed` | aucune clé acceptée ne les signe : ils ne démarrent pas |
-| `refuses-driver` | la clé personnelle les signe, donc ils démarrent, mais ils refusent le pilote de la carte NVIDIA. Ne pas dire qu'ils ne sont pas signés, ni parler du message vu au démarrage |
+| `refuses-driver` | seule la clé personnelle les signe, donc ils démarrent, mais ils refusent le pilote de la carte NVIDIA. Ne pas dire qu'ils ne sont pas signés, ni parler du message vu au démarrage |
 | `undetermined` | seulement avec une carte NVIDIA, ou peut-être : la vérification de la clé personnelle, ou celle de la signature, est sans réponse. C'est l'un ou l'autre des deux cas ci-dessus, donc ils ne conviennent pas. Ne dire ni qu'ils sont signés, ni qu'ils ne le sont pas |
 
 - Sans carte NVIDIA, une clé personnelle ou une signature sans réponse ne donne pas cet avertissement : ces noyaux sont peut-être signés. Si le plan ne les signe pas, `not-ready-for-secure-boot` conseille la signature (`to-do`), ou dit qu'il ne sait pas (`undetermined`), et le noyau Fedora n'est pas remis d'office.
@@ -449,7 +449,7 @@ L'assistant ne refuse pas `--update-system` pour cette raison : si la réparatio
 | `protected-games` (`add`) | remplacer le pilote NVIDIA par « Protected Games ». Dire que rien n'est remplacé sans demande |
 | `stay-on-fedora` | rester sur le noyau Fedora : rien d'autre à faire |
 | `sign-driver` (`add`, `setup_mode`) | garder « Performance » et le signer. `setup_mode` à `true` : par le Setup Mode ; sinon par une clé MOK. Le noyau CachyOS reste refusé : le texte dépend de `cause` |
-| `sign-kernels` (`add`) | signer le noyau CachyOS avec la clé locale : la confirmer à l'écran MOK, puis relancer Pixodrome, qui signe ce noyau et le remet par défaut. Dire que les jeux protégés ne démarrent pas avec cette clé |
+| `sign-kernels` (`add`) | signer le noyau CachyOS avec la clé locale, qui signe aussi « Performance ». Avec une carte NVIDIA, remplace alors `sign-driver` ; absent avec « Protected Games ». Dire de la confirmer à l'écran MOK, puis de relancer Pixodrome, qui signe ce noyau et le remet par défaut. Dire que les jeux protégés ne démarrent pas avec cette clé |
 | `turn-secure-boot-off` | désactiver de nouveau Secure Boot, pour retrouver l'état précédent |
 
 ## Pilote NVIDIA refusé
@@ -512,8 +512,8 @@ Ajouter soi-même l'entrée EAC, avec « Protected Games » si la carte est NVID
 | `cachyos-signed` | `on` | la clé locale ou personnelle signe CachyOS, ou le signerait si l'utilisateur l'ajoutait |
 | `cachyos-on-request` | `on` | noyau Fedora ; CachyOS seulement sur demande, une fois la clé locale confirmée à l'écran MOK |
 | `cachyos-without-firmware-step` | `off` | CachyOS est dans le plan, ou possible sur demande, sans étape dans le firmware |
-| `cachyos-impossible` | les deux | noyau Fedora ; pas de CachyOS avec cette carte NVIDIA. Dans `off`, avec la clé personnelle ou en Setup Mode |
-| `protected-games` | les deux | le plan a le pilote NVIDIA « Protected Games ». Avant d'activer Secure Boot, il remplace l'autre |
+| `cachyos-impossible` | les deux | noyau Fedora ; avec cette carte NVIDIA, CachyOS ne vient pas tant que Secure Boot n'est pas actif. Avec la clé personnelle ou en Setup Mode |
+| `protected-games` | les deux | le plan a le pilote NVIDIA « Protected Games ». Avant d'activer Secure Boot, il remplace l'autre, sauf si la clé locale enrôlée ou la clé personnelle a signé celui-ci |
 | `performance-driver` | les deux | le plan a le pilote NVIDIA « Performance » |
 | `driver-kept` (`id`) | les deux | le plan n'a pas de pilote NVIDIA, et laisse celui-ci, modification ou reste, présent ou peut-être présent |
 | `no-driver` | les deux | le plan n'a pas de pilote NVIDIA, et aucun n'est connu sur l'ordinateur |
@@ -634,7 +634,6 @@ Les suivants ont aussi `modification` : son `id`, `#N` si elle n'en a pas, ou `n
 | `iommu` | l'ordinateur a une unité IOMMU, même si ce démarrage ne s'en sert pas |
 | `btrfs` | le système de fichiers racine est Btrfs |
 | `unknown-mok` | au moins une clé MOK enrôlée n'est pas une clé reconnue |
-| `nvidia-with-secure-boot` | carte NVIDIA, avec Secure Boot actif ou à réactiver |
 | `default-kernel-followed` | le menu de démarrage démarre le noyau par défaut : `GRUB_DEFAULT` vaut `saved` dans `/etc/default/grub`. `no` si ce fichier n'existe pas |
 | `cachyos-with-local-key` | un noyau CachyOS, autre que celui d'Easy Anti-Cheat, est dans `/boot`, et la clé locale est enrôlée, sans suppression demandée : elle peut le signer, même si Secure Boot est inactif |
 

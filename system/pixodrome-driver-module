@@ -28,6 +28,8 @@
 #                                                module of another version, and nothing failed since
 #   pixodrome-driver-module build KERNEL         as root: builds it now if it is missing.
 #                                                Fails if it is still missing afterwards
+#   pixodrome-driver-module rebuild KERNEL       as root: builds and signs it again, although it
+#                                                is there. The former one stays if this fails
 #   pixodrome-driver-module at-startup KERNEL    as root: if it is missing, has akmods build
 #                                                it at the next start, whatever kernel
 #                                                starts. Ends what an earlier call asked for
@@ -144,15 +146,16 @@ expected() {
     may_have_card || exit 11
 }
 
+# With "again", even if it is there.
 build() {
     # The installation of the driver starts one in the background. Only that of root: anyone
     # can give this name to a program.
     timeout 600 bash -c 'while pgrep -U 0 -x akmods > /dev/null; do sleep 5; done' ||
         die "akmods is still building a module"
-    if has_module "$1"; then return; fi
+    if [[ -z ${2:-} ]] && has_module "$1"; then return; fi
     ! is_signed_driver || die "the kernel $1 does not have the signed NVIDIA driver, which cannot be built here"
     # It succeeds even if it built nothing: only the module counts.
-    akmods --kernels "$1" >&2 || true
+    akmods ${2:+--force --rebuild} --kernels "$1" >&2 || true
     has_module "$1" ||
         die "the kernel $1 does not have the NVIDIA driver. If akmods tried to build it, the reason is in /var/cache/akmods"
 }
@@ -179,6 +182,7 @@ case "${1:-}" in
     failures) failures ;;
     rebuildable) is_rebuildable "${2:?a kernel}" ;;
     build) build "${2:?a kernel}" ;;
+    rebuild) build "${2:?a kernel}" again ;;
     at-startup) at_startup "${2:?a kernel}" ;;
-    *) die "usage: check [KERNEL], kernels, order [SERIES], origin, expected, failures, rebuildable KERNEL, build KERNEL, at-startup KERNEL" ;;
+    *) die "usage: check [KERNEL], kernels, order [SERIES], origin, expected, failures, rebuildable KERNEL, build KERNEL, rebuild KERNEL, at-startup KERNEL" ;;
 esac

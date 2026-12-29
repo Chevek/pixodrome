@@ -334,7 +334,7 @@ fn says_what_secure_boot_changes_on_this_machine() {
             for card in [RTX_5090, GTX_1070] {
                 let nvidia = part(&machine(card, flags, secure_boot)).unwrap();
                 assert_eq!(nvidia.state, state);
-                assert_eq!(nvidia.on, effects(CachyosImpossible, Some(ProtectedGames)));
+                assert_eq!(nvidia.on, effects(CachyosOnRequest, Some(ProtectedGames)));
                 assert_eq!(nvidia.off, without(Some(PerformanceDriver)));
             }
         }
@@ -413,20 +413,20 @@ fn says_of_the_driver_and_of_the_kernel_what_the_plan_does() {
     let list = unknown_mok();
     let unknown = nvidia(true).secure_boot(true, Some(&list));
     let [on, _] = said(&unknown, &[], &[]);
-    assert_eq!(on, [CachyosImpossible, NoDriver]);
+    assert_eq!(on, [CachyosOnRequest, NoDriver]);
     let [on, _] = said(&unknown, &["nvidia-signed"], &[]);
-    assert_eq!(on, [CachyosImpossible, ProtectedGames]);
+    assert_eq!(on, [CachyosOnRequest, ProtectedGames]);
 
     // Performance stays with Secure Boot already on, but gives way before it is turned on.
     let [on, _] = said(&applied(nvidia(true), performance), &[], &[]);
-    assert_eq!(on, [CachyosImpossible, kept(performance)]);
+    assert_eq!(on, [CachyosOnRequest, kept(performance)]);
     let [on, off] = said(&applied(nvidia(false), performance), &[], &[]);
-    assert_eq!(on, [CachyosImpossible, ProtectedGames]);
+    assert_eq!(on, [CachyosOnRequest, ProtectedGames]);
     assert_eq!(off, [CachyosWithoutFirmwareStep, PerformanceDriver]);
     // The personal key has signed it.
     let [on, off] = said(&applied(with_key(nvidia(false)), performance), &[], &[]);
-    assert_eq!(on, [CachyosImpossible, PerformanceDriver]);
-    // This key also rules the CachyOS kernel out, on or off.
+    assert_eq!(on, [CachyosOnRequest, PerformanceDriver]);
+    // Next to it, only the local key would do, and Secure Boot has to be on for that.
     assert_eq!(off, [CachyosImpossible, PerformanceDriver]);
 
     // The driver of RPM Fusion stays, unless Secure Boot is turned on.
@@ -441,7 +441,7 @@ fn says_of_the_driver_and_of_the_kernel_what_the_plan_does() {
 
     // The choices of the user.
     let [on, off] = said(&nvidia(false), &[], &["nvidia-signed", performance]);
-    assert_eq!(on, [CachyosImpossible, NoDriver]);
+    assert_eq!(on, [CachyosOnRequest, NoDriver]);
     assert_eq!(off, [CachyosWithoutFirmwareStep, NoDriver]);
     let amd = machine(RADEON_RX_7900, V3_FLAGS, false);
     let [on, off] = said(&amd, &[], &["kernel-cachyos-lto"]);
@@ -452,13 +452,13 @@ fn says_of_the_driver_and_of_the_kernel_what_the_plan_does() {
     // the personal key. Nothing but the Fedora kernel for this card.
     let setup_mode = || nvidia(false).setup_mode(None);
     let [on, off] = said(&setup_mode(), &[], &[]);
-    assert_eq!(on, [CachyosImpossible, ProtectedGames]);
+    assert_eq!(on, [CachyosOnRequest, ProtectedGames]);
     assert_eq!(off, [CachyosImpossible, NoDriver]);
-    for side in said(&setup_mode(), &[performance], &[]) {
-        assert_eq!(side, [CachyosImpossible, PerformanceDriver]);
-    }
+    let [on, off] = said(&setup_mode(), &[performance], &[]);
+    assert_eq!(on, [CachyosOnRequest, PerformanceDriver]);
+    assert_eq!(off, [CachyosImpossible, PerformanceDriver]);
     let [on, off] = said(&applied(setup_mode(), performance), &[], &[]);
-    assert_eq!(on, [CachyosImpossible, kept(performance)]);
+    assert_eq!(on, [CachyosOnRequest, kept(performance)]);
     assert_eq!(off, [CachyosImpossible, kept(performance)]);
     let amd = machine(RADEON_RX_7900, V3_FLAGS, false).setup_mode(None);
     let [on, off] = said(&amd, &[], &[]);
@@ -1622,8 +1622,8 @@ fn a_kernel_for_a_card_that_is_gone_is_signed_with_the_others() {
     assert_eq!(refusal(&plan), Some((FedoraDefault::ToRun, &ways[..])));
 }
 
-/// Next to an NVIDIA card, a signed CachyOS kernel starts, but refuses the driver. It is
-/// announced for that, and not as if nothing signed it.
+/// Next to an NVIDIA card, a CachyOS kernel that the personal key signed starts, but refuses the
+/// driver. It is announced for that, and not as if nothing signed it.
 #[test]
 fn a_signed_kernel_next_to_an_nvidia_card_refuses_its_driver() {
     let catalogue = catalogue();
@@ -2075,9 +2075,9 @@ fn protected_games_comes_first_for_a_refused_kernel_with_performance() {
         let protected_games = WayOut::ProtectedGames {
             add: vec![signed.into()],
         };
-        let sign_driver = |setup_mode| WayOut::SignDriver {
+        let sign_driver = WayOut::SignDriver {
             add: vec![performance.into()],
-            setup_mode,
+            setup_mode: true,
         };
         let (stay, off) = (WayOut::StayOnFedora, WayOut::TurnSecureBootOff);
         let ways = |machine: &FakeMachine, added: &[&str]| {
@@ -2088,7 +2088,7 @@ fn protected_games_comes_first_for_a_refused_kernel_with_performance() {
 
         // Both only on request: the driver stays, and nothing invites to the Setup Mode.
         let plan = plan_with(&catalogue, &applied(), &[], &[]);
-        let first = [protected_games.clone(), sign_driver(true), off.clone()];
+        let first = [protected_games.clone(), sign_kernels(), off.clone()];
         let expected = refused_kernel(gcc, FedoraDefault::ToRun, &first);
         assert_eq!(plan.warnings[0], expected);
         assert!(
@@ -2105,20 +2105,21 @@ fn protected_games_comes_first_for_a_refused_kernel_with_performance() {
         let place = |id: &str| plan.ids_to_run().iter().position(|run| *run == id).unwrap();
         assert!(place(signed) < place(FEDORA));
         assert_eq!(refusal(&plan).unwrap().1, [stay.clone(), off.clone()]);
-        // Signing the present one changes nothing for the kernel.
-        assert_eq!(
-            ways(&applied(), &[performance])[..],
-            [WayOut::TurnSecureBootOff]
-        );
-        let on_a_dell = [protected_games.clone(), sign_driver(false), off.clone()];
-        assert_eq!(ways(&dell(applied()), &[]), on_a_dell);
+        // Signing the present one with a key of the firmware changes nothing for the kernel.
+        let signing = [sign_kernels(), off.clone()];
+        assert_eq!(ways(&applied(), &[performance]), signing);
+        assert_eq!(ways(&dell(applied()), &[]), first);
+        let plan = plan_with(&catalogue, &applied(), &[], &["secure-boot-mok"]);
+        let without = [protected_games.clone(), sign_driver, off.clone()];
+        assert_eq!(refusal(&plan).unwrap().1, without);
         // A MOK key already lets the driver load.
         let enrolled = applied().secure_boot(true, Some(&list));
         let loaded = [protected_games.clone(), stay.clone(), off.clone()];
         assert_eq!(ways(&enrolled, &[]), loaded);
 
         let rpm_fusion = with_rpm_fusion(&catalogue, nvidia());
-        assert_eq!(ways(&rpm_fusion, &[]), [protected_games, off.clone()]);
+        let first = [protected_games, sign_kernels(), off.clone()];
+        assert_eq!(ways(&rpm_fusion, &[]), first);
         // Without a driver to change, there is nothing else to do.
         assert_eq!(ways(&nvidia(), &[]), [stay.clone(), off.clone()]);
         let free = nvidia().command(&check_of(&catalogue, signed), 0, "");
@@ -3447,7 +3448,7 @@ fn a_leftover_driver_that_secure_boot_refuses_is_told_too() {
     assert_eq!(told(replaced, &[]), expected(false, &ways, true));
 }
 
-/// A kernel of CachyOS refuses the driver, whatever signed it, and this is already told.
+/// A kernel of CachyOS that the personal key signed refuses the driver, and this is already told.
 #[test]
 fn a_kernel_that_refuses_the_driver_is_the_only_warning() {
     let catalogue = catalogue();
@@ -4593,15 +4594,6 @@ fn simulate(random: &mut Random, catalogue: &[Entry], leftovers: &[Entry]) -> Si
     if dell {
         machine = self::dell(machine);
     }
-    let nvidia = [facts["gpu-nvidia-current"], facts["gpu-nvidia-580xx"]];
-    let both = if setup_mode.is_none() || nvidia.contains(&None) {
-        None
-    } else {
-        let signed = [secure_boot, setup_mode, personal_key].contains(&Some(true));
-        Some(signed && nvidia.contains(&Some(true)))
-    };
-    facts.insert("nvidia-with-secure-boot", both);
-
     let tpm2 = *random.pick(&[Some(true), Some(true), Some(false), None]);
     if let Some(present) = tpm2 {
         let version = if present { "2\n" } else { "1\n" };
@@ -4875,16 +4867,25 @@ fn suits(entry: &Entry, simulated: &Simulated) -> bool {
         && entry.list("when_none").iter().all(|name| is(name, false))
         && (when_any.is_empty() || when_any.iter().any(|name| is(name, true)))
         && !(depends_on_secure_boot && needs_signatures(simulated).is_none())
+        && !(entry.flag("unsigned_kernel") && !knows_the_nvidia_cards(simulated))
 }
 
 const SIGNING: &str = "kernel-cachyos-signing";
 const LOCAL_SIGNING: &str = "kernel-cachyos-local-signing";
 const MOK: &str = "secure-boot-mok";
 
-/// Whether the local key signs those that are there once these are applied.
+/// Whether the local key signs those that are there once these are applied, or the first one,
+/// which comes signed if this key is enrolled.
 fn are_signed_locally(will_be_done: impl Fn(&str) -> bool, simulated: &Simulated) -> bool {
+    let mut kernels = ["lto", "gcc", "lts"].iter();
+    let has_none = !simulated.is_certain(OTHER_CACHYOS)
+        && !kernels.any(|name| {
+            let kernel = format!("kernel-cachyos-{name}");
+            simulated.applied.contains(&kernel)
+        });
     simulated.facts["cachyos-with-local-key"] == Some(true)
         && (will_be_done(LOCAL_SIGNING) || simulated.applied.contains(LOCAL_SIGNING))
+        || simulated.done.contains(MOK) && has_none
 }
 
 /// Whether the CachyOS kernels are signed once these are applied: nothing if this is not
@@ -4918,7 +4919,12 @@ fn prerequisites<'e>(entry: &'e Entry, simulated: &Simulated) -> Vec<Vec<&'e str
         .collect();
     lists.push(entry.list("requires_any"));
     if needs_signatures(simulated) == Some(true) {
-        lists.push(entry.list("requires_if_secure_boot"));
+        let mut keys = entry.list("requires_if_secure_boot");
+        // Next to an NVIDIA card, a CachyOS kernel refuses the driver that a key of the firmware signed.
+        if entry.text("choice").is_none() && may_have_nvidia(simulated) && keys.contains(&MOK) {
+            keys = vec![MOK];
+        }
+        lists.push(keys);
     }
     lists.retain(|list| !list.is_empty());
     lists
@@ -5288,7 +5294,7 @@ fn violations(
     if simulated.is_certain(OTHER_CACHYOS) {
         refused_kernels.push(OTHER_CACHYOS.into());
     }
-    let is_refused = signed == Some(false) || !accept_the_driver(simulated);
+    let is_refused = signed == Some(false) || !accept_the_driver(will_be_done, simulated);
     refused_kernels.retain(|_| fact("secure-boot") == Some(true) && is_refused);
     let told = plan.warnings.iter().find_map(|warning| match warning {
         Warning::RefusedKernels {
@@ -5440,7 +5446,11 @@ fn violations(
             ExcludedReason::Undetermined { detections } => {
                 let on_secure_boot = !one.list("requires_if_secure_boot").is_empty();
                 detections.iter().all(|detection| {
+                    let cards = [Detection::GpuNvidiaCurrent, Detection::GpuNvidia580xx];
                     answered(&[*detection], &["when", "when_any", "when_none"], None)
+                        || one.flag("unsigned_kernel")
+                            && cards.contains(detection)
+                            && simulated.facts[name_of(*detection).as_str()].is_none()
                         || on_secure_boot
                             && [
                                 Detection::SecureBoot,
@@ -5494,7 +5504,12 @@ fn violations(
             ExcludedReason::Refused => refused(id),
             ExcludedReason::NotSelected => {
                 let waits = usage_is_open && one.flag("before_secure_boot");
-                (one.only_on_request() || waits) && !added(id) && !refused(id)
+                // The enrolled key only came with the kernel that is there: the user chooses the driver.
+                let has_kernel = retained.iter().any(|one| one.flag("unsigned_kernel"));
+                let has_its_key = one.list("requires_if_secure_boot").contains(&MOK)
+                    && is_retained(MOK)
+                    && has_kernel;
+                (one.only_on_request() || waits || has_its_key) && !added(id) && !refused(id)
             }
             ExcludedReason::OtherApplied { applied } => {
                 let other = entry(applied);
@@ -5818,8 +5833,10 @@ fn violations(
         // It is the one of a CachyOS kernel.
         let has_kernel = planned.iter().any(|one| one.flag("unsigned_kernel"));
         let is_first = simulated.dell || is_enrolled || has_kernel;
+        // Next to an NVIDIA card, this kernel takes no other one.
+        let is_only = has_kernel && may_have_nvidia(simulated);
         check(
-            is_kept || refused(key) || is_first && !has_other_key,
+            is_kept || refused(key) || is_only || is_first && !has_other_key,
             mok,
             "takes the place of the other key",
         );
@@ -5862,18 +5879,27 @@ fn violations(
 }
 
 /// Whether the CachyOS kernels can be used with Secure Boot, once signed: they refuse the
-/// driver of an NVIDIA card.
-fn accept_the_driver(simulated: &Simulated) -> bool {
+/// driver of an NVIDIA card, unless the local key signs both.
+fn accept_the_driver(will_be_done: impl Fn(&str) -> bool, simulated: &Simulated) -> bool {
+    !may_have_nvidia(simulated) || are_signed_locally(will_be_done, simulated)
+}
+
+fn knows_the_nvidia_cards(simulated: &Simulated) -> bool {
     let mut cards = ["gpu-nvidia-current", "gpu-nvidia-580xx"].iter();
-    cards.all(|card| simulated.facts[card] == Some(false))
+    cards.all(|card| simulated.facts[card].is_some())
+}
+
+fn may_have_nvidia(simulated: &Simulated) -> bool {
+    let mut cards = ["gpu-nvidia-current", "gpu-nvidia-580xx"].iter();
+    cards.any(|card| simulated.facts[card] != Some(false))
 }
 
 /// What Secure Boot would refuse, or what nothing says it would accept, once these are
 /// applied: the kernel that starts by default, or the driver of the NVIDIA card.
 fn not_accepted(ids: &[&str], catalogue: &[Entry], simulated: &Simulated) -> Option<String> {
     let will_be = |id: &str| ids.contains(&id) || simulated.done.contains(id);
-    let signs =
-        are_signed(will_be, catalogue, simulated) == Some(true) && accept_the_driver(simulated);
+    let signs = are_signed(will_be, catalogue, simulated) == Some(true)
+        && accept_the_driver(will_be, simulated);
     let starts_fedora = will_be(FEDORA) && !ids.contains(&"kernel-cachyos-default");
     if !starts_fedora {
         let mut kernels = catalogue.iter().filter(|e| e.flag("unsigned_kernel"));
@@ -5974,6 +6000,7 @@ fn is_told(
         let is_retained = |id: &str| plan.retained.iter().any(|r| r.modification.id == id);
         let will_be = |id: &str| is_retained(id) || simulated.done.contains(id);
         are_signed(will_be, catalogue, simulated) == Some(true)
+            && accept_the_driver(will_be, simulated)
     };
     let would_sign = signs(plan) || asked.is_some_and(signs);
     // A driver that is there may be in its way: the plan then promises nothing.
@@ -6486,7 +6513,7 @@ fn respects_every_rule_on_many_machines() {
     // The driver "Performance" of each series, and the kernels with what goes with them.
     let drivers = ["nvidia-driver", "nvidia-driver-580xx", "cuda", "cuda-580xx"];
     let kernels = CACHYOS.iter().filter(|id| **id != SIGNING);
-    let kernels = kernels.chain(&["kernel-cachyos-lts", "ksm"]);
+    let kernels = kernels.chain(&["kernel-cachyos-gcc", "kernel-cachyos-lts", "ksm"]);
     let expected = drivers.iter().chain(kernels).map(|id| id.to_string());
     assert_eq!(after_key, expected.collect(), "never after the local key");
     // The removal with each signed driver, and the refusals that forbid both.

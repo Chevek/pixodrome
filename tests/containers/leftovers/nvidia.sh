@@ -527,10 +527,10 @@ driver_commands() {
 }
 
 # The commands of the driver of Terra for a series, which the plan retains. The packages for
-# 32 bits may lag behind: they do not matter here.
+# 32 bits may lag behind: they do not matter here. The other arguments are choices to add.
 terra_commands() {
     local driver="nvidia-driver$1" commands
-    choices=(--add "$driver")
+    choices=(--add "$driver" "${@:2}")
     commands="$(ask commands "$driver")" || return
     if ! same_version_in_terra "$driver-libs"; then
         echo "     Without the packages for 32 bits, late in Terra" >&2

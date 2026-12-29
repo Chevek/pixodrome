@@ -5,7 +5,7 @@
 //! enrol: root never trusts the copy of its certificate that the plan reads.
 
 use crate::driver_module::{DriverSignature, is_driver};
-use crate::resolution::{NVIDIA_DRIVERS, Resolution, Selection};
+use crate::resolution::{NVIDIA_DRIVERS, Resolution, Selection, alternatives};
 use crate::secure_boot::signs_kernels;
 use crate::states::Presence;
 use crate::suitability::may_have_its_hardware;
@@ -83,8 +83,8 @@ impl From<&NextPass<'_>> for Warning {
 pub(crate) struct OnMachine<'f> {
     pub(crate) modification: &'f dyn Fn(&Modification) -> Presence,
     pub(crate) leftover: &'f dyn Fn(&Leftover) -> Presence,
-    /// Whether Secure Boot refuses the driver in use, for certain. Not if its key only waits for
-    /// the MOK screen, nor without an answer.
+    /// Whether Secure Boot refuses the driver in use, for certain and whatever kernel starts. Not
+    /// if its key only waits for the MOK screen, nor without an answer.
     pub(crate) refuses_driver: &'f dyn Fn() -> bool,
 }
 
@@ -116,7 +116,7 @@ pub(crate) fn kept_instead_of<'a>(
             && analysis.detection(Detection::PersonalKey) == Answer::Yes;
         let is_signed_otherwise = has_personal_key
             && catalogue.modifications.iter().any(|m| {
-                modification.requires_if_secure_boot.contains(&m.id)
+                alternatives(modification, analysis).any(|ids| ids.contains(&m.id))
                     && signs_kernels(m, catalogue)
                     && matches!((found.modification)(m), Presence::Found)
             });
