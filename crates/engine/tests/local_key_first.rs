@@ -157,6 +157,14 @@ fn the_root_helper_refuses_to_replace_the_driver_before_the_key() {
                 []
             );
         }
+        // Only root can tell: enrolled without Pixodrome, this key has no copy yet.
+        let known_to_root = machine(&catalogue, card, true, &["terra", signed, KEY])
+            .secure_boot(true, Some(&unknown_mok()));
+        assert_eq!(
+            to_run(&plan(&catalogue, &known_to_root, &[driver, KEY])),
+            [KEY]
+        );
+        assert_eq!(refusals(&catalogue, &known_to_root, &both), []);
         let without = machine(&catalogue, card, true, &["terra"]);
         assert_eq!(refusals(&catalogue, &without, &both), []);
     }

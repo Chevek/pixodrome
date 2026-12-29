@@ -28,7 +28,7 @@ L'utilisateur voit un seul choix, « CachyOS Kernel », jamais coché au départ
 
 - **Déjà installé** : ce noyau reste retenu, avec ses réglages et sa place par défaut, sans être demandé. S'il ne convient plus à la carte, il reste aussi, mais la variante qui convient ne vient que sur demande.
 - **Carte NVIDIA absente des listes** : ni pilote ni noyau d'office. **Carte trop ancienne** : comme sans carte NVIDIA.
-- **« Protected Games » en place** : ce pilote ne va qu'avec le noyau Fedora. Le plan le garde, laisse CachyOS de côté, et propose d'ajouter « Performance » avec lui (`kernel-needs-driver`).
+- **« Protected Games » en place** : ce pilote ne va qu'avec le noyau Fedora. Le plan le garde, laisse CachyOS de côté, et propose d'ajouter « Performance » avec lui (`kernel-needs-driver`). Si un noyau CachyOS installé reste quand même dans le plan, par exemple parce qu'une clé inconnue écarte ce pilote, ce qui a besoin de ce noyau, comme KSM, peut venir.
 - **Sans Secure Boot** : le texte montré avant le choix dit que ce noyau ne démarrera plus si Secure Boot est activé sans repasser par Pixodrome.
 
 | Modification | Paquet, COPR `bieszczaders/…` | Processeur | Carte | Secure Boot |
