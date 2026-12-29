@@ -95,12 +95,50 @@ END
     install_show_keys
 }
 
+# The plan of alice, with these choices: what it sends to the helper, or the codes of its warnings.
+ask_plan() {
+    podman exec --user alice --env XDG_CURRENT_DESKTOP=GNOME "$container" pixodrome-cli plan --json "${@:2}" \
+        > "$work/plan.json" 2>> "$work/log" || fail "no plan"
+    python3 -I -c 'import json, sys
+plan = json.load(open(sys.argv[1]))
+if sys.argv[2] == "warnings": print(*(w["code"] for w in plan["warnings"]))
+else: print(*(e["id"] for e in plan["retained"] + plan["leftovers"] if e["to_run"]))' "$work/plan.json" "$1"
+}
+
+# Only root can tell whether an unknown MOK key is the one of akmods. The first list is made without
+# this answer: nothing starts, and the next plan has it.
+unknown_key_of_another_program() {
+    local list choice
+    inside 'mv /etc/pki/akmods/certs/public_key.der /root/akmods.der
+        openssl req -new -x509 -newkey rsa:2048 -nodes -subj /CN=other -outform DER \
+            -keyout /dev/null -out /root/enrolled/other.der
+        show-keys' || fail "no other key"
+    list="$(ask_plan list --add akmods-key-removal)"
+    [[ " $list " == *" akmods-key-removal "* ]] || fail "the removal is not in the list: $list"
+    # shellcheck disable=SC2086
+    ask_helper $list
+    grep -q '{"code":"run-again"}\]' "$work/answer" || fail "nothing says to run it again"
+    if grep -q transactions-not-controlled "$work/answer"; then fail "the list is accepted"; fi
+    ok "a key that only root can recognize: the list is refused, and the same request can be made again"
+    for choice in "" akmods-key-removal; do
+        list="$(ask_plan list ${choice:+--add "$choice"})"
+        [[ " $list " != *" akmods-key-removal "* ]] || fail "the key of another program would be removed: $list"
+        accepts "the next plan is accepted, ${choice:-without any choice}" "$list"
+    done
+    [[ " $(ask_plan warnings) " == *" other-unknown-key "* ]] || fail "the other key is not announced"
+    ok "it names the key of another program"
+    inside '[[ $(stat -c %a /var/lib/pixodrome/no-local-key) == 644 && ! -s /var/lib/pixodrome/no-local-key ]]
+        rm /root/enrolled/other.der
+        mv /root/akmods.der /etc/pki/akmods/certs/public_key.der; show-keys' || fail "the key cannot come back"
+}
+
 try_version() {
     version="$1"
     : > "$work/log"
     start_computer
     show_card "$AMD"
     show_firmware 1
+    unknown_key_of_another_program
     accepts "the entry of the protected games comes without the local key" eac-boot-entry
     refuses "but not with it in the list" "secure-boot-mok eac-boot-entry" \
         '{"code":"incompatible","ids":["secure-boot-mok","eac-boot-entry"]}'
