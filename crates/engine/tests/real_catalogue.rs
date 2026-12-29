@@ -5312,18 +5312,30 @@ fn is_ready_for_the_factory_keys(plan: &Plan, catalogue: &[Entry], simulated: &S
     // RPM Fusion has one for the older cards too.
     let has_no_card =
         !may_have_nvidia(simulated) && simulated.facts["gpu-nvidia-too-old"] == Some(false);
+    // Without the list of the cards, some are not even looked for.
+    let is_unseen = |one: &Entry| {
+        let mut excluded = plan.excluded.iter();
+        may_have_its_hardware(one, simulated)
+            && excluded.any(|x| x.modification.id == one.id && x.state.is_none())
+    };
+    let all_seen = !catalogue.iter().filter(drivers).any(is_unseen);
     let driver_starts = has_no_card
-        || if simulated.shows(RPM_FUSION) {
-            simulated.is_certain(RPM_FUSION) && simulated.driver_accepted == Some(true)
-        } else if let Some(there) = catalogue.iter().filter(drivers).find(|one| is_there(one)) {
-            signed(there)
-        } else {
-            let mut others = catalogue.iter().filter(drivers);
-            !others.any(|one| {
-                simulated.unknown.contains(&one.id) && may_have_its_hardware(one, simulated)
-            })
-        };
-    let refused = refused_kernel_by_default(&[], catalogue, simulated);
+        || all_seen
+            && if simulated.shows(RPM_FUSION) {
+                simulated.is_certain(RPM_FUSION) && simulated.driver_accepted == Some(true)
+            } else if let Some(there) = catalogue.iter().filter(drivers).find(|one| is_there(one)) {
+                signed(there)
+            } else {
+                let mut others = catalogue.iter().filter(drivers);
+                !others.any(|one| {
+                    simulated.unknown.contains(&one.id) && may_have_its_hardware(one, simulated)
+                })
+            };
+    // If both kernels are said to be the default one, the plan keeps the one of CachyOS.
+    let default = "kernel-cachyos-default";
+    let keeps_it = (plan.retained.iter()).any(|r| r.modification.id == default);
+    let kept = Vec::from_iter(keeps_it.then_some(default));
+    let refused = refused_kernel_by_default(&kept, catalogue, simulated);
     !changes_the_start && driver_starts && refused.is_none() && simulated.kernel_in_use_accepted
 }
 

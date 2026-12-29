@@ -14,7 +14,7 @@ use crate::states::{LIMIT, Presence, RunCheck, Signer};
 use crate::suitability::may_have_its_hardware;
 use crate::{
     Analysis, Answer, Detection, LocalKey, Modification, NotReady, NotReadyReason, State,
-    TakesEffect, Warning,
+    TakesEffect, UndeterminedReason, Warning,
 };
 
 /// Whether Secure Boot would start the kernel in use, without root.
@@ -156,13 +156,24 @@ impl<'a> Resolution<'a, '_> {
         let applied = drivers().find(|m| self.is_in_place(m));
         let leftover = self.leftover_in(NVIDIA_DRIVERS);
         if let Some(leftover) = leftover {
-            return if !self.is_found(leftover) {
-                not_ready(&leftover.id, NotReadyReason::Undetermined)
-            } else if analysis.driver_signature == DriverSignature::Accepted {
-                None
-            } else {
-                not_ready(&leftover.id, NotReadyReason::UnknownSigner)
-            };
+            if !self.is_found(leftover) {
+                return not_ready(&leftover.id, NotReadyReason::Undetermined);
+            }
+            if analysis.driver_signature != DriverSignature::Accepted {
+                return not_ready(&leftover.id, NotReadyReason::UnknownSigner);
+            }
+        }
+        // Without the list of the cards, some drivers are not looked for.
+        let not_checked = State::Undetermined {
+            reason: UndeterminedReason::NotChecked,
+        };
+        let mut unseen = drivers().filter(|m| analysis.state(m) == not_checked);
+        if let Some(driver) = unseen.find(|m| may_have_its_hardware(m, analysis)) {
+            return not_ready(&driver.id, NotReadyReason::Undetermined);
+        }
+        // Secure Boot accepts it.
+        if leftover.is_some() {
+            return None;
         }
         let Some(driver) = applied else {
             let may_be_there =

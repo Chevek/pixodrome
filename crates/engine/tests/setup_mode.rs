@@ -4,6 +4,8 @@
 
 mod fake_machine;
 
+use std::io::ErrorKind;
+
 use fake_machine::{
     EAC_ENTRY_BLOCKED, FakeMachine, LOCAL_KEY_CHECK, enrolled_local_key, unknown_mok,
 };
@@ -324,6 +326,32 @@ fn what_is_unknown_makes_the_factory_keys_wait() {
     let machine = unknown(new(RTX_5090), leftover);
     let expected = because(&[(leftover, Undetermined)]);
     assert_eq!(too_early(&plan(&catalogue, &machine, &[])), expected);
+}
+
+/// Without the list of the cards, not every driver is looked for: one that is not may be the one
+/// that starts, next to another that Secure Boot accepts.
+#[test]
+fn a_driver_that_was_not_looked_for_makes_the_factory_keys_wait() {
+    let catalogue = catalogue();
+    for there in [SIGNED, "nvidia-rpmfusion"] {
+        let machine = machine(&catalogue, RTX_5090, Some(&unknown_mok()), &[there])
+            .unreadable_dir("/sys/bus/pci/devices", ErrorKind::PermissionDenied)
+            .command(DRIVER_SIGNATURE_CHECK, 0, "");
+        let expected = because(&[(DRIVER, NotReadyReason::Undetermined)]);
+        let plan = plan(&catalogue, &machine, &[]);
+        assert_eq!(too_early(&plan), expected, "{there}");
+    }
+}
+
+/// Both kernels cannot start by default: if both checks say so, the one of Fedora proves nothing.
+#[test]
+fn the_kernel_of_fedora_does_not_count_next_to_its_rival() {
+    let catalogue = catalogue();
+    let machine = confirmed(&catalogue, RADEON, &[LTO, DEFAULT, FEDORA]);
+    let plan = plan(&catalogue, &machine, &[]);
+    assert_eq!(to_run(&plan), [LOCAL_SIGNING]);
+    let expected = because(&[(LOCAL_SIGNING, NotReadyReason::RestartFirst)]);
+    assert_eq!(too_early(&plan), expected);
 }
 
 /// An NVIDIA card gets the driver that Secure Boot accepts, by default: its key and the driver are
