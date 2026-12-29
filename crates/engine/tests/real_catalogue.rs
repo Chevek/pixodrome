@@ -14,10 +14,11 @@ use pixodrome_engine::{
     ActionKind, Analysis, Answer, Catalogue, ChoiceError, Choices, DRIVER_MODULE_CHECK,
     DRIVER_MODULE_KERNELS, DRIVER_SIGNATURE_CHECK, Detection, EXPECTED_RESTART, ExcludedReason,
     FORMER_KEY_KERNELS_CHECK, FORMER_LOCAL_KEY, FORMER_PERSONAL_KEY, FedoraDefault,
-    KERNEL_IN_USE_CHECK, KernelRefusal, LOCAL_KEY, LeftInPlaceReason, LeftoverOutcome, Machine,
-    Objection, Obstacle, Plan, REBUILD_DRIVER, RefusedKernels, RetainedReason, SecureBootEffect,
-    SecureBootState, State, TakesEffect, UndeterminedReason, Warning, WayOut, analyse,
-    compute_plan, load_catalogue, objections, precautions,
+    KERNEL_IN_USE_CHECK, KernelRefusal, LOCAL_KEY, LeftInPlaceReason, LeftoverOutcome,
+    LeftoverRole, Machine, Objection, Obstacle, Plan, REBUILD_DRIVER, RefusedKernels,
+    RetainedReason, Role, SecureBootEffect, SecureBootState, State, TakesEffect,
+    UndeterminedReason, Warning, WayOut, analyse, compute_plan, load_catalogue, objections,
+    precautions,
 };
 
 const V2_FLAGS: &str = "cx16 lahf_lm pni popcnt sse4_1 sse4_2 ssse3";
@@ -49,6 +50,44 @@ fn machine(card: &str, flags: &str, secure_boot: bool) -> FakeMachine {
 
 fn catalogue() -> Catalogue {
     load_catalogue(include_str!("../../../modifications.toml")).unwrap()
+}
+
+/// The decision about the kernel, the driver and the key finds its entries by their role.
+#[test]
+fn the_catalogue_carries_out_every_step_of_the_decision() {
+    let catalogue = catalogue();
+    let modifications = catalogue.modifications.iter();
+    let roles = modifications.filter_map(|m| m.role.map(|role| (role, m.id.as_str())));
+    let found: Vec<_> = roles.collect();
+    assert_eq!(
+        found,
+        [
+            (Role::EnrolLocalKey, "secure-boot-mok"),
+            (Role::EnrolUniversalBlueKey, "universal-blue-key"),
+            (Role::PerformanceDriver, "nvidia-driver"),
+            (Role::PerformanceDriver580, "nvidia-driver-580xx"),
+            (Role::ProtectedDriver, "nvidia-signed"),
+            (Role::ProtectedDriver580, "nvidia-signed-580xx"),
+            (Role::InstallCachyosLto, "kernel-cachyos-lto"),
+            (Role::InstallCachyosGcc, "kernel-cachyos-gcc"),
+            (Role::InstallCachyosLts, "kernel-cachyos-lts"),
+            (Role::SignCachyos, "kernel-cachyos-local-signing"),
+            (Role::CachyosByDefault, "kernel-cachyos-default"),
+            (Role::FedoraByDefault, "kernel-fedora-default"),
+            (Role::RemoveLocalKey, "akmods-key-removal"),
+            (Role::AddEacEntry, "eac-boot-entry"),
+        ]
+    );
+    let leftovers = catalogue.leftovers.iter();
+    let roles = leftovers.filter_map(|l| l.role.map(|role| (role, l.id.as_str())));
+    let found: Vec<_> = roles.collect();
+    assert_eq!(
+        found,
+        [
+            (LeftoverRole::OtherCachyos, "other-cachyos-kernel"),
+            (LeftoverRole::OtherDriver, "nvidia-rpmfusion"),
+        ]
+    );
 }
 
 fn analysis(machine: &FakeMachine, catalogue: &Catalogue) -> Analysis {

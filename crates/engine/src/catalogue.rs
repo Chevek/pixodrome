@@ -7,8 +7,9 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use toml::{Table, Value};
 
+use crate::role::check_roles;
 use crate::suitability::same_group;
-use crate::{Desktop, Detection};
+use crate::{Desktop, Detection, LeftoverRole, Role};
 
 /// The only version of the file format that is understood.
 const FORMAT: i64 = 1;
@@ -27,6 +28,8 @@ pub struct Catalogue {
 pub struct Leftover {
     /// Never the one of a modification.
     pub id: String,
+    /// What it is for the decision about the kernel, the driver and the key.
+    pub role: Option<LeftoverRole>,
     pub title: String,
     /// What it is, whether it was found or not.
     pub explanation: String,
@@ -117,6 +120,8 @@ pub enum ActionKind {
 #[derive(Debug)]
 pub struct Modification {
     pub id: String,
+    /// The step that it carries out in the decision about the kernel, the driver and the key.
+    pub role: Option<Role>,
     pub mode: Mode,
     pub category: Option<String>,
     /// Whether an optional modification is selected at first.
@@ -408,6 +413,14 @@ pub enum Rule {
         field: String,
         id: String,
     },
+    /// Some entries have a role, but none has this one: the decision could not carry it out.
+    MissingRole {
+        role: String,
+    },
+    /// Another entry higher in the file has the same role.
+    DuplicateRole {
+        role: String,
+    },
 }
 
 impl fmt::Display for CatalogueError {
@@ -519,6 +532,10 @@ impl fmt::Display for Rule {
                 f,
                 "`{field}` names `{id}`, which is not another member of the same `choice` group"
             ),
+            Self::MissingRole { role } => write!(f, "no entry has the role `{role}`"),
+            Self::DuplicateRole { role } => {
+                write!(f, "another entry already has the role `{role}`")
+            }
         }
     }
 }
@@ -548,6 +565,7 @@ pub fn load_catalogue(source: &str) -> Result<Catalogue, CatalogueError> {
         .collect();
     check_references(&modifications, &mut violations);
     check_leftovers(&leftovers, &modifications, &mut violations);
+    check_roles(&modifications, &leftovers, &mut violations);
     if violations.is_empty() {
         Ok(Catalogue {
             modifications,
@@ -607,6 +625,7 @@ fn read_modification(index: usize, table: Table, violations: &mut Vec<Violation>
     }
     let modification = Modification {
         id: name,
+        role: fields.optional("role"),
         mode: mode.unwrap_or(Mode::Auto),
         category: fields.optional("category"),
         default: fields.optional("default").unwrap_or_default(),
@@ -663,6 +682,7 @@ fn read_leftover(index: usize, table: Table, violations: &mut Vec<Violation>) ->
     let disposition = read_disposition(&mut fields);
     let leftover = Leftover {
         id: name,
+        role: fields.optional("role"),
         title: fields.required("title").unwrap_or_default(),
         explanation: fields.required("explanation").unwrap_or_default(),
         choice: fields.optional("choice"),

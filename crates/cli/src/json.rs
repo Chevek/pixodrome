@@ -312,6 +312,8 @@ fn violation(violation: &Violation) -> Value {
         Rule::OutsideGroup { field, id } => {
             json!({ "code": "outside-group", "field": field, "id": id })
         }
+        Rule::MissingRole { role } => json!({ "code": "missing-role", "role": role }),
+        Rule::DuplicateRole { role } => json!({ "code": "duplicate-role", "role": role }),
     };
     error["modification"] = match place {
         Place::Modification(id) => json!(id),
@@ -412,6 +414,7 @@ fn modification(modification: &Modification, reason: Value, state: Value, to_run
         undoes: _,
         replaces: _,
         unsigned_kernel: _,
+        role: _,
         before_secure_boot: _,
         needed_to_start: _,
         check: _,
@@ -463,6 +466,7 @@ fn leftover(planned: &PlannedLeftover) -> Value {
         disposition: _,
         // The part about Secure Boot and the warnings name it.
         unsigned_kernel: _,
+        role: _,
         // The reasons and the warnings name the modifications concerned.
         choice: _,
         conflicts: _,

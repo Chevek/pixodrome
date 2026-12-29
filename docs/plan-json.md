@@ -107,7 +107,7 @@ Extrait, sans tous les champs :
 
 ### Champs du catalogue absents du JSON
 
-Ils servent au moteur ou à l'assistant, qui les appliquent eux-mêmes : `default`, `default_when`, `desktops`, `when`, `when_any`, `when_none`, `ruled_out_unless`, `prefers`, `prefers_when`, `undoes`, `replaces`, `unsigned_kernel`, `before_secure_boot`, `needed_to_start`, `mok_request`, `check` et tous les `check_…`. Leur sens est en tête de `modifications.toml`.
+Ils servent au moteur ou à l'assistant, qui les appliquent eux-mêmes : `default`, `default_when`, `desktops`, `when`, `when_any`, `when_none`, `ruled_out_unless`, `prefers`, `prefers_when`, `undoes`, `replaces`, `role`, `unsigned_kernel`, `before_secure_boot`, `needed_to_start`, `mok_request`, `check` et tous les `check_…`. Leur sens est en tête de `modifications.toml`.
 
 Conséquence : le JSON seul ne dit pas quels redémarrages sont sans danger, car il faut `needed_to_start`. C'est `NextSteps`, en Rust, qui le décide : voir [Après le bilan](evenements-json.md#après-le-bilan).
 
@@ -580,6 +580,8 @@ Les suivants ont aussi `modification` : son `id`, `#N` si elle n'en a pas, ou `n
 | `prerequisite-below` | `field`, `id` | ce prérequis vient après elle dans le fichier |
 | `essential-needs-refusable` | `field`, `id` | une indispensable dépend d'une modification qui peut être refusée |
 | `outside-group` | `field`, `id` | cette modification n'est pas du même groupe `choice`, ou `replaces` nomme la modification elle-même |
+| `missing-role` | `role` | des entrées ont un `role`, mais aucune n'a celui-ci |
+| `duplicate-role` | `role` | une entrée plus haut dans le fichier a déjà ce `role` |
 | `one-sided-conflict` | `id` | le conflit n'est déclaré que d'un côté |
 | `undone-without-conflict` | `id` | `undoes` nomme une modification absente de `conflicts` |
 | `not-an-alternative` | `id` | `prefers` nomme une modification absente de `requires_any` et de `requires_if_secure_boot` |

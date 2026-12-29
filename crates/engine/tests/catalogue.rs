@@ -802,3 +802,101 @@ fn an_effect_waits_for_a_restart_or_a_new_session() {
          `new-session`"
     );
 }
+
+/// Every role, each on its own entry: the steps of the decision, then what the machine may have.
+fn with_roles(modifications: &[&str], leftovers: &[&str]) -> String {
+    let entries: Vec<_> = modifications
+        .iter()
+        .enumerate()
+        .map(|(index, role)| (format!("m{index}"), format!("role = \"{role}\"")))
+        .collect();
+    let entries: Vec<_> = entries
+        .iter()
+        .map(|(id, fields)| (id.as_str(), "auto", fields.as_str()))
+        .collect();
+    let mut source = catalogue(&entries);
+    for (index, role) in leftovers.iter().enumerate() {
+        source.push_str(&format!(
+            "[[leftover]]\nid = \"l{index}\"\ntitle = \"\"\nexplanation = \"\"\ncheck = \"\"\n\
+             role = \"{role}\"\n"
+        ));
+    }
+    source
+}
+
+const ROLES: [&str; 14] = [
+    "enrol-universal-blue-key",
+    "enrol-local-key",
+    "performance-driver",
+    "performance-driver-580xx",
+    "protected-driver",
+    "protected-driver-580xx",
+    "fedora-by-default",
+    "install-cachyos-lto",
+    "install-cachyos-gcc",
+    "install-cachyos-lts",
+    "sign-cachyos",
+    "cachyos-by-default",
+    "remove-local-key",
+    "add-eac-entry",
+];
+const LEFTOVER_ROLES: [&str; 2] = ["other-cachyos", "other-driver"];
+
+#[test]
+fn each_role_has_one_entry() {
+    assert_eq!(violations(&with_roles(&ROLES, &LEFTOVER_ROLES)), []);
+
+    for missing in ROLES {
+        let others: Vec<_> = ROLES.into_iter().filter(|role| *role != missing).collect();
+        let role = missing.into();
+        assert_eq!(
+            violations(&with_roles(&others, &LEFTOVER_ROLES)),
+            [(Place::WholeFile, Rule::MissingRole { role })]
+        );
+    }
+    let source = with_roles(&ROLES, &LEFTOVER_ROLES[..1]);
+    assert_eq!(
+        load_catalogue(&source).unwrap_err().to_string(),
+        "1 error\n- no entry has the role `other-driver`"
+    );
+
+    let twice: Vec<_> = ROLES.into_iter().chain(["sign-cachyos"]).collect();
+    let source = with_roles(&twice, &LEFTOVER_ROLES);
+    let role = "sign-cachyos".into();
+    assert_eq!(
+        violations(&source),
+        [of("m14", Rule::DuplicateRole { role })]
+    );
+    assert_eq!(
+        load_catalogue(&source).unwrap_err().to_string(),
+        "1 error\n- m14: another entry already has the role `sign-cachyos`"
+    );
+    let twice = ["other-cachyos", "other-driver", "other-driver"];
+    let role = "other-driver".into();
+    let place = Place::Leftover("l2".into());
+    assert_eq!(
+        violations(&with_roles(&ROLES, &twice)),
+        [(place, Rule::DuplicateRole { role })]
+    );
+}
+
+#[test]
+fn a_role_is_of_its_kind_of_entry() {
+    for (modifications, leftovers) in [
+        (&["other-driver"][..], &[][..]),
+        (&[][..], &["enrol-local-key"][..]),
+        (&["performance"][..], &[][..]),
+    ] {
+        let found = violations(&with_roles(modifications, leftovers));
+        let is_refused =
+            |rule: &Rule| matches!(rule, Rule::InvalidValue { field, .. } if field == "role");
+        assert!(found.iter().any(|(_, rule)| is_refused(rule)), "{found:?}");
+    }
+}
+
+/// The small catalogues of the tests say nothing of the kernel, the driver and the key. The one of
+/// Pixodrome does: see `real_catalogue.rs`.
+#[test]
+fn a_catalogue_without_any_role_is_accepted() {
+    assert_eq!(violations(&catalogue(&[("some", "auto", "")])), []);
+}

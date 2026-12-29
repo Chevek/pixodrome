@@ -51,6 +51,7 @@ mod protected_games;
 mod refused_kernels;
 mod resolution;
 mod review;
+mod role;
 mod secure_boot;
 mod setup_mode;
 mod states;
@@ -90,6 +91,7 @@ pub use plan::{
 };
 pub use precautions::{Obstacle, Precautions, precautions};
 pub use review::{Objection, objections};
+pub use role::{LeftoverRole, Role};
 pub use secure_boot::{
     KernelRefusal, REMOVE_REFUSED_KERNELS, RefusedKernels, SecureBoot, SecureBootEffect,
     SecureBootState, refused_kernels,
