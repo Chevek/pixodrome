@@ -153,6 +153,10 @@ make_computer() {
         dnf clean packages'
 }
 
+# The control of the transactions does not ask uname, but this file, that only the host can write
+# here: with the kernel of this machine in it, the same version in the container could not leave.
+show_running_kernel() { podman exec "$container" cat /etc/fake/running > "$work/osrelease" || fail "no kernel in use"; }
+
 # In a computer just made, or in one that was kept.
 install_pixodrome() {
     podman exec "$container" mkdir -p /usr/libexec/pixodrome /usr/share/pixodrome
@@ -214,6 +218,7 @@ leaves_nothing() {
 # Starts the updates, then the computer without them. $1 prints the kernel in use then.
 restart() {
     prepare "$1 > /root/next; cat /root/next | tee /etc/fake/running; [[ -s /etc/fake/running ]]"
+    show_running_kernel
     podman stop --time 10 "$container" >> "$work/log" 2>&1
     podman start "$container" >> "$work/log" 2>&1 || fail "the container does not start again"
     for _ in {1..900}; do
@@ -373,7 +378,9 @@ clean() {
 
 # The container, from an image. systemd takes over once everything is installed.
 start_container() {
+    uname -r > "$work/osrelease"
     podman run --detach --volume "$work/journal:/var/log/journal:Z" --systemd=always --cap-add=SYS_PTRACE \
+        --volume "$work/osrelease:/proc/sys/kernel/osrelease:ro,z" \
         --label "pixodrome-run=$$" --volume "$run/cpuinfo:/proc/cpuinfo:ro,z" \
         --tmpfs /sys/bus/pci/devices:rw,notmpcopyup --name "$container" "$1" \
         bash -c 'until [[ -e /ready ]]; do sleep 0.1; done; exec /sbin/init' >> "$work/log" 2>&1 ||
@@ -432,6 +439,7 @@ run_task() {
     library > "$work/lib.sh"
     start_computer
     older="$(podman exec "$container" cat /root/older-version)"
+    show_running_kernel
     install_pixodrome
     wait_for_inotify || fail "systemd cannot start"
     prepare 'touch /ready; for _ in {1..600}; do [[ $(< /proc/1/comm) != systemd ]] || exit 0; sleep 0.1; done; exit 1'

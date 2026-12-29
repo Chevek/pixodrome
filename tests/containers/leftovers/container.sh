@@ -36,7 +36,9 @@ start() {
     # --init: something must reap akmods, or it would seem to run for ever.
     # Neither the graphics cards, the firmware, the TPM nor the IOMMU of this machine can be
     # seen: the results must not depend on it.
+    uname -r > "$work/osrelease"
     podman run --detach --rm --init --name "$container" --label "pixodrome-run=$$" \
+        --volume "$work/osrelease:/proc/sys/kernel/osrelease:ro,z" \
         --volume "$run/cpuinfo:/proc/cpuinfo:ro,z" --volume "$cache/images:/var/cache/images:z" \
         --volume "$work/packages:/var/cache/libdnf5:z" \
         --security-opt unmask=/sys/firmware --tmpfs /sys/firmware:rw,notmpcopyup \
@@ -200,6 +202,8 @@ use_installed_kernel() {
     show_running_kernel "$(podman exec "$container" ls /usr/src/kernels)"
 }
 show_running_kernel() {
+    # What the control of the transactions reads, and that only the host can write here.
+    echo "$1" > "$work/osrelease"
     # shellcheck disable=SC2016
     inside 'kernel="$1"
         cp /usr/bin/uname /usr/bin/uname.real
