@@ -122,13 +122,15 @@ pub(crate) enum Presence {
     Undetermined(UndeterminedReason),
 }
 
-/// The check of a leftover succeeds if it is present.
+/// The check of a leftover succeeds if it is present. A modification whose update is unknown is
+/// there all the same.
 impl From<State> for Presence {
     fn from(state: State) -> Self {
+        let is_applied = state.is_applied();
         match state {
-            State::Done | State::UpdateAvailable => Self::Found,
             State::ToDo => Self::Absent,
-            State::Undetermined { reason } => Self::Undetermined(reason),
+            State::Undetermined { reason } if !is_applied => Self::Undetermined(reason),
+            State::Done | State::UpdateAvailable | State::Undetermined { .. } => Self::Found,
         }
     }
 }

@@ -7,7 +7,7 @@ use crate::eac::EAC_ENTRY;
 use crate::local_key_first::{LOCAL_KEY_REQUEST, NextPass};
 use crate::secure_boot::{
     KernelRefusal, KernelVerdict, RefusedKernels, kernel_verdict, may_have_nvidia_card,
-    signs_kernels, way_back_to_fedora,
+    signature_verdict, signs_kernels, way_back_to_fedora,
 };
 use crate::states::{OlderKernel, Presence, Signer};
 use crate::suitability::{
@@ -286,7 +286,16 @@ impl<'a, 'i> Resolution<'a, 'i> {
             return Ok(selection);
         };
         let mut first_error = None;
+        let mut refused = None;
         for candidate in candidates {
+            // Refusing one of a group never brings another, which the user can add.
+            let group = candidate.choice.as_ref();
+            if group.is_some() && group == refused {
+                continue;
+            }
+            if self.choices.refused.contains(&candidate.id) {
+                refused = group;
+            }
             let mut attempt = selection.clone();
             let completed = self
                 .select_for_choice(&mut attempt, candidate, choice)
@@ -969,8 +978,13 @@ impl<'a, 'i> Resolution<'a, 'i> {
             id: m.id.clone(),
         }));
         let leftovers = self.catalogue.leftovers.iter();
+        // One that is perhaps there may have come before the key that signs the next ones.
+        let are_signed = KernelVerdict::Usable
+            == signature_verdict(self.catalogue, self.analysis, |m| {
+                self.is_ensured(&m.id, selection)
+            });
         let other_kernels: Vec<_> = leftovers
-            .filter(|l| l.unsigned_kernel && !starts_fedora && !is_usable)
+            .filter(|l| l.unsigned_kernel && !starts_fedora && !are_signed)
             .collect();
         let found = other_kernels
             .iter()

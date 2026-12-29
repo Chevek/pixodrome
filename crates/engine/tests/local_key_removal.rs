@@ -496,6 +496,35 @@ fn once_the_key_is_gone_the_entry_comes() {
     }
 }
 
+/// Two cards of different series: only the user replaces the driver of one with that of the other.
+#[test]
+fn the_removal_never_brings_another_driver_than_the_refused_one() {
+    let catalogue = catalogue();
+    let two_cards = || {
+        let [current, older] = [RTX_5090, GTX_1070].map(|(vendor, id)| (vendor, id, "0x030000"));
+        machine(RTX_5090).pci(&[current, older])
+    };
+    let [current, older] = NVIDIA.map(|(_, [signed, _])| signed);
+    for (there, refused, other) in [(None, current, older), (Some(older), older, current)] {
+        let machine = with(&catalogue, two_cards(), there.as_slice());
+        let mut analysis = analyse(&machine).unwrap();
+        analysis.check_states(&machine, &catalogue);
+        let refusing = |added: &[&str]| Choices {
+            refused: vec![refused.into()],
+            ..choices(added)
+        };
+        let error = compute_plan(&catalogue, &analysis, &refusing(&[REMOVAL])).unwrap_err();
+        let expected = ChoiceError::PrerequisiteRefused {
+            choice: REMOVAL.into(),
+            prerequisite: refused.into(),
+        };
+        assert_eq!(error, expected);
+        let choices = refusing(&[REMOVAL, other]);
+        let plan = compute_plan(&catalogue, &analysis, &choices).unwrap();
+        assert!(to_run(&plan).iter().any(|id| id == other));
+    }
+}
+
 /// Pixodrome did not make it: it stays, and the protected games stay out.
 #[test]
 fn another_unknown_key_stays_and_the_plan_tells_it() {

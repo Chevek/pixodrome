@@ -758,6 +758,103 @@ fn a_personal_key_is_not_enough_next_to_an_nvidia_card() {
     }
 }
 
+/// The personal key signed this kernel, which starts but refuses the driver: it only becomes the
+/// default one once the local key has signed both.
+#[test]
+fn next_to_an_nvidia_card_a_signed_kernel_waits_for_the_local_key_to_start_by_default() {
+    let catalogue = catalogue();
+    for (card, kernel, [driver, ..]) in NVIDIA {
+        let there = ["terra", driver, kernel, PERSONAL_KEY, PERSONAL_SIGNING];
+        let machine = nvidia(&catalogue, card, &there).personal_key();
+        let plan = plan(&catalogue, &machine, &[KEY]);
+        assert_eq!(waiting(&plan), Some((vec![DEFAULT.into()], vec![])));
+        assert_eq!(kernels_to_run(&plan), [KEY, FEDORA]);
+        assert_eq!(refusals(&catalogue, &machine, &plan.ids_to_run()), []);
+        let id = DEFAULT.into();
+        assert_eq!(
+            refusals(&catalogue, &machine, &[KEY, DEFAULT]),
+            [Objection::AwaitingLocalKey { id }]
+        );
+    }
+}
+
+/// Without an NVIDIA card, this signature is enough, whether what made it is up to date or not, or
+/// if nothing tells.
+#[test]
+fn a_kernel_that_the_personal_key_signed_does_not_wait_for_the_local_key() {
+    let catalogue = catalogue();
+    for code in [0, 10, 11, 12] {
+        let machine = [LTO, PERSONAL_KEY]
+            .iter()
+            .fold(amd(), |m, id| m.command(&check(&catalogue, id), 0, ""))
+            .personal_key()
+            .command(&check(&catalogue, PERSONAL_SIGNING), code, "");
+        let plan = plan(&catalogue, &machine, &[KEY]);
+        assert_eq!(waiting(&plan), None, "{code}");
+        assert!(kernels_to_run(&plan).contains(&DEFAULT.into()), "{code}");
+        assert_eq!(refusals(&catalogue, &machine, &plan.ids_to_run()), []);
+    }
+}
+
+/// The user asks for this kernel, and refuses what the personal key would sign it with.
+#[test]
+fn refusing_the_signature_of_the_personal_key_asks_for_the_local_key() {
+    let catalogue = catalogue();
+    let personal = check(&catalogue, PERSONAL_KEY);
+    let machine = amd().personal_key().command(&personal, 0, "");
+    let machine = machine.command(&check(&catalogue, LTO), 0, "");
+    let mut analysis = analyse(&machine).unwrap();
+    analysis.check_states(&machine, &catalogue);
+    let choices = Choices {
+        added: vec![DEFAULT.into()],
+        refused: vec![PERSONAL_SIGNING.into()],
+    };
+    let plan = compute_plan(&catalogue, &analysis, &choices).unwrap();
+    assert_eq!(waiting(&plan), Some((vec![DEFAULT.into()], vec![])));
+    // Until then, nothing has signed the kernel that is there: the one of Fedora starts.
+    assert_eq!(kernels_to_run(&plan), [KEY, FEDORA]);
+    assert_eq!(refusals(&catalogue, &machine, &plan.ids_to_run()), []);
+}
+
+/// The kernel gives way to "Protected Games": that is why it does not start by default. The kernel
+/// of Fedora only takes its place then, and leaving that one out would change nothing.
+#[test]
+fn the_default_place_says_that_it_lacks_the_kernel_and_not_that_fedora_has_it() {
+    let catalogue = catalogue();
+    for (card, kernel, [_, signed, _]) in NVIDIA {
+        let machine = nvidia(&catalogue, card, &[kernel, signed, SIGNED_KEY]);
+        let plan = plan(&catalogue, &machine, &[DEFAULT]);
+        assert_eq!(kernels_to_run(&plan), [FEDORA, EAC]);
+        let mut excluded = plan.excluded.iter();
+        let default = excluded.find(|e| e.modification.id == DEFAULT).unwrap();
+        let ExcludedReason::NoAlternativePrerequisite { candidates } = &default.reason else {
+            panic!("{:?}", default.reason);
+        };
+        assert!(candidates.contains(&kernel.into()));
+        assert_eq!(default.other_reasons, []);
+    }
+}
+
+/// Without "Performance", the kernel cannot come, so the driver in place has no reason to go.
+#[test]
+fn refusing_performance_leaves_the_driver_in_place() {
+    let catalogue = catalogue();
+    for (card, kernel, [driver, signed, _]) in NVIDIA {
+        for there in [&[signed, SIGNED_KEY][..], &[signed, SIGNED_KEY, driver]] {
+            let machine = nvidia(&catalogue, card, there);
+            let mut analysis = analyse(&machine).unwrap();
+            analysis.check_states(&machine, &catalogue);
+            let choices = Choices {
+                added: vec![kernel.into()],
+                refused: vec![driver.into()],
+            };
+            let plan = compute_plan(&catalogue, &analysis, &choices).unwrap();
+            assert!(plan.retained.iter().any(|r| r.modification.id == signed));
+            assert_eq!(all_to_run(&plan), [EAC]);
+        }
+    }
+}
+
 /// Secure Boot was turned on after "Performance" and this kernel: one key signs both.
 #[test]
 fn a_kernel_next_to_performance_is_signed_once_the_key_is_confirmed() {

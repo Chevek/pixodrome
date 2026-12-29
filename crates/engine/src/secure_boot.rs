@@ -118,7 +118,13 @@ impl SecureBoot {
         } else {
             analysis.if_secure_boot_was(true)
         };
-        if let Some(with) = Prospect::new(catalogue, &if_on, choices) {
+        // Each side may leave out the CachyOS kernel that the user asks for, as its plan would.
+        let followed = |analysis: &Analysis| {
+            let needs_driver = NeedsDriver::find(&Resolution::new(catalogue, analysis, choices));
+            let needs_driver = needs_driver.ok().flatten();
+            needs_driver.map_or_else(|| choices.clone(), |needs| needs.others)
+        };
+        if let Some(with) = Prospect::new(catalogue, &if_on, &followed(&if_on)) {
             on.extend(with.kernel_if_on());
             on.extend(if state == SecureBootState::Off {
                 driver_once_turned_on(catalogue, analysis, choices, &with)
@@ -126,10 +132,7 @@ impl SecureBoot {
                 with.driver()
             });
         }
-        let needs_driver = NeedsDriver::find(&Resolution::new(catalogue, &if_off, choices));
-        let needs_driver = needs_driver.ok().flatten();
-        let choices = needs_driver.as_ref().map_or(choices, |needs| &needs.others);
-        if let Some(without) = Prospect::new(catalogue, &if_off, choices) {
+        if let Some(without) = Prospect::new(catalogue, &if_off, &followed(&if_off)) {
             off.extend(without.kernel_if_off());
             off.extend(without.driver());
         }
@@ -229,6 +232,8 @@ impl<'a, 'i> Prospect<'a, 'i> {
             let with = self
                 .resolution
                 .with_additions(std::slice::from_ref(&kernel.id))?;
+            // What waits for the Setup Mode signs nothing yet.
+            let with = with.without(&self.resolution.awaiting_setup_mode(&with));
             with.contains(&kernel.id).then_some(with)
         });
         let selection = once_asked.as_ref().unwrap_or(&self.ready);
@@ -404,6 +409,23 @@ pub(crate) fn kernel_verdict(
     analysis: &Analysis,
     is_done: impl Fn(&Modification) -> bool,
 ) -> KernelVerdict {
+    // Without any yet, the one that comes is signed as it arrives.
+    if has_local_key(catalogue, analysis)
+        && installed_kernels(catalogue, analysis).is_empty()
+        && !is_leaving(catalogue, analysis, &is_done)
+    {
+        return KernelVerdict::Usable;
+    }
+    signature_verdict(catalogue, analysis, is_done)
+}
+
+/// The same, only from what has signed all the kernels of this computer: also true of one that is
+/// only perhaps there.
+pub(crate) fn signature_verdict(
+    catalogue: &Catalogue,
+    analysis: &Analysis,
+    is_done: impl Fn(&Modification) -> bool,
+) -> KernelVerdict {
     let keys = || {
         catalogue
             .modifications
@@ -433,11 +455,8 @@ pub(crate) fn kernel_verdict(
             (false, may_be_there && keys().any(is_unknown))
         }
     };
-    // Without any yet, the one that comes is signed as it arrives.
-    let comes_signed =
-        has_local_key(catalogue, analysis) && installed_kernels(catalogue, analysis).is_empty();
     // The same key then signs the driver, and shim has it.
-    if !loses_key && (is_signed_locally(catalogue, analysis, is_done) || comes_signed) {
+    if !loses_key && is_signed_locally(catalogue, analysis, is_done) {
         return KernelVerdict::Usable;
     }
     let refuses_driver = may_have_nvidia_card(analysis);
