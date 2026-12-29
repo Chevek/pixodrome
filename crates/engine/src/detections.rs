@@ -22,8 +22,8 @@ use crate::Machine;
 pub use brand::Brand;
 pub(crate) use brand::{detect as detect_brand, is_dell as is_made_by_dell};
 pub(crate) use firmware::lacks_secure_boot;
-pub(crate) use local_key::detect as detect_local_key;
 pub use local_key::{FORMER_LOCAL_KEY, LOCAL_KEY, LocalKey};
+pub(crate) use local_key::{detect as detect_local_key, detect_other as detect_other_unknown_key};
 pub(crate) use security::active_iommu;
 
 /// A finding about the machine that makes a modification relevant.
@@ -82,6 +82,10 @@ pub enum Detection {
     /// The local key is enrolled, and a CachyOS kernel is there for it to sign.
     #[serde(rename = "cachyos-with-local-key")]
     CachyosWithLocalKey,
+    /// The local key, the one of today or the former one, is enrolled, or an unknown key that
+    /// nothing tells apart from it: root then tells, before anything is removed.
+    #[serde(rename = "removable-mok")]
+    RemovableMok,
 }
 
 impl Detection {
@@ -91,7 +95,7 @@ impl Detection {
 
     /// Every detection, in the order of display. The size refers to the last
     /// variant, so that a forgotten one does not compile.
-    pub const ALL: [Self; Self::CachyosWithLocalKey as usize + 1] = [
+    pub const ALL: [Self; Self::RemovableMok as usize + 1] = [
         Self::GpuAmd,
         Self::GpuIntel,
         Self::GpuIntelRecent,
@@ -112,6 +116,7 @@ impl Detection {
         Self::UnknownMok,
         Self::DefaultKernelFollowed,
         Self::CachyosWithLocalKey,
+        Self::RemovableMok,
     ];
 }
 
@@ -152,7 +157,7 @@ pub(crate) fn detect(machine: &dyn Machine) -> Detections {
     startup_menu::detect(machine, &mut detections);
     storage::detect(machine, &mut detections);
     gpu::detect(machine, &mut detections);
-    local_key::detect_kernels(machine, &mut detections);
+    local_key::detect_uses(machine, &mut detections);
     // Last: it needs the answers of the others.
     detections
 }

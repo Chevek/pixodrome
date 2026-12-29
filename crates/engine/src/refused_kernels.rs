@@ -261,6 +261,8 @@ impl<'a> Resolution<'a, '_> {
             keys.any(|m| m.needs_setup_mode && self.analysis.state(m) == State::Done);
         if selection.contains(&key.id)
             || has_personal_key
+            // That would cancel the removal of this key.
+            || self.analysis.local_key() == LocalKey::Leaving
             || self.analysis.state(key) == State::Done
             || self.has_driver_for_secure_boot(selection)
         {

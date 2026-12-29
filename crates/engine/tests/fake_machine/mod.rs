@@ -192,6 +192,23 @@ impl FakeMachine {
             .command(LOCAL_KEY_CHECK, 0, "")
     }
 
+    /// The next start is to remove the local key, after [`Self::local_key`]. Only root can read
+    /// what this start will ask.
+    pub fn local_key_to_delete(mut self, is_root: bool) -> Self {
+        const EFIVARS: &str = "/sys/firmware/efi/efivars";
+        const DELETIONS: &str = "MokDel-605dab50-e046-4300-abb6-3dd810dd8b23";
+        let names = self.directories.get_mut(EFIVARS).unwrap();
+        names.as_mut().unwrap().push(DELETIONS.into());
+        let path = format!("{EFIVARS}/{DELETIONS}");
+        if is_root {
+            let content = [&[7, 0, 0, 0], &enrolled_local_key()[..]].concat();
+            self.bytes(&path, &content).command(LOCAL_KEY_CHECK, 1, "")
+        } else {
+            self.unreadable(&path, io::ErrorKind::PermissionDenied)
+                .command(LOCAL_KEY_CHECK, 126, "")
+        }
+    }
+
     pub fn file(self, path: &str, content: &str) -> Self {
         self.bytes(path, content.as_bytes())
     }

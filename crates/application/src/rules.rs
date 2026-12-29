@@ -51,11 +51,12 @@ fn failures_behind(
     for id in &modification.requires {
         failed.extend(failures_of(id, reports).unwrap_or_default());
     }
-    // The keys for Secure Boot only suit a machine that needs one of them: a
-    // failed one in the list is enough to know that this is such a machine.
+    // The keys for Secure Boot and the drivers for NVIDIA cards only suit a machine that needs
+    // one of them: a failed one in the list is enough to know that this is such a machine.
     for alternatives in [
         &modification.requires_any,
         &modification.requires_if_secure_boot,
+        &modification.requires_if_nvidia,
     ] {
         let known: Vec<_> = alternatives
             .iter()

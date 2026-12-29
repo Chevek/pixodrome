@@ -414,8 +414,9 @@ fn says_of_the_driver_and_of_the_kernel_what_the_plan_does() {
     let unknown = nvidia(true).secure_boot(true, Some(&list));
     let [on, _] = said(&unknown, &[], &[]);
     assert_eq!(on, [CachyosOnRequest, NoDriver]);
+    // This choice gives up the key that would sign the CachyOS kernel.
     let [on, _] = said(&unknown, &["nvidia-signed"], &[]);
-    assert_eq!(on, [CachyosOnRequest, ProtectedGames]);
+    assert_eq!(on, [ProtectedGames]);
 
     // Performance stays with Secure Boot already on, but gives way before it is turned on.
     let [on, _] = said(&applied(nvidia(true), performance), &[], &[]);
@@ -621,7 +622,7 @@ fn protected_games_and_its_key_come_before_secure_boot() {
         assert_eq!(before(&rpm_fusion), first(&all, true));
         // The key that keeps protected games out goes away with it.
         let akmods = installed.secure_boot(false, Some(&list));
-        let with_removal = [SIGNED_KEY, signed, REMOVAL];
+        let with_removal = [SIGNED_KEY, signed, FEDORA, REMOVAL];
         assert_eq!(before(&akmods), first(&with_removal, true));
         // The kernel comes last, once the one of the driver is there.
         let both =
@@ -1121,7 +1122,15 @@ fn the_setup_mode_only_shows_the_usages_that_are_possible() {
     assert_eq!(shown(&no_tpm, &[], &[]), with_cachyos());
     let list = unknown_mok();
     let unknown = machine(RADEON_RX_7900, V3_FLAGS, false).setup_mode(Some(&list));
-    assert_eq!(shown(&unknown, &[], &[]), with_cachyos());
+    // Perhaps the one of this computer: the root helper compares them before it removes one.
+    let in_two_passes = Usage::ProtectedGames {
+        add: vec![REMOVAL.into()],
+        entry: false,
+        fedora_default: false,
+    };
+    let expected = Some(vec![in_two_passes, cachyos(lto, true)]);
+    assert_eq!(shown(&unknown, &[], &[]), expected);
+    assert_eq!(shown(&unknown, &[], &[REMOVAL]), with_cachyos());
     let old = amd().file("/proc/cpuinfo", "flags : sse2\n");
     assert_eq!(shown(&old, &[], &[]), to_play());
     let nothing = no_tpm.file("/proc/cpuinfo", "flags : sse2\n");
@@ -1251,10 +1260,11 @@ fn the_first_pass_brings_the_kernel_of_fedora_back_too() {
     assert_eq!(usages(&plan), None);
     assert!(plan.ids_to_run().contains(&FEDORA));
 
-    // The driver alone tells enough what this computer is for.
+    // The driver alone tells enough what this computer is for. The removal of the key brings
+    // the kernel of Fedora back.
     let plan = plan_with(&catalogue, &machine, &["nvidia-signed"], &[]);
     assert_eq!(usages(&plan), None);
-    assert!(plan.warnings.contains(&not_ready(FEDORA, ToDo, false)));
+    assert!(plan.ids_to_run().contains(&FEDORA));
 }
 
 #[test]
@@ -3100,7 +3110,10 @@ fn the_local_key_that_is_enrolled_is_used_again() {
         // Without a driver, the user chooses it, as with any unknown key.
         let plan = plan_with(&catalogue, &enrolled(), &[], &[]);
         assert_eq!(delicate(&plan), [""; 0]);
-        assert_eq!(plan.warnings, [Warning::NvidiaFreeDriver]);
+        let to_play = Warning::ProtectedGamesOnRequest {
+            add: vec![signed.clone()],
+        };
+        assert_eq!(plan.warnings, [to_play, Warning::NvidiaFreeDriver]);
         assert_eq!(*reason(&plan, &signed), unknown_key(Some(REMOVAL)));
 
         let plan = plan_with(&catalogue, &enrolled(), &[driver], &[]);
@@ -3759,7 +3772,13 @@ fn protected_games_removes_the_akmods_key_when_an_unknown_one_is_enrolled() {
 
 #[test]
 fn every_request_for_the_mok_screen_uses_the_code_that_pixodrome_gives() {
-    const SCRIPT: &str = "/usr/libexec/pixodrome/pixodrome-mok";
+    const SCRIPTS: &str = "/usr/libexec/pixodrome";
+    // The second one looks at the facts first, then gives the code to the first one: see
+    // tests/mok.sh.
+    let ask = |id: &str| match id {
+        REMOVAL => format!("{SCRIPTS}/pixodrome-local-key-removal ask"),
+        _ => format!("{SCRIPTS}/pixodrome-mok --enroll "),
+    };
     let catalogue = catalogue();
     let mut ids = Vec::new();
     for m in &catalogue.modifications {
@@ -3772,7 +3791,7 @@ fn every_request_for_the_mok_screen_uses_the_code_that_pixodrome_gives() {
             );
         }
         assert_eq!(
-            m.commands.contains(SCRIPT),
+            m.commands.contains(&ask(&m.id)),
             m.mok_request.is_some(),
             "{}",
             m.id
@@ -3786,7 +3805,7 @@ fn every_request_for_the_mok_screen_uses_the_code_that_pixodrome_gives() {
             "{}",
             m.id
         );
-        let given = format!("printf '%s\\n' \"$code\" | {SCRIPT} --enroll ");
+        let given = format!("printf '%s\\n' \"$code\" | {}", ask(&m.id));
         assert_eq!(m.commands.matches(&given).count(), 1, "{}", m.id);
         assert_eq!(m.commands.matches("$code").count(), 1, "{}", m.id);
         assert!(!m.commands.contains("export") && !m.commands.contains("set -x"));
@@ -3841,10 +3860,12 @@ fn says_what_all_the_commands_do_in_one_plain_sentence() {
 fn a_machine_where_everything_is_done_has_nothing_to_run() {
     let catalogue = catalogue();
     let all = || catalogue.modifications.iter();
-    // Without a check, a modification is always to do. This one only comes with the
-    // signed driver, when an unknown key is enrolled: no longer once it is done.
+    // Without a check, a modification is always to do. This one only comes on request, when the
+    // local key is enrolled: no longer once it is done.
     let unchecked: Vec<_> = all().filter(|m| m.check.is_none()).collect();
-    assert!(unchecked.iter().all(|m| m.id == REMOVAL && m.on_demand));
+    assert!(unchecked.iter().all(|m| m.id == REMOVAL));
+    assert_eq!(unchecked[0].mode, pixodrome_engine::Mode::Optional);
+    assert!(!unchecked[0].default);
 
     for (card, secure_boot) in [
         (RADEON_RX_7900, true),
@@ -4122,8 +4143,7 @@ fn the_akmods_key_is_never_removed_on_a_guess() {
         // Whether a key is unknown cannot be read, or none is.
         hidden,
         machine(RTX_5090, V3_FLAGS, true),
-        // Without an NVIDIA card, the signed driver cannot come.
-        machine(RADEON_RX_7900, V3_FLAGS, true).secure_boot(true, Some(&unknown_mok())),
+        machine(RADEON_RX_7900, V3_FLAGS, true),
     ] {
         for added in [
             &["nvidia-signed"][..],
@@ -4589,6 +4609,8 @@ fn simulate(random: &mut Random, catalogue: &[Entry], leftovers: &[Entry]) -> Si
         ("secure-boot", secure_boot),
         ("setup-mode", setup_mode),
         ("unknown-mok", unknown),
+        // No machine has the copy of the local key and another key.
+        ("removable-mok", unknown),
     ]);
     let dell = random.one_in(4);
     if dell {
@@ -4883,9 +4905,9 @@ fn are_signed_locally(will_be_done: impl Fn(&str) -> bool, simulated: &Simulated
             let kernel = format!("kernel-cachyos-{name}");
             simulated.applied.contains(&kernel)
         });
-    simulated.facts["cachyos-with-local-key"] == Some(true)
-        && (will_be_done(LOCAL_SIGNING) || simulated.applied.contains(LOCAL_SIGNING))
-        || simulated.done.contains(MOK) && has_none
+    let signs_them = simulated.facts["cachyos-with-local-key"] == Some(true)
+        && (will_be_done(LOCAL_SIGNING) || simulated.applied.contains(LOCAL_SIGNING));
+    !will_be_done(REMOVAL) && (signs_them || simulated.done.contains(MOK) && has_none)
 }
 
 /// Whether the CachyOS kernels are signed once these are applied: nothing if this is not
@@ -4925,6 +4947,9 @@ fn prerequisites<'e>(entry: &'e Entry, simulated: &Simulated) -> Vec<Vec<&'e str
             keys = vec![MOK];
         }
         lists.push(keys);
+    }
+    if may_have_nvidia(simulated) {
+        lists.push(entry.list("requires_if_nvidia"));
     }
     lists.retain(|list| !list.is_empty());
     lists
@@ -5085,11 +5110,17 @@ fn is_acceptable(
     })
 }
 
+const NEEDS: [&str; 4] = [
+    "requires",
+    "requires_any",
+    "requires_if_secure_boot",
+    "requires_if_nvidia",
+];
+
 /// Whether the user added it, or something retained that needs it.
 fn is_asked(one: &Entry, retained: &[&Entry], choices: &Choices) -> bool {
     let needs = |other: &Entry| {
-        let fields = ["requires", "requires_any", "requires_if_secure_boot"];
-        fields
+        NEEDS
             .iter()
             .any(|field| other.list(field).contains(&one.id.as_str()))
     };
@@ -5307,6 +5338,8 @@ fn violations(
     let expected = match signed {
         Some(true) => KernelRefusal::RefusesDriver,
         None => KernelRefusal::Undetermined,
+        // No machine of this test has another key that would sign them.
+        Some(false) if is_retained(REMOVAL) => KernelRefusal::LosesKey,
         Some(false) => KernelRefusal::NotSigned,
     };
     check(
@@ -5365,7 +5398,7 @@ fn violations(
         let lift = one.text("ruled_out_unless");
         let follows = lift.is_some_and(|lift| place(lift).is_some_and(|place| place > index));
         check(
-            suits(one, simulated) || lifts && added(id) && follows,
+            suits(one, simulated) || lifts && is_asked(one, &retained, choices) && follows,
             id,
             "does not suit the machine",
         );
@@ -5373,8 +5406,7 @@ fn violations(
 
         // What the user must ask for, directly or not, never comes by itself.
         let needs = |other: &Entry| {
-            let fields = ["requires", "requires_any", "requires_if_secure_boot"];
-            fields.iter().any(|field| other.list(field).contains(&id))
+            NEEDS.iter().any(|field| other.list(field).contains(&id))
                 || other.text("ruled_out_unless") == Some(id)
                     && !lifted(other, catalogue, simulated).is_empty()
         };
@@ -5594,7 +5626,10 @@ fn violations(
         let rivals = retained.iter().filter(|other| in_conflict(one, other));
         // What waits for a key has no other reason.
         let waits = blocked.contains(id) || after_key.iter().any(|one| one.id == id);
-        let rivals = rivals.filter(|other| other.id != FEDORA || !waits);
+        // Without any kernel left to start by default, that of Fedora is only the way back.
+        let has_none =
+            reasons().any(|r| matches!(r, ExcludedReason::NoAlternativePrerequisite { .. }));
+        let rivals = rivals.filter(|other| other.id != FEDORA || !waits && !has_none);
         let causes = when.chain(when_none).chain(rivals.map(|r| r.id.as_str()));
         let leftovers = simulated.leftovers_against(plan, id).into_iter();
         for leftover in leftovers.filter(|_| !added(id)) {
@@ -5624,6 +5659,7 @@ fn violations(
                 one.list("requires"),
                 one.list("requires_any"),
                 one.list("requires_if_secure_boot"),
+                one.list("requires_if_nvidia"),
             ]
             .concat()
             .iter()
@@ -6218,9 +6254,11 @@ fn respects_every_rule_on_many_machines() {
                 let may_be = |id: &str| may_have_its_hardware(find(id), &simulated);
                 let nvidia = may_be("nvidia-driver") || may_be("nvidia-driver-580xx");
                 let signed = is("nvidia-signed") || is("nvidia-signed-580xx");
-                // Once the unknown key is gone, if a driver brings its removal.
+                // Once the unknown key is gone: a driver brings its removal, or the user asks for it.
                 let is_lifted = |id: &str| !lifted(find(id), &raw, &simulated).is_empty();
-                let removable = is_lifted("nvidia-signed") || is_lifted("nvidia-signed-580xx");
+                let removable = is_lifted("nvidia-signed")
+                    || is_lifted("nvidia-signed-580xx")
+                    || !nvidia && is(REMOVAL);
                 let needs_entry = find(EAC).list("when");
                 let mut needed = needs_entry.iter();
                 let later = removable && needed.all(|name| simulated.facts[name] == Some(true));
@@ -6478,7 +6516,9 @@ fn respects_every_rule_on_many_machines() {
             if plan.retained.iter().any(|r| r.modification.id == REMOVAL) {
                 let retained = plan.retained.iter().map(|r| r.modification);
                 let mut drivers = retained.filter(|m| m.choice.as_deref() == Some("nvidia"));
-                lifting.insert((drivers.next().unwrap().id.as_str(), "retained"));
+                // With another card, the removal comes without a driver.
+                let driver = drivers.next().map_or("none", |driver| &driver.id);
+                lifting.insert((driver, "retained"));
                 assert_eq!(simulated.facts["unknown-mok"], Some(true), "{}", case());
             }
             plans += 1;
@@ -6521,6 +6561,7 @@ fn respects_every_rule_on_many_machines() {
     let expected = signed
         .iter()
         .flat_map(|id| ["retained", "refused"].map(|end| (*id, end)));
+    let expected = expected.chain([("none", "retained")]);
     assert_eq!(lifting, expected.collect(), "never lifted or never refused");
     for leftover in raw_leftovers
         .iter()

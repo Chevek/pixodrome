@@ -5,6 +5,7 @@ use serde::Serialize;
 
 use crate::cachyos::{NeedsDriver, driver_in_the_way};
 use crate::local_key_first::LOCAL_KEY_REQUEST;
+use crate::local_key_removal::is_leaving;
 use crate::precautions::driver_to_prepare;
 use crate::resolution::{NVIDIA_DRIVERS, Resolution, Selection};
 use crate::states::Presence;
@@ -246,6 +247,8 @@ impl<'a, 'i> Prospect<'a, 'i> {
             KernelVerdict::Undetermined if !installed_kernels(catalogue, analysis).is_empty() => {
                 None
             }
+            // The user is giving up the key that would sign it.
+            KernelVerdict::Refused(KernelRefusal::LosesKey) => None,
             KernelVerdict::Undetermined | KernelVerdict::Refused(_) => {
                 Some(SecureBootEffect::CachyosOnRequest)
             }
@@ -327,6 +330,9 @@ pub struct RefusedKernels {
 pub enum KernelRefusal {
     /// No key that the firmware accepts is known to have signed them: they do not start.
     NotSigned,
+    /// The next start removes the local key, or this plan asks for it: no other key signs them.
+    /// Those that this key signed start until then.
+    LosesKey,
     /// Only the personal key signs them, so they start, but they refuse the driver of the NVIDIA
     /// card: they only take the keys of shim for it. See `documentations/noyaux.md`.
     RefusesDriver,
@@ -405,6 +411,7 @@ pub(crate) fn kernel_verdict(
             .filter(|m| m.needs_setup_mode)
     };
     let is_unknown = |m: &Modification| matches!(analysis.state(m), State::Undetermined { .. });
+    let loses_key = is_leaving(catalogue, analysis, &is_done);
     let (is_signed, is_unanswered) = match keys().find(|key| is_done(key)) {
         Some(key) => {
             let signatures = || {
@@ -430,7 +437,7 @@ pub(crate) fn kernel_verdict(
     let comes_signed =
         has_local_key(catalogue, analysis) && installed_kernels(catalogue, analysis).is_empty();
     // The same key then signs the driver, and shim has it.
-    if is_signed_locally(catalogue, analysis, is_done) || comes_signed {
+    if !loses_key && (is_signed_locally(catalogue, analysis, is_done) || comes_signed) {
         return KernelVerdict::Usable;
     }
     let refuses_driver = may_have_nvidia_card(analysis);
@@ -439,6 +446,7 @@ pub(crate) fn kernel_verdict(
         (true, false) => KernelVerdict::Usable,
         (false, true) if is_unanswered => KernelVerdict::Refused(KernelRefusal::Undetermined),
         (false, false) if is_unanswered => KernelVerdict::Undetermined,
+        (false, _) if loses_key => KernelVerdict::Refused(KernelRefusal::LosesKey),
         (false, _) => KernelVerdict::Refused(KernelRefusal::NotSigned),
     }
 }

@@ -453,6 +453,47 @@ fn what_cannot_be_read_never_says_that_the_local_key_is_absent() {
     assert_eq!(of(&hidden), LocalKey::Unverified);
 }
 
+/// Until the next start, shim still has it.
+#[test]
+fn a_local_key_that_the_next_start_may_remove_is_leaving() {
+    let (key, newer) = (local_key(), newer_key());
+    let list = enrolled(X509, &key);
+    let to_delete = |deleted: &[u8]| {
+        with_variables(&[
+            ("MokListRT", SHIM, 6, &list),
+            ("MokDel", SHIM, 7, &enrolled(X509, deleted)),
+        ])
+    };
+    let of = |machine: FakeMachine| {
+        let analysis = analyse(&machine).unwrap();
+        (
+            analysis.local_key(),
+            analysis.detection(Detection::RemovableMok),
+        )
+    };
+    let leaving = (LocalKey::Leaving, Answer::Yes);
+    assert_eq!(of(to_delete(&key).bytes(LOCAL_KEY, &key)), leaving);
+    let former = |machine: FakeMachine| {
+        machine
+            .bytes(LOCAL_KEY, &newer)
+            .bytes(FORMER_LOCAL_KEY, &key)
+    };
+    assert_eq!(of(former(to_delete(&key))), leaving);
+    // Only root can read this request: until the restart, it counts as the one for this key.
+    let hidden = to_delete(&key).bytes(LOCAL_KEY, &key).unreadable(
+        &format!("/sys/firmware/efi/efivars/MokDel-{SHIM}"),
+        ErrorKind::PermissionDenied,
+    );
+    assert_eq!(of(hidden), leaving);
+    // Another key.
+    let another = to_delete(&newer).bytes(LOCAL_KEY, &key);
+    assert_eq!(of(another), (LocalKey::Enrolled, Answer::Yes));
+    assert_eq!(
+        of(former(to_delete(&newer))),
+        (LocalKey::Replaced, Answer::Yes)
+    );
+}
+
 /// Signed as soon as this key is enrolled, whether Secure Boot is on or not.
 #[test]
 fn the_local_key_signs_the_cachyos_kernels_that_are_there() {

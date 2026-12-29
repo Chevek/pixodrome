@@ -7,7 +7,8 @@ pub(crate) fn suits(modification: &Modification, analysis: &Analysis) -> bool {
 }
 
 /// The modification that ends all that rules this one out on this machine, if
-/// nothing else makes it unsuited. The user can then add this one.
+/// nothing else makes it unsuited. The user can then add this one. Nothing ends an unknown MOK
+/// key that is not the one of this computer.
 pub(crate) fn lift_of<'a>(
     modification: &Modification,
     catalogue: &'a Catalogue,
@@ -19,7 +20,10 @@ pub(crate) fn lift_of<'a>(
     let [ExcludedReason::RuledOut { detections, .. }] = &reasons[..] else {
         return None;
     };
-    let ended = detections.iter().all(|found| lift.when.contains(found));
+    let stays = |found: &Detection| {
+        *found == Detection::UnknownMok && analysis.other_unknown_key() == Answer::Yes
+    };
+    let ended = (detections.iter()).all(|found| lift.when.contains(found) && !stays(found));
     (ended && suits(lift, analysis)).then_some(lift)
 }
 

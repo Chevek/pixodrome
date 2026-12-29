@@ -32,6 +32,8 @@ set -euo pipefail
 
 share="${PIXODROME_SHARE:-/usr/share/pixodrome}"
 akmods_key="${PIXODROME_ROOT:-}/etc/pki/akmods/certs/public_key.der"
+# The one that akmods signed with before may be enrolled in its place: see pixodrome-local-key.
+former_key="${PIXODROME_ROOT:-}/var/lib/pixodrome/former-local-key.der"
 # Fedora Secure Boot CA 20200709, which shim adds to the enrolled keys. As in the
 # detection of the engine (mok.rs).
 fedora_key=a3b384810d48f1666d5df01c0684c5f5325b57ef5dee5223d9bf66aeefef332e
@@ -186,16 +188,23 @@ in_the_way() {
     rpm -qa 'akmod-nvidia*' 'kmod-nvidia*' 'nvidia-settings*' 'nvidia-modprobe*' | grep -v -- '-580xx-' || true
 }
 
-# If an unknown key is enrolled, it must be the one of akmods, and the only one: it can
-# then be removed. If the enrolled keys cannot be read, nothing says that there is one.
+# If an unknown key is enrolled, it must be the one of akmods, of today or before, and no other
+# one: it can then be removed (pixodrome-local-key-removal). If the enrolled keys cannot be read,
+# nothing says that there is one.
 check_mok() {
-    local key sum ublue akmods="" unknown="" another=""
+    local key sum ublue known=() akmods=" " enrolled="" unknown="" another=""
     # The driver is there: only its own key matters to it.
     # shellcheck disable=SC1090
     if [[ -f $state ]] && . "$state" && has_signed_module "$kernel" 2> /dev/null; then return; fi
     ublue="$(sha256sum < "$share/keys/ublue-secure-boot.der")"
-    # As those that mokutil writes: the certificate in DER.
-    [[ ! -f $akmods_key ]] || akmods="$(sha256sum < "$akmods_key")" || true
+    for key in "$akmods_key" "$former_key"; do
+        [[ -f $key ]] || continue
+        known+=("$key")
+        # As those that mokutil writes: the certificate in DER.
+        sum="$(sha256sum < "$key")" && akmods+="${sum%% *} " || true
+        # Its exit code is the opposite of what one expects: only its text counts.
+        [[ "$(mokutil --test-key "$key" || true)" != *"is already enrolled"* ]] || enrolled=1
+    done
     mkdir "$work/mok"
     if ! (cd "$work/mok" && mokutil --export > /dev/null); then
         echo "pixodrome-nvidia-signed: the enrolled keys cannot be read" >&2
@@ -206,12 +215,11 @@ check_mok() {
         sum="$(sha256sum < "$key")"
         [[ $sum != "$ublue" && ${sum%% *} != "$fedora_key" ]] || continue
         unknown=1
-        [[ $sum == "$akmods" ]] || another=1
+        [[ $akmods == *" ${sum%% *} "* ]] || another=1
     done
     [[ -n $unknown ]] || return 0
-    [[ -f $akmods_key ]] || die "The key of akmods was not found on this computer ($akmods_key): the unknown key cannot be removed, and nothing is changed."
-    # Its exit code is the opposite of what one expects: only its text counts.
-    [[ "$(mokutil --test-key "$akmods_key" || true)" == *"is already enrolled"* ]] ||
+    [[ ${#known[@]} -gt 0 ]] || die "The key of akmods was not found on this computer ($akmods_key): the unknown key cannot be removed, and nothing is changed."
+    [[ -n $enrolled ]] ||
         die "The key of akmods is not enrolled: the unknown key is another one, and nothing is changed."
     [[ -z $another ]] ||
         die "Next to the key of akmods, another unknown key is enrolled, which Pixodrome cannot remove: nothing is changed. To see the keys: mokutil --list-enrolled"

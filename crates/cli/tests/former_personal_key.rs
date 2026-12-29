@@ -153,6 +153,13 @@ fn each_step_of_a_cachyos_kernel_says_what_comes_next() {
     assert!(!line.contains("Do not restore"), "{line}");
     let restore = json!({ "code": "restore-factory-keys" });
     assert_eq!(json(signed(), &[]), expected(&[], restore));
+
+    // The user goes back to the protected games: the other key leaves.
+    let back = &["--add", "akmods-key-removal"];
+    let leave = "Leave this personal key there";
+    says(&text(signed(), back), &[DO_NOT_RESTORE, refused, leave]);
+    let keep = json!({ "code": "keep-it" });
+    assert_eq!(json(signed(), back), expected(lto, keep));
 }
 
 #[test]

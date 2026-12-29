@@ -253,6 +253,27 @@ fn a_failed_key_for_secure_boot_skips_the_driver_that_needs_it() {
     assert_eq!(summary(&report), ["driver: applied"]);
 }
 
+/// The key that signs the driver in place would go, without the driver that does not need it.
+#[test]
+fn a_failed_nvidia_driver_skips_what_needs_it_with_such_a_card() {
+    let removal = "requires = [\"fedora\"]\nrequires_if_nvidia = [\"signed\", \"signed-580xx\"]";
+    let mut computer = computer(&[
+        ("signed", "auto", ""),
+        ("signed-580xx", "auto", ""),
+        ("fedora", "auto", ""),
+        ("removal", "auto", removal),
+    ])
+    .when_run("apply signed", Execution::fails(1));
+    computer.machine = std::mem::take(&mut computer.machine).command("check signed-580xx", 1, "");
+    let report = apply(&computer, &["signed", "fedora", "removal"]);
+    let expected = [
+        "signed: failed",
+        "fedora: applied",
+        "removal: skipped, signed",
+    ];
+    assert_eq!(summary(&report), expected);
+}
+
 #[test]
 fn what_did_not_fail_never_stops_what_depends_on_it() {
     let computer = computer(&[

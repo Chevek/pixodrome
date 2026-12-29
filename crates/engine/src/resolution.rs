@@ -683,6 +683,8 @@ impl<'a, 'i> Resolution<'a, 'i> {
         warnings.extend(next_pass.map(Warning::from));
         warnings.extend(self.usage_to_choose(selection));
         warnings.extend(self.eac_entry_later(selection));
+        warnings.extend(self.protected_games_on_request(selection));
+        warnings.extend(self.other_unknown_key(selection));
         let reminder = self.secure_boot_reminder(selection);
         let told = refused_driver.as_ref().map(|(driver, _)| *driver);
         warnings.extend(self.not_ready_for_secure_boot(selection, reminder.as_ref(), told));
@@ -1283,6 +1285,7 @@ impl<'a, 'i> Resolution<'a, 'i> {
         let is_on_request = |key: &Modification| {
             let is_local = dependent.unsigned_kernel
                 && key.id == LOCAL_KEY_REQUEST
+                && self.analysis.local_key() != LocalKey::Leaving
                 && self.analysis.state(key) != State::Done;
             (is_local || self.is_key_on_request(key)) && !self.choices.refused.contains(&key.id)
         };
@@ -1339,16 +1342,17 @@ pub(crate) fn alternatives<'a>(
     analysis: &Analysis,
 ) -> impl Iterator<Item = &'a [String]> + use<'a> {
     let signed = analysis.needs_signatures() == Answer::Yes;
+    let nvidia = may_have_nvidia_card(analysis);
     let keys = modification.requires_if_secure_boot.as_slice();
     let local_key = keys.iter().find(|key| *key == LOCAL_KEY_REQUEST);
-    let only_local = !is_driver(modification) && may_have_nvidia_card(analysis);
-    let keys = match local_key.filter(|_| only_local) {
+    let keys = match local_key.filter(|_| nvidia && !is_driver(modification)) {
         Some(key) => std::slice::from_ref(key),
         None => keys,
     };
     let alternatives = [
         Some(modification.requires_any.as_slice()),
         signed.then_some(keys),
+        nvidia.then_some(modification.requires_if_nvidia.as_slice()),
     ];
     alternatives.into_iter().flatten()
 }

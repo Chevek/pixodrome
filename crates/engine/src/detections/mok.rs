@@ -36,6 +36,14 @@ pub(super) fn unknown_mok(variables: &Variables) -> Answer {
     has_key(variables, |kind, signature| !is_recognised(kind, signature))
 }
 
+/// The same, besides these certificates, in DER.
+pub(super) fn unknown_mok_besides(variables: &Variables, certificates: &[Vec<u8>]) -> Answer {
+    has_key(variables, |kind, signature| {
+        let is_one_of_them = certificates.iter().any(|known| signature == &known[..]);
+        !is_recognised(kind, signature) && !(*kind == X509 && is_one_of_them)
+    })
+}
+
 /// Whether this certificate, in DER, is enrolled.
 pub(super) fn has_certificate(variables: &Variables, certificate: &[u8]) -> Answer {
     has_key(variables, |kind, signature| {

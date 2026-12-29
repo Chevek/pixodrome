@@ -145,6 +145,9 @@ pub struct Modification {
     /// With Secure Boot or in Setup Mode, at least one of these must be applied
     /// before.
     pub requires_if_secure_boot: Vec<String>,
+    /// With an NVIDIA card that has a driver, or perhaps one, at least one of these must be
+    /// applied before.
+    pub requires_if_nvidia: Vec<String>,
     /// Those of its alternative prerequisites to take first once it is applied,
     /// even if they are only retained on request. The user can add another one.
     pub prefers: Vec<String>,
@@ -465,7 +468,7 @@ impl fmt::Display for Rule {
             ),
             Self::CannotLift { id } => write!(
                 f,
-                "`ruled_out_unless` names `{id}`, which must be on demand, need this one, and \
+                "`ruled_out_unless` names `{id}`, which must never come by itself, need this one, and \
                  name in `when` a detection of its `when_none`"
             ),
             Self::OneSidedConflict { id } => {
@@ -620,6 +623,7 @@ fn read_modification(index: usize, table: Table, violations: &mut Vec<Violation>
         requires: fields.list("requires"),
         requires_any: fields.list("requires_any"),
         requires_if_secure_boot: fields.list("requires_if_secure_boot"),
+        requires_if_nvidia: fields.list("requires_if_nvidia"),
         prefers: fields.list("prefers"),
         prefers_when: fields.list("prefers_when"),
         needs_setup_mode: fields.optional("needs_setup_mode").unwrap_or_default(),
@@ -814,6 +818,7 @@ fn check_references(modifications: &[Modification], violations: &mut Vec<Violati
                 "requires_if_secure_boot",
                 &modification.requires_if_secure_boot,
             ),
+            ("requires_if_nvidia", &modification.requires_if_nvidia),
         ] {
             if modification.mode == Mode::Essential {
                 let refusable = |id: &String| {
@@ -848,9 +853,14 @@ fn check_references(modifications: &[Modification], violations: &mut Vec<Violati
                     id,
                 }),
                 Some(other) => {
-                    let mut needed = other.requires.iter().chain(&other.requires_any);
+                    let comes_by_itself = !other.on_demand
+                        && (other.mode != Mode::Optional
+                            || other.default
+                            || other.choice.is_some());
+                    let needed = other.requires.iter().chain(&other.requires_any);
+                    let mut needed = needed.chain(&other.requires_if_nvidia);
                     let mut ended = modification.when_none.iter();
-                    if !(other.on_demand
+                    if !(!comes_by_itself
                         && needed.any(|needed| *needed == modification.id)
                         && ended.any(|detection| other.when.contains(detection)))
                     {

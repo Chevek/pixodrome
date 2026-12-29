@@ -177,6 +177,22 @@ for command in add remove; do
 succeeded"
 done
 expect "nor the replacement of a driver" "$("$here/system/pixodrome-default-kernel" set "${fedora[1]}" && cat "$default")" "/boot/vmlinuz-${fedora[1]}"
+# What has to be true before the local key goes: see pixodrome-local-key-removal.
+starts() { if "$here/system/pixodrome-default-kernel" "$1" is-default 2> /dev/null; then echo yes; else echo no; fi; }
+echo "/boot/vmlinuz-${fedora[0]}" > "$default"; echo GRUB_DEFAULT=saved > "$PIXODROME_ROOT/etc/default/grub"
+expect "a kernel of Fedora is the default one" "$(starts fedora; starts cachyos)" "yes
+no"
+kept="/boot/vmlinuz-${fedora[0]}"
+echo "/boot/vmlinuz-${cachyos[0]}" > "$default"
+expect "a kernel of CachyOS is the default one" "$(starts fedora; starts cachyos)" "no
+yes"
+echo /boot/vmlinuz-7.2.1-100.fc45.x86_64 > "$default"
+expect "a kernel that is gone does not count" "$(starts fedora)" no
+echo "$kept" > "$default"
+echo GRUB_DEFAULT=0 > "$PIXODROME_ROOT/etc/default/grub"
+expect "a menu that does not follow it" "$(starts fedora)" no
+expect "asking changes nothing" "$(cat "$default")" "$kept"
+
 # This file is a shell script: the same answers as the plan (startup_menu.rs).
 while IFS='|' read -r answer text; do
     printf '%b\n' "$text" > "$PIXODROME_ROOT/etc/default/grub"
