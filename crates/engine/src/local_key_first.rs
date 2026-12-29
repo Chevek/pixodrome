@@ -4,12 +4,12 @@
 //! the root helper follow the same rule, but each asks in its own way whether the key is still to
 //! enrol: root never trusts the copy of its certificate that the plan reads.
 
-use crate::driver_module::{DriverSignature, is_driver};
+use crate::driver_module::is_driver;
 use crate::former_key::is_signed_by_former_key;
-use crate::resolution::{NVIDIA_DRIVERS, Resolution, Selection};
+use crate::resolution::NVIDIA_DRIVERS;
 use crate::states::Presence;
 use crate::suitability::may_have_its_hardware;
-use crate::{Analysis, Catalogue, Leftover, Modification, Warning};
+use crate::{Analysis, Catalogue, Leftover, Modification};
 
 /// What asks to enrol the local key. Where this has nothing to do, Secure Boot accepts this key.
 pub const LOCAL_KEY_REQUEST: &str = "secure-boot-mok";
@@ -24,57 +24,12 @@ pub(crate) struct NextPass<'a> {
 }
 
 impl<'a> NextPass<'a> {
-    /// Nothing if all that is selected can come in this pass.
-    pub(crate) fn new(resolution: &Resolution<'a, '_>, selection: &Selection<'a>) -> Option<Self> {
-        let analysis = resolution.analysis;
-        // The driver in use does not work: replacing it is the repair.
-        if analysis.missing_module.is_some() {
-            return None;
-        }
-        let to_run = |m: &Modification| analysis.state(m).to_run();
-        let mut selected = selection.modifications();
-        let key = selected.find(|m| m.id == LOCAL_KEY_REQUEST && to_run(m))?;
-        let found = OnMachine {
-            modification: &|m| match analysis.state(m).into() {
-                Presence::Absent if analysis.is_applied(m) => Presence::Found,
-                presence => presence,
-            },
-            leftover: &|leftover| analysis.presence(leftover),
-            refuses_driver: &|| analysis.driver_signature == DriverSignature::Refused,
-        };
-        let mut kept = Vec::new();
-        let mut waits = |m: &Modification| {
-            let instead = to_run(m)
-                .then(|| kept_instead_of(m, resolution.catalogue, analysis, &found))
-                .flatten();
-            let waits = instead.is_some();
-            kept.extend(instead.into_iter().flatten());
-            waits
-        };
-        let first: Vec<_> = selection.modifications().filter(|m| waits(m)).collect();
-        if first.is_empty() {
-            return None;
-        }
-        let waiting = resolution.held_back_by(selection, |m| first.iter().any(|f| f.id == m.id));
-        Some(Self { key, waiting, kept })
-    }
-
     pub(crate) fn has(&self, modification: &Modification) -> bool {
         self.waiting.iter().any(|m| m.id == modification.id)
     }
 
     pub(crate) fn keeps(&self, id: &str) -> bool {
         self.kept.contains(&id)
-    }
-}
-
-impl From<&NextPass<'_>> for Warning {
-    fn from(next: &NextPass) -> Self {
-        Self::LocalKeyFirst {
-            key: next.key.id.clone(),
-            waiting: next.waiting.iter().map(|m| m.id.clone()).collect(),
-            kept: next.kept.iter().map(|id| id.to_string()).collect(),
-        }
     }
 }
 

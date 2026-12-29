@@ -1,13 +1,17 @@
 //! What to say of an older kernel of Fedora, that the NVIDIA driver "Performance" may need:
 //! before it comes, and once it is kept.
 
-use pixodrome_engine::{KeptKernel, OLDER_KERNEL_ROOM};
+use pixodrome_engine::{KeptKernel, OLDER_KERNEL_ROOM, OlderKernelPossible};
 
 use crate::text::additions;
 use crate::update_conditions::size;
 
 /// Before. Only the build tells whether this happens.
-pub fn possible(driver: &str, protected_games: &[String]) -> String {
+pub fn possible(possible: &OlderKernelPossible) -> String {
+    let OlderKernelPossible {
+        driver,
+        protected_games,
+    } = possible;
     let room = OLDER_KERNEL_ROOM;
     format!(
         "an older version of the Linux kernel, the core of the system, may have to be downloaded. \

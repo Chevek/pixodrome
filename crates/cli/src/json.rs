@@ -13,10 +13,10 @@ use pixodrome_engine::{
     EacCondition, EacState, EacSubject, Excluded, ExcludedReason, ExpectedRestart,
     FOLLOW_DEFAULT_KERNEL, FaultyModule, KeptKernel, LIST_ENROLLED_KEYS, LeftInPlaceReason,
     Leftover, LeftoverOutcome, Modification, ModuleSignature, NotReadyReason, OLDER_KERNEL_ROOM,
-    Place, Plan, PlannedLeftover, REBUILD_OTHER_MODULES, REMOVE_REFUSED_KERNELS,
-    REMOVE_SUPERSEDED_KERNEL, Refusal, RefusedKernels, Retained, RetainedReason, Rule,
-    SHOW_DEFAULT_ENTRY, SUPPORTED_FEDORA, SecureBoot, State, UndeterminedReason, Violation,
-    Warning,
+    OlderKernelPossible, Place, Plan, PlannedLeftover, REBUILD_OTHER_MODULES,
+    REMOVE_REFUSED_KERNELS, REMOVE_SUPERSEDED_KERNEL, Refusal, RefusedKernels, Retained,
+    RetainedReason, Rule, SHOW_DEFAULT_ENTRY, SUPPORTED_FEDORA, SecureBoot, State,
+    UndeterminedReason, Violation, Warning,
 };
 use serde_json::{Map, Value, json};
 
@@ -560,11 +560,13 @@ fn warning(warning: &Warning) -> Value {
             kernels,
             repair,
             drivers,
+            older_kernel,
         } => json!({
             "code": "driver-module-missing",
             "kernels": kernels,
             "repair": repair,
             "drivers": drivers,
+            "older_kernel": older_kernel.as_ref().map(self::older_kernel),
         }),
         Warning::RestartExpected(ExpectedRestart {
             modifications,
@@ -597,11 +599,17 @@ fn warning(warning: &Warning) -> Value {
             "check_command": SHOW_DEFAULT_ENTRY,
             "command": FOLLOW_DEFAULT_KERNEL,
         }),
-        Warning::LocalKeyFirst { key, waiting, kept } => json!({
+        Warning::LocalKeyFirst {
+            key,
+            waiting,
+            kept,
+            refused_driver,
+        } => json!({
             "code": "local-key-first",
             "key": key,
             "waiting": waiting,
             "kept": kept,
+            "refused_driver": refused_driver,
         }),
         Warning::FormerPersonalKey {
             leftover,
@@ -628,9 +636,10 @@ fn warning(warning: &Warning) -> Value {
             "id": id,
             "check_command": LIST_ENROLLED_KEYS,
         }),
-        Warning::TurnSecureBootBackOn { erases } => json!({
+        Warning::TurnSecureBootBackOn { erases, refused } => json!({
             "code": "turn-secure-boot-back-on",
             "erases": erases,
+            "refused": refused,
             "rebuild_modules_command": REBUILD_OTHER_MODULES,
         }),
         Warning::UnsignedKernels { kernels } => {
@@ -654,9 +663,26 @@ fn warning(warning: &Warning) -> Value {
             "ways": ways,
             "remove_command": REMOVE_REFUSED_KERNELS,
         }),
-        Warning::NotReadyForSecureBoot { modifications } => json!({
+        Warning::KernelsUnknown {
+            kernels,
+            fedora_default,
+        } => json!({
+            "code": "kernels-unknown",
+            "kernels": kernels,
+            "fedora_default": fedora_default,
+        }),
+        Warning::KernelWithoutDriver { kernels, driver } => json!({
+            "code": "kernel-without-driver",
+            "kernels": kernels,
+            "driver": driver,
+        }),
+        Warning::NotReadyForSecureBoot {
+            modifications,
+            refused,
+        } => json!({
             "code": "not-ready-for-secure-boot",
             "modifications": modifications,
+            "refused": refused,
             "remove_command": modifications
                 .iter()
                 .any(|one| one.reason == NotReadyReason::Incompatible)
@@ -672,16 +698,7 @@ fn warning(warning: &Warning) -> Value {
             current,
         } => json!({ "code": "older-kernel", "id": id, "kernel": kernel, "current": current }),
         Warning::UnknownKernel { id } => json!({ "code": "unknown-kernel", "id": id }),
-        Warning::OlderKernelPossible {
-            driver,
-            protected_games,
-        } => json!({
-            "code": "older-kernel-possible",
-            "driver": driver,
-            "download": OLDER_KERNEL_ROOM.download,
-            "needed": { "/": OLDER_KERNEL_ROOM.root, "/boot": OLDER_KERNEL_ROOM.boot },
-            "protected_games": protected_games,
-        }),
+        Warning::OlderKernelPossible(possible) => older_kernel(possible),
         Warning::KernelKept {
             kept:
                 KeptKernel {
@@ -705,7 +722,6 @@ fn warning(warning: &Warning) -> Value {
             keys,
             planned_key,
             replaced_by,
-            replaced_later,
             ways,
             rebuild_once_accepted,
         } => json!({
@@ -714,7 +730,6 @@ fn warning(warning: &Warning) -> Value {
             "keys": keys,
             "planned_key": planned_key,
             "replaced_by": replaced_by,
-            "replaced_later": replaced_later,
             "ways": ways,
             "rebuild_once_accepted": rebuild_once_accepted,
         }),
@@ -722,11 +737,13 @@ fn warning(warning: &Warning) -> Value {
             kernel,
             applied,
             add,
+            installed,
         } => json!({
             "code": "kernel-needs-driver",
             "kernel": kernel,
             "applied": applied,
             "add": add,
+            "installed": installed,
         }),
         Warning::AppliedIncompatible { applied, with } => {
             json!({ "code": "applied-incompatible", "applied": applied, "with": with })
@@ -748,6 +765,16 @@ fn warning(warning: &Warning) -> Value {
         }),
         Warning::AppliedRefused { id } => json!({ "code": "applied-refused", "id": id }),
     }
+}
+
+fn older_kernel(possible: &OlderKernelPossible) -> Value {
+    json!({
+        "code": "older-kernel-possible",
+        "driver": possible.driver,
+        "download": OLDER_KERNEL_ROOM.download,
+        "needed": { "/": OLDER_KERNEL_ROOM.root, "/boot": OLDER_KERNEL_ROOM.boot },
+        "protected_games": possible.protected_games,
+    })
 }
 
 fn retained_reason(reason: &RetainedReason) -> Value {

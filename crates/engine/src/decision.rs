@@ -37,7 +37,7 @@ mod simulated;
 mod wish;
 
 pub(crate) use check::check;
-pub(crate) use decide::decide;
+pub(crate) use decide::{KernelVerdict, decide, kernel_once_on};
 pub(crate) use entries::Entries;
 pub(crate) use wish::{Followed, Part, follow};
 
@@ -182,7 +182,8 @@ pub(crate) enum Module {
     RefusedByThisKernel,
     /// By every installed kernel, for certain.
     Refused,
-    /// The next start decides: its key waits for the MOK screen, or this driver has just come.
+    /// The next start decides: its key waits for the MOK screen, or this driver has just come. Or
+    /// the kernel in use and the key that signed it do not say the same.
     NotYetUsed,
     /// The kernel in use does not have it, whatever Secure Boot says: only what repairs the driver
     /// may be applied.
@@ -459,6 +460,24 @@ pub(crate) enum KernelRefusal {
     RefusesDriver,
     /// One of these: next to an NVIDIA card, a doubt is enough.
     Unknown,
+}
+
+impl Facts {
+    pub(crate) fn in_setup_mode(&self) -> bool {
+        match self.firmware {
+            Firmware::SetupMode { .. } => true,
+            Firmware::Bios
+            | Firmware::NoSecureBoot
+            | Firmware::Off
+            | Firmware::On
+            | Firmware::Unknown => false,
+        }
+    }
+
+    /// Or with the factory keys.
+    pub(crate) fn has_secure_boot_on(&self) -> bool {
+        self.firmware == Firmware::On || self.in_setup_mode()
+    }
 }
 
 impl From<KernelRefusal> for crate::KernelRefusal {

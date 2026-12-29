@@ -7,7 +7,6 @@ use harness::fake_computer::fake_machine::FakeMachine;
 use harness::fake_computer::{Execution, FakeComputer};
 use harness::{run_apply, run_command};
 use pixodrome_cli::Exit;
-use pixodrome_engine::INSTALLED_CATALOGUE;
 use serde_json::{Value, json};
 
 const CATALOGUE: &str = r#"
@@ -25,6 +24,16 @@ check = "check games"
 check_reports_updates = true
 check_older_kernel = "kernel of games"
 commands = "install games"
+
+[[modification]]
+id = "key"
+mode = "optional"
+default = false
+title = "Key"
+windows = "Key"
+summary = "Has Secure Boot accept this driver."
+check = "check key"
+commands = "enrol key"
 "#;
 
 const OLDER: &str = "games brings the Linux kernel 7.3.10-300.fc45.x86_64, older than \
@@ -33,8 +42,15 @@ const UNKNOWN: &str = "could not find out which Linux kernel games brings";
 
 /// The driver has this state, and its kernel gives this answer.
 fn computer(state: i32, answer: i32, printed: &str) -> FakeComputer {
+    let roles = [
+        ("games", "protected-driver"),
+        ("key", "enrol-universal-blue-key"),
+    ];
     let machine = FakeMachine::fedora("45", "GNOME")
-        .file(INSTALLED_CATALOGUE, CATALOGUE)
+        .with_roles(CATALOGUE, &roles)
+        .pci(&[("0x10de", "0x2b85", "0x030000")])
+        .secure_boot(true, None)
+        .command("check key", 0, "")
         .command("check games", state, "")
         .command("kernel of games", answer, "");
     machine.print_also("kernel of games", printed);
@@ -96,7 +112,8 @@ fn nothing_is_announced_without_reason() {
     };
     quiet(&computer(1, 0, ""), &["--add", "games"]);
     // It is not in the plan.
-    quiet(&older(1), &[]);
+    let refused = warnings(&older(1), &["--refuse", "games"]);
+    assert_eq!(refused, json!([{ "code": "nvidia-free-driver" }]));
     // It is there: an older image is never an update.
     for state in [0, 10, 11, 12] {
         quiet(&older(state), &["--add", "games"]);
@@ -107,7 +124,7 @@ fn nothing_is_announced_without_reason() {
 #[test]
 fn a_late_driver_does_not_ask_for_the_preliminary_update() {
     for state in [10, 11, 12] {
-        let (exit, output) = apply(&older(state), "y\n");
+        let (exit, output) = apply(&older(state), "k\ny\n");
         assert_eq!(exit, Exit::Success, "{output}");
     }
 }

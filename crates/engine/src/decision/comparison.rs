@@ -8,7 +8,7 @@
 use super::proof::computers::Doubts;
 use super::simulated::{CATALOGUE, analysis, every_computer};
 use super::*;
-use crate::{Analysis, Choices, LeftoverOutcome, LeftoverRole, Plan, Warning, plan::former_plan};
+use crate::{Analysis, Choices, LeftoverOutcome, LeftoverRole, Plan, Warning, former::former_plan};
 use std::collections::BTreeMap;
 use std::fmt::Debug;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -96,6 +96,7 @@ enum Message {
     DriverKept,
     DriverRefused,
     KernelRefused(crate::KernelRefusal),
+    KernelUnknown,
     KernelWithoutDriver,
     KernelNotSigned,
     KernelSuperseded,
@@ -510,6 +511,8 @@ fn messages(warning: &Warning, entries: &Entries) -> Vec<Message> {
         Warning::NvidiaFreeDriver => Message::ChooseDriver,
         Warning::NvidiaKeyMissing { .. } => Message::DriverRefused,
         Warning::KernelNeedsDriver { .. } => Message::KernelNeedsPerformance,
+        Warning::KernelsUnknown { .. } => Message::KernelUnknown,
+        Warning::KernelWithoutDriver { .. } => Message::KernelWithoutDriver,
         Warning::AppliedIncompatible { applied, with } => {
             let mut all = Vec::new();
             if is_kernel(applied) || with.iter().any(is_kernel) {

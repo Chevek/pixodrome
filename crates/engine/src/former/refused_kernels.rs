@@ -2,12 +2,11 @@
 //! it: often, the user turned it on without Pixodrome. The plan brings the kernel of Fedora back by default, and says what else
 //! can be done. The same for a driver of the NVIDIA card that it refuses. See docs/adr/0008.
 
+use super::verdict::refused_kernels_after;
 use crate::driver_module::DriverSignature;
 use crate::local_key_first::{LOCAL_KEY_REQUEST, NextPass};
 use crate::resolution::{NVIDIA_DRIVERS, Resolution, Selection};
-use crate::secure_boot::{
-    RefusedKernels, driver_for_secure_boot, refused_kernels_after, way_back_to_fedora,
-};
+use crate::secure_boot::{RefusedKernels, driver_for_secure_boot, way_back_to_fedora};
 use crate::states::Signer;
 use crate::{
     Detection, FedoraDefault, KernelRefusal, LocalKey, Modification, REBUILD_DRIVER, State,
@@ -215,7 +214,6 @@ impl<'a> Resolution<'a, '_> {
             keys: keys.to_vec(),
             planned_key,
             replaced_by: replacement.map(|m| m.id.clone()),
-            replaced_later: next_key.is_some(),
             ways,
             rebuild_once_accepted: (is_built_here && asks && !rebuilds && !is_replaced)
                 .then_some(REBUILD_DRIVER),

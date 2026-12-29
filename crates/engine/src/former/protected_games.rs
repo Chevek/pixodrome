@@ -1,10 +1,11 @@
 //! The games that need Easy Anti-Cheat v2: what they take on this computer, and the way back to
 //! them from a MOK key that they refuse. See docs/adr/0008 and docs/adr/0011.
 
-use crate::eac::EAC_ENTRY;
+use super::EAC_ENTRY;
+use super::verdict::kernels_not_accepted;
 use crate::local_key_removal::LOCAL_KEY_REMOVAL;
 use crate::resolution::{NVIDIA_DRIVERS, Resolution, Selection};
-use crate::secure_boot::{driver_for_secure_boot, kernels_not_accepted, way_back_to_fedora};
+use crate::secure_boot::{driver_for_secure_boot, way_back_to_fedora};
 use crate::suitability::may_have_its_hardware;
 use crate::{Answer, Detection, LocalKey, Modification, State, Warning};
 

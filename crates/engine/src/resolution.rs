@@ -2,17 +2,17 @@
 //! need, then what comes by itself.
 
 use crate::cachyos;
-use crate::eac::EAC_ENTRY;
 use crate::former_key::is_signed_by_former_key;
 use crate::local_key_first::{LOCAL_KEY_REQUEST, NextPass};
-use crate::secure_boot::{RefusedKernels, may_have_nvidia_card};
-use crate::states::{OlderKernel, Presence};
+use crate::role::LeftoverRole;
+use crate::secure_boot::may_have_nvidia_card;
+use crate::states::Presence;
 use crate::suitability::{
     exclude_each_other, lift_of, may_have_its_hardware, same_group, suits, unsuited_reasons,
 };
 use crate::{
     Analysis, Answer, Catalogue, ChoiceError, Choices, Detection, Disposition, ExcludedReason,
-    Leftover, LocalKey, Mode, Modification, State, Warning, default_kernel,
+    Leftover, LocalKey, Mode, Modification, State, Warning,
 };
 
 /// The group of the drivers for NVIDIA cards in the catalogue.
@@ -45,7 +45,9 @@ impl<'a> Selection<'a> {
         rest
     }
 
-    /// With this modification, that nobody asked for, and without what it undoes.
+    /// With this modification, that nobody asked for, and without what it undoes. For
+    /// [`crate::former`].
+    #[cfg(test)]
     pub(crate) fn with(mut self, modification: &'a Modification) -> Self {
         let undone = &modification.undoes;
         self.0
@@ -208,7 +210,8 @@ impl<'a, 'i> Resolution<'a, 'i> {
     }
 
     /// Those of the selection that are not done, and that cannot come without these: these
-    /// ones, then all that depends on them, in the order of application.
+    /// ones, then all that depends on them, in the order of application. For [`crate::former`].
+    #[cfg(test)]
     pub(crate) fn held_back_by(
         &self,
         selection: &Selection<'a>,
@@ -599,83 +602,61 @@ impl<'a, 'i> Resolution<'a, 'i> {
             || modifications.any(|m| m.id == id && self.analysis.state(m) == State::Done)
     }
 
-    /// The selection is what the plan retains, without what waits.
+    /// What the user has to know, with what the decision explains of the kernel, the driver and the
+    /// key. The selection is what the plan retains, without what waits.
     pub(crate) fn warnings(
         &self,
         selection: &Selection<'a>,
         next_pass: Option<&NextPass>,
-        refused_kernels: Option<RefusedKernels>,
+        mut explained: Vec<Warning>,
     ) -> Vec<Warning> {
-        let detected = |detection| self.analysis.detection(detection) == Answer::Yes;
+        // Nothing else may be applied until this driver works.
+        let is_module = |w: &Warning| matches!(w, Warning::DriverModuleMissing { .. });
+        let place = usize::from(explained.first().is_some_and(is_module));
+        if let Some(expected) = self.restart_expected(next_pass) {
+            explained.insert(place, expected);
+        }
+        explained.extend(self.what_stays(selection, next_pass, |m| m.role.is_some()));
+        explained
+    }
+
+    pub(crate) fn restart_expected(&self, next_pass: Option<&NextPass>) -> Option<Warning> {
+        let mut expected = self.analysis.expected_restart.clone()?;
+        // Done since then, by the user for example, or given up for what undoes it: the plan would
+        // not try it again.
+        let settled = |id: &String| {
+            let mut modifications = self.catalogue.modifications.iter();
+            modifications.any(|m| {
+                m.id == *id
+                    && (self.analysis.state(m) == State::Done
+                        || !self.undone_before_restart(m).is_empty())
+            })
+        };
+        // The driver in place does not need this key: failing to ask for it changes nothing.
+        let is_for_later = |id: &String| next_pass.is_some_and(|next| next.key.id == *id);
+        let is_left = |id: &String| !settled(id) && !is_for_later(id);
+        expected.unfinished.retain(is_left);
+        Some(Warning::RestartExpected(expected))
+    }
+
+    /// What is there and does not go with this selection. `is_explained`: what is between two of
+    /// these is already told.
+    pub(crate) fn what_stays(
+        &self,
+        selection: &Selection<'a>,
+        next_pass: Option<&NextPass>,
+        is_explained: impl Fn(&Modification) -> bool,
+    ) -> Vec<Warning> {
         let mut warnings = Vec::new();
-        let refused_driver = self.refused_driver(refused_kernels.as_ref(), next_pass, selection);
-        if let Some(mut expected) = self.analysis.expected_restart.clone() {
-            // Done since then, by the user for example, or given up for what undoes it: the
-            // plan would not try it again.
-            let settled = |id: &String| {
-                let mut modifications = self.catalogue.modifications.iter();
-                modifications.any(|m| {
-                    m.id == *id
-                        && (self.analysis.state(m) == State::Done
-                            || !self.undone_before_restart(m).is_empty())
-                })
-            };
-            // The driver in place does not need this key: failing to ask for it changes nothing.
-            let is_for_later = |id: &String| next_pass.is_some_and(|next| next.key.id == *id);
-            let is_left = |id: &String| !settled(id) && !is_for_later(id);
-            expected.unfinished.retain(is_left);
-            warnings.push(Warning::RestartExpected(expected));
-        }
-        warnings.extend(default_kernel::warning(
-            self.catalogue,
-            self.analysis,
-            |m| selection.contains(&m.id),
-        ));
-        warnings.extend(self.refused_kernels_warning(refused_kernels, selection));
-        warnings.extend(next_pass.map(Warning::from));
-        warnings.extend(self.eac_entry_later(selection));
-        warnings.extend(self.protected_games_on_request(selection));
-        warnings.extend(self.other_unknown_key(selection));
-        warnings.extend(
-            self.in_setup_mode()
-                .then(|| self.factory_keys(selection, next_pass)),
-        );
-        warnings.extend(self.former_key(selection));
-        warnings.extend(self.unsigned_kernels(selection));
-        warnings.extend(self.superseded_kernels(selection));
-        let blocked_by = &self.analysis.eac_entry_blocked_by;
-        if !blocked_by.is_empty() && selection.contains(EAC_ENTRY) {
-            warnings.push(Warning::EacEntryBlocked {
-                id: EAC_ENTRY.into(),
-                options: blocked_by.clone(),
-            });
-        }
-        for modification in selection.modifications() {
-            let id = modification.id.clone();
-            warnings.extend(match self.analysis.older_kernel(modification) {
-                Some(OlderKernel::Older { kernel, current }) => Some(Warning::OlderKernel {
-                    id,
-                    kernel: kernel.clone(),
-                    current: current.clone(),
-                }),
-                Some(OlderKernel::Unknown) => Some(Warning::UnknownKernel { id }),
-                None => None,
-            });
-        }
-        warnings.extend(self.older_kernel_warning(selection));
-        if detected(Detection::GpuNvidiaTooOld) {
-            warnings.push(Warning::NvidiaTooOld);
-        }
-        if detected(Detection::GpuNvidiaCurrent) && detected(Detection::GpuNvidia580xx) {
-            warnings.push(Warning::NvidiaTwoSeries);
-        }
-        if self.leaves_nvidia_free(selection) {
-            warnings.push(Warning::NvidiaFreeDriver);
-        }
-        warnings.extend(refused_driver.map(|(_, warning)| warning));
+        let selected = |ids: &[String], also_explained: bool| -> Vec<String> {
+            let retained = selection.modifications().filter(|m| ids.contains(&m.id));
+            let retained = retained.filter(|m| also_explained || !is_explained(m));
+            retained.map(|m| m.id.clone()).collect()
+        };
         for leftover in &self.catalogue.leftovers {
-            let mut with = leftover.conflicts.clone();
-            with.retain(|id| selection.contains(id));
+            // What Secure Boot and the driver make of this kernel is explained apart.
+            let is_kernel = leftover.role == Some(LeftoverRole::OtherCachyos);
+            let with = selected(&leftover.conflicts, !is_kernel);
             if !with.is_empty()
                 && self.is_found(leftover)
                 && !self.is_replaced_on_request(leftover, selection)
@@ -689,13 +670,15 @@ impl<'a, 'i> Resolution<'a, 'i> {
             modifications.filter(|m| !selection.contains(&m.id) && self.analysis.is_applied(m))
         {
             let id = &left_out.id;
+            let is_told = is_explained(left_out);
             let refused = self.choices.refused.contains(id);
             let rivals = selection.rivals(left_out).map(|rival| rival.modification);
             // One of them is enough to undo it, whatever the others do.
             let is_undone = selection.modifications().any(|m| m.undoes.contains(id));
-            let staying = rivals.filter(|_| !is_undone);
+            let staying = rivals.filter(|rival| !is_undone && !(is_told && is_explained(rival)));
             let with: Vec<_> = staying.map(|rival| rival.id.clone()).collect();
-            if let Some(by) = self.replacement_of(left_out, selection) {
+            let replacement = self.replacement_of(left_out, selection);
+            if let Some(by) = replacement.filter(|_| !is_told) {
                 let (applied, by) = (id.clone(), by.id.clone());
                 warnings.push(Warning::AppliedReplaced { applied, by });
             } else if next_pass.is_some_and(|next| next.keeps(id)) {
@@ -703,11 +686,16 @@ impl<'a, 'i> Resolution<'a, 'i> {
             } else if !with.is_empty() {
                 let applied = id.clone();
                 warnings.push(Warning::AppliedIncompatible { applied, with });
-            } else if !refused && left_out.choice.is_some() && self.is_in_place(left_out) {
+            } else if !refused
+                && !is_told
+                && left_out.choice.is_some()
+                && self.is_in_place(left_out)
+            {
                 warnings.push(Warning::AppliedKept { id: id.clone() });
             }
             let leftovers = self.leftovers_against(left_out, selection);
-            let leftovers = leftovers.filter(|leftover| self.is_found(leftover));
+            let leftovers =
+                leftovers.filter(|l| self.is_found(l) && !(is_told && l.role.is_some()));
             let leftovers: Vec<_> = leftovers.map(|leftover| leftover.id.clone()).collect();
             if !leftovers.is_empty() {
                 let applied = id.clone();
@@ -731,62 +719,11 @@ impl<'a, 'i> Resolution<'a, 'i> {
         selected.find(|m| m.replaces.contains(&modification.id) && self.analysis.state(m).to_run())
     }
 
-    /// The kernels to install that nothing signs: with the local key enrolled, their own commands
-    /// have them signed. Where Secure Boot is on, they come signed.
-    fn unsigned_kernels(&self, selection: &Selection<'a>) -> Option<Warning> {
-        if !self.are_detected(&[Detection::Uefi])
-            || self.analysis.lacks_secure_boot
-            || self.analysis.detection(Detection::SecureBoot) != Answer::No
-            || self.analysis.local_key() == LocalKey::Enrolled
-        {
-            return None;
-        }
-        let selected = selection.modifications();
-        let kernels = selected.filter(|m| m.unsigned_kernel && self.analysis.state(m).to_run());
-        let kernels: Vec<_> = kernels.map(|kernel| kernel.id.clone()).collect();
-        (!kernels.is_empty()).then_some(Warning::UnsignedKernels { kernels })
-    }
-
-    /// The installed kernels that a card of the series 580 rules out, if this selection has
-    /// another one.
-    fn superseded_kernels(&self, selection: &Selection<'a>) -> Vec<Warning> {
-        let Some(by) = selection.modifications().find(|m| m.unsigned_kernel) else {
-            return Vec::new();
-        };
-        let series = Detection::GpuNvidia580xx;
-        let modifications = self.catalogue.modifications.iter();
-        let superseded = modifications.filter(|m| {
-            m.unsigned_kernel
-                && m.when_none.contains(&series)
-                && self.are_detected(&[series])
-                && self.analysis.is_applied(m)
-        });
-        superseded
-            .map(|m| Warning::SupersededKernel {
-                installed: m.id.clone(),
-                by: by.id.clone(),
-            })
-            .collect()
-    }
-
-    /// Whether nothing tells if it is on the machine.
+    /// Whether nothing tells if it is on the machine. For [`crate::former`].
+    #[cfg(test)]
     pub(crate) fn is_unknown(&self, modification: &Modification) -> bool {
         let state = self.analysis.state(modification);
         !state.is_applied() && state != State::ToDo
-    }
-
-    fn leaves_nvidia_free(&self, selection: &Selection<'a>) -> bool {
-        let modifications = self.catalogue.modifications.iter();
-        let drivers = modifications.filter(|m| m.choice.as_deref() == Some(NVIDIA_DRIVERS));
-        let drivers = Vec::from_iter(drivers);
-        let leftover = self.leftover_in(NVIDIA_DRIVERS);
-        if leftover.is_some_and(|leftover| self.is_found(leftover)) {
-            return false;
-        }
-        drivers.iter().any(|m| suits(m, self.analysis))
-            && !drivers
-                .iter()
-                .any(|m| selection.contains(&m.id) || self.analysis.is_applied(m))
     }
 
     /// The selected modifications that need this one.

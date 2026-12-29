@@ -3,9 +3,12 @@
 //! decision gives the steps, and each step is an entry of the catalogue. The other modifications
 //! follow their own rules around it, in `resolution.rs`, and never change it.
 
+mod explained;
+mod readiness;
+
 use crate::decision::{
     Contradiction, Decision, Driver, Entries, Facts, Followed, InstalledCachyos, InstalledDriver,
-    LocalKey, Note, Obstacle, Part, Signed, Startup, Step, Wish, follow,
+    LocalKey, Note, Obstacle, Part, Series, Signed, Startup, Step, Wish, follow,
 };
 use crate::driver_module::{is_driver, repair as repair_of_driver};
 use crate::local_key_first::NextPass;
@@ -17,9 +20,11 @@ use crate::states::Presence;
 use crate::suitability::{
     exclude_each_other, lift_of, may_have_its_hardware, suits, unsuited_reasons,
 };
+use explained::{DRIVERS, Explained};
+
 use crate::{
     Analysis, Answer, Catalogue, ChoiceError, Choices, Detection, ExcludedReason, Modification,
-    State, Warning, cachyos,
+    State, cachyos,
 };
 
 /// When what waits for a key is to come.
@@ -57,12 +62,12 @@ pub(crate) type LeftOut = (String, Vec<ExcludedReason>);
 
 /// A step that the user asks for, by its name or for another modification that needs it.
 #[derive(Debug, Clone, Copy)]
-struct Asked<'a> {
+pub(crate) struct Asked<'a> {
     choice: &'a Modification,
     entry: &'a Modification,
 }
 
-struct Follower<'a, 'i> {
+pub(crate) struct Follower<'a, 'i> {
     entries: &'i Entries<'a>,
     catalogue: &'a Catalogue,
     analysis: &'i Analysis,
@@ -150,6 +155,38 @@ impl<'a, 'i> Follower<'a, 'i> {
         let kernel = cachyos::variant(self.catalogue, self.analysis);
         let kernel = kernel.filter(|kernel| needed.iter().any(|m| m.id == kernel.id));
         kernel.unwrap_or(needed[0])
+    }
+
+    /// The decision if the user also asked for this step, besides these. `None` if this contradicts
+    /// the rest, if it is not possible here, or if they already ask for it.
+    fn once_asked(&self, asked: &[Asked<'a>], step: Step) -> Option<Followed> {
+        let entry = self.entries.get(step);
+        if self.choices.refused.contains(&entry.id) {
+            return None;
+        }
+        self.if_asked(asked, step, &self.choices.refused)
+    }
+
+    /// The same, for what the user may also refuse now.
+    fn once_asked_again(&self, step: Step) -> Option<Followed> {
+        let mut refused = self.choices.refused.clone();
+        refused.retain(|id| *id != self.entries.get(step).id);
+        self.if_asked(&self.asked, step, &refused)
+    }
+
+    fn if_asked(&self, asked: &[Asked<'a>], step: Step, refused: &[String]) -> Option<Followed> {
+        let entry = self.entries.get(step);
+        if asked.iter().any(|asked| asked.entry.id == entry.id) {
+            return None;
+        }
+        let one = Asked {
+            choice: entry,
+            entry,
+        };
+        let all: Vec<_> = asked.iter().chain([&one]).collect();
+        let followed = self.follow_with(&all, refused).ok()?;
+        let mut left_out = followed.left_out.iter();
+        (!left_out.any(|(part, _)| is_of(entry, *part))).then_some(followed)
     }
 
     /// Without the others, but with all that the user refuses.
@@ -354,18 +391,32 @@ impl<'a, 'i> Follower<'a, 'i> {
             }),
             _ => None,
         });
+        let order = self.in_order(&ready, &steps);
+        let needs_driver = self.kernel_needs_driver(&followed);
+        let kernel_needs_driver = needs_driver.is_some();
+        let explained = Explained {
+            follower: self,
+            decision,
+            ready: &ready,
+            next: next_pass.as_ref(),
+            needs_driver,
+            order: &order,
+        };
+        let warnings = resolution.warnings(&ready, next_pass.as_ref(), explained.warnings());
         let repair = self.entries.get(Step::FedoraByDefault);
         let repair = (refused_kernels.is_some() && ready.contains(&repair.id)).then_some(repair);
         Ok(Settled {
-            order: self.in_order(&ready, &steps),
+            order,
+            warnings,
             given_up: self.given_up(&steps),
-            kernel_needs_driver: self.kernel_needs_driver(&followed),
+            kernel_needs_driver,
             selection,
             without_additions,
             next_pass,
             wanted,
             ready,
             refused_kernels,
+            are_kernels_unknown: decision.notes.contains(&Note::KernelUnknown),
             repair,
             left_out,
             choices,
@@ -466,6 +517,24 @@ impl<'a, 'i> Follower<'a, 'i> {
         let leftover = (!is_absent(self.analysis.presence(leftover))).then_some(&leftover.id);
         let ids = drivers.map(|m| &m.id).chain(leftover);
         ids.map(String::as_str).collect()
+    }
+
+    /// The first of these drivers that is only perhaps there, then the one of another program.
+    fn unknown_driver(&self, is_it: impl Fn(Driver) -> bool) -> Option<String> {
+        let mut drivers = DRIVERS.into_iter().filter(|driver| is_it(*driver));
+        let entry = |driver| self.entries.get(Step::InstallDriver(driver));
+        let is_unknown = |m: &Modification| {
+            let (state, is_there) = self.analysis.state_for_decision(m);
+            let is_unanswered = matches!(state, State::Undetermined { .. });
+            is_unanswered && !is_there && may_have_its_hardware(m, self.analysis)
+        };
+        let leftover = self.entries.leftover(LeftoverRole::OtherDriver);
+        let presence = self.analysis.presence(leftover);
+        let is_leftover = matches!(presence, Presence::Undetermined(_));
+        let driver = drivers.find(|driver| is_unknown(entry(*driver)));
+        driver
+            .map(|driver| entry(driver).id.clone())
+            .or(is_leftover.then(|| leftover.id.clone()))
     }
 
     /// In the order of the decision, which the other modifications follow as they need.
@@ -657,7 +726,7 @@ impl<'a, 'i> Follower<'a, 'i> {
     }
 
     /// The kernel that is asked for next to the driver "Protected Games", which stays.
-    fn kernel_needs_driver(&self, followed: &Followed) -> Option<Warning> {
+    fn kernel_needs_driver(&self, followed: &Followed) -> Option<NeedsDriver<'a>> {
         let is_it = |(part, reason): &&(Part, Contradiction)| {
             *part == Part::Kernel && *reason == Contradiction::CachyosNeedsPerformance
         };
@@ -665,14 +734,17 @@ impl<'a, 'i> Follower<'a, 'i> {
         let series = match driver_of(followed.decision.goal)? {
             Driver::Protected(series) | Driver::Performance(series) => series,
         };
-        let kernel = cachyos::variant(self.catalogue, self.analysis)?.id.clone();
-        let performance = self.id(Step::InstallDriver(Driver::Performance(series)));
-        Some(Warning::KernelNeedsDriver {
-            kernel: kernel.clone(),
-            applied: self.id(Step::InstallDriver(Driver::Protected(series))),
-            add: vec![kernel, performance],
+        Some(NeedsDriver {
+            kernel: cachyos::variant(self.catalogue, self.analysis)?,
+            series,
         })
     }
+}
+
+/// The CachyOS kernel that is asked for next to the driver "Protected Games" of this series.
+struct NeedsDriver<'a> {
+    kernel: &'a Modification,
+    series: Series,
 }
 
 /// What the decision asks of this computer besides the conditions of the catalogue.

@@ -304,6 +304,7 @@ fn the_way_back_from_performance_and_a_cachyos_kernel_keeps_its_order() {
             key: UBLUE.into(),
             waiting: [signed, FEDORA, REMOVAL].map(str::to_owned).to_vec(),
             kept: vec![performance.into()],
+            refused_driver: None,
         };
         assert!(first.warnings.contains(&later), "{:?}", first.warnings);
         assert_eq!(refusals(&catalogue, &without_key, &[UBLUE]), []);

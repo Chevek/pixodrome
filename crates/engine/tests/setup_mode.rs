@@ -12,9 +12,9 @@ use fake_machine::{
 use pixodrome_engine::{
     Answer, Catalogue, Choices, DRIVER_ELSEWHERE_CHECK, DRIVER_MODULE_CHECK, DRIVER_MODULE_KERNELS,
     DRIVER_SIGNATURE_CHECK, Detection, EXPECTED_RESTART, FORMER_KEY_KERNELS_CHECK,
-    FORMER_PERSONAL_KEY, FedoraDefault, KERNEL_IN_USE_CHECK, KernelRefusal, NotReady,
-    NotReadyReason, Objection, Plan, RefusedKernels, SecureBootEffect, SecureBootState, Warning,
-    WayOut, analyse, compute_plan, load_catalogue, objections,
+    FORMER_PERSONAL_KEY, KERNEL_IN_USE_CHECK, KernelRefusal, NotReady, NotReadyReason, Objection,
+    Plan, RefusedKernels, SecureBootEffect, SecureBootState, Warning, analyse, compute_plan,
+    load_catalogue, objections,
 };
 
 const RADEON: (&str, &str) = ("0x1002", "0x744c");
@@ -121,7 +121,10 @@ fn to_run(plan: &Plan) -> Vec<String> {
 }
 
 fn restore() -> Warning {
-    Warning::TurnSecureBootBackOn { erases: None }
+    Warning::TurnSecureBootBackOn {
+        erases: None,
+        refused: None,
+    }
 }
 
 /// Why it is too early to restore the factory keys. Fails if the plan says to do it.
@@ -133,7 +136,7 @@ fn too_early(plan: &Plan) -> Vec<(String, NotReadyReason)> {
             "{:?}",
             plan.warnings
         );
-        if let Warning::NotReadyForSecureBoot { modifications } = warning {
+        if let Warning::NotReadyForSecureBoot { modifications, .. } = warning {
             let modifications = modifications.iter();
             found.extend(modifications.map(|NotReady { id, reason }| (id.clone(), *reason)));
         }
@@ -177,21 +180,18 @@ fn an_unsigned_kernel_loses_its_place_before_the_factory_keys() {
     );
     assert_eq!(to_run(&first), [FEDORA]);
     assert_eq!(too_early(&first), because(&[(FEDORA, RestartFirst)]));
-    let refused = Warning::RefusedKernels {
-        refused: RefusedKernels {
-            kernels: vec![LTO.into()],
-            cause: KernelRefusal::NotSigned,
+    // Said with the rest: Secure Boot will refuse the kernel that stays.
+    let [
+        Warning::NotReadyForSecureBoot {
+            refused: Some(refused),
+            ..
         },
-        fedora_default: FedoraDefault::ToRun,
-        // Secure Boot is already off: turning it off is no way out.
-        ways: vec![
-            WayOut::StayOnFedora,
-            WayOut::SignKernels {
-                add: vec![LOCAL.into()],
-            },
-        ],
+    ] = &first.warnings[..]
+    else {
+        panic!("{:?}", first.warnings);
     };
-    assert!(first.warnings.contains(&refused), "{:?}", first.warnings);
+    assert_eq!(refused.kernels, [LTO]);
+    assert_eq!(refused.cause, KernelRefusal::NotSigned);
 
     // Applied, but the computer still runs the other kernel.
     let there = [LTO, FEDORA];
@@ -200,8 +200,13 @@ fn an_unsigned_kernel_loses_its_place_before_the_factory_keys() {
     assert_eq!(to_run(&second), [""; 0]);
     assert_eq!(too_early(&second), because(&[(FEDORA, KernelInUse)]));
 
+    // The kernel of CachyOS is still there, and Secure Boot will refuse it.
     let restarted = machine(&catalogue, RADEON, None, &there);
-    says_to_restore(&plan(&catalogue, &restarted, &[]));
+    let ready = Warning::TurnSecureBootBackOn {
+        erases: None,
+        refused: Some(refused.clone()),
+    };
+    assert_eq!(plan(&catalogue, &restarted, &[]).warnings, [ready]);
 
     // The factory keys are back: nothing has changed for what starts.
     let after = restarted.secure_boot(true, None);
@@ -431,17 +436,9 @@ fn a_driver_built_here_needs_the_local_key_first() {
         let unsigned = refused(machine(&catalogue, card, None, &[driver]));
         let first = plan(&catalogue, &unsigned, &[]);
         assert_eq!(too_early(&first), because(&[(driver, MissingKey)]));
-        let ways = first.warnings.iter().find_map(|warning| match warning {
-            Warning::NvidiaKeyMissing { ways, .. } => Some(ways.clone()),
-            _ => None,
-        });
-        let ways = ways.unwrap();
-        assert!(
-            ways.iter()
-                .any(|w| matches!(w, WayOut::ProtectedGames { .. }))
-        );
-        assert!(ways.iter().any(|w| matches!(w, WayOut::SignDriver { .. })));
-        assert!(!ways.contains(&WayOut::TurnSecureBootOff));
+        // Said once, with what has to be added.
+        let is_told = |w: &Warning| matches!(w, Warning::NvidiaKeyMissing { .. });
+        assert!(!first.warnings.iter().any(is_told));
 
         let asked = plan(&catalogue, &unsigned, &[LOCAL]);
         assert_eq!(to_run(&asked), [LOCAL]);
@@ -523,6 +520,7 @@ fn a_former_personal_key_counts_for_nothing() {
     );
     let restore = Warning::TurnSecureBootBackOn {
         erases: Some(FORMER_PERSONAL_KEY.into()),
+        refused: None,
     };
     assert!(ready.warnings.contains(&restore), "{:?}", ready.warnings);
 }

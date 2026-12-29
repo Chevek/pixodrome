@@ -3,17 +3,15 @@
 //! receives their identifiers, as for any plan.
 
 use crate::decided::Passes;
-use crate::former_key::is_signed_by_former_key;
-use crate::plan::compute_plan_in;
+use crate::decision::{Entries, Facts, KernelVerdict, LocalKey, kernel_once_on};
+use crate::plan::{check_choices, settle, tell};
 use crate::resolution::alternatives;
-use crate::secure_boot::{
-    driver_for_secure_boot, has_local_key, installed_kernels, kernels_not_accepted,
-    way_back_to_fedora,
-};
+use crate::secure_boot::{driver_for_secure_boot, installed_kernels, way_back_to_fedora};
 use crate::states::{Presence, Signer};
 use crate::suitability::{lift_of, may_have_its_hardware, suits};
 use crate::{
-    Analysis, Catalogue, Choices, Leftover, Modification, Plan, State, Warning, default_kernel,
+    Analysis, Answer, Catalogue, Choices, Leftover, Modification, Plan, State, Warning, cachyos,
+    default_kernel,
 };
 
 #[derive(Debug)]
@@ -60,19 +58,22 @@ pub fn precautions<'a>(
     wanted.extend(driver);
     wanted.extend(kernel_to_prepare(catalogue, analysis, driver)?);
 
-    // As if Secure Boot was already on: what it needs comes too.
+    // The decision as if Secure Boot was already on: what it needs comes too.
     let analysis = &analysis.if_secure_boot_was(true);
     let choices = Choices {
         added: wanted.iter().map(|m| m.id.clone()).collect(),
         refused: choices.refused.clone(),
     };
     let unavailable = |m: &&Modification| Obstacle::Unavailable { id: m.id.clone() };
-    let mut plan =
-        compute_plan_in(Passes::AllAtOnce, catalogue, analysis, &choices).map_err(|_| {
-            let refused = wanted.iter().find(|m| choices.refused.contains(&m.id));
-            let first = refused.or(wanted.first()).map(unavailable);
-            first.unwrap_or(Obstacle::NotReady { ids: Vec::new() })
-        })?;
+    let choices = cachyos::follow_hardware(&choices, catalogue, analysis);
+    let settled = check_choices(catalogue, &choices)
+        .and_then(|()| settle(Passes::AllAtOnce, catalogue, analysis, &choices));
+    let settled = settled.map_err(|_| {
+        let refused = wanted.iter().find(|m| choices.refused.contains(&m.id));
+        let first = refused.or(wanted.first()).map(unavailable);
+        first.unwrap_or(Obstacle::NotReady { ids: Vec::new() })
+    })?;
+    let mut plan = tell(catalogue, analysis, settled, None);
     let is_retained = |id: &String| plan.retained.iter().any(|r| r.modification.id == *id);
     if let Some(missing) = wanted.iter().find(|m| !is_retained(&m.id)) {
         return Err(unavailable(missing));
@@ -139,7 +140,13 @@ fn kernel_to_prepare<'a>(
     first_present(leftovers, analysis)?;
     let ids = match driver.is_some_and(Modification::is_driver_for_secure_boot) {
         true => installed_kernels(catalogue, analysis),
-        false => kernels_not_accepted(catalogue, analysis),
+        // A doubt is enough to want the kernel of Fedora by default first.
+        false => match facts_of(catalogue, analysis).and_then(|facts| kernel_once_on(&facts)) {
+            None | Some(KernelVerdict::Usable) => Vec::new(),
+            Some(KernelVerdict::Refused(_) | KernelVerdict::Unknown) => {
+                installed_kernels(catalogue, analysis)
+            }
+        },
     };
     if ids.is_empty() {
         return Ok(None);
@@ -184,10 +191,10 @@ pub(crate) fn driver_to_prepare<'a>(
         if applied.is_driver_for_secure_boot() {
             return Ok(Some(applied));
         }
-        let is_accepted = analysis.signer(applied) == Some(Signer::Accepted);
-        if is_accepted && has_local_key(catalogue, analysis)
-            || is_signed_by_former_key(applied, analysis)
-        {
+        let has_its_key = facts_of(catalogue, analysis).is_some_and(|facts| {
+            facts.keys.local == LocalKey::Enrolled || facts.keys.personal == Answer::Yes
+        });
+        if has_its_key && analysis.signer(applied) == Some(Signer::Accepted) {
             return Ok(None);
         }
     }
@@ -205,6 +212,10 @@ pub(crate) fn driver_to_prepare<'a>(
     first.map(Some).ok_or_else(|| Obstacle::NotReady {
         ids: replaced.into_iter().cloned().collect(),
     })
+}
+
+fn facts_of(catalogue: &Catalogue, analysis: &Analysis) -> Option<Facts> {
+    Some(Facts::new(&Entries::new(catalogue)?, analysis))
 }
 
 /// Fails if it is unknown whether one of these is on the machine.

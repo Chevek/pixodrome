@@ -392,11 +392,11 @@ fn next_to_protected_games_the_kernel_asks_for_performance() {
         };
         assert_eq!(told(&[]), []);
         let add = vec![kernel.to_owned(), performance.to_owned()];
-        let (applied, by) = (protected.to_owned(), performance.to_owned());
         let needs = Warning::KernelNeedsDriver {
             kernel: kernel.into(),
             applied: protected.into(),
             add,
+            installed: vec![],
         };
         for added in [&[kernel][..], &["cachyos-settings"]] {
             assert_eq!(told(added), std::slice::from_ref(&needs));
@@ -406,8 +406,15 @@ fn next_to_protected_games_the_kernel_asks_for_performance() {
             assert_eq!(among(&plan, &SETTINGS), [""; 0]);
             assert!(retained(&plan).contains(&protected.to_owned()));
         }
-        let replaced = Warning::AppliedReplaced { applied, by };
-        assert_eq!(told(&[kernel, performance]), [replaced]);
+        // The driver that leaves says what takes its place: it is not told twice.
+        let choices = [kernel, performance];
+        assert_eq!(told(&choices), []);
+        let plan = plan(&catalogue, &machine, &choices);
+        let mut excluded = plan.excluded.iter();
+        let left = excluded.find(|e| e.modification.id == protected).unwrap();
+        let retained = performance.to_owned();
+        assert_eq!(left.reason, ExcludedReason::OtherChoice { retained });
+        assert_eq!(left.state, Some(State::Done));
     }
 }
 
@@ -427,6 +434,7 @@ fn what_needs_an_installed_kernel_waits_for_its_driver() {
         kernel: GCC.into(),
         applied: "nvidia-signed".into(),
         add: vec![GCC.into(), "nvidia-driver".into()],
+        installed: vec![GCC.into()],
     };
     assert!(with.warnings.contains(&needs), "{:?}", with.warnings);
 }

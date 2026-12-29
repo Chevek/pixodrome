@@ -196,6 +196,7 @@ fn a_kernel_that_it_signs_keeps_its_place_at_each_step() {
             key: LOCAL.into(),
             waiting: vec![LOCAL_SIGNING.into()],
             kept: vec![],
+            refused_driver: None,
         };
         assert_eq!(first.warnings, [later, confirm]);
 
