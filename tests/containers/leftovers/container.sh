@@ -334,7 +334,9 @@ elif kind == "applied":
 elif kind == "replaced":
     # It is there, and this plan installs another one of its group.
     entry = next((e for e in plan["excluded"] if e["id"] == wanted), {})
-    is_there = (entry.get("state") or {}).get("code") in ("done", "update-available")
+    # Without its module, its state is "to-do", and this warning tells that it is there.
+    is_incomplete = any(w["code"] == "driver-module-missing" for w in plan["warnings"])
+    is_there = is_incomplete or (entry.get("state") or {}).get("code") in ("done", "update-available")
     reasons = [entry["reason"], *entry["other_reasons"]] if is_there else []
     others = [reason["retained"] for reason in reasons if reason["code"] == "other-choice"]
     print(*(by for by in others if by in retained and retained[by]["to_run"]))
