@@ -5651,15 +5651,10 @@ fn violations(
         let rivals = retained.iter().filter(|other| in_conflict(one, other));
         // What waits for a key has no other reason.
         let waits = blocked.contains(id) || after_key.iter().any(|one| one.id == id);
-        // Nor has the default place of a kernel that gives way to a driver: the kernel of Fedora
-        // only takes this place then.
-        let lacks_kernel = id == "kernel-cachyos-default"
-            && !refused_kernels.is_empty()
-            && matches!(&excluded.reason, ExcludedReason::NoAlternativePrerequisite { candidates }
-            if candidates.iter().any(|id| plan.warnings.iter().any(|w| {
-                matches!(w, Warning::KernelNeedsDriver { kernel, .. } if kernel == id)
-            })));
-        let rivals = rivals.filter(|other| other.id != FEDORA || !(waits || lacks_kernel));
+        // Without any kernel left to start by default, that of Fedora is only the way back.
+        let has_none =
+            reasons().any(|r| matches!(r, ExcludedReason::NoAlternativePrerequisite { .. }));
+        let rivals = rivals.filter(|other| other.id != FEDORA || !waits && !has_none);
         let causes = when.chain(when_none).chain(rivals.map(|r| r.id.as_str()));
         let leftovers = simulated.leftovers_against(plan, id).into_iter();
         for leftover in leftovers.filter(|_| !added(id)) {
