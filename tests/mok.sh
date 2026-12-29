@@ -368,3 +368,29 @@ rm "$akmods"
 fake kmodgenca "$dots; exit 1"
 enrolled
 expect_failure "key not created" secure-boot-mok ""
+
+# akmods signs with the personal key of an older Pixodrome, which mokutil refuses as a MOK key: it
+# gets a key of its own. The other one stays, with what it signed.
+rm -f "$akmods" "$root/etc/pki/akmods/private/private_key.priv"
+personal="$root/etc/pki/akmods/certs/pixodrome-db.der" secret="$root/etc/pki/akmods/private/pixodrome-db.priv"
+openssl req -x509 -newkey rsa:2048 -nodes -subj "/CN=Database Key" -days 1 -keyout "$secret" -outform DER -out "$personal" 2> /dev/null
+ln -s pixodrome-db.der "$akmods"
+ln -s pixodrome-db.priv "$root/etc/pki/akmods/private/private_key.priv"
+# shellcheck disable=SC2034  # read by eval
+before="$(sha256sum "$personal" "$secret")"
+enrolled
+mkdir "$FAKE_MOKUTIL/db"
+cp "$personal" "$FAKE_MOKUTIL/db/"
+fake kmodgenca "exit 7"
+expect_failure "personal key, no new key can be created" secure-boot-mok ""
+expect "akmods goes on signing with the personal key" '[[ $(readlink "$akmods") == pixodrome-db.der ]]'
+# As the real one: only "--force" goes past a key that is there.
+fake kmodgenca "[[ \" \$* \" == *' -f '* ]] || exit 0; /usr/bin/cp '$root/kept' '$root/etc/pki/akmods/certs/own.der'; ln -nsf own.der '$akmods'"
+expect_requests "akmods signs with the personal key" secure-boot-mok "--import $(basename "$akmods")"
+expect "its new key is another one" '[[ $(readlink "$akmods") == own.der ]] && ! cmp -s "$akmods" "$personal"'
+expect "the personal key stays whole" '[[ $(sha256sum "$personal" "$secret") == "$before" ]]'
+expect "everyone can read the new certificate" 'cmp -s "$akmods" "$root/var/lib/pixodrome/local-key.der"'
+# The MOK screen was missed: the same key is asked for again.
+rm "$FAKE_MOKUTIL/requests"
+fake kmodgenca "exit 7"
+expect_requests "asked for again" secure-boot-mok "--import $(basename "$akmods")"

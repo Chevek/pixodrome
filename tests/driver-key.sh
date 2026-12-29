@@ -70,3 +70,27 @@ cp "$PIXODROME_ROOT/new.pem" "$public/personal-key.pem"
 expect "without its private key, it cannot come back" check 1
 touch "$sbctl/db.key"
 expect "it will be enrolled again" check 0
+
+# From the personal key to the local key: both are accepted, and only the second one is to stay.
+local_copy="$public/local-key.der" akmods="$PIXODROME_ROOT/etc/pki/akmods/certs"
+mkdir -p "$akmods"
+rm -f "$modules"/*/nvidia "$PIXODROME_ROOT/rebuilt"
+expect "no copy of the local key: no answer" check-local 126
+create own 0xC31C83243AC35ABDC2857F0423DD30B1
+openssl x509 -in "$PIXODROME_ROOT/own.pem" -outform DER -out "$local_copy"
+cp "$local_copy" "$akmods/public_key.der"
+expect "no driver built here, so none to build again" check-local 0
+enrol new db; enrol own enrolled
+cp "$PIXODROME_ROOT/new.serial" "$modules/1/nvidia"; cp "$PIXODROME_ROOT/own.serial" "$modules/2/nvidia"
+expect "the personal key signed a driver, which is accepted" check 0
+expect "but not with the local key" check-local 1
+cp "$PIXODROME_ROOT/own.serial" "$PIXODROME_ROOT/new.serial"
+shim=605dab50-e046-4300-abb6-3dd810dd8b23 variables="$PIXODROME_ROOT/sys/firmware/efi/efivars"
+mkdir -p "$variables"
+head -c 80 /dev/zero > "$variables/MokListRT-$shim"
+expect "the local key is not enrolled: nothing is built" rebuild-local 1
+[[ ! -e $PIXODROME_ROOT/rebuilt ]] || { echo "FAIL a driver was built with a key that Secure Boot refuses"; exit 1; }
+cat "$local_copy" >> "$variables/MokListRT-$shim"
+expect "built again with the local key" rebuild-local 0
+[[ $(cat "$PIXODROME_ROOT/rebuilt") == 1 ]] || { echo "FAIL only the kernel 1 is to build again"; exit 1; }
+expect "the local key signed it" check-local 0
