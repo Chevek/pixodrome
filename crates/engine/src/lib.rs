@@ -23,6 +23,10 @@
 /// The catalogue that the package installs, which only root can change.
 pub const INSTALLED_CATALOGUE: &str = "/usr/share/pixodrome/modifications.toml";
 
+// The fake machine of the tests names this crate from outside: `decision/simulated.rs` uses it too.
+#[cfg(test)]
+extern crate self as pixodrome_engine;
+
 mod analysis;
 mod cachyos;
 mod catalogue;

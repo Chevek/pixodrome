@@ -233,6 +233,15 @@ impl FakeMachine {
         self.files.lock().unwrap().insert(path.into(), content);
     }
 
+    /// One more name in this directory.
+    pub fn with_name(mut self, path: &str, name: &str) -> Self {
+        let names = self.directories.get_mut(path).unwrap().as_mut().unwrap();
+        if !names.iter().any(|known| known == name) {
+            names.push(name.into());
+        }
+        self
+    }
+
     pub fn dir(mut self, path: &str, names: &[&str]) -> Self {
         let mut names: Vec<_> = names.iter().map(|name| name.to_string()).collect();
         names.sort();

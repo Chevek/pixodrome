@@ -289,35 +289,10 @@ pub(crate) fn check_states(
     let leftovers = catalogue.leftovers.iter().map(Check::from);
     let queue = Mutex::new(relevant.chain(leftovers));
     let next = || queue.lock().ok()?.next();
+    let run = |script: &str, limit| machine.run(script, limit);
     let work = || -> Vec<_> {
         std::iter::from_fn(next)
-            .map(|check| {
-                let state = run(machine, &check);
-                let in_place = check.in_place.filter(|_| state == State::ToDo);
-                let is_incomplete = in_place.is_some_and(|script| {
-                    interpret(machine.run(script, LIMIT), false) == State::Done
-                });
-                let is_there = state.is_applied() || is_incomplete;
-                let signer = check.signer.filter(|_| is_there);
-                let signer =
-                    signer.map(
-                        |script| match interpret(machine.run(script, LIMIT), false) {
-                            State::Done => Signer::Accepted,
-                            State::ToDo => Signer::Another,
-                            _ => Signer::Undetermined,
-                        },
-                    );
-                let older_kernel = check.older_kernel.filter(|_| !is_there);
-                let older_kernel =
-                    older_kernel.and_then(|script| OlderKernel::read(machine.run(script, LIMIT)));
-                Checked {
-                    id: check.id.to_owned(),
-                    state,
-                    signer,
-                    is_incomplete,
-                    older_kernel,
-                }
-            })
+            .map(|check| check.look(&run, None))
             .collect()
     };
     let results: Vec<_> = thread::scope(|scope| {
@@ -327,39 +302,96 @@ pub(crate) fn check_states(
             .flat_map(|worker| worker.join().unwrap_or_else(|panic| resume_unwind(panic)))
             .collect()
     });
-    let mut states = States::default();
-    for checked in results {
-        let Checked {
-            id,
+    States::from_iter(results)
+}
+
+/// The same for these entries only, in turn, for the root helper: `run_as_root` answers the checks
+/// that need root, and what root left for everyone is never read.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the root helper is to judge a list on these facts"
+    )
+)]
+pub(crate) fn check_states_as_root<'a>(
+    modifications: impl Iterator<Item = &'a Modification>,
+    leftovers: impl Iterator<Item = &'a Leftover>,
+    run: &RunCheck,
+    run_as_root: &RunCheck,
+) -> States {
+    let checks = modifications.map(Check::from);
+    let checks = checks.chain(leftovers.map(Check::from));
+    checks
+        .map(|check| check.look(run, Some(run_as_root)))
+        .collect()
+}
+
+impl FromIterator<Checked> for States {
+    fn from_iter<T: IntoIterator<Item = Checked>>(results: T) -> Self {
+        let mut states = States::default();
+        for checked in results {
+            let Checked {
+                id,
+                state,
+                signer,
+                is_incomplete,
+                older_kernel,
+            } = checked;
+            if let Some(older_kernel) = older_kernel {
+                states.older_kernels.insert(id.clone(), older_kernel);
+            }
+            if is_incomplete {
+                states.incomplete.insert(id.clone());
+            }
+            if let Some(signer) = signer {
+                states.signers.insert(id.clone(), signer);
+            }
+            states.answers.insert(id, state);
+        }
+        states
+    }
+}
+
+impl Check<'_> {
+    /// All that the entry has to ask. `run_as_root` is only there for the root helper.
+    fn look(&self, run: &RunCheck, run_as_root: Option<&RunCheck>) -> Checked {
+        // The other checks of an entry have the rights of its main one.
+        let run_other = run_as_root.filter(|_| self.needs_root).unwrap_or(run);
+        let ask = |script| interpret(run_other(script, LIMIT), false);
+        let state = self.state(run, run_as_root);
+        let in_place = self.in_place.filter(|_| state == State::ToDo);
+        let is_incomplete = in_place.is_some_and(|script| ask(script) == State::Done);
+        let is_there = state.is_applied() || is_incomplete;
+        let signer = self.signer.filter(|_| is_there);
+        let signer = signer.map(|script| match ask(script) {
+            State::Done => Signer::Accepted,
+            State::ToDo => Signer::Another,
+            _ => Signer::Undetermined,
+        });
+        let older_kernel = self.older_kernel.filter(|_| !is_there);
+        let older_kernel =
+            older_kernel.and_then(|script| OlderKernel::read(run_other(script, LIMIT)));
+        Checked {
+            id: self.id.to_owned(),
             state,
             signer,
             is_incomplete,
             older_kernel,
-        } = checked;
-        if let Some(older_kernel) = older_kernel {
-            states.older_kernels.insert(id.clone(), older_kernel);
         }
-        if is_incomplete {
-            states.incomplete.insert(id.clone());
-        }
-        if let Some(signer) = signer {
-            states.signers.insert(id.clone(), signer);
-        }
-        states.answers.insert(id, state);
     }
-    states
-}
 
-fn run(machine: &dyn Machine, check: &Check) -> State {
-    let Some(script) = check.script else {
-        return State::ToDo;
-    };
-    if check.needs_root {
-        return ask_without_root(check.without_root, &|script, limit| {
-            machine.run(script, limit)
-        });
+    fn state(&self, run: &RunCheck, run_as_root: Option<&RunCheck>) -> State {
+        let Some(script) = self.script else {
+            return State::ToDo;
+        };
+        let run = match (self.needs_root, run_as_root) {
+            (true, None) => return ask_without_root(self.without_root, run),
+            (true, Some(run_as_root)) => run_as_root,
+            (false, _) => run,
+        };
+        interpret(run(script, LIMIT), self.reports_updates)
     }
-    interpret(machine.run(script, LIMIT), check.reports_updates)
 }
 
 /// What a `check_without_root` says of a check that needs root. Root answers the rest.

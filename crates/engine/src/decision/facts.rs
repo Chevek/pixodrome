@@ -1,0 +1,318 @@
+//! What the analysis knows, converted once into the types of the decision. The plan converts what it
+//! found without root, and the root helper what it found by itself, with
+//! [`Analysis::check_decision_states`]: what a check that needs root answered always comes before
+//! the copy that everyone can read.
+
+use super::entries::Entries;
+use super::{
+    Card, DefaultKernel, Driver, EacEntry, Facts, Firmware, InstalledCachyos, InstalledDriver,
+    Keys, LocalKey, Module, OlderKernel, Processor, Series, Signed, Step, UniversalBlueKey,
+    Variant,
+};
+use crate::driver_module::DriverSignature;
+use crate::role::LeftoverRole;
+use crate::states::Presence;
+use crate::suitability::may_have_its_hardware;
+use crate::{Analysis, Answer, Detection, State, UndeterminedReason};
+
+impl Facts {
+    /// Of an analysis whose states are checked.
+    pub(crate) fn new(entries: &Entries, analysis: &Analysis) -> Self {
+        let source = Source { entries, analysis };
+        let keys = source.keys();
+        Self {
+            processor: source.processor(),
+            card: source.card(),
+            firmware: source.firmware(),
+            keys,
+            driver: source.driver(),
+            cachyos: source.cachyos(keys.local),
+            default_kernel: source.default_kernel(),
+            older_kernel: source.older_kernel(),
+            eac_entry: source.eac_entry(),
+            menu_follows_default: analysis.detection(Detection::DefaultKernelFollowed),
+            awaits_restart: analysis.expected_restart.is_some(),
+        }
+    }
+}
+
+struct Source<'a> {
+    entries: &'a Entries<'a>,
+    analysis: &'a Analysis,
+}
+
+impl Source<'_> {
+    fn is(&self, detection: Detection) -> Answer {
+        self.analysis.detection(detection)
+    }
+
+    fn state(&self, step: Step) -> State {
+        self.analysis.state(self.entries.get(step))
+    }
+
+    /// Whether the computer has it, even in an older version or incomplete.
+    fn has(&self, step: Step) -> bool {
+        self.analysis.is_applied(self.entries.get(step))
+    }
+
+    /// Applied since this start, it waits for the next one.
+    fn is_awaited(&self, step: Step) -> bool {
+        let expected = self.analysis.expected_restart.as_ref();
+        expected.is_some_and(|e| e.modifications.contains(&self.entries.get(step).id))
+    }
+
+    fn processor(&self) -> Processor {
+        match (self.is(Detection::CpuV3), self.is(Detection::CpuV2)) {
+            (Answer::Yes, _) => Processor::V3,
+            (Answer::No, Answer::Yes) => Processor::V2,
+            (_, Answer::No) => Processor::BelowV2,
+            (Answer::Undetermined, Answer::Yes) | (_, Answer::Undetermined) => Processor::Unknown,
+        }
+    }
+
+    fn card(&self) -> Card {
+        let current = self.is(Detection::GpuNvidiaCurrent);
+        let legacy = self.is(Detection::GpuNvidia580xx);
+        let too_old = self.is(Detection::GpuNvidiaTooOld);
+        match (current, legacy) {
+            (Answer::Yes, Answer::Yes) => Card::TwoSeries,
+            // A second card that no list knows changes nothing: the first one has its driver.
+            (Answer::Yes, Answer::No | Answer::Undetermined) => Card::Nvidia(Series::Current),
+            (Answer::No | Answer::Undetermined, Answer::Yes) => Card::Nvidia(Series::Legacy580),
+            (Answer::No, Answer::No) => match too_old {
+                Answer::Yes => Card::TooOld,
+                Answer::No => Card::NotNvidia,
+                Answer::Undetermined => Card::Unknown,
+            },
+            (Answer::Undetermined, _) | (_, Answer::Undetermined) => {
+                // A device that cannot be read could be a card of any maker. If not, an NVIDIA card
+                // is there, in no list.
+                match (self.is(Detection::GpuAmd), self.is(Detection::GpuIntel)) {
+                    (Answer::Undetermined, _) | (_, Answer::Undetermined) => Card::Unknown,
+                    (Answer::Yes | Answer::No, Answer::Yes | Answer::No) => Card::Unlisted,
+                }
+            }
+        }
+    }
+
+    fn firmware(&self) -> Firmware {
+        let (secure_boot, setup_mode) = (
+            self.is(Detection::SecureBoot),
+            self.is(Detection::SetupMode),
+        );
+        match self.is(Detection::Uefi) {
+            Answer::No => return Firmware::Bios,
+            Answer::Undetermined => return Firmware::Unknown,
+            Answer::Yes => {}
+        }
+        match (setup_mode, secure_boot) {
+            // It is off now, whatever shim does once it is back.
+            (Answer::Yes, _) => Firmware::SetupMode {
+                // Only asked there, and never on a guess.
+                accepts_kernel_in_use: self.analysis.accepts_kernel_in_use.into(),
+            },
+            (Answer::No, Answer::Yes) => Firmware::On,
+            (Answer::No, Answer::No) if self.analysis.lacks_secure_boot => Firmware::NoSecureBoot,
+            (Answer::No, Answer::No) => Firmware::Off,
+            (Answer::Undetermined, _) | (_, Answer::Undetermined) => Firmware::Unknown,
+        }
+    }
+
+    fn keys(&self) -> Keys {
+        let (local, other) = self.local_key();
+        let key = Step::EnrolUniversalBlueKey;
+        let universal_blue = match self.state(key) {
+            State::Done | State::UpdateAvailable => UniversalBlueKey::Enrolled,
+            State::ToDo if self.is_awaited(key) => UniversalBlueKey::Requested,
+            State::ToDo => UniversalBlueKey::Absent,
+            State::Undetermined { .. } => UniversalBlueKey::Unknown,
+        };
+        Keys {
+            local,
+            other,
+            universal_blue,
+            personal: self.is(Detection::PersonalKey),
+        }
+    }
+
+    /// With whether another unknown key is there.
+    fn local_key(&self) -> (LocalKey, Answer) {
+        let seen = self.analysis.local_key();
+        let other = self.analysis.other_unknown_key();
+        let absent = if self.is_awaited(Step::EnrolLocalKey) {
+            LocalKey::Requested
+        } else {
+            LocalKey::Absent
+        };
+        let state = self.state(Step::EnrolLocalKey);
+        // Nobody asked, or only root could have answered.
+        let is_only_seen = state
+            == State::Undetermined {
+                reason: UndeterminedReason::NeedsRoot,
+            }
+            || state
+                == State::Undetermined {
+                    reason: UndeterminedReason::NotChecked,
+                };
+        let local = match (state, seen) {
+            (State::Done | State::UpdateAvailable, _) => LocalKey::Enrolled,
+            // Its removal is requested, so it already counts for nothing.
+            (_, crate::LocalKey::Leaving) => LocalKey::Leaving,
+            // Shim has the one of the copy, and root signs with another one.
+            (State::ToDo, crate::LocalKey::Enrolled) => LocalKey::Replaced,
+            (_, crate::LocalKey::Replaced) => LocalKey::Replaced,
+            (_, crate::LocalKey::Absent) => absent,
+            // Root compared them: the unknown key is another one.
+            (State::ToDo, crate::LocalKey::Unverified) => return (absent, Answer::Yes),
+            (State::ToDo, crate::LocalKey::Undetermined) => absent,
+            (State::Undetermined { .. }, crate::LocalKey::Enrolled) if is_only_seen => {
+                LocalKey::Enrolled
+            }
+            (State::Undetermined { .. }, crate::LocalKey::Enrolled) => LocalKey::Unknown,
+            (State::Undetermined { .. }, crate::LocalKey::Unverified) => LocalKey::Unverified,
+            (State::Undetermined { .. }, crate::LocalKey::Undetermined) => LocalKey::Unknown,
+        };
+        (local, other)
+    }
+
+    /// One whose card is gone, or without any NVIDIA card left, does not count. One that is only
+    /// perhaps there comes after one that is.
+    fn driver(&self) -> InstalledDriver {
+        let drivers = [Series::Current, Series::Legacy580]
+            .map(|series| [Driver::Performance(series), Driver::Protected(series)])
+            .concat();
+        let has_card = |driver: &&Driver| {
+            let entry = self.entries.get(Step::InstallDriver(**driver));
+            may_have_its_hardware(entry, self.analysis)
+        };
+        let mut of_this_card = drivers.iter().filter(has_card);
+        let module = self.module();
+        if let Some(&driver) = of_this_card
+            .clone()
+            .find(|driver| self.has(Step::InstallDriver(**driver)))
+        {
+            return InstalledDriver::Ours { driver, module };
+        }
+        let leftover = self.entries.leftover(LeftoverRole::OtherDriver);
+        match self.analysis.presence(leftover) {
+            Presence::Found => return InstalledDriver::RpmFusion { module },
+            Presence::Undetermined(_) => return InstalledDriver::Unknown,
+            Presence::Absent => {}
+        }
+        if module == Module::Missing {
+            // The script finds one that the catalogue does not: another program left it.
+            InstalledDriver::RpmFusion { module }
+        } else if of_this_card.any(|driver| self.is_unanswered(Step::InstallDriver(*driver))) {
+            InstalledDriver::Unknown
+        } else {
+            InstalledDriver::None
+        }
+    }
+
+    fn is_unanswered(&self, step: Step) -> bool {
+        match self.state(step) {
+            State::Undetermined { .. } => !self.has(step),
+            State::ToDo | State::Done | State::UpdateAvailable => false,
+        }
+    }
+
+    fn module(&self) -> Module {
+        if self.analysis.missing_module.is_some() {
+            return Module::Missing;
+        }
+        match self.analysis.driver_signature {
+            DriverSignature::Accepted => Module::Accepted,
+            DriverSignature::Refused => Module::Refused,
+            DriverSignature::RefusedByThisKernel => Module::RefusedByThisKernel,
+            DriverSignature::NotYetUsed => Module::NotYetUsed,
+            // Also where Secure Boot is off: nothing refuses it then.
+            DriverSignature::Unknown => Module::Unknown,
+        }
+    }
+
+    fn cachyos(&self, local_key: LocalKey) -> InstalledCachyos {
+        let signed = self.signed(local_key);
+        let variants = [Variant::Lto, Variant::Gcc, Variant::Lts];
+        let suits = |variant: &&Variant| {
+            let entry = self.entries.get(Step::InstallCachyos(**variant));
+            may_have_its_hardware(entry, self.analysis)
+        };
+        let is_there = |variant: &&Variant| self.has(Step::InstallCachyos(**variant));
+        let mut installed = variants.iter().filter(is_there);
+        // Next to the one for this computer, another one does not matter.
+        if let Some(&variant) = installed.clone().find(suits).or_else(|| installed.next()) {
+            return InstalledCachyos::Ours { variant, signed };
+        }
+        let leftover = self.entries.leftover(LeftoverRole::OtherCachyos);
+        match self.analysis.presence(leftover) {
+            Presence::Found => return InstalledCachyos::Other { signed },
+            Presence::Undetermined(_) => return InstalledCachyos::Unknown,
+            Presence::Absent => {}
+        }
+        if variants
+            .map(Step::InstallCachyos)
+            .map(|step| self.is_unanswered(step))
+            == [false; 3]
+        {
+            InstalledCachyos::None
+        } else {
+            InstalledCachyos::Unknown
+        }
+    }
+
+    fn signed(&self, local_key: LocalKey) -> Signed {
+        let by_local_key =
+            self.is(Detection::CachyosWithLocalKey) == Answer::Yes && self.has(Step::SignCachyos);
+        match (by_local_key, self.analysis.former_key_signs_kernels) {
+            (true, _) => Signed::LocalKey,
+            (false, Answer::Yes) => Signed::PersonalKey,
+            (false, Answer::Undetermined) => Signed::Unknown,
+            // Nothing looks at what it signed any more: it is refused in both cases, for want of
+            // this key.
+            (false, Answer::No) if local_key == LocalKey::Leaving => Signed::LocalKey,
+            (false, Answer::No) => Signed::No,
+        }
+    }
+
+    fn default_kernel(&self) -> DefaultKernel {
+        let is_done = |step| self.state(step) == State::Done;
+        // Its rule undoes the other one: it is the last that was chosen.
+        if is_done(Step::CachyosByDefault) {
+            return DefaultKernel::Cachyos;
+        }
+        // The driver "Protected Games" also chooses its kernel as it comes.
+        let has_new_driver = [Series::Current, Series::Legacy580]
+            .map(|series| self.is_awaited(Step::InstallDriver(Driver::Protected(series))))
+            .contains(&true);
+        if has_new_driver
+            || is_done(Step::FedoraByDefault) && self.is_awaited(Step::FedoraByDefault)
+        {
+            DefaultKernel::FedoraSinceThisStart
+        } else if is_done(Step::FedoraByDefault) {
+            DefaultKernel::Fedora
+        } else {
+            DefaultKernel::Unknown
+        }
+    }
+
+    fn older_kernel(&self) -> OlderKernel {
+        if self.analysis.kept_kernel.is_some() {
+            OlderKernel::Kept
+        } else if self.analysis.accepts_fedora {
+            OlderKernel::Possible
+        } else {
+            OlderKernel::NotPossible
+        }
+    }
+
+    fn eac_entry(&self) -> EacEntry {
+        if self.has(Step::AddEacEntry) {
+            return EacEntry::Installed;
+        }
+        match (self.is(Detection::Tpm2), self.is(Detection::Iommu)) {
+            (Answer::Yes, Answer::Yes) => EacEntry::Possible,
+            (Answer::No, _) | (_, Answer::No) => EacEntry::NotPossible,
+            (Answer::Undetermined, _) | (_, Answer::Undetermined) => EacEntry::Unknown,
+        }
+    }
+}

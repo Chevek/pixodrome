@@ -1,6 +1,6 @@
 //! Which kernel, which NVIDIA driver and which key: the whole decision, from what is known of the
-//! computer and from what the user asks for. Not used yet: the engine still decides with the rules
-//! of the catalogue, and both are to be compared first. See docs/adr/0011.
+//! computer and from what the user asks for. Not used yet: the plan still follows the rules of the
+//! catalogue. `decision/comparison.rs` says where they differ, and why. See docs/adr/0011.
 //!
 //! Two pure functions, which share only the types of this file:
 //!
@@ -9,6 +9,10 @@
 //! - [`check`] is for the root helper, which receives a list of steps and not what was asked: it
 //!   judges any list, even a partial one, on the facts that root finds out by itself.
 //!
+//! Around them, `facts.rs` and `wish.rs` say in these types what the analysis found and what the
+//! user chose, `entries.rs` gives the entry of the catalogue for each step, and [`follow`] decides
+//! for all that is possible here of a request.
+//!
 //! What is unknown is a value of its own, never a "no". No `match` has a case for all the rest,
 //! so that a new kernel, series or state does not compile until each rule has an answer for it:
 //! for the same reason, neither function uses `matches!` on these types. Start with
@@ -16,14 +20,23 @@
 #![deny(clippy::wildcard_enum_match_arm)]
 
 mod check;
+#[cfg(test)]
+mod comparison;
 mod decide;
+mod entries;
 #[cfg(test)]
 mod examples;
+mod facts;
 #[cfg(test)]
 mod proof;
+#[cfg(test)]
+mod simulated;
+mod wish;
 
 pub(crate) use check::check;
 pub(crate) use decide::decide;
+pub(crate) use entries::Entries;
+pub(crate) use wish::{Followed, Part, follow};
 
 use crate::Answer;
 

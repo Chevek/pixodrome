@@ -13,7 +13,10 @@ use crate::eac::blocking_options;
 use crate::former_key::{former_key_signs_kernels, is_driver_signed_locally};
 use crate::kept_kernel::{KeptKernel, accepts_fedora, kept_kernel};
 use crate::setup_mode::accepts_kernel_in_use;
-use crate::states::{OlderKernel, Presence, Signer, States, check_states};
+use crate::states::{
+    OlderKernel, Presence, RunCheck, Signer, States, check_states, check_states_as_root,
+};
+use crate::suitability::is_relevant;
 use crate::{
     Answer, Brand, Catalogue, ContraryOption, Detection, ExpectedRestart, Leftover, LocalKey,
     Machine, Modification, State,
@@ -123,13 +126,41 @@ impl Analysis {
     /// machine is refused before the catalogue is read.
     pub fn check_states(&mut self, machine: &dyn Machine, catalogue: &Catalogue) {
         self.states = check_states(machine, catalogue, self);
-        let run = |script: &str, limit| machine.run(script, limit);
-        self.missing_module = MissingModule::find(catalogue, self, &run);
         self.kept_kernel = kept_kernel(machine);
-        self.accepts_fedora = accepts_fedora(self, &run);
-        self.driver_signature = DriverSignature::find(catalogue, self, &run);
-        self.is_driver_signed_locally = is_driver_signed_locally(self, &run);
-        self.accepts_kernel_in_use = accepts_kernel_in_use(self, &run);
+        self.check_kernels(catalogue, &|script, limit| machine.run(script, limit));
+    }
+
+    /// The same, for the root helper and for the decision about the kernel, the driver and the key
+    /// only: the checks run with the rights of the user (`run`), or of root for those that need
+    /// them. It comes after [`analyse_for`], and only looks at what the plan looks at.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "the root helper is to judge a list on these facts"
+        )
+    )]
+    pub(crate) fn check_decision_states(
+        &mut self,
+        catalogue: &Catalogue,
+        run: &RunCheck,
+        run_as_root: &RunCheck,
+    ) {
+        let modifications = catalogue.modifications.iter();
+        let modifications =
+            modifications.filter(|m| m.role.is_some() && is_relevant(m, catalogue, self));
+        let leftovers = catalogue.leftovers.iter().filter(|l| l.role.is_some());
+        self.states = check_states_as_root(modifications, leftovers, run, run_as_root);
+        self.check_kernels(catalogue, run);
+    }
+
+    /// What is asked besides the states, of the driver and of the kernels.
+    fn check_kernels(&mut self, catalogue: &Catalogue, run: &RunCheck) {
+        self.missing_module = MissingModule::find(catalogue, self, run);
+        self.accepts_fedora = accepts_fedora(self, run);
+        self.driver_signature = DriverSignature::find(catalogue, self, run);
+        self.is_driver_signed_locally = is_driver_signed_locally(self, run);
+        self.accepts_kernel_in_use = accepts_kernel_in_use(self, run);
     }
 
     /// The same machine, once its NVIDIA driver works.
