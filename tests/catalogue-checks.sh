@@ -597,7 +597,9 @@ rm "$root/bin/rpm"
 # Only DNF is there: Fedora already lets the system load the drivers of these kernels. Before
 # it, what would sign them is prepared, if there is a key for that.
 rm "$root/bin"/*
+# shellcheck disable=SC2016
 fake dnf 'echo "dnf $1"'
+# shellcheck disable=SC2016
 fake 96-pixodrome-sign.install 'echo "signing $*"'
 run() {
     PATH="$root/bin" /usr/bin/bash -e -c "$(field "$1" commands | sed 's|/usr/libexec/pixodrome/||')" > "$root/log" 2>&1
