@@ -296,7 +296,7 @@ case_lts_580xx() {
     # Only the driver can be applied on this kernel, which will never have it.
     restart_with "$current.x86_64"
     expect_plan "state $driver" to-do
-    expect_plan warnings "driver-module-missing older-kernel-possible"
+    expect_plan warnings driver-module-missing
     as_pixodrome $driver "$commands" || fail "the commands of $driver failed on $current"
     expect "the driver cannot be built for $current" \
         "refute /usr/libexec/pixodrome/pixodrome-driver-module check '$current.x86_64'"
@@ -511,14 +511,14 @@ case_refused_kernel() {
     # the one of a computer with Secure Boot on, and only then names these keys.
     show_firmware 0 1
     show_running_kernel "$old.x86_64"
-    expect_plan warnings "refused-kernels not-ready-for-secure-boot"
+    expect_plan warnings not-ready-for-secure-boot
     expect_plan "retained $cachyos $fedora" "$fedora"
     apply $fedora
     expect_default "in Setup Mode" "$first"
     # Nothing has started on this kernel yet.
-    expect_plan warnings "refused-kernels not-ready-for-secure-boot"
+    expect_plan warnings not-ready-for-secure-boot
     show_running_kernel "$first.x86_64"
-    expect_plan warnings "refused-kernels turn-secure-boot-back-on"
+    expect_plan warnings turn-secure-boot-back-on
     show_firmware 1
     expect_signature "with the factory keys, the default kernel starts" 0 kernel "$first.x86_64"
     expect_signature "and this one would not" 1 kernel "$old.x86_64"
@@ -623,8 +623,8 @@ case_driver_kernel() {
     inside 'rm /root/enrolled/akmods.der; show-keys' || fail "the key cannot be forgotten"
     expect_signature "its key was not confirmed" 1 module
     choices=()
-    # Without its key, the plan does not retain the driver, but the entry that it cannot be with.
-    expect_plan warnings "refused-kernels nvidia-key-missing applied-incompatible"
+    # Without its key, the plan does not retain the driver.
+    expect_plan warnings "refused-kernels nvidia-key-missing"
     expect "a refused driver does not put CachyOS back" "/etc/kernel/install.d/pixodrome-default-kernel fedora add
         /etc/kernel/install.d/pixodrome-default-kernel driver add"
     expect_default "with nouveau" "${last%.x86_64}"

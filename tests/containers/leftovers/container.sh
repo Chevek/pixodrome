@@ -332,7 +332,11 @@ elif kind == "applied":
     excluded = {entry["id"]: entry for entry in plan["excluded"]}
     print("yes" if (excluded[wanted]["state"] or {}).get("code") in ("done", "update-available") else "no")
 elif kind == "replaced":
-    print(*(w["by"] for w in plan["warnings"] if w["code"] == "applied-replaced" and w["applied"] == wanted))
+    # It is there, and this plan installs another one of its group.
+    entry = next((e for e in plan["excluded"] if e["id"] == wanted), {})
+    is_there = (entry.get("state") or {}).get("code") in ("done", "update-available")
+    by = entry["reason"].get("retained") if is_there and entry["reason"]["code"] == "other-choice" else None
+    print(*([by] if by in retained and retained[by]["to_run"] else []))
 elif kind == "staying":
     print(*(id for w in plan["warnings"] if w["code"] == "applied-incompatible" and w["applied"] == wanted for id in w["with"]))
 elif kind == "warnings":
