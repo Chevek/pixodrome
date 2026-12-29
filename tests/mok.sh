@@ -389,6 +389,16 @@ expect "former key: its request is seen to wait" '[[ $(answer $removal check_pen
 enrolled "$former" "$akmods" "$other"
 expect_requests "both keys are enrolled" $removal "$old $gone"
 expect "both requests are seen to wait" '[[ $(answer $removal check_pending) == 0 ]]'
+# mokutil names "db" first, and does not say that the list of shim has the key too.
+enrolled "$akmods" "$former" "$other"
+in_db "$akmods" "$former"
+expect "keys that the firmware has too: a code is needed" '[[ $(answer $removal mok_request) == 0 ]]'
+expect_requests "keys that the firmware has too" $removal "$old $gone"
+expect "their requests are seen to wait" '[[ $(answer $removal check_pending) == 0 ]]'
+enrolled "$other"
+in_db "$akmods"
+expect_failure "key that only the firmware has" $removal ""
+enrolled "$former" "$akmods" "$other"
 echo "--delete $akmods" > "$FAKE_MOKUTIL/requests"
 expect "one of them is missing: not seen to wait" '[[ $(answer $removal check_pending) == 1 ]]'
 enrolled "$akmods" "$other"

@@ -44,7 +44,7 @@ tests/vm/machine.sh ssh root@45-kde-off mokutil --sb-state
 
 **Ouvrir ses réglages** : `systemctl reboot --firmware-setup`, ou « EFI Firmware Setup » dans le menu bleu « Please select boot device ». Tout se fait au clavier, dans « Device Manager », « Secure Boot Configuration ». Pour finir : `Échap` jusqu'au premier écran, puis « Reset ».
 
-**Activer ou désactiver Secure Boot** : « Attempt Secure Boot », sans toucher aux clés (vérifié le 26/12/2026).
+**Activer ou désactiver Secure Boot** : « Attempt Secure Boot », sans toucher aux clés (vérifié le 26/12/2026). Un message apparaît ensuite, parfois en retard : le fermer par une lettre, car Entrée ou Espace peut inverser la case de nouveau (vu le 29/12/2026). Relire la case avant de quitter.
 
 **Passer en Setup Mode** (vérifié le 25/12/2026, `edk2-ovmf` 20261117-3) :
 

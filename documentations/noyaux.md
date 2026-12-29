@@ -78,7 +78,7 @@ Possible avec « Performance » et la clé locale, qui signe les deux. Sur deman
 
 **Carte sans réponse** : aucun noyau CachyOS ne vient, car c'est la carte qui décide de la variante et du pilote.
 
-Vérifié le 29/12/2026 en conteneur, Fedora 44 et 45, série actuelle (GCC) et série 580 (LTS), cas `cachyos_nvidia` et `cachyos_nvidia_580xx` : vrais paquets, vrai module d'`akmods`, vraies signatures, vrai `grubby`, faux `mokutil` et firmware simulé. La même clé, seulement dans « db » : le noyau démarre, refuse le module, et le pilote retourne au noyau Fedora. Aucun démarrage ni vraie carte.
+Vérifié le 29/12/2026 en conteneur, Fedora 44 et 45, série actuelle (GCC) et série 580 (LTS), cas `cachyos_nvidia` et `cachyos_nvidia_580xx` : vrais paquets, vrai module d'`akmods`, vraies signatures, vrai `grubby`, faux `mokutil` et firmware simulé. La même clé, seulement dans « db » : le noyau démarre, refuse le module, et le pilote retourne au noyau Fedora. En machine virtuelle, fausse carte, 29/12/2026 (essai X) : LTO et GCC 7.4.0-5 sur Fedora 45, LTS 6.18.70 sur Fedora 44 démarrent avec Secure Boot et acceptent le module, mais le refusent sans signature ou signé par une autre clé. Aucune vraie carte.
 
 ## Comment le noyau CachyOS est-il signé ?
 
@@ -97,7 +97,7 @@ Un noyau resté sans signature ne devient pas celui par défaut si Secure Boot e
 
 `kernel-cachyos-local-signing` signe les noyaux déjà là et prépare les suivants. Elle vient d'office quand un noyau CachyOS est dans `/boot` et que la clé locale est enrôlée. Sans noyau, les commandes de `kernel-cachyos-*` posent le crochet avant DNF : le noyau arrive signé. Elle est incompatible avec `akmods-key-removal`, qui [retire cette clé](secure-boot.md#revenir-aux-jeux-protégés) : le noyau reste alors installé, mais Secure Boot le refuse. Avec une carte NVIDIA, c'est la seule signature utile : voir [plus haut](#cachyos-avec-nvidia-et-secure-boot-actif).
 
-Vérifié le 29/12/2026 en conteneur, Fedora 44 et 45 (cas `local_signing`), vrais noyaux LTO, vraie clé d'`akmods`, vraies signatures, vrai `grubby`, firmware simulé : signature à l'installation par DNF seul, `/boot` vraiment plein, arrêt pendant l'écriture, clé recréée par `akmods`, suppression demandée, partie secrète absente ou abîmée. Chaque fois, DNF réussit et le noyau est celui du paquet ou un noyau signé entier. La partie secrète n'est ni ailleurs sur le disque, ni dans les messages. Aucun démarrage.
+Vérifié le 29/12/2026 en conteneur, Fedora 44 et 45 (cas `local_signing`), vrais noyaux LTO, vraie clé d'`akmods`, vraies signatures, vrai `grubby`, firmware simulé : signature à l'installation par DNF seul, `/boot` vraiment plein, arrêt pendant l'écriture, clé recréée par `akmods`, suppression demandée, partie secrète absente ou abîmée. Chaque fois, DNF réussit et le noyau est celui du paquet ou un noyau signé entier. La partie secrète n'est ni ailleurs sur le disque, ni dans les messages. En machine virtuelle, Fedora 45, 29/12/2026 (essais W et Z) : mise à jour par DNF seul, `/boot` plein et clé recréée, avec un démarrage à chaque étape.
 
 Avec la clé personnelle :
 
@@ -119,7 +119,7 @@ Vérifié le 25/12/2026 en conteneur (cas `boot_states`), plan lancé par un uti
 
 Non. Avec Secure Boot actif, le noyau de Fedora se verrouille seul (*lockdown*, niveau *integrity*) : même un programme lancé en administrateur ne peut pas modifier le noyau pendant qu'il tourne. Celui de CachyOS n'a pas cette option (`CONFIG_LOCK_DOWN_IN_EFI_SECURE_BOOT`) et ne se verrouille pas. L'avertissement de `kernel-cachyos-lto` et de `kernel-cachyos-lts` le dit, sans ce terme.
 
-Lu le 29/12/2026 dans la configuration des paquets, Fedora 44 et 45 : option présente dans `kernel-core` 7.3.11, absente de `kernel-cachyos-lto-core` 7.4.0-5 et de `kernel-cachyos-lts-core` 6.18.70. Pour le voir sur un ordinateur : `cat /sys/kernel/security/lockdown`, dont le niveau actif est entre crochets. Pas encore relevé avec un noyau CachyOS démarré.
+Lu le 29/12/2026 dans la configuration des paquets, Fedora 44 et 45 : option présente dans `kernel-core` 7.3.11, absente de `kernel-cachyos-lto-core` 7.4.0-5 et de `kernel-cachyos-lts-core` 6.18.70. Pour le voir sur un ordinateur : `cat /sys/kernel/security/lockdown`, dont le niveau actif est entre crochets. Relevé le 29/12/2026 en machine virtuelle, Secure Boot actif : `none` avec CachyOS LTO, GCC et LTS, `integrity` avec le noyau de Fedora.
 
 ## Comment un noyau devient-il celui par défaut ?
 
@@ -269,7 +269,7 @@ Lu dans les sources de DNF 5.4.10.0 le 28/12/2026, pas provoqué. Avec GNOME Log
 
 ## Secure Boot refuse un noyau : que faire ?
 
-L'utilisateur a installé CachyOS sans Secure Boot, puis l'a activé dans le firmware, sans Pixodrome. Vu en machine virtuelle le 25/12/2026, Fedora 44 (7.3.11-200) et 45 (7.3.11-300), noyau CachyOS LTO 7.4.0-3 par défaut, puis par les essais J :
+L'utilisateur a installé CachyOS sans Secure Boot, puis l'a activé dans le firmware, sans Pixodrome. Vu en machine virtuelle le 25/12/2026, Fedora 44 (7.3.11-200) et 45 (7.3.11-300), noyau CachyOS LTO 7.4.0-3 par défaut, puis par les essais J et Z :
 
 1. L'écran affiche « bad shim signature », « you need to load the kernel first », puis « Press any key to continue... ». Viennent ensuite « Failed to boot both default and fallback entries. » et la même invitation.
 2. Sans rien toucher, le menu de démarrage apparaît après une vingtaine de secondes. Une touche l'affiche plus vite.

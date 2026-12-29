@@ -202,8 +202,6 @@ check_mok() {
         known+=("$key")
         # As those that mokutil writes: the certificate in DER.
         sum="$(sha256sum < "$key")" && akmods+="${sum%% *} " || true
-        # Its exit code is the opposite of what one expects: only its text counts.
-        [[ "$(mokutil --test-key "$key" || true)" != *"is already enrolled"* ]] || enrolled=1
     done
     mkdir "$work/mok"
     if ! (cd "$work/mok" && mokutil --export > /dev/null); then
@@ -215,7 +213,7 @@ check_mok() {
         sum="$(sha256sum < "$key")"
         [[ $sum != "$ublue" && ${sum%% *} != "$fedora_key" ]] || continue
         unknown=1
-        [[ $akmods == *" ${sum%% *} "* ]] || another=1
+        if [[ $akmods == *" ${sum%% *} "* ]]; then enrolled=1; else another=1; fi
     done
     [[ -n $unknown ]] || return 0
     [[ ${#known[@]} -gt 0 ]] || die "The key of akmods was not found on this computer ($akmods_key): the unknown key cannot be removed, and nothing is changed."

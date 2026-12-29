@@ -69,7 +69,7 @@ La clé locale compte aussi comme une clé MOK inconnue (`unknown-mok`) : sans p
 
 Le script retire d'abord une copie qui n'est pas la clé du moment, sans rien écrire de nouveau : disque plein ou certificat illisible, aucune copie périmée ne reste. Seul un disque en lecture seule la garde, et le plan peut alors dire `enrolled` à tort. L'assistant root ne juge jamais sur la copie : il interroge la clé d'`akmods`, et sans réponse il refuse ce qui en dépend.
 
-Piège : `mokutil --test-key`, donc `pixodrome-mok --trusted`, accepte aussi une clé qui n'est que dans « db ». `secure_boot.local_key` ne la compte pas comme enrôlée, et `pixodrome-signatures module` la refuse pour un noyau CachyOS seulement. Pour savoir si une clé est vraiment enrôlée : `pixodrome-signatures enrolled CERTIFICAT.der`, ce que fait la vérification de `secure-boot-mok`.
+Piège : `mokutil --test-key`, donc `pixodrome-mok --trusted`, accepte aussi une clé qui n'est que dans « db ». `secure_boot.local_key` ne la compte pas comme enrôlée, et `pixodrome-signatures module` la refuse pour un noyau CachyOS seulement. Pour savoir si une clé est vraiment enrôlée : `pixodrome-signatures enrolled CERTIFICAT.der`, ce que fait la vérification de `secure-boot-mok`. Quand une clé est dans « db » et dans la liste de `shim` à la fois, `mokutil` ne nomme que « db » : `pixodrome-mok --enrolled CERTIFICAT.der` cherche alors son empreinte dans la liste, et `--delete` aussi (essai Z, 29/12/2026).
 
 **Une clé qui n'est que dans « db » reste donc à enrôler**, car le noyau CachyOS a besoin d'elle dans la liste de `shim`. Or `mokutil` refuse d'enrôler un certificat que « db » contient déjà. `pixodrome-akmods-key mok` donne alors un nouveau certificat à la même clé, avec le même nom et le même numéro : Linux retrouve par eux la clé d'un module, et ceux déjà compilés restent acceptés. Une signature de noyau, elle, contient le certificat entier : `sbverify` refuse avec le nouveau ce que l'ancien a signé. Rien ne l'exige, car aucun noyau n'est signé avant que la clé soit dans la liste de `shim`. Vérifié le 29/12/2026, vrai `mokutil` 0.7.2 sur de fausses variables, conteneurs Fedora 44 et 45 : l'ancien certificat est refusé, le nouveau est demandé.
 
@@ -90,7 +90,7 @@ Avec cette clé, les jeux protégés ne démarrent pas. Le plan le dit avant la 
 
 Avec une carte NVIDIA, « Performance » vient avec ce noyau : l'ordre est dans [`noyaux.md`](noyaux.md#cachyos-avec-nvidia-et-secure-boot-actif).
 
-Testé sur ordinateur simulé, AMD, Intel et NVIDIA, en texte et en JSON, écran confirmé et écran manqué. En conteneurs Fedora 44 et 45 : vrais paquets, vraies signatures, vrai `grubby`, faux `mokutil` et firmware simulé (cas `cachyos_local_key`, 29/12/2026). Aucun démarrage, aucun vrai écran MOK.
+Testé sur ordinateur simulé, AMD, Intel et NVIDIA, en texte et en JSON, écran confirmé et écran manqué. En conteneurs Fedora 44 et 45 : vrais paquets, vraies signatures, vrai `grubby`, faux `mokutil` et firmware simulé (cas `cachyos_local_key`, 29/12/2026). En machine virtuelle, vrai `shim` et vrai écran MOK, 29/12/2026 (essais V à Z) : écran manqué puis confirmé, variantes LTO et GCC sur Fedora 45, LTO et LTS sur Fedora 44.
 
 **Le pilote.** Si le pilote avait déjà été remplacé par un autre que cette clé signe, Secure Boot refuserait le nouveau, et l'ancien ne serait plus là. Avec Secure Boot actif, « Performance » vient donc en deux passages quand un autre pilote NVIDIA est en place :
 
@@ -141,7 +141,7 @@ Avec deux cartes NVIDIA de séries différentes, refuser l'un des deux pilotes s
 
 **Écran manqué** : la clé reste enrôlée, et le noyau de Fedora démarre. Refaire la demande donne un nouveau code. Un plan sans choix remet plutôt CachyOS par défaut, car la clé le signe encore.
 
-Testé sur ordinateur simulé, cartes AMD, Intel et NVIDIA des deux séries, avec et sans noyau CachyOS, écran confirmé et manqué (`crates/cli/tests/local_key_removal.rs`, 29/12/2026). En conteneurs Fedora 44 et 45, le même jour, carte AMD, vrais noyaux, vraies signatures, vrai `grubby`, faux `mokutil` et firmware simulé (cas `cachyos_local_key`) : la commande refuse tant que CachyOS démarre par défaut ; après une nouvelle clé d'`akmods` et à côté d'une autre clé inconnue, seule l'ancienne est demandée ; écran manqué, puis confirmé. Avec une carte NVIDIA (cas `signed_terra`) : la commande refuse avant le pilote signé, puis tant que le menu de démarrage ne suit pas le noyau par défaut. Aucun démarrage, aucun vrai écran MOK.
+Testé sur ordinateur simulé, cartes AMD, Intel et NVIDIA des deux séries, avec et sans noyau CachyOS, écran confirmé et manqué (`crates/cli/tests/local_key_removal.rs`, 29/12/2026). En conteneurs Fedora 44 et 45, le même jour, carte AMD, vrais noyaux, vraies signatures, vrai `grubby`, faux `mokutil` et firmware simulé (cas `cachyos_local_key`) : la commande refuse tant que CachyOS démarre par défaut ; après une nouvelle clé d'`akmods` et à côté d'une autre clé inconnue, seule l'ancienne est demandée ; écran manqué, puis confirmé. Avec une carte NVIDIA (cas `signed_terra`) : la commande refuse avant le pilote signé, puis tant que le menu de démarrage ne suit pas le noyau par défaut. En machine virtuelle, vrai `shim` et vrai écran MOK, 29/12/2026, Fedora 45, avec et sans fausse carte (essai Y) : la clé quitte vraiment la liste de `shim`, et l'ordinateur démarre à chaque étape.
 
 ## Une ancienne clé personnelle : quitter cette clé
 
@@ -163,7 +163,7 @@ Pièges :
 - **Module NVIDIA d'un noyau CachyOS** : ce noyau refuse la clé personnelle, qui n'est que dans « db », même si la clé locale l'a signé lui. Sa mise par défaut (`pixodrome-default-kernel cachyos refresh`) recompile donc ce module si la clé du jour serait acceptée. Une simple mise à jour ne le fait pas. Le module du noyau Fedora attend l'étape 4.
 - La clé locale empêche les jeux à EAC v2, ce que la clé personnelle ne fait peut-être pas ([`eac.md`](eac.md#une-clé-personnelle-dans--db--gêne-t-elle-)) : le texte le dit avant.
 
-Vérifié le 29/12/2026 en conteneur, Fedora 44 et 45, vrais paquets, vraies clés et signatures, faux `mokutil` et firmware simulé. Cas `former_personal_key` : noyau LTO et module v4l2loopback signés par la clé personnelle, inchangés après la demande, écran manqué, mise à jour du noyau entre-temps, double signature, puis clés d'usine. Cas `former_personal_key_driver` : pilote de Terra, série actuelle, noyau de Fedora et noyau CachyOS. Aucun démarrage, aucun vrai firmware.
+Vérifié le 29/12/2026 en conteneur, Fedora 44 et 45, vrais paquets, vraies clés et signatures, faux `mokutil` et firmware simulé. Cas `former_personal_key` : noyau LTO et module v4l2loopback signés par la clé personnelle, inchangés après la demande, écran manqué, mise à jour du noyau entre-temps, double signature, puis clés d'usine. Cas `former_personal_key_driver` : pilote de Terra, série actuelle, noyau de Fedora et noyau CachyOS. En machine virtuelle, vrai `shim` et vrai écran MOK, 29/12/2026, Fedora 45 (essai Z) : CachyOS démarre à chaque étape, jusqu'au retrait de la clé personnelle dans le firmware. Pas sur un vrai firmware.
 
 ## Comment la clé personnelle est-elle enrôlée ?
 

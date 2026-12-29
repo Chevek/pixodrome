@@ -22,9 +22,8 @@ universal_blue="${PIXODROME_SHARE:-/usr/share/pixodrome}/keys/ublue-secure-boot.
 
 die() { echo "pixodrome-local-key-removal: $*" >&2; exit 1; }
 
-# The certificates of this computer, those that are enrolled in $keys. The exit code of
-# mokutil --test-key is the opposite of what one expects, and --delete succeeds for a key that is
-# not enrolled: only the text counts.
+# The certificates of this computer, those that are enrolled in $keys. mokutil
+# --delete succeeds for a key that is not enrolled: pixodrome-mok looks first.
 keys=() known=()
 find_keys() {
     local key other
@@ -36,7 +35,7 @@ find_keys() {
             if cmp -s "$key" "$other"; then continue 2; fi
         done
         known+=("$key")
-        [[ "$(mokutil --test-key "$key" || true)" != *"is already enrolled"* ]] || keys+=("$key")
+        ! "$here/pixodrome-mok" --enrolled "$key" || keys+=("$key")
     done
 }
 

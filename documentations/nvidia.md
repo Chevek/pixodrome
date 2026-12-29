@@ -137,8 +137,9 @@ Le plan annonce des maximums (`OLDER_KERNEL_ROOM`, `crates/engine/src/kept_kerne
 | `/boot`, sans l'`initramfs` | 33 Mo |
 | `initramfs` | 77 à 82 Mo pour le conteneur ; 241 à 244 Mo avec tous les pilotes et leurs firmwares (`dracut --no-hostonly`) ; 327 à 331 Mo avec, en plus, les modules NVIDIA 580 |
 
-- Le maximum de `/boot` est donc 364 Mo. Un `initramfs` ordinaire ne contient que les pilotes de l'ordinateur, et prend bien moins : non mesuré sur un vrai PC.
-- `/tmp`, souvent en mémoire, reçoit jusqu'à 2,9 Gio pendant la compilation. « Performance » en a besoin dans tous les cas : ce n'est pas compté.
+- Le maximum de `/boot` est donc 364 Mo. Un `initramfs` ordinaire ne contient que les pilotes de l'ordinateur, et prend bien moins : environ 75 Mio par noyau en machine virtuelle (29/12/2026), non mesuré sur un vrai PC.
+- Ces noyaux démarrent avec Secure Boot actif : 7.1.13 et 7.2.15, Fedora 44, en machine virtuelle (essai X, 29/12/2026). Le second accepte le module signé par la clé locale ; sur le premier, le module était tronqué, faute de place dans `/tmp`.
+- `/tmp`, souvent en mémoire, reçoit jusqu'à 2,9 Gio pendant la compilation. « Performance » en a besoin dans tous les cas : ce n'est pas compté. **Trop petit, l'échec passe pour une réussite** (défaut connu, vu le 29/12/2026 avec 6 Go de mémoire et la série 580) : `strip` tronque `nvidia.ko`, `akmods` dit « Successful », et ne refait plus ce module. Pour en sortir : agrandir `/tmp`, retirer les paquets `kmod-nvidia-580xx-*` tronqués, relancer Pixodrome.
 - **À refaire** si un noyau de l'archive dépasse ces tailles : `dnf repoquery` avec `%{downloadsize}` et `%{installsize}`.
 
 Questions en lecture seule, sans root :

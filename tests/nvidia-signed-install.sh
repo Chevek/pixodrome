@@ -97,13 +97,11 @@ again="options post;preset nvidia-suspend.service;"
 mkdir -p "$root/enrolled" "$root/etc/pki/akmods/certs"
 akmods="$root/etc/pki/akmods/certs/public_key.der"
 ublue="$here/system/keys/ublue-secure-boot.der"
+# Nothing asks it about one key: if "db" has this key too, it does not tell that shim has it.
 fake mokutil 'enrolled="'"$root"'/enrolled"
 case $1 in
     --export) [[ ! -e "'"$root"'/no-firmware" ]] || { echo "EFI variables are not supported on this system" >&2; exit 1; }
         i=0; for key in "$enrolled"/*; do [[ ! -e $key ]] || cp "$key" "MOK-000$((i += 1)).der"; done ;;
-    --test-key) for key in "$enrolled"/*; do
-            [[ ! -e $key || "$(cat "$key" | sha256sum)" != "$(cat "$2" | sha256sum)" ]] || { echo "$2 is already enrolled"; exit 1; }
-        done; echo "$2 is not enrolled" ;;
     *) exit 1 ;;
 esac'
 export PIXODROME_SHARE="$here/system"

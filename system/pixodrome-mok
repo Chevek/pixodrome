@@ -5,6 +5,8 @@
 #   pixodrome-mok [--enroll KEY]... [--delete KEY]...     KEY: a certificate, in DER
 #   pixodrome-mok --trusted KEY     exit 0: Secure Boot trusts it, and still will after
 #                                   the restart; 1: no; 126: no answer. Without root
+#   pixodrome-mok --enrolled KEY    exit 0: the list of shim has it, even if "db" has it too,
+#                                   or if a request to forget it waits; 1: no
 #
 # The code comes on the input, one line, never as an argument: anyone could read it
 # in the list of the processes. It is never written on the output.
@@ -44,6 +46,16 @@ waits_for_deletion() {
     grep -qiF "$(fingerprint "$1")" <<< "$waiting"
 }
 
+# mokutil looks at the "db" base first, and then does not tell that the list of shim has the key
+# too: only its full list does.
+is_enrolled() {
+    case "$(answer "$1")" in
+        *"already enrolled"*) ;;
+        *"already in db"*) grep -qiF "$(fingerprint "$1")" <<< "$(mokutil --list-enrolled)" ;;
+        *) return 1 ;;
+    esac
+}
+
 # Records a request, for which mokutil asks for the code twice. Its questions are hidden:
 # they would look like questions to the user.
 request() {
@@ -65,6 +77,11 @@ if [[ ${1:-} == --trusted ]]; then
     esac
 fi
 
+if [[ ${1:-} == --enrolled ]]; then
+    [[ -r ${2:-} ]] && is_enrolled "$2" || exit 1
+    exit 0
+fi
+
 enroll=() delete=() fingerprints=() kept=()
 while [[ $# -gt 0 ]]; do
     [[ $# -ge 2 && -r $2 ]] || die "cannot read the key ${2:-}"
@@ -77,7 +94,7 @@ while [[ $# -gt 0 ]]; do
                 *) enroll+=("$2") ;;
             esac ;;
         --delete)
-            [[ "$(answer "$2")" == *"already enrolled"* ]] || die "$2 is not enrolled: there is nothing to forget"
+            is_enrolled "$2" || die "$2 is not enrolled: there is nothing to forget"
             delete+=("$2") ;;
         *) die "unknown argument: $1" ;;
     esac
