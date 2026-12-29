@@ -7,8 +7,9 @@ use serde::Serialize;
 
 use crate::driver_module::{is_driver, may_have_card};
 use crate::local_key_first::LOCAL_KEY_REQUEST;
+use crate::local_key_removal::is_leaving;
 use crate::resolution::{NVIDIA_DRIVERS, Resolution, Selection};
-use crate::secure_boot::{has_local_key, kernels_without_local_signature};
+use crate::secure_boot::{has_local_key, installed_kernels, kernels_without_local_signature};
 use crate::states::{LIMIT, RunCheck};
 use crate::suitability::may_have_its_hardware;
 use crate::{Analysis, Answer, Detection, LocalKey, Modification, Warning};
@@ -42,6 +43,9 @@ pub enum FormerKeyStep {
     SignKernels,
     /// The local key is enrolled, and only the user builds the driver again.
     RebuildDriver { command: &'static str },
+    /// The local key leaves, for the protected games: the personal key is then the only one that
+    /// signs the CachyOS kernels.
+    KeepIt,
     /// Nothing needs the personal key any more: the factory keys can come back. Next to "Protected
     /// Games", they end the start of the CachyOS kernels that it signed, of no use there.
     RestoreFactoryKeys,
@@ -67,7 +71,11 @@ impl<'a> Resolution<'a, '_> {
         let mut modifications = self.catalogue.modifications.iter();
         let is_protected =
             modifications.any(|m| m.is_driver_for_secure_boot() && self.is_in_place(m));
-        let kernels = kernels_without_local_signature(self.catalogue, analysis);
+        let is_leaving = is_leaving(self.catalogue, analysis, |m| selection.contains(&m.id));
+        let kernels = match is_leaving {
+            true => installed_kernels(self.catalogue, analysis),
+            false => kernels_without_local_signature(self.catalogue, analysis),
+        };
         let driver = self
             .driver_without_local_signature()
             .filter(|_| !is_protected);
@@ -83,6 +91,8 @@ impl<'a> Resolution<'a, '_> {
             FormerKeyStep::TurnSecureBootOn
         } else if is_protected || kernels.is_empty() && driver.is_none() {
             FormerKeyStep::RestoreFactoryKeys
+        } else if is_leaving {
+            FormerKeyStep::KeepIt
         } else if !has_local_key(self.catalogue, analysis) {
             if is_requested() {
                 FormerKeyStep::ConfirmLocalKey

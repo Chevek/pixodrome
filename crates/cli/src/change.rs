@@ -253,6 +253,10 @@ fn write_refused_kernels(situation: &Situation, output: &mut dyn Write) -> io::R
                     "Warning: Secure Boot would not let this start: {kernels}. No key of this \
                      computer signs it. It stays installed."
                 ),
+                KernelRefusal::LosesKey => format!(
+                    "Warning: Secure Boot would not let this start, once the key of this computer is \
+                     removed: {kernels}. It stays installed."
+                ),
                 KernelRefusal::RefusesDriver => format!(
                     "Warning: with Secure Boot, this refuses the NVIDIA driver: {kernels}. It stays \
                      installed."

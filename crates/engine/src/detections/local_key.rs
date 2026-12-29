@@ -33,6 +33,10 @@ pub enum LocalKey {
     /// today, if there is one:
     /// [`FORMER_LOCAL_KEY`] tells which one.
     Replaced,
+    /// Shim still has the one of today, or the one of before, but the next start removes it if the
+    /// user confirms it on the MOK screen: nothing new is to be signed with it. Without root, any
+    /// request to remove a key counts, as nothing tells which one.
+    Leaving,
     /// The list of shim could not be read.
     Undetermined,
 }
@@ -52,11 +56,15 @@ pub(crate) fn detect(machine: &dyn Machine) -> LocalKey {
         let copy = copy.as_ref();
         copy.map_or(Answer::No, |key| mok::has_certificate(&variables, key))
     };
-    if has(&copy) == Answer::Yes {
-        return LocalKey::Enrolled;
-    }
-    if has(&former) == Answer::Yes {
-        return LocalKey::Replaced;
+    for (copy, found) in [(&copy, LocalKey::Enrolled), (&former, LocalKey::Replaced)] {
+        if let Ok(key) = copy
+            && mok::has_certificate(&variables, key) == Answer::Yes
+        {
+            return match mok::is_to_delete(&variables, key) {
+                Answer::No => found,
+                Answer::Yes | Answer::Undetermined => LocalKey::Leaving,
+            };
+        }
     }
     let is_known = |copy: &std::io::Result<Vec<u8>>| match copy {
         Ok(_) => true,
@@ -72,9 +80,48 @@ pub(crate) fn detect(machine: &dyn Machine) -> LocalKey {
     }
 }
 
+/// Whether an unknown MOK key is enrolled that is neither the local key nor the one of before.
+/// Pixodrome never removes it. Undetermined as long as nothing tells which one is the local key.
+pub(crate) fn detect_other(machine: &dyn Machine) -> Answer {
+    match is_uefi(machine) {
+        Some(false) => return Answer::No,
+        None => return Answer::Undetermined,
+        Some(true) => {}
+    }
+    let Some(variables) = Variables::list(machine) else {
+        return Answer::Undetermined;
+    };
+    let mut known = Vec::new();
+    let mut is_hidden = false;
+    for copy in [LOCAL_KEY, FORMER_LOCAL_KEY] {
+        match machine.read_bytes(copy) {
+            Ok(key) => known.push(key),
+            Err(error) => is_hidden |= error.kind() != ErrorKind::NotFound,
+        }
+    }
+    match mok::unknown_mok_besides(&variables, &known) {
+        Answer::Yes if known.is_empty() || is_hidden => Answer::Undetermined,
+        answer => answer,
+    }
+}
+
+/// What depends on the local key: its removal, and the kernels that it signs.
+pub(super) fn detect_uses(machine: &dyn Machine, detections: &mut Detections) {
+    let key = detect(machine);
+    let is_removable = match key {
+        LocalKey::Enrolled | LocalKey::Replaced | LocalKey::Unverified | LocalKey::Leaving => {
+            Answer::Yes
+        }
+        LocalKey::Absent => Answer::No,
+        LocalKey::Undetermined => Answer::Undetermined,
+    };
+    detections.record(Detection::RemovableMok, is_removable);
+    detections.record(Detection::CachyosWithLocalKey, detect_kernels(machine, key));
+}
+
 /// Whether the local key is to sign a kernel of CachyOS that is installed. The one for Easy
 /// Anti-Cheat keeps its only signature (`system/96-pixodrome-sign.install`).
-pub(super) fn detect_kernels(machine: &dyn Machine, detections: &mut Detections) {
+fn detect_kernels(machine: &dyn Machine, key: LocalKey) -> Answer {
     let is_to_sign = |name: &String| {
         name.starts_with("vmlinuz-") && name.contains("cachy") && !name.contains("cachyos-eac")
     };
@@ -82,22 +129,12 @@ pub(super) fn detect_kernels(machine: &dyn Machine, detections: &mut Detections)
         Some(names) => names.iter().any(is_to_sign).into(),
         None => Answer::Undetermined,
     };
-    let answer = match (is_there, detect(machine)) {
-        (Answer::No, _) | (_, LocalKey::Absent | LocalKey::Replaced) => Answer::No,
-        (_, LocalKey::Enrolled) => match is_to_delete(machine) {
-            Answer::No => is_there,
-            Answer::Yes => Answer::No,
-            Answer::Undetermined => Answer::Undetermined,
-        },
+    match (is_there, key) {
+        // It is of no use to sign with a key that the next start may remove.
+        (Answer::No, _) | (_, LocalKey::Absent | LocalKey::Replaced | LocalKey::Leaving) => {
+            Answer::No
+        }
+        (_, LocalKey::Enrolled) => is_there,
         (_, LocalKey::Unverified | LocalKey::Undetermined) => Answer::Undetermined,
-    };
-    detections.record(Detection::CachyosWithLocalKey, answer);
-}
-
-/// Whether the next start may remove it: it is then of no use to sign with it.
-fn is_to_delete(machine: &dyn Machine) -> Answer {
-    match (Variables::list(machine), machine.read_bytes(LOCAL_KEY)) {
-        (Some(variables), Ok(key)) => mok::is_to_delete(&variables, &key),
-        _ => Answer::Undetermined,
     }
 }

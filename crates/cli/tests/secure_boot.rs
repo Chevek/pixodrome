@@ -1176,6 +1176,7 @@ const RPM_FUSION: &str = "nvidia-rpmfusion";
 const DRIVER_KEY: &str = "/usr/libexec/pixodrome/pixodrome-driver-key check";
 const EAC: &str = "eac-boot-entry";
 const REMOVAL: &str = "akmods-key-removal";
+const FEDORA: &str = "kernel-fedora-default";
 const UBLUE: &str = "universal-blue-key";
 
 /// A computer in Setup Mode whose NVIDIA driver came from RPM Fusion, with the key of
@@ -1264,7 +1265,10 @@ fn with_the_key_of_akmods_the_protected_games_come_in_two_passes() {
         assert_eq!(exit, Exit::Success, "{output}");
         let question = [USAGE, PLAY_IN_TWO_PASSES, PERFORMANCE, NEITHER, answers].concat();
         let output = output.strip_prefix(&question).expect(&output);
-        assert_eq!(executed(&catalogue, &computer), [UBLUE, driver, REMOVAL]);
+        assert_eq!(
+            executed(&catalogue, &computer),
+            [UBLUE, driver, FEDORA, REMOVAL]
+        );
 
         // The plan, then the end, tell what comes next. No way to the firmware before.
         let (plan, end) = output.split_once("\nReport:\n").unwrap();
@@ -1292,7 +1296,7 @@ fn with_the_key_of_akmods_the_protected_games_come_in_two_passes() {
         assert_eq!(exit, Exit::Success, "{output}");
         let question = [USAGE, PLAY, PERFORMANCE, NEITHER, answers].concat();
         assert!(output.starts_with(&question), "{output}");
-        let all = [UBLUE, driver, REMOVAL, EAC];
+        let all = [UBLUE, driver, FEDORA, REMOVAL, EAC];
         assert_eq!(executed(&catalogue, &computer), all);
         assert!(!output.contains("does not come yet"), "{output}");
         assert!(output.contains(FACTORY_KEYS), "{output}");
@@ -1308,7 +1312,7 @@ fn before_the_restart_the_entry_is_still_to_come_and_the_code_can_be_renewed() {
     let (catalogue, computer) = with_the_key_of_akmods(NVIDIA);
     apply(&computer, &[], "p\ny\nn\n");
     assert_eq!(computer.restarts(), []);
-    let first = [UBLUE, PROTECTED, REMOVAL];
+    let first = [UBLUE, PROTECTED, FEDORA, REMOVAL];
     assert_eq!(executed(&catalogue, &computer), first);
 
     // Neither asked again, nor sent to the firmware.
@@ -1323,7 +1327,7 @@ fn before_the_restart_the_entry_is_still_to_come_and_the_code_can_be_renewed() {
 
     // With these options, both requests are made again.
     let (_, output) = apply(&computer, &["--yes", "--add", PROTECTED], "n\n");
-    let again = [UBLUE, PROTECTED, REMOVAL, UBLUE, REMOVAL];
+    let again = [UBLUE, PROTECTED, FEDORA, REMOVAL, UBLUE, REMOVAL];
     assert_eq!(executed(&catalogue, &computer), again, "{output}");
 }
 
@@ -1338,7 +1342,8 @@ fn a_first_pass_that_fails_leads_neither_to_a_restart_nor_to_the_firmware() {
         .listing_mok_requests("", "");
     let (exit, output) = apply(&computer, &[], "p\ny\ny\ny\n");
     assert_eq!(exit, Exit::Incomplete);
-    assert_eq!(executed(&catalogue, &computer), [UBLUE]);
+    // Neither the driver, nor the removal that needs it.
+    assert_eq!(executed(&catalogue, &computer), [UBLUE, FEDORA]);
     let (_, end) = output.split_once("\nReport:\n").unwrap();
     assert!(!end.contains(ENTRY_LATER), "{end}");
     assert!(end.contains("Do not turn it back on yet"), "{end}");
@@ -1433,7 +1438,10 @@ fn with_secure_boot_on_too_the_first_of_two_passes_announces_the_second() {
             let (catalogue, computer) = with_the_driver(machine, old);
             let (exit, output) = apply(&computer, &["--add", driver], "\ny\ny\nn\n");
             assert_eq!(exit, Exit::Success, "{output}");
-            assert_eq!(executed(&catalogue, &computer), [UBLUE, driver, REMOVAL]);
+            assert_eq!(
+                executed(&catalogue, &computer),
+                [UBLUE, driver, FEDORA, REMOVAL]
+            );
             let (plan, end) = output.split_once("\nReport:\n").unwrap();
             let told = format!("\nInformation: {ENTRY_LATER_ONLY}");
             assert!(plan.contains(&told), "{plan}");
@@ -1451,7 +1459,7 @@ fn with_secure_boot_on_too_the_first_of_two_passes_announces_the_second() {
             confirm_on_the_mok_screen(&catalogue, &computer);
             let (_, output) = apply(&computer, &[], "\ny\n");
             assert!(!output.contains("does not come yet"), "{output}");
-            let all = [UBLUE, driver, REMOVAL, EAC];
+            let all = [UBLUE, driver, FEDORA, REMOVAL, EAC];
             assert_eq!(executed(&catalogue, &computer), all);
         }
     }
@@ -1490,18 +1498,21 @@ fn with_secure_boot_on_the_entry_is_only_announced_if_it_would_come() {
     assert_eq!(computer.restarts(), []);
 }
 
-/// Unlike in Setup Mode, the next start would already refuse this kernel.
+/// It would leave a CachyOS kernel start, that nothing would sign once the key is gone.
 #[test]
-fn with_secure_boot_on_what_the_next_start_refuses_still_holds_the_restart_back() {
+fn the_kernel_of_fedora_cannot_be_refused_next_to_the_removal_of_the_key() {
     let machine = with_secure_boot(NVIDIA).secure_boot(true, Some(&unknown_mok()));
     let machine = machine
         .personal_key()
         .command("rpm -q kernel-cachyos", 0, "");
-    let (_, computer) = with_the_driver(machine, RPM_FUSION);
-    let options = ["--add", PROTECTED, "--refuse", "kernel-fedora-default"];
-    let (_, output) = apply(&computer, &options, "\ny\ny\ny\n");
-    let (_, end) = output.split_once("\nReport:\n").unwrap();
-    assert!(end.contains(ENTRY_LATER_ONLY), "{end}");
-    assert!(end.contains("kernel-cachyos-gcc"), "{end}");
-    assert_eq!(computer.restarts(), [], "{end}");
+    let (catalogue, computer) = with_the_driver(machine, RPM_FUSION);
+    for add in [PROTECTED, REMOVAL] {
+        let options = ["--add", add, "--refuse", FEDORA];
+        let (exit, _, errors) = run_apply(None, &computer, &options, "\ny\ny\ny\n");
+        assert_eq!(exit, Exit::IncompatibleChoices);
+        let refused = format!("{add} needs {FEDORA}, which you refused.");
+        assert!(errors.contains(&refused), "{errors}");
+    }
+    assert_eq!(executed(&catalogue, &computer), [""; 0]);
+    assert_eq!(computer.restarts(), []);
 }

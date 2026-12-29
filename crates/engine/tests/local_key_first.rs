@@ -263,10 +263,10 @@ fn an_enrolled_key_that_will_not_do_changes_nothing() {
     let replaced = enrolled()
         .bytes(LOCAL_KEY, b"another certificate")
         .bytes(FORMER_LOCAL_KEY, LOCAL_CERTIFICATE);
-    let to_delete = enrolled().local_key();
+    let to_delete = enrolled().local_key().local_key_to_delete(true);
     for (machine, expected) in [
         (replaced, LocalKey::Replaced),
-        (to_delete, LocalKey::Enrolled),
+        (to_delete, LocalKey::Leaving),
     ] {
         let machine = machine.command(LOCAL_KEY_CHECK, 1, "");
         assert_eq!(analyse(&machine).unwrap().local_key(), expected);
@@ -555,7 +555,11 @@ fn a_kernel_that_is_there_is_signed_once_the_key_is_confirmed() {
     let after = confirmed(&catalogue, there(&[FEDORA])).dir("/boot", &boot);
     let second = plan(&catalogue, &after, &[]);
     assert_eq!(kernels_to_run(&second), [LOCAL_SIGNING, DEFAULT]);
-    assert_eq!(second.warnings, []);
+    // The way back only informs.
+    let to_play = Warning::ProtectedGamesOnRequest {
+        add: vec!["akmods-key-removal".into()],
+    };
+    assert_eq!(second.warnings, [to_play]);
     let mut retained = second.retained.iter();
     assert!(retained.any(|r| r.modification.id == LTO));
 }
@@ -577,6 +581,14 @@ fn nvidia(catalogue: &Catalogue, card: &str, there: &[&str]) -> FakeMachine {
     there.iter().fold(bare, |machine, id| {
         machine.command(&check(catalogue, id), 0, "")
     })
+}
+
+/// The local key is not a definitive choice.
+fn way_back(card: &str) -> Warning {
+    let (_, [_, signed, _]) = SERIES.iter().find(|(known, _)| *known == card).unwrap();
+    Warning::ProtectedGamesOnRequest {
+        add: vec![signed.to_string()],
+    }
 }
 
 /// What the plan runs of the kernels, the drivers and their keys.
@@ -623,7 +635,9 @@ fn a_cachyos_kernel_brings_performance_and_waits_for_the_key_that_signs_both() {
         for asked in [&[kernel][..], &[]] {
             let last = plan(&catalogue, &after, asked);
             assert_eq!(all_to_run(&last), [""; 0]);
-            assert_eq!(last.warnings, []);
+            // Not to the user who asks for this kernel.
+            let told = asked.is_empty().then(|| way_back(card));
+            assert_eq!(last.warnings, Vec::from_iter(told));
             let mut retained = last.retained.iter();
             assert!(retained.any(|r| r.modification.id == kernel));
         }
@@ -868,7 +882,7 @@ fn a_kernel_next_to_performance_is_signed_once_the_key_is_confirmed() {
         let after = confirmed(&catalogue, with(FEDORA)).dir("/boot", &boot);
         let second = plan(&catalogue, &after, &[]);
         assert_eq!(all_to_run(&second), [LOCAL_SIGNING, DEFAULT]);
-        assert_eq!(second.warnings, []);
+        assert_eq!(second.warnings, [way_back(card)]);
         assert_eq!(refusals(&catalogue, &after, &second.ids_to_run()), []);
     }
 }

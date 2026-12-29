@@ -1,0 +1,90 @@
+#!/usr/bin/bash
+# Asks Secure Boot to forget the local key, the one that akmods made on this computer, at the next
+# start: the games that need Easy Anti-Cheat v2 refuse every key that they do not know. As root.
+#
+#   pixodrome-local-key-removal is-needed   exit 0: this key is enrolled, 1: it is not
+#   pixodrome-local-key-removal is-asked    exit 0: only the restart remains, 1: something is still
+#                                           to ask, 126: no answer
+#   pixodrome-local-key-removal ask         the code for the MOK screen is on the input, one line
+#
+# What the key signed no longer starts once it is gone: first, the kernel of Fedora is the default
+# one and, with the NVIDIA driver, it is the signed one. The plan orders these steps; this program
+# looks at the facts again, whatever was asked for.
+#
+# akmods may have made another key since this one was enrolled: pixodrome-local-key keeps the
+# certificate of the former one. Each of them that is enrolled goes, and never another key: nobody
+# here knows what another one is for.
+set -euo pipefail
+
+root="${PIXODROME_ROOT:-}" here="${0%/*}"
+akmods_key="$root/etc/pki/akmods/certs/public_key.der" public="$root/var/lib/pixodrome"
+universal_blue="${PIXODROME_SHARE:-/usr/share/pixodrome}/keys/ublue-secure-boot.der"
+
+die() { echo "pixodrome-local-key-removal: $*" >&2; exit 1; }
+
+# The certificates of this computer, those that are enrolled in $keys. The exit code of
+# mokutil --test-key is the opposite of what one expects, and --delete succeeds for a key that is
+# not enrolled: only the text counts.
+keys=() known=()
+find_keys() {
+    local key other
+    for key in "$akmods_key" "$public/local-key.der" "$public/former-local-key.der"; do
+        [[ -e $key ]] || continue
+        # akmods signs with the personal key: this one is not a MOK key.
+        [[ "$(readlink "$key")" != pixodrome-db.der ]] || continue
+        for other in "${known[@]}"; do
+            if cmp -s "$key" "$other"; then continue 2; fi
+        done
+        known+=("$key")
+        [[ "$(mokutil --test-key "$key" || true)" != *"is already enrolled"* ]] || keys+=("$key")
+    done
+}
+
+# The driver of Universal Blue needs its own key, next to the one that goes.
+has_signed_driver() { [[ "$("$here/pixodrome-driver-module" origin)" == signed ]]; }
+
+is_asked() {
+    local key fingerprint waiting
+    find_keys
+    [[ ${#keys[@]} -gt 0 ]] || return 1
+    if has_signed_driver; then
+        [[ "$(mokutil --test-key "$universal_blue" || true)" =~ already\ (enrolled|in\ db|in\ the\ enrollment\ request) ]] || return 1
+    fi
+    waiting="$(mokutil --list-delete)" || return 126
+    for key in "${keys[@]}"; do
+        fingerprint="$(openssl x509 -inform DER -in "$key" -noout -fingerprint -sha1)" || return 126
+        grep -qiF "${fingerprint#*=}" <<< "$waiting" || return 1
+    done
+}
+
+ask() {
+    local code driver status=0 key requests=()
+    # Before another program empties the input.
+    read -r code || true
+    find_keys
+    [[ ${#known[@]} -gt 0 ]] || die "The key of akmods was not found on this computer ($akmods_key): no key is removed."
+    [[ ${#keys[@]} -gt 0 ]] || die "The key of akmods is not enrolled: the unknown key is another one, and no key is removed."
+    driver="$("$here/pixodrome-driver-module" origin)" ||
+        die "The driver of the NVIDIA card could not be recognised: the key stays."
+    case "$driver" in
+        "") ;;
+        signed)
+            "$here/pixodrome-nvidia-signed" check || status=$?
+            [[ $status =~ ^(0|10|11|12)$ ]] ||
+                die "The driver signed by Universal Blue is not installed: the key of akmods stays."
+            requests+=(--enroll "$universal_blue") ;;
+        *) die "The NVIDIA card uses a driver built on this computer, which this key signs: the key stays." ;;
+    esac
+    "$here/pixodrome-default-kernel" fedora is-default ||
+        die "The kernel of Fedora is not the one that starts by default, and this key may have signed the other one: the key stays. To change that: sudo /usr/libexec/pixodrome/pixodrome-default-kernel fedora refresh"
+    for key in "${keys[@]}"; do requests+=(--delete "$key"); done
+    # In one call: it cancels what waits.
+    printf '%s\n' "$code" | "$here/pixodrome-mok" "${requests[@]}"
+}
+
+case "${1:-}" in
+    is-needed) find_keys; [[ ${#keys[@]} -gt 0 ]] ;;
+    is-asked) is_asked ;;
+    ask) ask ;;
+    *) echo "usage: pixodrome-local-key-removal is-needed, is-asked, ask" >&2; exit 2 ;;
+esac

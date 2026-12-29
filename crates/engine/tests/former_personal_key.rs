@@ -311,3 +311,75 @@ fn a_local_key_that_goes_away_is_to_ask_for_again() {
     let expected = former_key(&[LTO], ask());
     assert!(plan.warnings.contains(&expected), "{:?}", plan.warnings);
 }
+
+/// Back to the protected games: only the local key goes. The personal one stays in the firmware, and
+/// then is the only one that signs the kernel, so nothing says to erase it, nor to ask for the
+/// other one again.
+#[test]
+fn without_the_local_key_the_personal_one_stays_and_is_needed_again() {
+    const REMOVAL: &str = "akmods-key-removal";
+    const FEDORA: &str = "kernel-fedora-default";
+    let catalogue = catalogue();
+    let both = |card, there: &[&str]| {
+        confirmed(&catalogue, with_key(&catalogue, card, on, there))
+            .dir("/sys/class/tpm", &["tpm0"])
+            .file("/sys/class/tpm/tpm0/tpm_version_major", "2\n")
+            .dir("/sys/class/iommu", &["ivhd0"])
+            .command(DRIVER_LOCAL_KEY_CHECK, 0, "")
+    };
+    let has_entry = |plan: &Plan| {
+        let mut retained = plan.retained.iter();
+        retained.any(|r| r.modification.id == "eac-boot-entry")
+    };
+    let nvidia_kernel = "kernel-cachyos-gcc";
+    let amd = &[LTO, SIGNING, LOCAL_SIGNING, DEFAULT][..];
+    let nvidia = &[
+        "terra",
+        nvidia_kernel,
+        DRIVER,
+        SIGNING,
+        LOCAL_SIGNING,
+        DEFAULT,
+    ];
+    for (card, there, asked, kernel) in [
+        (RADEON, amd, REMOVAL, LTO),
+        (RTX_5090, nvidia, "nvidia-signed", nvidia_kernel),
+    ] {
+        let machine = both(card, there);
+        let before = plan(&catalogue, &machine, &[]);
+        let way = Warning::ProtectedGamesOnRequest {
+            add: vec![asked.into()],
+        };
+        assert!(before.warnings.contains(&way), "{:?}", before.warnings);
+
+        let taken = plan(&catalogue, &machine, &[asked]);
+        let ids = taken.ids_to_run();
+        let ids = Vec::from_iter(
+            ids.iter()
+                .filter(|id| id.contains("kernel") || **id == REMOVAL),
+        );
+        assert_eq!(ids, [&FEDORA, &REMOVAL]);
+        let stays = former_key(&[kernel], FormerKeyStep::KeepIt);
+        assert!(taken.warnings.contains(&stays), "{:?}", taken.warnings);
+        assert!(!has_entry(&taken));
+        let mut leftovers = taken.leftovers.iter();
+        let key = leftovers.find(|l| l.leftover.id == FORMER_PERSONAL_KEY);
+        let only_reported = LeftoverOutcome::LeftInPlace(LeftInPlaceReason::OnlyReported);
+        assert_eq!(key.unwrap().outcome, only_reported);
+    }
+
+    // The request waits for the restart: the same.
+    let requested = both(RADEON, amd)
+        .command(&check(&catalogue, LOCAL), 1, "")
+        .local_key_to_delete(false);
+    let waiting = plan(&catalogue, &requested, &[]);
+    let stays = former_key(&[LTO], FormerKeyStep::KeepIt);
+    assert!(waiting.warnings.contains(&stays), "{:?}", waiting.warnings);
+    assert!(!has_entry(&waiting));
+
+    // Without a kernel that it signs, it is of no use.
+    let bare = both(RADEON, &[]).dir("/boot", &[]);
+    let taken = plan(&catalogue, &bare, &[REMOVAL]);
+    let none = former_key(&[], FormerKeyStep::RestoreFactoryKeys);
+    assert!(taken.warnings.contains(&none), "{:?}", taken.warnings);
+}

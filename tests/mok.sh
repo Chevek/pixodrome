@@ -7,12 +7,12 @@ set -eu
 here="$(cd "$(dirname "$0")/.." && pwd)"
 root="$(mktemp -d)"
 trap 'rm -rf "${root:?}"' EXIT
-export PIXODROME_ROOT="$root"
+export PIXODROME_ROOT="$root" PIXODROME_SHARE="$root/share"
 variables="$root/sys/firmware/efi/efivars"
 mkdir -p "$root"/{bin,etc/pki/akmods/{certs,private},share/keys} "$variables"
 # Only the fake tools and these few real ones can be found.
 for tool in bash cat chmod cmp cut fold grep install ln ls mv od openssl paste readlink rm sed sha1sum touch tr; do ln -s "/usr/bin/$tool" "$root/bin/$tool"; done
-ln -s "$here"/system/pixodrome-{mok,akmods-key,local-key,signatures} "$root/bin/"
+ln -s "$here"/system/pixodrome-{mok,akmods-key,local-key,local-key-removal,signatures} "$root/bin/"
 real_mokutil() { ln -sf "$here/tests/fake-mokutil" "$root/bin/mokutil"; }
 real_mokutil
 # mv replaces a link, where a redirection would write in the real file.
@@ -24,6 +24,11 @@ fake() {
 fake kmodgenca 'exit 1'
 fake pixodrome-nouveau 'exit 0'
 fake pixodrome-nvidia-signed 'exit 0'
+# Whether the kernel of Fedora is the default one, and what installed the NVIDIA driver.
+starts_fedora() { fake pixodrome-default-kernel "[[ \"\$*\" == 'fedora is-default' ]] && exit $1"; }
+driver_is() { fake pixodrome-driver-module "[[ \$1 == origin ]] && echo '$1'"; }
+starts_fedora 0
+driver_is signed
 fake rpm 'exit 1'
 # It swallows the input, if the commands have not read it yet.
 fake dnf 'cat > /dev/null'
@@ -291,9 +296,9 @@ for id in secure-boot-mok universal-blue-key; do
     pending "request not recorded" $id 1
 done
 fingerprint="$(openssl x509 -inform DER -in "$akmods" -noout -fingerprint -sha1 | sed 's/.*=//; s/.*/\L&/')"
-# The answer about the new key, then the deletions requested.
+# The answer about the new key, then the deletions requested. That of akmods is enrolled.
 removal_pending() {
-    fake mokutil "case \$1 in --test-key) echo \"\$2 $2\" ;; --list-delete) printf '%s\n' '[key 1]' 'SHA1 Fingerprint: $3' ;; esac"
+    fake mokutil "case \$1\$2 in --test-key$akmods) echo \"\$2 is already enrolled\"; exit 1 ;; --test-key*) echo \"\$2 $2\" ;; --list-delete) printf '%s\n' '[key 1]' 'SHA1 Fingerprint: $3' ;; esac"
     pending "$1" akmods-key-removal "$4"
 }
 removal_pending "both requests recorded" "is already in the enrollment request" "$fingerprint" 0
@@ -344,11 +349,67 @@ for status in 1 126 127; do
     enrolled "$akmods"
     expect_failure "check of the signed driver returns $status" $removal ""
 done
-fake pixodrome-nvidia-signed 'exit 0'
-mv "$akmods" "$root/kept"
+
+# Without the signed driver, its key is of no use: one request.
+for status in 1 0; do
+    fake pixodrome-nvidia-signed "exit $status"
+    driver_is ""
+    enrolled "$akmods"
+    expect_requests "no NVIDIA driver" $removal "$old"
+    expect "the only request is seen to wait" '[[ $(answer $removal check_pending) == 0 ]]'
+done
+# What the key signed would no longer start, or no longer display.
+driver_is built
+enrolled "$akmods"
+expect_failure "driver built on this computer" $removal ""
+expect "it says why" 'grep -q "driver built on this computer" "$root/log"'
+fake pixodrome-driver-module 'exit 126'
+enrolled "$akmods"
+expect_failure "unknown driver" $removal ""
+driver_is ""
+for status in 1 126; do
+    starts_fedora $status
+    enrolled "$akmods"
+    expect_failure "kernel of Fedora by default: $status" $removal ""
+    expect "it says what to do" 'grep -q "pixodrome-default-kernel fedora refresh" "$root/log"'
+done
+starts_fedora 0
+
+# akmods has made another key since: only the one that is enrolled goes, and never an unknown one.
+former="$root/var/lib/pixodrome/former-local-key.der"
+gone="--delete former-local-key.der"
+cp "$akmods" "$former"
+openssl req -x509 -newkey rsa:2048 -nodes -subj /CN=new -days 1 -keyout "$root/new.priv" -outform DER -out "$root/new.der" 2> /dev/null
+cp "$akmods" "$root/kept"
+mv "$root/new.der" "$akmods"
+enrolled "$former" "$other"
+expect "former key: a code is needed" '[[ $(answer $removal mok_request) == 0 ]]'
+expect_requests "only the former key is enrolled" $removal "$gone"
+expect "former key: its request is seen to wait" '[[ $(answer $removal check_pending) == 0 ]]'
+enrolled "$former" "$akmods" "$other"
+expect_requests "both keys are enrolled" $removal "$old $gone"
+expect "both requests are seen to wait" '[[ $(answer $removal check_pending) == 0 ]]'
+echo "--delete $akmods" > "$FAKE_MOKUTIL/requests"
+expect "one of them is missing: not seen to wait" '[[ $(answer $removal check_pending) == 1 ]]'
+enrolled "$akmods" "$other"
+expect_requests "only the key of today is enrolled" $removal "$old"
+# akmods signs with the personal key from now on: this one is not a MOK key to remove.
+cp "$akmods" "$root/pixodrome-db.der"
+mv "$root/pixodrome-db.der" "${akmods%/*}/"
+ln -sf pixodrome-db.der "$akmods"
+enrolled "$akmods" "$former"
+expect_requests "the personal key stays" $removal "$gone"
+enrolled "$akmods"
+expect_failure "only the personal key" $removal ""
+rm "$akmods" "${akmods%/*}/pixodrome-db.der"
+enrolled "$former"
+expect_requests "former key, and akmods has none" $removal "$gone"
+rm "$former"
 enrolled "$other"
 expect_failure "no key of akmods" $removal ""
 expect "it says why" 'grep -q "was not found on this computer" "$root/log"'
+fake pixodrome-nvidia-signed 'exit 0'
+driver_is signed
 
 # The key is not there yet: what openssl writes while it creates one is not shown.
 dots='printf "%s\n" "CREATING NEW KEY PAIR..." "..+...+++++*.+" "-----" "a message" >&2'

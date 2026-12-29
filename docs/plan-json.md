@@ -77,6 +77,7 @@ Les mêmes champs dans `retained` et dans `excluded`.
 | `requires` | liste | à appliquer avant, toutes |
 | `requires_any` | liste | à appliquer avant, au moins une |
 | `requires_if_secure_boot` | liste | au moins une si Secure Boot est actif, ou à réactiver (`setup-mode` ou `personal-key`) |
+| `requires_if_nvidia` | liste | au moins une si une carte NVIDIA a un pilote du catalogue, ou peut-être |
 | `conflicts` | liste | incompatibles avec elle |
 | `commands` | texte | en root. Toujours là, même si elle est déjà faite |
 | `user_commands` | texte ou `null` | ensuite, dans la session, sans root |
@@ -277,6 +278,8 @@ Les tableaux suivent l'ordre de la liste, à garder à l'affichage. *Information
 | `local-key-first` | `key`, `waiting`, `kept` | *Information.* La clé locale d'abord : `waiting` ne vient qu'au passage suivant, et rien ne remplace `kept` d'ici là. Voir le détail ci-dessous |
 | `usage-to-choose` | `usages` | *Information.* Setup Mode sans clé personnelle : l'utilisateur doit dire ce qu'il veut faire. Voir [Usage en Setup Mode](#usage-en-setup-mode) |
 | `eac-entry-later` | `id`, `after`, `add`, `setup_mode` | *Information.* L'entrée EAC ne peut pas encore venir, à cause d'une clé MOK inconnue. Voir le détail ci-dessous |
+| `protected-games-on-request` | `add` | *Information.* La clé locale est enrôlée, et les jeux à EAC v2 la refusent. Dire que l'on peut y revenir avec `add`, et que rien ne change sans demande. Voir [Revenir aux jeux protégés](../documentations/secure-boot.md#revenir-aux-jeux-protégés) |
+| `other-unknown-key` | `id`, `check_command` | *Information.* À côté de la clé locale, une autre clé MOK inconnue est enrôlée. Pixodrome ne la supprime jamais : l'entrée EAC `id` reste écartée. Montrer `check_command`, qui liste les clés |
 | `not-ready-for-secure-boot` | `modifications`, `at_next_start`, `remove_command` | `modifications` ne convient pas avec Secure Boot, et ce plan n'y change rien. Voir le détail ci-dessous |
 
 Puis un seul de ces trois, au plus. Le bilan doit le rappeler : `NextSteps` le donne dans `firmware`.
@@ -315,6 +318,7 @@ Puis, à part :
 | `confirm-local-key` | elle est demandée, par ce plan ou avant : redémarrer et la confirmer à l'écran MOK |
 | `sign-kernels` | elle est acceptée : ce plan signe les noyaux, sauf refus |
 | `rebuild-driver` (`command`) | montrer `command` entière, à lancer par l'utilisateur. Pixodrome ne l'exécute pas |
+| `keep-it` | la clé locale part, pour les jeux protégés : l'ancienne clé est alors la seule à signer les noyaux de `signed`. Dire de la laisser |
 | `restore-factory-keys` | plus rien de connu n'a besoin de l'ancienne clé : la laisser, ou restaurer les clés d'usine. Rappeler les clés de récupération BitLocker et LUKS |
 
 `eac-entry-later`, en Setup Mode ou avec Secure Boot actif :
@@ -425,13 +429,14 @@ L'assistant ne refuse pas `--update-system` pour cette raison : si la réparatio
 | Valeur | Sens |
 |---|---|
 | `not-signed` | aucune clé acceptée ne les signe : ils ne démarrent pas |
+| `loses-key` | ce plan demande de supprimer la clé locale, ou le prochain démarrage le fera : aucune autre clé ne les signe. Dire « une fois la clé supprimée », car ceux qu'elle a signés démarrent encore d'ici là |
 | `refuses-driver` | seule la clé personnelle les signe, donc ils démarrent, mais ils refusent le pilote de la carte NVIDIA. Ne pas dire qu'ils ne sont pas signés, ni parler du message vu au démarrage |
 | `undetermined` | seulement avec une carte NVIDIA, ou peut-être : la vérification de la clé personnelle, ou celle de la signature, est sans réponse. C'est l'un ou l'autre des deux cas ci-dessus, donc ils ne conviennent pas. Ne dire ni qu'ils sont signés, ni qu'ils ne le sont pas |
 
 - Sans carte NVIDIA, une clé personnelle ou une signature sans réponse ne donne pas cet avertissement : ces noyaux sont peut-être signés. Si le plan ne les signe pas, `not-ready-for-secure-boot` conseille la signature (`to-do`), ou dit qu'il ne sait pas (`undetermined`), et le noyau Fedora n'est pas remis d'office.
 - `kernels` nomme des modifications, ou le reste `other-cachyos-kernel` : un noyau CachyOS hors du catalogue, ou dont le paquet principal a été retiré.
 - Le noyau par défaut ne se lit pas sans root : ne rien affirmer sur le prochain démarrage.
-- Expliquer le message vu au démarrage, pour `not-signed`, ou comme une possibilité pour `undetermined`, et le choix du noyau Fedora dans le menu : [noyaux.md](../documentations/noyaux.md).
+- Expliquer le message vu au démarrage, pour `not-signed` et `loses-key`, ou comme une possibilité pour `undetermined`, et le choix du noyau Fedora dans le menu : [noyaux.md](../documentations/noyaux.md).
 - Dire que le noyau refusé n'est pas désinstallé. `remove_command` est la commande à montrer, que Pixodrome n'exécute pas.
 
 `fedora_default`, un simple texte : ce que devient `kernel-fedora-default`.
@@ -449,7 +454,7 @@ L'assistant ne refuse pas `--update-system` pour cette raison : si la réparatio
 | `protected-games` (`add`) | remplacer le pilote NVIDIA par « Protected Games ». Dire que rien n'est remplacé sans demande |
 | `stay-on-fedora` | rester sur le noyau Fedora : rien d'autre à faire |
 | `sign-driver` (`add`, `setup_mode`) | garder « Performance » et le signer. `setup_mode` à `true` : par le Setup Mode ; sinon par une clé MOK. Le noyau CachyOS reste refusé : le texte dépend de `cause` |
-| `sign-kernels` (`add`) | signer le noyau CachyOS avec la clé locale, qui signe aussi « Performance ». Avec une carte NVIDIA, remplace alors `sign-driver` ; absent avec « Protected Games ». Dire de la confirmer à l'écran MOK, puis de relancer Pixodrome, qui signe ce noyau et le remet par défaut. Dire que les jeux protégés ne démarrent pas avec cette clé |
+| `sign-kernels` (`add`) | signer le noyau CachyOS avec la clé locale, qui signe aussi « Performance ». Avec une carte NVIDIA, remplace alors `sign-driver` ; absent avec « Protected Games », ou si la suppression de la clé locale est demandée. Dire de la confirmer à l'écran MOK, puis de relancer Pixodrome, qui signe ce noyau et le remet par défaut. Dire que les jeux protégés ne démarrent pas avec cette clé |
 | `turn-secure-boot-off` | désactiver de nouveau Secure Boot, pour retrouver l'état précédent |
 
 ## Pilote NVIDIA refusé
@@ -482,9 +487,9 @@ L'assistant ne refuse pas `--update-system` pour cette raison : si la réparatio
 À dire **avant** la réponse, pour `protected-games` :
 
 - `fedora_default` à `true` : un noyau CachyOS non signé est installé. Le noyau Fedora redevient celui par défaut, et l'autre, toujours installé, ne démarrera plus une fois Secure Boot actif.
-- `entry` à `false` : il faut deux passages. L'ordinateur a une carte NVIDIA et une clé MOK inconnue, souvent celle d'`akmods`, que les jeux refusent. `add` nomme « Protected Games » sans l'entrée EAC, et `akmods-key-removal` vient avec ce pilote. Si la clé inconnue n'est pas celle d'`akmods`, le pilote n'est pas téléchargé et l'actuel reste. Une fois l'usage choisi, `eac-entry-later` prend le relais.
+- `entry` à `false` : il faut deux passages. L'ordinateur a une clé MOK inconnue, souvent celle d'`akmods`, que les jeux refusent. Avec une carte NVIDIA, `add` nomme « Protected Games » sans l'entrée EAC, et `akmods-key-removal` vient avec ce pilote. Si la clé inconnue n'est pas celle d'`akmods`, le pilote n'est pas téléchargé et l'actuel reste. Avec une autre carte, `add` nomme `akmods-key-removal` : ne pas parler de pilote. Une fois l'usage choisi, `eac-entry-later` prend le relais.
 
-Cet usage n'est pas proposé si l'entrée ne viendrait jamais : TPM 2.0 ou IOMMU absents ; entrée, pilote ou retrait de la clé refusés ; clé inconnue sans carte NVIDIA, car rien ne la supprime alors.
+Cet usage n'est pas proposé si l'entrée ne viendrait jamais : TPM 2.0 ou IOMMU absents ; entrée, pilote ou retrait de la clé refusés ; clé inconnue dont on sait qu'elle n'est pas la clé locale, car rien ne la supprime.
 
 Ajouter soi-même l'entrée EAC, avec « Protected Games » si la carte est NVIDIA, suffit pour que l'usage soit choisi. S'il manque `kernel-fedora-default` alors qu'un noyau CachyOS non signé est installé, `not-ready-for-secure-boot` le nomme avec `to-do`.
 
@@ -527,6 +532,7 @@ Ajouter soi-même l'entrée EAC, avec « Protected Games » si la carte est NVID
 | `enrolled` | oui : Pixodrome la réutilise, sans nouvel écran MOK |
 | `unverified` | une clé MOK inconnue est là, peut-être celle-ci. Le dire ainsi. La première action de l'assistant root les compare |
 | `replaced` | une ancienne clé d'`akmods` est enrôlée, mais il ne signe plus avec elle. Le dire |
+| `leaving` | elle y est encore, elle ou l'ancienne, mais le prochain démarrage demande de la supprimer. Le dire : Pixodrome ne signe plus rien avec elle. Sans root, toute suppression en attente compte, car rien ne dit laquelle |
 | `undetermined` | la liste est illisible. Ne rien supposer |
 
 Limite : `enrolled` date de la dernière action de l'assistant root. Si `akmods` a changé de clé depuis, ou si l'ancienne copie n'a pas pu être retirée (disque en lecture seule), le plan ne le voit pas. L'assistant, lui, interroge toujours la clé d'`akmods` : il refuse alors ce qui en dépend, avec `missing-prerequisite`.
@@ -636,6 +642,7 @@ Les suivants ont aussi `modification` : son `id`, `#N` si elle n'en a pas, ou `n
 | `unknown-mok` | au moins une clé MOK enrôlée n'est pas une clé reconnue |
 | `default-kernel-followed` | le menu de démarrage démarre le noyau par défaut : `GRUB_DEFAULT` vaut `saved` dans `/etc/default/grub`. `no` si ce fichier n'existe pas |
 | `cachyos-with-local-key` | un noyau CachyOS, autre que celui d'Easy Anti-Cheat, est dans `/boot`, et la clé locale est enrôlée, sans suppression demandée : elle peut le signer, même si Secure Boot est inactif |
+| `removable-mok` | la clé locale, ou l'ancienne, est enrôlée, ou peut-être : `secure_boot.local_key` vaut `enrolled`, `replaced`, `unverified` ou `leaving`. L'utilisateur peut demander sa suppression |
 
 ## Données personnelles
 

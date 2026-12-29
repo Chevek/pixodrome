@@ -62,6 +62,7 @@ Il est lancé par `secure-boot-mok`, et par l'assistant root avant de juger chaq
 | la copie dans la liste de `shim` | `enrolled` | `secure-boot-mok` est déjà faite. « Performance » et le noyau CachyOS l'utilisent, sans clé personnelle. Elle [signe les noyaux CachyOS](noyaux.md#comment-le-noyau-cachyos-est-il-signé-) |
 | une clé inconnue, sans copie | `unverified` | « peut-être celle d'`akmods` » ; `secure-boot-mok` reste `needs-root` |
 | l'ancienne copie, et la nouvelle absente ou non enrôlée | `replaced` | la clé du moment est à enrôler. Un pilote signé par l'ancienne marche encore |
+| l'une des deux copies dans la liste, et une suppression en attente (`MokDel`) | `leaving` | rien n'est plus signé avec elle, ni demandé pour elle. Sans root, `MokDel` est illisible : toute suppression compte, jusqu'au redémarrage |
 | rien de tout cela | `absent` | l'inconnue, s'il y en a une, est une autre clé |
 
 La clé locale compte aussi comme une clé MOK inconnue (`unknown-mok`) : sans pilote, l'utilisateur le choisit, et Easy Anti-Cheat la refuse.
@@ -114,6 +115,31 @@ Un pilote que Secure Boot refuse ne marche déjà pas : un écran MOK manqué ne
 Le plan et l'assistant root suivent la même règle. L'assistant refuse une liste qui ferait les deux à la fois, et demande à root si la clé est déjà acceptée, sans croire la copie. Une clé qui n'est que dans « db » ne compte pas : voir plus haut.
 
 Testé sur machine simulée, série actuelle et série 580, depuis « Protected Games » et depuis RPM Fusion, écran manqué compris (28/12/2026). En conteneurs Fedora 44 et 45, avec un faux `mokutil`, depuis le vrai pilote de RPM Fusion des deux séries : la demande de clé ne change pas ce pilote, et il est remplacé une fois la clé dans la liste de `shim` (cas `nvidia_rpmfusion` et `nvidia_rpmfusion_580xx`, 28/12/2026). Le passage unique, quand Secure Boot refuse le pilote en place, est aussi essayé en conteneurs, Fedora 44 et 45, série actuelle, avec les mêmes faux outils (cas `nvidia_rpmfusion`, 29/12/2026) : le vrai pilote de Terra remplace celui de RPM Fusion, et sa clé est demandée. Pas encore essayé avec un vrai écran MOK, ni avec une vraie carte.
+
+### Revenir aux jeux protégés
+
+La clé locale n'est pas un choix définitif. Dès qu'elle est enrôlée, avec Secure Boot actif, le plan dit comment revenir aux jeux protégés, avec toutes les cartes (`protected-games-on-request`). Rien ne change sans demande.
+
+L'ordre est fixe, pour que l'ordinateur démarre à chaque étape :
+
+1. le noyau de Fedora par défaut ;
+2. avec une carte NVIDIA, « Protected Games » et la clé d'Universal Blue ;
+3. la demande de suppression (`akmods-key-removal`), à confirmer à l'écran MOK. Une étape qui échoue avant elle l'annule ;
+4. au passage suivant, sans clé inconnue : l'entrée EAC.
+
+L'assistant root refuse toute liste dans un autre ordre. `pixodrome-local-key-removal ask` regarde encore lui-même, en root : le noyau de Fedora est vraiment celui par défaut (`pixodrome-default-kernel fedora is-default`, donc aussi `GRUB_DEFAULT=saved`), et le pilote NVIDIA n'est pas un pilote que cette clé signe. Sinon, il ne demande rien.
+
+**Quelle clé part** : celle d'`akmods` qui est enrôlée, celle d'aujourd'hui ou l'ancienne (`former-local-key.der`), jamais une autre. Une autre clé inconnue reste, et l'entrée EAC reste écartée : le plan le dit (`other-unknown-key`). Avec une carte NVIDIA, « Protected Games » est alors écarté aussi (ADR 0006).
+
+**CachyOS** reste installé. Dès la demande, le plan l'annonce comme refusé (`loses-key`) et montre la commande qui le retire. L'ajouter de nouveau aux choix avant le redémarrage annule la suppression.
+
+**CachyOS et « Performance »**, tous deux signés par cette clé : le même chemin, dans le même ordre. Réactiver Secure Boot ne les retire pas et ne supprime pas la clé : seul l'utilisateur demande ce retour.
+
+**Une ancienne clé personnelle** n'est pas touchée : seule la clé locale part. Le plan continue de la montrer, et dit de la laisser (`keep-it`) si un noyau CachyOS est là, car elle est alors la seule à le signer. Elle n'écarte pas l'entrée EAC, qui vient une fois la clé locale partie ; son effet sur les jeux n'est [pas connu](eac.md#une-clé-personnelle-dans--db--gêne-t-elle-).
+
+**Écran manqué** : la clé reste enrôlée, et le noyau de Fedora démarre. Refaire la demande donne un nouveau code. Un plan sans choix remet plutôt CachyOS par défaut, car la clé le signe encore.
+
+Testé sur ordinateur simulé, cartes AMD, Intel et NVIDIA des deux séries, avec et sans noyau CachyOS, écran confirmé et manqué (`crates/cli/tests/local_key_removal.rs`, 29/12/2026). En conteneurs Fedora 44 et 45, le même jour, carte AMD, vrais noyaux, vraies signatures, vrai `grubby`, faux `mokutil` et firmware simulé (cas `cachyos_local_key`) : la commande refuse tant que CachyOS démarre par défaut ; après une nouvelle clé d'`akmods` et à côté d'une autre clé inconnue, seule l'ancienne est demandée ; écran manqué, puis confirmé. Avec une carte NVIDIA (cas `signed_terra`) : la commande refuse avant le pilote signé, puis tant que le menu de démarrage ne suit pas le noyau par défaut. Aucun démarrage, aucun vrai écran MOK.
 
 ## Une ancienne clé personnelle : quitter cette clé
 

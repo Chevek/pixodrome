@@ -98,7 +98,7 @@ case_signed_terra_580xx() { replace_by_signed "0x10de 0x1b81" -580xx terra; }
 # The card, the end of the names of its series, and the driver that is there.
 replace_by_signed() {
     local card="$1" series="$2" source="$3" signed="nvidia-signed$2" flavour=open old commands id
-    local removed=("akmod-nvidia$series.x86_64") removal=akmods-key-removal modules
+    local removed=("akmod-nvidia$series.x86_64") removal=akmods-key-removal fedora=kernel-fedora-default modules
     local repository="grep -qx includepkgs=nvidia-driver-selinux /etc/dnf/repos.override.d/99-config_manager.repo"
     local old_module="signer=\$(modinfo -F signer nvidia); [[ \$signer && \$signer != 'ublue kernel' ]]"
     [[ -z $series ]] || flavour=lts
@@ -198,12 +198,24 @@ replace_by_signed() {
 
     # The plan would only repair the driver while a kernel without its module runs.
     restart_on_signed_kernel
-    # The request for the new key is not asked for twice.
+    # The key stays as long as the kernel of Fedora is not the default one for sure: this startup
+    # menu ignores that choice.
+    inside "echo GRUB_DEFAULT=0 > /etc/default/grub" || fail "no startup menu"
     commands="$(ask commands $removal)"
+    if as_pixodrome $removal "$commands"; then fail "the key is deleted before the default kernel"; fi
+    expect "no deletion of a key is requested yet" "refute grep -e --delete /root/requests"
+    # No kernel has its startup image in these containers.
+    inside "echo GRUB_DEFAULT=saved > /etc/default/grub; . /var/lib/pixodrome/nvidia-signed
+        cp --update=none /lib/modules/\$kernel/vmlinuz /boot/vmlinuz-\$kernel; touch /boot/initramfs-\$kernel.img" || fail "no startup menu"
+    apply $fedora
+    # The request for the new key is not asked for twice.
     as_pixodrome $removal "$commands" || fail "the commands of $removal failed"
     expect "then the deletion of the key of akmods" "[[ \$(tail -n +2 /root/requests) == '--delete /etc/pki/akmods/certs/public_key.der' ]]"
+    # In Setup Mode, Secure Boot is still to turn on.
+    if [[ $source == rpmfusion ]]; then expect_plan warnings "eac-entry-later turn-secure-boot-back-on"
+    else expect_plan warnings "eac-entry-later"; fi
     ! ask state eac-boot-entry > /dev/null 2>&1 || fail "the EAC entry comes before the restart"
-    inside 'rm /root/unknown-key /root/enrolled/akmods.der; show-keys' || fail "the key cannot be forgotten"
+    inside 'rm /root/enrolled/akmods.der; sed -i /^--delete/d /root/requests; show-keys' || fail "the key cannot be forgotten"
     choices=()
     expect_plan "retained $signed eac-boot-entry $removal" "$signed eac-boot-entry"
     [[ $source != rpmfusion ]] || expect_plan "usage protected-games" "eac-boot-entry $signed"
