@@ -261,6 +261,28 @@ fn a_cachyos_kernel_can_come_next_to_the_one_of_fedora() {
     assert_leads_to(&ORDINARY, &wish, on_fedora, &[EnrolLocalKey], &[kernel]);
 }
 
+/// Neither needs the local key.
+#[test]
+fn a_kernel_that_the_former_key_signed_goes_with_the_protected_games() {
+    let facts = Facts {
+        keys: Keys {
+            personal: Answer::Yes,
+            ..ORDINARY.keys
+        },
+        cachyos: InstalledCachyos::Ours {
+            variant: Variant::Lto,
+            signed: Signed::PersonalKey,
+        },
+        ..ORDINARY
+    };
+    let both = Wish {
+        kernel: Some(KernelWish::Cachyos),
+        ..ENTRY
+    };
+    let now = decide(&facts, &both).unwrap().now;
+    assert_eq!(now, [CachyosByDefault, AddEacEntry]);
+}
+
 #[test]
 fn a_kernel_that_secure_boot_refuses_leaves_its_place_until_it_is_signed() {
     let facts = Facts {

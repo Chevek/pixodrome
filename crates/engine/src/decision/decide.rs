@@ -151,7 +151,8 @@ impl<'a> Request<'a> {
         }
         if self.wants_cachyos && wants_games {
             let has_key = self.unknown_key != UnknownKey::None;
-            if has_key || self.signatures == Signatures::Checked {
+            let is_checked = self.signatures == Signatures::Checked;
+            if has_key || is_checked && !self.has_wanted_cachyos_without_local_key() {
                 return Err(Contradiction::LocalKeyWithProtectedGames);
             }
         }
@@ -373,6 +374,20 @@ impl<'a> Request<'a> {
             });
         }
         Ok(Some(variant))
+    }
+
+    /// The kernel for this computer is there, and starts thanks to the personal key.
+    fn has_wanted_cachyos_without_local_key(&self) -> bool {
+        match self.facts.cachyos {
+            InstalledCachyos::Ours { variant, signed } => {
+                signed == Signed::PersonalKey
+                    && self.variant() == Ok(variant)
+                    && self.verdict(signed, false) == Verdict::Usable
+            }
+            InstalledCachyos::None | InstalledCachyos::Other { .. } | InstalledCachyos::Unknown => {
+                false
+            }
+        }
     }
 
     fn variant(&self) -> Result<Variant, Obstacle> {
