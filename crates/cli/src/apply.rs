@@ -633,7 +633,9 @@ fn next_pass(next: &NextPass) -> String {
     } = next;
     let (are, waiting) = (are(waiting), waiting.join(", "));
     let stays = if kept.is_empty() {
-        "the computer starts with the kernel of Fedora".into()
+        "the computer starts with a kernel that Secure Boot already accepts, such as the one of \
+         Fedora"
+            .into()
     } else {
         format!("nothing replaces {}", kept.join(", "))
     };

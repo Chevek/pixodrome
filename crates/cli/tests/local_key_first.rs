@@ -413,9 +413,9 @@ fn the_cachyos_kernel_only_comes_once_the_local_key_is_confirmed() {
         let told = format!(
             "\nInformation: {LTO}, {DEFAULT} are to come later, once Secure Boot accepts the key \
              made on this computer. {KEY} asks for this key, which you confirm on a blue screen at \
-             the next start. Until then, Secure Boot would refuse the CachyOS kernel, so it is not \
-             installed, and the computer starts with the kernel of Fedora, even if you miss that \
-             screen. After that start, run pixodrome-cli apply again with the same options. If \
+             the next start. Until then, Secure Boot would refuse a CachyOS kernel that only this \
+             key signs, so the computer starts with one that it already accepts, such as the one of \
+             Fedora, even if you miss that screen. After that start, run pixodrome-cli apply again with the same options. If \
              Secure Boot already accepts this key, no blue screen comes: run it again at once.\n"
         );
         assert!(plan.contains(&told), "{plan}");
@@ -428,8 +428,8 @@ fn the_cachyos_kernel_only_comes_once_the_local_key_is_confirmed() {
         let next = format!(
             "\nRemaining step: restart, and confirm the key on the blue screen. Then run this \
              command again with the same options: only then does Pixodrome apply {LTO}, {DEFAULT}. \
-             Until then, the computer starts with the kernel of Fedora, even if you miss that \
-             screen.\n"
+             Until then, the computer starts with a kernel that Secure Boot already accepts, such as \
+             the one of Fedora, even if you miss that screen.\n"
         );
         assert!(end.contains(&next), "{end}");
         assert_eq!(case.computer.restarts(), [Restart::Normal]);
@@ -573,7 +573,8 @@ fn the_cachyos_kernel_brings_performance_and_comes_after_the_local_key() {
         assert_eq!(case.executed(), [KEY, driver, cuda], "{output}");
         for told in [
             &format!("{kernel}, {DEFAULT} are to come later"),
-            "the computer starts with the kernel of Fedora, even if you miss that screen",
+            "the computer starts with a kernel that Secure Boot already accepts, such as the one of Fedora, \
+             even if you miss that screen",
         ] {
             assert!(output.contains(told), "{told}\n{output}");
         }

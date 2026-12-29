@@ -777,8 +777,9 @@ pub fn warning(warning: &Warning) -> String {
             refused_driver,
         } => {
             let until_then = if kept.is_empty() {
-                "Secure Boot would refuse the CachyOS kernel, so it is not installed, and the \
-                 computer starts with the kernel of Fedora"
+                // One may be there already, that the personal key of an older version signed.
+                "Secure Boot would refuse a CachyOS kernel that only this key signs, so the \
+                 computer starts with one that it already accepts, such as the one of Fedora"
                     .into()
             } else {
                 let kept = kept.join(", ");
