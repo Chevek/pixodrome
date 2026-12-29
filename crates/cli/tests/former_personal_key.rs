@@ -74,7 +74,10 @@ fn text(machine: FakeMachine, options: &[&str]) -> String {
         output.contains("- Personal Secure Boot Key in the Firmware\n   former-personal-key\n")
     );
     // The leftover says what becomes of it: no other text calls this a conflict.
-    assert!(!output.contains("secure-boot-key is already applied"), "{output}");
+    assert!(
+        !output.contains("secure-boot-key is already applied"),
+        "{output}"
+    );
     assert!(
         line.contains("Pixodrome converts nothing by itself"),
         "{line}"
