@@ -122,7 +122,7 @@ expect_blocked() {
     before="$(installed)"
     : > "$work/log"
     if as_pixodrome "$1" "$2"; then fail "not blocked: $2"; fi
-    grep -q "Pixodrome \[transactions\] blocks .* not declared: ${3// /, }\$" "$work/log" || fail "failed for another reason: $2"
+    grep -q "Pixodrome \[transactions\] blocks these removals, not declared .*: ${3// /, }\$" "$work/log" || fail "failed for another reason: $2"
     [[ $(installed) == "$before" ]] || fail "blocked, but something changed: $2"
     ok "blocked because of \"$3\", and nothing changed: $2"
 }

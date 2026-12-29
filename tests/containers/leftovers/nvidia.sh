@@ -26,7 +26,7 @@ replace_nvidia() {
     # Its key was never confirmed: Secure Boot refuses it, and one pass replaces it.
     expect_plan "retained secure-boot-mok $driver" "secure-boot-mok $driver"
     expect_plan "leftover nvidia-rpmfusion" "replaced by $driver"
-    expect_plan warnings nvidia-key-missing
+    expect_plan warnings "older-kernel-possible nvidia-key-missing"
     # For one series, that is what follows. For the other one, the key alone first: the driver in
     # place works once it is confirmed, so it waits for the next pass.
     if [[ -n $series ]]; then
@@ -44,7 +44,7 @@ replace_nvidia() {
         expect_plan "state secure-boot-mok" "done"
         choices=(--add "$driver")
         expect_plan "leftover nvidia-rpmfusion" "replaced by $driver"
-        expect_plan warnings ""
+        expect_plan warnings older-kernel-possible
     fi
     if ! same_version_in_terra "$driver-libs"; then
         # DNF refuses to install both. The machine must then keep its driver.
@@ -328,8 +328,9 @@ update_signed() {
 }
 
 restart_with() {
-    inside "sed -i 's/echo .*; else/echo $1; else/' /usr/bin/uname; [[ \$(uname -r) == $1 ]]" ||
+    inside "rm -f /run/pixodrome-next-kernel; sed -i 's/echo .*; else/echo $1; else/' /usr/bin/uname; [[ \$(uname -r) == $1 ]]" ||
         fail "the kernel $1 cannot be shown as the running one"
+    echo "$1" > "$work/osrelease"
 }
 
 # The only one with the module of the signed driver.

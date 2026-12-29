@@ -11,8 +11,8 @@ use crate::Failure;
 use pixodrome_engine::{
     ActionKind, Analysis, Answer, CatalogueError, ChoiceError, ContraryOption, Detection, EacCheck,
     EacCondition, EacState, EacSubject, Excluded, ExcludedReason, ExpectedRestart,
-    FOLLOW_DEFAULT_KERNEL, FaultyModule, LeftInPlaceReason, Leftover, LeftoverOutcome,
-    Modification, ModuleSignature, NotReadyReason, Place, Plan, PlannedLeftover,
+    FOLLOW_DEFAULT_KERNEL, FaultyModule, KeptKernel, LeftInPlaceReason, Leftover, LeftoverOutcome,
+    Modification, ModuleSignature, NotReadyReason, OLDER_KERNEL_ROOM, Place, Plan, PlannedLeftover,
     REMOVE_REFUSED_KERNELS, REMOVE_SUPERSEDED_KERNEL, Refusal, RefusedKernels, Retained,
     RetainedReason, Rule, SHOW_DEFAULT_ENTRY, SUPPORTED_FEDORA, SecureBoot, State,
     UndeterminedReason, Violation, Warning,
@@ -577,6 +577,7 @@ fn warning(warning: &Warning) -> Value {
             json!({ "code": "risky-setup-mode-avoided", "key": key, "dependents": dependents })
         }
         Warning::DefaultKernelIgnored {
+            is_known: true,
             driver,
             kernel_choice,
         } => json!({
@@ -585,7 +586,8 @@ fn warning(warning: &Warning) -> Value {
             "kernel_choice": kernel_choice,
             "command": FOLLOW_DEFAULT_KERNEL,
         }),
-        Warning::DefaultKernelUnknown {
+        Warning::DefaultKernelIgnored {
+            is_known: false,
             driver,
             kernel_choice,
         } => json!({
@@ -669,6 +671,31 @@ fn warning(warning: &Warning) -> Value {
             current,
         } => json!({ "code": "older-kernel", "id": id, "kernel": kernel, "current": current }),
         Warning::UnknownKernel { id } => json!({ "code": "unknown-kernel", "id": id }),
+        Warning::OlderKernelPossible {
+            driver,
+            protected_games,
+        } => json!({
+            "code": "older-kernel-possible",
+            "driver": driver,
+            "download": OLDER_KERNEL_ROOM.download,
+            "needed": { "/": OLDER_KERNEL_ROOM.root, "/boot": OLDER_KERNEL_ROOM.boot },
+            "protected_games": protected_games,
+        }),
+        Warning::KernelKept {
+            kept:
+                KeptKernel {
+                    kernel,
+                    newest,
+                    driver_version,
+                },
+            protected_games,
+        } => json!({
+            "code": "kernel-kept",
+            "kernel": kernel,
+            "newest": newest,
+            "driver_version": driver_version,
+            "protected_games": protected_games,
+        }),
         Warning::NvidiaTooOld => json!({ "code": "nvidia-too-old" }),
         Warning::NvidiaTwoSeries => json!({ "code": "nvidia-two-series" }),
         Warning::NvidiaFreeDriver => json!({ "code": "nvidia-free-driver" }),
@@ -677,14 +704,18 @@ fn warning(warning: &Warning) -> Value {
             keys,
             planned_key,
             replaced_by,
+            replaced_later,
             ways,
+            rebuild_once_accepted,
         } => json!({
             "code": "nvidia-key-missing",
             "driver": driver,
             "keys": keys,
             "planned_key": planned_key,
             "replaced_by": replaced_by,
+            "replaced_later": replaced_later,
             "ways": ways,
+            "rebuild_once_accepted": rebuild_once_accepted,
         }),
         Warning::KernelNeedsDriver {
             kernel,

@@ -11,8 +11,8 @@ use crate::states::Presence;
 use crate::suitability::is_relevant;
 use crate::{
     ActionKind, Analysis, Answer, Catalogue, ContraryOption, Desktop, Detection, Disposition,
-    ExpectedRestart, Leftover, Mode, Modification, OwnAction, RefusedKernels, SecureBoot, State,
-    UndeterminedReason,
+    ExpectedRestart, KeptKernel, Leftover, Mode, Modification, OwnAction, RefusedKernels,
+    SecureBoot, State, UndeterminedReason,
 };
 
 /// What the user decided, by identifier.
@@ -100,18 +100,15 @@ pub enum Warning {
     /// Earlier applications wait for a restart, which has not happened. Whether it
     /// is safe also depends on the drivers being built, which the plan does not know.
     RestartExpected(ExpectedRestart),
-    /// The startup menu always starts the same entry, whatever the default kernel is. Before
-    /// the warnings that speak of this kernel: until the user corrects it, what they say of
-    /// it has no effect. To say in the report too. At least one of the two is there.
+    /// The startup menu always starts the same entry, whatever the default kernel is, or may do
+    /// so. Before the warnings that speak of this kernel: until the user corrects it, what they
+    /// say of it has no effect. To say in the report too. At least one of the two is there.
     DefaultKernelIgnored {
+        /// If not, the setting cannot be read: not to affirm.
+        is_known: bool,
         /// Installed all the same, but the kernel that starts may lack its module.
         driver: Option<String>,
         /// Its commands fail until then, without changing anything.
-        kernel_choice: Option<String>,
-    },
-    /// Whether the startup menu ignores the default kernel is unknown. The same fields.
-    DefaultKernelUnknown {
-        driver: Option<String>,
         kernel_choice: Option<String>,
     },
     /// This key can only be enrolled while the firmware is in Setup Mode, and
@@ -216,6 +213,21 @@ pub enum Warning {
     /// This modification of the plan brings its kernel, whose version is unknown: it may be
     /// older than those of this computer.
     UnknownKernel { id: String },
+    /// The plan runs this driver, which is built on this computer. If it cannot be for a
+    /// recent kernel, an older one of Fedora comes, and becomes the default one: see
+    /// [`crate::OLDER_KERNEL_ROOM`] for what it takes. An information: only the build tells.
+    OlderKernelPossible {
+        driver: String,
+        /// What to add to the choices for the driver that comes with its own kernel. Empty if
+        /// it is not possible here.
+        protected_games: Vec<String>,
+    },
+    /// This older kernel of Fedora stays the default one, and no longer receives security
+    /// fixes. In place of [`Warning::OlderKernelPossible`].
+    KernelKept {
+        kept: KeptKernel,
+        protected_games: Vec<String>,
+    },
     /// No driver of the catalogue suits an NVIDIA card of this machine.
     NvidiaTooOld,
     /// The machine has NVIDIA cards of the current series and of the series 580.
@@ -232,12 +244,20 @@ pub enum Warning {
         /// Those that Pixodrome can have accepted, of which one is enough.
         keys: Vec<String>,
         /// The one of them that this plan asks for. Or another one, that signs the driver which
-        /// is to replace this one: `replaced_by`, or later, see [`Warning::LocalKeyFirst`].
+        /// is to replace this one: `replaced_by`, or `replaced_later`.
         planned_key: Option<String>,
         /// The driver of this plan whose commands replace it.
         replaced_by: Option<String>,
+        /// Another one replaces it at the next pass, once the local key is accepted: this one is
+        /// among those that [`Warning::LocalKeyFirst`] keeps.
+        replaced_later: bool,
         /// What else the user can do.
         ways: Vec<WayOut>,
+        /// For a driver built on this computer: what to run if Secure Boot still refuses it once
+        /// it accepts the key of this computer. Another key signed it then, or none, and the
+        /// plan cannot tell before. `None` if [`WayOut::RebuildDriver`] already says it, or if
+        /// another driver replaces this one.
+        rebuild_once_accepted: Option<&'static str>,
     },
     /// It is applied and cannot be with these retained modifications. It stays
     /// on the system: nothing can be undone yet.

@@ -28,6 +28,8 @@ use crate::{Exit, Session, firmware_updates};
 
 /// How to do without the updates once they are scheduled.
 pub const UNDO: &str = "To cancel them instead: sudo dnf offline clean";
+/// What the user can run to see which package asks for a removal.
+pub const SHOW_UPDATES: &str = "sudo dnf upgrade --assumeno";
 
 /// What the updates that come first lead to.
 pub enum Before {
@@ -458,7 +460,11 @@ fn failure(reason: &FailureReason, phase: Option<&UpdatePhase>) -> String {
         }
         FailureReason::CommandNotRun => format!("{program} could not be started"),
         FailureReason::UnexpectedRemoval { packages } => format!(
-            "DNF was blocked, as it would have removed the kernel in use: {}",
+            "DNF was blocked, as it would have removed the kernel in use, or the one that starts \
+             by default: {}. Restart the computer, then try again. If this comes back, either the \
+             startup menu does not start the default kernel, and the plan of Pixodrome says it, or \
+             another package takes this kernel away. This command shows what DNF would do, and \
+             changes nothing: {SHOW_UPDATES}",
             printable(&packages.join(", "))
         ),
         FailureReason::TransactionsNotControlled => {

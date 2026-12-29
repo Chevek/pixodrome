@@ -11,6 +11,7 @@ use crate::detections::{
 };
 use crate::driver_module::{DriverSignature, MissingModule};
 use crate::eac::blocking_options;
+use crate::kept_kernel::{KeptKernel, accepts_fedora, kept_kernel};
 use crate::states::{OlderKernel, Presence, Signer, States, check_states};
 use crate::{
     Answer, Brand, Catalogue, ContraryOption, Detection, ExpectedRestart, Leftover, LocalKey,
@@ -43,6 +44,9 @@ pub struct Analysis {
     states: States,
     /// Without it, the driver of the NVIDIA card does nothing.
     pub(crate) missing_module: Option<MissingModule>,
+    pub(crate) kept_kernel: Option<KeptKernel>,
+    /// Whether Secure Boot lets another kernel of Fedora come for this driver.
+    pub(crate) accepts_fedora: bool,
     /// What Secure Boot does with this driver.
     pub(crate) driver_signature: DriverSignature,
 }
@@ -129,6 +133,8 @@ impl Analysis {
         self.states = check_states(machine, catalogue, self);
         let run = |script: &str, limit| machine.run(script, limit);
         self.missing_module = MissingModule::find(catalogue, self, &run);
+        self.kept_kernel = kept_kernel(machine);
+        self.accepts_fedora = accepts_fedora(self, &run);
         self.driver_signature = DriverSignature::find(catalogue, self, &run);
     }
 
@@ -229,6 +235,8 @@ pub fn analyse_for(
         eac_entry_blocked_by: blocking_options(machine),
         states: States::default(),
         missing_module: None,
+        kept_kernel: None,
+        accepts_fedora: false,
         driver_signature: DriverSignature::Unknown,
     })
 }

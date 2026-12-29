@@ -49,7 +49,7 @@ Dans cet ordre (`text.rs`, `write_plan`) :
 1. Fedora et le bureau ; la phrase « rien ne change avant votre accord ».
 2. Secure Boot : son état, ce que chaque état permet, sans conseil (`secure_boot.rs`).
 3. Ce qui est détecté, « indéterminé » compris.
-4. Les avertissements, celui du module NVIDIA manquant toujours en premier.
+4. Les avertissements, celui du module NVIDIA manquant toujours en premier. Si le menu de démarrage ignore le noyau par défaut, ou si on ne peut pas le savoir (`default_kernel.rs`), le dire avant tout ce qui parle de ce noyau, avec la commande qui le corrige. Avec « Performance » à appliquer, l'ancien noyau de Fedora qui viendra peut-être, avec sa taille (pas tant que ce pilote attend la clé locale) ; puis, dans les plans suivants, le noyau gardé (`kept_kernel.rs`).
 5. Déjà fait. Puis ce qui serait appliqué, numéroté dans l'ordre.
 6. Ce qui viendra plus tard, une fois le firmware en Setup Mode, ou une fois la clé locale acceptée par Secure Boot.
 7. Ce qui est écarté, avec toutes les raisons.
@@ -84,7 +84,7 @@ Chaque modification a son titre, son équivalent Windows, sa raison, son état, 
 | 8. Code MOK | dès qu'il est tiré : le noter ou le photographier | `apply.rs`, `Event::MokCode` |
 | 8. Arrêt demandé | la modification en cours se termine, rien d'autre ne commence. Ne pas éteindre avant le bilan | `apply.rs`, `Event::StopRequested` |
 | 9. Bilan | le résultat de chaque modification, les derniers messages d'un échec, « tout n'est pas appliqué » s'il le faut, et où sont les journaux | `apply.rs`, `write_report` |
-| 10. Ce qui reste | redémarrage attendu et pour quoi ; étape suivante de Secure Boot, de l'entrée EAC ou du pilote qui attend la clé locale ; noyau que Secure Boot refuserait ; **ne pas redémarrer** si un pilote se compile encore, ou si ce dont le démarrage dépend a échoué ; fermer la session si cela suffit | `apply.rs`, `finish` |
+| 10. Ce qui reste | redémarrage attendu et pour quoi ; étape suivante de Secure Boot, de l'entrée EAC ou du pilote qui attend la clé locale ; noyau que Secure Boot refuserait ; menu de démarrage qui ignore le noyau par défaut, si le pilote ou le choix concerné vient d'être lancé ; ancien noyau gardé pour le pilote NVIDIA ; **ne pas redémarrer** si un pilote se compile encore, ou si ce dont le démarrage dépend a échoué ; fermer la session si cela suffit | `apply.rs`, `finish` |
 | 10. Étapes dans le firmware | seulement si le redémarrage vers le firmware est proposé, juste avant la question | `firmware.rs` |
 | 10. Écran MOK | le code de nouveau, les étapes de cet écran en anglais, quoi faire s'il est perdu, puis : l'avez-vous noté ? Sans oui, pas de redémarrage | `apply.rs`, `write_mok_screen`, `confirm_code` |
 | 11. Choix à retenir | seulement si un redémarrage est proposé et qu'il reste quelque chose à faire ou à confirmer : les garder 30 jours ? | `resume.rs`, `offer` |

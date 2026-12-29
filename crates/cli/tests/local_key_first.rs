@@ -325,6 +325,8 @@ fn a_driver_that_secure_boot_refuses_is_replaced_at_once() {
                  Boot off again"
             );
             assert!(plan.contains(&told), "{plan}");
+            // This one leaves: nothing builds it again.
+            assert!(!plan.contains("pixodrome-driver-key rebuild"), "{plan}");
             assert!(!output.contains("to come later"), "{output}");
             assert_eq!(case.executed(), [KEY, driver, cuda], "{output}");
 

@@ -146,15 +146,24 @@ Avec une carte NVIDIA et un pilote installé, un noyau ne devient celui par déf
 - **à la demande**, le module qui manque au noyau le plus récent est compilé aussitôt. S'il ne se compile pas, un noyau plus ancien du même choix convient ; sinon la modification échoue ;
 - **après une mise à jour faite hors de Pixodrome**, le nouveau noyau attend son module. `akmods` le compile en arrière-plan, puis l'arrivée de `kmod-nvidia*` déclenche le changement ;
 - **après une mise à jour hors ligne**, le crochet d'`akmods` ne compile rien, et `akmods.service` ne compile au démarrage que pour le noyau en cours : le nouveau n'aurait jamais son module. Pixodrome active donc `akmods@NOYAU.service`, qui le compile au démarrage suivant, puis le désactive. Le nouveau noyau ne sert qu'au redémarrage d'après ;
-- **plus aucun noyau du choix n'a le module**, comme après une mise à jour du pilote : avec CachyOS, un noyau Fedora qui l'a prend la place ; sinon le plus récent du choix reste par défaut, et `akmods` compile son module au démarrage.
+- **plus aucun noyau du choix n'a le module**, comme après une mise à jour du pilote : avec CachyOS, un noyau Fedora qui l'a prend la place ; sinon, voir « nouveau pilote » ci-dessous.
 
 **Sans aucun choix**, un pilote installé par Pixodrome suffit (décision du 28/12/2026, [ticket nº 136](https://github.com/Chevek/pixodrome/issues/136)). `pixodrome-default-kernel driver` part de ce que Fedora vient de faire :
 
 - le noyau par défaut compte : rien ne change, même si l'utilisateur en a choisi un ancien à la main ;
 - sinon, le plus récent de la même origine qui compte prend sa place, ou à défaut celui d'une autre origine. `/var/lib/pixodrome/waiting-kernel` note celui qui attend, et il revient dès que son module arrive ;
-- aucun noyau n'a le module : le nouveau démarre, et `akmods` le compile à ce démarrage ;
+- aucun noyau n'a le module : voir ci-dessous ;
 - avec un choix, la même commande suit ce choix : l'ordre des crochets ne compte pas ;
 - sans carte, sans pilote, ou avec celui de RPM Fusion : rien, et Fedora décide seule.
+
+**Nouveau pilote et nouveau noyau dans la même mise à jour**, faite par DNF, GNOME Logiciels ou Discover : plus aucun module n'a la bonne version, et rien ne dit que le pilote se compile pour le nouveau noyau. Avec ou sans choix :
+
+- le noyau qui avait le module de l'ancienne version garde la place : d'abord le noyau gardé (`waiting-kernel`), puis le plus récent de la même origine, puis d'une autre (seulement Fedora si l'utilisateur l'a choisi) ;
+- au démarrage suivant, `akmods` compile le pilote pour lui **et** pour le nouveau, qui prend la place dès qu'il a son module. Un ordinateur ordinaire a donc le nouveau noyau un redémarrage plus tard ;
+- un noyau pour lequel cette version du pilote ne se compile pas (`pixodrome-driver-module failures`) n'est plus préféré : au noyau suivant, le plus récent est essayé, et l'ordinateur ne reste pas sur un vieux noyau pour rien ;
+- sans `akmods`, ou si aucun noyau n'a jamais eu le module : le plus récent démarre, et `akmods` compile à ce démarrage.
+
+Vérifié le 29/12/2026 en conteneur, Fedora 44 et 45 (cas `kept_kernel_new_driver_580xx`) : pilote 580.196.07 puis 580.196.11 de Terra, avec un nouveau noyau dans la même transaction de DNF. 7.2.15, gardé, le reste et retrouve son module ; sur un ordinateur ordinaire, 7.3.7 prend la place de 7.3.6 une fois son module compilé. L'ancien pilote est fait de paquets vides, sauf son module ; `akmods` est lancé à la main, sans vrai démarrage. La suite d'échecs et l'absence d'`akmods` : fausse racine seulement (`tests/driver-default.sh`).
 
 Vérifié le 28/12/2026 en conteneur, Fedora 44 et 45, séries actuelle et 580 (cas `driver_default`, `driver_default_580xx`), avec les vrais noyaux, `grubby`, `akmods` et le pilote de Terra : attente puis changement, aussi sans Pixodrome ; noyau CachyOS 7.4.0, qui n'a jamais la place avec la série 580 ; pilote retiré. Carte et `uname -r` simulés, aucun démarrage. RPM Fusion : fausse racine seulement (`tests/driver-default.sh`).
 
@@ -216,7 +225,7 @@ Aucune de ces commandes ne modifie le système. Le plan ne peut pas lire le noya
 | `kernels` ne nomme aucun noyau CachyOS | Le module NVIDIA manque : en attente d'`akmods`, ou compilation en échec | `/var/cache/akmods/nvidia/` (journaux `*.failed.log`), `/var/lib/pixodrome/driver-not-built`. Puis [`nvidia.md`](nvidia.md#pour-quel-noyau-le-pilote-est-il-compilé-) |
 | `/var/lib/pixodrome/waiting-kernel` existe | Le premier noyau nommé attend son module, le second démarre en attendant | Comme pour `kernels` |
 | `/var/lib/pixodrome/driver-kernel` existe | La réparation du pilote a choisi un autre noyau | De même |
-| Le noyau par défaut est plus ancien que le dernier de Fedora | Un [noyau gardé](nvidia.md#aucun-noyau-récent-ne-convient--le-noyau-gardé) : le pilote de Terra ne se compile pas pour le dernier | Normal : il laisse sa place dès qu'un plus récent a son module |
+| Le noyau par défaut est plus ancien que le dernier de Fedora | Un [noyau gardé](nvidia.md#aucun-noyau-récent-ne-convient--le-noyau-gardé) : le pilote de Terra ne se compile pas pour le dernier | Normal, et le plan le dit : il laisse sa place dès qu'un plus récent a son module |
 | `origin` répond `signed` | Le pilote « Protected Games » impose le noyau de son image | Normal : CachyOS et ce pilote sont incompatibles |
 | Série 580, le noyau par défaut est le LTS | Voulu | Voir plus haut |
 | `GRUB_DEFAULT` n'est pas `saved` | GRUB ignore le choix de `grubby` | La commande que donne le plan : elle ajoute `GRUB_DEFAULT=saved` à la fin du fichier, puis refait le menu. Vérifié le 28/12/2026 en conteneur, `grub2-tools` 2.12-67.fc44 et 2.12-84.fc45, disques simulés : `grub.cfg` passe de `set default="0"` à `set default="${saved_entry}"`. Pas de vrai démarrage |

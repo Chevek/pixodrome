@@ -77,9 +77,11 @@ fn judge<R: BufRead, W: Write>(directory: &Path, mut plugin: Plugin<R, W>) -> Re
     )?;
     let running = std::fs::read_to_string("/proc/sys/kernel/osrelease")
         .map_err(|error| format!("cannot tell the running kernel: {error}"))?;
+    let default = default_kernel();
     let kernels = Kernels {
         installed: &installed,
         running: running.trim(),
+        default: default.as_deref(),
         limit: plugin.installonly_limit()?,
         requires: &requires,
     };
@@ -100,6 +102,21 @@ fn write_record(path: &Path, record: &Record) -> std::io::Result<()> {
     line.push(b'\n');
     let mut file = OpenOptions::new().create(true).append(true).open(path)?;
     file.write_all(&line)
+}
+
+/// The kernel that starts by default, as `uname -r` gives it. `None` without an answer, as with
+/// another startup menu than that of Fedora: refusing then would block every update for ever.
+fn default_kernel() -> Option<String> {
+    let output = Command::new("/usr/bin/grubby")
+        .arg("--default-kernel")
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    let path = String::from_utf8(output.stdout).ok()?;
+    // Without a partition for /boot: /boot/boot/vmlinuz-...
+    let (_, version) = path.trim().rsplit_once("/vmlinuz-")?;
+    output.status.success().then(|| version.to_owned())
 }
 
 /// What an installed package requires. Without an answer, nothing: its removal must

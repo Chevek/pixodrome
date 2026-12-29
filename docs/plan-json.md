@@ -337,6 +337,21 @@ Les trois dernières ne viennent qu'avec `turn-secure-boot-back-on` ou `secure-b
 
 `eac-entry-blocked` : `id` est retenue quand même, car l'option a pu partir depuis. L'appliquer refait le constat, et échoue si l'option est toujours là. Chaque élément de `options` a `option`, `from_tuned` et `times`, décrits dans [Options contraires](eac-json.md#options-contraires). **Ne pas conseiller de retirer l'option** : dire ce que cela permettrait et le risque, comme `blocking_option` dans `crates/cli/src/eac.rs`.
 
+### Ancien noyau de Fedora
+
+Un seul des deux, au plus. Juste avant ceux de la carte NVIDIA.
+
+| Code | Champs | Sens et conduite |
+|---|---|---|
+| `older-kernel-possible` | `driver`, `download`, `needed`, `protected_games` | *Information.* Ce plan lance `driver`, « Performance ». S'il ne se compile pour aucun noyau récent, un noyau plus ancien vient de l'archive de Fedora. Dire « peut-être » : seule la compilation le dira. À montrer avant l'accord, avec les tailles |
+| `kernel-kept` | `kernel`, `newest`, `driver_version`, `protected_games` | `kernel` est un [noyau gardé](../GLOSSARY.md) : le pilote `driver_version` ne s'est pas compilé pour `newest`, le dernier noyau de Fedora essayé ici, installé ou non. Dire que `kernel` ne reçoit plus de correctifs de sécurité. Donné aussi avant le redémarrage qui le démarre |
+
+- `download` : ce que cet ancien noyau peut faire télécharger en plus. `needed` : la place libre qu'il peut falloir dans `/` et dans `/boot`. En octets, et des maximums ([mesures](../documentations/nvidia.md#taille-du-noyau-repris)). Si `/boot` n'est pas une partition à part, les deux s'ajoutent.
+- `protected_games` : ce qu'il faut ajouter aux choix pour prendre plutôt « Protected Games », dont le noyau est encore suivi, à la place de tout autre pilote NVIDIA ajouté. Liste vide : impossible sur cet ordinateur ou avec les autres choix, comme le noyau CachyOS, ne pas en parler.
+- Un noyau qui attend seulement qu'`akmods` compile son module ne donne aucun avertissement, ni une réponse inconnue.
+- Aucun des deux si le plan retient « Protected Games ». Si « Performance » attend la clé locale (`local-key-first`), rien ne se compile encore : `older-kernel-possible` ne vient qu'au passage suivant.
+- Avec Secure Boot : `older-kernel-possible` ne vient que s'il accepte les noyaux de Fedora, et `kernel-kept` que s'il accepte ce noyau et son pilote, ou si la clé du pilote attend l'écran MOK. Un pilote compilé mais refusé n'est pas une compilation ratée : c'est `nvidia-key-missing`, seul.
+
 ### Carte NVIDIA
 
 | Code | Champs | Sens et conduite |
@@ -344,7 +359,7 @@ Les trois dernières ne viennent qu'avec `turn-secure-boot-back-on` ou `secure-b
 | `nvidia-too-old` | aucun | Une carte est trop ancienne pour tous les pilotes du catalogue. Elle garde son pilote actuel |
 | `nvidia-two-series` | aucun | Deux cartes, de la série actuelle et de la série 580. Un seul pilote est possible : l'autre carte n'en reçoit pas |
 | `nvidia-free-driver` | aucun | Le plan n'a pas de pilote NVIDIA, et aucun n'est connu sur l'ordinateur. Sauf pilote installé par l'utilisateur, la carte utilise `nouveau`, le pilote libre de Fedora |
-| `nvidia-key-missing` | `driver`, `keys`, `planned_key`, `replaced_by`, `ways` | Secure Boot est actif et refuse le pilote NVIDIA en place : la carte ne peut pas s'en servir. Voir [Pilote NVIDIA refusé](#pilote-nvidia-refusé). Jamais donné si une réponse manque |
+| `nvidia-key-missing` | `driver`, `keys`, `planned_key`, `replaced_by`, `replaced_later`, `ways`, `rebuild_once_accepted` | Secure Boot est actif et refuse le pilote NVIDIA en place : la carte ne peut pas s'en servir. Voir [Pilote NVIDIA refusé](#pilote-nvidia-refusé). Jamais donné si une réponse manque |
 
 ### Ce qui est déjà là, et reste
 
@@ -419,14 +434,17 @@ L'assistant ne refuse pas `--update-system` pour cette raison : si la réparatio
 
 `nvidia-key-missing` nomme `driver`, une modification ou le reste `nvidia-rpmfusion`. Il n'est donné qu'une fois : `not-ready-for-secure-boot` ne répète pas ce pilote avec `other-key`.
 
-- `keys` : les clés que Pixodrome sait faire accepter pour ce pilote. Une seule suffit. Vide pour un reste.
-- `planned_key` : celle que ce plan demande déjà, ou `null`. Dire de la confirmer à l'écran MOK du prochain démarrage. Si elle n'est pas dans `keys`, c'est celle du pilote qui remplace celui-ci : dans ce plan, si `replaced_by` le nomme ; sinon au passage suivant, et `local-key-first`, qui précède, l'explique déjà.
+- `keys` : les clés que Pixodrome sait faire accepter pour ce pilote. Une seule suffit. Pour un reste, ce sont celles de « Performance » : le même `akmods` compile et signe les deux.
+- `planned_key` : celle que ce plan demande déjà, ou `null`. Dire de la confirmer à l'écran MOK du prochain démarrage. Si `replaced_by` ou `replaced_later` est rempli, elle est pour le nouveau pilote, même si elle est aussi dans `keys`.
 - `replaced_by` : le pilote de ce plan qui remplace celui-ci, ou `null`. Le plan peut demander sa clé en même temps ([pourquoi](../documentations/secure-boot.md#la-clé-locale-dabord)). Dire qu'un écran MOK manqué ne fait rien perdre, et que la clé est alors redemandée.
+- `replaced_later` : à `true`, un autre pilote le remplacera au passage suivant. `local-key-first`, qui précède, l'explique déjà.
 - `ways` : les autres solutions, dans l'ordre d'affichage, avec les codes de [Noyau refusé](#noyau-refusé) : `protected-games`, `sign-driver` (parfois deux fois : par une clé MOK, puis par le Setup Mode), `turn-secure-boot-off`, et :
 
 | Code | Sens |
 |---|---|
-| `rebuild-driver` (`command`) | la clé d'un autre jour a signé ce pilote, et celle d'aujourd'hui est acceptée, ou peut-être (`local_key` à `unverified`) : le compiler de nouveau avec elle. Pixodrome n'exécute pas `command` |
+| `rebuild-driver` (`command`) | une autre clé que celle d'aujourd'hui a signé ce pilote, ou aucune, et celle d'aujourd'hui est acceptée, ou peut-être (`local_key` à `unverified`) : le compiler de nouveau avec elle, une fois qu'elle est acceptée. Pixodrome n'exécute pas `command` |
+
+- `rebuild_once_accepted` : la commande à donner si Secure Boot, une fois la clé de cet ordinateur acceptée, refuse encore le pilote. Le plan ne sait pas quelle clé l'a signé : ce peut être celle d'aujourd'hui, une plus ancienne, une inconnue, ou aucune. Ne donc jamais écrire que demander la clé suffit. `null` si `ways` a déjà `rebuild-driver`, si aucune clé n'est proposée, si un autre pilote remplace celui-ci, maintenant ou plus tard, ou pour « Protected Games », que rien ne compile ici.
 
 ## Usage en Setup Mode
 

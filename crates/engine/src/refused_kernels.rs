@@ -146,7 +146,18 @@ impl<'a> Resolution<'a, '_> {
             return None;
         }
 
-        let keys = applied.map_or(&[][..], |driver| &driver.requires_if_secure_boot);
+        // Another program installed a leftover, but the same akmods builds and signs it.
+        let own_driver = || {
+            let mut modifications = self.catalogue.modifications.iter();
+            modifications.find(|m| {
+                m.choice.as_deref() == Some(NVIDIA_DRIVERS)
+                    && !m.is_driver_for_secure_boot()
+                    && self.possible(&m.id).is_some()
+            })
+        };
+        let keys = applied.or_else(own_driver);
+        let keys = keys.map_or(&[][..], |driver| &driver.requires_if_secure_boot);
+        let is_built_here = !applied.is_some_and(Modification::is_driver_for_secure_boot);
         let is_planned =
             |id: &&String| selection.contains(id) && state(id).is_some_and(|state| state.to_run());
         let replacement = selection.modifications().find(|m| {
@@ -159,29 +170,37 @@ impl<'a> Resolution<'a, '_> {
         // Or the one of the driver that replaces it, now or at the next pass.
         let new_keys = replacement.map_or(&[][..], |by| &by.requires_if_secure_boot);
         let next_key = next_pass.filter(|next| next.keeps(driver));
+        let is_replaced = replacement.is_some() || next_key.is_some();
         let planned_key = keys.iter().chain(new_keys).find(is_planned);
         let planned_key = planned_key.or(next_key.map(|next| &next.key.id)).cloned();
         let has_key = keys.iter().any(|id| state(id) == Some(State::Done));
         let mut ways = Vec::new();
-        if !applied.is_some_and(Modification::is_driver_for_secure_boot)
+        if is_built_here
             && !selection
                 .modifications()
                 .any(|m| m.is_driver_for_secure_boot())
         {
             ways.extend(self.protected_games_way(applied));
         }
-        if planned_key.is_none() && !has_key && replacement.is_none() {
+        if planned_key.is_none() && !has_key && !is_replaced {
             let by_itself = applied.and_then(|driver| self.driver_signing_way(driver));
-            if matches!(&by_itself, Some(WayOut::SignDriver { setup_mode, .. }) if *setup_mode) {
+            // Nothing signs a leftover by itself.
+            if applied.is_none()
+                || matches!(&by_itself, Some(WayOut::SignDriver { setup_mode, .. }) if *setup_mode)
+            {
                 ways.extend(keys.iter().find_map(|key| self.key_way(key)));
             }
             ways.extend(by_itself);
         }
-        // Of no use as long as the present key is known not to be enrolled.
-        if signer == Some(Signer::Another)
-            && replacement.is_none()
-            && (has_key || self.analysis.local_key() == LocalKey::Unverified)
-        {
+        // Nothing tells which key signed a leftover, except that Secure Boot refuses it. Of no use as
+        // long as the present key is known not to be enrolled.
+        let has_other_key = applied.is_none() || signer == Some(Signer::Another);
+        let rebuilds = has_other_key
+            && !is_replaced
+            && (has_key || self.analysis.local_key() == LocalKey::Unverified);
+        let asks = planned_key.is_some()
+            || (ways.iter()).any(|way| matches!(way, WayOut::SignDriver { .. }));
+        if rebuilds {
             ways.push(WayOut::RebuildDriver {
                 command: REBUILD_DRIVER,
             });
@@ -192,12 +211,15 @@ impl<'a> Resolution<'a, '_> {
             keys: keys.to_vec(),
             planned_key,
             replaced_by: replacement.map(|m| m.id.clone()),
+            replaced_later: next_key.is_some(),
             ways,
+            rebuild_once_accepted: (is_built_here && asks && !rebuilds && !is_replaced)
+                .then_some(REBUILD_DRIVER),
         };
         Some((driver, warning))
     }
 
-    fn protected_games_way(&self, applied: Option<&Modification>) -> Option<WayOut> {
+    pub(crate) fn protected_games_way(&self, applied: Option<&Modification>) -> Option<WayOut> {
         let is_possible = |m: &Modification| self.possible(&m.id).is_some();
         let driver = driver_for_secure_boot(self.catalogue, applied, is_possible)?;
         let add = vec![driver.id.clone()];

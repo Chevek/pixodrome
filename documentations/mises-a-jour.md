@@ -121,7 +121,7 @@ Une fois la mise à jour armée, **n'importe quel redémarrage l'installe**. Pou
 - **`dnf offline reboot` rend 0 même si un autre outil est armé.** L'assistant relit donc le lien et l'état (`IS_ARMED`).
 - **Une préparation refaite par-dessus une armée laisse le lien** : l'assistant le retire d'abord, sinon un refus n'annulerait rien.
 - **`dnf offline clean` supprime le lien, même celui de PackageKit** : l'assistant le remet (`CLEAN`).
-- **Retraits** : jamais `--allowerasing`. Un paquet retiré ou remplacé par un autre nom est montré et confirmé ; les anciens noyaux sont signalés, sans confirmation ; le noyau en cours bloque la préparation (ADR 0007).
+- **Retraits** : jamais `--allowerasing`. Un paquet retiré ou remplacé par un autre nom est montré et confirmé ; les anciens noyaux sont signalés, sans confirmation ; le noyau en cours et celui par défaut bloquent la préparation (ADR 0007).
 - **Au démarrage, le contrôle ne fait rien** : DNF rejoue la liste déjà contrôlée, sans relire les dépôts ni les signatures, et refuse si la base RPM a changé [conteneur, code].
 - La veille et l'extinction sont bloquées pendant le travail, pas pendant la question.
 - `Ctrl+C`, la fermeture du terminal ou une interface tuée annulent avant l'accord. Une commande DNF commencée se termine d'abord ; une compilation s'arrête aussitôt.
@@ -157,7 +157,7 @@ Les firmwares sont annoncés, avec l'outil du bureau à ouvrir, jamais installé
 
 Seulement avec le pilote de Terra et une carte NVIDIA. Sans cela, `akmods` ne compilerait qu'au démarrage suivant, devant un écran noir. Tout est dans `system/pixodrome-module-build`, dont l'en-tête décrit chaque action et le format de `held-back`.
 
-**Pour quels noyaux ?** Nouveau noyau seul : lui. Nouveau pilote : aussi chaque noyau qui reste, car un module d'une autre version ne marche pas avec le pilote. Sans nouveau pilote ni nouveau noyau Fedora : aussi le noyau Fedora le plus récent, s'il n'a pas son module, car il sert de secours. Cet essai n'est fait qu'une fois par version du pilote (`driver-not-built`).
+**Pour quels noyaux ?** Nouveau noyau seul : lui. Nouveau pilote : aussi chaque noyau qui reste, car un module d'une autre version ne marche pas avec le pilote. Sans nouveau pilote ni nouveau noyau Fedora : aussi le noyau Fedora le plus récent, s'il n'a pas son module, car il sert de secours. Cet essai n'est fait qu'une fois par version du pilote (`driver-not-built`), sauf si un [noyau gardé](nvidia.md#le-noyau-gardé-pendant-les-mises-à-jour) attend de lui laisser la place : chaque mise à jour le refait alors, tant qu'aucun noyau plus récent ne vient d'échouer.
 
 **La marche**, dictée par les refus d'`akmods` et de DNF [conteneur] :
 

@@ -16,6 +16,7 @@ Ailleurs :
 |---|---|---|
 | Carte et série | `crates/engine/src/detections/gpu.rs`, `gpu_ids.rs` | `crates/engine/tests/gpu.rs` |
 | Pilote retenu, pilote remplacé | `crates/engine/src/resolution.rs`, `nvidia-*` dans `modifications.toml` | `crates/engine/tests/real_catalogue.rs` |
+| Dire quel noyau est gardé | `system/pixodrome-kept-kernel` | `tests/kept-kernel.sh`, cas `kept_kernel_580xx` |
 | Installer le pilote de Terra, choisir le noyau | `system/pixodrome-driver-kernel` | `tests/driver-kernel.sh`, cas `nvidia_rpmfusion*`, `series_terra`, `driver_kernel`, `kept_kernel_580xx`, `no_kernel_580xx` |
 | Le module est-il là, pour quels noyaux ? | `system/pixodrome-driver-module` | `tests/driver-module.sh` |
 | Pilote signé : installer, mettre à jour, verrouiller | `system/pixodrome-nvidia-signed` | `tests/nvidia-signed-*.sh`, `crates/cli/tests/signed_driver.rs`, cas `signed_*`, `series_signed` |
@@ -100,18 +101,44 @@ Le cas attendu : la série 580 et le noyau 7.4, vers la mi-janvier 2027. `pixodr
 Pour 2 et 3 :
 
 - Seuls les en-têtes (`kernel-devel`) viennent avant la compilation. Si elle échoue, ils repartent. Sinon, le noyau et le module viennent dans une seule transaction, avec le pilote s'il en remplace un autre.
-- **L'archive n'est ouverte que pour ces commandes**, par des options de DNF, et ne donne que les paquets de ce noyau, à cette version (`includepkgs`). La vérification des signatures y est imposée. `fedora-repos-archive`, qui l'ajoute, l'active pour tout le système : Pixodrome la referme aussitôt. Si ce dépôt était déjà connu, ouvert ou fermé, le réglage reste. Le paquet reste installé, même après un échec.
+- **L'archive n'est ouverte que pour ces commandes**, par des options de DNF, et ne donne que les paquets de ce noyau, à cette version (`includepkgs`). La vérification des signatures y est imposée. `fedora-repos-archive`, qui l'ajoute, l'active pour tout le système : `/etc/dnf/repos.override.d/50-pixodrome-archive.repo`, écrit avant, la ferme, même si l'installation est coupée (`dnf config-manager` refuse un dépôt encore inconnu ; vérifié le 29/12/2026, Fedora 44 et 45). `dnf config-manager setopt updates-archive.enabled=1` la rouvre. Si ce dépôt était déjà connu, ouvert ou fermé, le réglage reste. Le paquet reste installé, même après un échec.
 - `installonly_limit=0` pour cette transaction : sinon DNF retirerait le plus ancien noyau pour faire de la place.
+- **`/boot` presque plein** : RPM refuse un noyau s'il manque environ 76 Mo, mais DNF réussit si seul l'`initramfs`, écrit à la fin, ne tient pas (constaté le 29/12/2026, Fedora 45) : le noyau reste, sans image, et Fedora ne le met pas par défaut. Pixodrome compare donc avant la place libre à celle du plus gros `initramfs` présent, plus 35 Mio. Un noyau compilé mais mal installé arrête tout, sans en télécharger un second ; le message dit comment le retirer. Une fois la place faite, appliquer de nouveau crée son image.
 - Fedora met par défaut le noyau qui arrive, même plus ancien (constaté le 28/12/2026, Fedora 44 et 45). `pixodrome-default-kernel set` reçoit donc aussi le noyau en cours, pour noter que c'est lui qui attend.
 - Archive injoignable, ou aucun noyau qui convient : les commandes échouent et disent pourquoi. Un pilote qui marchait reste, avec son noyau par défaut. Sans pilote à perdre, celui de Terra est déjà installé, sans module : nouveau affiche.
 - Rien de tout cela pour « Protected Games », dont le noyau vient de son image.
 
-**Savoir quel noyau est gardé, et pourquoi**, sans root : `/var/lib/pixodrome/waiting-kernel` donne « ATTEND GARDÉ » ; `/var/lib/pixodrome/driver-not-built` a une ligne « NOYAU PILOTE » pour chaque compilation ratée. Un nouveau noyau dont le module se compile reprend la place : [`noyaux.md`](noyaux.md#jamais-un-noyau-sans-son-module-nvidia).
+**Savoir quel noyau est gardé, et pourquoi**, sans root : `pixodrome-kept-kernel` écrit « GARDÉ DERNIER PILOTE », ou rien. Il lit :
+
+- `/var/lib/pixodrome/waiting-kernel` : « ATTEND GARDÉ », aussi pour une attente ordinaire ;
+- les compilations ratées de cette version du pilote : `/var/lib/pixodrome/driver-not-built`, une ligne « NOYAU PILOTE » chacune, et `/var/cache/akmods/nvidia*/PILOTE-…-for-NOYAU.failed.log`, qu'`akmods` laisse quand DNF seul a apporté le noyau. Tous peuvent les lire (vérifié le 28/12/2026, `akmods` 0.6.2-14).
+
+Un noyau est gardé si le dernier noyau de Fedora connu ici, installé ou seulement essayé, est plus récent que lui, a échoué, et n'a toujours pas le module, même refusé par Secure Boot. Il faut aussi que Secure Boot accepte le noyau gardé et son module (`pixodrome-signatures`), ou que la clé attende l'écran MOK. Un plus récent encore, pas essayé, fait taire le message : on ne sait pas. Limite : un noyau mis par défaut à la main n'est pas vu, car seul root peut lire ce choix.
+
+Un nouveau noyau dont le module se compile reprend la place : [`noyaux.md`](noyaux.md#jamais-un-noyau-sans-son-module-nvidia).
 
 Vérifié le 28/12/2026 en conteneur, avec les vrais noyaux, l'archive, le pilote 580.196.11 de Terra, `akmods` et `grubby` ; carte et `uname -r` simulés, aucun démarrage. Les en-têtes des autres noyaux étaient cassés exprès :
 
 - sans pilote au départ (cas `kept_kernel_580xx`) : 7.2.15 gardé sur Fedora 45 au premier essai, 7.1.13 sur Fedora 44 au second, celui de 7.2.15 ayant échoué. Le dernier noyau, réinstallé, ne prend pas la place, puis la reprend une fois son module compilé ;
 - à la place d'un pilote qui marche (cas `no_kernel_580xx`), Fedora 44 et 45 : rien ne change quand aucun noyau ne convient, ni quand l'archive ne répond pas ; ensuite, 7.2.15, le pilote et son module viennent en une transaction, l'archive ouverte par l'utilisateur restant ouverte.
+
+#### Taille du noyau repris
+
+Le plan annonce des maximums (`OLDER_KERNEL_ROOM`, `crates/engine/src/kept_kernel.rs`) : 500 Mio à télécharger, 2 Gio libres dans `/`, 400 Mio dans `/boot`. Mesuré le 28/12/2026 en conteneur, Fedora 44 et 45, pilote 580 :
+
+| Ce qui compte | Mesure |
+|---|---|
+| Un noyau de l'archive, en-têtes compris | au plus 272 Mo à télécharger et 543 Mo installés (7.2.5, Fedora 44) ; 229 et 512 Mo pour 7.3.10 |
+| En-têtes seuls, pour les deux essais ratés possibles avant lui | au plus 61 Mo à télécharger et 262 Mo installés chacun, retirés après l'échec |
+| Liste des paquets de l'archive | 86 Mio sur Fedora 44, 25 Mio sur Fedora 45 |
+| Dossier de compilation, dans `/var/lib/pixodrome` | jusqu'à 762 Mio, vidé à la fin |
+| Pic dans `/` | 1,1 Gio relevé sur Fedora 44 (noyau, module, dossier de compilation, fichiers temporaires de `dracut`), sans les paquets téléchargés ni les listes. Environ 600 Mio restent |
+| `/boot`, sans l'`initramfs` | 33 Mo |
+| `initramfs` | 77 à 82 Mo pour le conteneur ; 241 à 244 Mo avec tous les pilotes et leurs firmwares (`dracut --no-hostonly`) ; 327 à 331 Mo avec, en plus, les modules NVIDIA 580 |
+
+- Le maximum de `/boot` est donc 364 Mo. Un `initramfs` ordinaire ne contient que les pilotes de l'ordinateur, et prend bien moins : non mesuré sur un vrai PC.
+- `/tmp`, souvent en mémoire, reçoit jusqu'à 2,9 Gio pendant la compilation. « Performance » en a besoin dans tous les cas : ce n'est pas compté.
+- **À refaire** si un noyau de l'archive dépasse ces tailles : `dnf repoquery` avec `%{downloadsize}` et `%{installsize}`.
 
 Questions en lecture seule, sans root :
 
@@ -122,6 +149,16 @@ Questions en lecture seule, sans root :
 /usr/libexec/pixodrome/pixodrome-nvidia-signed check; echo $? # pilote signé ; codes dans son en-tête
 modinfo -k NOYAU -F signer nvidia                             # qui l'a signé
 ```
+
+### Le noyau gardé pendant les mises à jour
+
+- **Une fois démarré, DNF le garde de lui-même**, avec ses en-têtes : c'est le noyau en cours. Pixodrome ne pose aucun verrou.
+- **Avant le redémarrage, il est le plus ancien et n'est pas en cours : DNF le retirerait en premier.** Constaté le 28/12/2026 sur Fedora 45 avec trois noyaux récents et le noyau gardé : un seul `dnf upgrade` retire deux noyaux, dont lui, avec ses en-têtes et son module. Plus aucun noyau n'a le pilote. Une ligne de `pixodrome-driver-default.actions` l'évite, même sans Pixodrome : tant que `/run/pixodrome-next-kernel` existe, donc jusqu'au redémarrage, DNF ne retire aucun ancien noyau (`installonly_limit=0`). La mise à jour suivante en retire alors plusieurs. La même ligne agit par `dnf5daemon-server`, qu'utilise GNOME Logiciels (essai à la main avec de petits paquets, Fedora 44 et 45).
+- Le contrôle des transactions de Pixodrome refuse en plus de retirer le noyau par défaut (ADR 0007).
+- **Chaque mise à jour préalable réessaie** : le nouveau noyau s'il y en a un, sinon le dernier installé. S'il a son module, il redevient le noyau par défaut, et l'ancien suit la règle ordinaire de DNF.
+- **Reste un cas non protégé** : démarrer à la main sur un autre noyau, puis mettre à jour avec DNF seul. « Performance » redevient alors « à faire », et l'appliquer reprend un noyau de l'archive.
+
+Vérifié le 29/12/2026 en conteneur, Fedora 44 et 45, avec les vrais noyaux 7.2.15 et 7.3.3 à 7.3.10 : quatre mises à jour de suite par DNF seul, dont deux avant le redémarrage (cas `kept_kernel_dnf_580xx`), puis par Pixodrome (cas `kept_kernel_updates_580xx`). Noyau en cours simulé, aucun démarrage ; les scripts de l'assistant sont lancés sans lui, et la transaction aussitôt, pas au démarrage.
 
 ## Comment le pilote signé est-il installé et mis à jour ?
 
@@ -203,8 +240,10 @@ Le plan donne un seul avertissement, `nvidia-key-missing`, avec les solutions ([
 
 - Code 10, la clé attend l'écran MOK : pas d'avertissement.
 - L'ancienne clé d'`akmods` est enrôlée et a signé ce pilote : pas d'avertissement, même si celle d'aujourd'hui reste à enrôler.
-- Un pilote que [la clé locale d'abord](secure-boot.md#la-clé-locale-dabord) garde jusqu'au passage suivant, parce que sa clé est connue pour manquer sans que le noyau en cours ait répondu : l'avertissement dit que l'autre pilote le remplacera.
-- Un pilote que ce plan remplace : l'avertissement nomme le nouveau, et la clé que le plan demande pour lui.
+- Faire accepter la clé de cet ordinateur ne suffit que si elle a signé le module. Signé par une ancienne clé, par une clé inconnue ou pas du tout, il faut aussi le recompiler (`pixodrome-driver-key rebuild`). Le plan ne compare pas le module à la copie de la clé : le texte donne donc toujours les deux.
+- Pilote de RPM Fusion : la clé est proposée aussi (`--add secure-boot-mok`), car `akmods` le signe de la même façon.
+- Un pilote que ce plan remplace : l'avertissement nomme le nouveau, et la clé que le plan demande pour lui. Il ne propose pas de recompiler l'ancien.
+- Un pilote que [la clé locale d'abord](secure-boot.md#la-clé-locale-dabord) garde jusqu'au passage suivant, parce que sa clé est connue pour manquer sans que le noyau en cours ait répondu : l'avertissement dit que l'autre pilote le remplacera, sans proposer de recompiler.
 - Un pilote appliqué depuis le démarrage, ou un module absent : pas de question. D'autres messages le disent déjà.
 - Le noyau en cours est un CachyOS signé, qui refuse un pilote pourtant bien signé : seul `refused-kernels` le dit.
 

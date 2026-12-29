@@ -301,6 +301,34 @@ is "$("$script" kernels)" ""; [[ ! -e $held ]] || fail "holds something"
 runs prepare; is "$("$script" kernels)" ""
 is "$(cat "$PIXODROME_ROOT/var/lib/pixodrome/driver-not-built")" "$used 620.1"
 echo 620.2 > "$PIXODROME_ROOT/version"; runs prepare; is "$("$script" kernels)" "build $used"; ok
+# What pixodrome-default-kernel notes: the kernel that waits, then the one that is kept.
+keeps() { mkdir -p "$PIXODROME_ROOT/var/lib/pixodrome"; echo "$1 $2" > "$PIXODROME_ROOT/var/lib/pixodrome/waiting-kernel"; }
+failures="$PIXODROME_ROOT/var/lib/pixodrome/driver-not-built"
+what="as long as an older kernel is kept, each update tries the newest one again"
+computer "" $old $used; no_module $used; keeps $used $old; echo "$used 620.1" > "$failures"; plan "${app_comes[@]}"
+is "$("$script" space <<< "in app 0:1-1.x86_64" | head -n 1)" "room 943718400 /tmp"
+runs prepare || fail "fails"; is "$("$script" kernels)" "build $used"
+fails $used; again; is "$("$script" kernels)" ""; [[ ! -e $held ]] || fail "holds something"
+is "$(cat "$failures")" "$used 620.1"
+runs prepare; is "$("$script" kernels)" "build $used"
+runs build $used || fail "is not built"
+is "$("$script" arguments | xargs)" "--action=install $work/kmod-nvidia-$used-9-1.x86_64.rpm"; ok
+what="but not after a newer one that has just failed"
+computer "" $old $used; no_module $used; keeps $used $old; echo "$used 620.1" > "$failures"; plan "${kernel_comes[@]}"
+runs prepare; is "$("$script" kernels)" "build $new"; fails $new; again
+is "$("$script" kernels)" ""; is "$(held | cut -d " " -f 3-6)" "kernel $new not-built $new"; ok
+what="a kernel of CachyOS that waits does not have the spare one tried again"
+computer "" $old $used $cachy; no_module $used; keeps $cachy $used; echo "$used 620.1" > "$failures"; plan "${app_comes[@]}"
+runs prepare; is "$("$script" kernels)" ""; ok
+what="nor one that has its module, and only waits for its key"
+computer "" $old $used; keeps $used $old; echo "$used 620.1" > "$failures"; plan "${app_comes[@]}"
+runs prepare; is "$("$script" kernels)" ""; ok
+what="with a new driver, the kernel that it is not built for is noted too"
+computer "" $old $used; no_module $used; keeps $used $old; echo "$used 620.1" > "$failures"; plan "${driver_comes[@]}"
+runs prepare; is "$("$script" kernels | xargs)" "build $old build $used" 
+runs build $old; fails $used; again
+is "$("$script" kernels)" "ready $old"; is "$(xargs < "$failures")" "$used 620.1 $used 620.2"; ok
+
 what="without its headers either, the update goes on"
 computer "" $used; no_module $used; without_headers $used; plan "${app_comes[@]}"
 runs prepare || fail "fails"; is "$("$script" kernels)" ""; ok

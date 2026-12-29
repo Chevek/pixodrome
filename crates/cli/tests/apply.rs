@@ -500,7 +500,8 @@ fn names_the_packages_that_block_a_transaction() {
     ));
     assert!(output.contains(
         "- Old Tool (old-tool): failed: DNF was blocked, as it would have removed packages that \
-         this modification does not declare: game\n"
+         this modification does not declare, or the kernel in use, or the one that starts by \
+         default: game\n"
     ));
 }
 

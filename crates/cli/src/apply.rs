@@ -539,13 +539,13 @@ pub fn finish(
         let remaining = styles.paint(Style::Action, "Remaining step");
         writeln!(output, "\n{remaining}: {}.", next_pass(next))?;
     }
-    if let Some(unsigned) = &steps.unsigned_kernels {
-        let reminder = format!("Remember: {}.", warning(unsigned));
-        let reminder = styles.paint_label(Style::Warning, &reminder);
-        writeln!(output, "\n{reminder}")?;
-    }
-    if let Some(default_kernel) = steps.default_kernel {
-        let reminder = format!("Remember: {}.", warning(default_kernel));
+    let about_kernels = [
+        steps.unsigned_kernels.as_ref(),
+        steps.default_kernel,
+        steps.kept_kernel.as_ref(),
+    ];
+    for reminder in about_kernels.into_iter().flatten() {
+        let reminder = format!("Remember: {}.", warning(reminder));
         let reminder = styles.paint_label(Style::Warning, &reminder);
         writeln!(output, "\n{reminder}")?;
     }
@@ -987,7 +987,7 @@ fn failure(reason: &FailureReason) -> String {
         }
         FailureReason::UnexpectedRemoval { packages } => format!(
             "DNF was blocked, as it would have removed packages that this modification does \
-             not declare: {}",
+             not declare, or the kernel in use, or the one that starts by default: {}",
             printable(&packages.join(", "))
         ),
         FailureReason::TransactionsNotControlled => {

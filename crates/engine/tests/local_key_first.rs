@@ -118,6 +118,7 @@ fn a_driver_that_works_waits_for_the_local_key_before_it_is_replaced() {
                 assert_eq!(excluded.reason, ExcludedReason::AwaitingLocalKey { key });
                 assert_eq!(excluded.other_reasons, []);
             }
+            // Nothing is built in this pass, so no older kernel may come.
             assert_eq!(first.warnings, [local_key_first(&[driver, cuda], kept)]);
             if kept == RPM_FUSION {
                 let left = LeftInPlaceReason::ReplacementExcluded {
@@ -131,6 +132,12 @@ fn a_driver_that_works_waits_for_the_local_key_before_it_is_replaced() {
             // The second one replaces the driver.
             let second = plan(&catalogue, &confirmed(&catalogue, before()), &choices);
             assert_eq!(to_run(&second), [driver, cuda], "{kept}");
+            // The new one is built in this one.
+            let older_kernel = Warning::OlderKernelPossible {
+                driver: driver.into(),
+                protected_games: vec![signed.into()],
+            };
+            assert!(second.warnings.contains(&older_kernel));
             assert!(!second.warnings.contains(&first.warnings[0]));
         }
     }
@@ -300,23 +307,62 @@ fn a_driver_that_secure_boot_refuses_is_replaced_in_one_pass() {
             let plan = plan(&catalogue, &machine, &[driver, KEY]);
             assert_eq!(to_run(&plan), [KEY, driver, cuda], "{refused}");
             assert_eq!(refusals(&catalogue, &machine, &plan.ids_to_run()), []);
+            // Those that sign a leftover are those of the new driver too.
             let keys = if refused == signed {
                 &[SIGNED_KEY][..]
             } else {
-                &[]
+                &["secure-boot-key", KEY]
             };
             let told = Warning::NvidiaKeyMissing {
                 driver: refused.into(),
                 keys: keys.iter().map(|id| id.to_string()).collect(),
                 planned_key: Some(KEY.into()),
                 replaced_by: Some(driver.into()),
+                replaced_later: false,
                 ways: vec![WayOut::TurnSecureBootOff],
+                // It leaves: nothing builds it again.
+                rebuild_once_accepted: None,
             };
             assert!(plan.warnings.contains(&told), "{:?}", plan.warnings);
             let mut warnings = plan.warnings.iter();
             assert!(!warnings.any(|w| matches!(w, Warning::LocalKeyFirst { .. })));
         }
     }
+}
+
+/// The kernel in use does not answer, but no key that would do is there: the driver is kept until
+/// the next pass all the same. The local key would sign both: it is not for the one that leaves.
+#[test]
+fn a_refused_driver_that_is_kept_is_not_to_repair() {
+    let catalogue = catalogue();
+    let [(card, [there, ..]), (other_card, [driver, ..])] = SERIES;
+    let two_cards = [card, other_card].map(|card| ("0x10de", card, "0x030000"));
+    let machine = machine(&catalogue, card, true, &["terra", there])
+        .pci(&two_cards)
+        .bytes(LOCAL_KEY, LOCAL_CERTIFICATE)
+        .command(LOCAL_KEY_CHECK, 1, "");
+    let plan = plan(&catalogue, &machine, &[driver, KEY]);
+    assert_eq!(to_run(&plan), [KEY]);
+    let mut warnings = plan.warnings.iter();
+    let told = warnings.find_map(|warning| match warning {
+        Warning::NvidiaKeyMissing {
+            driver,
+            planned_key,
+            replaced_later,
+            ways,
+            rebuild_once_accepted,
+            ..
+        } => Some((
+            driver.as_str(),
+            planned_key.as_deref(),
+            *replaced_later,
+            &ways[..],
+            *rebuild_once_accepted,
+        )),
+        _ => None,
+    });
+    let ways = [WayOut::TurnSecureBootOff];
+    assert_eq!(told, Some((there, Some(KEY), true, &ways[..], None)));
 }
 
 /// It works, its key waits for the MOK screen of the next start, or nothing tells.

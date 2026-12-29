@@ -11,12 +11,14 @@
 #                                             to remove no other, one word on each line
 #   pixodrome-fedora-kernel packages KERNEL   without root: its packages, with its headers
 #
-# The archive is the repository updates-archive. Its package opens it for the whole system: it
-# is closed at once, as other packages must never go back. Only these options open it, for one
-# command and one kernel. If it was already there, the setting of the user stays.
+# The archive is the repository updates-archive. Its package opens it for the whole system: a file
+# closes it before this package comes, as other packages must never go back. Only these options
+# open it, for one command and one kernel. If it was already there, the setting of the user stays.
 set -euo pipefail
 
 archive=updates-archive
+# Read before the settings that "dnf config-manager" writes: the user can still open it.
+closed="${PIXODROME_ROOT:-}/etc/dnf/repos.override.d/50-pixodrome-archive.repo"
 of_fedora='^[0-9]+(\.[0-9]+)+-[0-9]+\.fc[0-9]+\.x86_64$'
 die() { echo "pixodrome-fedora-kernel: $*" >&2; exit 1; }
 
@@ -36,7 +38,9 @@ latest() {
 archived() {
     local all found
     if [[ -z $(archive_state) ]]; then
-        { dnf install -y fedora-repos-archive && dnf config-manager setopt $archive.enabled=0; } >&2 ||
+        # DNF takes no setting for a repository that it does not know yet, except from a file.
+        { printf '%s\n' "# Pixodrome only opens the archive of Fedora for one kernel at a time." "[$archive]" enabled=0 |
+            install -D -m 644 /dev/stdin "$closed" && dnf install -y fedora-repos-archive; } >&2 ||
             die "the archive of the older kernels of Fedora could not be added"
     fi
     all="$(versions --repo=$archive "${opened[@]}" kernel-core)" ||

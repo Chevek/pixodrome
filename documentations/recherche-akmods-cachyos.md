@@ -12,7 +12,7 @@
 | Créer la clé avec un pays fixe, quelle que soit la langue | `system/pixodrome-akmods-key`, appelé par `secure-boot-mok` et `system/pixodrome-module-build` |
 | Accepter la compilation lancée pendant une mise à jour hors ligne | Rien à changer, voir plus bas |
 
-**À surveiller**, ouverts et sans réponse le 28/12/2026 :
+**À surveiller** : la [PR](https://github.com/1Naim/akmods/pull/1) du 28/12/2026 qui demande à `1Naim/akmods`, d'où CachyOS tire son paquet, de rattraper Fedora. CachyOS y a renvoyé ces deux tickets, fermés le même jour. Il faudra ensuite une nouvelle étiquette, puis un paquet reconstruit :
 
 - [nº 136](https://github.com/CachyOS/copr-linux-cachyos/issues/136), la clé. Une fois corrigé, voir si `system/pixodrome-akmods-key` sert encore : le cas `akmods_cachyos` de `tests/containers/leftovers.sh` essaie les deux paquets.
 - [nº 137](https://github.com/CachyOS/copr-linux-cachyos/issues/137), la mise à jour hors ligne.

@@ -5,6 +5,11 @@
 # (pixodrome-signatures). The newest one of the kind that is wanted wins. With a driver of
 # the series 580, the LTS kernels of CachyOS come before its other ones.
 #
+# If none counts because the driver has just changed, the kernel that had its former version stays,
+# the one that is kept first: akmods could build the driver for it, and does it again at the next
+# start. The newest one is tried at the same time, and takes its place once it has its module. A
+# kernel for which this has failed no longer comes first.
+#
 # If none counts, one that Secure Boot accepts, where nouveau displays, comes before one that it
 # refuses, which would not start. If a signature cannot be read, nothing changes.
 #
@@ -30,6 +35,10 @@
 #
 # After an update, a new kernel waits for its module: akmods builds it in the background or
 # at the next start, then this program runs again, because a package of the module arrives.
+#
+# DNF never removes the kernel in use, but removes the oldest of the others first. One that a
+# choice or a driver has just made the default one may be the oldest: until the next start, which
+# makes it the one in use, DNF removes no old kernel. Nothing is locked.
 set -eu
 
 choice="${1:-}" command="${2:-refresh}" version="${3:-}"
@@ -38,6 +47,8 @@ driver_module="$here/pixodrome-driver-module" signatures="$here/pixodrome-signat
 hooks="$root/etc/kernel/install.d" actions="$root/etc/dnf/libdnf5-plugins/actions.d"
 # The kernel that waits for its module, and the one that is the default one meanwhile.
 waiting="$root/var/lib/pixodrome/waiting-kernel"
+# There until the restart that starts the kernel that was chosen.
+chosen="$root/run/pixodrome-next-kernel"
 
 # What follows the updates without Pixodrome: the plugin of kernel-install when a kernel comes
 # or leaves, whatever installs it, and DNF, that akmods uses, when a module comes.
@@ -45,7 +56,9 @@ helpers=(98-pixodrome-driver-default.install pixodrome-default-kernel pixodrome-
 driver_rule="$actions/pixodrome-driver-default.actions"
 rule() {
     printf '%s\n' "# After installing the NVIDIA driver built for a kernel, this kernel may become the default boot entry" \
-        "post_transaction:kmod-nvidia*:in::/etc/kernel/install.d/pixodrome-default-kernel driver add"
+        "post_transaction:kmod-nvidia*:in::/etc/kernel/install.d/pixodrome-default-kernel driver add" \
+        "# Until the computer has restarted on the kernel chosen for this driver, no old kernel leaves: it could be that one" \
+        'pre_base_setup::::/usr/bin/sh -c [\ !\ -e\ /run/pixodrome-next-kernel\ ]\ ||\ echo\ conf.installonly_limit=0'
 }
 install_rule() {
     mkdir -p "$hooks" "$actions"
@@ -79,6 +92,8 @@ set_default() {
     grubby "$request" > /dev/null || unchanged "grubby failed"
     # Without a partition for /boot, grubby answers /boot/boot/vmlinuz-...
     [[ $(grubby --default-kernel) == */"vmlinuz-$1" ]] || unchanged "grubby did not change it"
+    # "set" too. After an update, the kernel in use is the one that must stay, or a newer one comes.
+    [[ $command != refresh || $1 == "$(uname -r)" ]] || install -D -m 644 /dev/stdin "$chosen" <<< "$1"
 }
 default_kernel() {
     local kernel
@@ -249,6 +264,22 @@ look_elsewhere() {
         if has_module "$kernel"; then other="$kernel"; return; fi
     done
 }
+# If none counts: the first that had the former version of the driver, that is kept, of this kind,
+# then of another one.
+rebuildable=""
+look_for_rebuildable() {
+    local kernel kept="" same=() others=()
+    [[ ! -e $waiting ]] || read -r _ kept < "$waiting" || true
+    for kernel in "${kernels[@]}"; do
+        if [[ $kernel == "$kept" ]]; then continue
+        elif [[ $(kind_of "$kernel") == "$kind" ]]; then same+=("$kernel")
+        else others+=("$kernel"); fi
+    done
+    for kernel in $kept "${same[@]}" "${others[@]}"; do
+        [[ $choice != fedora || $(kind_of "$kernel") == fedora ]] || continue
+        if "$driver_module" rebuildable "$kernel" && can_start "$kernel"; then rebuildable="$kernel"; return; fi
+    done
+}
 look_at_kind
 [[ -n $usable || $choice == fedora ]] || look_elsewhere
 if [[ -z $newest ]]; then
@@ -262,6 +293,8 @@ fi
 if [[ $command != refresh ]]; then
     [[ -z $newest ]] || "$driver_module" at-startup "$newest" ||
         echo "pixodrome: akmods will not build the NVIDIA driver at startup for the kernel $newest" >&2
+    if [[ -z $usable$other ]]; then look_for_rebuildable; fi
+    [[ -z $rebuildable ]] || "$driver_module" at-startup "$rebuildable" || true
 elif [[ -n $newest && $usable != "$newest" && -z $is_signed ]] && "$driver_module" build "$newest"; then
     status=0
     has_module "$newest" || status=$?
@@ -281,7 +314,9 @@ is_better_than_now() {
 waits="${first:-${wanted:-}}"
 follow() {
     set_default "$1"
-    if [[ $choice == driver ]]; then note_waiting "$waits" "$1"; fi
+    # Whatever the choice: Pixodrome tells it, and tries again the one that waits. Without a driver,
+    # nothing is awaited.
+    note_waiting "${driver:+$waits}" "$1"
 }
 if [[ -n $usable ]]; then
     follow "$usable"
@@ -291,10 +326,9 @@ elif [[ -n $other && ( -z $is_signed || $command != refresh ) ]]; then
     follow "$other"
     give_up "$(why_not "$waits"): $other is the default kernel"
 elif [[ -z $is_signed && $command != refresh ]] || is_better_than_now; then
-    # As after an update of the driver: akmods builds its module at startup for the kernel
-    # that starts. The other kinds of kernel have no module either, or are next to the choice of
-    # Fedora.
-    best="${requested:-${newest:-$startable}}"
+    # akmods builds the module at startup for the kernel that starts. The other kinds of kernel
+    # have no module either, or are next to the choice of Fedora.
+    best="${requested:-${rebuildable:-${newest:-$startable}}}"
     follow "$best"
     [[ -n $newest ]] || give_up "$(why_not "$first"): $best is the default kernel"
     echo "pixodrome: $(why_not "$best"). Until the driver works, nouveau, the free driver of Fedora, displays" >&2

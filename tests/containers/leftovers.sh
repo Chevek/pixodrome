@@ -45,7 +45,7 @@ all_cases=(no_answer lact mesa_freeworld kernel_headers intel_drivers codecs_new
     signed_rpmfusion signed_terra signed_terra_580xx
     signed_update series_terra series_signed
     cachyos_settings secure_boot_key akmods_cachyos cachyos_local_key
-    eac_options boot_states default_kernel default_kernel_nvidia driver_default driver_default_580xx lts_580xx kept_kernel_580xx no_kernel_580xx refused_kernel signed_default local_signing driver_kernel flathub)
+    eac_options boot_states default_kernel default_kernel_nvidia driver_default driver_default_580xx lts_580xx kept_kernel_580xx no_kernel_580xx kept_kernel_dnf_580xx kept_kernel_updates_580xx kept_kernel_new_driver_580xx refused_kernel signed_default local_signing driver_kernel flathub)
 
 # Read whole now, as this file is: they may change during the run.
 # shellcheck source=tests/containers/leftovers/container.sh
@@ -60,12 +60,14 @@ all_cases=(no_answer lact mesa_freeworld kernel_headers intel_drivers codecs_new
 . "$here/tests/containers/leftovers/secure-boot.sh"
 # shellcheck source=tests/containers/leftovers/kernels.sh
 . "$here/tests/containers/leftovers/kernels.sh"
+# shellcheck source=tests/containers/leftovers/kept-kernel.sh
+. "$here/tests/containers/leftovers/kept-kernel.sh"
 
 # About how many minutes the long cases take, with 12 compilers for each, only to share the
 # work: a case that is not here counts as 1.
 declare -A minutes=([nvidia_rpmfusion]=2 [nvidia_rpmfusion_580xx]=3 [signed_rpmfusion]=3 [signed_terra]=4
     [signed_terra_580xx]=4 [signed_update]=3 [series_terra]=8 [series_signed]=8 [boot_states]=2
-    [default_kernel]=1 [default_kernel_nvidia]=8 [driver_default]=6 [driver_default_580xx]=5 [lts_580xx]=6 [kept_kernel_580xx]=6 [no_kernel_580xx]=8 [refused_kernel]=3 [local_signing]=5 [cachyos_local_key]=3 [driver_kernel]=3)
+    [default_kernel]=1 [default_kernel_nvidia]=8 [driver_default]=6 [driver_default_580xx]=5 [lts_580xx]=6 [kept_kernel_580xx]=6 [no_kernel_580xx]=8 [kept_kernel_dnf_580xx]=9 [kept_kernel_updates_580xx]=11 [kept_kernel_new_driver_580xx]=14 [refused_kernel]=3 [local_signing]=5 [cachyos_local_key]=3 [driver_kernel]=3)
 
 # The cases with the longest first, and only those of the part K of N: each case goes, in
 # this order, to the part that has the least to do.

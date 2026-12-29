@@ -777,8 +777,8 @@ replaced_on_request_by = ["driver"]
 
     let uncertain = plan_json(&["--add", "signed"], &machine).1;
     assert_eq!(
-        uncertain["warnings"],
-        json!([{ "code": "unsupported-replacement", "leftover": "foreign", "by": "signed" }])
+        uncertain["warnings"][1],
+        json!({ "code": "unsupported-replacement", "leftover": "foreign", "by": "signed" })
     );
     let leftover = &uncertain["leftovers"][0];
     assert_eq!(
@@ -859,10 +859,12 @@ fn gives_what_lifts_the_exclusion_of_an_unknown_key() {
         "keys": ["universal-blue-key"],
         "planned_key": null,
         "replaced_by": null,
+        "replaced_later": false,
         "ways": [
             { "code": "sign-driver", "add": ["nvidia-signed"], "setup_mode": false },
             { "code": "turn-secure-boot-off" },
         ],
+        "rebuild_once_accepted": null,
     });
     let kept = json!({ "code": "applied-kept", "id": "nvidia-signed" });
     assert_eq!(plan["warnings"], json!([missing, kept]));
