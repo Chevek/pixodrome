@@ -1,0 +1,274 @@
+//! What the user reads of the kernel, the driver and the key, on the simulated computers: nothing that
+//! keeps the computer from starting is left out, no cause is told twice, and what they ask for is never
+//! said to wait for their request. What a start does comes from the proof, not from the warnings.
+
+use super::proof::computers::{is_setup, next_start, possibilities, secure, starts};
+use super::requests::REQUESTS;
+use super::simulated::{CATALOGUE, analysis, on_each_computer};
+use super::{
+    Card, DefaultKernel, Driver, EacEntry, Entries, Facts, Firmware, InstalledCachyos,
+    InstalledDriver, Keys, LocalKey, Module, OlderKernel, Processor, Series, Step,
+    UniversalBlueKey,
+};
+use crate::{Answer, ExcludedReason, Plan, Warning, compute_plan};
+
+#[test]
+fn the_plan_tells_each_danger_once() {
+    let entries = Entries::new(&CATALOGUE).unwrap();
+    let prove = |index: usize, facts: &Facts| {
+        // What the proof keeps the same everywhere: it changes the names and the advice.
+        let (processor, menu_follows_default) = VARIED[index % VARIED.len()];
+        let facts = &Facts {
+            processor,
+            menu_follows_default,
+            ..*facts
+        };
+        let analysis = analysis(facts);
+        for request in REQUESTS {
+            let choices = request.choices(facts);
+            let Ok(plan) = compute_plan(&CATALOGUE, &analysis, &choices) else {
+                continue;
+            };
+            let warnings = &plan.warnings;
+            let of = || format!("{request:?}\n{facts:?}\n{warnings:#?}");
+            assert_eq!(twice(warnings), None, "{}", of());
+            assert_eq!(untold(facts, &plan, &entries), None, "{}", of());
+            for excluded in &plan.excluded {
+                let id = &excluded.modification.id;
+                // The name of another variant asks for the one of this computer. What is done already
+                // only waits for the restart that the first warning asks for.
+                let is_awaited = warnings.iter().any(|w| {
+                    matches!(w, Warning::RestartExpected(restart) if restart.modifications.contains(id))
+                });
+                let is_asked = choices.added.contains(id)
+                    && !excluded.modification.is_cachyos_kernel()
+                    && !is_awaited;
+                let reason = &excluded.reason;
+                assert!(
+                    !is_asked || !asks_again(reason),
+                    "{id} {reason:?}\n{}",
+                    of()
+                );
+            }
+        }
+    };
+    on_each_computer(prove);
+    prove(0, &ALL_GOES_WITH_AN_UNKNOWN_CARD);
+}
+
+/// A reason that says to ask for what the user has just asked for.
+fn asks_again(reason: &ExcludedReason) -> bool {
+    matches!(
+        reason,
+        ExcludedReason::NotSelected
+            | ExcludedReason::NotRequired
+            | ExcludedReason::KeyOnRequest { .. }
+            | ExcludedReason::OtherApplied { .. }
+            | ExcludedReason::LeftoverInPlace { .. }
+            | ExcludedReason::NoSubstitute { .. }
+            | ExcludedReason::RuledOut {
+                lifted_by: Some(_),
+                ..
+            }
+    )
+}
+
+/// What the user would read twice, or a list that says nothing.
+fn twice(warnings: &[Warning]) -> Option<&'static str> {
+    let count = |is_it: fn(&Warning) -> bool| warnings.iter().filter(|w| is_it(w)).count();
+    let kernels = count(|w| tells_kernel_refused(w) || tells_kernel_without_driver(w));
+    let driver = count(|w| {
+        matches!(
+            w,
+            Warning::NvidiaKeyMissing { .. }
+                | Warning::DriverModuleMissing { .. }
+                | Warning::LocalKeyFirst {
+                    refused_driver: Some(_),
+                    ..
+                }
+        )
+    });
+    let older_kernel = count(|w| {
+        matches!(
+            w,
+            Warning::OlderKernelPossible(_)
+                | Warning::DriverModuleMissing {
+                    older_kernel: Some(_),
+                    ..
+                }
+        )
+    });
+    let games = count(|w| {
+        matches!(
+            w,
+            Warning::EacEntryLater { .. }
+                | Warning::ProtectedGamesOnRequest { .. }
+                | Warning::OtherUnknownKey { .. }
+        )
+    });
+    let says_nothing = count(
+        |w| matches!(w, Warning::NotReadyForSecureBoot { modifications, .. } if modifications.is_empty()),
+    );
+    let faults = [
+        (kernels > 1, "the kernels, twice"),
+        (driver > 1, "the driver, twice"),
+        (older_kernel > 1, "the older kernel, twice"),
+        (games > 1, "the protected games, twice"),
+        (says_nothing > 0, "not ready, without saying what"),
+    ];
+    let mut faults = faults.into_iter();
+    faults.find_map(|(is_so, fault)| is_so.then_some(fault))
+}
+
+/// Or perhaps refused.
+fn tells_kernel_refused(warning: &Warning) -> bool {
+    matches!(
+        warning,
+        Warning::RefusedKernels { .. }
+            | Warning::KernelsUnknown { .. }
+            | Warning::NotReadyForSecureBoot {
+                refused: Some(_),
+                ..
+            }
+            | Warning::TurnSecureBootBackOn {
+                refused: Some(_),
+                ..
+            }
+    )
+}
+
+fn tells_kernel_without_driver(warning: &Warning) -> bool {
+    match warning {
+        Warning::KernelWithoutDriver { .. } => true,
+        Warning::KernelNeedsDriver { installed, .. } => !installed.is_empty(),
+        _ => false,
+    }
+}
+
+/// What would surprise the user at a next start, and that no warning says.
+fn untold(facts: &Facts, plan: &Plan, entries: &Entries) -> Option<&'static str> {
+    let ids = plan.ids_to_run();
+    let steps: Vec<_> = ids.iter().filter_map(|id| entries.step(id)).collect();
+    let is_told = |is_it: &dyn Fn(&Warning) -> bool| plan.warnings.iter().any(is_it);
+    let is_missing = |w: &Warning| matches!(w, Warning::DriverModuleMissing { .. });
+    let module = match facts.driver {
+        InstalledDriver::Ours { module, .. } | InstalledDriver::RpmFusion { module } => {
+            Some(module)
+        }
+        InstalledDriver::None | InstalledDriver::Unknown => None,
+    };
+    if module == Some(Module::Missing) && !plan.warnings.first().is_some_and(is_missing) {
+        return Some("the module of the driver is missing");
+    }
+    let chooses_kernel = steps.iter().any(|step| {
+        matches!(
+            step,
+            Step::InstallDriver(_) | Step::FedoraByDefault | Step::CachyosByDefault
+        )
+    });
+    let is_ignored = |w: &Warning| matches!(w, Warning::DefaultKernelIgnored { .. });
+    if chooses_kernel && facts.menu_follows_default != Answer::Yes && !is_told(&is_ignored) {
+        return Some("the startup menu ignores the default kernel");
+    }
+
+    // Whatever the MOK screen becomes and whatever is not known, once Secure Boot checks this start.
+    let is_checked = facts.firmware == Firmware::On || is_setup(facts);
+    let next_starts = || {
+        let computers = possibilities(facts).into_iter();
+        let next = computers.flat_map(|computer| {
+            [true, false].map(|is_confirmed| secure(&next_start(&computer, &steps, is_confirmed)))
+        });
+        Vec::from_iter(next)
+    };
+    let has_kernel = |facts: &Facts| facts.cachyos != InstalledCachyos::None;
+    let is_kernel_refused = |facts: &Facts| {
+        let default_kernel = DefaultKernel::Cachyos;
+        has_kernel(facts)
+            && !starts(&Facts {
+                default_kernel,
+                ..*facts
+            })
+    };
+    // One doubt is enough, once the user has confirmed what the plan asks for.
+    let may_be_refused = possibilities(facts)
+        .iter()
+        .any(|computer| is_kernel_refused(&secure(&next_start(computer, &steps, true))));
+    if is_checked && may_be_refused && !is_told(&tells_kernel_refused) {
+        return Some("Secure Boot refuses the kernel, or perhaps");
+    }
+    let is_protected = |facts: &Facts| {
+        matches!(
+            facts.driver,
+            InstalledDriver::Ours {
+                driver: Driver::Protected(_),
+                ..
+            }
+        )
+    };
+    let lacks_driver = |facts: &Facts| has_kernel(facts) && is_protected(facts);
+    let tells =
+        |w: &Warning| is_missing(w) || tells_kernel_refused(w) || tells_kernel_without_driver(w);
+    if next_starts().iter().all(lacks_driver) && !is_told(&tells) {
+        return Some("the kernel has no driver");
+    }
+    let is_driver_refused = |facts: &Facts| {
+        matches!(
+            facts.driver,
+            InstalledDriver::Ours {
+                module: Module::Refused,
+                ..
+            } | InstalledDriver::RpmFusion {
+                module: Module::Refused
+            }
+        )
+    };
+    let tells = |w: &Warning| match w {
+        Warning::NvidiaKeyMissing { .. }
+        | Warning::DriverModuleMissing { .. }
+        | Warning::NotReadyForSecureBoot { .. } => true,
+        Warning::LocalKeyFirst { refused_driver, .. } => refused_driver.is_some(),
+        _ => false,
+    };
+    // Before its first start, nothing has refused it yet.
+    if is_checked
+        && is_driver_refused(facts)
+        && next_starts().iter().all(is_driver_refused)
+        && !is_told(&tells)
+    {
+        return Some("Secure Boot refuses the driver");
+    }
+    None
+}
+
+const VARIED: [(Processor, Answer); 5] = [
+    (Processor::V3, Answer::Yes),
+    (Processor::V2, Answer::No),
+    (Processor::V3, Answer::Undetermined),
+    (Processor::BelowV2, Answer::Yes),
+    (Processor::Unknown, Answer::No),
+];
+
+/// Too rare for the sample: in Setup Mode, only the card keeps the factory keys away.
+const ALL_GOES_WITH_AN_UNKNOWN_CARD: Facts = Facts {
+    processor: Processor::V3,
+    card: Card::Unknown,
+    firmware: Firmware::SetupMode {
+        accepts_kernel_in_use: Answer::Yes,
+    },
+    keys: Keys {
+        local: LocalKey::Absent,
+        other: Answer::No,
+        universal_blue: UniversalBlueKey::Enrolled,
+        personal: Answer::No,
+    },
+    driver: InstalledDriver::Ours {
+        driver: Driver::Protected(Series::Current),
+        module: Module::Accepted,
+    },
+    cachyos: InstalledCachyos::None,
+    default_kernel: DefaultKernel::Fedora,
+    older_kernel: OlderKernel::NotPossible,
+    eac_entry: EacEntry::Possible,
+    menu_follows_default: Answer::Yes,
+    awaits_restart: false,
+};

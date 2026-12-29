@@ -14,7 +14,7 @@ use crate::{
 };
 
 impl Explained<'_, '_, '_> {
-    /// Never empty: `decision/comparison.rs` checks it on every simulated computer.
+    /// Never empty: `decision/told.rs` checks it on every simulated computer.
     pub(super) fn not_ready(&self) -> Vec<NotReady> {
         let mut not_ready = self.kernels_not_ready();
         not_ready.extend(self.driver_not_ready());

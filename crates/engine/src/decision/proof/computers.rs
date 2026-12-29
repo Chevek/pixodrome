@@ -409,7 +409,7 @@ pub(super) fn apply(facts: &Facts, steps: &[Step]) -> Facts {
 }
 
 /// These steps, then the next start, whose MOK screen is confirmed or missed.
-pub(super) fn next_start(facts: &Facts, steps: &[Step], is_confirmed: bool) -> Facts {
+pub(in crate::decision) fn next_start(facts: &Facts, steps: &[Step], is_confirmed: bool) -> Facts {
     let mut next = apply(facts, steps);
     let is_asked = next.keys.local == LocalKey::Requested || next.keys.local == LocalKey::Leaving;
     let is_new = facts.keys.local != LocalKey::Requested && facts.keys.local != LocalKey::Leaving;
@@ -466,7 +466,7 @@ fn restart(facts: &Facts, is_confirmed: bool) -> Facts {
 }
 
 /// The factory keys come back, or the user turns Secure Boot on.
-pub(super) fn secure(facts: &Facts) -> Facts {
+pub(in crate::decision) fn secure(facts: &Facts) -> Facts {
     let mut next = *facts;
     if is_setup(facts) {
         next.keys.personal = Answer::No;
@@ -523,7 +523,7 @@ fn settle_module(facts: &mut Facts) {
 }
 
 /// Whether the kernel that comes next starts. Without a rule, it is any of those installed.
-pub(super) fn starts(facts: &Facts) -> bool {
+pub(in crate::decision) fn starts(facts: &Facts) -> bool {
     let default = facts.default_kernel;
     if matches!(
         default,

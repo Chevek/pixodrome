@@ -54,9 +54,9 @@ fn failures_behind(
     // The keys for Secure Boot and the drivers for NVIDIA cards only suit a machine that needs
     // one of them: a failed one in the list is enough to know that this is such a machine.
     for alternatives in [
-        &modification.requires_any,
-        &modification.requires_if_secure_boot,
-        &modification.requires_if_nvidia,
+        modification.requires_any.as_slice(),
+        modification.signed_by.as_slice(),
+        modification.requires_if_nvidia.as_slice(),
     ] {
         let known: Vec<_> = alternatives
             .iter()

@@ -45,20 +45,6 @@ impl<'a> Selection<'a> {
         rest
     }
 
-    /// With this modification, that nobody asked for, and without what it undoes. For
-    /// [`crate::former`].
-    #[cfg(test)]
-    pub(crate) fn with(mut self, modification: &'a Modification) -> Self {
-        let undone = &modification.undoes;
-        self.0
-            .retain(|selected| !undone.contains(&selected.modification.id));
-        self.0.push(Selected {
-            modification,
-            choice: None,
-        });
-        self
-    }
-
     /// With these, which the decision about the kernel, the driver and the key brings.
     pub(crate) fn with_entries(mut self, entries: &[&'a Modification]) -> Self {
         self.0.extend(entries.iter().map(|entry| Selected {
@@ -209,22 +195,6 @@ impl<'a, 'i> Resolution<'a, 'i> {
         ordered.chain(others)
     }
 
-    /// Those of the selection that are not done, and that cannot come without these: these
-    /// ones, then all that depends on them, in the order of application. For [`crate::former`].
-    #[cfg(test)]
-    pub(crate) fn held_back_by(
-        &self,
-        selection: &Selection<'a>,
-        is_missing: impl Fn(&Modification) -> bool,
-    ) -> Vec<&'a Modification> {
-        let ready = self.grow(Selection::default(), |m, _| {
-            selection.contains(&m.id) && !is_missing(m)
-        });
-        self.in_order(selection)
-            .filter(|m| !ready.contains(&m.id) && self.analysis.state(m) != State::Done)
-            .collect()
-    }
-
     /// What this modification would undo although it was just applied, and waits for a
     /// restart. Nothing for what is not there any more.
     fn undone_before_restart(&self, modification: &Modification) -> Vec<String> {
@@ -233,7 +203,7 @@ impl<'a, 'i> Resolution<'a, 'i> {
         };
         let modifications = self.catalogue.modifications.iter();
         modifications
-            .filter(|m| modification.undoes.contains(&m.id))
+            .filter(|m| modification.undoes(m))
             .filter(|m| expected.modifications.contains(&m.id))
             .filter(|m| self.analysis.state(m) != State::ToDo)
             .map(|m| m.id.clone())
@@ -308,11 +278,10 @@ impl<'a, 'i> Resolution<'a, 'i> {
         let (anyway, _) = self.preselect(selection.clone());
         candidates.sort_by_key(|candidate| {
             let added = self.choices.added.contains(&candidate.id);
-            let preferred = self.is_preferred_by_a_leftover(candidate);
             // A key that is enrolled is used again, rather than asking for another one.
             let applied = self.analysis.is_applied(candidate);
             let anyway = anyway.contains(&candidate.id);
-            (!added, !applied, !preferred, !anyway)
+            (!added, !applied, !anyway)
         });
         Some((candidates, choice))
     }
@@ -392,8 +361,7 @@ impl<'a, 'i> Resolution<'a, 'i> {
             // The sort is stable: the order of the file settles the rest.
             members.sort_by_key(|m| {
                 let applied = self.analysis.is_applied(m);
-                let preferred = is_preferred(m, self.analysis);
-                (!applied, !preferred, !m.default)
+                (!applied, !m.default)
             });
             // What is applied is never replaced without being asked, even if it
             // cannot be retained: no other member is then considered.
@@ -459,7 +427,7 @@ impl<'a, 'i> Resolution<'a, 'i> {
             let mut modifications = self.catalogue.modifications.iter();
             let prerequisite = modifications.find(|m| m.id == *id)?;
             let automatic = self.is_preselected(prerequisite) && prerequisite.choice.is_none();
-            (automatic || self.is_preferred_by(modification, id))
+            automatic
                 .then(|| self.select_by_itself(selection, prerequisite, refused))
                 .flatten()
         };
@@ -470,10 +438,7 @@ impl<'a, 'i> Resolution<'a, 'i> {
         while let Some(candidates) = unmet_alternatives(modification, self.analysis, &extended) {
             let mut candidates = Vec::from_iter(candidates);
             // What is on demand is not selected yet, even if the user added it.
-            candidates.sort_by_key(|id| {
-                let added = self.choices.added.contains(id);
-                (!added, !self.is_preferred_by(modification, id))
-            });
+            candidates.sort_by_key(|id| !self.choices.added.contains(id));
             extended = candidates.into_iter().find_map(|id| {
                 select_prerequisite(&extended, id).filter(|s| !s.has_rival_of(modification))
             })?;
@@ -550,40 +515,6 @@ impl<'a, 'i> Resolution<'a, 'i> {
         let same_group = |m: &&&Modification| m.choice.is_some() && m.choice == leftover.choice;
         let by = to_run.iter().find(same_group)?;
         Some(Takeover::Unsupported(&by.id))
-    }
-
-    /// Whether a leftover makes it the first of alternative prerequisites. As
-    /// above, never on a guess.
-    fn is_preferred_by_a_leftover(&self, modification: &Modification) -> bool {
-        self.catalogue.leftovers.iter().any(|leftover| {
-            leftover.prefers.contains(&modification.id)
-                && self.is_found(leftover)
-                && self.are_detected(&leftover.prefers_when)
-        }) && !self.has_applied_alternative(&modification.id)
-    }
-
-    /// Whether a modification that is applied takes this one first among its
-    /// alternative prerequisites. Never on a guess either.
-    fn is_preferred_by(&self, dependent: &Modification, id: &String) -> bool {
-        dependent.prefers.contains(id)
-            && self.analysis.is_applied(dependent)
-            && self.are_detected(&dependent.prefers_when)
-            && !self.has_applied_alternative(id)
-    }
-
-    /// Whether another prerequisite that would do as well is already applied: a
-    /// preference does not replace it, unless the user refuses it.
-    fn has_applied_alternative(&self, id: &String) -> bool {
-        let mut modifications = self.catalogue.modifications.iter();
-        modifications.any(|other| {
-            other.id != *id
-                && self.analysis.is_applied(other)
-                && !self.choices.refused.contains(&other.id)
-                && self.catalogue.modifications.iter().any(|dependent| {
-                    alternatives(dependent, self.analysis)
-                        .any(|group| group.contains(id) && group.contains(&other.id))
-                })
-        })
     }
 
     pub(crate) fn are_detected(&self, detections: &[Detection]) -> bool {
@@ -674,14 +605,10 @@ impl<'a, 'i> Resolution<'a, 'i> {
             let refused = self.choices.refused.contains(id);
             let rivals = selection.rivals(left_out).map(|rival| rival.modification);
             // One of them is enough to undo it, whatever the others do.
-            let is_undone = selection.modifications().any(|m| m.undoes.contains(id));
+            let is_undone = selection.modifications().any(|m| m.undoes(left_out));
             let staying = rivals.filter(|rival| !is_undone && !(is_told && is_explained(rival)));
             let with: Vec<_> = staying.map(|rival| rival.id.clone()).collect();
-            let replacement = self.replacement_of(left_out, selection);
-            if let Some(by) = replacement.filter(|_| !is_told) {
-                let (applied, by) = (id.clone(), by.id.clone());
-                warnings.push(Warning::AppliedReplaced { applied, by });
-            } else if next_pass.is_some_and(|next| next.keeps(id)) {
+            if next_pass.is_some_and(|next| next.keeps(id)) {
                 // `Warning::LocalKeyFirst` says that it stays for now.
             } else if !with.is_empty() {
                 let applied = id.clone();
@@ -706,24 +633,6 @@ impl<'a, 'i> Resolution<'a, 'i> {
             }
         }
         warnings
-    }
-
-    /// What this selection replaces this modification with, if that succeeds. If not, no
-    /// restart is proposed: see `needed_to_start`.
-    fn replacement_of(
-        &self,
-        modification: &Modification,
-        selection: &Selection<'a>,
-    ) -> Option<&'a Modification> {
-        let mut selected = selection.modifications();
-        selected.find(|m| m.replaces.contains(&modification.id) && self.analysis.state(m).to_run())
-    }
-
-    /// Whether nothing tells if it is on the machine. For [`crate::former`].
-    #[cfg(test)]
-    pub(crate) fn is_unknown(&self, modification: &Modification) -> bool {
-        let state = self.analysis.state(modification);
-        !state.is_applied() && state != State::ToDo
     }
 
     /// The selected modifications that need this one.
@@ -821,7 +730,7 @@ impl<'a, 'i> Resolution<'a, 'i> {
             .rivals(modification)
             .all(|rival| rival.choice.is_none());
         let is_not_selected = reasons.first() == Some(&ExcludedReason::NotSelected);
-        if modification.unsigned_kernel && is_not_selected && is_open {
+        if modification.is_cachyos_kernel() && is_not_selected && is_open {
             let available = |id: &str| self.is_available(id, selection, false);
             let unmet = self.unmet_prerequisites(modification, &available);
             let key = unmet
@@ -915,7 +824,7 @@ impl<'a, 'i> Resolution<'a, 'i> {
             return unmet;
         };
         let is_on_request = |key: &Modification| {
-            let is_local = dependent.unsigned_kernel
+            let is_local = dependent.is_cachyos_kernel()
                 && key.id == LOCAL_KEY_REQUEST
                 && self.analysis.local_key() != LocalKey::Leaving
                 && self.analysis.state(key) != State::Done;
@@ -959,13 +868,6 @@ impl<'a, 'i> Resolution<'a, 'i> {
     }
 }
 
-/// Whether the detections make it the first choice of its group.
-pub(crate) fn is_preferred(modification: &Modification, analysis: &Analysis) -> bool {
-    let mut detections = modification.default_when.iter();
-    !modification.default_when.is_empty()
-        && detections.all(|detection| analysis.detection(*detection) == Answer::Yes)
-}
-
 /// The groups of prerequisites of which one is enough on this machine.
 pub(crate) fn alternatives<'a>(
     modification: &'a Modification,
@@ -976,7 +878,7 @@ pub(crate) fn alternatives<'a>(
     let nvidia = may_have_nvidia_card(analysis);
     let alternatives = [
         Some(modification.requires_any.as_slice()),
-        needs_key.then_some(modification.requires_if_secure_boot.as_slice()),
+        needs_key.then_some(modification.signed_by.as_slice()),
         nvidia.then_some(modification.requires_if_nvidia.as_slice()),
     ];
     alternatives.into_iter().flatten()

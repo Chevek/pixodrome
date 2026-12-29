@@ -1,35 +1,13 @@
 //! The complete control of the root helper, on the real catalogue and on what root finds by itself:
 //! it accepts the list of every decision, and refuses every short list that would break something.
 
-use super::comparison::REQUESTS;
-use super::proof::computers::{Doubts, possibilities};
+use super::proof::computers::possibilities;
 use super::proof::{all_lists, all_wishes, keeps_working, may_be_together};
-use super::simulated::{CATALOGUE, FakeMachine, analysis, every_computer, machine};
+use super::requests::REQUESTS;
+use super::simulated::{CATALOGUE, FakeMachine, analysis, machine, on_each_computer};
 use super::{Driver, Entries, Facts, InstalledDriver, LocalKey, Module, Series, Step, decide};
 use crate::{Analysis, Machine, Objection, analyse, compute_plan, objections};
 use std::sync::atomic::{AtomicUsize, Ordering};
-
-/// One computer in so many is enough to see each value of each fact next to those of the others.
-/// `PIXODROME_COMPARE=all` goes through all of them, as in `comparison.rs`.
-const ONE_IN: usize = 211;
-
-fn on_each_computer(prove: impl Fn(&Facts) + Sync) {
-    let all = every_computer(Doubts::None).chain(every_computer(Doubts::Some));
-    let is_complete = std::env::var("PIXODROME_COMPARE").is_ok_and(|asked| asked == "all");
-    let one_in = if is_complete { 1 } else { ONE_IN };
-    let all: Vec<_> = all.step_by(one_in).collect();
-    let cores = std::thread::available_parallelism().map_or(1, usize::from);
-    let next = AtomicUsize::new(0);
-    std::thread::scope(|scope| {
-        for _ in 0..cores {
-            scope.spawn(|| {
-                while let Some(facts) = all.get(next.fetch_add(1, Ordering::Relaxed)) {
-                    prove(facts);
-                }
-            });
-        }
-    });
-}
 
 /// What the plan sends: these steps, without what is already done, and with the repository that
 /// they need.
@@ -95,7 +73,7 @@ fn the_root_helper_accepts_the_list_of_every_decision() {
     let entries = Entries::new(&CATALOGUE).unwrap();
     let wishes = all_wishes(&[Series::Current, Series::Legacy580]);
     let lists = AtomicUsize::new(0);
-    on_each_computer(|facts| {
+    on_each_computer(|_, facts| {
         let analysis = analysis(facts);
         let seen = Facts::new(&entries, &analysis);
         let mut decisions = Vec::new();
@@ -185,7 +163,7 @@ fn the_root_helper_accepts_every_plan() {
             }
         }
     };
-    on_each_computer(|facts| {
+    on_each_computer(|_, facts| {
         prove(facts, false);
         let is_ours = |module| module != Module::Missing;
         if matches!(facts.driver, InstalledDriver::Ours { module, .. } if is_ours(module)) {
@@ -206,7 +184,7 @@ fn the_root_helper_refuses_the_short_lists_that_break_something() {
     let repository = modifications.find(|m| m.id == "terra").unwrap();
     let repository = repository.check.as_deref().unwrap();
     let (accepted, refused) = (AtomicUsize::new(0), AtomicUsize::new(0));
-    on_each_computer(|facts| {
+    on_each_computer(|_, facts| {
         // The repository of the drivers is there: what is wrong is about the rest.
         let machine = for_root(&entries, facts).command(repository, 0, "");
         let mut analysis = analyse(&machine).unwrap();
