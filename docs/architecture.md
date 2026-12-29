@@ -153,6 +153,13 @@ Une version est retirée à sa fin de vie officielle (décision du mainteneur, 2
 ## Tests
 
 - Moteur : `crates/engine/tests/`, avec l'ordinateur simulé `fake_machine`. Le vrai catalogue y passe sur beaucoup de machines, dans `real_catalogue.rs`.
+  - `tools/check.sh` tire toujours les mêmes machines. Après un changement du moteur ou des règles du catalogue, en essayer d'autres, une à deux minutes pour 24 graines :
+
+    ```sh
+    PIXODROME_SEEDS=1-24 cargo test --locked --release -p pixodrome-engine --test real_catalogue respects_every_rule
+    ```
+
+    À la fin, la liste des graines en échec ; `PIXODROME_SEEDS=7` en refait une seule. Chercher qui a tort, le code ou le modèle du test, avant de changer l'un ou l'autre, puis ajouter un test fixe, qui ne dépend d'aucune graine.
 - Application et commande : `crates/application/tests/` et `crates/cli/tests/`, avec `fake_computer`, qui simule aussi les commandes. `crates/cli/tests/harness` lance `apply` de bout en bout avec le vrai assistant.
 - Un script de `system/` : `tests/*.sh`.
 - Vraies commandes : `tests/containers/README.md`. Vraie session et vrai démarrage : `tests/vm/`.

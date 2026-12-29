@@ -131,6 +131,8 @@ L'assistant root refuse toute liste dans un autre ordre. `pixodrome-local-key-re
 
 **Quelle clé part** : celle d'`akmods` qui est enrôlée, celle d'aujourd'hui ou l'ancienne (`former-local-key.der`), jamais une autre. Une autre clé inconnue reste, et l'entrée EAC reste écartée : le plan le dit (`other-unknown-key`). Avec une carte NVIDIA, « Protected Games » est alors écarté aussi (ADR 0006).
 
+Avec deux cartes NVIDIA de séries différentes, refuser l'un des deux pilotes signés n'amène jamais l'autre : la suppression est alors impossible, sauf si l'utilisateur ajoute lui-même cet autre pilote.
+
 **CachyOS** reste installé. Dès la demande, le plan l'annonce comme refusé (`loses-key`) et montre la commande qui le retire. L'ajouter de nouveau aux choix avant le redémarrage annule la suppression.
 
 **CachyOS et « Performance »**, tous deux signés par cette clé : le même chemin, dans le même ordre. Réactiver Secure Boot ne les retire pas et ne supprime pas la clé : seul l'utilisateur demande ce retour.
