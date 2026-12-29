@@ -385,7 +385,7 @@ case_small_tmp_580xx() {
     apply_needs $driver
     commands="$(terra_commands -580xx)"
     as_pixodrome "$driver" "$commands" || fail "the commands of $driver failed"
-    expect_whole "with a small /tmp"
+    expect_whole_modules "with a small /tmp"
     expect_plan "state $driver" "done"
     expect "nothing of the build stays" '[[ -z $(find /tmp /var/tmp -maxdepth 1 -name "akmods*") ]]'
 
@@ -408,7 +408,7 @@ END
         /usr/libexec/pixodrome/pixodrome-module-build build $last.x86_64 > /root/build || code=\$?
         cat /root/build; [[ \$code == 28 ]]; grep 'is cut short' /root/build
         refute ls /var/lib/pixodrome/module/kmod-*.rpm; /usr/libexec/pixodrome/pixodrome-module-build copied"
-    expect_whole "it changes nothing"
+    expect_whole_modules "it changes nothing"
     expect "akmods installs it, and says that all went well" \
         "akmods --force --rebuild --kernels $last.x86_64; ls /var/cache/akmods/nvidia-580xx/; refute ls /var/cache/akmods/nvidia-580xx/*.failed.log
         xz -dc /lib/modules/$last.x86_64/extra/nvidia-580xx/nvidia.ko.xz > /root/nvidia.ko; readelf -SW /root/nvidia.ko 2>&1 | grep 'past end of file'"
@@ -420,12 +420,12 @@ END
     ok "nor is it accepted once more"
     inside 'cd "/usr/src/kernels/$(uname -r)/scripts"; mv sign-file.real sign-file'
     as_pixodrome "$driver" "$commands" || fail "the commands of $driver do not repair the module"
-    expect_whole "the next try builds it again"
+    expect_whole_modules "the next try builds it again"
     expect_plan "state $driver" "done"
 }
 # As another tool reads the modules.
 # shellcheck disable=SC2016
-expect_whole() {
+expect_whole_modules() {
     expect "$1: the modules are whole" 'count=0
         for module in /lib/modules/"$(uname -r)"/extra/nvidia-580xx/*.ko.xz; do
             xz -dc "$module" > /root/module.ko; readelf -SW /root/module.ko > /root/sections 2>&1

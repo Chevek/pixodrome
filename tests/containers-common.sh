@@ -18,6 +18,10 @@ written="$(sed -n 's/^case_\([a-z0-9_]*\)().*/\1/p' "$trials"/leftovers/*.sh | s
 diff <(echo "$written") "$work/all" || fail "a case of leftovers.sh is not in all_cases"
 ok "leftovers.sh runs every case that is written"
 
+twice="$(grep -hoE '^[a-z0-9_]+\(\)' "$trials"/leftovers.sh "$trials"/leftovers/*.sh | sort | uniq -d)"
+[[ -z $twice ]] || fail "two functions of leftovers.sh have the same name, and only the last one counts: $twice"
+ok "each function of leftovers.sh has its own name"
+
 for parts in 1 2 3 4 7; do
     for ((part = 1; part <= parts; part++)); do "$trials/leftovers.sh" --list --part "$part/$parts" 44; done |
         cut -d ' ' -f 2 | sort | diff "$work/all" - || fail "$parts parts are not all the cases, once each"
