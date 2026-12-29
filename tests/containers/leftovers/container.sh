@@ -374,7 +374,8 @@ choose_cachyos() {
 # in an application: once its key is requested, the next plan makes some drivers wait.
 apply() {
     local commands removes
-    commands="$(ask commands "$1")" && removes="$(ask removes "$1")" || fail "no plan"
+    commands="$(ask commands "$1")" || fail "no plan"
+    removes="$(ask removes "$1")" || fail "no plan"
     apply_needs "$1"
     as_pixodrome "$1" "$commands" "$removes" || fail "the commands of $1 failed"
     ok "the commands of $1 succeed"
