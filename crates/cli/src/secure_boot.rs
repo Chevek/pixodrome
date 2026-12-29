@@ -139,7 +139,7 @@ fn sentence(effect: &SecureBootEffect, is_change: bool) -> String {
                 .into()
         }
         SecureBootEffect::CachyosSigned => {
-            "The CachyOS kernel can start, because your personal key signs it".into()
+            "The CachyOS kernel can start, because a key of this computer signs it".into()
         }
         SecureBootEffect::CachyosImpossible => {
             "The kernel is the one of Fedora: the CachyOS kernel is not possible with your NVIDIA \

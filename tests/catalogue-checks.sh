@@ -276,6 +276,17 @@ certificate="$public/personal-key.pem"
 lto="$root/boot/vmlinuz-7.4.0-1.cachyos1.lto.fc45.x86_64" lts="$root/boot/vmlinuz-6.18.9-1.cachylts1.fc45.x86_64"
 mkdir -p "$hooks" "$public" "$root/boot" "$root/usr/libexec/pixodrome"
 cp "$here/system/96-pixodrome-sign.install" "$root/usr/libexec/pixodrome/"
+# The same for the local key, that shim trusts if this list has it.
+enrolled="$root/enrolled"
+: > "$enrolled"
+cat > "$root/usr/libexec/pixodrome/pixodrome-signatures" <<EOF
+#!/usr/bin/bash
+case \$1 in
+enrolled) grep -qxFf "\$2" "$enrolled" ;;
+signed) test -r "\$2" || exit 126; grep -qx "signed by \$(cat "\$3")" "\$2" ;;
+esac
+EOF
+chmod 755 "$root/usr/libexec/pixodrome/pixodrome-signatures"
 # shellcheck disable=SC2016
 fake sbverify '[[ $1 == --cert && -r $2 && -r $3 ]] && grep -qx "signed by $(cat "$2")" "$3"'
 echo personal > "$certificate"
@@ -288,6 +299,8 @@ echo unsigned > "$lts"
 expect "this script has left a kernel unsigned" $signing no
 echo "signed by personal" > "$lts"
 install -m 755 "$here/system/96-pixodrome-sign.install" "$hooks/"
+outdated "without what tells the next one which key to use" $signing
+install -m 755 "$root/usr/libexec/pixodrome/pixodrome-signatures" "$hooks/"
 expect "every CachyOS kernel is signed, not the one of Fedora" $signing yes
 echo "signed by CachyOS" > "$root/boot/vmlinuz-7.3.9-1-cachyos-eac"
 expect "the one for Easy Anti-Cheat keeps its own signature" $signing yes
@@ -296,6 +309,11 @@ echo unsigned > "$lts"
 expect "a single CachyOS kernel is not signed" $signing no
 echo "signed by another" > "$lts"
 expect "a single CachyOS kernel is signed by another key" $signing no
+echo local > "$public/local-key.der"
+echo "signed by local" > "$lts"
+expect "a single one is signed by the local key, which is not enrolled" $signing no
+echo local > "$enrolled"
+expect "a single one is signed by the local key, which is enrolled" $signing yes
 if [[ $EUID -ne 0 ]]; then
     chmod 000 "$lts"
     unanswered "unreadable CachyOS kernel" $signing
@@ -311,6 +329,31 @@ expect "prepared before the public certificate existed" $signing no
 echo personal > "$certificate"
 rm "$lto"
 expect "no CachyOS kernel" $signing no
+
+# The local key alone.
+signing=kernel-cachyos-local-signing
+rm "$certificate"
+fake sbsign 'exit 0'
+echo "signed by local" | tee "$lto" > "$lts"
+expect "both are signed by the local key" $signing yes
+echo "signed by CachyOS" > "$root/boot/vmlinuz-7.3.9-1-cachyos-eac"
+expect "the one for Easy Anti-Cheat does not count" $signing yes
+rm "$root/boot/vmlinuz-7.3.9-1-cachyos-eac"
+echo "signed by personal" > "$lts"
+expect "one has only the signature of the personal key" $signing no
+if [[ $EUID -ne 0 ]]; then
+    chmod 000 "$lts"
+    unanswered "a kernel that cannot be read" $signing
+fi
+rm -f "$lts"
+echo old > "$hooks/pixodrome-signatures"
+outdated "the next one would be judged by the script of another version" $signing
+rm "$hooks/pixodrome-signatures"
+outdated "nothing would judge the next one" $signing
+install -m 755 "$root/usr/libexec/pixodrome/pixodrome-signatures" "$hooks/"
+rm "$root/bin/sbsign"
+if [[ ! -e /usr/bin/sbsign ]]; then outdated "nothing would sign the next one" $signing; fi
+rm "$lto" "$public/local-key.der"
 
 # Two choices for the default kernel: each ends the other. A machine that an older Pixodrome
 # prepared has other files, or lacks some: its choice is to do again.
@@ -551,12 +594,22 @@ for id in nvidia-signed nvidia-signed-580xx; do
 done
 rm "$root/bin/rpm"
 
-# Only DNF is there: Fedora already lets the system load the drivers of these kernels.
+# Only DNF is there: Fedora already lets the system load the drivers of these kernels. Before
+# it, what would sign them is prepared, if there is a key for that.
 rm "$root/bin"/*
-fake dnf 'exit 0'
-run() { PATH="$root/bin" /usr/bin/bash -e -c "$(field "$1" commands)" > "$root/log" 2>&1; }
+# shellcheck disable=SC2016
+fake dnf 'echo "dnf $1"'
+# shellcheck disable=SC2016
+fake 96-pixodrome-sign.install 'echo "signing $*"'
+run() {
+    PATH="$root/bin" /usr/bin/bash -e -c "$(field "$1" commands | sed 's|/usr/libexec/pixodrome/||')" > "$root/log" 2>&1
+}
 for id in kernel-cachyos-lto kernel-cachyos-gcc kernel-cachyos-lts; do
-    if run $id; then echo "ok   $id only needs DNF"; else echo "FAIL $id: $(< "$root/log")"; exit 1; fi
+    if run $id && [[ $(head -n 1 "$root/log") == "signing install" ]] && grep -q "^dnf" "$root/log"; then
+        echo "ok   $id only needs DNF"
+    else
+        echo "FAIL $id: $(< "$root/log")"; exit 1
+    fi
 done
 
 # ntsync is loaded at once. A kernel without it is no failure: another one may have it.

@@ -453,6 +453,58 @@ fn what_cannot_be_read_never_says_that_the_local_key_is_absent() {
     assert_eq!(of(&hidden), LocalKey::Unverified);
 }
 
+/// Signed as soon as this key is enrolled, whether Secure Boot is on or not.
+#[test]
+fn the_local_key_signs_the_cachyos_kernels_that_are_there() {
+    const FEDORA: &str = "vmlinuz-7.3.9-300.fc45.x86_64";
+    const LTS: &str = "vmlinuz-6.18.70-1.cachylts1.fc45.x86_64";
+    const EAC: &str = "vmlinuz-7.3.9-1-cachyos-eac";
+    let signs = |machine: &FakeMachine| answer(machine, Detection::CachyosWithLocalKey);
+    let key = local_key();
+    let list = enrolled(X509, &key);
+    let with_key = with_variables(&[("MokListRT", SHIM, 6, &list)]).bytes(LOCAL_KEY, &key);
+    for (names, expected) in [
+        (&[FEDORA, LTS][..], Answer::Yes),
+        (&[FEDORA], Answer::No),
+        // Its only signature must stay.
+        (&[FEDORA, EAC], Answer::No),
+        // Neither a kernel nor what a signature left in the middle.
+        (&["initramfs-7.4.0-1.cachyos1.fc45.x86_64.img"], Answer::No),
+        (&[".pixodrome-signing"], Answer::No),
+    ] {
+        assert_eq!(signs(&with_key.copy().dir("/boot", names)), expected);
+    }
+    let hidden = with_key
+        .copy()
+        .unreadable_dir("/boot", ErrorKind::PermissionDenied);
+    assert_eq!(signs(&hidden), Answer::Undetermined);
+
+    let there = |machine: FakeMachine| machine.dir("/boot", &[FEDORA, LTS]);
+    let with = |variables: &[(&str, &str, u8, &[u8])]| there(with_variables(variables));
+    let fedora_only = enrolled(X509, FEDORA_KEY);
+    let not_enrolled = with(&[("MokListRT", SHIM, 6, &fedora_only)]).bytes(LOCAL_KEY, &key);
+    assert_eq!(signs(&not_enrolled), Answer::No);
+    let made_again = with(&[("MokListRT", SHIM, 6, &list)])
+        .bytes(LOCAL_KEY, &newer_key())
+        .bytes(FORMER_LOCAL_KEY, &key);
+    assert_eq!(signs(&made_again), Answer::No);
+    let leaving = [
+        ("MokListRT", SHIM, 6, &list[..]),
+        ("MokDel", SHIM, 6, &list),
+    ];
+    assert_eq!(signs(&with(&leaving).bytes(LOCAL_KEY, &key)), Answer::No);
+    let another_leaves = [
+        ("MokListRT", SHIM, 6, &list[..]),
+        ("MokDel", SHIM, 6, &fedora_only),
+    ];
+    let another_leaves = with(&another_leaves).bytes(LOCAL_KEY, &key);
+    assert_eq!(signs(&another_leaves), Answer::Yes);
+    // An unknown key, perhaps this one: the next action of root tells.
+    let unverified = [("MokListRT", SHIM, 6, &list[..])];
+    assert_eq!(signs(&with(&unverified)), Answer::Undetermined);
+    assert_eq!(signs(&with_variables(&unverified)), Answer::No);
+}
+
 #[test]
 fn a_machine_without_uefi_has_neither_secure_boot_nor_enrolled_keys() {
     // The fake machine panics if the variables of the firmware are read.

@@ -169,6 +169,7 @@ Detected on this computer:
    unknown MOK key: undetermined
    NVIDIA graphics card with Secure Boot on, or to be turned back on: undetermined
    startup menu that starts the default kernel: yes
+   CachyOS kernel that the key of this computer can sign: no
 
 Would be applied, in this order (2):
 

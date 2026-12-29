@@ -112,14 +112,14 @@ case_boot_states() {
 # The real grubby and variables of GRUB, the repository of $kernel, and two versions of
 # this kernel and of the one of Fedora, in $old, $newer, $first and $last.
 prepare_default_kernel() {
-    # grub2-editenv looks for the device of its file, which it calls "overlay" here.
+    # grub2-editenv looks for the device of its file, which it calls "overlay" here, or "tmpfs".
     prepare "rm /usr/bin/grubby; dnf reinstall -y grubby
         dnf install -y --setopt=install_weak_deps=False grub2-tools systemd-udev
         mkdir -p /etc/dracut.conf.d /etc/kernel /boot/grub2 /boot/loader/entries
         echo dracut_rescue_image=no > /etc/dracut.conf.d/99-no-rescue.conf
         systemd-machine-id-setup; echo 'root=UUID=test ro' > /etc/kernel/cmdline
         printf 'GRUB_DEFAULT=saved\nGRUB_ENABLE_BLSCFG=true\n' > /etc/default/grub
-        touch /overlay; grub2-editenv /boot/grub2/grubenv create
+        touch /overlay /tmpfs; grub2-editenv /boot/grub2/grubenv create
         dnf copr enable -y bieszczaders/$([[ $kernel == *-lts ]] && echo kernel-cachyos || echo "$kernel")"
     old="$(versions_of "$kernel-core" | tail -n 2 | head -n 1)" newer="$(versions_of "$kernel-core" | tail -n 1)"
     first="$(versions_of kernel-core | head -n 1)" last="$(versions_of kernel-core | tail -n 1)"
@@ -677,4 +677,138 @@ case_signed_default() {
     expect_default "nothing changes" "$newer"
     expect "on request, this is a failure" "refute $hooks/pixodrome-default-kernel cachyos refresh"
     expect_default "nothing changes either" "$newer"
+}
+
+# The key of akmods is enrolled: it signs the CachyOS kernels, even while Secure Boot is off.
+# DNF alone then installs the next ones, on a /boot of its own that can really be full. Real
+# kernels, key, signatures and grubby, but no start.
+# shellcheck disable=SC2016
+case_local_signing() {
+    local signing=kernel-cachyos-local-signing cachyos=kernel-cachyos-default kernel first last old newer
+    local hook=/etc/kernel/install.d/96-pixodrome-sign.install fill=/etc/kernel/install.d/95-fill.install
+    local list=/sys/firmware/efi/efivars/MokListRT-605dab50-e046-4300-abb6-3dd810dd8b23
+    start "$AMD" --tmpfs /boot:rw,size=1500m,mode=755
+    install_pixodrome
+    show_firmware 0
+    add_cachyos_kernel
+    prepare_default_kernel
+    install_kernel "kernel-core-$first"
+    install_kernel "$kernel-core-$old $kernel-$old"
+    apply $cachyos
+    prepare "dnf install -y akmods; /usr/libexec/pixodrome/pixodrome-akmods-key; /usr/libexec/pixodrome/pixodrome-local-key publish"
+    expect_plan "retained $signing" ""
+    enrol_local_key
+    expect_plan "state $signing" to-do
+    inside 'stat -c "%a %U:%G" "$1" > /root/rights' "/boot/vmlinuz-$old.x86_64"
+    apply $signing
+    expect_plan "state $signing" "done"
+    expect_locally_signed "the kernel that was there" "$old"
+    expect "its rights stay" '[[ $(stat -c "%a %U:%G" "$1") == "$(< /root/rights)" ]]' "/boot/vmlinuz-$old.x86_64"
+    expect_untouched "the kernel of Fedora" "$first.x86_64"
+
+    # From now on, DNF alone.
+    show_firmware 1
+    install_kernel "$kernel-core-$newer"
+    expect_locally_signed "the next one, as DNF installs it" "$newer"
+    expect_default "its signature comes before this choice" "$newer"
+    install_kernel "kernel-core-$last"
+    expect_untouched "the next one of Fedora" "$last.x86_64"
+    expect_default "after it" "$newer"
+    expect "signed once only" 'before="$(sha256sum "$1")"; '$hook' refresh; [[ $(sha256sum "$1") == "$before" ]]' \
+        "/boot/vmlinuz-$newer.x86_64"
+    expect "the one for Easy Anti-Cheat stays as it is" 'eac=9.9.9-1-cachyos-eac; mkdir "/lib/modules/$eac"
+        cp "/lib/modules/$1/vmlinuz" "/lib/modules/$eac/"; cp "/lib/modules/$1/vmlinuz" "/boot/vmlinuz-$eac"
+        '$hook' add $eac; '$hook' refresh; cmp "/lib/modules/$eac/vmlinuz" "/boot/vmlinuz-$eac"
+        rm -r "/lib/modules/$eac" "/boot/vmlinuz-$eac"' "$newer.x86_64"
+
+    # A full /boot, once the kernel and its initramfs are there: 5 MB are left.
+    inside 'printf "%s\n" "#!/usr/bin/bash" "[[ \$1 == add ]] || exit 0" "rm -f /boot/filler" \
+        "free=\$((\$(stat -f -c \"%a * %S\" /boot)))" "fallocate -l \$((free - 5000000)) /boot/filler" > "$1"
+        chmod 755 "$1"' "$fill" || fail "the plugin cannot be written"
+    install_again "$newer"
+    expect "/boot was full" 'test -s /boot/filler'
+    expect_untouched "without room, the kernel is the whole one of its package" "$newer.x86_64"
+    expect "nothing else stays in /boot" 'refute test -e /boot/.pixodrome-signing'
+    expect_said "not signed with the local key: the signed file is not whole"
+    expect_default "Secure Boot would refuse this one" "$old"
+    expect "this is a failure on request" "refute $hook refresh"
+    expect_untouched "after this failure too" "$newer.x86_64"
+    inside 'rm -f /boot/filler "$1"' "$fill"
+
+    # The computer stops while the signed file is written.
+    expect "a signature is cut in the middle" 'mv /usr/bin/sbsign /usr/bin/sbsign.real
+        printf "%s\n" "#!/usr/bin/bash" "head -c 1000000 /dev/urandom > /boot/.pixodrome-signing" \
+            "kill -9 0" > /usr/bin/sbsign
+        chmod 755 /usr/bin/sbsign
+        setsid --wait '$hook' add "$1" || true
+        mv /usr/bin/sbsign.real /usr/bin/sbsign
+        [[ $(stat -c %s /boot/.pixodrome-signing) == 1000000 ]]' "$newer.x86_64"
+    expect_untouched "after the cut" "$newer.x86_64"
+    install_again "$newer"
+    expect "what was left is gone" 'refute test -e /boot/.pixodrome-signing'
+    expect_locally_signed "the next installation" "$newer"
+    expect_default "it can start again" "$newer"
+
+    # Each reason not to sign (in the list of shim, the key of Fedora comes before this one): the installation succeeds, and the kernel is not the default one.
+    refuses_to_sign "akmods made another key" "this key is not enrolled as a MOK key" \
+        'cp -a /etc/pki/akmods /root/akmods.kept; locale() { echo US; }; export -f locale; kmodgenca -a -f' \
+        'rm -r /etc/pki/akmods; mv /root/akmods.kept /etc/pki/akmods'
+    refuses_to_sign "its removal is requested" "the next start may remove this key" \
+        "{ head -c 4 $list; tail -c +\$((\$(stat -c %s /root/fedora-ca.der) + 49)) $list; } > ${list/MokListRT/MokDel}" "rm ${list/MokListRT/MokDel}" "$last" # nor does it count for the older one
+    refuses_to_sign "its secret part is missing" "its secret part cannot be read" \
+        'mv /etc/pki/akmods/private /root/private.kept' 'mv /root/private.kept /etc/pki/akmods/private'
+    refuses_to_sign "its secret part is damaged" "Can't load key" \
+        'key="$(readlink -f /etc/pki/akmods/private/private_key.priv)"; cp -a "$key" /root/key.kept; echo damaged > "$key"' \
+        'cp -a /root/key.kept "$(readlink -f /etc/pki/akmods/private/private_key.priv)"; rm /root/key.kept'
+    refuses_to_sign "akmods has no key" "akmods has none of its own" \
+        'mv /etc/pki/akmods/certs /root/certs.kept' 'mv /root/certs.kept /etc/pki/akmods/certs'
+
+    # Another signature, as an older Pixodrome left it with the personal key.
+    expect "a signature that is there stays" 'cd /root
+        openssl req -new -x509 -newkey rsa:2048 -nodes -subj /CN=personal -keyout own.key -out own.pem
+        sbsign --key own.key --cert own.pem --output "$1" "/lib/modules/$2/vmlinuz"
+        '$hook' refresh; sbverify --cert own.pem "$1"; rm own.key' "/boot/vmlinuz-$newer.x86_64" "$newer.x86_64"
+    expect_locally_signed "next to the other one" "$newer"
+
+    expect "the secret part is nowhere else" 'key=/etc/pki/akmods/private/private_key.priv
+        line="$(sed -n 5p $key)"; [[ ${#line} == 64 ]]; grep -qrF -- "$line" /etc/pki/akmods/private
+        refute grep -rlF -- "$line" /boot /etc/kernel /run /tmp /root /usr/libexec /var/lib /var/log /var/tmp
+        printf "%s" "$line" > /etc/pki/akmods/private/line'
+    podman exec "$container" cat /etc/pki/akmods/private/line > "$work/line"
+    if [[ ! -s $work/line ]] || grep -qF -f "$work/line" "$work/log"; then fail "the secret part is in the messages"; fi
+    ok "nor in the messages"
+
+    # A computer whose key is already enrolled, and that has never had one of these kernels.
+    show_firmware 0
+    inside "dnf remove -y --setopt=protect_running_kernel=False 'kernel-cachyos*-core' sbsigntools; rm $hook
+        refute compgen -G '/boot/vmlinuz-*cachyos*'" || fail "the kernels cannot be removed"
+    apply "$kernel"
+    expect_locally_signed "a first kernel, by its own commands" "$newer"
+    expect_plan "state $signing" "done"
+}
+install_again() { inside "dnf reinstall -y '$kernel-core-$1'" || fail "DNF fails with $1"; }
+# Whole, with a signature that its key made, whatever else signed it.
+# shellcheck disable=SC2016
+expect_locally_signed() {
+    expect "$1 is signed with the local key" 'openssl x509 -inform DER -in /etc/pki/akmods/certs/public_key.der -out /root/local.pem
+        sbverify --cert /root/local.pem "$1"' "/boot/vmlinuz-$2.x86_64"
+}
+# shellcheck disable=SC2016
+expect_untouched() { expect "$1: as in its package" 'cmp "/lib/modules/$1/vmlinuz" "/boot/vmlinuz-$1"' "$2"; }
+# In the messages of the last command.
+expect_said() {
+    if ! tail -n 60 "$work/log" | grep -qF -- "$1"; then fail "not said: $1"; fi
+    ok "it is said: $1"
+}
+# SITUATION REASON CHANGE UNDO [DEFAULT KERNEL]
+refuses_to_sign() {
+    inside "$3" || fail "$1: cannot be prepared"
+    install_again "$newer"
+    expect_said "$2"
+    expect_untouched "$1" "$newer.x86_64"
+    expect_default "$1" "${5:-$old}"
+    inside "$4" || fail "$1: cannot be undone"
+    install_again "$newer"
+    expect_locally_signed "$1, then no more" "$newer"
+    expect_default "$1, then no more" "$newer"
 }

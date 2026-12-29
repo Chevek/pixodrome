@@ -153,6 +153,7 @@ fn gives_the_whole_plan() {
                 "unknown-mok": "undetermined",
                 "nvidia-with-secure-boot": "undetermined",
                 "default-kernel-followed": "yes",
+                "cachyos-with-local-key": "no",
             },
             "secure_boot": {
                 "state": "undetermined",

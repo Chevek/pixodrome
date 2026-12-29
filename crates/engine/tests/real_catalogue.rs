@@ -3970,6 +3970,96 @@ fn a_failed_alternative_says_enough_about_what_needs_it() {
     }
 }
 
+/// A CachyOS kernel that is there, and this key in the list of shim.
+fn with_kernel_and_local_key(catalogue: &Catalogue, card: &str, secure_boot: bool) -> FakeMachine {
+    machine(card, V3_FLAGS, secure_boot)
+        .secure_boot(secure_boot, Some(&enrolled_local_key()))
+        .local_key()
+        .dir("/boot", &["vmlinuz-7.4.0-1.cachyos1.lto.fc45.x86_64"])
+        .command(&check_of(catalogue, "kernel-cachyos-lto"), 0, "")
+}
+
+#[test]
+fn the_local_key_signs_the_kernels_even_if_secure_boot_is_off() {
+    let catalogue = catalogue();
+    for card in [RADEON_RX_7900, RTX_5090] {
+        for secure_boot in [false, true] {
+            let there = with_kernel_and_local_key(&catalogue, card, secure_boot);
+            let plan = plan_with(&catalogue, &there, &[], &[]);
+            assert!(
+                plan.ids_to_run().contains(&LOCAL_SIGNING),
+                "{card} {secure_boot}"
+            );
+            // Neither a step in the firmware nor a restart for it.
+            assert!(!decided(&plan).contains(&"secure-boot-key".to_owned()));
+            // The root helper accepts it.
+            let run = |script: &str, limit| there.run(script, limit);
+            let analysis = analyse(&there).unwrap();
+            assert_eq!(
+                objections(&[LOCAL_SIGNING], &catalogue, &analysis, &run, &run),
+                []
+            );
+        }
+    }
+    let there = with_kernel_and_local_key(&catalogue, RADEON_RX_7900, true);
+    for other in [
+        // Another key, no key, no kernel.
+        there.copy().secure_boot(true, Some(&unknown_mok())),
+        there.copy().secure_boot(true, None),
+        there.copy().dir("/boot", &["vmlinuz-7.4.0-1.fc45.x86_64"]),
+    ] {
+        let plan = plan_with(&catalogue, &other, &[], &[]);
+        assert!(!plan.ids_to_run().contains(&LOCAL_SIGNING));
+    }
+}
+
+#[test]
+fn a_kernel_that_the_local_key_signed_is_not_said_to_be_refused() {
+    let catalogue = catalogue();
+    let there = with_kernel_and_local_key(&catalogue, RADEON_RX_7900, true);
+    let is_refused = |machine: &FakeMachine| {
+        let plan = plan_with(&catalogue, machine, &[], &[]);
+        let mut warnings = plan.warnings.iter();
+        warnings.any(|w| matches!(w, Warning::RefusedKernels { .. }))
+    };
+    let check = check_of(&catalogue, LOCAL_SIGNING);
+    for code in [0, 10] {
+        assert!(
+            !is_refused(&there.copy().command(&check, code, "")),
+            "{code}"
+        );
+    }
+    // Refused by the user, nothing signs it.
+    let unsigned = there.copy().command(&check, 1, "");
+    let plan = plan_with(&catalogue, &unsigned, &[], &[LOCAL_SIGNING]);
+    let mut warnings = plan.warnings.iter();
+    assert!(warnings.any(|w| matches!(w, Warning::RefusedKernels { .. })));
+}
+
+/// Its commands have it signed as it comes: no warning for the day Secure Boot is on.
+#[test]
+fn a_kernel_to_install_comes_signed_with_the_enrolled_local_key() {
+    let catalogue = catalogue();
+    let kernel = "kernel-cachyos-lto";
+    let without = machine(RADEON_RX_7900, V3_FLAGS, false);
+    let with = without.copy();
+    let with = with
+        .secure_boot(false, Some(&enrolled_local_key()))
+        .local_key();
+    let warned = |machine| plan_with(&catalogue, machine, &[kernel], &[]).warnings;
+    assert!(warned(&without).contains(&unsigned(kernel)));
+    assert!(!warned(&with).contains(&unsigned(kernel)));
+}
+
+#[test]
+fn the_kernels_are_not_signed_with_a_key_to_remove() {
+    let catalogue = catalogue();
+    let there = with_kernel_and_local_key(&catalogue, RTX_5090, true);
+    let plan = plan_with(&catalogue, &there, &["nvidia-signed"], &[]);
+    assert!(plan.ids_to_run().contains(&REMOVAL));
+    assert!(!plan.ids_to_run().contains(&LOCAL_SIGNING));
+}
+
 #[test]
 fn the_akmods_key_is_never_removed_on_a_guess() {
     let catalogue = catalogue();
@@ -4585,12 +4675,29 @@ fn simulate(random: &mut Random, catalogue: &[Entry], leftovers: &[Entry]) -> Si
         replaced_on_request_by.insert(leftover.id.clone(), replacements);
         shown_leftovers.push((leftover.id.clone(), reason));
     }
+    // The files of the kernels that are there: only the local key looks for them.
+    let applied = &done | &outdated;
+    let mut kernels = catalogue.iter().filter(|e| e.flag("unsigned_kernel"));
+    let other_kernel = ("other-cachyos-kernel".to_owned(), None);
+    let has_cachyos =
+        kernels.any(|e| applied.contains(&e.id)) || shown_leftovers.contains(&other_kernel);
+    if has_cachyos {
+        machine = machine.dir("/boot", &["vmlinuz-7.4.0-1.cachyos1.fc45.x86_64"]);
+    }
+    let to_sign = match facts["unknown-mok"] {
+        Some(false) => Some(false),
+        _ if !has_cachyos => Some(false),
+        // Without a copy to compare, the unknown key is perhaps this one.
+        Some(true) => done.contains(MOK).then_some(true),
+        None => None,
+    };
+    facts.insert("cachyos-with-local-key", to_sign);
     Simulated {
         dell,
         machine,
         desktop,
         facts,
-        applied: &done | &outdated,
+        applied,
         known_to_root,
         incomplete,
         unknown,
@@ -4691,7 +4798,14 @@ fn suits(entry: &Entry, simulated: &Simulated) -> bool {
 }
 
 const SIGNING: &str = "kernel-cachyos-signing";
+const LOCAL_SIGNING: &str = "kernel-cachyos-local-signing";
 const MOK: &str = "secure-boot-mok";
+
+/// Whether the local key signs those that are there once these are applied.
+fn are_signed_locally(will_be_done: impl Fn(&str) -> bool, simulated: &Simulated) -> bool {
+    simulated.facts["cachyos-with-local-key"] == Some(true)
+        && (will_be_done(LOCAL_SIGNING) || simulated.applied.contains(LOCAL_SIGNING))
+}
 
 /// Whether the CachyOS kernels are signed once these are applied: nothing if this is not
 /// known. The script of another version has perhaps not signed one that these bring.
@@ -4700,6 +4814,9 @@ fn are_signed(
     catalogue: &[Entry],
     simulated: &Simulated,
 ) -> Option<bool> {
+    if are_signed_locally(&will_be_done, simulated) {
+        return Some(true);
+    }
     if !will_be_done("secure-boot-key") {
         return Some(false);
     }
@@ -5771,7 +5888,7 @@ fn respects_every_rule_on_many_machines() {
     const CHOICES: usize = 12;
     let (catalogue, raw) = (catalogue(), raw_catalogue("modification"));
     let raw_leftovers = raw_catalogue("leftover");
-    let mut random = Random(0x5049_584f_4452_4f4d);
+    let mut random = Random(0x5049_4286_4dfb_4f4d);
     let mut retained = BTreeSet::new();
     let mut excluded = BTreeSet::new();
     let mut replaced = BTreeSet::new();
@@ -5812,7 +5929,10 @@ fn respects_every_rule_on_many_machines() {
             .then(|| facts("secure-boot"))
             .flatten()
             .map(|on| {
-                let list = unknown_mok();
+                let list = match simulated.done.contains(MOK) {
+                    true => enrolled_local_key(),
+                    false => unknown_mok(),
+                };
                 let enrolled = (facts("unknown-mok") == Some(true)).then_some(&list[..]);
                 let machine = simulated.machine.copy().secure_boot(!on, enrolled);
                 let machine = match facts("personal-key") {
@@ -5913,7 +6033,9 @@ fn respects_every_rule_on_many_machines() {
                             && !has("secure-boot-key")
                     }
                     Usage::Cachyos { kernel, .. } => {
-                        has("secure-boot-key") && has("kernel-cachyos-signing") == *kernel
+                        let done = |id: &str| has(id) || simulated.done.contains(id);
+                        let signs = has(SIGNING) || are_signed_locally(done, &simulated);
+                        has("secure-boot-key") && (if *kernel { signs } else { !has(SIGNING) })
                     }
                 };
                 let all = add.iter().all(|id| has(id));

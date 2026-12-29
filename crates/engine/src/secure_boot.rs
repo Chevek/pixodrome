@@ -59,7 +59,7 @@ pub enum SecureBootEffect {
     /// The CachyOS kernel only comes on request, with a step in the firmware.
     CachyosOnRequest,
     /// The personal key signs the CachyOS kernel: it is in the firmware, or the Setup
-    /// Mode lets it in.
+    /// Mode lets it in. Or the local key signs the one that is installed.
     CachyosSigned,
     /// No CachyOS kernel is possible, because of the NVIDIA card.
     CachyosImpossible,
@@ -210,9 +210,7 @@ impl<'a, 'i> Prospect<'a, 'i> {
 
     fn kernel_if_on(&self) -> Option<SecureBootEffect> {
         let is_possible = |m: &Modification| self.resolution.possible(&m.id).is_some();
-        let Some(kernel) = self.kernels().find(|m| is_possible(m)) else {
-            return self.no_kernel();
-        };
+        let kernel = self.kernels().find(|m| is_possible(m));
         let Resolution {
             catalogue,
             analysis,
@@ -223,17 +221,22 @@ impl<'a, 'i> Prospect<'a, 'i> {
             .modifications
             .iter()
             .any(|m| m.needs_setup_mode && analysis.state(m) == State::Done);
-        let once_asked = has_key
-            .then(|| {
-                self.resolution
-                    .with_additions(std::slice::from_ref(&kernel.id))
-            })
-            .flatten()
-            .filter(|with| with.contains(&kernel.id));
+        let once_asked = kernel.filter(|_| has_key).and_then(|kernel| {
+            let with = self
+                .resolution
+                .with_additions(std::slice::from_ref(&kernel.id))?;
+            with.contains(&kernel.id).then_some(with)
+        });
         let selection = once_asked.as_ref().unwrap_or(&self.ready);
         let verdict = kernel_verdict(catalogue, analysis, |m| {
             self.resolution.is_ensured(&m.id, selection)
         });
+        let is_usable_here = || {
+            verdict == KernelVerdict::Usable && !installed_kernels(catalogue, analysis).is_empty()
+        };
+        if kernel.is_none() && !is_usable_here() {
+            return self.no_kernel();
+        }
         match verdict {
             KernelVerdict::Usable => Some(SecureBootEffect::CachyosSigned),
             // It is perhaps signed, and the one that starts.
@@ -382,6 +385,9 @@ fn installed_kernels(catalogue: &Catalogue, analysis: &Analysis) -> Vec<String> 
     kernels.cloned().collect()
 }
 
+/// What signs them all with the local key, once it is enrolled.
+const LOCAL_SIGNING: &str = "kernel-cachyos-local-signing";
+
 /// Whether the CachyOS kernels can be used with Secure Boot once this is done. What signs one
 /// of them with the personal key signs them all, but the one for Easy Anti-Cheat. An NVIDIA
 /// card that no list knows, probably a recent one, counts too.
@@ -418,6 +424,12 @@ pub(crate) fn kernel_verdict(
             (false, may_be_there && keys().any(is_unknown))
         }
     };
+    let mut modifications = catalogue.modifications.iter();
+    let local_signing = modifications.find(|m| m.id == LOCAL_SIGNING);
+    // To update, it has signed those that are there, and each kernel of the catalogue brings it.
+    let is_signed_locally = analysis.detection(Detection::CachyosWithLocalKey) == Answer::Yes
+        && local_signing.is_some_and(|m| is_done(m) || analysis.state(m).is_applied());
+    let is_signed = is_signed || is_signed_locally;
     let mut cards = [Detection::GpuNvidiaCurrent, Detection::GpuNvidia580xx].into_iter();
     let refuses_driver = cards.any(|card| analysis.detection(card) != Answer::No);
     match (is_signed, refuses_driver) {

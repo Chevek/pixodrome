@@ -10,6 +10,8 @@ use super::{Answer, names_in};
 /// `MokListRT`, then `MokListRT1` and so on when the list is long.
 const LIST: &str = "MokListRT";
 const SHIM_VENDOR: &str = "-605dab50-e046-4300-abb6-3dd810dd8b23";
+/// What the user will be asked to remove at the next start.
+const DELETIONS: &str = "MokDel-605dab50-e046-4300-abb6-3dd810dd8b23";
 /// The copies that the kernel keeps for root.
 const COPIES: &str = "/sys/firmware/efi/mok-variables";
 
@@ -39,6 +41,18 @@ pub(super) fn has_certificate(variables: &Variables, certificate: &[u8]) -> Answ
     has_key(variables, |kind, signature| {
         *kind == X509 && signature == certificate
     })
+}
+
+/// Whether the next start may remove this certificate.
+pub(super) fn is_to_delete(variables: &Variables, certificate: &[u8]) -> Answer {
+    match variables.read(DELETIONS) {
+        Variable::Absent => Answer::No,
+        Variable::Unreadable => Answer::Undetermined,
+        Variable::Present { value, .. } => contains(&value, |kind, signature| {
+            *kind == X509 && signature == certificate
+        })
+        .map_or(Answer::Undetermined, Answer::from),
+    }
 }
 
 /// Whether one of the enrolled keys is what this looks for.

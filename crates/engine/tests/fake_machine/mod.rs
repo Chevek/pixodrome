@@ -50,6 +50,8 @@ impl FakeMachine {
             .unreadable(FORMER_LOCAL_KEY, io::ErrorKind::NotFound)
             .command(LOCAL_KEY_CHECK, 126, "")
             .file("/etc/default/grub", "GRUB_DEFAULT=saved\n")
+            // Without its kernels: only a CachyOS one matters here, for the local key.
+            .dir("/boot", &[])
             .command(DRIVER_MODULE_CHECK, 0, "")
             .command(DRIVER_SIGNATURE_CHECK, 126, "")
             .command(&format!("{SIGNED_DRIVER} older-kernel open"), 0, "")
