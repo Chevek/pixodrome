@@ -203,7 +203,7 @@ impl<'a> Machine<'a> {
             if !is_asked {
                 return Err(Refusal::TooEarly(step, key));
             }
-            if self.has_driver_to_lose() {
+            if self.has_driver_to_lose(driver) {
                 return Err(Refusal::AwaitingKey(step));
             }
         }
@@ -448,11 +448,16 @@ impl<'a> Machine<'a> {
         }
     }
 
-    /// A driver displays, or perhaps. It is lost even if the same one comes again: it is signed anew.
-    fn has_driver_to_lose(&self) -> bool {
+    /// A driver displays, or perhaps, and this one would replace it. One that is built here is lost
+    /// even if the same one comes again: it is signed anew. Universal Blue always signs with one key.
+    fn has_driver_to_lose(&self, new: Driver) -> bool {
         let module = match self.facts.driver {
             InstalledDriver::None => return false,
             InstalledDriver::Unknown => return true,
+            InstalledDriver::Ours {
+                driver: driver @ Driver::Protected(_),
+                ..
+            } if driver == new => return false,
             InstalledDriver::Ours { module, .. } | InstalledDriver::RpmFusion { module } => module,
         };
         match module {

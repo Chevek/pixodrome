@@ -145,7 +145,7 @@ Ce qui ne va pas dans la liste. `unknown` et `duplicate` cachent les autres.
 | `other-desktop` | `id`, `desktops` | faite pour un autre bureau |
 | `not-detected`, `none-detected`, `ruled-out`, `undetermined` | `id`, `detections` | ne convient pas à la machine, avec le [sens du plan](plan-json.md#pourquoi-une-modification-est-écartée). `ruled-out` et `undetermined` valent aussi pour les conditions d'un reste |
 | `awaiting-local-key` | `id` | c'est un noyau CachyOS, ce qui le met par défaut, ou ce qui remplacerait un pilote en place, avant que la clé locale, demandée par cette liste ou par une précédente, soit confirmée |
-| `awaiting-universal-blue-key` | `id` | « Protected Games » remplacerait un pilote qui marche, ou peut-être, avant que la clé d'Universal Blue soit confirmée. Un pilote que root constate refusé par Secure Boot n'attend pas |
+| `awaiting-universal-blue-key` | `id` | « Protected Games » remplacerait un pilote qui marche, ou peut-être, avant que la clé d'Universal Blue soit confirmée. Un pilote que root constate refusé par Secure Boot n'attend pas, ni la mise à jour de ce même pilote, que la même clé signe |
 | `incompatible` | `ids`, deux | ces deux-là ne vont pas ensemble |
 | `incompatible-with-computer` | `id`, `with` | ne va pas avec cette modification ou ce reste, qui est sur la machine ou que le prochain démarrage demande |
 | `perhaps-incompatible-with-computer` | `id`, `with` | ne va pas avec ce reste, et rien ne dit s'il est sur la machine |

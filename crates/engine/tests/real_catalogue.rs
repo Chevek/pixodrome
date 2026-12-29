@@ -3933,7 +3933,8 @@ fn breaks_the_decision(list: &[String], catalogue: &[Entry], simulated: &Simulat
                 let has_its_key = simulated.done.contains("universal-blue-key");
                 let mut kernels = earlier.iter().map(String::as_str);
                 is_another_key
-                    || is_on && !has_its_key && would_lose
+                    // Its update has the same signature.
+                    || is_on && !has_its_key && would_lose && there != Some(id)
                     || kernels.any(|id| id == CACHYOS_DEFAULT || CACHYOS.contains(&id))
             }
             id if BUILT_HERE.contains(&id) => is_on && !has_key && would_lose,

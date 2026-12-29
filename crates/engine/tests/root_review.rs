@@ -276,6 +276,30 @@ fn a_driver_that_works_waits_for_the_key_of_the_protected_games() {
     }
 }
 
+/// The update of a driver signs it with the same key as before if Universal Blue does, but with the
+/// local key if this computer does: this one has to be confirmed first.
+#[test]
+fn an_update_only_waits_for_a_key_that_the_driver_does_not_have() {
+    for (card, [signed, performance, _]) in NVIDIA {
+        let there = machine(card, &[signed, FEDORA]);
+        assert_eq!(refusals(&there, &[UBLUE, signed]), []);
+        assert_eq!(refusals(&awaiting(there, &[UBLUE]), &[signed]), []);
+
+        let there = machine(card, &[performance]);
+        let refused = refusals(&there, &[KEY, performance]);
+        assert_eq!(refused, [awaits_local_key(performance)]);
+        assert_eq!(refusals(&enrolled(there), &[performance]), []);
+    }
+    // The other series is another driver.
+    let two = [NVIDIA[0].0, NVIDIA[1].0].map(|card| (card.0, card.1, "0x030000"));
+    let there = machine(NVIDIA[0].0, &["nvidia-signed"]).pci(&two);
+    let other = "nvidia-signed-580xx";
+    assert_eq!(
+        refusals(&there, &[UBLUE, other]),
+        [awaits_universal_blue(other)]
+    );
+}
+
 /// The same for the driver that this computer builds.
 #[test]
 fn a_driver_that_works_waits_for_the_local_key() {
