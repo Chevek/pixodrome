@@ -253,6 +253,23 @@ fn a_key_that_signs_nothing_can_go_at_once() {
     assert_eq!(plan(&catalogue, &protected, &[]).warnings, [restore]);
 }
 
+/// The local key would end the protected games. A CachyOS kernel is of no use with this driver, but
+/// it would no longer start: it is named.
+#[test]
+fn with_protected_games_the_local_key_is_not_proposed() {
+    let catalogue = catalogue();
+    let there = [
+        "nvidia-signed",
+        "universal-blue-key",
+        "kernel-cachyos-gcc",
+        SIGNING,
+    ];
+    let machine = with_key(&catalogue, RTX_5090, on, &there);
+    let plan = plan(&catalogue, &machine, &[]);
+    let expected = former_key(&["kernel-cachyos-gcc"], FormerKeyStep::RestoreFactoryKeys);
+    assert!(plan.warnings.contains(&expected), "{:?}", plan.warnings);
+}
+
 /// The factory keys would erase it: the local key comes first, and it needs Secure Boot.
 #[test]
 fn without_secure_boot_it_is_turned_on_first() {

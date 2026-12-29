@@ -1026,7 +1026,8 @@ fn former_personal_key(leftover: &str, signed: &[String], next: &FormerKeyStep) 
          Pixodrome converts nothing by itself"
     );
     let signed = signed.join(", ");
-    if !signed.is_empty() {
+    let can_go = *next == FormerKeyStep::RestoreFactoryKeys;
+    if !signed.is_empty() && !can_go {
         text.push_str(&format!(
             ". What this personal key signed goes on starting as long as it is there. Do not \
              restore the factory keys in the firmware settings yet: that would erase it, and \
@@ -1076,6 +1077,12 @@ fn former_personal_key(leftover: &str, signed: &[String], next: &FormerKeyStep) 
         ),
     };
     text.push_str(&format!(". {step}"));
+    if !signed.is_empty() && can_go {
+        text.push_str(&format!(
+            ". Without this personal key, Secure Boot refuses {signed}, which already cannot be used \
+             with the NVIDIA driver"
+        ));
+    }
     text
 }
 

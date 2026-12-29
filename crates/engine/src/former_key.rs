@@ -40,7 +40,8 @@ pub enum FormerKeyStep {
     SignKernels,
     /// The local key is enrolled, and only the user builds the driver again.
     RebuildDriver { command: &'static str },
-    /// Nothing needs the personal key any more: the factory keys can come back.
+    /// Nothing needs the personal key any more: the factory keys can come back. Next to "Protected
+    /// Games", they end the start of the CachyOS kernels that it signed, of no use there.
     RestoreFactoryKeys,
 }
 
@@ -59,16 +60,15 @@ impl<'a> Resolution<'a, '_> {
         let analysis = self.analysis;
         let mut leftovers = self.catalogue.leftovers.iter();
         let leftover = leftovers.find(|l| l.id == FORMER_PERSONAL_KEY && self.is_found(l))?;
-        // This driver has another key, and is only for the kernel of Fedora.
+        // This driver has another key, and is only for the kernel of Fedora. The local key would end
+        // the protected games: it is not proposed, even for a kernel of no use with this driver.
         let mut modifications = self.catalogue.modifications.iter();
         let is_protected =
             modifications.any(|m| m.is_driver_for_secure_boot() && self.is_in_place(m));
-        let (kernels, driver) = if is_protected {
-            (Vec::new(), None)
-        } else {
-            let kernels = kernels_without_local_signature(self.catalogue, analysis);
-            (kernels, self.driver_without_local_signature())
-        };
+        let kernels = kernels_without_local_signature(self.catalogue, analysis);
+        let driver = self
+            .driver_without_local_signature()
+            .filter(|_| !is_protected);
 
         let is_requested = || {
             let mut selected = selection.modifications();
@@ -79,7 +79,7 @@ impl<'a> Resolution<'a, '_> {
         };
         let next = if !self.are_detected(&[Detection::SecureBoot]) {
             FormerKeyStep::TurnSecureBootOn
-        } else if kernels.is_empty() && driver.is_none() {
+        } else if is_protected || kernels.is_empty() && driver.is_none() {
             FormerKeyStep::RestoreFactoryKeys
         } else if !has_local_key(self.catalogue, analysis) {
             if is_requested() {

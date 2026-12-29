@@ -74,7 +74,7 @@ fn text(machine: FakeMachine, options: &[&str]) -> String {
         output.contains("- Personal Secure Boot Key in the Firmware\n   former-personal-key\n")
     );
     // The leftover says what becomes of it: no other text calls this a conflict.
-    assert!(!output.contains("Pixodrome cannot undo"), "{output}");
+    assert!(!output.contains("secure-boot-key is already applied"), "{output}");
     assert!(
         line.contains("Pixodrome converts nothing by itself"),
         "{line}"
@@ -159,6 +159,20 @@ fn without_secure_boot_the_factory_keys_stay_away() {
     assert!(line.contains(first), "{line}");
     let turn_on = json!({ "code": "turn-secure-boot-on" });
     assert_eq!(json(off(), &[]), expected(&["kernel-cachyos-lto"], turn_on));
+}
+
+#[test]
+fn with_protected_games_the_kernel_that_would_stop_is_named() {
+    let there = &[
+        "nvidia-signed",
+        "universal-blue-key",
+        "kernel-cachyos-gcc",
+        "kernel-cachyos-signing",
+    ];
+    let line = text(with_key(RTX_5090, true, false, there), &[]);
+    let stops = "Without this personal key, Secure Boot refuses kernel-cachyos-gcc";
+    assert!(line.contains(stops), "{line}");
+    assert!(!line.contains("Do not restore"), "{line}");
 }
 
 #[test]

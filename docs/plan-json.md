@@ -304,7 +304,7 @@ Puis, à part :
 `former-personal-key` ([marche à suivre complète](../documentations/secure-boot.md#une-ancienne-clé-personnelle--quitter-cette-clé)) :
 
 - Rien n'est urgent, et rien n'est converti d'office. Le dire.
-- `signed` : les modifications et les restes que la clé locale n'a pas signés, ou peut-être. S'il n'est pas vide, dire **de ne pas restaurer les clés d'usine** : elles effacent cette clé, et Secure Boot refuserait alors ce que nomme `signed`.
+- `signed` : les modifications et les restes que la clé locale n'a pas signés, ou peut-être. S'il n'est pas vide, dire **de ne pas restaurer les clés d'usine** : elles effacent cette clé, et Secure Boot refuserait alors ce que nomme `signed`. Seule exception, `restore-factory-keys` avec « Protected Games » : ce sont des noyaux CachyOS, inutilisables avec ce pilote. Dire seulement qu'ils ne démarreront plus.
 - `next` : l'étape suivante, une seule à la fois. Après chacune, relancer Pixodrome.
 - `rebuild_modules_command` : pour les autres modules d'`akmods`, que Pixodrome ne connaît pas. À donner avec `restore-factory-keys`, et à lancer une fois la clé locale acceptée.
 
