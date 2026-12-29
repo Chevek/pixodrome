@@ -27,6 +27,24 @@ set_bounds() {
     fi
 }
 
+# What the trials keep between the runs. It can be deleted when nothing runs.
+cache="${PIXODROME_TEST_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/pixodrome-tests}"
+
+# Whether this run has the shortcuts of shortcuts.sh. GitHub has none: every night, everything is
+# made again there. Nor has this computer with PIXODROME_NO_SHORTCUTS=1.
+has_shortcuts() { [[ -z ${GITHUB_ACTIONS:-}${PIXODROME_NO_SHORTCUTS:-} ]]; }
+
+# The options of podman for them, as an array, faster: what ccache has made.
+# shellcheck disable=SC2034  # for the scripts that start the containers
+find_shortcuts() {
+    faster=()
+    has_shortcuts || return 0
+    # For root and akmods of each container.
+    mkdir -p "$cache/compiled"/ccache
+    chmod 777 "$cache/compiled"/ccache
+    faster=(--volume "$cache/compiled:/var/cache/compiled:z")
+}
+
 # In GB. Other programs of this computer use the memory too, and what they need changes: no
 # container starts while less than the reserve is available, 8 GB or a third of all.
 # PIXODROME_MEMINFO: another file for the memory, for tests/containers-common.sh.

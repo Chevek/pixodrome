@@ -34,6 +34,9 @@
 # own copy of the packages, which takes no space on Btrfs or XFS. The lists of the
 # repositories are read again at every run, and dnf still checks each package that it takes
 # from there. The directory can be deleted when nothing runs.
+#
+# On this computer, the shortcuts of shortcuts.sh are in every container. GitHub has none, nor has
+# this computer with PIXODROME_NO_SHORTCUTS=1.
 set -euo pipefail
 here="$(cd "$(dirname "$0")/../.." && pwd)"
 # shellcheck source=tests/containers/common.sh
@@ -107,8 +110,8 @@ if [[ -n $list ]]; then printf '%s\n' "${tasks[@]}"; exit; fi
 [[ ${#tasks[@]} -gt 0 ]] || usage "No case in the part $part"
 
 [[ $EUID -ne 0 ]] || { echo "Not as root: the containers must be rootless." >&2; exit 2; }
-cache="${PIXODROME_TEST_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/pixodrome-tests}"
 mkdir -p "$cache/images"
+find_shortcuts
 
 cargo build --locked --quiet --manifest-path "$here/Cargo.toml" --package pixodrome-cli --package pixodrome-application \
     --target-dir "$here/target"

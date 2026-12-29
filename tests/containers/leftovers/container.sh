@@ -17,7 +17,7 @@ fail() {
 make_base() {
     # Not "podman build": one that is interrupted leaves its containers.
     podman run --detach --init --name "$container" --label "pixodrome-run=$$" \
-        --volume "$run/packages-$version:/var/cache/libdnf5:z" "$image:$version" sleep infinity > "$work/log" 2>&1 ||
+        --volume "$run/packages-$version:/var/cache/libdnf5:z" "${faster[@]}" "$image:$version" sleep infinity > "$work/log" 2>&1 ||
         fail "the base cannot start"
     # Nothing runs the services here. The rest works without them.
     # shellcheck disable=SC2016
@@ -28,6 +28,10 @@ make_base() {
         chmod +x /usr/local/bin/systemctl
         dnf install -y --setopt=install_weak_deps=False @core libdnf5-plugin-actions
         mkdir -p /usr/libexec/pixodrome' || fail "the base cannot be made"
+    if has_shortcuts; then
+        podman cp "$here/tests/containers/shortcuts.sh" "$container:/root/"
+        inside /root/shortcuts.sh || fail "the base cannot be made"
+    fi
     podman commit --quiet "$container" "$base" >> "$work/log" 2>&1 || fail "the base cannot be kept"
 }
 
@@ -41,7 +45,7 @@ start() {
     podman run --detach --rm --init --name "$container" --label "pixodrome-run=$$" \
         --volume "$work/osrelease:/proc/sys/kernel/osrelease:ro,z" \
         --volume "$run/cpuinfo:/proc/cpuinfo:ro,z" --volume "$cache/images:/var/cache/images:z" \
-        --volume "$work/packages:/var/cache/libdnf5:z" \
+        --volume "$work/packages:/var/cache/libdnf5:z" "${faster[@]}" \
         --security-opt unmask=/sys/firmware --tmpfs /sys/firmware:rw,notmpcopyup \
         --tmpfs /sys/class/tpm:rw,notmpcopyup --tmpfs /sys/class/iommu:rw,notmpcopyup \
         --tmpfs /sys/bus/pci/devices:rw,notmpcopyup "${@:2}" "$base" sleep infinity > "$work/log"
