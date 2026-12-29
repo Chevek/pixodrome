@@ -57,6 +57,11 @@ rule_is_there() { if "$here/system/pixodrome-default-kernel" check; then echo ye
 computer $old
 module $old 620.85.02
 is "the rule is there" "$(rule_is_there)" yes
+is "the plugin of the EAC entry does not come with it" "$([[ -e $hooks/97-pixodrome-eac.install ]] || echo none)" none
+echo "exit 4" > "$hooks/97-pixodrome-eac.install"; "$here/system/pixodrome-default-kernel" install
+is "but the one of an older version, which would stop the others, is replaced" \
+    "$(cmp "$here/system/97-pixodrome-eac.install" "$hooks/97-pixodrome-eac.install" && echo same)" same
+rm "$hooks/97-pixodrome-eac.install"
 comes $new
 starts "a new kernel waits for its module" $old
 is "akmods builds it at the next start" "$(units)" "akmods@$new.service"

@@ -69,6 +69,9 @@ install_rule() {
     mkdir -p "$hooks" "$actions"
     install -m 755 "${helpers[@]/#/$here/}" "$hooks/"
     rule > "$driver_rule"
+    # The one of an older Pixodrome fails on a full /boot, and the plugin above would not run.
+    # The local key would keep it there: the plan no longer offers this entry.
+    [[ ! -e $hooks/97-pixodrome-eac.install ]] || install -m 755 "$here/97-pixodrome-eac.install" "$hooks/"
 }
 is_installed() {
     local name
