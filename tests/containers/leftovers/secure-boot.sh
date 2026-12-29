@@ -121,7 +121,7 @@ case_cachyos_local_key() {
 # shellcheck disable=SC2016
 back_to_the_protected_games() {
     local removal=akmods-key-removal fedora=kernel-fedora-default former=/var/lib/pixodrome/former-local-key.der commands
-    choices=(--add $removal)
+    choices=(--add "$removal")
     expect_plan "retained $fedora $removal" "$fedora $removal"
     expect_plan warnings "refused-kernels eac-entry-later"
     commands="$(ask commands $removal)" || fail "no plan"
@@ -145,7 +145,7 @@ back_to_the_protected_games() {
     expect_plan warnings "refused-kernels eac-entry-later"
     expect "the MOK screen is missed" "rm /root/requests; show-keys"
     expect_default "it starts all the same" "$last"
-    choices=(--add $removal)
+    choices=(--add "$removal")
     apply $removal
     expect "the request is made again" "[[ \$(< /root/requests) == '--delete $former' ]]"
 

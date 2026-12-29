@@ -203,7 +203,9 @@ replace_by_signed() {
     commands="$(ask commands $removal)"
     if as_pixodrome $removal "$commands"; then fail "the key is deleted before the default kernel"; fi
     expect "no deletion of a key is requested yet" "refute grep -e --delete /root/requests"
-    inside "echo GRUB_DEFAULT=saved > /etc/default/grub" || fail "no startup menu"
+    # No kernel has its startup image in these containers.
+    inside "echo GRUB_DEFAULT=saved > /etc/default/grub; . /var/lib/pixodrome/nvidia-signed
+        cp --update=none /lib/modules/\$kernel/vmlinuz /boot/vmlinuz-\$kernel; touch /boot/initramfs-\$kernel.img" || fail "no startup menu"
     apply $fedora
     # The request for the new key is not asked for twice.
     as_pixodrome $removal "$commands" || fail "the commands of $removal failed"
