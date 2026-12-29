@@ -160,7 +160,7 @@ certificates() {
     for key; do
         # Some tests enrol a file that is no certificate.
         [[ -e $key && $(od -An -t x1 -N 2 "$key" | tr -d " ") == 3082 ]] || continue
-        size="$(stat -c %s "$key")"
+        size="$(stat -Lc %s "$key")"
         printf "\xa1\x59\xc0\xa5\xe4\x94\xa7\x4a\x87\xb5\xab\x15\x5c\x2b\xf0\x72"
         number $((size + 44)); number 0; number $((size + 16)); head -c 16 /dev/zero; cat "$key"
     done
@@ -232,10 +232,10 @@ refute='refute() { if "$@"; then echo "succeeds: $*"; return 1; fi; }'
 inside() { podman exec --interactive --env TARGET_USER=root "$container" bash -e -c "$refute; $1" bash "${@:2}" >> "$work/log" 2>&1 <<< bcdfgh; }
 
 # The same for the commands of the catalogue: the identifier that declares what may be
-# removed, then the commands.
+# removed, then the commands. And what may be removed, if an earlier plan said it.
 as_pixodrome() {
     local removes last status=0
-    removes="$(ask removes "$1")" || fail "no plan"
+    removes="${3-$(ask removes "$1")}" || fail "no plan"
     last="$(podman exec "$container" dnf history list --json)"
     # shellcheck disable=SC2016
     inside 'rm -rf /run/control; mkdir -p -m 700 /run/control
@@ -370,12 +370,14 @@ choose_cachyos() {
     expect_plan "retained secure-boot-key kernel-cachyos-signing" "secure-boot-key kernel-cachyos-signing"
 }
 
-# Runs the commands of a modification, after those of what it needs.
+# Runs the commands of a modification, after those of what it needs. They are those of one plan, as
+# in an application: once its key is requested, the next plan makes some drivers wait.
 apply() {
-    local commands
-    apply_needs "$1"
+    local commands removes
     commands="$(ask commands "$1")" || fail "no plan"
-    as_pixodrome "$1" "$commands" || fail "the commands of $1 failed"
+    removes="$(ask removes "$1")" || fail "no plan"
+    apply_needs "$1"
+    as_pixodrome "$1" "$commands" "$removes" || fail "the commands of $1 failed"
     ok "the commands of $1 succeed"
     expect "dnf check finds no problem" "dnf check"
 }

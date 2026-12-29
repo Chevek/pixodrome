@@ -1,13 +1,40 @@
 #!/usr/bin/bash
 # Creates the key that signs the modules built by akmods, unless it is there. As root.
 #
+#   pixodrome-akmods-key [mok]      with "mok", a certificate that mokutil accepts to enrol
+#
 # kmodgenca writes in it the country that "locale" gives. The language of the root helper,
 # C.UTF-8, has none: the kmodgenca of Fedora then takes US, but the one that the COPR
 # kernel-cachyos-lto brings fails (documentations/recherche-akmods-cachyos.md). Both are
 # scripts of bash: this function answers them in place of the real tool.
 set -euo pipefail
 
-[[ ! -e ${PIXODROME_ROOT:-}/etc/pki/akmods/certs/public_key.der ]] || exit 0
+certs="${PIXODROME_ROOT:-}/etc/pki/akmods/certs" private="${PIXODROME_ROOT:-}/etc/pki/akmods/private/private_key.priv"
+public="$certs/public_key.der"
+
+# mokutil refuses to enrol a certificate that the "db" base of the firmware has, although the
+# CachyOS kernel only trusts the list of shim. So the same key gets another certificate. Its name
+# and number stay, by which Linux finds the key of a module: those that are built stay accepted.
+# Not so for a signed kernel, which holds the whole certificate, but none is signed before shim has
+# it. One day less than kmodgenca gives: never the same certificate, even in the same second.
+renew() {
+    local number
+    number="$(openssl x509 -inform DER -in "$public" -noout -serial)"
+    trap 'rm -f "$certs/pixodrome-mok.new"' EXIT
+    openssl x509 -inform DER -in "$public" -key "$private" -set_serial "0x${number#serial=}" -days 3649 \
+        -outform DER -out "$certs/pixodrome-mok.new"
+    chmod 644 "$certs/pixodrome-mok.new"
+    mv -f "$certs/pixodrome-mok.new" "$certs/pixodrome-mok.der"
+    ln -sf pixodrome-mok.der "$public"
+    echo "The firmware already trusts the key of akmods, but not as a MOK key: it gets a new certificate to enrol."
+}
+if [[ -e $public ]]; then
+    if [[ ${1:-} == mok && "$(mokutil --test-key "$public" || true)" == *"already in db"* ]]; then
+        status=0; "${0%/*}/pixodrome-signatures" enrolled "$public" 2> /dev/null || status=$?
+        [[ $status != 1 ]] || renew
+    fi
+    exit 0
+fi
 # shellcheck disable=SC2329 # called by kmodgenca
 locale() { echo US; }
 export -f locale

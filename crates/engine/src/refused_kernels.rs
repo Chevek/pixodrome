@@ -3,10 +3,10 @@
 //! can be done. The same for a driver of the NVIDIA card that it refuses. See docs/adr/0008.
 
 use crate::driver_module::DriverSignature;
-use crate::local_key_first::NextPass;
+use crate::local_key_first::{LOCAL_KEY_REQUEST, NextPass};
 use crate::resolution::{NVIDIA_DRIVERS, Resolution, Selection};
 use crate::secure_boot::{
-    KernelVerdict, RefusedKernels, driver_for_secure_boot, kernel_verdict, refused_kernels_after,
+    RefusedKernels, driver_for_secure_boot, may_have_nvidia_card, refused_kernels_after,
     way_back_to_fedora,
 };
 use crate::states::Signer;
@@ -57,7 +57,7 @@ impl<'a> Resolution<'a, '_> {
             Some(repair) if selection.contains(&repair.id) => FedoraDefault::ToRun,
             _ => FedoraDefault::LeftOut,
         };
-        let ways = self.ways_out(&refused.kernels, selection);
+        let ways = self.ways_out(selection);
         Some(Warning::RefusedKernels {
             refused,
             fedora_default,
@@ -66,7 +66,7 @@ impl<'a> Resolution<'a, '_> {
     }
 
     /// The driver for the NVIDIA card comes first: it decides what is displayed.
-    fn ways_out(&self, kernels: &[String], selection: &Selection<'a>) -> Vec<WayOut> {
+    fn ways_out(&self, selection: &Selection<'a>) -> Vec<WayOut> {
         let is_driver = |m: &&Modification| m.choice.as_deref() == Some(NVIDIA_DRIVERS);
         let mut modifications = self.catalogue.modifications.iter();
         let applied = modifications.find(|m| is_driver(m) && self.is_in_place(m));
@@ -97,7 +97,7 @@ impl<'a> Resolution<'a, '_> {
         } else {
             ways.extend(applied.and_then(|driver| self.driver_signing_way(driver)));
         }
-        ways.extend(self.signing_way(kernels));
+        ways.extend(self.signing_way(selection));
         ways.push(WayOut::TurnSecureBootOff);
         ways
     }
@@ -149,9 +149,17 @@ impl<'a> Resolution<'a, '_> {
         let keys = applied.map_or(&[][..], |driver| &driver.requires_if_secure_boot);
         let is_planned =
             |id: &&String| selection.contains(id) && state(id).is_some_and(|state| state.to_run());
-        // Or the one of the driver that replaces it at the next pass.
+        let replacement = selection.modifications().find(|m| {
+            let replaces = match applied {
+                Some(applied) => m.replaces.contains(&applied.id),
+                None => leftover.is_some_and(|l| l.replacements().contains(&m.id)),
+            };
+            replaces && self.analysis.state(m).to_run()
+        });
+        // Or the one of the driver that replaces it, now or at the next pass.
+        let new_keys = replacement.map_or(&[][..], |by| &by.requires_if_secure_boot);
         let next_key = next_pass.filter(|next| next.keeps(driver));
-        let planned_key = keys.iter().find(is_planned);
+        let planned_key = keys.iter().chain(new_keys).find(is_planned);
         let planned_key = planned_key.or(next_key.map(|next| &next.key.id)).cloned();
         let has_key = keys.iter().any(|id| state(id) == Some(State::Done));
         let mut ways = Vec::new();
@@ -162,7 +170,7 @@ impl<'a> Resolution<'a, '_> {
         {
             ways.extend(self.protected_games_way(applied));
         }
-        if planned_key.is_none() && !has_key {
+        if planned_key.is_none() && !has_key && replacement.is_none() {
             let by_itself = applied.and_then(|driver| self.driver_signing_way(driver));
             if matches!(&by_itself, Some(WayOut::SignDriver { setup_mode, .. }) if *setup_mode) {
                 ways.extend(keys.iter().find_map(|key| self.key_way(key)));
@@ -171,6 +179,7 @@ impl<'a> Resolution<'a, '_> {
         }
         // Of no use as long as the present key is known not to be enrolled.
         if signer == Some(Signer::Another)
+            && replacement.is_none()
             && (has_key || self.analysis.local_key() == LocalKey::Unverified)
         {
             ways.push(WayOut::RebuildDriver {
@@ -182,6 +191,7 @@ impl<'a> Resolution<'a, '_> {
             driver: driver.clone(),
             keys: keys.to_vec(),
             planned_key,
+            replaced_by: replacement.map(|m| m.id.clone()),
             ways,
         };
         Some((driver, warning))
@@ -219,28 +229,24 @@ impl<'a> Resolution<'a, '_> {
         })
     }
 
-    /// To sign those of these kernels that can be, through the Setup Mode.
-    fn signing_way(&self, kernels: &[String]) -> Option<WayOut> {
-        let modifications = self.catalogue.modifications.iter();
-        let key = modifications.clone().find(|m| m.needs_setup_mode)?;
-        if self.analysis.state(key) == State::Done {
+    /// To have them signed with the local key, once it is enrolled. Of no use next to an NVIDIA
+    /// card, whose driver they refuse.
+    fn signing_way(&self, selection: &Selection<'a>) -> Option<WayOut> {
+        let key = self.possible(LOCAL_KEY_REQUEST)?;
+        let mut keys = self.catalogue.modifications.iter();
+        let has_personal_key =
+            keys.any(|m| m.needs_setup_mode && self.analysis.state(m) == State::Done);
+        if selection.contains(&key.id)
+            || has_personal_key
+            || self.analysis.state(key) == State::Done
+            || may_have_nvidia_card(self.analysis)
+        {
             return None;
         }
-        let mut add: Vec<_> = kernels.to_vec();
-        add.retain(|kernel| self.possible(kernel).is_some());
-        if add.is_empty() {
-            // A leftover is signed with the kernels of the catalogue.
-            let mut kernels = self.catalogue.modifications.iter();
-            let kernel = kernels.find(|m| m.unsigned_kernel && self.possible(&m.id).is_some());
-            add.extend(kernel.map(|kernel| kernel.id.clone()));
-        }
-        let risky = self.analysis.is_setup_mode_risky();
-        if risky {
-            add.insert(0, key.id.clone());
-        }
+        let add = vec![key.id.clone()];
         let with = self.with_additions(&add)?;
-        let verdict = kernel_verdict(self.catalogue, self.analysis, |m| with.contains(&m.id));
-        (verdict == KernelVerdict::Usable).then_some(WayOut::SignKernels { add, risky })
+        with.contains(&key.id)
+            .then_some(WayOut::SignKernels { add })
     }
 
     /// What the plan would come to if the user added these too: nothing if that is

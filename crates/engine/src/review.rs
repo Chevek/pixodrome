@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::driver_module::{MissingModule, repair};
+use crate::driver_module::{DriverSignature, MissingModule, repair};
 use crate::local_key_first::{LOCAL_KEY_REQUEST, OnMachine, kept_instead_of};
 use crate::resolution::alternatives;
 use crate::secure_boot::signs_kernels;
@@ -232,6 +232,11 @@ impl<'a> Review<'a> {
                 }
             },
             leftover: &|leftover| leftover.verify(self.run).into(),
+            // Found out here, whatever the interface says.
+            refuses_driver: &|| {
+                let signature = DriverSignature::find(self.catalogue, self.analysis, self.run);
+                signature == DriverSignature::Refused
+            },
         };
         kept_instead_of(modification, self.catalogue, self.analysis, &found).is_some()
     }

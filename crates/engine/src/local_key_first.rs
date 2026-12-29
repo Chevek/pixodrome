@@ -1,12 +1,10 @@
-//! The local key first: what works is only replaced by what this key signs once Secure Boot has it.
-//! The user may miss the MOK screen, and would then have neither. The first pass asks for
-//! the key, the next one does what waited. The plan and the root helper follow the same rule,
-//! but each asks in its own way whether the key is still to enrol: root never trusts the copy of
-//! its certificate that the plan reads.
-//!
-//! For something else than a driver, only [`kept_instead_of`] changes.
+//! The local key first: what works is only replaced by what this key signs once Secure Boot has it,
+//! and a CachyOS kernel only comes then, already signed. The user may miss the MOK screen, and would
+//! then have neither. The first pass asks for the key, the next one does what waited. The plan and
+//! the root helper follow the same rule, but each asks in its own way whether the key is still to
+//! enrol: root never trusts the copy of its certificate that the plan reads.
 
-use crate::driver_module::is_driver;
+use crate::driver_module::{DriverSignature, is_driver};
 use crate::resolution::{NVIDIA_DRIVERS, Resolution, Selection};
 use crate::states::Presence;
 use crate::suitability::may_have_its_hardware;
@@ -20,7 +18,7 @@ pub(crate) struct NextPass<'a> {
     pub(crate) key: &'a Modification,
     /// In the order of application, with what needs them.
     pub(crate) waiting: Vec<&'a Modification>,
-    /// What stays until then, or perhaps: modifications and leftovers.
+    /// What stays until then, or perhaps: modifications and leftovers. Empty for a kernel.
     pub(crate) kept: Vec<&'a str>,
 }
 
@@ -41,6 +39,7 @@ impl<'a> NextPass<'a> {
                 presence => presence,
             },
             leftover: &|leftover| analysis.presence(leftover),
+            refuses_driver: &|| analysis.driver_signature == DriverSignature::Refused,
         };
         let mut kept = Vec::new();
         let mut waits = |m: &Modification| {
@@ -83,10 +82,14 @@ impl From<&NextPass<'_>> for Warning {
 pub(crate) struct OnMachine<'f> {
     pub(crate) modification: &'f dyn Fn(&Modification) -> Presence,
     pub(crate) leftover: &'f dyn Fn(&Leftover) -> Presence,
+    /// Whether Secure Boot refuses the driver in use, for certain. Not if its key only waits for
+    /// the MOK screen, nor without an answer.
+    pub(crate) refuses_driver: &'f dyn Fn() -> bool,
 }
 
 /// The rule: what this computer keeps instead of this modification as long as the local key is
-/// to enrol. `None` if it does not have to wait. A doubt keeps what is perhaps there.
+/// to enrol. `None` if it does not have to wait. A doubt keeps what is perhaps there. Nothing for a
+/// kernel and what makes it start by default, which wait all the same: the kernel of Fedora starts.
 pub(crate) fn kept_instead_of<'a>(
     modification: &Modification,
     catalogue: &'a Catalogue,
@@ -97,13 +100,16 @@ pub(crate) fn kept_instead_of<'a>(
         .requires_if_secure_boot
         .iter()
         .any(|key| key == LOCAL_KEY_REQUEST);
-    if !is_signed_by_it || !is_driver(modification) {
+    if !is_signed_by_it {
         return None;
     }
     let may_be_there = |presence| !matches!(presence, Presence::Absent);
     // It replaces nothing: it is already there, or no other one is.
     if matches!((found.modification)(modification), Presence::Found) {
         return None;
+    }
+    if !is_driver(modification) {
+        return Some(Vec::new());
     }
     let drivers = catalogue.modifications.iter().filter(|m| {
         is_driver(m)
@@ -116,5 +122,6 @@ pub(crate) fn kept_instead_of<'a>(
     });
     let ids = drivers.map(|m| &m.id).chain(leftovers.map(|l| &l.id));
     let kept: Vec<_> = ids.map(String::as_str).collect();
-    (!kept.is_empty()).then_some(kept)
+    // One that Secure Boot refuses does nothing already: missing the MOK screen loses nothing.
+    (!kept.is_empty() && !(found.refuses_driver)()).then_some(kept)
 }

@@ -171,8 +171,8 @@ Mêmes codes dans `reason`, dans `other_reasons`, et dans la raison `replacement
 |---|---|
 | `awaiting-setup-mode` (`key`) | **mise de côté** : elle serait retenue si le firmware était en Setup Mode. Elle est cette clé, ou en dépend. Ni un échec, ni un refus : la montrer à part. Toujours seule raison |
 | `risky-setup-mode` (`key`) | elle est cette clé ou en dépend, et le Setup Mode est risqué sur cet ordinateur : voir `risky-setup-mode-avoided`. Toujours seule raison. Ajouter aussi `key` la lève, pas seulement une modification qui en dépend |
-| `awaiting-local-key` (`key`) | **mise de côté** : elle remplacerait un pilote en place avant que cette clé locale, demandée par ce plan, soit confirmée. Ou elle dépend d'une telle modification. Voir l'avertissement `local-key-first`. La montrer à part. Toujours seule raison |
-| `key-on-request` (`key`) | elle a besoin de cette clé personnelle, qui n'est pas enrôlée, et Secure Boot est actif ou le firmware est en Setup Mode. Rien ne la retient d'office ([ADR 0008](adr/0008-cachyos-sur-demande-avec-secure-boot.md)) : la proposer comme un choix, sans la conseiller |
+| `awaiting-local-key` (`key`) | **mise de côté** : c'est un noyau CachyOS, ou elle remplacerait un pilote en place, avant que cette clé locale, demandée par ce plan, soit confirmée. Ou elle dépend d'une telle modification. Voir l'avertissement `local-key-first`. La montrer à part. Toujours seule raison |
+| `key-on-request` (`key`, `setup_mode`) | elle a besoin de cette clé, qui n'est pas enrôlée, et Secure Boot est actif ou le firmware est en Setup Mode. `setup_mode` à `false` : la clé locale, à confirmer à l'écran MOK, en deux passages ; à `true` : la clé personnelle, que le firmware n'accepte qu'en Setup Mode. Rien ne la retient d'office ([ADR 0008](adr/0008-cachyos-sur-demande-avec-secure-boot.md)) : la proposer comme un choix, sans la conseiller |
 | `driver-module-missing` | elle serait retenue, mais le pilote NVIDIA doit d'abord être réparé. Toujours seule raison |
 | `undoes-before-restart` (`undone`) | elle annulerait ces modifications, qui viennent d'être appliquées et attendent le redémarrage. Jusque-là, elle ne vient que si l'utilisateur l'ajoute |
 
@@ -287,12 +287,12 @@ Puis un seul de ces trois, au plus. Le bilan doit le rappeler : `NextSteps` le d
 | `check-secure-boot-after-restart` | `key` | *Information.* Ce plan enrôle cette clé, ou une application vient de le faire. Rien à faire dans le firmware : proposer le seul redémarrage normal, puis dire de relancer Pixodrome pour vérifier. Beaucoup de firmwares réactivent seuls Secure Boot |
 | `secure-boot-still-off` | `key` | *Information.* La clé est enrôlée et l'ordinateur a redémarré, mais Secure Boot est inactif. Une fois le plan appliqué, et sans `not-ready-for-secure-boot`, montrer comment le réactiver, avec le chemin de `brand`. Dire de ne pas restaurer les clés d'usine |
 
-`local-key-first`, quand un pilote signé par la clé locale en remplacerait un autre ([pourquoi](../documentations/secure-boot.md#la-clé-locale-dabord)) :
+`local-key-first`, quand un noyau CachyOS, ou un pilote qui en remplacerait un autre, attend la clé locale qui le signe ([pourquoi](../documentations/secure-boot.md#la-clé-locale-dabord)) :
 
 - `key` : la modification qui demande d'enrôler la clé. Elle est dans ce plan, avec tout ce qui n'attend pas.
 - `waiting` : ce qui attend, dans l'ordre d'application, avec ce qui en dépend. Dans `excluded`, chacune a `awaiting-local-key`.
-- `kept` : les modifications et les restes que rien ne remplace d'ici là. Un état indéterminé y compte : ne pas affirmer que le pilote est là, ni qu'il marche.
-- Dire de redémarrer, de confirmer la clé à l'écran MOK, puis de relancer Pixodrome avec les mêmes choix. Dire aussi qu'un écran manqué ne change rien au pilote en place.
+- `kept` : les modifications et les restes que rien ne remplace d'ici là. Un état indéterminé y compte : ne pas affirmer que le pilote est là, ni qu'il marche. Vide si seul un noyau CachyOS attend : dire alors que l'ordinateur démarre avec le noyau de Fedora.
+- Dire de redémarrer, de confirmer la clé à l'écran MOK, puis de relancer Pixodrome avec les mêmes choix. Dire aussi qu'un écran manqué ne change rien : le pilote en place reste, et le noyau de Fedora démarre.
 - Le bilan le rappelle : `NextSteps` le donne dans `next_pass`, avec le moment du passage suivant.
 
 `eac-entry-later`, en Setup Mode ou avec Secure Boot actif :
@@ -344,7 +344,7 @@ Les trois dernières ne viennent qu'avec `turn-secure-boot-back-on` ou `secure-b
 | `nvidia-too-old` | aucun | Une carte est trop ancienne pour tous les pilotes du catalogue. Elle garde son pilote actuel |
 | `nvidia-two-series` | aucun | Deux cartes, de la série actuelle et de la série 580. Un seul pilote est possible : l'autre carte n'en reçoit pas |
 | `nvidia-free-driver` | aucun | Le plan n'a pas de pilote NVIDIA, et aucun n'est connu sur l'ordinateur. Sauf pilote installé par l'utilisateur, la carte utilise `nouveau`, le pilote libre de Fedora |
-| `nvidia-key-missing` | `driver`, `keys`, `planned_key`, `ways` | Secure Boot est actif et refuse le pilote NVIDIA en place : la carte ne peut pas s'en servir. Voir [Pilote NVIDIA refusé](#pilote-nvidia-refusé). Jamais donné si une réponse manque |
+| `nvidia-key-missing` | `driver`, `keys`, `planned_key`, `replaced_by`, `ways` | Secure Boot est actif et refuse le pilote NVIDIA en place : la carte ne peut pas s'en servir. Voir [Pilote NVIDIA refusé](#pilote-nvidia-refusé). Jamais donné si une réponse manque |
 
 ### Ce qui est déjà là, et reste
 
@@ -412,7 +412,7 @@ L'assistant ne refuse pas `--update-system` pour cette raison : si la réparatio
 | `protected-games` (`add`) | remplacer le pilote NVIDIA par « Protected Games ». Dire que rien n'est remplacé sans demande |
 | `stay-on-fedora` | rester sur le noyau Fedora : rien d'autre à faire |
 | `sign-driver` (`add`, `setup_mode`) | garder « Performance » et le signer. `setup_mode` à `true` : par le Setup Mode ; sinon par une clé MOK. Le noyau CachyOS reste refusé : le texte dépend de `cause` |
-| `sign-kernels` (`add`, `risky`) | signer le noyau CachyOS avec la clé personnelle, par le Setup Mode ; il redevient alors le noyau par défaut. `risky` : effacer les clés de cet ordinateur est risqué, et `add` contient donc aussi la clé |
+| `sign-kernels` (`add`) | signer le noyau CachyOS avec la clé locale : la confirmer à l'écran MOK, puis relancer Pixodrome, qui signe ce noyau et le remet par défaut. Dire que les jeux protégés ne démarrent pas avec cette clé |
 | `turn-secure-boot-off` | désactiver de nouveau Secure Boot, pour retrouver l'état précédent |
 
 ## Pilote NVIDIA refusé
@@ -420,7 +420,8 @@ L'assistant ne refuse pas `--update-system` pour cette raison : si la réparatio
 `nvidia-key-missing` nomme `driver`, une modification ou le reste `nvidia-rpmfusion`. Il n'est donné qu'une fois : `not-ready-for-secure-boot` ne répète pas ce pilote avec `other-key`.
 
 - `keys` : les clés que Pixodrome sait faire accepter pour ce pilote. Une seule suffit. Vide pour un reste.
-- `planned_key` : celle que ce plan demande déjà, ou `null`. Dire de la confirmer à l'écran MOK du prochain démarrage. Si elle n'est pas dans `keys`, c'est celle du pilote qui remplacera celui-ci au passage suivant : `local-key-first`, qui précède, l'explique, et il suffit d'y renvoyer.
+- `planned_key` : celle que ce plan demande déjà, ou `null`. Dire de la confirmer à l'écran MOK du prochain démarrage. Si elle n'est pas dans `keys`, c'est celle du pilote qui remplace celui-ci : dans ce plan, si `replaced_by` le nomme ; sinon au passage suivant, et `local-key-first`, qui précède, l'explique déjà.
+- `replaced_by` : le pilote de ce plan qui remplace celui-ci, ou `null`. Le plan peut demander sa clé en même temps ([pourquoi](../documentations/secure-boot.md#la-clé-locale-dabord)). Dire qu'un écran MOK manqué ne fait rien perdre, et que la clé est alors redemandée.
 - `ways` : les autres solutions, dans l'ordre d'affichage, avec les codes de [Noyau refusé](#noyau-refusé) : `protected-games`, `sign-driver` (parfois deux fois : par une clé MOK, puis par le Setup Mode), `turn-secure-boot-off`, et :
 
 | Code | Sens |
@@ -468,8 +469,8 @@ Ajouter soi-même l'entrée EAC, avec « Protected Games » si la carte est NVID
 | `eac-v2-possible` (`missing`, `unknown_key`) | `on` | les jeux à EAC v2, comme Fortnite, peuvent démarrer sous Linux. `missing` : `tpm2` ou `iommu` s'ils sont absents, car il les faut aussi ; liste souvent vide. `unknown_key` à `true` : une clé MOK inconnue les en empêche |
 | `eac-v2-impossible` | `off` | ils ne démarrent pas sous Linux |
 | `windows-games-possible` | `on` | certains jeux sous Windows l'exigent, comme Battlefield 6 |
-| `cachyos-signed` | `on` | la clé personnelle signe CachyOS, ou le signerait si l'utilisateur l'ajoutait |
-| `cachyos-on-request` | `on` | noyau Fedora ; CachyOS seulement sur demande, avec une étape dans le firmware |
+| `cachyos-signed` | `on` | la clé locale ou personnelle signe CachyOS, ou le signerait si l'utilisateur l'ajoutait |
+| `cachyos-on-request` | `on` | noyau Fedora ; CachyOS seulement sur demande, une fois la clé locale confirmée à l'écran MOK |
 | `cachyos-without-firmware-step` | `off` | CachyOS est dans le plan, ou possible sur demande, sans étape dans le firmware |
 | `cachyos-impossible` | les deux | noyau Fedora ; pas de CachyOS avec cette carte NVIDIA. Dans `off`, avec la clé personnelle ou en Setup Mode |
 | `protected-games` | les deux | le plan a le pilote NVIDIA « Protected Games ». Avant d'activer Secure Boot, il remplace l'autre |

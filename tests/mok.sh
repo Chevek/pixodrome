@@ -9,10 +9,10 @@ root="$(mktemp -d)"
 trap 'rm -rf "${root:?}"' EXIT
 export PIXODROME_ROOT="$root"
 variables="$root/sys/firmware/efi/efivars"
-mkdir -p "$root"/{bin,etc/pki/akmods/certs,share/keys} "$variables"
+mkdir -p "$root"/{bin,etc/pki/akmods/{certs,private},share/keys} "$variables"
 # Only the fake tools and these few real ones can be found.
-for tool in bash cat chmod cmp cut fold grep install mv od openssl paste readlink rm sed sha1sum touch tr; do ln -s "/usr/bin/$tool" "$root/bin/$tool"; done
-ln -s "$here"/system/pixodrome-{mok,akmods-key,local-key} "$root/bin/"
+for tool in bash cat chmod cmp cut fold grep install ln ls mv od openssl paste readlink rm sed sha1sum touch tr; do ln -s "/usr/bin/$tool" "$root/bin/$tool"; done
+ln -s "$here"/system/pixodrome-{mok,akmods-key,local-key,signatures} "$root/bin/"
 real_mokutil() { ln -sf "$here/tests/fake-mokutil" "$root/bin/mokutil"; }
 real_mokutil
 # mv replaces a link, where a redirection would write in the real file.
@@ -32,7 +32,7 @@ akmods="$root/etc/pki/akmods/certs/public_key.der"
 ublue="$root/share/keys/ublue-secure-boot.der"
 other="$root/other.der"
 cp "$here/system/keys/ublue-secure-boot.der" "$ublue"
-openssl req -x509 -newkey rsa:2048 -nodes -subj /CN=test -days 1 -keyout /dev/null -outform DER -out "$akmods" 2> /dev/null
+openssl req -x509 -newkey rsa:2048 -nodes -subj /CN=test -days 1 -keyout "$root/etc/pki/akmods/private/private_key.priv" -outform DER -out "$akmods" 2> /dev/null
 echo other > "$other"
 
 ok() { echo "ok   $1"; }
@@ -48,10 +48,22 @@ print(next(e[sys.argv[3]] for e in catalogue["modification"] if e["id"] == sys.a
 ' "$here/modifications.toml" "$1" "$2" |
         sed "s|/etc/|$root/etc/|g; s|/var/lib/|$root/var/lib/|g; s|/usr/libexec/pixodrome/||g; s|/usr/share/pixodrome/|$root/share/|g"
 }
+# The lists of shim, for what does not ask mokutil: the keys that the fake one enrolled, and those
+# that it is asked to remove.
+shim=605dab50-e046-4300-abb6-3dd810dd8b23
+show_lists() {
+    local deleted
+    { head -c 80 /dev/zero; cat "$FAKE_MOKUTIL"/enrolled/* 2> /dev/null || true; } > "$variables/MokListRT-$shim"
+    mapfile -t deleted < <(noted requests | sed -n 's/^--delete //p')
+    [[ ${#deleted[@]} -eq 0 ]] || { head -c 80 /dev/zero; cat "${deleted[@]}"; } > "$variables/MokDel-$shim"
+}
+hide_lists() { rm -f "$variables"/Mok{ListRT,Del}-"$shim"; }
 # The exit code of a check, with the real tools too.
 answer() {
     local code=0
+    [[ $1 != secure-boot-mok ]] || show_lists
     PATH="$root/bin:/usr/bin" /usr/bin/bash -c "$(field "$1" "$2")" > /dev/null 2>&1 || code=$?
+    [[ $1 != secure-boot-mok ]] || hide_lists
     echo "$code"
 }
 
@@ -70,7 +82,13 @@ noted() { cat "$FAKE_MOKUTIL/$1" 2> /dev/null || true; }
 new_code() { code="$(LC_ALL=C tr -dc bcdefghjklnoprstuvx < /dev/urandom | head -c 12 || true)"; }
 new_code
 # As the root helper: the code is on the input, one line.
-run() { PATH="$root/bin" /usr/bin/bash -e -c "$(field "$1" commands)" <<< "$code" > "$root/log" 2>&1; }
+run() {
+    local code_of_run=0
+    [[ $1 != secure-boot-mok ]] || show_lists
+    PATH="$root/bin" /usr/bin/bash -e -c "$(field "$1" commands)" <<< "$code" > "$root/log" 2>&1 || code_of_run=$?
+    [[ $1 != secure-boot-mok ]] || hide_lists
+    return "$code_of_run"
+}
 requested() { noted requests | sed "s|$root.*/||" | xargs; }
 is_silent() { ! grep -q "$code" "$root/log" || fail "$1: the code is written"; }
 # The commands succeed, and these requests wait, with this code and no other.
@@ -146,6 +164,37 @@ expect "its key is enrolled" 'known 0'
 echo "--delete $copy" > "$FAKE_MOKUTIL/requests"
 expect "its key waits to be deleted" 'known 1'
 rm "$copy"
+
+# The firmware itself has the key of akmods, and shim does not: it is still to enrol, for the CachyOS
+# kernel, but mokutil refuses this certificate. Another one of the same key takes its place, with
+# the name and the number that the drivers built before and after carry.
+in_db() { mkdir -p "$FAKE_MOKUTIL/db"; cp "$@" "$FAKE_MOKUTIL/db/"; }
+cp "$akmods" "$root/first.der"
+about() { openssl x509 -inform DER -in "$1" -noout -serial -subject -issuer -pubkey; }
+enrolled "$other"
+in_db "$root/first.der"
+expect "a key that only the firmware has is to do" '[[ $(answer secure-boot-mok check) == 1 ]]'
+expect "a code is needed for it" '[[ $(answer secure-boot-mok mok_request) == 0 ]]'
+expect_requests "key that only the firmware has" secure-boot-mok "--import public_key.der"
+expect "it is another certificate of the same key" '! cmp -s "$akmods" "$root/first.der" && [[ $(about "$akmods") == "$(about "$root/first.der")" ]]'
+expect "everyone knows the new one" 'cmp "$copy" "$akmods"'
+# shellcheck disable=SC2034  # read by eval
+renewed="$(sha1sum < "$akmods")"
+new_code
+expect_requests "asked again" secure-boot-mok "--import public_key.der"
+expect "the certificate is not made again" '[[ $(sha1sum < "$akmods") == "$renewed" ]]'
+cp "$akmods" "$FAKE_MOKUTIL/enrolled/"
+rm "$FAKE_MOKUTIL/requests"
+expect "once it is enrolled, it is done" '[[ $(answer secure-boot-mok check) == 0 ]]'
+# In both places: mokutil only names the first one.
+enrolled "$akmods" "$other"
+in_db "$akmods"
+expect "a key in both places is done" '[[ $(answer secure-boot-mok check) == 0 && $(answer secure-boot-mok mok_request) == 1 ]]'
+expect_requests "key in both places" secure-boot-mok ""
+expect "its certificate stays" '[[ $(sha1sum < "$akmods") == "$renewed" ]]'
+mv -f "$root/first.der" "$akmods"
+rm "$root/etc/pki/akmods/certs/pixodrome-mok.der" "$copy"
+enrolled "$other" "$akmods"
 expect "no copy: only root can answer" 'known 126 && [[ $(answer secure-boot-mok check) == 0 ]]'
 
 # The firmware had no room for the list of shim: mokutil then sees no key, and says "not

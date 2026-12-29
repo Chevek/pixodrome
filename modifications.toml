@@ -324,37 +324,42 @@ mode = "optional"
 default = false
 category = "security"
 when = ["secure-boot"]
-when_any = ["gpu-nvidia-current", "gpu-nvidia-580xx"]
+# Pour ce qu'elle signe : le pilote « Performance », et le noyau CachyOS, qui exige ce processeur.
+when_any = ["gpu-nvidia-current", "gpu-nvidia-580xx", "cpu-x86-64-v2"]
 conflicts = ["secure-boot-key", "nvidia-signed", "nvidia-signed-580xx", "akmods-key-removal", "eac-boot-entry"]
 guided = true
-title = "Secure Boot Key for NVIDIA without Setup Mode (MOK)"
+title = "Secure Boot Key of This Computer (MOK)"
 notice = "Games that use Easy Anti-Cheat v2 refuse to start while this key is enrolled. At the next start, a blue screen in English, the MOK screen, asks for a code: Pixodrome creates it, shows it as soon as it needs it, and again at the end. Write it down or take a photo of it. If another program already asked for something on that screen, its request is cancelled: ask that program for it again."
 windows = "Driver signature enforcement"
-summary = "Creates a key to sign the drivers built on this computer, and asks Secure Boot to trust it at the next start, in place of any earlier request."
+summary = "Creates a key on this computer, to sign the NVIDIA driver built here or the CachyOS kernel, and asks Secure Boot to trust it at the next start, in place of any earlier request. Of no use without one of them."
 takes_effect = "restart"
 needed_to_start = true
 source = "https://rpmfusion.org/Howto/Secure%20Boot"
 # Le dossier des certificats d'akmods est réservé à root et au groupe akmods. Une clé
-# qui attend d'être supprimée reste à faire, voir universal-blue-key.
+# qui attend d'être supprimée reste à faire, voir universal-blue-key. Une clé qui n'est que dans
+# la base « db » du firmware aussi : le noyau CachyOS et ce qui le signe ne connaissent que la
+# liste de shim.
 check = '''
-/usr/libexec/pixodrome/pixodrome-mok --trusted /etc/pki/akmods/certs/public_key.der
+/usr/libexec/pixodrome/pixodrome-signatures enrolled /etc/pki/akmods/certs/public_key.der
 '''
 check_needs_root = true
 # La copie que root laisse du certificat, à l'enrôlement et avant chaque action : voir
 # system/pixodrome-local-key. Une clé enrôlée hors de Pixodrome n'en a pas encore.
 check_without_root = '''
-/usr/libexec/pixodrome/pixodrome-mok --trusted /var/lib/pixodrome/local-key.der
+/usr/libexec/pixodrome/pixodrome-signatures enrolled /var/lib/pixodrome/local-key.der
 '''
 check_pending = '''
 mokutil --test-key /etc/pki/akmods/certs/public_key.der | grep -q 'already in the enrollment request'
 '''
 mok_request = '''
-! mokutil --test-key /etc/pki/akmods/certs/public_key.der | grep -qE 'already (enrolled|in db)'
+! { mokutil --test-key /etc/pki/akmods/certs/public_key.der | grep -q 'already enrolled' || /usr/libexec/pixodrome/pixodrome-signatures enrolled /etc/pki/akmods/certs/public_key.der; }
 '''
+# Sans --exclude, si le dépôt d'un noyau CachyOS est encore là, akmods installe ce noyau pour ses
+# en-têtes, sans signature et par défaut : Secure Boot le refuserait au démarrage suivant.
 commands = '''
 read -r code || true # given by Pixodrome, which shows it to you: the MOK screen asks for it
-dnf install -y kmodtool akmods mokutil openssl
-/usr/libexec/pixodrome/pixodrome-akmods-key
+dnf install -y --exclude='kernel-cachyos*' kmodtool akmods mokutil openssl
+/usr/libexec/pixodrome/pixodrome-akmods-key mok
 /usr/libexec/pixodrome/pixodrome-local-key publish # its certificate only, for everyone
 printf '%s\n' "$code" | /usr/libexec/pixodrome/pixodrome-mok --enroll /etc/pki/akmods/certs/public_key.der
 '''
@@ -839,8 +844,9 @@ removes = ["lact-libadwaita"]
 # ordinateur, et le nom de n'importe laquelle demande celle-là (crates/engine/src/cachyos.rs).
 # Un noyau déjà installé reste retenu, avec ses réglages.
 # Le noyau Fedora reste installé : secours, et seul accepté par EAC v2.
-# En Setup Mode, ou avec la clé personnelle enrôlée, Secure Boot doit être
-# réactivé : les mêmes règles s'appliquent.
+# Avec Secure Boot actif, la clé locale vient d'abord : le noyau n'arrive qu'une fois la clé
+# enrôlée, déjà signé (crates/engine/src/local_key_first.rs). La clé personnelle ne sert plus que si
+# elle est déjà enrôlée, ou en Setup Mode : Secure Boot doit alors être réactivé.
 # Le pilote NVIDIA 580 ne se compile pas pour le noyau CachyOS courant (7.4.0) : ses cartes
 # n'ont que la version LTS. Si l'autre est déjà installé, il le reste.
 # NVIDIA avec Secure Boot est exclu tant que le correctif du ticket
@@ -854,10 +860,12 @@ category = "kernel"
 unsigned_kernel = true
 when = ["cpu-x86-64-v3"]
 when_none = ["gpu-nvidia-current", "gpu-nvidia-580xx"]
-requires_if_secure_boot = ["secure-boot-key"]
+requires_if_secure_boot = ["secure-boot-mok", "secure-boot-key"]
+prefers = ["secure-boot-mok"]
+prefers_when = ["cachyos-with-local-key"]
 title = "CachyOS Kernel"
 windows = "No equivalent: Windows only has the kernel of Microsoft"
-notice = "May improve responsiveness when the processor is very busy. No gain in frames per second is demonstrated. If Secure Boot is off, open Pixodrome before you turn it on: otherwise, this kernel no longer starts. This source also replaces akmods, the tool of Fedora that builds drivers on this computer, with its own version, which this kernel needs."
+notice = "May improve responsiveness when the processor is very busy. No gain in frames per second is demonstrated. If Secure Boot is off, open Pixodrome before you turn it on: otherwise, this kernel no longer starts. With Secure Boot, this kernel protects itself less than the one of Fedora: a program that runs as administrator can still change it while it runs. This source also replaces akmods, the tool of Fedora that builds drivers on this computer, with its own version, which this kernel needs."
 summary = "Adds the software source of the CachyOS kernel, and installs this other core of the system next to the one of Fedora."
 takes_effect = "restart"
 needed_to_start = true
@@ -908,11 +916,13 @@ unsigned_kernel = true
 when = ["cpu-x86-64-v2"]
 when_any = ["cpu-x86-64-v2-only", "gpu-nvidia-580xx"]
 when_none = ["nvidia-with-secure-boot"]
-requires_if_secure_boot = ["secure-boot-key"]
+requires_if_secure_boot = ["secure-boot-mok", "secure-boot-key"]
+prefers = ["secure-boot-mok"]
+prefers_when = ["cachyos-with-local-key"]
 conflicts = ["nvidia-signed", "nvidia-signed-580xx"]
 title = "CachyOS Kernel"
 windows = "No equivalent: Windows only has the kernel of Microsoft"
-notice = "May improve responsiveness when the processor is very busy. No gain in frames per second is demonstrated. If Secure Boot is off, open Pixodrome before you turn it on: otherwise, this kernel no longer starts."
+notice = "May improve responsiveness when the processor is very busy. No gain in frames per second is demonstrated. If Secure Boot is off, open Pixodrome before you turn it on: otherwise, this kernel no longer starts. With Secure Boot, this kernel protects itself less than the one of Fedora: a program that runs as administrator can still change it while it runs."
 summary = "Adds the software source of the CachyOS kernel, and installs its long-term version, for older processors and older NVIDIA cards, next to the kernel of Fedora."
 takes_effect = "restart"
 needed_to_start = true
@@ -926,6 +936,7 @@ dnf copr enable -y bieszczaders/kernel-cachyos
 dnf install -y kernel-cachyos-lts kernel-cachyos-lts-devel-matched
 '''
 
+# Avec la clé personnelle seulement : la clé locale a kernel-cachyos-local-signing.
 # Ne signe que les noyaux CachyOS : ajouter une signature au noyau Fedora
 # le rendrait suspect pour EAC v2.
 [[modification]]
@@ -1018,7 +1029,7 @@ mode = "auto"
 category = "kernel"
 requires_any = ["kernel-cachyos-lto", "kernel-cachyos-gcc", "kernel-cachyos-lts"]
 # Un noyau que Secure Boot refuse ne devient jamais celui par défaut.
-requires_if_secure_boot = ["kernel-cachyos-signing"]
+requires_if_secure_boot = ["secure-boot-mok", "kernel-cachyos-signing"]
 conflicts = ["kernel-fedora-default"]
 undoes = ["kernel-fedora-default"]
 title = "Start on the CachyOS Kernel by Default"

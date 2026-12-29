@@ -68,6 +68,53 @@ enrol_another_key() {
             > /sys/firmware/efi/efivars/db-d719b2cb-3d3a-4596-a3bc-dad00e67656f' || fail "another key cannot be enrolled"
 }
 
+# The CachyOS kernel with Secure Boot, on AMD: the key first, asked for again if the MOK screen is
+# missed, then the kernel, which comes signed. The real packages and signatures, but no start.
+# shellcheck disable=SC2016
+case_cachyos_local_key() {
+    local kernel default=kernel-cachyos-default key=secure-boot-mok signing=kernel-cachyos-local-signing
+    local first last old newer try certificate=/etc/pki/akmods/certs/public_key.der
+    start "$AMD"
+    install_pixodrome
+    show_firmware 1
+    kernel="$(ask cachyos)" || fail "no plan"
+    prepare_default_kernel
+    install_kernel "kernel-core-$last"
+    expect_plan "retained $key $kernel $default eac-boot-entry" eac-boot-entry
+    choices=(--add "$kernel")
+    # akmods comes with the key. The repository of the kernel is there, as once it was removed.
+    for try in first second; do
+        expect_plan "retained $key $kernel $default eac-boot-entry" "$key"
+        expect_plan warnings local-key-first
+        apply $key
+        expect "the $try request is there" "grep -qx -- '--import $certificate' /root/requests"
+        expect "no CachyOS kernel is" "refute compgen -G '/lib/modules/*cachy*'"
+        expect_default "the MOK screen may be missed" "$last"
+        inside "rm /root/requests; show-keys" || fail "the request cannot be lost"
+        # Now the firmware itself has this certificate, which mokutil then refuses to enrol: only
+        # the list of shim counts.
+        [[ $try == second ]] || inside "mkdir /root/db; cp $certificate /root/db/first.der" || fail "db cannot be shown"
+    done
+    expect "this certificate is another one of the same key" "refute cmp $certificate /root/db/first.der
+        for file in $certificate /root/db/first.der; do openssl x509 -inform DER -in \$file -noout -pubkey -serial | sha256sum; done | uniq | wc -l | grep -qx 1"
+    enrol_local_key
+    expect_plan "state $key" "done"
+    expect_plan "retained $kernel $default eac-boot-entry" "$kernel $default"
+    expect_plan warnings ""
+    apply "$kernel"
+    expect_locally_signed "the kernel, as it comes," "$newer"
+    expect_signature "Secure Boot accepts it" 0 kernel "$newer.x86_64"
+    expect_untouched "the kernel of Fedora" "$last.x86_64"
+    apply $default
+    expect_default "with its signature" "$newer"
+    choices=()
+    expect_plan "state $kernel" "done"
+    expect_plan "state $default" "done"
+    expect_plan "state $signing" "done"
+    expect_plan "retained eac-boot-entry kernel-fedora-default" ""
+    expect_plan warnings ""
+}
+
 # The COPR of the LTO kernel replaces the akmods of Fedora by its own. The key must be created
 # with both, in the language of the root helper. The one of the COPR stays: only that one
 # builds a module for this kernel, with Clang, and it still builds those of Fedora's.

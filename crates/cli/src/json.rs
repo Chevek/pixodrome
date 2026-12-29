@@ -676,12 +676,14 @@ fn warning(warning: &Warning) -> Value {
             driver,
             keys,
             planned_key,
+            replaced_by,
             ways,
         } => json!({
             "code": "nvidia-key-missing",
             "driver": driver,
             "keys": keys,
             "planned_key": planned_key,
+            "replaced_by": replaced_by,
             "ways": ways,
         }),
         Warning::KernelNeedsDriver {
@@ -780,7 +782,11 @@ fn excluded_reason(reason: &ExcludedReason) -> Value {
         ExcludedReason::AwaitingLocalKey { key } => {
             json!({ "code": "awaiting-local-key", "key": key })
         }
-        ExcludedReason::KeyOnRequest { key } => json!({ "code": "key-on-request", "key": key }),
+        ExcludedReason::KeyOnRequest { key, setup_mode } => json!({
+            "code": "key-on-request",
+            "key": key,
+            "setup_mode": setup_mode,
+        }),
         ExcludedReason::UndoesBeforeRestart { undone } => {
             json!({ "code": "undoes-before-restart", "undone": undone })
         }

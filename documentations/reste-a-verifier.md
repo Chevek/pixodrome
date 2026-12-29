@@ -67,6 +67,8 @@ Tout ce qui reste à y voir :
 - Enrôlement avec `--firmware-builtin`, quand le firmware expose ses clés d'usine.
 - Retour aux clés d'usine, puis clé MOK gardée.
 - Écran MOK avec un vrai clavier AZERTY.
+- Noyau CachyOS avec la clé locale, carte AMD ou Intel : écran MOK manqué, le noyau de Fedora démarre ; puis confirmé, le noyau CachyOS arrive signé et démarre. Relever alors `/sys/kernel/security/lockdown`.
+- Clé d'`akmods` présente seulement dans « db » : son nouveau certificat confirmé à l'écran MOK, puis un module compilé avant qui se charge encore.
 - Variables du firmware pleines ; dbx rétablie par `fwupd`.
 
 ## Ordinateur portable

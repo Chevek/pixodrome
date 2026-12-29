@@ -135,7 +135,8 @@ fn sentence(effect: &SecureBootEffect, is_change: bool) -> String {
         }
         SecureBootEffect::CachyosOnRequest => {
             "The kernel is the one of Fedora. The CachyOS kernel only comes in addition, if you \
-             ask for it, with a step in the firmware settings"
+             ask for it, once you have confirmed a key made on this computer, on a blue screen at \
+             the next start"
                 .into()
         }
         SecureBootEffect::CachyosSigned => {

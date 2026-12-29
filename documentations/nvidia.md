@@ -39,7 +39,7 @@ Ailleurs :
 
 ## Comment « Performance » remplace-t-il un autre pilote ?
 
-Quand la clé locale doit signer le nouveau pilote et n'est pas encore acceptée, le remplacement attend le passage suivant : voir [la clé locale d'abord](secure-boot.md#la-clé-locale-dabord).
+Quand la clé locale doit signer le nouveau pilote et n'est pas encore acceptée, le remplacement attend le passage suivant, sauf si Secure Boot refuse déjà l'ancien : voir [la clé locale d'abord](secure-boot.md#la-clé-locale-dabord).
 
 En **une seule transaction**, qui retire l'ancien et installe le nouveau. Si elle échoue, l'ancien pilote et ses verrous restent. Le module du nouveau est compilé **avant** elle et entre dedans, si un noyau a déjà le module du pilote en place (`pixodrome-driver-kernel replace`). S'il ne se compile pour aucun noyau, ou ne se télécharge pas, rien n'est remplacé. Peuvent alors rester `akmods`, ses outils (`gcc-c++`…), le dernier noyau de Fedora et ses en-têtes, car `akmods` exige `kernel-devel-matched`, et `fedora-repos-archive`, dont le dépôt est fermé. Sans module en place, il n'y a rien à perdre : il est compilé après.
 
@@ -160,7 +160,7 @@ NV Guardian (GPL-3.0, KDE, Fedora 45) fait un travail proche. Aucun code n'en a 
 
 | Pilote | Clé, Secure Boot actif | Modification |
 |---|---|---|
-| « Performance » | clé personnelle dans « db », ou clé MOK d'`akmods` | `secure-boot-key` ou `secure-boot-mok` |
+| « Performance » | clé locale : celle d'`akmods`, dans la liste de `shim`. Ou clé personnelle déjà dans « db » | `secure-boot-mok` ou `secure-boot-key` |
 | « Protected Games » | clé d'Universal Blue en MOK | `universal-blue-key` |
 
 `secure-boot-mok` crée la clé d'`akmods` avec `pixodrome-akmods-key`, car `kmodgenca` du COPR de CachyOS échoue sans pays ([preuves](recherche-akmods-cachyos.md)).
@@ -203,7 +203,8 @@ Le plan donne un seul avertissement, `nvidia-key-missing`, avec les solutions ([
 
 - Code 10, la clé attend l'écran MOK : pas d'avertissement.
 - L'ancienne clé d'`akmods` est enrôlée et a signé ce pilote : pas d'avertissement, même si celle d'aujourd'hui reste à enrôler.
-- Un pilote que [la clé locale d'abord](secure-boot.md#la-clé-locale-dabord) garde jusqu'au passage suivant : l'avertissement dit que l'autre pilote le remplacera.
+- Un pilote que [la clé locale d'abord](secure-boot.md#la-clé-locale-dabord) garde jusqu'au passage suivant, parce que sa clé est connue pour manquer sans que le noyau en cours ait répondu : l'avertissement dit que l'autre pilote le remplacera.
+- Un pilote que ce plan remplace : l'avertissement nomme le nouveau, et la clé que le plan demande pour lui.
 - Un pilote appliqué depuis le démarrage, ou un module absent : pas de question. D'autres messages le disent déjà.
 - Le noyau en cours est un CachyOS signé, qui refuse un pilote pourtant bien signé : seul `refused-kernels` le dit.
 

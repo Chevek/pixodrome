@@ -15,13 +15,14 @@ requests="$state/requests"
 [[ ${1:-} == --db ]] || touch "$requests"
 if [[ -e $state/broken && $1 != --test-key && " $(< "$state/broken") " == *" $1 "* ]]; then exit 255; fi
 
-is_enrolled() {
+is_in() {
     local key
-    for key in "$state"/enrolled/*; do
+    for key in "$state/$2"/*; do
         [[ ! -e $key || "$(sha1sum < "$1")" != "$(sha1sum < "$key")" ]] || return 0
     done
     return 1
 }
+is_enrolled() { is_in "$1" enrolled; }
 is_requested() { grep -qxF -- "$1" "$requests"; }
 show() {
     local key number=0
@@ -59,7 +60,8 @@ request() {
 }
 case $1 in
     --test-key)
-        if is_enrolled "$2"; then echo "$2 is already enrolled"; exit 1
+        if is_in "$2" db; then echo "$2 is already in db"; exit 1
+        elif is_enrolled "$2"; then echo "$2 is already enrolled"; exit 1
         elif is_requested "--import $2"; then echo "$2 is already in the enrollment request"; exit 1
         else echo "$2 is not enrolled"; fi ;;
     --export) number=0; for key in "$state"/enrolled/*; do [[ ! -e $key ]] || cp "$key" "MOK-000$((number += 1)).der"; done ;;
@@ -70,7 +72,8 @@ case $1 in
     --revoke-import) revoke --import ;;
     --revoke-delete) revoke --delete ;;
     --import)
-        if is_enrolled "$2"; then echo "SKIP: $2 is already enrolled"
+        if is_in "$2" db; then echo "SKIP: $2 is already in db"
+        elif is_enrolled "$2"; then echo "SKIP: $2 is already enrolled"
         elif is_requested "$*"; then echo "SKIP: $2 is already in the enrollment request"
         else request "$@"; fi ;;
     --delete)

@@ -639,20 +639,25 @@ fn next_pass(next: &NextPass) -> String {
         kept,
         start,
     } = next;
-    let (are, waiting, kept) = (are(waiting), waiting.join(", "), kept.join(", "));
+    let (are, waiting) = (are(waiting), waiting.join(", "));
+    let stays = if kept.is_empty() {
+        "the computer starts with the kernel of Fedora".into()
+    } else {
+        format!("nothing replaces {}", kept.join(", "))
+    };
     match start {
         NextPassStart::AfterMokScreen => format!(
             "restart, and confirm the key on the blue screen. Then run this command again with the \
-             same options: only then does Pixodrome apply {waiting}. Until then, nothing replaces \
-             {kept}, even if you miss that screen"
+             same options: only then does Pixodrome apply {waiting}. Until then, {stays}, \
+             even if you miss that screen"
         ),
         NextPassStart::Now => format!(
             "Secure Boot accepts the key made on this computer. Run this command again now, with \
              the same options, to apply {waiting}. No restart is needed for that"
         ),
         NextPassStart::OnceKeyIsAskedFor => format!(
-            "{waiting} {are} still to come: {key} has to be done first. Nothing replaces {kept} \
-             until then. Run this command again with the same options"
+            "{waiting} {are} still to come: {key} has to be done first. Until then, {stays}. Run \
+             this command again with the same options"
         ),
     }
 }
@@ -1094,8 +1099,8 @@ fn objection(objection: &Objection) -> String {
             format!("{id} needs the firmware to be in Setup Mode")
         }
         Objection::AwaitingLocalKey { id } => format!(
-            "{id} would replace the present NVIDIA driver before Secure Boot accepts its key, which \
-             the same list asks for"
+            "{id} would come before Secure Boot accepts the key that signs it, which the same list \
+             asks for: the computer could then have no driver that works, or no kernel that starts"
         ),
         Objection::Incompatible { ids: [one, other] } => {
             format!("{one} and {other} cannot be together")

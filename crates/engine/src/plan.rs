@@ -232,8 +232,10 @@ pub enum Warning {
         /// Those that Pixodrome can have accepted, of which one is enough.
         keys: Vec<String>,
         /// The one of them that this plan asks for. Or another one, that signs the driver which
-        /// is to replace this one: see [`Warning::LocalKeyFirst`].
+        /// is to replace this one: `replaced_by`, or later, see [`Warning::LocalKeyFirst`].
         planned_key: Option<String>,
+        /// The driver of this plan whose commands replace it.
+        replaced_by: Option<String>,
         /// What else the user can do.
         ways: Vec<WayOut>,
     },
@@ -290,12 +292,9 @@ pub enum WayOut {
     StayOnFedora,
     /// Replace the driver for the NVIDIA card with the one made for Secure Boot.
     ProtectedGames { add: Vec<String> },
-    /// Sign these kernels with the personal key, through the Setup Mode.
-    SignKernels {
-        add: Vec<String>,
-        /// The Setup Mode could keep this computer from starting.
-        risky: bool,
-    },
+    /// Have the local key enrolled, on the MOK screen of the next start: the next plan signs these
+    /// kernels with it.
+    SignKernels { add: Vec<String> },
     /// Keep the present driver for the NVIDIA card, and sign it. The kernels stay refused.
     SignDriver {
         add: Vec<String>,
@@ -475,17 +474,18 @@ pub enum ExcludedReason {
     RiskySetupMode {
         key: String,
     },
-    /// It would be retained, but it would replace something that works before this local key,
-    /// which this plan asks to enrol, is confirmed, see [`Warning::LocalKeyFirst`]. Or it
-    /// depends on what waits so. This is its only reason.
+    /// It would be retained, but this local key, which this plan asks to enrol, is not confirmed
+    /// yet, and it is a CachyOS kernel, or would replace something that works: see
+    /// [`Warning::LocalKeyFirst`]. Or it depends on what waits so. This is its only reason.
     AwaitingLocalKey {
         key: String,
     },
-    /// It needs this personal key, which nothing enrols unless the user asks for this
-    /// modification. Secure Boot is on, and the key takes the Setup Mode, or the firmware
-    /// is in Setup Mode, see [`Warning::UsageToChoose`].
+    /// It needs this key, which nothing enrols unless the user asks for this modification.
     KeyOnRequest {
         key: String,
+        /// The personal key: the firmware is in Setup Mode, see [`Warning::UsageToChoose`], or has
+        /// to be. If not, the local key, on the MOK screen: it takes two passes.
+        setup_mode: bool,
     },
     /// Its commands would undo these, which were just applied and wait for a restart that
     /// has not happened. Until then, it only comes if the user asks for it.
