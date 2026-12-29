@@ -13,13 +13,15 @@ certs="${PIXODROME_ROOT:-}/etc/pki/akmods/certs" private="${PIXODROME_ROOT:-}/et
 public="$certs/public_key.der"
 
 # mokutil refuses to enrol a certificate that the "db" base of the firmware has, although the
-# CachyOS kernel only trusts the list of shim. So the same key gets another certificate, with the
-# same name and number: what it signed, and signs until the MOK screen, is still accepted.
+# CachyOS kernel only trusts the list of shim. So the same key gets another certificate. Its name
+# and number stay, by which Linux finds the key of a module: those that are built stay accepted.
+# Not so for a signed kernel, which holds the whole certificate, but none is signed before shim has
+# it. One day less than kmodgenca gives: never the same certificate, even in the same second.
 renew() {
     local number
     number="$(openssl x509 -inform DER -in "$public" -noout -serial)"
     trap 'rm -f "$certs/pixodrome-mok.new"' EXIT
-    openssl x509 -inform DER -in "$public" -key "$private" -set_serial "0x${number#serial=}" -days 3650 \
+    openssl x509 -inform DER -in "$public" -key "$private" -set_serial "0x${number#serial=}" -days 3649 \
         -outform DER -out "$certs/pixodrome-mok.new"
     chmod 644 "$certs/pixodrome-mok.new"
     mv -f "$certs/pixodrome-mok.new" "$certs/pixodrome-mok.der"

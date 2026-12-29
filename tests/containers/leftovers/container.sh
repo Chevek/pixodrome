@@ -160,7 +160,7 @@ certificates() {
     for key; do
         # Some tests enrol a file that is no certificate.
         [[ -e $key && $(od -An -t x1 -N 2 "$key" | tr -d " ") == 3082 ]] || continue
-        size="$(stat -c %s "$key")"
+        size="$(stat -Lc %s "$key")"
         printf "\xa1\x59\xc0\xa5\xe4\x94\xa7\x4a\x87\xb5\xab\x15\x5c\x2b\xf0\x72"
         number $((size + 44)); number 0; number $((size + 16)); head -c 16 /dev/zero; cat "$key"
     done

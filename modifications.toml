@@ -354,9 +354,11 @@ mokutil --test-key /etc/pki/akmods/certs/public_key.der | grep -q 'already in th
 mok_request = '''
 ! { mokutil --test-key /etc/pki/akmods/certs/public_key.der | grep -q 'already enrolled' || /usr/libexec/pixodrome/pixodrome-signatures enrolled /etc/pki/akmods/certs/public_key.der; }
 '''
+# Sans --exclude, si le dépôt d'un noyau CachyOS est encore là, akmods installe ce noyau pour ses
+# en-têtes, sans signature et par défaut : Secure Boot le refuserait au démarrage suivant.
 commands = '''
 read -r code || true # given by Pixodrome, which shows it to you: the MOK screen asks for it
-dnf install -y kmodtool akmods mokutil openssl
+dnf install -y --exclude='kernel-cachyos*' kmodtool akmods mokutil openssl
 /usr/libexec/pixodrome/pixodrome-akmods-key mok
 /usr/libexec/pixodrome/pixodrome-local-key publish # its certificate only, for everyone
 printf '%s\n' "$code" | /usr/libexec/pixodrome/pixodrome-mok --enroll /etc/pki/akmods/certs/public_key.der
