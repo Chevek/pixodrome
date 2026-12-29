@@ -780,7 +780,7 @@ pub fn warning(warning: &Warning) -> String {
             "{key} is left out{}. Enrolling this key means erasing Secure Boot keys of the \
              firmware first, and {SETUP_MODE_RISK}. Leave these keys as they are: the rest of the \
              plan does not need this. If you know that your model is safe, or accept the risk, \
-             ask for it with --add {key}",
+             add --add {key} to the same options",
             with_dependents(dependents)
         ),
         Warning::RiskySetupMode { key } => format!(
@@ -907,6 +907,17 @@ pub fn warning(warning: &Warning) -> String {
             planned_key,
             ways,
         } => refused_driver(driver, keys, planned_key.as_deref(), ways),
+        Warning::KernelNeedsDriver {
+            kernel,
+            applied,
+            add,
+        } => format!(
+            "{kernel} needs the NVIDIA driver \"Performance\", and is left out: {applied}, \
+             \"Protected Games\", only works with the kernel of Fedora, and nothing replaces it \
+             unless you ask. To use CachyOS, add both: {}. Games that need Easy Anti-Cheat v2 then \
+             refuse to start",
+            additions(add)
+        ),
         Warning::AppliedIncompatible { applied, with } => format!(
             "{applied} is already applied and incompatible with {}, retained below. {NO_UNDO}",
             with.join(", ")
@@ -963,9 +974,7 @@ fn retained_reason(reason: &RetainedReason) -> String {
             format!("found on this computer: {}", detection_names(detections))
         }
         RetainedReason::SelectedByDefault => "optional, selected at first".into(),
-        RetainedReason::AlreadyApplied => {
-            "already applied, so it stays the one retained of its group".into()
-        }
+        RetainedReason::AlreadyApplied => "already applied, so it stays".into(),
         RetainedReason::PreferredWith { detections } => {
             format!(
                 "the preferred choice on a computer with: {}",

@@ -1,4 +1,4 @@
-# Avec Secure Boot actif, CachyOS ne vient que sur demande
+# CachyOS ne vient que sur demande
 
 > Remplacé en partie par l'[ADR 0011](0011-une-seule-cle-locale-enrolee-en-mok.md) (28/12/2026) : la clé personnelle, qui signe CachyOS depuis le firmware. Restent valables : CachyOS sur demande, et aucun état de Secure Boot recommandé. Le code suit encore ce texte tant que la clé personnelle n'est pas retirée.
 
@@ -11,7 +11,7 @@ Le plan d'avant invitait tout le monde à effacer des clés du firmware. C'est l
 
 L'état de Secure Boot est donc un fait que le plan explique, sans recommander l'un ou l'autre. Pixodrome accompagne un changement, sans jamais le faire lui-même.
 
-Rien ne change quand la clé personnelle est déjà enrôlée, ou quand Secure Boot est inactif hors Setup Mode : CachyOS n'y demande aucune étape dans le firmware.
+Quand la clé personnelle est déjà enrôlée, ou quand Secure Boot est inactif hors Setup Mode, CachyOS ne demande aucune étape dans le firmware. Il n'y vient pourtant plus d'office non plus ([spec nº 135](https://github.com/Chevek/pixodrome/issues/135), 29/12/2026) : son gain n'est pas démontré, et il ne démarrerait plus si Secure Boot était activé sans repasser par Pixodrome. L'utilisateur voit un seul choix, « CachyOS » ; Pixodrome calcule la variante. Un noyau CachyOS déjà installé reste, avec ses réglages.
 
 En Setup Mode, Pixodrome demande d'abord l'usage (décision du mainteneur, 27/12/2026) : jouer aux jeux protégés, avec les clés d'usine et sans clé personnelle, ou utiliser CachyOS, avec la clé personnelle. Sans réponse, il ne retient ni l'une ni l'autre. Avant, il retenait les deux d'office, alors que restaurer les clés d'usine suffit pour jouer. Avec une carte NVIDIA et une clé MOK inconnue, jouer demande deux passages, et Pixodrome le dit (ADR 0006). Sans carte NVIDIA, cette clé écarte toujours cet usage.
 

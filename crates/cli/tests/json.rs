@@ -1529,7 +1529,8 @@ fn gives_the_risk_of_the_setup_mode_on_a_dell() {
     assert_eq!(kernel["reason"], reason);
     assert_eq!(kernel["other_reasons"], json!([]));
 
-    let plan = plan_json(&["--add", "secure-boot-key"], &machine).1;
+    let added = ["--add", "secure-boot-key", "--add", "kernel-cachyos-lto"];
+    let plan = plan_json(&added, &machine).1;
     assert_eq!(plan["warnings"][0], reason);
     assert_eq!(plan["warnings"][1]["code"], "setup-mode-needed");
 }
@@ -1636,8 +1637,54 @@ fn gives_what_is_known_of_the_local_key() {
 #[test]
 fn gives_the_kernels_that_nothing_signs() {
     let machine = machine_for_the_cachyos_kernel().secure_boot(false, None);
-    let plan = plan_json(&[], &machine).1;
+    let plan = plan_json(&["--add", "kernel-cachyos-lto"], &machine).1;
     let warning = json!({ "code": "unsigned-kernels", "kernels": ["kernel-cachyos-lto"] });
+    let warnings = plan["warnings"].as_array().unwrap();
+    assert!(warnings.contains(&warning), "{warnings:?}");
+}
+
+/// An interface receives the CachyOS kernel as one choice, the variant already chosen.
+#[test]
+fn gives_one_cachyos_kernel_that_is_not_selected() {
+    for (card, kernel) in [
+        (("0x1002", "0x744c", "0x030000"), "kernel-cachyos-lto"),
+        (("0x10de", "0x2b85", "0x030000"), "kernel-cachyos-gcc"),
+        (("0x10de", "0x1b81", "0x030000"), "kernel-cachyos-lts"),
+    ] {
+        let machine = machine_for_the_cachyos_kernel()
+            .secure_boot(false, None)
+            .pci(&[card]);
+        let plan = plan_json(&[], &machine).1;
+        let excluded = plan["excluded"].as_array().unwrap().iter();
+        let kernels: Vec<_> = excluded
+            .filter(|e| e["title"] == "CachyOS Kernel")
+            .collect();
+        assert_eq!(kernels.len(), 1);
+        assert_eq!(kernels[0]["id"], kernel);
+        assert_eq!(kernels[0]["reason"], json!({ "code": "not-selected" }));
+        assert_eq!(kernels[0]["other_reasons"], json!([]));
+        let mut retained = plan["retained"].as_array().unwrap().iter();
+        assert!(!retained.any(|r| r["id"].as_str().unwrap().contains("cachyos")));
+    }
+}
+
+#[test]
+fn gives_the_driver_that_the_cachyos_kernel_needs() {
+    let catalogue = include_str!("../../../modifications.toml");
+    let catalogue = pixodrome_engine::load_catalogue(catalogue).unwrap();
+    let mut modifications = catalogue.modifications.iter();
+    let signed = modifications.find(|m| m.id == "nvidia-signed").unwrap();
+    let machine = machine_for_the_cachyos_kernel()
+        .secure_boot(false, None)
+        .pci(&[("0x10de", "0x2b85", "0x030000")])
+        .command(signed.check.as_ref().unwrap(), 0, "");
+    let plan = plan_json(&["--add", "kernel-cachyos-gcc"], &machine).1;
+    let warning = json!({
+        "code": "kernel-needs-driver",
+        "kernel": "kernel-cachyos-gcc",
+        "applied": "nvidia-signed",
+        "add": ["kernel-cachyos-gcc", "nvidia-driver"],
+    });
     let warnings = plan["warnings"].as_array().unwrap();
     assert!(warnings.contains(&warning), "{warnings:?}");
 }
@@ -1648,7 +1695,7 @@ fn gives_the_kernel_that_the_lts_one_supersedes() {
         .secure_boot(false, None)
         .pci(&[("0x10de", "0x1b81", "0x030000")])
         .command("rpm -q kernel-cachyos", 0, "");
-    let plan = plan_json(&[], &machine).1;
+    let plan = plan_json(&["--add", "kernel-cachyos-gcc"], &machine).1;
     let warning = json!({
         "code": "superseded-kernel",
         "installed": "kernel-cachyos-gcc",

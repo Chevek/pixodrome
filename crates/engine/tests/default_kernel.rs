@@ -17,6 +17,7 @@ const GTX_1070: (&str, &str, &str) = ("0x10de", "0x1b81", "0x030000");
 const V3_FLAGS: &str = "cx16 lahf_lm pni popcnt sse4_1 sse4_2 ssse3 \
     abm avx avx2 bmi1 bmi2 f16c fma movbe xsave";
 const CACHYOS: &str = "kernel-cachyos-default";
+const KERNEL: &str = "kernel-cachyos-lto";
 const FEDORA: &str = "kernel-fedora-default";
 
 fn catalogue() -> Catalogue {
@@ -74,7 +75,7 @@ fn ignored(driver: Option<&str>, kernel_choice: Option<&str>) -> Vec<Warning> {
 #[test]
 fn tells_what_needs_a_menu_that_follows_the_default_kernel() {
     let amd = ignoring(RADEON_RX_7900, false);
-    assert_eq!(told(&amd, &[], &[]), ignored(None, Some(CACHYOS)));
+    assert_eq!(told(&amd, &[KERNEL], &[]), ignored(None, Some(CACHYOS)));
     assert_eq!(told(&amd, &[FEDORA], &[]), ignored(None, Some(FEDORA)));
 
     // Each driver, even alone.
@@ -90,7 +91,7 @@ fn tells_what_needs_a_menu_that_follows_the_default_kernel() {
         let told = told(&ignoring(card, secure_boot), &added, kernels);
         assert_eq!(told, ignored(Some(driver), None), "{driver}");
     }
-    let both = told(&ignoring(RTX_5090, false), &[], &[]);
+    let both = told(&ignoring(RTX_5090, false), &[KERNEL], &[]);
     assert_eq!(both, ignored(Some("nvidia-driver"), Some(CACHYOS)));
 }
 
@@ -98,7 +99,8 @@ fn tells_what_needs_a_menu_that_follows_the_default_kernel() {
 fn says_nothing_without_a_reason() {
     // Nothing in this plan chooses the default kernel.
     let amd = ignoring(RADEON_RX_7900, false);
-    assert_eq!(told(&amd, &[], &[CACHYOS]), []);
+    assert_eq!(told(&amd, &[], &[]), []);
+    assert_eq!(told(&amd, &[KERNEL], &[CACHYOS]), []);
     // The menu follows it.
     assert_eq!(told(&machine(RTX_5090, false), &[], &[]), []);
 }
@@ -107,9 +109,11 @@ fn says_nothing_without_a_reason() {
 #[test]
 fn tells_it_again_once_the_choice_is_done() {
     let catalogue = catalogue();
-    let mut modifications = catalogue.modifications.iter();
-    let cachyos = modifications.find(|m| m.id == CACHYOS).unwrap();
-    let done = ignoring(RADEON_RX_7900, false).command(cachyos.check.as_ref().unwrap(), 0, "");
+    let checks = catalogue.modifications.iter();
+    let checks = checks.filter(|m| [KERNEL, CACHYOS].contains(&m.id.as_str()));
+    let done = checks.fold(ignoring(RADEON_RX_7900, false), |machine, m| {
+        machine.command(m.check.as_ref().unwrap(), 0, "")
+    });
     assert_eq!(told(&done, &[], &[]), ignored(None, Some(CACHYOS)));
 }
 
@@ -120,8 +124,8 @@ fn an_unreadable_setting_is_neither_a_yes_nor_a_no() {
         driver: Some("nvidia-driver".into()),
         kernel_choice: Some(CACHYOS.into()),
     };
-    assert_eq!(told(&hidden(RTX_5090), &[], &[]), [unknown]);
-    assert_eq!(told(&hidden(RADEON_RX_7900), &[], &[CACHYOS]), []);
+    assert_eq!(told(&hidden(RTX_5090), &[KERNEL], &[]), [unknown]);
+    assert_eq!(told(&hidden(RADEON_RX_7900), &[KERNEL], &[CACHYOS]), []);
 }
 
 /// The kernel of Fedora comes back by default before Secure Boot is turned on, which refuses

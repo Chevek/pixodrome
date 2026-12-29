@@ -85,6 +85,16 @@ impl Analysis {
         other
     }
 
+    /// The same machine, if nothing had to be signed.
+    pub(crate) fn without_signatures(&self) -> Self {
+        let mut other = self.clone();
+        for detection in Detection::SIGNATURES {
+            other.detections.record(detection, Answer::No);
+        }
+        deduce_nvidia_with_secure_boot(&mut other.detections);
+        other
+    }
+
     /// The same machine in Setup Mode, once its factory keys are back and Secure Boot is on.
     pub(crate) fn with_factory_keys(&self) -> Self {
         let mut other = self.clone();
