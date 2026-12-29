@@ -57,7 +57,7 @@ Quand le noyau courant est déjà installé :
 - `pixodrome-default-kernel cachyos` met le LTS avant les autres noyaux CachyOS tant que le pilote 580 est là, même si un autre a encore son module (`pixodrome-driver-module order`) ;
 - si l'ordinateur tourne justement sur le noyau sans module, seule la réparation du pilote est permise. Elle met par défaut un autre noyau, voir [`nvidia.md`](nvidia.md#pour-quel-noyau-le-pilote-est-il-compilé-). Après le redémarrage sur ce noyau, le LTS peut être demandé.
 
-Vérifié le 28/12/2026 en conteneur (cas `lts_580xx`), avec les vrais noyaux, `grubby`, `akmods` et le pilote de Terra : réparation sur 7.4.0-5, qui rend le noyau Fedora 7.3.11 par défaut ; passage au LTS 6.18.70, compilé et mis par défaut sans aucun retrait, gardé après une réinstallation de l'autre ; retrait de l'autre par la commande montrée. `uname -r` et la carte étaient simulés.
+Vérifié le 28/12/2026 en conteneur (cas `lts_580xx`), avec les vrais noyaux, `grubby`, `akmods` et le pilote de Terra : réparation sur 7.4.0-5, qui rend le noyau Fedora 7.3.11 par défaut ; passage au LTS 6.18.70, compilé et mis par défaut sans aucun retrait, gardé après une réinstallation de l'autre ; retrait de l'autre par la commande montrée. `uname -r` et la carte étaient simulés. Refait le 29/12/2026 avec le LTS demandé par l'utilisateur, sur Fedora 44 seulement : le dépôt Terra pour Fedora 45 donnait des listes incohérentes.
 
 ### CachyOS avec NVIDIA et Secure Boot : qu'attend-on ?
 
