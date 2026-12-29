@@ -15,7 +15,7 @@ La clé personnelle est retirée du code depuis le 29/12/2026 ([ticket nº 152](
 
 Seul root peut lire la clé d'`akmods`. L'assistant root publie donc une copie de son certificat, jamais de la clé secrète, à l'enrôlement et avant de juger chaque demande. L'analyse compare cette copie à la liste de `shim`. « Enrôlée » veut dire présente dans cette liste.
 
-Une clé enrôlée hors de Pixodrome n'a pas encore de copie : elle est « inconnue, peut-être la clé locale » jusqu'à la première action root, qui ne redemande rien si c'est elle. Si `akmods` crée une autre clé, le certificat de l'ancienne est gardé tant qu'elle est enrôlée, pour pouvoir la désigner et la supprimer.
+Une clé enrôlée hors de Pixodrome n'a pas encore de copie : elle est « inconnue, peut-être la clé locale » jusqu'à la première action root, qui ne redemande rien si c'est elle. S'il n'y a pas de clé locale, cette action le laisse lisible aussi, dans un fichier vide. Si elle change ce que le plan savait et refuse la liste pour cela, elle dit de relancer Pixodrome : l'utilisateur n'a rien à choisir. Si `akmods` crée une autre clé, le certificat de l'ancienne est gardé tant qu'elle est enrôlée, pour pouvoir la désigner et la supprimer.
 
 ## Considered Options
 

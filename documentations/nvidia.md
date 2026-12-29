@@ -217,7 +217,7 @@ Ce pilote entraîne `akmods-key-removal`, après lui et après le noyau de Fedor
 - ne vise que la clé d'`akmods` enrôlée, celle d'aujourd'hui ou l'ancienne dont `pixodrome-local-key` garde le certificat, et échoue si `mokutil --test-key` ne la dit pas « already enrolled » ;
 - demande l'enrôlement avant la suppression, si le premier manque.
 
-`pixodrome-nvidia-signed check-mok` fait ces vérifications avant toute demande et tout téléchargement. Il lit les clés avec `mokutil --export`, et ne bloque rien s'il ne peut pas les lire. Une clé inconnue arrête tout si celle d'`akmods` n'est pas enrôlée. Il en va de même si une seconde clé inconnue est enrôlée à côté d'elle : Pixodrome ne peut pas la supprimer, et EAC refuserait encore. Il compare pour cela chaque clé exportée au certificat de celle d'`akmods` et à celui de l'ancienne, en DER. Quand ces certificats sont connus, le plan écarte déjà ce pilote (`other-unknown-key`).
+`pixodrome-nvidia-signed check-mok` fait ces vérifications avant toute demande et tout téléchargement. Il lit les clés avec `mokutil --export`, et ne bloque rien s'il ne peut pas les lire. Une clé inconnue arrête tout si celle d'`akmods` n'est pas enrôlée. Il en va de même si une seconde clé inconnue est enrôlée à côté d'elle : Pixodrome ne peut pas la supprimer, et EAC refuserait encore. Il compare pour cela chaque clé exportée au certificat de celle d'`akmods` et à celui de l'ancienne, en DER. Quand ces certificats sont connus, le plan écarte déjà ce pilote (`other-unknown-key`), et l'assistant root refuse la demande de cette clé avant de commencer, sauf si le pilote signé est déjà en place.
 
 Limites :
 
