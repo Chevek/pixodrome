@@ -79,8 +79,7 @@ fn case_without_driver(card: (&str, &str), mok_list: Option<&[u8]>) -> Case {
 fn case_with(card: (&str, &str), there: Option<&str>, mok_list: Option<&[u8]>) -> Case {
     let catalogue = load_catalogue(REAL_CATALOGUE).unwrap();
     let is_open = |m: &Modification| {
-        m.needs_setup_mode
-            || m.choice.is_some()
+        m.choice.is_some()
             || ["kernel", "cuda", "-key", "eac-", "mok"]
                 .iter()
                 .any(|part| m.id.contains(part))

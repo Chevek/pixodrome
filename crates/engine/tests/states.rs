@@ -284,7 +284,6 @@ fn the_real_catalogue_declares_what_its_checks_need() {
         [
             "nvidia-signed",
             "nvidia-signed-580xx",
-            "kernel-cachyos-signing",
             "kernel-cachyos-local-signing"
         ]
     );
@@ -312,7 +311,6 @@ fn the_real_catalogue_declares_what_its_checks_need() {
     assert_eq!(
         having(|m| m.takes_effect == Some(TakesEffect::Restart)),
         [
-            "secure-boot-key",
             "secure-boot-mok",
             "universal-blue-key",
             "nvidia-driver",
@@ -322,7 +320,6 @@ fn the_real_catalogue_declares_what_its_checks_need() {
             "kernel-cachyos-lto",
             "kernel-cachyos-gcc",
             "kernel-cachyos-lts",
-            "kernel-cachyos-signing",
             "kernel-cachyos-default",
             "kernel-fedora-default",
             "akmods-key-removal",

@@ -244,7 +244,7 @@ impl<'a> Resolution<'a, '_> {
 
     /// To have this key accepted, if the user asks for it by name.
     fn key_way(&self, id: &str) -> Option<WayOut> {
-        let key = self.possible(id).filter(|key| !key.needs_setup_mode)?;
+        let key = self.possible(id)?;
         let add = vec![key.id.clone()];
         let with = self.with_additions(&add)?;
         with.contains(&key.id).then_some(WayOut::SignDriver { add })
@@ -254,11 +254,7 @@ impl<'a> Resolution<'a, '_> {
     /// "Performance" too, and only this one goes with them.
     fn signing_way(&self, selection: &Selection<'a>) -> Option<WayOut> {
         let key = self.possible(LOCAL_KEY_REQUEST)?;
-        let mut keys = self.catalogue.modifications.iter();
-        let has_personal_key =
-            keys.any(|m| m.needs_setup_mode && self.analysis.state(m) == State::Done);
         if selection.contains(&key.id)
-            || has_personal_key
             // That would cancel the removal of this key.
             || self.analysis.local_key() == LocalKey::Leaving
             || self.analysis.state(key) == State::Done

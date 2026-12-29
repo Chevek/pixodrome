@@ -10,4 +10,4 @@ Un crochet `kernel-install`, `system/97-pixodrome-eac.install`, tient l'entrée 
 
 - **Signer le noyau CachyOS** : utile pour Secure Boot, sans effet pour EAC v2.
 - **`linux-cachyos-eac`** : voir l'ADR 0009, qui l'écarte et prévoit le noyau OGC.
-- **Clé MOK** : EAC v2 refuse toute MOK inconnue, même inutilisée. La clé personnelle va donc dans la base « db » du firmware, au prix d'un passage par le Setup Mode.
+- **Clé MOK** : EAC v2 refuse toute MOK inconnue, même inutilisée. La clé personnelle allait donc dans la base « db » du firmware, au prix d'un passage par le Setup Mode. Elle est retirée depuis l'ADR 0011.

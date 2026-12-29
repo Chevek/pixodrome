@@ -261,12 +261,12 @@ _En anglais_: Setup Mode
 _Avoid_: mode configuration, mode installation, Custom Mode
 
 **Clé personnelle**:
-Ancienne clé Secure Boot propre à la machine, enregistrée dans la base « db » du firmware. Là où elle est déjà, elle signe encore le noyau CachyOS et les modules compilés localement, et le plan la montre comme un **reste**.
+Ancienne clé Secure Boot propre à la machine, enregistrée dans la base « db » du firmware par une version d'avant le 29/12/2026. Plus rien ne la crée ni ne signe avec elle. Là où elle est déjà, ce qu'elle a signé démarre encore, et le plan la montre comme un **reste**.
 _En anglais_: personal key
 _Avoid_: MOK, clé akmods
 
 **Clé locale**:
-Unique clé propre à l'ordinateur, qui signe ce qui y est fabriqué : celle d'`akmods`, enrôlée comme **clé MOK**. Elle remplace la clé personnelle, dont le retrait n'est pas encore fait. Son certificat est public, sa clé secrète reste à root.
+Unique clé propre à l'ordinateur, qui signe ce qui y est fabriqué : celle d'`akmods`, enrôlée comme **clé MOK**. Elle remplace la **clé personnelle**. Son certificat est public, sa clé secrète reste à root.
 _En anglais_: local key
 _Avoid_: clé personnelle, clé d'akmods seule, clé MOK seule
 

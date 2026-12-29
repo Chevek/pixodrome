@@ -11,10 +11,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 
 use crate::suitability::is_relevant;
-use crate::{
-    Analysis, Answer, Catalogue, CommandOutput, Detection, Leftover, Machine, Modification,
-    UnknownCode,
-};
+use crate::{Analysis, Catalogue, CommandOutput, Leftover, Machine, Modification, UnknownCode};
 
 /// Enough for a check that asks a registry over a slow network.
 pub(crate) const LIMIT: Duration = Duration::from_secs(15);
@@ -179,31 +176,6 @@ impl States {
     /// Whether the machine has it, even in an older version or incomplete.
     pub(crate) fn is_applied(&self, id: &str) -> bool {
         self.get(id).is_applied() || self.incomplete.contains(id)
-    }
-
-    /// A check compares signatures with the last known certificate. Without its key, they count
-    /// for nothing. In Setup Mode, the firmware may still have this key, but not once the factory
-    /// keys are back.
-    fn forget_what_an_absent_key_signed(&mut self, catalogue: &Catalogue, in_setup_mode: bool) {
-        for key in catalogue
-            .modifications
-            .iter()
-            .filter(|m| m.needs_setup_mode)
-        {
-            if in_setup_mode && let Some(state) = self.answers.get_mut(&key.id) {
-                *state = State::ToDo;
-            }
-            if self.get(&key.id) == State::Done {
-                continue;
-            }
-            for signed in &catalogue.modifications {
-                if signed.requires.contains(&key.id)
-                    && let Some(state) = self.answers.get_mut(&signed.id)
-                {
-                    *state = State::ToDo;
-                }
-            }
-        }
     }
 }
 
@@ -375,8 +347,6 @@ pub(crate) fn check_states(
         }
         states.answers.insert(id, state);
     }
-    let in_setup_mode = analysis.detection(Detection::SetupMode) == Answer::Yes;
-    states.forget_what_an_absent_key_signed(catalogue, in_setup_mode);
     states
 }
 

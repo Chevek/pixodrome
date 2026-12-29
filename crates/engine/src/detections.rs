@@ -66,8 +66,8 @@ pub enum Detection {
     /// restores the factory keys.
     #[serde(rename = "setup-mode")]
     SetupMode,
-    /// The firmware has the personal key, and keeps it: never in Setup Mode, as the factory keys
-    /// erase it. If Secure Boot is off, it is to be turned back on.
+    /// The firmware has the personal key of an older Pixodrome, and keeps it: never in Setup Mode,
+    /// as the factory keys erase it. What it signed is accepted, and nothing new is signed with it.
     #[serde(rename = "personal-key")]
     PersonalKey,
     #[serde(rename = "tpm2")]
@@ -92,10 +92,6 @@ pub enum Detection {
 }
 
 impl Detection {
-    /// With one of them, what starts the computer needs its signatures: Secure
-    /// Boot is on, or to be turned back on.
-    pub(crate) const SIGNATURES: [Self; 2] = [Self::SecureBoot, Self::PersonalKey];
-
     /// Every detection, in the order of display. The size refers to the last
     /// variant, so that a forgotten one does not compile.
     pub const ALL: [Self; Self::RemovableMok as usize + 1] = [

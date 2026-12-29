@@ -5,11 +5,11 @@
 //! enrol: root never trusts the copy of its certificate that the plan reads.
 
 use crate::driver_module::{DriverSignature, is_driver};
-use crate::resolution::{NVIDIA_DRIVERS, Resolution, Selection, alternatives};
-use crate::secure_boot::signs_kernels;
+use crate::former_key::is_signed_by_former_key;
+use crate::resolution::{NVIDIA_DRIVERS, Resolution, Selection};
 use crate::states::Presence;
 use crate::suitability::may_have_its_hardware;
-use crate::{Analysis, Answer, Catalogue, Detection, Leftover, Modification, Warning};
+use crate::{Analysis, Catalogue, Leftover, Modification, Warning};
 
 /// What asks to enrol the local key. Where this has nothing to do, Secure Boot accepts this key.
 pub(crate) const LOCAL_KEY_REQUEST: &str = "secure-boot-mok";
@@ -91,7 +91,7 @@ pub(crate) struct OnMachine<'f> {
 /// The rule: what this computer keeps instead of this modification as long as the local key is
 /// to enrol. `None` if it does not have to wait. A doubt keeps what is perhaps there. Nothing for a
 /// kernel and what makes it start by default, which wait all the same: the kernel of Fedora starts.
-/// Unless the personal key signs the one that is there, which goes on starting.
+/// Unless the personal key of an older Pixodrome signed the one that is there, which goes on starting.
 pub(crate) fn kept_instead_of<'a>(
     modification: &Modification,
     catalogue: &'a Catalogue,
@@ -111,16 +111,7 @@ pub(crate) fn kept_instead_of<'a>(
         return None;
     }
     if !is_driver(modification) {
-        // The factory keys leave its signatures behind, which then count for nothing.
-        let has_personal_key = !modification.unsigned_kernel
-            && analysis.detection(Detection::PersonalKey) == Answer::Yes;
-        let is_signed_otherwise = has_personal_key
-            && catalogue.modifications.iter().any(|m| {
-                alternatives(modification, analysis).any(|ids| ids.contains(&m.id))
-                    && signs_kernels(m, catalogue)
-                    && matches!((found.modification)(m), Presence::Found)
-            });
-        return (!is_signed_otherwise).then(Vec::new);
+        return (!is_signed_by_former_key(modification, analysis)).then(Vec::new);
     }
     let drivers = catalogue.modifications.iter().filter(|m| {
         is_driver(m)

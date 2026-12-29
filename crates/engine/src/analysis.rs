@@ -10,7 +10,7 @@ use crate::detections::{
 };
 use crate::driver_module::{DriverSignature, MissingModule};
 use crate::eac::blocking_options;
-use crate::former_key::is_driver_signed_locally;
+use crate::former_key::{former_key_signs_kernels, is_driver_signed_locally};
 use crate::kept_kernel::{KeptKernel, accepts_fedora, kept_kernel};
 use crate::setup_mode::accepts_kernel_in_use;
 use crate::states::{OlderKernel, Presence, Signer, States, check_states};
@@ -43,6 +43,9 @@ pub struct Analysis {
     /// The startup options that prevented the EAC entry. They may have changed since.
     pub(crate) eac_entry_blocked_by: Vec<ContraryOption>,
     states: States,
+    /// Whether the personal key of an older Pixodrome signed all the CachyOS kernels that are there.
+    /// Found out on the spot, never from what the interface says: root follows it too.
+    pub(crate) former_key_signs_kernels: Answer,
     /// Without it, the driver of the NVIDIA card does nothing.
     pub(crate) missing_module: Option<MissingModule>,
     pub(crate) kept_kernel: Option<KeptKernel>,
@@ -96,9 +99,7 @@ impl Analysis {
     /// The same machine, if nothing had to be signed.
     pub(crate) fn without_signatures(&self) -> Self {
         let mut other = self.clone();
-        for detection in Detection::SIGNATURES {
-            other.detections.record(detection, Answer::No);
-        }
+        other.detections.record(Detection::SecureBoot, Answer::No);
         other
     }
 
@@ -115,19 +116,6 @@ impl Analysis {
         other.local_key = LocalKey::Absent;
         other.other_unknown_key = Answer::No;
         other
-    }
-
-    /// Whether what depends on Secure Boot applies: it is on, or it is to be
-    /// turned back on, as an enrolled personal key tells.
-    pub(crate) fn needs_signatures(&self) -> Answer {
-        let answers = Detection::SIGNATURES.map(|d| self.detection(d));
-        if answers.contains(&Answer::Yes) {
-            Answer::Yes
-        } else if answers.contains(&Answer::Undetermined) {
-            Answer::Undetermined
-        } else {
-            Answer::No
-        }
     }
 
     /// Checks the state of the modifications that suit this machine, and looks
@@ -229,12 +217,15 @@ pub fn analyse_for(
     let Some(desktop) = announced.as_deref().and_then(recognise_desktop) else {
         return Err(Refusal::UnsupportedDesktop { found: announced });
     };
+    let detections = detect(machine);
+    let former_key_signs_kernels = former_key_signs_kernels(machine, &detections);
     Ok(Analysis {
         fedora,
         desktop,
         brand: detect_brand(machine),
         lacks_secure_boot: lacks_secure_boot(machine),
-        detections: detect(machine),
+        detections,
+        former_key_signs_kernels,
         local_key: detect_local_key(machine),
         other_unknown_key: detect_other_unknown_key(machine),
         expected_restart: ExpectedRestart::read(machine),

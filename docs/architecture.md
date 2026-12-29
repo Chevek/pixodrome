@@ -50,10 +50,10 @@ Le point d'entrée pour chaque question.
 | Redémarrage, reprise, rappel dans le terminal | `crates/application/src/desktop_restart.rs`, `saved_choices.rs` ; écran : `crates/cli/src/resume.rs` ; `packaging/pixodrome.sh` ; tests : `tests/reminder.sh`, `crates/cli/tests/resume.rs` |
 | Noyau ou pilote laissé de côté par la mise à jour | `system/pixodrome-module-build`, `crates/application/src/update/held.rs` ; écran : `crates/cli/src/held_back.rs` |
 | Clé locale : la reconnaître sans root, publier son certificat | `crates/engine/src/detections/local_key.rs`, `system/pixodrome-local-key` ; tests, `tests/local-key.sh` et `crates/application/tests/local_key.rs` |
-| Signature des noyaux CachyOS, clé locale ou personnelle | `system/96-pixodrome-sign.install`, qui interroge `system/pixodrome-signatures` ; `kernel-cachyos-local-signing` et `kernel-cachyos-signing` dans `modifications.toml` ; tests, `tests/signing.sh` ; `documentations/noyaux.md` |
+| Signature des noyaux CachyOS par la clé locale | `system/96-pixodrome-sign.install`, qui interroge `system/pixodrome-signatures` ; `kernel-cachyos-local-signing` dans `modifications.toml` ; tests, `tests/signing.sh` ; `documentations/noyaux.md` |
 | Clé locale d'abord, pour un pilote à remplacer ou un noyau CachyOS : ce qui attend le passage suivant | `crates/engine/src/local_key_first.rs`, pour le plan et l'assistant root ; bilan, `NextPass` dans `crates/application/src/next_steps.rs` ; tests, `crates/engine/tests/local_key_first.rs` et `crates/cli/tests/local_key_first.rs` |
 | Revenir aux jeux protégés, sans la clé locale | `crates/engine/src/local_key_removal.rs`, `protected_games.rs` ; `akmods-key-removal` dans `modifications.toml`, `system/pixodrome-local-key-removal` ; tests, `crates/engine/tests/local_key_removal.rs`, `crates/cli/tests/local_key_removal.rs` et `tests/mok.sh` ; `documentations/secure-boot.md` |
-| Ancienne clé personnelle, montrée comme un reste : ce qu'elle signe encore, l'étape suivante | `crates/engine/src/former_key.rs` ; phrase, `former_personal_key` dans `crates/cli/src/text.rs` ; tests, `crates/engine/tests/former_personal_key.rs` et `crates/cli/tests/former_personal_key.rs` ; `documentations/secure-boot.md` |
+| Ancienne clé personnelle, montrée comme un reste : ce qu'elle a signé, l'étape suivante | `crates/engine/src/former_key.rs`, qui interroge `system/pixodrome-signatures cachyos` ; la reconnaître, `system/pixodrome-personal-key` ; phrase, `former_personal_key` dans `crates/cli/src/text.rs` ; tests, `crates/engine/tests/former_personal_key.rs` et `crates/cli/tests/former_personal_key.rs` ; `documentations/secure-boot.md` |
 | Code de l'écran MOK | `crates/application/src/mok.rs`, `system/pixodrome-mok` ; à l'écran, `write_mok_screen` dans `crates/cli/src/apply.rs` ; tests, `tests/mok.sh` et `crates/application/tests/mok_code.rs` ; `documentations/secure-boot.md` |
 | Journal | `crates/application/src/log.rs`, `log_file.rs` |
 | Phrases du plan et du bilan | `crates/cli/src/text.rs`, `apply.rs` ; étapes dans le firmware : `firmware.rs` |
@@ -74,7 +74,7 @@ Le point d'entrée pour chaque question.
 | `/var/lib/pixodrome/waiting-kernel` | noyau qui attend son module NVIDIA, et celui qui démarre par défaut en attendant | `system/pixodrome-default-kernel` |
 | `/etc/dnf/repos.override.d/50-pixodrome-archive.repo` | ferme l'archive de Fedora avant qu'elle arrive | `system/pixodrome-fedora-kernel` |
 | `/var/lib/pixodrome/nvidia-signed` | le pilote signé par Universal Blue, et son noyau | `system/pixodrome-nvidia-signed` |
-| `/var/lib/pixodrome/personal-key.pem` | partie publique de la clé personnelle | catalogue, `system/96-pixodrome-sign.install` |
+| `/var/lib/pixodrome/personal-key.pem` | partie publique de l'ancienne clé personnelle | une version d'avant le 29/12/2026 ; plus rien ne l'écrit |
 | `/var/lib/pixodrome/local-key.der` | certificat de la clé locale, enrôlée ou non | `system/pixodrome-local-key` |
 | `/var/lib/pixodrome/former-local-key.der` | certificat de l'ancienne, tant qu'elle est enrôlée | `system/pixodrome-local-key` |
 | `/var/lib/pixodrome/eac-boot-entry` | l'entrée EAC est en place | `system/97-pixodrome-eac.install` |

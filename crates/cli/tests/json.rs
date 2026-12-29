@@ -78,12 +78,12 @@ format = 1
 id = "key"
 mode = "essential"
 guided = true
-title = "Personal Key"
+title = "Local Key"
 notice = "Have your recovery keys at hand."
 windows = "Driver signature enforcement"
 check = "check key"
 summary = "Creates a key."
-commands = "sbctl create-keys"
+commands = "create-key"
 
 [[modification]]
 id = "phone"
@@ -176,7 +176,7 @@ fn gives_the_whole_plan() {
                     "category": null,
                     "choice": null,
                     "on_demand": false,
-                    "title": "Personal Key",
+                    "title": "Local Key",
                     "windows": "Driver signature enforcement",
                     "notice": "Have your recovery keys at hand.",
                     "source": null,
@@ -187,7 +187,7 @@ fn gives_the_whole_plan() {
                     "requires_if_nvidia": [],
                     "conflicts": [],
                     "summary": "Creates a key.",
-                    "commands": "sbctl create-keys",
+                    "commands": "create-key",
                     "removes": [],
                     "user_commands": null,
                     "takes_effect": null,
@@ -1330,10 +1330,25 @@ fn gives_what_comes_before_the_factory_keys_in_setup_mode() {
     let not_ready = json!({
         "code": "not-ready-for-secure-boot",
         "modifications": [one("universal-blue-key"), one("nvidia-signed")],
-        "at_next_start": false,
         "remove_command": null,
     });
     assert_eq!(plan["warnings"], json!([not_ready]));
+
+    // The kernel itself has to go if the menu starts it in spite of the default one.
+    let kernel = machine_for_the_cachyos_kernel().setup_mode(None).command(
+        "rpm -q kernel-cachyos-lto",
+        0,
+        "",
+    );
+    let refused = ["--refuse", "kernel-fedora-default"];
+    let plan = plan_json(&refused, &kernel).1;
+    let mut warnings = plan["warnings"].as_array().unwrap().iter();
+    let not_ready = warnings.find(|w| w["code"] == "not-ready-for-secure-boot");
+    let not_ready = not_ready.unwrap();
+    let kernel = json!({ "id": "kernel-cachyos-lto", "reason": "incompatible" });
+    let modifications = not_ready["modifications"].as_array().unwrap();
+    assert!(modifications.contains(&kernel), "{modifications:?}");
+    assert_eq!(not_ready["remove_command"], REMOVE_CACHYOS);
 }
 
 #[test]
@@ -1366,48 +1381,6 @@ fn gives_what_the_entry_for_the_protected_games_waits_for() {
             json!({ "code": "applied-replaced", "applied": performance, "by": protected });
         assert_eq!(plan["warnings"], json!([later, replaced]));
     }
-}
-
-#[test]
-fn tells_that_secure_boot_is_still_off() {
-    let catalogue = include_str!("../../../modifications.toml");
-    let (_, check) = catalogue.split_once("id = \"secure-boot-key\"").unwrap();
-    let (_, check) = check.split_once("check = '''\n").unwrap();
-    let (check, _) = check.split_once("'''").unwrap();
-    let machine = machine_for_the_cachyos_kernel()
-        .secure_boot(false, None)
-        .personal_key()
-        .command(check.trim(), 0, "")
-        .command("rpm -q kernel-cachyos-lto", 0, "");
-    let still_off = json!({ "code": "secure-boot-still-off", "key": "secure-boot-key" });
-    let (exit, plan) = plan_json(&[], &machine);
-    assert_eq!(exit, Exit::Success);
-    assert_eq!(plan["detections"]["personal-key"], "yes");
-    assert_eq!(plan["warnings"], json!([still_off]));
-
-    let refused = &["--refuse", "kernel-cachyos-signing"];
-    let not_ready = json!({
-        "code": "not-ready-for-secure-boot",
-        "modifications": [{ "id": "kernel-cachyos-signing", "reason": "to-do" }],
-        "at_next_start": false,
-        "remove_command": null,
-    });
-    let plan = plan_json(refused, &machine).1;
-    assert_eq!(plan["warnings"], json!([not_ready, still_off]));
-
-    // The kernel itself has to go: the text and the JSON give the same command.
-    let nvidia =
-        machine
-            .pci(&[("0x10de", "0x2b85", "0x030000")])
-            .command("rpm -q kernel-cachyos", 0, "");
-    let plan = plan_json(&[], &nvidia).1;
-    let mut warnings = plan["warnings"].as_array().unwrap().iter();
-    let not_ready = warnings.find(|w| w["code"] == "not-ready-for-secure-boot");
-    let not_ready = not_ready.unwrap();
-    let kernel = json!({ "id": "kernel-cachyos-gcc", "reason": "incompatible" });
-    let modifications = not_ready["modifications"].as_array().unwrap();
-    assert!(modifications.contains(&kernel), "{modifications:?}");
-    assert_eq!(not_ready["remove_command"], REMOVE_CACHYOS);
 }
 
 /// The package that has the name of the kernel is empty: removing it leaves the kernel.

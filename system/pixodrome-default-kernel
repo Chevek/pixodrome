@@ -241,7 +241,7 @@ case "$choice" in
 esac
 
 # The preferred one first: the newest, or the LTS one for the series 580. The rescue entry of Fedora is not a kernel that updates bring.
-# The one of CachyOS for Easy Anti-Cheat is not signed with the personal key: Secure Boot may refuse it.
+# The one of CachyOS for Easy Anti-Cheat is not signed with the local key: Secure Boot may refuse it.
 mapfile -t kernels < <(
     for file in "$root"/boot/vmlinuz-*; do
         kernel="${file##*/vmlinuz-}"

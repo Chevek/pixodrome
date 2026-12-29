@@ -193,7 +193,7 @@ Would not be applied (1):
 -  Snapshots
    snapshots, optional
    On Windows: System Restore
-   Why not: Pixodrome could not determine: Btrfs root file system, Secure Boot, personal Secure Boot key in the firmware
+   Why not: Pixodrome could not determine: Btrfs root file system, Secure Boot
    With Secure Boot or in Setup Mode, after one of: key
    Warning: Needs free space.
 
@@ -1686,6 +1686,7 @@ fn says_what_secure_boot_would_change_without_assuming_its_state() {
     let unreadable = modern_machine()
         .dir("/sys/class/tpm", &[])
         .command("/usr/libexec/pixodrome/pixodrome-personal-key", 126, "")
+        .command(pixodrome_engine::FORMER_KEY_KERNELS_CHECK, 126, "")
         .command(kernel, 0, "");
     let part = secure_boot_part(&unreadable);
     let start = "\nSecure Boot: undetermined. Pixodrome could not read it in the firmware, and assumes nothing.\n   \
@@ -1695,7 +1696,8 @@ fn says_what_secure_boot_would_change_without_assuming_its_state() {
     let missing =
         "can start under Linux. But they also need this, not found on this computer: TPM 2.0.\n";
     assert!(part.contains(missing), "{part}");
-    // The personal key could not be read either: it has perhaps signed this kernel.
+    // The personal key of an older Pixodrome could not be read either: it has perhaps signed this
+    // kernel.
     assert!(!part.contains("not signed for Secure Boot"), "{part}");
     let list = unknown_mok();
     let unknown = secure_boot_part(&modern_machine().secure_boot(true, Some(&list)));

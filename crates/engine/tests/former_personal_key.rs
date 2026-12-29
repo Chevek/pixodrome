@@ -4,22 +4,25 @@
 
 mod fake_machine;
 
+use std::io::ErrorKind;
+
 use fake_machine::{FakeMachine, LOCAL_KEY_CHECK, enrolled_local_key};
 use pixodrome_engine::{
-    Catalogue, Choices, DRIVER_LOCAL_KEY_CHECK, DRIVER_SIGNATURE_CHECK, EXPECTED_RESTART,
-    FORMER_PERSONAL_KEY, FormerKeyStep, LeftInPlaceReason, LeftoverOutcome, Objection, Plan,
-    REBUILD_DRIVER_LOCALLY, Warning, analyse, compute_plan, load_catalogue, objections,
+    Catalogue, ChoiceError, Choices, DRIVER_LOCAL_KEY_CHECK, DRIVER_SIGNATURE_CHECK,
+    EXPECTED_RESTART, FORMER_KEY_KERNELS_CHECK, FORMER_PERSONAL_KEY, FormerKeyStep,
+    LeftInPlaceReason, LeftoverOutcome, Objection, Obstacle, Plan, REBUILD_DRIVER_LOCALLY, Warning,
+    analyse, compute_plan, load_catalogue, objections, precautions,
 };
 
 const RADEON: (&str, &str) = ("0x1002", "0x744c");
 const RTX_5090: (&str, &str) = ("0x10de", "0x2b85");
-const PERSONAL: &str = "secure-boot-key";
 const LOCAL: &str = "secure-boot-mok";
 const LTO: &str = "kernel-cachyos-lto";
-const SIGNING: &str = "kernel-cachyos-signing";
 const LOCAL_SIGNING: &str = "kernel-cachyos-local-signing";
+const GCC: &str = "kernel-cachyos-gcc";
 const DEFAULT: &str = "kernel-cachyos-default";
 const DRIVER: &str = "nvidia-driver";
+const SIGNED_DRIVER: &str = "nvidia-signed";
 
 fn catalogue() -> Catalogue {
     load_catalogue(include_str!("../../../modifications.toml")).unwrap()
@@ -53,7 +56,11 @@ fn with_key(
         .dir("/boot", &["vmlinuz-7.4.0-1.cachyos1.lto.fc45.x86_64"])
         .command("/usr/libexec/pixodrome/pixodrome-driver-key check", 0, "")
         .command(DRIVER_SIGNATURE_CHECK, 0, "");
-    let there = [PERSONAL, FORMER_PERSONAL_KEY].iter().chain(there);
+    let has_kernel = there
+        .iter()
+        .any(|id| id.starts_with("kernel-cachyos-l") || *id == GCC);
+    let machine = machine.command(FORMER_KEY_KERNELS_CHECK, (!has_kernel).into(), "");
+    let there = [FORMER_PERSONAL_KEY].iter().chain(there);
     there.fold(machine, |machine, id| {
         machine.command(&check(catalogue, id), 0, "")
     })
@@ -102,6 +109,26 @@ fn to_run(plan: &Plan) -> Vec<String> {
     .collect()
 }
 
+fn driver_signer(catalogue: &Catalogue) -> String {
+    let mut modifications = catalogue.modifications.iter();
+    let driver = modifications.find(|m| m.id == DRIVER).unwrap();
+    driver.check_signer.clone().unwrap()
+}
+
+/// What comes before Secure Boot is turned on.
+fn before_secure_boot(
+    catalogue: &Catalogue,
+    machine: &FakeMachine,
+) -> Result<Vec<String>, Obstacle> {
+    let mut analysis = analyse(machine).unwrap();
+    analysis.check_states(machine, catalogue);
+    let choices = Choices::default();
+    let plan = compute_plan(catalogue, &analysis, &choices).unwrap();
+    let before = precautions(catalogue, &analysis, &choices, &plan)?;
+    let ids = before.plan.ids_to_run().into_iter();
+    Ok(ids.map(str::to_owned).collect())
+}
+
 fn former_key(signed: &[&str], next: FormerKeyStep) -> Warning {
     Warning::FormerPersonalKey {
         leftover: FORMER_PERSONAL_KEY.into(),
@@ -119,7 +146,7 @@ fn ask() -> FormerKeyStep {
 #[test]
 fn the_key_is_a_leftover_and_nothing_changes_by_itself() {
     let catalogue = catalogue();
-    let machine = with_key(&catalogue, RADEON, on, &[LTO, SIGNING, DEFAULT]);
+    let machine = with_key(&catalogue, RADEON, on, &[LTO, DEFAULT]);
     let plan = plan(&catalogue, &machine, &[]);
     assert_eq!(to_run(&plan), [""; 0]);
     let [leftover] = &plan.leftovers[..] else {
@@ -138,8 +165,7 @@ fn without_this_key_nothing_is_said() {
     let catalogue = catalogue();
     let machine = with_key(&catalogue, RADEON, on, &[])
         .secure_boot(true, None)
-        .command(&check(&catalogue, FORMER_PERSONAL_KEY), 1, "")
-        .command(&check(&catalogue, PERSONAL), 1, "");
+        .command(&check(&catalogue, FORMER_PERSONAL_KEY), 1, "");
     let plan = plan(&catalogue, &machine, &[]);
     assert_eq!(plan.warnings, []);
     assert!(plan.leftovers.is_empty());
@@ -151,13 +177,11 @@ fn a_kernel_that_it_signs_keeps_its_place_at_each_step() {
     let catalogue = catalogue();
     for up_to_date in [true, false] {
         let machine = || {
-            let machine = with_key(&catalogue, RADEON, on, &[LTO, SIGNING, DEFAULT]);
+            let machine = with_key(&catalogue, RADEON, on, &[LTO, DEFAULT]);
             if up_to_date {
                 return machine;
             }
-            machine
-                .command(&check(&catalogue, SIGNING), 10, "")
-                .command(&check(&catalogue, DEFAULT), 1, "")
+            machine.command(&check(&catalogue, DEFAULT), 1, "")
         };
         // Its place by default does not wait for the key: the kernel already has a signature.
         let first = plan(&catalogue, &machine(), &[LOCAL]);
@@ -197,7 +221,7 @@ fn a_kernel_that_it_signs_keeps_its_place_at_each_step() {
 fn between_the_request_and_the_restart_the_key_is_still_to_confirm() {
     let catalogue = catalogue();
     let restart = r#"{"boot_id": "here", "modifications": ["secure-boot-mok"], "unfinished": []}"#;
-    let machine = with_key(&catalogue, RADEON, on, &[LTO, SIGNING, DEFAULT])
+    let machine = with_key(&catalogue, RADEON, on, &[LTO, DEFAULT])
         .file("/proc/sys/kernel/random/boot_id", "here\n")
         .file(EXPECTED_RESTART, restart);
     let plan = plan(&catalogue, &machine, &[]);
@@ -258,15 +282,10 @@ fn a_key_that_signs_nothing_can_go_at_once() {
 #[test]
 fn with_protected_games_the_local_key_is_not_proposed() {
     let catalogue = catalogue();
-    let there = [
-        "nvidia-signed",
-        "universal-blue-key",
-        "kernel-cachyos-gcc",
-        SIGNING,
-    ];
+    let there = ["nvidia-signed", "universal-blue-key", GCC];
     let machine = with_key(&catalogue, RTX_5090, on, &there);
     let plan = plan(&catalogue, &machine, &[]);
-    let expected = former_key(&["kernel-cachyos-gcc"], FormerKeyStep::RestoreFactoryKeys);
+    let expected = former_key(&[GCC], FormerKeyStep::RestoreFactoryKeys);
     assert!(plan.warnings.contains(&expected), "{:?}", plan.warnings);
 }
 
@@ -275,11 +294,72 @@ fn with_protected_games_the_local_key_is_not_proposed() {
 fn without_secure_boot_it_is_turned_on_first() {
     let catalogue = catalogue();
     let off = |machine: FakeMachine| machine.secure_boot(false, None);
-    let machine = with_key(&catalogue, RADEON, off, &[LTO, SIGNING, DEFAULT]);
+    let machine = with_key(&catalogue, RADEON, off, &[LTO, DEFAULT]);
     let plan = plan(&catalogue, &machine, &[]);
     assert_eq!(to_run(&plan), [""; 0]);
     let expected = former_key(&[LTO], FormerKeyStep::TurnSecureBootOn);
     assert!(plan.warnings.contains(&expected), "{:?}", plan.warnings);
+}
+
+/// Without the list of the cards, not every driver is looked for: one that is not may be the one
+/// that starts, next to another that Secure Boot accepts. It is not to be turned on.
+#[test]
+fn a_driver_that_was_not_looked_for_keeps_secure_boot_off() {
+    let catalogue = catalogue();
+    let off = |machine: FakeMachine| machine.secure_boot(false, None);
+    let machine = with_key(&catalogue, RTX_5090, off, &[DRIVER])
+        .dir("/boot", &[])
+        .dir("/sys/class/tpm", &["tpm0"])
+        .file("/sys/class/tpm/tpm0/tpm_version_major", "2\n")
+        .dir("/sys/class/iommu", &["ivhd0"])
+        .unreadable_dir("/sys/bus/pci/devices", ErrorKind::PermissionDenied);
+    assert_eq!(
+        before_secure_boot(&catalogue, &machine),
+        Err(Obstacle::Undetermined {
+            ids: vec![SIGNED_DRIVER.into(), "nvidia-signed-580xx".into()]
+        })
+    );
+}
+
+/// What this key signed is enough: the local key needs Secure Boot, and comes next.
+#[test]
+fn what_it_signed_is_ready_for_secure_boot() {
+    let catalogue = catalogue();
+    let off = |machine: FakeMachine| machine.secure_boot(false, None);
+    let ready = Ok(Vec::new());
+    let kernel = with_key(&catalogue, RADEON, off, &[LTO, DEFAULT]);
+    assert_eq!(before_secure_boot(&catalogue, &kernel), ready);
+    let driver = || with_key(&catalogue, RTX_5090, off, &[DRIVER]);
+    let signer = driver_signer(&catalogue);
+    let signed = driver().command(&signer, 0, "");
+    assert_eq!(before_secure_boot(&catalogue, &signed), ready);
+
+    // Another key signed them, or nothing tells: as on any computer.
+    for code in [1, 126] {
+        let fedora = Ok(vec!["kernel-fedora-default".to_owned()]);
+        let kernel = with_key(&catalogue, RADEON, off, &[LTO, DEFAULT]);
+        let kernel = kernel.command(FORMER_KEY_KERNELS_CHECK, code, "");
+        assert_eq!(before_secure_boot(&catalogue, &kernel), fedora);
+        let driver = driver().command(&signer, code, "");
+        let first = before_secure_boot(&catalogue, &driver).unwrap();
+        assert!(first.contains(&SIGNED_DRIVER.into()), "{first:?}");
+    }
+}
+
+/// It signs nothing new: next to a kernel that it signed, another one waits for the local key.
+#[test]
+fn a_new_kernel_needs_the_local_key() {
+    let catalogue = catalogue();
+    let machine = with_key(&catalogue, RADEON, on, &["other-cachyos-kernel"]).command(
+        FORMER_KEY_KERNELS_CHECK,
+        0,
+        "",
+    );
+    let first = plan(&catalogue, &machine, &[LTO]);
+    assert_eq!(to_run(&first), [LOCAL]);
+    let waits = |w: &Warning| matches!(w, Warning::LocalKeyFirst { waiting, .. } if waiting.contains(&LTO.into()));
+    assert!(first.warnings.iter().any(waits), "{:?}", first.warnings);
+    assert!(!refusals(&catalogue, &machine, &[LTO]).is_empty());
 }
 
 /// The factory keys came back: what signed with this key is still there, and no longer helps. The
@@ -288,9 +368,11 @@ fn without_secure_boot_it_is_turned_on_first() {
 fn once_it_is_erased_its_signatures_count_for_nothing() {
     let catalogue = catalogue();
     let erased = |machine: FakeMachine| machine.secure_boot(true, None);
-    let machine = erased(with_key(&catalogue, RADEON, on, &[LTO, SIGNING]))
-        .command(&check(&catalogue, FORMER_PERSONAL_KEY), 1, "")
-        .command(&check(&catalogue, PERSONAL), 1, "");
+    let machine = erased(with_key(&catalogue, RADEON, on, &[LTO])).command(
+        &check(&catalogue, FORMER_PERSONAL_KEY),
+        1,
+        "",
+    );
     let first = plan(&catalogue, &machine, &[LOCAL]);
     assert_eq!(to_run(&first), [LOCAL, "kernel-fedora-default"]);
     assert!(!refusals(&catalogue, &machine, &[LOCAL, DEFAULT]).is_empty());
@@ -300,7 +382,7 @@ fn once_it_is_erased_its_signatures_count_for_nothing() {
 #[test]
 fn a_local_key_that_goes_away_is_to_ask_for_again() {
     let catalogue = catalogue();
-    let machine = with_key(&catalogue, RADEON, on, &[LTO, SIGNING, DEFAULT]);
+    let machine = with_key(&catalogue, RADEON, on, &[LTO, DEFAULT]);
     let machine = confirmed(&catalogue, machine).command(LOCAL_KEY_CHECK, 1, "");
     let plan = plan(&catalogue, &machine, &[]);
     let expected = former_key(&[LTO], ask());
@@ -327,15 +409,8 @@ fn without_the_local_key_the_personal_one_stays_and_is_needed_again() {
         retained.any(|r| r.modification.id == "eac-boot-entry")
     };
     let nvidia_kernel = "kernel-cachyos-gcc";
-    let amd = &[LTO, SIGNING, LOCAL_SIGNING, DEFAULT][..];
-    let nvidia = &[
-        "terra",
-        nvidia_kernel,
-        DRIVER,
-        SIGNING,
-        LOCAL_SIGNING,
-        DEFAULT,
-    ];
+    let amd = &[LTO, LOCAL_SIGNING, DEFAULT][..];
+    let nvidia = &["terra", nvidia_kernel, DRIVER, LOCAL_SIGNING, DEFAULT];
     for (card, there, asked, kernel) in [
         (RADEON, amd, REMOVAL, LTO),
         (RTX_5090, nvidia, "nvidia-signed", nvidia_kernel),
@@ -377,4 +452,25 @@ fn without_the_local_key_the_personal_one_stays_and_is_needed_again() {
     let taken = plan(&catalogue, &bare, &[REMOVAL]);
     let none = former_key(&[], FormerKeyStep::RestoreFactoryKeys);
     assert!(taken.warnings.contains(&none), "{:?}", taken.warnings);
+}
+
+/// An older interface, or a list that was saved, may still name what made this key and signed with
+/// it.
+#[test]
+fn what_made_this_key_is_no_longer_known() {
+    let catalogue = catalogue();
+    let machine = with_key(&catalogue, RADEON, on, &[LTO, DEFAULT]);
+    let mut analysis = analyse(&machine).unwrap();
+    analysis.check_states(&machine, &catalogue);
+    for id in ["secure-boot-key", "kernel-cachyos-signing"] {
+        let unknown = Objection::Unknown { id: id.into() };
+        assert_eq!(refusals(&catalogue, &machine, &[id]), [unknown]);
+        let choices = Choices {
+            added: vec![id.into()],
+            refused: Vec::new(),
+        };
+        let unknown = ChoiceError::Unknown { id: id.into() };
+        let error = compute_plan(&catalogue, &analysis, &choices).unwrap_err();
+        assert_eq!(error, unknown);
+    }
 }

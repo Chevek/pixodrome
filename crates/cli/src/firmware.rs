@@ -21,7 +21,7 @@ struct Switch {
     open: &'static str,
     on: &'static str,
     off: &'static str,
-    /// To add to `on` if the firmware has a personal key, which it must keep.
+    /// To add to `on` if the firmware has the personal key of an older Pixodrome, which it must keep.
     with_personal_key: &'static str,
 }
 
@@ -32,44 +32,6 @@ const ANY_SWITCH: Switch = Switch {
     off: "Turn Secure Boot off.",
     with_personal_key: " If there is a \"Secure Boot Mode\", leave it on \"Custom\".",
 };
-
-/// How to turn Secure Boot back on without losing the personal key, to be read just
-/// before the restart.
-pub fn write_secure_boot_steps(
-    output: &mut dyn Write,
-    styles: Styles,
-    brand: Option<Brand>,
-) -> io::Result<()> {
-    writeln!(
-        output,
-        "\n{}: your personal key is enrolled, but this firmware did not turn Secure Boot back on by \
-         itself. The computer works without it: do this when you like.\n\n\
-         {}: you will not see them in the firmware settings.\n",
-        styles.paint(Style::Action, "To turn Secure Boot back on"),
-        styles.paint(Style::Action, TAKE_A_PHOTO)
-    )?;
-    let switch = switch(brand);
-    let is_sourced = switch.is_some();
-    let switch = switch.unwrap_or(ANY_SWITCH);
-    let turn_on = format!("{}{}", switch.on, switch.with_personal_key);
-    let last = "Save and exit, often with F10. Back in Fedora, run Pixodrome again: it checks \
-                whether Secure Boot is on.";
-    let steps = [OPEN_SETTINGS, switch.open, &turn_on, last].map(String::from);
-    write_numbered(output, styles, &steps)?;
-    writeln!(
-        output,
-        "\n{} {KEEP_KEY} {FACTORY_KEYS}.",
-        styles.paint(Style::Warning, "Do not restore")
-    )?;
-    if is_sourced {
-        writeln!(output, "{NOT_TRIED}")?;
-    }
-    writeln!(
-        output,
-        "If you do not find these choices, or if Secure Boot is already on there, leave without \
-         saving: nothing changes, and Fedora starts as before."
-    )
-}
 
 /// What the user wants to do with Secure Boot, in the settings of the firmware.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -82,7 +44,7 @@ pub struct ChangeSteps {
     pub turn: Turn,
     /// Whether Pixodrome has just prepared this computer for it.
     pub is_prepared: bool,
-    /// It must stay in the firmware.
+    /// That of an older Pixodrome. It must stay in the firmware.
     pub has_personal_key: bool,
 }
 
@@ -127,8 +89,9 @@ pub fn write_change_steps(
     let is_sourced = switch.is_some();
     let switch = switch.unwrap_or(ANY_SWITCH);
     let setting = match turn {
-        Turn::On => switch.on,
-        Turn::Off => switch.off,
+        Turn::On if has_personal_key => format!("{}{}", switch.on, switch.with_personal_key),
+        Turn::On => switch.on.into(),
+        Turn::Off => switch.off.into(),
     };
     let steps = [
         OPEN_SETTINGS.into(),

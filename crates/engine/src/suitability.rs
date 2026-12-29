@@ -1,6 +1,6 @@
 //! Whether a modification suits the machine: its desktop and its detections.
 
-use crate::{Analysis, Answer, Catalogue, Detection, ExcludedReason, Modification, State};
+use crate::{Analysis, Answer, Catalogue, Detection, ExcludedReason, Modification};
 
 pub(crate) fn suits(modification: &Modification, analysis: &Analysis) -> bool {
     unsuited_reasons(modification, analysis).is_empty()
@@ -38,11 +38,7 @@ pub(crate) fn is_relevant(
 ) -> bool {
     let can_come = |m| suits(m, analysis) || lift_of(m, catalogue, analysis).is_some();
     let mut others = catalogue.modifications.iter();
-    // Only its state tells whether the personal key, which the firmware has, is ready to be used.
-    let may_be_personal_key =
-        modification.needs_setup_mode && analysis.detection(Detection::PersonalKey) != Answer::No;
     can_come(modification)
-        || may_be_personal_key
         || modification.unsigned_kernel
         || others.any(|other| exclude_each_other(modification, other) && can_come(other))
 }
@@ -108,25 +104,13 @@ pub(crate) fn unsuited_reasons(
         });
     }
 
-    // Pixodrome never enrols this key any more: it only uses the one that is there.
-    if modification.needs_setup_mode
-        && analysis.detection(Detection::PersonalKey) == Answer::Yes
-        && analysis.state(modification) != State::Done
-    {
-        reasons.push(ExcludedReason::NotDetected {
-            detections: vec![Detection::PersonalKey],
-        });
-    }
-
     let mut open = having(&modification.when, Answer::Undetermined);
     if having(when_any, Answer::Yes).is_empty() {
         open.extend(having(when_any, Answer::Undetermined));
     }
     open.extend(having(&modification.when_none, Answer::Undetermined));
-    if !modification.requires_if_secure_boot.is_empty()
-        && analysis.needs_signatures() == Answer::Undetermined
-    {
-        open.extend(having(&Detection::SIGNATURES, Answer::Undetermined));
+    if !modification.requires_if_secure_boot.is_empty() {
+        open.extend(having(&[Detection::SecureBoot], Answer::Undetermined));
     }
     // The card decides which CachyOS kernel comes, with which driver: no variant on a guess.
     if modification.unsigned_kernel {

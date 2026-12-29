@@ -8,14 +8,12 @@
 # of kernel-install, but no start.
 # shellcheck disable=SC2016
 case_boot_states() {
-    local kernel key=secure-boot-key signing=kernel-cachyos-signing entry=eac-boot-entry
+    local kernel signing=kernel-cachyos-local-signing entry=eac-boot-entry
     local entries=/boot/loader/entries public=/var/lib/pixodrome
     start "$AMD"
     install_pixodrome
-    give_personal_key
     show_firmware 1
     kernel="$(ask cachyos)" || fail "no plan"
-    choices=(--add "$kernel")
     prepare "useradd alice
         mkdir -p /etc/dracut.conf.d /etc/kernel
         echo dracut_rescue_image=no > /etc/dracut.conf.d/99-no-rescue.conf
@@ -25,26 +23,33 @@ case_boot_states() {
     expect "an ordinary user cannot list the boot entries" "refute runuser -u alice -- ls $entries"
     asker=alice
     expect_plan "state $entry" to-do
-    expect_plan "state $signing" to-do
     apply $entry
     expect "the entry is there" "grep -E '^linux.*fc$version' $entries/*-pixodrome-eac.conf"
     expect_plan "state $entry" "done"
 
+    # What the first version of Pixodrome left: no witness.
+    inside "rm -r $public" || fail "the public files cannot be removed"
+    expect_plan "state $entry" to-do
+    apply $entry
+    expect_plan "state $entry" "done"
+    expect "DNF removes the last kernel of Fedora, and the entry goes with it" \
+        "dnf remove -y --setopt=protect_running_kernel=False kernel-core
+        refute compgen -G '$entries/*-pixodrome-eac.conf'"
+    expect_plan "state $entry" to-do
+
+    # The key of akmods is enrolled, for the CachyOS kernel.
+    choices=(--add "$kernel")
+    prepare "dnf install -y akmods; /usr/libexec/pixodrome/pixodrome-akmods-key; /usr/libexec/pixodrome/pixodrome-local-key publish"
+    enrol_local_key
     apply "$kernel"
-    expect_plan "state $signing" to-do
-    apply $signing
     expect_plan "state $signing" "done"
     expect "the certificate is public, and the private key is not" \
-        "runuser -u alice -- cat $public/personal-key.pem | cmp - /var/lib/sbctl/keys/db/db.pem
+        "runuser -u alice -- cat $public/local-key.der | cmp - /etc/pki/akmods/certs/public_key.der
         refute grep -r PRIVATE $public
-        refute runuser -u alice -- cat /var/lib/sbctl/keys/db/db.key
-        refute runuser -u alice -- cat /etc/pki/akmods/private/pixodrome-db.priv"
-    expect "the kernel of Fedora is not signed again" \
-        "for k in /boot/vmlinuz-*; do [[ \$k == *cachyos* ]] || refute sbverify --cert $public/personal-key.pem \"\$k\"; done"
+        refute runuser -u alice -- cat /etc/pki/akmods/private/private_key.priv"
 
     # A second kernel, as an update would leave it.
-    expect "a kernel comes without the personal signature" 'cp /lib/modules/*cachyos*/vmlinuz /boot/vmlinuz-9.9.9-cachyos.test
-        refute sbverify --cert /var/lib/pixodrome/personal-key.pem /boot/vmlinuz-9.9.9-cachyos.test'
+    expect "a kernel comes without the local signature" 'cp /lib/modules/*cachyos*/vmlinuz /boot/vmlinuz-9.9.9-cachyos.test'
     expect_plan "state $signing" to-do
     expect "another key signs it" 'cd /root
         openssl req -new -x509 -newkey rsa:2048 -nodes -subj /CN=other -keyout other.key -out other.pem
@@ -60,10 +65,7 @@ case_boot_states() {
     expect_plan "state $signing" "done"
 
     # The hook of another version of Pixodrome: it is to replace, and the kernels stay signed.
-    inside 'echo "# older" >> /etc/kernel/install.d/96-pixodrome-sign.install; mv /usr/bin/sbverify /root' ||
-        fail "the hook cannot be changed"
-    expect_plan "state $signing" undetermined
-    inside 'mv /root/sbverify /usr/bin' || fail "sbverify cannot come back"
+    inside 'echo "# older" >> /etc/kernel/install.d/96-pixodrome-sign.install' || fail "the hook cannot be changed"
     expect_plan "state $signing" update-available
     apply $signing
     expect_plan "state $signing" "done"
@@ -71,33 +73,9 @@ case_boot_states() {
     # Its version has "cachylts1", not "cachyos1".
     expect "the hook signs a new LTS kernel" "dnf copr enable -y bieszczaders/kernel-cachyos
         dnf install -y --setopt=install_weak_deps=False kernel-cachyos-lts-core
-        sbverify --cert $public/personal-key.pem /boot/vmlinuz-*cachylts*"
+        openssl x509 -inform DER -in $public/local-key.der -out /root/local.pem
+        sbverify --cert /root/local.pem /boot/vmlinuz-*cachylts*"
     expect_plan "state $signing" "done"
-    inside "dnf remove -y kernel-cachyos-lts-core" || fail "the LTS kernel cannot be removed"
-
-    # What the first version of Pixodrome left: neither the certificate nor the witness.
-    inside "rm -r $public" || fail "the public files cannot be removed"
-    expect_plan "state $entry" to-do
-    expect_plan "state $signing" to-do
-    apply $entry
-    apply $signing
-    expect_plan "state $entry" "done"
-    expect_plan "state $signing" "done"
-
-    # The same without a public copy, if the firmware has the key of another installation: a single
-    # failure, then nothing counts on this key any more.
-    inside "rm $public/personal-key.pem" || fail "the certificate cannot be removed"
-    enrol_another_key
-    expect_plan "state $key" "done"
-    apply_in_vain $signing
-    expect_plan "retained $key $signing" ""
-
-    expect "DNF removes the last kernel of Fedora, and the entry goes with it" \
-        "dnf remove -y --setopt=protect_running_kernel=False kernel-core
-        refute compgen -G '$entries/*-pixodrome-eac.conf'"
-    # Without the local key, which this kernel would ask for.
-    choices=()
-    expect_plan "state $entry" to-do
 }
 
 # The real grubby and variables of GRUB, the repository of $kernel, and two versions of
@@ -512,7 +490,7 @@ expect_built() {
 # place back to the kernel of Fedora by itself, then to CachyOS once it is signed.
 # shellcheck disable=SC2016
 case_refused_kernel() {
-    local cachyos=kernel-cachyos-default fedora=kernel-fedora-default signing=kernel-cachyos-signing
+    local cachyos=kernel-cachyos-default fedora=kernel-fedora-default signing=kernel-cachyos-local-signing
     local kernel first last old newer
     local keeper=/etc/kernel/install.d/98-pixodrome-fedora-default.install
     local actions=/etc/dnf/libdnf5-plugins/actions.d/cachy-default.actions
@@ -588,24 +566,20 @@ case_refused_kernel() {
     expect_default "CachyOS installed again" "$last"
     expect_plan warnings refused-kernels
 
-    # An older Pixodrome gave a personal key.
-    give_personal_key
-    show_firmware 1
-    choices=(--add "$kernel")
+    # The user confirmed the local key on the MOK screen.
+    prepare "dnf install -y akmods; /usr/libexec/pixodrome/pixodrome-akmods-key; /usr/libexec/pixodrome/pixodrome-local-key publish"
+    enrol_local_key
+    expect_plan "state $signing" to-do
     apply $signing
-    # Once it has signed, the plan needs no choice any more.
-    choices=()
     apply $cachyos
-    # akmods, which the key needs, brings the last CachyOS kernel with its headers.
+    # akmods brings the last CachyOS kernel with its headers.
     expect_default "once signed" "$newer"
-    show_firmware 1
-    expect_plan warnings former-personal-key
+    expect_plan warnings protected-games-on-request
     expect_plan "state $signing" "done"
     expect_plan "state $cachyos" "done"
     inside "dnf reinstall -y '$kernel-core-$newer'" || fail "$newer cannot be installed again"
     expect_default "after an update of the signed CachyOS" "$newer"
-    expect "the update is signed" \
-        "sbverify --cert /var/lib/pixodrome/personal-key.pem '/boot/vmlinuz-$newer.x86_64'"
+    expect_locally_signed "the update" "$newer"
     inside "dnf reinstall -y kernel-core-$last" || fail "$last cannot be installed again"
     expect_default "after an update of Fedora" "$newer"
 }

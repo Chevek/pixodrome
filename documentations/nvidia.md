@@ -199,14 +199,14 @@ NV Guardian (GPL-3.0, KDE, Fedora 45) fait un travail proche. Aucun code n'en a 
 
 | Pilote | Clé, Secure Boot actif | Modification |
 |---|---|---|
-| « Performance » | clé locale : celle d'`akmods`, dans la liste de `shim`. Ou clé personnelle déjà dans « db » | `secure-boot-mok` ou `secure-boot-key` |
+| « Performance » | clé locale : celle d'`akmods`, dans la liste de `shim` | `secure-boot-mok` |
 | « Protected Games » | clé d'Universal Blue en MOK | `universal-blue-key` |
 
 `secure-boot-mok` crée la clé d'`akmods` avec `pixodrome-akmods-key`, car `kmodgenca` du COPR de CachyOS échoue sans pays ([preuves](recherche-akmods-cachyos.md)).
 
 ### Garder la clé MOK en passant à « Performance »
 
-Avec Secure Boot actif, une clé MOK inconnue et le pilote de RPM Fusion, le plan retient la clé MOK, sauf si une clé personnelle est déjà dans le firmware. Les deux pilotes signent avec la même clé, `/etc/pki/akmods/certs/public_key.der` (conteneur, 24/12/2026). Le plan la retient encore quand le pilote de Terra est déjà appliqué. La clé inconnue peut être une autre que celle d'`akmods` : la commande demande alors d'enrôler celle-ci. Quand le plan sait que c'est elle ([clé locale](secure-boot.md#la-clé-locale)), il la retient aussi sans pilote en place, et ne demande rien. Tant qu'il ne le sait pas, le pilote de RPM Fusion reste : [la clé locale d'abord](secure-boot.md#la-clé-locale-dabord). Essayé avec un faux `mokutil` seulement.
+Avec Secure Boot actif, une clé MOK inconnue et le pilote de RPM Fusion, le plan retient la clé MOK. Les deux pilotes signent avec la même clé, `/etc/pki/akmods/certs/public_key.der` (conteneur, 24/12/2026). Le plan la retient encore quand le pilote de Terra est déjà appliqué. La clé inconnue peut être une autre que celle d'`akmods` : la commande demande alors d'enrôler celle-ci. Quand le plan sait que c'est elle ([clé locale](secure-boot.md#la-clé-locale)), il la retient aussi sans pilote en place, et ne demande rien. Tant qu'il ne le sait pas, le pilote de RPM Fusion reste : [la clé locale d'abord](secure-boot.md#la-clé-locale-dabord). Essayé avec un faux `mokutil` seulement.
 
 ### Passer à « Protected Games » avec une clé MOK inconnue
 
@@ -221,13 +221,13 @@ Ce pilote entraîne `akmods-key-removal`, après lui et après le noyau de Fedor
 
 Limites :
 
-- si la clé personnelle est déjà en place, `public_key.der` la désigne : elle n'est pas visée. Une ancienne clé d'`akmods` enrôlée part si son certificat est dans `former-local-key.der` ; sinon, elle est à supprimer à la main ;
+- si une ancienne clé personnelle est en place, `public_key.der` la désigne : elle n'est pas visée. Une ancienne clé d'`akmods` enrôlée part si son certificat est dans `former-local-key.der` ; sinon, elle est à supprimer à la main ;
 - si seule la suppression est confirmée, ou aucune des deux, le plan avertit que la clé d'Universal Blue manque et propose de la redemander ;
 - les autres modules compilés sur la machine ne se chargent plus avec Secure Boot.
 
 Essayé en conteneur le 24/12/2026, faux `mokutil`, puis en machine virtuelle avec le vrai (essai N). Les deux redémarrages : [`secure-boot.md`](secure-boot.md#quand-lentrée-eac-demande-t-elle-deux-passages-).
 
-### Le pilote a été compilé avant la clé personnelle
+### Le pilote a été compilé avec une autre clé
 
 `akmods` signe avec la clé du jour, et ne signe pas de nouveau un module déjà compilé quand la clé change. Vérifié le 25/12/2026 en conteneur, noyaux 7.3.11-200 (Fedora 44) et 7.3.11-300 (45), pilote de Terra 620.85.02 et une clé de `sbctl` :
 
@@ -237,7 +237,7 @@ Essayé en conteneur le 24/12/2026, faux `mokutil`, puis en machine virtuelle av
 
 `pixodrome-driver-key check` compare ce numéro avec ceux de `mokutil --db` et `--list-enrolled`, pour chaque noyau installé. `rebuild` recompile ce qui est refusé. Le plan prévient seulement : l'utilisateur lance `rebuild` une fois le reste appliqué. Non essayé avec la série 580, ni le chargement du module ensuite.
 
-`check-local` et `rebuild-local` font de même avec la clé locale seule, avant de [quitter la clé personnelle](secure-boot.md#une-ancienne-clé-personnelle--quitter-cette-clé). `rebuild-local` refuse tant que cette clé n'est pas enrôlée : le pilote en place serait perdu.
+`check-local` et `rebuild-local` font de même avec la clé locale seule, avant de [quitter une ancienne clé personnelle](secure-boot.md#une-ancienne-clé-personnelle--quitter-cette-clé). `rebuild-local` refuse tant que cette clé n'est pas enrôlée : le pilote en place serait perdu.
 
 ### Secure Boot refuse le pilote en place
 
@@ -250,7 +250,7 @@ Le plan donne un seul avertissement, `nvidia-key-missing`, avec les solutions ([
 - Un pilote que ce plan remplace : l'avertissement nomme le nouveau, et la clé que le plan demande pour lui. Il ne propose pas de recompiler l'ancien.
 - Un pilote que [la clé locale d'abord](secure-boot.md#la-clé-locale-dabord) garde jusqu'au passage suivant, parce que sa clé est connue pour manquer sans que le noyau en cours ait répondu : l'avertissement dit que l'autre pilote le remplacera, sans proposer de recompiler.
 - Un pilote appliqué depuis le démarrage, ou un module absent : pas de question. D'autres messages le disent déjà.
-- Le noyau en cours est un CachyOS signé par la clé personnelle, qui refuse un pilote pourtant bien signé : seul `refused-kernels` le dit.
+- Le noyau en cours est un CachyOS signé par une ancienne clé personnelle, qui refuse un pilote pourtant bien signé : seul `refused-kernels` le dit.
 
 Vérifié le 28/12/2026 en conteneur (cas `driver_kernel`), vrai module d'`akmods`, `mokutil` et firmware simulés. Le texte : `crates/cli/tests/secure_boot.rs`. Rien n'est vu sur un vrai démarrage.
 

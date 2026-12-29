@@ -148,15 +148,6 @@ pub enum Warning {
         /// These keys erase that one, the personal key of an older Pixodrome, shown as this leftover.
         erases: Option<String>,
     },
-    /// This plan enrols this personal key, or an earlier application has just done
-    /// it. Many firmwares then turn Secure Boot back on by themselves at the next
-    /// start: only a normal restart is needed, then a new analysis, which gives
-    /// [`Warning::SecureBootStillOff`] if this one did not.
-    CheckSecureBootAfterRestart { key: String },
-    /// This personal key is enrolled and the computer has restarted, but Secure
-    /// Boot is off: to be turned back on in the settings of the firmware. This is
-    /// an information, which prevents nothing.
-    SecureBootStillOff { key: String },
     /// The firmware has the personal key of an older Pixodrome, shown as this leftover. An
     /// information: what it signed goes on starting, and nothing is converted by itself. But
     /// restoring the factory keys erases it.
@@ -167,15 +158,9 @@ pub enum Warning {
         signed: Vec<String>,
         next: FormerKeyStep,
     },
-    /// These cannot be used with Secure Boot, and this plan leaves them so. Always
-    /// just before what to do about Secure Boot, which has to wait. In Setup Mode, the factory keys
-    /// must not come back yet.
-    NotReadyForSecureBoot {
-        modifications: Vec<NotReady>,
-        /// Secure Boot is on, or may turn itself back on: not to restart yet. If not,
-        /// it stays off until the user turns it on.
-        at_next_start: bool,
-    },
+    /// In Setup Mode: the factory keys must not come back yet, as Secure Boot would refuse these, or
+    /// perhaps.
+    NotReadyForSecureBoot { modifications: Vec<NotReady> },
     /// This plan installs these kernels, and Secure Boot is off: nothing signs them, so
     /// they will not start if the user turns it on later. To say in the report too.
     UnsignedKernels { kernels: Vec<String> },
@@ -337,11 +322,7 @@ pub enum NotReadyReason {
     ToDo,
     /// This kernel is installed, and Secure Boot would not let it start.
     Incompatible,
-    /// This kernel is installed and signed, but refuses the driver of the NVIDIA card with
-    /// Secure Boot.
-    RefusesDriver,
-    /// This driver was built here before the personal key: the firmware has no key that
-    /// signs it.
+    /// This driver was built here with another key, which the firmware does not have.
     OtherKey,
     /// This driver is applied, but no key that it needs is enrolled, nor would be.
     MissingKey,

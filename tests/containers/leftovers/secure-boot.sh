@@ -2,85 +2,45 @@
 # The cases of leftovers.sh about keys, signatures and what Easy Anti-Cheat asks for.
 # To source, not to run.
 
-# The personal key of an older Pixodrome, which nothing enrols any more: it only counts where it
-# is, with its private key.
-case_secure_boot_key() {
-    local kernel
-    start "$AMD"
-    install_pixodrome
-    give_personal_key
-    expect "the keys were enrolled next to those of Microsoft" \
-        "[[ \$(cat /root/sbctl-enrolled) == 'enroll-keys --microsoft' ]]"
-    # shellcheck disable=SC2016
-    expect "the key stays once sbctl is gone, and akmods signs with it" \
-        'cd /etc/pki/akmods
-        cmp <(openssl x509 -inform DER -in certs/public_key.der -noout -pubkey) <(openssl pkey -in private/private_key.priv -pubout)
-        [[ $(stat -Lc "%a %G" private/private_key.priv) == "640 akmods" ]]'
-    show_firmware 1
-    add_cachyos_kernel
-    expect_plan "retained secure-boot-key kernel-cachyos-signing" "secure-boot-key kernel-cachyos-signing"
-    expect_plan "state secure-boot-key" "done"
-    # The factory keys are about to erase it.
-    show_firmware 0 1
-    expect_plan "retained secure-boot-key kernel-cachyos-signing" ""
-    expect_plan "leftover former-personal-key" left-in-place
-    show_firmware 1
-
-    # Every key of sbctl has the same name.
-    inside "cp $firmware_keys /root/firmware-keys" || fail "the key of the firmware cannot be kept"
-    enrol_another_key
-    expect_plan "retained secure-boot-key secure-boot-mok" secure-boot-mok
-    expect_plan "leftover former-personal-key" absent
-    inside "cp /root/firmware-keys $firmware_keys" || fail "the key of the firmware cannot come back"
-    expect_plan "state secure-boot-key" "done"
-    inside "rm /var/lib/sbctl/keys/db/db.key" || fail "the private key cannot be removed"
-    expect_plan "retained secure-boot-key secure-boot-mok" secure-boot-mok
-}
-
 firmware_keys=/sys/firmware/efi/efivars/db-d719b2cb-3d3a-4596-a3bc-dad00e67656f
 
-# What an older Pixodrome did in Setup Mode: the commands of the catalogue, which no plan runs any
-# more. The firmware is fake: the real sbctl creates the keys, but enrols none. No factory keys in
-# it, hence no --firmware-builtin.
+# What an older Pixodrome did in Setup Mode, and that no plan does any more: a personal key in the
+# firmware, with which akmods signs. The real sbctl creates the keys, in the files of
+# this version. The firmware is fake, and mokutil does not show the new key, as the real one to
+# root until the next start.
+# shellcheck disable=SC2016
 give_personal_key() {
-    local commands removes
     # The repository of sbctl.
     apply terra
-    show_firmware 0 1
-    fake_sbctl
-    commands="$(personal_key_field commands)" || fail "no commands"
-    removes="$(personal_key_field removes)" || fail "no commands"
-    as_pixodrome secure-boot-key "$commands" "$removes" || fail "the commands of secure-boot-key failed"
+    # Without sbctl afterwards: its package would sign the kernel of Fedora too.
+    inside 'keys=/var/lib/sbctl/keys/db akmods=/etc/pki/akmods
+        dnf install -y sbctl akmods mokutil openssl
+        sbctl create-keys
+        install -D -m 644 $keys/db.pem /var/lib/pixodrome/personal-key.pem
+        { printf "\47\0\0\0"; openssl x509 -in $keys/db.pem -outform DER; } > "$1"
+        dnf remove -y sbctl
+        openssl x509 -in $keys/db.pem -outform DER -out $akmods/certs/pixodrome-db.der
+        install -m 640 -g akmods $keys/db.key $akmods/private/pixodrome-db.priv
+        ln -sf pixodrome-db.der $akmods/certs/public_key.der
+        ln -sf pixodrome-db.priv $akmods/private/private_key.priv' "$firmware_keys" || fail "no personal key"
     ok "an older Pixodrome gave a personal key"
-    # It would otherwise sign the kernel of Fedora too.
-    expect "sbctl is gone" "refute rpm -q sbctl"
 }
-personal_key_field() {
-    python3 -I - "$here/modifications.toml" "$1" <<'END'
-import sys, tomllib
-modifications = tomllib.load(open(sys.argv[1], "rb"))["modification"]
-value = next(m for m in modifications if m["id"] == "secure-boot-key").get(sys.argv[2], [])
-print(value if isinstance(value, str) else "\n".join(value))
-END
-}
-
-# The real one, except for the firmware, which is in Setup Mode. mokutil does not show the
-# new key, as the real one to root until the next start.
-fake_sbctl() {
-    # shellcheck disable=SC2016
-    prepare 'dnf install -y sbctl openssl
-        cat > /usr/local/bin/sbctl <<"END"
+# It also signed the CachyOS kernels with it, and left what signs the next ones, which goes on until
+# this version replaces it.
+# shellcheck disable=SC2016
+sign_with_personal_key() {
+    inside 'dnf install -y sbsigntools
+        cat > /etc/kernel/install.d/96-pixodrome-sign.install <<"END"
 #!/usr/bin/bash
-case $1 in
-    status) echo "Setup Mode:	✗ Enabled" ;;
-    enroll-keys)
-        echo "$*" >> /root/sbctl-enrolled
-        { printf "\47\0\0\0"; openssl x509 -in /var/lib/sbctl/keys/db/db.pem -outform DER; } \
-            > /sys/firmware/efi/efivars/db-d719b2cb-3d3a-4596-a3bc-dad00e67656f ;;
-    *) exec /usr/bin/sbctl "$@" ;;
-esac
+[[ $1 == add ]] || exit 0
+keys=/var/lib/sbctl/keys/db
+for kernel in /boot/vmlinuz-*cachy*; do
+    sbverify --cert $keys/db.pem "$kernel" || sbsign --key $keys/db.key --cert $keys/db.pem --output "$kernel" "$kernel"
+done
 END
-        chmod +x /usr/local/bin/sbctl'
+        chmod 755 /etc/kernel/install.d/96-pixodrome-sign.install
+        /etc/kernel/install.d/96-pixodrome-sign.install add' || fail "the personal key signs nothing"
+    ok "it signed the CachyOS kernels"
 }
 
 # In place of ours, as another installation of Linux would.
@@ -89,7 +49,7 @@ enrol_another_key() {
     inside 'openssl req -new -x509 -newkey rsa:2048 -nodes -subj "/CN=Database Key" -keyout /root/another.key \
         -outform DER -out /root/another.der
         { printf "\47\0\0\0"; cat /root/another.der; } \
-            > /sys/firmware/efi/efivars/db-d719b2cb-3d3a-4596-a3bc-dad00e67656f' || fail "another key cannot be enrolled"
+            > "$1"' "$firmware_keys" || fail "another key cannot be enrolled"
 }
 
 # The CachyOS kernel with Secure Boot, on AMD: the key first, asked for again if the MOK screen is
@@ -197,19 +157,32 @@ case_former_personal_key() {
     prepare_default_kernel
     install_kernel "kernel-core-$last kernel-devel-matched-$last"
     give_personal_key
-    show_firmware 1
+    show_firmware 0
     choices=(--add "$kernel")
     apply "$kernel"
-    apply kernel-cachyos-signing
+    sign_with_personal_key
     apply $default
     expect_default "signed with the personal key" "$newer"
     # The one of Terra does not bring help2man, without which it cannot be built (29/12/2026).
     prepare "$(rpmfusion free); dnf install -y --disablerepo=terra akmod-v4l2loopback; akmods --force --kernels '$last.x86_64'"
     expect_module_key "akmods builds a module" "$personal"
     choices=()
-    show_firmware 0
     expect_plan "leftover $leftover" left-in-place
     expect_plan former-key "turn-secure-boot-on $kernel"
+
+    # The factory keys are about to erase it.
+    show_firmware 0 1
+    expect_plan "leftover $leftover" left-in-place
+    expect_plan "retained $default kernel-fedora-default" kernel-fedora-default
+    show_firmware 1
+    # Every key of sbctl has the same name: this one is that of another installation.
+    inside "cp $firmware_keys /root/firmware-keys" || fail "the key of the firmware cannot be kept"
+    enrol_another_key
+    expect_plan "leftover $leftover" absent
+    expect_plan "retained $default kernel-fedora-default" kernel-fedora-default
+    inside "cp /root/firmware-keys $firmware_keys; mv /var/lib/sbctl/keys/db/db.key /root" || fail "the private key cannot go"
+    expect_plan "leftover $leftover" absent
+    inside "mv /root/db.key /var/lib/sbctl/keys/db/" || fail "the private key cannot come back"
 
     # The firmware of the next start shows its key to mokutil too.
     show_firmware 1
@@ -282,9 +255,8 @@ case_former_personal_key_driver() {
     prepare_default_kernel
     install_kernel "kernel-core-$last kernel-modules-$last kernel-devel-matched-$last"
     show_running_kernel "$last.x86_64"
-    show_firmware 1
+    show_firmware 0
     give_personal_key
-    show_firmware 1
     choices=(--add "$driver")
     apply "$driver"
     # With Secure Boot off, a CachyOS kernel came next to it.

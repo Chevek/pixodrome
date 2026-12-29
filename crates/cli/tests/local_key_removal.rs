@@ -54,7 +54,7 @@ fn case(card: (&str, &str), there: &[&str], mok_list: &[u8]) -> Case {
     let check = |id: &str| find(&catalogue, id).check.clone().unwrap();
     let is_open = |m: &Modification| {
         let parts = ["kernel", "cuda", "-key", "eac-", "mok"];
-        m.needs_setup_mode || m.choice.is_some() || parts.iter().any(|part| m.id.contains(part))
+        m.choice.is_some() || parts.iter().any(|part| m.id.contains(part))
     };
     let flags = "cx16 lahf_lm pni popcnt sse4_1 sse4_2 ssse3 abm avx avx2 bmi1 bmi2 f16c fma \
                  movbe xsave";

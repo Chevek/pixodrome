@@ -2,6 +2,7 @@
 //! starts and shows something. The changes are ordinary modifications: the root helper
 //! receives their identifiers, as for any plan.
 
+use crate::former_key::is_signed_by_former_key;
 use crate::resolution::alternatives;
 use crate::secure_boot::{
     driver_for_secure_boot, has_local_key, installed_kernels, kernels_not_accepted,
@@ -10,8 +11,8 @@ use crate::secure_boot::{
 use crate::states::{Presence, Signer};
 use crate::suitability::{lift_of, may_have_its_hardware, suits};
 use crate::{
-    Analysis, Answer, Catalogue, Choices, Detection, Leftover, Modification, NotReady,
-    NotReadyReason, Plan, State, Warning, compute_plan, default_kernel,
+    Analysis, Catalogue, Choices, Leftover, Modification, Plan, State, Warning, compute_plan,
+    default_kernel,
 };
 
 #[derive(Debug)]
@@ -53,11 +54,7 @@ pub fn precautions<'a>(
         Warning::RestartExpected(expected) => Some(expected.clone()),
         _ => None,
     });
-    let has_key = analysis.detection(Detection::PersonalKey) == Answer::Yes;
     let mut wanted = Vec::new();
-    if has_key {
-        not_ready(catalogue, analysis, plan)?;
-    }
     let driver = driver_to_prepare(catalogue, analysis)?;
     wanted.extend(driver);
     wanted.extend(kernel_to_prepare(catalogue, analysis, driver)?);
@@ -150,8 +147,8 @@ fn kernel_to_prepare<'a>(
 }
 
 /// The driver that Secure Boot accepts, if another one is there, or if its key may be
-/// missing. Nothing for a driver that the personal key or the enrolled local key has signed, nor
-/// for the free one, which comes with the kernel.
+/// missing. Nothing for a driver that the enrolled local key, or the personal key of an
+/// older Pixodrome, has signed, nor for the free one, which comes with the kernel.
 pub(crate) fn driver_to_prepare<'a>(
     catalogue: &'a Catalogue,
     analysis: &Analysis,
@@ -185,16 +182,10 @@ pub(crate) fn driver_to_prepare<'a>(
         if applied.is_driver_for_secure_boot() {
             return Ok(Some(applied));
         }
-        if analysis.detection(Detection::PersonalKey) == Answer::Yes {
-            let ids = vec![applied.id.clone()];
-            return match analysis.signer(applied) {
-                Some(Signer::Accepted) => Ok(None),
-                Some(Signer::Another) => Err(Obstacle::NotReady { ids }),
-                Some(Signer::Undetermined) | None => Err(Obstacle::Undetermined { ids }),
-            };
-        }
         let is_accepted = analysis.signer(applied) == Some(Signer::Accepted);
-        if is_accepted && has_local_key(catalogue, analysis) {
+        if is_accepted && has_local_key(catalogue, analysis)
+            || is_signed_by_former_key(applied, analysis)
+        {
             return Ok(None);
         }
     }
@@ -212,36 +203,6 @@ pub(crate) fn driver_to_prepare<'a>(
     first.map(Some).ok_or_else(|| Obstacle::NotReady {
         ids: replaced.into_iter().cloned().collect(),
     })
-}
-
-/// With the personal key in the firmware, the plan signs what needs it, and says what
-/// it cannot sign.
-fn not_ready(catalogue: &Catalogue, analysis: &Analysis, plan: &Plan) -> Result<(), Obstacle> {
-    let mut ids = Vec::new();
-    for warning in &plan.warnings {
-        if let Warning::NotReadyForSecureBoot { modifications, .. } = warning {
-            // The others are for `driver_to_prepare` and `kernel_to_prepare`.
-            let is_final = |m: &&NotReady| {
-                use NotReadyReason::{Incompatible, OtherKey, RefusesDriver, ToDo};
-                matches!(m.reason, ToDo | Incompatible | RefusesDriver | OtherKey)
-            };
-            let modifications = modifications.iter().filter(is_final);
-            ids.extend(modifications.map(|m| m.id.clone()));
-        }
-    }
-    let modifications = catalogue.modifications.iter();
-    ids.extend(
-        modifications
-            .filter(|m| m.needed_to_start && analysis.signer(m) == Some(Signer::Another))
-            .filter(|m| !ids.contains(&m.id))
-            .map(|m| m.id.clone())
-            .collect::<Vec<_>>(),
-    );
-    if ids.is_empty() {
-        Ok(())
-    } else {
-        Err(Obstacle::NotReady { ids })
-    }
 }
 
 /// Fails if it is unknown whether one of these is on the machine.

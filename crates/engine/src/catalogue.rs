@@ -153,11 +153,8 @@ pub struct Modification {
     pub prefers: Vec<String>,
     /// Detections that are all necessary for this preference.
     pub prefers_when: Vec<Detection>,
-    /// The personal key: its commands only work while the firmware is in Setup Mode, and nothing
-    /// runs them any more. It is only used where the firmware has it already, and keeps it.
-    pub needs_setup_mode: bool,
     /// It installs a kernel that no key of the firmware has signed: Secure Boot only
-    /// lets it start once the personal key has.
+    /// lets it start once the local key has.
     pub unsigned_kernel: bool,
     /// To apply before the user turns Secure Boot on, if it would refuse what is there:
     /// an installed kernel, or another driver of the same group.
@@ -627,7 +624,6 @@ fn read_modification(index: usize, table: Table, violations: &mut Vec<Violation>
         requires_if_nvidia: fields.list("requires_if_nvidia"),
         prefers: fields.list("prefers"),
         prefers_when: fields.list("prefers_when"),
-        needs_setup_mode: fields.optional("needs_setup_mode").unwrap_or_default(),
         conflicts: fields.list("conflicts"),
         undoes: fields.list("undoes"),
         replaces: fields.list("replaces"),

@@ -10,13 +10,12 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use fake_machine::{
     FakeMachine, LOCAL_CERTIFICATE, LOCAL_KEY_CHECK, enrolled_local_key, unknown_mok,
 };
-use pixodrome_engine::NotReadyReason::{Incompatible, ToDo};
 use pixodrome_engine::{
     ActionKind, Analysis, Answer, Catalogue, ChoiceError, Choices, DRIVER_MODULE_CHECK,
     DRIVER_MODULE_KERNELS, DRIVER_SIGNATURE_CHECK, Detection, EXPECTED_RESTART, ExcludedReason,
-    FORMER_LOCAL_KEY, FORMER_PERSONAL_KEY, FedoraDefault, KERNEL_IN_USE_CHECK, KernelRefusal,
-    LOCAL_KEY, LeftInPlaceReason, LeftoverOutcome, Machine, NotReady, NotReadyReason, Objection,
-    Obstacle, Plan, REBUILD_DRIVER, RefusedKernels, RetainedReason, SecureBootEffect,
+    FORMER_KEY_KERNELS_CHECK, FORMER_LOCAL_KEY, FORMER_PERSONAL_KEY, FedoraDefault,
+    KERNEL_IN_USE_CHECK, KernelRefusal, LOCAL_KEY, LeftInPlaceReason, LeftoverOutcome, Machine,
+    Objection, Obstacle, Plan, REBUILD_DRIVER, RefusedKernels, RetainedReason, SecureBootEffect,
     SecureBootState, State, TakesEffect, UndeterminedReason, Warning, WayOut, analyse,
     compute_plan, load_catalogue, objections, precautions,
 };
@@ -77,8 +76,7 @@ fn plan_with<'a>(
 }
 
 /// The modifications on which the machines of the spec differ.
-const DELICATE: [&str; 15] = [
-    "secure-boot-key",
+const DELICATE: [&str; 13] = [
     "secure-boot-mok",
     SIGNED_KEY,
     "nvidia-driver",
@@ -91,7 +89,6 @@ const DELICATE: [&str; 15] = [
     "kernel-cachyos-lto",
     "kernel-cachyos-gcc",
     "kernel-cachyos-lts",
-    "kernel-cachyos-signing",
     "eac-boot-entry",
 ];
 
@@ -313,9 +310,9 @@ fn says_what_secure_boot_changes_on_this_machine() {
     let amd = || machine(RADEON_RX_7900, V3_FLAGS, true);
     let in_setup_mode = part(&amd().setup_mode(None)).unwrap();
     assert_eq!(in_setup_mode.state, SecureBootState::SetupMode);
-    let with_key = amd().personal_key().command(PERSONAL_KEY_CHECK, 0, "");
-    let with_key = part(&with_key).unwrap();
-    assert_eq!(with_key.on, effects(CachyosSigned, None));
+    // The key of an older Pixodrome signs nothing new.
+    let with_key = part(&amd().personal_key()).unwrap();
+    assert_eq!(with_key.on, effects(CachyosOnRequest, None));
 
     let list = unknown_mok();
     let unknown = part(&amd().secure_boot(true, Some(&list))).unwrap();
@@ -373,10 +370,6 @@ fn says_of_the_driver_and_of_the_kernel_what_the_plan_does() {
             .command(&check, 0, "")
             .command(DRIVER_KEY_CHECK, 0, "")
     };
-    let with_key = |machine: FakeMachine| {
-        let machine = machine.personal_key();
-        machine.command(PERSONAL_KEY_CHECK, 0, "")
-    };
     let kept = |id: &str| DriverKept { id: id.to_owned() };
     let performance = "nvidia-driver";
 
@@ -395,11 +388,11 @@ fn says_of_the_driver_and_of_the_kernel_what_the_plan_does() {
     let [on, off] = said(&applied(nvidia(false), performance), &[], &[]);
     assert_eq!(on, [CachyosOnRequest, ProtectedGames]);
     assert_eq!(off, [CachyosWithoutFirmwareStep, PerformanceDriver]);
-    // The personal key has signed it.
-    let [on, off] = said(&applied(with_key(nvidia(false)), performance), &[], &[]);
+    // The personal key of an older Pixodrome has signed it.
+    let signed = applied(nvidia(false).personal_key(), performance);
+    let [on, off] = said(&signed, &[], &[]);
     assert_eq!(on, [CachyosOnRequest, PerformanceDriver]);
-    // Next to it, only the local key would do, and Secure Boot has to be on for that.
-    assert_eq!(off, [CachyosImpossible, PerformanceDriver]);
+    assert_eq!(off, [CachyosWithoutFirmwareStep, PerformanceDriver]);
 
     // The driver of RPM Fusion stays, unless Secure Boot is turned on.
     let [on, off] = said(&with_rpm_fusion(&catalogue, nvidia(false)), &[], &[]);
@@ -410,11 +403,6 @@ fn says_of_the_driver_and_of_the_kernel_what_the_plan_does() {
     // Protected Games stays without Secure Boot, and the CachyOS kernel out with it.
     let [_, off] = said(&applied(nvidia(false), "nvidia-signed"), &[], &[]);
     assert_eq!(off, [ProtectedGames]);
-    // Even if the user asks for this kernel, which only Secure Boot would let come here.
-    let protected = applied(with_key(nvidia(false)), "nvidia-signed");
-    let [on, off] = said(&protected, &["kernel-cachyos-gcc"], &[]);
-    assert_eq!(on, [CachyosOnRequest, ProtectedGames]);
-    assert_eq!(off, [CachyosImpossible, ProtectedGames]);
 
     // The choices of the user.
     let [on, off] = said(&nvidia(false), &[], &["nvidia-signed", performance]);
@@ -428,7 +416,7 @@ fn says_of_the_driver_and_of_the_kernel_what_the_plan_does() {
     let there = with_kernel_and_local_key(&catalogue, RADEON_RX_7900, true);
     let [on, _] = said(&there, &[], &[]);
     assert_eq!(on[0], CachyosSigned);
-    let [on, _] = said(&there, &[SIGNING], &[LOCAL_SIGNING]);
+    let [on, _] = said(&there, &[], &[LOCAL_SIGNING]);
     let refused = RefusedKernelsInstalled(not_signed(&["kernel-cachyos-lto"]));
     assert_eq!(on, [CachyosOnRequest, refused]);
 
@@ -512,11 +500,7 @@ fn says_which_installed_kernel_secure_boot_would_refuse() {
     let installed = amd(false).command(&gcc, 0, "");
     assert_eq!(refused(&installed), kernel("kernel-cachyos-gcc"));
     // Signed with a key that the firmware has.
-    let signed = amd(true)
-        .personal_key()
-        .command(&lto, 0, "")
-        .command(PERSONAL_KEY_CHECK, 0, "")
-        .command(&check_of(&catalogue, "kernel-cachyos-signing"), 0, "");
+    let signed = with_former_key(amd(true).command(&lto, 0, ""), 0);
     assert_eq!(refused(&signed), None);
 }
 
@@ -641,41 +625,6 @@ fn a_refused_precaution_is_an_obstacle_before_secure_boot() {
     );
 }
 
-#[test]
-fn what_the_personal_key_has_not_signed_is_an_obstacle_before_secure_boot() {
-    let catalogue = catalogue();
-    let key = |machine: FakeMachine| machine.personal_key().command(PERSONAL_KEY_CHECK, 0, "");
-    // Applied, then signed: nothing is left.
-    let lto = check_of(&catalogue, "kernel-cachyos-lto");
-    let amd = || key(machine(RADEON_RX_7900, V3_FLAGS, false)).command(&lto, 0, "");
-    let signing = check_of(&catalogue, "kernel-cachyos-signing");
-    let signed = amd().command(&signing, 0, "");
-    assert_eq!(before_secure_boot(&catalogue, &signed), first(&[], false));
-    let fedora = "kernel-fedora-default";
-    assert_eq!(
-        before_secure_boot(&catalogue, &amd()),
-        first(&[fedora], false)
-    );
-
-    // The driver works with this key: it stays, unless another key signed it.
-    let gcc = check_of(&catalogue, "kernel-cachyos-gcc");
-    let check = check_of(&catalogue, "nvidia-driver");
-    let nvidia = key(machine(RTX_5090, V3_FLAGS, false)).command(&check, 0, "");
-    let ids = vec!["nvidia-driver".to_owned()];
-    assert_eq!(
-        before_secure_boot(&catalogue, &nvidia),
-        Err(Obstacle::NotReady { ids })
-    );
-    let nvidia = nvidia.command(DRIVER_KEY_CHECK, 0, "");
-    assert_eq!(before_secure_boot(&catalogue, &nvidia), first(&[], false));
-    let with_kernel = nvidia.command(&gcc, 0, "");
-    let ids = vec!["kernel-cachyos-gcc".to_owned()];
-    assert_eq!(
-        before_secure_boot(&catalogue, &with_kernel),
-        Err(Obstacle::NotReady { ids })
-    );
-}
-
 /// The personal key signs neither the driver of Universal Blue, nor one that another
 /// source brought: nothing says that Secure Boot would accept them.
 #[test]
@@ -683,7 +632,6 @@ fn the_personal_key_does_not_make_every_driver_ready_for_secure_boot() {
     let catalogue = catalogue();
     let enrolled = |card| {
         let machine = machine(card, V3_FLAGS, false).personal_key();
-        let machine = machine.command(PERSONAL_KEY_CHECK, 0, "");
         machine.command(&check_of(&catalogue, "terra"), 0, "")
     };
     let undetermined = |id: &str| {
@@ -708,13 +656,20 @@ fn the_personal_key_does_not_make_every_driver_ready_for_secure_boot() {
         let perhaps = with_rpm_fusion_answer(&catalogue, enrolled(card), 126);
         assert_eq!(before(&perhaps), undetermined(RPM_FUSION));
 
-        // Performance: whether it is there, then which key signed it.
+        // Performance: whether it is there, then which key signed it. It is replaced on a doubt.
         let perhaps = enrolled(card).command(&check(performance), 126, "");
         assert_eq!(before(&perhaps), undetermined(performance));
         let built = enrolled(card).command(&check(performance), 0, "");
         let unread = built.command(DRIVER_KEY_CHECK, 126, "");
-        assert_eq!(before(&unread), undetermined(performance));
+        assert_eq!(before(&unread), first(&[SIGNED_KEY, signed], true));
     }
+}
+
+/// The firmware has the personal key of an older Pixodrome. The code says whether it signed the
+/// CachyOS kernels that are there.
+fn with_former_key(machine: FakeMachine, code: i32) -> FakeMachine {
+    let machine = machine.personal_key();
+    machine.command(FORMER_KEY_KERNELS_CHECK, code, "")
 }
 
 const OTHER_CACHYOS: &str = "other-cachyos-kernel";
@@ -762,111 +717,20 @@ fn a_cachyos_kernel_that_no_modification_shows_counts_for_secure_boot() {
         assert_eq!(refusal(&plan_with(&catalogue, &perhaps, &[], &[])), None);
     }
 
-    // What signs the other kernels signs this one: every CachyOS kernel is checked.
-    let key = |machine: FakeMachine| machine.personal_key().command(PERSONAL_KEY_CHECK, 0, "");
-    let signing = check_of(&catalogue, "kernel-cachyos-signing");
+    // The personal key of an older Pixodrome signed it: every CachyOS kernel is checked.
     for secure_boot in [true, false] {
-        let signed = with(key(machine(RADEON_RX_7900, V3_FLAGS, secure_boot)), 0);
-        let signed = signed.command(&signing, 0, "");
+        let signed = with(machine(RADEON_RX_7900, V3_FLAGS, secure_boot), 0);
+        let signed = with_former_key(signed, 0);
         assert_eq!(refusal(&plan_with(&catalogue, &signed, &[], &[])), None);
         if !secure_boot {
             assert_eq!(before_secure_boot(&catalogue, &signed), first(&[], false));
         }
     }
-
-    // Nothing signs it next to an NVIDIA card: the reminder waits.
-    let told = |machine: FakeMachine, added: &[&str]| {
-        let plan = plan_with(&catalogue, &machine, added, &[]);
-        let is_told = |w: &Warning| matches!(w, Warning::NotReadyForSecureBoot { .. });
-        plan.warnings.into_iter().find(is_told)
-    };
-    let nvidia = |code| with(key(machine(RTX_5090, V3_FLAGS, false)), code);
-    let refused = not_ready(OTHER_CACHYOS, Incompatible, false);
-    assert_eq!(told(nvidia(0), &[]), Some(refused));
-    let unknown = not_ready(OTHER_CACHYOS, NotReadyReason::Undetermined, false);
-    assert_eq!(told(nvidia(126), &[]), Some(unknown));
-    for code in [0, 126] {
-        assert_eq!(told(nvidia(code), &[FEDORA]), None);
-    }
-}
-
-/// The reminder to turn Secure Boot back on opens the settings of the firmware too: it
-/// waits for the same drivers and kernels, unless the plan settles them.
-#[test]
-fn the_reminder_waits_for_what_nothing_says_secure_boot_would_accept() {
-    let catalogue = catalogue();
-    let check = |id: &str| check_of(&catalogue, id);
-    let enrolled = || {
-        let machine = machine(RTX_5090, V3_FLAGS, false).personal_key();
-        machine.command(PERSONAL_KEY_CHECK, 0, "")
-    };
-    let told = |machine: &FakeMachine, added: &[&str], refused: &[&str]| {
-        let plan = plan_with(&catalogue, machine, added, refused);
-        plan.warnings.into_iter().find_map(|warning| match warning {
-            Warning::NotReadyForSecureBoot { modifications, .. } => Some(
-                modifications
-                    .into_iter()
-                    .map(|one| (one.id, one.reason))
-                    .collect::<Vec<_>>(),
-            ),
-            _ => None,
-        })
-    };
-    let one = |id: &str, reason| Some(vec![(id.to_owned(), reason)]);
-    let signed = "nvidia-signed";
-    let performance = "nvidia-driver";
-
-    let rpm_fusion = with_rpm_fusion(&catalogue, enrolled());
-    let reason = NotReadyReason::UnknownSigner;
-    assert_eq!(told(&rpm_fusion, &[], &[]), one(RPM_FUSION, reason));
-    assert_eq!(told(&rpm_fusion, &[signed], &[]), None);
-    let perhaps = with_rpm_fusion_answer(&catalogue, enrolled(), 126);
-    let unknown = NotReadyReason::Undetermined;
-    assert_eq!(told(&perhaps, &[], &[]), one(RPM_FUSION, unknown));
-
-    let protected = enrolled().command(&check(signed), 0, "");
-    assert_eq!(told(&protected, &[], &[]), None);
-    let reason = NotReadyReason::MissingKey;
-    assert_eq!(told(&protected, &[], &[SIGNED_KEY]), one(signed, reason));
-
-    let built = enrolled().command(&check(performance), 0, "");
-    let unread = built.command(DRIVER_KEY_CHECK, 126, "");
-    assert_eq!(told(&unread, &[], &[]), one(performance, unknown));
-
-    let gcc = "kernel-cachyos-gcc";
-    let perhaps = enrolled().command(&check(gcc), 126, "");
-    assert_eq!(told(&perhaps, &[], &[]), one(gcc, unknown));
-    assert_eq!(told(&perhaps, &[FEDORA], &[]), None);
-
-    // In Setup Mode too, where no personal key comes with this driver.
-    let in_setup_mode = machine(RTX_5090, V3_FLAGS, false).setup_mode(None);
-    let rpm_fusion = with_rpm_fusion(&catalogue, in_setup_mode);
-    let reason = NotReadyReason::UnknownSigner;
-    assert_eq!(told(&rpm_fusion, &[], &[]), one(RPM_FUSION, reason));
-
-    // The enrolled local key signs the kernel that comes, and says nothing of the one that is
-    // perhaps there.
-    let mut leftovers = catalogue.leftovers.iter();
-    let other = leftovers.find(|l| l.id == OTHER_CACHYOS).unwrap();
-    let amd = || machine(RADEON_RX_7900, V3_FLAGS, false);
-    let list = enrolled_local_key();
-    let still_off = amd().secure_boot(false, Some(&list)).personal_key();
-    let still_off = still_off.command(PERSONAL_KEY_CHECK, 0, "");
-    let perhaps = still_off.local_key().command(&other.check, 126, "");
-    assert_eq!(told(&perhaps, &[], &[]), one(OTHER_CACHYOS, unknown));
-    assert_eq!(told(&perhaps, &[FEDORA], &[]), None);
-    // The hook of the local key has signed all those of /boot.
-    let kernel = "vmlinuz-7.4.0-1.cachyos1.lto.fc45.x86_64";
-    let signed = perhaps.dir("/boot", &[kernel]);
-    let signed = signed.command(&check(LOCAL_SIGNING), 0, "");
-    assert_eq!(told(&signed, &[], &[]), None);
 }
 
 const DRIVER_KEY_CHECK: &str = "/usr/libexec/pixodrome/pixodrome-driver-key check";
-const PERSONAL_KEY_CHECK: &str = "/usr/libexec/pixodrome/pixodrome-personal-key";
-const CACHYOS: [&str; 6] = [
+const CACHYOS: [&str; 5] = [
     "kernel-cachyos-lto",
-    "kernel-cachyos-signing",
     "kernel-cachyos-default",
     "cachyos-settings",
     "ananicy-cpp",
@@ -1004,8 +868,6 @@ fn with_secure_boot_the_cachyos_kernel_and_its_key_only_come_on_request() {
         assert_eq!(delicate(&plan), ["eac-boot-entry"]);
         assert_eq!(plan.warnings, []);
         assert_eq!(*reason(&plan, kernel), key);
-        let mut excluded = plan.excluded.iter();
-        assert!(!excluded.any(|e| e.modification.id == "secure-boot-key"));
         let kept_out = |id: &str| plan.excluded.iter().any(|e| e.modification.id == id);
         assert!(CACHYOS[1..].iter().all(|id| kept_out(id)));
     }
@@ -1137,25 +999,20 @@ fn the_cachyos_kernel_is_the_default_one_again_only_once_signed() {
             assert!(ran.contains(&MOK));
         }
     }
-    // The key is in the firmware, and the kernel is not signed yet: this plan does it.
-    let with_key = || {
-        let machine = repaired(amd(true).personal_key());
-        let machine = machine.command(PERSONAL_KEY_CHECK, 0, "");
-        machine.command(&check_of(&catalogue, "terra"), 0, "")
-    };
-    let signing = "kernel-cachyos-signing";
-    let plan = plan_with(&catalogue, &with_key(), &[], &[]);
+    // The personal key of an older Pixodrome signed it, or not.
+    let with_key = |code| with_former_key(repaired(amd(true)), code);
+    let plan = plan_with(&catalogue, &with_key(0), &[], &[]);
     let ran = plan.ids_to_run();
-    assert!(ran.contains(&signing) && ran.contains(&cachyos) && !ran.contains(&FEDORA));
+    assert!(ran.contains(&cachyos) && !ran.contains(&FEDORA) && !ran.contains(&MOK));
     assert_eq!(refusal(&plan), None);
-    let plan = plan_with(&catalogue, &with_key(), &[], &[signing]);
+    let plan = plan_with(&catalogue, &with_key(1), &[], &[]);
     assert!(!plan.ids_to_run().contains(&cachyos));
-    let ways = [WayOut::StayOnFedora, WayOut::TurnSecureBootOff];
+    let ways = [
+        WayOut::StayOnFedora,
+        sign_kernels(),
+        WayOut::TurnSecureBootOff,
+    ];
     assert_eq!(refusal(&plan), Some((FedoraDefault::Done, &ways[..])));
-    let signed = with_key().command(&check(signing), 0, "");
-    let plan = plan_with(&catalogue, &signed, &[], &[]);
-    assert!(plan.ids_to_run().contains(&cachyos));
-    assert_eq!(refusal(&plan), None);
 
     // Secure Boot is off again: back to what the computer was.
     let plan = plan_with(&catalogue, &repaired(amd(false)), &[], &[]);
@@ -1169,44 +1026,38 @@ fn the_cachyos_kernel_is_the_default_one_again_only_once_signed() {
 fn a_kernel_for_a_card_that_is_gone_is_signed_with_the_others() {
     let catalogue = catalogue();
     let (gcc, lto) = ("kernel-cachyos-gcc", "kernel-cachyos-lto");
-    let signing = "kernel-cachyos-signing";
     let check = |id| check_of(&catalogue, id);
-    let with_gcc = |card, secure_boot| {
-        let machine = machine(card, V3_FLAGS, secure_boot);
+    let with_gcc = |secure_boot| {
+        let machine = machine(RADEON_RX_7900, V3_FLAGS, secure_boot);
         machine.command(&check(gcc), 0, "")
     };
-    let with_key = |machine: FakeMachine| {
-        let machine = machine.personal_key();
-        machine.command(PERSONAL_KEY_CHECK, 0, "")
-    };
-    let not_ready_in = |plan: &Plan| {
-        let mut warnings = plan.warnings.iter();
-        warnings.any(|w| matches!(w, Warning::NotReadyForSecureBoot { .. }))
+    let with_key = || {
+        with_gcc(true)
+            .secure_boot(true, Some(&enrolled_local_key()))
+            .local_key()
+            .dir("/boot", &["vmlinuz-7.4.0-1.cachyos1.fc45.x86_64"])
     };
 
     // This plan signs it with the one of this computer, then once it is signed.
-    let to_sign = with_key(with_gcc(RADEON_RX_7900, true));
-    let plan = plan_with(&catalogue, &to_sign, &[lto], &[FEDORA]);
-    for id in [lto, signing, "kernel-cachyos-default"] {
+    let plan = plan_with(&catalogue, &with_key(), &[lto], &[FEDORA]);
+    for id in [lto, LOCAL_SIGNING, "kernel-cachyos-default"] {
         assert!(plan.ids_to_run().contains(&id), "{id}");
     }
     assert_eq!(refusal(&plan), None);
-    assert!(!not_ready_in(&plan), "{:?}", plan.warnings);
-    let signed = |secure_boot| {
-        let machine = with_key(with_gcc(RADEON_RX_7900, secure_boot));
-        machine.command(&check(signing), 0, "")
-    };
-    let plan = plan_with(&catalogue, &signed(true), &[], &[FEDORA]);
+    let signed = with_key().command(&check(LOCAL_SIGNING), 0, "");
+    let plan = plan_with(&catalogue, &signed, &[], &[FEDORA]);
     assert_eq!(refusal(&plan), None);
-    assert!(!not_ready_in(&plan), "{:?}", plan.warnings);
-    let ready = before_secure_boot(&catalogue, &signed(false));
+    // The personal key of an older Pixodrome signed it.
+    let former = |secure_boot| with_former_key(with_gcc(secure_boot), 0);
+    let plan = plan_with(&catalogue, &former(true), &[], &[FEDORA]);
+    assert_eq!(refusal(&plan), None);
+    let ready = before_secure_boot(&catalogue, &former(false));
     assert_eq!(ready, first(&[], false));
 
     // Without this signature, or without the key, it is still refused.
-    let plan = plan_with(&catalogue, &to_sign, &[], &[FEDORA, signing]);
-    assert!(refusal(&plan).is_some() && not_ready_in(&plan));
-    let without_key = with_gcc(RADEON_RX_7900, true);
-    let plan = plan_with(&catalogue, &without_key, &[], &[]);
+    let plan = plan_with(&catalogue, &with_key(), &[], &[FEDORA, LOCAL_SIGNING]);
+    assert!(refusal(&plan).is_some());
+    let plan = plan_with(&catalogue, &with_gcc(true), &[], &[]);
     let ways = [
         WayOut::StayOnFedora,
         sign_kernels(),
@@ -1215,7 +1066,7 @@ fn a_kernel_for_a_card_that_is_gone_is_signed_with_the_others() {
     assert_eq!(refusal(&plan), Some((FedoraDefault::ToRun, &ways[..])));
 }
 
-/// Next to an NVIDIA card, a CachyOS kernel that the personal key signed starts, but refuses the
+/// Next to an NVIDIA card, a CachyOS kernel that only the former personal key signed starts, but refuses the
 /// driver. It is announced for that, and not as if nothing signed it.
 #[test]
 fn a_signed_kernel_next_to_an_nvidia_card_refuses_its_driver() {
@@ -1223,16 +1074,14 @@ fn a_signed_kernel_next_to_an_nvidia_card_refuses_its_driver() {
     let other = catalogue.leftovers.iter().find(|l| l.id == OTHER_CACHYOS);
     let other = other.unwrap().check.trim().to_owned();
     let check = |id| check_of(&catalogue, id);
-    let signing = check("kernel-cachyos-signing");
     for (kernel, found) in [
         ("kernel-cachyos-gcc", check("kernel-cachyos-gcc")),
         ("kernel-cachyos-lto", check("kernel-cachyos-lto")),
         (OTHER_CACHYOS, other),
     ] {
         let signed = |card, secure_boot| {
-            let machine = machine(card, V3_FLAGS, secure_boot).personal_key();
-            let machine = machine.command(PERSONAL_KEY_CHECK, 0, "");
-            machine.command(&found, 0, "").command(&signing, 0, "")
+            let machine = machine(card, V3_FLAGS, secure_boot);
+            with_former_key(machine.command(&found, 0, ""), 0)
         };
         let refused = RefusedKernels {
             kernels: vec![kernel.into()],
@@ -1249,169 +1098,20 @@ fn a_signed_kernel_next_to_an_nvidia_card_refuses_its_driver() {
                 _ => None,
             });
             assert_eq!(told, Some(&refused));
-            let not_ready = not_ready(kernel, NotReadyReason::RefusesDriver, true);
-            assert!(plan.warnings.contains(&not_ready), "{:?}", plan.warnings);
             let installed = SecureBootEffect::RefusedKernelsInstalled(refused.clone());
             assert!(plan.secure_boot.unwrap().on.contains(&installed));
 
-            let ids = vec![kernel.to_owned()];
-            assert_eq!(
-                before_secure_boot(&catalogue, &signed(card, false)),
-                Err(Obstacle::NotReady { ids })
-            );
+            // Nothing tells which driver would be for a card that is in no list.
+            if card != UNKNOWN_NVIDIA {
+                assert_eq!(
+                    before_secure_boot(&catalogue, &signed(card, false)),
+                    first(&[FEDORA], false)
+                );
+            }
         }
         // Any other card accepts it.
         let plan = plan_with(&catalogue, &signed(RADEON_RX_7900, true), &[], &[FEDORA]);
         assert_eq!(refusal(&plan), None, "{kernel}");
-    }
-}
-
-/// Nothing can sign a CachyOS kernel next to an NVIDIA card: the plan names this kernel, and
-/// not a signature that it would leave out even if the user added it.
-#[test]
-fn a_signature_that_cannot_come_is_not_advised() {
-    let catalogue = catalogue();
-    let signing = "kernel-cachyos-signing";
-    let not_ready_in = |machine: &FakeMachine, added: &[&str], refused: &[&str]| {
-        let plan = plan_with(&catalogue, machine, added, refused);
-        assert!(!plan.ids_to_run().contains(&signing));
-        let not_ready = plan.warnings.into_iter().find_map(|warning| match warning {
-            Warning::NotReadyForSecureBoot { modifications, .. } => Some(modifications),
-            _ => None,
-        });
-        // The driver of an unknown card has no answer: another test.
-        let mut not_ready = not_ready.unwrap_or_default();
-        not_ready.retain(|one| one.reason != NotReadyReason::Undetermined);
-        not_ready
-    };
-    let one = |id: &str, reason| {
-        vec![NotReady {
-            id: id.into(),
-            reason,
-        }]
-    };
-    for kernel in ["kernel-cachyos-lto", "kernel-cachyos-lts"] {
-        let with_kernel = |card, secure_boot| {
-            let machine = machine(card, V3_FLAGS, secure_boot);
-            machine.command(&check_of(&catalogue, kernel), 0, "")
-        };
-        let with_key = |card, secure_boot| {
-            let machine = with_kernel(card, secure_boot).personal_key();
-            machine.command(PERSONAL_KEY_CHECK, 0, "")
-        };
-        for card in [RTX_5090, GTX_1070, UNKNOWN_NVIDIA] {
-            for machine in [with_key(card, true), with_key(card, false)] {
-                let named = one(kernel, Incompatible);
-                for added in [&[][..], &[signing]] {
-                    let told = not_ready_in(&machine, added, &[FEDORA]);
-                    assert_eq!(told, named, "{kernel}, {card}");
-                }
-                // The other way out: the kernel stays, but is not the default one.
-                assert_eq!(not_ready_in(&machine, &[FEDORA], &[]), []);
-            }
-            let ids = vec![kernel.to_owned()];
-            assert_eq!(
-                before_secure_boot(&catalogue, &with_key(card, false)),
-                Err(Obstacle::NotReady { ids })
-            );
-        }
-        // Any other card: the signature can come, so it is still what is advised.
-        let machine = with_key(RADEON_RX_7900, true);
-        let told = not_ready_in(&machine, &[], &[FEDORA, signing]);
-        assert_eq!(told, one(signing, ToDo));
-    }
-}
-
-/// The firmware has a personal key, but nothing tells whether it is the one of this
-/// installation. Nothing enrols another one, even if the user added the signature, and the kernel
-/// is perhaps signed already: only the kernel of Fedora is advised.
-#[test]
-fn a_signature_that_lacks_its_key_is_not_advised() {
-    let catalogue = catalogue();
-    let signing = "kernel-cachyos-signing";
-    let key = "secure-boot-key".to_owned();
-    let missing = ExcludedReason::MissingPrerequisites { missing: vec![key] };
-    let other = catalogue.leftovers.iter().find(|l| l.id == OTHER_CACHYOS);
-    let other_check = other.unwrap().check.trim().to_owned();
-    let check = |id| check_of(&catalogue, id);
-    let told = |plan: &Plan| {
-        let mut warnings = plan.warnings.iter();
-        warnings.find_map(|warning| match warning {
-            Warning::NotReadyForSecureBoot { modifications, .. } => Some(modifications.clone()),
-            _ => None,
-        })
-    };
-    let one = |id: &str, reason| NotReady {
-        id: id.into(),
-        reason,
-    };
-    for (kernel, found) in [
-        ("kernel-cachyos-lto", check("kernel-cachyos-lto")),
-        ("kernel-cachyos-gcc", check("kernel-cachyos-gcc")),
-        (OTHER_CACHYOS, other_check),
-    ] {
-        let with = |card, secure_boot| {
-            let machine = machine(card, V3_FLAGS, secure_boot).personal_key();
-            let machine = machine.command(PERSONAL_KEY_CHECK, 126, "");
-            machine.command(&found, 0, "")
-        };
-        for secure_boot in [false, true] {
-            let machine = with(RADEON_RX_7900, secure_boot);
-            for added in [&["kernel-cachyos-lto"][..], &[signing]] {
-                let plan = plan_with(&catalogue, &machine, added, &[FEDORA]);
-                assert_eq!(*reason(&plan, signing), missing);
-                let mut told = told(&plan).unwrap();
-                told.sort_by_key(|one| one.reason == ToDo);
-                let undetermined = one(kernel, NotReadyReason::Undetermined);
-                assert_eq!(told, [undetermined, one(FEDORA, ToDo)]);
-            }
-            // This advice is enough.
-            let plan = plan_with(&catalogue, &machine, &[FEDORA], &[]);
-            assert!(plan.ids_to_run().contains(&FEDORA));
-            assert_eq!(told(&plan), None);
-        }
-        // Next to an NVIDIA card, no answer would make this kernel usable.
-        let plan = plan_with(&catalogue, &with(RTX_5090, true), &[], &[FEDORA]);
-        assert_eq!(told(&plan), Some(vec![one(kernel, Incompatible)]));
-    }
-}
-
-/// The signature is for every CachyOS kernel installed: once it is advised, no other kernel
-/// has to go. If nothing leads to it, the kernel is named.
-#[test]
-fn no_kernel_has_to_go_if_the_advised_signature_is_for_it() {
-    let catalogue = catalogue();
-    let lto = "kernel-cachyos-lto";
-    let signing = "kernel-cachyos-signing";
-    let other = catalogue.leftovers.iter().find(|l| l.id == OTHER_CACHYOS);
-    let other_check = other.unwrap().check.trim().to_owned();
-    for (kernel, check) in [
-        (
-            "kernel-cachyos-gcc",
-            check_of(&catalogue, "kernel-cachyos-gcc"),
-        ),
-        (OTHER_CACHYOS, other_check),
-    ] {
-        for secure_boot in [true, false] {
-            let alone = || {
-                let machine = machine(RADEON_RX_7900, V3_FLAGS, secure_boot).personal_key();
-                let machine = machine.command(PERSONAL_KEY_CHECK, 0, "");
-                machine.command(&check, 0, "")
-            };
-            let both = || alone().command(&check_of(&catalogue, lto), 0, "");
-            let told = |machine: FakeMachine, refused: &[&str]| {
-                let plan = plan_with(&catalogue, &machine, &[], refused);
-                let is_told = |w: &Warning| matches!(w, Warning::NotReadyForSecureBoot { .. });
-                plan.warnings.into_iter().find(is_told)
-            };
-            let to_sign = Some(not_ready(signing, ToDo, secure_boot));
-            assert_eq!(told(both(), &[FEDORA, signing]), to_sign, "{kernel}");
-            // This advice is enough.
-            assert_eq!(told(both(), &[FEDORA]), None, "{kernel}");
-            // The signature needs a kernel of the catalogue, which the user refuses.
-            let named = Some(not_ready(kernel, Incompatible, secure_boot));
-            assert_eq!(told(alone(), &[FEDORA, lto]), named, "{kernel}");
-        }
     }
 }
 
@@ -1424,159 +1124,67 @@ fn installed(plan: &Plan) -> Option<RefusedKernels> {
     })
 }
 
-/// What the plan says is not ready for Secure Boot.
-fn not_ready_in(plan: &Plan) -> Vec<(String, NotReadyReason)> {
-    let mut warnings = plan.warnings.iter();
-    let told = warnings.find_map(|warning| match warning {
-        Warning::NotReadyForSecureBoot { modifications, .. } => Some(modifications),
-        _ => None,
-    });
-    let told = told.into_iter().flatten();
-    told.map(|one| (one.id.clone(), one.reason)).collect()
-}
-
-/// The firmware has a personal key, but its check does not answer: this key has perhaps signed
-/// the kernel. Next to an NVIDIA card, it is refused either way, and only the cause is unknown.
-#[test]
-fn a_kernel_is_not_said_unsigned_if_the_key_gives_no_answer() {
-    let catalogue = catalogue();
-    let with = |card, kernel, secure_boot| {
-        let machine = machine(card, V3_FLAGS, secure_boot).personal_key();
-        let machine = machine.command(PERSONAL_KEY_CHECK, 126, "");
-        machine.command(&check_of(&catalogue, kernel), 0, "")
-    };
-    for secure_boot in [true, false] {
-        for kernel in ["kernel-cachyos-lto", "kernel-cachyos-gcc"] {
-            let machine = with(RADEON_RX_7900, kernel, secure_boot);
-            let plan = plan_with(&catalogue, &machine, &[], &[]);
-            assert_eq!(refusal(&plan), None);
-            assert_eq!(installed(&plan), None);
-            assert_eq!(*reason(&plan, FEDORA), ExcludedReason::NotSelected);
-            // Nor does it become the default one on a guess.
-            assert!(!plan.ids_to_run().contains(&"kernel-cachyos-default"));
-            // The plan says that it does not know, and what is enough.
-            let is_told = |w: &&Warning| matches!(w, Warning::NotReadyForSecureBoot { .. });
-            let Some(Warning::NotReadyForSecureBoot { modifications, .. }) =
-                plan.warnings.iter().find(is_told)
-            else {
-                panic!("{:?}", plan.warnings);
-            };
-            let told: Vec<_> = modifications.iter().map(|m| (&*m.id, m.reason)).collect();
-            assert!(told.contains(&(kernel, NotReadyReason::Undetermined)));
-            assert!(told.contains(&(FEDORA, ToDo)));
-        }
-    }
-
-    let lto = "kernel-cachyos-lto";
-    // The keys of the firmware cannot be read: the detection does not answer either.
-    let unread = |card, kernel, secure_boot| {
-        let db = "/sys/firmware/efi/efivars/db-d719b2cb-3d3a-4596-a3bc-dad00e67656f";
-        with(card, kernel, secure_boot).unreadable(db, ErrorKind::PermissionDenied)
-    };
-    let plan = plan_with(&catalogue, &unread(RADEON_RX_7900, lto, false), &[], &[]);
-    assert_eq!((refusal(&plan), installed(&plan)), (None, None));
-    let plan = plan_with(&catalogue, &unread(RADEON_RX_7900, lto, true), &[], &[]);
-    assert_eq!((refusal(&plan), installed(&plan)), (None, None));
-    let one = |id: &str, reason| NotReady {
-        id: id.into(),
-        reason,
-    };
-    let not_ready = Warning::NotReadyForSecureBoot {
-        modifications: vec![one(lto, NotReadyReason::Undetermined), one(FEDORA, ToDo)],
-        at_next_start: true,
-    };
-    assert!(plan.warnings.contains(&not_ready), "{:?}", plan.warnings);
-
-    let kernel = "kernel-cachyos-gcc";
-    let expected = RefusedKernels {
-        kernels: vec![kernel.into()],
-        cause: KernelRefusal::Undetermined,
-    };
-    for machine in [
-        with(RTX_5090, kernel, true),
-        unread(RTX_5090, kernel, true),
-        with(UNKNOWN_NVIDIA, kernel, true),
-    ] {
-        let plan = plan_with(&catalogue, &machine, &[], &[]);
-        assert_eq!(installed(&plan).as_ref(), Some(&expected));
-        let told = plan.warnings.iter().find_map(|warning| match warning {
-            Warning::RefusedKernels { refused, .. } => Some(refused),
-            _ => None,
-        });
-        assert_eq!(told, Some(&expected));
-        let because = RetainedReason::RefusedKernels(expected.clone());
-        assert_eq!(*retained_reason(&plan, FEDORA), because);
-    }
-}
-
-/// The personal key is the right one, but whether it signed the kernels is not known.
+/// The firmware has the personal key of an older Pixodrome, and nothing tells whether it signed the
+/// kernel. Next to an NVIDIA card, it is refused either way, and only the cause is unknown.
 #[test]
 fn a_kernel_is_not_said_unsigned_if_its_signature_gives_no_answer() {
     let catalogue = catalogue();
-    let (lto, gcc) = ("kernel-cachyos-lto", "kernel-cachyos-gcc");
-    let signing = "kernel-cachyos-signing";
     let with = |card, kernel, secure_boot, code| {
-        let machine = machine(card, V3_FLAGS, secure_boot).personal_key();
-        let machine = machine.command(PERSONAL_KEY_CHECK, 0, "");
-        let machine = machine.command(&check_of(&catalogue, signing), code, "");
-        machine.command(&check_of(&catalogue, kernel), 0, "")
+        let machine = machine(card, V3_FLAGS, secure_boot);
+        with_former_key(machine.command(&check_of(&catalogue, kernel), 0, ""), code)
     };
-    let to_do = |id: &str| (id.to_owned(), ToDo);
-    let unknown = |id: &str| (id.to_owned(), NotReadyReason::Undetermined);
+    // The keys of the firmware cannot be read: the detection does not answer either.
+    let unread = |card, kernel, secure_boot| {
+        let db = "/sys/firmware/efi/efivars/db-d719b2cb-3d3a-4596-a3bc-dad00e67656f";
+        with(card, kernel, secure_boot, 126).unreadable(db, ErrorKind::PermissionDenied)
+    };
     for secure_boot in [true, false] {
-        for (kernel, refused, told) in [
-            // The plan signs it.
-            (lto, &[][..], vec![]),
-            (lto, &[signing], vec![to_do(signing)]),
-            (gcc, &[lto], vec![unknown(gcc), to_do(FEDORA)]),
-        ] {
-            let machine = with(RADEON_RX_7900, kernel, secure_boot, 126);
-            let plan = plan_with(&catalogue, &machine, &[], refused);
-            assert_eq!((refusal(&plan), installed(&plan)), (None, None));
-            assert_eq!(not_ready_in(&plan), told, "{kernel} {refused:?}");
-            assert!(!plan.ids_to_run().contains(&FEDORA));
-        }
-        // Signed by the script of another version of Pixodrome: only this script is to replace.
-        let outdated = with(RADEON_RX_7900, lto, secure_boot, 10);
-        for refused in [&[][..], &[signing]] {
-            let plan = plan_with(&catalogue, &outdated, &[], refused);
-            assert_eq!((refusal(&plan), installed(&plan)), (None, None));
-            assert_eq!(not_ready_in(&plan), []);
-            assert_eq!(plan.ids_to_run().contains(&signing), refused.is_empty());
+        for kernel in ["kernel-cachyos-lto", "kernel-cachyos-gcc"] {
+            for machine in [
+                with(RADEON_RX_7900, kernel, secure_boot, 126),
+                unread(RADEON_RX_7900, kernel, secure_boot),
+            ] {
+                let plan = plan_with(&catalogue, &machine, &[], &[]);
+                assert_eq!((refusal(&plan), installed(&plan)), (None, None));
+                assert_eq!(*reason(&plan, FEDORA), ExcludedReason::NotSelected);
+                // Nor does it become the default one on a guess, where Secure Boot is on.
+                let ran = plan.ids_to_run().contains(&"kernel-cachyos-default");
+                assert_eq!(ran, !secure_boot && kernel == "kernel-cachyos-lto");
+            }
         }
     }
-    // But this script perhaps does not sign the kernel to come.
-    let outdated = with(RADEON_RX_7900, gcc, true, 10);
-    let plan = plan_with(&catalogue, &outdated, &[lto], &[signing]);
-    assert!(plan.ids_to_run().contains(&lto));
-    assert_eq!(refusal(&plan), None);
-    assert_eq!(not_ready_in(&plan), [to_do(signing)]);
 
+    let gcc = "kernel-cachyos-gcc";
     for (code, cause) in [
         (1, KernelRefusal::NotSigned),
-        (10, KernelRefusal::RefusesDriver),
+        (0, KernelRefusal::RefusesDriver),
         (126, KernelRefusal::Undetermined),
     ] {
-        let machine = with(RTX_5090, gcc, true, code);
-        let plan = plan_with(&catalogue, &machine, &[], &[]);
-        assert_eq!(installed(&plan).unwrap().cause, cause);
-        let kernels = vec![gcc.to_owned()];
-        let because = RetainedReason::RefusedKernels(RefusedKernels { kernels, cause });
-        assert_eq!(*retained_reason(&plan, FEDORA), because);
+        let refused = RefusedKernels {
+            kernels: vec![gcc.to_owned()],
+            cause,
+        };
+        for card in [RTX_5090, UNKNOWN_NVIDIA] {
+            let machine = with(card, gcc, true, code);
+            let plan = plan_with(&catalogue, &machine, &[], &[]);
+            assert_eq!(installed(&plan).as_ref(), Some(&refused));
+            assert!(refusal(&plan).is_some());
+            let because = RetainedReason::RefusedKernels(refused.clone());
+            assert_eq!(*retained_reason(&plan, FEDORA), because);
+        }
     }
+    let plan = plan_with(&catalogue, &unread(RTX_5090, gcc, true), &[], &[]);
+    assert_eq!(installed(&plan).unwrap().cause, KernelRefusal::Undetermined);
 }
 
 /// A CachyOS kernel that is there is perhaps signed: nothing says that the kernel is the one of
-/// Fedora, nor that this one has to go, even if no kernel of the catalogue suits the processor.
+/// Fedora, even if no kernel of the catalogue suits the processor.
 #[test]
-fn a_doubt_on_the_key_neither_hides_an_installed_kernel_nor_removes_it() {
+fn a_doubt_on_the_key_does_not_hide_an_installed_kernel() {
     let catalogue = catalogue();
     let other = catalogue.leftovers.iter().find(|l| l.id == OTHER_CACHYOS);
     let other_check = other.unwrap().check.trim().to_owned();
-    let with = |flags| {
-        let machine = machine(RADEON_RX_7900, flags, true).personal_key();
-        machine.command(PERSONAL_KEY_CHECK, 126, "")
-    };
+    let with = |flags| with_former_key(machine(RADEON_RX_7900, flags, true), 126);
     let on_request = |plan: &Plan| {
         let on = &plan.secure_boot.as_ref().unwrap().on;
         on.contains(&SecureBootEffect::CachyosOnRequest)
@@ -1587,30 +1195,8 @@ fn a_doubt_on_the_key_neither_hides_an_installed_kernel_nor_removes_it() {
         let machine = with(flags).command(&other_check, 0, "");
         let plan = plan_with(&catalogue, &machine, &[], &[]);
         assert!(!on_request(&plan), "{flags}");
-        let told = [
-            (OTHER_CACHYOS.to_owned(), NotReadyReason::Undetermined),
-            (FEDORA.to_owned(), ToDo),
-        ];
-        assert_eq!(not_ready_in(&plan), told, "{flags}");
+        assert_eq!(refusal(&plan), None, "{flags}");
     }
-}
-
-/// Before Secure Boot is turned on, a doubt is enough to want the kernel of Fedora first, once
-/// the user has added it as the plan advises.
-#[test]
-fn the_kernel_of_fedora_still_comes_before_secure_boot_if_the_key_gives_no_answer() {
-    let catalogue = catalogue();
-    let machine = machine(RADEON_RX_7900, V3_FLAGS, false).personal_key();
-    let machine = machine.command(PERSONAL_KEY_CHECK, 126, "");
-    let machine = machine.command(&check_of(&catalogue, "kernel-cachyos-lto"), 0, "");
-    let analysis = analysis(&machine, &catalogue);
-    let choices = Choices {
-        added: vec![FEDORA.into()],
-        refused: Vec::new(),
-    };
-    let plan = compute_plan(&catalogue, &analysis, &choices).unwrap();
-    let before = precautions(&catalogue, &analysis, &choices, &plan).unwrap();
-    assert_eq!(before.plan.ids_to_run(), [FEDORA]);
 }
 
 #[test]
@@ -1811,124 +1397,15 @@ fn a_resumed_preparation_says_whether_a_restart_comes_first() {
 #[test]
 fn asking_for_the_kernel_takes_the_firmware_of_no_maker() {
     let catalogue = catalogue();
-    let waiting = CACHYOS.iter().filter(|id| **id != "kernel-cachyos-signing");
     let first = Warning::LocalKeyFirst {
         key: MOK.into(),
-        waiting: waiting.map(|id| id.to_string()).collect(),
+        waiting: CACHYOS.map(String::from).into(),
         kept: vec![],
     };
-    let amd = || machine(RADEON_RX_7900, V3_FLAGS, true);
-    let unanswered = amd().failing_command(PERSONAL_KEY_CHECK, ErrorKind::TimedOut);
-    for machine in [amd(), unanswered] {
-        let plan = plan_with(&catalogue, &machine, &["kernel-cachyos-lto"], &[]);
-        assert_eq!(plan.warnings, std::slice::from_ref(&first));
-        assert_eq!(delicate(&plan), [MOK]);
-    }
-}
-
-#[test]
-fn an_enrolled_personal_key_still_signs() {
-    let catalogue = catalogue();
-    let machine = machine(RADEON_RX_7900, V3_FLAGS, true).personal_key();
-    let machine = machine.command(PERSONAL_KEY_CHECK, 0, "");
-    let plan = plan_with(&catalogue, &machine, &["kernel-cachyos-lto"], &[]);
-    assert_eq!(
-        delicate(&plan),
-        [
-            "secure-boot-key",
-            "kernel-cachyos-lto",
-            "kernel-cachyos-signing",
-            "eac-boot-entry",
-        ]
-    );
-    assert_eq!(plan.warnings, []);
-}
-
-fn not_ready(id: &str, reason: NotReadyReason, at_next_start: bool) -> Warning {
-    let id = id.into();
-    Warning::NotReadyForSecureBoot {
-        modifications: vec![NotReady { id, reason }],
-        at_next_start,
-    }
-}
-
-/// The firmware has the personal key, and Secure Boot is on, or to be turned back on.
-#[test]
-fn tells_what_the_next_start_would_refuse_with_the_personal_key() {
-    let catalogue = catalogue();
-    let signing = "kernel-cachyos-signing";
-    let told_with = |machine: FakeMachine, added: &[&str], refused: &[&str]| {
-        let plan = plan_with(&catalogue, &machine, added, refused);
-        let is_told = |w: &Warning| matches!(w, Warning::NotReadyForSecureBoot { .. });
-        plan.warnings.into_iter().find(is_told)
-    };
-    let told = |machine, refused: &[&str]| told_with(machine, &[], refused);
-    let amd = || machine(RADEON_RX_7900, V3_FLAGS, false);
-    let to_sign = Some(not_ready(signing, ToDo, true));
-    let lto = |m: FakeMachine| m.command("rpm -q kernel-cachyos-lto", 0, "");
-    let gcc = |m: FakeMachine| m.command("rpm -q kernel-cachyos", 0, "");
-    let nvidia = || gcc(machine(RTX_5090, V3_FLAGS, false));
-    let refused = Some(not_ready("kernel-cachyos-gcc", Incompatible, true));
-
-    // Secure Boot is on, and the next start would be the first with this kernel.
-    let on = || machine(RADEON_RX_7900, V3_FLAGS, true).personal_key();
-    let on = || lto(on().command(PERSONAL_KEY_CHECK, 0, ""));
-    assert_eq!(told(on(), &[signing, FEDORA]), to_sign);
-    // Unless the kernel of Fedora starts instead: here, then once it is so.
-    assert_eq!(told(on(), &[signing]), None);
-    let gcc_on = || gcc(machine(RTX_5090, V3_FLAGS, true)).personal_key();
-    let gcc_on = || gcc_on().command(PERSONAL_KEY_CHECK, 0, "");
-    assert_eq!(told(gcc_on(), &[]), None);
-    assert_eq!(told(gcc_on(), &[FEDORA]), refused);
-    // Without a personal key, nothing leads to Secure Boot.
-    assert_eq!(told(lto(amd()), &[signing]), None);
-    assert_eq!(told(nvidia(), &[]), None);
-}
-
-/// After the restart, on a firmware that does not turn Secure Boot back on.
-#[test]
-fn an_enrolled_personal_key_without_secure_boot_is_an_information() {
-    let catalogue = catalogue();
-    let key = "secure-boot-key";
-    let still_off = || Warning::SecureBootStillOff { key: key.into() };
-    let enrolled = |card, secure_boot| {
-        machine(card, V3_FLAGS, secure_boot)
-            .personal_key()
-            .command(PERSONAL_KEY_CHECK, 0, "")
-    };
-    let amd = || enrolled(RADEON_RX_7900, false).command("rpm -q kernel-cachyos-lto", 0, "");
-    let signing = "kernel-cachyos-signing";
-    let check = check_of(&catalogue, signing);
-
-    let ready = amd().command(&check, 0, "");
-    let plan = plan_with(&catalogue, &ready, &[], &[]);
-    assert_eq!(plan.warnings, [still_off()]);
-
-    // The kernel is still to sign: the plan does it, unless the user refuses.
-    let plan = plan_with(&catalogue, &amd(), &[], &[]);
-    assert_eq!(plan.warnings, [still_off()]);
-    assert!(plan.ids_to_run().contains(&signing));
-    let plan = plan_with(&catalogue, &amd(), &[], &[signing]);
-    assert_eq!(
-        plan.warnings,
-        [not_ready(signing, ToDo, false), still_off()]
-    );
-
-    // This one cannot be used with Secure Boot.
-    let nvidia = enrolled(RTX_5090, false).command("rpm -q kernel-cachyos", 0, "");
-    let plan = plan_with(&catalogue, &nvidia, &[], &["nvidia-driver"]);
-    let refused = not_ready("kernel-cachyos-gcc", Incompatible, false);
-    assert!(plan.warnings.contains(&refused));
-
-    // Before the restart, only that is expected.
-    let expected = r#"{"modifications":["secure-boot-key"]}"#;
-    let machine = ready.file("/run/pixodrome-restart.json", expected);
-    let plan = plan_with(&catalogue, &machine, &[], &[]);
-    let check = Warning::CheckSecureBootAfterRestart { key: key.into() };
-    assert_eq!(plan.warnings[1..], [check]);
-
-    let plan = plan_with(&catalogue, &enrolled(RADEON_RX_7900, true), &[], &[]);
-    assert_eq!(plan.warnings, []);
+    let amd = machine(RADEON_RX_7900, V3_FLAGS, true);
+    let plan = plan_with(&catalogue, &amd, &["kernel-cachyos-lto"], &[]);
+    assert_eq!(plan.warnings, [first]);
+    assert_eq!(delicate(&plan), [MOK]);
 }
 
 #[test]
@@ -1955,31 +1432,6 @@ fn says_why_protected_games_leaves_out_cuda_and_the_kernel() {
             ExcludedReason::Incompatible { with }
         ]
     );
-}
-
-#[test]
-fn the_personal_key_names_what_needs_it() {
-    let catalogue = catalogue();
-    let amd = machine(RADEON_RX_7900, V3_FLAGS, true).personal_key();
-    let amd = amd.command(PERSONAL_KEY_CHECK, 0, "");
-    let modifications = ["kernel-cachyos-lto", "kernel-cachyos-signing"];
-    let installed = amd
-        .copy()
-        .command(&check_of(&catalogue, "kernel-cachyos-lto"), 0, "");
-    assert_eq!(
-        *retained_reason(
-            &plan_with(&catalogue, &installed, &[], &[]),
-            "secure-boot-key"
-        ),
-        RetainedReason::NeededBy {
-            modifications: modifications.map(String::from).into()
-        }
-    );
-    // Without the kernel, neither the key nor the signing is of any use.
-    let no_kernel = plan_with(&catalogue, &amd, &[], &["kernel-cachyos-lto"]);
-    assert_eq!(delicate(&no_kernel), ["eac-boot-entry"]);
-    let mut excluded = no_kernel.excluded.iter();
-    assert!(!excluded.any(|e| e.modification.id == "secure-boot-key"));
 }
 
 #[test]
@@ -2276,7 +1728,7 @@ fn never_replaces_the_driver_of_rpm_fusion_by_itself() {
                 LeftoverOutcome::LeftInPlace(LeftInPlaceReason::OnlyOnRequest { candidates }),
                 "{case}"
             );
-            // Without it, a driver is retained as before, unless it takes the personal key.
+            // Without it, a driver is retained as before, unless an unknown key is there.
             let plan = plan_with(&catalogue, &bare(), &[], &[]);
             let decided = decided(&plan);
             assert!(
@@ -2356,7 +1808,7 @@ fn performance_replaces_the_driver_of_rpm_fusion_and_keeps_its_enrolled_key() {
 fn performance_keeps_the_enrolled_key_once_applied() {
     let catalogue = catalogue();
     let list = unknown_mok();
-    let (key, mok) = ("secure-boot-key", "secure-boot-mok");
+    let mok = "secure-boot-mok";
     for (card, suffix) in [(RTX_5090, ""), (GTX_1070, "-580xx")] {
         let driver = format!("nvidia-driver{suffix}");
         let driver = driver.as_str();
@@ -2396,15 +1848,9 @@ fn performance_keeps_the_enrolled_key_once_applied() {
         let signed = format!("nvidia-signed{suffix}");
         assert_eq!(*reason(&next, &signed), unknown_key(Some(REMOVAL)));
 
-        for (added, refused, expected) in [
-            (&[driver][..], &[][..], mok),
-            (&[key], &[], mok),
-            (&[], &[key], mok),
-        ] {
-            let plan = plan_with(&catalogue, &after, added, refused);
-            assert_eq!(keys(&plan), [expected], "{added:?}, {refused:?}");
-            assert!(delicate(&plan).contains(&driver.to_owned()));
-        }
+        let plan = plan_with(&catalogue, &after, &[driver], &[]);
+        assert_eq!(keys(&plan), [mok]);
+        assert!(delicate(&plan).contains(&driver.to_owned()));
 
         // In every other case, the choice of the key does not change.
         let unanswered = enrolled().failing_command(&check, ErrorKind::TimedOut);
@@ -2429,7 +1875,7 @@ fn performance_keeps_the_enrolled_key_once_applied() {
 fn the_local_key_that_is_enrolled_is_used_again() {
     let catalogue = catalogue();
     let list = enrolled_local_key();
-    let (key, mok) = ("secure-boot-key", "secure-boot-mok");
+    let mok = "secure-boot-mok";
     for (card, suffix) in [(RTX_5090, ""), (GTX_1070, "-580xx")] {
         let driver = format!("nvidia-driver{suffix}");
         let driver = driver.as_str();
@@ -2461,7 +1907,7 @@ fn the_local_key_that_is_enrolled_is_used_again() {
         assert_eq!(refused(&enrolled().command(ROOT_CHECK, 0, "")), []);
         let missing = Objection::MissingPrerequisite {
             id: driver.into(),
-            candidates: vec![key.into(), mok.into()],
+            candidates: vec![mok.into()],
         };
         for code in [1, 126] {
             // Whatever the copy says.
@@ -2477,13 +1923,6 @@ fn the_local_key_that_is_enrolled_is_used_again() {
         };
         let plan = plan_with(&catalogue, &enrolled(), &[&signed], &[]);
         assert_eq!(delicate(&plan), [SIGNED_KEY, &signed, REMOVAL]);
-        assert!(!in_the_way(&plan));
-
-        // A personal key that is already in the firmware stays the first.
-        let both = enrolled().personal_key();
-        let both = both.command(PERSONAL_KEY_CHECK, 0, "");
-        let plan = plan_with(&catalogue, &both, &[driver], &[]);
-        assert!(delicate(&plan).contains(&key.to_owned()));
         assert!(!in_the_way(&plan));
     }
 }
@@ -2520,7 +1959,7 @@ fn a_local_key_made_again_is_to_enrol_without_a_false_alarm() {
     let plan = plan_with(&catalogue, &refused, &[], &[]);
     let expected = Warning::NvidiaKeyMissing {
         driver: "nvidia-driver".into(),
-        keys: vec!["secure-boot-key".into(), "secure-boot-mok".into()],
+        keys: vec!["secure-boot-mok".into()],
         planned_key: Some("secure-boot-mok".into()),
         replaced_by: None,
         replaced_later: false,
@@ -2567,44 +2006,6 @@ fn a_driver_without_its_module_is_repaired_and_not_replaced() {
         let plan = plan_with(&catalogue, &without_module(false), &[], &[&driver]);
         let id = driver.clone();
         assert!(plan.warnings.contains(&Warning::AppliedRefused { id }));
-    }
-}
-
-#[test]
-fn performance_keeps_the_personal_key_already_in_the_firmware() {
-    let catalogue = catalogue();
-    let list = unknown_mok();
-    let (key, mok) = ("secure-boot-key", "secure-boot-mok");
-    for (card, suffix) in [(RTX_5090, ""), (GTX_1070, "-580xx")] {
-        let driver = format!("nvidia-driver{suffix}");
-        let driver = driver.as_str();
-        let driver_check = format!(
-            "rpm -q akmod-nvidia{suffix} nvidia-driver{suffix} && /usr/libexec/pixodrome/pixodrome-driver-kernel check && /usr/libexec/pixodrome/pixodrome-nouveau check && /usr/libexec/pixodrome/pixodrome-default-kernel check"
-        );
-        let with_key = || {
-            machine(card, V3_FLAGS, true)
-                .secure_boot(true, Some(&list))
-                .personal_key()
-                .command(PERSONAL_KEY_CHECK, 0, "")
-        };
-        // While switching from RPM Fusion, then once it is done.
-        let before = with_rpm_fusion(&catalogue, with_key());
-        let after = with_rpm_fusion_answer(&catalogue, with_key(), 1);
-        let after = after.command(&driver_check, 0, "");
-        for machine in [before, after] {
-            for (added, refused, expected) in [
-                (&[driver][..], &[][..], key),
-                // An explicit choice still wins.
-                (&[driver, mok], &[], mok),
-                (&[driver], &[key], mok),
-            ] {
-                let plan = plan_with(&catalogue, &machine, added, refused);
-                let mut ids = decided(&plan);
-                assert!(ids.contains(&driver.to_owned()));
-                ids.retain(|id| id.starts_with("secure-boot"));
-                assert_eq!(ids, [expected], "{driver}, {added:?}, {refused:?}");
-            }
-        }
     }
 }
 
@@ -2688,10 +2089,6 @@ fn a_driver_that_secure_boot_refuses_gives_one_warning_with_the_ways_out() {
             [(new, vec![off.clone()])]
         );
 
-        // The personal key is there: only this driver has the one of another day.
-        let enrolled = || applied(1).personal_key().command(PERSONAL_KEY_CHECK, 0, "");
-        let ways = vec![protected_games.clone(), rebuild.clone(), off.clone()];
-        assert_eq!(told(&enrolled(), &[], &[]), [(None, ways)]);
         // A MOK key is, perhaps the one of akmods: the plan asks for it again.
         let unknown = applied(1).secure_boot(true, Some(&list));
         let ways = vec![protected_games.clone(), rebuild.clone(), off.clone()];
@@ -2736,7 +2133,7 @@ fn a_leftover_driver_that_secure_boot_refuses_is_told_too() {
     let expected = |planned: bool, ways: &[WayOut], rebuild: bool| {
         Some(Warning::NvidiaKeyMissing {
             driver: RPM_FUSION.into(),
-            keys: vec!["secure-boot-key".into(), mok.into()],
+            keys: vec![mok.into()],
             planned_key: planned.then(|| mok.into()),
             replaced_by: None,
             replaced_later: false,
@@ -2781,16 +2178,13 @@ fn a_leftover_driver_that_secure_boot_refuses_is_told_too() {
     assert_eq!(told(replaced, &[]), expected(false, &ways, true));
 }
 
-/// A kernel of CachyOS that the personal key signed refuses the driver, and this is already told.
+/// A kernel of CachyOS that the former personal key signed refuses the driver, and this is already told.
 #[test]
 fn a_kernel_that_refuses_the_driver_is_the_only_warning() {
     let catalogue = catalogue();
     let machine = || {
-        machine(RTX_5090, V3_FLAGS, true)
-            .personal_key()
+        with_former_key(machine(RTX_5090, V3_FLAGS, true), 0)
             .command(&check_of(&catalogue, "kernel-cachyos-gcc"), 0, "")
-            .command(PERSONAL_KEY_CHECK, 0, "")
-            .command(&check_of(&catalogue, "kernel-cachyos-signing"), 0, "")
             .command(&check_of(&catalogue, "nvidia-driver"), 0, "")
             .command(DRIVER_SIGNATURE_CHECK, 1, "")
     };
@@ -3383,8 +2777,6 @@ fn the_local_key_signs_the_kernels_even_if_secure_boot_is_off() {
                 plan.ids_to_run().contains(&LOCAL_SIGNING),
                 "{card} {secure_boot}"
             );
-            // Neither a step in the firmware nor a restart for it.
-            assert!(!decided(&plan).contains(&"secure-boot-key".to_owned()));
             // The root helper accepts it.
             let run = |script: &str, limit| there.run(script, limit);
             let analysis = analyse(&there).unwrap();
@@ -3751,6 +3143,8 @@ struct Simulated {
     driver_accepted: Option<bool>,
     /// Whether Secure Boot is known to accept the kernel in use.
     kernel_in_use_accepted: bool,
+    /// Whether the personal key of an older Pixodrome signed the CachyOS kernels that are there.
+    former_key_signs_kernels: Option<bool>,
     /// The leftovers that are there, and those whose check gives no answer.
     leftovers: Vec<(String, Option<UndeterminedReason>)>,
     /// What each of those cannot be with.
@@ -3818,16 +3212,7 @@ impl Simulated {
             return None;
         }
         if one.text("choice") != Some("nvidia") {
-            // The personal key signs the kernel that is there, but this one then refuses the
-            // driver of an NVIDIA card.
-            let is_signed = !one.flag("unsigned_kernel")
-                && !may_have_nvidia(self)
-                && one
-                    .list("requires_if_secure_boot")
-                    .contains(&"kernel-cachyos-signing")
-                && self.applied.contains("kernel-cachyos-signing")
-                && self.facts["personal-key"] == Some(true);
-            return (!is_signed).then(Vec::new);
+            return (!is_signed_by_the_former_key(one, self, false)).then(Vec::new);
         }
         let drivers = catalogue.iter().filter(|other| {
             other.text("choice") == Some("nvidia")
@@ -3932,8 +3317,7 @@ fn simulate(random: &mut Random, catalogue: &[Entry], leftovers: &[Entry]) -> Si
             ),
         };
     }
-    // Rare, except where only this key says that Secure Boot is to be turned back on.
-    let personal_key = secure_boot.map(|on| uefi && random.one_in(if on { 8 } else { 2 }));
+    let personal_key = secure_boot.map(|_| uefi && random.one_in(4));
     if personal_key == Some(true) {
         machine = machine.personal_key();
     }
@@ -4002,11 +3386,7 @@ fn simulate(random: &mut Random, catalogue: &[Entry], leftovers: &[Entry]) -> Si
         let Some(check) = entry.text("check") else {
             continue;
         };
-        let is_personal_key = entry.id == "secure-boot-key";
-        let succeeds = match random.one_in(if mostly_done { 2 } else { 8 }) {
-            _ if is_personal_key && personal_key.is_some() => personal_key == Some(true),
-            succeeds => succeeds,
-        };
+        let succeeds = random.one_in(if mostly_done { 2 } else { 8 });
         if let Some(without_root) = entry.text("check_without_root") {
             // Only a key that this list has can be the local key.
             let known = succeeds && facts["unknown-mok"] == Some(true);
@@ -4026,11 +3406,6 @@ fn simulate(random: &mut Random, catalogue: &[Entry], leftovers: &[Entry]) -> Si
             done.insert(entry.id.clone());
         }
         let code = random.below(8);
-        // Nothing is unknown of a firmware without this key.
-        let code = match is_personal_key && personal_key == Some(false) {
-            true => 7,
-            false => code,
-        };
         if !succeeds && [1, 2, 4].contains(&code) && entry.flag("check_reports_updates") {
             outdated.insert(entry.id.clone());
         }
@@ -4064,23 +3439,6 @@ fn simulate(random: &mut Random, catalogue: &[Entry], leftovers: &[Entry]) -> Si
             machine = machine.command(in_place.trim(), 0, "");
             outdated.insert(entry.id.clone());
             incomplete.insert(entry.id.clone());
-        }
-    }
-    // The factory keys erase it.
-    if facts["setup-mode"] == Some(true) {
-        done.remove("secure-boot-key");
-    }
-    // What a key signed counts for nothing without it.
-    for key in catalogue.iter().filter(|e| e.flag("needs_setup_mode")) {
-        if !done.contains(&key.id) {
-            let signed = catalogue
-                .iter()
-                .filter(|e| e.list("requires").contains(&&*key.id));
-            signed.for_each(|entry| {
-                done.remove(&entry.id);
-                outdated.remove(&entry.id);
-                unknown.remove(&entry.id);
-            });
         }
     }
     let mut shown_leftovers = Vec::new();
@@ -4140,6 +3498,21 @@ fn simulate(random: &mut Random, catalogue: &[Entry], leftovers: &[Entry]) -> Si
         None => None,
     };
     facts.insert("cachyos-with-local-key", to_sign);
+    let (answer, signs) = match has_cachyos {
+        true => *apart.pick(&[
+            (0, Some(true)),
+            (0, Some(true)),
+            (1, Some(false)),
+            (126, None),
+        ]),
+        false => (1, Some(false)),
+    };
+    machine = machine.command(FORMER_KEY_KERNELS_CHECK, answer, "");
+    // The factory keys erase it.
+    let former_key_signs_kernels = match facts["personal-key"] {
+        Some(false) => Some(false),
+        _ => signs,
+    };
     Simulated {
         machine,
         desktop,
@@ -4151,6 +3524,7 @@ fn simulate(random: &mut Random, catalogue: &[Entry], leftovers: &[Entry]) -> Si
         signature_accepted,
         driver_accepted,
         kernel_in_use_accepted,
+        former_key_signs_kernels,
         leftovers: shown_leftovers,
         leftover_conflicts,
         replaced_on_request_by,
@@ -4187,18 +3561,6 @@ fn choose(random: &mut Random, catalogue: &[Entry], leftovers: &[Entry]) -> Choi
         }
     }
     Choices { added, refused }
-}
-
-/// Whether Secure Boot is on, or to be turned back on.
-fn needs_signatures(simulated: &Simulated) -> Option<bool> {
-    let facts = ["secure-boot", "personal-key"].map(|name| simulated.facts[name]);
-    if facts.contains(&Some(true)) {
-        Some(true)
-    } else if facts.contains(&None) {
-        None
-    } else {
-        Some(false)
-    }
 }
 
 /// The CachyOS kernel of this computer, whatever Secure Boot allows.
@@ -4242,13 +3604,10 @@ fn suits(entry: &Entry, simulated: &Simulated) -> bool {
         && entry.list("when").iter().all(|name| is(name, true))
         && entry.list("when_none").iter().all(|name| is(name, false))
         && (when_any.is_empty() || when_any.iter().any(|name| is(name, true)))
-        && !(depends_on_secure_boot && needs_signatures(simulated).is_none())
+        && !(depends_on_secure_boot && simulated.facts["secure-boot"].is_none())
         && !(entry.flag("unsigned_kernel") && !knows_the_nvidia_cards(simulated))
-        // Nothing enrols the personal key any more.
-        && (!entry.flag("needs_setup_mode") || simulated.done.contains(&entry.id))
 }
 
-const SIGNING: &str = "kernel-cachyos-signing";
 const LOCAL_SIGNING: &str = "kernel-cachyos-local-signing";
 const MOK: &str = "secure-boot-mok";
 
@@ -4276,51 +3635,43 @@ fn shows_no_kernel(simulated: &Simulated) -> bool {
         })
 }
 
-/// Whether the CachyOS kernels are signed once these are applied: nothing if this is not
-/// known. The script of another version has perhaps not signed one that these bring.
-fn are_signed(
-    will_be_done: impl Fn(&str) -> bool,
-    catalogue: &[Entry],
-    simulated: &Simulated,
-) -> Option<bool> {
+/// Whether the CachyOS kernels are signed once these are applied: nothing if this is not known.
+fn are_signed(will_be_done: impl Fn(&str) -> bool, simulated: &Simulated) -> Option<bool> {
     if are_signed_locally(&will_be_done, simulated) {
         return Some(true);
     }
-    are_signed_by_the_personal_key(will_be_done, catalogue, simulated)
+    simulated.former_key_signs_kernels
 }
 
-fn are_signed_by_the_personal_key(
-    will_be_done: impl Fn(&str) -> bool,
-    catalogue: &[Entry],
-    simulated: &Simulated,
-) -> Option<bool> {
-    if !will_be_done("secure-boot-key") {
-        return Some(false);
+/// Whether what is already there has the signature of the personal key of an older Pixodrome, and
+/// does not need the local key. Root does not ask what is there: nothing of a list is.
+fn is_signed_by_the_former_key(entry: &Entry, simulated: &Simulated, by_root: bool) -> bool {
+    let is_there = !by_root
+        && simulated.applied.contains(&entry.id)
+        && !simulated.incomplete.contains(&entry.id);
+    if entry.text("choice") == Some("nvidia") {
+        return is_there
+            && simulated.facts["personal-key"] == Some(true)
+            && entry.text("check_signer").is_some()
+            && simulated.signature_accepted == Some(true);
     }
-    let mut kernels = catalogue.iter().filter(|e| e.flag("unsigned_kernel"));
-    let brings_one = kernels.any(|e| will_be_done(&e.id) && !simulated.applied.contains(&e.id));
-    let is_there = simulated.applied.contains(SIGNING);
-    if will_be_done(SIGNING) || is_there && !brings_one {
-        return Some(true);
-    }
-    (!is_there && !simulated.unknown.contains(SIGNING)).then_some(false)
+    simulated.former_key_signs_kernels == Some(true)
+        && !may_have_nvidia(simulated)
+        && (is_there || !entry.flag("unsigned_kernel"))
 }
 
 /// The prerequisites: one of each of these lists is needed.
-fn prerequisites<'e>(entry: &'e Entry, simulated: &Simulated) -> Vec<Vec<&'e str>> {
+fn prerequisites<'e>(entry: &'e Entry, simulated: &Simulated, by_root: bool) -> Vec<Vec<&'e str>> {
     let mut lists: Vec<_> = entry
         .list("requires")
         .into_iter()
         .map(|id| vec![id])
         .collect();
     lists.push(entry.list("requires_any"));
-    if needs_signatures(simulated) == Some(true) {
-        let mut keys = entry.list("requires_if_secure_boot");
-        // Next to an NVIDIA card, a CachyOS kernel refuses the driver that a key of the firmware signed.
-        if entry.text("choice").is_none() && may_have_nvidia(simulated) && keys.contains(&MOK) {
-            keys = vec![MOK];
-        }
-        lists.push(keys);
+    if simulated.facts["secure-boot"] == Some(true)
+        && !is_signed_by_the_former_key(entry, simulated, by_root)
+    {
+        lists.push(entry.list("requires_if_secure_boot"));
     }
     if may_have_nvidia(simulated) {
         lists.push(entry.list("requires_if_nvidia"));
@@ -4344,7 +3695,7 @@ fn held_back<'e>(
                 let is_free = |id: &&str| {
                     planned.iter().any(|other| other.id == **id) && !blocked.contains(*id)
                 };
-                let lists = prerequisites(one, simulated);
+                let lists = prerequisites(one, simulated, false);
                 is_first(one) || lists.iter().any(|list| !list.iter().any(is_free))
             })
             .map(|one| one.id.as_str())
@@ -4452,11 +3803,9 @@ fn is_acceptable(
             .text("ruled_out_unless")
             .filter(|_| !lifted(one, catalogue, simulated).is_empty());
         let lift_comes = |lift| listed(lift).is_some() || simulated.applied.contains(lift);
-        let needed = prerequisites(one, simulated);
+        let needed = prerequisites(one, simulated, true);
         let ready = |id: &&str| match listed(id) {
             Some(place) => place < index,
-            // The script of another version perhaps does not sign the next kernel.
-            None if *id == SIGNING => simulated.done.contains(*id),
             None if simulated.known_to_root.contains(*id) => true,
             None => simulated.applied.contains(*id) && !simulated.incomplete.contains(*id),
         };
@@ -4558,42 +3907,28 @@ fn violations(
         _ => false,
     };
     check(is_warned, MOK, "wrongly announced");
-    // Pixodrome never enrols it any more.
-    let has_personal_key = suits(entry("secure-boot-key"), simulated);
-    check(
-        has_personal_key || !is_planned("secure-boot-key"),
-        "secure-boot-key",
-        "to enrol",
-    );
     let reminders: Vec<_> = plan
         .warnings
         .iter()
         .filter_map(|warning| match warning {
-            Warning::TurnSecureBootBackOn { erases } => Some(("turn on", erases.as_deref())),
-            Warning::CheckSecureBootAfterRestart { key } => Some(("check", Some(key.as_str()))),
-            Warning::SecureBootStillOff { key, .. } => Some(("still off", Some(key.as_str()))),
+            Warning::TurnSecureBootBackOn { erases } => Some(erases.as_deref()),
             _ => None,
         })
         .collect();
-    let key = "secure-boot-key";
     let fact = |name| simulated.facts[name];
     let in_setup_mode = fact("setup-mode") == Some(true);
     let expected = if in_setup_mode {
         // Only what is already so counts, and what does not is told.
         let is_ready = is_ready_for_the_factory_keys(plan, catalogue, simulated);
         let is_told = |w: &Warning| {
-            matches!(w, Warning::NotReadyForSecureBoot { modifications, at_next_start: false }
+            matches!(w, Warning::NotReadyForSecureBoot { modifications }
                 if !modifications.is_empty())
         };
         let told = plan.warnings.iter().filter(|w| is_told(w)).count();
         check(told == usize::from(!is_ready), "factory keys", "wrong time");
         let former = simulated.is_certain(FORMER_PERSONAL_KEY);
         let erased = former.then_some(FORMER_PERSONAL_KEY);
-        Vec::from_iter(is_ready.then_some(("turn on", erased)))
-    } else if fact("personal-key") == Some(true)
-        && [fact("secure-boot"), fact("setup-mode")] == [Some(false); 2]
-    {
-        vec![("still off", Some(key))]
+        Vec::from_iter(is_ready.then_some(erased))
     } else {
         Vec::new()
     };
@@ -4615,7 +3950,7 @@ fn violations(
     }
     // A kernel that Secure Boot refuses, and still will, is never the default one.
     let will_be_done = |id: &str| is_retained(id) || simulated.done.contains(id);
-    let signed = are_signed(will_be_done, catalogue, simulated);
+    let signed = are_signed(will_be_done, simulated);
     let mut refused_kernels: Vec<_> = catalogue
         .iter()
         .filter(|one| one.flag("unsigned_kernel") && simulated.applied.contains(&one.id))
@@ -4687,7 +4022,7 @@ fn violations(
         }
         let before = |id: &&str| place(id).is_some_and(|place| place < index);
         // One that is already done stays there without what waits.
-        for candidates in prerequisites(one, simulated) {
+        for candidates in prerequisites(one, simulated, false) {
             let waits = |id: &&str| after_key.iter().any(|one| one.id == **id);
             let satisfied = candidates.iter().any(|id| before(id) || waits(id));
             check(satisfied, id, "no prerequisite before it");
@@ -4808,7 +4143,7 @@ fn violations(
                     && !simulated.done.contains(MOK)
                     && !is_planned(key)
                     && !added(id)
-                    && prerequisites(one, simulated).iter().any(only_this)
+                    && prerequisites(one, simulated, false).iter().any(only_this)
             }
             // The driver has its module here.
             ExcludedReason::DriverModuleMissing => false,
@@ -4933,10 +4268,7 @@ fn violations(
         let can_come =
             |one: &Entry| suits(one, simulated) || !lifted(one, catalogue, simulated).is_empty();
         // So is a kernel that Secure Boot would refuse.
-        let may_be_personal_key =
-            one.flag("needs_setup_mode") && simulated.facts["personal-key"] != Some(false);
         let relevant = can_come(one)
-            || may_be_personal_key
             || one.flag("unsigned_kernel")
             || catalogue
                 .iter()
@@ -4962,7 +4294,10 @@ fn violations(
             // The kernel of CachyOS and what needs it, next to a driver that is not for it.
             let kernel_waits = plan.warnings.iter().any(|w| match w {
                 Warning::KernelNeedsDriver { kernel, .. } => {
-                    kernel == id || prerequisites(one, simulated).concat().contains(&&**kernel)
+                    kernel == id
+                        || prerequisites(one, simulated, false)
+                            .concat()
+                            .contains(&&**kernel)
                 }
                 _ => false,
             });
@@ -5021,14 +4356,7 @@ fn violations(
             id,
             "replacement not reported",
         );
-        // The leftover that stands for the personal key says what becomes of it.
-        let is_former_key = id == "secure-boot-key"
-            && simulated.is_certain(FORMER_PERSONAL_KEY)
-            && is_retained(MOK);
-        if expected.is_some()
-            || !after_key.is_empty() && kept.iter().any(|kept| kept == id)
-            || is_former_key
-        {
+        if expected.is_some() || !after_key.is_empty() && kept.iter().any(|kept| kept == id) {
             rivals.clear();
         }
         let as_expected =
@@ -5147,47 +4475,7 @@ fn violations(
         check(!told, RPM_FUSION, "the free driver is announced");
     }
 
-    // The enrolled key is kept for a driver that replaces this one or that is
-    // already applied, and only then, unless the user decides otherwise or the
-    // other key is already in the firmware.
-    let [key, mok] = ["secure-boot-key", "secure-boot-mok"];
     let applied = simulated.keeps_the_enrolled_key(plan);
-    let replaced = simulated.is_certain(RPM_FUSION) && simulated.facts["unknown-mok"] == Some(true);
-    let has_other_key = has_personal_key && !refused(key);
-    let secure_boot = simulated.facts["secure-boot"] == Some(true);
-    let is_kept = secure_boot && (applied || replaced) && !has_other_key;
-    if is_retained(mok) && !added(mok) {
-        // Known to be enrolled, it is used again.
-        let is_enrolled = simulated.done.contains(mok);
-        // It is the one of a CachyOS kernel.
-        let has_kernel = planned.iter().any(|one| one.flag("unsigned_kernel"));
-        // Next to an NVIDIA card, this kernel takes no other one.
-        let is_only = has_kernel && may_have_nvidia(simulated);
-        // Nor does this one, once the user refuses what the other key would sign it with. If both
-        // keys are enrolled, this one asks for nothing.
-        let is_left = has_kernel && (is_enrolled || refused(SIGNING));
-        check(
-            is_kept || is_only || is_left || !has_other_key,
-            mok,
-            "takes the place of the other key",
-        );
-    }
-    if is_kept && is_retained(key) && !added(key) {
-        let takes = |one: &Entry, id| one.list("requires_if_secure_boot").contains(&id);
-        let only_this_key = |one: &Entry| {
-            one.list("requires").contains(&key) || takes(one, key) && !takes(one, mok)
-        };
-        let needed = refused(mok) || retained.iter().any(|one| only_this_key(one));
-        let driver = retained
-            .iter()
-            .any(|one| takes(one, mok) && (applied || !is_applied(one)));
-        check(
-            needed || !driver,
-            key,
-            "takes the place of the enrolled key",
-        );
-    }
-
     // One that still suits the machine is even retained.
     if choices.added.is_empty() && choices.refused.is_empty() {
         let mut drivers = catalogue
@@ -5196,9 +4484,8 @@ fn violations(
             .filter(|one| simulated.applied.contains(&one.id))
             .peekable();
         // It stays on the system without its key, which nobody asked for.
-        let lacks_its_key = |one: &Entry| {
-            !has_personal_key && one.list("requires_if_secure_boot").contains(&key) && !applied
-        };
+        let lacks_its_key =
+            |one: &Entry| one.list("requires_if_secure_boot").contains(&MOK) && !applied;
         let replaced = retained
             .iter()
             .any(|one| one.text("choice").is_some() && !is_applied(one));
@@ -5238,12 +4525,11 @@ fn refused_kernel_by_default(
     simulated: &Simulated,
 ) -> Option<String> {
     let will_be = |id: &str| ids.contains(&id) || simulated.done.contains(id);
-    let signs = are_signed(will_be, catalogue, simulated) == Some(true)
-        && accept_the_driver(will_be, simulated);
+    let signs =
+        are_signed(will_be, simulated) == Some(true) && accept_the_driver(will_be, simulated);
     // The key that signs the next kernel has perhaps not signed one that no check could see.
     let signs_all = has_local_signature(will_be, simulated)
-        || are_signed_by_the_personal_key(will_be, catalogue, simulated) == Some(true)
-            && !may_have_nvidia(simulated);
+        || simulated.former_key_signs_kernels == Some(true) && !may_have_nvidia(simulated);
     let starts_fedora = will_be(FEDORA) && !ids.contains(&"kernel-cachyos-default");
     if !starts_fedora {
         let mut kernels = catalogue.iter().filter(|e| e.flag("unsigned_kernel"));
@@ -5281,7 +4567,9 @@ fn refused_driver(ids: &[&str], catalogue: &[Entry], simulated: &Simulated) -> O
     if let Some(there) = drivers.clone().find(|e| simulated.applied.contains(&e.id)) {
         let is_signed =
             there.text("check_signer").is_none() || simulated.signature_accepted == Some(true);
-        return (!has_its_key(there) || !is_signed).then(|| there.id.clone());
+        let has_its_key =
+            has_its_key(there) || is_signed_by_the_former_key(there, simulated, false);
+        return (!has_its_key || !is_signed).then(|| there.id.clone());
     }
     let perhaps = drivers.find(|e| simulated.unknown.contains(&e.id));
     perhaps.map(|e| e.id.clone())
@@ -5393,8 +4681,7 @@ fn is_told(
     let signs = |plan: &Plan| {
         let is_retained = |id: &str| plan.retained.iter().any(|r| r.modification.id == id);
         let will_be = |id: &str| is_retained(id) || simulated.done.contains(id);
-        are_signed(will_be, catalogue, simulated) == Some(true)
-            && accept_the_driver(will_be, simulated)
+        are_signed(will_be, simulated) == Some(true) && accept_the_driver(will_be, simulated)
     };
     let would_sign = signs(plan) || asked.is_some_and(signs);
     // A driver that is there may be in its way: the plan then promises nothing.
@@ -5403,17 +4690,12 @@ fn is_told(
         let kernel = retained.find(|one| one.flag("unsigned_kernel"));
         kernel.is_some()
     });
-    let is_there = catalogue
-        .iter()
-        .any(|e| e.flag("unsigned_kernel") && simulated.applied.contains(&e.id));
     is_right
         && if is_on {
             (!tells(CachyosSigned) || would_sign)
                 && !(tells(CachyosOnRequest) && has_kernel(&retained) && signs(plan))
-                && !(tells(CachyosImpossible) && has_kernel(&planned))
         } else {
             tells(CachyosWithoutFirmwareStep) == (has_kernel(&planned) || would_come)
-                && !(tells(CachyosImpossible) && is_there)
         }
 }
 
@@ -5502,6 +4784,8 @@ fn respects_every_rule(seed: Option<u64>) {
     for number in 0..MACHINES {
         let simulated = simulate(&mut random, &raw, &raw_leftovers);
         let analysis = analysis(&simulated.machine, &catalogue);
+        // The root helper checks the states itself.
+        let without_states = analyse(&simulated.machine).unwrap();
         for detection in Detection::ALL {
             let name = name_of(detection);
             let expected = match simulated.facts[name.as_str()] {
@@ -5513,12 +4797,8 @@ fn respects_every_rule(seed: Option<u64>) {
         }
         // The same machine, if the user had changed Secure Boot in the firmware.
         let facts = |name| simulated.facts[name];
-        // Without a key that would be enrolled in no firmware.
-        let is_coherent = facts("personal-key") == Some(true)
-            || !simulated.applied.contains("secure-boot-key")
-                && !simulated.unknown.contains("secure-boot-key");
         let can_change = facts("setup-mode") == Some(false) && facts("uefi") == Some(true);
-        let toggled = (can_change && is_coherent)
+        let toggled = can_change
             .then(|| facts("secure-boot"))
             .flatten()
             .map(|on| {
@@ -5607,7 +4887,7 @@ fn respects_every_rule(seed: Option<u64>) {
             let review = |list: &[String]| {
                 let list: Vec<_> = list.iter().map(String::as_str).collect();
                 let run = |script: &str, limit| simulated.machine.run(script, limit);
-                objections(&list, &catalogue, &analysis, &run, &run)
+                objections(&list, &catalogue, &without_states, &run, &run)
             };
             // So does it accept what comes before Secure Boot, where the user is asked.
             let is = |detection| analysis.detection(detection);
@@ -5673,7 +4953,6 @@ fn respects_every_rule(seed: Option<u64>) {
                     *precautions_seen.entry("other state").or_insert(0) += 1;
                 }
             }
-            // Nor does the plan lead to the firmware by its own reminder.
             let has = |kind: fn(&Warning) -> bool| plan.warnings.iter().any(kind);
             let in_setup_mode = simulated.facts["setup-mode"] == Some(true);
             if in_setup_mode {
@@ -5682,15 +4961,6 @@ fn respects_every_rule(seed: Option<u64>) {
                     true => "factory keys",
                     false => "factory keys later",
                 };
-                *precautions_seen.entry(seen).or_insert(0) += 1;
-            }
-            let reminds =
-                !in_setup_mode && has(|w| matches!(w, Warning::SecureBootStillOff { .. }));
-            if reminds {
-                let refused = not_accepted(&plan.ids_to_run(), &raw, &simulated);
-                let waits = has(|w| matches!(w, Warning::NotReadyForSecureBoot { .. }));
-                assert!(waits || refused.is_none(), "{refused:?}\n{}", case());
-                let seen = if waits { "waits" } else { "goes on" };
                 *precautions_seen.entry(seen).or_insert(0) += 1;
             }
             let mut list: Vec<_> = plan.ids_to_run().iter().map(|id| id.to_string()).collect();
@@ -5874,8 +5144,9 @@ fn respects_every_rule(seed: Option<u64>) {
     assert_eq!(perhaps_replaced, replaceable, "never perhaps replaced");
     // The driver "Performance" of each series, and the kernels with what goes with them.
     let drivers = ["nvidia-driver", "nvidia-driver-580xx", "cuda", "cuda-580xx"];
-    let kernels = CACHYOS.iter().filter(|id| **id != SIGNING);
-    let kernels = kernels.chain(&["kernel-cachyos-gcc", "kernel-cachyos-lts", "ksm"]);
+    let kernels = CACHYOS
+        .iter()
+        .chain(&["kernel-cachyos-gcc", "kernel-cachyos-lts", "ksm"]);
     let expected = drivers.iter().chain(kernels).map(|id| id.to_string());
     assert_eq!(after_key, expected.collect(), "never after the local key");
     // The removal with each signed driver, and the refusals that forbid both.
@@ -5899,7 +5170,7 @@ fn respects_every_rule(seed: Option<u64>) {
     assert!(plans > MACHINES * CHOICES / 2, "only {plans} plans");
     assert_eq!(later_seen.len(), 2);
     // Every objection and lists still right.
-    assert_eq!(precautions_seen.len(), 10, "{precautions_seen:?}");
+    assert_eq!(precautions_seen.len(), 8, "{precautions_seen:?}");
     println!("{precautions_seen:?}");
     assert_eq!(tampered.len(), 14, "{tampered:?}");
     assert_eq!(errors.len(), 4, "{errors:?}");

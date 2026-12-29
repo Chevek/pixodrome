@@ -4,7 +4,7 @@ Quel noyau Pixodrome propose, comment il devient celui par défaut et le reste, 
 
 Ailleurs :
 
-- entrée EAC : [`eac.md`](eac.md) ; clé personnelle et Setup Mode : [`secure-boot.md`](secure-boot.md) ;
+- entrée EAC : [`eac.md`](eac.md) ; clé locale et Setup Mode : [`secure-boot.md`](secure-boot.md) ;
 - pilote NVIDIA, réparation, série 580 côté pilote : [`nvidia.md`](nvidia.md) ; module compilé avant un redémarrage : [`mises-a-jour.md`](mises-a-jour.md#module-nvidia-compilé-davance) ;
 - `akmods` du COPR de CachyOS, preuves : [`recherche-akmods-cachyos.md`](recherche-akmods-cachyos.md) ;
 - noyau OGC et noyau EAC de CachyOS : [`recherche-noyaux-signes.md`](recherche-noyaux-signes.md) et [ADR 0009](../docs/adr/0009-noyaux-reconnus-ogc-oui-cachyos-eac-non.md) ; réglages propres à un noyau : [`recherche-configuration-par-noyau.md`](recherche-configuration-par-noyau.md) ;
@@ -19,7 +19,7 @@ Ailleurs :
 | Noyau repris dans l'archive de Fedora | `system/pixodrome-fedora-kernel`, `system/pixodrome-driver-kernel` | `tests/fedora-kernel.sh`, `tests/driver-kernel.sh`, cas `kept_kernel_580xx`, `no_kernel_580xx` |
 | Quels noyaux ont le module NVIDIA | `system/pixodrome-driver-module` | `tests/driver-module.sh` |
 | Secure Boot accepte-t-il un noyau, ou son module NVIDIA ? | `system/pixodrome-signatures` | `tests/signatures.sh`, cas `signed_default`, `driver_kernel`, `cachyos_nvidia` |
-| Signature de CachyOS | `system/96-pixodrome-sign.install`, `kernel-cachyos-local-signing`, `kernel-cachyos-signing` | `tests/signing.sh`, cas `local_signing`, `boot_states`, `secure_boot_key` |
+| Signature de CachyOS | `system/96-pixodrome-sign.install`, `kernel-cachyos-local-signing` | `tests/signing.sh`, cas `local_signing`, `boot_states` |
 | Noyau refusé | `crates/engine/src/refused_kernels.rs` | `crates/engine/tests/real_catalogue.rs`, cas `refused_kernel` |
 
 ## Quel noyau CachyOS, pour quel ordinateur ?
@@ -63,7 +63,7 @@ Vérifié le 28/12/2026 en conteneur (cas `lts_580xx`), avec les vrais noyaux, `
 
 Possible avec « Performance » et la clé locale, qui signe les deux. Sur demande seulement, et jamais avec « Protected Games ».
 
-**Seule la clé locale convient.** Le noyau CachyOS du COPR refuse un module signé par une clé de « db », ce que Fedora accepte grâce à un correctif maison, absent du COPR : le [ticket 101](https://github.com/CachyOS/copr-linux-cachyos/issues/101) était toujours ouvert au 28/12/2026. La clé personnelle ne suffit donc pas : elle ferait démarrer ce noyau, sans son pilote. Le catalogue nomme les deux clés pour toutes les cartes ; avec une carte NVIDIA, connue ou possible, le moteur ne garde que la clé locale (`alternatives`, `crates/engine/src/resolution.rs`), pour le plan comme pour l'assistant root.
+**La clé locale convient parce qu'elle est une clé MOK.** Le noyau CachyOS du COPR refuse un module signé par une clé de « db », ce que Fedora accepte grâce à un correctif maison, absent du COPR : le [ticket 101](https://github.com/CachyOS/copr-linux-cachyos/issues/101) était toujours ouvert au 28/12/2026. Une [ancienne clé personnelle](secure-boot.md#une-ancienne-clé-personnelle--quitter-cette-clé), qui n'est que dans « db », fait donc démarrer ce noyau sans son pilote : à côté d'une carte NVIDIA, connue ou possible, sa signature ne compte pas (`is_signed_by_former_key`, `crates/engine/src/former_key.rs`), pour le plan comme pour l'assistant root.
 
 | Départ, sans la clé | Premier passage | Second passage, clé confirmée |
 |---|---|---|
@@ -84,7 +84,7 @@ Vérifié le 29/12/2026 en conteneur, Fedora 44 et 45, série actuelle (GCC) et 
 
 `96-pixodrome-sign.install` signe chaque noyau dont la version contient `cachy` (`cachyos1`, ou `cachylts1` pour le LTS), sauf `cachyos-eac`, à son installation, que Secure Boot soit actif ou non. Le noyau Fedora garde sa seule signature d'origine ([ADR 0005](../docs/adr/0005-entree-eac-avec-le-noyau-fedora.md)).
 
-**Avec quelle clé ?** La clé locale, si elle est vraiment enrôlée ([ADR 0011](../docs/adr/0011-une-seule-cle-locale-enrolee-en-mok.md)). Sinon la clé personnelle, si un ancien Pixodrome en a créé une. Sinon aucune : le crochet dit pourquoi, et DNF continue. Une signature déjà là reste : un noyau signé par la clé personnelle démarre toujours, et reçoit en plus celle de la clé locale, qui survit au retour aux clés d'usine.
+**Avec quelle clé ?** La clé locale, si elle est vraiment enrôlée ([ADR 0011](../docs/adr/0011-une-seule-cle-locale-enrolee-en-mok.md)). Sinon aucune : le crochet dit pourquoi, et DNF continue. Une signature déjà là reste : un noyau signé par une ancienne clé personnelle démarre toujours, et reçoit en plus celle de la clé locale, qui survit au retour aux clés d'usine.
 
 **Comment `/boot` reste-t-il sain ?** Le crochet écrit `/boot/.pixodrome-signing`, le vérifie avec `sbverify`, l'écrit sur le disque, puis remplace le noyau d'un seul coup. Pièges, vus en conteneur le 28/12/2026 (`sbsigntools` 0.9.5) :
 
@@ -95,25 +95,20 @@ Vérifié le 29/12/2026 en conteneur, Fedora 44 et 45, série actuelle (GCC) et 
 
 Un noyau resté sans signature ne devient pas celui par défaut si Secure Boot est actif ([règle](#jamais-un-noyau-ni-un-pilote-que-secure-boot-refuse)). La place à prévoir est celle d'un noyau de plus.
 
-`kernel-cachyos-local-signing` signe les noyaux déjà là et prépare les suivants. Elle vient d'office quand un noyau CachyOS est dans `/boot` et que la clé locale est enrôlée. Sans noyau, les commandes de `kernel-cachyos-*` posent le crochet avant DNF : le noyau arrive signé. Elle est incompatible avec `akmods-key-removal`, qui [retire cette clé](secure-boot.md#revenir-aux-jeux-protégés) : le noyau reste alors installé, mais Secure Boot le refuse. Avec une carte NVIDIA, c'est la seule signature utile : voir [plus haut](#cachyos-avec-nvidia-et-secure-boot-actif).
+`kernel-cachyos-local-signing` signe les noyaux déjà là et prépare les suivants. Elle vient d'office quand un noyau CachyOS est dans `/boot` et que la clé locale est enrôlée. Sans noyau, les commandes de `kernel-cachyos-*` posent le crochet avant DNF : le noyau arrive signé. Elle est incompatible avec `akmods-key-removal`, qui [retire cette clé](secure-boot.md#revenir-aux-jeux-protégés) : le noyau reste alors installé, mais Secure Boot le refuse. Sans root, sa vérification lit la copie du certificat, pour **chaque** noyau CachyOS de `/boot` : un seul non signé, ou signé par une autre clé, et la signature est à faire. Tous signés, mais par le crochet d'une autre version de Pixodrome : une mise à jour est disponible, et ils démarrent.
 
 Vérifié le 29/12/2026 en conteneur, Fedora 44 et 45 (cas `local_signing`), vrais noyaux LTO, vraie clé d'`akmods`, vraies signatures, vrai `grubby`, firmware simulé : signature à l'installation par DNF seul, `/boot` vraiment plein, arrêt pendant l'écriture, clé recréée par `akmods`, suppression demandée, partie secrète absente ou abîmée. Chaque fois, DNF réussit et le noyau est celui du paquet ou un noyau signé entier. La partie secrète n'est ni ailleurs sur le disque, ni dans les messages. En machine virtuelle, Fedora 45, 29/12/2026 (essais W et Z) : mise à jour par DNF seul, `/boot` plein et clé recréée, avec un démarrage à chaque étape.
 
-Avec la clé personnelle :
+Le moteur juge tous les noyaux CachyOS ensemble, ceux hors du catalogue compris (`kernel_verdict`, `crates/engine/src/secure_boot.rs`) :
 
-- Le certificat de `sbctl` est réservé à root : le crochet en publie une copie, `/var/lib/pixodrome/personal-key.pem`. `kernel-cachyos-signing` contrôle avec elle, sans root, **chaque** noyau CachyOS de `/boot` : un seul non signé, ou signé par une autre clé, et la signature est à faire. La clé locale enrôlée suffit aussi. Tous signés, mais par le crochet d'une autre version de Pixodrome : une mise à jour est disponible, et ils démarrent. Ce crochet ne signera peut-être pas le prochain : si le plan ajoute un noyau sans cette mise à jour, il la conseille. Sans `sbverify` : sans réponse.
-- `kernel-cachyos-signing` signe aussi les noyaux qu'il ne nomme pas dans `requires_any` : `kernel-cachyos-gcc`, à qui cette clé ne sert à rien avec une carte NVIDIA, et ceux hors du catalogue. Le moteur juge donc tous les noyaux CachyOS ensemble (`kernel_verdict`, `crates/engine/src/secure_boot.rs`) :
-  - la signature n'est ni faite ni dans le plan : ils sont refusés, et ne démarrent pas ;
-  - elle l'est, avec une carte NVIDIA de la série actuelle ou 580, ou absente des listes : ils démarrent, mais refusent le pilote. Le plan les annonce avec cette cause, et retient le noyau Fedora par défaut ;
-  - elle l'est, sans ces cartes : rien n'est annoncé ;
-  - le firmware a une clé personnelle, ou ses clés sont illisibles, et la vérification est sans réponse : ils sont peut-être signés. Avec une de ces cartes, ils ne conviennent dans aucun cas : le plan les annonce sans dire laquelle des deux causes est la bonne, et retient le noyau Fedora par défaut. Sans elles, le plan dit seulement qu'il ne sait pas, et conseille ce noyau sans le retenir. Avant d'activer Secure Boot, ce doute suffit pour le demander d'abord ;
-  - la clé est la bonne, mais la vérification de la signature est sans réponse : de même. Le plan signe alors d'office s'il le peut. Si l'utilisateur l'a refusé, il conseille cette signature.
-- Sans carte NVIDIA, si un seul de ces noyaux non nommés est là et que la clé n'est pas en place, le plan propose de le signer en ajoutant `kernel-cachyos-lto`, ou `kernel-cachyos-lts` si le processeur s'arrête à x86-64-v2, qui est donc installé aussi. Avec la clé, le plan le retient et signe les deux ; si l'utilisateur le refuse, rien ne signe l'autre et l'avertissement reste. Vu dans le plan simulé le 28/12/2026, pas sur un vrai démarrage.
-- L'essayer : `sbverify --cert /var/lib/pixodrome/personal-key.pem /boot/vmlinuz-VERSION`.
-- La clé est vérifiée en dernier : signer avec une clé que le firmware n'a pas ne sert à rien, et l'analyse suivante demande alors de l'enrôler.
-- Le noyau EAC de CachyOS (`7.3.9-1-cachyos-eac`), qu'un utilisateur peut ajouter lui-même, garde sa seule signature : EAC refuserait une signature de plus. Il n'est donc ni signé, ni contrôlé, ni choisi par défaut. Pixodrome ne le propose pas ([ADR 0009](../docs/adr/0009-noyaux-reconnus-ogc-oui-cachyos-eac-non.md)).
+- la clé locale les signe, ou va le faire : ils conviennent ;
+- elle ne les signe pas : ils sont refusés, et ne démarrent pas ;
+- une **ancienne clé personnelle** est dans le firmware : `pixodrome-signatures cachyos` dit, sans root, si les clés du firmware les acceptent tous. Oui, sans carte NVIDIA : rien n'est annoncé. Oui, avec une carte NVIDIA de la série actuelle ou 580, ou absente des listes : ils démarrent, mais refusent le pilote. Le plan les annonce avec cette cause, et retient le noyau Fedora par défaut ;
+- pas de réponse : ils sont peut-être signés. Avec une de ces cartes, ils ne conviennent dans aucun cas : le plan les annonce sans dire laquelle des deux causes est la bonne, et retient le noyau Fedora par défaut. Sans elles, il n'affirme rien. Avant d'activer Secure Boot, ce doute suffit pour demander d'abord le noyau Fedora par défaut.
 
-Vérifié le 25/12/2026 en conteneur (cas `boot_states`), plan lancé par un utilisateur ordinaire, avec de vrais noyaux, de vraies signatures et les crochets lancés par DNF : noyau non signé, signé par une autre clé, réinstallé, fichiers absents puis rétablis, dernier noyau Fedora retiré. Démarré avec Secure Boot : essais A, B et J.
+Le noyau EAC de CachyOS (`7.3.9-1-cachyos-eac`), qu'un utilisateur peut ajouter lui-même, garde sa seule signature : EAC refuserait une signature de plus. Il n'est donc ni signé, ni contrôlé, ni choisi par défaut. Pixodrome ne le propose pas ([ADR 0009](../docs/adr/0009-noyaux-reconnus-ogc-oui-cachyos-eac-non.md)).
+
+Vérifié le 29/12/2026 en conteneur (cas `boot_states`), plan lancé par un utilisateur ordinaire, avec de vrais noyaux, de vraies signatures et les crochets lancés par DNF : noyau non signé, signé par une autre clé, réinstallé, crochet d'une autre version, noyau LTS. Avec l'ancienne clé personnelle, le même jour : cas `former_personal_key`, et `former_personal_key_driver` pour NVIDIA.
 
 ### Ce noyau se protège-t-il autant que celui de Fedora ?
 
@@ -201,7 +196,7 @@ Secure Boot actif, un noyau ne compte que si sa signature est acceptée, et, ave
 | 10 | `module`, `built` et `driver` : la clé attend l'écran MOK |
 | 126 | sans réponse : variable du firmware, fichier ou signature illisible |
 
-- **Noyau** : accepté si le certificat d'une de ses signatures, ou celui qui l'a émis, est dans « db » ou dans `MokListRT`. Une clé personnelle de « db » compte donc.
+- **Noyau** : accepté si le certificat d'une de ses signatures, ou celui qui l'a émis, est dans « db » ou dans `MokListRT`. Une ancienne clé personnelle de « db » compte donc.
 - **Module** : la clé est comparée par son numéro de série (`modinfo -F sig_key`). Un noyau CachyOS n'accepte que les clés MOK ([pourquoi](#cachyos-avec-nvidia-et-secure-boot-actif)).
 - Une clé qui attend d'être supprimée à l'écran MOK (`MokDel`) ne compte plus.
 - **Aucun noyau ne remplit tout** : dans l'ordre, un noyau dont le module attend seulement l'écran MOK, puis le plus récent que Secure Boot accepte, où nouveau affiche. Un noyau refusé ne passe jamais avant.
@@ -275,7 +270,7 @@ L'utilisateur a installé CachyOS sans Secure Boot, puis l'a activé dans le fir
 2. Sans rien toucher, le menu de démarrage apparaît après une vingtaine de secondes. Une touche l'affiche plus vite.
 3. Toutes les lignes commencent par « Fedora Linux ». Seule la version, entre parenthèses, distingue les noyaux : celle de CachyOS contient `cachy`. Choisir une ligne sans ce mot : Fedora démarre, Secure Boot actif. Après `kernel-fedora-default`, il démarre seul, même si CachyOS est réinstallé ensuite.
 
-Le plan voit qu'un noyau CachyOS est installé et que ni la clé locale ni la clé personnelle ne le signe, ou qu'il est signé mais refuse le pilote NVIDIA, ou que c'est l'un ou l'autre, avec une carte NVIDIA et une clé ou une signature sans réponse. Il retient alors d'office `kernel-fedora-default`, que l'utilisateur peut refuser, et montre les autres issues sans les retenir (ADR 0008) :
+Le plan voit qu'un noyau CachyOS est installé et que la clé locale ne le signe pas. Ou qu'une ancienne clé personnelle l'a signé, mais qu'il refuse le pilote NVIDIA. Ou que c'est l'un ou l'autre, avec une carte NVIDIA et une signature sans réponse. Il retient alors d'office `kernel-fedora-default`, que l'utilisateur peut refuser, et montre les autres issues sans les retenir (ADR 0008) :
 
 | Machine | Issues, dans l'ordre |
 |---|---|
@@ -284,10 +279,8 @@ Le plan voit qu'un noyau CachyOS est installé et que ni la clé locale ni la cl
 | NVIDIA avec « Protected Games » | rester sur le noyau Fedora ; désactiver Secure Boot |
 | NVIDIA avec « Performance » déjà signé par la clé personnelle | « Protected Games » ; rester sur le noyau Fedora ; désactiver Secure Boot |
 
-- La clé personnelle ne rend pas le noyau CachyOS utilisable avec une carte NVIDIA : seule la clé locale le fait.
-- Avec la clé personnelle, un noyau CachyOS peut rester inutilisable avec Secure Boot sans que celui de Fedora soit celui par défaut, ni le devienne avec ce plan. Le plan dit alors de ne pas redémarrer, ou de ne pas réactiver Secure Boot. Avec une carte NVIDIA, il nomme le noyau, à retirer ou à garder sans qu'il soit celui par défaut, et ne conseille pas `kernel-cachyos-signing`, qu'il ne pourrait pas retenir. Sans carte NVIDIA, il conseille cette signature, qui vaut pour tous les noyaux CachyOS installés, sauf `cachyos-eac`, sans dire d'en retirer un. Si la vérification de la clé personnelle reste sans réponse, la signature n'est pas possible : il dit qu'il ne sait pas si le noyau est utilisable, et conseille `kernel-fedora-default`. De même si la vérification de la signature est sans réponse et que rien ne permet de signer, par exemple `kernel-cachyos-gcc` seul et `kernel-cachyos-lto` refusé. Testé sur machine simulée (28/12/2026).
 - En Setup Mode, le plan est le même que si Secure Boot était actif : un noyau que la clé locale n'a pas signé laisse sa place par défaut à celui de Fedora, et le plan dit de ne pas restaurer les clés d'usine avant ([règle](secure-boot.md#le-setup-mode)).
-- Une fois CachyOS signé, par la clé locale si la carte est NVIDIA, `kernel-cachyos-default` revient dans le plan et retire le crochet de Fedora. Il revient aussi si Secure Boot est désactivé, mais jamais avant le redémarrage qu'attend `kernel-fedora-default`. Avec une carte NVIDIA et la clé personnelle seule, il ne revient dans aucun des deux cas.
+- Une fois CachyOS signé par la clé locale, `kernel-cachyos-default` revient dans le plan et retire le crochet de Fedora. Il revient aussi si Secure Boot est désactivé, mais jamais avant le redémarrage qu'attend `kernel-fedora-default`.
 - **Le noyau CachyOS n'est pas désinstallé.** `dnf remove kernel-cachyos-lto` ne retire que le paquet vide de ce nom. La commande montrée est `sudo dnf remove 'kernel-cachyos*-core' 'kernel-cachyos*-devel'`.
 - Un noyau resté sans ce paquet, ou une variante hors du catalogue (`-rt`, `-server`, `-lts-lto`, présentes dans les COPR le 28/12/2026), est le reste `other-cachyos-kernel` : il compte comme les autres noyaux refusés, et est signé avec eux.
 - `dracut` s'est arrêté une fois à l'installation de CachyOS, sur une image de Fedora pas à jour : `zstd` et `libzstd` de versions différentes. `dnf upgrade`, puis la réinstallation du noyau, ont suffi.

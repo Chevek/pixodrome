@@ -233,22 +233,22 @@ fn without_any_alternative_what_needs_one_is_skipped() {
 
 #[test]
 fn a_failed_key_for_secure_boot_skips_the_driver_that_needs_it() {
-    let key = r#"requires_if_secure_boot = ["personal-key", "other-key"]"#;
+    let key = r#"requires_if_secure_boot = ["local-key", "other-key"]"#;
     let mut computer = computer(&[
-        ("personal-key", "auto", ""),
+        ("local-key", "auto", ""),
         ("other-key", "auto", "check_needs_root = true"),
         ("driver", "auto", key),
     ])
-    .when_run("apply personal-key", Execution::fails(1))
+    .when_run("apply local-key", Execution::fails(1))
     .checked_as_root("check other-key");
     computer.machine = std::mem::take(&mut computer.machine).command("check other-key", 1, "");
 
-    let report = apply(&computer, &["personal-key", "driver"]);
-    let expected = ["personal-key: failed", "driver: skipped, personal-key"];
+    let report = apply(&computer, &["local-key", "driver"]);
+    let expected = ["local-key: failed", "driver: skipped, local-key"];
     assert_eq!(summary(&report), expected);
 
     // Without a key in the list, the machine already has one.
-    computer.machine = std::mem::take(&mut computer.machine).command("check personal-key", 0, "");
+    computer.machine = std::mem::take(&mut computer.machine).command("check local-key", 0, "");
     let report = apply(&computer, &["driver"]);
     assert_eq!(summary(&report), ["driver: applied"]);
 }
