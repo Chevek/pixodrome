@@ -22,7 +22,7 @@
 # current one too: their headers are broken on purpose, since a real incompatibility ends
 # one day. There is no card here, only its line in the list of the devices: nothing says
 # that the modules load. The older driver is made of empty packages, except for its module,
-# which is a real one. The kernel in use is a fake answer of uname.
+# which is a real one. The kernel in use is a fake answer of uname and of /proc.
 #
 # Never try this outside a container: it arms an update for the next start.
 # shellcheck disable=SC2016  # expanded in the container
