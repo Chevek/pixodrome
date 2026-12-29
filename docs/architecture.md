@@ -38,7 +38,7 @@ Le point d'entrée pour chaque question.
 | Le noyau CachyOS : un seul choix, sa variante, le pilote qu'il lui faut | `crates/engine/src/cachyos.rs` |
 | Secure Boot dans le plan | `crates/engine/src/secure_boot.rs`, `precautions.rs`, `refused_kernels.rs`, `usages.rs` |
 | Noyau ou pilote NVIDIA que Secure Boot refuse | `system/pixodrome-signatures`, appelé par `system/pixodrome-default-kernel` et `crates/engine/src/driver_module.rs` ; avertissements : `crates/engine/src/refused_kernels.rs` |
-| Noyau pour lequel le pilote NVIDIA est compilé, archive de Fedora | `system/pixodrome-driver-kernel`, `system/pixodrome-fedora-kernel` ; `documentations/nvidia.md` |
+| Noyau pour lequel le pilote NVIDIA est compilé, CachyOS compris s'il l'accepte ; archive de Fedora | `system/pixodrome-driver-kernel`, qui interroge `system/pixodrome-signatures` ; `system/pixodrome-fedora-kernel` ; `documentations/nvidia.md` |
 | Ancien noyau de Fedora annoncé, puis gardé | `system/pixodrome-kept-kernel`, `crates/engine/src/kept_kernel.rs` ; phrases : `crates/cli/src/kept_kernel.rs` ; tailles et mesures : `documentations/nvidia.md` |
 | Menu de démarrage qui ignore le noyau par défaut | `crates/engine/src/detections/startup_menu.rs`, `crates/engine/src/default_kernel.rs` ; phrases : `crates/cli/src/default_kernel.rs` ; à l'application, `system/pixodrome-default-kernel` |
 | Contrôle EAC | `crates/engine/src/eac.rs`, `eac/signatures.rs` ; phrases : `crates/cli/src/eac.rs` ; mêmes règles dans `system/97-pixodrome-eac.install` |

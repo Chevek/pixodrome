@@ -82,7 +82,8 @@ Elles ont les mêmes fichiers, sans conflit déclaré. Constaté le 28/12/2026 (
 Pour le noyau en cours, si ses en-têtes sont là. Sinon, ou si la compilation échoue, `pixodrome-driver-kernel` essaie les autres noyaux qui ont les leurs, le plus récent d'abord (le LTS de CachyOS d'abord avec la série 580). Le premier qui réussit devient celui par défaut, car lui seul affiche.
 
 - Jamais pour un noyau que Secure Boot refuse, ou dont la signature est illisible ([`noyaux.md`](noyaux.md#jamais-un-noyau-ni-un-pilote-que-secure-boot-refuse)).
-- Parmi ces autres noyaux, **seulement un noyau Fedora** si Secure Boot est actif ou illisible, ou si `98-pixodrome-fedora-default.install` est en place. Sans cette règle, `grubby` remettait par défaut un noyau CachyOS que Secure Boot refuse, car `akmods` se contente des en-têtes de CachyOS (constaté le 25/12/2026 ; cas `driver_kernel`).
+- Avec Secure Boot actif, **un noyau CachyOS ne compte que s'il démarre et accepterait un module compilé ici** : la clé locale est enrôlée et l'a signé (`pixodrome-signatures kernel`, puis `built`). Une clé seulement demandée, ou présente seulement dans « db », ne suffit pas : la raison est écrite, et un noyau Fedora est pris. C'est vrai aussi du noyau en cours. Sans réponse, il est écarté, sauf si c'est celui en cours.
+- **Seulement un noyau Fedora** parmi ces autres si `98-pixodrome-fedora-default.install` est en place. Sans ces deux règles, `grubby` remettait par défaut un noyau CachyOS que Secure Boot refuse, car `akmods` se contente des en-têtes de CachyOS (constaté le 25/12/2026 ; cas `driver_kernel`).
 - Un noyau sans son image de démarrage (`initramfs`) ne compte pas.
 - Si aucun ne convient, Pixodrome cherche un noyau Fedora ailleurs : voir [plus bas](#aucun-noyau-récent-ne-convient--le-noyau-gardé).
 - Ensuite, un nouveau noyau ne démarre par défaut qu'avec son module : « Performance » pose cette règle ([`noyaux.md`](noyaux.md#jamais-un-noyau-sans-son-module-nvidia)). Appliqué par une version de Pixodrome d'avant elle, il redevient « à faire ».
@@ -246,7 +247,7 @@ Le plan donne un seul avertissement, `nvidia-key-missing`, avec les solutions ([
 - Un pilote que ce plan remplace : l'avertissement nomme le nouveau, et la clé que le plan demande pour lui. Il ne propose pas de recompiler l'ancien.
 - Un pilote que [la clé locale d'abord](secure-boot.md#la-clé-locale-dabord) garde jusqu'au passage suivant, parce que sa clé est connue pour manquer sans que le noyau en cours ait répondu : l'avertissement dit que l'autre pilote le remplacera, sans proposer de recompiler.
 - Un pilote appliqué depuis le démarrage, ou un module absent : pas de question. D'autres messages le disent déjà.
-- Le noyau en cours est un CachyOS signé, qui refuse un pilote pourtant bien signé : seul `refused-kernels` le dit.
+- Le noyau en cours est un CachyOS signé par la clé personnelle, qui refuse un pilote pourtant bien signé : seul `refused-kernels` le dit.
 
 Vérifié le 28/12/2026 en conteneur (cas `driver_kernel`), vrai module d'`akmods`, `mokutil` et firmware simulés. Le texte : `crates/cli/tests/secure_boot.rs`. Rien n'est vu sur un vrai démarrage.
 
@@ -317,7 +318,7 @@ Puis changer ensemble :
 | Où | Quoi |
 |---|---|
 | `tools/generate-gpu-ids.py` | la série attendue dans `nvidia_series`, et la constante écrite |
-| `crates/engine/src/detections.rs`, `detections/gpu.rs` | la détection `gpu-nvidia-…`, l'ordre des listes, `nvidia-with-secure-boot` |
+| `crates/engine/src/detections.rs`, `detections/gpu.rs` | la détection `gpu-nvidia-…`, l'ordre des listes |
 | `crates/engine/src/driver_module.rs`, `eac.rs`, `secure_boot.rs`, `resolution.rs` | les endroits qui nomment `GpuNvidia580xx`, dont le cas de deux cartes de séries différentes |
 | `crates/cli/src/text.rs`, `wrap.rs` | le nom de la série, les phrases sur deux cartes, l'option à ne pas couper |
 | `modifications.toml` | un pilote de Terra, un pilote signé, `cuda-…`, leurs `replaces` et `removes` et ceux des autres ; `when` et `when_none` de `lact` et des noyaux CachyOS |

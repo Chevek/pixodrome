@@ -3,7 +3,10 @@
 //! receives their identifiers, as for any plan.
 
 use crate::resolution::alternatives;
-use crate::secure_boot::{driver_for_secure_boot, kernels_not_accepted, way_back_to_fedora};
+use crate::secure_boot::{
+    driver_for_secure_boot, has_local_key, installed_kernels, kernels_not_accepted,
+    way_back_to_fedora,
+};
 use crate::states::{Presence, Signer};
 use crate::suitability::{lift_of, may_have_its_hardware, suits};
 use crate::{
@@ -55,8 +58,9 @@ pub fn precautions<'a>(
     if has_key {
         not_ready(catalogue, analysis, plan)?;
     }
-    wanted.extend(driver_to_prepare(catalogue, analysis)?);
-    wanted.extend(kernel_to_prepare(catalogue, analysis)?);
+    let driver = driver_to_prepare(catalogue, analysis)?;
+    wanted.extend(driver);
+    wanted.extend(kernel_to_prepare(catalogue, analysis, driver)?);
 
     // As if Secure Boot was already on: what it needs comes too.
     let analysis = &analysis.if_secure_boot_was(true);
@@ -123,16 +127,21 @@ pub fn precautions<'a>(
     })
 }
 
-/// The kernel that starts by default has to be signed, if another one is installed.
+/// The kernel that starts by default has to be signed, if another one is installed. Next to the
+/// driver "Protected Games", which is only for the kernel of Fedora, a signature is not enough.
 fn kernel_to_prepare<'a>(
     catalogue: &'a Catalogue,
     analysis: &Analysis,
+    driver: Option<&Modification>,
 ) -> Result<Option<&'a Modification>, Obstacle> {
     let kernels = catalogue.modifications.iter().filter(|m| m.unsigned_kernel);
     undetermined(kernels, analysis)?;
     let leftovers = catalogue.leftovers.iter().filter(|l| l.unsigned_kernel);
     first_present(leftovers, analysis)?;
-    let ids = kernels_not_accepted(catalogue, analysis);
+    let ids = match driver.is_some_and(Modification::is_driver_for_secure_boot) {
+        true => installed_kernels(catalogue, analysis),
+        false => kernels_not_accepted(catalogue, analysis),
+    };
     if ids.is_empty() {
         return Ok(None);
     }
@@ -141,8 +150,8 @@ fn kernel_to_prepare<'a>(
 }
 
 /// The driver that Secure Boot accepts, if another one is there, or if its key may be
-/// missing. Nothing for a driver that the personal key has signed, nor for the free one,
-/// which comes with the kernel.
+/// missing. Nothing for a driver that the personal key or the enrolled local key has signed, nor
+/// for the free one, which comes with the kernel.
 pub(crate) fn driver_to_prepare<'a>(
     catalogue: &'a Catalogue,
     analysis: &Analysis,
@@ -183,6 +192,10 @@ pub(crate) fn driver_to_prepare<'a>(
                 Some(Signer::Another) => Err(Obstacle::NotReady { ids }),
                 Some(Signer::Undetermined) | None => Err(Obstacle::Undetermined { ids }),
             };
+        }
+        let is_accepted = analysis.signer(applied) == Some(Signer::Accepted);
+        if is_accepted && has_local_key(catalogue, analysis) {
+            return Ok(None);
         }
     }
     let first = driver_for_secure_boot(catalogue, applied, |m| {

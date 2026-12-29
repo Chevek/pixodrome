@@ -234,11 +234,3 @@ fn warns_about_an_nvidia_card_too_old_for_every_driver() {
         }
     }
 }
-
-#[test]
-fn nvidia_with_secure_boot_is_undetermined_when_secure_boot_is() {
-    let analysis = analyse(&machine(&[GTX_1070])).unwrap();
-    assert_eq!(analysis.detection(Detection::SecureBoot), Undetermined);
-    let derived = analysis.detection(Detection::NvidiaWithSecureBoot);
-    assert_eq!(derived, Undetermined);
-}

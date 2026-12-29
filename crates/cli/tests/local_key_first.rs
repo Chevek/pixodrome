@@ -481,3 +481,91 @@ fn the_json_tells_the_two_passes_of_the_kernel() {
     let (exit, _) = plan(&["--add", LTO, "--refuse", KEY]);
     assert_eq!(exit, Exit::IncompatibleChoices);
 }
+
+/// The CachyOS kernel of each series, with its drivers.
+const NVIDIA_KERNELS: [(&str, &str, [&str; 3]); 2] = [
+    (SERIES[0].0, "kernel-cachyos-gcc", SERIES[0].1),
+    (SERIES[1].0, "kernel-cachyos-lts", SERIES[1].1),
+];
+
+/// The key signs the driver and the kernel. Without a driver to lose, "Performance" comes with the
+/// request; the kernel waits for the key. Two passes, then nothing is left to do.
+#[test]
+fn the_cachyos_kernel_brings_performance_and_comes_after_the_local_key() {
+    for (card, kernel, [driver, _, cuda]) in NVIDIA_KERNELS {
+        let mut case = case_without_driver(("0x10de", card), Some(&OTHER_KEY()));
+        let (exit, output) = case.apply(&["--add", kernel], "\ny\ny\n\ny\n");
+        assert_eq!(exit, Exit::Success, "{output}");
+        assert_eq!(case.executed(), [KEY, driver, cuda], "{output}");
+        for told in [
+            &format!("{kernel}, {DEFAULT} are to come later"),
+            "the computer starts with the kernel of Fedora, even if you miss that screen",
+        ] {
+            assert!(output.contains(told), "{told}\n{output}");
+        }
+        assert_eq!(case.computer.restarts(), [Restart::Normal]);
+
+        case.miss_the_mok_screen();
+        let (exit, output) = case.apply(&["--resume"], "\ny\ny\n\ny\n");
+        assert_eq!(exit, Exit::Success, "{output}");
+        assert_eq!(case.executed()[3..], [KEY], "{output}");
+
+        case.confirm_on_the_mok_screen();
+        let (exit, output) = case.apply(&["--resume"], "\ny\n\nn\n");
+        assert_eq!(exit, Exit::Success, "{output}");
+        assert_eq!(case.executed()[4..], [kernel, DEFAULT], "{output}");
+        assert!(!output.contains("to come later"), "{output}");
+
+        // This kernel came signed.
+        case.computer.start_again();
+        let machine = std::mem::take(&mut case.computer.machine);
+        let signing = check_of(&case.catalogue, "kernel-cachyos-local-signing");
+        let boot = ["vmlinuz-7.4.0-1.cachyos1.fc45.x86_64"];
+        case.computer.machine = machine.dir("/boot", &boot).command(&signing, 0, "");
+        let (exit, output) = case.apply(&["--add", kernel], "\ny\n");
+        assert_eq!(exit, Exit::Success, "{output}");
+        assert_eq!(case.executed().len(), 6, "{output}");
+        assert!(!output.contains("\nWarning: "), "{output}");
+    }
+}
+
+/// This driver is only for the kernel of Fedora: only the user replaces it.
+#[test]
+fn next_to_protected_games_the_cachyos_kernel_asks_for_performance() {
+    for (card, kernel, [driver, signed, cuda]) in NVIDIA_KERNELS {
+        let mut case = case(card, signed, Some(&OTHER_KEY()));
+        let machine = std::mem::take(&mut case.computer.machine);
+        let flags = "cx16 lahf_lm pni popcnt sse4_1 sse4_2 ssse3 abm avx avx2 bmi1 bmi2 f16c fma \
+                     movbe xsave";
+        case.computer.machine = machine.file("/proc/cpuinfo", &format!("flags : {flags}\n"));
+
+        let (_, output) = case.apply(&["--add", kernel], "\ny\n");
+        assert_eq!(case.executed(), [""; 0], "{output}");
+        let both = format!("--add {kernel} --add {driver}");
+        assert!(output.contains(&both), "{output}");
+
+        let options = ["--add", kernel, "--add", driver];
+        let (exit, output) = case.apply(&options, "\ny\ny\n\ny\n");
+        assert_eq!(exit, Exit::Success, "{output}");
+        assert_eq!(case.executed(), [KEY], "{output}");
+        assert!(case.has(signed), "{output}");
+
+        case.confirm_on_the_mok_screen();
+        let (exit, output) = case.apply(&["--resume"], "\ny\n\nn\n");
+        assert_eq!(exit, Exit::Success, "{output}");
+        for id in [driver, cuda, kernel, DEFAULT] {
+            assert!(case.has(id), "{id}\n{output}");
+        }
+        assert!(!case.has(signed));
+
+        // Both at once are refused, with the reason.
+        let arguments = ["plan", "--add", kernel, "--add", signed];
+        let (exit, output, errors) = run_command(None, &case.computer, &arguments, "");
+        assert_eq!(exit, Exit::IncompatibleChoices);
+        let said = [output, errors].concat();
+        assert!(
+            said.contains("incompatible") && said.contains(signed),
+            "{said}"
+        );
+    }
+}

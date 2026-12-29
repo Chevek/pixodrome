@@ -1,6 +1,6 @@
 # Deux choix exclusifs pour NVIDIA
 
-> Remplacé en partie par l'[ADR 0011](0011-une-seule-cle-locale-enrolee-en-mok.md) (28/12/2026) : CachyOS écarté avec une carte NVIDIA et Secure Boot actif, et la clé personnelle. Restent valables : aucun pilote en place remplacé sans demande, et le choix du pilote laissé à l'utilisateur avec une clé MOK inconnue. Le code suit encore ce texte tant que la clé personnelle n'est pas retirée.
+> Remplacé en partie par l'[ADR 0011](0011-une-seule-cle-locale-enrolee-en-mok.md) (28/12/2026) : CachyOS écarté avec une carte NVIDIA et Secure Boot actif, et la clé personnelle. Restent valables : aucun pilote en place remplacé sans demande, et le choix du pilote laissé à l'utilisateur avec une clé MOK inconnue. Depuis le 29/12/2026, CachyOS vient sur demande avec « Performance » et la clé locale, une fois Secure Boot actif. Le code ne suit encore ce texte que pour la clé personnelle et le Setup Mode, jusqu'à leur retrait.
 
 EAC v2 exige un module NVIDIA signé par une clé reconnue. Universal Blue en publie un, mais compilé pour le noyau Fedora seulement. L'utilisateur choisit donc entre « Protected Games » (noyau Fedora, module d'Universal Blue) et « Performance » (pilote de Terra, noyau CachyOS). Le premier est présélectionné si Secure Boot est actif. Le catalogue a une paire de pilotes pour chaque série de cartes, actuelle et 580.
 

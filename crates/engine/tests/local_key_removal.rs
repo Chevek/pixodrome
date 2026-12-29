@@ -288,6 +288,50 @@ fn loses_its_key(fedora_default: FedoraDefault) -> Warning {
     }
 }
 
+/// The key signs the driver and the kernel that starts by default. Turning Secure Boot back on
+/// removes neither, so only the user takes this way, in the order that always starts.
+#[test]
+fn the_way_back_from_performance_and_a_cachyos_kernel_keeps_its_order() {
+    let catalogue = catalogue();
+    let kernels = ["kernel-cachyos-gcc", "kernel-cachyos-lts"];
+    for ((card, [signed, performance]), kernel) in NVIDIA.into_iter().zip(kernels) {
+        let there = ["terra", performance, kernel, LOCAL_SIGNING, CACHYOS_DEFAULT];
+        let on = with(&catalogue, machine(card), &there)
+            .dir("/boot", &["vmlinuz-7.4.0-1.cachyos1.fc45.x86_64"]);
+        let by_itself = plan(&catalogue, &on, &[]);
+        assert_eq!(told(&by_itself), [on_request(&[signed])]);
+        let ids = to_run(&by_itself);
+        for id in [signed, FEDORA, REMOVAL] {
+            assert!(!ids.contains(&id.to_owned()), "{ids:?}");
+        }
+
+        let off = on.copy().secure_boot(false, Some(&enrolled_local_key()));
+        for machine in [&on, &off] {
+            let taken = plan(&catalogue, machine, &[signed]);
+            let ids = to_run(&taken);
+            let ids = Vec::from_iter(ids.iter().filter(|id| *id != UBLUE));
+            assert_eq!(ids, [signed, FEDORA, REMOVAL]);
+            assert_eq!(refusals(&catalogue, machine, &taken.ids_to_run()), []);
+        }
+        let taken = told(&plan(&catalogue, &on, &[signed]));
+        assert!(taken.contains(&entry_later(&[signed])), "{taken:?}");
+        let loses_its_key = |warning: &Warning| {
+            matches!(warning, Warning::RefusedKernels { refused, .. }
+                if refused.cause == KernelRefusal::LosesKey && refused.kernels == [kernel])
+        };
+        assert!(taken.iter().any(loses_its_key), "{taken:?}");
+
+        let refused = |ids: &[&str]| refusals(&catalogue, &on, ids);
+        assert!(refused(&[REMOVAL]).contains(&missing(REMOVAL, &[FEDORA])));
+        assert!(!refused(&[FEDORA, REMOVAL]).is_empty());
+        assert!(!refused(&[UBLUE, signed, REMOVAL]).is_empty());
+        let early = refused(&[UBLUE, signed, REMOVAL, FEDORA]);
+        assert_eq!(early, [too_early(REMOVAL, &[FEDORA])]);
+        let early = refused(&[UBLUE, FEDORA, REMOVAL, signed]);
+        assert_eq!(early, [too_early(REMOVAL, &[signed])]);
+    }
+}
+
 /// With every card, as soon as this key is enrolled: the choice of this key is not definitive.
 #[test]
 fn the_way_back_to_the_protected_games_is_told_until_the_user_takes_it() {

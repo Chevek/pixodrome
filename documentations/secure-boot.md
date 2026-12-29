@@ -83,11 +83,13 @@ Un écran MOK manqué perd la demande. Ce que la clé signe ne doit donc pas êt
 1. la clé est demandée, et tout le reste du plan est appliqué. Ni ce noyau, ni le choix qui le met par défaut : quoi qu'il arrive à l'écran MOK, le noyau de Fedora démarre ;
 2. relancer Pixodrome avec les mêmes choix, ou `apply --resume` : le noyau est installé, déjà signé, puis mis par défaut. Si l'écran a été manqué, la clé est redemandée avec un nouveau code.
 
-Clé déjà enrôlée, ou clé personnelle en place : un seul passage. L'assistant root refuse le noyau sans la clé (`missing-prerequisite`), et la clé et le noyau dans une même liste (`awaiting-local-key`). Les commandes de la clé excluent `kernel-cachyos*` de DNF : si le dépôt de ce noyau est encore là, par exemple après son retrait, `akmods` l'installe pour ses en-têtes, sans signature et par défaut (constaté le 29/12/2026, Fedora 44).
+Clé déjà enrôlée, ou clé personnelle en place sans carte NVIDIA : un seul passage. L'assistant root refuse le noyau sans la clé (`missing-prerequisite`), et la clé et le noyau dans une même liste (`awaiting-local-key`). Les commandes de la clé excluent `kernel-cachyos*` de DNF : si le dépôt de ce noyau est encore là, par exemple après son retrait, `akmods` l'installe pour ses en-têtes, sans signature et par défaut (constaté le 29/12/2026, Fedora 44).
 
 Avec cette clé, les jeux protégés ne démarrent pas. Le plan le dit avant la confirmation, écarte `eac-boot-entry`, et refuse une demande qui voudrait les deux.
 
-Testé sur ordinateur simulé, AMD et Intel, en texte et en JSON, écran confirmé et écran manqué. En conteneurs Fedora 44 et 45 : vrais paquets, vraies signatures, vrai `grubby`, faux `mokutil` et firmware simulé (cas `cachyos_local_key`, 29/12/2026). Aucun démarrage, aucun vrai écran MOK.
+Avec une carte NVIDIA, « Performance » vient avec ce noyau : l'ordre est dans [`noyaux.md`](noyaux.md#cachyos-avec-nvidia-et-secure-boot-actif).
+
+Testé sur ordinateur simulé, AMD, Intel et NVIDIA, en texte et en JSON, écran confirmé et écran manqué. En conteneurs Fedora 44 et 45 : vrais paquets, vraies signatures, vrai `grubby`, faux `mokutil` et firmware simulé (cas `cachyos_local_key`, 29/12/2026). Aucun démarrage, aucun vrai écran MOK.
 
 **Le pilote.** Si le pilote avait déjà été remplacé par un autre que cette clé signe, Secure Boot refuserait le nouveau, et l'ancien ne serait plus là. Avec Secure Boot actif, « Performance » vient donc en deux passages quand un autre pilote NVIDIA est en place :
 
@@ -101,12 +103,13 @@ Testé sur ordinateur simulé, AMD et Intel, en texte et en JSON, écran confirm
 | `secure-boot-mok` est déjà faite, ou Secure Boot est inactif | un |
 | « Performance » est déjà en place, même incomplète | un |
 | le module du pilote en place manque : le remplacer est la réparation | un |
-| Secure Boot refuse à coup sûr le pilote en place (`pixodrome-signatures module` rend 1) | un : la clé et le nouveau pilote ensemble |
+| Secure Boot refuse à coup sûr le pilote en place, avec tous les noyaux installés (`pixodrome-signatures module`, puis `driver`, rendent 1) | un : la clé et le nouveau pilote ensemble |
+| seul le noyau en cours le refuse, comme CachyOS avec une clé de « db » | deux |
 | la clé du pilote en place attend l'écran MOK (code 10), ou rien ne répond (126) | deux |
 | une clé inconnue est enrôlée, sans copie à comparer (`unverified`) | deux. Si l'assistant root reconnaît la clé locale, le second peut suivre tout de suite, sans redémarrer |
 | une ancienne clé d'`akmods` est enrôlée (`replaced`), ou la suppression de la clé locale attend l'écran MOK | deux |
 
-Un pilote que Secure Boot refuse ne marche déjà pas : un écran MOK manqué ne fait rien perdre (décision du mainteneur, 29/12/2026). L'assistant root pose lui-même la question au noyau en cours, sans croire l'interface. Le plan le dit avec [`nvidia-key-missing`](../docs/plan-json.md#pilote-nvidia-refusé), dont `replaced_by` nomme le nouveau pilote. Un pilote appliqué depuis le démarrage n'est pas jugé : il attend, comme sans réponse.
+Un pilote que Secure Boot refuse ne marche déjà pas : un écran MOK manqué ne fait rien perdre (décision du mainteneur, 29/12/2026). L'assistant root pose lui-même ces questions, sans croire l'interface. Le plan le dit avec [`nvidia-key-missing`](../docs/plan-json.md#pilote-nvidia-refusé), dont `replaced_by` nomme le nouveau pilote. Un pilote appliqué depuis le démarrage n'est pas jugé : il attend, comme sans réponse.
 
 Le plan et l'assistant root suivent la même règle. L'assistant refuse une liste qui ferait les deux à la fois, et demande à root si la clé est déjà acceptée, sans croire la copie. Une clé qui n'est que dans « db » ne compte pas : voir plus haut.
 
@@ -129,9 +132,11 @@ L'assistant root refuse toute liste dans un autre ordre. `pixodrome-local-key-re
 
 **CachyOS** reste installé. Dès la demande, le plan l'annonce comme refusé (`loses-key`) et montre la commande qui le retire. L'ajouter de nouveau aux choix avant le redémarrage annule la suppression.
 
+**CachyOS et « Performance »**, tous deux signés par cette clé : le même chemin, dans le même ordre. Réactiver Secure Boot ne les retire pas et ne supprime pas la clé : seul l'utilisateur demande ce retour.
+
 **Écran manqué** : la clé reste enrôlée, et le noyau de Fedora démarre. Refaire la demande donne un nouveau code. Un plan sans choix remet plutôt CachyOS par défaut, car la clé le signe encore.
 
-Testé sur ordinateur simulé, cartes AMD, Intel et NVIDIA des deux séries, écran confirmé et manqué (`crates/cli/tests/local_key_removal.rs`, 29/12/2026). En conteneurs Fedora 44 et 45, le même jour, carte AMD, vrais noyaux, vraies signatures, vrai `grubby`, faux `mokutil` et firmware simulé (cas `cachyos_local_key`) : la commande refuse tant que CachyOS démarre par défaut ; après une nouvelle clé d'`akmods` et à côté d'une autre clé inconnue, seule l'ancienne est demandée ; écran manqué, puis confirmé. Aucun démarrage, aucun vrai écran MOK.
+Testé sur ordinateur simulé, cartes AMD, Intel et NVIDIA des deux séries, avec et sans noyau CachyOS, écran confirmé et manqué (`crates/cli/tests/local_key_removal.rs`, 29/12/2026). En conteneurs Fedora 44 et 45, le même jour, carte AMD, vrais noyaux, vraies signatures, vrai `grubby`, faux `mokutil` et firmware simulé (cas `cachyos_local_key`) : la commande refuse tant que CachyOS démarre par défaut ; après une nouvelle clé d'`akmods` et à côté d'une autre clé inconnue, seule l'ancienne est demandée ; écran manqué, puis confirmé. Aucun démarrage, aucun vrai écran MOK.
 
 ## Comment la clé personnelle est-elle enrôlée ?
 
@@ -252,7 +257,7 @@ En machine virtuelle, Secure Boot se réactive seul au redémarrage. Certains vr
 - **Secure Boot actif** : rien n'est demandé.
 - **Clé enrôlée, Secure Boot inactif, hors Setup Mode** : une information montre comment le réactiver et propose de redémarrer dans le firmware. Elle s'affiche aussi si l'utilisateur l'a désactivé exprès, ou seulement dans shim (`mokutil --disable-validation`) : il est alors déjà actif dans le firmware, et les étapes disent de ne rien changer.
 - **Le plan laisse quelque chose que Secure Boot refuserait** : pas d'invitation. Dès que la clé est enrôlée ou va l'être, le redémarrage normal n'est pas proposé non plus, car il peut réactiver Secure Boot tout seul. Le plan dit quoi faire : appliquer la signature refusée, retirer un noyau CachyOS incompatible après avoir démarré sur Fedora, ou le garder et remettre celui de Fedora par défaut, signer de nouveau un pilote. Un noyau refusé ne compte plus si celui de Fedora est par défaut, ou va l'être.
-- La clé enrôlée compte comme Secure Boot actif pour les règles du catalogue : la signature reste retenue, et le noyau CachyOS pour NVIDIA reste exclu.
+- La clé enrôlée compte comme Secure Boot actif pour les règles du catalogue : la signature reste retenue, et avec une carte NVIDIA, cette clé n'apporte pas le noyau CachyOS : il lui faut la clé locale.
 
 Ne pas restaurer les clés d'usine : cela effacerait la clé personnelle.
 
@@ -273,8 +278,8 @@ C'est un choix d'usage. Pixodrome part de l'état qu'il trouve, dit ce qu'il per
 
 | | Secure Boot actif | Secure Boot inactif |
 |---|---|---|
-| NVIDIA | noyau Fedora, « Protected Games », jeux EAC v2 | noyau Fedora, « Performance », pas de jeux EAC v2 ; CachyOS en plus, sur demande |
-| AMD, Intel | noyau Fedora, jeux EAC v2 ; CachyOS en plus, sur demande, avec une étape dans le firmware | noyau Fedora, pas de jeux EAC v2 ; CachyOS en plus, sur demande |
+| NVIDIA | noyau Fedora, « Protected Games », jeux EAC v2 ; ou, sur demande, « Performance » et CachyOS avec la clé locale, sans ces jeux | noyau Fedora, « Performance », pas de jeux EAC v2 ; CachyOS en plus, sur demande |
+| AMD, Intel | noyau Fedora, jeux EAC v2 ; CachyOS en plus, sur demande, avec la clé locale et sans ces jeux | noyau Fedora, pas de jeux EAC v2 ; CachyOS en plus, sur demande |
 
 Sources des phrases affichées, lues le 25/12/2026 :
 
@@ -293,6 +298,7 @@ Pour désactiver, rien. Pour activer, `precautions` cherche ce que Secure Boot r
 1. **Un noyau refusé est installé** : `kernel-fedora-default` d'abord, puis les étapes dans le firmware aussitôt.
 2. **Un pilote NVIDIA autre que « Protected Games »**, ou celui de RPM Fusion : la clé d'Universal Blue et « Protected Games » d'abord, avec le retrait de la clé d'`akmods` si une clé inconnue est enrôlée. Il faut alors **redémarrer normalement, accepter la clé à l'écran MOK, puis relancer Pixodrome** : le firmware n'est proposé qu'à ce second passage.
 3. **La clé personnelle est déjà dans le firmware** : ce qu'elle n'a pas signé est un obstacle, et le plan dit quoi faire. Elle ne signe ni « Protected Games » ni le pilote de RPM Fusion : le point 2 vaut alors aussi. « Performance » reste s'il est signé par une clé acceptée.
+4. **La clé locale est enrôlée** : elle a signé « Performance » et les noyaux CachyOS, qui restent. Rien n'est à préparer. Si une autre clé a signé ce pilote, le point 2 vaut, avec le noyau Fedora par défaut s'il y a un noyau CachyOS : « Protected Games » ne va pas avec lui.
 
 Dans chacun de ces cas, le redémarrage dans le firmware **n'est pas** proposé :
 

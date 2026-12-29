@@ -230,6 +230,44 @@ expect "Secure Boot: without the key of Fedora, no kernel of Fedora comes" faile
 trust "$mok" fedora-ca; : > "$variables/SecureBoot-$vendor"
 expect "Secure Boot, without an answer: the default kernel does not move, and nothing comes" failed "" "$fedora" "$cachyos"
 firmware 1
+
+# With the local key, a kernel of CachyOS that it signed counts too: of the current series the
+# newest (GCC), of the series 580 the LTS one. Not with a key that is only requested, nor with one
+# that only the firmware has, which this kernel refuses for a module.
+create_key local
+mkdir -p "$PIXODROME_ROOT/etc/pki/akmods/certs"; cp "$keys/local.der" "$PIXODROME_ROOT/etc/pki/akmods/certs/public_key.der"
+installed() {
+    mkdir -p "$headers/$1" "$PIXODROME_ROOT/lib/modules/$1" "$PIXODROME_ROOT/boot"
+    if [[ $1 == *cachy* ]]; then signed_by $signer; else cat "$PIXODROME_ROOT/of-fedora"; fi > "$PIXODROME_ROOT/boot/vmlinuz-$1"
+    truncate -s 40M "$PIXODROME_ROOT/boot/initramfs-$1.img"; touch "$PIXODROME_ROOT/lib/modules/$1/vmlinuz"
+}
+without_headers=7.3.9-300.fc45.x86_64
+for case in "nvidia-driver 620.85.02 $cachyos" "nvidia-driver-580xx 580.196.11 $lts"; do
+    read -r package version kernel <<< "$case"
+    driver "$package" "$version"; fake uname "echo $without_headers"
+    signer=local
+    trust "$mok" fedora-ca local
+    expect "$package, the local key is enrolled: CachyOS" "$kernel" "built $kernel,default $kernel" "$fedora" "$kernel"
+    check "$package: before the restart, there is nothing left to repair" yes
+    signer=""
+    expect "$package, a kernel that nothing signed" "$fedora" "built $fedora,default $fedora" "$fedora" "$kernel"
+    signer=local
+    trust "$mok" fedora-ca; trust "MokNew-$shim" local
+    expect "$package, the key is only requested" "$fedora" "built $fedora,default $fedora" "$fedora" "$kernel"
+    rm "$variables/MokNew-$shim"; trust "$db" local
+    expect "$package, a key that only the firmware has" "$fedora" "built $fedora,default $fedora" "$fedora" "$kernel"
+    grep -qF "only take a key confirmed on the MOK screen" "$PIXODROME_ROOT/errors" || { cat "$PIXODROME_ROOT/errors"; exit 1; }
+    fake uname "echo $kernel"
+    expect "$package, the same with CachyOS in use" "$fedora" "built $fedora,default $fedora" "$fedora" "$kernel"
+    check "$package: the kernel that will start has the driver" yes
+    no_module "$fedora"
+    check "$package: it has lost it" no
+    rm "$variables/$db"; trust "$mok" fedora-ca local
+    expect "$package, CachyOS in use, with the local key" "$kernel" "built $kernel" "$fedora" "$kernel"
+    trust "$mok" fedora-ca
+done
+driver nvidia-driver 620.85.02; fake uname "echo $without_headers"; signer=""
+
 touch "$PIXODROME_ROOT/offline"
 expect "nothing can be downloaded" failed "module fetch installed,module copied" "$cachyos"
 rm "$PIXODROME_ROOT/offline" "$PIXODROME_ROOT/latest"

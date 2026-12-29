@@ -6,8 +6,8 @@ use std::io::ErrorKind;
 use serde::{Deserialize, Serialize};
 
 use crate::detections::{
-    Detections, deduce_nvidia_with_secure_boot, detect, detect_brand, detect_local_key,
-    detect_other_unknown_key, is_made_by_dell, lacks_secure_boot,
+    Detections, detect, detect_brand, detect_local_key, detect_other_unknown_key, is_made_by_dell,
+    lacks_secure_boot,
 };
 use crate::driver_module::{DriverSignature, MissingModule};
 use crate::eac::blocking_options;
@@ -91,7 +91,6 @@ impl Analysis {
         let mut other = self.clone();
         let answer = if on { Answer::Yes } else { Answer::No };
         other.detections.record(Detection::SecureBoot, answer);
-        deduce_nvidia_with_secure_boot(&mut other.detections);
         other
     }
 
@@ -101,7 +100,6 @@ impl Analysis {
         for detection in Detection::SIGNATURES {
             other.detections.record(detection, Answer::No);
         }
-        deduce_nvidia_with_secure_boot(&mut other.detections);
         other
     }
 

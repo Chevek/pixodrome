@@ -6,8 +6,7 @@ use crate::driver_module::DriverSignature;
 use crate::local_key_first::{LOCAL_KEY_REQUEST, NextPass};
 use crate::resolution::{NVIDIA_DRIVERS, Resolution, Selection};
 use crate::secure_boot::{
-    RefusedKernels, driver_for_secure_boot, may_have_nvidia_card, refused_kernels_after,
-    way_back_to_fedora,
+    RefusedKernels, driver_for_secure_boot, refused_kernels_after, way_back_to_fedora,
 };
 use crate::states::Signer;
 use crate::{
@@ -92,12 +91,14 @@ impl<'a> Resolution<'a, '_> {
         {
             ways.extend(self.protected_games_way(applied));
         }
+        let signing = self.signing_way(selection);
         if is_settled || !is_there {
             ways.push(WayOut::StayOnFedora);
-        } else {
+        } else if signing.is_none() {
+            // If not, the same key signs both.
             ways.extend(applied.and_then(|driver| self.driver_signing_way(driver)));
         }
-        ways.extend(self.signing_way(selection));
+        ways.extend(signing);
         ways.push(WayOut::TurnSecureBootOff);
         ways
     }
@@ -113,7 +114,7 @@ impl<'a> Resolution<'a, '_> {
         let kernel_refuses = match self.analysis.driver_signature {
             _ if !self.are_detected(&[Detection::SecureBoot]) => return None,
             DriverSignature::Accepted | DriverSignature::NotYetUsed => return None,
-            DriverSignature::Refused => true,
+            DriverSignature::Refused | DriverSignature::RefusedByThisKernel => true,
             DriverSignature::Unknown => false,
         };
         let state = |id: &String| {
@@ -251,8 +252,8 @@ impl<'a> Resolution<'a, '_> {
         })
     }
 
-    /// To have them signed with the local key, once it is enrolled. Of no use next to an NVIDIA
-    /// card, whose driver they refuse.
+    /// To have them signed with the local key, once it is enrolled: it signs the driver
+    /// "Performance" too, and only this one goes with them.
     fn signing_way(&self, selection: &Selection<'a>) -> Option<WayOut> {
         let key = self.possible(LOCAL_KEY_REQUEST)?;
         let mut keys = self.catalogue.modifications.iter();
@@ -263,7 +264,7 @@ impl<'a> Resolution<'a, '_> {
             // That would cancel the removal of this key.
             || self.analysis.local_key() == LocalKey::Leaving
             || self.analysis.state(key) == State::Done
-            || may_have_nvidia_card(self.analysis)
+            || self.has_driver_for_secure_boot(selection)
         {
             return None;
         }
@@ -271,6 +272,13 @@ impl<'a> Resolution<'a, '_> {
         let with = self.with_additions(&add)?;
         with.contains(&key.id)
             .then_some(WayOut::SignKernels { add })
+    }
+
+    fn has_driver_for_secure_boot(&self, selection: &Selection<'a>) -> bool {
+        let mut modifications = self.catalogue.modifications.iter();
+        modifications.any(|m| {
+            m.is_driver_for_secure_boot() && (selection.contains(&m.id) || self.is_in_place(m))
+        })
     }
 
     /// What the plan would come to if the user added these too: nothing if that is

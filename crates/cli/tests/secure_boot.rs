@@ -662,9 +662,10 @@ fn proposes_protected_games_before_the_setup_mode_with_performance() {
         "
    - change the NVIDIA driver for the one made for Secure Boot and the kernel of Fedora, \"Protected Games\", with \
 --add nvidia-signed. Nothing replaces your driver unless you ask;
-   - keep the NVIDIA driver \"Performance\", and sign it with a key of your own, with --add nvidia-driver. It takes \
-a step in the firmware settings, the Setup Mode, which Pixodrome explains. Secure Boot still refuses \
-kernel-cachyos-gcc;",
+   - use the CachyOS kernel with Secure Boot, signed with a key made on this computer, with --add secure-boot-mok. \
+It takes a code to type at the next start, which Pixodrome gives. After that start, run Pixodrome again: it signs this \
+kernel, which is then the default one again. Games \
+that use Easy Anti-Cheat v2 refuse to start while this key is enrolled;",
         OFF,
     ];
     assert!(text.contains(&ways.concat()), "{text}");

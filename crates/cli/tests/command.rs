@@ -167,7 +167,6 @@ Detected on this computer:
    IOMMU: undetermined
    Btrfs root file system: undetermined
    unknown MOK key: undetermined
-   NVIDIA graphics card with Secure Boot on, or to be turned back on: undetermined
    startup menu that starts the default kernel: yes
    CachyOS kernel that the key of this computer can sign: no
    key made on this computer, enrolled as a MOK key: undetermined
@@ -1774,7 +1773,8 @@ Secure Boot is off.
    - This computer checks what starts.
    - Games that need Easy Anti-Cheat v2, like Fortnite, can start under Linux.
    - Some games for Windows need it too, like Battlefield 6.
-   - The kernel is the one of Fedora: the CachyOS kernel is not possible with your NVIDIA card.
+   - The kernel is the one of Fedora. The CachyOS kernel only comes in addition, if you ask for it, once you \
+have confirmed a key made on this computer, on a blue screen at the next start.
    - Pixodrome chooses the NVIDIA driver \"Protected Games\".
    About the CachyOS kernel: it may improve responsiveness when the processor is very busy. No gain in frames \
 per second is demonstrated.

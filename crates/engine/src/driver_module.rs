@@ -17,6 +17,8 @@ pub const DRIVER_MODULE_KERNELS: &str = "/usr/libexec/pixodrome/pixodrome-driver
 /// Whether Secure Boot accepts this module in the kernel in use, without root. The script also
 /// answers 10 for a key that only waits for the MOK screen: this is no refusal.
 pub const DRIVER_SIGNATURE_CHECK: &str = "/usr/libexec/pixodrome/pixodrome-signatures module";
+/// Whether it accepts the module of at least one of the installed kernels, that it starts too.
+pub const DRIVER_ELSEWHERE_CHECK: &str = "/usr/libexec/pixodrome/pixodrome-signatures driver";
 /// Builds and signs again what the key of another day signed.
 pub const REBUILD_DRIVER: &str = "sudo /usr/libexec/pixodrome/pixodrome-driver-key rebuild";
 
@@ -24,7 +26,11 @@ pub const REBUILD_DRIVER: &str = "sudo /usr/libexec/pixodrome/pixodrome-driver-k
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum DriverSignature {
     Accepted,
+    /// By every installed kernel.
     Refused,
+    /// By the kernel in use, but another one accepts it, or perhaps: a CachyOS kernel does not take
+    /// the keys of the firmware, and the kernel of Fedora does. The driver works once it starts.
+    RefusedByThisKernel,
     /// The next start decides: its key waits for the MOK screen, or this driver was applied
     /// since this start. Or the kernel in use does not have its module, and this is told.
     NotYetUsed,
@@ -47,7 +53,10 @@ impl DriverSignature {
         }
         match run(DRIVER_SIGNATURE_CHECK, LIMIT).map(|output| output.code) {
             Ok(Some(0)) => Self::Accepted,
-            Ok(Some(1)) => Self::Refused,
+            Ok(Some(1)) => match run(DRIVER_ELSEWHERE_CHECK, LIMIT).map(|output| output.code) {
+                Ok(Some(1)) => Self::Refused,
+                _ => Self::RefusedByThisKernel,
+            },
             Ok(Some(10)) => Self::NotYetUsed,
             _ => Self::Unknown,
         }

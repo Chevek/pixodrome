@@ -22,11 +22,9 @@ const FEDORA: &str = "kernel-fedora-default";
 const EAC: &str = "eac-boot-entry";
 const UBLUE: &str = "universal-blue-key";
 const LTO: &str = "kernel-cachyos-lto";
-const KERNEL: [&str; 3] = [
-    LTO,
-    "kernel-cachyos-local-signing",
-    "kernel-cachyos-default",
-];
+const LOCAL_SIGNING: &str = "kernel-cachyos-local-signing";
+const CACHYOS_DEFAULT: &str = "kernel-cachyos-default";
+const KERNEL: [&str; 3] = [LTO, LOCAL_SIGNING, CACHYOS_DEFAULT];
 
 /// AMD, then Intel.
 const OTHER_CARDS: [(&str, &str); 2] = [("0x1002", "0x744c"), ("0x8086", "0xe20b")];
@@ -78,7 +76,7 @@ fn case(card: (&str, &str), there: &[&str], mok_list: &[u8]) -> Case {
     for id in there {
         machine = machine.command(&check(id), 0, "");
     }
-    if there.contains(&LTO) {
+    if there.contains(&LOCAL_SIGNING) {
         machine = machine.dir("/boot", &["vmlinuz-7.4.0-1.cachyos1.lto.fc45.x86_64"]);
     }
     for id in [REMOVAL, UBLUE] {
@@ -262,6 +260,34 @@ fn with_an_nvidia_card_the_signed_driver_comes_before_the_removal() {
         let (exit, output) = case.apply(&[], "\ny\ny\n\nn\n");
         assert_eq!(exit, Exit::Success, "{output}");
         assert_eq!(case.executed(), [&again[..], &[EAC]].concat(), "{output}");
+    }
+}
+
+/// The key signs both the driver and the kernel that starts by default.
+#[test]
+fn from_performance_and_a_cachyos_kernel_the_protected_games_come_back_too() {
+    let kernels = ["kernel-cachyos-gcc", "kernel-cachyos-lts"];
+    for ((card, [performance, signed]), kernel) in NVIDIA.into_iter().zip(kernels) {
+        let there = [performance, kernel, LOCAL_SIGNING, CACHYOS_DEFAULT];
+        let mut case = case(card, &there, &enrolled_local_key());
+        let (_, output) = case.apply(&[], "\nn\nn\n");
+        let way = format!("You can go back to them, with --add {signed}. It asks to remove");
+        assert!(output.contains(&way), "{output}");
+        assert_eq!(case.executed(), [""; 0]);
+
+        let (exit, output) = case.apply(&["--add", signed], "\ny\ny\n\ny\n");
+        assert_eq!(exit, Exit::Success, "{output}");
+        let first = [UBLUE, signed, FEDORA, REMOVAL];
+        assert_eq!(case.executed(), first, "{output}");
+        let refused = format!("{kernel} stays installed, but Secure Boot refuses to start it once");
+        assert!(output.contains(&refused), "{output}");
+        assert!(output.contains(REMOVE_REFUSED_KERNELS), "{output}");
+
+        case.confirm_on_the_mok_screen();
+        let (exit, output) = case.apply(&[], "\ny\ny\n\nn\n");
+        assert_eq!(exit, Exit::Success, "{output}");
+        assert_eq!(case.executed(), [&first[..], &[EAC]].concat(), "{output}");
+        assert!(case.has(kernel) && case.has(FEDORA) && case.has(signed));
     }
 }
 

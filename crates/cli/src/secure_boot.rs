@@ -148,8 +148,8 @@ fn sentence(effect: &SecureBootEffect, is_change: bool) -> String {
             "The CachyOS kernel can start, because a key of this computer signs it".into()
         }
         SecureBootEffect::CachyosImpossible => {
-            "The kernel is the one of Fedora: the CachyOS kernel is not possible with your NVIDIA \
-             card"
+            "The kernel is the one of Fedora: with your NVIDIA card, the CachyOS kernel can only come \
+             once Secure Boot is on"
                 .into()
         }
         SecureBootEffect::CachyosWithoutFirmwareStep => {

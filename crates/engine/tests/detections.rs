@@ -683,26 +683,6 @@ fn the_key_of_another_installation_is_not_the_personal_key() {
     assert_eq!(answer(unknown), Answer::Undetermined);
 }
 
-#[test]
-fn combines_the_graphics_card_with_secure_boot() {
-    let combined = |card: &str, secure_boot: u8, setup_mode: u8| {
-        let machine = with_variables(&[
-            ("SecureBoot", GLOBAL, 6, &[secure_boot]),
-            ("SetupMode", GLOBAL, 6, &[setup_mode]),
-        ])
-        .pci(&[("0x10de", card, "0x030000")]);
-        answer(&machine, Detection::NvidiaWithSecureBoot)
-    };
-    // An RTX 5090, a GTX 1070, then a GTX 780 that no driver supports.
-    assert_eq!(combined("0x2b85", 1, 0), Answer::Yes);
-    assert_eq!(combined("0x1b81", 1, 0), Answer::Yes);
-    assert_eq!(combined("0x1004", 1, 0), Answer::No);
-    assert_eq!(combined("0x2b85", 0, 0), Answer::No);
-    // Secure Boot is to be turned back on.
-    assert_eq!(combined("0x2b85", 0, 1), Answer::Yes);
-    assert_eq!(combined("0x1004", 0, 1), Answer::No);
-}
-
 /// grub2-mkconfig runs this file as a shell script: the last value counts.
 #[test]
 fn finds_whether_the_startup_menu_follows_the_default_kernel() {

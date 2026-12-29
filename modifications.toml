@@ -798,8 +798,9 @@ removes = ["lact-libadwaita"]
 # elle est déjà enrôlée, ou en Setup Mode : Secure Boot doit alors être réactivé.
 # Le pilote NVIDIA 580 ne se compile pas pour le noyau CachyOS courant (7.4.0) : ses cartes
 # n'ont que la version LTS. Si l'autre est déjà installé, il le reste.
-# NVIDIA avec Secure Boot est exclu tant que le correctif du ticket
-# CachyOS/copr-linux-cachyos#101 n'est pas dans le COPR.
+# Avec une carte NVIDIA, seule la clé locale convient, jamais la clé personnelle : ces noyaux
+# refusent un module signé par une clé de « db » (CachyOS/copr-linux-cachyos#101). Le moteur
+# l'impose (« alternatives » dans crates/engine/src/resolution.rs).
 
 [[modification]]
 id = "kernel-cachyos-lto"
@@ -838,11 +839,14 @@ default = false
 category = "kernel"
 unsigned_kernel = true
 when = ["cpu-x86-64-v3", "gpu-nvidia-current"]
-when_none = ["gpu-nvidia-580xx", "secure-boot", "setup-mode", "personal-key"]
+when_none = ["gpu-nvidia-580xx"]
+requires_if_secure_boot = ["secure-boot-mok"]
+prefers = ["secure-boot-mok"]
+prefers_when = ["cachyos-with-local-key"]
 conflicts = ["nvidia-signed", "nvidia-signed-580xx"]
 title = "CachyOS Kernel"
 windows = "No equivalent: Windows only has the kernel of Microsoft"
-notice = "May improve responsiveness when the processor is very busy. No gain in frames per second is demonstrated. If Secure Boot is off, open Pixodrome before you turn it on: otherwise, this kernel no longer starts."
+notice = "May improve responsiveness when the processor is very busy. No gain in frames per second is demonstrated. If Secure Boot is off, open Pixodrome before you turn it on: otherwise, this kernel no longer starts. With Secure Boot, this kernel protects itself less than the one of Fedora: a program that runs as administrator can still change it while it runs."
 summary = "Adds the software source of the CachyOS kernel, and installs this other core of the system next to the one of Fedora."
 takes_effect = "restart"
 needed_to_start = true
@@ -864,7 +868,6 @@ category = "kernel"
 unsigned_kernel = true
 when = ["cpu-x86-64-v2"]
 when_any = ["cpu-x86-64-v2-only", "gpu-nvidia-580xx"]
-when_none = ["nvidia-with-secure-boot"]
 requires_if_secure_boot = ["secure-boot-mok", "secure-boot-key"]
 prefers = ["secure-boot-mok"]
 prefers_when = ["cachyos-with-local-key"]
