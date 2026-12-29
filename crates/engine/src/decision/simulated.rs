@@ -49,7 +49,7 @@ pub(super) fn every_computer(doubts: Doubts) -> impl Iterator<Item = Facts> {
 }
 
 /// One computer in so many is enough to see each value of each fact next to those of the others: a
-/// prime number. `PIXODROME_COMPUTERS=all` goes through all of them, in about half an hour.
+/// prime number. `PIXODROME_COMPUTERS=all` goes through all of them.
 const ONE_IN: usize = 211;
 
 pub(super) fn on_each_computer(prove: impl Fn(usize, &Facts) + Sync) {

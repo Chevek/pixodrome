@@ -138,11 +138,8 @@ fn tells_kernel_refused(warning: &Warning) -> bool {
 }
 
 fn tells_kernel_without_driver(warning: &Warning) -> bool {
-    match warning {
-        Warning::KernelWithoutDriver { .. } => true,
-        Warning::KernelNeedsDriver { installed, .. } => !installed.is_empty(),
-        _ => false,
-    }
+    matches!(warning, Warning::KernelWithoutDriver { .. })
+        || matches!(warning, Warning::KernelNeedsDriver { installed, .. } if !installed.is_empty())
 }
 
 /// What would surprise the user at a next start, and that no warning says.
@@ -222,12 +219,17 @@ fn untold(facts: &Facts, plan: &Plan, entries: &Entries) -> Option<&'static str>
             }
         )
     };
-    let tells = |w: &Warning| match w {
-        Warning::NvidiaKeyMissing { .. }
-        | Warning::DriverModuleMissing { .. }
-        | Warning::NotReadyForSecureBoot { .. } => true,
-        Warning::LocalKeyFirst { refused_driver, .. } => refused_driver.is_some(),
-        _ => false,
+    let tells = |w: &Warning| {
+        matches!(
+            w,
+            Warning::NvidiaKeyMissing { .. }
+                | Warning::DriverModuleMissing { .. }
+                | Warning::NotReadyForSecureBoot { .. }
+                | Warning::LocalKeyFirst {
+                    refused_driver: Some(_),
+                    ..
+                }
+        )
     };
     // Before its first start, nothing has refused it yet.
     if is_checked

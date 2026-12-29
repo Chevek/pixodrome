@@ -346,9 +346,10 @@ Puis changer ensemble :
 |---|---|
 | `tools/generate-gpu-ids.py` | la série attendue dans `nvidia_series`, et la constante écrite |
 | `crates/engine/src/detections.rs`, `detections/gpu.rs` | la détection `gpu-nvidia-…`, l'ordre des listes |
-| `crates/engine/src/driver_module.rs`, `eac.rs`, `secure_boot.rs`, `resolution.rs` | les endroits qui nomment `GpuNvidia580xx`, dont le cas de deux cartes de séries différentes |
+| `crates/engine/src/decision.rs`, `role.rs` | une valeur de `Series`, un rôle par pilote : le compilateur réclame le reste, et [la carte du code](../docs/architecture.md#un-noyau-cachyos-ou-une-série-de-cartes-nvidia) dit ce qu'il ne voit pas |
+| `crates/engine/src/driver_module.rs`, `eac.rs`, `secure_boot.rs`, `suitability.rs` | les endroits qui nomment `GpuNvidia580xx`, dont le cas de deux cartes de séries différentes |
 | `crates/cli/src/text.rs`, `wrap.rs` | le nom de la série, les phrases sur deux cartes, l'option à ne pas couper |
-| `modifications.toml` | un pilote de Terra, un pilote signé, `cuda-…`, leurs `replaces` et `removes` et ceux des autres ; `when` et `when_none` de `lact` et des noyaux CachyOS |
+| `modifications.toml` | un pilote de Terra, un pilote signé, `cuda-…`, leur `role`, leurs `removes` et ceux des autres ; `when` et `when_none` de `lact` et des noyaux CachyOS |
 | `system/pixodrome-driver-module`, `pixodrome-driver-kernel`, `pixodrome-module-build`, `pixodrome-nvidia-signed` | le suffixe des paquets, l'ordre des noyaux, la place demandée, l'image et ce qu'elle remplace |
 | `docs/plan-json.md`, ce document, `noyaux.md` | les noms et les tableaux |
 | `tests/containers/leftovers/nvidia.sh`, `nvidia-update.sh`, `crates/engine/tests/real_catalogue.rs` | un cas par remplacement ; les ajouter à `all_cases` |
