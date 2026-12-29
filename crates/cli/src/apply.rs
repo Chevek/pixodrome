@@ -974,11 +974,17 @@ fn no_report(ending: &Ending, unchanged: &str) -> String {
     match ending {
         Ending::Finished(_) => String::new(),
         Ending::Refused(reasons) => {
-            let reasons: Vec<_> = reasons.iter().map(refusal).collect();
-            format!(
+            let runs_again = |reason: &&RefusalReason| **reason == RefusalReason::RunAgain;
+            let (again, reasons): (Vec<_>, Vec<_>) = reasons.iter().partition(runs_again);
+            let reasons: Vec<_> = reasons.into_iter().map(refusal).collect();
+            let mut text = format!(
                 "The administrator program refused this list: {}. {unchanged}",
                 reasons.join("; ")
-            )
+            );
+            for reason in again {
+                text.push_str(&format!(" {}.", refusal(reason)));
+            }
+            text
         }
         Ending::Dismissed => format!("You did not give the password. {unchanged}"),
         Ending::NotAuthorised => {
@@ -1028,6 +1034,12 @@ pub fn refusal(reason: &RefusalReason) -> String {
         }
         RefusalReason::UnsupportedDesktop => {
             "it found no GNOME or KDE Plasma session opened for you by the login screen".into()
+        }
+        RefusalReason::RunAgain => {
+            "Pixodrome has just checked whether the unknown key that Secure Boot accepts is the one \
+             made on this computer, which only the administrator can do: run the same command \
+             again, and its new plan takes the answer into account"
+                .into()
         }
         RefusalReason::List(objection) => self::objection(objection),
         RefusalReason::Other(unknown) => not_known("for a reason", &unknown.code),
