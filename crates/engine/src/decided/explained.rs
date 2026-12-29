@@ -471,7 +471,15 @@ impl<'a> Explained<'_, 'a, '_> {
             // Its signature is good: only the kernel in use refuses it.
             Some(Signer::Accepted) => is_noted && !is_kernel_told(),
             // The kernel in use is told too, but the one of Fedora would refuse this key as well.
-            Some(Signer::Another) => is_noted || module == Module::RefusedByThisKernel,
+            // The kernel in use does not answer, and the key of today is not enrolled either.
+            Some(Signer::Another) => {
+                let facts = &follower.facts;
+                let is_replaced =
+                    facts.has_secure_boot_on() && facts.keys.local == LocalKey::Replaced;
+                is_noted
+                    || module == Module::RefusedByThisKernel
+                    || is_replaced && module == Module::Unknown
+            }
             Some(Signer::Undetermined) | None => is_noted,
         }
     }

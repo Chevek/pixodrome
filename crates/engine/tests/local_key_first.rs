@@ -570,6 +570,42 @@ fn a_kernel_that_the_key_of_before_signed_keeps_its_place() {
     assert!(refuses(&refused));
 }
 
+/// Nothing tells whether Secure Boot accepts this driver, and a key that could have signed it is there,
+/// or perhaps: it is not said to be refused.
+#[test]
+fn a_driver_that_nothing_tells_about_is_not_said_to_be_refused() {
+    let catalogue = catalogue();
+    let refuses = |machine: &FakeMachine| {
+        let plan = plan(&catalogue, machine, &[]);
+        let mut warnings = plan.warnings.iter();
+        warnings.any(|warning| matches!(warning, Warning::NvidiaKeyMissing { .. }))
+    };
+    for (card, [driver, _, _]) in SERIES {
+        let there = || {
+            let machine = machine(&catalogue, card, true, &[driver]);
+            let machine =
+                machine
+                    .command(DRIVER_SIGNATURE_CHECK, 126, "")
+                    .command(DRIVER_KEY_CHECK, 126, "");
+            machine.bytes(LOCAL_KEY, b"the one that akmods made since then")
+        };
+        let replaced = there()
+            .secure_boot(true, Some(&enrolled_local_key()))
+            .bytes(FORMER_LOCAL_KEY, LOCAL_CERTIFICATE);
+        assert!(!refuses(&replaced), "{driver}, with the key of before");
+        let by_another = replaced.command(DRIVER_KEY_CHECK, 1, "");
+        assert!(refuses(&by_another), "{driver}, that neither signed");
+        let db = "db-d719b2cb-3d3a-4596-a3bc-dad00e67656f";
+        let efivars = "/sys/firmware/efi/efivars";
+        let hidden = there().with_name(efivars, db).unreadable(
+            &format!("{efivars}/{db}"),
+            std::io::ErrorKind::PermissionDenied,
+        );
+        assert!(!refuses(&hidden), "{driver}, perhaps with a personal key");
+        assert!(refuses(&there()), "{driver}, without any key");
+    }
+}
+
 // ─────────────────── The CachyOS kernel with an NVIDIA card ───────────────────
 
 /// A card of each series, with its kernel, "Performance", "Protected Games" and CUDA.
