@@ -23,6 +23,7 @@ Ailleurs :
 | Étapes dans le firmware | `crates/cli/src/firmware.rs` | `crates/cli/tests/secure_boot.rs` |
 | Changer d'état : ce qui vient avant | `crates/engine/src/precautions.rs`, `crates/cli/src/change.rs` | `crates/engine/tests/real_catalogue.rs`, `crates/cli/tests/secure_boot.rs` |
 | Usage en Setup Mode | `crates/engine/src/usages.rs`, `crates/cli/src/usage.rs` | les mêmes |
+| Ancienne clé personnelle : marche à suivre | `crates/engine/src/former_key.rs`, `system/pixodrome-akmods-key`, `system/pixodrome-driver-key` | `crates/engine/tests/former_personal_key.rs`, `crates/cli/tests/former_personal_key.rs`, `tests/driver-key.sh`, `tests/mok.sh` |
 | Demandes MOK, code | `system/pixodrome-mok`, `crates/application/src/mok.rs` | `tests/mok.sh`, `tests/containers/apply.sh` |
 
 La règle de la clé personnelle est écrite deux fois, dans `firmware.rs` et dans `pixodrome-personal-key` : les changer ensemble. De même, l'état de Secure Boot est lu dans `firmware.rs` et dans `system/pixodrome-signatures`, qui dit si un noyau ou un module est accepté ([`noyaux.md`](noyaux.md#jamais-un-noyau-ni-un-pilote-que-secure-boot-refuse)).
@@ -134,9 +135,33 @@ L'assistant root refuse toute liste dans un autre ordre. `pixodrome-local-key-re
 
 **CachyOS et « Performance »**, tous deux signés par cette clé : le même chemin, dans le même ordre. Réactiver Secure Boot ne les retire pas et ne supprime pas la clé : seul l'utilisateur demande ce retour.
 
+**Une ancienne clé personnelle** n'est pas touchée : seule la clé locale part. Le plan continue de la montrer, et dit de la laisser (`keep-it`) si un noyau CachyOS est là, car elle est alors la seule à le signer. Elle n'écarte pas l'entrée EAC, qui vient une fois la clé locale partie ; son effet sur les jeux n'est [pas connu](eac.md#une-clé-personnelle-dans--db--gêne-t-elle-).
+
 **Écran manqué** : la clé reste enrôlée, et le noyau de Fedora démarre. Refaire la demande donne un nouveau code. Un plan sans choix remet plutôt CachyOS par défaut, car la clé le signe encore.
 
 Testé sur ordinateur simulé, cartes AMD, Intel et NVIDIA des deux séries, avec et sans noyau CachyOS, écran confirmé et manqué (`crates/cli/tests/local_key_removal.rs`, 29/12/2026). En conteneurs Fedora 44 et 45, le même jour, carte AMD, vrais noyaux, vraies signatures, vrai `grubby`, faux `mokutil` et firmware simulé (cas `cachyos_local_key`) : la commande refuse tant que CachyOS démarre par défaut ; après une nouvelle clé d'`akmods` et à côté d'une autre clé inconnue, seule l'ancienne est demandée ; écran manqué, puis confirmé. Avec une carte NVIDIA (cas `signed_terra`) : la commande refuse avant le pilote signé, puis tant que le menu de démarrage ne suit pas le noyau par défaut. Aucun démarrage, aucun vrai écran MOK.
+
+## Une ancienne clé personnelle : quitter cette clé
+
+Le plan la montre comme un reste (`former-personal-key`), tant qu'elle est dans « db » et que sa clé privée est là. Rien n'est converti d'office, et rien n'est urgent : ce qu'elle a signé démarre tant qu'elle est dans le firmware. L'avertissement `former-personal-key` donne l'étape suivante, une seule à la fois ([codes](../docs/plan-json.md#secure-boot-et-clés)) :
+
+1. activer Secure Boot, s'il ne l'est pas, **sans restaurer les clés d'usine** ;
+2. demander la clé locale (`--add secure-boot-mok`), puis la confirmer à l'écran MOK. Écran manqué : la même clé est redemandée ;
+3. relancer Pixodrome : `kernel-cachyos-local-signing` signe les noyaux CachyOS. L'ancienne signature reste à côté ;
+4. recompiler le pilote « Performance » ou celui de RPM Fusion : `sudo /usr/libexec/pixodrome/pixodrome-driver-key rebuild-local`. Le plan donne la commande, l'utilisateur la lance ;
+5. les autres modules d'`akmods` (v4l2loopback, VirtualBox), que Pixodrome ne connaît pas : l'avertissement donne la commande, une boucle sur tous les noyaux. Seul, `akmods --force --rebuild` ne prend que le noyau par défaut et celui en cours (0.6.2-14, conteneur Fedora 44, 29/12/2026) : les modules des autres seraient perdus ;
+6. seulement alors, et si on le veut, restaurer les clés d'usine. Elles effacent la clé personnelle, et le reste disparaît du plan.
+
+Pièges :
+
+- **Restaurer les clés d'usine trop tôt** : Secure Boot refuse alors tout ce que cette clé seule a signé.
+- **`akmods` signe avec elle** : `mokutil` refuse d'enrôler un certificat déjà dans « db ». `pixodrome-akmods-key mok` crée donc une nouvelle clé (`kmodgenca -a -f`), et ne la remplace pas par un nouveau certificat de l'ancienne. Les liens d'`akmods` ne changent qu'à la fin : si la création échoue, il signe comme avant. L'ancienne paire reste sur le disque.
+- **Entre la demande et l'écran MOK**, `akmods` signe déjà avec la nouvelle clé, pas encore acceptée. Un noyau CachyOS mis à jour garde la clé personnelle et démarre. Mais un module compilé à ce moment, pour un nouveau noyau ou un nouveau pilote, ne se charge qu'une fois la clé confirmée. Redémarrer donc sans attendre.
+- **Le noyau par défaut** ne change pas pendant ces étapes, même si les fichiers de Pixodrome sont à mettre à jour. En Setup Mode, voir le [ticket nº 151](https://github.com/Chevek/pixodrome/issues/151). Si la clé n'est plus dans le firmware, sa signature ne compte plus, même si le crochet est encore là.
+- **Module NVIDIA d'un noyau CachyOS** : ce noyau refuse la clé personnelle, qui n'est que dans « db », même si la clé locale l'a signé lui. Sa mise par défaut (`pixodrome-default-kernel cachyos refresh`) recompile donc ce module si la clé du jour serait acceptée. Une simple mise à jour ne le fait pas. Le module du noyau Fedora attend l'étape 4.
+- La clé locale empêche les jeux à EAC v2, ce que la clé personnelle ne fait peut-être pas ([`eac.md`](eac.md#une-clé-personnelle-dans--db--gêne-t-elle-)) : le texte le dit avant.
+
+Vérifié le 29/12/2026 en conteneur, Fedora 44 et 45, vrais paquets, vraies clés et signatures, faux `mokutil` et firmware simulé. Cas `former_personal_key` : noyau LTO et module v4l2loopback signés par la clé personnelle, inchangés après la demande, écran manqué, mise à jour du noyau entre-temps, double signature, puis clés d'usine. Cas `former_personal_key_driver` : pilote de Terra, série actuelle, noyau de Fedora et noyau CachyOS. Aucun démarrage, aucun vrai firmware.
 
 ## Comment la clé personnelle est-elle enrôlée ?
 

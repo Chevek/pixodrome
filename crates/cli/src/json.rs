@@ -13,9 +13,10 @@ use pixodrome_engine::{
     EacCondition, EacState, EacSubject, Excluded, ExcludedReason, ExpectedRestart,
     FOLLOW_DEFAULT_KERNEL, FaultyModule, KeptKernel, LIST_ENROLLED_KEYS, LeftInPlaceReason,
     Leftover, LeftoverOutcome, Modification, ModuleSignature, NotReadyReason, OLDER_KERNEL_ROOM,
-    Place, Plan, PlannedLeftover, REMOVE_REFUSED_KERNELS, REMOVE_SUPERSEDED_KERNEL, Refusal,
-    RefusedKernels, Retained, RetainedReason, Rule, SHOW_DEFAULT_ENTRY, SUPPORTED_FEDORA,
-    SecureBoot, State, UndeterminedReason, Violation, Warning,
+    Place, Plan, PlannedLeftover, REBUILD_OTHER_MODULES, REMOVE_REFUSED_KERNELS,
+    REMOVE_SUPERSEDED_KERNEL, Refusal, RefusedKernels, Retained, RetainedReason, Rule,
+    SHOW_DEFAULT_ENTRY, SUPPORTED_FEDORA, SecureBoot, State, UndeterminedReason, Violation,
+    Warning,
 };
 use serde_json::{Map, Value, json};
 
@@ -605,6 +606,17 @@ fn warning(warning: &Warning) -> Value {
             "key": key,
             "waiting": waiting,
             "kept": kept,
+        }),
+        Warning::FormerPersonalKey {
+            leftover,
+            signed,
+            next,
+        } => json!({
+            "code": "former-personal-key",
+            "leftover": leftover,
+            "signed": signed,
+            "next": next,
+            "rebuild_modules_command": REBUILD_OTHER_MODULES,
         }),
         Warning::UsageToChoose { usages } => {
             json!({ "code": "usage-to-choose", "usages": usages })

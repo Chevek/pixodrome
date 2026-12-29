@@ -592,7 +592,7 @@ case_refused_kernel() {
     # akmods, which the key needs, brings the last CachyOS kernel with its headers.
     expect_default "once signed" "$newer"
     show_firmware 1
-    expect_plan warnings ""
+    expect_plan warnings former-personal-key
     expect_plan "state $signing" "done"
     expect_plan "state $cachyos" "done"
     inside "dnf reinstall -y '$kernel-core-$newer'" || fail "$newer cannot be installed again"

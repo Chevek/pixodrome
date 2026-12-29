@@ -11,6 +11,7 @@ use crate::detections::{
 };
 use crate::driver_module::{DriverSignature, MissingModule};
 use crate::eac::blocking_options;
+use crate::former_key::is_driver_signed_locally;
 use crate::kept_kernel::{KeptKernel, accepts_fedora, kept_kernel};
 use crate::states::{OlderKernel, Presence, Signer, States, check_states};
 use crate::{
@@ -50,6 +51,8 @@ pub struct Analysis {
     pub(crate) accepts_fedora: bool,
     /// What Secure Boot does with this driver.
     pub(crate) driver_signature: DriverSignature,
+    /// Only known next to the personal key: see [`crate::FormerKeyStep`].
+    pub(crate) is_driver_signed_locally: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
@@ -148,6 +151,7 @@ impl Analysis {
         self.kept_kernel = kept_kernel(machine);
         self.accepts_fedora = accepts_fedora(self, &run);
         self.driver_signature = DriverSignature::find(catalogue, self, &run);
+        self.is_driver_signed_locally = is_driver_signed_locally(self, &run);
     }
 
     /// The same machine, once its NVIDIA driver works.
@@ -251,6 +255,7 @@ pub fn analyse_for(
         kept_kernel: None,
         accepts_fedora: false,
         driver_signature: DriverSignature::Unknown,
+        is_driver_signed_locally: false,
     })
 }
 

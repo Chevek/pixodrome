@@ -103,7 +103,8 @@ En machine virtuelle ou en conteneur :
 - Où vont les messages des crochets de noyau : lu seulement dans la source de DNF.
 - Les titres `[no NVIDIA driver]` à l'écran de GRUB.
 - Les codes de `skopeo inspect` sur Fedora 44 (1.22.4).
-- `pixodrome-driver-key rebuild` avec la série 580.
+- `pixodrome-driver-key rebuild` et `rebuild-local` avec la série 580.
+- Quitter une ancienne clé personnelle avec un vrai firmware et un vrai écran MOK, clés d'usine comprises.
 - Le verrou du noyau (`versionlock`) avec le temps, et la nouvelle tentative après le trousseau RPM occupé : simulés seulement.
 
 Sur l'ordinateur simulé seulement : processeur x86-64-v2, système sans Btrfs, disque plein pour les journaux, DaVinci Helper présent.

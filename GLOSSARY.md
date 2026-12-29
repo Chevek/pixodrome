@@ -271,7 +271,7 @@ _En anglais_: Setup Mode
 _Avoid_: mode configuration, mode installation, Custom Mode
 
 **Clé personnelle**:
-Ancienne clé Secure Boot propre à la machine, enregistrée dans la base « db » du firmware. Là où elle est déjà, elle signe encore le noyau CachyOS et les modules compilés localement.
+Ancienne clé Secure Boot propre à la machine, enregistrée dans la base « db » du firmware. Là où elle est déjà, elle signe encore le noyau CachyOS et les modules compilés localement, et le plan la montre comme un **reste**.
 _En anglais_: personal key
 _Avoid_: MOK, clé akmods
 

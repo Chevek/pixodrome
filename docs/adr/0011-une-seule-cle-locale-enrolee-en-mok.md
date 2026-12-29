@@ -9,7 +9,7 @@ Cette décision remplace :
 
 Restent valables : les ADR 0002, 0007, 0009 et 0010 ; de l'ADR 0006, aucun pilote en place n'est remplacé sans demande, et une clé MOK inconnue laisse le choix du pilote à l'utilisateur ; de l'ADR 0008, CachyOS ne vient que sur demande, et l'état de Secure Boot est expliqué sans être recommandé.
 
-La clé personnelle marche encore tant que son retrait n'est pas fait. Elle deviendra un reste, signalé avec la marche à suivre.
+La clé personnelle marche encore tant que son retrait n'est pas fait. Elle est montrée comme un reste, avec la marche à suivre ([détail](../../documentations/secure-boot.md#une-ancienne-clé-personnelle--quitter-cette-clé)).
 
 ## La reconnaître sans root
 

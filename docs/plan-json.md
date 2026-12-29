@@ -290,6 +290,12 @@ Puis un seul de ces trois, au plus. Le bilan doit le rappeler : `NextSteps` le d
 | `check-secure-boot-after-restart` | `key` | *Information.* Ce plan enrôle cette clé, ou une application vient de le faire. Rien à faire dans le firmware : proposer le seul redémarrage normal, puis dire de relancer Pixodrome pour vérifier. Beaucoup de firmwares réactivent seuls Secure Boot |
 | `secure-boot-still-off` | `key` | *Information.* La clé est enrôlée et l'ordinateur a redémarré, mais Secure Boot est inactif. Une fois le plan appliqué, et sans `not-ready-for-secure-boot`, montrer comment le réactiver, avec le chemin de `brand`. Dire de ne pas restaurer les clés d'usine |
 
+Puis, à part :
+
+| Code | Champs | Sens et conduite |
+|---|---|---|
+| `former-personal-key` | `leftover`, `signed`, `next`, `rebuild_modules_command` | *Information.* Le firmware a une ancienne clé personnelle, montrée comme le reste `leftover`. Voir le détail ci-dessous |
+
 `local-key-first`, quand un noyau CachyOS, ou un pilote qui en remplacerait un autre, attend la clé locale qui le signe ([pourquoi](../documentations/secure-boot.md#la-clé-locale-dabord)) :
 
 - `key` : la modification qui demande d'enrôler la clé. Elle est dans ce plan, avec tout ce qui n'attend pas.
@@ -297,6 +303,23 @@ Puis un seul de ces trois, au plus. Le bilan doit le rappeler : `NextSteps` le d
 - `kept` : les modifications et les restes que rien ne remplace d'ici là. Un état indéterminé y compte : ne pas affirmer que le pilote est là, ni qu'il marche. Vide si seul un noyau CachyOS attend : dire alors que l'ordinateur démarre avec le noyau de Fedora.
 - Dire de redémarrer, de confirmer la clé à l'écran MOK, puis de relancer Pixodrome avec les mêmes choix. Dire aussi qu'un écran manqué ne change rien : le pilote en place reste, et le noyau de Fedora démarre.
 - Le bilan le rappelle : `NextSteps` le donne dans `next_pass`, avec le moment du passage suivant.
+
+`former-personal-key` ([marche à suivre complète](../documentations/secure-boot.md#une-ancienne-clé-personnelle--quitter-cette-clé)) :
+
+- Rien n'est urgent, et rien n'est converti d'office. Le dire.
+- `signed` : les modifications et les restes que la clé locale n'a pas signés, ou peut-être. S'il n'est pas vide, dire **de ne pas restaurer les clés d'usine** : elles effacent cette clé, et Secure Boot refuserait alors ce que nomme `signed`. Seule exception, `restore-factory-keys` avec « Protected Games » : ce sont des noyaux CachyOS, inutilisables avec ce pilote. Dire seulement qu'ils ne démarreront plus.
+- `next` : l'étape suivante, une seule à la fois. Après chacune, relancer Pixodrome.
+- `rebuild_modules_command` : pour les autres modules d'`akmods`, que Pixodrome ne connaît pas. À donner avec `restore-factory-keys`, et à lancer une fois la clé locale acceptée.
+
+| `next.code` | Conduite |
+|---|---|
+| `turn-secure-boot-on` | Secure Boot est inactif, ou son état inconnu : l'activer d'abord, sans restaurer les clés d'usine |
+| `ask-for-local-key` (`add`) | proposer d'ajouter `add` aux choix. Dire que les jeux à EAC v2 refusent cette clé |
+| `confirm-local-key` | elle est demandée, par ce plan ou avant : redémarrer et la confirmer à l'écran MOK |
+| `sign-kernels` | elle est acceptée : ce plan signe les noyaux, sauf refus |
+| `rebuild-driver` (`command`) | montrer `command` entière, à lancer par l'utilisateur. Pixodrome ne l'exécute pas |
+| `keep-it` | la clé locale part, pour les jeux protégés : l'ancienne clé est alors la seule à signer les noyaux de `signed`. Dire de la laisser |
+| `restore-factory-keys` | plus rien de connu n'a besoin de l'ancienne clé : la laisser, ou restaurer les clés d'usine. Rappeler les clés de récupération BitLocker et LUKS |
 
 `eac-entry-later`, en Setup Mode ou avec Secure Boot actif :
 
