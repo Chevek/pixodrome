@@ -1661,8 +1661,15 @@ fn gives_what_becomes_of_an_installed_cachyos_kernel() {
         "kernels": ["kernel-cachyos-lto"],
         "fedora_default": "left-out",
     });
-    let warnings = plan_json(&[], &former).1["warnings"].take();
-    assert_eq!(warnings[0], unknown, "{warnings}");
+    let plan = plan_json(&[], &former).1;
+    assert_eq!(plan["warnings"][0], unknown, "{plan}");
+    // Nor does the part about Secure Boot say that this kernel starts with it, or that it does not.
+    let codes = plan["secure_boot"]["on"].as_array().unwrap().iter();
+    let codes: Vec<_> = codes.map(|one| one["code"].as_str().unwrap()).collect();
+    assert!(!codes.is_empty());
+    for code in ["cachyos-signed", "refused-kernels-installed"] {
+        assert!(!codes.contains(&code), "{codes:?}");
+    }
 
     let ready = there(machine_for_the_cachyos_kernel())
         .setup_mode(None)
