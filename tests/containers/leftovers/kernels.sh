@@ -633,7 +633,8 @@ case_driver_kernel() {
     last="$(podman exec "$container" grubby --default-kernel)" last="${last##*/vmlinuz-}"
     restart_with "$last"
     expect_signature "its key waits for the MOK screen" 10 module
-    expect_plan warnings refused-kernels
+    # This key would sign the CachyOS kernel too, which could then be the default one again.
+    expect_plan warnings "refused-kernels local-key-first"
     inside 'cp /etc/pki/akmods/certs/public_key.der /root/enrolled/akmods.der; rm /root/requests; show-keys' ||
         fail "the key cannot be enrolled"
     expect_signature "its key is enrolled" 0 module
