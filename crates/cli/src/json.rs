@@ -684,6 +684,16 @@ fn warning(warning: &Warning) -> Value {
             "planned_key": planned_key,
             "ways": ways,
         }),
+        Warning::KernelNeedsDriver {
+            kernel,
+            applied,
+            add,
+        } => json!({
+            "code": "kernel-needs-driver",
+            "kernel": kernel,
+            "applied": applied,
+            "add": add,
+        }),
         Warning::AppliedIncompatible { applied, with } => {
             json!({ "code": "applied-incompatible", "applied": applied, "with": with })
         }

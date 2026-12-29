@@ -144,7 +144,7 @@ case_default_kernel() {
     start "$AMD"
     install_pixodrome
     show_firmware 0
-    kernel="$(ask retained kernel-cachyos-lto kernel-cachyos-lts)" || fail "no plan"
+    add_cachyos_kernel
     prepare_default_kernel
 
     install_kernel "kernel-core-$first"
@@ -178,7 +178,7 @@ case_default_kernel() {
     expect_default "installed again" "$last"
     run_again $fedora
 
-    choices=()
+    choices=(--add "$kernel")
     expect_plan "state $cachyos" to-do
     # Only that the plan installs the kernel whole, unsigned: not that $fedora stays.
     expect_plan warnings unsigned-kernels
@@ -316,7 +316,7 @@ case_lts_580xx() {
     current="$(versions_of kernel-cachyos-core | tail -n 1)"
     install_kernel "kernel-core-$last kernel-modules-$last kernel-devel-matched-$last"
     show_running_kernel "$last.x86_64"
-    expect_plan "retained kernel-cachyos-lto kernel-cachyos-gcc $kernel" "$kernel"
+    expect_plan cachyos "$kernel"
     apply_needs "$driver"
     commands="$(terra_commands -580xx)"
     as_pixodrome $driver "$commands" || fail "the commands of $driver failed"
@@ -335,6 +335,10 @@ case_lts_580xx() {
     expect_plan "state $driver" "done"
 
     restart_with "$last.x86_64"
+    # The other one is installed, and stays: the LTS one only comes on request.
+    expect_plan warnings ""
+    expect_plan "retained kernel-cachyos-lto kernel-cachyos-gcc $kernel $cachyos" ""
+    choices=(--add "$kernel")
     expect_plan warnings "unsigned-kernels superseded-kernel"
     expect_plan "retained kernel-cachyos-lto kernel-cachyos-gcc $kernel" "$kernel"
     packages > "$work/before"
@@ -510,10 +514,12 @@ case_refused_kernel() {
     start "$AMD"
     install_pixodrome
     show_firmware 0
-    kernel="$(ask retained kernel-cachyos-lto kernel-cachyos-lts)" || fail "no plan"
+    add_cachyos_kernel
     prepare_default_kernel
     install_kernel "kernel-core-$first"
     install_kernel "$kernel-core-$old $kernel-$old"
+    # Installed, it needs no choice.
+    choices=()
     expect_plan "retained $cachyos $fedora" "$cachyos"
     apply $cachyos
     expect_default "with Secure Boot off" "$old"
@@ -641,7 +647,7 @@ case_signed_default() {
     start "$AMD"
     install_pixodrome
     show_firmware 0
-    kernel="$(ask retained kernel-cachyos-lto kernel-cachyos-lts)" || fail "no plan"
+    add_cachyos_kernel
     prepare_default_kernel
     prepare "dnf install -y openssl sbsigntools"
     install_kernel "kernel-core-$first"
@@ -684,7 +690,7 @@ case_local_signing() {
     start "$AMD" --tmpfs /boot:rw,size=1500m,mode=755
     install_pixodrome
     show_firmware 0
-    kernel="$(ask retained kernel-cachyos-lto kernel-cachyos-lts)" || fail "no plan"
+    add_cachyos_kernel
     prepare_default_kernel
     install_kernel "kernel-core-$first"
     install_kernel "$kernel-core-$old $kernel-$old"

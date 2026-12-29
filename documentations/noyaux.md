@@ -14,7 +14,7 @@ Ailleurs :
 
 | Question | Code | Tests |
 |---|---|---|
-| Quel noyau proposer | `kernel-cachyos-*` dans `modifications.toml` | `crates/engine/tests/real_catalogue.rs` |
+| Quel noyau proposer | `kernel-cachyos-*` dans `modifications.toml`, `crates/engine/src/cachyos.rs` | `crates/engine/tests/cachyos.rs`, `crates/engine/tests/real_catalogue.rs` |
 | Noyau par défaut | `system/pixodrome-default-kernel`, `system/98-pixodrome-driver-default.install`, `system/98-pixodrome-fedora-default.install` | `tests/driver-default.sh`, `tests/fedora-default.sh`, `tests/signed-default.sh`, cas `signed_default`, `driver_default`, `driver_default_580xx`, `default_kernel`, `default_kernel_nvidia`, `lts_580xx` |
 | Noyau repris dans l'archive de Fedora | `system/pixodrome-fedora-kernel`, `system/pixodrome-driver-kernel` | `tests/fedora-kernel.sh`, `tests/driver-kernel.sh`, cas `kept_kernel_580xx`, `no_kernel_580xx` |
 | Quels noyaux ont le module NVIDIA | `system/pixodrome-driver-module` | `tests/driver-module.sh` |
@@ -23,6 +23,13 @@ Ailleurs :
 | Noyau refusé | `crates/engine/src/refused_kernels.rs` | `crates/engine/tests/real_catalogue.rs`, cas `refused_kernel` |
 
 ## Quel noyau CachyOS, pour quel ordinateur ?
+
+L'utilisateur voit un seul choix, « CachyOS Kernel », jamais coché au départ, avec ou sans Secure Boot : aucun gain en jeu n'est démontré ([ADR 0008](../docs/adr/0008-cachyos-sur-demande-avec-secure-boot.md)). La variante suit le processeur et la carte. Demander ou refuser n'importe laquelle vaut pour celle de l'ordinateur (`crates/engine/src/cachyos.rs`).
+
+- **Déjà installé** : ce noyau reste retenu, avec ses réglages et sa place par défaut, sans être demandé. S'il ne convient plus à la carte, il reste aussi, mais la variante qui convient ne vient que sur demande.
+- **Carte NVIDIA absente des listes** : ni pilote ni noyau d'office. **Carte trop ancienne** : comme sans carte NVIDIA.
+- **« Protected Games » en place** : ce pilote ne va qu'avec le noyau Fedora. Le plan le garde, laisse CachyOS de côté, et propose d'ajouter « Performance » avec lui (`kernel-needs-driver`).
+- **Sans Secure Boot** : le texte montré avant le choix dit que ce noyau ne démarrera plus si Secure Boot est activé sans repasser par Pixodrome.
 
 | Modification | Paquet, COPR `bieszczaders/…` | Processeur | Carte | Secure Boot |
 |---|---|---|---|---|
@@ -40,17 +47,17 @@ Aucun réglage SELinux n'est nécessaire pour charger leurs modules : `domain_ke
 
 ### Série 580 : seulement le noyau LTS
 
-Décision du mainteneur, 28/12/2026 ([ticket nº 107](https://github.com/Chevek/pixodrome/issues/107)) : une carte limitée au pilote 580 ne se voit proposer que `kernel-cachyos-lts`, même à côté d'une carte récente. Si le noyau CachyOS courant est déjà là, Pixodrome propose le LTS et **laisse l'autre installé**.
+Décision du mainteneur, 28/12/2026 ([ticket nº 107](https://github.com/Chevek/pixodrome/issues/107)) : une carte limitée au pilote 580 ne se voit proposer que `kernel-cachyos-lts`, même à côté d'une carte récente. Si le noyau CachyOS courant est déjà là, le LTS vient sur demande, et Pixodrome **laisse l'autre installé**.
 
 Raison : le pilote 580.196.11 ne se compile pas pour le noyau courant, 7.4.0. Le COPR compile le LTS pour x86-64-v2, avec `sched_ext` (configuration du paquet 6.18.70 lue le 28/12/2026).
 
 Quand le noyau courant est déjà installé :
 
-- le plan dit que l'autre reste (`superseded-kernel`), et aucune commande ne le retire. L'utilisateur peut le faire une fois démarré sur le LTS : `sudo dnf remove kernel-cachyos-core kernel-cachyos-devel` ;
+- si le LTS est demandé ou déjà là, le plan dit que l'autre reste (`superseded-kernel`), et aucune commande ne le retire. L'utilisateur peut le faire une fois démarré sur le LTS : `sudo dnf remove kernel-cachyos-core kernel-cachyos-devel` ;
 - `pixodrome-default-kernel cachyos` met le LTS avant les autres noyaux CachyOS tant que le pilote 580 est là, même si un autre a encore son module (`pixodrome-driver-module order`) ;
-- si l'ordinateur tourne justement sur le noyau sans module, seule la réparation du pilote est permise. Elle met par défaut un autre noyau, voir [`nvidia.md`](nvidia.md#pour-quel-noyau-le-pilote-est-il-compilé-). Après le redémarrage sur ce noyau, le plan propose le LTS.
+- si l'ordinateur tourne justement sur le noyau sans module, seule la réparation du pilote est permise. Elle met par défaut un autre noyau, voir [`nvidia.md`](nvidia.md#pour-quel-noyau-le-pilote-est-il-compilé-). Après le redémarrage sur ce noyau, le LTS peut être demandé.
 
-Vérifié le 28/12/2026 en conteneur (cas `lts_580xx`), avec les vrais noyaux, `grubby`, `akmods` et le pilote de Terra : réparation sur 7.4.0-5, qui rend le noyau Fedora 7.3.11 par défaut ; passage au LTS 6.18.70, compilé et mis par défaut sans aucun retrait, gardé après une réinstallation de l'autre ; retrait de l'autre par la commande montrée. `uname -r` et la carte étaient simulés.
+Vérifié le 28/12/2026 en conteneur (cas `lts_580xx`), avec les vrais noyaux, `grubby`, `akmods` et le pilote de Terra : réparation sur 7.4.0-5, qui rend le noyau Fedora 7.3.11 par défaut ; passage au LTS 6.18.70, compilé et mis par défaut sans aucun retrait, gardé après une réinstallation de l'autre ; retrait de l'autre par la commande montrée. `uname -r` et la carte étaient simulés. Refait le 29/12/2026, Fedora 44 et 45, avec le LTS demandé par l'utilisateur.
 
 ### CachyOS avec NVIDIA et Secure Boot : qu'attend-on ?
 
@@ -198,7 +205,7 @@ Aucune de ces commandes ne modifie le système. Le plan ne peut pas lire le noya
 | Constat | Cause | Suite |
 |---|---|---|
 | `98-pixodrome-fedora-default.install` est là, `cachy-default.actions` non | `kernel-fedora-default` a été appliqué : d'office si Secure Boot refuse un noyau, ou avant de l'activer | Normal tant que CachyOS n'est pas signé. Ensuite, sans carte NVIDIA, `kernel-cachyos-default` revient dans le plan. Voir [« Secure Boot refuse un noyau »](#secure-boot-refuse-un-noyau--que-faire-) |
-| Ni l'un ni l'autre | Aucun choix : le dernier noyau installé démarre par défaut, une fois qu'il a son module si `98-pixodrome-driver-default.install` est là | Appliquer `kernel-cachyos-default` |
+| Ni l'un ni l'autre | Aucun choix : le dernier noyau installé démarre par défaut, une fois qu'il a son module si `98-pixodrome-driver-default.install` est là | Normal si CachyOS n'a pas été demandé. Sinon, appliquer `kernel-cachyos-default` |
 | `cachy-default.actions` est là, mais `dnf --version` ne montre pas le greffon `actions`, ou le montre en version `0.0.0` | Greffon absent, ou coupé dans `/etc/dnf` | Voir [`fedora.md`](fedora.md#comment-bloquer-ou-rejouer-une-transaction-) |
 | `kernels` ne nomme aucun noyau CachyOS | Le module NVIDIA manque : en attente d'`akmods`, ou compilation en échec | `/var/cache/akmods/nvidia/` (journaux `*.failed.log`), `/var/lib/pixodrome/driver-not-built`. Puis [`nvidia.md`](nvidia.md#pour-quel-noyau-le-pilote-est-il-compilé-) |
 | `/var/lib/pixodrome/waiting-kernel` existe | Le premier noyau nommé attend son module, le second démarre en attendant | Comme pour `kernels` |

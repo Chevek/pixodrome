@@ -35,6 +35,7 @@ Le point d'entrée pour chaque question.
 | Champs du catalogue et règles de validité | en-tête de `modifications.toml`, puis `crates/engine/src/catalogue.rs` |
 | « Déjà fait », « à faire », « indéterminé » | `crates/engine/src/states.rs` |
 | Pourquoi une modification est retenue ou écartée | `crates/engine/src/resolution.rs`, `suitability.rs` ; codes : `plan.rs` |
+| Le noyau CachyOS : un seul choix, sa variante, le pilote qu'il lui faut | `crates/engine/src/cachyos.rs` |
 | Secure Boot dans le plan | `crates/engine/src/secure_boot.rs`, `precautions.rs`, `refused_kernels.rs`, `usages.rs` |
 | Noyau ou pilote NVIDIA que Secure Boot refuse | `system/pixodrome-signatures`, appelé par `system/pixodrome-default-kernel` et `crates/engine/src/driver_module.rs` ; avertissements : `crates/engine/src/refused_kernels.rs` |
 | Noyau pour lequel le pilote NVIDIA est compilé, archive de Fedora | `system/pixodrome-driver-kernel`, `system/pixodrome-fedora-kernel` ; `documentations/nvidia.md` |

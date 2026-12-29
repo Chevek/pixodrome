@@ -580,17 +580,11 @@ fn says_what_the_eac_entry_lacks() {
 
 #[test]
 fn an_old_processor_receives_no_cachyos_kernel() {
-    for (id, level) in [
-        ("kernel-cachyos-lto", Detection::CpuV3),
-        ("kernel-cachyos-gcc", Detection::CpuV3),
-        ("kernel-cachyos-lts", Detection::CpuV2),
-    ] {
-        let detections = vec![level];
-        assert_eq!(
-            why_not(with_processor(V1_FLAGS), id),
-            Some(ExcludedReason::NotDetected { detections })
-        );
-    }
+    let detections = vec![Detection::CpuV2];
+    assert_eq!(
+        why_not(with_processor(V1_FLAGS), "kernel-cachyos-lts"),
+        Some(ExcludedReason::NotDetected { detections })
+    );
 }
 
 #[test]

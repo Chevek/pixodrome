@@ -794,7 +794,7 @@ fn explains_exclusive_choices_and_what_cannot_be_undone() {
 
     let kept = output(&[]);
     for line in [
-        "Why: already applied, so it stays the one retained of its group",
+        "Why: already applied, so it stays",
         "Why: needed by signing",
         "Why not: only one of its group is possible, and this plan takes fast",
     ] {
@@ -1526,7 +1526,16 @@ fn explains_the_risk_of_the_setup_mode_on_a_dell() {
         "{kernel}"
     );
 
-    let (_, output, _) = command(&["plan", "--add", "secure-boot-key"], &machine);
+    let (_, output, _) = command(
+        &[
+            "plan",
+            "--add",
+            "secure-boot-key",
+            "--add",
+            "kernel-cachyos-lto",
+        ],
+        &machine,
+    );
     let (_, risk) = output
         .split_once("\nWarning: you added secure-boot-key")
         .unwrap();
@@ -1729,7 +1738,7 @@ in the firmware settings.
    If you turn it off:
    - This computer no longer checks what starts: that removes a protection.
    - Games that need Easy Anti-Cheat v2, like Fortnite, do not start under Linux.
-   - The CachyOS kernel is installed without a step in the firmware settings.
+   - The CachyOS kernel only comes in addition, if you ask for it, without a step in the firmware settings.
    About the CachyOS kernel: it may improve responsiveness when the processor is very busy. No gain in frames \
 per second is demonstrated.
    Decide before applying a plan, because it depends on this. Both are possible: Pixodrome recommends neither, \
@@ -1746,7 +1755,7 @@ Secure Boot is off.
    Now that it is off:
    - This computer does not check what starts: that removes a protection.
    - Games that need Easy Anti-Cheat v2, like Fortnite, do not start under Linux.
-   - The CachyOS kernel is installed without a step in the firmware settings.
+   - The CachyOS kernel only comes in addition, if you ask for it, without a step in the firmware settings.
    - Pixodrome chooses the NVIDIA driver \"Performance\".
    If you turn it on:
    - This computer checks what starts.
@@ -1799,7 +1808,7 @@ The firmware of this computer does not have Secure Boot.
    Without it:
    - This computer does not check what starts: that removes a protection.
    - Games that need Easy Anti-Cheat v2, like Fortnite, do not start under Linux.
-   - The CachyOS kernel is installed without a step in the firmware settings.
+   - The CachyOS kernel only comes in addition, if you ask for it, without a step in the firmware settings.
    About the CachyOS kernel: it may improve responsiveness when the processor is very busy. No gain in frames \
 per second is demonstrated.
 "

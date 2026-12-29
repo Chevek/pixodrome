@@ -82,7 +82,7 @@ Machine : `45-kde-setup-mode`.
 
 Machine : `44-gnome-off`.
 
-1. `pixodrome-cli apply` :
+1. `pixodrome-cli apply --add kernel-cachyos-lto` :
    - le plan dit que ce firmware n'a pas Secure Boot, et la question « garder ou changer » n'est pas posée ;
    - bilan sans échec. Redémarrer.
 2. Après le redémarrage :
@@ -141,13 +141,13 @@ Machine : `45-gnome-secure-boot` ou `44-kde-secure-boot`. Une machine `off` ne c
    - il n'est pas appliqué, et aucun mot de passe n'est demandé. Le texte parle de BitLocker, puis donne les étapes numérées. Répondre `y`.
 2. Décocher « Attempt Secure Boot », puis démarrer :
    - `mokutil --sb-state` : « SecureBoot disabled » ;
-   - `pixodrome-cli plan` commence par « Secure Boot is off » et retient le noyau CachyOS, sans étape dans le firmware.
+   - `pixodrome-cli plan` commence par « Secure Boot is off » et ne retient pas le noyau CachyOS : il est possible sur demande, sans étape dans le firmware.
 
 ## H. Secure Boot : de « inactif » à « actif », avec le noyau CachyOS
 
 La même machine, après G.
 
-1. Appliquer :
+1. `pixodrome-cli apply --add kernel-cachyos-lto` :
    - le plan **et** le bilan disent que rien ne signe le noyau CachyOS, et quoi faire. Redémarrer.
 2. `uname -r` contient `cachyos`. `pixodrome-cli apply`, répondre `c` :
    - il avertit que ce noyau ne démarrerait pas, et propose de remettre d'abord le noyau Fedora par défaut. Répondre `n`.
@@ -165,7 +165,7 @@ La même machine, après G.
 
 Machine : `45-kde-secure-boot`, avec Secure Boot désactivé comme dans G, et `card … nvidia` avant chaque commande. L'essai montre l'ordre des étapes et l'écran MOK, pas que le pilote affiche une image.
 
-1. Appliquer : « Performance » et le noyau `kernel-cachyos-gcc` sont installés. Redémarrer.
+1. `pixodrome-cli apply --add kernel-cachyos-gcc` : « Performance » et ce noyau sont installés. Redémarrer.
 2. `pixodrome-cli apply`, répondre `c` :
    - il propose, dans cet ordre, la clé d'Universal Blue, « Protected Games » et le noyau Fedora par défaut, puis annonce la suite : redémarrer, accepter la clé, relancer. Répondre `y`.
    - Le code s'affiche. À la fin, seul le redémarrage **normal** est proposé. Noter le code, confirmer qu'il est noté, puis redémarrer.
@@ -179,7 +179,7 @@ Machine : `45-kde-secure-boot`, avec Secure Boot désactivé comme dans G, et `c
 
 Machine : `45-gnome-secure-boot` ou `44-kde-secure-boot`, avec Secure Boot désactivé.
 
-1. Appliquer, redémarrer :
+1. `pixodrome-cli apply --add kernel-cachyos-lto`, redémarrer :
    - `uname -r` contient `cachyos`.
 2. Sans Pixodrome : `systemctl reboot --firmware-setup`, cocher « Attempt Secure Boot », puis ne rien toucher :
    - l'écran affiche « bad shim signature », puis « you need to load the kernel first » ;
@@ -313,14 +313,14 @@ Machines : `44-kde-off` et `45-kde-off`. Avec le catalogue réduit de P, et un d
 
 Machines : `44-gnome-off`, `44-kde-off`, `45-gnome-off`, `45-kde-off`. Avec le vrai catalogue, une machine vieillie, Firefox compris, et un dépôt local pour l'étape 4 (« Préparer une situation » dans `tests/vm/README.md`).
 
-1. `pixodrome-cli apply --refuse coding-fonts --refuse warehouse` :
+1. `pixodrome-cli apply --add kernel-cachyos-lto --refuse coding-fonts --refuse warehouse` :
    - les mises à jour sont exigées avant l'application, avec leur taille. Répondre `y`, puis le mot de passe.
    - À la fin, `y`, garder les choix, puis confirmer dans la fenêtre du bureau.
 2. Ne rien faire :
    - la mise à jour s'installe, l'ordinateur redémarre seul une seconde fois, avec le nouveau noyau.
 3. Ouvrir Ptyxis ou Konsole :
    - « Pixodrome can continue: pixodrome-cli apply --resume (or --forget to give up) ».
-   - `pixodrome-cli apply --resume` dit que les mises à jour sont installées, garde les deux refus, puis applique tout sans échec.
+   - `pixodrome-cli apply --resume` dit que les mises à jour sont installées, garde les choix, puis applique tout sans échec.
    - Après le redémarrage, le noyau CachyOS démarre et le rappel ne s'affiche plus.
 4. Échec au redémarrage : `touch /fails` avant de redémarrer :
    - `--resume` dit que la mise à jour a échoué **pendant le redémarrage**, nomme le paquet en cause, et exige de recommencer.
@@ -341,9 +341,9 @@ Machine : `45-kde-off`, préparée comme pour R. Q avec le vrai catalogue et de 
 
 Machine : `45-gnome-off`, vieillie comme pour R, avec `card … nvidia` avant chaque commande et un pilote de Terra plus ancien.
 
-1. `pixodrome-cli apply`, et `Ctrl+C` pendant la compilation :
+1. `pixodrome-cli apply --add kernel-cachyos-gcc`, et `Ctrl+C` pendant la compilation :
    - elle s'arrête en quelques secondes, avec ses compilateurs. `/tmp` est vide (`PrivateTmp`), les en-têtes du noyau à venir sont retirés, rien n'est programmé.
-2. Relancer, aller au bout, redémarrer :
+2. Relancer la même commande, aller au bout, redémarrer :
    - le module du nouveau pilote est là pour les deux noyaux dès le premier démarrage. `akmods` ne compile rien : moins d'une seconde.
    - `--resume` applique le reste, dont le noyau CachyOS, qui démarre avec son module.
 3. Retirer le module du noyau en cours, sans redémarrer, car `akmods` le referait au démarrage : `sudo dnf remove "kmod-nvidia-$(uname -r)*"`. `pixodrome-cli apply` :

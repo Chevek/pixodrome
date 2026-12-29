@@ -24,6 +24,7 @@
 pub const INSTALLED_CATALOGUE: &str = "/usr/share/pixodrome/modifications.toml";
 
 mod analysis;
+mod cachyos;
 mod catalogue;
 mod default_kernel;
 mod detections;

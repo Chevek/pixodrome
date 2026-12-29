@@ -147,7 +147,9 @@ fn sentence(effect: &SecureBootEffect, is_change: bool) -> String {
                 .into()
         }
         SecureBootEffect::CachyosWithoutFirmwareStep => {
-            "The CachyOS kernel is installed without a step in the firmware settings".into()
+            "The CachyOS kernel only comes in addition, if you ask for it, without a step in the \
+             firmware settings"
+                .into()
         }
         SecureBootEffect::ProtectedGames => {
             "Pixodrome chooses the NVIDIA driver \"Protected Games\"".into()

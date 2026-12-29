@@ -24,7 +24,9 @@
 #              elle est déjà faite, et le plan explique l'étape
 # unsigned_kernel  installe un noyau qu'aucune clé du firmware n'a signé : Secure
 #              Boot, s'il est actif, le refuse tant que la clé personnelle ne le signe
-#              pas. Son état est vérifié même s'il ne convient plus à la machine
+#              pas. Son état est vérifié même s'il ne convient plus à la machine.
+#              Installé, il est retenu sans « default ». Les noyaux ainsi marqués sont
+#              les variantes d'un seul choix : le plan ne montre que celle de la machine
 # before_secure_boot  à appliquer avant que l'utilisateur active Secure Boot, si ce
 #              qui est sur la machine serait refusé : un noyau (unsigned_kernel), ou un
 #              autre pilote du même « choice ». Pixodrome le propose alors, seul
@@ -832,26 +834,30 @@ removes = ["lact-libadwaita"]
 
 # ───────────────────────── Noyau CachyOS ──────────────────────────
 #
+# Un seul choix pour l'utilisateur, jamais coché d'office : aucun gain en jeu n'est démontré.
+# Ces trois variantes portent le même titre. Leurs « when » disent laquelle est pour cet
+# ordinateur, et le nom de n'importe laquelle demande celle-là (crates/engine/src/cachyos.rs).
+# Un noyau déjà installé reste retenu, avec ses réglages.
 # Le noyau Fedora reste installé : secours, et seul accepté par EAC v2.
 # En Setup Mode, ou avec la clé personnelle enrôlée, Secure Boot doit être
 # réactivé : les mêmes règles s'appliquent.
 # Le pilote NVIDIA 580 ne se compile pas pour le noyau CachyOS courant (7.4.0) : ses cartes
-# n'ont que la version LTS. Si l'autre est déjà installé, il le reste : le plan le dit.
+# n'ont que la version LTS. Si l'autre est déjà installé, il le reste.
 # NVIDIA avec Secure Boot est exclu tant que le correctif du ticket
 # CachyOS/copr-linux-cachyos#101 n'est pas dans le COPR.
 
 [[modification]]
 id = "kernel-cachyos-lto"
 mode = "optional"
-default = true
+default = false
 category = "kernel"
 unsigned_kernel = true
 when = ["cpu-x86-64-v3"]
 when_none = ["gpu-nvidia-current", "gpu-nvidia-580xx"]
 requires_if_secure_boot = ["secure-boot-key"]
-title = "CachyOS Kernel (BORE, ThinLTO)"
+title = "CachyOS Kernel"
 windows = "No equivalent: Windows only has the kernel of Microsoft"
-notice = "May improve responsiveness when the processor is very busy. No gain in frames per second is demonstrated. This source also replaces akmods, the tool of Fedora that builds drivers on this computer, with its own version, which this kernel needs."
+notice = "May improve responsiveness when the processor is very busy. No gain in frames per second is demonstrated. If Secure Boot is off, open Pixodrome before you turn it on: otherwise, this kernel no longer starts. This source also replaces akmods, the tool of Fedora that builds drivers on this computer, with its own version, which this kernel needs."
 summary = "Adds the software source of the CachyOS kernel, and installs this other core of the system next to the one of Fedora."
 takes_effect = "restart"
 needed_to_start = true
@@ -871,15 +877,15 @@ dnf install -y kernel-cachyos-lto kernel-cachyos-lto-devel-matched
 [[modification]]
 id = "kernel-cachyos-gcc"
 mode = "optional"
-default = true
+default = false
 category = "kernel"
 unsigned_kernel = true
 when = ["cpu-x86-64-v3", "gpu-nvidia-current"]
 when_none = ["gpu-nvidia-580xx", "secure-boot", "setup-mode", "personal-key"]
 conflicts = ["nvidia-signed", "nvidia-signed-580xx"]
-title = "CachyOS Kernel (BORE)"
+title = "CachyOS Kernel"
 windows = "No equivalent: Windows only has the kernel of Microsoft"
-notice = "May improve responsiveness when the processor is very busy. No gain in frames per second is demonstrated."
+notice = "May improve responsiveness when the processor is very busy. No gain in frames per second is demonstrated. If Secure Boot is off, open Pixodrome before you turn it on: otherwise, this kernel no longer starts."
 summary = "Adds the software source of the CachyOS kernel, and installs this other core of the system next to the one of Fedora."
 takes_effect = "restart"
 needed_to_start = true
@@ -896,7 +902,7 @@ dnf install -y kernel-cachyos kernel-cachyos-devel-matched
 [[modification]]
 id = "kernel-cachyos-lts"
 mode = "optional"
-default = true
+default = false
 category = "kernel"
 unsigned_kernel = true
 when = ["cpu-x86-64-v2"]
@@ -904,9 +910,9 @@ when_any = ["cpu-x86-64-v2-only", "gpu-nvidia-580xx"]
 when_none = ["nvidia-with-secure-boot"]
 requires_if_secure_boot = ["secure-boot-key"]
 conflicts = ["nvidia-signed", "nvidia-signed-580xx"]
-title = "CachyOS LTS Kernel (BORE)"
+title = "CachyOS Kernel"
 windows = "No equivalent: Windows only has the kernel of Microsoft"
-notice = "May improve responsiveness when the processor is very busy. No gain in frames per second is demonstrated."
+notice = "May improve responsiveness when the processor is very busy. No gain in frames per second is demonstrated. If Secure Boot is off, open Pixodrome before you turn it on: otherwise, this kernel no longer starts."
 summary = "Adds the software source of the CachyOS kernel, and installs its long-term version, for older processors and older NVIDIA cards, next to the kernel of Fedora."
 takes_effect = "restart"
 needed_to_start = true

@@ -301,6 +301,9 @@ elif kind == "leftover-commands":
 elif kind == "retained":
     # Those that are retained among these, in the order of the plan.
     print(*(id for id in retained if id in sys.argv[3:]))
+elif kind == "cachyos":
+    # The one that this computer can have: the plan shows no other.
+    print(*(entry["id"] for entry in plan["excluded"] if entry["title"] == "CachyOS Kernel"))
 elif kind == "blocked":
     blocked = [w for w in plan["warnings"] if w["code"] == "eac-entry-blocked"]
     print(*(word for w in blocked for word in [w["id"], *(o["option"] for o in w["options"])]))
@@ -343,6 +346,17 @@ expect_plan() {
     answer="$(ask "${question[@]}")" || fail "no plan"
     [[ $answer == "$2" ]] || fail "$1: expected $2, got $answer"
     ok "$1: $2"
+}
+
+# Adds the CachyOS kernel, which is never selected at first, to the choices, and names it in
+# $kernel.
+# shellcheck disable=SC2034
+add_cachyos_kernel() {
+    kernel="$(ask cachyos)" || fail "no plan"
+    [[ $kernel == kernel-cachyos-* ]] || fail "one CachyOS kernel expected, got '$kernel'"
+    expect_plan "retained $kernel cachyos-settings kernel-cachyos-default" ""
+    choices+=(--add "$kernel")
+    expect_plan "retained $kernel" "$kernel"
 }
 
 # In Setup Mode, the plan retains neither the personal key nor what it signs by itself: adds

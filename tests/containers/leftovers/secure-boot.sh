@@ -5,10 +5,14 @@
 # The firmware is fake: the real sbctl creates the keys, but enrols none. No factory
 # keys in it, hence no --firmware-builtin.
 case_secure_boot_key() {
+    local kernel
     start "$AMD"
     install_pixodrome
     show_firmware 0 1
+    # The key only comes for what needs it.
     choices=(--add secure-boot-key)
+    expect_plan "retained secure-boot-key" ""
+    add_cachyos_kernel
     apply_needs secure-boot-key
     fake_sbctl
     expect_plan "state secure-boot-key" to-do
