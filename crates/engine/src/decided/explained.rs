@@ -1,6 +1,6 @@
 //! What the user has to know of the kernel, the driver and the key: one explanation for each cause,
-//! from the notes of the decision and from nothing else. What another answer would change is asked of
-//! the decision, with this answer.
+//! from the notes of the decision. The analysis only gives what they do not say: names, and what a check
+//! found. What another answer would change is asked of the decision, with this answer.
 
 use super::{Asked, Follower, NeedsDriver, driver_of};
 use crate::decision::{

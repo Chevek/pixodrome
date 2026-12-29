@@ -1,7 +1,7 @@
 //! The personal key of an older Pixodrome is in the firmware: a leftover, that the local key
 //! replaces. Nothing is converted by itself. Restoring the factory keys erases it, so everything that
-//! it signed first needs another signature: this module says what is left to do before, one step
-//! at a time. See `documentations/secure-boot.md`.
+//! it signed first needs another signature: this module asks what it signed, and names the steps.
+//! `decided/explained.rs` says which one comes next. See `documentations/secure-boot.md`.
 
 use serde::Serialize;
 

@@ -22,7 +22,7 @@ Ailleurs :
 | Ancienne clé personnelle reconnue, en shell | `system/pixodrome-personal-key` | `tests/personal-key.sh` |
 | Étapes dans le firmware | `crates/cli/src/firmware.rs` | `crates/cli/tests/secure_boot.rs` |
 | Changer d'état : ce qui vient avant | `crates/engine/src/precautions.rs`, `crates/cli/src/change.rs` | `crates/engine/tests/real_catalogue.rs`, `crates/cli/tests/secure_boot.rs` |
-| Setup Mode : quand restaurer les clés d'usine | `crates/engine/src/setup_mode.rs` | `crates/engine/tests/setup_mode.rs`, `crates/engine/tests/real_catalogue.rs`, `crates/cli/tests/secure_boot.rs` |
+| Setup Mode : quand restaurer les clés d'usine | `crates/engine/src/decided/readiness.rs`, `crates/engine/src/setup_mode.rs` | `crates/engine/tests/setup_mode.rs`, `crates/engine/tests/real_catalogue.rs`, `crates/cli/tests/secure_boot.rs` |
 | Ancienne clé personnelle : ce qu'elle a signé, marche à suivre | `crates/engine/src/former_key.rs`, `system/pixodrome-signatures cachyos`, `system/pixodrome-akmods-key`, `system/pixodrome-driver-key` | `crates/engine/tests/former_personal_key.rs`, `crates/cli/tests/former_personal_key.rs`, `tests/driver-key.sh`, `tests/mok.sh` |
 | Demandes MOK, code | `system/pixodrome-mok`, `crates/application/src/mok.rs` | `tests/mok.sh`, `tests/containers/apply.sh` |
 
