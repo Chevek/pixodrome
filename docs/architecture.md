@@ -67,6 +67,7 @@ Le point d'entrée pour chaque question.
 | `/run/pixodrome.lock` | une seule application à la fois | assistant root |
 | `/run/pixodrome-restart.json` | un redémarrage est attendu | assistant root |
 | `/run/pixodrome-next-kernel` | noyau choisi par Pixodrome, que le prochain démarrage lancera : d'ici là, DNF ne retire aucun ancien noyau | `system/pixodrome-default-kernel` |
+| `/run/pixodrome-signing.lock` | une seule signature de noyau à la fois. Réservé à root : un verrou sur `/boot`, que tous peuvent lire, retiendrait la signature | `system/96-pixodrome-sign.install` |
 | `/var/log/pixodrome/` | un journal par application, et ceux de la compilation du module NVIDIA | assistant root |
 | `/var/lib/pixodrome/update.json` | dernière mise à jour armée | assistant root |
 | `/var/lib/pixodrome/held-back` | noyau ou pilote laissé de côté par cette mise à jour | `system/pixodrome-module-build` |

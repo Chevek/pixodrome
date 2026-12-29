@@ -81,6 +81,14 @@ expect "a kernel that is not in /boot" '[[ ! -s $said ]]'
 "$hook" remove "$lto" > "$said" 2>&1
 expect "nothing is signed when a kernel leaves" 'is "$lto" local && [[ ! -s $said ]]'
 
+# Anyone may lock what they can read: nobody but root can hold a signature back.
+kernel "$lto"
+exec {held}< "$boot"; flock "$held"
+if ! timeout 20 "$hook" add "$lto" > "$said" 2>&1; then echo "FAIL a lock on /boot holds the signature back"; exit 1; fi
+expect "a lock that everyone can put on /boot changes nothing" 'is "$lto" local && is_alone'
+exec {held}<&-
+expect "the one of the signature is for root alone" '[[ $(stat -c %a "$PIXODROME_ROOT/run/pixodrome-signing.lock") == 600 ]]'
+
 # /boot is full, or the computer stops in the middle.
 kernel "$lto"; touch "$PIXODROME_ROOT/full"
 add "$lto"
