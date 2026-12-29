@@ -161,8 +161,8 @@ enum Cause {
     DriverOfOldCard,
     /// With two cards, the plan goes from the series that is there to the other one.
     OtherSeries,
-    /// The kernel that is asked for only needs the former key, so the plan proposes the protected
-    /// games next to it. The decision does not go that far.
+    /// The kernel that is asked for only needs the former key, so the plan proposes to remove the
+    /// local one for the protected games. The decision does not go that far.
     KernelOfFormerKeyOnRequest,
     /// The decision gives its reason for what is not possible, where the plan only leaves it out.
     ReasonOfRefusal,
@@ -172,9 +172,13 @@ enum Cause {
     /// driver is not told.
     OneExplanation,
     /// The plan goes on as if a driver that it could not look for were not there. In doubt, the
-    /// decision counts it: the local key stays, and a kernel that would refuse it gives way. Nor
-    /// does it say that a driver is refused where the former key perhaps signed it.
+    /// decision counts it: the local key stays, a kernel that would refuse it gives way, and the
+    /// factory keys do not come back.
     DriverInDoubt,
+    /// Nothing tells whether the former key signed the driver, or whether the firmware still has it.
+    /// The plan says that this driver is refused, and trusts a kernel that this key signed. The
+    /// decision says nothing of the driver, and asks for the local key with this kernel.
+    FormerKeyInDoubt,
     /// The module is missing: the decision keeps the other messages for after the repair, or tells
     /// what it found of the driver.
     RepairFirst,
@@ -294,6 +298,11 @@ impl Situation<'_> {
             {
                 Cause::DriverOfOldCard
             }
+            LessStep(Step::CachyosByDefault)
+                if is_old_with_driver && self.is_signed_by_former_key() =>
+            {
+                Cause::DriverOfOldCard
+            }
             LessStep(Step::RemoveLocalKey | Step::FedoraByDefault)
             | MoreStep(Step::SignCachyos | Step::CachyosByDefault)
                 if is_old_with_driver && asks("akmods-key-removal") =>
@@ -329,7 +338,7 @@ impl Situation<'_> {
             {
                 Cause::EntryNextToBuiltDriver
             }
-            LessMessage(Message::GamesOnRequest)
+            LessMessage(Message::GamesOnRequest | Message::OtherKey)
                 if asks("cachyos") && self.is_signed_by_former_key() =>
             {
                 Cause::KernelOfFormerKeyOnRequest
@@ -343,6 +352,26 @@ impl Situation<'_> {
             LessMessage(_) | MoreMessage(_) if is_missing => Cause::RepairFirst,
             LessMessage(Message::DriverRefused)
                 if module == Some(Module::Unknown) && keys.personal != Answer::No =>
+            {
+                Cause::FormerKeyInDoubt
+            }
+            LessStep(Step::AddEacEntry | Step::CachyosByDefault)
+            | MoreStep(Step::EnrolLocalKey)
+            | OnlyDecisionRefuses(Contradiction::LocalKeyWithProtectedGames)
+                if keys.personal == Answer::Undetermined && self.is_signed_by_former_key() =>
+            {
+                Cause::FormerKeyInDoubt
+            }
+            LessStep(Step::CachyosByDefault)
+            | MoreStep(Step::EnrolLocalKey)
+            | OnlyDecisionRefuses(Contradiction::LocalKeyWithProtectedGames)
+                if self.facts.driver == InstalledDriver::Unknown
+                    && self.is_signed_by_former_key() =>
+            {
+                Cause::DriverInDoubt
+            }
+            LessMessage(Message::FactoryKeys) | MoreMessage(Message::NotReady)
+                if matches!(self.facts.card, Card::Unlisted | Card::Unknown) =>
             {
                 Cause::DriverInDoubt
             }
