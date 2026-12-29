@@ -400,6 +400,7 @@ flowchart TD
   update["Le crochet signe la nouvelle version"]
   waits(["Un noyau qui convient garde la place"])
   refused["Le noyau est refusé : choisir Fedora au menu"]
+  fedora(["Noyau Fedora par défaut ; CachyOS reste, et ses mises à jour n'y changent rien"])
   back(["Noyau Fedora par défaut, puis clé locale supprimée ; CachyOS reste, mais Secure Boot le refuse"])
   ask -->|"Secure Boot actif, ou Setup Mode, sans la clé locale"| key
   ask -->|"Secure Boot inactif, ou clé locale enrôlée"| install
@@ -412,6 +413,8 @@ flowchart TD
   update -->|"signature ou module en échec"| waits
   works -->|"Secure Boot activé sans Pixodrome, noyau non signé"| refused
   works -->|"l'utilisateur demande les jeux protégés"| back
+  works -->|"l'utilisateur choisit le noyau Fedora"| fedora
+  fedora -->|"seulement s'il redemande CachyOS"| works
 ```
 
 ### À chaque démarrage
@@ -610,7 +613,7 @@ Nombre de résultats différents selon la carte, toutes situations comprises :
 | `kernel-cachyos-lts` | noyau CachyOS à maintenance longue | sur demande, avec la série 580 et « Performance », ou un processeur v2 ; de même pour la clé | « Protected Games » |
 | `kernel-cachyos-local-signing` | signe les noyaux CachyOS avec la clé locale, à chaque mise à jour | d'office, si un noyau CachyOS est là et la clé locale enrôlée | suppression de la clé locale |
 | `kernel-cachyos-default` | démarre sur CachyOS | avec un noyau CachyOS | retour au noyau Fedora |
-| `kernel-fedora-default` | démarre sur le noyau Fedora | d'office si Secure Boot refuse le noyau CachyOS installé ; avant de supprimer la clé locale ; sinon sur demande | CachyOS par défaut |
+| `kernel-fedora-default` | démarre sur le noyau Fedora | d'office si Secure Boot refuse le noyau CachyOS installé ; avant de supprimer la clé locale ; sinon sur demande, et ce choix tient aux passages suivants | CachyOS par défaut |
 | `cachyos-settings` | réglages système de CachyOS | avec un noyau CachyOS | — |
 | `ananicy-cpp` | priorités automatiques des programmes | avec un noyau CachyOS | — |
 | `sched-ext` | autres façons de partager le processeur | avec un noyau CachyOS et un processeur v3 | — |
@@ -780,7 +783,7 @@ Champs et conduite à tenir : [`plan-json.md`](plan-json.md).
 | `96-pixodrome-sign.install` | signe chaque noyau CachyOS avec la clé locale, si elle est enrôlée | chaque installation de noyau, et le catalogue |
 | `97-pixodrome-eac.install` | refait l'entrée EAC pour le noyau le plus récent qui convient | chaque installation ou retrait de noyau, et le catalogue |
 | `98-pixodrome-fedora-default.install` | garde le noyau Fedora par défaut | chaque installation ou retrait de noyau, et le catalogue |
-| `98-pixodrome-driver-default.install` | avec un pilote NVIDIA de Pixodrome, fait attendre un nouveau noyau tant qu'il n'a pas son module | chaque installation ou retrait de noyau |
+| `98-pixodrome-driver-default.install` | avec un pilote NVIDIA de Pixodrome, fait attendre un nouveau noyau tant qu'il n'a pas son module ; avec toutes les cartes, retire la place par défaut à un noyau que Secure Boot refuse | chaque installation ou retrait de noyau |
 | `pixodrome-signatures` | dit si Secure Boot accepte un noyau et son module NVIDIA, et si une clé est enrôlée | le moteur, le catalogue, et les scripts qui choisissent un noyau ou signent |
 | `pixodrome-kept-kernel` | dit quel noyau est gardé, et pourquoi | le moteur |
 | `pixodrome-fedora-kernel` | trouve un noyau Fedora qui n'est pas installé, au besoin dans l'archive | `pixodrome-driver-kernel`, `pixodrome-module-build` |
@@ -790,7 +793,7 @@ Champs et conduite à tenir : [`plan-json.md`](plan-json.md).
 
 ## Ce que cette carte ne montre pas
 
-- **Non simulé** : les refus de l'utilisateur, un redémarrage attendu, une mise à jour disponible, un pilote signé par une autre clé (sauf une clé que Secure Boot refuse), une carte changée, un menu de démarrage qui ne suit pas le noyau par défaut, l'entrée EAC ou le noyau Fedora par défaut déjà en place, la validation de shim coupée, les autres restes, une panne du réseau.
+- **Non simulé** : les refus de l'utilisateur, un redémarrage attendu, une mise à jour disponible, un pilote ou un noyau signé par une autre clé (sauf une clé que Secure Boot refuse), un noyau d'un autre programme, une carte changée, un menu de démarrage qui ne suit pas le noyau par défaut, l'entrée EAC ou le noyau Fedora par défaut déjà en place, la validation de shim coupée, les autres restes, une panne du réseau.
 - **Sans effet ici** : la version de Fedora, le bureau et la marque de l'ordinateur. Une carte AMD ou Intel à côté d'une NVIDIA n'ajoute que ses codecs : simulée seulement sans pilote ni noyau CachyOS déjà là.
 - **Illisible** : une réponse sans valeur est simulée, une à la fois. Les tableaux ne montrent que le firmware illisible. Le reste compte dans l'empreinte et les mesures, sans être dessiné.
 - **Rien n'est vérifié sur une vraie carte NVIDIA** : [`reste-a-verifier.md`](../documentations/reste-a-verifier.md).

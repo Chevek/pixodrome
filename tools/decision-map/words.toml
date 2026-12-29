@@ -511,7 +511,7 @@ comes = "avec un noyau CachyOS"
 blocked = "retour au noyau Fedora"
 [modification.kernel-fedora-default]
 text = "démarre sur le noyau Fedora"
-comes = "d'office si Secure Boot refuse le noyau CachyOS installé ; avant de supprimer la clé locale ; sinon sur demande"
+comes = "d'office si Secure Boot refuse le noyau CachyOS installé ; avant de supprimer la clé locale ; sinon sur demande, et ce choix tient aux passages suivants"
 blocked = "CachyOS par défaut"
 [modification.cachyos-settings]
 text = "réglages système de CachyOS"
@@ -722,7 +722,7 @@ caller = "chaque installation ou retrait de noyau, et le catalogue"
 text = "garde le noyau Fedora par défaut"
 caller = "chaque installation ou retrait de noyau, et le catalogue"
 [script."98-pixodrome-driver-default.install"]
-text = "avec un pilote NVIDIA de Pixodrome, fait attendre un nouveau noyau tant qu'il n'a pas son module"
+text = "avec un pilote NVIDIA de Pixodrome, fait attendre un nouveau noyau tant qu'il n'a pas son module ; avec toutes les cartes, retire la place par défaut à un noyau que Secure Boot refuse"
 caller = "chaque installation ou retrait de noyau"
 [script."pixodrome-signatures"]
 text = "dit si Secure Boot accepte un noyau et son module NVIDIA, et si une clé est enrôlée"
@@ -863,6 +863,8 @@ steps = [
   ["update", "waits", "signature ou module en échec"],
   ["works", "refused", "Secure Boot activé sans Pixodrome, noyau non signé"],
   ["works", "back", "l'utilisateur demande les jeux protégés"],
+  ["works", "fedora", "l'utilisateur choisit le noyau Fedora"],
+  ["fedora", "works", "seulement s'il redemande CachyOS"],
 ]
 [life.states]
 ask = { text = "L'utilisateur demande CachyOS" }
@@ -873,6 +875,7 @@ works = { text = "CachyOS par défaut", kind = "end" }
 update = { text = "Le crochet signe la nouvelle version" }
 waits = { text = "Un noyau qui convient garde la place", kind = "end" }
 refused = { text = "Le noyau est refusé : choisir Fedora au menu", kind = "bad" }
+fedora = { text = "Noyau Fedora par défaut ; CachyOS reste, et ses mises à jour n'y changent rien", kind = "end" }
 back = { text = "Noyau Fedora par défaut, puis clé locale supprimée ; CachyOS reste, mais Secure Boot le refuse", kind = "end" }
 
 [[life]]

@@ -280,6 +280,7 @@ cat > "$root/usr/libexec/pixodrome/pixodrome-signatures" <<'EOF'
 [[ $1 == signed ]] || exit 2
 test -r "$2" || exit 126; grep -qx "signed by $(cat "$3")" "$2"
 EOF
+# shellcheck disable=SC2016
 printf '#!/usr/bin/bash\n[[ $1 == check && ! -e "%s/unprotected" ]]\n' "$root" > "$root/usr/libexec/pixodrome/pixodrome-default-kernel"
 chmod 755 "$root/usr/libexec/pixodrome"/pixodrome-{signatures,default-kernel}
 fake sbsign 'exit 0'

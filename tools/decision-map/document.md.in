@@ -207,7 +207,7 @@ Champs et conduite à tenir : [`plan-json.md`](plan-json.md).
 
 ## Ce que cette carte ne montre pas
 
-- **Non simulé** : les refus de l'utilisateur, un redémarrage attendu, une mise à jour disponible, un pilote signé par une autre clé (sauf une clé que Secure Boot refuse), une carte changée, un menu de démarrage qui ne suit pas le noyau par défaut, l'entrée EAC ou le noyau Fedora par défaut déjà en place, la validation de shim coupée, les autres restes, une panne du réseau.
+- **Non simulé** : les refus de l'utilisateur, un redémarrage attendu, une mise à jour disponible, un pilote ou un noyau signé par une autre clé (sauf une clé que Secure Boot refuse), un noyau d'un autre programme, une carte changée, un menu de démarrage qui ne suit pas le noyau par défaut, l'entrée EAC ou le noyau Fedora par défaut déjà en place, la validation de shim coupée, les autres restes, une panne du réseau.
 - **Sans effet ici** : la version de Fedora, le bureau et la marque de l'ordinateur. Une carte AMD ou Intel à côté d'une NVIDIA n'ajoute que ses codecs : simulée seulement sans pilote ni noyau CachyOS déjà là.
 - **Illisible** : une réponse sans valeur est simulée, une à la fois. Les tableaux ne montrent que le firmware illisible. Le reste compte dans l'empreinte et les mesures, sans être dessiné.
 - **Rien n'est vérifié sur une vraie carte NVIDIA** : [`reste-a-verifier.md`](../documentations/reste-a-verifier.md).
