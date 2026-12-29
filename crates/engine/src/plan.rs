@@ -466,6 +466,11 @@ pub enum ExcludedReason {
     AwaitingLocalKey {
         key: String,
     },
+    /// It comes by itself once this modification, which removes the local key, is done and the
+    /// computer has restarted.
+    AwaitingKeyRemoval {
+        removal: String,
+    },
     /// It needs this key, the local key, which nothing enrols unless the user asks for this
     /// modification. The MOK screen confirms it: it takes two passes.
     KeyOnRequest {
@@ -624,6 +629,8 @@ pub(crate) struct Settled<'a> {
     pub(crate) choices: Choices,
     /// The others, and what needs them.
     pub(crate) left_out: Vec<LeftOut>,
+    /// What the decision only brings later, and what it waits for, where nothing else is in its way.
+    pub(crate) postponed: Vec<(String, ExcludedReason)>,
     /// [`Warning::KernelNeedsDriver`].
     pub(crate) kernel_needs_driver: bool,
 }
@@ -666,6 +673,7 @@ fn settle_alone<'a>(
     let (without_additions, _) = resolution.preselect(resolution.essentials.clone());
     let (selection, given_up) = resolution.preselect(resolution.follow_choices()?);
     Ok(Settled {
+        postponed: Vec::new(),
         order: resolution.in_order(&selection).collect(),
         without_additions,
         next_pass: None,
@@ -736,6 +744,7 @@ pub(crate) fn tell<'a>(
         repair,
         choices,
         left_out,
+        postponed,
         kernel_needs_driver,
         mut warnings,
     } = settled;
@@ -790,7 +799,13 @@ pub(crate) fn tell<'a>(
                 let gives_way = kernel_needs_driver && !ready.modifications().any(is_removal);
                 with_rivals(reasons.clone(), others, repair.filter(|_| gives_way))
             } else {
-                resolution.excluded_reasons(modification, &selection, &ready, &given_up)
+                let reasons =
+                    resolution.excluded_reasons(modification, &selection, &ready, &given_up);
+                let is_it = |(id, _): &&(String, ExcludedReason)| *id == modification.id;
+                match postponed.iter().find(is_it) {
+                    Some((_, reason)) if is_silent(&reasons) => vec![reason.clone()],
+                    _ => reasons,
+                }
             };
             let mut reasons = reasons.into_iter();
             Some(Excluded {
@@ -817,6 +832,18 @@ pub(crate) fn tell<'a>(
         excluded,
         leftovers,
     }
+}
+
+/// Nothing keeps it out, except that nobody asked for it.
+fn is_silent(reasons: &[ExcludedReason]) -> bool {
+    matches!(
+        reasons,
+        [ExcludedReason::NotSelected]
+            | [ExcludedReason::RuledOut {
+                lifted_by: Some(_),
+                ..
+            }]
+    )
 }
 
 /// In the order of the catalogue, without those that are absent.

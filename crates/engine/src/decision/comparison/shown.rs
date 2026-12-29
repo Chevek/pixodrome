@@ -1,14 +1,17 @@
 //! The warnings that the user reads, in both plans: one about safety or about what starts only goes
 //! away where another one says the same, or where it was wrong.
 
+#![allow(clippy::wildcard_enum_match_arm)]
+
 use super::{CATALOGUE, Found, Message, Request, messages};
 use crate::decided::Passes;
 use crate::decision::{Entries, Facts, InstalledDriver, LocalKey};
 use crate::driver_module::is_driver;
 use crate::local_key_removal::LOCAL_KEY_REMOVAL;
-use crate::plan::{Settled, settle};
+use crate::plan::{Settled, settle, tell};
 use crate::{
-    Analysis, KernelRefusal, Modification, NotReadyReason, Plan, RefusedKernels, Warning, WayOut,
+    Analysis, ExcludedReason, KernelRefusal, Modification, NotReadyReason, Plan, RefusedKernels,
+    Warning, WayOut,
 };
 
 /// What takes the place of a former warning.
@@ -75,7 +78,9 @@ pub(super) fn compare(
         entry.or_insert_with(|| (0, example())).0 += 1;
     }
     let (before, now) = (of(&former.warnings), of(&settled.warnings));
-    for lost in before.iter().filter(|m| !now.contains(m)) {
+    let lost_messages = before.iter().filter(|m| !now.contains(m)).copied();
+    let lost_messages: Vec<_> = lost_messages.collect();
+    for lost in lost_messages.iter() {
         let is_about_games = matches!(
             lost,
             Message::OtherKey
@@ -101,6 +106,40 @@ pub(super) fn compare(
                 entry.or_insert_with(|| (0, example())).0 += 1;
             }
         }
+    }
+    let plan = tell(&CATALOGUE, analysis, settled, None);
+    for excluded in plan.excluded.iter() {
+        let id = &excluded.modification.id;
+        // The name of another variant asks for the one of this computer.
+        let is_added = choices.added.contains(id) && !excluded.modification.unsigned_kernel;
+        // Done already, it only waits for the restart that the first warning asks for.
+        let is_awaited = plan.warnings.iter().any(
+            |w| matches!(w, Warning::RestartExpected(restart) if restart.modifications.contains(id)),
+        );
+        if is_added
+            && !is_awaited
+            && let Some(silent) = silent(&excluded.reason)
+        {
+            let example = || format!("{request:?}\n{facts:?}\n{id} {:?}", excluded.reason);
+            let entry = found.unexplained.entry(format!("SILENT {id} {silent}"));
+            entry.or_insert_with(|| (0, example())).0 += 1;
+        }
+    }
+}
+
+/// A reason that says to ask for what the user has just asked for.
+fn silent(reason: &ExcludedReason) -> Option<&'static str> {
+    match reason {
+        ExcludedReason::NotSelected => Some("not selected"),
+        ExcludedReason::NotRequired => Some("not required"),
+        ExcludedReason::KeyOnRequest { .. } => Some("key on request"),
+        ExcludedReason::OtherApplied { .. } => Some("other applied"),
+        ExcludedReason::LeftoverInPlace { .. } => Some("leftover in place"),
+        ExcludedReason::RuledOut {
+            lifted_by: Some(_), ..
+        } => Some("lifted by"),
+        ExcludedReason::NoSubstitute { .. } => Some("no substitute"),
+        _ => None,
     }
 }
 

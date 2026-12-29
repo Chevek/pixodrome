@@ -352,6 +352,8 @@ impl<'a, 'i> Follower<'a, 'i> {
         let is_used = told.iter().any(|m| m.is_driver_for_secure_boot());
         told.retain(|m| m.id != key.id || is_used);
         told.extend(as_is.map(|step| self.entries.get(step)));
+        let in_place = self.driver_in_place(&told, &left_out);
+        told.extend(in_place);
         let selection = essentials.clone().with_entries(&told);
         let (selection, _) = resolution.preselect(resolution.follow_choices_from(selection)?);
         let selection = self.attribute(selection);
@@ -391,6 +393,7 @@ impl<'a, 'i> Follower<'a, 'i> {
             }),
             _ => None,
         });
+        let postponed = self.postponed(&followed, &next);
         let order = self.in_order(&ready, &steps);
         let needs_driver = self.kernel_needs_driver(&followed);
         let kernel_needs_driver = needs_driver.is_some();
@@ -419,6 +422,7 @@ impl<'a, 'i> Follower<'a, 'i> {
             are_kernels_unknown: decision.notes.contains(&Note::KernelUnknown),
             repair,
             left_out,
+            postponed,
             choices,
         })
     }
@@ -430,6 +434,44 @@ impl<'a, 'i> Follower<'a, 'i> {
         let entry = self.entries.get(step);
         let is_done = suits(entry, self.analysis) && !self.analysis.state(entry).to_run();
         is_done.then_some(step)
+    }
+
+    /// The driver built here that the user asks for and that is there, where only its next signature is
+    /// to come: the decision has no step for it. The key of a driver "Protected Games" is needed first.
+    fn driver_in_place(
+        &self,
+        told: &[&'a Modification],
+        left_out: &[LeftOut],
+    ) -> Option<&'a Modification> {
+        let is_left_out = |entry: &Modification| left_out.iter().any(|(id, _)| *id == entry.id);
+        let excludes = |m: &Modification, entry: &Modification| {
+            is_driver(m) || exclude_each_other(m, entry) || exclude_each_other(entry, m)
+        };
+        let mut entries = self.asked.iter().map(|asked| asked.entry);
+        entries.find(|entry| {
+            is_driver(entry)
+                && !entry.is_driver_for_secure_boot()
+                && suits(entry, self.analysis)
+                && self.analysis.is_applied(entry)
+                && !self.analysis.state(entry).to_run()
+                && !is_left_out(entry)
+                && !told.iter().any(|m| excludes(m, entry))
+        })
+    }
+
+    /// See [`Settled::postponed`].
+    fn postponed(&self, followed: &Followed, next: &[Step]) -> Vec<(String, ExcludedReason)> {
+        if self.analysis.missing_module.is_some() {
+            let asked = self.asked.iter().map(|asked| asked.entry.id.clone());
+            let reason = |id| (id, ExcludedReason::DriverModuleMissing);
+            return asked.map(reason).collect();
+        }
+        let entry = Step::AddEacEntry;
+        let waits = followed.decision.later.contains(&entry) && !next.contains(&entry);
+        let removal = self.entries.get(Step::RemoveLocalKey).id.clone();
+        let reason = ExcludedReason::AwaitingKeyRemoval { removal };
+        let postponed = waits.then(|| (self.entries.get(entry).id.clone(), reason));
+        postponed.into_iter().collect()
     }
 
     /// The update of a driver that is built here signs it anew: the one that is there, and that

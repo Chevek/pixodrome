@@ -1225,6 +1225,9 @@ fn excluded_reason(reason: &ExcludedReason) -> String {
         ExcludedReason::AwaitingLocalKey { key } => {
             format!("Secure Boot has to accept the key of {key} first, see the information above")
         }
+        ExcludedReason::AwaitingKeyRemoval { removal } => {
+            format!("it comes after the restart that follows {removal}: run Pixodrome again then")
+        }
         ExcludedReason::KeyOnRequest { key } => format!(
             "with Secure Boot, it needs {key}, which you confirm on a blue screen at the next \
              start. It only comes if you add it, in two passes: the key, then this"

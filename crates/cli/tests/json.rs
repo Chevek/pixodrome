@@ -13,7 +13,8 @@ use pixodrome_application::SessionExecutor;
 use pixodrome_application::session::{Helper, Restarter};
 use pixodrome_cli::{Exit, Session, Terminal, run};
 use pixodrome_engine::{
-    CommandOutput, FORMER_KEY_KERNELS_CHECK, FORMER_LOCAL_KEY, LOCAL_KEY, LeftoverRole, Role,
+    CommandOutput, EXPECTED_RESTART, FORMER_KEY_KERNELS_CHECK, FORMER_LOCAL_KEY, LOCAL_KEY,
+    LeftoverRole, Role,
 };
 use serde_json::{Value, json};
 
@@ -1812,4 +1813,35 @@ fn does_not_speak_of_the_eac_entry_without_a_reason() {
     let refused = ["--refuse", "eac-boot-entry"];
     let (_, plan) = plan_json(&refused, &blocked_by("iommu=off\n"));
     assert_eq!(entry_blocked(&plan), None);
+}
+
+/// What the user asked for is never "not selected": this says what it waits for.
+#[test]
+fn gives_what_a_requested_modification_waits_for() {
+    let nvidia = || {
+        FakeMachine::fedora("45", "GNOME")
+            .file(INSTALLED, include_str!("../../../modifications.toml"))
+            .pci(&[("0x10de", "0x2b85", "0x030000")])
+            .secure_boot(true, None)
+            .dir("/sys/class/tpm", &["tpm0"])
+            .file("/sys/class/tpm/tpm0/tpm_version_major", "2\n")
+            .dir("/sys/class/iommu", &["ivhd0"])
+            .other_commands(1)
+    };
+    let reason = |machine: &FakeMachine, options: &[&str], id: &str| {
+        let plan = plan_json(options, machine).1;
+        let excluded = plan["excluded"].as_array().unwrap().clone();
+        let mut excluded = excluded.into_iter().filter(|one| one["id"] == id);
+        excluded.next().map(|one| one["reason"].clone())
+    };
+    // The local key was asked for: it leaves once the MOK screen has confirmed it.
+    let restart = r#"{"modifications":["secure-boot-mok"]}"#;
+    let games = nvidia()
+        .file(EXPECTED_RESTART, restart)
+        .command(UNIVERSAL_BLUE_KEY_CHECK, 0, "");
+    let asks = ["--add", "nvidia-signed", "--add", "eac-boot-entry"];
+    assert_eq!(
+        reason(&games, &asks, "eac-boot-entry"),
+        Some(json!({ "code": "awaiting-key-removal", "removal": "akmods-key-removal" }))
+    );
 }

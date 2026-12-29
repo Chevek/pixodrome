@@ -835,6 +835,9 @@ fn excluded_reason(reason: &ExcludedReason) -> Value {
         ExcludedReason::AwaitingLocalKey { key } => {
             json!({ "code": "awaiting-local-key", "key": key })
         }
+        ExcludedReason::AwaitingKeyRemoval { removal } => {
+            json!({ "code": "awaiting-key-removal", "removal": removal })
+        }
         ExcludedReason::KeyOnRequest { key } => json!({ "code": "key-on-request", "key": key }),
         ExcludedReason::UndoesBeforeRestart { undone } => {
             json!({ "code": "undoes-before-restart", "undone": undone })

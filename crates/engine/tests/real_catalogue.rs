@@ -4435,6 +4435,10 @@ fn violations(
                     && !added(id)
                     && prerequisites(one, simulated, false).iter().any(only_this)
             }
+            // The local key leaves first, or its own request is still on the MOK screen.
+            ExcludedReason::AwaitingKeyRemoval { removal } => {
+                id == EAC && removal == REMOVAL && !refused(id)
+            }
             // The driver has its module here.
             ExcludedReason::DriverModuleMissing => false,
             // No restart is expected here.

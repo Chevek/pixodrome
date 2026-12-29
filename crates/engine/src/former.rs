@@ -75,6 +75,7 @@ fn settle_by_rules<'a>(
     let needs = needs_driver.as_ref().filter(|_| !has_kernel);
     warnings.extend(needs.map(|needs| needs.warning.clone()));
     Ok(Settled {
+        postponed: Vec::new(),
         order: order.filter(|m| ready.contains(&m.id)).collect(),
         without_additions,
         next_pass,
