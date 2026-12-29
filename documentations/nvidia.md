@@ -156,7 +156,7 @@ Le plan annonce des maximums (`OLDER_KERNEL_ROOM`, `crates/engine/src/kept_kerne
 
 Vérifié le 29/12/2026 en conteneur, Fedora 44 et 45, pilote 580.196.11 (cas `small_tmp_580xx` ; cas `580xx-fedora` de `nvidia-update.sh`, avec le vrai systemd).
 
-**Limite : `akmods` seul**, au démarrage ou après une mise à jour par DNF, écrit toujours dans `/tmp`. Pixodrome voit ensuite le module coupé et propose la réparation. Ce réglage suffirait à le faire compiler sur le disque ; Pixodrome ne le pose pas (à décider) :
+**Limite : `akmods` seul**, au démarrage ou après une mise à jour par DNF, écrit toujours dans `/tmp`. Pixodrome voit ensuite le module coupé et propose la réparation. Ce réglage suffirait à le faire compiler sur le disque ; Pixodrome ne le pose pas (décision du mainteneur, 29/12/2026) :
 
 ```ini
 # /etc/systemd/system/akmods@.service.d/50-disk.conf, et la même chose dans akmods.service.d/
