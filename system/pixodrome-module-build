@@ -11,7 +11,7 @@
 #                                        come and leave, one on each line of the input:
 #                                        "in|out NAME EVR.ARCH". Prints "headers PACKAGE",
 #                                        "again PACKAGE" (downloaded once more) and
-#                                        "room BYTES PATH"
+#                                        "room BYTES PATH". pixodrome-build-place says where
 #   pixodrome-module-build prepare       as root: finds what the updates bring, and gets the
 #                                        headers of the kernels and the source of the driver
 #   pixodrome-module-build prepare again as root: the same after a build that failed, without
@@ -20,7 +20,8 @@
 #   pixodrome-module-build kernels       then: "build KERNEL" for each module to build, "ready
 #                                        KERNEL" for each one that is there. Nothing if neither
 #                                        the driver nor a kernel changes
-#   pixodrome-module-build build KERNEL  as root: builds one
+#   pixodrome-module-build build KERNEL  as root: builds one. 28: for want of space, before the
+#                                        build or during it
 #   pixodrome-module-build fetch current|580xx|installed   as root, in place of "prepare": gets
 #                                        what builds the newest driver of Terra of this series, not
 #                                        installed yet, or the one that is. Prints its version
@@ -66,7 +67,7 @@ failures="$root/var/lib/pixodrome/driver-not-built"
 # "WAITS KEPT", as pixodrome-default-kernel writes it.
 waiting="$root/var/lib/pixodrome/waiting-kernel"
 unit=pixodrome-module.service
-driver_module="${0%/*}/pixodrome-driver-module"
+driver_module="${0%/*}/pixodrome-driver-module" build_place="${0%/*}/pixodrome-build-place"
 of_fedora='^[0-9]+(\.[0-9]+)+-[0-9]+\.fc[0-9]+\.x86_64$'
 # As the preparation of the update: only the repositories of Fedora must answer.
 repositories=(--setopt='*.skip_if_unavailable=1' --setopt=fedora.skip_if_unavailable=0
@@ -76,6 +77,7 @@ die() { echo "pixodrome-module-build: $*" >&2; exit 1; }
 
 # The end of the names of its packages, which gives its series.
 suffix=""
+series() { if [[ -n $suffix ]]; then echo "${suffix#-}"; else echo current; fi; }
 has_driver() {
     # The signed one has other packages.
     for suffix in "" -580xx; do
@@ -148,7 +150,7 @@ backup() {
 built() { compgen -G "$work/kmod-nvidia$suffix-$1-*.rpm"; }
 
 space() {
-    local kernels=() MiB=$((1024 * 1024)) build package fetch=0 count
+    local kernels=() MiB=$((1024 * 1024)) build package fetch=0 count status=0
     has_driver || return 0
     read_changes
     mapfile -t kernels < <(if [[ -n $new_driver ]]; then staying; else backup; fi)
@@ -157,23 +159,27 @@ space() {
     for package in "${new_headers[@]}"; do
         rpm -q "$package" > /dev/null 2>&1 || echo "headers $package"
     done
-    # Measured, with some margin: documentations/recherche-mises-a-jour.md. akmodsbuild always
-    # writes in /tmp, which is often in memory, and only for one kernel at a time.
-    if [[ -z $suffix ]]; then build=900 package=12; else build=3000 package=90; fi
+    # Measured, with some margin: documentations/recherche-mises-a-jour.md. Too little space for the
+    # build is for the caller to see.
+    build="$("$build_place" find "$(series)" 2> /dev/null)" || status=$?
+    ((status == 0 || status == 28)) || return "$status"
+    if [[ -z $suffix ]]; then package=12; else package=90; fi
     if [[ -n $new_driver ]]; then
         echo "again $new_driver"
         # The package and the source that it holds, side by side for a moment.
         if [[ -z $suffix ]]; then fetch=60; else fetch=800; fi
     fi
-    echo "room $((build * MiB)) /tmp"
+    echo "room $build"
     # Twice: DNF copies them.
     echo "room $(((fetch + 2 * count * package) * MiB)) /var/lib"
     echo "room $((count * package * MiB)) /usr"
 }
 
-# Those that an interrupted build left: a kernel that is not installed has nothing else.
+# Those that an interrupted build left: a kernel that is not installed has nothing else. And what it
+# left on the disk, in place of /tmp.
 remove_links() {
     local kernel
+    rm -rf "$root"/var/tmp/pixodrome-module.*
     for kernel in "$modules"/*; do
         if [[ -L $kernel/build && $(ls -A "$kernel") == build ]]; then
             unlink "$kernel/build"
@@ -252,7 +258,8 @@ hold_back() {
     # It loses nothing, and must not hold back the driver for ever.
     else
         echo "$kernel" >> "$work/without"
-        if ! has_failed "$kernel"; then attempt "$kernel" >> "$failures"; chmod 644 "$failures"; fi
+        # For want of space, it is worth another try.
+        if [[ ! -e $work/no-space ]] && ! has_failed "$kernel"; then attempt "$kernel" >> "$failures"; chmod 644 "$failures"; fi
     fi
 }
 
@@ -327,7 +334,7 @@ prepare() {
         if [[ -e $work/failed ]]; then refresh=(); fi
         hold_back
     else
-        rm -f "${work:?}"/{failed,held,held-names,without}
+        rm -f "${work:?}"/{failed,no-space,held,held-names,without}
     fi
 
     mapfile -t excluded < <(exclusion)
@@ -480,21 +487,37 @@ wait_for() {
     wait "$1"
 }
 
-link=""
-remove_link() {
+link="" on_disk=""
+remove_traces() {
     local directory="${link%/build}"
+    [[ -z $on_disk ]] || rm -rf "${on_disk:?}"
     [[ -n $link ]] || return 0
     unlink "$link"
     rmdir --ignore-fail-on-non-empty "${directory:?}"
 }
 
+# Whether the modules of this package are whole, before anything installs it.
+is_whole() {
+    local files
+    mkdir "$work/build/package"
+    # cpio may end before rpm2cpio.
+    (set +o pipefail; cd "$work/build/package"; rpm2cpio "$1" | cpio -idm --quiet) || return 1
+    mapfile -d '' -t files < <(find "$work/build/package" -name '*.ko*' -type f -print0)
+    ((${#files[@]})) && "$driver_module" whole "${files[@]}"
+}
+
 build() {
-    local kernel="$1" directory="$work/build" status=0 package
+    local kernel="$1" directory="$work/build" status=0 package place private=(--property=PrivateTmp=yes)
     if [[ -e $work/series ]]; then suffix="$(cat "$work/series")"
     else has_driver || die "the NVIDIA driver of Terra is not installed"; fi
     # That of an earlier build says nothing of this one.
     rm -f "$logs/nvidia-$kernel.log"
-    rm -rf "${work:?}/build"
+    rm -rf "${work:?}/build" "${work:?}/no-space"
+    trap remove_traces EXIT
+    if ! place="$("$build_place" find "$(series)")"; then
+        echo "$kernel" | tee "$work/failed" > "$work/no-space"
+        exit 28
+    fi
     mkdir -m 700 "$directory" "$directory/results"
     install -m 644 "$work/driver.src.rpm" "$directory/driver.src.rpm"
     chown -R akmods: "$directory"
@@ -502,17 +525,25 @@ build() {
         mkdir -p "$modules/$kernel"
         ln -s "/usr/src/kernels/$kernel" "$modules/$kernel/build"
         link="$modules/$kernel/build"
-        trap remove_link EXIT
+    fi
+    place="${place#* }"
+    if [[ $place != /tmp ]]; then
+        on_disk="$(mktemp -d "$root$place/pixodrome-module.XXXXXXXX")"
+        chown akmods: "$on_disk"
+        private=("--property=BindPaths=$on_disk:/tmp")
     fi
     # akmods itself refuses a kernel that is not installed. A service of its own: stopping it
     # stops everything that it started, and its /tmp goes with it.
     systemd-run --quiet --collect --wait --pipe --unit="$unit" --property=User=akmods \
-        --property=PrivateTmp=yes --property=WorkingDirectory="$directory" --setenv=LC_ALL=C.UTF-8 -- \
+        "${private[@]}" --property=WorkingDirectory="$directory" --setenv=LC_ALL=C.UTF-8 -- \
         /usr/sbin/akmodsbuild --quiet --kernels "$kernel" --outputdir "$directory/results" \
         --logfile "$directory/build.log" "$directory/driver.src.rpm" < /dev/null &
     wait_for $! || status=$?
     package="$(compgen -G "$directory/results/kmod-nvidia$suffix-$kernel-*.rpm" || true)"
-    if ((status == 0)) && [[ -f $package ]]; then
+    if ((status == 0)) && [[ -f $package ]] && ! is_whole "$package"; then
+        touch "$work/no-space"
+        echo "The NVIDIA driver built for the kernel $kernel is cut short, as there was not enough space: it is not installed."
+    elif ((status == 0)) && [[ -f $package ]]; then
         install -m 600 "$package" "$work/"
         rm -r "${work:?}/build"
         return
@@ -521,16 +552,18 @@ build() {
         rm -r "${work:?}/build"
         exit 1
     fi
-    echo "The NVIDIA driver could not be built for the kernel $kernel (code $status)."
+    [[ -e $work/no-space ]] || echo "The NVIDIA driver could not be built for the kernel $kernel (code $status)."
     if [[ -f $directory/build.log ]]; then
         install -D -m 600 "$directory/build.log" "$logs/nvidia-$kernel.log"
         # Without an error of a compiler, such as with a full disk, the end tells the most.
-        { grep -E '(^|[^[:alnum:]_])error:|\*\*\*' "$directory/build.log" | grep -v FLAGS | head -n 5 | grep . ||
+        { grep -E '(^|[^[:alnum:]_])error:|\*\*\*|No space left on device' "$directory/build.log" | grep -v FLAGS | head -n 5 | grep . ||
             grep . "$directory/build.log" | tail -n 5; } | cut -c 1-300 || true
         echo "All the messages: /var/log/pixodrome/nvidia-$kernel.log"
     fi
+    if grep -q 'No space left on device' "$directory/build.log" 2> /dev/null; then touch "$work/no-space"; fi
     rm -r "${work:?}/build"
     echo "$kernel" > "$work/failed"
+    [[ ! -e $work/no-space ]] || exit 28
     exit 1
 }
 

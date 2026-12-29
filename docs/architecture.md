@@ -40,6 +40,7 @@ Le point d'entrée pour chaque question.
 | Setup Mode : quand conseiller de restaurer les clés d'usine | `crates/engine/src/decided/readiness.rs`, `setup_mode.rs` ; phrases, `restore_factory_keys` et `not_ready` dans `crates/cli/src/text.rs` ; redémarrages, `crates/application/src/next_steps.rs` ; tests, `crates/engine/tests/setup_mode.rs` et `crates/cli/tests/secure_boot.rs` ; `documentations/secure-boot.md` |
 | Noyau ou pilote NVIDIA que Secure Boot refuse | `system/pixodrome-signatures`, appelé par `system/pixodrome-default-kernel` et `crates/engine/src/driver_module.rs` ; avertissements : `crates/engine/src/decided/explained.rs` |
 | Noyau pour lequel le pilote NVIDIA est compilé, CachyOS compris s'il l'accepte ; archive de Fedora | `system/pixodrome-driver-kernel`, qui interroge `system/pixodrome-signatures` ; `system/pixodrome-fedora-kernel` ; `documentations/nvidia.md` |
+| Où le module NVIDIA est compilé, la place demandée, un module coupé faute de place | `system/pixodrome-build-place` ; `whole` dans `system/pixodrome-driver-module` ; `documentations/nvidia.md` |
 | Ancien noyau de Fedora annoncé, puis gardé | `system/pixodrome-kept-kernel`, `crates/engine/src/kept_kernel.rs` ; phrases : `crates/cli/src/kept_kernel.rs` ; tailles et mesures : `documentations/nvidia.md` |
 | Menu de démarrage qui ignore le noyau par défaut | `crates/engine/src/detections/startup_menu.rs`, `crates/engine/src/default_kernel.rs` ; phrases : `crates/cli/src/default_kernel.rs` ; à l'application, `system/pixodrome-default-kernel` |
 | Contrôle EAC | `crates/engine/src/eac.rs`, `eac/signatures.rs` ; phrases : `crates/cli/src/eac.rs` ; mêmes règles dans `system/97-pixodrome-eac.install` |
@@ -70,6 +71,7 @@ Le point d'entrée pour chaque question.
 | `/var/lib/pixodrome/update.json` | dernière mise à jour armée | assistant root |
 | `/var/lib/pixodrome/held-back` | noyau ou pilote laissé de côté par cette mise à jour | `system/pixodrome-module-build` |
 | `/var/lib/pixodrome/module` | dossier de travail où le module NVIDIA est compilé | `system/pixodrome-module-build` |
+| `/var/tmp/pixodrome-module.*` | en place de `/tmp`, trop petit, pendant cette compilation | `system/pixodrome-module-build` |
 | `/var/lib/pixodrome/driver-not-built` | noyaux pour lesquels ce pilote ne se compile pas | `system/pixodrome-module-build`, `system/pixodrome-driver-kernel` |
 | `/var/lib/pixodrome/driver-kernel` | noyau mis par défaut à la place de celui en cours, faute de module | `system/pixodrome-driver-kernel` |
 | `/var/lib/pixodrome/waiting-kernel` | noyau qui attend son module NVIDIA, et celui qui démarre par défaut en attendant | `system/pixodrome-default-kernel` |

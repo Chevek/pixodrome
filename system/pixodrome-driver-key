@@ -49,7 +49,7 @@ read_local() {
 rebuild() {
     local kernel
     for kernel in $(refused); do
-        akmods --force --rebuild --kernels "$kernel" || exit 1
+        "${0%/*}/pixodrome-driver-module" rebuild "$kernel" || exit 1
     done
 }
 

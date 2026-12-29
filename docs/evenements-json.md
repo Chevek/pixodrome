@@ -228,7 +228,7 @@ La réparation du pilote NVIDIA reste possible, mais annule ce qui est programm�
 
 | Fonction | Conduite |
 |---|---|
-| `update::conditions::update_needs` | montrer `download`, en octets, avant l'accord. Si `shortages` n'est pas vide, dire où (`mount`), combien il faut (`needed`) et ce qui est libre (`free`), et ne pas lancer l'assistant. La compilation du module NVIDIA y est comptée, avec sa place dans `/tmp`. `None` : taille inconnue, le dire et continuer |
+| `update::conditions::update_needs` | montrer `download`, en octets, avant l'accord. Si `shortages` n'est pas vide, dire où (`mount`), combien il faut (`needed`) et ce qui est libre (`free`), et ne pas lancer l'assistant. La compilation du module NVIDIA y est comptée, avec sa place dans `/tmp`, ou dans `/var/tmp` si `/tmp` est trop petit. `None` : taille inconnue, le dire et continuer |
 | `update::conditions::is_metered` | demander l'accord de télécharger sur cette connexion. Un état inconnu rend `false` : pas de question |
 | `update::conditions::is_on_battery` | à `update-ready` : conseiller de brancher l'ordinateur, sans bloquer |
 | `firmware_updates` | mises à jour du firmware que le bureau connaît : `device`, `installed`, `available`. Les annoncer seulement, Pixodrome ne les installe pas. Une liste vide ne prouve pas qu'il n'y en a aucune |

@@ -353,7 +353,7 @@ La machine de V.
 
 ## X. CachyOS et « Performance » avec Secure Boot
 
-Machine : celle de V avec `card … nvidia`, ou `44-kde-secure-boot` avec `card … nvidia-580`. Pour la série 580, agrandir d'abord `/tmp` à 5 Go (`mount -o remount,size=5G /tmp`) : une machine de 6 Go n'en a pas assez.
+Machine : celle de V avec `card … nvidia`, ou `44-kde-secure-boot` avec `card … nvidia-580`. Pour la série 580, une machine de 6 Go n'a pas assez de place dans `/tmp` : la compilation doit se faire sur le disque, sans rien régler.
 
 1. `--add nvidia-driver` (ou `nvidia-driver-580xx` et `kernel-cachyos-lts`), redémarrer, remettre la carte, puis en root `modprobe nvidia` :
    - il échoue avec « No such device », et `dmesg` ne parle pas de clé : le noyau accepte la signature, aucune carte ne répond.

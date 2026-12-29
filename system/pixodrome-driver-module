@@ -26,8 +26,11 @@
 #   pixodrome-driver-module rebuildable KERNEL   without root: whether akmods can very probably
 #                                                build the installed version for it: it has the
 #                                                module of another version, and nothing failed since
-#   pixodrome-driver-module build KERNEL         as root: builds it now if it is missing.
-#                                                Fails if it is still missing afterwards
+#   pixodrome-driver-module whole FILE...        without root: fails if one of these modules, ".ko" or
+#                                                ".ko.xz", is cut short, as the disk was full
+#   pixodrome-driver-module build KERNEL         as root: builds it now if it is missing or cut
+#                                                short. Fails if it still is afterwards. 28: for
+#                                                want of space (pixodrome-build-place)
 #   pixodrome-driver-module rebuild KERNEL       as root: builds and signs it again, although it
 #                                                is there. The former one stays if this fails
 #   pixodrome-driver-module at-startup KERNEL    as root: if it is missing, has akmods build
@@ -70,6 +73,37 @@ driver_versions() {
         xorg-x11-drv-nvidia 'xorg-x11-drv-nvidia-[0-9]*xx' < /dev/null
 }
 
+# The table of its sections ends a module, but its first bytes say where: if the file stops before,
+# it is cut short. modinfo may still answer, for this module or for those next to it, and akmods, rpm
+# and the signature see nothing.
+is_whole() {
+    local header size at byte
+    case "$1" in
+        *.ko) size="$(stat -Lc %s -- "$1")" && header="$(od -An -v -t u1 -N 64 -- "$1")" || return 1 ;;
+        *.ko.xz)
+            # Without this tool, nothing says that it is not. It gives the size without reading it all.
+            command -v xz > /dev/null || return 0
+            size="$(xz --robot --list -- "$1" 2> /dev/null | awk '$1 == "totals" { print $5 }')" || return 1
+            # xz has more to write than what is read.
+            header="$(set +o pipefail; xz -dc -- "$1" 2> /dev/null | od -An -v -t u1 -N 64)" ;;
+        *) return 0 ;;
+    esac
+    read -r -d '' -a header <<< "$header" || true
+    [[ ${#header[@]} == 64 && "${header[*]:0:4}" == "127 69 76 70" ]] || return 1
+    # Where the table is, in eight bytes, then the size and the number of its lines, in two each.
+    at=0
+    for byte in {47..40}; do at=$((at * 256 + header[byte])); done
+    ((at > 0 && at + (header[58] + 256 * header[59]) * (header[60] + 256 * header[61]) <= size))
+}
+are_whole() { local file; for file; do is_whole "$file" || return 1; done; }
+
+# Those that akmods installs, all of them: the driver needs the others too.
+is_cut_short() {
+    local files
+    mapfile -t files < <(compgen -G "$root/lib/modules/$1/extra/nvidia*/*.ko*")
+    ! are_whole "${files[@]}"
+}
+
 # A module of another version does not work with the driver.
 has_module() {
     local versions version
@@ -82,7 +116,17 @@ has_module() {
         return
     fi
     version="$(modinfo -k "$1" -F version nvidia 2> /dev/null)" || return 1
-    [[ -n $version ]] && grep -qFx -- "$version" <<< "$versions"
+    [[ -n $version ]] && grep -qFx -- "$version" <<< "$versions" && ! is_cut_short "$1"
+}
+
+# Whether the package of its module is there, in the version of the driver: akmods then believes
+# that there is nothing to do, even if the module is of no use.
+has_package() {
+    local version
+    while read -r version; do
+        if [[ -n $version ]] && grep -qFx -- "$version" <<< "$(driver_versions)"; then return; fi
+    done < <(rpm -qa --nosignature --qf '%{version}\n' "kmod-nvidia*-$1" < /dev/null)
+    return 1
 }
 
 failures() {
@@ -98,7 +142,7 @@ failures() {
 
 # Without akmods, nothing would ever build it.
 is_rebuildable() {
-    command -v akmods > /dev/null && ! is_signed_driver && ! has_module "$1" &&
+    command -v akmods > /dev/null && ! is_signed_driver && ! has_module "$1" && ! has_package "$1" &&
         modinfo -k "$1" -F version nvidia > /dev/null 2>&1 && ! grep -qxF -- "$1" <<< "$(failures)"
 }
 
@@ -148,14 +192,22 @@ expected() {
 
 # With "again", even if it is there.
 build() {
+    local status=0 again="${2:-}"
     # The installation of the driver starts one in the background. Only that of root: anyone
     # can give this name to a program.
     timeout 600 bash -c 'while pgrep -U 0 -x akmods > /dev/null; do sleep 5; done' ||
         die "akmods is still building a module"
-    if [[ -z ${2:-} ]] && has_module "$1"; then return; fi
+    if [[ -z $again ]] && has_module "$1"; then return; fi
     ! is_signed_driver || die "the kernel $1 does not have the signed NVIDIA driver, which cannot be built here"
-    # It succeeds even if it built nothing: only the module counts.
-    akmods ${2:+--force --rebuild} --kernels "$1" >&2 || true
+    if has_package "$1"; then again=1; fi
+    # akmods succeeds even if it built nothing: only the module counts.
+    "${0%/*}/pixodrome-build-place" run installed akmods ${again:+--force --rebuild} --kernels "$1" >&2 || status=$?
+    ((status != 28)) || exit 28
+    if is_cut_short "$1"; then
+        echo "The NVIDIA driver built for the kernel $1 is cut short, probably as the disk was full: it cannot be used." \
+            "Free some space on the disk, then try again: it is then built again." >&2
+        exit 28
+    fi
     has_module "$1" ||
         die "the kernel $1 does not have the NVIDIA driver. If akmods tried to build it, the reason is in /var/cache/akmods"
 }
@@ -181,8 +233,9 @@ case "${1:-}" in
     expected) expected ;;
     failures) failures ;;
     rebuildable) is_rebuildable "${2:?a kernel}" ;;
+    whole) are_whole "${@:2}" ;;
     build) build "${2:?a kernel}" ;;
     rebuild) build "${2:?a kernel}" again ;;
     at-startup) at_startup "${2:?a kernel}" ;;
-    *) die "usage: check [KERNEL], kernels, order [SERIES], origin, expected, failures, rebuildable KERNEL, build KERNEL, rebuild KERNEL, at-startup KERNEL" ;;
+    *) die "usage: check [KERNEL], kernels, order [SERIES], origin, expected, failures, rebuildable KERNEL, whole FILE..., build KERNEL, rebuild KERNEL, at-startup KERNEL" ;;
 esac
