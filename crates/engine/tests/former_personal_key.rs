@@ -4,11 +4,14 @@
 
 mod fake_machine;
 
+use std::io::ErrorKind;
+
 use fake_machine::{FakeMachine, LOCAL_KEY_CHECK, enrolled_local_key};
 use pixodrome_engine::{
     Catalogue, Choices, DRIVER_LOCAL_KEY_CHECK, DRIVER_SIGNATURE_CHECK, EXPECTED_RESTART,
-    FORMER_PERSONAL_KEY, FormerKeyStep, LeftInPlaceReason, LeftoverOutcome, Objection, Plan,
-    REBUILD_DRIVER_LOCALLY, Warning, analyse, compute_plan, load_catalogue, objections,
+    FORMER_PERSONAL_KEY, FormerKeyStep, LeftInPlaceReason, LeftoverOutcome, NotReady,
+    NotReadyReason, Objection, Obstacle, Plan, REBUILD_DRIVER_LOCALLY, Warning, analyse,
+    compute_plan, load_catalogue, objections, precautions,
 };
 
 const RADEON: (&str, &str) = ("0x1002", "0x744c");
@@ -20,6 +23,7 @@ const SIGNING: &str = "kernel-cachyos-signing";
 const LOCAL_SIGNING: &str = "kernel-cachyos-local-signing";
 const DEFAULT: &str = "kernel-cachyos-default";
 const DRIVER: &str = "nvidia-driver";
+const SIGNED_DRIVER: &str = "nvidia-signed";
 
 fn catalogue() -> Catalogue {
     load_catalogue(include_str!("../../../modifications.toml")).unwrap()
@@ -280,6 +284,37 @@ fn without_secure_boot_it_is_turned_on_first() {
     assert_eq!(to_run(&plan), [""; 0]);
     let expected = former_key(&[LTO], FormerKeyStep::TurnSecureBootOn);
     assert!(plan.warnings.contains(&expected), "{:?}", plan.warnings);
+}
+
+/// Without the list of the cards, not every driver is looked for: one that is not may be the one
+/// that starts, next to another that Secure Boot accepts. Neither the plan nor the preparation says
+/// that Secure Boot can be turned on.
+#[test]
+fn a_driver_that_was_not_looked_for_keeps_secure_boot_off() {
+    let catalogue = catalogue();
+    let off = |machine: FakeMachine| machine.secure_boot(false, None);
+    let machine = with_key(&catalogue, RTX_5090, off, &[DRIVER])
+        .dir("/boot", &[])
+        .dir("/sys/class/tpm", &["tpm0"])
+        .file("/sys/class/tpm/tpm0/tpm_version_major", "2\n")
+        .dir("/sys/class/iommu", &["ivhd0"])
+        .unreadable_dir("/sys/bus/pci/devices", ErrorKind::PermissionDenied);
+    let mut analysis = analyse(&machine).unwrap();
+    analysis.check_states(&machine, &catalogue);
+    let plan = plan(&catalogue, &machine, &[]);
+    let expected = Warning::NotReadyForSecureBoot {
+        modifications: vec![NotReady {
+            id: SIGNED_DRIVER.into(),
+            reason: NotReadyReason::Undetermined,
+        }],
+        at_next_start: false,
+    };
+    assert!(plan.warnings.contains(&expected), "{:?}", plan.warnings);
+    let before = precautions(&catalogue, &analysis, &Choices::default(), &plan);
+    assert!(
+        matches!(&before, Err(Obstacle::Undetermined { ids }) if ids.contains(&SIGNED_DRIVER.into())),
+        "{before:?}"
+    );
 }
 
 /// The factory keys came back: what signed with this key is still there, and no longer helps. The

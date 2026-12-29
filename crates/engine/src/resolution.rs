@@ -939,6 +939,9 @@ impl<'a, 'i> Resolution<'a, 'i> {
         if drivers().any(|m| selection.contains(&m.id) && self.analysis.state(m).to_run()) {
             return None;
         }
+        if let Some(driver) = self.driver_not_looked_for() {
+            return not_ready(&driver.id, NotReadyReason::Undetermined);
+        }
         let may_be_there =
             |m: &&Modification| self.is_unknown(m) && may_have_its_hardware(m, self.analysis);
         let Some(driver) = drivers().find(|m| self.is_in_place(m)) else {

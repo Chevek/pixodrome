@@ -163,12 +163,7 @@ impl<'a> Resolution<'a, '_> {
                 return not_ready(&leftover.id, NotReadyReason::UnknownSigner);
             }
         }
-        // Without the list of the cards, some drivers are not looked for.
-        let not_checked = State::Undetermined {
-            reason: UndeterminedReason::NotChecked,
-        };
-        let mut unseen = drivers().filter(|m| analysis.state(m) == not_checked);
-        if let Some(driver) = unseen.find(|m| may_have_its_hardware(m, analysis)) {
+        if let Some(driver) = self.driver_not_looked_for() {
             return not_ready(&driver.id, NotReadyReason::Undetermined);
         }
         // Secure Boot accepts it.
@@ -202,6 +197,20 @@ impl<'a> Resolution<'a, '_> {
             _ => NotReadyReason::Undetermined,
         };
         not_ready(&driver.id, reason)
+    }
+
+    /// Without the list of the cards, some drivers are not looked for. One of them is perhaps the
+    /// one in use, even next to another.
+    pub(crate) fn driver_not_looked_for(&self) -> Option<&'a Modification> {
+        let not_checked = State::Undetermined {
+            reason: UndeterminedReason::NotChecked,
+        };
+        let mut modifications = self.catalogue.modifications.iter();
+        modifications.find(|m| {
+            is_driver(m)
+                && self.analysis.state(m) == not_checked
+                && may_have_its_hardware(m, self.analysis)
+        })
     }
 
     /// What the next start needs, or the MOK screen asks for, and that only counts afterwards: in
