@@ -17,6 +17,9 @@ use crate::Machine;
 pub const LOCAL_KEY: &str = "/var/lib/pixodrome/local-key.der";
 /// What it signed with before, if that one was still enrolled the last time that root looked.
 pub const FORMER_LOCAL_KEY: &str = "/var/lib/pixodrome/former-local-key.der";
+/// Empty, and only there if `akmods` had no key of its own the last time that root looked: an unknown
+/// MOK key is then another one.
+pub const NO_LOCAL_KEY: &str = "/var/lib/pixodrome/no-local-key";
 
 /// Whether shim accepts the local key. A key that is only in the "db" base of the firmware is
 /// not enrolled: the CachyOS kernel refuses the modules that it signed.
@@ -27,7 +30,7 @@ pub enum LocalKey {
     Absent,
     Enrolled,
     /// An unknown MOK key is enrolled, perhaps this one: there is no copy to compare. The next
-    /// action of the root helper leaves one.
+    /// action of the root helper leaves one, or says that there is no local key.
     Unverified,
     /// Shim has the key that `akmods` signed with before, and nothing shows that it has the one of
     /// today, if there is one:
@@ -73,11 +76,24 @@ pub(crate) fn detect(machine: &dyn Machine) -> LocalKey {
     match mok::unknown_mok(&variables) {
         Answer::No => LocalKey::Absent,
         Answer::Undetermined => LocalKey::Undetermined,
-        Answer::Yes if copy.is_err() || !is_known(&former) => LocalKey::Unverified,
+        Answer::Yes if copy.is_err() && !(is_known(&copy) && has_none(machine)) => {
+            LocalKey::Unverified
+        }
+        Answer::Yes if !is_known(&former) => LocalKey::Unverified,
         // A part that cannot be read could have it.
         Answer::Yes if has(&copy) == Answer::Undetermined => LocalKey::Undetermined,
         Answer::Yes => LocalKey::Absent,
     }
+}
+
+fn has_none(machine: &dyn Machine) -> bool {
+    machine.read_bytes(NO_LOCAL_KEY).is_ok()
+}
+
+/// What everyone can tell of the unknown MOK keys, without the rest of the analysis: it changes when
+/// the root helper leaves what only root can read.
+pub fn known_local_key(machine: &dyn Machine) -> (LocalKey, Answer) {
+    (detect(machine), detect_other(machine))
 }
 
 /// Whether an unknown MOK key is enrolled that is neither the local key nor the one of before.
@@ -100,7 +116,7 @@ pub(crate) fn detect_other(machine: &dyn Machine) -> Answer {
         }
     }
     match mok::unknown_mok_besides(&variables, &known) {
-        Answer::Yes if known.is_empty() || is_hidden => Answer::Undetermined,
+        Answer::Yes if is_hidden || known.is_empty() && !has_none(machine) => Answer::Undetermined,
         answer => answer,
     }
 }

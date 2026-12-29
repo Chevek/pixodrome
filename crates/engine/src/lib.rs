@@ -68,7 +68,9 @@ pub use catalogue::{
     Place, Rule, Step, TakesEffect, Violation, load_catalogue,
 };
 pub use default_kernel::{FOLLOW_DEFAULT_KERNEL, SHOW_DEFAULT_ENTRY};
-pub use detections::{Answer, Brand, Detection, FORMER_LOCAL_KEY, LOCAL_KEY, LocalKey};
+pub use detections::{
+    Answer, Brand, Detection, FORMER_LOCAL_KEY, LOCAL_KEY, LocalKey, NO_LOCAL_KEY, known_local_key,
+};
 pub use driver_module::{
     DRIVER_ELSEWHERE_CHECK, DRIVER_MODULE_CHECK, DRIVER_MODULE_KERNELS, DRIVER_SIGNATURE_CHECK,
     REBUILD_DRIVER,

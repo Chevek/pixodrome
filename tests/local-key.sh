@@ -49,10 +49,14 @@ has_secret() {
     return 1
 }
 
-expect "akmods has no key: nothing is published" 'publish && [[ ! -e $copy ]]'
-create other; create first; use first
+none="$public/no-local-key"
+says_none() { [[ -e $none ]]; }
 # Even if the user hides the files that they create.
 umask 077
+expect "akmods has no key: only this is said" 'publish && [[ $(ls "$public") == no-local-key && ! -s $none ]]'
+expect "everyone can know it" '[[ $(stat -c %a "$public" "$none" | xargs) == "755 644" ]]'
+expect "again: nothing changes" 'publish && [[ $(ls "$public") == no-local-key ]]'
+create other; create first; use first
 expect "a key is published" 'publish && is "$copy" first'
 expect "everyone can read it" '[[ $(stat -c %a "$public" "$copy" | xargs) == "755 644" ]]'
 expect "nothing secret is published" '! has_secret'
@@ -105,6 +109,9 @@ for broken in missing empty; do
     if [[ $broken == missing ]]; then rm "$akmods/certs/public_key.der"; else : > "$akmods/certs/empty.der"; use empty; fi
     publish || true
     expect "$broken key: the old copy is no longer the local key" '[[ ! -e $copy ]] && is "$former" first'
+    # Nothing can be said of a certificate that cannot be read.
+    expect "$broken key: only a missing key is said to be missing" \
+        'if [[ $broken == missing ]]; then says_none; else ! says_none; fi'
 done
 use first; publish
 if [[ $EUID -ne 0 ]]; then
@@ -130,5 +137,12 @@ cp "$akmods/certs/other.der" "$akmods/certs/pixodrome-db.der"
 ln -sf pixodrome-db.der "$akmods/certs/public_key.der"
 expect "akmods signs with the personal key" 'publish && [[ ! -e $copy ]] && is "$former" second'
 rm "$former"
-expect "the personal key is never published as the local key" 'publish && [[ -z $(ls "$public") ]]'
+expect "the personal key is never published as the local key" 'publish && [[ $(ls "$public") == no-local-key ]]'
+use first
+expect "it is no longer said once akmods has a key" 'publish && [[ $(ls "$public") == local-key.der ]]'
+rm "$akmods/certs/public_key.der"; publish
+expect "it is said again, next to the former key" '[[ -e $none && ! -e $copy ]]'
+use first
+publish_on_full_disk || true
+expect "full disk: it is no longer said either" '[[ ! -e $none ]]'
 expect "another argument is refused" '! "$here/system/pixodrome-local-key" 2> /dev/null'
