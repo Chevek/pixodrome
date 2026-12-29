@@ -86,6 +86,9 @@ chmod +x "$work/scripts/pixodrome-module-build"
 echo "headers-3-new.x86_64 1000 10000" >> "$work/sizes"
 expect "with the module of the NVIDIA driver, its headers and what is downloaded twice" 0 \
     "download 1511 place 1511 5000 /dev//var/lib /var/lib place 10881 5000 /dev//usr /usr place 9000 5000 /dev//tmp /tmp place 3400 5000 /dev//boot /boot"
+sed -i 's# /tmp"# /var/tmp"#' "$work/scripts/pixodrome-module-build"
+expect "the same, built on the disk" 0 \
+    "download 1511 place 1511 5000 /dev//var/lib /var/lib place 10881 5000 /dev//usr /usr place 9000 5000 /dev//var/tmp /var/tmp place 3400 5000 /dev//boot /boot"
 sed -i '/^lib/d' "$work/sizes"
 expect "unknown if the size of one package is" 1 ""
 echo "No network." > "$work/end"

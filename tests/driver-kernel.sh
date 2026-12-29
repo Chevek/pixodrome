@@ -31,13 +31,13 @@ export PATH="$PIXODROME_ROOT/bin:$PATH"
 # The other scripts, with two fake ones. The real build is that of module-build.sh: here, it
 # fails for the kernels in the file "refuses". The real search is that of fedora-kernel.sh.
 scripts="$PIXODROME_ROOT/libexec"; mkdir "$scripts"
-cp "$here"/system/pixodrome-{driver-kernel,driver-module,default-kernel,signatures} "$scripts/"
+cp "$here"/system/pixodrome-{driver-kernel,driver-module,build-place,default-kernel,signatures} "$scripts/"
 cat > "$scripts/pixodrome-module-build" <<'END'
 #!/usr/bin/bash
 echo "module $*" >> "$PIXODROME_ROOT/done"
 case $1 in
     fetch) [[ ! -e $PIXODROME_ROOT/offline ]] || exit 1; echo 630.1 ;;
-    build) echo "Still building"; [[ ! -e $PIXODROME_ROOT/broken ]] && ! grep -qsxF "$2" "$PIXODROME_ROOT/refuses" ;;
+    build) echo "Still building"; [[ ! -e $PIXODROME_ROOT/no-space ]] || exit 28; [[ ! -e $PIXODROME_ROOT/broken ]] && ! grep -qsxF "$2" "$PIXODROME_ROOT/refuses" ;;
     headers) echo "Complete!" ;;
     built) echo "/work/$2.rpm" ;;
 esac
@@ -68,7 +68,10 @@ done'
 fake kernel-install 'echo "kernel-install $*" >> "$PIXODROME_ROOT/done"; touch "$PIXODROME_ROOT/boot/initramfs-$2.img"'
 # The room of /boot, in MiB, where the startup images take 40 MiB.
 export free=2000
-fake df 'echo Avail; echo $((free * 1024 * 1024))'
+# And that of /tmp and of the disk, where the driver is built.
+export free_tmp=9000 free_disk=9000
+fake df 'echo Avail; case "${*: -1}" in /tmp) free=$free_tmp ;; /var/tmp) free=$free_disk ;; esac; echo $((free * 1024 * 1024))'
+fake unshare 'echo "on the disk" >> "$PIXODROME_ROOT/done"; while [[ $1 != bash ]]; do shift; done; exec "${@:6}"'
 
 # A kernel that is there, with its headers. Those of Fedora have the signature of this file.
 create_key fedora-ca -addext subjectKeyIdentifier=b280c7ae6b884e0f4d2a0d8724c25eaf6c65c326
@@ -325,3 +328,28 @@ driver nvidia-driver 620.85.02; with_package akmod-nvidia 620.85.02; : > "$PIXOD
 "$scripts/pixodrome-driver-kernel" replace current dnf "do" --action=install new > /dev/null
 [[ $(cat "$PIXODROME_ROOT/done") == "do --action=install new" ]] || { echo "FAIL the same driver"; exit 1; }
 echo "ok   the same driver is only repaired"
+
+# The package of the driver has akmods build its module in the background: it needs the space first.
+free_tmp=800
+replaces "without enough space in /tmp, everything that DNF starts builds on the disk" "" 0 "on the disk,do --action=install new" $in_use
+replaces "a module built before needs nothing more" "$old_driver" 0 \
+    "module fetch current,module build $in_use,module built $in_use,do --action=install /work/$in_use.rpm --action=install new,module copied" $in_use
+free_disk=800
+replaces "nor on the disk: nothing is downloaded" "$old_driver" 1 "" $in_use
+replaces "nothing comes either without a driver to lose" "" 1 "" $in_use
+driver nvidia-driver 620.85.02; with_package akmod-nvidia 620.85.02; module $in_use 620.85.02; : > "$PIXODROME_ROOT/done"
+"$scripts/pixodrome-driver-kernel" replace current dnf "do" --action=install new
+driver nvidia-driver 620.85.02
+[[ $(cat "$PIXODROME_ROOT/done") == "do --action=install new" && $("$scripts/pixodrome-driver-kernel" 2> /dev/null) == "$in_use" ]] ||
+    { echo "FAIL a driver that is there with its module"; exit 1; }
+echo "ok   a driver that is there with its module needs no space"
+expect "without the space, no other kernel is tried" failed "" $in_use "$fedora"
+grep -qF "Not enough space to build the NVIDIA driver: it takes 900 MiB, and 800 MiB are free on the disk" "$PIXODROME_ROOT/errors" ||
+    { cat "$PIXODROME_ROOT/errors"; exit 1; }
+[[ ! -e $PIXODROME_ROOT/var/lib/pixodrome/driver-not-built ]] || { echo "FAIL it counts as a kernel that has no driver"; exit 1; }
+free_disk=9000
+[[ $("$scripts/pixodrome-driver-kernel" 2> /dev/null | tail -n 1) == "$in_use" ]] || { echo "FAIL once there is space"; exit 1; }
+echo "ok   once there is space, it is tried again"
+free_tmp=9000; touch "$PIXODROME_ROOT/no-space"
+replaces "a module cut short: the old driver stays, and no other kernel is tried" "$old_driver" 1 \
+    "module fetch current,module build $in_use,module drop $in_use,module copied" $in_use "$fedora"

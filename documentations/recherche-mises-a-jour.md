@@ -87,7 +87,7 @@ Le dernier cas est réel : `drm/drm_fb_helper.h` absent, fonctions `reset` retir
 
 Les modules installés sont identiques, octet par octet, à ceux compilés avant, et `akmods` ne recompile rien. Repris avec le vrai assistant le 28/12/2026 (`tests/containers/nvidia-update.sh`), puis avec un vrai redémarrage en machine virtuelle (essais T et U de `essai-machine-virtuelle.md`).
 
-Durée et place, sur un PC à 32 processeurs logiques occupé par d'autres essais. `system/pixodrome-module-build` compte la place d'après ces chiffres, avec une marge :
+Durée et place, sur un PC à 32 processeurs logiques occupé par d'autres essais. `system/pixodrome-build-place` et `system/pixodrome-module-build` comptent la place d'après ces chiffres, avec une marge :
 
 | | Série actuelle | Série 580 |
 |---|---|---|

@@ -19,6 +19,13 @@ module() {
     mkdir -p "$PIXODROME_ROOT/lib/modules/$1"
     echo "$2 ${3:-akmods}" > "$PIXODROME_ROOT/lib/modules/$1/nvidia"
 }
+# The smallest file with the shape of a module: its first bytes, then the table of its two sections,
+# which ends at the byte 192. With a number, only as many bytes, as after a full disk.
+write_module() {
+    mkdir -p "$(dirname "$1")"
+    { printf '\177ELF\2\1\1'; head -c 33 /dev/zero; printf '\100'; head -c 17 /dev/zero
+        printf '\100\0\2\0\1\0'; head -c 128 /dev/zero; } | head -c "${2:-192}" > "$1"
+}
 no_module() { rm -f "${PIXODROME_ROOT:?}/lib/modules/$1/nvidia"; }
 
 # systemctl enable and disable, for the units of akmods, and those that will start.

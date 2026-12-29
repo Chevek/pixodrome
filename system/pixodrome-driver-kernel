@@ -3,7 +3,8 @@
 # missing, and writes its version: the one in use if its headers are there. If not, or if the
 # driver cannot be built for it, as root, the first of the other kernels that has them and
 # for which it can, the newest first (see "order" in pixodrome-driver-module). It becomes the
-# default one: only that one displays.
+# default one: only that one displays. For want of space (pixodrome-build-place), it stops at once,
+# and that does not count as a failure of this kernel.
 #
 # If it can be built for none of them, a kernel of Fedora comes: the newest one, or else one
 # or two older branches from the archive of Fedora (pixodrome-fedora-kernel). Only its headers
@@ -27,7 +28,7 @@ set -euo pipefail
 root="${PIXODROME_ROOT:-}"
 headers="$root/usr/src/kernels"
 driver_module="${0%/*}/pixodrome-driver-module" signatures="${0%/*}/pixodrome-signatures" module_build="${0%/*}/pixodrome-module-build"
-fedora_kernel="${0%/*}/pixodrome-fedora-kernel"
+fedora_kernel="${0%/*}/pixodrome-fedora-kernel" build_place="${0%/*}/pixodrome-build-place"
 series=""
 
 in_use="$(uname -r)" mode="${1:-}"
@@ -45,8 +46,15 @@ builds() {
     if [[ -n $apart ]]; then "$module_build" build "$1" >&2; else "$driver_module" build "$1"; fi
 }
 try() {
+    local status=0
     ! has_failed "$1" || return 1
-    if builds "$1"; then return; fi
+    builds "$1" || status=$?
+    ((status != 0)) || return 0
+    # The other kernels take as much space.
+    if ((status == 28)); then
+        [[ -z $apart ]] || "$module_build" drop "$1" >&2 || true
+        exit 1
+    fi
     install -d -m 755 "${failures%/*}"
     echo "$1 $driver" >> "$failures"
     chmod 644 "$failures"
@@ -196,10 +204,9 @@ choose() {
 }
 
 # Whether another driver would leave, that at least one kernel can use.
+is_there() { [[ $(rpm -qa --nosignature --qf '%{name}\n' "akmod-nvidia$1" "nvidia-driver$1" < /dev/null | wc -l) == 2 ]]; }
 replaces_a_driver() {
-    local same
-    same="$(rpm -qa --nosignature --qf '%{name}\n' "akmod-nvidia$1" "nvidia-driver$1" < /dev/null | wc -l)"
-    [[ $same != 2 ]] && "$driver_module" expected && [[ -n $("$driver_module" kernels) ]]
+    ! is_there "$1" && "$driver_module" expected && [[ -n $("$driver_module" kernels) ]]
 }
 
 if [[ $mode == replace ]]; then
@@ -207,7 +214,13 @@ if [[ $mode == replace ]]; then
     case "$series" in current) suffix="" ;; 580xx) ;; *) echo "unknown series: $series" >&2; exit 2 ;; esac
     shift 2
     rm -f "$failures"
-    module=() options=() kernel=""
+    module=() options=() kernel="" in_place=()
+    # Before anything comes. The driver that is there may have its module already.
+    if reason="$("$build_place" find "$series" 2>&1)"; then in_place=("$build_place" run "$series")
+    elif ! is_there "$suffix"; then
+        echo "$reason" | tail -n +2 >&2
+        exit 1
+    fi
     if replaces_a_driver "$suffix"; then
         trap '"$module_build" copied' EXIT
         driver="$("$module_build" fetch "$series")"
@@ -223,7 +236,9 @@ if [[ $mode == replace ]]; then
             module+=("${packages[@]}")
         fi
     fi
-    if "$1" "$2" "${options[@]}" "${module[@]}" "${@:3}"; then exit; fi
+    # Without the module, the package of the driver starts akmods in the background.
+    [[ ${#module[@]} == 0 ]] || in_place=()
+    if "${in_place[@]}" "$1" "$2" "${options[@]}" "${module[@]}" "${@:3}"; then exit; fi
     [[ -z $kernel ]] || "$module_build" drop "$kernel"
     exit 1
 fi
