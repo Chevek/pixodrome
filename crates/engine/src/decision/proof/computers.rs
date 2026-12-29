@@ -21,6 +21,7 @@ pub(in crate::decision) const ORDINARY: Facts = Facts {
     },
     driver: InstalledDriver::None,
     cachyos: InstalledCachyos::None,
+    accepts_other_kernels: Answer::Yes,
     default_kernel: DefaultKernel::Fedora,
     older_kernel: OlderKernel::NotPossible,
     eac_entry: EacEntry::Possible,
@@ -550,6 +551,9 @@ pub(in crate::decision) fn starts(facts: &Facts) -> bool {
     ) || facts.firmware != Firmware::On
     {
         return true;
+    }
+    if default == DefaultKernel::Unknown && facts.accepts_other_kernels != Answer::Yes {
+        return false;
     }
     let keys = &facts.keys;
     match facts.cachyos {

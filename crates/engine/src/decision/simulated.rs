@@ -6,7 +6,7 @@
 mod fake_machine;
 
 use super::proof;
-use super::proof::computers::{Doubts, ORDINARY, awaits_restart, is_setup};
+use super::proof::computers::{Doubts, ORDINARY, SETUP_MODE, awaits_restart, is_setup};
 use super::{
     Card, DefaultKernel, Driver, EacEntry, Entries, Facts, Firmware, InstalledCachyos,
     InstalledDriver, Keys, LocalKey, Module, OlderKernel, Processor, Series, Signed, Step,
@@ -17,8 +17,8 @@ use crate::{
     Analysis, Answer, Catalogue, DRIVER_ELSEWHERE_CHECK, DRIVER_MODULE_CHECK,
     DRIVER_MODULE_KERNELS, DRIVER_SIGNATURE_CHECK, EXPECTED_RESTART, ExpectedRestart,
     FEDORA_SIGNATURE_CHECK, FORMER_KEY_KERNELS_CHECK, FORMER_LOCAL_KEY, FORMER_PERSONAL_KEY,
-    KEPT_KERNEL_CHECK, KERNEL_IN_USE_CHECK, LOCAL_KEY, MOK_KERNELS_CHECK, Machine, analyse,
-    load_catalogue,
+    KEPT_KERNEL_CHECK, KERNEL_IN_USE_CHECK, LOCAL_KEY, MOK_KERNELS_CHECK, Machine,
+    OTHER_KERNELS_CHECK, analyse, load_catalogue,
 };
 pub(super) use fake_machine::FakeMachine;
 use fake_machine::{LOCAL_CERTIFICATE, LOCAL_KEY_CHECK, enrolled_local_key, unknown_mok};
@@ -331,9 +331,15 @@ fn with_firmware(machine: FakeMachine, facts: &Facts) -> FakeMachine {
             accepts_kernel_in_use,
         } => {
             let code = i32::from(accepts_kernel_in_use != Answer::Yes);
+            let others = match facts.accepts_other_kernels {
+                Answer::Yes => 0,
+                Answer::No => 1,
+                Answer::Undetermined => 126,
+            };
             machine
                 .setup_mode(list)
                 .command(KERNEL_IN_USE_CHECK, code, "")
+                .command(OTHER_KERNELS_CHECK, others, "")
         }
     };
     machine = match keys.local {
@@ -479,6 +485,13 @@ fn the_conversion_finds_the_other_facts() {
             firmware: Firmware::SetupMode {
                 accepts_kernel_in_use,
             },
+            ..ORDINARY
+        });
+    }
+    for accepts_other_kernels in [Answer::No, Answer::Undetermined] {
+        found(Facts {
+            firmware: SETUP_MODE,
+            accepts_other_kernels,
             ..ORDINARY
         });
     }

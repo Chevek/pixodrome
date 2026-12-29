@@ -12,9 +12,9 @@ use fake_machine::{
 use pixodrome_engine::{
     Answer, Catalogue, Choices, DRIVER_ELSEWHERE_CHECK, DRIVER_MODULE_CHECK, DRIVER_MODULE_KERNELS,
     DRIVER_SIGNATURE_CHECK, Detection, EXPECTED_RESTART, FORMER_KEY_KERNELS_CHECK,
-    FORMER_PERSONAL_KEY, KERNEL_IN_USE_CHECK, KernelRefusal, NotReady, NotReadyReason, Objection,
-    Plan, RefusedKernels, SecureBootEffect, SecureBootState, Warning, analyse, compute_plan,
-    load_catalogue, objections,
+    FORMER_PERSONAL_KEY, KERNEL_IN_USE_CHECK, KernelRefusal, NotReady, NotReadyReason,
+    OTHER_KERNELS_CHECK, Objection, Plan, RefusedKernels, SecureBootEffect, SecureBootState,
+    Warning, analyse, compute_plan, load_catalogue, objections,
 };
 
 const RADEON: (&str, &str) = ("0x1002", "0x744c");
@@ -337,7 +337,7 @@ fn without_the_kernel_of_fedora_by_default_the_factory_keys_wait() {
 /// Nothing is left to a guess.
 #[test]
 fn what_is_unknown_makes_the_factory_keys_wait() {
-    use NotReadyReason::{KernelInUse, ToDo, Undetermined};
+    use NotReadyReason::{KernelInUse, OtherKernel, RestartFirst, ToDo, Undetermined};
     let catalogue = catalogue();
     let new = |card| machine(&catalogue, card, None, &[]);
     let unknown = |machine: FakeMachine, id| machine.command(&check(&catalogue, id), 126, "");
@@ -352,6 +352,16 @@ fn what_is_unknown_makes_the_factory_keys_wait() {
         let expected = because(&[(kernel, Undetermined), (FEDORA, ToDo)]);
         assert_eq!(too_early(&plan(&catalogue, &machine, &[])), expected);
         let machine = having(&catalogue, machine, &[FEDORA]);
+        says_to_restore(&plan(&catalogue, &machine, &[]));
+    }
+    // The computer runs the kernel of Fedora, but one of another program perhaps starts by default.
+    for code in [1, 126] {
+        let machine = || new(RADEON).command(OTHER_KERNELS_CHECK, code, "");
+        let expected = because(&[(FEDORA, OtherKernel)]);
+        assert_eq!(too_early(&plan(&catalogue, &machine(), &[])), expected);
+        let asked = plan(&catalogue, &machine(), &[FEDORA]);
+        assert_eq!(too_early(&asked), because(&[(FEDORA, RestartFirst)]));
+        let machine = having(&catalogue, machine(), &[FEDORA]);
         says_to_restore(&plan(&catalogue, &machine, &[]));
     }
     let leftover = "nvidia-rpmfusion";

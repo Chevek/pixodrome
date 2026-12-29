@@ -217,6 +217,30 @@ mv "$PIXODROME_ROOT/kept" "$variables/$mok"; rm "$PIXODROME_ROOT"/boot/vmlinuz-{
 by_mok_keys "there is none" 1
 trust "$mok" fedora-ca; firmware 1
 all_cachyos "there is none" 1
+# The kernels of other programs, one of which may start by default.
+others() { expect "the other kernels in Setup Mode: $1" "$2" others; }
+firmware 0 1
+xanmod=7.4.1-xanmod1.1.fc45.x86_64
+rm "$PIXODROME_ROOT/boot/vmlinuz-7.3.9-1-cachyos-eac"
+mv "$PIXODROME_ROOT/boot/vmlinuz-in-use" "$PIXODROME_ROOT/kept"
+others "none of another program" 0
+kernel_signed_by "$cachyos"; kernel_signed_by 0-rescue-0123; kernel_signed_by "$fedora"
+others "those of Fedora and of CachyOS are looked at elsewhere" 0
+kernel_signed_by "$xanmod"
+others "one that nothing signed" 1
+kernel_signed_by "$xanmod" local; trust "$db" local
+others "one that only a personal key signed" 1
+trust "$mok" fedora-ca local
+others "one that a MOK key signed" 0
+kernel_signed_by 7.3.9-1-cachyos-eac
+others "the one of CachyOS for Easy Anti-Cheat" 1
+if [[ $EUID -ne 0 ]]; then
+    chmod 000 "$PIXODROME_ROOT/boot/vmlinuz-7.3.9-1-cachyos-eac"
+    others "one that cannot be read" 126
+fi
+rm -f "$PIXODROME_ROOT"/boot/vmlinuz-{"$xanmod","$cachyos",0-rescue-0123,7.3.9-1-cachyos-eac}
+mv "$PIXODROME_ROOT/kept" "$PIXODROME_ROOT/boot/vmlinuz-in-use"
+trust "$mok" fedora-ca; firmware 1
 rm "$variables/$db"; kernel_signed_by "$fedora" fedora-signer; firmware 0 1
 
 : > "$variables/$mok"

@@ -27,6 +27,7 @@ impl Facts {
             keys,
             driver: source.driver(),
             cachyos: source.cachyos(keys.local),
+            accepts_other_kernels: analysis.accepts_other_kernels,
             default_kernel: source.default_kernel(),
             older_kernel: source.older_kernel(),
             eac_entry: source.eac_entry(),

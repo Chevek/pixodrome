@@ -475,8 +475,13 @@ fn not_ready(modifications: &[NotReady], refused: Option<&RefusedKernels>) -> St
                  restart first, and choose the kernel of Fedora in the startup menu. If another \
                  one starts by default, --add {id} changes that"
             ),
+            NotReadyReason::OtherKernel => format!(
+                ". Secure Boot would refuse a kernel that another program installed, or Pixodrome \
+                 could not find out, and this kernel may start by default: apply {id} too, with \
+                 --add {id}"
+            ),
             NotReadyReason::DefaultKernelIgnored => format!(
-                ". Secure Boot would refuse a CachyOS kernel of this computer, and the startup \
+                ". Secure Boot would refuse a kernel of this computer, and the startup \
                  menu may start it in spite of {id}: see the warning about this menu"
             ),
         });

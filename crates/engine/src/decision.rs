@@ -70,6 +70,9 @@ pub(crate) struct Facts {
     pub(crate) keys: Keys,
     pub(crate) driver: InstalledDriver,
     pub(crate) cachyos: InstalledCachyos,
+    /// Whether Secure Boot would start the kernels that are neither of Fedora nor signed by Pixodrome.
+    /// Yes without any, and only asked in Setup Mode.
+    pub(crate) accepts_other_kernels: Answer,
     pub(crate) default_kernel: DefaultKernel,
     pub(crate) older_kernel: OlderKernel,
     pub(crate) eac_entry: EacEntry,

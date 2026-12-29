@@ -757,6 +757,8 @@ impl<'a> Steps<'a> {
             && facts.menu_follows_default == Answer::Yes;
         let is_kernel_ready = starts_fedora
             || match facts.cachyos {
+                // One of another program perhaps has the default place.
+                _ if facts.accepts_other_kernels != Answer::Yes => false,
                 InstalledCachyos::None => true,
                 InstalledCachyos::Unknown => false,
                 InstalledCachyos::Ours { signed, .. } | InstalledCachyos::Other { signed } => {

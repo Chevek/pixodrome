@@ -79,7 +79,9 @@ impl Explained<'_, '_, '_> {
             }
             InstalledCachyos::Unknown => false,
         };
-        if is_accepted {
+        // Only root knows which kernel starts by default.
+        let may_start_another = facts.accepts_other_kernels != Answer::Yes;
+        if is_accepted && !may_start_another {
             return Vec::new();
         }
         let has_fedora =
@@ -90,6 +92,9 @@ impl Explained<'_, '_, '_> {
             return Vec::from_iter(
                 (!is_followed).then(|| self.entry(Step::FedoraByDefault, ignored)),
             );
+        }
+        if is_accepted {
+            return vec![self.entry(Step::FedoraByDefault, NotReadyReason::OtherKernel)];
         }
         if self.runs(Step::SignCachyos) {
             return vec![self.entry(Step::SignCachyos, NotReadyReason::RestartFirst)];

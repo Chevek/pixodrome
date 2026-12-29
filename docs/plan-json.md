@@ -342,6 +342,7 @@ Chaque élément de `modifications` a un `id`, celui d'une modification ou d'un 
 | `missing-key` | un pilote installé dont la clé n'est ni enrôlée, ni dans ce plan | ajouter cette modification aux choix |
 | `restart-first` | ce que ce plan ou une application précédente apporte, et que Secure Boot ne jugera qu'après le prochain redémarrage normal | appliquer, redémarrer normalement, relancer Pixodrome |
 | `kernel-in-use` | Secure Boot refuserait le noyau en cours, ou rien ne permet de le savoir. `id` est le retour au noyau Fedora | redémarrer et choisir le noyau Fedora dans le menu. Si un autre démarre par défaut, ajouter `id` aux choix |
+| `other-kernel` | un noyau d'un autre programme est installé, Secure Boot le refuserait ou rien ne permet de le savoir, et il démarre peut-être par défaut. `id` est le retour au noyau Fedora | ajouter `id` aux choix |
 | `default-kernel-ignored` | le noyau Fedora est par défaut, mais le menu de démarrage n'en tient peut-être pas compte, et un noyau refusé est là | corriger ce menu : voir l'avertissement du même nom |
 | `unknown-signer` | un reste : un pilote d'une autre source, dont la clé est inconnue | choisir un pilote de Pixodrome |
 | `undetermined` | présence ou signature sans réponse | le dire. `kernel-fedora-default` suit alors avec `to-do`, si elle est possible |

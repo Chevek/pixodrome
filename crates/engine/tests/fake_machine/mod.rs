@@ -11,7 +11,7 @@ use pixodrome_engine::{
     CommandOutput, DRIVER_ELSEWHERE_CHECK, DRIVER_LOCAL_KEY_CHECK, DRIVER_MODULE_CHECK,
     DRIVER_SIGNATURE_CHECK, EXPECTED_RESTART, FEDORA_SIGNATURE_CHECK, FORMER_KEY_KERNELS_CHECK,
     FORMER_LOCAL_KEY, KEPT_KERNEL_CHECK, KERNEL_IN_USE_CHECK, LOCAL_KEY, MOK_KERNELS_CHECK,
-    Machine, NO_LOCAL_KEY,
+    Machine, NO_LOCAL_KEY, OTHER_KERNELS_CHECK,
 };
 
 /// Where the hook of the EAC entry says which startup options prevent it.
@@ -70,6 +70,7 @@ impl FakeMachine {
             .command(MOK_KERNELS_CHECK, 1, "")
             // That of Fedora. Only asked in Setup Mode.
             .command(KERNEL_IN_USE_CHECK, 0, "")
+            .command(OTHER_KERNELS_CHECK, 0, "")
             .command(&format!("{SIGNED_DRIVER} older-kernel open"), 0, "")
             .command(&format!("{SIGNED_DRIVER} older-kernel lts"), 0, "")
             .env("XDG_CURRENT_DESKTOP", Some(desktop))

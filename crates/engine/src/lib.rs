@@ -94,6 +94,6 @@ pub use secure_boot::{
     KernelRefusal, REMOVE_REFUSED_KERNELS, RefusedKernels, SecureBoot, SecureBootEffect,
     SecureBootState, refused_kernels,
 };
-pub use setup_mode::KERNEL_IN_USE_CHECK;
+pub use setup_mode::{KERNEL_IN_USE_CHECK, OTHER_KERNELS_CHECK};
 pub use states::{RunCheck, State, UndeterminedReason};
 pub use unknown_code::UnknownCode;

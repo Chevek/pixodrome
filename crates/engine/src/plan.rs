@@ -364,6 +364,9 @@ pub enum NotReadyReason {
     /// In Setup Mode: Secure Boot would refuse the kernel in use, or perhaps. The computer has to start
     /// on the one of Fedora first, that this modification makes the default one.
     KernelInUse,
+    /// In Setup Mode: Secure Boot would refuse a kernel that another program installed, or perhaps, and
+    /// this one may start by default. This modification puts the one of Fedora in its place.
+    OtherKernel,
     /// In Setup Mode: a kernel would be refused, and the startup menu may start it whatever this
     /// modification does. See [`Warning::DefaultKernelIgnored`].
     DefaultKernelIgnored,

@@ -14,7 +14,7 @@ use crate::former_key::{
     former_key_signs_kernels, is_driver_signed_locally, mok_keys_sign_kernels,
 };
 use crate::kept_kernel::{KeptKernel, accepts_fedora, kept_kernel};
-use crate::setup_mode::accepts_kernel_in_use;
+use crate::setup_mode::{accepts_kernel_in_use, accepts_other_kernels};
 use crate::states::{
     OlderKernel, Presence, RunCheck, Signer, States, check_states, check_states_as_root,
 };
@@ -64,6 +64,8 @@ pub struct Analysis {
     /// Only asked in Setup Mode: whether the kernel in use would start with the factory keys.
     /// Never on a guess.
     pub(crate) accepts_kernel_in_use: bool,
+    /// The same for the kernels of other programs. Yes where nobody asked.
+    pub(crate) accepts_other_kernels: Answer,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
@@ -133,6 +135,7 @@ impl Analysis {
         self.driver_signature = DriverSignature::find(catalogue, self, run);
         self.is_driver_signed_locally = is_driver_signed_locally(self, run);
         self.accepts_kernel_in_use = accepts_kernel_in_use(self, run);
+        self.accepts_other_kernels = accepts_other_kernels(self, run);
     }
 
     /// The same machine, once its NVIDIA driver works.
@@ -247,6 +250,7 @@ pub fn analyse_for(
         driver_signature: DriverSignature::Unknown,
         is_driver_signed_locally: false,
         accepts_kernel_in_use: false,
+        accepts_other_kernels: Answer::Yes,
     })
 }
 

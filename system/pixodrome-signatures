@@ -26,6 +26,10 @@
 #   pixodrome-signatures cachyos mok                the same for the MOK keys alone, whatever program
 #                                                   had them enrolled. One that the next start may
 #                                                   remove does not count
+#   pixodrome-signatures others                     whether the keys that stay in Setup Mode, or those
+#                                                   that count now, accept every kernel that is
+#                                                   neither of Fedora nor one that Pixodrome signs.
+#                                                   Yes if there is none
 #
 # Exit 0: yes, or Secure Boot is off; 1: no; 10: not yet, the key of this module is only
 # requested, for the MOK screen of the next start; 126: no answer, which is never a no. The
@@ -238,12 +242,27 @@ check_cachyos() {
     [[ -n $is_there ]] || answer 1 "no kernel of CachyOS is installed"
 }
 
+# In a subshell, which each answer ends. A name of Fedora, as in pixodrome-default-kernel.
+check_others() {
+    local file version status is_unknown=""
+    for file in "$root"/boot/vmlinuz-*; do
+        version="${file##*/vmlinuz-}"
+        [[ -e $file && $version != 0-rescue-* && ( $version != *cachy* || $version == *cachyos-eac* ) ]] || continue
+        [[ ! $version =~ ^[0-9]+(\.[0-9]+)+-[0-9]+\.fc[0-9]+\.x86_64$ ]] || continue
+        status=0
+        (check_kernel "$file" "the kernel $version") || status=$?
+        case $status in 0) ;; 1) exit 1 ;; *) is_unknown=1 ;; esac
+    done
+    [[ -z $is_unknown ]] || unknown "nothing tells whether Secure Boot accepts every other kernel"
+}
+
 case "${1:-}" in
     kernel)
         is_on || exit 0
         read_keys; kernel="${2:-$(uname -r)}"
         check_kernel "$root/boot/vmlinuz-$kernel" "the kernel $kernel"
         ;;
+    others) is_on || exit 0; read_keys; check_others ;;
     fedora) is_on || exit 0; read_keys; check_fedora ;;
     module) is_on || exit 0; read_keys; check_module "${2:-$(uname -r)}" ;;
     built) is_on || exit 0; read_keys; check_built "${2:?a kernel}" ;;
@@ -262,5 +281,5 @@ case "${1:-}" in
             *) read_firmware_keys; check_cachyos "the keys of the firmware" ;;
         esac
         ;;
-    *) echo "usage: pixodrome-signatures kernel [KERNEL], module [KERNEL], built KERNEL, driver, fedora, enrolled CERTIFICATE, signed FILE CERTIFICATE, cachyos [mok]" >&2; exit 2 ;;
+    *) echo "usage: pixodrome-signatures kernel [KERNEL], module [KERNEL], built KERNEL, driver, fedora, others, enrolled CERTIFICATE, signed FILE CERTIFICATE, cachyos [mok]" >&2; exit 2 ;;
 esac
