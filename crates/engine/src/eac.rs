@@ -27,8 +27,6 @@ const ENTRY_BLOCKED: &str = "/var/lib/pixodrome/eac-boot-entry-blocked";
 /// Where TuneD keeps the startup options of its profile. The usual entries only name a
 /// variable of GRUB, and only root can read those entries.
 const TUNED: &str = "/etc/tuned/bootcmdline";
-/// The modification that makes the EAC entry.
-pub(crate) const EAC_ENTRY: &str = "eac-boot-entry";
 
 /// Has no effect without an Intel processor, but the guide of Epic asks for it on every
 /// computer.

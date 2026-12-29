@@ -1,14 +1,17 @@
-//! The decision next to the rules that the plan still follows, on the simulated computers of the
-//! proof. Each difference has a cause, below: either the former plan breaks a rule of the
-//! specification, or both say the same with other words. Until the former rules leave the engine.
+//! The decision next to the former rules, which only this test still uses, on the simulated computers
+//! of the proof. Each difference has a cause, below: either the former plan breaks a rule of the
+//! specification, or both say the same with other words. The warnings are in [`shown`]. Until the
+//! former rules leave the repository.
 //!
 //! `PIXODROME_COMPARE=all cargo test --locked --release -p pixodrome-engine --lib comparison --
 //! --nocapture` goes through all of them, and counts each cause.
 
+mod shown;
+
 use super::proof::computers::Doubts;
 use super::simulated::{CATALOGUE, analysis, every_computer};
 use super::*;
-use crate::{Analysis, Choices, LeftoverOutcome, LeftoverRole, Plan, Warning, plan::former_plan};
+use crate::{Analysis, Choices, LeftoverOutcome, LeftoverRole, Plan, Warning, former::former_plan};
 use std::collections::BTreeMap;
 use std::fmt::Debug;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -96,6 +99,7 @@ enum Message {
     DriverKept,
     DriverRefused,
     KernelRefused(crate::KernelRefusal),
+    KernelUnknown,
     KernelWithoutDriver,
     KernelNotSigned,
     KernelSuperseded,
@@ -510,6 +514,8 @@ fn messages(warning: &Warning, entries: &Entries) -> Vec<Message> {
         Warning::NvidiaFreeDriver => Message::ChooseDriver,
         Warning::NvidiaKeyMissing { .. } => Message::DriverRefused,
         Warning::KernelNeedsDriver { .. } => Message::KernelNeedsPerformance,
+        Warning::KernelsUnknown { .. } => Message::KernelUnknown,
+        Warning::KernelWithoutDriver { .. } => Message::KernelWithoutDriver,
         Warning::AppliedIncompatible { applied, with } => {
             let mut all = Vec::new();
             if is_kernel(applied) || with.iter().any(is_kernel) {
@@ -604,6 +610,8 @@ struct Found {
     different: usize,
     causes: BTreeMap<Cause, usize>,
     unexplained: BTreeMap<String, (usize, String)>,
+    /// What the former plan told and the present one does not, and what takes its place.
+    instead: BTreeMap<shown::Instead, usize>,
 }
 
 impl Found {
@@ -612,6 +620,9 @@ impl Found {
         self.different += other.different;
         for (cause, count) in other.causes {
             *self.causes.entry(cause).or_default() += count;
+        }
+        for (instead, count) in other.instead {
+            *self.instead.entry(instead).or_default() += count;
         }
         for (difference, (count, example)) in other.unexplained {
             let entry = self.unexplained.entry(difference);
@@ -626,6 +637,9 @@ fn compare(facts: &Facts, entries: &Entries, found: &mut Found) {
     for request in REQUESTS {
         let choices = request.choices(&facts);
         let plan = former_plan(&CATALOGUE, &analysis, &choices);
+        if let Ok(former) = &plan {
+            shown::compare(former, &facts, request, &analysis, found);
+        }
         let followed = Wish::new(entries, &facts, &choices).and_then(|wish| follow(&facts, &wish));
         let said_by_plan = plan.as_ref().ok().map(|plan| said_by_plan(plan, entries));
         let said = followed
@@ -692,6 +706,7 @@ fn every_difference_with_the_former_plan_has_a_cause() {
         .step_by(step)
         .zip(processors.into_iter().cycle())
         .map(|(facts, processor)| Facts { processor, ..facts })
+        .chain([ALL_GOES_WITH_AN_UNKNOWN_CARD])
         .collect();
 
     let entries = Entries::new(&CATALOGUE).unwrap();
@@ -721,12 +736,42 @@ fn every_difference_with_the_former_plan_has_a_cause() {
     for (cause, count) in &found.causes {
         println!("{count:8} {cause:?}");
     }
+    for (instead, count) in &found.instead {
+        println!("{count:8} {instead:?}");
+    }
     for (difference, (count, example)) in &found.unexplained {
         println!("{count:8} UNEXPLAINED {difference}\n{example}");
     }
     assert!(found.unexplained.is_empty(), "see the list above");
     assert_eq!(found.causes.len(), Cause::RepairFirst as usize + 1);
+    let instead = shown::Instead::ModuleIsMissing as usize + 1;
+    assert_eq!(found.instead.len(), instead);
 }
+
+/// Too rare for the sample: in Setup Mode, only the card keeps the factory keys away.
+const ALL_GOES_WITH_AN_UNKNOWN_CARD: Facts = Facts {
+    processor: Processor::V3,
+    card: Card::Unknown,
+    firmware: Firmware::SetupMode {
+        accepts_kernel_in_use: Answer::Yes,
+    },
+    keys: Keys {
+        local: LocalKey::Absent,
+        other: Answer::No,
+        universal_blue: UniversalBlueKey::Enrolled,
+        personal: Answer::No,
+    },
+    driver: InstalledDriver::Ours {
+        driver: Driver::Protected(Series::Current),
+        module: Module::Accepted,
+    },
+    cachyos: InstalledCachyos::None,
+    default_kernel: DefaultKernel::Fedora,
+    older_kernel: OlderKernel::NotPossible,
+    eac_entry: EacEntry::Possible,
+    menu_follows_default: Answer::Yes,
+    awaits_restart: false,
+};
 
 /// One computer in so many: a prime number, so that each value of each fact comes with those of the
 /// others.

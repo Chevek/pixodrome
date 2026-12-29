@@ -11,7 +11,7 @@ use super::{
 };
 use crate::driver_module::DriverSignature;
 use crate::role::LeftoverRole;
-use crate::states::Presence;
+use crate::states::{Presence, Signer};
 use crate::suitability::may_have_its_hardware;
 use crate::{Analysis, Answer, Detection, State, UndeterminedReason};
 
@@ -158,6 +158,13 @@ impl Source<'_> {
             (State::Done | State::UpdateAvailable, _) => LocalKey::Enrolled,
             // Its removal is requested, so it already counts for nothing.
             (_, crate::LocalKey::Leaving) => LocalKey::Leaving,
+            // Only root knows which one it is, and found the local one before it asked to remove it. As
+            // before this request, no other one is known.
+            (State::Undetermined { .. }, crate::LocalKey::Unverified)
+                if self.is_awaited(Step::RemoveLocalKey) && other == Answer::Undetermined =>
+            {
+                return (LocalKey::Leaving, Answer::No);
+            }
             // Shim has the one of the copy, and root signs with another one.
             (State::ToDo, crate::LocalKey::Enrolled) => LocalKey::Replaced,
             (_, crate::LocalKey::Replaced) => LocalKey::Replaced,
@@ -187,16 +194,19 @@ impl Source<'_> {
             may_have_its_hardware(entry, self.analysis)
         };
         let mut of_this_card = drivers.iter().filter(has_card);
-        let module = self.module();
         if let Some(&driver) = of_this_card
             .clone()
             .find(|driver| self.has(Step::InstallDriver(**driver)))
         {
+            let module = self.module_of(driver);
             return InstalledDriver::Ours { driver, module };
         }
         let leftover = self.entries.leftover(LeftoverRole::OtherDriver);
         match self.analysis.presence(leftover) {
-            Presence::Found => return InstalledDriver::RpmFusion { module },
+            Presence::Found => {
+                let module = self.module();
+                return InstalledDriver::RpmFusion { module };
+            }
             Presence::Undetermined(_) => return InstalledDriver::Unknown,
             Presence::Absent => {}
         }
@@ -213,6 +223,23 @@ impl Source<'_> {
         match self.state(step) {
             State::Undetermined { .. } => !self.has(step),
             State::ToDo | State::Done | State::UpdateAvailable => false,
+        }
+    }
+
+    fn module_of(&self, driver: Driver) -> Module {
+        let entry = self.entries.get(Step::InstallDriver(driver));
+        match (self.module(), self.analysis.signer(entry)) {
+            // The kernel in use does not answer, but an enrolled key signed it, even if it is no longer
+            // the one of this computer: nothing tells of a refusal.
+            (Module::Unknown, Some(Signer::Accepted)) => Module::NotYetUsed,
+            // The one in use is accepted. Perhaps it was built again since then, for the next start: the
+            // factory keys wait until nothing is in doubt.
+            (Module::Accepted, Some(Signer::Another | Signer::Undetermined))
+                if self.is(Detection::SetupMode) == Answer::Yes =>
+            {
+                Module::NotYetUsed
+            }
+            (module, _) => module,
         }
     }
 

@@ -934,8 +934,8 @@ commands = "install fonts"
 
 fn in_setup_mode(catalogue: &str, fonts: i32) -> FakeComputer {
     let machine = FakeMachine::fedora("45", "GNOME")
+        .with_roles(catalogue, &[])
         .setup_mode(None)
-        .file(INSTALLED_CATALOGUE, catalogue)
         .command("check fonts", fonts, "");
     let applied = Execution::succeeds().changing("check fonts", 0);
     FakeComputer::new(machine).when_run("install fonts", applied)

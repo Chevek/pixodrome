@@ -349,6 +349,7 @@ fn the_json_tells_what_waits_for_the_local_key_and_what_stays() {
         "key": KEY,
         "waiting": ["nvidia-driver", "cuda"],
         "kept": ["nvidia-signed"],
+        "refused_driver": null,
     });
     let warnings = plan["warnings"].as_array().unwrap();
     assert!(warnings.contains(&warning), "{warnings:?}");
@@ -491,6 +492,7 @@ fn the_json_tells_the_two_passes_of_the_kernel() {
         "key": KEY,
         "waiting": [LTO, DEFAULT],
         "kept": [],
+        "refused_driver": null,
     });
     assert_eq!(first["warnings"], json!([warning]));
     let awaiting = json!({ "code": "awaiting-local-key", "key": KEY });

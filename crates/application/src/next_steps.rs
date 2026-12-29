@@ -2,7 +2,8 @@
 //! shows it after the report.
 
 use pixodrome_engine::{
-    ExpectedRestart, Machine, MokScreen, Plan, State, TakesEffect, UndeterminedReason, Warning,
+    ExpectedRestart, Machine, MokScreen, OlderKernelPossible, Plan, State, TakesEffect,
+    UndeterminedReason, Warning,
 };
 
 use crate::session::Restart;
@@ -79,7 +80,10 @@ pub enum NextPassStart {
 impl<'a> NextPass<'a> {
     fn new(plan: &'a Plan, report: &Report) -> Option<Self> {
         plan.warnings.iter().find_map(|warning| {
-            let Warning::LocalKeyFirst { key, waiting, kept } = warning else {
+            let Warning::LocalKeyFirst {
+                key, waiting, kept, ..
+            } = warning
+            else {
                 return None;
             };
             let step = report.steps.iter().find(|step| step.id == *key);
@@ -172,8 +176,15 @@ impl<'a> NextSteps<'a> {
             _ => false,
         });
         let protected_games = plan.warnings.iter().find_map(|warning| match warning {
-            Warning::OlderKernelPossible {
+            Warning::OlderKernelPossible(OlderKernelPossible {
                 protected_games, ..
+            })
+            | Warning::DriverModuleMissing {
+                older_kernel:
+                    Some(OlderKernelPossible {
+                        protected_games, ..
+                    }),
+                ..
             }
             | Warning::KernelKept {
                 protected_games, ..

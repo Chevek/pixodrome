@@ -6,7 +6,7 @@ mod fake_machine;
 use fake_machine::{FakeMachine, enrolled_local_key, unknown_mok};
 use pixodrome_engine::{
     Catalogue, Choices, DRIVER_SIGNATURE_CHECK, FEDORA_SIGNATURE_CHECK, KEPT_KERNEL_CHECK,
-    KeptKernel, Warning, analyse, compute_plan, load_catalogue,
+    KeptKernel, OlderKernelPossible, Warning, analyse, compute_plan, load_catalogue,
 };
 
 const RADEON_RX_7900: (&str, &str, &str) = ("0x1002", "0x744c", "0x030000");
@@ -67,10 +67,10 @@ fn told(machine: &FakeMachine, added: &[&str], refused: &[&str]) -> Vec<Warning>
 }
 
 fn possible(driver: &str, protected_games: &[&str]) -> Vec<Warning> {
-    vec![Warning::OlderKernelPossible {
+    vec![Warning::OlderKernelPossible(OlderKernelPossible {
         driver: driver.into(),
         protected_games: protected_games.iter().map(|id| id.to_string()).collect(),
-    }]
+    })]
 }
 
 fn kept(protected_games: &[&str]) -> Vec<Warning> {

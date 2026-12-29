@@ -101,6 +101,17 @@ needed_to_start = true
 commands = "set fedora-default"
 "#;
 
+const ROLES: [(&str, &str); 5] = [
+    ("fast-kernel", "install-cachyos-lto"),
+    ("driver-key", "enrol-universal-blue-key"),
+    ("fast-driver", "performance-driver"),
+    ("signed-driver", "protected-driver"),
+    ("fedora-default", "fedora-by-default"),
+];
+
+const RECENT_PROCESSOR: &str = "flags : cx16 lahf_lm pni popcnt sse4_1 sse4_2 ssse3 \
+    abm avx avx2 bmi1 bmi2 f16c fma movbe xsave";
+
 const CHECKS: [&str; 7] = [
     "check fonts",
     "check fast-kernel",
@@ -123,8 +134,9 @@ fn computer_with(
 ) -> FakeComputer {
     let mut machine = firmware(
         FakeMachine::fedora("45", "GNOME")
-            .file(INSTALLED_CATALOGUE, CATALOGUE)
+            .with_roles(CATALOGUE, &ROLES)
             .pci(&[("0x1002", "0x744c", "0x030000")])
+            .file("/proc/cpuinfo", RECENT_PROCESSOR)
             .command("asks driver-key", 0, ""),
     );
     for check in CHECKS {
@@ -140,13 +152,18 @@ fn computer_with(
             done("check signed-driver").changing("check fast-driver", 1),
         )
         .when_run("set fedora-default", done("check fedora-default"))
+        // It starts the fast kernel by default.
+        .when_run(
+            "apply no-cachyos-by-default",
+            done("check no-cachyos-by-default"),
+        )
         .listing_mok_requests("[key 1]", "")
 }
 
 #[test]
 fn asks_nothing_of_a_firmware_without_secure_boot() {
     let computer = computer_with(FakeMachine::without_secure_boot, &[]);
-    let (exit, output) = apply(&computer, &[], "y\n");
+    let (exit, output) = apply(&computer, &["--add", "fast-kernel"], "y\n");
     assert_eq!(exit, Exit::Success, "{output}");
     assert!(computer.executed().contains(&"install fast-kernel".into()));
     assert!(!output.contains("Keep Secure Boot"), "{output}");
@@ -176,7 +193,8 @@ const UNSIGNED: &str = "nothing signs fast-kernel for Secure Boot, which is off.
 
 #[test]
 fn the_plan_and_the_report_say_that_the_kernel_is_not_signed() {
-    let (exit, output) = apply(&computer(false), &["--yes"], "");
+    const KERNEL: &[&str] = &["--yes", "--add", "fast-kernel"];
+    let (exit, output) = apply(&computer(false), KERNEL, "");
     assert_eq!(exit, Exit::Success);
     let (plan, report) = output.split_once("Report:\n").unwrap();
     assert!(plan.contains(&format!("\nWarning: {UNSIGNED}")), "{output}");
@@ -187,7 +205,7 @@ fn the_plan_and_the_report_say_that_the_kernel_is_not_signed() {
 
     // Not of a kernel that did not come.
     let failed = computer(false).when_run("install fast-kernel", Execution::fails(1));
-    let (_, output) = apply(&failed, &["--yes"], "");
+    let (_, output) = apply(&failed, KERNEL, "");
     let (_, report) = output.split_once("Report:\n").unwrap();
     assert!(!report.contains(UNSIGNED), "{output}");
     let (_, output) = apply(&computer(true), &["--yes"], "");
@@ -233,7 +251,7 @@ Keep Secure Boot off, or turn it on?
   k, or Enter: keep it off, and go on with this plan
   c: turn it on yourself, in the firmware settings. This plan is not applied: Pixodrome first shows what to prepare
 Your answer [K/c]: ";
-const APPLY: &str = "Apply 2 changes to this computer? [y/N] ";
+const APPLY: &str = "Apply 1 change to this computer? [y/N] ";
 
 #[test]
 fn keeping_secure_boot_as_it_is_goes_on_with_the_plan() {
@@ -266,7 +284,7 @@ fn the_question_only_comes_if_the_answer_can_be_followed() {
     silent(&computer_with(without_uefi, &[]), &[]);
     // A restart is expected.
     let computer = computer(false);
-    apply(&computer, &["--yes"], "");
+    apply(&computer, &["--yes", "--add", "fast-kernel"], "");
     silent(&computer, &[]);
 }
 
@@ -332,7 +350,7 @@ fn system_updates_come_before_what_secure_boot_needs() {
     let updates = Execution::succeeds().transaction(&["U app 2-1", "O app 1-1"]);
     let computer = computer_with(off, &["check fast-kernel"]).with_updates(updates);
     let (_, output) = apply(&computer, &[], "c\ny\ny\ny\n");
-    let all = "After the restart, still to do or to confirm: fedora-default, fonts.";
+    let all = "After the restart, still to do or to confirm: fedora-default, fonts";
     assert!(output.contains(all), "{output}");
 }
 
@@ -870,7 +888,8 @@ commands = "set fast-default"
 "#,
         undoes("fedora-default")
     );
-    machine.file(INSTALLED_CATALOGUE, &(catalogue + &fast))
+    let roles = [&ROLES[..], &[("fast-default", "cachyos-by-default")]].concat();
+    machine.with_roles(&(catalogue + &fast), &roles)
 }
 
 /// The fast kernel is the default one, and Secure Boot is off.
@@ -1296,10 +1315,8 @@ fn a_driver_that_the_plan_replaces_is_not_said_to_stay() {
     ] {
         let (_, computer) = with_the_driver(machine, old);
         let (_, output) = apply(&computer, &["--add", new], "\nn\n");
-        let replaced = format!(
-            "\nInformation: {old} is already applied, and the commands of {new}, retained below, \
-             replace it. If they fail, or do not start, it may still be there.\n"
-        );
+        let replaced =
+            format!("   Why not: only one of its group is possible, and this plan takes {new}\n");
         assert!(output.contains(&replaced), "{old} by {new}\n{output}");
         assert!(!output.contains(STAYS), "{old} by {new}\n{output}");
     }
@@ -1324,7 +1341,7 @@ fn a_driver_that_the_plan_replaces_is_not_said_to_stay() {
     // Without another driver, it does stay.
     let (_, computer) = with_the_driver(with_secure_boot(NVIDIA), TERRA);
     let (_, output) = apply(&computer, &[], "\nn\n");
-    let stays = "It stays on the system, and nothing replaces it unless you add another one";
+    let stays = "Nothing replaces your driver unless you ask";
     assert!(output.contains(stays), "{output}");
 }
 

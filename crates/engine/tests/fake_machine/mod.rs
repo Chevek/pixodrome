@@ -1,5 +1,7 @@
 //! The fake machine: the only test point of the engine and of the command.
 
+mod roles;
+
 use std::collections::HashMap;
 use std::io;
 use std::sync::{Mutex, MutexGuard};

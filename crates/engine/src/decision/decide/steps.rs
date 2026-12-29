@@ -1,6 +1,6 @@
 //! The steps that lead to a decision, which of them can come now, and what the user has to know.
 
-use super::{Drivers, Request, Signatures, UnknownKey, Verdict, is_built_here, is_protected};
+use super::{Drivers, KernelVerdict, Request, Signatures, UnknownKey, is_built_here, is_protected};
 use crate::Answer;
 use crate::decision::{
     Card, Contradiction, Decision, DefaultKernel, Driver, DriverWish, EacEntry, Facts, Firmware,
@@ -127,10 +127,9 @@ impl<'a> Steps<'a> {
         };
         let for_kernel = self.wanted_kernel.is_some_and(|variant| {
             self.has_to_install(variant)
-                || self
-                    .request
-                    .signed()
-                    .is_none_or(|signed| self.request.verdict(signed, false) != Verdict::Usable)
+                || self.request.signed().is_none_or(|signed| {
+                    self.request.verdict(signed, false) != KernelVerdict::Usable
+                })
         });
         self.request.wish.local_key || for_driver || for_kernel
     }
@@ -249,7 +248,7 @@ impl<'a> Steps<'a> {
     }
 
     /// Of the CachyOS kernels that are there, once this pass is done.
-    pub(super) fn verdict(&self) -> Option<Verdict> {
+    pub(super) fn verdict(&self) -> Option<KernelVerdict> {
         let signed = if self.now.contains(&Step::SignCachyos) && !self.is_repair() {
             Signed::LocalKey
         } else {
@@ -314,7 +313,7 @@ impl<'a> Steps<'a> {
             },
             None => Startup::Cachyos { performance: None },
         };
-        let is_usable = verdict == Some(Verdict::Usable);
+        let is_usable = verdict == Some(KernelVerdict::Usable);
         // What this start has just prepared is not undone before the next one.
         let is_prepared = self.drops_local_key
             || self.request.facts.default_kernel == DefaultKernel::FedoraSinceThisStart
@@ -602,13 +601,13 @@ impl<'a> Steps<'a> {
                 // the same cause. Only that of a driver built here is looked for.
                 Module::RefusedByThisKernel => {
                     let is_told = match self.verdict() {
-                        Some(Verdict::Refused(refusal)) => match refusal {
+                        Some(KernelVerdict::Refused(refusal)) => match refusal {
                             KernelRefusal::NotSigned => false,
                             KernelRefusal::LosesKey
                             | KernelRefusal::RefusesDriver
                             | KernelRefusal::Unknown => true,
                         },
-                        Some(Verdict::Usable | Verdict::Unknown) | None => false,
+                        Some(KernelVerdict::Usable | KernelVerdict::Unknown) | None => false,
                     };
                     !ours.is_some_and(is_built_here) || !is_told
                 }
@@ -727,9 +726,11 @@ impl<'a> Steps<'a> {
         }
         match self.verdict() {
             // It does not start at all.
-            Some(Verdict::Refused(refusal)) => return tell(true, Note::KernelRefused(refusal)),
-            Some(Verdict::Unknown) => tell(self.is_checked(), Note::KernelUnknown),
-            Some(Verdict::Usable) | None => {}
+            Some(KernelVerdict::Refused(refusal)) => {
+                return tell(true, Note::KernelRefused(refusal));
+            }
+            Some(KernelVerdict::Unknown) => tell(self.is_checked(), Note::KernelUnknown),
+            Some(KernelVerdict::Usable) | None => {}
         }
         tell(is_protected(self.driver), Note::KernelWithoutDriver);
     }
@@ -770,6 +771,8 @@ impl<'a> Steps<'a> {
             };
         let is_driver_ready = match facts.driver {
             InstalledDriver::None => true,
+            // Nothing uses one without a card.
+            _ if facts.card == Card::NotNvidia => true,
             InstalledDriver::Unknown => false,
             // Without a known card, another driver was perhaps not looked for.
             InstalledDriver::Ours { module, .. } | InstalledDriver::RpmFusion { module } => {
@@ -784,10 +787,10 @@ impl<'a> Steps<'a> {
     }
 }
 
-pub(super) fn is_refused(verdict: Verdict) -> bool {
+pub(super) fn is_refused(verdict: KernelVerdict) -> bool {
     match verdict {
-        Verdict::Refused(_) => true,
-        Verdict::Usable | Verdict::Unknown => false,
+        KernelVerdict::Refused(_) => true,
+        KernelVerdict::Usable | KernelVerdict::Unknown => false,
     }
 }
 

@@ -57,11 +57,30 @@ enum UnknownKey {
 }
 
 /// Whether Secure Boot lets the CachyOS kernels that are there start, with their driver.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Verdict {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum KernelVerdict {
     Usable,
     Refused(KernelRefusal),
     Unknown,
+}
+
+/// The same as the computer is now, but with Secure Boot on. Nothing without a kernel of CachyOS.
+pub(crate) fn kernel_once_on(facts: &Facts) -> Option<KernelVerdict> {
+    let firmware = if facts.in_setup_mode() {
+        facts.firmware
+    } else {
+        Firmware::On
+    };
+    let facts = Facts { firmware, ..*facts };
+    let wish = Wish::default();
+    let request = Request::new(&facts, &wish);
+    match facts.cachyos {
+        InstalledCachyos::None => None,
+        InstalledCachyos::Unknown => Some(KernelVerdict::Unknown),
+        InstalledCachyos::Ours { signed, .. } | InstalledCachyos::Other { signed } => {
+            Some(request.verdict(signed, false))
+        }
+    }
 }
 
 /// What is asked for, with what follows from the facts alone.
@@ -397,7 +416,7 @@ impl<'a> Request<'a> {
             InstalledCachyos::Ours { variant, signed } => {
                 signed == Signed::PersonalKey
                     && self.variant() == Ok(variant)
-                    && self.verdict(signed, false) == Verdict::Usable
+                    && self.verdict(signed, false) == KernelVerdict::Usable
             }
             InstalledCachyos::None | InstalledCachyos::Other { .. } | InstalledCachyos::Unknown => {
                 false
@@ -439,15 +458,7 @@ impl<'a> Request<'a> {
 
     /// Whether the factory keys leave the personal key where it is.
     fn has_personal_key(&self) -> bool {
-        let is_erased = match self.facts.firmware {
-            Firmware::SetupMode { .. } => true,
-            Firmware::Bios
-            | Firmware::NoSecureBoot
-            | Firmware::Off
-            | Firmware::On
-            | Firmware::Unknown => false,
-        };
-        self.facts.keys.personal == Answer::Yes && !is_erased
+        self.facts.keys.personal == Answer::Yes && !self.facts.in_setup_mode()
     }
 
     /// Whether the personal key signed this driver, which is there: it does without the local one.
@@ -459,7 +470,7 @@ impl<'a> Request<'a> {
         self.installed_driver() == Some(driver) && is_accepted && self.has_personal_key()
     }
 
-    /// Whether Secure Boot is known to have no key that could have signed this driver.
+    /// Whether Secure Boot is not known to have any key that could have signed this driver.
     fn lacks_every_key(&self, driver: Driver) -> bool {
         let keys = &self.facts.keys;
         if !is_built_here(driver) {
@@ -474,7 +485,7 @@ impl<'a> Request<'a> {
                 false
             }
         };
-        lacks_local_key && keys.personal == Answer::No
+        lacks_local_key && keys.personal != Answer::Yes
     }
 
     /// Whether the driver that is there works, or perhaps: missing the MOK screen would lose it.
@@ -506,53 +517,44 @@ impl<'a> Request<'a> {
     }
 
     /// `leaves`: the next start removes the local key.
-    fn verdict(&self, signed: Signed, leaves: bool) -> Verdict {
+    fn verdict(&self, signed: Signed, leaves: bool) -> KernelVerdict {
         match self.signatures {
-            Signatures::NotChecked => return Verdict::Usable,
-            Signatures::Unknown => return Verdict::Unknown,
+            Signatures::NotChecked => return KernelVerdict::Usable,
+            Signatures::Unknown => return KernelVerdict::Unknown,
             Signatures::Checked => {}
         }
         // Next to an NVIDIA driver, whatever the card is.
         let has_modules = self.may_have_nvidia_card() || self.facts.driver != InstalledDriver::None;
         match signed {
-            Signed::LocalKey if leaves => Verdict::Refused(KernelRefusal::LosesKey),
+            Signed::LocalKey if leaves => KernelVerdict::Refused(KernelRefusal::LosesKey),
             Signed::LocalKey => match self.facts.keys.local {
-                LocalKey::Enrolled => Verdict::Usable,
-                LocalKey::Leaving => Verdict::Refused(KernelRefusal::LosesKey),
+                LocalKey::Enrolled => KernelVerdict::Usable,
+                LocalKey::Leaving => KernelVerdict::Refused(KernelRefusal::LosesKey),
                 LocalKey::Absent
                 | LocalKey::Requested
                 | LocalKey::Replaced
                 | LocalKey::Unverified
-                | LocalKey::Unknown => Verdict::Refused(KernelRefusal::NotSigned),
+                | LocalKey::Unknown => KernelVerdict::Refused(KernelRefusal::NotSigned),
             },
             Signed::No if leaves || self.facts.keys.local == LocalKey::Leaving => {
-                Verdict::Refused(KernelRefusal::LosesKey)
+                KernelVerdict::Refused(KernelRefusal::LosesKey)
             }
-            Signed::No => Verdict::Refused(KernelRefusal::NotSigned),
+            Signed::No => KernelVerdict::Refused(KernelRefusal::NotSigned),
             Signed::PersonalKey
-                if self.facts.keys.personal == Answer::No || self.in_setup_mode() =>
+                if self.facts.keys.personal == Answer::No || self.facts.in_setup_mode() =>
             {
-                Verdict::Refused(KernelRefusal::NotSigned)
+                KernelVerdict::Refused(KernelRefusal::NotSigned)
             }
-            Signed::PersonalKey if has_modules => Verdict::Refused(KernelRefusal::RefusesDriver),
+            Signed::PersonalKey if has_modules => {
+                KernelVerdict::Refused(KernelRefusal::RefusesDriver)
+            }
             // Perhaps the firmware no longer has it.
-            Signed::PersonalKey if !self.has_personal_key() => Verdict::Unknown,
-            Signed::PersonalKey => Verdict::Usable,
-            Signed::Unknown if has_modules || self.in_setup_mode() => {
-                Verdict::Refused(KernelRefusal::Unknown)
+            Signed::PersonalKey if !self.has_personal_key() => KernelVerdict::Unknown,
+            Signed::PersonalKey => KernelVerdict::Usable,
+            Signed::Unknown if has_modules || self.facts.in_setup_mode() => {
+                KernelVerdict::Refused(KernelRefusal::Unknown)
             }
-            Signed::Unknown => Verdict::Unknown,
-        }
-    }
-
-    fn in_setup_mode(&self) -> bool {
-        match self.facts.firmware {
-            Firmware::SetupMode { .. } => true,
-            Firmware::Bios
-            | Firmware::NoSecureBoot
-            | Firmware::Off
-            | Firmware::On
-            | Firmware::Unknown => false,
+            Signed::Unknown => KernelVerdict::Unknown,
         }
     }
 

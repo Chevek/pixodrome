@@ -20,7 +20,7 @@ Ailleurs :
 | Quels noyaux ont le module NVIDIA | `system/pixodrome-driver-module` | `tests/driver-module.sh` |
 | Secure Boot accepte-t-il un noyau, ou son module NVIDIA ? | `system/pixodrome-signatures` | `tests/signatures.sh`, cas `signed_default`, `driver_kernel`, `cachyos_nvidia` |
 | Signature de CachyOS | `system/96-pixodrome-sign.install`, `kernel-cachyos-local-signing` | `tests/signing.sh`, cas `local_signing`, `boot_states` |
-| Noyau refusé | `crates/engine/src/refused_kernels.rs` | `crates/engine/tests/real_catalogue.rs`, cas `refused_kernel` |
+| Noyau refusé | `crates/engine/src/decided/explained.rs` | `crates/engine/tests/real_catalogue.rs`, cas `refused_kernel` |
 
 ## Quel noyau CachyOS, pour quel ordinateur ?
 

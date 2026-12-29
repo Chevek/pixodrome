@@ -37,6 +37,8 @@ mod detections;
 mod driver_module;
 mod eac;
 mod expected_restart;
+#[cfg(test)]
+mod former;
 mod former_key;
 mod kept_kernel;
 mod local_key_first;
@@ -44,8 +46,6 @@ mod local_key_removal;
 mod machine;
 mod plan;
 mod precautions;
-mod protected_games;
-mod refused_kernels;
 mod resolution;
 mod review;
 mod role;
@@ -86,8 +86,8 @@ pub use local_key_removal::{LIST_ENROLLED_KEYS, LOCAL_KEY_REMOVAL};
 pub use machine::{CommandOutput, Machine, System};
 pub use plan::{
     ChoiceError, Choices, Excluded, ExcludedReason, FedoraDefault, LeftInPlaceReason,
-    LeftoverOutcome, NotReady, NotReadyReason, Plan, PlannedLeftover, REMOVE_SUPERSEDED_KERNEL,
-    Retained, RetainedReason, Warning, WayOut, compute_plan,
+    LeftoverOutcome, NotReady, NotReadyReason, OlderKernelPossible, Plan, PlannedLeftover,
+    REMOVE_SUPERSEDED_KERNEL, Retained, RetainedReason, Warning, WayOut, compute_plan,
 };
 pub use precautions::{Obstacle, Precautions, precautions};
 pub use review::{Objection, objections};

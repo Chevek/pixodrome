@@ -205,10 +205,8 @@ Add --commands to see the exact commands.
 #[test]
 fn warns_about_an_nvidia_card_too_old_before_the_plan() {
     let with_card = |device| {
-        let machine = FakeMachine::fedora("45", "GNOME")
-            .file(INSTALLED, SMALL_CATALOGUE)
-            .pci(&[("0x10de", device, "0x030000")]);
-        command(&["plan"], &machine).1
+        let machine = FakeMachine::fedora("45", "GNOME").pci(&[("0x10de", device, "0x030000")]);
+        command(&["plan"], &machine.with_roles(SMALL_CATALOGUE, &[])).1
     };
     // A GTX 780, then a GTX 1070.
     let output = with_card("0x1004");
@@ -397,16 +395,16 @@ fn tells_titles_states_and_warnings_apart_at_a_glance() {
         "format = 1\n".to_owned(),
         modification("overlay", "auto", ""),
         modification("fonts", "auto", "guided = true\nnotice = \"Takes: time.\""),
-        modification("driver", "auto", "check_reports_updates = true"),
+        modification("codecs", "auto", "check_reports_updates = true"),
         modification("entry", "auto", "check_needs_root = true"),
     ]
     .concat();
     let machine = |no_color| {
         FakeMachine::fedora("45", "GNOME")
-            .file(INSTALLED, &catalogue)
+            .with_roles(&catalogue, &[])
             .command("check overlay", 0, "")
             .command("check fonts", 1, "")
-            .command("check driver", 10, "")
+            .command("check codecs", 10, "")
             .pci(&[("0x10de", "0x1004", "0x030000")])
             .env("NO_COLOR", no_color)
     };
@@ -849,8 +847,6 @@ fn explains_every_reason_and_an_applied_member_that_stays() {
     let (_, output, _) = command(&["plan", "--commands"], &machine);
 
     for text in [
-        "\nWarning: this computer has NVIDIA graphics cards of two driver series, the current one \
-         and 580, and only one driver can be installed. The other card gets none from Pixodrome.\n",
         "\nWarning: signed is already applied, but this plan cannot retain it: see why below. It \
          stays on the system, and nothing replaces it unless you add another one of its group.\n",
         "   Why not: it could replace signed, which is already applied, but only if you add it\n",
@@ -1566,10 +1562,10 @@ fn in_setup_mode_the_plan_leads_to_the_factory_keys_once_all_is_ready() {
     let output = plan(&[], &kernel);
     for text in [
         not_yet,
-        "\nWarning: Once the factory keys are back and Secure Boot is on: Secure Boot refuses to start \
-         kernel-cachyos-lto",
         "kernel-fedora-default only counts once applied, and after the next normal restart. ",
-        "- use the CachyOS kernel with Secure Boot, signed with a key made on this computer",
+        "kernel-cachyos-lto stays installed, and Secure Boot will refuse to start it: in the startup \
+         menu, choose a line without \"cachy\". Once Secure Boot is on, Pixodrome says how to make it \
+         start. ",
     ] {
         assert!(output.contains(text), "{text}\n{output}");
     }

@@ -105,7 +105,8 @@ impl Analysis {
         other
     }
 
-    /// The same machine, once its unknown MOK keys are gone.
+    /// The same machine, once its unknown MOK keys are gone. For [`crate::former`].
+    #[cfg(test)]
     pub(crate) fn without_unknown_mok(&self) -> Self {
         let mut other = self.clone();
         for detection in [

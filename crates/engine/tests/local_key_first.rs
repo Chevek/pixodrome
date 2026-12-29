@@ -11,8 +11,8 @@ use pixodrome_engine::{
     Catalogue, ChoiceError, Choices, DRIVER_ELSEWHERE_CHECK, DRIVER_MODULE_CHECK,
     DRIVER_MODULE_KERNELS, DRIVER_SIGNATURE_CHECK, EXPECTED_RESTART, ExcludedReason,
     FORMER_KEY_KERNELS_CHECK, FORMER_LOCAL_KEY, LOCAL_KEY, LeftInPlaceReason, LeftoverOutcome,
-    LocalKey, Objection, Plan, SecureBootEffect, Warning, WayOut, analyse, compute_plan,
-    load_catalogue, objections, precautions,
+    LocalKey, Objection, OlderKernelPossible, Plan, SecureBootEffect, Warning, WayOut, analyse,
+    compute_plan, load_catalogue, objections, precautions,
 };
 
 const RTX_5090: &str = "0x2b85";
@@ -88,6 +88,7 @@ fn local_key_first(waiting: &[&str], kept: &str) -> Warning {
         key: KEY.into(),
         waiting: waiting.iter().map(|id| id.to_string()).collect(),
         kept: vec![kept.into()],
+        refused_driver: None,
     }
 }
 
@@ -135,10 +136,10 @@ fn a_driver_that_works_waits_for_the_local_key_before_it_is_replaced() {
             let second = plan(&catalogue, &confirmed(&catalogue, before()), &choices);
             assert_eq!(to_run(&second), [driver, cuda], "{kept}");
             // The new one is built in this one.
-            let older_kernel = Warning::OlderKernelPossible {
+            let older_kernel = Warning::OlderKernelPossible(OlderKernelPossible {
                 driver: driver.into(),
                 protected_games: vec![signed.into()],
-            };
+            });
             assert!(second.warnings.contains(&older_kernel));
             assert!(!second.warnings.contains(&first.warnings[0]));
         }
@@ -316,7 +317,6 @@ fn a_driver_that_secure_boot_refuses_is_replaced_in_one_pass() {
                 keys: vec![key.into()],
                 planned_key: Some(KEY.into()),
                 replaced_by: Some(driver.into()),
-                replaced_later: false,
                 ways: vec![WayOut::TurnSecureBootOff],
                 // It leaves: nothing builds it again.
                 rebuild_once_accepted: None,
@@ -343,24 +343,13 @@ fn a_refused_driver_that_is_kept_is_not_to_repair() {
     assert_eq!(to_run(&plan), [KEY]);
     let mut warnings = plan.warnings.iter();
     let told = warnings.find_map(|warning| match warning {
-        Warning::NvidiaKeyMissing {
-            driver,
-            planned_key,
-            replaced_later,
-            ways,
-            rebuild_once_accepted,
-            ..
-        } => Some((
-            driver.as_str(),
-            planned_key.as_deref(),
-            *replaced_later,
-            &ways[..],
-            *rebuild_once_accepted,
-        )),
+        Warning::LocalKeyFirst { refused_driver, .. } => refused_driver.as_deref(),
         _ => None,
     });
-    let ways = [WayOut::TurnSecureBootOff];
-    assert_eq!(told, Some((there, Some(KEY), true, &ways[..], None)));
+    assert_eq!(told, Some(there));
+    // Said once.
+    let is_missing = |w: &Warning| matches!(w, Warning::NvidiaKeyMissing { .. });
+    assert!(!plan.warnings.iter().any(is_missing));
 }
 
 /// It works, its key waits for the MOK screen of the next start, or nothing tells.
@@ -451,7 +440,12 @@ fn a_cachyos_kernel_waits_for_the_local_key() {
         // The first pass only asks for the key, which the protected games refuse.
         let first = plan(&catalogue, &before(), &[kernel]);
         assert_eq!(kernels_to_run(&first), [KEY]);
-        let [Warning::LocalKeyFirst { key, waiting, kept }] = &first.warnings[..] else {
+        let [
+            Warning::LocalKeyFirst {
+                key, waiting, kept, ..
+            },
+        ] = &first.warnings[..]
+        else {
             panic!("{:?}", first.warnings);
         };
         assert_eq!((key.as_str(), kept.len()), (KEY, 0));
@@ -673,6 +667,7 @@ fn protected_games_stays_until_performance_is_asked_for_too() {
             kernel: kernel.into(),
             applied: signed.into(),
             add: both.map(String::from).to_vec(),
+            installed: vec![],
         };
         assert!(alone.warnings.contains(&told), "{:?}", alone.warnings);
 
@@ -935,6 +930,8 @@ fn a_driver_that_works_waits_for_the_key_of_the_protected_games() {
                 key: SIGNED_KEY.into(),
                 waiting: vec![signed.into(), EAC.into()],
                 kept: vec![kept.into()],
+                // No key that could have signed it is there. Of the other one, nothing tells.
+                refused_driver: (kept == driver).then(|| kept.into()),
             };
             assert!(first.warnings.contains(&told), "{:?}", first.warnings);
             let mut excluded = first.excluded.iter();

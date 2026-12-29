@@ -2,7 +2,7 @@
 //! catalogue says whether an update is left to run.
 
 use super::steps::Steps;
-use super::{UnknownKey, Verdict, is_built_here, is_protected};
+use super::{KernelVerdict, UnknownKey, is_built_here, is_protected};
 use crate::decision::{
     Driver, EacEntry, GamesWish, InstalledCachyos, KernelWish, LocalKey, Module, Signed, Startup,
     Step, UniversalBlueKey,
@@ -121,7 +121,7 @@ impl Steps<'_> {
                 return None;
             }
         };
-        let is_usable = self.verdict() == Some(Verdict::Usable)
+        let is_usable = self.verdict() == Some(KernelVerdict::Usable)
             || self.now.contains(&Step::EnrolLocalKey) && !self.drops_local_key;
         let is_kept = is_usable
             && self.request.variant() == Ok(variant)

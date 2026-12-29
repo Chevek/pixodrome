@@ -265,14 +265,14 @@ Essayé en conteneur le 24/12/2026, faux `mokutil`, puis en machine virtuelle av
 
 ### Secure Boot refuse le pilote en place
 
-Le plan donne un seul avertissement, `nvidia-key-missing`, avec les solutions ([`docs/plan-json.md`](../docs/plan-json.md#pilote-nvidia-refusé)). `pixodrome-signatures module` le décide pour le noyau en cours, sans root : la clé d'`akmods` est réservée à root, et sa [copie](secure-boot.md#la-clé-locale) dit seulement si la clé d'aujourd'hui est enrôlée, pas si elle a signé ce module. Sans réponse, il faut que toutes les clés du pilote soient connues et absentes, et qu'aucune clé acceptée ne l'ait signé (`pixodrome-driver-key check`).
+Le plan donne un seul avertissement, `nvidia-key-missing`, avec les solutions ([`docs/plan-json.md`](../docs/plan-json.md#pilote-nvidia-refusé)). `pixodrome-signatures module` le décide pour le noyau en cours, sans root : la clé d'`akmods` est réservée à root, et sa [copie](secure-boot.md#la-clé-locale) dit seulement si la clé d'aujourd'hui est enrôlée, pas si elle a signé ce module. Sans réponse, il vient si aucune clé acceptée qui a pu signer ce pilote n'est connue, et si `pixodrome-driver-key check` n'en trouve pas.
 
 - Code 10, la clé attend l'écran MOK : pas d'avertissement.
 - L'ancienne clé d'`akmods` est enrôlée et a signé ce pilote : pas d'avertissement, même si celle d'aujourd'hui reste à enrôler.
 - Faire accepter la clé de cet ordinateur ne suffit que si elle a signé le module. Signé par une ancienne clé, par une clé inconnue ou pas du tout, il faut aussi le recompiler (`pixodrome-driver-key rebuild`). Le plan ne compare pas le module à la copie de la clé : le texte donne donc toujours les deux.
 - Pilote de RPM Fusion : la clé est proposée aussi (`--add secure-boot-mok`), car `akmods` le signe de la même façon.
 - Un pilote que ce plan remplace : l'avertissement nomme le nouveau, et la clé que le plan demande pour lui. Il ne propose pas de recompiler l'ancien.
-- Un pilote que [la clé locale d'abord](secure-boot.md#la-clé-locale-dabord) garde jusqu'au passage suivant, parce que sa clé est connue pour manquer sans que le noyau en cours ait répondu : l'avertissement dit que l'autre pilote le remplacera, sans proposer de recompiler.
+- Un pilote que [la clé locale d'abord](secure-boot.md#la-clé-locale-dabord) garde jusqu'au passage suivant, parce que sa clé est connue pour manquer sans que le noyau en cours ait répondu : seul `local-key-first` le dit, avec `refused_driver`. En Setup Mode, seul `not-ready-for-secure-boot` le dit.
 - Un pilote appliqué depuis le démarrage, ou un module absent : pas de question. D'autres messages le disent déjà.
 - Le noyau en cours est un CachyOS signé par une ancienne clé personnelle, qui refuse un pilote pourtant bien signé : seul `refused-kernels` le dit.
 

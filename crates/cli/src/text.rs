@@ -433,7 +433,7 @@ pub fn not_yet(unfinished: &str) -> String {
 }
 
 /// What cannot be used with Secure Boot, and what to do about it.
-fn not_ready(modifications: &[NotReady]) -> String {
+fn not_ready(modifications: &[NotReady], refused: Option<&RefusedKernels>) -> String {
     let mut text = String::from(
         "Do not turn Secure Boot back on yet, nor restore the factory keys in the firmware \
          settings: this computer is not ready for it",
@@ -493,6 +493,10 @@ fn not_ready(modifications: &[NotReady]) -> String {
             restart_first.join(", ")
         ));
     }
+    let is_told = |kernel: &String| modifications.iter().any(|one| one.id == *kernel);
+    if let Some(refused) = refused.filter(|refused| !refused.kernels.iter().any(is_told)) {
+        text.push_str(&refused_later(refused));
+    }
     // The same for all of them: said once.
     let mut reasons = modifications.iter().map(|one| &one.reason);
     if reasons.any(|reason| *reason == NotReadyReason::Incompatible) {
@@ -508,15 +512,6 @@ fn not_ready(modifications: &[NotReady]) -> String {
     text
 }
 
-/// In Setup Mode, turning it off is not a way out: it is off, and is not to stay so.
-fn when_it_refuses(ways: &[WayOut]) -> &'static str {
-    if ways.contains(&WayOut::TurnSecureBootOff) {
-        "Secure Boot is on. "
-    } else {
-        "Once the factory keys are back and Secure Boot is on: "
-    }
-}
-
 /// These kernels are installed, and cannot be used with Secure Boot. What is said of the screen
 /// and of the menu was seen: `documentations/noyaux.md`.
 fn refused_kernels(refused: &RefusedKernels, fedora: FedoraDefault, ways: &[WayOut]) -> String {
@@ -525,7 +520,7 @@ fn refused_kernels(refused: &RefusedKernels, fedora: FedoraDefault, ways: &[WayO
         refused.cause,
         KernelRefusal::NotSigned | KernelRefusal::LosesKey
     );
-    let mut text = String::from(when_it_refuses(ways));
+    let mut text = String::from("Secure Boot is on. ");
     text.push_str(&match refused.cause {
         KernelRefusal::RefusesDriver => format!(
             "{kernels} is installed, and signed with a key of this computer: it can \
@@ -633,7 +628,6 @@ fn refused_driver(
     driver: &str,
     planned_key: Option<&str>,
     replaced_by: Option<&str>,
-    replaced_later: bool,
     ways: &[WayOut],
     rebuild_once_accepted: Option<&str>,
 ) -> String {
@@ -644,7 +638,7 @@ fn refused_driver(
     } else {
         "its key"
     };
-    let mut text = String::from(when_it_refuses(ways));
+    let mut text = String::from("Secure Boot is on. ");
     text.push_str(&format!(
         "Secure Boot refuses the NVIDIA driver {driver}, which is installed: no key that it \
          accepts signs it. The graphics card cannot use this driver, and games are slow. "
@@ -659,11 +653,6 @@ fn refused_driver(
              on the MOK screen, a blue screen, at the next start. If you miss that screen, \
              games stay slow, as now, and Pixodrome asks for the key again. "
         )),
-        // `Warning::LocalKeyFirst` comes before.
-        Some(_) if replaced_later => text.push_str(
-            "The driver that is to come later, as said above, replaces it: there is nothing to \
-             repair before. ",
-        ),
         Some(key) => text.push_str(&format!(
             "This plan asks Secure Boot to accept {its_key}, with {key}: confirm it on the MOK \
              screen, a blue screen, at the next start. "
@@ -741,7 +730,13 @@ pub fn warning(warning: &Warning) -> String {
             kernels,
             repair,
             drivers,
-        } => driver_module::explanation(kernels.as_deref(), repair.as_deref(), drivers),
+            older_kernel,
+        } => driver_module::explanation(
+            kernels.as_deref(),
+            repair.as_deref(),
+            drivers,
+            older_kernel.as_ref(),
+        ),
         Warning::RestartExpected(expected) => {
             let mut text = format!(
                 "a restart is still expected, for: {}",
@@ -772,7 +767,12 @@ pub fn warning(warning: &Warning) -> String {
             };
             say(driver.as_deref(), kernel_choice.as_deref())
         }
-        Warning::LocalKeyFirst { key, waiting, kept } => {
+        Warning::LocalKeyFirst {
+            key,
+            waiting,
+            kept,
+            refused_driver,
+        } => {
             let until_then = if kept.is_empty() {
                 "Secure Boot would refuse the CachyOS kernel, so it is not installed, and the \
                  computer starts with the kernel of Fedora"
@@ -781,12 +781,18 @@ pub fn warning(warning: &Warning) -> String {
                 let kept = kept.join(", ");
                 format!("Secure Boot would refuse the new driver, so nothing replaces {kept}")
             };
+            let refused = refused_driver.as_ref().map_or_else(String::new, |driver| {
+                format!(
+                    ". Secure Boot also refuses the NVIDIA driver {driver}, which is installed, until \
+                     it accepts this key: the graphics card cannot use it, and games are slow"
+                )
+            });
             format!(
                 "{} {} to come later, once Secure Boot accepts {}. \
                  {key} asks for this key, which you confirm on a blue screen at the next start. \
                  Until then, {until_then}, even if you miss that screen. After that start, run \
                  pixodrome-cli apply again with the same options. If Secure Boot already accepts \
-                 this key, no blue screen comes: run it again at once",
+                 this key, no blue screen comes: run it again at once{refused}",
                 waiting.join(", "),
                 are(waiting),
                 key_of(key)
@@ -823,8 +829,18 @@ pub fn warning(warning: &Warning) -> String {
              these games refuse it. Pixodrome never removes it: another program or you added it, \
              and may need it. To see the keys: {LIST_ENROLLED_KEYS}"
         ),
-        Warning::TurnSecureBootBackOn { erases } => restore_factory_keys(erases.as_deref()),
-        Warning::NotReadyForSecureBoot { modifications } => not_ready(modifications),
+        Warning::TurnSecureBootBackOn { erases, refused } => {
+            restore_factory_keys(erases.as_deref(), refused.as_ref())
+        }
+        Warning::NotReadyForSecureBoot {
+            modifications,
+            refused,
+        } => not_ready(modifications, refused.as_ref()),
+        Warning::KernelsUnknown {
+            kernels,
+            fedora_default,
+        } => kernels_unknown(kernels, *fedora_default),
+        Warning::KernelWithoutDriver { kernels, driver } => without_driver(kernels, driver),
         Warning::UnsignedKernels { kernels } => format!(
             "nothing signs {} for Secure Boot, which is off. If you turn Secure Boot on later, it \
              will not start any more. Before that, run pixodrome-cli apply and answer that you want \
@@ -867,10 +883,7 @@ pub fn warning(warning: &Warning) -> String {
             "Pixodrome could not find out which Linux kernel {id} brings. It may be older than \
              the one that this computer has now, and lack the latest security fixes"
         ),
-        Warning::OlderKernelPossible {
-            driver,
-            protected_games,
-        } => kept_kernel::possible(driver, protected_games),
+        Warning::OlderKernelPossible(possible) => kept_kernel::possible(possible),
         Warning::KernelKept {
             kept,
             protected_games,
@@ -894,7 +907,6 @@ pub fn warning(warning: &Warning) -> String {
             driver,
             planned_key,
             replaced_by,
-            replaced_later,
             ways,
             rebuild_once_accepted,
             ..
@@ -902,7 +914,6 @@ pub fn warning(warning: &Warning) -> String {
             driver,
             planned_key.as_deref(),
             replaced_by.as_deref(),
-            *replaced_later,
             ways,
             *rebuild_once_accepted,
         ),
@@ -910,13 +921,20 @@ pub fn warning(warning: &Warning) -> String {
             kernel,
             applied,
             add,
-        } => format!(
-            "{kernel} needs the NVIDIA driver \"Performance\", and is left out: {applied}, \
-             \"Protected Games\", only works with the kernel of Fedora, and nothing replaces it \
-             unless you ask. To use CachyOS, add both: {}. Games that need Easy Anti-Cheat v2 then \
-             refuse to start",
-            additions(add)
-        ),
+            installed,
+        } => {
+            let installed = match &installed[..] {
+                [] => String::new(),
+                kernels => format!(". Until then, {}", without_driver(kernels, applied)),
+            };
+            format!(
+                "{kernel} needs the NVIDIA driver \"Performance\", and is left out: {applied}, \
+                 \"Protected Games\", only works with the kernel of Fedora, and nothing replaces it \
+                 unless you ask. To use CachyOS, add both: {}. Games that need Easy Anti-Cheat v2 then \
+                 refuse to start{installed}",
+                additions(add)
+            )
+        }
         Warning::AppliedIncompatible { applied, with } => format!(
             "{applied} is already applied and incompatible with {}, retained below. {NO_UNDO}",
             with.join(", ")
@@ -951,7 +969,7 @@ pub fn warning(warning: &Warning) -> String {
 
 /// The verb for these.
 /// The firmware is in Setup Mode, and nothing that Pixodrome knows would be refused.
-fn restore_factory_keys(erases: Option<&str>) -> String {
+fn restore_factory_keys(erases: Option<&str>, refused: Option<&RefusedKernels>) -> String {
     let mut text = format!(
         "the firmware is in Setup Mode, so Secure Boot is off, and this computer is ready for it. \
          In the firmware settings (systemctl reboot --firmware-setup), first restore the factory \
@@ -967,7 +985,66 @@ fn restore_factory_keys(erases: Option<&str>) -> String {
              that Pixodrome knows needs it any more"
         ));
     }
+    if let Some(refused) = refused {
+        text.push_str(&refused_later(refused));
+    }
     text
+}
+
+/// In Setup Mode, of kernels that do not keep the computer from starting.
+fn refused_later(refused: &RefusedKernels) -> String {
+    format!(
+        ". {} {} installed, and Secure Boot will refuse to start {}: in the startup menu, choose a \
+         line without \"cachy\". Once Secure Boot is on, Pixodrome says how to make {} start",
+        refused.kernels.join(", "),
+        stay(&refused.kernels),
+        them(&refused.kernels),
+        them(&refused.kernels)
+    )
+}
+
+/// These CachyOS kernels, next to the driver "Protected Games".
+fn without_driver(kernels: &[String], driver: &str) -> String {
+    format!(
+        "{} {} installed, but the NVIDIA driver {driver} only works with the kernel of Fedora. In the \
+         startup menu, choose a line without \"cachy\": with the other ones, the graphics card cannot \
+         use this driver, and games are slow",
+        kernels.join(", "),
+        stay(kernels)
+    )
+}
+
+fn stay(ids: &[String]) -> &'static str {
+    match ids {
+        [_] => "stays",
+        _ => "stay",
+    }
+}
+
+fn them(ids: &[String]) -> &'static str {
+    match ids {
+        [_] => "it",
+        _ => "them",
+    }
+}
+
+/// Neither refused nor safe.
+fn kernels_unknown(kernels: &[String], fedora: FedoraDefault) -> String {
+    let fedora = match fedora {
+        FedoraDefault::ToRun => "This plan makes the kernel of Fedora the default one again",
+        FedoraDefault::Done => "Pixodrome already keeps the kernel of Fedora as the default one",
+        FedoraDefault::LeftOut => {
+            "To start on the kernel of Fedora by default until this is known: --add \
+             kernel-fedora-default"
+        }
+    };
+    format!(
+        "Pixodrome could not find out whether Secure Boot accepts {}. If not, the computer does not \
+         start on {}: the screen shows \"bad shim signature\". Press a key, or wait: the startup menu \
+         comes. Choose a line without \"cachy\", then press Enter. {fedora}",
+        kernels.join(", "),
+        them(kernels)
+    )
 }
 
 fn former_personal_key(leftover: &str, signed: &[String], next: &FormerKeyStep) -> String {
@@ -1147,6 +1224,9 @@ fn excluded_reason(reason: &ExcludedReason) -> String {
         ExcludedReason::NotRequired => "nothing in this plan needs it".into(),
         ExcludedReason::AwaitingLocalKey { key } => {
             format!("Secure Boot has to accept the key of {key} first, see the information above")
+        }
+        ExcludedReason::AwaitingKeyRemoval { removal } => {
+            format!("it comes after the restart that follows {removal}: run Pixodrome again then")
         }
         ExcludedReason::KeyOnRequest { key } => format!(
             "with Secure Boot, it needs {key}, which you confirm on a blue screen at the next \

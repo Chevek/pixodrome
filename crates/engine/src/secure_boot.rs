@@ -4,13 +4,13 @@
 use serde::Serialize;
 
 use crate::decided::Passes;
-use crate::local_key_first::LOCAL_KEY_REQUEST;
-use crate::local_key_removal::is_leaving;
-use crate::plan::settle;
+use crate::decision::{self, Entries, Facts, KernelVerdict, kernel_once_on};
+use crate::local_key_removal::removal;
+use crate::plan::{Settled, settle};
 use crate::precautions::driver_to_prepare;
-use crate::resolution::{NVIDIA_DRIVERS, Resolution, Selection};
+use crate::resolution::{NVIDIA_DRIVERS, Resolution};
 use crate::states::Presence;
-use crate::{Analysis, Answer, Catalogue, Choices, Detection, LocalKey, Modification, State};
+use crate::{Analysis, Answer, Catalogue, Choices, Detection, LocalKey, Modification};
 
 /// How the user removes the refused kernels, for every interface to show: Pixodrome never
 /// runs it. The package that has the name of a kernel is empty, and removing it leaves the
@@ -114,7 +114,7 @@ impl SecureBoot {
             let kernel = with.kernel_if_on();
             // The plan signs those that are refused now, unless they refuse the driver.
             if kernel == Some(CachyosSigned) {
-                refused = with.refused.clone();
+                refused = with.settled.refused_kernels.clone();
             }
             let kernel = kernel.filter(|kernel| *kernel != CachyosSigned || refused.is_none());
             on.extend(kernel);
@@ -163,9 +163,7 @@ pub(crate) fn state_of_secure_boot(analysis: &Analysis) -> Option<SecureBootStat
 /// What the plan would come to with Secure Boot on, or off.
 struct Prospect<'a, 'i> {
     resolution: Resolution<'a, 'i>,
-    selection: Selection<'a>,
-    /// The kernels that it leaves refused.
-    refused: Option<RefusedKernels>,
+    settled: Settled<'a>,
 }
 
 impl<'a, 'i> Prospect<'a, 'i> {
@@ -175,8 +173,7 @@ impl<'a, 'i> Prospect<'a, 'i> {
         let settled = settle(Passes::AsNeeded, catalogue, analysis, choices).ok()?;
         Some(Self {
             resolution: Resolution::new(catalogue, analysis, choices),
-            selection: settled.selection,
-            refused: settled.refused_kernels,
+            settled,
         })
     }
 
@@ -194,7 +191,7 @@ impl<'a, 'i> Prospect<'a, 'i> {
     }
 
     /// What comes if the user asks for this kernel too. Nothing if it does not come.
-    fn once_asked(&self, kernel: &Modification) -> Option<Selection<'a>> {
+    fn once_asked(&self, kernel: &Modification) -> Option<Settled<'a>> {
         let Resolution {
             catalogue,
             analysis,
@@ -207,7 +204,7 @@ impl<'a, 'i> Prospect<'a, 'i> {
         let mut choices = choices.clone();
         choices.added.push(kernel.id.clone());
         let settled = settle(Passes::AsNeeded, catalogue, analysis, &choices).ok()?;
-        (settled.selection.contains(&kernel.id)).then_some(settled.selection)
+        (settled.selection.contains(&kernel.id)).then_some(settled)
     }
 
     fn kernel_if_on(&self) -> Option<SecureBootEffect> {
@@ -218,32 +215,33 @@ impl<'a, 'i> Prospect<'a, 'i> {
             analysis,
             ..
         } = self.resolution;
+        let local_key = Facts::new(&Entries::new(catalogue)?, analysis).keys.local;
         // Once the key is enrolled, the kernel that the user asks for comes signed.
-        let has_key = has_local_key(catalogue, analysis);
+        let has_key = local_key == decision::LocalKey::Enrolled;
         let once_asked = kernel
             .filter(|_| has_key)
             .and_then(|kernel| self.once_asked(kernel));
-        let selection = once_asked.as_ref().unwrap_or(&self.selection);
-        let verdict = kernel_verdict(catalogue, analysis, |m| {
-            self.resolution.is_ensured(&m.id, selection)
-        });
-        let is_usable_here = || {
-            verdict == KernelVerdict::Usable && !installed_kernels(catalogue, analysis).is_empty()
-        };
-        if kernel.is_none() && !is_usable_here() {
-            return None;
-        }
-        match verdict {
-            KernelVerdict::Usable => Some(SecureBootEffect::CachyosSigned),
-            // It is perhaps signed, and the one that starts.
-            KernelVerdict::Undetermined if !installed_kernels(catalogue, analysis).is_empty() => {
-                None
-            }
+        let settled = once_asked.as_ref().unwrap_or(&self.settled);
+        let is_there = !installed_kernels(catalogue, analysis).is_empty();
+        if let Some(refused) = &settled.refused_kernels {
             // The user is giving up the key that would sign it.
-            KernelVerdict::Refused(KernelRefusal::LosesKey) => None,
-            KernelVerdict::Undetermined | KernelVerdict::Refused(_) => {
-                Some(SecureBootEffect::CachyosOnRequest)
-            }
+            let is_given_up = refused.cause == KernelRefusal::LosesKey;
+            return (kernel.is_some() && !is_given_up)
+                .then_some(SecureBootEffect::CachyosOnRequest);
+        }
+        if is_there {
+            // It is perhaps signed, and the one that starts.
+            return (!settled.are_kernels_unknown).then_some(SecureBootEffect::CachyosSigned);
+        }
+        kernel?;
+        let leaves = local_key == decision::LocalKey::Leaving
+            || removal(catalogue).is_some_and(|m| settled.selection.contains(&m.id));
+        if leaves {
+            None
+        } else if has_key {
+            Some(SecureBootEffect::CachyosSigned)
+        } else {
+            Some(SecureBootEffect::CachyosOnRequest)
         }
     }
 
@@ -251,7 +249,7 @@ impl<'a, 'i> Prospect<'a, 'i> {
         let is_possible = |m: &&Modification| self.resolution.possible(&m.id).is_some();
         let kernel = self.kernels().find(is_possible)?;
         // If not, it is refused, or incompatible with the driver.
-        (self.selection.contains(&kernel.id) || self.once_asked(kernel).is_some())
+        (self.settled.selection.contains(&kernel.id) || self.once_asked(kernel).is_some())
             .then_some(SecureBootEffect::CachyosWithoutFirmwareStep)
     }
 
@@ -260,7 +258,12 @@ impl<'a, 'i> Prospect<'a, 'i> {
             return None;
         }
         let is_driver = |m: &&Modification| m.choice.as_deref() == Some(NVIDIA_DRIVERS);
-        if let Some(driver) = self.selection.modifications().find(|m| is_driver(m)) {
+        if let Some(driver) = self
+            .settled
+            .selection
+            .modifications()
+            .find(|m| is_driver(m))
+        {
             return Some(if driver.is_driver_for_secure_boot() {
                 SecureBootEffect::ProtectedGames
             } else {
@@ -323,44 +326,15 @@ pub enum KernelRefusal {
     Undetermined,
 }
 
-/// Whether the CachyOS kernels can be used with Secure Boot.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum KernelVerdict {
-    Usable,
-    Refused(KernelRefusal),
-    /// The firmware has a personal key, or perhaps, and nothing tells whether it signed them.
-    /// Never told as a refusal, but not to be relied on.
-    Undetermined,
-}
-
 /// Those that are known to be refused as the machine is now, if Secure Boot is on, whatever the
 /// plan does.
 pub fn refused_kernels(catalogue: &Catalogue, analysis: &Analysis) -> Option<RefusedKernels> {
-    refused_kernels_after(catalogue, analysis, |m| analysis.state(m) == State::Done)
-}
-
-/// Those that nothing says Secure Boot would accept: a doubt is enough to want the kernel of
-/// Fedora by default first.
-pub(crate) fn kernels_not_accepted(catalogue: &Catalogue, analysis: &Analysis) -> Vec<String> {
-    let is_done = |m: &Modification| analysis.state(m) == State::Done;
-    match kernel_verdict(catalogue, analysis, is_done) {
-        KernelVerdict::Usable => Vec::new(),
-        KernelVerdict::Refused(_) | KernelVerdict::Undetermined => {
-            installed_kernels(catalogue, analysis)
-        }
-    }
-}
-
-/// Those that are still refused after this is done.
-pub(crate) fn refused_kernels_after(
-    catalogue: &Catalogue,
-    analysis: &Analysis,
-    is_done: impl Fn(&Modification) -> bool,
-) -> Option<RefusedKernels> {
-    let KernelVerdict::Refused(cause) = kernel_verdict(catalogue, analysis, is_done) else {
+    let facts = Facts::new(&Entries::new(catalogue)?, analysis);
+    let KernelVerdict::Refused(cause) = kernel_once_on(&facts)? else {
         return None;
     };
     let kernels = installed_kernels(catalogue, analysis);
+    let cause = cause.into();
     (!kernels.is_empty()).then_some(RefusedKernels { kernels, cause })
 }
 
@@ -373,92 +347,6 @@ pub(crate) fn installed_kernels(catalogue: &Catalogue, analysis: &Analysis) -> V
         leftovers.filter(|l| l.unsigned_kernel && matches!(analysis.presence(l), Presence::Found));
     let kernels = applied.map(|m| &m.id).chain(found.map(|l| &l.id));
     kernels.cloned().collect()
-}
-
-/// What signs them all with the local key, once it is enrolled.
-pub(crate) const LOCAL_SIGNING: &str = "kernel-cachyos-local-signing";
-
-/// Whether the CachyOS kernels can be used with Secure Boot once this is done.
-pub(crate) fn kernel_verdict(
-    catalogue: &Catalogue,
-    analysis: &Analysis,
-    is_done: impl Fn(&Modification) -> bool,
-) -> KernelVerdict {
-    // Without any yet, the one that comes is signed as it arrives.
-    if has_local_key(catalogue, analysis)
-        && installed_kernels(catalogue, analysis).is_empty()
-        && !is_leaving(catalogue, analysis, &is_done)
-    {
-        return KernelVerdict::Usable;
-    }
-    signature_verdict(catalogue, analysis, is_done)
-}
-
-/// The same, only from what has signed all the kernels of this computer: also true of one that is
-/// only perhaps there.
-pub(crate) fn signature_verdict(
-    catalogue: &Catalogue,
-    analysis: &Analysis,
-    is_done: impl Fn(&Modification) -> bool,
-) -> KernelVerdict {
-    let loses_key = is_leaving(catalogue, analysis, &is_done);
-    // A kernel to come has the local key, or Secure Boot is off.
-    let former_key = analysis.former_key_signs_kernels;
-    let is_signed = former_key == Answer::Yes;
-    let is_unanswered = former_key == Answer::Undetermined;
-    // The same key then signs the driver, and shim has it.
-    if !loses_key && is_signed_locally(catalogue, analysis, is_done) {
-        return KernelVerdict::Usable;
-    }
-    let refuses_driver = may_have_nvidia_card(analysis);
-    match (is_signed, refuses_driver) {
-        (true, true) => KernelVerdict::Refused(KernelRefusal::RefusesDriver),
-        (true, false) => KernelVerdict::Usable,
-        (false, true) if is_unanswered => KernelVerdict::Refused(KernelRefusal::Undetermined),
-        (false, false) if is_unanswered => KernelVerdict::Undetermined,
-        (false, _) if loses_key => KernelVerdict::Refused(KernelRefusal::LosesKey),
-        (false, _) => KernelVerdict::Refused(KernelRefusal::NotSigned),
-    }
-}
-
-/// To update, what signs with the local key has signed those that are there, and each kernel of the
-/// catalogue brings it.
-fn is_signed_locally(
-    catalogue: &Catalogue,
-    analysis: &Analysis,
-    is_done: impl Fn(&Modification) -> bool,
-) -> bool {
-    let mut modifications = catalogue.modifications.iter();
-    let local_signing = modifications.find(|m| m.id == LOCAL_SIGNING);
-    analysis.detection(Detection::CachyosWithLocalKey) == Answer::Yes
-        && local_signing.is_some_and(|m| is_done(m) || analysis.state(m).is_applied())
-}
-
-/// The CachyOS kernels that are there, or perhaps, unless the local key signed them all.
-pub(crate) fn kernels_without_local_signature(
-    catalogue: &Catalogue,
-    analysis: &Analysis,
-) -> Vec<String> {
-    if is_signed_locally(catalogue, analysis, |_| false) {
-        return Vec::new();
-    }
-    let is_unknown = |state| matches!(state, State::Undetermined { .. });
-    let modifications = catalogue.modifications.iter();
-    let unknown = modifications
-        .filter(|m| m.unsigned_kernel && is_unknown(analysis.state(m)))
-        .filter(|m| !analysis.state(m).is_applied());
-    let mut kernels = installed_kernels(catalogue, analysis);
-    kernels.extend(unknown.map(|m| m.id.clone()));
-    kernels
-}
-
-/// Whether the local key is enrolled, and stays so.
-pub(crate) fn has_local_key(catalogue: &Catalogue, analysis: &Analysis) -> bool {
-    let mut modifications = catalogue.modifications.iter();
-    let request = modifications.find(|m| m.id == LOCAL_KEY_REQUEST);
-    // To do all the same: the next start removes it.
-    analysis.local_key() == LocalKey::Enrolled
-        && request.is_some_and(|m| analysis.state(m) != State::ToDo)
 }
 
 /// A card that no list knows, probably a recent one, counts too.

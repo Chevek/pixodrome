@@ -12,7 +12,10 @@ use fake_machine::{
 use pixodrome_application::SessionExecutor;
 use pixodrome_application::session::{Helper, Restarter};
 use pixodrome_cli::{Exit, Session, Terminal, run};
-use pixodrome_engine::{CommandOutput, FORMER_LOCAL_KEY, LOCAL_KEY, LeftoverRole, Role};
+use pixodrome_engine::{
+    CommandOutput, EXPECTED_RESTART, FORMER_KEY_KERNELS_CHECK, FORMER_LOCAL_KEY, LOCAL_KEY,
+    LeftoverRole, Role,
+};
 use serde_json::{Value, json};
 
 /// `plan` and `script` never start the root helper, and never restart.
@@ -546,7 +549,6 @@ fn gives_each_reason_and_state_with_its_parameters() {
     assert_eq!(
         plan["warnings"],
         json!([
-            { "code": "nvidia-too-old" },
             { "code": "applied-incompatible", "applied": "rival", "with": ["selected"] },
             { "code": "applied-refused", "id": "refused" },
         ])
@@ -642,11 +644,6 @@ fn names_what_is_applied_and_every_reason() {
     assert_eq!(
         excluded[1]["state"],
         json!({ "code": "undetermined", "reason": { "code": "update-unknown" } })
-    );
-    // A GTX 1070 next to the RTX 5090.
-    assert_eq!(
-        with_card("0x10de", "0x1b81")["warnings"][0],
-        json!({ "code": "nvidia-two-series" })
     );
 }
 
@@ -800,7 +797,7 @@ replaced_on_request_by = ["driver"]
 
     let uncertain = plan_json(&["--add", "signed"], &machine).1;
     assert_eq!(
-        uncertain["warnings"][1],
+        uncertain["warnings"][0],
         json!({ "code": "unsupported-replacement", "leftover": "foreign", "by": "signed" })
     );
     let leftover = &uncertain["leftovers"][0];
@@ -882,15 +879,13 @@ fn gives_what_lifts_the_exclusion_of_an_unknown_key() {
         "keys": ["universal-blue-key"],
         "planned_key": null,
         "replaced_by": null,
-        "replaced_later": false,
         "ways": [
             { "code": "sign-driver", "add": ["nvidia-signed"] },
             { "code": "turn-secure-boot-off" },
         ],
         "rebuild_once_accepted": null,
     });
-    let kept = json!({ "code": "applied-kept", "id": "nvidia-signed" });
-    assert_eq!(plan["warnings"], json!([missing, kept]));
+    assert_eq!(plan["warnings"], json!([missing]));
 }
 
 #[test]
@@ -1320,6 +1315,7 @@ fn gives_what_comes_before_the_factory_keys_in_setup_mode() {
         json!({
             "code": "turn-secure-boot-back-on",
             "erases": erases,
+            "refused": null,
             "rebuild_modules_command": pixodrome_engine::REBUILD_OTHER_MODULES,
         })
     };
@@ -1350,6 +1346,7 @@ fn gives_what_comes_before_the_factory_keys_in_setup_mode() {
     let not_ready = json!({
         "code": "not-ready-for-secure-boot",
         "modifications": [one("universal-blue-key"), one("nvidia-signed")],
+        "refused": null,
         "remove_command": null,
     });
     assert_eq!(plan["warnings"], json!([not_ready]));
@@ -1399,6 +1396,7 @@ fn gives_what_the_entry_for_the_protected_games_waits_for() {
             "key": "universal-blue-key",
             "waiting": [protected, "kernel-fedora-default", "akmods-key-removal"],
             "kept": [performance],
+            "refused_driver": null,
         });
         assert_eq!(first["warnings"], json!([key_first]));
         let nvidia = nvidia.command(UNIVERSAL_BLUE_KEY_CHECK, 0, "");
@@ -1409,9 +1407,7 @@ fn gives_what_the_entry_for_the_protected_games_waits_for() {
             "after": "akmods-key-removal",
             "add": [protected],
         });
-        let replaced =
-            json!({ "code": "applied-replaced", "applied": performance, "by": protected });
-        assert_eq!(plan["warnings"], json!([later, replaced]));
+        assert_eq!(plan["warnings"], json!([later]));
     }
 }
 
@@ -1633,9 +1629,77 @@ fn gives_the_driver_that_the_cachyos_kernel_needs() {
         "kernel": "kernel-cachyos-gcc",
         "applied": "nvidia-signed",
         "add": ["kernel-cachyos-gcc", "nvidia-driver"],
+        "installed": [],
     });
     let warnings = plan["warnings"].as_array().unwrap();
     assert!(warnings.contains(&warning), "{warnings:?}");
+}
+
+/// What is said of a kernel that stays, by itself or with the state of the firmware.
+#[test]
+fn gives_what_becomes_of_an_installed_cachyos_kernel() {
+    let gcc = "kernel-cachyos-gcc";
+    let there = |machine: FakeMachine| machine.command("rpm -q kernel-cachyos", 0, "");
+    let nvidia = || machine_for_the_cachyos_kernel().pci(&[("0x10de", "0x2b85", "0x030000")]);
+    let signed = "/usr/libexec/pixodrome/pixodrome-nvidia-signed check open";
+
+    let without = there(nvidia()).secure_boot(false, None);
+    let without = without.command(signed, 0, "");
+    let warning = json!({
+        "code": "kernel-without-driver",
+        "kernels": [gcc],
+        "driver": "nvidia-signed",
+    });
+    assert_eq!(plan_json(&[], &without).1["warnings"], json!([warning]));
+
+    // The answer about the signature of the kernels, with a former personal key.
+    let former = machine_for_the_cachyos_kernel().command("rpm -q kernel-cachyos-lto", 0, "");
+    let former = former.secure_boot(true, None).personal_key();
+    let former = former.command(FORMER_KEY_KERNELS_CHECK, 126, "");
+    let unknown = json!({
+        "code": "kernels-unknown",
+        "kernels": ["kernel-cachyos-lto"],
+        "fedora_default": "left-out",
+    });
+    let plan = plan_json(&[], &former).1;
+    assert_eq!(plan["warnings"][0], unknown, "{plan}");
+    // Nor does the part about Secure Boot say that this kernel starts with it, or that it does not.
+    let codes = plan["secure_boot"]["on"].as_array().unwrap().iter();
+    let codes: Vec<_> = codes.map(|one| one["code"].as_str().unwrap()).collect();
+    assert!(!codes.is_empty());
+    for code in ["cachyos-signed", "refused-kernels-installed"] {
+        assert!(!codes.contains(&code), "{codes:?}");
+    }
+
+    let ready = there(machine_for_the_cachyos_kernel())
+        .setup_mode(None)
+        .command(
+            "/usr/libexec/pixodrome/pixodrome-default-kernel check-fedora",
+            0,
+            "",
+        );
+    let warnings = plan_json(&[], &ready).1["warnings"].take();
+    let refused = json!({ "kernels": [gcc], "cause": "not-signed" });
+    assert_eq!(warnings.as_array().unwrap().len(), 1);
+    assert_eq!(warnings[0]["refused"], refused, "{warnings}");
+}
+
+#[test]
+fn gives_what_the_nvidia_cards_cannot_have() {
+    let with = |devices: &[&str]| {
+        let cards: Vec<_> = devices
+            .iter()
+            .map(|device| ("0x10de", *device, "0x030000"))
+            .collect();
+        let machine = machine_for_the_cachyos_kernel().secure_boot(false, None);
+        plan_json(&[], &machine.pci(&cards)).1["warnings"].take()
+    };
+    // A GTX 780.
+    assert_eq!(with(&["0x1004"]), json!([{ "code": "nvidia-too-old" }]));
+    // A GTX 1070 next to an RTX 5090.
+    let two = with(&["0x1b81", "0x2b85"]);
+    let codes: Vec<_> = two.as_array().unwrap().iter().map(|w| &w["code"]).collect();
+    assert!(codes.contains(&&json!("nvidia-two-series")), "{two}");
 }
 
 #[test]
@@ -1756,4 +1820,35 @@ fn does_not_speak_of_the_eac_entry_without_a_reason() {
     let refused = ["--refuse", "eac-boot-entry"];
     let (_, plan) = plan_json(&refused, &blocked_by("iommu=off\n"));
     assert_eq!(entry_blocked(&plan), None);
+}
+
+/// What the user asked for is never "not selected": this says what it waits for.
+#[test]
+fn gives_what_a_requested_modification_waits_for() {
+    let nvidia = || {
+        FakeMachine::fedora("45", "GNOME")
+            .file(INSTALLED, include_str!("../../../modifications.toml"))
+            .pci(&[("0x10de", "0x2b85", "0x030000")])
+            .secure_boot(true, None)
+            .dir("/sys/class/tpm", &["tpm0"])
+            .file("/sys/class/tpm/tpm0/tpm_version_major", "2\n")
+            .dir("/sys/class/iommu", &["ivhd0"])
+            .other_commands(1)
+    };
+    let reason = |machine: &FakeMachine, options: &[&str], id: &str| {
+        let plan = plan_json(options, machine).1;
+        let excluded = plan["excluded"].as_array().unwrap().clone();
+        let mut excluded = excluded.into_iter().filter(|one| one["id"] == id);
+        excluded.next().map(|one| one["reason"].clone())
+    };
+    // The local key was asked for: it leaves once the MOK screen has confirmed it.
+    let restart = r#"{"modifications":["secure-boot-mok"]}"#;
+    let games = nvidia()
+        .file(EXPECTED_RESTART, restart)
+        .command(UNIVERSAL_BLUE_KEY_CHECK, 0, "");
+    let asks = ["--add", "nvidia-signed", "--add", "eac-boot-entry"];
+    assert_eq!(
+        reason(&games, &asks, "eac-boot-entry"),
+        Some(json!({ "code": "awaiting-key-removal", "removal": "akmods-key-removal" }))
+    );
 }
