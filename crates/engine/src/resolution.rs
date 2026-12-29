@@ -286,7 +286,16 @@ impl<'a, 'i> Resolution<'a, 'i> {
             return Ok(selection);
         };
         let mut first_error = None;
+        let mut refused = None;
         for candidate in candidates {
+            // Refusing one of a group never brings another, which the user can add.
+            let group = candidate.choice.as_ref();
+            if group.is_some() && group == refused {
+                continue;
+            }
+            if self.choices.refused.contains(&candidate.id) {
+                refused = group;
+            }
             let mut attempt = selection.clone();
             let completed = self
                 .select_for_choice(&mut attempt, candidate, choice)
