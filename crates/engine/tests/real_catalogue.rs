@@ -4,6 +4,8 @@ mod fake_machine;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::ErrorKind;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use fake_machine::{
     FakeMachine, LOCAL_CERTIFICATE, LOCAL_KEY_CHECK, enrolled_local_key, unknown_mok,
@@ -438,6 +440,11 @@ fn says_of_the_driver_and_of_the_kernel_what_the_plan_does() {
     // Protected Games stays without Secure Boot, and the CachyOS kernel out with it.
     let [_, off] = said(&applied(nvidia(false), "nvidia-signed"), &[], &[]);
     assert_eq!(off, [ProtectedGames]);
+    // Even if the user asks for this kernel, which only Secure Boot would let come here.
+    let protected = applied(with_key(nvidia(false)), "nvidia-signed");
+    let [on, off] = said(&protected, &["kernel-cachyos-gcc"], &[]);
+    assert_eq!(on, [CachyosOnRequest, ProtectedGames]);
+    assert_eq!(off, [CachyosImpossible, ProtectedGames]);
 
     // The choices of the user.
     let [on, off] = said(&nvidia(false), &[], &["nvidia-signed", performance]);
@@ -870,6 +877,25 @@ fn the_reminder_waits_for_what_nothing_says_secure_boot_would_accept() {
     let rpm_fusion = with_rpm_fusion(&catalogue, in_setup_mode);
     let reason = NotReadyReason::UnknownSigner;
     assert_eq!(told(&rpm_fusion, &[], &[]), one(RPM_FUSION, reason));
+
+    // The enrolled local key signs the kernel that comes, and says nothing of the one that is
+    // perhaps there.
+    let mut leftovers = catalogue.leftovers.iter();
+    let other = leftovers.find(|l| l.id == OTHER_CACHYOS).unwrap();
+    let amd = || machine(RADEON_RX_7900, V3_FLAGS, false);
+    let list = enrolled_local_key();
+    let still_off = amd().secure_boot(false, Some(&list)).personal_key();
+    let still_off = still_off.command(PERSONAL_KEY_CHECK, 0, "");
+    for machine in [still_off, amd().setup_mode(Some(&list))] {
+        let perhaps = machine.local_key().command(&other.check, 126, "");
+        assert_eq!(told(&perhaps, &[], &[]), one(OTHER_CACHYOS, unknown));
+        assert_eq!(told(&perhaps, &[FEDORA], &[]), None);
+        // The hook of the local key has signed all those of /boot.
+        let kernel = "vmlinuz-7.4.0-1.cachyos1.lto.fc45.x86_64";
+        let signed = perhaps.dir("/boot", &[kernel]);
+        let signed = signed.command(&check(LOCAL_SIGNING), 0, "");
+        assert_eq!(told(&signed, &[], &[]), None);
+    }
 }
 
 const DRIVER_KEY_CHECK: &str = "/usr/libexec/pixodrome/pixodrome-driver-key check";
@@ -4315,6 +4341,18 @@ fn names_everything_that_keeps_the_eac_entry_out() {
 struct Random(u64);
 
 impl Random {
+    /// The usual draws, or those of this seed: near numbers give draws that have nothing in common.
+    fn new(usual: u64, seed: Option<u64>) -> Self {
+        let Some(seed) = seed else {
+            return Self(usual);
+        };
+        let mut mixed = usual ^ seed.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        mixed = (mixed ^ (mixed >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        mixed = (mixed ^ (mixed >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        // Zero would only give zeros.
+        Self((mixed ^ (mixed >> 31)).max(1))
+    }
+
     fn below(&mut self, limit: usize) -> usize {
         self.0 ^= self.0 << 13;
         self.0 ^= self.0 >> 7;
@@ -4466,8 +4504,10 @@ impl Simulated {
             return None;
         }
         if one.text("choice") != Some("nvidia") {
-            // The personal key signs the kernel that is there.
+            // The personal key signs the kernel that is there, but this one then refuses the
+            // driver of an NVIDIA card.
             let is_signed = !one.flag("unsigned_kernel")
+                && !may_have_nvidia(self)
                 && one
                     .list("requires_if_secure_boot")
                     .contains(&"kernel-cachyos-signing")
@@ -4877,15 +4917,24 @@ const MOK: &str = "secure-boot-mok";
 /// Whether the local key signs those that are there once these are applied, or the first one,
 /// which comes signed if this key is enrolled.
 fn are_signed_locally(will_be_done: impl Fn(&str) -> bool, simulated: &Simulated) -> bool {
+    has_local_signature(will_be_done, simulated)
+        || simulated.done.contains(MOK) && shows_no_kernel(simulated)
+}
+
+/// As above, without the one that is still to come.
+fn has_local_signature(will_be_done: impl Fn(&str) -> bool, simulated: &Simulated) -> bool {
+    simulated.facts["cachyos-with-local-key"] == Some(true)
+        && (will_be_done(LOCAL_SIGNING) || simulated.applied.contains(LOCAL_SIGNING))
+}
+
+/// One may be there all the same, if a check gave no answer.
+fn shows_no_kernel(simulated: &Simulated) -> bool {
     let mut kernels = ["lto", "gcc", "lts"].iter();
-    let has_none = !simulated.is_certain(OTHER_CACHYOS)
+    !simulated.is_certain(OTHER_CACHYOS)
         && !kernels.any(|name| {
             let kernel = format!("kernel-cachyos-{name}");
             simulated.applied.contains(&kernel)
-        });
-    simulated.facts["cachyos-with-local-key"] == Some(true)
-        && (will_be_done(LOCAL_SIGNING) || simulated.applied.contains(LOCAL_SIGNING))
-        || simulated.done.contains(MOK) && has_none
+        })
 }
 
 /// Whether the CachyOS kernels are signed once these are applied: nothing if this is not
@@ -4898,6 +4947,14 @@ fn are_signed(
     if are_signed_locally(&will_be_done, simulated) {
         return Some(true);
     }
+    are_signed_by_the_personal_key(will_be_done, catalogue, simulated)
+}
+
+fn are_signed_by_the_personal_key(
+    will_be_done: impl Fn(&str) -> bool,
+    catalogue: &[Entry],
+    simulated: &Simulated,
+) -> Option<bool> {
     if !will_be_done("secure-boot-key") {
         return Some(false);
     }
@@ -5594,7 +5651,15 @@ fn violations(
         let rivals = retained.iter().filter(|other| in_conflict(one, other));
         // What waits for a key has no other reason.
         let waits = blocked.contains(id) || after_key.iter().any(|one| one.id == id);
-        let rivals = rivals.filter(|other| other.id != FEDORA || !waits);
+        // Nor has the default place of a kernel that gives way to a driver: the kernel of Fedora
+        // only takes this place then.
+        let lacks_kernel = id == "kernel-cachyos-default"
+            && !refused_kernels.is_empty()
+            && matches!(&excluded.reason, ExcludedReason::NoAlternativePrerequisite { candidates }
+            if candidates.iter().any(|id| plan.warnings.iter().any(|w| {
+                matches!(w, Warning::KernelNeedsDriver { kernel, .. } if kernel == id)
+            })));
+        let rivals = rivals.filter(|other| other.id != FEDORA || !(waits || lacks_kernel));
         let causes = when.chain(when_none).chain(rivals.map(|r| r.id.as_str()));
         let leftovers = simulated.leftovers_against(plan, id).into_iter();
         for leftover in leftovers.filter(|_| !added(id)) {
@@ -5835,8 +5900,11 @@ fn violations(
         let is_first = simulated.dell || is_enrolled || has_kernel;
         // Next to an NVIDIA card, this kernel takes no other one.
         let is_only = has_kernel && may_have_nvidia(simulated);
+        // Nor does this one, once the user refuses what the other key would sign it with. If both
+        // keys are enrolled, this one asks for nothing.
+        let is_left = has_kernel && (is_enrolled || refused(SIGNING));
         check(
-            is_kept || refused(key) || is_only || is_first && !has_other_key,
+            is_kept || refused(key) || is_only || is_left || is_first && !has_other_key,
             mok,
             "takes the place of the other key",
         );
@@ -5900,20 +5968,22 @@ fn not_accepted(ids: &[&str], catalogue: &[Entry], simulated: &Simulated) -> Opt
     let will_be = |id: &str| ids.contains(&id) || simulated.done.contains(id);
     let signs = are_signed(will_be, catalogue, simulated) == Some(true)
         && accept_the_driver(will_be, simulated);
+    // The key that signs the next kernel has perhaps not signed one that no check could see.
+    let signs_all = has_local_signature(will_be, simulated)
+        || are_signed_by_the_personal_key(will_be, catalogue, simulated) == Some(true)
+            && !may_have_nvidia(simulated);
     let starts_fedora = will_be(FEDORA) && !ids.contains(&"kernel-cachyos-default");
     if !starts_fedora {
         let mut kernels = catalogue.iter().filter(|e| e.flag("unsigned_kernel"));
         let refused = kernels.find(|kernel| {
             let id = kernel.id.as_str();
-            let may_be_there = ids.contains(&id)
-                || simulated.applied.contains(id)
-                || simulated.unknown.contains(id);
-            may_be_there && !signs
+            let is_there = ids.contains(&id) || simulated.applied.contains(id);
+            is_there && !signs || simulated.unknown.contains(id) && !signs_all
         });
         if let Some(kernel) = refused {
             return Some(kernel.id.clone());
         }
-        if simulated.shows(OTHER_CACHYOS) && !signs {
+        if simulated.shows(OTHER_CACHYOS) && !signs_all {
             return Some(OTHER_CACHYOS.into());
         }
     }
@@ -6044,13 +6114,52 @@ fn is_justified(error: &ChoiceError, choices: &Choices, catalogue: &[Entry]) -> 
     }
 }
 
+/// Which machines and choices are drawn: another number, or several, like `1-200`.
+const SEEDS: &str = "PIXODROME_SEEDS";
+
+/// Always the same machines, unless [`SEEDS`] asks for others. The command that tries many is in
+/// docs/architecture.md.
 #[test]
 fn respects_every_rule_on_many_machines() {
+    let Ok(asked) = std::env::var(SEEDS) else {
+        return respects_every_rule(None);
+    };
+    let (first, last) = asked.split_once('-').unwrap_or((&asked, &asked));
+    let number = |text: &str| -> u64 { text.parse().expect("a number, or two like 1-200") };
+    let (first, last) = (number(first), number(last));
+    let next = AtomicU64::new(first);
+    let failed = Mutex::new(BTreeSet::new());
+    std::thread::scope(|scope| {
+        for _ in 0..std::thread::available_parallelism().map_or(1, |n| n.get()) {
+            scope.spawn(|| {
+                loop {
+                    let seed = next.fetch_add(1, Ordering::Relaxed);
+                    if seed > last {
+                        break;
+                    }
+                    if std::panic::catch_unwind(|| respects_every_rule(Some(seed))).is_err() {
+                        eprintln!("This was the seed {seed}\n");
+                        failed.lock().unwrap().insert(seed);
+                    }
+                }
+            });
+        }
+    });
+    let failed = failed.into_inner().unwrap();
+    let tried = last + 1 - first;
+    assert!(
+        failed.is_empty(),
+        "{} of {tried} seeds fail: {failed:?}",
+        failed.len()
+    );
+}
+
+fn respects_every_rule(seed: Option<u64>) {
     const MACHINES: usize = 1_500;
     const CHOICES: usize = 12;
     let (catalogue, raw) = (catalogue(), raw_catalogue("modification"));
     let raw_leftovers = raw_catalogue("leftover");
-    let mut random = Random(0x5049_4286_4dfb_4f4d);
+    let mut random = Random::new(0x5049_4286_4dfb_4f4d, seed);
     let mut retained = BTreeSet::new();
     let mut excluded = BTreeSet::new();
     let mut replaced = BTreeSet::new();
@@ -6061,7 +6170,7 @@ fn respects_every_rule_on_many_machines() {
     let mut own_outcomes = BTreeSet::new();
     let (mut plans, mut errors) = (0, BTreeMap::new());
     // Apart, so that the machines and the choices stay the same.
-    let mut tampering = Random(0x4845_4c50_4552);
+    let mut tampering = Random::new(0x4845_4c50_4552, seed);
     let others: Vec<_> = raw.iter().chain(&raw_leftovers).collect();
     let mut precautions_seen = BTreeMap::new();
     let mut tampered = BTreeMap::new();
@@ -6135,7 +6244,7 @@ fn respects_every_rule_on_many_machines() {
                     continue;
                 }
             };
-            // Refusals alone never bring a member of a group.
+            // Refusals alone never bring a member of a group. One that is there may stay.
             let without_refusals = Choices {
                 added: choices.added.clone(),
                 refused: Vec::new(),
@@ -6152,7 +6261,8 @@ fn respects_every_rule_on_many_machines() {
                     planned
                 };
                 let (before, after) = (exclusive(&before), exclusive(&plan));
-                let brought = after.iter().any(|id| !before.contains(id));
+                let is_new = |id: &String| !simulated.applied.contains(id);
+                let brought = after.iter().any(|id| !before.contains(id) && is_new(id));
                 assert!(!brought, "{before:?} then {after:?}\n{}", case());
             }
             let wrong = violations(&plan, &raw, &simulated, &choices);
@@ -6489,6 +6599,10 @@ fn respects_every_rule_on_many_machines() {
         }
     }
 
+    // Other draws may miss a rare case, without breaking any rule.
+    if seed.is_some() {
+        return;
+    }
     // The machines and the choices are varied enough to mean something.
     let all: BTreeSet<_> = raw.iter().map(|entry| entry.id.clone()).collect();
     assert_eq!(retained, all, "never retained");
