@@ -41,7 +41,8 @@ La TUI a besoin de l'étape 4 pour servir hors de GNOME et de KDE, et de l'étap
 
 Spec : [ticket nº 135](https://github.com/Chevek/pixodrome/issues/135). Décisions du mainteneur :
 
-- **28/12/2026** : reprendre d'anciens noyaux dans l'archive de Fedora, s'ils sont signés ; ne plus cocher CachyOS d'office ; une seule clé MOK pour tout signer. Le détail et ce qui est perdu sont dans la spec.
+- **28/12/2026** : reprendre d'anciens noyaux dans l'archive de Fedora, s'ils sont signés ; ne plus cocher CachyOS d'office ; une seule clé MOK pour tout signer. Le détail et ce qui est perdu sont dans la spec ; preuves et options écartées : `documentations/recherche-decisions-materiel.md`.
+- **Résultat, 29/12/2026** : 8 décisions possibles sur un ordinateur neuf au lieu de 21, 99 combinaisons d'avertissements au lieu de 230. La carte des décisions (`docs/decisions-materiel.md`) les compte, et `tools/check.sh` échoue si elle n'est plus à jour. Reste : les essais en machine virtuelle ([ticket nº 159](https://github.com/Chevek/pixodrome/issues/159)), puis une vraie carte NVIDIA.
 - **29/12/2026, noyau gardé** : jusqu'au redémarrage, DNF ne retire aucun ancien noyau, même en dehors de Pixodrome. Sans cela, un `dnf upgrade` fait avant de redémarrer retire le noyau gardé, et l'ordinateur perd son pilote (essayé en conteneur). Coût accepté : quelques noyaux de plus dans `/boot` pendant ce temps.
 - **29/12/2026, pilote NVIDIA en place que Secure Boot refuse à coup sûr** : Pixodrome le remplace et demande la clé locale en un seul passage. Il ne marche déjà pas : rien n'est perdu si l'écran MOK est manqué. Un pilote qui marche, ou dont l'état est inconnu, garde les deux passages.
 - **29/12/2026, passer d'un pilote qui marche à « Protected Games »** : deux passages, la clé d'Universal Blue d'abord, le pilote ensuite. Le pilote en place marche encore si l'écran MOK est manqué. Coût accepté : un redémarrage de plus qu'avant.
@@ -74,7 +75,7 @@ Aujourd'hui, le catalogue n'a pas encore cette catégorie. `steam` y est déjà 
 - Proposé dès la v1, comme noyau par défaut et noyau de l'entrée EAC. Le noyau Fedora reste installé, en secours.
 - Jamais coché au départ. Recommandé, avec sa raison, si un matériel qu'il est seul à gérer est détecté : liste dans `documentations/recherche-configuration-par-noyau.md`.
 - Groupe de choix exclusifs avec les noyaux CachyOS.
-- Proposer les noyaux d'après l'usage : jeux EAC v2 ou Secure Boot actif, Fedora ou OGC ; sans Secure Boot, Fedora, OGC ou CachyOS.
+- Proposer les noyaux d'après l'usage : jeux EAC v2, Fedora ou OGC ; sinon, Fedora, OGC ou CachyOS. Avec Secure Boot actif, CachyOS demande la clé locale, qui empêche les jeux protégés (décision du 28/12/2026).
 - Avec une carte NVIDIA : seulement avec le pilote signé par Universal Blue, jamais celui de Terra. Le noyau Fedora avec ce pilote reste le choix d'office. L'utilisateur choisit un noyau, qui reçoit le pilote : les modules d'Universal Blue pour Fedora et pour OGC ont les mêmes nom et version de paquet, donc un seul peut être installé (images `main-45` et `ogc-45` lues le 27/12/2026).
 - Avec une carte limitée au pilote 580, seule la version LTS du noyau OGC est proposée.
 
