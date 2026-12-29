@@ -1,12 +1,12 @@
 //! The simulated computer that these facts describe: what the checks of the catalogue answer there,
-//! and what its files hold. The way back from `facts.rs`, for its tests and for the comparison with
-//! the present rules.
+//! and what its files hold. The way back from `facts.rs`, for its tests and for those of the plan and of
+//! the root helper.
 
 #[path = "../../tests/fake_machine/mod.rs"]
 mod fake_machine;
 
 use super::proof;
-use super::proof::computers::{Doubts, ORDINARY, awaits_restart, is_setup};
+use super::proof::computers::{Doubts, ORDINARY, SETUP_MODE, awaits_restart, is_setup};
 use super::{
     Card, DefaultKernel, Driver, EacEntry, Entries, Facts, Firmware, InstalledCachyos,
     InstalledDriver, Keys, LocalKey, Module, OlderKernel, Processor, Series, Signed, Step,
@@ -17,12 +17,14 @@ use crate::{
     Analysis, Answer, Catalogue, DRIVER_ELSEWHERE_CHECK, DRIVER_MODULE_CHECK,
     DRIVER_MODULE_KERNELS, DRIVER_SIGNATURE_CHECK, EXPECTED_RESTART, ExpectedRestart,
     FEDORA_SIGNATURE_CHECK, FORMER_KEY_KERNELS_CHECK, FORMER_LOCAL_KEY, FORMER_PERSONAL_KEY,
-    KEPT_KERNEL_CHECK, KERNEL_IN_USE_CHECK, LOCAL_KEY, Machine, analyse, load_catalogue,
+    KEPT_KERNEL_CHECK, KERNEL_IN_USE_CHECK, LOCAL_KEY, MOK_KERNELS_CHECK, Machine,
+    OTHER_KERNELS_CHECK, analyse, load_catalogue,
 };
 pub(super) use fake_machine::FakeMachine;
 use fake_machine::{LOCAL_CERTIFICATE, LOCAL_KEY_CHECK, enrolled_local_key, unknown_mok};
 use std::io::ErrorKind;
 use std::sync::LazyLock;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// The one of Pixodrome.
 pub(super) static CATALOGUE: LazyLock<Catalogue> =
@@ -45,6 +47,32 @@ pub(super) fn every_computer(doubts: Doubts) -> impl Iterator<Item = Facts> {
         ..facts
     });
     completed.filter(can_be_found)
+}
+
+/// One computer in so many is enough to see each value of each fact next to those of the others: a
+/// prime number. `PIXODROME_COMPUTERS=all` goes through all of them.
+const ONE_IN: usize = 211;
+
+pub(super) fn on_each_computer(prove: impl Fn(usize, &Facts) + Sync) {
+    let all = every_computer(Doubts::None).chain(every_computer(Doubts::Some));
+    let is_complete = std::env::var("PIXODROME_COMPUTERS").is_ok_and(|asked| asked == "all");
+    let one_in = if is_complete { 1 } else { ONE_IN };
+    let all: Vec<_> = all.step_by(one_in).collect();
+    let cores = std::thread::available_parallelism().map_or(1, usize::from);
+    let next = AtomicUsize::new(0);
+    std::thread::scope(|scope| {
+        for _ in 0..cores {
+            scope.spawn(|| {
+                loop {
+                    let index = next.fetch_add(1, Ordering::Relaxed);
+                    let Some(facts) = all.get(index) else {
+                        break;
+                    };
+                    prove(index, facts);
+                }
+            });
+        }
+    });
 }
 
 fn can_be_found(facts: &Facts) -> bool {
@@ -97,8 +125,16 @@ fn can_be_found(facts: &Facts) -> bool {
                 matches!(keys.local, LocalKey::Enrolled | LocalKey::Leaving)
             }
             Some(Signed::No) => keys.local != LocalKey::Leaving,
+            // The one of before, or another one.
+            Some(Signed::OtherMokKey) => match keys.local {
+                LocalKey::Enrolled | LocalKey::Replaced | LocalKey::Unverified => true,
+                LocalKey::Absent | LocalKey::Requested => keys.other == Answer::Yes,
+                LocalKey::Leaving | LocalKey::Unknown => false,
+            },
             Some(Signed::PersonalKey) => keys.personal != Answer::No,
-            Some(Signed::Unknown) => keys.personal != Answer::No,
+            Some(Signed::Unknown) => {
+                keys.personal != Answer::No || keys.local == LocalKey::Unknown
+            }
         }
 }
 
@@ -196,8 +232,13 @@ pub(super) fn machine(facts: &Facts) -> FakeMachine {
         machine = match signed {
             Signed::No => machine,
             Signed::LocalKey => machine.command(check(Step::SignCachyos), 0, ""),
+            Signed::OtherMokKey => machine.command(MOK_KERNELS_CHECK, 0, ""),
             Signed::PersonalKey => machine.command(FORMER_KEY_KERNELS_CHECK, 0, ""),
-            Signed::Unknown => machine.command(FORMER_KEY_KERNELS_CHECK, 126, ""),
+            Signed::Unknown => machine.command(FORMER_KEY_KERNELS_CHECK, 126, "").command(
+                MOK_KERNELS_CHECK,
+                126,
+                "",
+            ),
         };
     }
 
@@ -290,9 +331,15 @@ fn with_firmware(machine: FakeMachine, facts: &Facts) -> FakeMachine {
             accepts_kernel_in_use,
         } => {
             let code = i32::from(accepts_kernel_in_use != Answer::Yes);
+            let others = match facts.accepts_other_kernels {
+                Answer::Yes => 0,
+                Answer::No => 1,
+                Answer::Undetermined => 126,
+            };
             machine
                 .setup_mode(list)
                 .command(KERNEL_IN_USE_CHECK, code, "")
+                .command(OTHER_KERNELS_CHECK, others, "")
         }
     };
     machine = match keys.local {
@@ -438,6 +485,13 @@ fn the_conversion_finds_the_other_facts() {
             firmware: Firmware::SetupMode {
                 accepts_kernel_in_use,
             },
+            ..ORDINARY
+        });
+    }
+    for accepts_other_kernels in [Answer::No, Answer::Undetermined] {
+        found(Facts {
+            firmware: SETUP_MODE,
+            accepts_other_kernels,
             ..ORDINARY
         });
     }

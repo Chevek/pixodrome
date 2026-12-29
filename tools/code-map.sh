@@ -19,6 +19,9 @@ for path in map(Path, sorted(files)):
     if path.suffix == ".py":
         mark = ""
         lines = [lines[0], *"\n".join(lines).split('"""')[1:2]] if '"""' in "\n".join(lines) else lines
+    if path.suffix == ".html":
+        mark = ""
+        lines = "\n".join(lines).partition("<!--")[2].partition("-->")[0].strip().splitlines() or [""]
     text = []
     for line in lines[lines[0].startswith("#!"):]:
         if "shellcheck" in line and not text:

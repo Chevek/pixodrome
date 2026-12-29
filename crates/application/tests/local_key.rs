@@ -8,9 +8,7 @@ use fake_computer::{Execution, FakeComputer};
 use pixodrome_application::session::{self, Ending, Helper};
 use pixodrome_application::update::ARGUMENT;
 use pixodrome_application::{Event, Outcome, RefusalReason};
-use pixodrome_engine::{
-    Answer, INSTALLED_CATALOGUE, LocalKey, Objection, analyse, known_local_key,
-};
+use pixodrome_engine::{Answer, LocalKey, Objection, analyse, known_local_key};
 
 const CATALOGUE: &str = r#"
 format = 1
@@ -39,17 +37,19 @@ commands = "install fonts"
 [[modification]]
 id = "driver"
 mode = "auto"
-requires_if_secure_boot = ["key"]
 title = "Driver"
 windows = "Graphics driver"
 summary = "Installs a driver."
 commands = "install driver"
 "#;
 
+const ROLES: [(&str, &str); 2] = [("key", "enrol-local-key"), ("driver", "performance-driver")];
+
 /// The local key is enrolled. Nobody but root can know it.
 fn computer() -> FakeComputer {
     let machine = FakeMachine::fedora("45", "GNOME")
-        .file(INSTALLED_CATALOGUE, CATALOGUE)
+        .with_roles(CATALOGUE, &ROLES)
+        .pci(&[("0x10de", "0x2b85", "0x030000")])
         .secure_boot(true, Some(&enrolled_local_key()))
         .command("is akmods key trusted", 0, "")
         .command("is copy trusted", 126, "");

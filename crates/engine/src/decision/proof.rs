@@ -81,8 +81,16 @@ fn all_computers(
                             awaits_restart,
                             ..ORDINARY
                         };
-                        if exists(&facts) {
-                            all.push(facts);
+                        if !exists(&facts) {
+                            continue;
+                        }
+                        all.push(facts);
+                        // It perhaps starts one of another program.
+                        if is_setup(&facts) && default_kernel == DefaultKernel::Unknown {
+                            all.push(Facts {
+                                accepts_other_kernels: Answer::No,
+                                ..facts
+                            });
                         }
                     }
                 }
@@ -239,8 +247,10 @@ fn follows_rules(facts: &Facts, wish: &Wish, decision: &Decision) -> Result<(), 
     let has_note = |note: Note| decision.notes.contains(&note);
     let is_checked = facts.firmware == Firmware::On || is_setup(facts);
 
-    // A kernel that Secure Boot refuses, for certain.
-    if is_checked && !wish.refused.fedora_by_default {
+    // A kernel that Secure Boot refuses, for certain. The plan never moves one of another program: in
+    // Setup Mode, the factory keys wait.
+    let is_ours = facts.accepts_other_kernels == Answer::Yes;
+    if is_checked && is_ours && !wish.refused.fedora_by_default {
         for is_confirmed in [true, false] {
             let next = next_start(facts, now, is_confirmed);
             let is_known =

@@ -1,7 +1,7 @@
 //! The personal key of an older Pixodrome is in the firmware: a leftover, that the local key
 //! replaces. Nothing is converted by itself. Restoring the factory keys erases it, so everything that
-//! it signed first needs another signature: this module says what is left to do before, one step
-//! at a time. See `documentations/secure-boot.md`.
+//! it signed first needs another signature: this module asks what it signed, and names the steps.
+//! `decided/explained.rs` says which one comes next. See `documentations/secure-boot.md`.
 
 use serde::Serialize;
 
@@ -17,6 +17,9 @@ pub const FORMER_PERSONAL_KEY: &str = "former-personal-key";
 /// Whether the keys of the firmware, among them this one, accept every CachyOS kernel that is there,
 /// whether Secure Boot is on or not. Without root.
 pub const FORMER_KEY_KERNELS_CHECK: &str = "/usr/libexec/pixodrome/pixodrome-signatures cachyos";
+
+/// The same for the MOK keys alone: the local key, the one that `akmods` had before, or another one.
+pub const MOK_KERNELS_CHECK: &str = "/usr/libexec/pixodrome/pixodrome-signatures cachyos mok";
 
 /// Whether the local key signed every NVIDIA driver built on this computer, without root.
 pub const DRIVER_LOCAL_KEY_CHECK: &str = "/usr/libexec/pixodrome/pixodrome-driver-key check-local";
@@ -66,7 +69,19 @@ pub(crate) fn former_key_signs_kernels(machine: &dyn Machine, detections: &Detec
     if detections.get(Detection::PersonalKey) == Answer::No {
         return Answer::No;
     }
-    match machine.run(FORMER_KEY_KERNELS_CHECK, LIMIT).map(|o| o.code) {
+    signs_kernels(machine, FORMER_KEY_KERNELS_CHECK)
+}
+
+/// No without an unknown MOK key, or without a kernel. The copies of the certificates do not matter.
+pub(crate) fn mok_keys_sign_kernels(machine: &dyn Machine, detections: &Detections) -> Answer {
+    if detections.get(Detection::UnknownMok) == Answer::No {
+        return Answer::No;
+    }
+    signs_kernels(machine, MOK_KERNELS_CHECK)
+}
+
+fn signs_kernels(machine: &dyn Machine, check: &str) -> Answer {
+    match machine.run(check, LIMIT).map(|o| o.code) {
         Ok(Some(0)) => Answer::Yes,
         Ok(Some(1)) => Answer::No,
         _ => Answer::Undetermined,
@@ -87,5 +102,5 @@ pub(crate) fn is_signed_by_former_key(modification: &Modification, analysis: &An
     }
     analysis.former_key_signs_kernels == Answer::Yes
         && !may_have_nvidia_card(analysis)
-        && (!modification.unsigned_kernel || is_there())
+        && (!modification.is_cachyos_kernel() || is_there())
 }

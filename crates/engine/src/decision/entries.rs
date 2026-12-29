@@ -13,10 +13,7 @@ pub(crate) struct Entries<'a> {
 impl<'a> Entries<'a> {
     /// `None` if this catalogue says nothing of the kernel, the driver and the key.
     pub(crate) fn new(catalogue: &'a Catalogue) -> Option<Self> {
-        let modification = |role| {
-            let mut modifications = catalogue.modifications.iter();
-            modifications.find(|m| m.role == Some(role))
-        };
+        let modification = |role| catalogue.with_role(role);
         let leftover = |role| {
             let mut leftovers = catalogue.leftovers.iter();
             leftovers.find(|l| l.role == Some(role))

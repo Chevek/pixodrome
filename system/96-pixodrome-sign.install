@@ -28,6 +28,10 @@ boot="$root/boot" hooks="$root/etc/kernel/install.d"
 # Neither GRUB nor Pixodrome takes this name for a kernel.
 new="$boot/.pixodrome-signing"
 
+# One signature at a time. Not a lock on /boot: anyone could take that one, and hold it.
+lock_file="$root/run/pixodrome-signing.lock"
+open_lock() { umask 077 && mkdir -p "$root/run" && exec {lock}>> "$lock_file"; }
+
 is_to_sign() { [[ $1 == *cachy* && $1 != *cachyos-eac* ]]; }
 size() { stat -L -c %s "$1"; }
 
@@ -67,8 +71,7 @@ sign() {
     # Unless this copy is longer: it already has a signature, which must stay.
     from="$kernel"
     if [[ -f $source && $(size "$kernel") -le $(size "$source") ]]; then from="$source"; fi
-    exec {lock}< "$boot"
-    flock --timeout 60 "$lock" || { why="another program is signing"; complain; return 1; }
+    { open_lock && flock --timeout 60 "$lock"; } || { why="another program is signing"; complain; return 1; }
     trap 'rm -f "$new"' EXIT
     rm -f "$new"
     # With the rights of the present one. cp also tells what this file system cannot keep.
@@ -91,8 +94,7 @@ sign() {
 clean() {
     local lock
     [[ -e $new ]] || return 0
-    exec {lock}< "$boot"
-    ! flock --nonblock "$lock" || rm -f "$new"
+    ! { open_lock && flock --nonblock "$lock"; } || rm -f "$new"
 }
 
 case "$command" in

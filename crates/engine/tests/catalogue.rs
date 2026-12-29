@@ -1,6 +1,6 @@
 //! Which catalogues are refused, and what the refusal names.
 
-use pixodrome_engine::{CatalogueError, Place, Rule, Violation, load_catalogue};
+use pixodrome_engine::{CatalogueError, Mode, Place, Rule, Violation, load_catalogue};
 
 /// A small catalogue: each modification is its identifier, its mode and the
 /// fields that matter to the test.
@@ -62,12 +62,6 @@ fn refuses_unknown_modes_desktops_and_detections() {
         ),
         ("auto", "when_any = [\"tpm\"]", "when_any", "tpm"),
         ("auto", "when_none = [\"mok\"]", "when_none", "mok"),
-        (
-            "auto",
-            "choice = \"driver\"\ndefault_when = [\"secureboot\"]",
-            "default_when",
-            "secureboot",
-        ),
     ] {
         let found = violations(&catalogue(&[("some", mode, fields)]));
         let [
@@ -143,7 +137,6 @@ fn refuses_references_to_nothing() {
     for field in [
         "requires",
         "requires_any",
-        "requires_if_secure_boot",
         "requires_if_nvidia",
         "conflicts",
     ] {
@@ -163,12 +156,7 @@ fn refuses_references_to_nothing() {
 
 #[test]
 fn refuses_prerequisites_placed_lower() {
-    for field in [
-        "requires",
-        "requires_any",
-        "requires_if_secure_boot",
-        "requires_if_nvidia",
-    ] {
+    for field in ["requires", "requires_any", "requires_if_nvidia"] {
         // A modification is not above itself either.
         for id in ["key", "some"] {
             let fields = format!("{field} = [\"{id}\"]");
@@ -203,57 +191,6 @@ fn refuses_conflicts_declared_on_one_side() {
 }
 
 #[test]
-fn replaces_only_another_member_of_its_group() {
-    let group = |replaces: &str| {
-        catalogue(&[
-            ("some", "auto", &format!("choice = \"g\"\n{replaces}")),
-            ("other", "auto", "choice = \"g\""),
-            ("third", "auto", ""),
-        ])
-    };
-    let field = || "replaces".to_owned();
-    assert_eq!(violations(&group("replaces = [\"other\"]")), []);
-    for id in ["some", "third"] {
-        let (field, id) = (field(), id.to_owned());
-        assert_eq!(
-            violations(&group(&format!("replaces = [\"{id}\"]"))),
-            [of("some", Rule::OutsideGroup { field, id })]
-        );
-    }
-    let (field, id) = (field(), "none".into());
-    assert_eq!(
-        violations(&group("replaces = [\"none\"]")),
-        [of("some", Rule::UnknownReference { field, id })]
-    );
-}
-
-#[test]
-fn undoes_only_what_it_conflicts_with() {
-    let both = |undoes: &str| {
-        catalogue(&[
-            (
-                "some",
-                "auto",
-                &format!("conflicts = [\"other\"]\n{undoes}"),
-            ),
-            ("other", "auto", "conflicts = [\"some\"]"),
-            ("third", "auto", ""),
-        ])
-    };
-    assert_eq!(violations(&both("undoes = [\"other\"]")), []);
-    let id = "third".into();
-    assert_eq!(
-        violations(&both("undoes = [\"other\", \"third\"]")),
-        [of("some", Rule::UndoneWithoutConflict { id })]
-    );
-    let (field, id) = ("undoes".into(), "none".into());
-    assert_eq!(
-        violations(&both("undoes = [\"none\"]")),
-        [of("some", Rule::UnknownReference { field, id })]
-    );
-}
-
-#[test]
 fn needs_a_default_for_optional_modifications_only() {
     let source = catalogue(&[("steam", "optional", "")]);
     assert_eq!(violations(&source), [of("steam", Rule::MissingDefault)]);
@@ -264,19 +201,6 @@ fn needs_a_default_for_optional_modifications_only() {
             assert_eq!(violations(&source), [of("terra", Rule::MisplacedDefault)]);
         }
     }
-}
-
-#[test]
-fn needs_a_choice_group_for_default_when() {
-    let fields = "default = false\ndefault_when = [\"secure-boot\"]";
-    let source = catalogue(&[("signed", "optional", fields)]);
-    assert_eq!(
-        violations(&source),
-        [of("signed", Rule::DefaultWhenWithoutChoice)]
-    );
-    let fields = format!("{fields}\nchoice = \"nvidia\"");
-    let source = catalogue(&[("signed", "optional", &fields)]);
-    assert_eq!(violations(&source), []);
 }
 
 #[test]
@@ -303,6 +227,38 @@ fn reports_all_the_errors_at_once() {
     );
 }
 
+/// Whoever adds a kernel or a card series from an older example learns what holds the rule now.
+#[test]
+fn a_former_field_is_refused_and_leads_to_the_role() {
+    for (field, value) in [
+        ("needs_setup_mode", "true"),
+        ("unsigned_kernel", "true"),
+        ("before_secure_boot", "true"),
+        ("requires_if_secure_boot", "[\"steam\"]"),
+        ("default_when", "[\"secure-boot\"]"),
+        ("prefers", "[\"steam\"]"),
+        ("prefers_when", "[\"unknown-mok\"]"),
+        ("ruled_out_unless", "\"steam\""),
+        ("undoes", "[\"steam\"]"),
+        ("replaces", "[\"steam\"]"),
+    ] {
+        let line = format!("{field} = {value}");
+        let source = catalogue(&[("steam", "auto", ""), ("some", "auto", &line)]);
+        let message = load_catalogue(&source).unwrap_err().to_string();
+        assert_eq!(
+            message,
+            format!(
+                "1 error\n- some: unknown field `{field}`: what it said now follows from `role`"
+            )
+        );
+        let leftover = with_leftovers(&[&format!(
+            "id = \"old\"\ntitle = \"\"\nexplanation = \"\"\ncheck = \"\"\n{line}"
+        )]);
+        let message = load_catalogue(&leftover).unwrap_err().to_string();
+        assert!(message.ends_with("now follows from `role`"), "{message}");
+    }
+}
+
 #[test]
 fn accepts_the_real_catalogue() {
     let source = include_str!("../../../modifications.toml");
@@ -311,14 +267,54 @@ fn accepts_the_real_catalogue() {
     }
 }
 
+/// What the roles imply, and that nothing checks when the file is read: small catalogues leave it out.
+#[test]
+fn the_real_catalogue_goes_along_with_its_roles() {
+    let catalogue = load_catalogue(include_str!("../../../modifications.toml")).unwrap();
+    let place = |id: &str| {
+        let mut all = catalogue.modifications.iter();
+        all.position(|m| m.id == id).unwrap()
+    };
+    let entry = |id: &str| &catalogue.modifications[place(id)];
+    // The commands follow the order of the file: a key comes before what it signs.
+    for (id, key) in [
+        ("nvidia-driver", "secure-boot-mok"),
+        ("nvidia-driver-580xx", "secure-boot-mok"),
+        ("nvidia-signed", "universal-blue-key"),
+        ("nvidia-signed-580xx", "universal-blue-key"),
+        ("kernel-cachyos-lto", "secure-boot-mok"),
+        ("kernel-cachyos-gcc", "secure-boot-mok"),
+        ("kernel-cachyos-lts", "secure-boot-mok"),
+        ("kernel-cachyos-default", "secure-boot-mok"),
+    ] {
+        assert_eq!(entry(id).signed_by.as_deref(), Some(key), "{id}");
+        assert!(place(key) < place(id), "{id}");
+    }
+    let signed = catalogue.modifications.iter();
+    assert_eq!(signed.filter(|m| m.signed_by.is_some()).count(), 8);
+    // What undoes another one never comes with it.
+    for (id, undone) in [
+        ("kernel-fedora-default", "kernel-cachyos-default"),
+        ("kernel-cachyos-default", "kernel-fedora-default"),
+        ("akmods-key-removal", "secure-boot-mok"),
+        ("akmods-key-removal", "kernel-cachyos-local-signing"),
+    ] {
+        assert!(entry(id).conflicts.iter().any(|other| other == undone));
+    }
+    // The removal of the local key ends what rules these drivers out. It never comes by itself, nor
+    // before them.
+    let removal = entry("akmods-key-removal");
+    assert!(!removal.default && removal.mode == Mode::Optional);
+    for id in ["nvidia-signed", "nvidia-signed-580xx"] {
+        assert!(entry(id).when_none.iter().all(|d| removal.when.contains(d)));
+        assert!(removal.requires_if_nvidia.iter().any(|other| other == id));
+        assert!(place(id) < place(&removal.id));
+    }
+}
+
 #[test]
 fn an_essential_modification_only_requires_essential_ones() {
-    for field in [
-        "requires",
-        "requires_any",
-        "requires_if_secure_boot",
-        "requires_if_nvidia",
-    ] {
+    for field in ["requires", "requires_any", "requires_if_nvidia"] {
         let requires = format!("{field} = [\"update\", \"key\"]");
         let source = |mode| {
             catalogue(&[
@@ -333,31 +329,6 @@ fn an_essential_modification_only_requires_essential_ones() {
         };
         assert_eq!(violations(&source("essential")), [of("terra", rule)]);
         assert_eq!(violations(&source("auto")), []);
-    }
-}
-
-#[test]
-fn a_modification_only_prefers_one_of_its_alternative_prerequisites() {
-    let source = |fields: &str| {
-        catalogue(&[
-            ("key", "auto", ""),
-            ("mok", "auto", ""),
-            ("other", "auto", ""),
-            ("driver", "auto", fields),
-        ])
-    };
-    for field in ["requires_any", "requires_if_secure_boot"] {
-        let prefers = |id: &str| {
-            let when = "prefers_when = [\"unknown-mok\"]";
-            source(&format!(
-                "{field} = [\"key\", \"mok\"]\nprefers = [\"{id}\"]\n{when}"
-            ))
-        };
-        assert_eq!(violations(&prefers("mok")), []);
-        for id in ["other", "nothing"] {
-            let rule = Rule::NotAnAlternative { id: id.into() };
-            assert_eq!(violations(&prefers(id)), [of("driver", rule)]);
-        }
     }
 }
 
@@ -488,11 +459,9 @@ fn a_leftover_only_names_modifications_and_detections_that_exist() {
         let common = "id = \"foreign\"\ntitle = \"\"\nexplanation = \"\"\ncheck = \"\"";
         with_leftovers(&[&format!("{common}\n{extra}")])
     };
-    assert_eq!(violations(&fields("prefers = [\"steam\"]")), []);
     let whole = |by: &str| fields(&format!("keeps_whole = \"Repo\"\nfiltered_by = \"{by}\""));
     assert_eq!(violations(&whole("steam")), []);
     for (source, field) in [
-        (fields("prefers = [\"driver\"]"), "prefers"),
         (
             fields("replaced_on_request_by = [\"driver\"]"),
             "replaced_on_request_by",
@@ -505,12 +474,6 @@ fn a_leftover_only_names_modifications_and_detections_that_exist() {
             [leftover("foreign", Rule::UnknownReference { field, id })]
         );
     }
-    let preference = "prefers = [\"steam\"]\nprefers_when = ";
-    assert_eq!(violations(&fields(&format!("{preference}[\"uefi\"]"))), []);
-    let message = load_catalogue(&fields(&format!("{preference}[\"moon\"]")));
-    let message = message.unwrap_err().to_string();
-    let start = "1 error\n- leftover foreign: invalid `prefers_when`: ";
-    assert!(message.starts_with(start), "{message}");
 }
 
 fn bare(id: &str) -> String {
@@ -639,72 +602,6 @@ fn refuses_an_unknown_action_or_detection_of_a_leftover() {
         let expected = format!("1 error\n- leftover lha: invalid `{field}`: unknown variant");
         assert!(message.starts_with(&expected), "{message}");
     }
-}
-
-#[test]
-fn what_lifts_an_exclusion_ends_a_detection_of_it_and_only_comes_with_it() {
-    let source = |signed: &str, removal: &str| {
-        catalogue(&[
-            ("other", "auto", ""),
-            ("signed", "auto", signed),
-            ("removal", "auto", removal),
-        ])
-    };
-    let when_none = "when_none = [\"unknown-mok\"]";
-    let signed = format!("{when_none}\nruled_out_unless = \"removal\"");
-    let (on_demand, after) = ("on_demand = true", "requires_any = [\"signed\"]");
-    let if_nvidia = "requires_if_nvidia = [\"signed\"]";
-    let when = "when = [\"unknown-mok\"]";
-    let removal = [on_demand, if_nvidia, when].join("\n");
-    assert_eq!(violations(&source(&signed, &removal)), []);
-    let removal = [on_demand, after, when].join("\n");
-    assert_eq!(violations(&source(&signed, &removal)), []);
-    // Or only if the user asks for it.
-    let optional = |default| {
-        let source = source(&signed, &[after, when, default].join("\n"));
-        source.replace(
-            "id = \"removal\"\nmode = \"auto\"",
-            "id = \"removal\"\nmode = \"optional\"",
-        )
-    };
-    assert_eq!(violations(&optional("default = false")), []);
-    let id = "removal".into();
-    assert_eq!(
-        violations(&optional("default = true")),
-        [of("signed", Rule::CannotLift { id })]
-    );
-
-    let refused = || {
-        [of(
-            "signed",
-            Rule::CannotLift {
-                id: "removal".into(),
-            },
-        )]
-    };
-    let nothing_to_lift = "ruled_out_unless = \"removal\"";
-    assert_eq!(violations(&source(nothing_to_lift, &removal)), refused());
-    for removal in [
-        [on_demand, after, "when = [\"uefi\"]"],
-        // It could come by itself, for something else, or first.
-        [after, when, ""],
-        [on_demand, when, "requires_any = [\"other\"]"],
-    ] {
-        let source = source(&signed, &removal.join("\n"));
-        assert_eq!(violations(&source), refused(), "{removal:?}");
-        assert_eq!(
-            load_catalogue(&source).unwrap_err().to_string(),
-            "1 error\n- signed: `ruled_out_unless` names `removal`, which must never come by itself, need \
-             this one, and name in `when` a detection of its `when_none`"
-        );
-    }
-
-    let unknown = format!("{when_none}\nruled_out_unless = \"nothing\"");
-    let (field, id) = ("ruled_out_unless".into(), "nothing".into());
-    assert_eq!(
-        violations(&source(&unknown, &removal)),
-        [of("signed", Rule::UnknownReference { field, id })]
-    );
 }
 
 #[test]

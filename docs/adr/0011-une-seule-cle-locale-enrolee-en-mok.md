@@ -17,6 +17,8 @@ Seul root peut lire la clé d'`akmods`. L'assistant root publie donc une copie d
 
 Une clé enrôlée hors de Pixodrome n'a pas encore de copie : elle est « inconnue, peut-être la clé locale » jusqu'à la première action root, qui ne redemande rien si c'est elle. S'il n'y a pas de clé locale, cette action le laisse lisible aussi, dans un fichier vide. Si elle change ce que le plan savait et refuse la liste pour cela, elle dit de relancer Pixodrome : l'utilisateur n'a rien à choisir. Si `akmods` crée une autre clé, le certificat de l'ancienne est gardé tant qu'elle est enrôlée, pour pouvoir la désigner et la supprimer.
 
+Le plan mène à cette action de lui-même quand « Performance » est là mais incomplet ou à mettre à jour, avec une clé inconnue ou l'ancienne clé d'`akmods` : il retient `secure-boot-mok`, puis le pilote au passage suivant (29/12/2026). L'utilisateur a déjà choisi ce pilote. Une clé inconnue écarte déjà les jeux protégés, et l'écran MOK ne vient que si la clé d'aujourd'hui n'est pas enrôlée. Sans clé inconnue, ou avec l'ancienne clé personnelle, rien n'est demandé d'office.
+
 ## Considered Options
 
 - **Garder la clé personnelle à côté** : deux clés, deux parcours et le Setup Mode, pour le même résultat.

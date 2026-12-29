@@ -11,8 +11,8 @@ use pixodrome_engine::{
     Catalogue, ChoiceError, Choices, DRIVER_ELSEWHERE_CHECK, DRIVER_MODULE_CHECK,
     DRIVER_MODULE_KERNELS, DRIVER_SIGNATURE_CHECK, EXPECTED_RESTART, ExcludedReason,
     FORMER_KEY_KERNELS_CHECK, FORMER_LOCAL_KEY, LOCAL_KEY, LeftInPlaceReason, LeftoverOutcome,
-    LocalKey, Objection, OlderKernelPossible, Plan, SecureBootEffect, Warning, WayOut, analyse,
-    compute_plan, load_catalogue, objections, precautions,
+    LocalKey, MOK_KERNELS_CHECK, Objection, OlderKernelPossible, Plan, SecureBootEffect, Warning,
+    WayOut, analyse, compute_plan, load_catalogue, objections, precautions, with_fedora_kept,
 };
 
 const RTX_5090: &str = "0x2b85";
@@ -541,6 +541,71 @@ fn a_kernel_that_is_there_is_signed_once_the_key_is_confirmed() {
     assert!(retained.any(|r| r.modification.id == LTO));
 }
 
+/// `akmods` made another key: the one before is still enrolled, and signed the kernels that are there.
+/// They go on starting, by default, and nothing says that Secure Boot refuses them.
+#[test]
+fn a_kernel_that_the_key_of_before_signed_keeps_its_place() {
+    let catalogue = catalogue();
+    let refuses = |plan: &Plan| {
+        let mut warnings = plan.warnings.iter();
+        warnings.any(|warning| matches!(warning, Warning::RefusedKernels { .. }))
+    };
+    let computer = |signs: i32| {
+        let machine = without_nvidia(("0x1002", "0x744c"), V3_FLAGS)
+            .dir("/boot", &["vmlinuz-7.4.0-1.cachyos1.lto.fc45.x86_64"])
+            .secure_boot(true, Some(&enrolled_local_key()))
+            .bytes(LOCAL_KEY, b"the one that akmods made since then")
+            .bytes(FORMER_LOCAL_KEY, LOCAL_CERTIFICATE)
+            .command(MOK_KERNELS_CHECK, signs, "");
+        [LTO, DEFAULT].iter().fold(machine, |machine, id| {
+            machine.command(&check(&catalogue, id), 0, "")
+        })
+    };
+    let kept = plan(&catalogue, &computer(0), &[]);
+    assert_eq!(kernels_to_run(&kept), [""; 0]);
+    assert!(!refuses(&kept), "{:#?}", kept.warnings);
+
+    let refused = plan(&catalogue, &computer(1), &[]);
+    assert_eq!(kernels_to_run(&refused), [FEDORA]);
+    assert!(refuses(&refused));
+}
+
+/// Nothing tells whether Secure Boot accepts this driver, and a key that could have signed it is there,
+/// or perhaps: it is not said to be refused.
+#[test]
+fn a_driver_that_nothing_tells_about_is_not_said_to_be_refused() {
+    let catalogue = catalogue();
+    let refuses = |machine: &FakeMachine| {
+        let plan = plan(&catalogue, machine, &[]);
+        let mut warnings = plan.warnings.iter();
+        warnings.any(|warning| matches!(warning, Warning::NvidiaKeyMissing { .. }))
+    };
+    for (card, [driver, _, _]) in SERIES {
+        let there = || {
+            let machine = machine(&catalogue, card, true, &[driver]);
+            let machine =
+                machine
+                    .command(DRIVER_SIGNATURE_CHECK, 126, "")
+                    .command(DRIVER_KEY_CHECK, 126, "");
+            machine.bytes(LOCAL_KEY, b"the one that akmods made since then")
+        };
+        let replaced = there()
+            .secure_boot(true, Some(&enrolled_local_key()))
+            .bytes(FORMER_LOCAL_KEY, LOCAL_CERTIFICATE);
+        assert!(!refuses(&replaced), "{driver}, with the key of before");
+        let by_another = replaced.command(DRIVER_KEY_CHECK, 1, "");
+        assert!(refuses(&by_another), "{driver}, that neither signed");
+        let db = "db-d719b2cb-3d3a-4596-a3bc-dad00e67656f";
+        let efivars = "/sys/firmware/efi/efivars";
+        let hidden = there().with_name(efivars, db).unreadable(
+            &format!("{efivars}/{db}"),
+            std::io::ErrorKind::PermissionDenied,
+        );
+        assert!(!refuses(&hidden), "{driver}, perhaps with a personal key");
+        assert!(refuses(&there()), "{driver}, without any key");
+    }
+}
+
 // ─────────────────── The CachyOS kernel with an NVIDIA card ───────────────────
 
 /// A card of each series, with its kernel, "Performance", "Protected Games" and CUDA.
@@ -821,6 +886,33 @@ fn refusing_performance_leaves_the_driver_in_place() {
     }
 }
 
+/// The choice of the kernel of Fedora, kept from before, never makes another choice impossible.
+#[test]
+fn the_kept_kernel_of_fedora_goes_with_every_other_choice() {
+    let catalogue = catalogue();
+    let mut machines = vec![without_nvidia(WITHOUT_NVIDIA[0].0, V3_FLAGS)];
+    for (card, kernel, [driver, signed, _]) in NVIDIA {
+        machines.push(nvidia(&catalogue, card, &[driver, kernel, FEDORA]));
+        machines.push(nvidia(&catalogue, card, &[signed, SIGNED_KEY, FEDORA]));
+    }
+    for machine in &machines {
+        let mut analysis = analyse(machine).unwrap();
+        analysis.check_states(machine, &catalogue);
+        for m in &catalogue.modifications {
+            for is_added in [true, false] {
+                let (mut added, mut refused) = (Vec::new(), Vec::new());
+                let ids = if is_added { &mut added } else { &mut refused };
+                ids.push(m.id.clone());
+                let choices = Choices { added, refused };
+                let is_possible = compute_plan(&catalogue, &analysis, &choices).is_ok();
+                let kept = with_fedora_kept(&catalogue, &analysis, choices);
+                let with_it = compute_plan(&catalogue, &analysis, &kept);
+                assert_eq!(with_it.is_ok(), is_possible, "{kept:?}: {with_it:?}");
+            }
+        }
+    }
+}
+
 /// Secure Boot was turned on after "Performance" and this kernel: one key signs both.
 #[test]
 fn a_kernel_next_to_performance_is_signed_once_the_key_is_confirmed() {
@@ -983,6 +1075,67 @@ fn the_update_of_performance_waits_for_the_local_key() {
         let found = refusals(&catalogue, &confirmed, &second.ids_to_run());
         assert_eq!(found, []);
     }
+}
+
+/// "Performance" is there and works, but is not whole, and an unknown key is enrolled: the user already
+/// chose this driver, so the plan completes it without being asked again. Only root knows this key, and
+/// the first pass has it look: if it is the one of this computer, no screen asks for anything.
+#[test]
+fn performance_is_completed_with_the_key_that_only_root_knows() {
+    let catalogue = catalogue();
+    for (card, [driver, _, cuda]) in SERIES {
+        let modification = catalogue.modifications.iter().find(|m| m.id == driver);
+        let in_place = modification.unwrap().check_in_place.clone().unwrap();
+        let there = |machine: FakeMachine| {
+            machine
+                .command(&check(&catalogue, driver), 1, "")
+                .command(&in_place, 0, "")
+                .command(DRIVER_SIGNATURE_CHECK, 0, "")
+                .secure_boot(true, Some(&enrolled_local_key()))
+        };
+        let unverified = there(nvidia(&catalogue, card, &["terra", driver]));
+        // `akmods` has made another key since then.
+        let replaced = there(nvidia(&catalogue, card, &["terra", driver]))
+            .bytes(LOCAL_KEY, b"the one that akmods made since then")
+            .bytes(FORMER_LOCAL_KEY, LOCAL_CERTIFICATE)
+            .command(LOCAL_KEY_CHECK, 1, "");
+        for machine in [&unverified, &replaced] {
+            let first = plan(&catalogue, machine, &[]);
+            assert_eq!(to_run(&first), [KEY]);
+            // CUDA only comes once its driver is whole.
+            let (later, kept) = waiting(&first).unwrap();
+            assert_eq!(
+                (later, kept),
+                (vec![driver.into(), cuda.into()], vec![driver.into()])
+            );
+            assert_eq!(refusals(&catalogue, machine, &first.ids_to_run()), []);
+        }
+        let confirmed = confirmed(&catalogue, unverified);
+        let second = plan(&catalogue, &confirmed, &[]);
+        assert_eq!(to_run(&second), [driver, cuda]);
+        assert_eq!(refusals(&catalogue, &confirmed, &second.ids_to_run()), []);
+    }
+}
+
+/// The user can keep this key out: the driver then stays as it is.
+#[test]
+fn refusing_the_local_key_leaves_performance_as_it_is() {
+    let catalogue = catalogue();
+    let driver = "nvidia-driver";
+    let modification = catalogue.modifications.iter().find(|m| m.id == driver);
+    let in_place = modification.unwrap().check_in_place.clone().unwrap();
+    let machine = nvidia(&catalogue, RTX_5090, &["terra"])
+        .command(&in_place, 0, "")
+        .command(DRIVER_SIGNATURE_CHECK, 0, "")
+        .secure_boot(true, Some(&enrolled_local_key()));
+    let mut analysis = analyse(&machine).unwrap();
+    analysis.check_states(&machine, &catalogue);
+    let choices = Choices {
+        added: Vec::new(),
+        refused: vec![KEY.into()],
+    };
+    let plan = compute_plan(&catalogue, &analysis, &choices).unwrap();
+    assert_eq!(to_run(&plan), [""; 0]);
 }
 
 /// It only needs the driver that is there, which works, and which the plan leaves as it is.

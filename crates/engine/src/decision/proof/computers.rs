@@ -21,6 +21,7 @@ pub(in crate::decision) const ORDINARY: Facts = Facts {
     },
     driver: InstalledDriver::None,
     cachyos: InstalledCachyos::None,
+    accepts_other_kernels: Answer::Yes,
     default_kernel: DefaultKernel::Fedora,
     older_kernel: OlderKernel::NotPossible,
     eac_entry: EacEntry::Possible,
@@ -113,7 +114,12 @@ pub(super) fn all_kernels(
     card: Card,
     doubts: Doubts,
 ) -> Vec<(InstalledCachyos, DefaultKernel)> {
-    let mut signatures = vec![Signed::No, Signed::LocalKey, Signed::PersonalKey];
+    let mut signatures = vec![
+        Signed::No,
+        Signed::LocalKey,
+        Signed::OtherMokKey,
+        Signed::PersonalKey,
+    ];
     let mut defaults = vec![
         DefaultKernel::Fedora,
         DefaultKernel::FedoraSinceThisStart,
@@ -159,9 +165,16 @@ pub(super) fn variant(processor: Processor, card: Card) -> Variant {
     }
 }
 
-/// Whether these facts can be together: a module is only accepted thanks to a key.
+/// Whether these facts can be together: a module is only accepted thanks to a key, and what another MOK
+/// key signed tells that there is one.
 pub(super) fn exists(facts: &Facts) -> bool {
     let keys = &facts.keys;
+    if signed(facts) == Some(Signed::OtherMokKey)
+        && keys.other == Answer::No
+        && matches!(keys.local, LocalKey::Absent | LocalKey::Leaving)
+    {
+        return false;
+    }
     let (is_built, module) = match facts.driver {
         InstalledDriver::None | InstalledDriver::Unknown => return true,
         InstalledDriver::RpmFusion { module } => (true, module),
@@ -297,7 +310,12 @@ pub(in crate::decision) fn possibilities(facts: &Facts) -> Vec<Facts> {
         split(&mut all, &kernels, |facts, value| facts.cachyos = value);
     }
     if signed(facts) == Some(Signed::Unknown) {
-        let signatures = [Signed::No, Signed::LocalKey, Signed::PersonalKey];
+        let signatures = [
+            Signed::No,
+            Signed::LocalKey,
+            Signed::OtherMokKey,
+            Signed::PersonalKey,
+        ];
         split(&mut all, &signatures, |facts, value| {
             *signed_mut(facts).unwrap() = value;
         });
@@ -409,7 +427,7 @@ pub(super) fn apply(facts: &Facts, steps: &[Step]) -> Facts {
 }
 
 /// These steps, then the next start, whose MOK screen is confirmed or missed.
-pub(super) fn next_start(facts: &Facts, steps: &[Step], is_confirmed: bool) -> Facts {
+pub(in crate::decision) fn next_start(facts: &Facts, steps: &[Step], is_confirmed: bool) -> Facts {
     let mut next = apply(facts, steps);
     let is_asked = next.keys.local == LocalKey::Requested || next.keys.local == LocalKey::Leaving;
     let is_new = facts.keys.local != LocalKey::Requested && facts.keys.local != LocalKey::Leaving;
@@ -448,7 +466,9 @@ fn await_key(facts: &mut Facts, is_local: bool, is_new: bool) {
 fn restart(facts: &Facts, is_confirmed: bool) -> Facts {
     let mut next = *facts;
     next.awaits_restart = false;
+    let has_former = signed(facts) == Some(Signed::OtherMokKey) && facts.keys.other == Answer::No;
     next.keys.local = match (facts.keys.local, is_confirmed) {
+        (LocalKey::Requested, false) if has_former => LocalKey::Replaced,
         (LocalKey::Requested, true) | (LocalKey::Leaving, false) => LocalKey::Enrolled,
         (LocalKey::Requested, false) | (LocalKey::Leaving, true) => LocalKey::Absent,
         (other, _) => other,
@@ -466,7 +486,7 @@ fn restart(facts: &Facts, is_confirmed: bool) -> Facts {
 }
 
 /// The factory keys come back, or the user turns Secure Boot on.
-pub(super) fn secure(facts: &Facts) -> Facts {
+pub(in crate::decision) fn secure(facts: &Facts) -> Facts {
     let mut next = *facts;
     if is_setup(facts) {
         next.keys.personal = Answer::No;
@@ -523,7 +543,7 @@ fn settle_module(facts: &mut Facts) {
 }
 
 /// Whether the kernel that comes next starts. Without a rule, it is any of those installed.
-pub(super) fn starts(facts: &Facts) -> bool {
+pub(in crate::decision) fn starts(facts: &Facts) -> bool {
     let default = facts.default_kernel;
     if matches!(
         default,
@@ -531,6 +551,9 @@ pub(super) fn starts(facts: &Facts) -> bool {
     ) || facts.firmware != Firmware::On
     {
         return true;
+    }
+    if default == DefaultKernel::Unknown && facts.accepts_other_kernels != Answer::Yes {
+        return false;
     }
     let keys = &facts.keys;
     match facts.cachyos {
@@ -540,6 +563,11 @@ pub(super) fn starts(facts: &Facts) -> bool {
             match signed {
                 Signed::No | Signed::Unknown => false,
                 Signed::LocalKey => keys.local == LocalKey::Enrolled,
+                // The one of before goes with the one of today.
+                Signed::OtherMokKey => {
+                    keys.other != Answer::No
+                        || !matches!(keys.local, LocalKey::Absent | LocalKey::Leaving)
+                }
                 Signed::PersonalKey => keys.personal == Answer::Yes,
             }
         }

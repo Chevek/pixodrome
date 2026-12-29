@@ -1,8 +1,8 @@
 //! What the user has to know of the kernel, the driver and the key: one explanation for each cause,
-//! from the notes of the decision and from nothing else. What another answer would change is asked of
-//! the decision, with this answer.
+//! from the notes of the decision. The analysis only gives what they do not say: names, and what a check
+//! found. What another answer would change is asked of the decision, with this answer.
 
-use super::{Asked, Follower, NeedsDriver, driver_of};
+use super::{Asked, Follower, NeedsDriver};
 use crate::decision::{
     Card, Decision, Driver, Followed, InstalledCachyos, InstalledDriver, KernelRefusal, LocalKey,
     Module, Note, Series, Signed, Step, UniversalBlueKey, Variant,
@@ -123,8 +123,6 @@ impl<'a> Explained<'_, 'a, '_> {
             Note::DriverModuleMissing
             // So does the next pass, with what waits for it.
             | Note::KeyFirst
-            // [`Self::superseded_kernels`] also tells of the one next to it.
-            | Note::KernelSuperseded(_)
             // [`Self::is_driver_refused`] knows more.
             | Note::DriverRefused
             // Each entry that needs the answer gives this reason, and nothing comes on a guess.
@@ -204,14 +202,14 @@ impl<'a> Explained<'_, 'a, '_> {
 
     /// The first of these that comes if the user adds it, the one of the present card first.
     fn protected_games(&self, asked: &[Asked<'a>]) -> Option<Vec<String>> {
-        let installed = driver_of(self.decision.goal).map(series);
+        let installed = self.decision.goal.driver().map(Driver::series);
         let mut all = [Series::Current, Series::Legacy580];
         all.sort_by_key(|series| installed != Some(*series));
         let driver = all.map(Driver::Protected).into_iter().find(|driver| {
             let followed = self
                 .follower
                 .once_asked(asked, Step::InstallDriver(*driver));
-            followed.is_some_and(|f| driver_of(f.decision.goal) == Some(*driver))
+            followed.is_some_and(|f| f.decision.goal.driver() == Some(*driver))
         })?;
         Some(vec![self.id(Step::InstallDriver(driver))])
     }
@@ -257,7 +255,7 @@ impl<'a> Explained<'_, 'a, '_> {
         let entries = follower.catalogue.modifications.iter();
         let unknown = entries.filter(|m| {
             let state = follower.analysis.state(m);
-            m.unsigned_kernel && !state.is_applied() && state != State::ToDo
+            m.is_cachyos_kernel() && !state.is_applied() && state != State::ToDo
         });
         kernels.extend(unknown.map(|m| m.id.clone()));
         let leftover = follower.entries.leftover(LeftoverRole::OtherCachyos);
@@ -268,13 +266,7 @@ impl<'a> Explained<'_, 'a, '_> {
     }
 
     fn refused(&self) -> Option<RefusedKernels> {
-        self.decision.notes.iter().find_map(|note| match note {
-            Note::KernelRefused(refusal) => Some(RefusedKernels {
-                kernels: self.kernels(),
-                cause: (*refusal).into(),
-            }),
-            _ => None,
-        })
+        self.follower.refused_kernels(self.decision)
     }
 
     fn fedora_default(&self) -> FedoraDefault {
@@ -312,7 +304,7 @@ impl<'a> Explained<'_, 'a, '_> {
         let installed = self.installed_driver();
         let planned = self.planned_driver(|_| true);
         let is_settled = planned.is_some_and(|driver| {
-            if is_built_here(driver) {
+            if driver.is_built_here() {
                 keys.local == LocalKey::Enrolled || self.has(Step::EnrolLocalKey)
             } else {
                 keys.universal_blue == UniversalBlueKey::Enrolled
@@ -338,7 +330,7 @@ impl<'a> Explained<'_, 'a, '_> {
 
     /// Nothing if the plan already has this driver.
     fn protected_games_way(&self) -> Option<WayOut> {
-        if self.planned_driver(|d| !is_built_here(d)).is_some() {
+        if self.planned_driver(|d| !d.is_built_here()).is_some() {
             return None;
         }
         let add = self.protected_games(&self.follower.asked)?;
@@ -360,8 +352,8 @@ impl<'a> Explained<'_, 'a, '_> {
         let installed = self.installed_driver().and_then(|(_, driver)| driver);
         if is_there
             || self.has(Step::EnrolLocalKey)
-            || installed.is_some_and(|driver| !is_built_here(driver))
-            || self.planned_driver(|d| !is_built_here(d)).is_some()
+            || installed.is_some_and(|driver| !driver.is_built_here())
+            || self.planned_driver(|d| !d.is_built_here()).is_some()
         {
             return None;
         }
@@ -386,7 +378,7 @@ impl<'a> Explained<'_, 'a, '_> {
         let is_told =
             self.refused().is_some() && !in_setup_mode && self.way_with_driver().is_some();
         // Installed, it may be retained without being asked for.
-        if is_told || self.ready.modifications().any(|m| m.unsigned_kernel) {
+        if is_told || self.ready.modifications().any(|m| m.is_cachyos_kernel()) {
             return None;
         }
         let is_without = self.decision.notes.contains(&Note::KernelWithoutDriver);
@@ -471,7 +463,15 @@ impl<'a> Explained<'_, 'a, '_> {
             // Its signature is good: only the kernel in use refuses it.
             Some(Signer::Accepted) => is_noted && !is_kernel_told(),
             // The kernel in use is told too, but the one of Fedora would refuse this key as well.
-            Some(Signer::Another) => is_noted || module == Module::RefusedByThisKernel,
+            // The kernel in use does not answer, and the key of today is not enrolled either.
+            Some(Signer::Another) => {
+                let facts = &follower.facts;
+                let is_replaced =
+                    facts.has_secure_boot_on() && facts.keys.local == LocalKey::Replaced;
+                is_noted
+                    || module == Module::RefusedByThisKernel
+                    || is_replaced && module == Module::Unknown
+            }
             Some(Signer::Undetermined) | None => is_noted,
         }
     }
@@ -496,7 +496,7 @@ impl<'a> Explained<'_, 'a, '_> {
             return None;
         }
         // Another program installed the leftover, but the same akmods builds and signs it.
-        let is_built_here = driver.is_none_or(is_built_here);
+        let is_built_here = driver.is_none_or(Driver::is_built_here);
         let key = driver.map_or(Step::EnrolLocalKey, key_of);
         let replacement = self.replacement(driver);
         // Or the one of the driver that replaces it.
@@ -548,7 +548,7 @@ impl<'a> Explained<'_, 'a, '_> {
     /// The driver, or else the removal of the local key: the decision brings all the rest.
     fn asks_to_play(&self, followed: Option<&Followed>) -> Vec<String> {
         let goal = followed.map_or(self.decision.goal, |f| f.decision.goal);
-        let driver = driver_of(goal).filter(|driver| !is_built_here(*driver));
+        let driver = goal.driver().filter(|driver| !driver.is_built_here());
         vec![self.id(driver.map_or(Step::RemoveLocalKey, Step::InstallDriver))]
     }
 
@@ -597,7 +597,7 @@ impl<'a> Explained<'_, 'a, '_> {
         let leaves = facts.keys.local == LocalKey::Leaving || self.has(Step::RemoveLocalKey);
         let kernels = match facts.cachyos {
             InstalledCachyos::Ours { signed, .. } | InstalledCachyos::Other { signed }
-                if signed == Signed::LocalKey && !leaves =>
+                if [Signed::LocalKey, Signed::OtherMokKey].contains(&signed) && !leaves =>
             {
                 Vec::new()
             }
@@ -607,7 +607,7 @@ impl<'a> Explained<'_, 'a, '_> {
             | InstalledCachyos::Unknown => self.possible_kernels(),
         };
         let has_protected = match facts.driver {
-            InstalledDriver::Ours { driver, .. } => !is_built_here(driver),
+            InstalledDriver::Ours { driver, .. } => !driver.is_built_here(),
             InstalledDriver::None
             | InstalledDriver::RpmFusion { .. }
             | InstalledDriver::Unknown => false,
@@ -656,7 +656,7 @@ impl<'a> Explained<'_, 'a, '_> {
             InstalledDriver::Ours { .. } | InstalledDriver::RpmFusion { .. } => {
                 self.installed_driver().map(|(id, _)| id)
             }
-            InstalledDriver::Unknown => follower.unknown_driver(is_built_here),
+            InstalledDriver::Unknown => follower.unknown_driver(Driver::is_built_here),
         }
     }
 
@@ -698,7 +698,7 @@ impl<'a> Explained<'_, 'a, '_> {
     }
 
     fn kernel_without_driver(&self) -> Option<Warning> {
-        let driver = driver_of(self.decision.goal)?;
+        let driver = self.decision.goal.driver()?;
         // The same kernels, whose signature is not known either.
         if self.decision.notes.contains(&Note::KernelUnknown)
             || self.is_repair()
@@ -722,7 +722,7 @@ impl<'a> Explained<'_, 'a, '_> {
 
     fn older_kernel(&self) -> Option<OlderKernelPossible> {
         let is_possible = self.decision.notes.contains(&Note::OlderKernelPossible);
-        let driver = self.planned_driver(is_built_here)?;
+        let driver = self.planned_driver(Driver::is_built_here)?;
         (is_possible && self.runs(Step::InstallDriver(driver))).then(|| OlderKernelPossible {
             driver: self.id(Step::InstallDriver(driver)),
             protected_games: self.instead_of_driver().unwrap_or_default(),
@@ -778,19 +778,6 @@ pub(super) const DRIVERS: [Driver; 4] = [
     Driver::Protected(Series::Legacy580),
 ];
 const VARIANTS: [Variant; 3] = [Variant::Lto, Variant::Gcc, Variant::Lts];
-
-pub(super) fn series(driver: Driver) -> Series {
-    match driver {
-        Driver::Protected(series) | Driver::Performance(series) => series,
-    }
-}
-
-pub(super) fn is_built_here(driver: Driver) -> bool {
-    match driver {
-        Driver::Protected(_) => false,
-        Driver::Performance(_) => true,
-    }
-}
 
 /// What has Secure Boot accept this driver.
 pub(super) fn key_of(driver: Driver) -> Step {

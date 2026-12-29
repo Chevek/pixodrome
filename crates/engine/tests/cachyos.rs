@@ -157,7 +157,7 @@ fn every_computer_shows_one_choice() {
     let titles: Vec<_> = catalogue
         .modifications
         .iter()
-        .filter(|m| m.unsigned_kernel)
+        .filter(|m| m.is_cachyos_kernel())
         .map(|m| (m.id.as_str(), m.title.as_str()))
         .collect();
     assert_eq!(titles, VARIANTS.map(|id| (id, "CachyOS Kernel")));
@@ -349,7 +349,7 @@ fn the_kernel_that_was_asked_for_gives_its_place_back_before_secure_boot() {
 #[test]
 fn says_before_the_choice_what_turning_secure_boot_on_would_do() {
     for modification in catalogue().modifications {
-        if modification.unsigned_kernel {
+        if modification.is_cachyos_kernel() {
             let notice = modification.notice.unwrap();
             assert!(notice.contains("open Pixodrome before you turn it on"));
             assert!(notice.contains("this kernel no longer starts"));
@@ -383,9 +383,7 @@ fn next_to_protected_games_the_kernel_asks_for_performance() {
             warnings.retain(|w| {
                 matches!(
                     w,
-                    Warning::KernelNeedsDriver { .. }
-                        | Warning::AppliedIncompatible { .. }
-                        | Warning::AppliedReplaced { .. }
+                    Warning::KernelNeedsDriver { .. } | Warning::AppliedIncompatible { .. }
                 )
             });
             warnings

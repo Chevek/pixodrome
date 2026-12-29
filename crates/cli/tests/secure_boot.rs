@@ -7,7 +7,7 @@ use harness::fake_computer::fake_machine::{
     FakeMachine, LOCAL_CERTIFICATE, enrolled_local_key, unknown_mok,
 };
 use harness::fake_computer::{Build, Execution, FakeComputer};
-use harness::run_apply;
+use harness::{run_apply, run_command};
 use pixodrome_application::session::Restart;
 use pixodrome_cli::Exit;
 use pixodrome_engine::{
@@ -15,6 +15,7 @@ use pixodrome_engine::{
     FORMER_KEY_KERNELS_CHECK, FORMER_LOCAL_KEY, INSTALLED_CATALOGUE, LOCAL_KEY, Modification,
     analyse, load_catalogue,
 };
+use serde_json::{Value, json};
 
 /// The kernels and the drivers of the real catalogue, in short.
 const CATALOGUE: &str = r#"
@@ -33,7 +34,6 @@ commands = "install fonts"
 id = "fast-kernel"
 mode = "optional"
 default = true
-unsigned_kernel = true
 when_none = ["secure-boot"]
 title = "Fast Kernel"
 windows = "None"
@@ -76,9 +76,7 @@ id = "signed-driver"
 mode = "optional"
 default = false
 choice = "nvidia"
-before_secure_boot = true
 when = ["gpu-nvidia-current"]
-requires_if_secure_boot = ["driver-key"]
 title = "Signed Driver"
 windows = "Driver"
 summary = "Installs a signed driver."
@@ -91,7 +89,6 @@ commands = "install signed-driver"
 id = "fedora-default"
 mode = "optional"
 default = false
-before_secure_boot = true
 title = "Fedora by Default"
 windows = "msconfig"
 summary = "Starts the kernel of Fedora by default."
@@ -158,6 +155,25 @@ fn computer_with(
             done("check no-cachyos-by-default"),
         )
         .listing_mok_requests("[key 1]", "")
+}
+
+/// The key follows from the role: the readers of the plan still find it by the same name.
+#[test]
+fn names_the_key_that_the_driver_needs_and_why_it_comes_first() {
+    let firmware = |machine| nvidia(machine).secure_boot(true, None);
+    let shown = |options: &[&str]| {
+        let computer = computer_with(firmware, &[]);
+        run_command(None, &computer, &[&["plan"], options].concat(), "").1
+    };
+    let plan: Value = serde_json::from_str(&shown(&["--json"])).unwrap();
+    let mut retained = plan["retained"].as_array().unwrap().iter();
+    let driver = retained.find(|m| m["id"] == "signed-driver").unwrap();
+    assert_eq!(driver["requires_if_secure_boot"], json!(["driver-key"]));
+    let reason = json!({ "code": "preferred-with", "detections": ["secure-boot"] });
+    assert_eq!(driver["reason"], reason);
+    let text = shown(&[]);
+    let line = "\n   With Secure Boot or in Setup Mode, after one of: driver-key\n";
+    assert!(text.contains(line), "{text}");
 }
 
 #[test]
@@ -869,9 +885,9 @@ fn repairs_the_default_kernel_then_proposes_a_normal_restart() {
 
 /// With what starts the fast kernel by default. It and the way back to Fedora undo each other.
 fn with_defaults(machine: FakeMachine) -> FakeMachine {
-    let undoes = |id: &str| format!("conflicts = [\"{id}\"]\nundoes = [\"{id}\"]\n");
+    let conflicts = |id: &str| format!("conflicts = [\"{id}\"]\n");
     let fedora = "title = \"Fedora by Default\"\n";
-    let catalogue = CATALOGUE.replace(fedora, &format!("{}{fedora}", undoes("fast-default")));
+    let catalogue = CATALOGUE.replace(fedora, &format!("{}{fedora}", conflicts("fast-default")));
     let fast = format!(
         r#"
 [[modification]]
@@ -886,7 +902,7 @@ takes_effect = "restart"
 needed_to_start = true
 commands = "set fast-default"
 "#,
-        undoes("fedora-default")
+        conflicts("fedora-default")
     );
     let roles = [&ROLES[..], &[("fast-default", "cachyos-by-default")]].concat();
     machine.with_roles(&(catalogue + &fast), &roles)
@@ -1078,8 +1094,8 @@ fn in_setup_mode_the_factory_keys_only_come_back_after_a_normal_restart() {
 }
 
 const ENTRY_LATER: &str = "eac-boot-entry, the startup entry for the games that need Easy Anti-Cheat v2, does not \
-come yet: these games refuse the unknown MOK key of this computer. akmods-key-removal asks to remove the key of \
-akmods, which only the next start does, once you confirm it on the MOK screen. After that start, run Pixodrome again: \
+come yet: these games refuse the unknown MOK key of this computer. akmods-key-removal asks to remove the key made \
+on this computer, which only the next start does, once you confirm it on the MOK screen. After that start, run Pixodrome again: \
 if no unknown key is left, it can add this entry.\n";
 const NOT_YET: &str =
     "Do not turn Secure Boot back on yet, nor restore the factory keys in the firmware settings";

@@ -285,12 +285,7 @@ fn violation(violation: &Violation) -> Value {
         Rule::EssentialNeedsRefusable { field, id } => {
             json!({ "code": "essential-needs-refusable", "field": field, "id": id })
         }
-        Rule::NotAnAlternative { id } => json!({ "code": "not-an-alternative", "id": id }),
-        Rule::CannotLift { id } => json!({ "code": "cannot-lift", "id": id }),
         Rule::OneSidedConflict { id } => json!({ "code": "one-sided-conflict", "id": id }),
-        Rule::UndoneWithoutConflict { id } => {
-            json!({ "code": "undone-without-conflict", "id": id })
-        }
         Rule::MissingDefault => json!({ "code": "missing-default" }),
         Rule::MisplacedDefault => json!({ "code": "misplaced-default" }),
         Rule::CheckPendingWithoutRestart => {
@@ -302,7 +297,6 @@ fn violation(violation: &Violation) -> Value {
         Rule::CheckExtensionsOffWithoutUserCommands => {
             json!({ "code": "check-extensions-off-without-user-commands" })
         }
-        Rule::DefaultWhenWithoutChoice => json!({ "code": "default-when-without-choice" }),
         Rule::SeveralOutcomes { fields } => {
             json!({ "code": "several-outcomes", "fields": fields })
         }
@@ -388,7 +382,7 @@ fn modification(modification: &Modification, reason: Value, state: Value, to_run
         on_demand,
         requires,
         requires_any,
-        requires_if_secure_boot,
+        signed_by,
         requires_if_nvidia,
         conflicts,
         title,
@@ -403,19 +397,11 @@ fn modification(modification: &Modification, reason: Value, state: Value, to_run
         takes_effect,
         // What the engine alone needs: the reason and the state tell the result.
         default: _,
-        default_when: _,
         desktops: _,
         when: _,
         when_any: _,
         when_none: _,
-        ruled_out_unless: _,
-        prefers: _,
-        prefers_when: _,
-        undoes: _,
-        replaces: _,
-        unsigned_kernel: _,
         role: _,
-        before_secure_boot: _,
         needed_to_start: _,
         check: _,
         check_needs_root: _,
@@ -441,7 +427,7 @@ fn modification(modification: &Modification, reason: Value, state: Value, to_run
         "guided": guided,
         "requires": requires,
         "requires_any": requires_any,
-        "requires_if_secure_boot": requires_if_secure_boot,
+        "requires_if_secure_boot": signed_by.as_slice(),
         "requires_if_nvidia": requires_if_nvidia,
         "conflicts": conflicts,
         "summary": summary,
@@ -455,7 +441,7 @@ fn modification(modification: &Modification, reason: Value, state: Value, to_run
     })
 }
 
-fn leftover(planned: &PlannedLeftover) -> Value {
+pub fn leftover(planned: &PlannedLeftover) -> Value {
     let PlannedLeftover { leftover, outcome } = planned;
     let Leftover {
         id,
@@ -464,15 +450,10 @@ fn leftover(planned: &PlannedLeftover) -> Value {
         check,
         // The outcome and its reason tell what matters.
         disposition: _,
-        // The part about Secure Boot and the warnings name it.
-        unsigned_kernel: _,
         role: _,
         // The reasons and the warnings name the modifications concerned.
         choice: _,
         conflicts: _,
-        // The retained modifications show it.
-        prefers: _,
-        prefers_when: _,
     } = leftover;
     let (outcome, reason) = match outcome {
         LeftoverOutcome::Replaced { by } => (
@@ -554,7 +535,7 @@ fn left_in_place_reason(reason: &LeftInPlaceReason, check: &str) -> Value {
     }
 }
 
-fn warning(warning: &Warning) -> Value {
+pub fn warning(warning: &Warning) -> Value {
     match warning {
         Warning::DriverModuleMissing {
             kernels,
@@ -748,9 +729,6 @@ fn warning(warning: &Warning) -> Value {
         Warning::AppliedIncompatible { applied, with } => {
             json!({ "code": "applied-incompatible", "applied": applied, "with": with })
         }
-        Warning::AppliedReplaced { applied, by } => {
-            json!({ "code": "applied-replaced", "applied": applied, "by": by })
-        }
         Warning::AppliedKept { id } => json!({ "code": "applied-kept", "id": id }),
         Warning::LeftoverIncompatible { leftover, with } => {
             json!({ "code": "leftover-incompatible", "leftover": leftover, "with": with })
@@ -777,7 +755,7 @@ fn older_kernel(possible: &OlderKernelPossible) -> Value {
     })
 }
 
-fn retained_reason(reason: &RetainedReason) -> Value {
+pub fn retained_reason(reason: &RetainedReason) -> Value {
     match reason {
         RetainedReason::Essential => json!({ "code": "essential" }),
         RetainedReason::UsefulToEveryone => json!({ "code": "useful-to-everyone" }),
@@ -806,7 +784,7 @@ fn retained_reason(reason: &RetainedReason) -> Value {
     }
 }
 
-fn excluded_reason(reason: &ExcludedReason) -> Value {
+pub fn excluded_reason(reason: &ExcludedReason) -> Value {
     match reason {
         ExcludedReason::OtherDesktop { desktops } => {
             json!({ "code": "other-desktop", "desktops": desktops })
@@ -872,7 +850,7 @@ fn excluded_reason(reason: &ExcludedReason) -> Value {
     }
 }
 
-fn state(state: &State, check: Option<&str>) -> Value {
+pub fn state(state: &State, check: Option<&str>) -> Value {
     match state {
         State::ToDo => json!({ "code": "to-do" }),
         State::Done => json!({ "code": "done" }),

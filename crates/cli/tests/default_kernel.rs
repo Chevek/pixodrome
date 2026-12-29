@@ -30,7 +30,6 @@ commands = "install driver"
 id = "fedora-default"
 mode = "optional"
 default = false
-before_secure_boot = true
 title = "Fedora by Default"
 windows = "msconfig"
 summary = "Starts the kernel of Fedora by default."
@@ -41,7 +40,6 @@ commands = "set fedora-default"
 
 [[leftover]]
 id = "other-kernel"
-unsigned_kernel = true
 title = "Another Kernel"
 explanation = "A kernel that nothing signs."
 check = "check other-kernel"

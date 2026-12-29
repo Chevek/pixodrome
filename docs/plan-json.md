@@ -77,7 +77,7 @@ Les mêmes champs dans `retained` et dans `excluded`.
 | `guided` | booléen | demandera une action de l'utilisateur |
 | `requires` | liste | à appliquer avant, toutes |
 | `requires_any` | liste | à appliquer avant, au moins une |
-| `requires_if_secure_boot` | liste | au moins une si Secure Boot est actif, ou à réactiver (Setup Mode). Pas pour ce qui est déjà là et qu'une ancienne clé personnelle a signé |
+| `requires_if_secure_boot` | liste | la clé qui signe ce qu'elle apporte, vide ou d'un seul élément, déduite du `role` : à appliquer avant si Secure Boot est actif, ou à réactiver (Setup Mode). Pas pour ce qui est déjà là et qu'une ancienne clé personnelle a signé |
 | `requires_if_nvidia` | liste | au moins une si une carte NVIDIA a un pilote du catalogue, ou peut-être |
 | `conflicts` | liste | incompatibles avec elle |
 | `commands` | texte | en root. Toujours là, même si elle est déjà faite |
@@ -107,7 +107,7 @@ Extrait, sans tous les champs :
 
 ### Champs du catalogue absents du JSON
 
-Ils servent au moteur ou à l'assistant, qui les appliquent eux-mêmes : `default`, `default_when`, `desktops`, `when`, `when_any`, `when_none`, `ruled_out_unless`, `prefers`, `prefers_when`, `undoes`, `replaces`, `role`, `unsigned_kernel`, `before_secure_boot`, `needed_to_start`, `mok_request`, `check` et tous les `check_…`. Leur sens est en tête de `modifications.toml`.
+Ils servent au moteur ou à l'assistant, qui les appliquent eux-mêmes : `default`, `desktops`, `when`, `when_any`, `when_none`, `role`, `needed_to_start`, `mok_request`, `check` et tous les `check_…`. Leur sens est en tête de `modifications.toml`.
 
 Conséquence : le JSON seul ne dit pas quels redémarrages sont sans danger, car il faut `needed_to_start`. C'est `NextSteps`, en Rust, qui le décide : voir [Après le bilan](evenements-json.md#après-le-bilan).
 
@@ -342,6 +342,7 @@ Chaque élément de `modifications` a un `id`, celui d'une modification ou d'un 
 | `missing-key` | un pilote installé dont la clé n'est ni enrôlée, ni dans ce plan | ajouter cette modification aux choix |
 | `restart-first` | ce que ce plan ou une application précédente apporte, et que Secure Boot ne jugera qu'après le prochain redémarrage normal | appliquer, redémarrer normalement, relancer Pixodrome |
 | `kernel-in-use` | Secure Boot refuserait le noyau en cours, ou rien ne permet de le savoir. `id` est le retour au noyau Fedora | redémarrer et choisir le noyau Fedora dans le menu. Si un autre démarre par défaut, ajouter `id` aux choix |
+| `other-kernel` | un noyau d'un autre programme est installé, Secure Boot le refuserait ou rien ne permet de le savoir, et il démarre peut-être par défaut. `id` est le retour au noyau Fedora | ajouter `id` aux choix |
 | `default-kernel-ignored` | le noyau Fedora est par défaut, mais le menu de démarrage n'en tient peut-être pas compte, et un noyau refusé est là | corriger ce menu : voir l'avertissement du même nom |
 | `unknown-signer` | un reste : un pilote d'une autre source, dont la clé est inconnue | choisir un pilote de Pixodrome |
 | `undetermined` | présence ou signature sans réponse | le dire. `kernel-fedora-default` suit alors avec `to-do`, si elle est possible |
@@ -389,12 +390,11 @@ Un seul des deux, au plus. Juste avant ceux de la carte NVIDIA. Pendant une rép
 
 ### Ce qui est déjà là, et reste
 
-`applied-…` suit l'ordre du catalogue, modification par modification. Pour le noyau, le pilote et la clé, `applied-replaced`, `applied-incompatible` et `applied-kept` ne viennent pas : la raison dans `excluded` et l'état `done` le disent. Pixodrome ne sait pas encore annuler une modification : le dire.
+`applied-…` suit l'ordre du catalogue, modification par modification. Pour le noyau, le pilote et la clé, `applied-incompatible` et `applied-kept` ne viennent pas : la raison dans `excluded` et l'état `done` le disent. Pixodrome ne sait pas encore annuler une modification : le dire.
 
 | Code | Champs | Sens et conduite |
 |---|---|---|
 | `leftover-incompatible` | `leftover`, `with` | Ce reste est là, et incompatible avec ces modifications, retenues à la demande de l'utilisateur. Rien dans ce plan ne le remplace |
-| `applied-replaced` | `applied`, `by` | *Information.* Les commandes de `by`, retenue et à exécuter, remplacent `applied`. Ne dire ni qu'elle reste, ni qu'elle est partie : si `by` échoue ou ne commence pas, elle peut être encore là |
 | `kernel-needs-driver` | `kernel`, `applied`, `add`, `installed` | `kernel`, le noyau CachyOS demandé, a besoin du pilote « Performance », mais « Protected Games », `applied`, est là et ne va qu'avec le noyau Fedora. Le plan garde ce pilote et laisse ce noyau de côté. Proposer d'ajouter `add`, qui contient les deux. `installed` : les noyaux CachyOS déjà là, inutilisables avec ce pilote d'ici là, souvent vide |
 | `applied-incompatible` | `applied`, `with` | `applied` est incompatible avec ces modifications retenues, et reste en place |
 | `applied-kept` | `id` | Appliquée, dans un groupe exclusif, mais impossible à retenir. Elle reste, et rien ne la remplace sauf si l'utilisateur en ajoute une autre du groupe |
@@ -584,15 +584,11 @@ Les suivants ont aussi `modification` : son `id`, `#N` si elle n'en a pas, ou `n
 | `unknown-reference` | `field`, `id` | `field` nomme une modification qui n'existe pas |
 | `prerequisite-below` | `field`, `id` | ce prérequis vient après elle dans le fichier |
 | `essential-needs-refusable` | `field`, `id` | une indispensable dépend d'une modification qui peut être refusée |
-| `outside-group` | `field`, `id` | cette modification n'est pas du même groupe `choice`, ou `replaces` nomme la modification elle-même |
+| `outside-group` | `field`, `id` | un reste nomme, dans `replaced_on_request_by`, une modification d'un autre groupe `choice` |
 | `missing-role` | `role` | des entrées ont un `role`, mais aucune n'a celui-ci |
 | `duplicate-role` | `role` | une entrée plus haut dans le fichier a déjà ce `role` |
 | `one-sided-conflict` | `id` | le conflit n'est déclaré que d'un côté |
-| `undone-without-conflict` | `id` | `undoes` nomme une modification absente de `conflicts` |
-| `not-an-alternative` | `id` | `prefers` nomme une modification absente de `requires_any` et de `requires_if_secure_boot` |
-| `cannot-lift` | `id` | `ruled_out_unless` nomme une modification qui ne peut pas lever l'exclusion |
 | `missing-default`, `misplaced-default` | | `default` manque à une optionnelle, ou n'a pas sa place |
-| `default-when-without-choice` | | `default_when` sans `choice` |
 | `check-pending-without-restart` | | `check_pending` sans `takes_effect = "restart"` |
 | `needed-to-start-without-restart` | | `needed_to_start` sans `takes_effect = "restart"` |
 | `check-extensions-off-without-user-commands` | | `check_extensions_off` sans `user_commands` |
@@ -656,7 +652,14 @@ Retirés le 29/12/2026 avec l'ancienne décision ([ticket nº 156](https://githu
 | Avertissements, en Setup Mode | `refused-kernels`, `nvidia-key-missing` | `refused` et `modifications` dans `not-ready-for-secure-boot`, `refused` dans `turn-secure-boot-back-on` |
 | Avertissements, pour le noyau, le pilote et la clé | `applied-replaced`, `applied-incompatible`, `applied-kept` | la raison dans `excluded`, avec l'état `done` |
 
-Une liste ou des choix enregistrés par une version plus ancienne peuvent encore nommer ces deux modifications :
+Retirés le 29/12/2026 avec les champs du catalogue que `role` remplace ([ticket nº 158](https://github.com/Chevek/pixodrome/issues/158)).
+
+| Où | Code ou champ | À la place |
+|---|---|---|
+| Avertissements | `applied-replaced` | la raison dans `excluded`, avec l'état `done` |
+| Catalogue invalide | `undone-without-conflict`, `not-an-alternative`, `cannot-lift`, `default-when-without-choice` | `unknown-field` : ces champs n'existent plus |
+
+Une liste ou des choix enregistrés par une version plus ancienne peuvent encore nommer `secure-boot-key` et `kernel-cachyos-signing` :
 
 - demandées par `--add` ou `--refuse` : erreur `unknown`, comme pour tout identifiant inconnu ;
 - dans les choix à reprendre (`resume.json`) : laissées de côté, et la reprise le dit. Le reste est repris ;

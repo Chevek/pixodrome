@@ -78,7 +78,6 @@ pub fn write_plan(
             | Warning::EacEntryLater { .. }
             | Warning::ProtectedGamesOnRequest { .. }
             | Warning::OtherUnknownKey { .. }
-            | Warning::AppliedReplaced { .. }
             | Warning::SupersededKernel { .. }
             | Warning::OlderKernelPossible { .. } => "Information",
             _ => "Warning",
@@ -226,11 +225,10 @@ impl<'a> Entry<'a> {
             let candidates = modification.requires_any.join(", ");
             writeln!(output, "   After one of: {candidates}")?;
         }
-        if !modification.requires_if_secure_boot.is_empty() {
-            let candidates = modification.requires_if_secure_boot.join(", ");
+        if let Some(key) = &modification.signed_by {
             writeln!(
                 output,
-                "   With Secure Boot or in Setup Mode, after one of: {candidates}"
+                "   With Secure Boot or in Setup Mode, after one of: {key}"
             )?;
         }
         if !modification.requires_if_nvidia.is_empty() {
@@ -477,8 +475,13 @@ fn not_ready(modifications: &[NotReady], refused: Option<&RefusedKernels>) -> St
                  restart first, and choose the kernel of Fedora in the startup menu. If another \
                  one starts by default, --add {id} changes that"
             ),
+            NotReadyReason::OtherKernel => format!(
+                ". Secure Boot would refuse a kernel that another program installed, or Pixodrome \
+                 could not find out, and this kernel may start by default: apply {id} too, with \
+                 --add {id}"
+            ),
             NotReadyReason::DefaultKernelIgnored => format!(
-                ". Secure Boot would refuse a CachyOS kernel of this computer, and the startup \
+                ". Secure Boot would refuse a kernel of this computer, and the startup \
                  menu may start it in spite of {id}: see the warning about this menu"
             ),
         });
@@ -806,7 +809,7 @@ pub fn warning(warning: &Warning) -> String {
         Warning::EacEntryLater { id, after, .. } => format!(
             "{id}, the startup entry for the games that need Easy Anti-Cheat v2, does not come yet: \
              these games refuse the unknown MOK key of this computer. {after} asks to remove the \
-             key of akmods, which only the next start does, once you confirm it on the MOK screen. \
+             key made on this computer, which only the next start does, once you confirm it on the MOK screen. \
              After that start, run Pixodrome again: if no unknown key is left, it can add this \
              entry"
         ),
@@ -938,10 +941,6 @@ pub fn warning(warning: &Warning) -> String {
         Warning::AppliedIncompatible { applied, with } => format!(
             "{applied} is already applied and incompatible with {}, retained below. {NO_UNDO}",
             with.join(", ")
-        ),
-        Warning::AppliedReplaced { applied, by } => format!(
-            "{applied} is already applied, and the commands of {by}, retained below, replace it. \
-             If they fail, or do not start, it may still be there"
         ),
         Warning::AppliedKept { id } => format!(
             "{id} is already applied, but this plan cannot retain it: see why below. It stays on \

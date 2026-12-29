@@ -120,6 +120,7 @@ pub(crate) enum Signer {
 }
 
 /// Whether a leftover is on the machine.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Presence {
     Found,
     Absent,

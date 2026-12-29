@@ -806,11 +806,12 @@ case_signed_default() {
 }
 
 # The key of akmods is enrolled: it signs the CachyOS kernels, even while Secure Boot is off.
-# DNF alone then installs the next ones, on a /boot of its own that can really be full. Real
-# kernels, key, signatures and grubby, but no start.
+# DNF alone then installs the next ones, on a /boot of its own that can really be full. Nobody
+# chose CachyOS by default: one that is not signed must not become it all the same. Real kernels,
+# key, signatures and grubby, but no start.
 # shellcheck disable=SC2016
 case_local_signing() {
-    local signing=kernel-cachyos-local-signing cachyos=kernel-cachyos-default kernel first last old newer
+    local signing=kernel-cachyos-local-signing kernel first last old newer
     local hook=/etc/kernel/install.d/96-pixodrome-sign.install fill=/etc/kernel/install.d/95-fill.install
     local list=/sys/firmware/efi/efivars/MokListRT-605dab50-e046-4300-abb6-3dd810dd8b23
     start "$AMD" --tmpfs /boot:rw,size=1500m,mode=755
@@ -820,7 +821,6 @@ case_local_signing() {
     prepare_default_kernel
     install_kernel "kernel-core-$first"
     install_kernel "$kernel-core-$old $kernel-$old"
-    apply $cachyos
     prepare "dnf install -y akmods; /usr/libexec/pixodrome/pixodrome-akmods-key; /usr/libexec/pixodrome/pixodrome-local-key publish"
     expect_plan "retained $signing" ""
     enrol_local_key
@@ -836,10 +836,10 @@ case_local_signing() {
     show_firmware 1
     install_kernel "$kernel-core-$newer"
     expect_locally_signed "the next one, as DNF installs it" "$newer"
-    expect_default "its signature comes before this choice" "$newer"
+    expect_default "signed before the default kernel is checked" "$newer"
     install_kernel "kernel-core-$last"
     expect_untouched "the next one of Fedora" "$last.x86_64"
-    expect_default "after it" "$newer"
+    expect_default "the last one installed, as without Pixodrome" "$last"
     expect "signed once only" 'before="$(sha256sum "$1")"; '$hook' refresh; [[ $(sha256sum "$1") == "$before" ]]' \
         "/boot/vmlinuz-$newer.x86_64"
     expect "the one for Easy Anti-Cheat stays as it is" 'eac=9.9.9-1-cachyos-eac; mkdir "/lib/modules/$eac"

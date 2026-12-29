@@ -280,7 +280,9 @@ cat > "$root/usr/libexec/pixodrome/pixodrome-signatures" <<'EOF'
 [[ $1 == signed ]] || exit 2
 test -r "$2" || exit 126; grep -qx "signed by $(cat "$3")" "$2"
 EOF
-chmod 755 "$root/usr/libexec/pixodrome/pixodrome-signatures"
+# shellcheck disable=SC2016
+printf '#!/usr/bin/bash\n[[ $1 == check && ! -e "%s/unprotected" ]]\n' "$root" > "$root/usr/libexec/pixodrome/pixodrome-default-kernel"
+chmod 755 "$root/usr/libexec/pixodrome"/pixodrome-{signatures,default-kernel}
 fake sbsign 'exit 0'
 echo local > "$public/local-key.der"
 echo "signed by Fedora" > "$root/boot/vmlinuz-7.3.10-300.fc45.x86_64"
@@ -303,6 +305,9 @@ if [[ $EUID -ne 0 ]]; then
     unanswered "a kernel that cannot be read" $signing
 fi
 rm -f "$lts"
+touch "$root/unprotected"
+outdated "nothing would keep the next one from starting by default if it is not signed" $signing
+rm "$root/unprotected"
 echo old > "$hooks/pixodrome-signatures"
 outdated "the next one would be judged by the script of another version" $signing
 rm "$hooks/pixodrome-signatures"
@@ -552,17 +557,20 @@ done
 rm "$root/bin/rpm"
 
 # Only DNF is there: Fedora already lets the system load the drivers of these kernels. Before
-# it, what would sign them is prepared, if there is a key for that.
+# it comes what keeps a refused one from starting by default, even if a later step fails, then
+# what would sign them, if there is a key for that.
 rm "$root/bin"/*
 # shellcheck disable=SC2016
 fake dnf 'echo "dnf $1"'
 # shellcheck disable=SC2016
 fake 96-pixodrome-sign.install 'echo "signing $*"'
+# shellcheck disable=SC2016
+fake pixodrome-default-kernel 'echo "default $*"'
 run() {
     PATH="$root/bin" /usr/bin/bash -e -c "$(field "$1" commands | sed 's|/usr/libexec/pixodrome/||')" > "$root/log" 2>&1
 }
 for id in kernel-cachyos-lto kernel-cachyos-gcc kernel-cachyos-lts; do
-    if run $id && [[ $(head -n 1 "$root/log") == "signing install" ]] && grep -q "^dnf" "$root/log"; then
+    if run $id && [[ $(head -n 2 "$root/log" | xargs) == "default install signing install" ]] && grep -q "^dnf" "$root/log"; then
         echo "ok   $id only needs DNF"
     else
         echo "FAIL $id: $(< "$root/log")"; exit 1

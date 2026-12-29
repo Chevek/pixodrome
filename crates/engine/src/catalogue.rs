@@ -8,11 +8,25 @@ use serde::{Deserialize, Serialize};
 use toml::{Table, Value};
 
 use crate::role::check_roles;
-use crate::suitability::same_group;
 use crate::{Desktop, Detection, LeftoverRole, Role};
 
 /// The only version of the file format that is understood.
 const FORMAT: i64 = 1;
+
+/// They held the rules about the kernel, the driver and the key before `role` (docs/adr/0011):
+/// refused like any unknown field, but whoever still writes one learns where its meaning went.
+const FORMER_FIELDS: [&str; 10] = [
+    "before_secure_boot",
+    "default_when",
+    "needs_setup_mode",
+    "prefers",
+    "prefers_when",
+    "replaces",
+    "requires_if_secure_boot",
+    "ruled_out_unless",
+    "undoes",
+    "unsigned_kernel",
+];
 
 /// The modifications Pixodrome knows how to apply and the leftovers it knows how
 /// to recognise, in the order of the file.
@@ -41,13 +55,6 @@ pub struct Leftover {
     pub conflicts: Vec<String>,
     /// Succeeds if it is present; changes nothing.
     pub check: String,
-    /// It is a kernel that no key of the firmware has signed, as for a modification.
-    pub unsigned_kernel: bool,
-    /// Modifications to take first where one of several is needed, if it is on
-    /// the machine. An addition of the user still comes before them.
-    pub prefers: Vec<String>,
-    /// Detections that are all necessary for this preference.
-    pub prefers_when: Vec<Detection>,
     pub disposition: Disposition,
 }
 
@@ -74,6 +81,11 @@ pub enum Disposition {
 }
 
 impl Leftover {
+    /// Whether it is a CachyOS kernel, as [`Modification::is_cachyos_kernel`].
+    pub fn is_cachyos_kernel(&self) -> bool {
+        self.role == Some(LeftoverRole::OtherCachyos)
+    }
+
     /// The modifications whose commands are known to replace it.
     pub(crate) fn replacements(&self) -> &[String] {
         match &self.disposition {
@@ -128,8 +140,6 @@ pub struct Modification {
     pub default: bool,
     /// The group of which only one modification can be retained.
     pub choice: Option<String>,
-    /// Detections that make it the first choice of its group.
-    pub default_when: Vec<Detection>,
     /// Applied only if a retained modification requires it.
     pub on_demand: bool,
     /// The desktops concerned; empty means all of them.
@@ -140,37 +150,18 @@ pub struct Modification {
     pub when_any: Vec<Detection>,
     /// Detections that must all be absent.
     pub when_none: Vec<Detection>,
-    /// The modification that ends what `when_none` detects. If the user adds this
-    /// one, that one comes after it, and what it ends does not rule this one out.
-    pub ruled_out_unless: Option<String>,
     /// Modifications to apply before.
     pub requires: Vec<String>,
     /// At least one of these must be applied before.
     pub requires_any: Vec<String>,
-    /// With Secure Boot, on or to be turned back on, at least one of these must be applied
-    /// before.
-    pub requires_if_secure_boot: Vec<String>,
+    /// What enrols the key that signs what it brings: with Secure Boot, on or to be turned back on,
+    /// it must be applied before. Not a field of the file: it follows from the roles.
+    pub signed_by: Option<String>,
     /// With an NVIDIA card that has a driver, or perhaps one, at least one of these must be
     /// applied before.
     pub requires_if_nvidia: Vec<String>,
-    /// Those of its alternative prerequisites to take first once it is applied,
-    /// even if they are only retained on request. The user can add another one.
-    pub prefers: Vec<String>,
-    /// Detections that are all necessary for this preference.
-    pub prefers_when: Vec<Detection>,
-    /// It installs a kernel that no key of the firmware has signed: Secure Boot only
-    /// lets it start once the local key has.
-    pub unsigned_kernel: bool,
-    /// To apply before the user turns Secure Boot on, if it would refuse what is there:
-    /// an installed kernel, or another driver of the same group.
-    pub before_secure_boot: bool,
     /// Modifications that cannot be applied with it.
     pub conflicts: Vec<String>,
-    /// Among them, those that its commands undo.
-    pub undoes: Vec<String>,
-    /// The members of its group that its commands replace, if they succeed. The others
-    /// make them fail, or it is not known.
-    pub replaces: Vec<String>,
     pub title: String,
     /// What a Windows user knows it as.
     pub windows: String,
@@ -227,22 +218,27 @@ pub struct Modification {
     pub check_extensions_off: Option<String>,
 }
 
-/// What an application can run: a modification or a leftover of the catalogue, with
-/// its commands.
 impl Modification {
-    /// Whether it is the driver that Secure Boot accepts, in a group of drivers. As
-    /// [`Self::before_secure_boot`], it comes before Secure Boot is turned on.
-    pub(crate) fn is_driver_for_secure_boot(&self) -> bool {
-        self.before_secure_boot && self.choice.is_some()
+    /// Whether it installs a CachyOS kernel, that no key of the firmware has signed: Secure Boot
+    /// only lets it start once the local key has.
+    pub fn is_cachyos_kernel(&self) -> bool {
+        self.role.is_some_and(Role::is_cachyos_kernel)
     }
 
-    /// Whether it makes the kernel of Fedora the default one again: the other kind of
-    /// [`Self::before_secure_boot`].
-    pub(crate) fn is_way_back_to_fedora(&self) -> bool {
-        self.before_secure_boot && self.choice.is_none()
+    /// Whether it is a driver "Protected Games", that Secure Boot accepts.
+    pub(crate) fn is_driver_for_secure_boot(&self) -> bool {
+        self.role.is_some_and(Role::is_protected_driver)
+    }
+
+    /// Whether its commands undo this other one.
+    pub(crate) fn undoes(&self, other: &Self) -> bool {
+        let roles = self.role.zip(other.role);
+        roles.is_some_and(|(role, other)| role.undoes().contains(&other))
     }
 }
 
+/// What an application can run: a modification or a leftover of the catalogue, with
+/// its commands.
 #[derive(Debug, Clone, Copy)]
 pub enum Step<'a> {
     Modification(&'a Modification),
@@ -276,6 +272,11 @@ impl<'a> Step<'a> {
 }
 
 impl Catalogue {
+    /// `None` in a catalogue that says nothing of the kernel, the driver and the key.
+    pub(crate) fn with_role(&self, role: Role) -> Option<&Modification> {
+        self.modifications.iter().find(|m| m.role == Some(role))
+    }
+
     /// What this identifier names, unless it is a leftover without commands.
     pub fn step(&self, id: &str) -> Option<Step<'_>> {
         let modification = self.modifications.iter().find(|m| m.id == id);
@@ -370,28 +371,14 @@ pub enum Rule {
         field: String,
         id: String,
     },
-    /// A modification prefers what is not one of its alternative prerequisites.
-    NotAnAlternative {
-        id: String,
-    },
-    /// The modification named by `ruled_out_unless` does not end what rules this
-    /// one out, or could come without it.
-    CannotLift {
-        id: String,
-    },
     /// The other modification does not declare the conflict.
     OneSidedConflict {
-        id: String,
-    },
-    /// Its commands undo the other, but it does not declare the conflict.
-    UndoneWithoutConflict {
         id: String,
     },
     /// An optional modification must say whether it is selected at first.
     MissingDefault,
     /// Only an optional modification can be selected at first.
     MisplacedDefault,
-    DefaultWhenWithoutChoice,
     /// Only what takes effect at the restart can wait for it.
     CheckPendingWithoutRestart,
     /// Only what the next start uses can prevent it.
@@ -407,8 +394,7 @@ pub enum Rule {
     InvalidPackageName {
         name: String,
     },
-    /// Only another modification of the same group replaces a modification, or a leftover
-    /// on request.
+    /// Only a modification of the same group replaces a leftover on request.
     OutsideGroup {
         field: String,
         id: String,
@@ -457,7 +443,13 @@ impl fmt::Display for Rule {
             Self::UnknownFormat { found } => {
                 write!(f, "unknown format {found}, expected {FORMAT}")
             }
-            Self::UnknownField { field } => write!(f, "unknown field `{field}`"),
+            Self::UnknownField { field } => {
+                write!(f, "unknown field `{field}`")?;
+                if FORMER_FIELDS.contains(&&**field) {
+                    write!(f, ": what it said now follows from `role`")?;
+                }
+                Ok(())
+            }
             Self::MissingField { field } => write!(f, "missing field `{field}`"),
             Self::InvalidValue { field, message } => write!(f, "invalid `{field}`: {message}"),
             Self::DuplicateId => write!(f, "this identifier is already used"),
@@ -472,24 +464,11 @@ impl fmt::Display for Rule {
                 f,
                 "`{field}` names `{id}`, which is not essential: refusing it would drop this one"
             ),
-            Self::NotAnAlternative { id } => write!(
-                f,
-                "`prefers` names `{id}`, which is neither in `requires_any` nor in \
-                 `requires_if_secure_boot`"
-            ),
-            Self::CannotLift { id } => write!(
-                f,
-                "`ruled_out_unless` names `{id}`, which must never come by itself, need this one, and \
-                 name in `when` a detection of its `when_none`"
-            ),
             Self::OneSidedConflict { id } => {
                 write!(
                     f,
                     "conflicts with `{id}`, which does not declare it in return"
                 )
-            }
-            Self::UndoneWithoutConflict { id } => {
-                write!(f, "`undoes` names `{id}`, which is not in `conflicts`")
             }
             Self::MissingDefault => {
                 write!(
@@ -499,9 +478,6 @@ impl fmt::Display for Rule {
             }
             Self::MisplacedDefault => {
                 write!(f, "`default` is only for optional modifications")
-            }
-            Self::DefaultWhenWithoutChoice => {
-                write!(f, "`default_when` is only for a `choice` group")
             }
             Self::CheckPendingWithoutRestart => {
                 write!(
@@ -553,7 +529,7 @@ pub fn load_catalogue(source: &str) -> Result<Catalogue, CatalogueError> {
     let leftover_tables: Vec<Table> = file.optional("leftover").unwrap_or_default();
     file.finish();
 
-    let modifications: Vec<_> = tables
+    let mut modifications: Vec<_> = tables
         .into_iter()
         .enumerate()
         .map(|(index, table)| read_modification(index, table, &mut violations))
@@ -566,6 +542,7 @@ pub fn load_catalogue(source: &str) -> Result<Catalogue, CatalogueError> {
     check_references(&modifications, &mut violations);
     check_leftovers(&leftovers, &modifications, &mut violations);
     check_roles(&modifications, &leftovers, &mut violations);
+    sign(&mut modifications);
     if violations.is_empty() {
         Ok(Catalogue {
             modifications,
@@ -573,6 +550,20 @@ pub fn load_catalogue(source: &str) -> Result<Catalogue, CatalogueError> {
         })
     } else {
         Err(CatalogueError::Invalid(violations))
+    }
+}
+
+/// Fills [`Modification::signed_by`].
+fn sign(modifications: &mut [Modification]) {
+    let ids = modifications
+        .iter()
+        .filter_map(|m| Some((m.role?, m.id.clone())));
+    let ids: Vec<_> = ids.collect();
+    for modification in modifications {
+        let key = modification.role.and_then(Role::signed_by);
+        let mut ids = ids.iter();
+        let found = key.and_then(|key| ids.find(|(role, _)| *role == key));
+        modification.signed_by = found.map(|(_, id)| id.clone());
     }
 }
 
@@ -608,9 +599,6 @@ fn read_modification(index: usize, table: Table, violations: &mut Vec<Violation>
         Some(Mode::Essential | Mode::Auto) if has_default => fields.refuse(Rule::MisplacedDefault),
         _ => {}
     }
-    if fields.table.contains_key("default_when") && !fields.table.contains_key("choice") {
-        fields.refuse(Rule::DefaultWhenWithoutChoice);
-    }
     let takes_effect = fields.optional("takes_effect");
     if fields.table.contains_key("check_pending") && takes_effect != Some(TakesEffect::Restart) {
         fields.refuse(Rule::CheckPendingWithoutRestart);
@@ -630,24 +618,17 @@ fn read_modification(index: usize, table: Table, violations: &mut Vec<Violation>
         category: fields.optional("category"),
         default: fields.optional("default").unwrap_or_default(),
         choice: fields.optional("choice"),
-        default_when: fields.list("default_when"),
         on_demand: fields.optional("on_demand").unwrap_or_default(),
         desktops: fields.list("desktops"),
         when: fields.list("when"),
         when_any: fields.list("when_any"),
         when_none: fields.list("when_none"),
-        ruled_out_unless: fields.optional("ruled_out_unless"),
         requires: fields.list("requires"),
         requires_any: fields.list("requires_any"),
-        requires_if_secure_boot: fields.list("requires_if_secure_boot"),
+        // Once every role is known.
+        signed_by: None,
         requires_if_nvidia: fields.list("requires_if_nvidia"),
-        prefers: fields.list("prefers"),
-        prefers_when: fields.list("prefers_when"),
         conflicts: fields.list("conflicts"),
-        undoes: fields.list("undoes"),
-        replaces: fields.list("replaces"),
-        before_secure_boot: fields.optional("before_secure_boot").unwrap_or_default(),
-        unsigned_kernel: fields.optional("unsigned_kernel").unwrap_or_default(),
         title: fields.required("title").unwrap_or_default(),
         windows: fields.required("windows").unwrap_or_default(),
         notice: fields.optional("notice"),
@@ -688,9 +669,6 @@ fn read_leftover(index: usize, table: Table, violations: &mut Vec<Violation>) ->
         choice: fields.optional("choice"),
         conflicts: fields.list("conflicts"),
         check: fields.required("check").unwrap_or_default(),
-        unsigned_kernel: fields.optional("unsigned_kernel").unwrap_or_default(),
-        prefers: fields.list("prefers"),
-        prefers_when: fields.list("prefers_when"),
         disposition,
     };
     fields.finish();
@@ -788,11 +766,7 @@ fn check_leftovers(
             }
             Disposition::Reported | Disposition::OwnAction(_) => ("", &[][..]),
         };
-        for (field, ids) in [
-            ("conflicts", &leftover.conflicts[..]),
-            (field, named),
-            ("prefers", &leftover.prefers[..]),
-        ] {
+        for (field, ids) in [("conflicts", &leftover.conflicts[..]), (field, named)] {
             for id in ids.iter().filter(|id| !is_modification(id)) {
                 refuse(unknown(field, id));
             }
@@ -831,10 +805,6 @@ fn check_references(modifications: &[Modification], violations: &mut Vec<Violati
         for (field, ids) in [
             ("requires", &modification.requires),
             ("requires_any", &modification.requires_any),
-            (
-                "requires_if_secure_boot",
-                &modification.requires_if_secure_boot,
-            ),
             ("requires_if_nvidia", &modification.requires_if_nvidia),
         ] {
             if modification.mode == Mode::Essential {
@@ -854,54 +824,6 @@ fn check_references(modifications: &[Modification], violations: &mut Vec<Violati
                 } else {
                     Rule::UnknownReference { field, id }
                 });
-            }
-        }
-        let mut alternatives = modification.requires_any.clone();
-        alternatives.extend(modification.requires_if_secure_boot.clone());
-        for id in &modification.prefers {
-            if !alternatives.contains(id) {
-                refuse(Rule::NotAnAlternative { id: id.clone() });
-            }
-        }
-        if let Some(id) = modification.ruled_out_unless.clone() {
-            match modifications.iter().find(|other| other.id == id) {
-                None => refuse(Rule::UnknownReference {
-                    field: "ruled_out_unless".into(),
-                    id,
-                }),
-                Some(other) => {
-                    let comes_by_itself = !other.on_demand
-                        && (other.mode != Mode::Optional
-                            || other.default
-                            || other.choice.is_some());
-                    let needed = other.requires.iter().chain(&other.requires_any);
-                    let mut needed = needed.chain(&other.requires_if_nvidia);
-                    let mut ended = modification.when_none.iter();
-                    if !(!comes_by_itself
-                        && needed.any(|needed| *needed == modification.id)
-                        && ended.any(|detection| other.when.contains(detection)))
-                    {
-                        refuse(Rule::CannotLift { id });
-                    }
-                }
-            }
-        }
-        for id in &modification.undoes {
-            if !exists_in(modifications, id) {
-                let (field, id) = ("undoes".into(), id.clone());
-                refuse(Rule::UnknownReference { field, id });
-            } else if !modification.conflicts.contains(id) {
-                refuse(Rule::UndoneWithoutConflict { id: id.clone() });
-            }
-        }
-        for id in &modification.replaces {
-            let (field, id) = ("replaces".into(), id.clone());
-            match modifications.iter().find(|other| other.id == id) {
-                None => refuse(Rule::UnknownReference { field, id }),
-                Some(other) if !same_group(modification, other) => {
-                    refuse(Rule::OutsideGroup { field, id });
-                }
-                Some(_) => {}
             }
         }
         for id in &modification.conflicts {

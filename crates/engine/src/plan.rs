@@ -8,7 +8,7 @@ use crate::decided::{self, LeftOut, Passes};
 use crate::decision::Entries;
 use crate::former_key::FormerKeyStep;
 use crate::local_key_first::NextPass;
-use crate::resolution::{Resolution, Selection, Takeover, is_preferred};
+use crate::resolution::{Resolution, Selection, Takeover};
 use crate::role::Role;
 use crate::states::Presence;
 use crate::suitability::is_relevant;
@@ -116,7 +116,8 @@ pub enum Warning {
         /// Its commands fail until then, without changing anything.
         kernel_choice: Option<String>,
     },
-    /// The local key comes first, in this plan: until the user confirms it on the MOK screen,
+    /// The key comes first, in this plan, the local one or that of Universal Blue: until the user
+    /// confirms it on the MOK screen,
     /// Secure Boot would refuse what it signs. So `waiting` replaces nothing yet, and `kept`
     /// stays on this computer, or perhaps was not there. A new analysis then retains
     /// `waiting`, with the same choices.
@@ -271,9 +272,6 @@ pub enum Warning {
         /// Those that are there, as in [`Warning::KernelWithoutDriver`], which this replaces.
         installed: Vec<String>,
     },
-    /// It is applied, and the commands of this retained modification of its group are to
-    /// run: they replace it, if they succeed.
-    AppliedReplaced { applied: String, by: String },
     /// It is applied, in a group of exclusive choices, but the plan cannot
     /// retain it. It stays on the system, and only the user can replace it.
     AppliedKept { id: String },
@@ -367,6 +365,9 @@ pub enum NotReadyReason {
     /// In Setup Mode: Secure Boot would refuse the kernel in use, or perhaps. The computer has to start
     /// on the one of Fedora first, that this modification makes the default one.
     KernelInUse,
+    /// In Setup Mode: Secure Boot would refuse a kernel that another program installed, or perhaps, and
+    /// this one may start by default. This modification puts the one of Fedora in its place.
+    OtherKernel,
     /// In Setup Mode: a kernel would be refused, and the startup menu may start it whatever this
     /// modification does. See [`Warning::DefaultKernelIgnored`].
     DefaultKernelIgnored,
@@ -460,7 +461,7 @@ pub enum ExcludedReason {
     NotSelected,
     /// Applied on demand, and nothing retained needs it.
     NotRequired,
-    /// It would be retained, but this local key, which this plan asks to enrol, is not confirmed
+    /// It would be retained, but this key, the local one or that of Universal Blue, which this plan asks to enrol, is not confirmed
     /// yet, and it is a CachyOS kernel, or would replace something that works: see
     /// [`Warning::LocalKeyFirst`]. Or it depends on what waits so. This is its only reason.
     AwaitingLocalKey {
@@ -1031,9 +1032,12 @@ fn preselection_reason(modification: &Modification, analysis: &Analysis) -> Reta
         if analysis.state(modification).is_applied() {
             return RetainedReason::AlreadyApplied;
         }
-        if is_preferred(modification, analysis) {
+        let secure_boot = Detection::SecureBoot;
+        if modification.is_driver_for_secure_boot()
+            && analysis.detection(secure_boot) == Answer::Yes
+        {
             return RetainedReason::PreferredWith {
-                detections: modification.default_when.clone(),
+                detections: vec![secure_boot],
             };
         }
         if modification.mode == Mode::Optional && !modification.default {

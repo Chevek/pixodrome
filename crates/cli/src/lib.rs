@@ -31,7 +31,7 @@ use std::io::{self, BufRead, Write};
 
 use commands::{Display, SCRIPTS};
 use pixodrome_application::session::{Helper, Restarter};
-use pixodrome_application::{SavedChoices, SessionExecutor};
+use pixodrome_application::{SavedChoices, SessionExecutor, kernel_choice};
 use pixodrome_engine::{
     Analysis, Answer, Catalogue, CatalogueError, ChoiceError, Choices, INSTALLED_CATALOGUE,
     Machine, Refusal, analyse, check_eac, compute_plan, load_catalogue,
@@ -213,8 +213,10 @@ fn run_unwrapped(
         Request::Plan(options) => {
             let result =
                 read_machine(&options.catalogue, machine).and_then(|(catalogue, analysis)| {
-                    let plan = compute_plan(&catalogue, &analysis, &options.choices)
-                        .map_err(Failure::Choices)?;
+                    let choices = options.choices;
+                    let choices = kernel_choice::with_kept(machine, &catalogue, &analysis, choices);
+                    let plan =
+                        compute_plan(&catalogue, &analysis, &choices).map_err(Failure::Choices)?;
                     if options.json {
                         return Ok(json::write_plan(output, &analysis, &plan));
                     }
@@ -366,6 +368,7 @@ fn show_and_apply(
     if let Some(saved) = resumed {
         (choices, left_out) = resume::still_valid(saved, &catalogue, &analysis);
     }
+    let choices = kernel_choice::with_kept(machine, &catalogue, &analysis, choices);
     let plan = match compute_plan(&catalogue, &analysis, &choices) {
         Ok(plan) => plan,
         Err(error) => return Ok(Err(Failure::Choices(error))),
@@ -379,6 +382,7 @@ fn show_and_apply(
     let situation = apply::Situation {
         plan: &plan,
         choices: &choices,
+        catalogue: &catalogue,
         is_resumed: resumed.is_some(),
         desktop: analysis.desktop,
         brand: analysis.brand(),

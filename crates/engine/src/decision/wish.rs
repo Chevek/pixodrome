@@ -3,7 +3,7 @@
 
 use super::{
     Contradiction, Decision, Driver, DriverWish, Entries, Facts, GamesWish, InstalledDriver,
-    KernelWish, LocalKey, Refused, Startup, Step, Wish, decide,
+    KernelWish, LocalKey, Refused, Step, Wish, decide,
 };
 use crate::{Answer, Choices};
 
@@ -41,8 +41,8 @@ impl Wish {
         };
         let (added, refused) = (steps(&choices.added), steps(&choices.refused));
         let asks = |step| added.contains(&step);
-        let is_kernel = |steps: &[Step]| steps.iter().copied().any(is_install_of_cachyos);
-        let refused_kernel = refused.iter().copied().find(|s| is_install_of_cachyos(*s));
+        let is_kernel = |steps: &[Step]| steps.iter().any(|step| step.installs_cachyos());
+        let refused_kernel = refused.iter().copied().find(|step| step.installs_cachyos());
         if let Some(kernel) = refused_kernel
             && asks(Step::CachyosByDefault)
         {
@@ -85,7 +85,7 @@ impl Wish {
             ..Self::default()
         };
         // The one of another card does not count, unless it is the only one: its reason is then told.
-        let named: Vec<_> = added.iter().filter_map(driver_of).collect();
+        let named: Vec<_> = added.iter().filter_map(|step| step.driver()).collect();
         let mut possible = named
             .iter()
             .filter(|driver| decide(facts, &install(**driver)).is_ok());
@@ -103,10 +103,10 @@ impl Wish {
             | InstalledDriver::Unknown => false,
         };
         // To refuse one never brings another: it only counts if this one would come, or is there.
-        let refused: Vec<_> = refused.iter().filter_map(driver_of).collect();
+        let refused: Vec<_> = refused.iter().filter_map(|step| step.driver()).collect();
         let comes_with = |wish: &Self| {
             let followed = follow(facts, wish).ok()?;
-            driver_of_goal(followed.decision.goal)
+            followed.decision.goal.driver()
         };
         let is_named = first.is_some();
         let without = Self {
@@ -161,41 +161,6 @@ fn has_key_to_remove(facts: &Facts) -> bool {
         LocalKey::Enrolled | LocalKey::Replaced | LocalKey::Leaving | LocalKey::Unverified => true,
         LocalKey::Absent | LocalKey::Requested => facts.keys.other == Answer::Undetermined,
         LocalKey::Unknown => true,
-    }
-}
-
-fn is_install_of_cachyos(step: Step) -> bool {
-    match step {
-        Step::InstallCachyos(_) => true,
-        Step::EnrolUniversalBlueKey
-        | Step::EnrolLocalKey
-        | Step::InstallDriver(_)
-        | Step::FedoraByDefault
-        | Step::SignCachyos
-        | Step::CachyosByDefault
-        | Step::RemoveLocalKey
-        | Step::AddEacEntry => false,
-    }
-}
-
-fn driver_of(step: &Step) -> Option<Driver> {
-    match step {
-        Step::InstallDriver(driver) => Some(*driver),
-        Step::EnrolUniversalBlueKey
-        | Step::EnrolLocalKey
-        | Step::FedoraByDefault
-        | Step::SignCachyos
-        | Step::InstallCachyos(_)
-        | Step::CachyosByDefault
-        | Step::RemoveLocalKey
-        | Step::AddEacEntry => None,
-    }
-}
-
-fn driver_of_goal(goal: Startup) -> Option<Driver> {
-    match goal {
-        Startup::Fedora { driver } => driver,
-        Startup::Cachyos { performance } => performance.map(Driver::Performance),
     }
 }
 

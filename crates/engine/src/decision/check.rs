@@ -126,9 +126,14 @@ impl<'a> Machine<'a> {
                 }
                 // Its commands stop next to a key that nothing can remove, unless the driver that
                 // it signs is already there.
-                if self.facts.keys.other == Answer::Yes
-                    && !matches!(self.display, Display::Ours(Driver::Protected(_)))
-                {
+                let has_its_driver = match self.display {
+                    Display::Ours(Driver::Protected(_)) => true,
+                    Display::Ours(Driver::Performance(_))
+                    | Display::Free
+                    | Display::Other
+                    | Display::Unknown => false,
+                };
+                if self.facts.keys.other == Answer::Yes && !has_its_driver {
                     return unfit(Unfit::With(Detection::UnknownMok));
                 }
                 self.asks_universal_blue = true;

@@ -73,7 +73,8 @@ fail() {
 refute='refute() { if "$@"; then echo "succeeds: $*"; return 1; fi; }'
 inside() { podman exec "$container" bash -e -o pipefail -c "$refute; $1" bash "${@:2}" >> "$work/log" 2>&1; }
 
-installed() { podman exec "$container" rpm -qa --qf '%{nevra} %{installtime}\n' | sort; }
+# With the number that RPM gives to each installation: two of them can end in the same second.
+installed() { podman exec "$container" rpm -qa --qf '%{nevra} %{dbinstance}\n' | sort; }
 
 prepare() { inside "$1" || fail "cannot prepare: $1"; }
 
