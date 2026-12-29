@@ -29,7 +29,7 @@ Sans version, un script essaie les deux. `leftovers.sh` et `nvidia-update.sh` pr
 | Noyau repris dans l'archive de Fedora, noyau gardé | `kept_kernel_580xx`, `no_kernel_580xx` |
 | Noyau gardé pendant les mises à jour, par DNF seul ou par Pixodrome | `kept_kernel_dnf_580xx`, `kept_kernel_updates_580xx`, `kept_kernel_new_driver_580xx` |
 | Noyau refusé par Secure Boot, signature, entrée EAC | `refused_kernel`, `signed_default`, `local_signing`, `driver_kernel`, `boot_states`, `eac_options` |
-| Clé personnelle, clé d'`akmods`, noyau CachyOS avec Secure Boot | `secure_boot_key`, `akmods_cachyos`, `cachyos_local_key` |
+| Clé locale, celle d'`akmods` ; noyau CachyOS avec Secure Boot | `akmods_cachyos`, `cachyos_local_key` |
 | Ancienne clé personnelle : passage à la clé locale | `former_personal_key`, `former_personal_key_driver` |
 | Noyau CachyOS et « Performance », tous deux signés par la clé locale | `cachyos_nvidia`, `cachyos_nvidia_580xx` |
 | Autres paquets et réglages | `lact`, `kernel_headers`, `intel_drivers`, `cachyos_settings`, `flathub` |

@@ -44,7 +44,7 @@ all_cases=(no_answer lact mesa_freeworld kernel_headers intel_drivers codecs_new
     nvidia_rpmfusion nvidia_rpmfusion_580xx
     signed_rpmfusion signed_terra signed_terra_580xx
     signed_update series_terra series_signed
-    cachyos_settings secure_boot_key akmods_cachyos cachyos_local_key
+    cachyos_settings akmods_cachyos cachyos_local_key
     former_personal_key former_personal_key_driver
     eac_options boot_states default_kernel default_kernel_nvidia driver_default driver_default_580xx lts_580xx kept_kernel_580xx no_kernel_580xx kept_kernel_dnf_580xx kept_kernel_updates_580xx kept_kernel_new_driver_580xx refused_kernel signed_default local_signing driver_kernel cachyos_nvidia cachyos_nvidia_580xx flathub)
 
