@@ -214,8 +214,8 @@ fn an_unknown_card_or_key_is_no_reason_to_remove_one() {
     for (case, machine) in [
         ("card", hidden_card),
         ("keys", hidden_keys),
-        ("no key", without_key),
-        ("another key", another_key),
+        ("no key", without_key.command(LOCAL_KEY_CHECK, 1, "")),
+        ("another key", another_key.command(LOCAL_KEY_CHECK, 1, "")),
     ] {
         let plan = plan(&catalogue, &machine, &[REMOVAL]);
         assert!(!to_run(&plan).contains(&REMOVAL.to_owned()), "{case}");
@@ -295,8 +295,20 @@ fn the_way_back_from_performance_and_a_cachyos_kernel_keeps_its_order() {
     let kernels = ["kernel-cachyos-gcc", "kernel-cachyos-lts"];
     for ((card, [signed, performance]), kernel) in NVIDIA.into_iter().zip(kernels) {
         let there = ["terra", performance, kernel, LOCAL_SIGNING, CACHYOS_DEFAULT];
-        let on = with(&catalogue, machine(card), &there)
+        let without_key = with(&catalogue, machine(card), &there)
             .dir("/boot", &["vmlinuz-7.4.0-1.cachyos1.fc45.x86_64"]);
+        // The driver works: nothing of it goes before the MOK screen has confirmed the next key.
+        let first = plan(&catalogue, &without_key, &[signed]);
+        assert_eq!(to_run(&first), [UBLUE]);
+        let later = Warning::LocalKeyFirst {
+            key: UBLUE.into(),
+            waiting: [signed, FEDORA, REMOVAL].map(str::to_owned).to_vec(),
+            kept: vec![performance.into()],
+        };
+        assert!(first.warnings.contains(&later), "{:?}", first.warnings);
+        assert_eq!(refusals(&catalogue, &without_key, &[UBLUE]), []);
+
+        let on = with(&catalogue, without_key, &[UBLUE]);
         let by_itself = plan(&catalogue, &on, &[]);
         assert_eq!(told(&by_itself), [on_request(&[signed])]);
         let ids = to_run(&by_itself);
@@ -310,11 +322,7 @@ fn the_way_back_from_performance_and_a_cachyos_kernel_keeps_its_order() {
             let ids = to_run(&taken);
             let ids = Vec::from_iter(ids.iter().filter(|id| *id != UBLUE));
             assert_eq!(ids, [signed, FEDORA, REMOVAL]);
-            let mut refused = refusals(&catalogue, machine, &taken.ids_to_run());
-            // Until the plan also follows the new decision, and asks for this key first.
-            let is_known = |o: &Objection| matches!(o, Objection::AwaitingUniversalBlueKey { .. });
-            refused.retain(|objection| !is_known(objection));
-            assert_eq!(refused, []);
+            assert_eq!(refusals(&catalogue, machine, &taken.ids_to_run()), []);
         }
         let taken = told(&plan(&catalogue, &on, &[signed]));
         assert!(taken.contains(&entry_later(&[signed])), "{taken:?}");
@@ -328,11 +336,8 @@ fn the_way_back_from_performance_and_a_cachyos_kernel_keeps_its_order() {
         assert!(refused(&[REMOVAL]).contains(&missing(REMOVAL, &[FEDORA])));
         assert!(!refused(&[FEDORA, REMOVAL]).is_empty());
         assert!(!refused(&[UBLUE, signed, REMOVAL]).is_empty());
-        // The driver that works also waits for the key of this one.
-        let id = signed.to_owned();
-        let driver = Objection::AwaitingUniversalBlueKey { id };
         let early = refused(&[UBLUE, signed, REMOVAL, FEDORA]);
-        assert_eq!(early, [too_early(REMOVAL, &[FEDORA]), driver]);
+        assert_eq!(early, [too_early(REMOVAL, &[FEDORA])]);
         let early = refused(&[UBLUE, FEDORA, REMOVAL, signed]);
         assert_eq!(early, [too_early(REMOVAL, &[signed])]);
     }
@@ -362,7 +367,7 @@ fn the_way_back_to_the_protected_games_is_told_until_the_user_takes_it() {
         }
     }
     for (card, [signed, performance]) in NVIDIA {
-        let there = &["terra", performance];
+        let there = &["terra", performance, UBLUE];
         for machine in [machine(card), with(&catalogue, machine(card), there)] {
             for machine in [machine.copy(), former(machine)] {
                 let plan = |added: &[&str]| told(&plan(&catalogue, &machine, added));
@@ -513,6 +518,7 @@ fn the_removal_never_brings_another_driver_than_the_refused_one() {
     let [current, older] = NVIDIA.map(|(_, [signed, _])| signed);
     for (there, refused, other) in [(None, current, older), (Some(older), older, current)] {
         let machine = with(&catalogue, two_cards(), there.as_slice());
+        let machine = with(&catalogue, machine, &[UBLUE]);
         let mut analysis = analyse(&machine).unwrap();
         analysis.check_states(&machine, &catalogue);
         let refusing = |added: &[&str]| Choices {

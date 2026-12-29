@@ -1203,9 +1203,23 @@ fn says_that_the_signed_driver_lacks_its_key() {
     assert!(!output.contains("nouveau"), "{output}");
 }
 
+const UNIVERSAL_BLUE_KEY_CHECK: &str = "/usr/libexec/pixodrome/pixodrome-mok --trusted /usr/share/pixodrome/keys/ublue-secure-boot.der";
+
 #[test]
 fn explains_how_protected_games_removes_the_unknown_key() {
     let machine = with_rpm_fusion_driver(0).secure_boot(true, Some(&unknown_mok()));
+    // The driver that is there works: the key of the signed one comes first.
+    let (_, output, _) = command(&["plan", "--add", "nvidia-signed"], &machine);
+    let later = "\nInformation: nvidia-signed, kernel-fedora-default, akmods-key-removal are to come \
+                 later, once Secure Boot accepts the key of Universal Blue. universal-blue-key asks \
+                 for this key, which you confirm on a blue screen at the next start. Until then, \
+                 Secure Boot would refuse the new driver, so nothing replaces nvidia-rpmfusion, even \
+                 if you miss that screen.";
+    assert!(output.contains(later), "{output}");
+    let title = "\nTo come later, once Secure Boot accepts the key of Universal Blue (3):\n";
+    assert!(output.contains(title), "{output}");
+
+    let machine = machine.command(UNIVERSAL_BLUE_KEY_CHECK, 0, "");
     let (_, output, _) = command(&["plan"], &machine);
     let line = "   Why not: not suited to a computer with: unknown MOK key. If you add it, \
                 akmods-key-removal comes with it to change that\n";

@@ -95,9 +95,21 @@ case_signed_rpmfusion() { replace_by_signed "0x10de 0x2b85" "" rpmfusion; }
 case_signed_terra() { replace_by_signed "0x10de 0x2b85" "" terra; }
 case_signed_terra_580xx() { replace_by_signed "0x10de 0x1b81" -580xx terra; }
 
+# The unknown key is not the one of akmods: the commands stop, and the driver is not even downloaded.
+# The key of akmods stays in /root.
+another_key_stops() {
+    local commands
+    commands="$(ask commands "$1")" || fail "no plan"
+    inside "mv /root/enrolled/akmods.der /root/; echo another > /root/enrolled/another.der" || fail "no other key"
+    if as_pixodrome "$1" "$commands"; then fail "the commands of $1 succeeded"; fi
+    expect "$1: another unknown key stops it, and nothing is asked for" \
+        "/usr/libexec/pixodrome/pixodrome-nvidia-signed check-mok 2>&1 | grep 'the unknown key is another one'
+        [[ ! -s /root/requests && ! -s /etc/dnf/versionlock.toml ]]; $old_module"
+}
+
 # The card, the end of the names of its series, and the driver that is there.
 replace_by_signed() {
-    local card="$1" series="$2" source="$3" signed="nvidia-signed$2" flavour=open old commands id
+    local card="$1" series="$2" source="$3" signed="nvidia-signed$2" flavour=open old commands key=universal-blue-key
     local removed=("akmod-nvidia$series.x86_64") removal=akmods-key-removal fedora=kernel-fedora-default modules
     local repository="grep -qx includepkgs=nvidia-driver-selinux /etc/dnf/repos.override.d/99-config_manager.repo"
     local old_module="signer=\$(modinfo -F signer nvidia); [[ \$signer && \$signer != 'ublue kernel' ]]"
@@ -131,31 +143,38 @@ replace_by_signed() {
     ! ask state "$signed" > /dev/null 2>&1 || fail "$signed is retained by itself"
     choices=(--add "$signed")
     if [[ $source == rpmfusion ]]; then
-        # In Setup Mode, in two passes: the driver alone first.
+        # In Setup Mode.
         show_firmware 0 1
         # Its signature is read. No kernel is in /boot in these containers.
         # shellcheck disable=SC2016
         inside 'kernel="$(uname -r)"; cp "/lib/modules/$kernel/vmlinuz" "/boot/vmlinuz-$kernel"' || fail "no kernel in /boot"
-        expect_plan "leftover nvidia-rpmfusion" "replaced by $signed"
-        expect_plan "retained universal-blue-key eac-boot-entry" universal-blue-key
+        expect_plan "leftover nvidia-rpmfusion" left-in-place
     fi
-    expect_plan "retained $signed $removal" "$signed $removal"
-    [[ $source != terra ]] || expect_plan "replaced nvidia-driver$series" "$signed"
-    expect_plan "later" "$removal"
+    # The driver that is there works: the key of the new one comes first, alone.
+    expect_plan "retained $key $signed $removal eac-boot-entry" "$key"
+    expect_plan "replaced nvidia-driver$series" ""
 
-    # The unknown key is not the one of akmods: the driver is not even downloaded.
-    inside "mv /root/enrolled/akmods.der /root/; echo another > /root/enrolled/another.der" || fail "no other key"
-    for id in universal-blue-key "$signed"; do
-        commands="$(ask commands "$id")"
-        if as_pixodrome "$id" "$commands"; then fail "the commands of $id succeeded"; fi
-        expect "$id: another unknown key stops it, and nothing is asked for" \
-            "/usr/libexec/pixodrome/pixodrome-nvidia-signed check-mok 2>&1 | grep 'the unknown key is another one'
-            [[ ! -s /root/requests && ! -s /etc/dnf/versionlock.toml ]]; $old_module"
-    done
+    another_key_stops "$key"
     inside "mv /root/akmods.der /root/enrolled/" || fail "the key cannot be shown"
     expect "another unknown key next to the one of akmods stops it too" \
         "/usr/libexec/pixodrome/pixodrome-nvidia-signed check-mok 2>&1 | grep 'another unknown key is enrolled'"
     inside "rm /root/enrolled/another.der" || fail "the other key cannot be removed"
+
+    # The first pass changes no package.
+    as_pixodrome "$key" "$(ask commands "$key")" || fail "the commands of $key failed"
+    expect "only the key of Universal Blue is requested" \
+        "[[ \$(cat /root/requests) == '--import /usr/share/pixodrome/keys/ublue-secure-boot.der' && \$(< /root/timeout) == -1 ]]
+        $old_module"
+    expect_plan "retained $signed $removal" ""
+    # The user confirms it on the MOK screen: the second pass can replace the driver.
+    inside "rm /root/requests; cp /usr/share/pixodrome/keys/ublue-secure-boot.der /root/enrolled/; show-keys" ||
+        fail "the key cannot be enrolled"
+    expect_plan "retained $signed $removal" "$signed $removal"
+    if [[ $source == terra ]]; then expect_plan "replaced nvidia-driver$series" "$signed"
+    else expect_plan "leftover nvidia-rpmfusion" "replaced by $signed"; fi
+    expect_plan "later" "$removal"
+    another_key_stops "$signed"
+    inside "mv /root/akmods.der /root/enrolled/; rm /root/enrolled/another.der" || fail "the key cannot be shown"
 
     # A package needs the old driver: nothing is removed, and it stays usable.
     apply_in_vain "$signed"
@@ -191,8 +210,7 @@ replace_by_signed() {
     expect "the kernel and the driver are locked" \
         "dnf versionlock list > /tmp/locks; grep kernel-core /tmp/locks; grep nvidia-driver /tmp/locks"
     expect "Terra cannot replace this driver" "$repository"
-    expect "only the key of Universal Blue is requested" \
-        "[[ \$(cat /root/requests) == '--import /usr/share/pixodrome/keys/ublue-secure-boot.der' && \$(< /root/timeout) == -1 ]]"
+    expect "no key is asked for again" "[[ ! -s /root/requests ]]"
     expect_plan "leftover nvidia-rpmfusion" absent
     expect_plan "state $signed" "done"
 
@@ -208,9 +226,9 @@ replace_by_signed() {
     inside "echo GRUB_DEFAULT=saved > /etc/default/grub; . /var/lib/pixodrome/nvidia-signed
         cp --update=none /lib/modules/\$kernel/vmlinuz /boot/vmlinuz-\$kernel; touch /boot/initramfs-\$kernel.img" || fail "no startup menu"
     apply $fedora
-    # The request for the new key is not asked for twice.
+    # The new key is accepted: it is not asked for again.
     as_pixodrome $removal "$commands" || fail "the commands of $removal failed"
-    expect "then the deletion of the key of akmods" "[[ \$(tail -n +2 /root/requests) == '--delete /etc/pki/akmods/certs/public_key.der' ]]"
+    expect "then the deletion of the key of akmods" "[[ \$(cat /root/requests) == '--delete /etc/pki/akmods/certs/public_key.der' ]]"
     # In Setup Mode, Secure Boot is still to turn on.
     if [[ $source == rpmfusion ]]; then expect_plan warnings "eac-entry-later not-ready-for-secure-boot"
     else expect_plan warnings "eac-entry-later"; fi

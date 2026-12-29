@@ -87,10 +87,7 @@ fn plan<'a>(catalogue: &'a Catalogue, machine: &FakeMachine, added: &[&str]) -> 
         refused: Vec::new(),
     };
     let plan = compute_plan(catalogue, &analysis, &choices).unwrap();
-    let mut refused = refusals(catalogue, machine, &plan.ids_to_run());
-    // Until the plan also follows the new decision, and asks for this key first.
-    refused.retain(|objection| !matches!(objection, Objection::AwaitingUniversalBlueKey { .. }));
-    assert_eq!(refused, []);
+    assert_eq!(refusals(catalogue, machine, &plan.ids_to_run()), []);
     plan
 }
 
@@ -195,7 +192,12 @@ fn a_kernel_that_it_signs_keeps_its_place_at_each_step() {
         };
         assert_eq!(to_run(&first), expected);
         let confirm = former_key(&[LTO], FormerKeyStep::ConfirmLocalKey);
-        assert_eq!(first.warnings, [confirm]);
+        let later = Warning::LocalKeyFirst {
+            key: LOCAL.into(),
+            waiting: vec![LOCAL_SIGNING.into()],
+            kept: vec![],
+        };
+        assert_eq!(first.warnings, [later, confirm]);
 
         // The MOK screen was missed: as before.
         let missed = plan(&catalogue, &machine(), &[]);
@@ -413,7 +415,15 @@ fn without_the_local_key_the_personal_one_stays_and_is_needed_again() {
     };
     let nvidia_kernel = "kernel-cachyos-gcc";
     let amd = &[LTO, LOCAL_SIGNING, DEFAULT][..];
-    let nvidia = &["terra", nvidia_kernel, DRIVER, LOCAL_SIGNING, DEFAULT];
+    let signed_key = "universal-blue-key";
+    let nvidia = &[
+        "terra",
+        signed_key,
+        nvidia_kernel,
+        DRIVER,
+        LOCAL_SIGNING,
+        DEFAULT,
+    ];
     for (card, there, asked, kernel) in [
         (RADEON, amd, REMOVAL, LTO),
         (RTX_5090, nvidia, "nvidia-signed", nvidia_kernel),
@@ -440,6 +450,20 @@ fn without_the_local_key_the_personal_one_stays_and_is_needed_again() {
         let only_reported = LeftoverOutcome::LeftInPlace(LeftInPlaceReason::OnlyReported);
         assert_eq!(key.unwrap().outcome, only_reported);
     }
+
+    // The local key only signs this kernel in addition, and nothing proposes the way back. Who asks
+    // for it has it all the same.
+    let by_the_former_key = both(RADEON, amd)
+        .command(&check(&catalogue, LOCAL_SIGNING), 1, "")
+        .command(FORMER_KEY_KERNELS_CHECK, 0, "");
+    let taken = plan(&catalogue, &by_the_former_key, &[REMOVAL]);
+    let mut ids = taken.ids_to_run();
+    ids.retain(|id| [FEDORA, REMOVAL].contains(id) || id.starts_with("kernel-cachyos"));
+    assert_eq!(ids, [FEDORA, REMOVAL]);
+    assert_eq!(
+        refusals(&catalogue, &by_the_former_key, &[FEDORA, REMOVAL]),
+        []
+    );
 
     // The request waits for the restart: the same.
     let requested = both(RADEON, amd)

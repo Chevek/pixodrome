@@ -3,9 +3,10 @@
 
 use serde::Serialize;
 
-use crate::cachyos::{NeedsDriver, driver_in_the_way};
+use crate::decided::Passes;
 use crate::local_key_first::LOCAL_KEY_REQUEST;
 use crate::local_key_removal::is_leaving;
+use crate::plan::settle;
 use crate::precautions::driver_to_prepare;
 use crate::resolution::{NVIDIA_DRIVERS, Resolution, Selection};
 use crate::states::Presence;
@@ -108,19 +109,14 @@ impl SecureBoot {
 
         let if_off = analysis.if_secure_boot_was(false);
         let if_on = analysis.if_secure_boot_was(true);
-        // Each side may leave out the CachyOS kernel that the user asks for, as its plan would.
-        let followed = |analysis: &Analysis| {
-            let needs_driver = NeedsDriver::find(&Resolution::new(catalogue, analysis, choices));
-            let needs_driver = needs_driver.ok().flatten();
-            needs_driver.map_or_else(|| choices.clone(), |needs| needs.others)
-        };
         let mut refused = refused_kernels(catalogue, analysis);
-        if let Some(with) = Prospect::new(catalogue, &if_on, &followed(&if_on)) {
+        if let Some(with) = Prospect::new(catalogue, &if_on, choices) {
             let kernel = with.kernel_if_on();
-            // The plan signs those that are refused now.
+            // The plan signs those that are refused now, unless they refuse the driver.
             if kernel == Some(CachyosSigned) {
-                refused = None;
+                refused = with.refused.clone();
             }
+            let kernel = kernel.filter(|kernel| *kernel != CachyosSigned || refused.is_none());
             on.extend(kernel);
             on.extend(if state == SecureBootState::Off {
                 driver_once_turned_on(catalogue, analysis, choices, &with)
@@ -128,7 +124,7 @@ impl SecureBoot {
                 with.driver()
             });
         }
-        if let Some(without) = Prospect::new(catalogue, &if_off, &followed(&if_off)) {
+        if let Some(without) = Prospect::new(catalogue, &if_off, choices) {
             off.extend(without.kernel_if_off());
             off.extend(without.driver());
         }
@@ -168,16 +164,19 @@ pub(crate) fn state_of_secure_boot(analysis: &Analysis) -> Option<SecureBootStat
 struct Prospect<'a, 'i> {
     resolution: Resolution<'a, 'i>,
     selection: Selection<'a>,
+    /// The kernels that it leaves refused.
+    refused: Option<RefusedKernels>,
 }
 
 impl<'a, 'i> Prospect<'a, 'i> {
-    /// Nothing if the choices cannot be followed there.
+    /// Nothing if the choices cannot be followed there. Each side may leave out what this side
+    /// follows, as its plan would.
     fn new(catalogue: &'a Catalogue, analysis: &'i Analysis, choices: &'i Choices) -> Option<Self> {
-        let resolution = Resolution::new(catalogue, analysis, choices);
-        let (selection, _) = resolution.preselect(resolution.follow_choices().ok()?);
+        let settled = settle(Passes::AsNeeded, catalogue, analysis, choices).ok()?;
         Some(Self {
-            resolution,
-            selection,
+            resolution: Resolution::new(catalogue, analysis, choices),
+            selection: settled.selection,
+            refused: settled.refused_kernels,
         })
     }
 
@@ -194,6 +193,23 @@ impl<'a, 'i> Prospect<'a, 'i> {
         modifications.filter(|m| m.unsigned_kernel)
     }
 
+    /// What comes if the user asks for this kernel too. Nothing if it does not come.
+    fn once_asked(&self, kernel: &Modification) -> Option<Selection<'a>> {
+        let Resolution {
+            catalogue,
+            analysis,
+            choices,
+            ..
+        } = self.resolution;
+        if choices.refused.contains(&kernel.id) {
+            return None;
+        }
+        let mut choices = choices.clone();
+        choices.added.push(kernel.id.clone());
+        let settled = settle(Passes::AsNeeded, catalogue, analysis, &choices).ok()?;
+        (settled.selection.contains(&kernel.id)).then_some(settled.selection)
+    }
+
     fn kernel_if_on(&self) -> Option<SecureBootEffect> {
         let is_possible = |m: &Modification| self.resolution.possible(&m.id).is_some();
         let kernel = self.kernels().find(|m| is_possible(m));
@@ -204,12 +220,9 @@ impl<'a, 'i> Prospect<'a, 'i> {
         } = self.resolution;
         // Once the key is enrolled, the kernel that the user asks for comes signed.
         let has_key = has_local_key(catalogue, analysis);
-        let once_asked = kernel.filter(|_| has_key).and_then(|kernel| {
-            let with = self
-                .resolution
-                .with_additions(std::slice::from_ref(&kernel.id))?;
-            with.contains(&kernel.id).then_some(with)
-        });
+        let once_asked = kernel
+            .filter(|_| has_key)
+            .and_then(|kernel| self.once_asked(kernel));
         let selection = once_asked.as_ref().unwrap_or(&self.selection);
         let verdict = kernel_verdict(catalogue, analysis, |m| {
             self.resolution.is_ensured(&m.id, selection)
@@ -237,17 +250,8 @@ impl<'a, 'i> Prospect<'a, 'i> {
     fn kernel_if_off(&self) -> Option<SecureBootEffect> {
         let is_possible = |m: &&Modification| self.resolution.possible(&m.id).is_some();
         let kernel = self.kernels().find(is_possible)?;
-        let would_come = || {
-            let with = self
-                .resolution
-                .with_additions(std::slice::from_ref(&kernel.id));
-            with.is_some_and(|with| {
-                with.contains(&kernel.id)
-                    && driver_in_the_way(kernel, &self.resolution, &with).is_none()
-            })
-        };
         // If not, it is refused, or incompatible with the driver.
-        (self.selection.contains(&kernel.id) || would_come())
+        (self.selection.contains(&kernel.id) || self.once_asked(kernel).is_some())
             .then_some(SecureBootEffect::CachyosWithoutFirmwareStep)
     }
 

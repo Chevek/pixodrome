@@ -4,15 +4,18 @@
 
 mod harness;
 
+use std::io::ErrorKind;
+
 use harness::fake_computer::fake_machine::{
-    FakeMachine, LOCAL_KEY_CHECK, enrolled_local_key, unknown_mok,
+    FakeMachine, LOCAL_CERTIFICATE, LOCAL_KEY_CHECK, enrolled_local_key, unknown_mok,
 };
 use harness::fake_computer::{Execution, FakeComputer};
 use harness::{run_apply, run_command};
 use pixodrome_application::session::Restart;
 use pixodrome_cli::Exit;
 use pixodrome_engine::{
-    Catalogue, INSTALLED_CATALOGUE, Machine, Modification, REMOVE_REFUSED_KERNELS, load_catalogue,
+    Catalogue, INSTALLED_CATALOGUE, LOCAL_KEY, Machine, Modification, REMOVE_REFUSED_KERNELS,
+    load_catalogue,
 };
 use serde_json::{Value, json};
 
@@ -264,6 +267,71 @@ fn with_an_nvidia_card_the_signed_driver_comes_before_the_removal() {
     }
 }
 
+/// The key of the signed driver is not there yet: it comes first, alone, and the driver that works
+/// only goes once it is accepted. With the choices that Pixodrome keeps, whatever screen is missed.
+#[test]
+fn from_performance_the_key_of_the_signed_driver_comes_first() {
+    for (card, [performance, signed]) in NVIDIA {
+        let mut case = case(card, &[performance], &enrolled_local_key());
+        let options = ["--add", signed];
+        let (exit, output) = case.apply(&options, "\ny\ny\n\ny\n");
+        assert_eq!(exit, Exit::Success, "{output}");
+        assert_eq!(case.executed(), [UBLUE], "{output}");
+        assert!(case.has(performance));
+        let (_, end) = output.split_once("\nReport:\n").unwrap();
+        let next = format!(
+            "\nRemaining step: restart, and confirm the key on the blue screen. Then run this \
+             command again with the same options: only then does Pixodrome apply {signed}, \
+             {FEDORA}, {REMOVAL}. Until then, nothing replaces {performance}, even if you miss \
+             that screen.\n"
+        );
+        assert!(end.contains(&next), "{end}");
+        assert_eq!(case.computer.restarts(), [Restart::Normal]);
+
+        // The screen is missed.
+        case.miss_the_mok_screen();
+        let resumed = |case: &Case, answers| {
+            let (exit, output) = case.apply(&["--resume"], answers);
+            assert_eq!(exit, Exit::Success, "{output}");
+            output
+        };
+        let output = resumed(&case, "\ny\ny\n\ny\n");
+        let changes = format!(
+            "- Still to do: {UBLUE}.\n- To come later, see below: {signed}, {FEDORA}, {REMOVAL}.\n"
+        );
+        assert!(output.contains(&changes), "{output}");
+        assert_eq!(case.executed(), [UBLUE, UBLUE], "{output}");
+        assert!(case.has(performance));
+
+        // The key is accepted: the driver, then the request to remove the local key.
+        case.start_with(Some(&enrolled_local_key()), true);
+        let check = find(&case.catalogue, UBLUE).check.as_ref().unwrap();
+        case.computer.machine.change_command(check, 0, "");
+        let output = resumed(&case, "\ny\ny\n\ny\n");
+        let changes =
+            format!("- Done now: {UBLUE}.\n- Still to do: {signed}, {FEDORA}, {REMOVAL}.\n");
+        assert!(output.contains(&changes), "{output}");
+        let second = [UBLUE, UBLUE, signed, FEDORA, REMOVAL];
+        assert_eq!(case.executed(), second, "{output}");
+        assert!(!case.has(performance) && case.has(signed));
+
+        // That screen is missed too: only the request is made again.
+        case.miss_the_mok_screen();
+        let output = resumed(&case, "\ny\ny\n\ny\n");
+        assert_eq!(case.executed(), [&second[..], &[REMOVAL]].concat());
+        assert!(!output.contains("to come later"), "{output}");
+
+        case.confirm_on_the_mok_screen();
+        let (exit, output) = case.apply(&[], "\ny\ny\n\nn\n");
+        assert_eq!(exit, Exit::Success, "{output}");
+        assert_eq!(
+            case.executed(),
+            [&second[..], &[REMOVAL, EAC]].concat(),
+            "{output}"
+        );
+    }
+}
+
 /// The key signs both the driver and the kernel that starts by default.
 #[test]
 fn from_performance_and_a_cachyos_kernel_the_protected_games_come_back_too() {
@@ -327,7 +395,7 @@ fn another_unknown_key_is_named_and_stays() {
     let mut case = case(OTHER_CARDS[0], &[], &both);
     let told = format!(
         "\nInformation: {EAC}, the startup entry for the games that need Easy Anti-Cheat v2, stays \
-         out: besides the key made on this computer, Secure Boot accepts another unknown MOK key"
+         out: Secure Boot accepts an unknown MOK key that is not the one made on this computer"
     );
     let (_, output) = case.apply(&[], "\nn\nn\n");
     assert!(output.contains(&told), "{output}");
@@ -378,4 +446,63 @@ fn the_json_tells_the_way_back_and_what_it_leaves() {
     });
     let told = warning(&plan(&case, &[]), "other-unknown-key");
     assert_eq!(told, Some(expected));
+}
+
+/// Only root can tell that the unknown key is not the one of akmods: nothing has started when it
+/// finds out, and the next plan knows it, with the same choices or without any.
+#[test]
+fn an_unknown_key_of_another_program_is_announced_by_the_next_plan() {
+    let [_, (old_card, [performance, signed])] = NVIDIA;
+    let cards = [
+        (OTHER_CARDS[0], &[][..], REMOVAL),
+        (old_card, &[performance][..], signed),
+    ];
+    let agree = "\ny\ny\n\ny\n";
+    for (card, there, asked) in cards {
+        for has_local_key in [false, true] {
+            let mut case = case(card, there, &unknown_mok());
+            // There is no copy to compare yet.
+            case.change(|machine| {
+                let machine = machine.unreadable(LOCAL_KEY, ErrorKind::NotFound);
+                machine.command(LOCAL_KEY_CHECK, 126, "")
+            });
+            let key = find(&case.catalogue, "secure-boot-mok");
+            let copy = key.check_without_root.clone().unwrap();
+            case.computer = if has_local_key {
+                let computer = case.computer;
+                computer.with_local_key(LOCAL_CERTIFICATE, None, copy.trim(), 1)
+            } else {
+                case.computer.without_local_key(copy.trim())
+            };
+
+            let options = ["--add", asked];
+            let (exit, output, errors) = run_apply(None, &case.computer, &options, agree);
+            assert_eq!(exit, Exit::NothingApplied, "{output}");
+            let refused = "The administrator program refused this list: ";
+            assert!(errors.starts_with(refused), "{errors}");
+            let again =
+                "run the same command again, and its new plan takes the answer into account";
+            assert!(errors.contains("Nothing was changed."), "{errors}");
+            assert!(errors.contains(again), "{errors}");
+            assert_eq!(case.executed(), [""; 0]);
+            assert_eq!(case.computer.restarts(), []);
+
+            let told = format!(
+                "\nInformation: {EAC}, the startup entry for the games that need Easy Anti-Cheat \
+                 v2, stays out: Secure Boot accepts an unknown MOK key that is not the one made on \
+                 this computer, and these games refuse it. Pixodrome never removes it"
+            );
+            // Something else to do, that this key does not prevent.
+            let flatpaks = find(&case.catalogue, "mangohud").check.clone().unwrap();
+            case.computer.machine.change_command(&flatpaks, 1, "");
+            let (exit, output) = case.apply(&[], agree);
+            assert_eq!(exit, Exit::Success, "{output}");
+            assert_eq!(case.executed(), ["mangohud"], "{output}");
+            assert!(output.contains(&told), "{output}");
+            let (exit, output) = case.apply(&options, agree);
+            assert_eq!(exit, Exit::Success, "{output}");
+            assert_eq!(case.executed(), ["mangohud"], "{output}");
+            assert!(output.contains(&told), "{output}");
+        }
+    }
 }

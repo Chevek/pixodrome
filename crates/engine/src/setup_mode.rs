@@ -4,7 +4,7 @@
 
 use crate::driver_module::{DriverSignature, is_driver, may_have_card};
 use crate::former_key::FORMER_PERSONAL_KEY;
-use crate::local_key_first::LOCAL_KEY_REQUEST;
+use crate::local_key_first::{LOCAL_KEY_REQUEST, NextPass};
 use crate::resolution::{NVIDIA_DRIVERS, Resolution, Selection};
 use crate::secure_boot::{
     KernelRefusal, KernelVerdict, LOCAL_SIGNING, installed_kernels, kernel_verdict,
@@ -32,8 +32,12 @@ impl<'a> Resolution<'a, '_> {
 
     /// To restore the factory keys, or what comes before. Only what this machine already is
     /// counts, not what this plan would do: it may fail, or its restart may show something else.
-    pub(crate) fn factory_keys(&self, selection: &Selection<'a>) -> Warning {
-        let not_ready = self.not_ready_for_factory_keys(selection);
+    pub(crate) fn factory_keys(
+        &self,
+        selection: &Selection<'a>,
+        next_pass: Option<&NextPass>,
+    ) -> Warning {
+        let not_ready = self.not_ready_for_factory_keys(selection, next_pass);
         if !not_ready.is_empty() {
             return Warning::NotReadyForSecureBoot {
                 modifications: not_ready,
@@ -46,9 +50,15 @@ impl<'a> Resolution<'a, '_> {
         }
     }
 
-    fn not_ready_for_factory_keys(&self, selection: &Selection<'a>) -> Vec<NotReady> {
+    fn not_ready_for_factory_keys(
+        &self,
+        selection: &Selection<'a>,
+        next_pass: Option<&NextPass>,
+    ) -> Vec<NotReady> {
         let mut not_ready = self.kernels_not_ready(selection);
-        not_ready.extend(self.driver_not_ready(selection));
+        let driver = self.driver_not_ready(selection);
+        // Another one replaces it at the next pass: the key that this one waits for is told below.
+        not_ready.extend(driver.filter(|d| next_pass.is_none_or(|next| !next.keeps(&d.id))));
         for id in self.awaited(selection) {
             if not_ready.iter().all(|other| other.id != id) {
                 let reason = NotReadyReason::RestartFirst;

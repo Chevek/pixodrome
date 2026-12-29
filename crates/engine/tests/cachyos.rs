@@ -411,17 +411,22 @@ fn next_to_protected_games_the_kernel_asks_for_performance() {
     }
 }
 
-/// The key that rules this driver out leaves the installed kernel in the plan: what needs this
-/// kernel can come, and asking for it changes nothing else.
+/// The driver "Protected Games" stays, even if an unknown key keeps its updates out: the installed
+/// kernel would start without it, so what needs this kernel needs the other driver first.
 #[test]
-fn an_installed_kernel_that_stays_brings_what_needs_it() {
+fn what_needs_an_installed_kernel_waits_for_its_driver() {
     let catalogue = catalogue();
     let there = [GCC, "nvidia-signed"];
     let machine = having(&catalogue, machine(&[RTX_5090], V3), &there)
         .secure_boot(false, Some(&unknown_mok()));
     let without = plan(&catalogue, &machine, &[]);
-    assert_eq!(among(&without, &[GCC, "ksm"]), [GCC]);
+    assert_eq!(among(&without, &[GCC, "ksm"]), [""; 0]);
     let with = plan(&catalogue, &machine, &["ksm"]);
-    assert_eq!(among(&with, &[GCC, "ksm"]), [GCC, "ksm"]);
-    assert_eq!(with.warnings, without.warnings);
+    assert_eq!(among(&with, &[GCC, "ksm"]), [""; 0]);
+    let needs = Warning::KernelNeedsDriver {
+        kernel: GCC.into(),
+        applied: "nvidia-signed".into(),
+        add: vec![GCC.into(), "nvidia-driver".into()],
+    };
+    assert!(with.warnings.contains(&needs), "{:?}", with.warnings);
 }

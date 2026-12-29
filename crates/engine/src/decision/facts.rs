@@ -47,12 +47,12 @@ impl Source<'_> {
     }
 
     fn state(&self, step: Step) -> State {
-        self.analysis.state(self.entries.get(step))
+        self.analysis.state_for_decision(self.entries.get(step)).0
     }
 
     /// Whether the computer has it, even in an older version or incomplete.
     fn has(&self, step: Step) -> bool {
-        self.analysis.is_applied(self.entries.get(step))
+        self.analysis.state_for_decision(self.entries.get(step)).1
     }
 
     /// Applied since this start, it waits for the next one.
@@ -179,7 +179,8 @@ impl Source<'_> {
     /// perhaps there comes after one that is.
     fn driver(&self) -> InstalledDriver {
         let drivers = [Series::Current, Series::Legacy580]
-            .map(|series| [Driver::Performance(series), Driver::Protected(series)])
+            // Where both answer, only "Protected Games" has looked for its module too.
+            .map(|series| [Driver::Protected(series), Driver::Performance(series)])
             .concat();
         let has_card = |driver: &&Driver| {
             let entry = self.entries.get(Step::InstallDriver(**driver));
@@ -199,10 +200,9 @@ impl Source<'_> {
             Presence::Undetermined(_) => return InstalledDriver::Unknown,
             Presence::Absent => {}
         }
-        if module == Module::Missing {
-            // The script finds one that the catalogue does not: another program left it.
-            InstalledDriver::RpmFusion { module }
-        } else if of_this_card.any(|driver| self.is_unanswered(Step::InstallDriver(*driver))) {
+        // Only the module of a driver that is of no use here lacks: the one of a card that is gone, or
+        // one that the catalogue does not know. The driver of this card repairs it.
+        if of_this_card.any(|driver| self.is_unanswered(Step::InstallDriver(*driver))) {
             InstalledDriver::Unknown
         } else {
             InstalledDriver::None

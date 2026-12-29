@@ -22,7 +22,7 @@ use crate::Machine;
 pub use brand::Brand;
 pub(crate) use brand::detect as detect_brand;
 pub(crate) use firmware::{checks_what_starts, lacks_secure_boot};
-pub use local_key::{FORMER_LOCAL_KEY, LOCAL_KEY, LocalKey};
+pub use local_key::{FORMER_LOCAL_KEY, LOCAL_KEY, LocalKey, NO_LOCAL_KEY, known_local_key};
 pub(crate) use local_key::{detect as detect_local_key, detect_other as detect_other_unknown_key};
 pub(crate) use security::active_iommu;
 

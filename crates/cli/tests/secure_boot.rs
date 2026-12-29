@@ -1293,8 +1293,6 @@ fn a_driver_that_the_plan_replaces_is_not_said_to_stay() {
         (off(), PROTECTED, TERRA),
         (old_card(), "nvidia-driver-580xx", "nvidia-signed-580xx"),
         (old_card(), "nvidia-signed-580xx", "nvidia-driver-580xx"),
-        (with_secure_boot(NVIDIA), TERRA, PROTECTED),
-        (in_setup_mode(NVIDIA), TERRA, PROTECTED),
     ] {
         let (_, computer) = with_the_driver(machine, old);
         let (_, output) = apply(&computer, &["--add", new], "\nn\n");
@@ -1304,6 +1302,16 @@ fn a_driver_that_the_plan_replaces_is_not_said_to_stay() {
         );
         assert!(output.contains(&replaced), "{old} by {new}\n{output}");
         assert!(!output.contains(STAYS), "{old} by {new}\n{output}");
+    }
+    // With Secure Boot, on or to come back, it stays until the key of the other one is confirmed.
+    // It is said once, and nobody asks for its own key.
+    for machine in [with_secure_boot(NVIDIA), in_setup_mode(NVIDIA)] {
+        let (_, computer) = with_the_driver(machine, TERRA);
+        let (_, output) = apply(&computer, &["--add", PROTECTED], "\nn\n");
+        assert!(!output.contains(STAYS), "{output}");
+        let said = format!("so nothing replaces {TERRA}, even if you miss that screen");
+        assert_eq!(output.matches(&said).count(), 1, "{output}");
+        assert!(!output.contains(&format!("--add {TERRA}")), "{output}");
     }
     // Neither is the one of RPM Fusion, nor an entry that comes back with the next plan.
     for new in [TERRA, PROTECTED] {
@@ -1316,7 +1324,8 @@ fn a_driver_that_the_plan_replaces_is_not_said_to_stay() {
     // Without another driver, it does stay.
     let (_, computer) = with_the_driver(with_secure_boot(NVIDIA), TERRA);
     let (_, output) = apply(&computer, &[], "\nn\n");
-    assert!(output.contains(STAYS), "{output}");
+    let stays = "It stays on the system, and nothing replaces it unless you add another one";
+    assert!(output.contains(stays), "{output}");
 }
 
 /// Its key matters no more once it is replaced, but still does if that fails.

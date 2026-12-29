@@ -3,23 +3,24 @@
 use super::{Drivers, Request, Signatures, UnknownKey, Verdict, is_built_here, is_protected};
 use crate::Answer;
 use crate::decision::{
-    Card, Decision, DefaultKernel, Driver, DriverWish, EacEntry, Facts, Firmware, GamesWish,
-    InstalledCachyos, InstalledDriver, KernelRefusal, KernelWish, Keys, LocalKey, Module, Note,
-    OlderKernel, Series, Signed, Startup, Step, UniversalBlueKey, Variant, Wish, decide,
+    Card, Contradiction, Decision, DefaultKernel, Driver, DriverWish, EacEntry, Facts, Firmware,
+    GamesWish, InstalledCachyos, InstalledDriver, KernelRefusal, KernelWish, Keys, LocalKey,
+    Module, Note, OlderKernel, Series, Signed, Startup, Step, UniversalBlueKey, Variant, Wish,
+    decide,
 };
 
 /// The steps towards a goal that is possible.
 pub(super) struct Steps<'a> {
-    request: &'a Request<'a>,
-    driver: Option<Driver>,
+    pub(super) request: &'a Request<'a>,
+    pub(super) driver: Option<Driver>,
     /// The CachyOS kernel that is asked for.
-    wanted_kernel: Option<Variant>,
+    pub(super) wanted_kernel: Option<Variant>,
     /// What is asked for waits for the local key, which this pass requests if nothing did yet.
-    relies_on_local_key: bool,
+    pub(super) relies_on_local_key: bool,
     /// The local key, there or coming, goes for the protected games.
-    drops_local_key: bool,
-    now: Vec<Step>,
-    later: Vec<Step>,
+    pub(super) drops_local_key: bool,
+    pub(super) now: Vec<Step>,
+    pub(super) later: Vec<Step>,
     /// Something in `later` waits for a key.
     waits_for_key: bool,
 }
@@ -49,7 +50,7 @@ impl<'a> Steps<'a> {
         steps
     }
 
-    pub(super) fn decision(mut self) -> Decision {
+    pub(super) fn decision(mut self) -> Result<Decision, Contradiction> {
         let is_requested = self.request.facts.keys.local == LocalKey::Requested;
         // Asked for again before the restart, it gets a new code: the user may have lost the first.
         if self.relies_on_local_key && (!is_requested || self.asks_for_local_key()) {
@@ -63,30 +64,46 @@ impl<'a> Steps<'a> {
         let asks_for_key = self.relies_on_local_key && self.asks_for_local_key();
         self.waits_for_key |= asks_for_key && self.later.iter().any(is_awaited);
         self.add_eac_entry();
+        if let Some(step) = self.refused_step() {
+            return Err(Contradiction::NeedsRefused(step));
+        }
         if self.is_repair() {
             self.repair_first();
         }
-        self.now.sort_by_key(place);
-        self.later.sort_by_key(place);
-        let notes = self.notes(goal);
-        Decision {
+        self.now.sort_by_key(Step::place);
+        self.later.sort_by_key(Step::place);
+        let (kept, notes) = (self.kept(goal), self.notes(goal));
+        let stays_as_is = self.driver.filter(|_| self.keeps_driver_as_is());
+        Ok(Decision {
             goal,
             now: self.now,
             later: self.later,
+            kept,
+            stays_as_is,
             notes,
-        }
+        })
     }
 
-    fn is_checked(&self) -> bool {
+    /// What is needed here although the user refuses it. What only comes by itself is already out.
+    fn refused_step(&self) -> Option<Step> {
+        let refused = self.request.wish.refused;
+        if self.wanted_kernel.is_some() && !self.wants_fedora() && self.stays_unsigned() {
+            return Some(Step::SignCachyos);
+        }
+        let mut steps = self.now.iter().chain(&self.later);
+        steps.find(|step| refused.has(**step)).copied()
+    }
+
+    pub(super) fn is_checked(&self) -> bool {
         self.request.signatures == Signatures::Checked
     }
 
     /// The driver lacks its module: only what repairs it comes in this pass.
-    fn is_repair(&self) -> bool {
+    pub(super) fn is_repair(&self) -> bool {
         self.request.installed_module() == Some(Module::Missing)
     }
 
-    fn has_local_key(&self) -> bool {
+    pub(super) fn has_local_key(&self) -> bool {
         self.request.facts.keys.local == LocalKey::Enrolled
     }
 
@@ -146,16 +163,11 @@ impl<'a> Steps<'a> {
             Driver::Protected(_) => {
                 let key = self.request.facts.keys.universal_blue;
                 let lacks_key = self.is_checked() && key != UniversalBlueKey::Enrolled;
-                let is_known_alone = match self.request.unknown_key {
-                    UnknownKey::None | UnknownKey::Coming => true,
-                    UnknownKey::Local => self.request.facts.keys.local == LocalKey::Leaving,
-                    UnknownKey::Other | UnknownKey::Unknown => false,
-                };
-                let is_free_to_come = is_known_alone || self.drops_local_key;
                 // One that the user refuses stays, but nothing is asked for it.
                 let is_refused = self.request.wish.driver == Some(DriverWish::Unchanged);
-                let can_come =
-                    is_free_to_come && !is_refused && self.request.can_install(driver).is_ok();
+                let can_come = self.is_free_for_games()
+                    && !is_refused
+                    && self.request.can_install(driver).is_ok();
                 // Its commands bring no other kernel than its own: a module that lacks here is not
                 // repaired by them.
                 let comes = !is_there;
@@ -167,7 +179,11 @@ impl<'a> Steps<'a> {
                     | UniversalBlueKey::Requested
                     | UniversalBlueKey::Unknown => comes || can_come || self.drops_local_key,
                 };
-                if lacks_key && asks {
+                // Its key only matters now if something else comes with it. One that was already
+                // asked for is not asked for again.
+                let is_key_refused = self.request.wish.refused.universal_blue_key
+                    && (key == UniversalBlueKey::Requested || !comes && !self.drops_local_key);
+                if lacks_key && asks && !is_key_refused {
                     self.now.push(Step::EnrolUniversalBlueKey);
                 }
                 if comes {
@@ -180,6 +196,7 @@ impl<'a> Steps<'a> {
                 if is_there {
                     // Its module is missing: the same commands build it again.
                     let is_repaired = self.is_repair()
+                        && !self.request.wish.refused.installed_driver
                         && self.request.can_install(driver).is_ok()
                         && (has_key || self.relies_on_local_key);
                     if is_repaired {
@@ -215,24 +232,24 @@ impl<'a> Steps<'a> {
         self.add(Step::RemoveLocalKey, is_ready);
     }
 
-    fn is_fedora_by_default(&self) -> bool {
+    pub(super) fn is_fedora_by_default(&self) -> bool {
         match self.request.facts.default_kernel {
             DefaultKernel::Fedora | DefaultKernel::FedoraSinceThisStart => true,
             DefaultKernel::Cachyos | DefaultKernel::Unknown => false,
         }
     }
 
-    fn is_cachyos_by_default(&self) -> bool {
+    pub(super) fn is_cachyos_by_default(&self) -> bool {
         self.request.facts.default_kernel == DefaultKernel::Cachyos
     }
 
     /// Whether the local key goes in this pass.
-    fn removes_key_now(&self) -> bool {
+    pub(super) fn removes_key_now(&self) -> bool {
         self.now.contains(&Step::RemoveLocalKey)
     }
 
     /// Of the CachyOS kernels that are there, once this pass is done.
-    fn verdict(&self) -> Option<Verdict> {
+    pub(super) fn verdict(&self) -> Option<Verdict> {
         let signed = if self.now.contains(&Step::SignCachyos) && !self.is_repair() {
             Signed::LocalKey
         } else {
@@ -259,6 +276,8 @@ impl<'a> Steps<'a> {
         let is_to_sign = (is_unsigned || comes_unsigned)
             && will_have_key
             && !self.drops_local_key
+            && !self.request.wish.refused.signing
+            && !self.request.wish.has_no_kernel_to_sign
             && self.request.signatures != Signatures::Unknown;
         if is_to_sign && self.has_local_key() {
             self.now.push(Step::SignCachyos);
@@ -273,8 +292,11 @@ impl<'a> Steps<'a> {
         let is_to_sign = self.sign_cachyos();
         let verdict = self.verdict();
         let is_asked = self.wants_fedora();
-        // Whatever is asked for, one that is refused does not start by default.
-        if (is_asked || verdict.is_some_and(is_refused))
+        // Whatever is asked for, one that is refused does not start by default, unless the user
+        // refuses the way back.
+        let gives_way =
+            verdict.is_some_and(is_refused) && !self.request.wish.refused.fedora_by_default;
+        if (is_asked || gives_way)
             && !self.is_fedora_by_default()
             && !self.now.contains(&Step::FedoraByDefault)
         {
@@ -295,7 +317,8 @@ impl<'a> Steps<'a> {
         let is_usable = verdict == Some(Verdict::Usable);
         // What this start has just prepared is not undone before the next one.
         let is_prepared = self.drops_local_key
-            || self.request.facts.default_kernel == DefaultKernel::FedoraSinceThisStart;
+            || self.request.facts.default_kernel == DefaultKernel::FedoraSinceThisStart
+                && !self.request.wish.names_cachyos_default;
         if let Some(variant) = self.wanted_kernel {
             let comes = self.has_to_install(variant);
             let is_ready = if comes {
@@ -306,7 +329,7 @@ impl<'a> Steps<'a> {
             if comes {
                 self.add(Step::InstallCachyos(variant), is_ready);
             }
-            if is_asked {
+            if is_asked || self.leaves_default_kernel() {
                 return on_fedora;
             }
             self.make_cachyos_default(is_ready && !is_prepared);
@@ -316,7 +339,7 @@ impl<'a> Steps<'a> {
             return on_fedora;
         }
         let will_be_usable = is_usable || is_to_sign || self.relies_on_local_key;
-        if will_be_usable && self.takes_its_place_by_itself() {
+        if will_be_usable && self.takes_its_place_by_itself() && !self.leaves_default_kernel() {
             self.make_cachyos_default(is_usable && !is_prepared);
             return on_cachyos;
         }
@@ -327,8 +350,26 @@ impl<'a> Steps<'a> {
         }
     }
 
+    /// The user does not want the CachyOS kernel to take the default place, which it does not have,
+    /// or it would never start.
+    fn leaves_default_kernel(&self) -> bool {
+        self.stays_unsigned()
+            || self.request.wish.has_no_kernel_to_sign
+            || self.request.wish.refused.cachyos_by_default
+                && (!self.is_cachyos_by_default() || self.gives_way())
+    }
+
+    /// The user refuses the signature without which Secure Boot refuses the kernels that are there.
+    fn stays_unsigned(&self) -> bool {
+        let request = self.request;
+        request.wish.refused.signing
+            && request.signed().is_some_and(|signed| {
+                signed != Signed::LocalKey && is_refused(request.verdict(signed, false))
+            })
+    }
+
     /// By default, whatever else is installed.
-    fn wants_fedora(&self) -> bool {
+    pub(super) fn wants_fedora(&self) -> bool {
         self.request.wish.kernel.is_some_and(|kernel| match kernel {
             KernelWish::Fedora | KernelWish::CachyosNextToFedora => true,
             KernelWish::Cachyos | KernelWish::NoCachyos => false,
@@ -351,7 +392,7 @@ impl<'a> Steps<'a> {
     }
 
     /// The kernel of Fedora takes the default place, now or later.
-    fn gives_way(&self) -> bool {
+    pub(super) fn gives_way(&self) -> bool {
         self.now
             .iter()
             .chain(&self.later)
@@ -375,12 +416,8 @@ impl<'a> Steps<'a> {
             EacEntry::Possible => true,
             EacEntry::Installed | EacEntry::NotPossible | EacEntry::Unknown => false,
         };
-        let has_its_driver = match self.driver {
-            Some(driver) => !is_built_here(driver),
-            None => self.request.facts.driver == InstalledDriver::None,
-        };
         if !is_possible
-            || !has_its_driver
+            || !self.has_driver_for_games()
             || self.relies_on_local_key
             || self.request.wish.protected_games == Some(GamesWish::NoEntry)
             || self.request.has_uefi().is_err()
@@ -397,6 +434,24 @@ impl<'a> Steps<'a> {
                 self.later.push(Step::AddEacEntry);
             }
             UnknownKey::Coming | UnknownKey::Local | UnknownKey::Other | UnknownKey::Unknown => {}
+        }
+    }
+
+    /// No unknown key keeps the driver "Protected Games" out, or it leaves.
+    pub(super) fn is_free_for_games(&self) -> bool {
+        self.drops_local_key
+            || match self.request.unknown_key {
+                UnknownKey::None | UnknownKey::Coming => true,
+                UnknownKey::Local => self.request.facts.keys.local == LocalKey::Leaving,
+                UnknownKey::Other | UnknownKey::Unknown => false,
+            }
+    }
+
+    /// Theirs, or the free one.
+    pub(super) fn has_driver_for_games(&self) -> bool {
+        match self.driver {
+            Some(driver) => !is_built_here(driver),
+            None => self.request.facts.driver == InstalledDriver::None,
         }
     }
 
@@ -603,8 +658,8 @@ impl<'a> Steps<'a> {
         };
         match facts.keys.local {
             LocalKey::Leaving => true,
-            LocalKey::Absent | LocalKey::Requested | LocalKey::Unknown => request.wants_games,
-            LocalKey::Enrolled | LocalKey::Replaced | LocalKey::Unverified => {
+            LocalKey::Requested | LocalKey::Unknown => request.wants_games,
+            LocalKey::Absent | LocalKey::Enrolled | LocalKey::Replaced | LocalKey::Unverified => {
                 let is_next = self.is_checked()
                     && request.wish.protected_games != Some(GamesWish::NoEntry)
                     && self.has_what_the_entry_takes()
@@ -729,7 +784,7 @@ impl<'a> Steps<'a> {
     }
 }
 
-fn is_refused(verdict: Verdict) -> bool {
+pub(super) fn is_refused(verdict: Verdict) -> bool {
     match verdict {
         Verdict::Refused(_) => true,
         Verdict::Usable | Verdict::Unknown => false,
@@ -750,18 +805,20 @@ fn is_driver(step: &Step) -> bool {
     }
 }
 
-/// The order of application: a key before what it signs, and the local key only leaves once the
-/// kernel and the driver do without it.
-fn place(step: &Step) -> u8 {
-    match step {
-        Step::EnrolUniversalBlueKey => 0,
-        Step::EnrolLocalKey => 1,
-        Step::InstallDriver(_) => 2,
-        Step::FedoraByDefault => 3,
-        Step::RemoveLocalKey => 4,
-        Step::SignCachyos => 5,
-        Step::InstallCachyos(_) => 6,
-        Step::CachyosByDefault => 7,
-        Step::AddEacEntry => 8,
+impl Step {
+    /// The order of application: a key before what it signs, and the local key only leaves once the
+    /// kernel and the driver do without it.
+    pub(crate) fn place(&self) -> u8 {
+        match self {
+            Self::EnrolUniversalBlueKey => 0,
+            Self::EnrolLocalKey => 1,
+            Self::InstallDriver(_) => 2,
+            Self::FedoraByDefault => 3,
+            Self::RemoveLocalKey => 4,
+            Self::SignCachyos => 5,
+            Self::InstallCachyos(_) => 6,
+            Self::CachyosByDefault => 7,
+            Self::AddEacEntry => 8,
+        }
     }
 }

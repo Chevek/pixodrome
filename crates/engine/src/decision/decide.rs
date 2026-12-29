@@ -1,6 +1,7 @@
 //! Takes the decision: whether what is asked for is possible, then which driver and which kernel.
-//! `decide/steps.rs` says what leads there.
+//! `decide/steps.rs` says what leads there, and `decide/kept.rs` what is already there.
 
+mod kept;
 mod steps;
 
 use super::{
@@ -22,7 +23,7 @@ pub(crate) fn decide(facts: &Facts, wish: &Wish) -> Result<Decision, Contradicti
     if wish.local_key && is_protected(driver) {
         return Err(Contradiction::LocalKeyWithProtectedGames);
     }
-    Ok(Steps::new(&request, driver, wanted_kernel).decision())
+    Steps::new(&request, driver, wanted_kernel).decision()
 }
 
 /// Whether what starts has to be signed. In Setup Mode too: Secure Boot comes back.
@@ -343,6 +344,12 @@ impl<'a> Request<'a> {
         match (self.signatures, self.unknown_key) {
             (Signatures::NotChecked, _) if self.wants_entry => Some(Driver::Protected(first)),
             (Signatures::NotChecked, _) => Some(Driver::Performance(first)),
+            // Without its key, Secure Boot would refuse the only driver that comes by itself.
+            (Signatures::Checked, _)
+                if self.wish.refused.universal_blue_key && self.lacks_universal_blue_key() =>
+            {
+                None
+            }
             (Signatures::Checked, UnknownKey::None) => Some(Driver::Protected(first)),
             (Signatures::Checked, UnknownKey::Local)
                 if self.facts.keys.local == LocalKey::Leaving =>
@@ -354,6 +361,14 @@ impl<'a> Request<'a> {
                 UnknownKey::Coming | UnknownKey::Local | UnknownKey::Other | UnknownKey::Unknown,
             )
             | (Signatures::Unknown, _) => None,
+        }
+    }
+
+    /// Neither there nor on its way.
+    fn lacks_universal_blue_key(&self) -> bool {
+        match self.facts.keys.universal_blue {
+            UniversalBlueKey::Absent | UniversalBlueKey::Unknown => true,
+            UniversalBlueKey::Requested | UniversalBlueKey::Enrolled => false,
         }
     }
 

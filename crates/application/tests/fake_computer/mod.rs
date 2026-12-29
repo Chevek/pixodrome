@@ -38,6 +38,7 @@ use pixodrome_application::{
 };
 use pixodrome_engine::{
     CommandOutput, EXPECTED_RESTART, FORMER_LOCAL_KEY, LOCAL_KEY, Machine, Modification,
+    NO_LOCAL_KEY,
 };
 use restarts::Restarts;
 use serde_json::{Value, json};
@@ -94,7 +95,8 @@ pub struct FakeComputer {
 
 /// What root finds of the local key and leaves for everyone.
 struct PublishedKey {
-    certificate: Vec<u8>,
+    /// `None`: `akmods` has no key.
+    certificate: Option<Vec<u8>>,
     former: Option<Vec<u8>>,
     /// What this check answers from then on.
     check: (String, i32),
@@ -465,9 +467,19 @@ impl FakeComputer {
         code: i32,
     ) -> Self {
         self.published_key = Some(PublishedKey {
-            certificate: certificate.into(),
+            certificate: Some(certificate.into()),
             former: former.map(Into::into),
             check: (check.into(), code),
+        });
+        self
+    }
+
+    /// `akmods` has no key here: root says it once it has looked, and `check` answers for its copy.
+    pub fn without_local_key(mut self, check: &str) -> Self {
+        self.published_key = Some(PublishedKey {
+            certificate: None,
+            former: None,
+            check: (check.into(), 126),
         });
         self
     }
@@ -786,7 +798,13 @@ impl Executor for FakeComputer {
             return;
         };
         let former = key.former.as_deref().ok_or(io::ErrorKind::NotFound);
-        self.machine.change_file(LOCAL_KEY, Ok(&key.certificate));
+        let certificate = key.certificate.as_deref().ok_or(io::ErrorKind::NotFound);
+        let none = match certificate {
+            Ok(_) => Err(io::ErrorKind::NotFound),
+            Err(_) => Ok(&[][..]),
+        };
+        self.machine.change_file(LOCAL_KEY, certificate);
+        self.machine.change_file(NO_LOCAL_KEY, none);
         self.machine.change_file(FORMER_LOCAL_KEY, former);
         self.machine.change_command(&key.check.0, key.check.1, "");
     }

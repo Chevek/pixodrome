@@ -124,6 +124,13 @@ impl<'a> Machine<'a> {
                 if self.facts.firmware == Firmware::Bios {
                     return unfit(Unfit::Without(Detection::Uefi));
                 }
+                // Its commands stop next to a key that nothing can remove, unless the driver that
+                // it signs is already there.
+                if self.facts.keys.other == Answer::Yes
+                    && !matches!(self.display, Display::Ours(Driver::Protected(_)))
+                {
+                    return unfit(Unfit::With(Detection::UnknownMok));
+                }
                 self.asks_universal_blue = true;
             }
             Step::EnrolLocalKey => {

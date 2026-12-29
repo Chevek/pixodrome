@@ -22,7 +22,8 @@ use crate::resume;
 use crate::scheduled::{is_unchanged, waiting, warn_of_loss};
 use crate::style::{Style, Styles};
 use crate::text::{
-    additions, are, desktop, detection_names, not_known, not_yet, undetermined_reason, warning,
+    additions, are, desktop, detection_names, key_of, not_known, not_yet, undetermined_reason,
+    warning,
 };
 use crate::update::{Before, come_first};
 use crate::{Exit, Session};
@@ -632,8 +633,9 @@ fn next_pass(next: &NextPass) -> String {
              even if you miss that screen"
         ),
         NextPassStart::Now => format!(
-            "Secure Boot accepts the key made on this computer. Run this command again now, with \
-             the same options, to apply {waiting}. No restart is needed for that"
+            "Secure Boot accepts {}. Run this command again now, with the same options, to apply \
+             {waiting}. No restart is needed for that",
+            key_of(key)
         ),
         NextPassStart::OnceKeyIsAskedFor => format!(
             "{waiting} {are} still to come: {key} has to be done first. Until then, {stays}. Run \
@@ -974,11 +976,17 @@ fn no_report(ending: &Ending, unchanged: &str) -> String {
     match ending {
         Ending::Finished(_) => String::new(),
         Ending::Refused(reasons) => {
-            let reasons: Vec<_> = reasons.iter().map(refusal).collect();
-            format!(
+            let runs_again = |reason: &&RefusalReason| **reason == RefusalReason::RunAgain;
+            let (again, reasons): (Vec<_>, Vec<_>) = reasons.iter().partition(runs_again);
+            let reasons: Vec<_> = reasons.into_iter().map(refusal).collect();
+            let mut text = format!(
                 "The administrator program refused this list: {}. {unchanged}",
                 reasons.join("; ")
-            )
+            );
+            for reason in again {
+                text.push_str(&format!(" {}.", refusal(reason)));
+            }
+            text
         }
         Ending::Dismissed => format!("You did not give the password. {unchanged}"),
         Ending::NotAuthorised => {
@@ -1028,6 +1036,12 @@ pub fn refusal(reason: &RefusalReason) -> String {
         }
         RefusalReason::UnsupportedDesktop => {
             "it found no GNOME or KDE Plasma session opened for you by the login screen".into()
+        }
+        RefusalReason::RunAgain => {
+            "Pixodrome has just checked whether the unknown key that Secure Boot accepts is the one \
+             made on this computer, which only the administrator can do: run the same command \
+             again, and its new plan takes the answer into account"
+                .into()
         }
         RefusalReason::List(objection) => self::objection(objection),
         RefusalReason::Other(unknown) => not_known("for a reason", &unknown.code),

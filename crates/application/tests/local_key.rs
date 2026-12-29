@@ -8,7 +8,9 @@ use fake_computer::{Execution, FakeComputer};
 use pixodrome_application::session::{self, Ending, Helper};
 use pixodrome_application::update::ARGUMENT;
 use pixodrome_application::{Event, Outcome, RefusalReason};
-use pixodrome_engine::{INSTALLED_CATALOGUE, LocalKey, Objection, analyse};
+use pixodrome_engine::{
+    Answer, INSTALLED_CATALOGUE, LocalKey, Objection, analyse, known_local_key,
+};
 
 const CATALOGUE: &str = r#"
 format = 1
@@ -108,10 +110,36 @@ fn a_list_is_judged_with_the_key_of_today() {
         id: "driver".into(),
         candidates: vec!["key".into()],
     };
-    assert_eq!(reasons, [RefusalReason::List(missing)]);
+    let first = [
+        RefusalReason::List(missing.clone()),
+        RefusalReason::RunAgain,
+    ];
+    assert_eq!(reasons, first);
     assert_eq!(computer.executed(), [""; 0]);
-    // The next plan knows it.
+    // The next plan knows it. The same list would not be new: to run again would change nothing.
     assert_eq!(local_key(&computer), LocalKey::Replaced);
+    let (_, ending) = apply(&computer, &["driver"]);
+    let Ending::Refused(reasons) = ending else {
+        panic!("{ending:?}");
+    };
+    assert_eq!(reasons, [RefusalReason::List(missing)]);
+}
+
+/// `akmods` has no key here: the unknown one comes from another program, or from the user.
+#[test]
+fn an_unknown_key_that_is_not_the_local_one_is_known_from_the_first_action() {
+    let mut computer = computer().without_local_key("is copy trusted");
+    computer.machine =
+        std::mem::take(&mut computer.machine).command("is akmods key trusted", 1, "");
+    assert_eq!(local_key(&computer), LocalKey::Unverified);
+    let (_, ending) = apply(&computer, &["driver"]);
+    let Ending::Refused(reasons) = ending else {
+        panic!("{ending:?}");
+    };
+    assert_eq!(reasons.last(), Some(&RefusalReason::RunAgain));
+    assert_eq!(computer.executed(), [""; 0]);
+    let another = (LocalKey::Absent, Answer::Yes);
+    assert_eq!(known_local_key(&computer.machine), another);
 }
 
 /// The copy of another key stays there, enrolled, and root could not replace it.
