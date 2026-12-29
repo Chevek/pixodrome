@@ -86,14 +86,18 @@ fn a_driver_that_is_not_whole_is_never_left_without_a_way() {
             return;
         }
         let plan = compute_plan(&CATALOGUE, &analysis, &Choices::default()).unwrap();
-        let is_told = plan.warnings.iter().any(|warning| match warning {
-            Warning::LocalKeyFirst { waiting, .. } => waiting.contains(&entry.id),
-            Warning::NvidiaKeyMissing { driver, .. } => *driver == entry.id,
-            Warning::FormerPersonalKey { signed, .. } => signed.contains(&entry.id),
-            Warning::NotReadyForSecureBoot { modifications, .. } => {
+        let is_told = plan.warnings.iter().any(|warning| {
+            if let Warning::LocalKeyFirst { waiting: ids, .. }
+            | Warning::FormerPersonalKey { signed: ids, .. } = warning
+            {
+                ids.contains(&entry.id)
+            } else if let Warning::NvidiaKeyMissing { driver, .. } = warning {
+                *driver == entry.id
+            } else if let Warning::NotReadyForSecureBoot { modifications, .. } = warning {
                 modifications.iter().any(|other| other.id == entry.id)
+            } else {
+                false
             }
-            _ => false,
         });
         let comes = plan.ids_to_run().contains(&&entry.id[..]);
         assert!(comes || is_told, "{facts:?}\n{:#?}", plan.warnings);
@@ -248,11 +252,12 @@ fn untold(facts: &Facts, plan: &Plan, entries: &Entries) -> Option<&'static str>
     };
     let lacks_driver = |facts: &Facts| has_kernel(facts) && is_protected(facts);
     // It already is so, and the driver that this kernel takes comes in the next pass.
-    let is_coming = |w: &Warning| match w {
-        Warning::LocalKeyFirst { waiting, .. } => waiting
-            .iter()
-            .any(|id| matches!(entries.step(id), Some(Step::InstallDriver(_)))),
-        _ => false,
+    let is_coming = |w: &Warning| {
+        let Warning::LocalKeyFirst { waiting, .. } = w else {
+            return false;
+        };
+        let mut steps = waiting.iter().filter_map(|id| entries.step(id));
+        steps.any(|step| step.driver().is_some())
     };
     let tells = |w: &Warning| {
         is_missing(w) || tells_kernel_refused(w) || tells_kernel_without_driver(w) || is_coming(w)

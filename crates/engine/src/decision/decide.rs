@@ -153,7 +153,7 @@ impl<'a> Request<'a> {
             DriverWish::Unchanged => None,
         });
         let wants_games = self.wants_games || self.wants_entry;
-        if wants_games && wished.is_some_and(is_built_here) {
+        if wants_games && wished.is_some_and(Driver::is_built_here) {
             return Err(Contradiction::PerformanceWithProtectedGames);
         }
         if self.wants_cachyos && is_protected(wished) {
@@ -211,7 +211,7 @@ impl<'a> Request<'a> {
         }
         let has_built_driver = match self.facts.driver {
             InstalledDriver::None => false,
-            InstalledDriver::Ours { driver, .. } => is_built_here(driver),
+            InstalledDriver::Ours { driver, .. } => driver.is_built_here(),
             InstalledDriver::RpmFusion { .. } | InstalledDriver::Unknown => true,
         };
         if has_built_driver && !drops_key {
@@ -257,7 +257,7 @@ impl<'a> Request<'a> {
             Drivers::None => return Err(Obstacle::NoSuchCard),
             Drivers::Unknown => return Err(Obstacle::CardUnknown),
             Drivers::Of(first, second) => {
-                let series = series(driver);
+                let series = driver.series();
                 if first != series && second != Some(series) {
                     return Err(Obstacle::NoSuchCard);
                 }
@@ -266,7 +266,7 @@ impl<'a> Request<'a> {
         if self.signatures == Signatures::Unknown {
             return Err(Obstacle::FirmwareUnknown);
         }
-        if is_built_here(driver) {
+        if driver.is_built_here() {
             return Ok(());
         }
         self.can_play()
@@ -293,7 +293,7 @@ impl<'a> Request<'a> {
             Some(DriverWish::Unchanged) if self.wants_games => {
                 let is_enough = match self.facts.driver {
                     InstalledDriver::None => !self.needs_driver_for_games(),
-                    InstalledDriver::Ours { driver, .. } => !is_built_here(driver),
+                    InstalledDriver::Ours { driver, .. } => !driver.is_built_here(),
                     InstalledDriver::RpmFusion { .. } | InstalledDriver::Unknown => false,
                 };
                 return if is_enough {
@@ -332,7 +332,7 @@ impl<'a> Request<'a> {
             Drivers::None | Drivers::Unknown => {
                 let is_none_built_here = match self.facts.driver {
                     InstalledDriver::None => true,
-                    InstalledDriver::Ours { driver, .. } => !is_built_here(driver),
+                    InstalledDriver::Ours { driver, .. } => !driver.is_built_here(),
                     InstalledDriver::RpmFusion { .. } | InstalledDriver::Unknown => false,
                 };
                 return if is_none_built_here && !self.needs_driver_for_games() {
@@ -345,7 +345,7 @@ impl<'a> Request<'a> {
             }
         };
         // With two cards, the one that has a driver.
-        let driver = Driver::Protected(installed.map_or(first, series));
+        let driver = Driver::Protected(installed.map_or(first, Driver::series));
         self.can_install(driver)?;
         Ok(Some(driver))
     }
@@ -476,7 +476,7 @@ impl<'a> Request<'a> {
     /// Whether Secure Boot is known to have no key that could have signed this driver.
     fn lacks_every_key(&self, driver: Driver) -> bool {
         let keys = &self.facts.keys;
-        if !is_built_here(driver) {
+        if !driver.is_built_here() {
             return match keys.universal_blue {
                 UniversalBlueKey::Absent | UniversalBlueKey::Requested => true,
                 UniversalBlueKey::Enrolled | UniversalBlueKey::Unknown => false,
@@ -597,19 +597,6 @@ impl<'a> Request<'a> {
     }
 }
 
-fn series(driver: Driver) -> Series {
-    match driver {
-        Driver::Protected(series) | Driver::Performance(series) => series,
-    }
-}
-
-fn is_built_here(driver: Driver) -> bool {
-    match driver {
-        Driver::Protected(_) => false,
-        Driver::Performance(_) => true,
-    }
-}
-
 fn is_protected(driver: Option<Driver>) -> bool {
-    driver.is_some_and(|driver| !is_built_here(driver))
+    driver.is_some_and(|driver| !driver.is_built_here())
 }

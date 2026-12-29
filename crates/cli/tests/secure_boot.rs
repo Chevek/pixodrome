@@ -1094,8 +1094,8 @@ fn in_setup_mode_the_factory_keys_only_come_back_after_a_normal_restart() {
 }
 
 const ENTRY_LATER: &str = "eac-boot-entry, the startup entry for the games that need Easy Anti-Cheat v2, does not \
-come yet: these games refuse the unknown MOK key of this computer. akmods-key-removal asks to remove the key of \
-akmods, which only the next start does, once you confirm it on the MOK screen. After that start, run Pixodrome again: \
+come yet: these games refuse the unknown MOK key of this computer. akmods-key-removal asks to remove the key made \
+on this computer, which only the next start does, once you confirm it on the MOK screen. After that start, run Pixodrome again: \
 if no unknown key is left, it can add this entry.\n";
 const NOT_YET: &str =
     "Do not turn Secure Boot back on yet, nor restore the factory keys in the firmware settings";

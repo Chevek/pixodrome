@@ -364,6 +364,61 @@ impl Refused {
     };
 }
 
+impl Driver {
+    pub(crate) fn series(self) -> Series {
+        match self {
+            Self::Protected(series) | Self::Performance(series) => series,
+        }
+    }
+
+    pub(crate) fn is_built_here(self) -> bool {
+        match self {
+            Self::Protected(_) => false,
+            Self::Performance(_) => true,
+        }
+    }
+}
+
+impl Startup {
+    pub(crate) fn driver(self) -> Option<Driver> {
+        match self {
+            Self::Fedora { driver } => driver,
+            Self::Cachyos { performance } => performance.map(Driver::Performance),
+        }
+    }
+}
+
+/// What [`decide`] and the plan ask of a step. [`check`] shares none of it.
+impl Step {
+    pub(crate) fn driver(self) -> Option<Driver> {
+        match self {
+            Self::InstallDriver(driver) => Some(driver),
+            Self::EnrolUniversalBlueKey
+            | Self::EnrolLocalKey
+            | Self::FedoraByDefault
+            | Self::SignCachyos
+            | Self::InstallCachyos(_)
+            | Self::CachyosByDefault
+            | Self::RemoveLocalKey
+            | Self::AddEacEntry => None,
+        }
+    }
+
+    pub(crate) fn installs_cachyos(self) -> bool {
+        match self {
+            Self::InstallCachyos(_) => true,
+            Self::EnrolUniversalBlueKey
+            | Self::EnrolLocalKey
+            | Self::InstallDriver(_)
+            | Self::FedoraByDefault
+            | Self::SignCachyos
+            | Self::CachyosByDefault
+            | Self::RemoveLocalKey
+            | Self::AddEacEntry => false,
+        }
+    }
+}
+
 /// What this computer is to start by default. Without a driver: the free one, or one that
 /// Pixodrome did not install and leaves there.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -447,8 +502,6 @@ pub(crate) enum Note {
     KernelWithoutDriver,
     /// Secure Boot is off, and would refuse it: Pixodrome has to come first to turn it on.
     KernelNotSigned,
-    /// This variant is there and stays, without the driver of the series 580.
-    KernelSuperseded(Variant),
     OlderKernelPossible,
     OlderKernelKept,
     /// The personal key of an older Pixodrome is there: what it signed goes on working.

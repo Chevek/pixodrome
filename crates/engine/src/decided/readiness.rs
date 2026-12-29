@@ -2,7 +2,7 @@
 //! what this computer already is counts, never what the plan does, as it may fail, or its restart may
 //! show something else. This names what is not ready. See docs/adr/0008.
 
-use super::explained::{DRIVERS, Explained, is_built_here, key_of};
+use super::explained::{DRIVERS, Explained, key_of};
 use crate::decision::{
     Card, Firmware, InstalledCachyos, InstalledDriver, KernelRefusal, LocalKey, Module, Note,
     Signed, Step, UniversalBlueKey,
@@ -169,7 +169,7 @@ impl Explained<'_, '_, '_> {
         if awaited.contains(&follower.id(key)) {
             return None;
         }
-        let lacks_key = if is_built_here(driver) {
+        let lacks_key = if driver.is_built_here() {
             match facts.keys.local {
                 LocalKey::Absent | LocalKey::Requested | LocalKey::Replaced | LocalKey::Leaving => {
                     true
