@@ -22,7 +22,7 @@ const CURRENT: Card = Card::Nvidia(Series::Current);
 const LEGACY: Card = Card::Nvidia(Series::Legacy580);
 
 /// Everything that can be asked for, about these series.
-fn all_wishes(series: &[Series]) -> Vec<Wish> {
+pub(super) fn all_wishes(series: &[Series]) -> Vec<Wish> {
     let mut drivers = vec![None, Some(DriverWish::Unchanged)];
     for &series in series {
         for driver in [Driver::Protected(series), Driver::Performance(series)] {
@@ -201,7 +201,7 @@ fn prove(facts: &Facts, wishes: &[Wish], tell: &dyn Fn(&str, &dyn Debug)) {
 }
 
 /// What nobody may lose, after each step and whatever becomes of the MOK screen.
-fn keeps_working(computer: &Facts, steps: &[Step]) -> Result<(), &'static str> {
+pub(super) fn keeps_working(computer: &Facts, steps: &[Step]) -> Result<(), &'static str> {
     // Secure Boot that was only off is another request: see `prepares_secure_boot`.
     let secured = |facts: &Facts| {
         if is_setup(computer) {
@@ -802,7 +802,7 @@ fn both_functions_agree_on_what_is_for_this_computer() {
 }
 
 /// Every list of these steps, without repeating one, up to this length.
-fn all_lists(steps: &[Step], length: usize) -> Vec<Vec<Step>> {
+pub(super) fn all_lists(steps: &[Step], length: usize) -> Vec<Vec<Step>> {
     let mut all = vec![Vec::new()];
     let mut first = 0;
     for _ in 0..length {
@@ -837,7 +837,7 @@ fn is_typical(facts: &Facts) -> bool {
 }
 
 /// The forbidden pairs, once this list is applied.
-fn may_be_together(facts: &Facts, list: &[Step]) -> Result<(), &'static str> {
+pub(super) fn may_be_together(facts: &Facts, list: &[Step]) -> Result<(), &'static str> {
     let is_checked = facts.firmware == Firmware::On || is_setup(facts);
     let has = |step: Step| list.contains(&step);
     let brings_kernel = list
@@ -874,10 +874,15 @@ fn may_be_together(facts: &Facts, list: &[Step]) -> Result<(), &'static str> {
     if has(Step::EnrolLocalKey) && list.contains(&Step::RemoveLocalKey) {
         return Err("the local key comes and goes");
     }
-    let brings_driver = list
-        .iter()
-        .any(|step| matches!(step, Step::InstallDriver(_)));
-    if brings_driver && !has_protected && !has_built || brings_driver && facts.card != CURRENT {
+    let is_for_another_card = |series| {
+        let drivers = [Driver::Protected(series), Driver::Performance(series)];
+        drivers.map(Step::InstallDriver).into_iter().any(has)
+            && ![Card::Nvidia(series), Card::TwoSeries].contains(&facts.card)
+    };
+    if [Series::Current, Series::Legacy580]
+        .into_iter()
+        .any(is_for_another_card)
+    {
         return Err("a driver is not for this card");
     }
     Ok(())

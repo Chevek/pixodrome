@@ -1,5 +1,5 @@
 //! Whether each modification is already applied, and each leftover present,
-//! according to its check. The checks only read the system: they never change it and never run as root.
+//! according to its check. The checks only read the system: they never change it. Only the root helper runs them as root.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, ErrorKind};
@@ -292,7 +292,7 @@ pub(crate) fn check_states(
     let run = |script: &str, limit| machine.run(script, limit);
     let work = || -> Vec<_> {
         std::iter::from_fn(next)
-            .map(|check| check.look(&run, None))
+            .map(|check| check.look(&run, false))
             .collect()
     };
     let results: Vec<_> = thread::scope(|scope| {
@@ -305,26 +305,16 @@ pub(crate) fn check_states(
     States::from_iter(results)
 }
 
-/// The same for these entries only, in turn, for the root helper: `run_as_root` answers the checks
-/// that need root, and what root left for everyone is never read.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the root helper is to judge a list on these facts"
-    )
-)]
+/// The same for these entries only, in turn, for the root helper: root also answers the checks that
+/// need it, and what it left for everyone is never read.
 pub(crate) fn check_states_as_root<'a>(
     modifications: impl Iterator<Item = &'a Modification>,
     leftovers: impl Iterator<Item = &'a Leftover>,
     run: &RunCheck,
-    run_as_root: &RunCheck,
 ) -> States {
     let checks = modifications.map(Check::from);
     let checks = checks.chain(leftovers.map(Check::from));
-    checks
-        .map(|check| check.look(run, Some(run_as_root)))
-        .collect()
+    checks.map(|check| check.look(run, true)).collect()
 }
 
 impl FromIterator<Checked> for States {
@@ -354,12 +344,10 @@ impl FromIterator<Checked> for States {
 }
 
 impl Check<'_> {
-    /// All that the entry has to ask. `run_as_root` is only there for the root helper.
-    fn look(&self, run: &RunCheck, run_as_root: Option<&RunCheck>) -> Checked {
-        // The other checks of an entry have the rights of its main one.
-        let run_other = run_as_root.filter(|_| self.needs_root).unwrap_or(run);
-        let ask = |script| interpret(run_other(script, LIMIT), false);
-        let state = self.state(run, run_as_root);
+    /// All that the entry has to ask.
+    fn look(&self, run: &RunCheck, is_root: bool) -> Checked {
+        let ask = |script| interpret(run(script, LIMIT), false);
+        let state = self.state(run, is_root);
         let in_place = self.in_place.filter(|_| state == State::ToDo);
         let is_incomplete = in_place.is_some_and(|script| ask(script) == State::Done);
         let is_there = state.is_applied() || is_incomplete;
@@ -370,8 +358,7 @@ impl Check<'_> {
             _ => Signer::Undetermined,
         });
         let older_kernel = self.older_kernel.filter(|_| !is_there);
-        let older_kernel =
-            older_kernel.and_then(|script| OlderKernel::read(run_other(script, LIMIT)));
+        let older_kernel = older_kernel.and_then(|script| OlderKernel::read(run(script, LIMIT)));
         Checked {
             id: self.id.to_owned(),
             state,
@@ -381,15 +368,13 @@ impl Check<'_> {
         }
     }
 
-    fn state(&self, run: &RunCheck, run_as_root: Option<&RunCheck>) -> State {
+    fn state(&self, run: &RunCheck, is_root: bool) -> State {
         let Some(script) = self.script else {
             return State::ToDo;
         };
-        let run = match (self.needs_root, run_as_root) {
-            (true, None) => return ask_without_root(self.without_root, run),
-            (true, Some(run_as_root)) => run_as_root,
-            (false, _) => run,
-        };
+        if self.needs_root && !is_root {
+            return ask_without_root(self.without_root, run);
+        }
         interpret(run(script, LIMIT), self.reports_updates)
     }
 }

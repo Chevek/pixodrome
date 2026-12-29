@@ -131,27 +131,15 @@ impl Analysis {
     }
 
     /// The same, for the root helper and for the decision about the kernel, the driver and the key
-    /// only: the checks run with the rights of the user (`run`), or of root for those that need
-    /// them. It comes after [`analyse_for`], and only looks at what the plan looks at.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "the root helper is to judge a list on these facts"
-        )
-    )]
-    pub(crate) fn check_decision_states(
-        &mut self,
-        catalogue: &Catalogue,
-        run: &RunCheck,
-        run_as_root: &RunCheck,
-    ) {
+    /// only. All the checks run as root: the user could change what a program of the user answers.
+    /// It comes after [`analyse_for`], and only looks at what the plan looks at.
+    pub(crate) fn check_decision_states(&mut self, catalogue: &Catalogue, run_as_root: &RunCheck) {
         let modifications = catalogue.modifications.iter();
         let modifications =
             modifications.filter(|m| m.role.is_some() && is_relevant(m, catalogue, self));
         let leftovers = catalogue.leftovers.iter().filter(|l| l.role.is_some());
-        self.states = check_states_as_root(modifications, leftovers, run, run_as_root);
-        self.check_kernels(catalogue, run);
+        self.states = check_states_as_root(modifications, leftovers, run_as_root);
+        self.check_kernels(catalogue, run_as_root);
     }
 
     /// What is asked besides the states, of the driver and of the kernels.

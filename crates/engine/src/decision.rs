@@ -1,6 +1,7 @@
 //! Which kernel, which NVIDIA driver and which key: the whole decision, from what is known of the
-//! computer and from what the user asks for. Not used yet: the plan still follows the rules of the
-//! catalogue. `decision/comparison.rs` says where they differ, and why. See docs/adr/0011.
+//! computer and from what the user asks for. The root helper judges every list with [`check`], in
+//! `review.rs`. The plan does not use [`decide`] yet: it still follows the rules of the catalogue, and
+//! `decision/comparison.rs` says where they differ, and why. See docs/adr/0011.
 //!
 //! Two pure functions, which share only the types of this file:
 //!
@@ -19,6 +20,8 @@
 //! `decision/examples.rs`; `decision/proof.rs` goes through every computer and every request.
 #![deny(clippy::wildcard_enum_match_arm)]
 
+#[cfg(test)]
+mod acceptance;
 mod check;
 #[cfg(test)]
 mod comparison;
@@ -38,7 +41,7 @@ pub(crate) use decide::decide;
 pub(crate) use entries::Entries;
 pub(crate) use wish::{Followed, Part, follow};
 
-use crate::Answer;
+use crate::{Answer, Detection};
 
 /// The generation of driver that an NVIDIA card takes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -436,14 +439,35 @@ pub(crate) enum Obstacle {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Refusal {
     Twice(Step),
-    /// They cannot be together, in this list or with what is there.
-    Incompatible(Step),
-    /// Not for this computer, or nothing tells.
-    NotForThisComputer(Step),
-    /// Something has to be there, or to come before it.
-    TooEarly(Step),
+    /// The list has both.
+    Incompatible(Step, Step),
+    /// With what is on the computer.
+    IncompatibleWith(Step, Found),
+    NotForThisComputer(Step, Unfit),
+    /// One of these has to be there, or to come before it.
+    TooEarly(Step, &'static [Step]),
     /// The key is only asked for: what works, or perhaps, would be lost if it is not confirmed.
     AwaitingKey(Step),
     /// The driver lacks its module, and this does not repair it.
     RepairFirst(Step),
+}
+
+/// What is on the computer, and that a step cannot go with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Found {
+    Driver(Driver),
+    /// The one of RPM Fusion.
+    OtherDriver,
+    /// Nothing tells whether there is one.
+    PerhapsDriver,
+    /// The next start asks for it on the MOK screen.
+    LocalKeyRequest,
+}
+
+/// What makes a step unfit for this computer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Unfit {
+    Without(Detection),
+    With(Detection),
+    Unknown(Detection),
 }

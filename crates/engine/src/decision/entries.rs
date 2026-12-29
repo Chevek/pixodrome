@@ -34,6 +34,11 @@ impl<'a> Entries<'a> {
         self.modifications[Role::from(step) as usize]
     }
 
+    /// What this entry does. `None` if the decision does not know it.
+    pub(crate) fn step(&self, id: &str) -> Option<Step> {
+        Step::ALL.into_iter().find(|step| self.get(*step).id == id)
+    }
+
     pub(crate) fn leftover(&self, role: LeftoverRole) -> &'a Leftover {
         self.leftovers[role as usize]
     }

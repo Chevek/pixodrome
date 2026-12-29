@@ -7,7 +7,7 @@ use crate::{Executor, RefusalReason, User};
 /// Finds the whole list in the catalogue, or refuses it with every reason. The
 /// interface is not trusted: the machine is analysed again. `machine` reads with
 /// the rights of root, but the checks run with those of the user, as for the plan, unless they
-/// need root.
+/// need root, or decide about the kernel, the driver and the keys.
 pub fn read_list<'a>(
     ids: &[String],
     catalogue: &'a Catalogue,

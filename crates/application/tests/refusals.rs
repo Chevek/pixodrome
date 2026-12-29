@@ -207,6 +207,39 @@ fn the_desktop_comes_from_the_display_manager_and_not_from_the_interface() {
     );
 }
 
+/// With the real catalogue. A modified interface runs with the rights of the user, so root asks by
+/// itself what decides: which driver, which kernel, which keys.
+#[test]
+fn what_would_break_the_driver_or_the_protected_games() {
+    const REAL: &str = include_str!("../../../modifications.toml");
+    let catalogue = pixodrome_engine::load_catalogue(REAL).unwrap();
+    let mut modifications = catalogue.modifications.iter();
+    let performance = modifications.find(|m| m.id == "nvidia-driver").unwrap();
+    let performance = performance.check.as_deref().unwrap();
+    let machine = FakeMachine::fedora("45", "GNOME")
+        .file(INSTALLED_CATALOGUE, REAL)
+        .pci(&[NVIDIA])
+        .dir("/sys/class/tpm", &["tpm0"])
+        .file("/sys/class/tpm/tpm0/tpm_version_major", "2\n")
+        .dir("/sys/class/iommu", &["ivhd0"])
+        .secure_boot(true, None)
+        .other_commands(1)
+        .command(performance, 0, "");
+    let computer = FakeComputer::new(machine).checked_as_root(performance);
+    assert_eq!(
+        refused(&computer, &["eac-boot-entry"]),
+        json!([{
+            "code": "incompatible-with-computer",
+            "id": "eac-boot-entry",
+            "with": "nvidia-driver",
+        }])
+    );
+    assert_eq!(
+        refused(&computer, &["terra", "universal-blue-key", "nvidia-signed"]),
+        json!([{ "code": "awaiting-universal-blue-key", "id": "nvidia-signed" }])
+    );
+}
+
 /// The reasons of the engine share the codes of the event, without a level more.
 #[test]
 fn every_reason_is_read_as_it_was_written() {
@@ -214,6 +247,17 @@ fn every_reason_is_read_as_it_was_written() {
         json!({ "code": "no-session-user" }),
         json!({ "code": "unknown", "id": "terra" }),
         json!({ "code": "awaiting-local-key", "id": "nvidia-driver" }),
+        json!({ "code": "awaiting-universal-blue-key", "id": "nvidia-signed" }),
+        json!({
+            "code": "incompatible-with-computer",
+            "id": "eac-boot-entry",
+            "with": "nvidia-driver",
+        }),
+        json!({
+            "code": "perhaps-incompatible-with-computer",
+            "id": "eac-boot-entry",
+            "with": "nvidia-rpmfusion",
+        }),
         json!({ "code": "leftover-undetermined", "id": "a", "reason": { "code": "timed-out" } }),
     ] {
         let read: RefusalReason = serde_json::from_value(reason.clone()).unwrap();

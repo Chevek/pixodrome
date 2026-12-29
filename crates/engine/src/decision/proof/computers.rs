@@ -227,7 +227,7 @@ pub(super) fn count_doubts(facts: &Facts) -> usize {
 }
 
 /// Every computer that these facts can be.
-pub(super) fn possibilities(facts: &Facts) -> Vec<Facts> {
+pub(in crate::decision) fn possibilities(facts: &Facts) -> Vec<Facts> {
     let mut all = vec![*facts];
     if facts.firmware == Firmware::Unknown {
         split(&mut all, &[Firmware::On, Firmware::Off], |facts, value| {
