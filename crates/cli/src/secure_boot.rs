@@ -96,6 +96,11 @@ fn about_local_key(key: LocalKey) -> Option<&'static str> {
             "A former key of akmods is enrolled as a MOK key, but akmods no longer signs with it. It \
              stays enrolled."
         }
+        LocalKey::Leaving => {
+            "The next start asks to remove the key that akmods made on this computer, on the MOK \
+             screen. Pixodrome no longer signs anything with it, unless you miss that screen: it is \
+             then still enrolled."
+        }
         LocalKey::Absent | LocalKey::Undetermined => return None,
     })
 }
@@ -165,6 +170,9 @@ fn sentence(effect: &SecureBootEffect, is_change: bool) -> String {
         SecureBootEffect::RefusedKernelsInstalled(RefusedKernels { kernels, cause }) => {
             let why = match cause {
                 KernelRefusal::NotSigned => "not signed for Secure Boot, so it cannot start",
+                KernelRefusal::LosesKey => {
+                    "Secure Boot refuses it once the key of this computer is removed"
+                }
                 KernelRefusal::RefusesDriver => "it refuses the NVIDIA driver with Secure Boot",
                 KernelRefusal::Undetermined => {
                     "it cannot be used with Secure Boot and the NVIDIA driver"

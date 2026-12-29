@@ -11,11 +11,11 @@ use crate::Failure;
 use pixodrome_engine::{
     ActionKind, Analysis, Answer, CatalogueError, ChoiceError, ContraryOption, Detection, EacCheck,
     EacCondition, EacState, EacSubject, Excluded, ExcludedReason, ExpectedRestart,
-    FOLLOW_DEFAULT_KERNEL, FaultyModule, KeptKernel, LeftInPlaceReason, Leftover, LeftoverOutcome,
-    Modification, ModuleSignature, NotReadyReason, OLDER_KERNEL_ROOM, Place, Plan, PlannedLeftover,
-    REMOVE_REFUSED_KERNELS, REMOVE_SUPERSEDED_KERNEL, Refusal, RefusedKernels, Retained,
-    RetainedReason, Rule, SHOW_DEFAULT_ENTRY, SUPPORTED_FEDORA, SecureBoot, State,
-    UndeterminedReason, Violation, Warning,
+    FOLLOW_DEFAULT_KERNEL, FaultyModule, KeptKernel, LIST_ENROLLED_KEYS, LeftInPlaceReason,
+    Leftover, LeftoverOutcome, Modification, ModuleSignature, NotReadyReason, OLDER_KERNEL_ROOM,
+    Place, Plan, PlannedLeftover, REMOVE_REFUSED_KERNELS, REMOVE_SUPERSEDED_KERNEL, Refusal,
+    RefusedKernels, Retained, RetainedReason, Rule, SHOW_DEFAULT_ENTRY, SUPPORTED_FEDORA,
+    SecureBoot, State, UndeterminedReason, Violation, Warning,
 };
 use serde_json::{Map, Value, json};
 
@@ -620,6 +620,14 @@ fn warning(warning: &Warning) -> Value {
             "after": after,
             "add": add,
             "setup_mode": setup_mode,
+        }),
+        Warning::ProtectedGamesOnRequest { add } => {
+            json!({ "code": "protected-games-on-request", "add": add })
+        }
+        Warning::OtherUnknownKey { id } => json!({
+            "code": "other-unknown-key",
+            "id": id,
+            "check_command": LIST_ENROLLED_KEYS,
         }),
         Warning::TurnSecureBootBackOn { key } => {
             json!({ "code": "turn-secure-boot-back-on", "key": key })

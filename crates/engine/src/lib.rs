@@ -33,6 +33,7 @@ mod eac;
 mod expected_restart;
 mod kept_kernel;
 mod local_key_first;
+mod local_key_removal;
 mod machine;
 mod plan;
 mod precautions;
@@ -64,6 +65,7 @@ pub use kept_kernel::{
     FEDORA_SIGNATURE_CHECK, KEPT_KERNEL_CHECK, KeptKernel, OLDER_KERNEL_ROOM, OlderKernelRoom,
     kept_kernel,
 };
+pub use local_key_removal::{LIST_ENROLLED_KEYS, LOCAL_KEY_REMOVAL};
 pub use machine::{CommandOutput, Machine, System};
 pub use plan::{
     ChoiceError, Choices, Excluded, ExcludedReason, FedoraDefault, LeftInPlaceReason,

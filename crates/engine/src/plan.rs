@@ -158,6 +158,14 @@ pub enum Warning {
         /// already on, and nothing remains to do in the firmware.
         setup_mode: bool,
     },
+    /// Secure Boot is on, and the local key keeps the games that need Easy Anti-Cheat v2 from
+    /// starting. The user can go back to them: `add` asks to remove this key, after what comes
+    /// first. An information: nothing is to be done.
+    ProtectedGamesOnRequest { add: Vec<String> },
+    /// Another unknown MOK key is enrolled besides the local one. Pixodrome never removes it: the
+    /// EAC entry `id` stays out, even without the local key.
+    /// [`LIST_ENROLLED_KEYS`](crate::LIST_ENROLLED_KEYS) shows it.
+    OtherUnknownKey { id: String },
     /// The firmware is in Setup Mode, so Secure Boot is off: to be turned back on
     /// after the application. Without a personal key, which would then be already
     /// done, the firmware first needs its factory keys.

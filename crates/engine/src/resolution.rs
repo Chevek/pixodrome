@@ -670,6 +670,8 @@ impl<'a, 'i> Resolution<'a, 'i> {
         warnings.extend(next_pass.map(Warning::from));
         warnings.extend(self.usage_to_choose(selection));
         warnings.extend(self.eac_entry_later(selection));
+        warnings.extend(self.protected_games_on_request(selection));
+        warnings.extend(self.other_unknown_key(selection));
         let reminder = self.secure_boot_reminder(selection);
         let told = refused_driver.as_ref().map(|(driver, _)| *driver);
         warnings.extend(self.not_ready_for_secure_boot(selection, reminder.as_ref(), told));
@@ -1256,6 +1258,7 @@ impl<'a, 'i> Resolution<'a, 'i> {
         let is_on_request = |key: &Modification| {
             let is_local = dependent.unsigned_kernel
                 && key.id == LOCAL_KEY_REQUEST
+                && self.analysis.local_key() != LocalKey::Leaving
                 && self.analysis.state(key) != State::Done;
             (is_local || self.is_key_on_request(key)) && !self.choices.refused.contains(&key.id)
         };

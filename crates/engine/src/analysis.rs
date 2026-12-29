@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::detections::{
     Detections, deduce_nvidia_with_secure_boot, detect, detect_brand, detect_local_key,
-    is_made_by_dell, lacks_secure_boot,
+    detect_other_unknown_key, is_made_by_dell, lacks_secure_boot,
 };
 use crate::driver_module::{DriverSignature, MissingModule};
 use crate::eac::blocking_options;
@@ -37,6 +37,7 @@ pub struct Analysis {
     pub(crate) lacks_secure_boot: bool,
     detections: Detections,
     local_key: LocalKey,
+    other_unknown_key: Answer,
     /// By earlier applications.
     pub expected_restart: Option<ExpectedRestart>,
     /// The startup options that prevented the EAC entry. They may have changed since.
@@ -80,6 +81,11 @@ impl Analysis {
         self.local_key
     }
 
+    /// Whether an unknown MOK key is enrolled that is not the one of this computer.
+    pub(crate) fn other_unknown_key(&self) -> Answer {
+        self.other_unknown_key
+    }
+
     /// The same machine, if Secure Boot was in this state.
     pub(crate) fn if_secure_boot_was(&self, on: bool) -> Self {
         let mut other = self.clone();
@@ -109,7 +115,15 @@ impl Analysis {
     /// The same machine, once its unknown MOK keys are gone.
     pub(crate) fn without_unknown_mok(&self) -> Self {
         let mut other = self.clone();
-        other.detections.record(Detection::UnknownMok, Answer::No);
+        for detection in [
+            Detection::UnknownMok,
+            Detection::RemovableMok,
+            Detection::CachyosWithLocalKey,
+        ] {
+            other.detections.record(detection, Answer::No);
+        }
+        other.local_key = LocalKey::Absent;
+        other.other_unknown_key = Answer::No;
         other
     }
 
@@ -231,6 +245,7 @@ pub fn analyse_for(
         lacks_secure_boot: lacks_secure_boot(machine),
         detections: detect(machine),
         local_key: detect_local_key(machine),
+        other_unknown_key: detect_other_unknown_key(machine),
         expected_restart: ExpectedRestart::read(machine),
         eac_entry_blocked_by: blocking_options(machine),
         states: States::default(),

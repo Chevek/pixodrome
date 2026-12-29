@@ -262,10 +262,10 @@ fn an_enrolled_key_that_will_not_do_changes_nothing() {
     let replaced = enrolled()
         .bytes(LOCAL_KEY, b"another certificate")
         .bytes(FORMER_LOCAL_KEY, LOCAL_CERTIFICATE);
-    let to_delete = enrolled().local_key();
+    let to_delete = enrolled().local_key().local_key_to_delete(true);
     for (machine, expected) in [
         (replaced, LocalKey::Replaced),
-        (to_delete, LocalKey::Enrolled),
+        (to_delete, LocalKey::Leaving),
     ] {
         let machine = machine.command(LOCAL_KEY_CHECK, 1, "");
         assert_eq!(analyse(&machine).unwrap().local_key(), expected);
@@ -554,7 +554,11 @@ fn a_kernel_that_is_there_is_signed_once_the_key_is_confirmed() {
     let after = confirmed(&catalogue, there(&[FEDORA])).dir("/boot", &boot);
     let second = plan(&catalogue, &after, &[]);
     assert_eq!(kernels_to_run(&second), [LOCAL_SIGNING, DEFAULT]);
-    assert_eq!(second.warnings, []);
+    // The way back only informs.
+    let to_play = Warning::ProtectedGamesOnRequest {
+        add: vec!["akmods-key-removal".into()],
+    };
+    assert_eq!(second.warnings, [to_play]);
     let mut retained = second.retained.iter();
     assert!(retained.any(|r| r.modification.id == LTO));
 }

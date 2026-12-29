@@ -3,15 +3,16 @@
 //! the plan retains nothing for either. See docs/adr/0008.
 
 use crate::eac::EAC_ENTRY;
+use crate::local_key_removal::LOCAL_KEY_REMOVAL;
 use crate::resolution::{NVIDIA_DRIVERS, Resolution, Selection};
 use crate::secure_boot::{
     KernelVerdict, driver_for_secure_boot, kernel_verdict, kernels_not_accepted, way_back_to_fedora,
 };
 use crate::suitability::may_have_its_hardware;
-use crate::{Detection, Modification, State, Usage, Warning};
+use crate::{Answer, Detection, Modification, State, Usage, Warning};
 
 /// What the games that need Easy Anti-Cheat v2 take on this computer.
-struct ToPlay<'a> {
+pub(crate) struct ToPlay<'a> {
     /// What tells, once it is chosen, that this is what the computer is for.
     add: Vec<String>,
     /// To add too, as Secure Boot would refuse a kernel that is there: the way back to the
@@ -19,11 +20,11 @@ struct ToPlay<'a> {
     fedora_default: Option<&'a Modification>,
     /// What has to remove an unknown MOK key before the EAC entry can come. Nothing if
     /// this entry comes at once.
-    first: Option<&'a Modification>,
+    pub(crate) first: Option<&'a Modification>,
 }
 
 impl ToPlay<'_> {
-    fn whole_answer(&self) -> Vec<String> {
+    pub(crate) fn whole_answer(&self) -> Vec<String> {
         let default = self.fedora_default.map(|m| m.id.clone());
         self.add.iter().cloned().chain(default).collect()
     }
@@ -114,10 +115,10 @@ impl<'a> Resolution<'a, '_> {
     }
 
     /// What to add for the games that need Easy Anti-Cheat v2: the keys of the factory are
-    /// enough for them. They refuse an unknown MOK key, which only a driver for an NVIDIA
-    /// card brings the removal of. The one that is selected or in place stays: with two
-    /// cards, another one would do too.
-    fn to_play_protected_games(&self, selection: &Selection<'a>) -> Option<ToPlay<'a>> {
+    /// enough for them. They refuse an unknown MOK key: the driver for an NVIDIA card brings its
+    /// removal, and the user asks for it with another card. The driver that is selected or in place
+    /// stays: with two cards, another one would do too.
+    pub(crate) fn to_play_protected_games(&self, selection: &Selection<'a>) -> Option<ToPlay<'a>> {
         let mut driver = None;
         if self.may_have_nvidia() {
             let is_possible = |m: &Modification| self.possible(&m.id).is_some();
@@ -134,7 +135,17 @@ impl<'a> Resolution<'a, '_> {
             add.insert(0, EAC_ENTRY.into());
             None
         } else {
-            let first = self.lift_of(driver?)?;
+            if self.analysis.other_unknown_key() == Answer::Yes {
+                return None;
+            }
+            let first = match driver {
+                Some(driver) => self.lift_of(driver)?,
+                None => {
+                    let removal = self.possible(LOCAL_KEY_REMOVAL)?;
+                    add.push(removal.id.clone());
+                    removal
+                }
+            };
             self.has_eac_entry_without_unknown_key(&add)
                 .then_some(Some(first))?
         };
@@ -149,7 +160,7 @@ impl<'a> Resolution<'a, '_> {
 
     /// Whether the EAC entry can come with these once the unknown MOK key is gone. A missing
     /// TPM, for example, or a refusal still keeps it out.
-    fn has_eac_entry_without_unknown_key(&self, with: &[String]) -> bool {
+    pub(crate) fn has_eac_entry_without_unknown_key(&self, with: &[String]) -> bool {
         let analysis = self.analysis.without_unknown_mok();
         let mut choices = self.choices.clone();
         choices.added.push(EAC_ENTRY.into());

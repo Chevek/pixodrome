@@ -1700,10 +1700,15 @@ fn says_in_setup_mode_that_an_unknown_key_puts_the_protected_games_in_two_passes
                  not come yet: ";
     assert!(output.contains(later), "{output}");
 
-    // Nothing removes this key without an NVIDIA card.
+    // Without an NVIDIA card, only the removal is to choose.
     let (_, output, _) = command(&["plan"], &modern_machine().setup_mode(Some(&list)));
-    assert!(output.contains("depends on what you want"), "{output}");
-    assert!(!output.contains("- play the games"), "{output}");
+    for play in [
+        "computer. This plan asks to remove the key of akmods, and no other one. After it, restart, ",
+        "turn Secure Boot on. To choose this: --add akmods-key-removal;\n",
+    ] {
+        assert!(output.contains(play), "{output}");
+    }
+    assert!(!output.contains("This plan has the NVIDIA"), "{output}");
 }
 
 /// An AMD card, a recent processor and all that Easy Anti-Cheat v2 needs.
