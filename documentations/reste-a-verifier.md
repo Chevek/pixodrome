@@ -64,9 +64,7 @@ Tout ce qui reste à y voir :
 
 ## Vrai firmware et vrai clavier
 
-- Passage en Setup Mode avec les étapes de chaque marque, Dell compris.
-- Enrôlement avec `--firmware-builtin`, quand le firmware expose ses clés d'usine.
-- Retour aux clés d'usine, puis clé MOK gardée.
+- Setup Mode, préparation, puis retour aux clés d'usine avec le nom de ce choix chez chaque marque : la clé MOK est gardée, et l'ordinateur démarre. Fait en machine virtuelle seulement (essai AA).
 - Écran MOK avec un vrai clavier AZERTY.
 - Noyau CachyOS avec la clé locale, écran MOK manqué puis confirmé : fait en machine virtuelle seulement (essai V).
 - Revenir aux jeux protégés depuis la clé locale, avec et sans carte NVIDIA : « Delete MOK » manqué, puis confirmé. Fait en machine virtuelle seulement (essai Y).

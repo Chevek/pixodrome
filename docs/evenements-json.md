@@ -144,7 +144,6 @@ Ce qui ne va pas dans la liste. `unknown` et `duplicate` cachent les autres.
 | `duplicate` | `id` | présent deux fois |
 | `other-desktop` | `id`, `desktops` | faite pour un autre bureau |
 | `not-detected`, `none-detected`, `ruled-out`, `undetermined` | `id`, `detections` | ne convient pas à la machine, avec le [sens du plan](plan-json.md#pourquoi-une-modification-est-écartée). `ruled-out` et `undetermined` valent aussi pour les conditions d'un reste |
-| `awaiting-setup-mode` | `id` | ses commandes exigent le Setup Mode |
 | `awaiting-local-key` | `id` | c'est un noyau CachyOS, ce qui le met par défaut, ou ce qui remplacerait un pilote en place, avant que la clé locale, demandée par la même liste, soit confirmée |
 | `incompatible` | `ids`, deux | ces deux-là ne vont pas ensemble |
 | `missing-prerequisite` | `id`, `candidates` | il lui faut une de ces modifications, ni appliquée ni dans la liste |
@@ -333,7 +332,7 @@ L'interface :
 4. dit quoi faire s'il est perdu : voir ci-dessous ;
 5. sans bilan (application interrompue), montre aussi le code, comme incertain.
 
-**Code perdu.** Si `NextSteps::gives_new_mok_code` vaut `true`, relancer la même application, avec les mêmes choix, refait les demandes avec un nouveau code. Avec `eac-entry-later`, nommer les choix de son `add` : la question sur l'usage n'est pas reposée avant le redémarrage. S'il vaut `false`, Secure Boot est inactif : choisir « Continue boot » à l'écran MOK, et la clé sera redemandée une fois Secure Boot actif.
+**Code perdu.** Si `NextSteps::gives_new_mok_code` vaut `true`, relancer la même application, avec les mêmes choix, refait les demandes avec un nouveau code. Avec `eac-entry-later`, nommer les choix de son `add`. S'il vaut `false`, Secure Boot est inactif : choisir « Continue boot » à l'écran MOK, et la clé sera redemandée une fois Secure Boot actif.
 
 Les phrases et les étapes de l'écran sont dans `crates/cli/src/apply.rs`, fonction `write_mok_screen`.
 
@@ -347,8 +346,8 @@ Les phrases et les étapes de l'écran sont dans `crates/cli/src/apply.rs`, fonc
 | `after_restart`, `new_session` | ce qui attend un redémarrage, ou la prochaine session |
 | `unfinished` | ce dont le démarrage a besoin et qui n'a pas abouti. Déconseiller de redémarrer, dire d'appliquer de nouveau **sans refuser la modification** : la refuser ne lève pas la prudence |
 | `not_ready` | l'avertissement `not-ready-for-secure-boot`. Dire quoi faire pour chaque élément |
-| `firmware` | l'avertissement du plan sur Secure Boot, à rappeler |
-| `eac_entry_later` | l'avertissement du même nom, avec Secure Boot actif : dire de relancer Pixodrome après le redémarrage |
+| `firmware` | l'avertissement du plan sur Secure Boot, à rappeler. `turn-secure-boot-back-on` avec `after_restart` non vide : dire de redémarrer normalement, puis de relancer Pixodrome, et de **ne pas** restaurer les clés d'usine avant |
+| `eac_entry_later` | l'avertissement du même nom : dire de relancer Pixodrome après le redémarrage |
 | `next_pass` | ce qui attend la clé locale, selon l'avertissement `local-key-first`. `start` dit quand relancer avec les mêmes choix : `AfterMokScreen`, après le redémarrage et l'écran MOK ; `Now`, tout de suite, car Secure Boot accepte déjà la clé ; `OnceKeyIsAskedFor`, la demande n'a pas abouti et elle est à refaire. Cet échec n'est pas dans `unfinished` : ni le pilote en place ni le noyau de Fedora n'ont besoin de cette clé |
 | `unsigned_kernels` | l'avertissement `unsigned-kernels`, avec les seuls noyaux installés : le bilan doit le répéter |
 | `default_kernel` | l'avertissement `default-kernel-ignored` ou `default-kernel-unknown`, si cette application a lancé le pilote ou le choix qu'il nomme : le bilan doit le répéter, car un autre noyau peut démarrer |
@@ -365,8 +364,8 @@ Quand `restarts` est vide :
 
 Deux cas où seul le redémarrage normal est proposé, même si le firmware doit suivre :
 
-- la clé personnelle vient d'être enrôlée : `firmware` vaut `check-secure-boot-after-restart` ;
-- en Setup Mode, le retrait de la clé d'`akmods` attend l'écran MOK : `firmware` vaut `eac-entry-later`, et `not_ready` attend l'analyse suivante. Avec Secure Boot actif, `not_ready` compte toujours, car le prochain démarrage refuserait déjà ce qu'il nomme.
+- une clé personnelle vient d'être enrôlée : `firmware` vaut `check-secure-boot-after-restart` ;
+- en Setup Mode, quelque chose attend le redémarrage : ce que cette application a changé n'est jugé qu'après lui. Les clés d'usine ne sont proposées qu'au passage suivant, si `not_ready` est alors vide.
 
 ### Demander le redémarrage
 

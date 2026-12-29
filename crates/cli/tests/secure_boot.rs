@@ -769,7 +769,7 @@ fn a_kernel_is_said_neither_signed_nor_unsigned_if_the_key_gives_no_answer() {
         machine.command(&key, 126, "")
     };
     let affirmed = [
-        "Secure Boot is on, and refuses",
+        "Secure Boot refuses the NVIDIA driver",
         "no key that it accepts",
         "not signed for Secure Boot",
         "signed with a key of this computer: it can",

@@ -84,7 +84,7 @@ Champs en plus :
 |---|---|
 | `null` | le système n'a pas démarré en UEFI, que Secure Boot exige |
 | `unsupported` | ce firmware ne connaît pas Secure Boot |
-| `setup-mode` | restaurer les clés d'usine, puis activer Secure Boot. Cela efface la clé personnelle, s'il y en a une |
+| `setup-mode` | lancer Pixodrome : il prépare l'ordinateur, puis dit quand restaurer les clés d'usine et activer Secure Boot. Ne pas conseiller de les restaurer avant : l'ordinateur pourrait ne plus démarrer |
 | `off` | proposer « changer Secure Boot » dans Pixodrome. S'il est déjà actif dans le firmware, ce sont les contrôles de shim qui sont désactivés : `sudo mokutil --enable-validation` les réactive |
 | `undetermined` | Secure Boot est inactif, mais le Setup Mode est illisible : Pixodrome ne peut rien préparer. Dire de démarrer sur le noyau de Fedora avant de l'activer dans le firmware |
 
