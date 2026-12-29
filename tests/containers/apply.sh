@@ -378,7 +378,7 @@ try_transactions() {
 
     expect_blocked script
     shown "(script): failed: DNF was blocked"
-    shown "this modification does not declare: dos2unix"
+    shown "or the one that starts by default: dos2unix"
     expect "the script went on, but the modification still fails" "test -e /after-the-script"
 
     apply 0 --add declared --yes
