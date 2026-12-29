@@ -47,6 +47,7 @@ Spec : [ticket nº 135](https://github.com/Chevek/pixodrome/issues/135). Décisi
 - **29/12/2026, passer d'un pilote qui marche à « Protected Games »** : deux passages, la clé d'Universal Blue d'abord, le pilote ensuite. Le pilote en place marche encore si l'écran MOK est manqué. Coût accepté : un redémarrage de plus qu'avant.
 - **29/12/2026, `akmods` seul et `/tmp` trop petit** ([ticket nº 162](https://github.com/Chevek/pixodrome/issues/162)) : Pixodrome ne change pas le réglage du service de Fedora. Un module coupé par une mise à jour faite sans Pixodrome est réparé à son prochain passage. Le réglage écarté est dans `documentations/nvidia.md`.
 - **29/12/2026, essais longs** : une seule version de Fedora par ticket, les deux par lot ; un ticket peut commencer avant la fin des essais du précédent, sauf pour le démarrage et les clés ; les grands essais restent sur l'ordinateur du mainteneur, pas sur GitHub. Règles : `docs/agents/travail-en-parallele.md`.
+- **29/12/2026, choix du noyau par défaut** : quand l'utilisateur choisit Fedora par défaut et garde CachyOS installé, Pixodrome respecte ce choix aux passages suivants, sauf pour protéger le démarrage.
 
 ## 4. Moteur ouvert aux autres bureaux, à la console et à SSH
 
