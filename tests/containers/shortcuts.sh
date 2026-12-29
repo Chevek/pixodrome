@@ -11,9 +11,11 @@
 # - depmod gives back what it made from the same content of the same modules. The packages of one
 #   kernel run it four times, 3 s each.
 # - The packages that rpm builds, the module among them, are compressed less: 17 s for the series 580.
+# - dracut makes the same startup image, compressed less, and does not list its files in the log.
+# - akmods does not leave its failure for 7 s on the screen of the startup.
 set -euo pipefail
 [[ -e /run/.containerenv && ! -e /etc/ccache.conf ]] || { echo "only once, in a container" >&2; exit 1; }
-mkdir -p /var/cache/depmod
+mkdir -p /var/cache/depmod /etc/dracut.conf.d
 
 dnf install -y --setopt=install_weak_deps=False ccache kmod
 for compiler in gcc g++ cc c++ clang clang++; do ln -s /usr/bin/ccache "/usr/local/bin/$compiler"; done
@@ -61,3 +63,16 @@ END
 chmod +x /usr/sbin/depmod
 
 printf '%s\n' '%_binary_payload w1.zstdio' '%_source_payload w1.zstdio' > /etc/rpm/macros.trials
+printf '%s\n' 'compress="zstd -1 -T0"' 'sysloglvl="4"' > /etc/dracut.conf.d/90-trials.conf
+
+# The services of systemd do not have the environment of the container.
+mkdir -p /etc/systemd/system.conf.d
+printf '%s\n' '[Manager]' DefaultEnvironment=HARDLINK=no > /etc/systemd/system.conf.d/90-trials.conf
+
+cat > /usr/local/bin/sleep <<'END'
+#!/usr/bin/bash
+{ read -r parent < "/proc/$PPID/comm"; } 2> /dev/null
+[[ $parent != akmods ]] || exit 0
+exec /usr/bin/sleep "$@"
+END
+chmod +x /usr/local/bin/sleep
