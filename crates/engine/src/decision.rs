@@ -215,6 +215,9 @@ pub(crate) enum Signed {
     No,
     /// The one with which `akmods` signs today.
     LocalKey,
+    /// Another MOK key, or nothing tells that it is the one above: the one that `akmods` had before,
+    /// that of another program, or one that only root can compare. Secure Boot accepts it too.
+    OtherMokKey,
     /// The one of an older Pixodrome.
     PersonalKey,
     Unknown,

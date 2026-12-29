@@ -113,7 +113,12 @@ pub(super) fn all_kernels(
     card: Card,
     doubts: Doubts,
 ) -> Vec<(InstalledCachyos, DefaultKernel)> {
-    let mut signatures = vec![Signed::No, Signed::LocalKey, Signed::PersonalKey];
+    let mut signatures = vec![
+        Signed::No,
+        Signed::LocalKey,
+        Signed::OtherMokKey,
+        Signed::PersonalKey,
+    ];
     let mut defaults = vec![
         DefaultKernel::Fedora,
         DefaultKernel::FedoraSinceThisStart,
@@ -159,9 +164,16 @@ pub(super) fn variant(processor: Processor, card: Card) -> Variant {
     }
 }
 
-/// Whether these facts can be together: a module is only accepted thanks to a key.
+/// Whether these facts can be together: a module is only accepted thanks to a key, and what another MOK
+/// key signed tells that there is one.
 pub(super) fn exists(facts: &Facts) -> bool {
     let keys = &facts.keys;
+    if signed(facts) == Some(Signed::OtherMokKey)
+        && keys.other == Answer::No
+        && matches!(keys.local, LocalKey::Absent | LocalKey::Leaving)
+    {
+        return false;
+    }
     let (is_built, module) = match facts.driver {
         InstalledDriver::None | InstalledDriver::Unknown => return true,
         InstalledDriver::RpmFusion { module } => (true, module),
@@ -297,7 +309,12 @@ pub(in crate::decision) fn possibilities(facts: &Facts) -> Vec<Facts> {
         split(&mut all, &kernels, |facts, value| facts.cachyos = value);
     }
     if signed(facts) == Some(Signed::Unknown) {
-        let signatures = [Signed::No, Signed::LocalKey, Signed::PersonalKey];
+        let signatures = [
+            Signed::No,
+            Signed::LocalKey,
+            Signed::OtherMokKey,
+            Signed::PersonalKey,
+        ];
         split(&mut all, &signatures, |facts, value| {
             *signed_mut(facts).unwrap() = value;
         });
@@ -448,7 +465,9 @@ fn await_key(facts: &mut Facts, is_local: bool, is_new: bool) {
 fn restart(facts: &Facts, is_confirmed: bool) -> Facts {
     let mut next = *facts;
     next.awaits_restart = false;
+    let has_former = signed(facts) == Some(Signed::OtherMokKey) && facts.keys.other == Answer::No;
     next.keys.local = match (facts.keys.local, is_confirmed) {
+        (LocalKey::Requested, false) if has_former => LocalKey::Replaced,
         (LocalKey::Requested, true) | (LocalKey::Leaving, false) => LocalKey::Enrolled,
         (LocalKey::Requested, false) | (LocalKey::Leaving, true) => LocalKey::Absent,
         (other, _) => other,
@@ -540,6 +559,11 @@ pub(in crate::decision) fn starts(facts: &Facts) -> bool {
             match signed {
                 Signed::No | Signed::Unknown => false,
                 Signed::LocalKey => keys.local == LocalKey::Enrolled,
+                // The one of before goes with the one of today.
+                Signed::OtherMokKey => {
+                    keys.other != Answer::No
+                        || !matches!(keys.local, LocalKey::Absent | LocalKey::Leaving)
+                }
                 Signed::PersonalKey => keys.personal == Answer::Yes,
             }
         }

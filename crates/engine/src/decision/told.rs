@@ -247,8 +247,16 @@ fn untold(facts: &Facts, plan: &Plan, entries: &Entries) -> Option<&'static str>
         )
     };
     let lacks_driver = |facts: &Facts| has_kernel(facts) && is_protected(facts);
-    let tells =
-        |w: &Warning| is_missing(w) || tells_kernel_refused(w) || tells_kernel_without_driver(w);
+    // It already is so, and the driver that this kernel takes comes in the next pass.
+    let is_coming = |w: &Warning| match w {
+        Warning::LocalKeyFirst { waiting, .. } => waiting
+            .iter()
+            .any(|id| matches!(entries.step(id), Some(Step::InstallDriver(_)))),
+        _ => false,
+    };
+    let tells = |w: &Warning| {
+        is_missing(w) || tells_kernel_refused(w) || tells_kernel_without_driver(w) || is_coming(w)
+    };
     if next_starts().iter().all(lacks_driver) && !is_told(&tells) {
         return Some("the kernel has no driver");
     }

@@ -73,7 +73,7 @@ pub use eac::{
 pub use expected_restart::{EXPECTED_RESTART, ExpectedRestart, MokRequest, MokScreen};
 pub use former_key::{
     DRIVER_LOCAL_KEY_CHECK, FORMER_KEY_KERNELS_CHECK, FORMER_PERSONAL_KEY, FormerKeyStep,
-    REBUILD_DRIVER_LOCALLY, REBUILD_OTHER_MODULES,
+    MOK_KERNELS_CHECK, REBUILD_DRIVER_LOCALLY, REBUILD_OTHER_MODULES,
 };
 pub use kept_kernel::{
     FEDORA_SIGNATURE_CHECK, KEPT_KERNEL_CHECK, KeptKernel, OLDER_KERNEL_ROOM, OlderKernelRoom,

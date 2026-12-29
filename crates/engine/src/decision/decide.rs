@@ -60,6 +60,9 @@ enum UnknownKey {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum KernelVerdict {
     Usable,
+    /// They start, but another MOK key than the one of today signed them: no key signs their next
+    /// version. What is in place stays, and nothing new relies on them.
+    Working,
     Refused(KernelRefusal),
     Unknown,
 }
@@ -516,6 +519,30 @@ impl<'a> Request<'a> {
         }
     }
 
+    /// The key that `akmods` had before also signed the driver that is there. Another one did not.
+    fn verdict_of_other_mok_key(&self, leaves: bool, has_modules: bool) -> KernelVerdict {
+        match (self.facts.keys.local, self.facts.keys.other) {
+            _ if leaves => KernelVerdict::Refused(KernelRefusal::LosesKey),
+            (LocalKey::Leaving, Answer::No) => KernelVerdict::Refused(KernelRefusal::LosesKey),
+            (LocalKey::Absent, Answer::No) => KernelVerdict::Refused(KernelRefusal::NotSigned),
+            (LocalKey::Absent | LocalKey::Leaving, Answer::Yes | Answer::Undetermined)
+                if has_modules =>
+            {
+                KernelVerdict::Refused(KernelRefusal::RefusesDriver)
+            }
+            (
+                LocalKey::Absent
+                | LocalKey::Requested
+                | LocalKey::Enrolled
+                | LocalKey::Replaced
+                | LocalKey::Leaving
+                | LocalKey::Unverified
+                | LocalKey::Unknown,
+                _,
+            ) => KernelVerdict::Working,
+        }
+    }
+
     /// `leaves`: the next start removes the local key.
     fn verdict(&self, signed: Signed, leaves: bool) -> KernelVerdict {
         match self.signatures {
@@ -536,6 +563,7 @@ impl<'a> Request<'a> {
                 | LocalKey::Unverified
                 | LocalKey::Unknown => KernelVerdict::Refused(KernelRefusal::NotSigned),
             },
+            Signed::OtherMokKey => self.verdict_of_other_mok_key(leaves, has_modules),
             Signed::No if leaves || self.facts.keys.local == LocalKey::Leaving => {
                 KernelVerdict::Refused(KernelRefusal::LosesKey)
             }

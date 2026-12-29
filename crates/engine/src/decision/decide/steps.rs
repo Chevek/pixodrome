@@ -358,12 +358,15 @@ impl<'a> Steps<'a> {
                 && (!self.is_cachyos_by_default() || self.gives_way())
     }
 
-    /// The user refuses the signature without which Secure Boot refuses the kernels that are there.
+    /// The user refuses the signature without which Secure Boot refuses the kernels that are there, or
+    /// would refuse their next version.
     fn stays_unsigned(&self) -> bool {
         let request = self.request;
         request.wish.refused.signing
             && request.signed().is_some_and(|signed| {
-                signed != Signed::LocalKey && is_refused(request.verdict(signed, false))
+                let verdict = request.verdict(signed, false);
+                let is_left = verdict == KernelVerdict::Working && !self.is_cachyos_by_default();
+                signed != Signed::LocalKey && (is_refused(verdict) || is_left)
             })
     }
 
@@ -607,7 +610,10 @@ impl<'a> Steps<'a> {
                             | KernelRefusal::RefusesDriver
                             | KernelRefusal::Unknown => true,
                         },
-                        Some(KernelVerdict::Usable | KernelVerdict::Unknown) | None => false,
+                        Some(
+                            KernelVerdict::Usable | KernelVerdict::Working | KernelVerdict::Unknown,
+                        )
+                        | None => false,
                     };
                     !ours.is_some_and(is_built_here) || !is_told
                 }
@@ -730,7 +736,7 @@ impl<'a> Steps<'a> {
                 return tell(true, Note::KernelRefused(refusal));
             }
             Some(KernelVerdict::Unknown) => tell(self.is_checked(), Note::KernelUnknown),
-            Some(KernelVerdict::Usable) | None => {}
+            Some(KernelVerdict::Usable | KernelVerdict::Working) | None => {}
         }
         tell(is_protected(self.driver), Note::KernelWithoutDriver);
     }
@@ -749,10 +755,30 @@ impl<'a> Steps<'a> {
         };
         let starts_fedora = facts.default_kernel == DefaultKernel::Fedora
             && facts.menu_follows_default == Answer::Yes;
+        let is_kernel_ready = starts_fedora
+            || match facts.cachyos {
+                InstalledCachyos::None => true,
+                InstalledCachyos::Unknown => false,
+                InstalledCachyos::Ours { signed, .. } | InstalledCachyos::Other { signed } => {
+                    match self.request.verdict(signed, self.drops_local_key) {
+                        KernelVerdict::Usable => true,
+                        // The key that signed them is known to stay.
+                        KernelVerdict::Working => match facts.keys.local {
+                            LocalKey::Unverified | LocalKey::Unknown => false,
+                            LocalKey::Absent
+                            | LocalKey::Requested
+                            | LocalKey::Enrolled
+                            | LocalKey::Replaced
+                            | LocalKey::Leaving => true,
+                        },
+                        KernelVerdict::Refused(_) | KernelVerdict::Unknown => false,
+                    }
+                }
+            };
         let is_nothing_left = self.now.iter().all(|step| match step {
             Step::AddEacEntry => true,
-            // Of no use to the kernel that starts.
-            Step::SignCachyos => starts_fedora,
+            // Of no use to the kernel that starts, which stays as it is if this fails.
+            Step::SignCachyos => is_kernel_ready,
             Step::EnrolUniversalBlueKey
             | Step::EnrolLocalKey
             | Step::InstallDriver(_)
@@ -761,14 +787,6 @@ impl<'a> Steps<'a> {
             | Step::CachyosByDefault
             | Step::RemoveLocalKey => false,
         });
-        let is_kernel_ready = starts_fedora
-            || match facts.cachyos {
-                InstalledCachyos::None => true,
-                InstalledCachyos::Unknown => false,
-                InstalledCachyos::Ours { signed, .. } | InstalledCachyos::Other { signed } => {
-                    signed == Signed::LocalKey && self.has_local_key()
-                }
-            };
         let is_driver_ready = match facts.driver {
             InstalledDriver::None => true,
             // Nothing uses one without a card.
@@ -790,7 +808,7 @@ impl<'a> Steps<'a> {
 pub(super) fn is_refused(verdict: KernelVerdict) -> bool {
     match verdict {
         KernelVerdict::Refused(_) => true,
-        KernelVerdict::Usable | KernelVerdict::Unknown => false,
+        KernelVerdict::Usable | KernelVerdict::Working | KernelVerdict::Unknown => false,
     }
 }
 

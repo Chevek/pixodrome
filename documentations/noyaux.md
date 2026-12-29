@@ -102,7 +102,8 @@ Vérifié le 29/12/2026 en conteneur, Fedora 44 et 45 (cas `local_signing`), vra
 Le moteur juge tous les noyaux CachyOS ensemble, ceux hors du catalogue compris (`kernel_verdict`, `crates/engine/src/secure_boot.rs`) :
 
 - la clé locale les signe, ou va le faire : ils conviennent ;
-- elle ne les signe pas : ils sont refusés, et ne démarrent pas ;
+- **une autre clé MOK** les signe, le plus souvent l'ancienne clé d'`akmods`, encore enrôlée après qu'il en a créé une autre (`pixodrome-signatures cachyos mok`, 29/12/2026) : ils démarrent, gardent leur place, et rien n'est annoncé. Mais plus rien ne signe la version suivante, qui ne deviendra pas le noyau par défaut : rien de nouveau ne s'appuie donc sur eux, et la clé d'aujourd'hui vient dès que l'utilisateur la demande ;
+- aucune clé acceptée ne les signe : ils sont refusés, et ne démarrent pas ;
 - une **ancienne clé personnelle** est dans le firmware : `pixodrome-signatures cachyos` dit, sans root, si les clés du firmware les acceptent tous. Oui, sans carte NVIDIA : rien n'est annoncé. Oui, avec une carte NVIDIA de la série actuelle ou 580, ou absente des listes : ils démarrent, mais refusent le pilote. Le plan les annonce avec cette cause, et retient le noyau Fedora par défaut ;
 - pas de réponse : ils sont peut-être signés. Avec une de ces cartes, ils ne conviennent dans aucun cas : le plan les annonce sans dire laquelle des deux causes est la bonne, et retient le noyau Fedora par défaut. Sans elles, il n'affirme rien. Avant d'activer Secure Boot, ce doute suffit pour demander d'abord le noyau Fedora par défaut.
 

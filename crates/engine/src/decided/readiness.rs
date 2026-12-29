@@ -67,7 +67,15 @@ impl Explained<'_, '_, '_> {
         let is_accepted = match facts.cachyos {
             InstalledCachyos::None => true,
             InstalledCachyos::Ours { signed, .. } | InstalledCachyos::Other { signed } => {
-                signed == Signed::LocalKey && facts.keys.local == LocalKey::Enrolled
+                match signed {
+                    Signed::LocalKey => facts.keys.local == LocalKey::Enrolled,
+                    Signed::OtherMokKey => match facts.keys.local {
+                        LocalKey::Enrolled | LocalKey::Replaced => true,
+                        LocalKey::Absent | LocalKey::Requested => facts.keys.other == Answer::Yes,
+                        LocalKey::Leaving | LocalKey::Unverified | LocalKey::Unknown => false,
+                    },
+                    Signed::No | Signed::PersonalKey | Signed::Unknown => false,
+                }
             }
             InstalledCachyos::Unknown => false,
         };

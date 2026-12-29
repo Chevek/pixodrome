@@ -290,14 +290,21 @@ impl Source<'_> {
     fn signed(&self, local_key: LocalKey) -> Signed {
         let by_local_key =
             self.is(Detection::CachyosWithLocalKey) == Answer::Yes && self.has(Step::SignCachyos);
-        match (by_local_key, self.analysis.former_key_signs_kernels) {
-            (true, _) => Signed::LocalKey,
-            (false, Answer::Yes) => Signed::PersonalKey,
-            (false, Answer::Undetermined) => Signed::Unknown,
+        if by_local_key {
+            return Signed::LocalKey;
+        }
+        let analysis = self.analysis;
+        match (
+            analysis.mok_keys_sign_kernels,
+            analysis.former_key_signs_kernels,
+        ) {
+            (Answer::Yes, _) => Signed::OtherMokKey,
+            (_, Answer::Yes) => Signed::PersonalKey,
+            (Answer::Undetermined, _) | (_, Answer::Undetermined) => Signed::Unknown,
             // Nothing looks at what it signed any more: it is refused in both cases, for want of
             // this key.
-            (false, Answer::No) if local_key == LocalKey::Leaving => Signed::LocalKey,
-            (false, Answer::No) => Signed::No,
+            (Answer::No, Answer::No) if local_key == LocalKey::Leaving => Signed::LocalKey,
+            (Answer::No, Answer::No) => Signed::No,
         }
     }
 

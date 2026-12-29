@@ -23,6 +23,9 @@
 #                                                   except the one for Easy Anti-Cheat. Not if there
 #                                                   is none. The personal key of an older Pixodrome
 #                                                   is such a key
+#   pixodrome-signatures cachyos mok                the same for the MOK keys alone, whatever program
+#                                                   had them enrolled. One that the next start may
+#                                                   remove does not count
 #
 # Exit 0: yes, or Secure Boot is off; 1: no; 10: not yet, the key of this module is only
 # requested, for the MOK screen of the next start; 126: no answer, which is never a no. The
@@ -220,10 +223,10 @@ check_driver() {
     answer 1 "no kernel can use the NVIDIA driver"
 }
 
-# In a subshell, which each answer ends. Without the MOK keys, the only ones to accept are in $db.
+# In a subshell, which each answer ends. The only keys to accept are those that were read.
 check_cachyos() {
-    local file version status is_there="" is_unknown=""
-    refused() { answer 1 "the keys of the firmware refuse $1"; }
+    local keys="$1" file version status is_there="" is_unknown=""
+    refused() { answer 1 "$keys refuse $1"; }
     for file in "$root"/boot/vmlinuz-*cachy*; do
         version="${file##*/vmlinuz-}"
         [[ -e $file && $version != *cachyos-eac* ]] || continue
@@ -231,7 +234,7 @@ check_cachyos() {
         (check_kernel "$file" "the kernel $version") || status=$?
         case $status in 0) ;; 1) exit 1 ;; *) is_unknown=1 ;; esac
     done
-    [[ -z $is_unknown ]] || unknown "nothing tells whether the keys of the firmware accept every kernel of CachyOS"
+    [[ -z $is_unknown ]] || unknown "nothing tells whether $keys accept every kernel of CachyOS"
     [[ -n $is_there ]] || answer 1 "no kernel of CachyOS is installed"
 }
 
@@ -252,6 +255,12 @@ case "${1:-}" in
         check_kernel "${2:?a file}" "$2"
         ;;
     # Even if Secure Boot is off: only to know whether it is in Setup Mode.
-    cachyos) is_on || :; read_firmware_keys; check_cachyos ;;
-    *) echo "usage: pixodrome-signatures kernel [KERNEL], module [KERNEL], built KERNEL, driver, fedora, enrolled CERTIFICATE, signed FILE CERTIFICATE, cachyos" >&2; exit 2 ;;
+    cachyos)
+        is_on || :
+        case "${2:-}" in
+            mok) read_mok_keys; check_cachyos "the MOK keys" ;;
+            *) read_firmware_keys; check_cachyos "the keys of the firmware" ;;
+        esac
+        ;;
+    *) echo "usage: pixodrome-signatures kernel [KERNEL], module [KERNEL], built KERNEL, driver, fedora, enrolled CERTIFICATE, signed FILE CERTIFICATE, cachyos [mok]" >&2; exit 2 ;;
 esac

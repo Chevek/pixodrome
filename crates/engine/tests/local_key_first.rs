@@ -11,8 +11,8 @@ use pixodrome_engine::{
     Catalogue, ChoiceError, Choices, DRIVER_ELSEWHERE_CHECK, DRIVER_MODULE_CHECK,
     DRIVER_MODULE_KERNELS, DRIVER_SIGNATURE_CHECK, EXPECTED_RESTART, ExcludedReason,
     FORMER_KEY_KERNELS_CHECK, FORMER_LOCAL_KEY, LOCAL_KEY, LeftInPlaceReason, LeftoverOutcome,
-    LocalKey, Objection, OlderKernelPossible, Plan, SecureBootEffect, Warning, WayOut, analyse,
-    compute_plan, load_catalogue, objections, precautions,
+    LocalKey, MOK_KERNELS_CHECK, Objection, OlderKernelPossible, Plan, SecureBootEffect, Warning,
+    WayOut, analyse, compute_plan, load_catalogue, objections, precautions,
 };
 
 const RTX_5090: &str = "0x2b85";
@@ -539,6 +539,35 @@ fn a_kernel_that_is_there_is_signed_once_the_key_is_confirmed() {
     assert_eq!(second.warnings, [to_play]);
     let mut retained = second.retained.iter();
     assert!(retained.any(|r| r.modification.id == LTO));
+}
+
+/// `akmods` made another key: the one before is still enrolled, and signed the kernels that are there.
+/// They go on starting, by default, and nothing says that Secure Boot refuses them.
+#[test]
+fn a_kernel_that_the_key_of_before_signed_keeps_its_place() {
+    let catalogue = catalogue();
+    let refuses = |plan: &Plan| {
+        let mut warnings = plan.warnings.iter();
+        warnings.any(|warning| matches!(warning, Warning::RefusedKernels { .. }))
+    };
+    let computer = |signs: i32| {
+        let machine = without_nvidia(("0x1002", "0x744c"), V3_FLAGS)
+            .dir("/boot", &["vmlinuz-7.4.0-1.cachyos1.lto.fc45.x86_64"])
+            .secure_boot(true, Some(&enrolled_local_key()))
+            .bytes(LOCAL_KEY, b"the one that akmods made since then")
+            .bytes(FORMER_LOCAL_KEY, LOCAL_CERTIFICATE)
+            .command(MOK_KERNELS_CHECK, signs, "");
+        [LTO, DEFAULT].iter().fold(machine, |machine, id| {
+            machine.command(&check(&catalogue, id), 0, "")
+        })
+    };
+    let kept = plan(&catalogue, &computer(0), &[]);
+    assert_eq!(kernels_to_run(&kept), [""; 0]);
+    assert!(!refuses(&kept), "{:#?}", kept.warnings);
+
+    let refused = plan(&catalogue, &computer(1), &[]);
+    assert_eq!(kernels_to_run(&refused), [FEDORA]);
+    assert!(refuses(&refused));
 }
 
 // ─────────────────── The CachyOS kernel with an NVIDIA card ───────────────────

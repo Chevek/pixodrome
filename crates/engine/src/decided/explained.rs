@@ -597,7 +597,7 @@ impl<'a> Explained<'_, 'a, '_> {
         let leaves = facts.keys.local == LocalKey::Leaving || self.has(Step::RemoveLocalKey);
         let kernels = match facts.cachyos {
             InstalledCachyos::Ours { signed, .. } | InstalledCachyos::Other { signed }
-                if signed == Signed::LocalKey && !leaves =>
+                if [Signed::LocalKey, Signed::OtherMokKey].contains(&signed) && !leaves =>
             {
                 Vec::new()
             }

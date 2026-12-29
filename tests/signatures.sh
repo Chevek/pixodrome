@@ -199,7 +199,23 @@ fi
 all_cachyos "the keys of the firmware cannot be read" 126
 trust "$db" local; firmware 0 1
 all_cachyos "in Setup Mode, the factory keys erase this key" 1
-firmware 1; rm "$PIXODROME_ROOT/boot/vmlinuz-$cachyos"
+firmware 1
+# The same for the MOK keys alone: the local key, the one before it, or another one.
+by_mok_keys() { expect "every kernel of CachyOS, by MOK keys: $1" "$2" cachyos mok; }
+kernel_signed_by "$cachyos" local; kernel_signed_by "$lts" other
+by_mok_keys "only the firmware has the key of one" 1
+trust "$mok" fedora-ca local other
+for state in "0" "1" "0 1"; do
+    # shellcheck disable=SC2086
+    firmware $state; by_mok_keys "each has its own, firmware $state" 0
+done
+trust "MokDel-$shim" other
+by_mok_keys "the next start may remove the key of one" 1
+rm "$variables/MokDel-$shim"; mv "$variables/$mok" "$PIXODROME_ROOT/kept"; : > "$variables/$mok"
+by_mok_keys "their list cannot be read" 126
+mv "$PIXODROME_ROOT/kept" "$variables/$mok"; rm "$PIXODROME_ROOT"/boot/vmlinuz-{"$lts","$cachyos"}
+by_mok_keys "there is none" 1
+trust "$mok" fedora-ca; firmware 1
 all_cachyos "there is none" 1
 rm "$variables/$db"; kernel_signed_by "$fedora" fedora-signer; firmware 0 1
 

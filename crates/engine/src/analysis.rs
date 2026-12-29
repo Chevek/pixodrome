@@ -10,7 +10,9 @@ use crate::detections::{
 };
 use crate::driver_module::{DriverSignature, MissingModule};
 use crate::eac::blocking_options;
-use crate::former_key::{former_key_signs_kernels, is_driver_signed_locally};
+use crate::former_key::{
+    former_key_signs_kernels, is_driver_signed_locally, mok_keys_sign_kernels,
+};
 use crate::kept_kernel::{KeptKernel, accepts_fedora, kept_kernel};
 use crate::setup_mode::accepts_kernel_in_use;
 use crate::states::{
@@ -48,6 +50,8 @@ pub struct Analysis {
     /// Whether the personal key of an older Pixodrome signed all the CachyOS kernels that are there.
     /// Found out on the spot, never from what the interface says: root follows it too.
     pub(crate) former_key_signs_kernels: Answer,
+    /// Whether MOK keys that stay signed every CachyOS kernel that is there.
+    pub(crate) mok_keys_sign_kernels: Answer,
     /// Without it, the driver of the NVIDIA card does nothing.
     pub(crate) missing_module: Option<MissingModule>,
     pub(crate) kept_kernel: Option<KeptKernel>,
@@ -223,6 +227,7 @@ pub fn analyse_for(
     };
     let detections = detect(machine);
     let former_key_signs_kernels = former_key_signs_kernels(machine, &detections);
+    let mok_keys_sign_kernels = mok_keys_sign_kernels(machine, &detections);
     Ok(Analysis {
         fedora,
         desktop,
@@ -230,6 +235,7 @@ pub fn analyse_for(
         lacks_secure_boot: lacks_secure_boot(machine),
         detections,
         former_key_signs_kernels,
+        mok_keys_sign_kernels,
         local_key: detect_local_key(machine),
         other_unknown_key: detect_other_unknown_key(machine),
         expected_restart: ExpectedRestart::read(machine),

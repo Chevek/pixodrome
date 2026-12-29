@@ -121,7 +121,9 @@ impl Steps<'_> {
                 return None;
             }
         };
-        let is_usable = self.verdict() == Some(KernelVerdict::Usable)
+        let is_usable = [KernelVerdict::Usable, KernelVerdict::Working]
+            .map(Some)
+            .contains(&self.verdict())
             || self.now.contains(&Step::EnrolLocalKey) && !self.drops_local_key;
         let is_kept = is_usable
             && self.request.variant() == Ok(variant)

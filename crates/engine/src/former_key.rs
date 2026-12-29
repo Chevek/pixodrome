@@ -18,6 +18,9 @@ pub const FORMER_PERSONAL_KEY: &str = "former-personal-key";
 /// whether Secure Boot is on or not. Without root.
 pub const FORMER_KEY_KERNELS_CHECK: &str = "/usr/libexec/pixodrome/pixodrome-signatures cachyos";
 
+/// The same for the MOK keys alone: the local key, the one that `akmods` had before, or another one.
+pub const MOK_KERNELS_CHECK: &str = "/usr/libexec/pixodrome/pixodrome-signatures cachyos mok";
+
 /// Whether the local key signed every NVIDIA driver built on this computer, without root.
 pub const DRIVER_LOCAL_KEY_CHECK: &str = "/usr/libexec/pixodrome/pixodrome-driver-key check-local";
 /// Builds and signs again, with the local key, those that another key signed.
@@ -66,7 +69,19 @@ pub(crate) fn former_key_signs_kernels(machine: &dyn Machine, detections: &Detec
     if detections.get(Detection::PersonalKey) == Answer::No {
         return Answer::No;
     }
-    match machine.run(FORMER_KEY_KERNELS_CHECK, LIMIT).map(|o| o.code) {
+    signs_kernels(machine, FORMER_KEY_KERNELS_CHECK)
+}
+
+/// No without an unknown MOK key, or without a kernel. The copies of the certificates do not matter.
+pub(crate) fn mok_keys_sign_kernels(machine: &dyn Machine, detections: &Detections) -> Answer {
+    if detections.get(Detection::UnknownMok) == Answer::No {
+        return Answer::No;
+    }
+    signs_kernels(machine, MOK_KERNELS_CHECK)
+}
+
+fn signs_kernels(machine: &dyn Machine, check: &str) -> Answer {
+    match machine.run(check, LIMIT).map(|o| o.code) {
         Ok(Some(0)) => Answer::Yes,
         Ok(Some(1)) => Answer::No,
         _ => Answer::Undetermined,
