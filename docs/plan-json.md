@@ -612,7 +612,6 @@ Les suivants ont aussi `modification` : son `id`, `#N` si elle n'en a pas, ou `n
 | `iommu` | l'ordinateur a une unité IOMMU, même si ce démarrage ne s'en sert pas |
 | `btrfs` | le système de fichiers racine est Btrfs |
 | `unknown-mok` | au moins une clé MOK enrôlée n'est pas une clé reconnue |
-| `nvidia-with-secure-boot` | carte NVIDIA, avec Secure Boot actif ou à réactiver |
 | `default-kernel-followed` | le menu de démarrage démarre le noyau par défaut : `GRUB_DEFAULT` vaut `saved` dans `/etc/default/grub`. `no` si ce fichier n'existe pas |
 | `cachyos-with-local-key` | un noyau CachyOS, autre que celui d'Easy Anti-Cheat, est dans `/boot`, et la clé locale est enrôlée, sans suppression demandée : elle peut le signer, même si Secure Boot est inactif |
 

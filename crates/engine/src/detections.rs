@@ -22,7 +22,6 @@ use crate::Machine;
 pub use brand::Brand;
 pub(crate) use brand::{detect as detect_brand, is_dell as is_made_by_dell};
 pub(crate) use firmware::lacks_secure_boot;
-pub(crate) use gpu::deduce_nvidia_with_secure_boot;
 pub(crate) use local_key::detect as detect_local_key;
 pub use local_key::{FORMER_LOCAL_KEY, LOCAL_KEY, LocalKey};
 pub(crate) use security::active_iommu;
@@ -77,9 +76,6 @@ pub enum Detection {
     /// At least one enrolled MOK is not a recognised key.
     #[serde(rename = "unknown-mok")]
     UnknownMok,
-    /// With Secure Boot on, or to be turned back on.
-    #[serde(rename = "nvidia-with-secure-boot")]
-    NvidiaWithSecureBoot,
     /// The startup menu starts the default kernel. If not, choosing one has no effect.
     #[serde(rename = "default-kernel-followed")]
     DefaultKernelFollowed,
@@ -114,7 +110,6 @@ impl Detection {
         Self::Iommu,
         Self::Btrfs,
         Self::UnknownMok,
-        Self::NvidiaWithSecureBoot,
         Self::DefaultKernelFollowed,
         Self::CachyosWithLocalKey,
     ];
@@ -159,7 +154,6 @@ pub(crate) fn detect(machine: &dyn Machine) -> Detections {
     gpu::detect(machine, &mut detections);
     local_key::detect_kernels(machine, &mut detections);
     // Last: it needs the answers of the others.
-    deduce_nvidia_with_secure_boot(&mut detections);
     detections
 }
 

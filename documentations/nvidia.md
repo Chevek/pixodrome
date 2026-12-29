@@ -316,7 +316,7 @@ Puis changer ensemble :
 | Où | Quoi |
 |---|---|
 | `tools/generate-gpu-ids.py` | la série attendue dans `nvidia_series`, et la constante écrite |
-| `crates/engine/src/detections.rs`, `detections/gpu.rs` | la détection `gpu-nvidia-…`, l'ordre des listes, `nvidia-with-secure-boot` |
+| `crates/engine/src/detections.rs`, `detections/gpu.rs` | la détection `gpu-nvidia-…`, l'ordre des listes |
 | `crates/engine/src/driver_module.rs`, `eac.rs`, `secure_boot.rs`, `resolution.rs` | les endroits qui nomment `GpuNvidia580xx`, dont le cas de deux cartes de séries différentes |
 | `crates/cli/src/text.rs`, `wrap.rs` | le nom de la série, les phrases sur deux cartes, l'option à ne pas couper |
 | `modifications.toml` | un pilote de Terra, un pilote signé, `cuda-…`, leurs `replaces` et `removes` et ceux des autres ; `when` et `when_none` de `lact` et des noyaux CachyOS |
