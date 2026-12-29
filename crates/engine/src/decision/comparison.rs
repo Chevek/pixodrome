@@ -1,6 +1,7 @@
-//! The decision next to the rules that the plan still follows, on the simulated computers of the
-//! proof. Each difference has a cause, below: either the former plan breaks a rule of the
-//! specification, or both say the same with other words. Until the former rules leave the engine.
+//! The decision next to the former rules, which only this test still uses, on the simulated computers
+//! of the proof. Each difference has a cause, below: either the former plan breaks a rule of the
+//! specification, or both say the same with other words. The warnings are in [`shown`]. Until the
+//! former rules leave the repository.
 //!
 //! `PIXODROME_COMPARE=all cargo test --locked --release -p pixodrome-engine --lib comparison --
 //! --nocapture` goes through all of them, and counts each cause.
