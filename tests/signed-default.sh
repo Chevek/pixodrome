@@ -115,6 +115,25 @@ arrives $new fedora
 is "without an NVIDIA card, on request" "$(result cachyos refresh)" succeeds
 starts "the kernel that a personal key signed" $cachyos
 
+# The local key signs the kernel and the driver: the kernel of CachyOS becomes the default one, of
+# the current series and of the series 580.
+lts=6.18.70-1.cachylts1.fc45.x86_64
+for case in "nvidia-driver 620.85.02 $cachyos" "nvidia-driver-580xx 580.196.11 $lts"; do
+    read -r package version kernel <<< "$case"
+    computer fedora-ca local; driver "$package" "$version"
+    arrives $old fedora; module $old "$version" local
+    arrives "$kernel" local; module "$kernel" "$version" local
+    echo "/boot/vmlinuz-$old" > "$default"
+    is "$package: CachyOS on request, with the local key" "$(result cachyos refresh)" succeeds
+    starts "$package: CachyOS" "$kernel"
+    trust "$mok" fedora-ca; trust "$db" local
+    is "$package: with a key that only the firmware has" "$(result cachyos refresh)" fails
+    starts "$package: the kernel of Fedora, which takes this key" $old
+    says "only take a key confirmed on the MOK screen"
+done
+computer fedora-ca; trust "$db" local; card 0x1002; touch "$actions/cachy-default.actions"
+arrives $cachyos local; arrives $new fedora; echo "/boot/vmlinuz-$cachyos" > "$default"
+
 # The choices of the user, without an NVIDIA card.
 arrives 7.4.1-3.cachyos1.fc45.x86_64; follows cachyos
 starts "CachyOS: an update without a signature waits" $cachyos

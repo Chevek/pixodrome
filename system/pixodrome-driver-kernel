@@ -19,9 +19,9 @@
 # A kernel of Fedora that is missing comes in it too. If it builds for none of these kernels,
 # the command does not run: the old driver stays. The next call, without argument, does not try again the kernels that failed there.
 #
-# The kernel of Fedora only, where the one of CachyOS would not start or must not come
-# back by default: with Secure Boot, which refuses it with an NVIDIA card, or once
-# 98-pixodrome-fedora-default.install keeps the kernel of Fedora.
+# The kernels of Fedora only, once 98-pixodrome-fedora-default.install keeps one of them by
+# default. With Secure Boot, one of CachyOS only counts, even in use, if it can start and would
+# load a module built here: once the local key is enrolled (pixodrome-signatures).
 set -euo pipefail
 
 root="${PIXODROME_ROOT:-}"
@@ -56,10 +56,18 @@ of_fedora='^[0-9]+(\.[0-9]+)+-[0-9]+\.fc[0-9]+\.x86_64$'
 
 fedora=""
 [[ ! -e $root/etc/kernel/install.d/98-pixodrome-fedora-default.install ]] || fedora=1
-# As the engine reads it (firmware.rs): four bytes, then 1 if it is on. Without an answer,
-# the kernel of Fedora: it starts in both cases.
-state="$root/sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c"
-[[ ! -e $state || $(od -An -t u1 -j 4 -N 1 "$state" | tr -d ' ') == 0 ]] || fedora=1
+
+# Without an answer, no: a kernel of Fedora starts in both cases.
+can_use_driver() {
+    [[ $1 =~ $of_fedora ]] || { "$signatures" kernel "$1" && "$signatures" built "$1"; } >&2
+}
+# The driver would be of no use for the kernel in use. Without an answer, it stays: it runs.
+is_refused_in_use() {
+    local status=0
+    [[ ! $in_use =~ $of_fedora ]] || return 1
+    "$signatures" built "$in_use" >&2 || status=$?
+    [[ $status == 1 || $status == 10 ]]
+}
 
 is_installed() { [[ -e $root/lib/modules/$1/vmlinuz ]]; }
 can_start() { [[ -e $root/boot/vmlinuz-$1 && -e $root/boot/initramfs-$1.img ]]; }
@@ -71,7 +79,8 @@ others() {
     for kernel in "$headers"/*; do
         kernel="${kernel##*/}"
         if [[ $kernel == "$in_use" ]] || ! can_start "$kernel"; then continue; fi
-        [[ -n $fedora && ! $kernel =~ $of_fedora ]] || echo "$kernel"
+        [[ -z $fedora || $kernel =~ $of_fedora ]] || continue
+        if can_use_driver "$kernel"; then echo "$kernel"; fi
     done | "$driver_module" order "$series"
 }
 
@@ -80,7 +89,7 @@ others() {
 chosen="$root/var/lib/pixodrome/driver-kernel"
 
 if [[ $mode == check ]]; then
-    if ! has_failed "$in_use"; then
+    if ! has_failed "$in_use" && ! is_refused_in_use; then
         [[ ! -e $headers/$in_use ]] || exit 1
         # Another kernel may have the driver, but would not start by default.
         kernel="$(sed -n "s/^$in_use //p" "$chosen" 2> /dev/null)" || true
@@ -166,7 +175,7 @@ bring() {
 
 choose() {
     local kernel latest archived
-    if [[ -e $headers/$in_use ]] && try "$in_use"; then
+    if [[ -e $headers/$in_use ]] && ! is_refused_in_use && try "$in_use"; then
         echo "$in_use"
         return
     fi

@@ -5,6 +5,10 @@
 #   pixodrome-signatures kernel KERNEL      whether this computer starts it
 #   pixodrome-signatures module [KERNEL]    whether this kernel, by default the one in use, loads
 #                                           its NVIDIA module. Yes if it has none
+#   pixodrome-signatures built KERNEL       whether this kernel would load a module built now, which
+#                                           akmods signs with the key of this computer
+#   pixodrome-signatures driver             whether at least one installed kernel starts and loads
+#                                           its NVIDIA module. No if none has it
 #   pixodrome-signatures fedora             whether it starts the kernels of Fedora, even one that
 #                                           is not installed yet
 #
@@ -145,6 +149,19 @@ check_fedora() {
     refused "the kernels of Fedora, signed by a key that it does not know"
 }
 
+# Whether a kernel loads a module signed by the key that has this part of a certificate. The
+# kernels of CachyOS do not take the keys of the firmware for a module
+# (https://github.com/CachyOS/copr-linux-cachyos/issues/101).
+check_key() {
+    local kernel="$1" name="$2" key="$3"
+    if is_in_mok "$key"; then exit 0; fi
+    [[ $kernel == *cachy* ]] || ! is_trusted "$key" || exit 0
+    ! { read_variable "MokNew-$shim" && [[ $value == *"$key"* ]]; } ||
+        answer 10 "$name waits for its key, to confirm on the MOK screen of the next start"
+    ! is_trusted "$key" || refused "$name: the kernels of CachyOS only take a key confirmed on the MOK screen"
+    refused "$name, signed by a key that it does not know"
+}
+
 # The number of the key that signed a module is all that it says of it.
 check_module() {
     local name="the NVIDIA driver of the kernel $1" key
@@ -159,23 +176,47 @@ check_module() {
     key="${key#00}"
     [[ $key != [89a-f]* ]] || key="00$key"
     key="$(printf 'a00302010202%02x%s' $((${#key} / 2)) "$key")"
-    # The kernels of CachyOS do not take the keys of the firmware for a module
-    # (https://github.com/CachyOS/copr-linux-cachyos/issues/101).
-    if [[ $1 == *cachy* ]]; then ! is_in_mok "$key" || exit 0; else ! is_trusted "$key" || exit 0; fi
-    ! { read_variable "MokNew-$shim" && [[ $value == *"$key"* ]]; } ||
-        answer 10 "$name waits for its key, to confirm on the MOK screen of the next start"
-    refused "$name, signed by a key that it does not know"
+    check_key "$1" "$name" "$key"
+}
+
+# Only root reads the certificate of akmods: everyone reads its copy (pixodrome-local-key).
+check_built() {
+    local certs="$root/etc/pki/akmods/certs" file
+    for file in "$certs/public_key.der" "$root/var/lib/pixodrome/local-key.der"; do
+        [[ -r $file ]] || continue
+        read_certificate "$file"
+        check_key "$1" "the NVIDIA driver built here for the kernel $1" "$wanted"
+    done
+    [[ ! -e $certs || -r $certs && -x $certs ]] || unknown "the key that signs the drivers built here cannot be read"
+    answer 1 "no key of this computer signs the drivers built here"
+}
+
+# In a subshell, which each answer ends.
+check_driver() {
+    local kernels kernel status is_requested="" is_unknown=""
+    kernels="$("${0%/*}/pixodrome-driver-module" kernels)" || unknown "the kernels that have the NVIDIA driver cannot be read"
+    for kernel in $kernels; do
+        status=0
+        (check_module "$kernel") || status=$?
+        [[ $status != 0 ]] || (check_kernel "$root/boot/vmlinuz-$kernel" "the kernel $kernel") || status=$?
+        case $status in 0) exit 0 ;; 1) ;; 10) is_requested=1 ;; *) is_unknown=1 ;; esac
+    done
+    [[ -z $is_unknown ]] || unknown "nothing tells whether a kernel that has the NVIDIA driver can use it"
+    [[ -z $is_requested ]] || answer 10 "the NVIDIA driver waits for its key, to confirm on the MOK screen of the next start"
+    answer 1 "no kernel can use the NVIDIA driver"
 }
 
 case "${1:-}" in
     kernel) is_on || exit 0; read_keys; check_kernel "$root/boot/vmlinuz-${2:?a kernel}" "the kernel $2" ;;
     fedora) is_on || exit 0; read_keys; check_fedora ;;
     module) is_on || exit 0; read_keys; check_module "${2:-$(uname -r)}" ;;
+    built) is_on || exit 0; read_keys; check_built "${2:?a kernel}" ;;
+    driver) is_on || exit 0; read_keys; check_driver ;;
     enrolled) read_certificate "${2:?a certificate}"; check_enrolled ;;
     signed)
         read_certificate "${3:?a certificate}"
         refused() { answer 1 "this key did not sign $1"; }
         check_kernel "${2:?a file}" "$2"
         ;;
-    *) echo "usage: pixodrome-signatures kernel KERNEL, module [KERNEL], fedora, enrolled CERTIFICATE, signed FILE CERTIFICATE" >&2; exit 2 ;;
+    *) echo "usage: pixodrome-signatures kernel KERNEL, module [KERNEL], built KERNEL, driver, fedora, enrolled CERTIFICATE, signed FILE CERTIFICATE" >&2; exit 2 ;;
 esac
