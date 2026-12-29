@@ -206,7 +206,7 @@ Le nom du choix change selon la marque. Le texte donne les cinq noms connus, lus
 | « Enroll all Factory Default keys » | [MSI](https://download-2.msi.com/archive/mnu_exe/mb/AMDAM5BIOS.pdf), cartes mères |
 | « Restore Secure Boot to Factory Settings » | Framework |
 
-**Vérifié le 29/12/2026**, machine virtuelle Fedora 45 GNOME, sans carte NVIDIA (essai AA) : les deux passages complets, avec le noyau de Fedora puis avec un noyau CachyOS signé, jusqu'au démarrage avec Secure Boot actif. L'écran MOK s'ouvre en Setup Mode, et la liste de `shim` survit au retour de PK. Remettre PK rend les clés de ce firmware : un vrai PC a un choix pour cela, pas encore essayé. En conteneur Fedora 45, firmware simulé : noyau non signé (cas `refused_kernel`, `signed_default`), ancienne clé personnelle (`secure_boot_key`), pilote de RPM Fusion (`signed_rpmfusion`).
+**Vérifié le 29/12/2026**, machine virtuelle Fedora 45 GNOME, sans carte NVIDIA (essai AA) : les deux passages complets, avec le noyau de Fedora puis avec un noyau CachyOS signé, jusqu'au démarrage avec Secure Boot actif. L'écran MOK s'ouvre en Setup Mode, et la liste de `shim` survit au retour de PK. Remettre PK rend les clés de ce firmware : un vrai PC a un choix pour cela, pas encore essayé. En conteneurs Fedora 44 et 45, firmware simulé : noyau non signé (cas `refused_kernel`, `signed_default`), ancienne clé personnelle (`secure_boot_key`) ; sur Fedora 45 seulement, pilote de RPM Fusion (`signed_rpmfusion`).
 
 ## Comment la clé personnelle est-elle reconnue ?
 

@@ -4,7 +4,7 @@ Tout ce qu'une interface montre et demande, dans l'ordre, de l'ouverture au reto
 
 Ne sont pas ici : les fonctions et les champs à lire ([plan](../docs/plan-json.md), [événements](../docs/evenements-json.md)) et le fonctionnement interne des mises à jour et du redémarrage ([mises à jour](mises-a-jour.md)).
 
-**Ce qui est un fait, et ce qui ne l'est pas.** Seul `pixodrome-cli` existe. Les tableaux décrivent ce qu'il fait au 28/12/2026, relevé dans `crates/cli/src/`. La place de chaque étape dans les écrans des trois interfaces n'est décidée que dans « Décidé pour les interfaces ».
+**Ce qui est un fait, et ce qui ne l'est pas.** Seul `pixodrome-cli` existe. Les tableaux décrivent ce qu'il fait au 29/12/2026, relevé dans `crates/cli/src/`. La place de chaque étape dans les écrans des trois interfaces n'est décidée que dans « Décidé pour les interfaces ».
 
 ## Règles communes
 
