@@ -1,8 +1,8 @@
 #!/usr/bin/bash
-# The only place that knows whether Secure Boot, if it is on, accepts what an installed kernel
-# needs. Without root, and without any tool that Fedora does not have.
+# The only place that knows whether Secure Boot, if it is on or about to be, accepts what an installed
+# kernel needs. Without root, and without any tool that Fedora does not have.
 #
-#   pixodrome-signatures kernel KERNEL      whether this computer starts it
+#   pixodrome-signatures kernel [KERNEL]    whether this computer starts it, by default the one in use
 #   pixodrome-signatures module [KERNEL]    whether this kernel, by default the one in use, loads
 #                                           its NVIDIA module. Yes if it has none
 #   pixodrome-signatures built KERNEL       whether this kernel would load a module built now, which
@@ -22,6 +22,9 @@
 # Exit 0: yes, or Secure Boot is off; 1: no; 10: not yet, the key of this module is only
 # requested, for the MOK screen of the next start; 126: no answer, which is never a no. The
 # output for errors says why.
+#
+# In Setup Mode, the answer is the one of the day when the factory keys are back: Secure Boot is
+# then on, and of all the keys, only the list of shim is left.
 #
 # The keys are those of the next start: one that waits for its deletion does not count. A
 # certificate is looked for whole, as in pixodrome-personal-key, and not only its name. What it
@@ -49,13 +52,16 @@ read_variable() {
     attributes="${value:0:8}" value="${value:8}"
 }
 
-# As the engine (firmware.rs), and the kernel itself.
+# As the engine (firmware.rs), and the kernel itself, except in Setup Mode.
+in_setup_mode=""
 is_on() {
     [[ -n "$(ls -A "$efi" 2> /dev/null)" ]] || return 1
     [[ -n "$(ls -A "$variables" 2> /dev/null)" ]] || unknown "the variables of the firmware cannot be read"
-    read_variable "SecureBoot-$vendor" && [[ ${value:0:2} != 00 ]] || return 1
+    read_variable "SecureBoot-$vendor" || return 1
+    local state="${value:0:2}"
     read_variable "SetupMode-$vendor" || unknown "the firmware does not say whether it is in Setup Mode"
-    [[ ${value:0:2} != 01 ]] || return 1
+    [[ ${value:0:2} != 01 ]] || in_setup_mode=1
+    [[ $state != 00 || -n $in_setup_mode ]] || return 1
     # The user turned the validation of shim off. Only shim can write this variable.
     ! read_variable "MokSBStateRT-$shim" || (( 16#${attributes:0:2} & 1 )) || [[ ${value:0:2} != 01 ]]
 }
@@ -63,7 +69,7 @@ is_on() {
 # The keys of the "db" base of the firmware, and those of shim: its own, and the MOK keys.
 db="" mok=""
 read_keys() {
-    ! read_variable db-d719b2cb-3d3a-4596-a3bc-dad00e67656f || db="$value"
+    [[ -n $in_setup_mode ]] || ! read_variable db-d719b2cb-3d3a-4596-a3bc-dad00e67656f || db="$value"
     read_mok_keys
 }
 read_mok_keys() {
@@ -207,7 +213,11 @@ check_driver() {
 }
 
 case "${1:-}" in
-    kernel) is_on || exit 0; read_keys; check_kernel "$root/boot/vmlinuz-${2:?a kernel}" "the kernel $2" ;;
+    kernel)
+        is_on || exit 0
+        read_keys; kernel="${2:-$(uname -r)}"
+        check_kernel "$root/boot/vmlinuz-$kernel" "the kernel $kernel"
+        ;;
     fedora) is_on || exit 0; read_keys; check_fedora ;;
     module) is_on || exit 0; read_keys; check_module "${2:-$(uname -r)}" ;;
     built) is_on || exit 0; read_keys; check_built "${2:?a kernel}" ;;
@@ -218,5 +228,5 @@ case "${1:-}" in
         refused() { answer 1 "this key did not sign $1"; }
         check_kernel "${2:?a file}" "$2"
         ;;
-    *) echo "usage: pixodrome-signatures kernel KERNEL, module [KERNEL], built KERNEL, driver, fedora, enrolled CERTIFICATE, signed FILE CERTIFICATE" >&2; exit 2 ;;
+    *) echo "usage: pixodrome-signatures kernel [KERNEL], module [KERNEL], built KERNEL, driver, fedora, enrolled CERTIFICATE, signed FILE CERTIFICATE" >&2; exit 2 ;;
 esac

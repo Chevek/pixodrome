@@ -221,6 +221,18 @@ is "an older one that is accepted" "$(result set $old $new)" succeeds
 starts "it stays" $old
 is "and the one in use waits" "$(cat "$PIXODROME_ROOT/var/lib/pixodrome/waiting-kernel")" "$new $old"
 
+# In Setup Mode, the factory keys come back: what only starts without them loses its place now.
+computer fedora-ca; firmware 0 1; card 0x1002; touch "$actions/cachy-default.actions"
+arrives $new fedora; arrives $cachyos; follows cachyos
+starts "Setup Mode: a kernel of CachyOS without a signature" $new
+trust "$db" local; arrives $cachyos local; follows cachyos
+starts "Setup Mode: nor with a personal key, which the factory keys erase" $new
+is "Setup Mode: on request, this is a failure" "$(result cachyos refresh)" fails
+trust "$mok" fedora-ca local; follows cachyos
+starts "Setup Mode: with the local key" $cachyos
+firmware 1; rm "$variables/$db"; follows cachyos
+starts "and once the factory keys are back" $cachyos
+
 # What cannot be read is not a refusal: nothing changes, and the reason is told.
 unread() { starts "$1: nothing changes" "$2"; says "the default kernel stays as it is"; says "cannot be read"; }
 for name in "SecureBoot-$vendor" "$mok"; do

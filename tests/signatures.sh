@@ -34,8 +34,6 @@ expect "no UEFI: the kernel" 0 kernel "$cachyos"
 expect "no UEFI: the module" 0 module "$fedora"
 firmware 0
 expect "Secure Boot off" 0 kernel "$cachyos"
-firmware 1 1
-expect "Setup Mode: Secure Boot is off" 0 kernel "$cachyos"
 firmware 1
 printf '\1' | variable "MokSBStateRT-$shim"
 expect "the user turned the validation of shim off" 0 kernel "$cachyos"
@@ -69,6 +67,14 @@ expect "a file that is not whole" 1 kernel "$cachyos"
 expect "an empty file" 1 kernel "$cachyos"
 rm "$PIXODROME_ROOT/boot/vmlinuz-$cachyos"
 expect "no file: nothing is claimed" 126 kernel "$cachyos"
+
+# The one in use, whose name the kernel gives.
+fake uname 'echo in-use'
+kernel_signed_by in-use local
+expect "the kernel in use" 1 kernel
+trust "$mok" fedora-ca local
+expect "with its key" 0 kernel
+trust "$mok" fedora-ca
 
 # The module.
 expect "a module signed by a key that nothing trusts" 1 module "$fedora"
@@ -143,6 +149,35 @@ driver_is "the local key is enrolled: a kernel of CachyOS takes it" 0
 no_module "$cachyos"; no_module "$fedora"
 driver_is "no kernel has it" 1
 trust "$mok" fedora-ca; trust "$db" local
+
+# In Setup Mode, Secure Boot is off, but comes back on with the factory keys. They erase every other
+# key of the firmware: only the list of shim is still there afterwards.
+kernel_signed_by "$fedora" fedora-signer; kernel_signed_by "$cachyos"
+module "$cachyos" 620.85.02 local; module "$fedora" 620.85.02 local
+for state in 0 1; do
+    firmware $state 1; trust "$mok" fedora-ca; trust "$db" local
+    in_setup_mode() { expect "Setup Mode, SecureBoot=$state: $1" "${@:2}"; }
+    in_setup_mode "the kernel of Fedora" 0 kernel "$fedora"
+    in_setup_mode "a kernel without a signature" 1 kernel "$cachyos"
+    kernel_signed_by "$cachyos" local
+    in_setup_mode "a kernel that only a personal key signed" 1 kernel "$cachyos"
+    in_setup_mode "a module that only a personal key signed" 1 module "$fedora"
+    trust "$mok" fedora-ca local
+    in_setup_mode "the kernel, once the local key is enrolled" 0 kernel "$cachyos"
+    in_setup_mode "the module too" 0 module "$cachyos"
+    trust "MokDel-$shim" local
+    in_setup_mode "unless this key goes at the next start" 1 kernel "$cachyos"
+    rm "$variables/MokDel-$shim"; kernel_signed_by "$cachyos"
+done
+: > "$variables/$mok"
+in_setup_mode "the list of shim cannot be read" 126 kernel "$fedora"
+firmware 0; : > "$variables/SetupMode-$vendor"
+expect "Secure Boot off, and nothing tells whether it is in Setup Mode" 126 kernel "$fedora"
+rm "$variables/SetupMode-$vendor"
+expect "the same without this variable" 126 kernel "$fedora"
+rm "$variables/SecureBoot-$vendor"
+expect "a firmware that does not know Secure Boot" 0 kernel "$fedora"
+firmware 1; trust "$mok" fedora-ca; trust "$db" local
 
 # What cannot be read is never a refusal.
 kernel_signed_by "$fedora" local; module "$fedora" 620.85.02 other

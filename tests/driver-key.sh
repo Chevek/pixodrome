@@ -71,6 +71,18 @@ expect "without its private key, it cannot come back" check 1
 touch "$sbctl/db.key"
 expect "it will be enrolled again" check 0
 
+# In Setup Mode, the factory keys come back, and erase the personal key.
+setup_mode="$PIXODROME_ROOT/sys/firmware/efi/efivars/SetupMode-8be4df61-93ca-11d2-aa0d-00e098032b8c"
+mkdir -p "${setup_mode%/*}"
+enrol new db
+printf '\6\0\0\0\1' > "$setup_mode"
+expect "Setup Mode: a key that only the firmware has" check 1
+rm "$FAKE_MOKUTIL"/db/*; enrol new enrolled
+expect "Setup Mode: a key of the MOK list" check 0
+rm "$FAKE_MOKUTIL"/enrolled/*
+printf '\6\0\0\0\0' > "$setup_mode"
+expect "out of Setup Mode" check 0
+
 # From the personal key to the local key: both are accepted, and only the second one is to stay.
 local_copy="$public/local-key.der" akmods="$PIXODROME_ROOT/etc/pki/akmods/certs"
 mkdir -p "$akmods"
