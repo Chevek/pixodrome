@@ -11,13 +11,13 @@ fail() {
     exit 1
 }
 
-# What every case starts from, made again at every run: Fedora as it is today, with
-# a group that the image lacks, but that every real machine has and that the
-# commands of the catalogue upgrade.
+# What every case starts from: Fedora as it is today, with a group that the image lacks, but that
+# every real machine has and that the commands of the catalogue upgrade. The arguments are options
+# of "podman commit".
 make_base() {
     # Not "podman build": one that is interrupted leaves its containers.
     podman run --detach --init --name "$container" --label "pixodrome-run=$$" \
-        --volume "$run/packages-$version:/var/cache/libdnf5:z" "$image:$version" sleep infinity > "$work/log" 2>&1 ||
+        --volume "$run/packages-$version:/var/cache/libdnf5:z" "${faster[@]}" "$image:$version" sleep infinity > "$work/log" 2>&1 ||
         fail "the base cannot start"
     # Nothing runs the services here. The rest works without them.
     # shellcheck disable=SC2016
@@ -28,7 +28,11 @@ make_base() {
         chmod +x /usr/local/bin/systemctl
         dnf install -y --setopt=install_weak_deps=False @core libdnf5-plugin-actions
         mkdir -p /usr/libexec/pixodrome' || fail "the base cannot be made"
-    podman commit --quiet "$container" "$base" >> "$work/log" 2>&1 || fail "the base cannot be kept"
+    if has_shortcuts; then
+        podman cp "$here/tests/containers/shortcuts.sh" "$container:/root/"
+        inside '/root/shortcuts.sh; install -d -m 1777 /var/cache/inspected' || fail "the base cannot be made"
+    fi
+    podman commit --quiet "$@" "$container" "$base" >> "$work/log" 2>&1 || fail "the base cannot be kept"
 }
 
 # A new container whose only graphics card is this one: "VENDOR DEVICE". Then more options
@@ -41,7 +45,7 @@ start() {
     podman run --detach --rm --init --name "$container" --label "pixodrome-run=$$" \
         --volume "$work/osrelease:/proc/sys/kernel/osrelease:ro,z" \
         --volume "$run/cpuinfo:/proc/cpuinfo:ro,z" --volume "$cache/images:/var/cache/images:z" \
-        --volume "$work/packages:/var/cache/libdnf5:z" \
+        --volume "$work/packages:/var/cache/libdnf5:z" "${faster[@]}" \
         --security-opt unmask=/sys/firmware --tmpfs /sys/firmware:rw,notmpcopyup \
         --tmpfs /sys/class/tpm:rw,notmpcopyup --tmpfs /sys/class/iommu:rw,notmpcopyup \
         --tmpfs /sys/bus/pci/devices:rw,notmpcopyup "${@:2}" "$base" sleep infinity > "$work/log"
@@ -104,7 +108,13 @@ if [[ -e /root/old-image ]]; then
     printf "%s\n" sha256:old "$KERNEL_VERSION" "{\"nvidia_akmod_evr\":\"3:100-1\"}"
     exit
 fi
-[[ " $* " == *" copy "* ]] || exec /usr/bin/skopeo.real "$@"
+if [[ " $* " != *" copy "* ]]; then
+    # Every plan asks the same: once for each container, if /var/cache/inspected is there.
+    answer="/var/cache/inspected/$(sha256sum <<< "$*" | cut -d " " -f 1)"
+    [[ -d ${answer%/*} ]] || exec /usr/bin/skopeo.real "$@"
+    if [[ ! -e $answer ]]; then /usr/bin/skopeo.real "$@" > "$answer.$$" || exit; mv "$answer.$$" "$answer"; fi
+    exec cat "$answer"
+fi
 source="${*: -2:1}" target="${*: -1}"
 kept="/var/cache/images/${source##*:}"
 exec 7> "$kept.lock"

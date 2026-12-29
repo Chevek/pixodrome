@@ -86,7 +86,7 @@ rpmfusion_driver() {
         dnf install -y akmods
         kmodgenca --auto
         dnf install -y akmod-nvidia$1 $2
-        timeout 900 bash -c 'until modinfo -F version nvidia; do sleep 5; done'"
+        timeout 900 bash -c 'until modinfo -F version nvidia; do sleep 1; done'"
 }
 
 # The 580 series is only tried with the driver of Terra: these cases are slow, and the rest
@@ -133,7 +133,7 @@ replace_by_signed() {
         # For the current series, the image has packages of the other names.
         old="akmod-nvidia$series"
     fi
-    inside "timeout 900 bash -c 'while pgrep -x akmods; do sleep 5; done'" || fail "akmods does not end"
+    inside "timeout 900 bash -c 'while pgrep -x akmods; do sleep 1; done'" || fail "akmods does not end"
     make_package needs-the-leftover 1 1 "Requires: $old"
     prepare "dnf install -y /root/rpms/needs-the-leftover-*.rpm; $old_module"
     [[ $source == terra ]] || install_pixodrome
@@ -430,7 +430,7 @@ with_terra_driver() {
     commands="$(terra_commands "$2")"
     install_pixodrome
     prepare "dnf install -y akmods; kmodgenca --auto; $commands"
-    inside "timeout 900 bash -c 'while pgrep -x akmods; do sleep 5; done'" || fail "akmods does not end"
+    inside "timeout 900 bash -c 'while pgrep -x akmods; do sleep 1; done'" || fail "akmods does not end"
     # The signed driver needs UEFI.
     show_firmware 0
 }

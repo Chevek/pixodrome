@@ -27,6 +27,28 @@ set_bounds() {
     fi
 }
 
+# What the trials keep between the runs. It can be deleted when nothing runs.
+cache="${PIXODROME_TEST_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/pixodrome-tests}"
+
+# Whether this run has the shortcuts of shortcuts.sh. GitHub has none: every night, everything is
+# made again there. Nor has this computer with PIXODROME_NO_SHORTCUTS=1.
+has_shortcuts() { [[ -z ${GITHUB_ACTIONS:-}${PIXODROME_NO_SHORTCUTS:-} ]]; }
+
+# The options of podman for them, as an array, faster: what ccache and depmod have made, and
+# HARDLINK=no. This is a setting of the packages of the headers of CachyOS: otherwise they look for
+# the files that another kernel already has, one by one, up to 40 s, only to save space on the disk.
+# Not in /etc/sysconfig/kernel, which comes with grubby.
+# shellcheck disable=SC2034  # for the scripts that start the containers
+find_shortcuts() {
+    faster=()
+    has_shortcuts || return 0
+    # For root and akmods of each container.
+    mkdir -p "$cache/compiled"/{ccache,depmod}
+    chmod 777 "$cache/compiled"/{ccache,depmod}
+    find "$cache/compiled/depmod" -mindepth 1 -maxdepth 1 -mtime +14 -exec rm -rf {} +
+    faster=(--env HARDLINK=no --volume "$cache/compiled:/var/cache/compiled:z")
+}
+
 # In GB. Other programs of this computer use the memory too, and what they need changes: no
 # container starts while less than the reserve is available, 8 GB or a third of all.
 # PIXODROME_MEMINFO: another file for the memory, for tests/containers-common.sh.
@@ -122,7 +144,8 @@ stop_tasks() {
     exit 130
 }
 
-# The computers that nvidia-update.sh keeps, about 3 GB each, are only good for one day.
+# The computers that nvidia-update.sh keeps, about 3 GB each, and the base images of leftovers.sh,
+# 0.5 GB each, are only good for one day.
 # Those that a container uses stay.
 remove_old_computers() {
     local id day

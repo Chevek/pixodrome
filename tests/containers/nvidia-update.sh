@@ -102,6 +102,10 @@ END
 
 # The computer before the update. Without systemd, so that several can be made at once.
 make_computer() {
+    if has_shortcuts; then
+        podman cp "$here/tests/containers/shortcuts.sh" "$container:/root/"
+        prepare /root/shortcuts.sh
+    fi
     prepare "dnf install -y --nogpgcheck --repofrompath 'terra,https://repos.fyralabs.com/terra\$releasever' terra-release terra-gpg-keys
         dnf install -y --setopt=install_weak_deps=False terra-release-nvidia dnf5-plugins systemd systemd-pam dbus-daemon \
             polkit util-linux procps-ng libdnf5-plugin-actions rpm-build gcc gcc-c++ make openssl kmod elfutils-libelf-devel
@@ -207,7 +211,8 @@ leaves_nothing() {
     ok "says that /tmp and the disk are too small"
     prepare 'mv /usr/bin/df-real /usr/bin/df'
 
-    # A user who leaves in the middle of a build.
+    # A user who leaves in the middle of a build. ccache would hardly start a compiler.
+    prepare '[[ ! -e /etc/ccache.conf ]] || echo "disable = true" >> /etc/ccache.conf'
     expect "leaving ends the build at once, with its compilers and its files" '
         runuser -u alice -- env HOME=/home/alice XDG_CURRENT_DESKTOP=GNOME pixodrome-cli apply \
             > /root/output 2>&1 < <(echo y; exec sleep 900) &
@@ -215,6 +220,7 @@ leaves_nothing() {
         cat /root/output; pgrep -u akmods -c
         pkill -KILL -x pixodrome-cli; SECONDS=0; helper_ended; echo "stopped after $SECONDS s"
         (( SECONDS < 60 )); no_build; nothing_waits'
+    prepare '[[ ! -e /etc/ccache.conf ]] || sed -i "/^disable/d" /etc/ccache.conf'
 }
 
 # Starts the updates, then the computer without them. $1 prints the kernel in use then.
@@ -390,7 +396,7 @@ start_container() {
     podman run --detach --volume "$work/journal:/var/log/journal:Z" --systemd=always --cap-add="$capabilities" \
         --volume "$work/osrelease:/proc/sys/kernel/osrelease:ro,z" \
         --label "pixodrome-run=$$" --volume "$run/cpuinfo:/proc/cpuinfo:ro,z" \
-        --tmpfs /sys/bus/pci/devices:rw,notmpcopyup --name "$container" "$1" \
+        --tmpfs /sys/bus/pci/devices:rw,notmpcopyup "${faster[@]}" --name "$container" "$1" \
         bash -c 'until [[ -e /ready ]]; do sleep 0.1; done; exec /sbin/init' >> "$work/log" 2>&1 ||
         fail "the container cannot start"
     podman cp "$work/lib.sh" "$container:/root/lib.sh"
@@ -405,6 +411,7 @@ start_computer() {
         declare -f library make_computer inside prepare start_container
         echo "$version $flavour $suffix $(date +%F)"
         cat "$here/tests/containers/older-driver.sh"
+        if has_shortcuts; then cat "$here/tests/containers/shortcuts.sh"; fi
         podman image inspect --format '{{.Id}}' "$image:$version"
     )"
     kept="localhost/pixodrome-nvidia-computer:$version-$flavour$suffix-$(sha256sum <<< "$recipe" | cut -c 1-16)"
@@ -474,6 +481,7 @@ clean_run() {
 run="$(mktemp -d)" locks="${XDG_RUNTIME_DIR:-/tmp}/pixodrome-computers-$UID"
 trap clean_run EXIT
 mkdir -p "$locks"
+find_shortcuts
 remove_old_computers
 set_bounds
 few_processors "$compilers" > "$run/cpuinfo"

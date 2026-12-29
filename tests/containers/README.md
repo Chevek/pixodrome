@@ -55,8 +55,27 @@ Lancer Fedora 44 et 45 côte à côte. Pendant un travail à plusieurs branches,
 - Un conteneur a le noyau de l'ordinateur qui le lance. Simuler `uname` ne suffit pas : le contrôle des transactions lit `/proc/sys/kernel/osrelease`, et refuse de retirer un noyau ou des en-têtes de cette version. `leftovers.sh` et `nvidia-update.sh` remplacent donc aussi ce fichier (`show_running_kernel`). `update.sh` se sert du vrai noyau exprès.
 - `nvidia-update.sh` garde l'ordinateur de départ en image locale jusqu'au lendemain ; `--remake` le refait.
 - `leftovers.sh` garde ses téléchargements deux semaines au plus dans `~/.cache/pixodrome-tests`. Ce dossier peut être supprimé quand rien ne tourne.
+- Une image de base de 0,5 Go par version, `localhost/pixodrome-leftovers-base`, est gardée jusqu'au lendemain.
 - Sous 3 % de disque libre (constaté le 28/12/2026), ostree refuse d'écrire : `update.sh` échoue alors à son étape Flatpak.
 - Chaque conteneur copie `system/` et `modifications.toml` à son démarrage : ne pas les modifier pendant un essai, ou le lancer depuis un autre worktree.
+
+## Raccourcis, sur cet ordinateur seulement
+
+`leftovers.sh` et `nvidia-update.sh` évitent de refaire ce qui donnerait le même résultat. Aucune étape qu'un cas veut prouver n'est sautée : `akmods`, `rpmbuild`, la signature, DNF, les scripts des paquets et ceux de Pixodrome tournent à chaque fois. GitHub refait tout, chaque nuit.
+
+| Raccourci | Refait quand |
+|---|---|
+| Compilation, par `ccache` | le compilateur, ses options, une source ou un en-tête change ; un échec n'est jamais gardé |
+| Liste des modules d'un noyau (`depmod`) | un module, `kmod` ou sa configuration change ; jamais partagée si un module a été compilé ici |
+| Paquets et images de démarrage moins compressés, sans recherche de fichiers en double dans les en-têtes de CachyOS | sans objet : même contenu |
+| Réponses du registre du pilote signé | à chaque conteneur |
+| Image de base de `leftovers.sh` | chaque jour, ou si sa recette ou l'image de Fedora change |
+| Listes des dépôts de `leftovers.sh` | après 3 heures, ou dès qu'un cas échoue |
+
+- Tout refaire, comme GitHub : `PIXODROME_NO_SHORTCUTS=1 tests/containers/leftovers.sh …`. À lancer quand un résultat surprend, ou quand un cas échoue la nuit mais réussit ici.
+- `~/.cache/pixodrome-tests/compiled` prend quelques centaines de Mo, 5 Go au plus pour `ccache`. Il se vide comme le reste du dossier.
+- Un cas qui compte les compilateurs en cours doit d'abord arrêter `ccache` (exemple dans `leaves_nothing`, `nvidia-update.sh`).
+- Les raccourcis sont dans `shortcuts.sh`, `common.sh` (`find_shortcuts`) et `leftovers.sh`.
 
 ## Un essai de la nuit a échoué
 

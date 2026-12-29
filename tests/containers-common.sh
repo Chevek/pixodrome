@@ -39,6 +39,12 @@ sed -n 's/.*trial: nvidia-update, fedora: \([0-9]*\), case: \([^ ]*\) .*/\1 \2/p
     diff <("$trials/nvidia-update.sh" --list | sort) - || fail "GitHub does not try each case of nvidia-update.sh"
 ok "GitHub tries each case of leftovers.sh and of nvidia-update.sh"
 
+# A subshell for each: the cache is a directory of this test.
+shortcuts() { (cache="$work/cache"; export GITHUB_ACTIONS="$1" PIXODROME_NO_SHORTCUTS="$2"; find_shortcuts; echo "${#faster[@]}"); }
+[[ $(shortcuts true "") == 0 && $(shortcuts "" 1) == 0 && ! -e $work/cache ]] || fail "GitHub has the shortcuts"
+[[ $(shortcuts "" "") != 0 && -d $work/cache/compiled/ccache ]] || fail "this computer does not have the shortcuts"
+ok "GitHub makes everything again, without the shortcuts"
+
 processors="$(grep -c ^processor /proc/cpuinfo)"
 [[ $(few_processors 1 | grep -c processor) == 1 ]] || fail "one processor is not shown alone"
 [[ $(few_processors 999 | grep -c processor) == "$processors" ]] || fail "all the processors are not shown"
