@@ -378,7 +378,7 @@ pub(crate) fn refused_kernels_after(
 }
 
 /// The CachyOS kernels of this machine: modifications, then leftovers.
-fn installed_kernels(catalogue: &Catalogue, analysis: &Analysis) -> Vec<String> {
+pub(crate) fn installed_kernels(catalogue: &Catalogue, analysis: &Analysis) -> Vec<String> {
     let modifications = catalogue.modifications.iter();
     let applied = modifications.filter(|m| m.unsigned_kernel && analysis.state(m).is_applied());
     let leftovers = catalogue.leftovers.iter();
@@ -449,7 +449,7 @@ pub(crate) fn kernel_verdict(
 }
 
 /// Whether the local key is enrolled, and stays so.
-fn has_local_key(catalogue: &Catalogue, analysis: &Analysis) -> bool {
+pub(crate) fn has_local_key(catalogue: &Catalogue, analysis: &Analysis) -> bool {
     let mut modifications = catalogue.modifications.iter();
     let request = modifications.find(|m| m.id == LOCAL_KEY_REQUEST);
     // To do all the same: the next start removes it.

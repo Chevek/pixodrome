@@ -12,6 +12,7 @@ use pixodrome_engine::{
     DRIVER_MODULE_KERNELS, DRIVER_SIGNATURE_CHECK, EXPECTED_RESTART, ExcludedReason,
     FORMER_LOCAL_KEY, LOCAL_KEY, LeftInPlaceReason, LeftoverOutcome, LocalKey, Objection, Plan,
     SecureBootEffect, Warning, WayOut, analyse, compute_plan, load_catalogue, objections,
+    precautions,
 };
 
 const RTX_5090: &str = "0x2b85";
@@ -796,6 +797,41 @@ fn a_driver_that_another_kernel_accepts_waits_for_the_key() {
             assert_eq!(ids, first, "{elsewhere}");
             let is_accepted = refusals(&catalogue, &machine, &[KEY, driver]).is_empty();
             assert_eq!(is_accepted, elsewhere == 1, "{elsewhere}");
+        }
+    }
+}
+
+/// Secure Boot is turned back on: what the enrolled local key signed stays. Another driver makes
+/// way for "Protected Games", which is only for the kernel of Fedora.
+#[test]
+fn turning_secure_boot_on_keeps_what_the_local_key_signed() {
+    let catalogue = catalogue();
+    let boot = ["vmlinuz-7.4.0-1.cachyos1.fc45.x86_64"];
+    for (card, kernel, [driver, signed, cuda]) in NVIDIA {
+        let signer = &catalogue.modifications.iter().find(|m| m.id == driver);
+        let signer = signer.unwrap().check_signer.clone().unwrap();
+        let prepared = |code: i32| {
+            let there = [driver, cuda, kernel, DEFAULT, LOCAL_SIGNING];
+            let machine = confirmed(&catalogue, nvidia(&catalogue, card, &there))
+                .dir("/boot", &boot)
+                .command(&signer, code, "")
+                .secure_boot(false, Some(&enrolled_local_key()));
+            let mut analysis = analyse(&machine).unwrap();
+            analysis.check_states(&machine, &catalogue);
+            let choices = Choices::default();
+            let plan = compute_plan(&catalogue, &analysis, &choices).unwrap();
+            let first = precautions(&catalogue, &analysis, &choices, &plan).unwrap();
+            let ids = first.plan.ids_to_run().into_iter().map(str::to_owned);
+            let on = plan.secure_boot.as_ref().unwrap().on.clone();
+            (ids.collect::<Vec<_>>(), on)
+        };
+        let (ids, on) = prepared(0);
+        assert_eq!(ids, [""; 0]);
+        assert!(on.contains(&SecureBootEffect::CachyosSigned));
+        assert!(on.contains(&SecureBootEffect::PerformanceDriver));
+        let (ids, _) = prepared(1);
+        for id in [signed, FEDORA] {
+            assert!(ids.contains(&id.into()), "{id}: {ids:?}");
         }
     }
 }
