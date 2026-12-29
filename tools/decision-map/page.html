@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<!-- The interactive map of the decisions: tools/decision-map.py --page fills it with the answers of the engine. -->
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Carte des décisions</title>
+<meta name="claude:search" content="Carte interactive des décisions de Pixodrome sur les cartes graphiques NVIDIA, AMD et Intel, les noyaux Fedora et CachyOS, et Secure Boot. On choisit un ordinateur simulé, la page donne le plan calculé par le moteur, ses raisons et ce qui le changerait. Arbres de décision, cycles de vie du pilote et dictionnaire des paramètres. Aspect d'un plan de métro.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0e1116);--soft:light-dark(#f1f3f6,#191e26);--ink:light-dark(#111418,#eef1f5);--quiet:light-dark(#545c68,#a6afbc);--rule:light-dark(#d5dae1,#333b47);--blue:light-dark(#0a4fe0,#7aa5ff);--red:light-dark(#d01c16,#ff7b73);--amber:light-dark(#a35f00,#ffc04a);--green:light-dark(#007d47,#4fd394);--fill:light-dark(#0a4fe0,#1f5cf0)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*,::before,::after{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:64px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Figtree,system-ui,sans-serif;overflow-x:clip}
+.band{padding-block:clamp(28px,4vw,56px);padding-inline:max(5vw,16px)}
+.band>*{max-width:1240px;margin-inline:auto}
+.soft{background:var(--soft)}
+h1{font-size:clamp(32px,5vw,50px);line-height:1.05;font-weight:800;margin-block:0 12px;letter-spacing:-.02em}
+h2{font-size:clamp(25px,3.4vw,34px);line-height:1.1;font-weight:800;margin-block:0 8px;letter-spacing:-.01em}
+h3{font-size:18px;line-height:1.3;margin:22px 0 8px}
+p{max-width:70ch;margin-block:0 12px}
+small,.quiet{color:var(--quiet);font-size:14px}
+a{color:var(--blue)}
+code{font:.9em/1.4 ui-monospace,monospace;overflow-wrap:anywhere}
+nav{position:sticky;top:0;z-index:2;background:var(--bg);border-bottom:1px solid var(--rule);display:flex;gap:22px;overflow-x:auto;padding:0 max(5vw,16px)}
+nav a{flex:none;color:var(--ink);text-decoration:none;font-weight:600;padding:13px 0;font-size:15px}
+nav a:hover{color:var(--blue)}
+button,input{font:inherit;color:inherit}
+button:focus-visible,input:focus-visible,summary:focus-visible,a:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
+.row{display:flex;flex-wrap:wrap;gap:8px}
+.pick{min-height:44px;padding:8px 14px;border:1px solid var(--rule);border-radius:22px;background:var(--bg);cursor:pointer;text-align:start;line-height:1.25;font-size:15px;position:relative}
+.pick:hover{border-color:var(--blue)}
+.pick[aria-pressed=true]{background:var(--fill);border-color:var(--fill);color:#fff;font-weight:600}
+.pick.moves::after{content:"";position:absolute;top:-3px;right:6px;width:11px;height:11px;border-radius:50%;background:var(--amber);border:2px solid var(--soft)}
+.pick.gone{opacity:.45}
+.tool{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:36px;align-items:start}
+fieldset{border:0;padding:0;margin:0 0 18px}
+legend{font-weight:600;padding:0;margin-bottom:6px}
+#result{position:sticky;top:70px}
+.line{list-style:none;margin:0;padding:0}
+.line li{position:relative;padding:0 0 20px 46px}
+.line li::before{content:"";position:absolute;left:12px;top:18px;bottom:-14px;width:8px;background:var(--c)}
+.line li:last-child::before{display:none}
+.line li::after{content:"";position:absolute;left:0;top:2px;width:32px;height:32px;border-radius:50%;background:var(--bg);border:7px solid var(--c)}
+.line b{display:block;font-size:20px;line-height:1.25}
+.line span{color:var(--quiet);font-size:14px;display:block}
+.line em{font-style:normal;display:block;font-size:15px}
+.ok{--c:var(--green)}.act{--c:var(--amber)}.no{--c:var(--red)}.still{--c:var(--blue)}
+.key{display:flex;flex-wrap:wrap;gap:6px 18px;font-size:14px;margin:0 0 14px}
+.key i{display:inline-block;width:12px;height:12px;border-radius:50%;background:var(--c);margin-inline-end:6px}
+details{border-top:1px solid var(--rule);padding:4px 0}
+summary{cursor:pointer;font-weight:600;padding:10px 0;min-height:44px}
+.why{margin:0 0 12px;padding:0;list-style:none}
+.why li{padding:7px 0;border-top:1px solid var(--rule);font-size:15px}
+.why li:first-child{border:0}
+.why small{display:block}
+.draw{overflow-x:auto;padding:6px 0 14px}
+.draw svg{display:block;max-width:none;height:auto}
+.draw text{fill:var(--ink)}
+.draw path,.draw polygon,.draw ellipse{stroke:var(--quiet)}
+.draw .edge polygon{fill:var(--quiet)}
+.draw .edge text{fill:var(--quiet)}
+.draw .node path,.draw .node polygon{fill:var(--bg);stroke-width:1.5}
+.draw .answer path,.draw .end path{stroke:var(--green);stroke-width:2.5}
+.draw .bad path{stroke:var(--red);stroke-width:2.5}
+.draw .ask path{stroke:var(--amber);stroke-width:2.5}
+.draw .on path{stroke:var(--fill);stroke-width:4}
+.draw .on polygon{fill:var(--fill);stroke:var(--fill)}
+.draw .edge.on text{fill:var(--ink);font-weight:600}
+.draw .node.on path{fill:var(--fill)}
+.draw .node.on text{fill:#fff;font-weight:600}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:15px}
+th{text-align:start;font-weight:600;border-bottom:2px solid var(--ink);padding:8px 14px 8px 0;vertical-align:bottom}
+td{border-bottom:1px solid var(--rule);padding:9px 14px 9px 0;vertical-align:top}
+#find{width:100%;max-width:460px;min-height:46px;padding:8px 16px;font-size:16px;border:2px solid var(--ink);border-radius:23px;background:var(--bg)}
+@media(max-width:860px){.tool{grid-template-columns:minmax(0,1fr);gap:20px}#result{display:contents}#now{order:-1}#axes .quiet{display:none}#axes fieldset{margin-bottom:12px}#axes .row,#presets{flex-wrap:nowrap;overflow-x:auto;padding:5px 2px 8px}#axes .pick,#presets .pick{flex:none}}
+@media(max-width:600px){table{font-size:14px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--rule)}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;color:var(--quiet)}.stack td:empty{display:none}}
+</style>
+</head>
+<body>
+<header class="band">
+<h1>Ce que Pixodrome décide pour votre carte, votre noyau et Secure Boot</h1>
+<p>Choisissez un ordinateur. La page montre la décision, calculée par le vrai moteur de Pixodrome, puis le chemin qui y mène et ce qui la changerait.</p>
+<p class="quiet" id="source"></p>
+</header>
+<nav><a href="#ordinateur">Un ordinateur</a><a href="#arbres">Les questions</a><a href="#vies">Après la décision</a><!-- nav --><a href="#mots">Tous les paramètres</a></nav>
+
+<main>
+<section class="band soft" id="ordinateur">
+<h2>Un ordinateur, une décision</h2>
+<div class="row" id="presets"></div>
+<p class="quiet" style="margin-top:14px">Un point orange marque une réponse qui changerait la décision. Une réponse pâle est impossible avec les autres : la choisir remet celles-ci à zéro.</p>
+<div class="tool">
+<div id="axes"></div>
+<div id="result">
+<div id="now"><div class="key"><span class="ok"><i></i>prêt</span><span class="act"><i></i>l'utilisateur doit agir</span><span class="no"><i></i>impossible ou perdu</span><span class="still"><i></i>rien de spécial</span></div>
+<ol class="line" id="line" aria-live="polite"></ol></div>
+<div id="lists"></div>
+</div>
+</div>
+</section>
+
+<section class="band" id="arbres">
+<h2>Les questions que pose le moteur</h2>
+<p>Chaque arbre donne toujours la même réponse que le moteur ; une question qui ne change rien n'y est pas. Le chemin de l'ordinateur choisi plus haut est en bleu.</p>
+<div class="row" id="treePick"></div>
+<h3 id="treeTitle"></h3>
+<p class="quiet" id="treeNote"></p>
+<div class="draw" id="tree"></div>
+</section>
+
+<section class="band soft" id="vies">
+<h2>Après la décision : la vie du pilote et du noyau</h2>
+<p>Le plan n'est que le début. Ces étapes sont relues à la main dans les scripts. Vert : l'ordinateur reste ainsi. Rouge : l'image, un choix ou des correctifs sont perdus.</p>
+<div class="row" id="lifePick"></div>
+<h3 id="lifeTitle"></h3>
+<div class="draw" id="life"></div>
+<p class="quiet" id="lifeScripts"></p>
+</section>
+
+<!-- avis -->
+
+<section class="band" id="mots">
+<h2>Tous les paramètres</h2>
+<p>Chaque nom que le code connaît sur ce sujet, avec sa définition.</p>
+<label for="find">Chercher un mot</label><br>
+<input id="find" type="search" placeholder="MOK, 580, nouveau…">
+<div id="words"></div>
+</section>
+</main>
+<footer class="band soft">
+<p class="quiet">Non simulé ici : les refus de l'utilisateur, un redémarrage attendu, une mise à jour disponible, une réponse illisible, la clé qui a signé un pilote déjà installé. Rien n'est vérifié sur une vraie carte NVIDIA.</p>
+</footer>
+<script src="decisions.js"></script>
+<script>
+{
+const $=id=>document.getElementById(id),W=DATA.words,A=DATA.axes;
+const esc=t=>String(t).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const rich=t=>esc(t).replace(/`([^`]+)`/g,'<code>$1</code>').replace(/\*\*([^*]+)\*\*/g,'<b>$1</b>');
+const cases=new Map();for(let i=0;i<DATA.cases.length;i+=2)cases.set(DATA.cases[i],DATA.cases[i+1]);
+const number=c=>A.reduce((n,a)=>n*a.values.length+a.values.indexOf(c[a.name]),0);
+const planOf=c=>{const p=DATA.plans[cases.get(number(c))];return p&&{retained:p[0].map(i=>DATA.texts[i]),excluded:p[1].map(i=>DATA.texts[i]),leftovers:p[2].map(i=>DATA.texts[i]),warnings:p[3].map(i=>DATA.texts[i]),summary:p[4]}};
+const base={...W.usual};
+let now={...base,card:'nvidia-current',firmware:'on'},treeAt=0,lifeAt=0;
+const PRESETS=[['Radeon, Secure Boot inactif',{}],['Radeon, Secure Boot actif',{firmware:'on'}],['GeForce RTX, Secure Boot inactif',{card:'nvidia-current'}],['GeForce RTX, Secure Boot actif',{card:'nvidia-current',firmware:'on'}],['GTX 1060, Secure Boot actif',{card:'nvidia-580',firmware:'on'}],['Portable Intel et RTX',{card:'intel+nvidia-current',firmware:'on'}],['Pilote de RPM Fusion et sa clé',{card:'nvidia-current',firmware:'on',mok:'unknown',driver:'rpm-fusion'}],['Setup Mode',{card:'nvidia-current',firmware:'setup-mode'}],['CachyOS et Secure Boot : la clé d’abord',{firmware:'on',wish:'cachyos'}],['CachyOS et RTX, clé locale confirmée',{card:'nvidia-current',firmware:'on',mok:'local',wish:'cachyos+performance'}]];
+const ORDER=['wish','driver','kernel','mok','protections','processor','firmware'];
+const same=(a,b)=>a.summary.join()===b.summary.join();
+const answer=t=>t.split('+').map(p=>W.answer[p]).join(' + ');
+const upper=t=>/^x86/.test(t)?t:t[0].toUpperCase()+t.slice(1);
+function choose(axis,value){const c={...now,[axis]:value};for(const other of ORDER){if(planOf(c))break;if(other!==axis)c[other]=base[other]}if(planOf(c)){now=c;draw()}}
+
+function stations(c,p){
+ const [driver,keys,kernel,entry]=p.summary,w=Object.fromEntries(p.warnings.map(x=>[x.code,x])),F=W.axis.firmware.values,out=[];
+ const [bad,ask]=[W.color.bad,W.color.ask].map(l=>Object.fromEntries(l.map(a=>[a,1])));
+ out.push(['Firmware',F[c.firmware],c.firmware==='setup-mode'?'act':'still',w['not-ready-for-secure-boot']?'Ne pas restaurer les clés d’usine maintenant : quelque chose serait refusé au démarrage.':c.firmware==='setup-mode'?'L’utilisateur devra restaurer les clés d’usine, puis réactiver Secure Boot.':c.firmware==='bios'?'Sans UEFI, aucun jeu protégé par Easy Anti-Cheat v2.':/^on/.test(c.firmware)?'Tout noyau et tout module doit être signé.':'Rien n’est vérifié au démarrage.']);
+ out.push(['Clé',upper(answer(keys)),keys==='no-key'?'still':'act',keys==='no-key'?'Rien à confirmer.':'À confirmer avec un code sur l’écran MOK, au redémarrage.']);
+ out.push(['Noyau au démarrage',upper(answer(kernel)),ask[kernel]?'act':'still',kernel==='cachyos-later'?'Le noyau Fedora sert jusque-là : la clé doit d’abord être confirmée.':kernel==='older-kernel-kept'?'Le pilote ne se compile pas pour les plus récents. Il ne reçoit plus de correctifs de sécurité.':w['refused-kernels']?'Secure Boot refuse le noyau CachyOS installé.':w['unsigned-kernels']?'Il ne démarrera plus si Secure Boot est activé.':'']);
+ out.push(['Pilote graphique',driver==='none'?'Celui de Fedora, déjà là':upper(answer(driver)),bad[driver]?'no':ask[driver]?'act':'ok',driver==='none'?'AMD et Intel n’ont besoin d’aucun module à part.':driver==='unknown-card'?'Plus récente que les listes, sans doute : aucun avertissement ne le dit.':/-later$/.test(driver)?'Rien n’est remplacé avant que la clé soit confirmée.':/^protected/.test(driver)?'Module signé par Universal Blue, noyau verrouillé avec lui.':/^performance/.test(driver)?'Module compilé et signé sur l’ordinateur.':driver==='nouveau'?'L’image s’affiche, sans les performances.':'']);
+ const e=p.excluded.find(x=>x.id==='eac-boot-entry');
+ out.push(['Jeux protégés (Easy Anti-Cheat v2)',upper(answer(entry)),entry==='entry'?(c.firmware==='on'||c.firmware==='on+personal-key'?'ok':'act'):entry==='entry-later'?'act':'no',entry==='entry'?(/^on/.test(c.firmware)?'Une entrée à part du menu de démarrage.':'Prête, mais Secure Boot doit être actif pour jouer.'):entry==='entry-later'?'La clé locale doit d’abord être retirée.':e?upper(reason(e.reasons[0]))+'.':'']);
+ return out;
+}
+const names={detections:'detection',with:'modification',missing:'modification',candidates:'modification',modifications:'modification'};
+function reason(r,kind='excluded'){
+ let t=W[kind][r.code]||r.code;const more=[];
+ for(const f of ['detections','with','missing','candidates','modifications','leftovers'])if(r[f])more.push(...r[f]);
+ for(const f of ['retained','applied','key','leftover','choice'])if(typeof r[f]==='string')more.push(r[f]);
+ return t+(more.length?' : '+more.map(m=>'`'+m+'`').join(', '):'');
+}
+const item=(m,text)=>`<li>${rich(upper((W.modification[m.id]||{text:m.id}).text))} <small><code>${esc(m.id)}</code> · ${text}</small></li>`;
+function lists(p){
+ const run=p.retained.filter(m=>m.to_run),kept=p.retained.filter(m=>!m.to_run),part=(title,html,open)=>html?`<details${open?' open':''}><summary>${title}</summary><ul class="why">${html}</ul></details>`:'';
+ const waiting=p.excluded.filter(m=>m.reasons.some(r=>/^awaiting/.test(r.code)));
+ return part(`Avertissements (${p.warnings.length})`,p.warnings.map(w=>`<li>${rich(upper(W.warning[w.code]||w.code))} <small><code>${w.code}</code></small></li>`).join(''),true)
+ +part(`Appliqué (${run.length})`,run.map(m=>item(m,rich(('parce que '+reason(m.reason,'retained')).replace(/que (?=[aeiou])/,'qu’')))).join(''),true)
+ +part(`Mis de côté (${waiting.length})`,waiting.map(m=>item(m,rich(reason(m.reasons[0])))).join(''),true)
+ +part(`Déjà en place (${kept.length})`,kept.map(m=>item(m,'déjà là')).join(''))
+ +part(`Écarté, et pourquoi (${p.excluded.length-waiting.length})`,p.excluded.filter(m=>!waiting.includes(m)).map(m=>item(m,m.reasons.map(r=>rich(reason(r))).join(' ; '))).join(''));
+}
+function path(d){
+ const fits=Object.entries(d.where).every(([a,v])=>[].concat(v).includes(now[a])),on=[];
+ if(!fits)return null;
+ let node=d.tree;
+ for(;;){const name=d.nodes[key(node)];on.push(name);if(typeof node==='string')return on;const b=node.branches.find(b=>b[0].includes(now[node.axis]));if(!b)return null;node=b[1];on.push(name+'-'+d.nodes[key(node)])}
+}
+// The same text as json.dumps of Python: a space after each comma and colon.
+const key=n=>typeof n==='string'?JSON.stringify(n):Array.isArray(n)?'['+n.map(key).join(', ')+']':'{'+Object.entries(n).map(([k,v])=>JSON.stringify(k)+': '+key(v)).join(', ')+'}';
+function show(box,svg){box.innerHTML=svg;const s=box.firstElementChild,w=+s.dataset.width;s.style.width=Math.max(w*1.05,Math.min(box.clientWidth,w*1.35))+'px'}
+function drawTree(){
+ const d=DATA.drawings[treeAt],on=path(d);
+ $('treePick').innerHTML=DATA.drawings.map((d,i)=>`<button class="pick" id="tree-${i}" data-tree="${i}" aria-pressed="${i===treeAt}">${esc(d.title)}</button>`).join('');
+ $('treeTitle').textContent=d.title;
+ $('treeNote').textContent=on?'':'L’ordinateur choisi n’est pas dans cet arbre : '+Object.entries(d.where).map(([a,v])=>W.axis[a].name.toLowerCase()+' : '+[].concat(v).map(x=>W.axis[a].values[x]).join(' ou ')).join(' ; ')+'.';
+ show($('tree'),d.svg);
+ for(const c of on||[])$('tree').querySelector('.'+c)?.classList.add('on');
+}
+function drawLife(){
+ const l=DATA.lives[lifeAt];
+ $('lifePick').innerHTML=DATA.lives.map((l,i)=>`<button class="pick" id="life-${i}" data-life="${i}" aria-pressed="${i===lifeAt}">${esc(l.title.split(' : ')[0])}</button>`).join('');
+ $('lifeTitle').textContent=l.title;show($('life'),l.svg);
+ $('lifeScripts').innerHTML='Fait par '+l.scripts.map(s=>`<code>${esc(s)}</code>`).join(', ')+'.';
+}
+function draw(){
+ const p=planOf(now);
+ $('presets').innerHTML=PRESETS.map(([t,c],i)=>`<button class="pick" id="preset-${i}" data-preset="${i}" aria-pressed="${number({...base,...c})===number(now)}">${esc(t)}</button>`).join('');
+ $('axes').innerHTML=A.map(a=>`<fieldset><legend>${esc(W.axis[a.name].name)}</legend><p class="quiet">${esc(W.axis[a.name].help)}</p><div class="row">${a.values.filter(v=>v!=='unreadable').map(v=>{const q=planOf({...now,[a.name]:v}),on=now[a.name]===v;return `<button class="pick${!q?' gone':!on&&!same(p,q)?' moves':''}" id="${a.name}-${v}" data-axis="${a.name}" data-value="${esc(v)}" aria-pressed="${on}">${esc(upper(W.axis[a.name].values[v]))}</button>`}).join('')}</div></fieldset>`).join('');
+ $('line').innerHTML=stations(now,p).map(([n,v,c,t])=>`<li class="${c}"><span>${n}</span><b>${esc(v)}</b><em>${rich(t)}</em></li>`).join('');
+ $('lists').innerHTML=lists(p);
+ for(const b of document.querySelectorAll('#axes [aria-pressed=true]')){const r=b.parentNode;if(r.scrollWidth>r.clientWidth)r.scrollLeft=b.offsetLeft-r.offsetLeft-60}
+ drawTree();
+}
+function drawWords(){
+ const q=$('find').value.trim().toLowerCase(),T={notion:'Les mots à connaître',key:'Les clés',kernel:'Les noyaux',detection:'Ce qui est détecté',modification:'Ce qui peut être appliqué',field:'Les champs du catalogue',retained:'Pourquoi c’est retenu',excluded:'Pourquoi c’est écarté',warning:'Les avertissements',state:'Les états',script:'Les scripts'};
+ const plain={notion:1,key:1,kernel:1};
+ $('words').innerHTML=Object.entries(T).map(([k,t])=>{const s=W.table[k],rows=Object.entries(W[k]).map(([n,e])=>[n,...s.fields.map(f=>typeof e==='string'?e:e[f]||'')]).filter(r=>!q||r.join(' ').toLowerCase().includes(q));
+ return rows.length?`<details${q?' open':''}><summary>${t} (${rows.length})</summary><div class="scroll"><table class="stack"><thead><tr>${s.head.map(h=>`<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>${rows.map(r=>`<tr>${r.map((c,i)=>`<td data-l="${esc(s.head[i])}">${i?rich(c):plain[k]?`<b>${esc(c)}</b>`:`<code>${esc(c)}</code>`}</td>`).join('')}</tr>`).join('')}</tbody></table></div></details>`:''}).join('')||'<p>Aucun paramètre ne contient ce mot.</p>';
+}
+document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;const d=b.dataset;
+ if(d.axis)choose(d.axis,d.value);else if(d.preset){now={...base,...PRESETS[d.preset][1]};draw()}else if(d.tree){treeAt=+d.tree;drawTree()}else if(d.life){lifeAt=+d.life;drawLife()}else return;
+ document.getElementById(b.id)?.focus({preventScroll:true})});
+$('find').addEventListener('input',drawWords);
+$('source').textContent=`${(DATA.cases.length/2).toLocaleString('fr')} situations simulées, avec le code du commit ${DATA.commit}.`;
+draw();drawLife();drawWords();
+}
+</script>
+</body>
+</html>

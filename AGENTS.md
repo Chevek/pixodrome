@@ -35,6 +35,7 @@ Application qui prépare Fedora pour le jeu, le multimédia et la création de c
 
 **Comprendre ou diagnostiquer un sujet**
 
+- Ce que le moteur décide selon la carte, le noyau et Secure Boot, et le sens de chaque paramètre : `docs/decisions-materiel.md`, produit par `tools/decision-map.py` (`--compare COPIE` : ce qu'un autre catalogue changerait). Avant de changer une de ces décisions : `documentations/recherche-decisions-materiel.md`
 - DNF, dépôts, codecs, Flathub, extensions GNOME, polices : `documentations/fedora.md`
 - Pilote NVIDIA, ses séries, ses modules, sa signature ; listes de cartes graphiques : `documentations/nvidia.md`
 - Noyau par défaut, noyaux CachyOS : `documentations/noyaux.md`
