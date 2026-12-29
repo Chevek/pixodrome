@@ -23,6 +23,10 @@
 /// The catalogue that the package installs, which only root can change.
 pub const INSTALLED_CATALOGUE: &str = "/usr/share/pixodrome/modifications.toml";
 
+// The fake machine of the tests names this crate from outside: `decision/simulated.rs` uses it too.
+#[cfg(test)]
+extern crate self as pixodrome_engine;
+
 mod analysis;
 mod cachyos;
 mod catalogue;
@@ -51,6 +55,7 @@ mod protected_games;
 mod refused_kernels;
 mod resolution;
 mod review;
+mod role;
 mod secure_boot;
 mod setup_mode;
 mod states;
@@ -90,6 +95,7 @@ pub use plan::{
 };
 pub use precautions::{Obstacle, Precautions, precautions};
 pub use review::{Objection, objections};
+pub use role::{LeftoverRole, Role};
 pub use secure_boot::{
     KernelRefusal, REMOVE_REFUSED_KERNELS, RefusedKernels, SecureBoot, SecureBootEffect,
     SecureBootState, refused_kernels,

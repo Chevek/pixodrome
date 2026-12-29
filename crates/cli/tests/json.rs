@@ -12,7 +12,7 @@ use fake_machine::{
 use pixodrome_application::SessionExecutor;
 use pixodrome_application::session::{Helper, Restarter};
 use pixodrome_cli::{Exit, Session, Terminal, run};
-use pixodrome_engine::{CommandOutput, FORMER_LOCAL_KEY, LOCAL_KEY};
+use pixodrome_engine::{CommandOutput, FORMER_LOCAL_KEY, LOCAL_KEY, LeftoverRole, Role};
 use serde_json::{Value, json};
 
 /// `plan` and `script` never start the root helper, and never restart.
@@ -363,6 +363,22 @@ fn gives_the_choices_that_it_cannot_follow() {
 
 #[test]
 fn gives_all_the_errors_of_the_catalogue() {
+    let with_role = |id: &str| {
+        format!(
+            "[[modification]]\nid = \"{id}\"\nmode = \"auto\"\ntitle = \"\"\nwindows = \"\"\n\
+             summary = \"\"\ncommands = \"\"\nrole = \"add-eac-entry\"\n"
+        )
+    };
+    let same_role = format!("format = 1\n{}{}", with_role("one"), with_role("two"));
+    let names = |roles: Value| roles.as_array().unwrap().clone();
+    let mut others = names(json!(Role::ALL));
+    others.retain(|role| role != "add-eac-entry");
+    others.extend(names(json!(LeftoverRole::ALL)));
+    let missing = |role| json!({ "modification": null, "code": "missing-role", "role": role });
+    let mut role_errors: Vec<_> = others.into_iter().map(missing).collect();
+    role_errors.push(json!(
+        { "modification": "two", "code": "duplicate-role", "role": "add-eac-entry" }
+    ));
     let inconsistent = r#"
 format = 2
 modification = [
@@ -425,6 +441,10 @@ leftover = [
                 { "modification": null, "leftover": "both", "code": "several-outcomes", "fields": ["commands", "replaced_by"] },
                 { "modification": null, "leftover": "alone", "code": "outside-group", "field": "replaced_on_request_by", "id": "low" },
             ]),
+        ),
+        (
+            fedora().file(INSTALLED, &same_role),
+            Value::Array(role_errors),
         ),
     ] {
         let (exit, mut refusal) = plan_json(&[], &machine);

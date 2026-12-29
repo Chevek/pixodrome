@@ -297,7 +297,7 @@ impl<'a> Machine<'a> {
         }
         match self.facts.keys.local {
             LocalKey::Enrolled | LocalKey::Replaced | LocalKey::Leaving | LocalKey::Unverified => {}
-            LocalKey::Absent | LocalKey::OnlyInDb | LocalKey::Requested | LocalKey::Unknown => {
+            LocalKey::Absent | LocalKey::Requested | LocalKey::Unknown => {
                 return Err(Refusal::NotForThisComputer(step));
             }
         }
@@ -331,7 +331,7 @@ impl<'a> Machine<'a> {
             EacEntry::NotPossible | EacEntry::Unknown => false,
         };
         let is_free_of_keys = match self.facts.keys.local {
-            LocalKey::Absent | LocalKey::OnlyInDb => self.facts.keys.other == Answer::No,
+            LocalKey::Absent => self.facts.keys.other == Answer::No,
             LocalKey::Requested
             | LocalKey::Enrolled
             | LocalKey::Replaced
@@ -367,10 +367,7 @@ impl<'a> Machine<'a> {
             // The one that is there is perhaps the local one: the step finds out.
             (LocalKey::Unverified, _) => is_dropped,
             (_, Answer::Undetermined) => false,
-            (
-                LocalKey::Absent | LocalKey::OnlyInDb | LocalKey::Requested | LocalKey::Leaving,
-                Answer::No,
-            ) => true,
+            (LocalKey::Absent | LocalKey::Requested | LocalKey::Leaving, Answer::No) => true,
             (LocalKey::Enrolled | LocalKey::Replaced, Answer::No) => is_dropped,
         }
     }

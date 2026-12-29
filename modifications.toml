@@ -22,6 +22,9 @@
 #              qui est déjà là et qu'une ancienne clé personnelle a signé
 # requires_if_nvidia  avec une carte NVIDIA pour laquelle un pilote existe, ou une
 #              carte que rien ne permet de reconnaître, au moins une de celles-ci
+# role         l'étape de la décision du noyau, du pilote et de la clé que cette entrée réalise
+#              (crates/engine/src/role.rs en donne la liste). Dès qu'une entrée en a un, chaque
+#              rôle doit avoir exactement une entrée, modifications et restes ensemble
 # unsigned_kernel  installe un noyau qu'aucune clé du firmware n'a signé : Secure
 #              Boot, s'il est actif, le refuse tant que la clé locale ne le signe pas.
 #              Son état est vérifié même s'il ne convient plus à la machine.
@@ -110,6 +113,7 @@
 #
 # [[leftover]] décrit un reste (voir GLOSSARY.md), sans affirmer son origine :
 # id           jamais celui d'une modification ni d'un autre reste
+# role         ce que ce reste est pour cette même décision : "other-cachyos", "other-driver"
 # explanation  ce que c'est ; lue aussi quand sa présence est indéterminée
 # choice       groupe de choix exclusifs dont ce reste tient la place : aucune
 #              modification du groupe n'est retenue sans que l'utilisateur
@@ -266,6 +270,7 @@ removes = [
 
 [[modification]]
 id = "secure-boot-mok"
+role = "enrol-local-key"
 mode = "optional"
 default = false
 category = "security"
@@ -323,6 +328,7 @@ printf '%s\n' "$code" | /usr/libexec/pixodrome/pixodrome-mok --enroll /etc/pki/a
 # Secure Boot. Elle se demande aussi avant qu'il soit activé, s'il était inactif.
 [[modification]]
 id = "universal-blue-key"
+role = "enrol-universal-blue-key"
 mode = "auto"
 category = "security"
 on_demand = true
@@ -386,6 +392,7 @@ printf '%s\n' "$code" | /usr/libexec/pixodrome/pixodrome-mok --enroll /usr/share
 # d'akmods, qui signe déjà le module. La garder évite d'en demander une autre (docs/adr/0006).
 [[modification]]
 id = "nvidia-driver"
+role = "performance-driver"
 mode = "optional"
 default = true
 choice = "nvidia"
@@ -439,6 +446,7 @@ removes = [
 
 [[modification]]
 id = "nvidia-driver-580xx"
+role = "performance-driver-580xx"
 mode = "optional"
 default = true
 choice = "nvidia"
@@ -498,6 +506,7 @@ removes = [
 # pilote n'est pas là. Sans Secure Boot, la clé est demandée ici.
 [[modification]]
 id = "nvidia-signed"
+role = "protected-driver"
 mode = "optional"
 default = false
 before_secure_boot = true
@@ -552,6 +561,7 @@ removes = [
 
 [[modification]]
 id = "nvidia-signed-580xx"
+role = "protected-driver-580xx"
 mode = "optional"
 default = false
 before_secure_boot = true
@@ -747,6 +757,7 @@ removes = ["lact-libadwaita"]
 
 [[modification]]
 id = "kernel-cachyos-lto"
+role = "install-cachyos-lto"
 mode = "optional"
 default = false
 category = "kernel"
@@ -777,6 +788,7 @@ dnf install -y kernel-cachyos-lto kernel-cachyos-lto-devel-matched
 
 [[modification]]
 id = "kernel-cachyos-gcc"
+role = "install-cachyos-gcc"
 mode = "optional"
 default = false
 category = "kernel"
@@ -805,6 +817,7 @@ dnf install -y kernel-cachyos kernel-cachyos-devel-matched
 
 [[modification]]
 id = "kernel-cachyos-lts"
+role = "install-cachyos-lts"
 mode = "optional"
 default = false
 category = "kernel"
@@ -840,6 +853,7 @@ dnf install -y kernel-cachyos-lts kernel-cachyos-lts-devel-matched
 # le rendrait suspect pour EAC v2.
 [[modification]]
 id = "kernel-cachyos-local-signing"
+role = "sign-cachyos"
 mode = "auto"
 category = "kernel"
 when = ["cachyos-with-local-key"]
@@ -876,6 +890,7 @@ if test -e /etc/dnf/libdnf5-plugins/actions.d/cachy-default.actions; then choice
 # le choix est à refaire.
 [[modification]]
 id = "kernel-cachyos-default"
+role = "cachyos-by-default"
 mode = "auto"
 category = "kernel"
 requires_any = ["kernel-cachyos-lto", "kernel-cachyos-gcc", "kernel-cachyos-lts"]
@@ -916,6 +931,7 @@ EOF
 # D'abord le noyau, puis le crochet : sans noyau Fedora utilisable, rien ne change.
 [[modification]]
 id = "kernel-fedora-default"
+role = "fedora-by-default"
 mode = "optional"
 default = false
 before_secure_boot = true
@@ -955,6 +971,7 @@ rm -f /etc/dnf/libdnf5-plugins/actions.d/cachy-default.actions
 # mokutil réussit aussi sans rien enregistrer : check_pending lit les demandes.
 [[modification]]
 id = "akmods-key-removal"
+role = "remove-local-key"
 mode = "optional"
 default = false
 category = "security"
@@ -1075,6 +1092,7 @@ dnf install -y cachyos-ksm-settings
 # désactiverait SELinux.
 [[modification]]
 id = "eac-boot-entry"
+role = "add-eac-entry"
 mode = "optional"
 default = true
 category = "security"
@@ -1706,6 +1724,7 @@ replaced_by = "amd-codecs"
 # modification ne le voit plus. De même pour les variantes hors du catalogue.
 [[leftover]]
 id = "other-cachyos-kernel"
+role = "other-cachyos"
 title = "Other CachyOS Kernel"
 explanation = "A CachyOS kernel that Pixodrome does not install, or whose main package was removed. It stays in the startup menu, and may no longer receive updates."
 unsigned_kernel = true
@@ -1799,6 +1818,7 @@ removes = ["libva-intel-driver"]
 # fournit « nvidia-driver ». Les séries 470 et 390 gèrent des cartes plus anciennes.
 [[leftover]]
 id = "nvidia-rpmfusion"
+role = "other-driver"
 choice = "nvidia"
 # Comme pour nvidia-driver : l'entrée refuse un module signé sur la machine.
 conflicts = ["eac-boot-entry"]
