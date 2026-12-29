@@ -178,7 +178,7 @@ Au démarrage suivant, `akmods` trouve les modules et ne recompile rien : 477 ms
 | un noyau qui reste et qui a son module aujourd'hui, avec un nouveau pilote | le nouveau pilote. Le nouveau noyau est réessayé avec l'ancien pilote |
 | un noyau qui n'avait déjà pas de module | rien : il reste sans module |
 
-- L'échec se lit au code d'`akmodsbuild`, à l'absence du module, ou à un module [coupé faute de place](nvidia.md#où-le-module-est-il-compilé-et-est-il-entier). Dans ce dernier cas, il n'est pas noté dans `driver-not-built`. `akmods` et `akmods.service` réussissent toujours, même en échec.
+- L'échec se lit au code d'`akmodsbuild`, à l'absence du module, ou à un module [coupé faute de place](nvidia.md#où-compiler-le-module-et-le-vérifier). Dans ce dernier cas, il n'est pas noté dans `driver-not-built`. `akmods` et `akmods.service` réussissent toujours, même en échec.
 - Les paquets sont exclus **par nom** : avec une version, DNF prendrait la version précédente, encore présente dans le COPR de CachyOS.
 - Rien n'est verrouillé : chaque mise à jour préalable réessaie tout. L'exigence se lève tant que DNF ne propose que les paquets de `held-back`, à ces versions exactes.
 - Des en-têtes introuvables pour un noyau qui reste, et qui a son module, mettent aussi le nouveau pilote en attente (`no-headers`).

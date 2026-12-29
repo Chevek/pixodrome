@@ -140,15 +140,15 @@ Le plan annonce des maximums (`OLDER_KERNEL_ROOM`, `crates/engine/src/kept_kerne
 
 - Le maximum de `/boot` est donc 364 Mo. Un `initramfs` ordinaire ne contient que les pilotes de l'ordinateur, et prend bien moins : environ 75 Mio par noyau en machine virtuelle (29/12/2026), non mesuré sur un vrai PC.
 - Ces noyaux démarrent avec Secure Boot actif : 7.1.13 et 7.2.15, Fedora 44, en machine virtuelle (essai X, 29/12/2026). Le second accepte le module signé par la clé locale ; sur le premier, le module était coupé, faute de place dans `/tmp` (corrigé depuis).
-- La compilation du module prend en plus jusqu'à 2,9 Gio, dans `/tmp` ou sur le disque : [section suivante](#où-le-module-est-il-compilé-et-est-il-entier). Le plan ne le compte pas.
+- La compilation du module prend en plus jusqu'à 2,9 Gio, dans `/tmp` ou sur le disque : [section suivante](#où-compiler-le-module-et-le-vérifier). Le plan ne le compte pas.
 - **À refaire** si un noyau de l'archive dépasse ces tailles : `dnf repoquery` avec `%{downloadsize}` et `%{installsize}`.
 
-### Où le module est-il compilé, et est-il entier ?
+### Où compiler le module, et le vérifier
 
 `akmods` et `akmodsbuild` écrivent toujours dans `/tmp` (`mktemp -d -p /tmp`, sans regarder `TMPDIR` ; lu dans la version 0.6.2-14), qui est souvent en mémoire et fait la moitié de celle-ci. Avec 6 Go de mémoire, il est trop petit pour la série 580.
 
 - **Où, et combien il faut** : `system/pixodrome-build-place` est seul à le dire, pour la première installation, une réparation et la mise à jour préalable. 900 Mio, ou 3 000 Mio pour la série 580, dans `/tmp` s'il a cette place, sinon dans `/var/tmp`, sur le disque. Le disque prend alors la place de `/tmp` pour ces seules commandes, et pour l'`akmods` que le paquet du pilote lance en arrière-plan : les autres programmes gardent leur `/tmp`.
-- **Ni l'un ni l'autre n'a la place** : rien n'est téléchargé ni compilé, et le message dit combien il faut et combien il reste. Ce n'est pas compté comme un noyau pour lequel le pilote ne se compile pas : la tentative suivante réessaie.
+- **Ni l'un ni l'autre n'a la place** : le pilote n'est ni installé ni compilé, et le message dit combien il faut et combien il reste. Ce n'est pas compté comme un noyau pour lequel le pilote ne se compile pas : la tentative suivante réessaie.
 - **`/tmp` plein passait pour une réussite.** RPM ignore l'échec de `strip`, qui devait alléger `nvidia.ko` ; `sign-file`, l'outil du noyau qui le signe, en écrit ensuite une copie coupée, sans rien signaler. RPM ne vérifie ensuite la signature que d'un des cinq modules, tiré au hasard : quatre fois sur cinq, il ne voit rien. La copie est compressée et mise en paquet, `akmods` dit « Successful », puis croit ce module à jour et ne le refait plus. Reproduit le 29/12/2026 en conteneur, Fedora 44 et 45, avec un `/tmp` de 2 850 à 2 860 Mio. Un peu plus petit, la compilation échoue vraiment.
 - **Contrôle** (`pixodrome-driver-module whole`) : un module finit par la table de ses sections, et son début dit où elle est. Si le fichier s'arrête avant, il est coupé. Les cinq modules du pilote sont regardés, sans root et sans les décompresser en entier. `modinfo` ne suffit pas : il n'est interrogé que sur `nvidia.ko`, et la signature ou `rpm -V` portent sur le fichier déjà coupé.
 - **Avant l'installation**, la mise à jour préalable contrôle le paquet. `akmods`, lui, installe ce qu'il vient de compiler : le contrôle vient donc juste après, et un module coupé est un échec.
@@ -158,13 +158,13 @@ Vérifié le 29/12/2026 en conteneur, Fedora 44 et 45, pilote 580.196.11 (cas `s
 
 **Limite : `akmods` seul**, au démarrage ou après une mise à jour par DNF, écrit toujours dans `/tmp`. Pixodrome voit ensuite le module coupé et propose la réparation. Ce réglage suffirait à le faire compiler sur le disque ; Pixodrome ne le pose pas (à décider) :
 
-  ```ini
-  # /etc/systemd/system/akmods@.service.d/50-disk.conf, et la même chose dans akmods.service.d/
-  [Service]
-  BindPaths=/var/tmp:/tmp
-  ```
+```ini
+# /etc/systemd/system/akmods@.service.d/50-disk.conf, et la même chose dans akmods.service.d/
+[Service]
+BindPaths=/var/tmp:/tmp
+```
 
-  Essayé le 29/12/2026 en conteneur, Fedora 45, pilote 580.196.07 et `/tmp` de 2 850 Mio, sur `akmods@.service` lancé sans `systemd-inhibit` : sans lui, module coupé et service « réussi » ; avec lui, module entier et `/tmp` intact. Il ne change rien à l'`akmods` que lance l'installation du paquet du pilote par DNF seul.
+Essayé le 29/12/2026 en conteneur, Fedora 45, pilote 580.196.07 et `/tmp` de 2 850 Mio, sur `akmods@.service` lancé sans `systemd-inhibit` : sans lui, module coupé et service « réussi » ; avec lui, module entier et `/tmp` intact. Il ne change rien à l'`akmods` que lance l'installation du paquet du pilote par DNF seul.
 
 Questions en lecture seule, sans root :
 
