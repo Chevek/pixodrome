@@ -32,7 +32,8 @@ pub struct SecureBoot {
 pub enum SecureBootState {
     On,
     Off,
-    /// Off, until the firmware receives keys.
+    /// Off, until the user restores the factory keys. The plan is the one of a computer where it is
+    /// on.
     SetupMode,
     /// The firmware could not be read: nothing is assumed.
     Undetermined,
@@ -60,11 +61,12 @@ pub enum SecureBootEffect {
     WindowsGamesPossible,
     /// The CachyOS kernel only comes on request, with a key to confirm at the next start.
     CachyosOnRequest,
-    /// The personal key signs the CachyOS kernel: it is in the firmware, or the Setup
-    /// Mode lets it in. Or the local key signs the one that is installed.
+    /// The personal key, which the firmware has, signs the CachyOS kernel. Or the local key signs
+    /// the one that is installed.
     CachyosSigned,
-    /// No CachyOS kernel is possible as long as Secure Boot is not on, because of the NVIDIA card:
-    /// the local key, which signs its driver, can only be enrolled then.
+    /// No CachyOS kernel is possible as long as Secure Boot is not on, because of the NVIDIA card and
+    /// of the personal key, which does not sign its driver for this kernel: the local key, which
+    /// does, is only asked for then.
     CachyosImpossible,
     /// The plan has the CachyOS kernel, or would if the user asked for it, without a step in
     /// the firmware.
@@ -108,16 +110,7 @@ impl SecureBoot {
         let mut off = vec![StartupNotChecked, EacV2Impossible];
 
         let if_off = analysis.if_secure_boot_was(false);
-        // Without a personal key in the plan, the Setup Mode only leads to the factory keys.
-        let lacks_key = Prospect::new(catalogue, &if_off, choices).is_some_and(|now| {
-            let key = now.resolution.key_to_ask_for();
-            key.is_some_and(|key| !now.selection.contains(&key.id))
-        });
-        let if_on = if lacks_key {
-            analysis.with_factory_keys()
-        } else {
-            analysis.if_secure_boot_was(true)
-        };
+        let if_on = analysis.if_secure_boot_was(true);
         // Each side may leave out the CachyOS kernel that the user asks for, as its plan would.
         let followed = |analysis: &Analysis| {
             let needs_driver = NeedsDriver::find(&Resolution::new(catalogue, analysis, choices));
@@ -172,23 +165,16 @@ pub(crate) fn state_of_secure_boot(analysis: &Analysis) -> Option<SecureBootStat
 struct Prospect<'a, 'i> {
     resolution: Resolution<'a, 'i>,
     selection: Selection<'a>,
-    /// Without what waits for the Setup Mode.
-    ready: Selection<'a>,
 }
 
 impl<'a, 'i> Prospect<'a, 'i> {
     /// Nothing if the choices cannot be followed there.
     fn new(catalogue: &'a Catalogue, analysis: &'i Analysis, choices: &'i Choices) -> Option<Self> {
         let resolution = Resolution::new(catalogue, analysis, choices);
-        let (mut selection, _) = resolution.preselect(resolution.follow_choices().ok()?);
-        let mut awaiting = resolution.awaiting_setup_mode(&selection);
-        let ready = selection.without(&awaiting);
-        awaiting.retain(|awaiting| resolution.is_risk_avoided(awaiting.key));
-        selection = selection.without(&awaiting);
+        let (selection, _) = resolution.preselect(resolution.follow_choices().ok()?);
         Some(Self {
             resolution,
             selection,
-            ready,
         })
     }
 
@@ -232,11 +218,9 @@ impl<'a, 'i> Prospect<'a, 'i> {
             let with = self
                 .resolution
                 .with_additions(std::slice::from_ref(&kernel.id))?;
-            // What waits for the Setup Mode signs nothing yet.
-            let with = with.without(&self.resolution.awaiting_setup_mode(&with));
             with.contains(&kernel.id).then_some(with)
         });
-        let selection = once_asked.as_ref().unwrap_or(&self.ready);
+        let selection = once_asked.as_ref().unwrap_or(&self.selection);
         let verdict = kernel_verdict(catalogue, analysis, |m| {
             self.resolution.is_ensured(&m.id, selection)
         });
@@ -400,7 +384,7 @@ pub(crate) fn installed_kernels(catalogue: &Catalogue, analysis: &Analysis) -> V
 }
 
 /// What signs them all with the local key, once it is enrolled.
-const LOCAL_SIGNING: &str = "kernel-cachyos-local-signing";
+pub(crate) const LOCAL_SIGNING: &str = "kernel-cachyos-local-signing";
 
 /// Whether the CachyOS kernels can be used with Secure Boot once this is done. What signs one
 /// of them with the personal key signs them all, but the one for Easy Anti-Cheat.

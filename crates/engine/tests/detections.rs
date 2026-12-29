@@ -187,15 +187,23 @@ fn finds_whether_secure_boot_is_on() {
     let set_up = ("SetupMode", GLOBAL, 6, &[0][..]);
     for (variables, expected) in [
         (vec![on, set_up], Answer::Yes),
-        // Read on a PC whose keys were erased.
+        // The Setup Mode, where the factory keys come back: read on a PC whose keys were erased.
         (
             vec![
                 ("SecureBoot", GLOBAL, 6, &[0]),
                 ("SetupMode", GLOBAL, 6, &[1]),
             ],
+            Answer::Yes,
+        ),
+        (vec![on, ("SetupMode", GLOBAL, 6, &[1])], Answer::Yes),
+        (
+            vec![
+                ("SetupMode", GLOBAL, 6, &[1]),
+                ("SecureBoot", GLOBAL, 6, &[0]),
+                ("MokSBStateRT", SHIM, 6, &[1]),
+            ],
             Answer::No,
         ),
-        (vec![on, ("SetupMode", GLOBAL, 6, &[1])], Answer::No),
         // The user turned off the validation in shim: the kernel follows it,
         // unless the variable outlives a reboot, as only a forgery does.
         (

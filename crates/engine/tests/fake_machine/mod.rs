@@ -8,7 +8,7 @@ use std::time::Duration;
 use pixodrome_engine::{
     CommandOutput, DRIVER_ELSEWHERE_CHECK, DRIVER_LOCAL_KEY_CHECK, DRIVER_MODULE_CHECK,
     DRIVER_SIGNATURE_CHECK, EXPECTED_RESTART, FEDORA_SIGNATURE_CHECK, FORMER_LOCAL_KEY,
-    KEPT_KERNEL_CHECK, LOCAL_KEY, Machine,
+    KEPT_KERNEL_CHECK, KERNEL_IN_USE_CHECK, LOCAL_KEY, Machine,
 };
 
 /// Where the hook of the EAC entry says which startup options prevent it.
@@ -60,6 +60,8 @@ impl FakeMachine {
             // Asked once the kernel in use refuses it.
             .command(DRIVER_ELSEWHERE_CHECK, 1, "")
             .command(FEDORA_SIGNATURE_CHECK, 0, "")
+            // That of Fedora. Only asked in Setup Mode.
+            .command(KERNEL_IN_USE_CHECK, 0, "")
             .command(&format!("{SIGNED_DRIVER} older-kernel open"), 0, "")
             .command(&format!("{SIGNED_DRIVER} older-kernel lts"), 0, "")
             .env("XDG_CURRENT_DESKTOP", Some(desktop))
@@ -155,7 +157,7 @@ impl FakeMachine {
         machine.dir(EFIVARS, &names)
     }
 
-    /// The firmware is in Setup Mode, so Secure Boot is off. The enrolled MOK
+    /// The firmware is in Setup Mode, so Secure Boot is off, until the factory keys come back. The enrolled MOK
     /// keys are as in `secure_boot`.
     pub fn setup_mode(self, mok_list: Option<&[u8]>) -> Self {
         self.secure_boot(false, mok_list).bytes(

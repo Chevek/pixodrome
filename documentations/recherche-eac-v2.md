@@ -16,7 +16,6 @@
 | Garder `intel_iommu=on` sur AMD, retirer `module.sig_enforce=1` | Mainteneur, après l'essai du 27/12/2026 : [`eac.md`](eac.md#quexige-epic-) | `eac_args` dans ce crochet, `ARGUMENTS` dans `crates/engine/src/eac.rs` |
 | Laisser de côté les options contraires, ne pas créer l'entrée si l'IOMMU est coupée exprès | [Ticket nº 74](https://github.com/Chevek/pixodrome/issues/74) | Mêmes listes dans le crochet et dans `contrary_options` (`eac.rs`) |
 | Contrôle sans root, qui dit « conditions connues réunies », jamais « compatible » | Ticket nº 74 | `pixodrome-cli eac` |
-| En Setup Mode, demander l'usage | [ADR 0008](../docs/adr/0008-cachyos-sur-demande-avec-secure-boot.md) | `crates/engine/src/usages.rs`, `crates/cli/src/usage.rs` |
 | NVIDIA : module signé par Universal Blue | [ADR 0006](../docs/adr/0006-deux-choix-pour-nvidia.md) | `nvidia-signed` et `nvidia-signed-580xx` |
 
 **Niveaux de preuve.** **[essai]** : fait par nous, avec sa date. **[code]** : lu dans le noyau 7.3, le correctif de Fedora 45 ou `/boot/config-7.3.9-300.fc45.x86_64`. **[constaté]** : lu sans root sur un PC AMD. **[rapporté]** : écrit par un tiers, non reproduit ici. **[supposé]** : déduction, à vérifier.

@@ -142,11 +142,7 @@ fn excludes_an_optional_modification_that_is_not_selected_at_first() {
 
 #[test]
 fn excludes_what_depends_on_an_undetermined_detection() {
-    let signatures = [
-        Detection::SecureBoot,
-        Detection::SetupMode,
-        Detection::PersonalKey,
-    ];
+    let signatures = [Detection::SecureBoot, Detection::PersonalKey];
     for (fields, detections) in [
         ("when = [\"btrfs\"]", vec![Detection::Btrfs]),
         (

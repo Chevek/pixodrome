@@ -485,7 +485,7 @@ fn tells_how_to_turn_on_secure_boot_in_each_case() {
         (
             ready().setup_mode(None),
             json!("setup-mode"),
-            "restore the factory keys, then turn Secure Boot on",
+            "says when to restore the factory keys",
         ),
         (
             ready().without_secure_boot(),

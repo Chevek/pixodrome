@@ -18,12 +18,13 @@
 # requires     modifications à appliquer avant ; requires_any : au moins une ;
 #              une indispensable ne peut dépendre que d'indispensables
 # requires_if_secure_boot  si Secure Boot est actif ou doit être réactivé (Setup
-#              Mode, ou clé personnelle déjà enrôlée), au moins une de celles-ci
+#              Mode, qui compte comme actif, ou clé personnelle déjà enrôlée), au
+#              moins une de celles-ci
 # requires_if_nvidia  avec une carte NVIDIA pour laquelle un pilote existe, ou une
 #              carte que rien ne permet de reconnaître, au moins une de celles-ci
-# needs_setup_mode  ses commandes n'aboutissent qu'en Setup Mode : si Secure Boot
-#              est actif, elle est mise de côté avec ce qui en dépend, sauf si
-#              elle est déjà faite, et le plan explique l'étape
+# needs_setup_mode  la clé personnelle, dont les commandes n'aboutissent qu'en Setup
+#              Mode : Pixodrome ne les lance plus jamais. Elle ne convient que si elle
+#              est déjà faite, et jamais en Setup Mode, où les clés d'usine l'effaceront
 # unsigned_kernel  installe un noyau qu'aucune clé du firmware n'a signé : Secure
 #              Boot, s'il est actif, le refuse tant que la clé personnelle ne le signe
 #              pas. Son état est vérifié même s'il ne convient plus à la machine.
@@ -266,7 +267,8 @@ removes = [
 
 # ──────────────────────── Cartes graphiques ───────────────────────
 
-# Clé personnelle dans la base « db » du firmware, jamais en MOK : une MOK
+# Clé personnelle d'une ancienne version, que plus rien n'enrôle : elle ne sert que là où elle
+# est encore. Dans la base « db » du firmware, jamais en MOK : une MOK
 # inconnue d'Epic bloque Easy Anti-Cheat v2. Voir docs/adr/0005.
 # sbctl est retiré après l'enrôlement : son paquet signe tous les noyaux,
 # y compris celui de Fedora. Les clés restent dans /var/lib/sbctl.
@@ -274,8 +276,7 @@ removes = [
 id = "secure-boot-key"
 mode = "auto"
 category = "security"
-when = ["uefi"]
-when_any = ["secure-boot", "setup-mode", "personal-key"]
+when = ["uefi", "personal-key"]
 on_demand = true
 needs_setup_mode = true
 requires = ["terra"]
@@ -439,7 +440,7 @@ printf '%s\n' "$code" | /usr/libexec/pixodrome/pixodrome-mok --enroll /usr/share
 # nvidia-modprobe est retiré et installé par son nom : rien n'exige sa version, et celui de
 # l'image 580 resterait.
 # prefers : une fois ce pilote en place, la clé inconnue est sans doute celle
-# d'akmods, qui signe déjà le module. La garder évite le Setup Mode (docs/adr/0006).
+# d'akmods, qui signe déjà le module. La garder évite d'en demander une autre (docs/adr/0006).
 [[modification]]
 id = "nvidia-driver"
 mode = "optional"
@@ -794,8 +795,8 @@ removes = ["lact-libadwaita"]
 # Un noyau déjà installé reste retenu, avec ses réglages.
 # Le noyau Fedora reste installé : secours, et seul accepté par EAC v2.
 # Avec Secure Boot actif, la clé locale vient d'abord : le noyau n'arrive qu'une fois la clé
-# enrôlée, déjà signé (crates/engine/src/local_key_first.rs). La clé personnelle ne sert plus que si
-# elle est déjà enrôlée, ou en Setup Mode : Secure Boot doit alors être réactivé.
+# enrôlée, déjà signé (crates/engine/src/local_key_first.rs). En Setup Mode aussi : Secure Boot doit
+# être réactivé. La clé personnelle ne sert plus que si elle est déjà enrôlée.
 # Le pilote NVIDIA 580 ne se compile pas pour le noyau CachyOS courant (7.4.0) : ses cartes
 # n'ont que la version LTS. Si l'autre est déjà installé, il le reste.
 # Avec une carte NVIDIA, seule la clé locale convient, jamais la clé personnelle : ces noyaux
@@ -895,7 +896,7 @@ dnf install -y kernel-cachyos-lts kernel-cachyos-lts-devel-matched
 id = "kernel-cachyos-signing"
 mode = "auto"
 category = "kernel"
-when_any = ["secure-boot", "setup-mode", "personal-key"]
+when = ["personal-key"]
 requires = ["secure-boot-key"]
 requires_any = ["kernel-cachyos-lto", "kernel-cachyos-lts"]
 title = "Sign the CachyOS Kernel for Secure Boot"
@@ -1904,7 +1905,7 @@ choice = "nvidia"
 # Comme pour nvidia-driver : l'entrée refuse un module signé sur la machine.
 conflicts = ["eac-boot-entry"]
 replaced_on_request_by = ["nvidia-driver", "nvidia-driver-580xx", "nvidia-signed", "nvidia-signed-580xx"]
-# Sa clé d'akmods est sans doute la clé inconnue : la garder évite le Setup Mode.
+# Sa clé d'akmods est sans doute la clé inconnue : la garder évite d'en demander une autre.
 prefers = ["secure-boot-mok"]
 prefers_when = ["unknown-mok"]
 title = "NVIDIA Driver from RPM Fusion"

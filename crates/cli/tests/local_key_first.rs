@@ -448,7 +448,7 @@ fn the_json_tells_the_two_passes_of_the_kernel() {
         excluded.find(|e| e["id"] == id).unwrap()["reason"].clone()
     };
     let (_, before) = plan(&[]);
-    let on_request = json!({ "code": "key-on-request", "key": KEY, "setup_mode": false });
+    let on_request = json!({ "code": "key-on-request", "key": KEY });
     assert_eq!(reason(&before, LTO), on_request);
 
     let (_, first) = plan(&["--add", LTO]);

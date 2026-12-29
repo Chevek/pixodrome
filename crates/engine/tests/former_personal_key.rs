@@ -275,16 +275,11 @@ fn with_protected_games_the_local_key_is_not_proposed() {
 fn without_secure_boot_it_is_turned_on_first() {
     let catalogue = catalogue();
     let off = |machine: FakeMachine| machine.secure_boot(false, None);
-    let setup_mode = |machine: FakeMachine| machine.setup_mode(None);
-    let firmwares: [&dyn Fn(FakeMachine) -> FakeMachine; 2] = [&off, &setup_mode];
-    for firmware in firmwares {
-        let there = [LTO, SIGNING, DEFAULT];
-        let machine = with_key(&catalogue, RADEON, firmware, &there);
-        let plan = plan(&catalogue, &machine, &[]);
-        assert_eq!(to_run(&plan), [""; 0]);
-        let expected = former_key(&[LTO], FormerKeyStep::TurnSecureBootOn);
-        assert!(plan.warnings.contains(&expected), "{:?}", plan.warnings);
-    }
+    let machine = with_key(&catalogue, RADEON, off, &[LTO, SIGNING, DEFAULT]);
+    let plan = plan(&catalogue, &machine, &[]);
+    assert_eq!(to_run(&plan), [""; 0]);
+    let expected = former_key(&[LTO], FormerKeyStep::TurnSecureBootOn);
+    assert!(plan.warnings.contains(&expected), "{:?}", plan.warnings);
 }
 
 /// The factory keys came back: what signed with this key is still there, and no longer helps. The

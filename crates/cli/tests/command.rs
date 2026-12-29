@@ -193,7 +193,7 @@ Would not be applied (1):
 -  Snapshots
    snapshots, optional
    On Windows: System Restore
-   Why not: Pixodrome could not determine: Btrfs root file system, Secure Boot, firmware in Setup Mode, personal Secure Boot key in the firmware
+   Why not: Pixodrome could not determine: Btrfs root file system, Secure Boot, personal Secure Boot key in the firmware
    With Secure Boot or in Setup Mode, after one of: key
    Warning: Needs free space.
 
@@ -1194,7 +1194,7 @@ fn says_that_the_signed_driver_lacks_its_key() {
         .command(signed, 0, "");
     let (exit, output, _) = command(&["plan"], &machine);
     assert_eq!(exit, Exit::Success);
-    let warning = "\nWarning: Secure Boot is on, and refuses the NVIDIA driver nvidia-signed, which is \
+    let warning = "\nWarning: Secure Boot is on. Secure Boot refuses the NVIDIA driver nvidia-signed, which is \
                    installed: no key that it accepts signs it.";
     assert_eq!(output.matches(warning).count(), 1, "{output}");
     let (_, key) = output.split_once("   universal-blue-key, ").unwrap();
@@ -1502,212 +1502,108 @@ Add --commands to see the exact commands.
 }
 
 #[test]
-fn explains_the_risk_of_the_setup_mode_on_a_dell() {
+fn says_what_the_kernel_needs_with_secure_boot() {
     let flags = "cx16 lahf_lm pni popcnt sse4_1 sse4_2 ssse3 abm avx avx2 bmi1 bmi2 f16c fma \
                  movbe xsave";
     let machine = FakeMachine::fedora("45", "GNOME")
         .file(INSTALLED, include_str!("../../../modifications.toml"))
-        .pci(&[("0x10de", "0x2b85", "0x030000")])
+        .pci(&[("0x1002", "0x744c", "0x030000")])
         .file("/proc/cpuinfo", &format!("flags : {flags}\n"))
-        .other_commands(1)
-        .secure_boot(true, None)
-        .made_by("Dell Inc.", "Dell Inc.", 3, "");
-    let (_, output, _) = command(
-        &[
-            "plan",
-            "--add",
-            "nvidia-driver",
-            "--refuse",
-            "secure-boot-mok",
-        ],
-        &machine,
-    );
-    let (before, left_out) = output.split_once("\nWould not be applied").unwrap();
-    for text in [
-        "\nWarning: secure-boot-key is left out, with what needs it: nvidia-driver, ",
-        "black screen",
-        "--add secure-boot-key",
-    ] {
-        assert!(before.contains(text), "{text}\n{output}");
-    }
-    assert!(!before.contains("--firmware-setup"), "{output}");
-    let (_, driver) = left_out.split_once("nvidia-driver, optional").unwrap();
-    let why = "   Why not: enrolling secure-boot-key could keep this Dell computer from starting";
-    assert!(
-        driver.split_once("\n\n").unwrap().0.contains(why),
-        "{driver}"
-    );
-
-    let (_, output, _) = command(
-        &["plan", "--add", "secure-boot-key", "--add", "nvidia-driver"],
-        &machine,
-    );
-    let (_, risk) = output
-        .split_once("\nWarning: you added secure-boot-key")
-        .unwrap();
-    let (risk, _) = risk
-        .split_once("\nWarning: secure-boot-key is to come later")
-        .unwrap();
-    assert!(risk.contains("black screen"), "{output}");
-}
-
-#[test]
-fn explains_the_steps_of_the_setup_mode() {
-    let flags = "cx16 lahf_lm pni popcnt sse4_1 sse4_2 ssse3 abm avx avx2 bmi1 bmi2 f16c fma \
-                 movbe xsave";
-    let machine = || {
-        FakeMachine::fedora("45", "GNOME")
-            .file(INSTALLED, include_str!("../../../modifications.toml"))
-            .pci(&[("0x1002", "0x744c", "0x030000")])
-            .file("/proc/cpuinfo", &format!("flags : {flags}\n"))
-            .other_commands(1)
-    };
-    // Nothing invites to these steps before a request.
-    let (_, output, _) = command(&["plan"], &machine().secure_boot(true, None));
-    assert!(!output.contains("erasing its platform key"), "{output}");
+        .other_commands(1);
+    let (_, output, _) = command(&["plan"], &machine.secure_boot(true, None));
     let why = "Why not: with Secure Boot, it needs secure-boot-mok, which you confirm on a blue screen \
                at the next start. It only comes if you add it, in two passes: the key, then this";
     assert!(output.contains(why), "{output}");
-
-    let key = ["--add", "secure-boot-key"];
-    let added = [&["plan", "--add", "kernel-cachyos-lto"], &key[..]].concat();
-    let (exit, output, _) = command(&added, &machine().secure_boot(true, None));
-    assert_eq!(exit, Exit::Success);
-    // What the user asked for is not among what is left out.
-    let title = "\nTo come later, once the firmware is in Setup Mode (";
-    let (before, later) = output.split_once(title).unwrap();
-    let (later, left_out) = later.split_once("\nWould not be applied").unwrap();
-    let warning = "\nWarning: secure-boot-key is to come later, with what needs it: \
-                   kernel-cachyos-lto, kernel-cachyos-signing, ";
-    assert!(before.contains(warning), "{output}");
-    for step in [
-        "BitLocker",
-        "systemctl reboot --firmware-setup",
-        "with the same options, or choose \"CachyOS\" when it asks what you want to do",
-    ] {
-        assert!(before.contains(step), "{step}\n{output}");
-    }
-    for id in ["secure-boot-key, automatic", "kernel-cachyos-lto, optional"] {
-        assert!(!before.contains(id), "{output}");
-        assert!(!left_out.contains(id), "{output}");
-        let (_, entry) = later.split_once(id).unwrap();
-        let (entry, _) = entry.split_once("\n\n").unwrap_or((entry, ""));
-        let why = "   Why later: secure-boot-key can only be enrolled while the firmware is in \
-                   Setup Mode, see the warning above";
-        assert!(entry.contains(why), "{entry}");
-    }
-
-    let (exit, output, _) = command(&added, &machine().setup_mode(None));
-    assert_eq!(exit, Exit::Success);
-    assert!(!output.contains(title), "{output}");
-    assert!(!output.contains("depends on what you want"), "{output}");
-    let (before, _) = output.split_once("\nWould not be applied").unwrap();
-    assert!(before.contains("secure-boot-key, automatic"), "{output}");
-    let nothing = "\nInformation: Secure Boot stays off at least until the computer restarts with your \
-                   personal key, secure-boot-key. There is nothing to do in the firmware settings";
-    assert!(before.contains(nothing), "{output}");
-    assert!(before.contains("run Pixodrome again"), "{output}");
-    assert!(!before.contains("--firmware-setup"), "{output}");
 }
 
 #[test]
-fn shows_both_usages_in_setup_mode() {
+fn in_setup_mode_the_plan_leads_to_the_factory_keys_once_all_is_ready() {
     let setup_mode = || modern_machine().setup_mode(None);
-    let (exit, output, _) = command(&["plan"], &setup_mode());
-    assert_eq!(exit, Exit::Success);
-    let start = "\nInformation: the firmware is in Setup Mode, and what comes next depends on what you \
-                 want to do. Until you choose, Pixodrome does not create a key of your own, and brings \
-                 neither the CachyOS kernel nor another NVIDIA driver. What you can do, as you prefer:\n   ";
-    let play = "- play the games that need Easy Anti-Cheat v2, like Fortnite. No key of your own is \
-                created. Once this plan is applied, restore the factory keys in the firmware \
-                settings, then turn Secure Boot on. To choose this: --add eac-boot-entry;\n   ";
-    let cachyos = "- use CachyOS. This plan creates a key of your own, and installs the CachyOS \
-                   kernel, signed with it. Do not restore the factory keys: that would leave the \
-                   Setup Mode. To choose this: --add kernel-cachyos-lto;\n   ";
-    let end = "Pixodrome recommends neither.\n";
-    let expected = format!("{start}{play}{cachyos}{end}");
-    assert!(output.contains(&expected), "{output}");
-    let (before, left_out) = output.split_once("\nWould not be applied").unwrap();
+    let restore = "first restore the factory keys, then turn Secure Boot on before you leave. This \
+                   choice may be called \"Restore Factory Keys\"";
+    let not_yet = "\nWarning: Do not turn Secure Boot back on yet, nor restore the factory keys in the \
+                   firmware settings: this computer is not ready for it. ";
+    let plan = |arguments: &[&str], machine: &FakeMachine| {
+        let (exit, output, _) = command(&[&["plan"], arguments].concat(), machine);
+        assert_eq!(exit, Exit::Success);
+        // Nothing asks what this computer is for, nor leads to erasing a key.
+        for gone in [
+            "what you want to do",
+            "erasing its platform key",
+            "Clear Secure Boot Keys",
+        ] {
+            assert!(!output.contains(gone), "{output}");
+        }
+        output
+    };
+    let output = plan(&[], &setup_mode());
+    let (before, _) = output.split_once("\nWould not be applied").unwrap();
     assert!(before.contains("eac-boot-entry, optional"), "{output}");
     assert!(
-        before.contains("first restore the factory keys"),
+        before.contains("   Secure Boot: off for now, counted as on\n"),
         "{output}"
     );
-    let (_, kernel) = left_out.split_once("kernel-cachyos-lto, optional").unwrap();
-    let why =
-        "Why not: with Secure Boot, it needs secure-boot-key, which the firmware only accepts";
-    assert!(
-        kernel.split_once("\n\n").unwrap().0.contains(why),
-        "{kernel}"
-    );
-    // Once chosen, the usual steps are left alone.
-    let (_, output, _) = command(&["plan", "--add", "eac-boot-entry"], &setup_mode());
-    assert!(!output.contains("depends on what you want"), "{output}");
-    assert!(
-        output.contains("first restore the factory keys"),
-        "{output}"
-    );
+    assert!(before.contains(restore), "{output}");
+    assert!(!output.contains(not_yet), "{output}");
+    assert!(!output.contains("former personal key"), "{output}");
 
-    // A usage that is not possible is not proposed.
-    let without_tpm = setup_mode().dir("/sys/class/tpm", &[]);
-    let (_, output, _) = command(&["plan"], &without_tpm);
-    assert!(output.contains(&format!("{start}{cachyos}")), "{output}");
+    // The kernel that is there would be refused.
+    let kernel = setup_mode().command("rpm -q kernel-cachyos-lto", 0, "");
+    let output = plan(&[], &kernel);
+    for text in [
+        not_yet,
+        "\nWarning: Once the factory keys are back and Secure Boot is on: Secure Boot refuses to start \
+         kernel-cachyos-lto",
+        "kernel-fedora-default only counts once applied, and after the next normal restart. ",
+        "- use the CachyOS kernel with Secure Boot, signed with a key made on this computer",
+    ] {
+        assert!(output.contains(text), "{text}\n{output}");
+    }
+    for text in [restore, "turn Secure Boot off again"] {
+        assert!(!output.contains(text), "{text}\n{output}");
+    }
+
+    // Another kernel is in use, that Pixodrome does not know.
+    let other = setup_mode().command(pixodrome_engine::KERNEL_IN_USE_CHECK, 1, "");
+    let output = plan(&[], &other);
+    let first = "restart first, and choose the kernel of Fedora in the startup menu";
+    assert!(
+        output.contains(not_yet) && output.contains(first),
+        "{output}"
+    );
 }
 
 #[test]
-fn says_in_setup_mode_that_no_cachyos_kernel_comes_with_an_nvidia_card() {
+fn in_setup_mode_a_new_nvidia_card_gets_the_driver_for_secure_boot() {
     let machine = modern_machine()
         .pci(&[("0x10de", "0x2b85", "0x030000")])
         .setup_mode(None);
     let (_, output, _) = command(&["plan"], &machine);
-    for text in [
-        "To choose this: --add eac-boot-entry --add nvidia-signed;",
-        "- use CachyOS. With your NVIDIA card, this only brings the driver \"Performance\", signed \
-         with a key of your own, without the CachyOS kernel: with this card, it is not possible \
-         once Secure Boot is on. Games that need Easy Anti-Cheat v2 refuse to start with this \
-         driver. To choose this: --add nvidia-driver;",
-        "this plan has no NVIDIA driver",
-    ] {
-        assert!(output.contains(text), "{text}\n{output}");
-    }
-    assert!(!output.contains("installs the CachyOS kernel"), "{output}");
+    let waits = "universal-blue-key, nvidia-signed only count once applied, and after the next normal \
+                 restart. ";
+    assert!(output.contains(waits), "{output}");
+    assert!(
+        !output.contains("first restore the factory keys"),
+        "{output}"
+    );
     let (before, _) = output.split_once("\nWould not be applied").unwrap();
-    for id in ["secure-boot-key, ", "nvidia-driver, ", "nvidia-signed, "] {
-        assert!(!before.contains(id), "{id}\n{output}");
-    }
+    assert!(before.contains("nvidia-signed, "), "{output}");
 }
 
 #[test]
-fn says_in_setup_mode_that_an_unknown_key_puts_the_protected_games_in_two_passes() {
+fn in_setup_mode_the_entry_for_the_protected_games_comes_before_the_factory_keys() {
     let list = fake_machine::unknown_mok();
     let nvidia = modern_machine().pci(&[("0x10de", "0x2b85", "0x030000")]);
     let machine = nvidia.setup_mode(Some(&list));
-    let (_, output, _) = command(&["plan"], &machine);
-    for play in [
-        "- play the games that need Easy Anti-Cheat v2, like Fortnite. No key of your own is \
-         created. It takes two passes, because these games refuse the unknown MOK key of this \
-         computer. ",
-        "turn Secure Boot on. To choose this: --add nvidia-signed;\n",
-    ] {
-        assert!(output.contains(play), "{output}");
-    }
-    assert!(!output.contains("does not come yet"), "{output}");
-
     let (_, output, _) = command(&["plan", "--add", "nvidia-signed"], &machine);
-    assert!(!output.contains("depends on what you want"), "{output}");
     let later = "\nInformation: eac-boot-entry, the startup entry for the games that need Easy Anti-Cheat v2, does \
                  not come yet: ";
     assert!(output.contains(later), "{output}");
-
-    // Without an NVIDIA card, only the removal is to choose.
-    let (_, output, _) = command(&["plan"], &modern_machine().setup_mode(Some(&list)));
-    for play in [
-        "computer. This plan asks to remove the key of akmods, and no other one. After it, restart, ",
-        "turn Secure Boot on. To choose this: --add akmods-key-removal;\n",
-    ] {
-        assert!(output.contains(play), "{output}");
-    }
-    assert!(!output.contains("This plan has the NVIDIA"), "{output}");
+    assert!(output.contains("nor restore the factory keys"), "{output}");
+    assert!(
+        !output.contains("first restore the factory keys"),
+        "{output}"
+    );
 }
 
 /// An AMD card, a recent processor and all that Easy Anti-Cheat v2 needs.
@@ -1789,6 +1685,7 @@ fn says_what_secure_boot_would_change_without_assuming_its_state() {
     let kernel = "rpm -q kernel-cachyos-lto";
     let unreadable = modern_machine()
         .dir("/sys/class/tpm", &[])
+        .command("/usr/libexec/pixodrome/pixodrome-personal-key", 126, "")
         .command(kernel, 0, "");
     let part = secure_boot_part(&unreadable);
     let start = "\nSecure Boot: undetermined. Pixodrome could not read it in the firmware, and assumes nothing.\n   \
@@ -1805,8 +1702,11 @@ fn says_what_secure_boot_would_change_without_assuming_its_state() {
     let refused = "But they refuse the unknown MOK key of this computer.\n";
     assert!(unknown.contains(refused), "{unknown}");
     let setup = secure_boot_part(&modern_machine().setup_mode(None));
-    let start = "\nSecure Boot is off: the firmware is in Setup Mode.\n   Now that it is off:\n";
+    let start = "\nSecure Boot is off: the firmware is in Setup Mode.\n   Once it is on again:\n";
     assert!(setup.starts_with(start), "{setup}");
+    assert!(setup.contains("as if it were on"), "{setup}");
+    assert!(!setup.contains("Now that it is off"), "{setup}");
+    assert!(!setup.contains("Both are possible"), "{setup}");
     let without_uefi = modern_machine().dir("/sys/firmware/efi", &[]);
     assert_eq!(secure_boot_part(&without_uefi), "");
 }

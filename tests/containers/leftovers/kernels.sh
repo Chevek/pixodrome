@@ -12,11 +12,10 @@ case_boot_states() {
     local entries=/boot/loader/entries public=/var/lib/pixodrome
     start "$AMD"
     install_pixodrome
-    show_firmware 0 1
-    choose_cachyos
-    # The repository of sbctl.
-    apply_needs secure-boot-key
-    fake_sbctl
+    give_personal_key
+    show_firmware 1
+    kernel="$(ask cachyos)" || fail "no plan"
+    choices=(--add "$kernel")
     prepare "useradd alice
         mkdir -p /etc/dracut.conf.d /etc/kernel
         echo dracut_rescue_image=no > /etc/dracut.conf.d/99-no-rescue.conf
@@ -31,7 +30,6 @@ case_boot_states() {
     expect "the entry is there" "grep -E '^linux.*fc$version' $entries/*-pixodrome-eac.conf"
     expect_plan "state $entry" "done"
 
-    kernel="$(ask retained kernel-cachyos-lto kernel-cachyos-lts)" || fail "no plan"
     apply "$kernel"
     expect_plan "state $signing" to-do
     apply $signing
@@ -86,27 +84,20 @@ case_boot_states() {
     expect_plan "state $entry" "done"
     expect_plan "state $signing" "done"
 
-    # A new key: what the old one signed is to sign again.
-    inside "rm -r /var/lib/sbctl" || fail "the keys cannot be removed"
-    expect_plan "state $signing" to-do
-    apply $signing
-    expect_plan "state $signing" "done"
-    # The same without a public copy, if the firmware has the key of another installation:
-    # a single failure, then the plan asks for the right key.
+    # The same without a public copy, if the firmware has the key of another installation: a single
+    # failure, then nothing counts on this key any more.
     inside "rm $public/personal-key.pem" || fail "the certificate cannot be removed"
     enrol_another_key
     expect_plan "state $key" "done"
     apply_in_vain $signing
-    expect_plan "state $key" to-do
-    apply $signing
-    expect_plan "state $key" "done"
-    expect_plan "state $signing" "done"
+    expect_plan "retained $key $signing" ""
 
     expect "DNF removes the last kernel of Fedora, and the entry goes with it" \
         "dnf remove -y --setopt=protect_running_kernel=False kernel-core
         refute compgen -G '$entries/*-pixodrome-eac.conf'"
+    # Without the local key, which this kernel would ask for.
+    choices=()
     expect_plan "state $entry" to-do
-    expect_plan "state $signing" "done"
 }
 
 # The real grubby and variables of GRUB, the repository of $kernel, and two versions of
@@ -538,6 +529,24 @@ case_refused_kernel() {
     apply $cachyos
     expect_default "with Secure Boot off" "$old"
 
+    # In Setup Mode, this kernel still starts, but not once the factory keys are back: the plan is
+    # the one of a computer with Secure Boot on, and only then names these keys.
+    show_firmware 0 1
+    show_running_kernel "$old.x86_64"
+    expect_plan warnings "refused-kernels not-ready-for-secure-boot"
+    expect_plan "retained $cachyos $fedora" "$fedora"
+    apply $fedora
+    expect_default "in Setup Mode" "$first"
+    # Nothing has started on this kernel yet.
+    expect_plan warnings "refused-kernels not-ready-for-secure-boot"
+    show_running_kernel "$first.x86_64"
+    expect_plan warnings "refused-kernels turn-secure-boot-back-on"
+    show_firmware 1
+    expect_signature "with the factory keys, the default kernel starts" 0 kernel "$first.x86_64"
+    expect_signature "and this one would not" 1 kernel "$old.x86_64"
+    show_firmware 0
+    apply $cachyos
+
     show_firmware 1
     expect_plan warnings refused-kernels
     expect_plan "retained $cachyos $fedora" "$fedora"
@@ -579,14 +588,12 @@ case_refused_kernel() {
     expect_default "CachyOS installed again" "$last"
     expect_plan warnings refused-kernels
 
-    # The way of the Setup Mode, which shows Secure Boot as off.
-    show_firmware 0 1
-    choose_cachyos
-    apply_needs secure-boot-key
-    fake_sbctl
-    expect_plan "retained $cachyos $fedora" "$cachyos"
+    # An older Pixodrome gave a personal key.
+    give_personal_key
+    show_firmware 1
+    choices=(--add "$kernel")
     apply $signing
-    # Once the key is enrolled, the plan needs no choice any more.
+    # Once it has signed, the plan needs no choice any more.
     choices=()
     apply $cachyos
     # akmods, which the key needs, brings the last CachyOS kernel with its headers.
@@ -730,6 +737,14 @@ case_signed_default() {
     install_kernel "$kernel-core-$old"
     apply $cachyos
     expect_default "with Secure Boot off" "$old"
+
+    # The Setup Mode counts as Secure Boot turned on.
+    show_firmware 0 1
+    inside "$hooks/pixodrome-default-kernel cachyos add" || fail "the hook fails"
+    expect_default "in Setup Mode, a kernel without a signature gives its place back to Fedora" "$first"
+    show_firmware 0
+    inside "$hooks/pixodrome-default-kernel cachyos add" || fail "the hook fails"
+    expect_default "with Secure Boot off again" "$old"
 
     show_firmware 1
     install_kernel "$kernel-core-$newer"

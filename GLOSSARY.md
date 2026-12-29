@@ -100,16 +100,6 @@ Se dit d'une modification optionnelle retenue sans que l'utilisateur l'ait deman
 _En anglais_: preselected, « selected at first » à l'écran
 _Avoid_: par défaut, recommandée
 
-**Mise de côté**:
-Se dit d'une modification écartée pour une seule raison : elle est la **clé personnelle**, ou en dépend, et cette clé attend le **Setup Mode** ; ou elle est un noyau CachyOS, ou remplacerait un pilote, avant que la **clé locale** soit confirmée à l'**écran MOK**. Le plan explique l'étape, et la retient de nouveau ensuite.
-_En anglais_: set aside (`awaiting-setup-mode`, `awaiting-local-key`)
-_Avoid_: reportée, bloquée, en échec
-
-**Usage** (en Setup Mode):
-Ce que l'utilisateur veut faire de l'ordinateur quand le firmware est en Setup Mode sans clé personnelle : jouer aux jeux protégés, ou utiliser CachyOS. L'un mène aux **clés d'usine**, l'autre à la clé personnelle ; sans réponse, le plan ne retient ni l'un ni l'autre.
-_En anglais_: usage
-_Avoid_: profil, mode, scénario
-
 ### L'état d'une modification
 
 **État**:
@@ -266,7 +256,7 @@ _En anglais_: refused kernel
 _Avoid_: noyau bloqué, noyau non signé, noyau incompatible
 
 **Setup Mode**:
-État du firmware qui accepte de nouvelles clés Secure Boot, nécessaire pour enrôler la clé personnelle. On l'obtient en effaçant la clé PK, souvent dans un menu « Custom Mode », qui n'est pas cet état. Secure Boot est alors inactif.
+État du firmware qui accepte de nouvelles clés Secure Boot, une fois la clé PK effacée. Secure Boot est alors inactif, mais à réactiver : le plan le compte comme actif, et ne conseille de restaurer les **clés d'usine** qu'une fois l'ordinateur **prêt**. Pixodrome n'y conduit jamais. Le menu « Custom Mode » n'est pas cet état.
 _En anglais_: Setup Mode
 _Avoid_: mode configuration, mode installation, Custom Mode
 
@@ -281,9 +271,14 @@ _En anglais_: local key
 _Avoid_: clé personnelle, clé d'akmods seule, clé MOK seule
 
 **Clés d'usine**:
-Clés Secure Boot que le fabricant a mises dans le firmware. Les restaurer met fin au Setup Mode sans clé personnelle.
+Clés Secure Boot que le fabricant a mises dans le firmware. Les restaurer met fin au Setup Mode, et efface la clé personnelle s'il y en a une.
 _En anglais_: factory keys
 _Avoid_: clés par défaut, clés Microsoft
+
+**Prêt** (pour Secure Boot):
+Se dit de l'ordinateur quand rien de ce qui démarrerait ne serait refusé par Secure Boot, et que rien n'est inconnu ni en attente d'un redémarrage.
+_En anglais_: ready
+_Avoid_: compatible, préparé
 
 **Clé reconnue**:
 Clé de signature acceptée par Epic pour Easy Anti-Cheat v2, comme celles de Fedora et d'Universal Blue. Une clé personnelle n'en est jamais une.

@@ -54,10 +54,6 @@ pub enum Objection {
         id: String,
         detections: Vec<Detection>,
     },
-    /// Its commands need the firmware to be in Setup Mode.
-    AwaitingSetupMode {
-        id: String,
-    },
     /// The local key, which this list also asks to enrol, signs it: until the user confirms
     /// this key, it would replace a driver that works, or perhaps.
     AwaitingLocalKey {
@@ -194,12 +190,6 @@ impl<'a> Review<'a> {
             let reasons = reasons.into_iter();
             objections.extend(reasons.map(|reason| unsuited(&modification.id, reason)));
         }
-        if modification.needs_setup_mode
-            && self.analysis.detection(Detection::SetupMode) != Answer::Yes
-        {
-            let id = modification.id.clone();
-            objections.push(Objection::AwaitingSetupMode { id });
-        }
         // It ends what rules this one out, and comes after it: it needs this one.
         if let Some(lift) = lift
             && !self.ids.contains(&lift.id.as_str())
@@ -276,8 +266,8 @@ impl<'a> Review<'a> {
     /// Whether a modification outside the list is on the machine. One that only root can check
     /// is asked to root, never to what root left for everyone (`check_without_root`): that is
     /// enough for a plan, but it may be out of date. Without an answer, it does not count.
-    /// Nor does what a key signed, if this key is to enrol: it is then to sign again. Nor does what signs the
-    /// kernels, if it is to update: it perhaps does not sign the next one.
+    /// Nor does the personal key in Setup Mode, as the factory keys erase it, nor what it signed, if the
+    /// firmware does not keep it. Nor does what signs the kernels, if it is to update: it perhaps does not sign the next one.
     fn is_applied(&self, id: &'a str) -> bool {
         if let Some(known) = self.applied.borrow().get(id) {
             return *known;
@@ -288,11 +278,13 @@ impl<'a> Review<'a> {
         let signs = modification.is_some_and(|m| signs_kernels(m, self.catalogue));
         let mut applied =
             state.is_some_and(|state| state == State::Done || !signs && state.is_applied());
+        let in_setup_mode = self.analysis.detection(Detection::SetupMode) == Answer::Yes;
         if applied && let Some(modification) = modification {
             let keys = self.catalogue.modifications.iter();
             applied = keys
                 .filter(|key| key.needs_setup_mode && modification.requires.contains(&key.id))
-                .all(|key| self.is_applied(&key.id));
+                .all(|key| self.is_applied(&key.id))
+                && !(modification.needs_setup_mode && in_setup_mode);
         }
         self.applied.borrow_mut().insert(id, applied);
         applied

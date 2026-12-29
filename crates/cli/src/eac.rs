@@ -231,8 +231,9 @@ fn correction(analysis: &Analysis, check: &EacCheck, subject: &EacSubject) -> St
                 "The firmware of this computer does not have Secure Boot."
             }
             Some(SecureBootState::SetupMode) => {
-                "In the firmware settings, restore the factory keys, then turn Secure Boot on. \
-                 Restoring them erases your personal key, if you have one."
+                "The firmware is in Setup Mode. Run pixodrome-cli apply: it prepares this computer, \
+                 then says when to restore the factory keys in the firmware settings and to turn \
+                 Secure Boot on. Not before: this computer could no longer start."
             }
             // Pixodrome does not ask about it until the computer has restarted.
             Some(SecureBootState::On | SecureBootState::Off)

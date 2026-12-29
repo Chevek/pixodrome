@@ -22,6 +22,7 @@ pub fn write_secure_boot(
         off,
         local_key,
     } = part;
+    let nothing = Vec::new();
     let (title, now, other) = match state {
         SecureBootState::On => (
             "Secure Boot is on.",
@@ -35,8 +36,8 @@ pub fn write_secure_boot(
         ),
         SecureBootState::SetupMode => (
             "Secure Boot is off: the firmware is in Setup Mode.",
-            ("Now that it is off", off, false),
-            ("If you turn it on", on, false),
+            ("Once it is on again", on, false),
+            ("", &nothing, false),
         ),
         SecureBootState::Undetermined => (
             "Secure Boot: undetermined. Pixodrome could not read it in the firmware, and assumes \
@@ -72,6 +73,14 @@ pub fn write_secure_boot(
     }
     if let Some(text) = about_local_key(*local_key) {
         writeln!(output, "   {text}")?;
+    }
+    if *state == SecureBootState::SetupMode {
+        return writeln!(
+            output,
+            "   It is to be turned back on, once the factory keys are back in the firmware. \
+             Pixodrome prepares this computer as if it were on, then says when to restore them: \
+             not before, or this computer could no longer start."
+        );
     }
     writeln!(
         output,

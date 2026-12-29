@@ -207,7 +207,7 @@ show_running_kernel() {
     echo "$1" > "$work/osrelease"
     # shellcheck disable=SC2016
     inside 'kernel="$1"
-        cp /usr/bin/uname /usr/bin/uname.real
+        [[ -e /usr/bin/uname.real ]] || cp /usr/bin/uname /usr/bin/uname.real
         printf "#!/usr/bin/bash\nif [[ \$* == -r ]]; then echo %s; else exec /usr/bin/uname.real \"\$@\"; fi\n" "$kernel" > /tmp/uname
         # A module that is only the name of its signer has the key of Universal Blue.
         cat > /tmp/modinfo <<"END"
@@ -306,9 +306,6 @@ elif kind == "cachyos":
 elif kind == "blocked":
     blocked = [w for w in plan["warnings"] if w["code"] == "eac-entry-blocked"]
     print(*(word for w in blocked for word in [w["id"], *(o["option"] for o in w["options"])]))
-elif kind == "usage":
-    usages = [u for w in plan["warnings"] if w["code"] == "usage-to-choose" for u in w["usages"]]
-    print(*(id for usage in usages if usage["code"] == wanted for id in usage["add"]))
 elif kind == "state":
     print(retained[wanted]["state"]["code"])
 elif kind == "to-run":
@@ -365,17 +362,6 @@ add_cachyos_kernel() {
     expect_plan "retained $kernel cachyos-settings kernel-cachyos-default" ""
     choices+=(--add "$kernel")
     expect_plan "retained $kernel" "$kernel"
-}
-
-# In Setup Mode, the plan retains neither the personal key nor what it signs by itself: adds
-# what the plan names for CachyOS.
-choose_cachyos() {
-    local add id
-    expect_plan "retained secure-boot-key kernel-cachyos-signing" ""
-    add="$(ask usage cachyos)" || fail "no plan"
-    [[ -n $add ]] || fail "the plan does not offer CachyOS"
-    for id in $add; do choices+=(--add "$id"); done
-    expect_plan "retained secure-boot-key kernel-cachyos-signing" "secure-boot-key kernel-cachyos-signing"
 }
 
 # Runs the commands of a modification, after those of what it needs. They are those of one plan, as

@@ -8,7 +8,7 @@ use std::io::ErrorKind;
 
 use serde::Serialize;
 
-use crate::detections::{active_iommu, names_in};
+use crate::detections::{active_iommu, checks_what_starts, names_in};
 use crate::secure_boot::state_of_secure_boot;
 use crate::{Analysis, Answer, Detection, Machine, SecureBootState};
 
@@ -192,7 +192,8 @@ pub fn check_eac(machine: &dyn Machine, analysis: &Analysis) -> EacCheck {
             EacSubject::SecureBoot {
                 state: state_of_secure_boot(analysis),
             },
-            analysis.detection(Detection::SecureBoot),
+            // Not the detection, which counts the Setup Mode as on.
+            checks_what_starts(machine),
         ),
         condition(
             EacSubject::MokKeys,

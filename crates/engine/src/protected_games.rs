@@ -1,15 +1,12 @@
-//! In Setup Mode, the firmware can receive a personal key or get its factory keys back:
-//! which one depends on what the user does with this computer. Until the user tells it,
-//! the plan retains nothing for either. See docs/adr/0008.
+//! The games that need Easy Anti-Cheat v2: what they take on this computer, and the way back to
+//! them from a MOK key that they refuse. See docs/adr/0008 and docs/adr/0011.
 
 use crate::eac::EAC_ENTRY;
 use crate::local_key_removal::LOCAL_KEY_REMOVAL;
 use crate::resolution::{NVIDIA_DRIVERS, Resolution, Selection};
-use crate::secure_boot::{
-    KernelVerdict, driver_for_secure_boot, kernel_verdict, kernels_not_accepted, way_back_to_fedora,
-};
+use crate::secure_boot::{driver_for_secure_boot, kernels_not_accepted, way_back_to_fedora};
 use crate::suitability::may_have_its_hardware;
-use crate::{Answer, Detection, LocalKey, Modification, State, Usage, Warning};
+use crate::{Answer, Detection, LocalKey, Modification, State, Warning};
 
 /// What the games that need Easy Anti-Cheat v2 take on this computer.
 pub(crate) struct ToPlay<'a> {
@@ -31,61 +28,6 @@ impl ToPlay<'_> {
 }
 
 impl<'a> Resolution<'a, '_> {
-    /// The personal key, if the firmware is ready for it but the user did not add it: what
-    /// this computer is for is then to ask, unless another choice tells it.
-    pub(crate) fn key_to_ask_for(&self) -> Option<&'a Modification> {
-        if !self.are_detected(&[Detection::SetupMode]) {
-            return None;
-        }
-        let mut modifications = self.catalogue.modifications.iter();
-        modifications.find(|m| self.is_key_on_request(m))
-    }
-
-    /// The usages that are possible here. Nothing once the choices follow one of them.
-    pub(crate) fn usage_to_choose(&self, selection: &Selection<'a>) -> Option<Warning> {
-        let key = self.key_to_ask_for()?;
-        let to_play = self.to_play_protected_games(selection);
-        if self.plays_protected_games(selection) || selection.contains(&key.id) {
-            return None;
-        }
-        let to_play = to_play.and_then(|to_play| {
-            let add = to_play.whole_answer();
-            let with = self.with_additions(&add)?;
-            let is_possible = add.iter().all(|id| with.contains(id)) && !with.contains(&key.id);
-            is_possible.then_some(Usage::ProtectedGames {
-                add,
-                entry: to_play.first.is_none(),
-                fedora_default: to_play.fedora_default.is_some(),
-            })
-        });
-        let usages: Vec<_> = to_play.into_iter().chain(self.cachyos_usage(key)).collect();
-        (!usages.is_empty()).then_some(Warning::UsageToChoose { usages })
-    }
-
-    /// Whether the choices tell, in Setup Mode, that this computer is for the games that need
-    /// Easy Anti-Cheat v2. What else they lack is not a matter of usage.
-    fn plays_protected_games(&self, selection: &Selection<'a>) -> bool {
-        let is_chosen = |id: &String| selection.choice_behind(id).is_some();
-        let to_play = self.to_play_protected_games(selection);
-        to_play.is_some_and(|ToPlay { add, .. }| {
-            add.iter().all(|id| selection.contains(id)) && add.iter().any(is_chosen)
-        })
-    }
-
-    /// The way back to the kernel of Fedora by default, if these games are what this computer
-    /// is for, but this selection leaves another kernel start, which nothing will sign.
-    pub(crate) fn fedora_default_to_play(
-        &self,
-        selection: &Selection<'a>,
-    ) -> Option<&'a Modification> {
-        let key = self.key_to_ask_for()?;
-        if selection.contains(&key.id) || !self.plays_protected_games(selection) {
-            return None;
-        }
-        self.missing_fedora_default()
-            .filter(|m| !selection.contains(&m.id))
-    }
-
     /// Nothing if every kernel that is there would be accepted, or if this is done.
     fn missing_fedora_default(&self) -> Option<&'a Modification> {
         let default = way_back_to_fedora(self.catalogue)?;
@@ -98,8 +40,7 @@ impl<'a> Resolution<'a, '_> {
     /// The EAC entry, if it can only come once the computer has restarted without the
     /// unknown MOK key that this selection, or an earlier application, asks to remove.
     pub(crate) fn eac_entry_later(&self, selection: &Selection<'a>) -> Option<Warning> {
-        let setup_mode = self.key_to_ask_for().is_some();
-        if !setup_mode && !self.are_detected(&[Detection::SecureBoot]) {
+        if !self.are_detected(&[Detection::SecureBoot]) {
             return None;
         }
         let to_play = self.to_play_protected_games(selection)?;
@@ -111,7 +52,6 @@ impl<'a> Resolution<'a, '_> {
             id: EAC_ENTRY.into(),
             after: after.clone(),
             add: to_play.whole_answer(),
-            setup_mode,
         })
     }
 
@@ -171,37 +111,13 @@ impl<'a> Resolution<'a, '_> {
         selection.is_ok_and(|selection| selection.contains(EAC_ENTRY))
     }
 
-    /// With an NVIDIA card, only its driver can be signed with the personal key.
-    fn cachyos_usage(&self, key: &Modification) -> Option<Usage> {
-        let is_possible = |m: &&Modification| self.possible(&m.id).is_some();
-        let main = if self.may_have_nvidia() {
-            let drivers = || {
-                let drivers = self.nvidia_drivers().filter(is_possible);
-                drivers.filter(|m| !m.is_driver_for_secure_boot())
-            };
-            let applied = drivers().find(|m| self.is_in_place(m));
-            applied.or(drivers().next())?
-        } else {
-            let mut kernels = self.catalogue.modifications.iter();
-            kernels.find(|m| m.unsigned_kernel && is_possible(m))?
-        };
-        let kernel = main.unsigned_kernel;
-        let add = vec![main.id.clone()];
-        let with = self.with_additions(&add)?;
-        let is_done = |m: &Modification| self.is_ensured(&m.id, &with);
-        let is_signed =
-            kernel_verdict(self.catalogue, self.analysis, is_done) == KernelVerdict::Usable;
-        (with.contains(&main.id) && with.contains(&key.id) && (!kernel || is_signed))
-            .then_some(Usage::Cachyos { add, kernel })
-    }
-
     fn nvidia_drivers(&self) -> impl Iterator<Item = &'a Modification> {
         let modifications = self.catalogue.modifications.iter();
         modifications.filter(|m| m.choice.as_deref() == Some(NVIDIA_DRIVERS))
     }
 
-    /// An undetermined card counts: what it needs is then not possible, and no usage is
-    /// shown on a guess.
+    /// An undetermined card counts: what it needs is then not possible, and nothing is proposed on
+    /// a guess.
     fn may_have_nvidia(&self) -> bool {
         let mut drivers = self.nvidia_drivers();
         drivers.any(|m| may_have_its_hardware(m, self.analysis))

@@ -206,7 +206,7 @@ NV Guardian (GPL-3.0, KDE, Fedora 45) fait un travail proche. Aucun code n'en a 
 
 ### Garder la clé MOK en passant à « Performance »
 
-Avec Secure Boot actif, une clé MOK inconnue et le pilote de RPM Fusion, le plan retient la clé MOK au lieu de la clé personnelle, qui demande le Setup Mode, sauf si celle-ci est déjà dans le firmware. Les deux pilotes signent avec la même clé, `/etc/pki/akmods/certs/public_key.der` (conteneur, 24/12/2026). Le plan la retient encore quand le pilote de Terra est déjà appliqué. La clé inconnue peut être une autre que celle d'`akmods` : la commande demande alors d'enrôler celle-ci. Quand le plan sait que c'est elle ([clé locale](secure-boot.md#la-clé-locale)), il la retient aussi sans pilote en place, et ne demande rien. Tant qu'il ne le sait pas, le pilote de RPM Fusion reste : [la clé locale d'abord](secure-boot.md#la-clé-locale-dabord). Essayé avec un faux `mokutil` seulement.
+Avec Secure Boot actif, une clé MOK inconnue et le pilote de RPM Fusion, le plan retient la clé MOK, sauf si une clé personnelle est déjà dans le firmware. Les deux pilotes signent avec la même clé, `/etc/pki/akmods/certs/public_key.der` (conteneur, 24/12/2026). Le plan la retient encore quand le pilote de Terra est déjà appliqué. La clé inconnue peut être une autre que celle d'`akmods` : la commande demande alors d'enrôler celle-ci. Quand le plan sait que c'est elle ([clé locale](secure-boot.md#la-clé-locale)), il la retient aussi sans pilote en place, et ne demande rien. Tant qu'il ne le sait pas, le pilote de RPM Fusion reste : [la clé locale d'abord](secure-boot.md#la-clé-locale-dabord). Essayé avec un faux `mokutil` seulement.
 
 ### Passer à « Protected Games » avec une clé MOK inconnue
 
