@@ -695,7 +695,8 @@ cachyos_with_nvidia() {
     for choice in "$wanted" ""; do
         choices=(${choice:+--add "$choice"})
         for id in "$driver" "$wanted" $default; do expect_plan "state $id" "done"; done
-        expect_plan warnings ""
+        # Not to a user who asks for this kernel.
+        if [[ $choice ]]; then expect_plan warnings ""; else expect_plan warnings protected-games-on-request; fi
     done
 
     # This kernel does not take the keys of the firmware for a module, that of Fedora does.
