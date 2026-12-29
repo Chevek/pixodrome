@@ -3,7 +3,7 @@
 
 use super::{
     Contradiction, Decision, Driver, DriverWish, Entries, Facts, GamesWish, InstalledDriver,
-    KernelWish, LocalKey, Startup, Step, Wish, decide,
+    KernelWish, LocalKey, Refused, Startup, Step, Wish, decide,
 };
 use crate::{Answer, Choices};
 
@@ -67,6 +67,7 @@ impl Wish {
             kernel,
             protected_games,
             local_key: asks(Step::EnrolLocalKey),
+            refused: Refused::new(&refused),
         };
         let install = |driver| Self {
             driver: Some(DriverWish::Install(driver)),
@@ -105,6 +106,20 @@ impl Wish {
             wish.driver = Some(DriverWish::Unchanged);
         }
         Ok(wish)
+    }
+}
+
+impl Refused {
+    fn new(steps: &[Step]) -> Self {
+        let has = |step| steps.contains(&step);
+        Self {
+            universal_blue_key: has(Step::EnrolUniversalBlueKey),
+            local_key: has(Step::EnrolLocalKey),
+            local_key_removal: has(Step::RemoveLocalKey),
+            signing: has(Step::SignCachyos),
+            fedora_by_default: has(Step::FedoraByDefault),
+            cachyos_by_default: has(Step::CachyosByDefault),
+        }
     }
 }
 
@@ -194,6 +209,7 @@ fn is_obstacle(reason: Contradiction) -> bool {
         | Contradiction::CachyosWithProtectedDriver
         | Contradiction::PerformanceWithProtectedGames
         | Contradiction::ProtectedGamesNeedTheirDriver
+        | Contradiction::NeedsRefused(_)
         | Contradiction::TwoDrivers
         | Contradiction::TwoDefaultKernels => false,
     }
@@ -213,6 +229,7 @@ fn is_only_here(reason: Contradiction, wish: &Wish) -> bool {
         Contradiction::CachyosWithProtectedDriver
         | Contradiction::PerformanceWithProtectedGames
         | Contradiction::ProtectedGamesNeedTheirDriver
+        | Contradiction::NeedsRefused(_)
         | Contradiction::TwoDrivers
         | Contradiction::TwoDefaultKernels => false,
     }
@@ -223,6 +240,7 @@ impl Part {
     fn of(self, wish: &Wish) -> Wish {
         let alone = Wish {
             driver: wish.driver,
+            refused: wish.refused,
             ..Wish::default()
         };
         match self {

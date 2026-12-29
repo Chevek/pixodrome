@@ -558,6 +558,7 @@ fn said_by_decision(followed: &Followed, entries: &Entries, analysis: &Analysis)
         | Contradiction::CachyosWithProtectedDriver
         | Contradiction::PerformanceWithProtectedGames
         | Contradiction::ProtectedGamesNeedTheirDriver
+        | Contradiction::NeedsRefused(_)
         | Contradiction::TwoDrivers
         | Contradiction::TwoDefaultKernels => None,
     }));

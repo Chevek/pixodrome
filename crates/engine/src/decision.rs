@@ -265,6 +265,20 @@ pub(crate) struct Wish {
     pub(crate) protected_games: Option<GamesWish>,
     /// The local key, also for what is already there.
     pub(crate) local_key: bool,
+    pub(crate) refused: Refused,
+}
+
+/// What the user keeps out by its name, besides the drivers, the kernels and the entry of the
+/// protected games, which have their word above. What is already so stays.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) struct Refused {
+    pub(crate) universal_blue_key: bool,
+    pub(crate) local_key: bool,
+    pub(crate) local_key_removal: bool,
+    /// The signature of the CachyOS kernels that are there.
+    pub(crate) signing: bool,
+    pub(crate) fedora_by_default: bool,
+    pub(crate) cachyos_by_default: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -295,6 +309,18 @@ pub(crate) enum KernelWish {
     Fedora,
     /// None comes nor takes the default place, and one that is there stays.
     NoCachyos,
+}
+
+#[cfg(test)]
+impl Refused {
+    const NOTHING: Self = Self {
+        universal_blue_key: false,
+        local_key: false,
+        local_key_removal: false,
+        signing: false,
+        fedora_by_default: false,
+        cachyos_by_default: false,
+    };
 }
 
 /// What this computer is to start by default. Without a driver: the free one, or one that
@@ -337,6 +363,9 @@ pub(crate) struct Decision {
     pub(crate) now: Vec<Step>,
     /// All that the same request still does after, in order, if the MOK screen is confirmed.
     pub(crate) later: Vec<Step>,
+    /// What is already there and that this goal is made of. Its entry may still have an update, or
+    /// be incomplete: only its state tells.
+    pub(crate) kept: Vec<Step>,
     /// One cause, one note.
     pub(crate) notes: Vec<Note>,
 }
@@ -409,6 +438,8 @@ pub(crate) enum Contradiction {
     TwoDefaultKernels,
     /// They need a driver that this request keeps out.
     ProtectedGamesNeedTheirDriver,
+    /// What is asked for does not come without this step, which the user refuses.
+    NeedsRefused(Step),
     NotPossibleHere(Obstacle),
 }
 

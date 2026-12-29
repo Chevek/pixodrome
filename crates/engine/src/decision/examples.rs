@@ -4,7 +4,7 @@ use super::proof::computers::{ORDINARY, SETUP_MODE};
 use super::{
     Card, Contradiction, DefaultKernel, Driver, DriverWish, EacEntry, Facts, Firmware, GamesWish,
     InstalledCachyos, InstalledDriver, KernelWish, Keys, LocalKey, Module, Note, Obstacle, Refusal,
-    Series, Signed, Startup, Step, UniversalBlueKey, Variant, Wish, check, decide,
+    Refused, Series, Signed, Startup, Step, UniversalBlueKey, Variant, Wish, check, decide,
 };
 use crate::Answer;
 use Series::{Current, Legacy580};
@@ -26,6 +26,7 @@ const NOTHING: Wish = Wish {
     kernel: None,
     protected_games: None,
     local_key: false,
+    refused: Refused::NOTHING,
 };
 const CACHYOS: Wish = Wish {
     kernel: Some(KernelWish::Cachyos),
