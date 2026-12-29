@@ -22,8 +22,10 @@ pub const DRIVER_LOCAL_KEY_CHECK: &str = "/usr/libexec/pixodrome/pixodrome-drive
 pub const REBUILD_DRIVER_LOCALLY: &str =
     "sudo /usr/libexec/pixodrome/pixodrome-driver-key rebuild-local";
 
-/// Does the same for the other modules that akmods builds, that Pixodrome does not know.
-pub const REBUILD_OTHER_MODULES: &str = "sudo akmods --force --rebuild";
+/// Does the same for the other modules that akmods builds, that Pixodrome does not know. For every
+/// kernel: by itself, akmods only takes the default one and the one in use.
+pub const REBUILD_OTHER_MODULES: &str =
+    r#"for k in /usr/src/kernels/*; do sudo akmods --force --rebuild --kernels "${k##*/}"; done"#;
 
 /// What comes next to do without the personal key.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

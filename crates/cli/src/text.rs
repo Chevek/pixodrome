@@ -1073,7 +1073,7 @@ fn former_personal_key(leftover: &str, signed: &[String], next: &FormerKeyStep) 
              --firmware-setup), which erases it. Have your BitLocker and LUKS recovery keys at hand \
              for this. If akmods builds other modules here, such as v4l2loopback or VirtualBox, the \
              new key has to sign them first: ask for it with --add secure-boot-mok if this is not \
-             done, confirm it at the next start, then run: {REBUILD_OTHER_MODULES}"
+             done, confirm it at the next start, then run, in bash: {REBUILD_OTHER_MODULES}"
         ),
     };
     text.push_str(&format!(". {step}"));

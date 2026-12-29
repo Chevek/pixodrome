@@ -330,7 +330,7 @@ elif kind == "former-key":
     print(*(word for w in plan["warnings"] if w["code"] == "former-personal-key" for word in [w["next"]["code"], *w["signed"]]))
 elif kind == "former-modules":
     # Already root here.
-    print(*(w["rebuild_modules_command"].removeprefix("sudo ") for w in plan["warnings"] if w["code"] == "former-personal-key"))
+    print(*(w["rebuild_modules_command"].replace("sudo ", "") for w in plan["warnings"] if w["code"] == "former-personal-key"))
 elif kind == "former-driver":
     print(*(w["next"]["command"].removeprefix("sudo ") for w in plan["warnings"] if w["code"] == "former-personal-key"))
 elif kind == "later":

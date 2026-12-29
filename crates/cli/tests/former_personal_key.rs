@@ -19,6 +19,9 @@ const KERNEL: &[&str] = &[
     "kernel-cachyos-signing",
     "kernel-cachyos-default",
 ];
+/// Without the kernels, akmods only takes the default one and the one in use.
+const MODULES: &str =
+    r#"for k in /usr/src/kernels/*; do sudo akmods --force --rebuild --kernels "${k##*/}"; done"#;
 const DO_NOT_RESTORE: &str = "Do not restore the factory keys in the firmware settings yet";
 
 fn check(catalogue: &Catalogue, id: &str) -> String {
@@ -103,7 +106,7 @@ fn expected(signed: &[&str], next: Value) -> Value {
         "leftover": "former-personal-key",
         "signed": signed,
         "next": next,
-        "rebuild_modules_command": "sudo akmods --force --rebuild",
+        "rebuild_modules_command": MODULES,
     })
 }
 
@@ -138,7 +141,7 @@ fn each_step_of_a_cachyos_kernel_says_what_comes_next() {
     let there = [KERNEL, &["kernel-cachyos-local-signing"]].concat();
     let signed = || with_key(RADEON, true, true, &there);
     let line = text(signed(), &[]);
-    let modules = "then run: sudo akmods --force --rebuild.";
+    let modules = &format!("then run, in bash: {MODULES}.");
     says(
         &line,
         &[

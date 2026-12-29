@@ -120,7 +120,7 @@ Le plan la montre comme un reste (`former-personal-key`), tant qu'elle est dans 
 2. demander la clé locale (`--add secure-boot-mok`), puis la confirmer à l'écran MOK. Écran manqué : la même clé est redemandée ;
 3. relancer Pixodrome : `kernel-cachyos-local-signing` signe les noyaux CachyOS. L'ancienne signature reste à côté ;
 4. recompiler le pilote « Performance » ou celui de RPM Fusion : `sudo /usr/libexec/pixodrome/pixodrome-driver-key rebuild-local`. Le plan donne la commande, l'utilisateur la lance ;
-5. les autres modules d'`akmods` (v4l2loopback, VirtualBox), que Pixodrome ne connaît pas : `sudo akmods --force --rebuild` ;
+5. les autres modules d'`akmods` (v4l2loopback, VirtualBox), que Pixodrome ne connaît pas : l'avertissement donne la commande, une boucle sur tous les noyaux. Seul, `akmods --force --rebuild` ne prend que le noyau par défaut et celui en cours (0.6.2-14, conteneur Fedora 44, 29/12/2026) : les modules des autres seraient perdus ;
 6. seulement alors, et si on le veut, restaurer les clés d'usine. Elles effacent la clé personnelle, et le reste disparaît du plan.
 
 Pièges :
