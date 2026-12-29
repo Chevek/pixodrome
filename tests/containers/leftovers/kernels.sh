@@ -647,6 +647,66 @@ case_driver_kernel() {
         /etc/kernel/install.d/pixodrome-default-kernel driver add"
     expect_default "with nouveau" "${last%.x86_64}"
 }
+
+# The CachyOS kernel with an NVIDIA card and Secure Boot: "Performance" comes with the request of
+# the local key, the kernel once it is enrolled. Then the same key, but only in the firmware. The
+# real packages, module, key and signatures, but no start.
+case_cachyos_nvidia() { cachyos_with_nvidia "0x10de 0x2b85" "" kernel-cachyos-gcc; }
+case_cachyos_nvidia_580xx() { cachyos_with_nvidia "0x10de 0x1b81" -580xx kernel-cachyos-lts; }
+# shellcheck disable=SC2016
+cachyos_with_nvidia() {
+    local driver="nvidia-driver$2" wanted="$3" default=kernel-cachyos-default key=secure-boot-mok
+    local kernel=kernel-cachyos first last old newer commands
+    local database=/sys/firmware/efi/efivars/db-d719b2cb-3d3a-4596-a3bc-dad00e67656f
+    [[ -z $2 ]] || kernel="kernel-cachyos-lts"
+    start "$1"
+    install_pixodrome
+    show_firmware 1
+    prepare_default_kernel
+    install_kernel "kernel-core-$last kernel-modules-$last kernel-devel-matched-$last"
+    show_running_kernel "$last.x86_64"
+    expect_plan cachyos "$wanted"
+    choices=(--add "$wanted")
+    expect_plan "retained $key $driver $wanted $default" "$key $driver"
+    expect_plan warnings "local-key-first older-kernel-possible"
+    # Those of one plan: once the key is requested, the next one is another.
+    commands="$(terra_commands "$2" --add $key)"
+    apply_needs "$driver"
+    as_pixodrome "$driver" "$commands" || fail "the commands of $driver failed"
+    expect_module "$last"
+    expect "no CachyOS kernel is" "refute compgen -G '/lib/modules/*cachy*'"
+    expect_default "the MOK screen may be missed" "$last"
+    expect_signature "its key waits for the MOK screen" 10 module
+    expect_signature "a CachyOS kernel would wait for it too" 10 built "$newer.x86_64"
+
+    inside "rm /root/requests" || fail "the request cannot be answered"
+    enrol_local_key
+    choices=(--add "$wanted")
+    expect_plan "retained $key $driver $wanted $default" "$key $driver $wanted $default"
+    apply "$wanted"
+    expect_locally_signed "the kernel, as it comes," "$newer"
+    apply $default
+    expect_module "$newer"
+    expect_default "with its driver" "$newer"
+    expect_signature "Secure Boot accepts the kernel" 0 kernel "$newer.x86_64"
+    expect_signature "the kernel accepts the driver" 0 module "$newer.x86_64"
+    restart_with "$newer.x86_64"
+    for choice in "$wanted" ""; do
+        choices=(${choice:+--add "$choice"})
+        for id in "$driver" "$wanted" $default; do expect_plan "state $id" "done"; done
+        expect_plan warnings ""
+    done
+
+    # This kernel does not take the keys of the firmware for a module, that of Fedora does.
+    inside "rm /root/enrolled/akmods.der; show-keys
+        { printf '\\7\\0\\0\\0'; cat /etc/pki/akmods/certs/public_key.der; } > $database" || fail "the firmware cannot have the key"
+    expect_signature "a key of the firmware: the kernel starts" 0 kernel "$newer.x86_64"
+    expect_signature "but refuses the driver" 1 module "$newer.x86_64"
+    expect_signature "the kernel of Fedora takes it" 0 module "$last.x86_64"
+    expect_signature "so one kernel can use it" 0 driver
+    expect "the driver goes to the kernel of Fedora" "[[ \$(/usr/libexec/pixodrome/pixodrome-driver-kernel) == $last.x86_64 ]]"
+    expect_default "with this key" "$last"
+}
 # What the script answers, with real signatures.
 expect_signature() {
     expect "signatures: $1" "code=0; /usr/libexec/pixodrome/pixodrome-signatures ${*:3} || code=\$?; [[ \$code == $2 ]]"
