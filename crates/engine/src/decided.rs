@@ -202,24 +202,50 @@ impl<'a, 'i> Follower<'a, 'i> {
         let mut wish = Wish::new(self.entries, &self.facts, &choices)?;
         wish.has_no_kernel_to_sign = self.has_no_kernel_to_sign();
         let followed = follow(&self.facts, &wish)?;
-        // The driver that stays as it is has something to run, which the user asks for: it needs the
-        // key that will sign it.
-        let is_to_finish = followed.decision.stays_as_is.is_some_and(|driver| {
-            let entry = self.entries.get(Step::InstallDriver(driver));
-            asked.iter().any(|asked| asked.entry.id == entry.id)
-                && suits(entry, self.analysis)
-                && self.analysis.state(entry).to_run()
-        });
-        if wish.local_key || !is_to_finish {
+        if wish.local_key {
             return Ok(followed);
         }
+        // The driver that stays as it is has something to run: it needs the key that will sign it.
+        let is_to_finish = |followed: &Followed| {
+            followed.decision.stays_as_is.is_some_and(|driver| {
+                let entry = self.entries.get(Step::InstallDriver(driver));
+                suits(entry, self.analysis) && self.analysis.state(entry).to_run()
+            })
+        };
+        let is_asked = followed.decision.stays_as_is.is_some_and(|driver| {
+            let entry = self.entries.get(Step::InstallDriver(driver));
+            asked.iter().any(|asked| asked.entry.id == entry.id)
+        });
         let with_key = Wish {
             local_key: true,
             ..wish
         };
-        let with_key = follow(&self.facts, &with_key)?;
+        let with_key = if is_asked && is_to_finish(&followed) {
+            follow(&self.facts, &with_key)?
+        } else if self.may_have_its_key() {
+            // The user chose this driver before, with what it needs.
+            match follow(&self.facts, &with_key) {
+                Ok(with_key) if is_to_finish(&with_key) => with_key,
+                Ok(_) | Err(_) => return Ok(followed),
+            }
+        } else {
+            return Ok(followed);
+        };
         let is_possible = with_key.left_out.len() == followed.left_out.len();
         Ok(if is_possible { with_key } else { followed })
+    }
+
+    /// Whether an unknown key is enrolled, or perhaps: it is the local one, or was, or signed this
+    /// driver. It already keeps the protected games out, and root asks for nothing if it finds that it is
+    /// the one of today. Next to the personal key, a warning says what to ask for, one step at a time.
+    fn may_have_its_key(&self) -> bool {
+        let keys = &self.facts.keys;
+        let is_perhaps_there = match keys.local {
+            LocalKey::Unverified | LocalKey::Replaced | LocalKey::Unknown => true,
+            LocalKey::Absent => keys.other != Answer::No,
+            LocalKey::Requested | LocalKey::Enrolled | LocalKey::Leaving => false,
+        };
+        is_perhaps_there && keys.personal != Answer::Yes
     }
 
     fn has_no_kernel_to_sign(&self) -> bool {

@@ -104,7 +104,7 @@ Testé sur ordinateur simulé, AMD, Intel et NVIDIA, en texte et en JSON, écran
 | un autre pilote est en place, ou l'état d'un autre est indéterminé | deux |
 | aucun pilote, ou seulement celui d'une carte retirée | un |
 | la clé du nouveau pilote est déjà enrôlée, ou Secure Boot est inactif | un |
-| « Performance » est déjà en place, et sa mise à jour ou la fin de son installation attend la clé locale | deux : son nouveau module serait signé par une clé que Secure Boot n'a pas encore. Ce pilote reste tel quel d'ici là |
+| « Performance » est déjà en place, et sa mise à jour ou la fin de son installation attend la clé locale | deux : son nouveau module serait signé par une clé que Secure Boot n'a pas encore. Ce pilote reste tel quel d'ici là. Avec une clé inconnue ou une ancienne clé d'`akmods`, le plan retient de lui-même la clé locale pour cela : sans copie, l'assistant root dit si elle est déjà acceptée, et le second passage suit sans écran MOK |
 | « Protected Games » est déjà en place, même à mettre à jour | un : la même clé signe le nouveau |
 | le module du pilote en place manque : le remplacer est la réparation | un |
 | Secure Boot refuse à coup sûr le pilote en place, avec tous les noyaux installés (`pixodrome-signatures module`, puis `driver`, rendent 1) | un : la clé et le nouveau pilote ensemble |

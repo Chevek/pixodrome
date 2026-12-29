@@ -265,6 +265,44 @@ fn a_key_that_was_already_there_needs_no_restart() {
     assert_eq!(case.executed(), ["nvidia-driver", "cuda"], "{output}");
 }
 
+/// "Performance" is there, but not whole, and only root knows that its key is enrolled: without any
+/// option, one run has root look, and the next one completes the driver.
+#[test]
+fn performance_is_completed_without_asking_for_its_key_again() {
+    let mut case = case(RTX_5090, RPM_FUSION, Some(&enrolled_local_key()));
+    let driver = find(&case.catalogue, "nvidia-driver");
+    let in_place = driver.check_in_place.clone().unwrap();
+    let (key, leftover) = (
+        check_of(&case.catalogue, KEY),
+        check_of(&case.catalogue, RPM_FUSION),
+    );
+    let machine = std::mem::take(&mut case.computer.machine);
+    case.computer.machine = machine
+        .command(&leftover, 1, "")
+        .command(&in_place, 0, "")
+        .command(DRIVER_SIGNATURE_CHECK, 0, "")
+        .command(&key, 0, "");
+    case.computer = std::mem::replace(
+        &mut case.computer,
+        FakeComputer::new(FakeMachine::fedora("45", "GNOME")),
+    )
+    .with_local_key(LOCAL_CERTIFICATE, None, LOCAL_KEY_CHECK, 0);
+
+    let (exit, output) = case.apply(&[], "\ny\n");
+    assert_eq!(exit, Exit::Success, "{output}");
+    assert_eq!(case.executed(), [""; 0], "{output}");
+    assert!(!output.contains("Write down this code"), "{output}");
+    let next = "\nRemaining step: Secure Boot accepts the key made on this computer. Run this \
+                command again now, with the same options, to apply nvidia-driver, cuda. No restart \
+                is needed for that.\n";
+    assert!(output.contains(next), "{output}");
+    assert_eq!(case.computer.restarts(), []);
+
+    let (exit, output) = case.apply(&[], "\ny\n\nn\n");
+    assert_eq!(exit, Exit::Success, "{output}");
+    assert_eq!(case.executed(), ["nvidia-driver", "cuda"], "{output}");
+}
+
 /// The present driver does not need this key.
 #[test]
 fn a_request_that_fails_leaves_the_driver_and_does_not_forbid_to_restart() {

@@ -985,6 +985,67 @@ fn the_update_of_performance_waits_for_the_local_key() {
     }
 }
 
+/// "Performance" is there and works, but is not whole, and an unknown key is enrolled: the user already
+/// chose this driver, so the plan completes it without being asked again. Only root knows this key, and
+/// the first pass has it look: if it is the one of this computer, no screen asks for anything.
+#[test]
+fn performance_is_completed_with_the_key_that_only_root_knows() {
+    let catalogue = catalogue();
+    for (card, [driver, _, cuda]) in SERIES {
+        let modification = catalogue.modifications.iter().find(|m| m.id == driver);
+        let in_place = modification.unwrap().check_in_place.clone().unwrap();
+        let there = |machine: FakeMachine| {
+            machine
+                .command(&check(&catalogue, driver), 1, "")
+                .command(&in_place, 0, "")
+                .command(DRIVER_SIGNATURE_CHECK, 0, "")
+                .secure_boot(true, Some(&enrolled_local_key()))
+        };
+        let unverified = there(nvidia(&catalogue, card, &["terra", driver]));
+        // `akmods` has made another key since then.
+        let replaced = there(nvidia(&catalogue, card, &["terra", driver]))
+            .bytes(LOCAL_KEY, b"the one that akmods made since then")
+            .bytes(FORMER_LOCAL_KEY, LOCAL_CERTIFICATE)
+            .command(LOCAL_KEY_CHECK, 1, "");
+        for machine in [&unverified, &replaced] {
+            let first = plan(&catalogue, machine, &[]);
+            assert_eq!(to_run(&first), [KEY]);
+            // CUDA only comes once its driver is whole.
+            let (later, kept) = waiting(&first).unwrap();
+            assert_eq!(
+                (later, kept),
+                (vec![driver.into(), cuda.into()], vec![driver.into()])
+            );
+            assert_eq!(refusals(&catalogue, machine, &first.ids_to_run()), []);
+        }
+        let confirmed = confirmed(&catalogue, unverified);
+        let second = plan(&catalogue, &confirmed, &[]);
+        assert_eq!(to_run(&second), [driver, cuda]);
+        assert_eq!(refusals(&catalogue, &confirmed, &second.ids_to_run()), []);
+    }
+}
+
+/// The user can keep this key out: the driver then stays as it is.
+#[test]
+fn refusing_the_local_key_leaves_performance_as_it_is() {
+    let catalogue = catalogue();
+    let driver = "nvidia-driver";
+    let modification = catalogue.modifications.iter().find(|m| m.id == driver);
+    let in_place = modification.unwrap().check_in_place.clone().unwrap();
+    let machine = nvidia(&catalogue, RTX_5090, &["terra"])
+        .command(&in_place, 0, "")
+        .command(DRIVER_SIGNATURE_CHECK, 0, "")
+        .secure_boot(true, Some(&enrolled_local_key()));
+    let mut analysis = analyse(&machine).unwrap();
+    analysis.check_states(&machine, &catalogue);
+    let choices = Choices {
+        added: Vec::new(),
+        refused: vec![KEY.into()],
+    };
+    let plan = compute_plan(&catalogue, &analysis, &choices).unwrap();
+    assert_eq!(to_run(&plan), [""; 0]);
+}
+
 /// It only needs the driver that is there, which works, and which the plan leaves as it is.
 #[test]
 fn cuda_next_to_performance_does_not_ask_for_a_key() {
