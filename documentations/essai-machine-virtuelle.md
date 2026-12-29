@@ -46,7 +46,7 @@ Machine : `45-gnome-secure-boot`.
 
 1. `pixodrome-cli plan` :
    - il commence par « Secure Boot is on », et ne retient ni le noyau CachyOS, ni `secure-boot-key` (ADR 0008).
-2. `pixodrome-cli apply --add kernel-cachyos-lto` :
+2. `pixodrome-cli apply --add kernel-cachyos-lto --add secure-boot-key` (sans la clé personnelle, CachyOS passe par la clé locale) :
    - `secure-boot-key` et le noyau CachyOS sont dans « To come later », pas dans « Would not be applied » ; un avertissement explique pourquoi.
    - Répondre `y` : la fenêtre de mot de passe de GNOME apparaît, une seule fois.
    - Bilan sans échec. Les étapes disent de relancer la même commande, ou de choisir « CachyOS » au retour.
@@ -194,7 +194,7 @@ Machine : `45-gnome-secure-boot` ou `44-kde-secure-boot`, avec Secure Boot désa
    - Fedora démarre seul, sans message d'erreur.
 6. `sudo dnf reinstall -y kernel-cachyos-lto-core`, redémarrer :
    - c'est encore le noyau Fedora qui démarre.
-7. Facultatif : `pixodrome-cli apply --add kernel-cachyos-lto`, passer en Setup Mode, relancer la même commande, redémarrer :
+7. Facultatif : `pixodrome-cli apply --add kernel-cachyos-lto --add secure-boot-key`, passer en Setup Mode, relancer la même commande, redémarrer :
    - la question sur l'usage n'est pas posée, car `--add` y répond ;
    - le noyau CachyOS démarre seul, « SecureBoot enabled ».
 

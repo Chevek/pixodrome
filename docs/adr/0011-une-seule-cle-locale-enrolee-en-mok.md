@@ -25,5 +25,6 @@ Une clé enrôlée hors de Pixodrome n'a pas encore de copie : elle est « incon
 
 ## Consequences
 
-- EAC v2 refuse toute clé MOK inconnue, même inutilisée (ADR 0005). Avec la clé locale, les jeux protégés ne sont donc pas possibles : y revenir demande de la supprimer.
+- EAC v2 refuse toute clé MOK inconnue, même inutilisée (ADR 0005). Avec la clé locale, les jeux protégés ne sont donc pas possibles : y revenir demande de la supprimer. Demander à la fois ces jeux et le noyau CachyOS est refusé, plutôt que de passer par la clé personnelle.
+- Un écran MOK manqué perd la demande. Le noyau CachyOS n'est donc installé qu'au passage suivant, une fois la clé enrôlée.
 - La copie est publiée à une action root, pas à la création de la clé : entre les deux, le plan peut se tromper de clé. L'assistant juge donc toujours avec la clé d'`akmods` elle-même, jamais avec la copie, et refuse une liste établie avec une ancienne.

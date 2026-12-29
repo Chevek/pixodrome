@@ -370,11 +370,12 @@ choose_cachyos() {
     expect_plan "retained secure-boot-key kernel-cachyos-signing" "secure-boot-key kernel-cachyos-signing"
 }
 
-# Runs the commands of a modification, after those of what it needs.
+# Runs the commands of a modification, after those of what it needs. They are those of one plan, as
+# in an application: once its key is requested, the next plan makes some drivers wait.
 apply() {
     local commands
-    apply_needs "$1"
     commands="$(ask commands "$1")" || fail "no plan"
+    apply_needs "$1"
     as_pixodrome "$1" "$commands" || fail "the commands of $1 failed"
     ok "the commands of $1 succeed"
     expect "dnf check finds no problem" "dnf check"

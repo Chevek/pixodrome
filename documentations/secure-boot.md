@@ -58,7 +58,7 @@ Il est lancé par `secure-boot-mok`, et par l'assistant root avant de juger chaq
 
 | L'analyse trouve | `secure_boot.local_key` | Effet |
 |---|---|---|
-| la copie dans la liste de `shim` | `enrolled` | `secure-boot-mok` est déjà faite. « Performance » l'utilise, sans clé personnelle. Elle [signe les noyaux CachyOS](noyaux.md#comment-le-noyau-cachyos-est-il-signé-) |
+| la copie dans la liste de `shim` | `enrolled` | `secure-boot-mok` est déjà faite. « Performance » et le noyau CachyOS l'utilisent, sans clé personnelle. Elle [signe les noyaux CachyOS](noyaux.md#comment-le-noyau-cachyos-est-il-signé-) |
 | une clé inconnue, sans copie | `unverified` | « peut-être celle d'`akmods` » ; `secure-boot-mok` reste `needs-root` |
 | l'ancienne copie, et la nouvelle absente ou non enrôlée | `replaced` | la clé du moment est à enrôler. Un pilote signé par l'ancienne marche encore |
 | rien de tout cela | `absent` | l'inconnue, s'il y en a une, est une autre clé |
@@ -67,13 +67,28 @@ La clé locale compte aussi comme une clé MOK inconnue (`unknown-mok`) : sans p
 
 Le script retire d'abord une copie qui n'est pas la clé du moment, sans rien écrire de nouveau : disque plein ou certificat illisible, aucune copie périmée ne reste. Seul un disque en lecture seule la garde, et le plan peut alors dire `enrolled` à tort. L'assistant root ne juge jamais sur la copie : il interroge la clé d'`akmods`, et sans réponse il refuse ce qui en dépend.
 
-Piège : `mokutil --test-key`, donc `pixodrome-mok --trusted`, accepte aussi une clé qui n'est que dans « db ». `secure_boot.local_key` ne la compte pas comme enrôlée, et `pixodrome-signatures module` la refuse pour un noyau CachyOS seulement. Pour savoir si une clé est vraiment enrôlée : `pixodrome-signatures enrolled CERTIFICAT.der`.
+Piège : `mokutil --test-key`, donc `pixodrome-mok --trusted`, accepte aussi une clé qui n'est que dans « db ». `secure_boot.local_key` ne la compte pas comme enrôlée, et `pixodrome-signatures module` la refuse pour un noyau CachyOS seulement. Pour savoir si une clé est vraiment enrôlée : `pixodrome-signatures enrolled CERTIFICAT.der`, ce que fait la vérification de `secure-boot-mok`.
+
+**Une clé qui n'est que dans « db » reste donc à enrôler**, car le noyau CachyOS a besoin d'elle dans la liste de `shim`. Or `mokutil` refuse d'enrôler un certificat que « db » contient déjà. `pixodrome-akmods-key mok` donne alors un nouveau certificat à la même clé, avec le même nom et le même numéro : Linux retrouve par eux la clé d'un module, et ceux déjà compilés restent acceptés. Une signature de noyau, elle, contient le certificat entier : `sbverify` refuse avec le nouveau ce que l'ancien a signé. Rien ne l'exige, car aucun noyau n'est signé avant que la clé soit dans la liste de `shim`. Vérifié le 29/12/2026, vrai `mokutil` 0.7.2 sur de fausses variables, conteneurs Fedora 44 et 45 : l'ancien certificat est refusé, le nouveau est demandé.
 
 Si le firmware n'a pas de place pour la liste de `shim`, seul root lit la copie du noyau (`mok-variables`), et `mokutil` répond « not enrolled » à un utilisateur ordinaire (`mokutil` 0.7.2 essayé sur de fausses variables, 28/12/2026). `pixodrome-mok --trusted` et `pixodrome-signatures` rendent alors 126, sans réponse.
 
 ### La clé locale d'abord
 
-Un écran MOK manqué perd la demande. Si le pilote avait déjà été remplacé par un autre que cette clé signe, Secure Boot refuserait le nouveau, et l'ancien ne serait plus là. Avec Secure Boot actif, « Performance » vient donc en deux passages quand un autre pilote NVIDIA est en place :
+Un écran MOK manqué perd la demande. Ce que la clé signe ne doit donc pas être nécessaire au prochain démarrage. La règle vaut pour deux choses, avec Secure Boot actif : un pilote NVIDIA à remplacer, et le noyau CachyOS.
+
+**Le noyau CachyOS** vient toujours en deux passages si la clé n'est pas enrôlée :
+
+1. la clé est demandée, et tout le reste du plan est appliqué. Ni ce noyau, ni le choix qui le met par défaut : quoi qu'il arrive à l'écran MOK, le noyau de Fedora démarre ;
+2. relancer Pixodrome avec les mêmes choix, ou `apply --resume` : le noyau est installé, déjà signé, puis mis par défaut. Si l'écran a été manqué, la clé est redemandée avec un nouveau code.
+
+Clé déjà enrôlée, ou clé personnelle en place : un seul passage. L'assistant root refuse le noyau sans la clé (`missing-prerequisite`), et la clé et le noyau dans une même liste (`awaiting-local-key`). Les commandes de la clé excluent `kernel-cachyos*` de DNF : si le dépôt de ce noyau est encore là, par exemple après son retrait, `akmods` l'installe pour ses en-têtes, sans signature et par défaut (constaté le 29/12/2026, Fedora 44).
+
+Avec cette clé, les jeux protégés ne démarrent pas. Le plan le dit avant la confirmation, écarte `eac-boot-entry`, et refuse une demande qui voudrait les deux.
+
+Testé sur ordinateur simulé, AMD et Intel, en texte et en JSON, écran confirmé et écran manqué. En conteneur Fedora 44 : vrais paquets, vraies signatures, vrai `grubby`, faux `mokutil` et firmware simulé (cas `cachyos_local_key`, 29/12/2026). Aucun démarrage, aucun vrai écran MOK.
+
+**Le pilote.** Si le pilote avait déjà été remplacé par un autre que cette clé signe, Secure Boot refuserait le nouveau, et l'ancien ne serait plus là. Avec Secure Boot actif, « Performance » vient donc en deux passages quand un autre pilote NVIDIA est en place :
 
 1. tout le plan sauf « Performance » et ce qui en dépend : la clé est demandée, le pilote en place ne change pas. Redémarrer et confirmer la clé ;
 2. relancer Pixodrome avec les mêmes choix, ou `apply --resume` : le pilote est remplacé. Si l'écran a été manqué, c'est encore le premier passage.
@@ -92,7 +107,7 @@ Un écran MOK manqué perd la demande. Si le pilote avait déjà été remplacé
 
 Un pilote que Secure Boot refuse ne marche déjà pas : un écran MOK manqué ne fait rien perdre (décision du mainteneur, 29/12/2026). L'assistant root pose lui-même la question au noyau en cours, sans croire l'interface. Le plan le dit avec [`nvidia-key-missing`](../docs/plan-json.md#pilote-nvidia-refusé), dont `replaced_by` nomme le nouveau pilote. Un pilote appliqué depuis le démarrage n'est pas jugé : il attend, comme sans réponse.
 
-Le plan et l'assistant root suivent la même règle. L'assistant refuse une liste qui ferait les deux à la fois, et demande à root si la clé est déjà acceptée, sans croire la copie. Une clé qui n'est que dans « db » rend `secure-boot-mok` déjà faite : il n'y a rien à attendre, et le noyau de Fedora accepte ce qu'elle signe.
+Le plan et l'assistant root suivent la même règle. L'assistant refuse une liste qui ferait les deux à la fois, et demande à root si la clé est déjà acceptée, sans croire la copie. Une clé qui n'est que dans « db » ne compte pas : voir plus haut.
 
 Testé sur machine simulée, série actuelle et série 580, depuis « Protected Games » et depuis RPM Fusion, écran manqué compris (28/12/2026). En conteneurs Fedora 44 et 45, avec un faux `mokutil`, depuis le vrai pilote de RPM Fusion des deux séries : la demande de clé ne change pas ce pilote, et il est remplacé une fois la clé dans la liste de `shim` (cas `nvidia_rpmfusion` et `nvidia_rpmfusion_580xx`, 28/12/2026). Pas encore essayé avec un vrai écran MOK, ni avec une vraie carte.
 
@@ -107,9 +122,9 @@ Testé sur machine simulée, série actuelle et série 580, depuis « Protected 
 - **`sbctl` est retiré ensuite**, sinon il ajouterait une signature au noyau Fedora (voir [`eac.md`](eac.md#quexige-epic-)).
 - Tant que la clé est à enrôler, tout ce qu'elle signe est à signer de nouveau dans la même application.
 
-Le parcours tient donc en deux passages :
+Avec Secure Boot actif, CachyOS ne passe plus par cette clé mais par la [clé locale](#la-clé-locale-dabord). Elle ne sert plus qu'à qui l'a déjà, la demande par son nom, ou choisit CachyOS en Setup Mode. Son parcours tient en deux passages :
 
-1. **Secure Boot actif** : la clé et le noyau CachyOS ne viennent que sur demande. Ce qui dépend de la clé est mis de côté, le reste est appliqué, puis `pixodrome-cli apply` montre les étapes vers le Setup Mode.
+1. **Secure Boot actif** : la clé ne vient que sur demande. Ce qui dépend de la clé est mis de côté, le reste est appliqué, puis `pixodrome-cli apply` montre les étapes vers le Setup Mode.
 2. **En Setup Mode** : la clé, le noyau et sa signature viennent si l'utilisateur choisit CachyOS. Après l'enrôlement, seul le redémarrage normal est proposé. Si le plan n'enrôle pas de clé, il faut restaurer les clés d'usine pour réactiver Secure Boot.
 
 Setup Mode indéterminé : ce qui en dépend est écarté, sans rien deviner. Pixodrome ne désactive jamais Secure Boot.
