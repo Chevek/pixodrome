@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 use crate::Machine;
 
 pub use brand::Brand;
-pub(crate) use brand::{detect as detect_brand, is_dell as is_made_by_dell};
+pub(crate) use brand::detect as detect_brand;
 pub(crate) use firmware::lacks_secure_boot;
 pub use local_key::{FORMER_LOCAL_KEY, LOCAL_KEY, LocalKey};
 pub(crate) use local_key::{detect as detect_local_key, detect_other as detect_other_unknown_key};
@@ -57,14 +57,17 @@ pub enum Detection {
     CpuV2Only,
     #[serde(rename = "uefi")]
     Uefi,
+    /// Secure Boot is on, or the firmware is in Setup Mode: it is then off, but comes back on with
+    /// the factory keys, and the computer has to be ready before. [`crate::SecureBootState`] tells
+    /// one from the other.
     #[serde(rename = "secure-boot")]
     SecureBoot,
-    /// The firmware accepts new keys. Secure Boot is then off, to be turned
-    /// back on once they are enrolled.
+    /// The firmware has no key that protects the others, so Secure Boot is off, until the user
+    /// restores the factory keys.
     #[serde(rename = "setup-mode")]
     SetupMode,
-    /// The firmware has the personal key. If Secure Boot is off, it is to be
-    /// turned back on.
+    /// The firmware has the personal key, and keeps it: never in Setup Mode, as the factory keys
+    /// erase it. If Secure Boot is off, it is to be turned back on.
     #[serde(rename = "personal-key")]
     PersonalKey,
     #[serde(rename = "tpm2")]
@@ -91,7 +94,7 @@ pub enum Detection {
 impl Detection {
     /// With one of them, what starts the computer needs its signatures: Secure
     /// Boot is on, or to be turned back on.
-    pub(crate) const SIGNATURES: [Self; 3] = [Self::SecureBoot, Self::SetupMode, Self::PersonalKey];
+    pub(crate) const SIGNATURES: [Self; 2] = [Self::SecureBoot, Self::PersonalKey];
 
     /// Every detection, in the order of display. The size refers to the last
     /// variant, so that a forgotten one does not compile.

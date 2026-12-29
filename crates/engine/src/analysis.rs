@@ -6,13 +6,13 @@ use std::io::ErrorKind;
 use serde::{Deserialize, Serialize};
 
 use crate::detections::{
-    Detections, detect, detect_brand, detect_local_key, detect_other_unknown_key, is_made_by_dell,
-    lacks_secure_boot,
+    Detections, detect, detect_brand, detect_local_key, detect_other_unknown_key, lacks_secure_boot,
 };
 use crate::driver_module::{DriverSignature, MissingModule};
 use crate::eac::blocking_options;
 use crate::former_key::is_driver_signed_locally;
 use crate::kept_kernel::{KeptKernel, accepts_fedora, kept_kernel};
+use crate::setup_mode::accepts_kernel_in_use;
 use crate::states::{OlderKernel, Presence, Signer, States, check_states};
 use crate::{
     Answer, Brand, Catalogue, ContraryOption, Detection, ExpectedRestart, Leftover, LocalKey,
@@ -33,7 +33,6 @@ pub struct Analysis {
     pub fedora: u32,
     pub desktop: Desktop,
     brand: Option<Brand>,
-    made_by_dell: bool,
     /// This firmware is UEFI, but does not know Secure Boot.
     pub(crate) lacks_secure_boot: bool,
     detections: Detections,
@@ -53,6 +52,9 @@ pub struct Analysis {
     pub(crate) driver_signature: DriverSignature,
     /// Only known next to the personal key: see [`crate::FormerKeyStep`].
     pub(crate) is_driver_signed_locally: bool,
+    /// Only asked in Setup Mode: whether the kernel in use would start with the factory keys.
+    /// Never on a guess.
+    pub(crate) accepts_kernel_in_use: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
@@ -66,13 +68,6 @@ impl Analysis {
     /// Whose firmware menus this computer has, if they are documented.
     pub fn brand(&self) -> Option<Brand> {
         self.brand
-    }
-
-    /// Whether this computer, once its Secure Boot keys are erased to reach the
-    /// Setup Mode, may no longer start. True of some models of Dell only, but no
-    /// complete list exists. Of no use once the firmware is in Setup Mode.
-    pub(crate) fn is_setup_mode_risky(&self) -> bool {
-        self.made_by_dell && self.detection(Detection::SetupMode) != Answer::Yes
     }
 
     pub fn detection(&self, detection: Detection) -> Answer {
@@ -89,11 +84,12 @@ impl Analysis {
         self.other_unknown_key
     }
 
-    /// The same machine, if Secure Boot was in this state.
+    /// The same machine, if Secure Boot was in this state, with its factory keys.
     pub(crate) fn if_secure_boot_was(&self, on: bool) -> Self {
         let mut other = self.clone();
         let answer = if on { Answer::Yes } else { Answer::No };
         other.detections.record(Detection::SecureBoot, answer);
+        other.detections.record(Detection::SetupMode, Answer::No);
         other
     }
 
@@ -104,13 +100,6 @@ impl Analysis {
             other.detections.record(detection, Answer::No);
         }
         other
-    }
-
-    /// The same machine in Setup Mode, once its factory keys are back and Secure Boot is on.
-    pub(crate) fn with_factory_keys(&self) -> Self {
-        let mut other = self.clone();
-        other.detections.record(Detection::SetupMode, Answer::No);
-        other.if_secure_boot_was(true)
     }
 
     /// The same machine, once its unknown MOK keys are gone.
@@ -129,7 +118,7 @@ impl Analysis {
     }
 
     /// Whether what depends on Secure Boot applies: it is on, or it is to be
-    /// turned back on, as the Setup Mode or an enrolled personal key tells.
+    /// turned back on, as an enrolled personal key tells.
     pub(crate) fn needs_signatures(&self) -> Answer {
         let answers = Detection::SIGNATURES.map(|d| self.detection(d));
         if answers.contains(&Answer::Yes) {
@@ -152,6 +141,7 @@ impl Analysis {
         self.accepts_fedora = accepts_fedora(self, &run);
         self.driver_signature = DriverSignature::find(catalogue, self, &run);
         self.is_driver_signed_locally = is_driver_signed_locally(self, &run);
+        self.accepts_kernel_in_use = accepts_kernel_in_use(self, &run);
     }
 
     /// The same machine, once its NVIDIA driver works.
@@ -243,7 +233,6 @@ pub fn analyse_for(
         fedora,
         desktop,
         brand: detect_brand(machine),
-        made_by_dell: is_made_by_dell(machine),
         lacks_secure_boot: lacks_secure_boot(machine),
         detections: detect(machine),
         local_key: detect_local_key(machine),
@@ -256,6 +245,7 @@ pub fn analyse_for(
         accepts_fedora: false,
         driver_signature: DriverSignature::Unknown,
         is_driver_signed_locally: false,
+        accepts_kernel_in_use: false,
     })
 }
 

@@ -142,7 +142,7 @@ pub struct Modification {
     pub requires: Vec<String>,
     /// At least one of these must be applied before.
     pub requires_any: Vec<String>,
-    /// With Secure Boot or in Setup Mode, at least one of these must be applied
+    /// With Secure Boot, on or to be turned back on, at least one of these must be applied
     /// before.
     pub requires_if_secure_boot: Vec<String>,
     /// With an NVIDIA card that has a driver, or perhaps one, at least one of these must be
@@ -153,7 +153,8 @@ pub struct Modification {
     pub prefers: Vec<String>,
     /// Detections that are all necessary for this preference.
     pub prefers_when: Vec<Detection>,
-    /// Whether its commands only work while the firmware is in Setup Mode.
+    /// The personal key: its commands only work while the firmware is in Setup Mode, and nothing
+    /// runs them any more. It is only used where the firmware has it already, and keeps it.
     pub needs_setup_mode: bool,
     /// It installs a kernel that no key of the firmware has signed: Secure Boot only
     /// lets it start once the personal key has.

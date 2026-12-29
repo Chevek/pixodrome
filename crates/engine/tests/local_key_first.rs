@@ -656,10 +656,7 @@ fn without_the_local_key_the_kernel_is_left_out_with_the_reason() {
         let left_out = plan(&catalogue, &machine, &[]);
         let mut excluded = left_out.excluded.iter();
         let excluded = excluded.find(|e| e.modification.id == kernel).unwrap();
-        let on_request = ExcludedReason::KeyOnRequest {
-            key: KEY.into(),
-            setup_mode: false,
-        };
+        let on_request = ExcludedReason::KeyOnRequest { key: KEY.into() };
         assert_eq!(excluded.reason, on_request);
         assert_eq!(excluded.other_reasons, [ExcludedReason::NotSelected]);
         let missing = Objection::MissingPrerequisite {

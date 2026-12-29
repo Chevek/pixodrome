@@ -38,14 +38,15 @@ mod local_key_removal;
 mod machine;
 mod plan;
 mod precautions;
+mod protected_games;
 mod refused_kernels;
 mod resolution;
 mod review;
 mod secure_boot;
+mod setup_mode;
 mod states;
 mod suitability;
 mod unknown_code;
-mod usages;
 
 pub use analysis::{Analysis, Desktop, Refusal, SUPPORTED_FEDORA, analyse, analyse_for};
 pub use catalogue::{
@@ -76,7 +77,7 @@ pub use machine::{CommandOutput, Machine, System};
 pub use plan::{
     ChoiceError, Choices, Excluded, ExcludedReason, FedoraDefault, LeftInPlaceReason,
     LeftoverOutcome, NotReady, NotReadyReason, Plan, PlannedLeftover, REMOVE_SUPERSEDED_KERNEL,
-    Retained, RetainedReason, Usage, Warning, WayOut, compute_plan,
+    Retained, RetainedReason, Warning, WayOut, compute_plan,
 };
 pub use precautions::{Obstacle, Precautions, precautions};
 pub use review::{Objection, objections};
@@ -84,5 +85,6 @@ pub use secure_boot::{
     KernelRefusal, REMOVE_REFUSED_KERNELS, RefusedKernels, SecureBoot, SecureBootEffect,
     SecureBootState,
 };
+pub use setup_mode::KERNEL_IN_USE_CHECK;
 pub use states::{RunCheck, State, UndeterminedReason};
 pub use unknown_code::UnknownCode;

@@ -43,16 +43,6 @@ impl<'a> Selection<'a> {
         selected.find(|s| s.modification.id == id)?.choice
     }
 
-    /// Without those that wait for the Setup Mode.
-    pub(crate) fn without(&self, awaiting: &[Awaiting]) -> Self {
-        let mut rest = self.clone();
-        rest.0.retain(|selected| {
-            let id = &selected.modification.id;
-            !awaiting.iter().any(|awaiting| awaiting.contains(id))
-        });
-        rest
-    }
-
     pub(crate) fn keeping(&self, is_kept: impl Fn(&Modification) -> bool) -> Self {
         let mut rest = self.clone();
         rest.0.retain(|selected| is_kept(selected.modification));
@@ -75,7 +65,7 @@ impl<'a> Selection<'a> {
         self.0.iter().map(|selected| selected.modification)
     }
 
-    fn has_rival_of(&self, modification: &Modification) -> bool {
+    pub(crate) fn has_rival_of(&self, modification: &Modification) -> bool {
         self.rivals(modification).next().is_some()
     }
 
@@ -86,18 +76,6 @@ impl<'a> Selection<'a> {
     ) -> impl Iterator<Item = &'s Selected<'a>> {
         let selected = self.0.iter();
         selected.filter(|selected| exclude_each_other(modification, selected.modification))
-    }
-}
-
-/// A key that waits for the Setup Mode, and what waits for this key.
-pub(crate) struct Awaiting<'a> {
-    pub(crate) key: &'a Modification,
-    pub(crate) dependents: Vec<&'a Modification>,
-}
-
-impl Awaiting<'_> {
-    pub(crate) fn contains(&self, id: &str) -> bool {
-        self.key.id == id || self.dependents.iter().any(|m| m.id == id)
     }
 }
 
@@ -197,24 +175,6 @@ impl<'a, 'i> Resolution<'a, 'i> {
         ordered.0.into_iter().map(|selected| selected.modification)
     }
 
-    /// The selected modifications that wait for the Setup Mode, in the order of
-    /// application: the keys that cannot be enrolled without it, and all that
-    /// depends on them. Those that are already done have nothing to wait for.
-    pub(crate) fn awaiting_setup_mode(&self, selection: &Selection<'a>) -> Vec<Awaiting<'a>> {
-        if self.are_detected(&[Detection::SetupMode]) {
-            return Vec::new();
-        }
-        let is_done = |m: &Modification| self.analysis.state(m) == State::Done;
-        let is_blocked = |m: &Modification| m.needs_setup_mode && !is_done(m);
-        let mut awaiting = Vec::new();
-        for key in self.in_order(selection).filter(|m| is_blocked(m)) {
-            let mut dependents = self.held_back_by(selection, |m| m.id == key.id);
-            dependents.retain(|m| m.id != key.id);
-            awaiting.push(Awaiting { key, dependents });
-        }
-        awaiting
-    }
-
     /// Those of the selection that are not done, and that cannot come without these: these
     /// ones, then all that depends on them, in the order of application.
     pub(crate) fn held_back_by(
@@ -228,25 +188,6 @@ impl<'a, 'i> Resolution<'a, 'i> {
         self.in_order(selection)
             .filter(|m| !ready.contains(&m.id) && self.analysis.state(m) != State::Done)
             .collect()
-    }
-
-    /// Whether this key is left out rather than set aside: it is not enrolled yet, the
-    /// user did not add it, and reaching the Setup Mode could keep this computer from starting.
-    pub(crate) fn is_risk_avoided(&self, key: &Modification) -> bool {
-        key.needs_setup_mode
-            && self.analysis.state(key) != State::Done
-            && self.analysis.is_setup_mode_risky()
-            && !self.choices.added.contains(&key.id)
-    }
-
-    /// Whether this key only comes if the user asks for it, or for what needs it: with
-    /// Secure Boot on, enrolling it takes the Setup Mode, and in Setup Mode, the factory
-    /// keys may be enough (docs/adr/0008).
-    pub(crate) fn is_key_on_request(&self, key: &Modification) -> bool {
-        key.needs_setup_mode
-            && self.analysis.state(key) != State::Done
-            && !self.are_detected(&[Detection::PersonalKey])
-            && !self.choices.added.contains(&key.id)
     }
 
     /// What this modification would undo although it was just applied, and waits for a
@@ -314,44 +255,23 @@ impl<'a, 'i> Resolution<'a, 'i> {
         &self,
         selection: &Selection<'a>,
     ) -> Option<(Vec<&'a Modification>, &'a str)> {
-        let (dependent, candidates, choice) = selection.0.iter().find_map(|selected| {
+        let (candidates, choice) = selection.0.iter().find_map(|selected| {
             let unmet = unmet_alternatives(selected.modification, self.analysis, selection)?;
-            Some((selected.modification, unmet, selected.choice?))
+            Some((unmet, selected.choice?))
         })?;
-        let mut candidates = self.possible_among(candidates, dependent);
+        let candidates = candidates.iter().filter_map(|id| self.possible(id));
+        let mut candidates = Vec::from_iter(candidates);
         // One that would be retained anyway spares the user an addition.
         let (anyway, _) = self.preselect(selection.clone());
         candidates.sort_by_key(|candidate| {
             let added = self.choices.added.contains(&candidate.id);
             let preferred = self.is_preferred_by_a_leftover(candidate);
-            let risky = self.is_risk_avoided(candidate);
             // A key that is enrolled is used again, rather than asking for another one.
             let applied = self.analysis.is_applied(candidate);
             let anyway = anyway.contains(&candidate.id);
-            (!added, risky, !applied, !preferred, !anyway)
+            (!added, !applied, !preferred, !anyway)
         });
         Some((candidates, choice))
-    }
-
-    /// Those of these alternative prerequisites that are possible. A CachyOS kernel only takes the
-    /// key that this computer can enrol now, if there is one: the personal key in Setup Mode, or
-    /// else the local key. Nobody goes to the settings of the firmware by default, because of a
-    /// conflict for example.
-    fn possible_among(&self, ids: &[String], dependent: &Modification) -> Vec<&'a Modification> {
-        let mut possible: Vec<_> = ids.iter().filter_map(|id| self.possible(id)).collect();
-        let in_setup_mode = self.are_detected(&[Detection::SetupMode]);
-        let is_out_of_reach = |key: &Modification| {
-            let may_be_there = key.needs_setup_mode
-                && !self.is_key_on_request(key)
-                && self.analysis.state(key) != State::ToDo;
-            key.needs_setup_mode != in_setup_mode
-                && !may_be_there
-                && !self.choices.added.contains(&key.id)
-        };
-        if dependent.unsigned_kernel && !possible.iter().all(|key| is_out_of_reach(key)) {
-            possible.retain(|key| !is_out_of_reach(key));
-        }
-        possible
     }
 
     /// A prerequisite still to add, or what lifts an exclusion, and the choice
@@ -433,7 +353,7 @@ impl<'a, 'i> Resolution<'a, 'i> {
             // cannot be retained: no other member is then considered.
             if members.iter().any(|m| self.is_in_place(m)) {
                 members.retain(|m| self.is_in_place(m));
-            } else if self.leftover_in(group).is_some() || self.waits_for_a_usage(group) {
+            } else if self.leftover_in(group).is_some() {
                 continue;
             }
             // The refusals come second: they never bring another member.
@@ -466,11 +386,6 @@ impl<'a, 'i> Resolution<'a, 'i> {
             || cachyos::is_installed(modification, self.analysis)
     }
 
-    /// Whether the usage that the user has still to choose decides of this group.
-    fn waits_for_a_usage(&self, group: &str) -> bool {
-        group == NVIDIA_DRIVERS && self.key_to_ask_for().is_some()
-    }
-
     /// The selection with this modification, that nobody asked for, and what it
     /// needs. Nothing if that takes something refused, incompatible, or that
     /// only the user can add.
@@ -482,7 +397,6 @@ impl<'a, 'i> Resolution<'a, 'i> {
     ) -> Option<Selection<'a>> {
         if !suits(modification, self.analysis)
             || refused.contains(&modification.id)
-            || self.is_key_on_request(modification)
             || !self.undone_before_restart(modification).is_empty()
             || self
                 .leftovers_against(modification, selection)
@@ -645,7 +559,6 @@ impl<'a, 'i> Resolution<'a, 'i> {
     pub(crate) fn warnings(
         &self,
         selection: &Selection<'a>,
-        awaiting: &[Awaiting],
         next_pass: Option<&NextPass>,
         refused_kernels: Option<RefusedKernels>,
     ) -> Vec<Warning> {
@@ -675,26 +588,12 @@ impl<'a, 'i> Resolution<'a, 'i> {
             |m| selection.contains(&m.id),
         ));
         warnings.extend(self.refused_kernels_warning(refused_kernels, selection));
-        for Awaiting { key, dependents } in awaiting {
-            let dependents = dependents.iter().map(|m| m.id.clone()).collect();
-            let id = || key.id.clone();
-            if self.is_risk_avoided(key) {
-                let key = id();
-                warnings.push(Warning::RiskySetupModeAvoided { key, dependents });
-                continue;
-            }
-            if self.analysis.is_setup_mode_risky() {
-                warnings.push(Warning::RiskySetupMode { key: id() });
-            }
-            let key = id();
-            warnings.push(Warning::SetupModeNeeded { key, dependents });
-        }
         warnings.extend(next_pass.map(Warning::from));
-        warnings.extend(self.usage_to_choose(selection));
         warnings.extend(self.eac_entry_later(selection));
         warnings.extend(self.protected_games_on_request(selection));
         warnings.extend(self.other_unknown_key(selection));
-        let reminder = self.secure_boot_reminder(selection);
+        warnings.extend(self.in_setup_mode().then(|| self.factory_keys(selection)));
+        let reminder = self.secure_boot_reminder();
         let told = refused_driver.as_ref().map(|(driver, _)| *driver);
         warnings.extend(self.not_ready_for_secure_boot(selection, reminder.as_ref(), told));
         warnings.extend(reminder);
@@ -796,37 +695,21 @@ impl<'a, 'i> Resolution<'a, 'i> {
         selected.find(|m| m.replaces.contains(&modification.id) && self.analysis.state(m).to_run())
     }
 
-    /// What to do about Secure Boot, if it is off and has to be on again.
-    fn secure_boot_reminder(&self, selection: &Selection<'a>) -> Option<Warning> {
-        let is = |detection, answer| self.analysis.detection(detection) == answer;
-        let in_setup_mode = is(Detection::SetupMode, Answer::Yes);
-        let is_done = |m: &Modification| self.analysis.state(m) == State::Done;
-        let mut keys = self.catalogue.modifications.iter();
-        let key = keys.find(|m| {
-            m.needs_setup_mode && (is_done(m) || in_setup_mode && selection.contains(&m.id))
-        });
-        if !in_setup_mode
-            && !(is(Detection::SecureBoot, Answer::No) && is(Detection::SetupMode, Answer::No))
-        {
+    /// What to do about Secure Boot, if it is off although the firmware has the personal key.
+    fn secure_boot_reminder(&self) -> Option<Warning> {
+        if self.analysis.detection(Detection::SecureBoot) != Answer::No {
             return None;
         }
+        let mut keys = self.catalogue.modifications.iter();
+        let key = keys.find(|m| m.needs_setup_mode && self.analysis.state(m) == State::Done)?;
         let expected = self.analysis.expected_restart.as_ref();
-        let awaits_restart = |key: &Modification| {
-            !is_done(key) || expected.is_some_and(|e| e.modifications.contains(&key.id))
-        };
-        match key {
-            Some(key) if awaits_restart(key) => {
-                let key = key.id.clone();
-                Some(Warning::CheckSecureBootAfterRestart { key })
-            }
-            _ if in_setup_mode => Some(Warning::TurnSecureBootBackOn {
-                key: key.map(|key| key.id.clone()),
-            }),
-            Some(key) => Some(Warning::SecureBootStillOff {
-                key: key.id.clone(),
-            }),
-            None => None,
-        }
+        let awaits_restart = expected.is_some_and(|e| e.modifications.contains(&key.id));
+        let key = key.id.clone();
+        Some(if awaits_restart {
+            Warning::CheckSecureBootAfterRestart { key }
+        } else {
+            Warning::SecureBootStillOff { key }
+        })
     }
 
     /// The kernels to install that nothing signs: with the local key enrolled, their own commands
@@ -869,7 +752,8 @@ impl<'a, 'i> Resolution<'a, 'i> {
     }
 
     /// What cannot be used with Secure Boot, and that this plan leaves so. Only with a
-    /// personal key, or in Setup Mode: Secure Boot is then on, or to be turned back on.
+    /// personal key: Secure Boot is then on, or to be turned back on. In Setup Mode,
+    /// [`Self::factory_keys`] tells.
     fn not_ready_for_secure_boot(
         &self,
         selection: &Selection<'a>,
@@ -879,14 +763,14 @@ impl<'a, 'i> Resolution<'a, 'i> {
         let modifications = || self.catalogue.modifications.iter();
         let state = |m: &Modification| self.analysis.state(m);
         let key = modifications().find(|m| m.needs_setup_mode)?;
-        let key_can_come = state(key) == State::Done || self.are_detected(&[Detection::SetupMode]);
+        let is_key_done = state(key) == State::Done;
         // Unreadable, it is perhaps there: only Secure Boot itself then tells that this matters.
         let has_personal_key = match self.analysis.detection(Detection::PersonalKey) {
             Answer::Yes => true,
             Answer::Undetermined => self.are_detected(&[Detection::SecureBoot]),
             Answer::No => false,
         };
-        if !key_can_come && !has_personal_key {
+        if !is_key_done && !has_personal_key {
             return None;
         }
         // On the machine once the plan is applied.
@@ -902,7 +786,7 @@ impl<'a, 'i> Resolution<'a, 'i> {
             .modifications()
             .any(|m| m.unsigned_kernel && !state(m).is_applied());
         let lacks_signature = |m: &Modification| {
-            key_can_come
+            is_key_done
                 && can_sign(m)
                 && state(m) != State::Done
                 && (!state(m).is_applied() || is_kernel_to_come)
@@ -916,8 +800,7 @@ impl<'a, 'i> Resolution<'a, 'i> {
             self.is_ensured(&m.id, selection)
         });
         // Nothing says that the key of the firmware is this one, or that it signed the kernels.
-        // They perhaps have their signature, and none can come: it would wait for the Setup
-        // Mode, for example.
+        // They perhaps have their signature, and none can come.
         let perhaps_signed = verdict == KernelVerdict::Undetermined && !advises_signing;
         let refused_once_signed = (verdict == KernelVerdict::Refused(KernelRefusal::RefusesDriver))
             .then_some(NotReadyReason::RefusesDriver);
@@ -931,10 +814,9 @@ impl<'a, 'i> Resolution<'a, 'i> {
             (m.unsigned_kernel || m.when_none.iter().any(refusing)) && state(m).is_applied()
         };
         // A kernel that is not the default one prevents nothing.
-        let lacks_fedora = self.fedora_default_to_play(selection);
         let starts_fedora = way_back_to_fedora(self.catalogue).is_some_and(|m| {
             selection.contains(&m.id) || state(m) == State::Done && !selection.has_rival_of(m)
-        }) || lacks_fedora.is_some();
+        });
         let is_kernel = |id: &String| modifications().any(|m| m.unsigned_kernel && m.id == *id);
         let can_wait = |m: &Modification| {
             starts_fedora && (m.unsigned_kernel || m.requires_any.iter().any(is_kernel))
@@ -971,12 +853,6 @@ impl<'a, 'i> Resolution<'a, 'i> {
                 })
             })
             .collect();
-        // For the protected games, it is all that the kernels lack: signing one would bring
-        // the personal key.
-        not_ready.extend(lacks_fedora.map(|m| NotReady {
-            reason: NotReadyReason::ToDo,
-            id: m.id.clone(),
-        }));
         let leftovers = self.catalogue.leftovers.iter();
         // One that is perhaps there may have come before the key that signs the next ones.
         let are_signed = KernelVerdict::Usable
@@ -1008,10 +884,7 @@ impl<'a, 'i> Resolution<'a, 'i> {
         }
         // The settings of the firmware are proposed next, to turn it on: nothing is left
         // to a guess. A normal restart comes with a new analysis.
-        let is_proposed = matches!(
-            reminder,
-            Some(Warning::SecureBootStillOff { .. } | Warning::TurnSecureBootBackOn { .. })
-        );
+        let is_proposed = matches!(reminder, Some(Warning::SecureBootStillOff { .. }));
         if is_proposed {
             let kernels = modifications().filter(|m| m.unsigned_kernel && !starts_fedora);
             let unknown = kernels.filter(|m| self.is_unknown(m) && !selection.contains(&m.id));
@@ -1117,7 +990,7 @@ impl<'a, 'i> Resolution<'a, 'i> {
 
     /// All that keeps a modification out of the final selection, the main reason
     /// first. Empty for one that is applied on demand, unless the user spoke of
-    /// it. What waits for the Setup Mode is in the selection, and keeps others out
+    /// it. What waits for the local key is in the selection, and keeps others out
     /// like the rest of it, but `retained` is without it.
     pub(crate) fn excluded_reasons(
         &self,
@@ -1186,8 +1059,7 @@ impl<'a, 'i> Resolution<'a, 'i> {
             true => reason,
             false => self.with_its_key(reason, modification),
         }));
-        // To know before asking for it: this key takes a restart, or a step in the firmware. What
-        // nobody asked for gives way to it.
+        // To know before asking for it: this key takes a restart. What nobody asked for gives way to it.
         let is_open = selection
             .rivals(modification)
             .all(|rival| rival.choice.is_none());
@@ -1200,17 +1072,6 @@ impl<'a, 'i> Resolution<'a, 'i> {
                 .map(|reason| self.with_its_key(reason, modification));
             let key = key.filter(|r| matches!(r, ExcludedReason::KeyOnRequest { .. }));
             reasons.splice(..0, key);
-        }
-        let group = modification.choice.as_deref();
-        if suited
-            && same_group.is_empty()
-            && group.is_some_and(|group| self.waits_for_a_usage(group))
-        {
-            if reasons.is_empty() {
-                reasons.push(ExcludedReason::NotSelected);
-            }
-            // The key comes before what the plan retains in the meantime.
-            reasons.sort_by_key(|r| !matches!(r, ExcludedReason::KeyOnRequest { .. }));
         }
         if reasons.is_empty() && modification.on_demand {
             reasons.push(ExcludedReason::NotRequired);
@@ -1301,12 +1162,12 @@ impl<'a, 'i> Resolution<'a, 'i> {
                 && key.id == LOCAL_KEY_REQUEST
                 && self.analysis.local_key() != LocalKey::Leaving
                 && self.analysis.state(key) != State::Done;
-            (is_local || self.is_key_on_request(key)) && !self.choices.refused.contains(&key.id)
+            is_local && !self.choices.refused.contains(&key.id)
         };
-        match self.possible_among(ids, dependent)[..] {
+        let possible = ids.iter().filter_map(|id| self.possible(id));
+        match Vec::from_iter(possible)[..] {
             [key] if is_on_request(key) => ExcludedReason::KeyOnRequest {
                 key: key.id.clone(),
-                setup_mode: key.needs_setup_mode,
             },
             _ => unmet,
         }
@@ -1320,7 +1181,7 @@ impl<'a, 'i> Resolution<'a, 'i> {
         }
         self.possible(id).is_some_and(|prerequisite| {
             let automatic = self.is_preselected(prerequisite) && prerequisite.choice.is_none();
-            (on_request || automatic && !self.is_key_on_request(prerequisite))
+            (on_request || automatic)
                 && !self.choices.refused.contains(&prerequisite.id)
                 // On request, it comes before what nobody asked for.
                 && selection

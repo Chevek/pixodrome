@@ -41,9 +41,19 @@ pub(super) fn detect(machine: &dyn Machine, detections: &mut Detections) {
     let Some(variables) = Variables::list(machine) else {
         return;
     };
-    detections.record(Detection::SecureBoot, secure_boot(&variables));
-    detections.record(Detection::SetupMode, setup_mode(&variables));
-    detections.record(Detection::PersonalKey, personal_key(&variables));
+    let setup_mode = setup_mode(&variables);
+    detections.record(Detection::SecureBoot, secure_boot(&variables, setup_mode));
+    detections.record(Detection::SetupMode, setup_mode);
+    let personal_key = match setup_mode {
+        Answer::No => personal_key(&variables),
+        // The factory keys come back, and erase it.
+        Answer::Yes => Answer::No,
+        Answer::Undetermined => match personal_key(&variables) {
+            Answer::No => Answer::No,
+            _ => Answer::Undetermined,
+        },
+    };
+    detections.record(Detection::PersonalKey, personal_key);
     detections.record(Detection::UnknownMok, mok::unknown_mok(&variables));
 }
 
@@ -96,19 +106,18 @@ impl<'a> Variables<'a> {
     }
 }
 
-/// Follows `efi_get_secureboot` of the kernel, except that what cannot be read
-/// is undetermined.
-fn secure_boot(variables: &Variables) -> Answer {
-    match variables.read(SECURE_BOOT) {
+/// Follows `efi_get_secureboot` of the kernel, except that what cannot be read is undetermined,
+/// and that the Setup Mode counts as on. `system/pixodrome-signatures` does the same.
+fn secure_boot(variables: &Variables, setup_mode: Answer) -> Answer {
+    let is_on = match variables.read(SECURE_BOOT) {
         Variable::Absent => return Answer::No,
         Variable::Unreadable => return Answer::Undetermined,
-        Variable::Present { value, .. } if value[0] == 0 => return Answer::No,
-        Variable::Present { .. } => {}
-    }
-    match variables.read(SETUP_MODE) {
-        Variable::Absent | Variable::Unreadable => return Answer::Undetermined,
-        Variable::Present { value, .. } if value[0] == 1 => return Answer::No,
-        Variable::Present { .. } => {}
+        Variable::Present { value, .. } => value[0] != 0,
+    };
+    match setup_mode {
+        Answer::Undetermined => return Answer::Undetermined,
+        Answer::No if !is_on => return Answer::No,
+        Answer::No | Answer::Yes => {}
     }
     match variables.read(SHIM_INSECURE) {
         Variable::Absent => Answer::Yes,

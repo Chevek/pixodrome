@@ -12,7 +12,7 @@ use fake_machine::{
 use pixodrome_engine::{
     Catalogue, ChoiceError, Choices, EXPECTED_RESTART, Excluded, ExcludedReason, FORMER_LOCAL_KEY,
     FedoraDefault, KernelRefusal, LOCAL_KEY, Machine, Objection, Plan, RefusedKernels,
-    SecureBootEffect, Usage, Warning, WayOut, analyse, compute_plan, load_catalogue, objections,
+    SecureBootEffect, Warning, WayOut, analyse, compute_plan, load_catalogue, objections,
 };
 
 const REMOVAL: &str = "akmods-key-removal";
@@ -267,7 +267,6 @@ fn entry_later(add: &[&str]) -> Warning {
         id: EAC.into(),
         after: REMOVAL.into(),
         add: add.iter().map(|id| id.to_string()).collect(),
-        setup_mode: false,
     }
 }
 
@@ -560,30 +559,14 @@ fn another_unknown_key_stays_and_the_plan_tells_it() {
     }
 }
 
-/// In Setup Mode, the user is asked what this computer is for.
+/// In Setup Mode, the way back is the one of Secure Boot, before the factory keys.
 #[test]
-fn in_setup_mode_the_question_has_the_way_back_with_any_card() {
+fn in_setup_mode_the_way_back_is_the_same() {
     let catalogue = catalogue();
     let list = enrolled_local_key();
     let machine = machine(RADEON).setup_mode(Some(&list));
-    let usage = |machine: &FakeMachine, added: &[&str]| {
-        let plan = plan(&catalogue, machine, added);
-        let mut warnings = plan.warnings.into_iter();
-        warnings.find_map(|warning| match warning {
-            Warning::UsageToChoose { usages } => Some(usages[0].clone()),
-            _ => None,
-        })
-    };
-    let to_play = |add: &[&str], fedora_default| {
-        let add = add.iter().map(|id| id.to_string()).collect();
-        Some(Usage::ProtectedGames {
-            add,
-            entry: false,
-            fedora_default,
-        })
-    };
-    assert_eq!(usage(&machine, &[]), to_play(&[REMOVAL], false));
-    assert_eq!(usage(&machine, &[REMOVAL]), None);
+    let first = plan(&catalogue, &machine, &[]);
+    assert_eq!(told(&first), [on_request(&[REMOVAL])]);
     let with_kernel = with_kernel(&catalogue, machine);
     let plan = plan(&catalogue, &with_kernel, &[REMOVAL]);
     assert_eq!(to_run(&plan), [FEDORA, REMOVAL]);

@@ -1,5 +1,5 @@
-//! Secure Boot is on, and an installed kernel cannot be used with it: often, the user turned
-//! it on without Pixodrome. The plan brings the kernel of Fedora back by default, and says what else
+//! Secure Boot is on, or will be with the factory keys, and an installed kernel cannot be used with
+//! it: often, the user turned it on without Pixodrome. The plan brings the kernel of Fedora back by default, and says what else
 //! can be done. The same for a driver of the NVIDIA card that it refuses. See docs/adr/0008.
 
 use crate::driver_module::DriverSignature;
@@ -15,8 +15,8 @@ use crate::{
 };
 
 impl<'a> Resolution<'a, '_> {
-    /// The installed kernels that cannot be used with Secure Boot, which is on, even once this
-    /// selection is applied.
+    /// The installed kernels that cannot be used with Secure Boot, which is on or will be with the
+    /// factory keys, even once this selection is applied.
     pub(crate) fn kernels_left_refused(&self, selection: &Selection<'a>) -> Option<RefusedKernels> {
         if !self.are_detected(&[Detection::SecureBoot]) {
             return None;
@@ -99,8 +99,13 @@ impl<'a> Resolution<'a, '_> {
             ways.extend(applied.and_then(|driver| self.driver_signing_way(driver)));
         }
         ways.extend(signing);
-        ways.push(WayOut::TurnSecureBootOff);
+        ways.extend(self.turning_off_way());
         ways
+    }
+
+    /// In Setup Mode, it is already off, and not to stay so.
+    fn turning_off_way(&self) -> Option<WayOut> {
+        (!self.in_setup_mode()).then_some(WayOut::TurnSecureBootOff)
     }
 
     /// The driver that is there and that Secure Boot keeps from loading, with what to say. The
@@ -186,9 +191,7 @@ impl<'a> Resolution<'a, '_> {
         if planned_key.is_none() && !has_key && !is_replaced {
             let by_itself = applied.and_then(|driver| self.driver_signing_way(driver));
             // Nothing signs a leftover by itself.
-            if applied.is_none()
-                || matches!(&by_itself, Some(WayOut::SignDriver { setup_mode, .. }) if *setup_mode)
-            {
+            if applied.is_none() {
                 ways.extend(keys.iter().find_map(|key| self.key_way(key)));
             }
             ways.extend(by_itself);
@@ -206,7 +209,7 @@ impl<'a> Resolution<'a, '_> {
                 command: REBUILD_DRIVER,
             });
         }
-        ways.push(WayOut::TurnSecureBootOff);
+        ways.extend(self.turning_off_way());
         let warning = Warning::NvidiaKeyMissing {
             driver: driver.clone(),
             keys: keys.to_vec(),
@@ -234,22 +237,17 @@ impl<'a> Resolution<'a, '_> {
         let add = vec![driver.id.clone()];
         let with = self.with_additions(&add)?;
         let is_key = |m: &&Modification| driver.requires_if_secure_boot.contains(&m.id);
-        let key = with.modifications().find(|m| is_key(m))?;
-        Some(WayOut::SignDriver {
-            add,
-            setup_mode: key.needs_setup_mode,
-        })
+        with.modifications()
+            .any(|m| is_key(&m))
+            .then_some(WayOut::SignDriver { add })
     }
 
-    /// To have this key accepted without the Setup Mode, if the user asks for it by name.
+    /// To have this key accepted, if the user asks for it by name.
     fn key_way(&self, id: &str) -> Option<WayOut> {
         let key = self.possible(id).filter(|key| !key.needs_setup_mode)?;
         let add = vec![key.id.clone()];
         let with = self.with_additions(&add)?;
-        with.contains(&key.id).then_some(WayOut::SignDriver {
-            add,
-            setup_mode: false,
-        })
+        with.contains(&key.id).then_some(WayOut::SignDriver { add })
     }
 
     /// To have them signed with the local key, once it is enrolled: it signs the driver

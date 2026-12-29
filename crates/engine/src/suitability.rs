@@ -1,6 +1,6 @@
 //! Whether a modification suits the machine: its desktop and its detections.
 
-use crate::{Analysis, Answer, Catalogue, Detection, ExcludedReason, Modification};
+use crate::{Analysis, Answer, Catalogue, Detection, ExcludedReason, Modification, State};
 
 pub(crate) fn suits(modification: &Modification, analysis: &Analysis) -> bool {
     unsuited_reasons(modification, analysis).is_empty()
@@ -38,7 +38,11 @@ pub(crate) fn is_relevant(
 ) -> bool {
     let can_come = |m| suits(m, analysis) || lift_of(m, catalogue, analysis).is_some();
     let mut others = catalogue.modifications.iter();
+    // Only its state tells whether the personal key, which the firmware has, is ready to be used.
+    let may_be_personal_key =
+        modification.needs_setup_mode && analysis.detection(Detection::PersonalKey) != Answer::No;
     can_come(modification)
+        || may_be_personal_key
         || modification.unsigned_kernel
         || others.any(|other| exclude_each_other(modification, other) && can_come(other))
 }
@@ -101,6 +105,16 @@ pub(crate) fn unsuited_reasons(
     if !when_any.is_empty() && having(when_any, Answer::No).len() == when_any.len() {
         reasons.push(ExcludedReason::NoneDetected {
             detections: when_any.clone(),
+        });
+    }
+
+    // Pixodrome never enrols this key any more: it only uses the one that is there.
+    if modification.needs_setup_mode
+        && analysis.detection(Detection::PersonalKey) == Answer::Yes
+        && analysis.state(modification) != State::Done
+    {
+        reasons.push(ExcludedReason::NotDetected {
+            detections: vec![Detection::PersonalKey],
         });
     }
 

@@ -455,7 +455,8 @@ fn an_installed_kernel_that_stays_brings_what_needs_it() {
 fn the_key_only_comes_with_the_kernel_that_needs_it() {
     const KEY: &str = "secure-boot-key";
     let catalogue = catalogue();
-    let machine = machine(&[RADEON_RX_7900], V3).setup_mode(None);
+    let machine = machine(&[RADEON_RX_7900], V3).personal_key();
+    let machine = having(&catalogue, machine, &[KEY]);
     let key_and_kernel = [KEY, LTO];
     for (added, expected) in [
         (&[KEY][..], &[][..]),

@@ -64,6 +64,11 @@ impl<'a> Resolution<'a, '_> {
     /// The selection is what the plan retains, without what waits.
     pub(crate) fn former_key(&self, selection: &Selection<'a>) -> Option<Warning> {
         let analysis = self.analysis;
+        // The factory keys come back, so it already counts for nothing: the plan replaces what it
+        // signed as if nothing had, and the reminder says that they erase it.
+        if self.in_setup_mode() {
+            return None;
+        }
         let mut leftovers = self.catalogue.leftovers.iter();
         let leftover = leftovers.find(|l| l.id == FORMER_PERSONAL_KEY && self.is_found(l))?;
         // This driver has another key, and is only for the kernel of Fedora. The local key would end
