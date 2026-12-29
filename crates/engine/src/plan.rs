@@ -5,6 +5,7 @@ use serde::Serialize;
 
 use crate::cachyos::{self, NeedsDriver};
 use crate::driver_module::{is_driver, repair as repair_of_driver};
+use crate::former_key::FormerKeyStep;
 use crate::local_key_first::NextPass;
 use crate::resolution::{Awaiting, Resolution, Selection, Takeover, is_preferred};
 use crate::states::Presence;
@@ -171,6 +172,16 @@ pub enum Warning {
     /// Boot is off: to be turned back on in the settings of the firmware. This is
     /// an information, which prevents nothing.
     SecureBootStillOff { key: String },
+    /// The firmware has the personal key of an older Pixodrome, shown as this leftover. An
+    /// information: what it signed goes on starting, and nothing is converted by itself. But
+    /// restoring the factory keys erases it.
+    FormerPersonalKey {
+        leftover: String,
+        /// What is there, or perhaps, and that the local key did not sign: Secure Boot would refuse
+        /// it without the personal key. Modifications and leftovers.
+        signed: Vec<String>,
+        next: FormerKeyStep,
+    },
     /// These cannot be used with Secure Boot, and this plan leaves them so. Always
     /// just before what to do about Secure Boot, which has to wait.
     NotReadyForSecureBoot {

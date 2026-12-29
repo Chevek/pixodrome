@@ -425,15 +425,10 @@ pub(crate) fn kernel_verdict(
             (false, may_be_there && keys().any(is_unknown))
         }
     };
-    let mut modifications = catalogue.modifications.iter();
-    let local_signing = modifications.find(|m| m.id == LOCAL_SIGNING);
-    // To update, it has signed those that are there, and each kernel of the catalogue brings it.
-    let is_signed_locally = analysis.detection(Detection::CachyosWithLocalKey) == Answer::Yes
-        && local_signing.is_some_and(|m| is_done(m) || analysis.state(m).is_applied());
     // Without any yet, the one that comes is signed as it arrives.
     let comes_signed =
         has_local_key(catalogue, analysis) && installed_kernels(catalogue, analysis).is_empty();
-    let is_signed = is_signed || is_signed_locally || comes_signed;
+    let is_signed = is_signed || is_signed_locally(catalogue, analysis, is_done) || comes_signed;
     let refuses_driver = may_have_nvidia_card(analysis);
     match (is_signed, refuses_driver) {
         (true, true) => KernelVerdict::Refused(KernelRefusal::RefusesDriver),
@@ -444,8 +439,39 @@ pub(crate) fn kernel_verdict(
     }
 }
 
+/// To update, what signs with the local key has signed those that are there, and each kernel of the
+/// catalogue brings it.
+fn is_signed_locally(
+    catalogue: &Catalogue,
+    analysis: &Analysis,
+    is_done: impl Fn(&Modification) -> bool,
+) -> bool {
+    let mut modifications = catalogue.modifications.iter();
+    let local_signing = modifications.find(|m| m.id == LOCAL_SIGNING);
+    analysis.detection(Detection::CachyosWithLocalKey) == Answer::Yes
+        && local_signing.is_some_and(|m| is_done(m) || analysis.state(m).is_applied())
+}
+
+/// The CachyOS kernels that are there, or perhaps, unless the local key signed them all.
+pub(crate) fn kernels_without_local_signature(
+    catalogue: &Catalogue,
+    analysis: &Analysis,
+) -> Vec<String> {
+    if is_signed_locally(catalogue, analysis, |_| false) {
+        return Vec::new();
+    }
+    let is_unknown = |state| matches!(state, State::Undetermined { .. });
+    let modifications = catalogue.modifications.iter();
+    let unknown = modifications
+        .filter(|m| m.unsigned_kernel && is_unknown(analysis.state(m)))
+        .filter(|m| !analysis.state(m).is_applied());
+    let mut kernels = installed_kernels(catalogue, analysis);
+    kernels.extend(unknown.map(|m| m.id.clone()));
+    kernels
+}
+
 /// Whether the local key is enrolled, and stays so.
-fn has_local_key(catalogue: &Catalogue, analysis: &Analysis) -> bool {
+pub(crate) fn has_local_key(catalogue: &Catalogue, analysis: &Analysis) -> bool {
     let mut modifications = catalogue.modifications.iter();
     let request = modifications.find(|m| m.id == LOCAL_KEY_REQUEST);
     // To do all the same: the next start removes it.

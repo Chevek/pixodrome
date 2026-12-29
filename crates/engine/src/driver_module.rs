@@ -54,7 +54,7 @@ impl DriverSignature {
     }
 }
 
-fn may_have_card(analysis: &Analysis) -> bool {
+pub(crate) fn may_have_card(analysis: &Analysis) -> bool {
     let cards = [
         Detection::GpuNvidiaCurrent,
         Detection::GpuNvidia580xx,

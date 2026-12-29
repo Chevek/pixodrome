@@ -1827,6 +1827,18 @@ done
 exit 1
 '''
 
+# Seulement signalée : rien n'est converti d'office. La marche à suivre dépend de ce qu'elle signe
+# encore, et vient du moteur (crates/engine/src/former_key.rs). Sans la clé privée, rien à
+# signaler, même si la vérification ne peut pas répondre.
+[[leftover]]
+id = "former-personal-key"
+title = "Personal Secure Boot Key in the Firmware"
+explanation = "A key that Pixodrome made on this computer and put in the firmware, next to those of Microsoft. A single key, confirmed on the MOK screen, now replaces it. What it signed, such as a CachyOS kernel, goes on starting as long as it is there."
+check = '''
+[[ -e /var/lib/sbctl/keys/db/db.key ]] || exit 1
+/usr/libexec/pixodrome/pixodrome-personal-key
+'''
+
 # Remplacés ou retirés par leurs propres commandes.
 
 # Fournit « kernel-headers », donc bloque celui de Fedora. Aucun dépôt actuel ne

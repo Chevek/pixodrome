@@ -31,6 +31,7 @@ mod detections;
 mod driver_module;
 mod eac;
 mod expected_restart;
+mod former_key;
 mod kept_kernel;
 mod local_key_first;
 mod machine;
@@ -60,6 +61,10 @@ pub use eac::{
     Startup, check_eac,
 };
 pub use expected_restart::{EXPECTED_RESTART, ExpectedRestart, MokRequest, MokScreen};
+pub use former_key::{
+    DRIVER_LOCAL_KEY_CHECK, FORMER_PERSONAL_KEY, FormerKeyStep, REBUILD_DRIVER_LOCALLY,
+    REBUILD_OTHER_MODULES,
+};
 pub use kept_kernel::{
     FEDORA_SIGNATURE_CHECK, KEPT_KERNEL_CHECK, KeptKernel, OLDER_KERNEL_ROOM, OlderKernelRoom,
     kept_kernel,
