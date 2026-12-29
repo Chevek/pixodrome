@@ -1,8 +1,8 @@
 //! The local key first: what works is only replaced by what this key signs once Secure Boot has it,
 //! and a CachyOS kernel only comes then, already signed. The user may miss the MOK screen, and would
-//! then have neither. The first pass asks for the key, the next one does what waited. The plan and the root helper follow the same rule,
-//! but each asks in its own way whether the key is still to enrol: root never trusts the copy of
-//! its certificate that the plan reads.
+//! then have neither. The first pass asks for the key, the next one does what waited. The plan and
+//! the root helper follow the same rule, but each asks in its own way whether the key is still to
+//! enrol: root never trusts the copy of its certificate that the plan reads.
 
 use crate::driver_module::{DriverSignature, is_driver};
 use crate::resolution::{NVIDIA_DRIVERS, Resolution, Selection};

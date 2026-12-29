@@ -474,9 +474,9 @@ pub enum ExcludedReason {
     RiskySetupMode {
         key: String,
     },
-    /// It would be retained, but it would replace something that works, or it is a CachyOS kernel,
-    /// before this local key, which this plan asks to enrol, is confirmed, see [`Warning::LocalKeyFirst`]. Or it
-    /// depends on what waits so. This is its only reason.
+    /// It would be retained, but this local key, which this plan asks to enrol, is not confirmed
+    /// yet, and it is a CachyOS kernel, or would replace something that works: see
+    /// [`Warning::LocalKeyFirst`]. Or it depends on what waits so. This is its only reason.
     AwaitingLocalKey {
         key: String,
     },

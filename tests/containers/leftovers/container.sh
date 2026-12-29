@@ -232,10 +232,10 @@ refute='refute() { if "$@"; then echo "succeeds: $*"; return 1; fi; }'
 inside() { podman exec --interactive --env TARGET_USER=root "$container" bash -e -c "$refute; $1" bash "${@:2}" >> "$work/log" 2>&1 <<< bcdfgh; }
 
 # The same for the commands of the catalogue: the identifier that declares what may be
-# removed, then the commands.
+# removed, then the commands. And what may be removed, if an earlier plan said it.
 as_pixodrome() {
     local removes last status=0
-    removes="$(ask removes "$1")" || fail "no plan"
+    removes="${3-$(ask removes "$1")}" || fail "no plan"
     last="$(podman exec "$container" dnf history list --json)"
     # shellcheck disable=SC2016
     inside 'rm -rf /run/control; mkdir -p -m 700 /run/control
@@ -373,10 +373,10 @@ choose_cachyos() {
 # Runs the commands of a modification, after those of what it needs. They are those of one plan, as
 # in an application: once its key is requested, the next plan makes some drivers wait.
 apply() {
-    local commands
-    commands="$(ask commands "$1")" || fail "no plan"
+    local commands removes
+    commands="$(ask commands "$1")" && removes="$(ask removes "$1")" || fail "no plan"
     apply_needs "$1"
-    as_pixodrome "$1" "$commands" || fail "the commands of $1 failed"
+    as_pixodrome "$1" "$commands" "$removes" || fail "the commands of $1 failed"
     ok "the commands of $1 succeed"
     expect "dnf check finds no problem" "dnf check"
 }
