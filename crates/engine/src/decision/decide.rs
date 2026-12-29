@@ -470,7 +470,7 @@ impl<'a> Request<'a> {
         self.installed_driver() == Some(driver) && is_accepted && self.has_personal_key()
     }
 
-    /// Whether Secure Boot is known to have no key that could have signed this driver.
+    /// Whether Secure Boot is not known to have any key that could have signed this driver.
     fn lacks_every_key(&self, driver: Driver) -> bool {
         let keys = &self.facts.keys;
         if !is_built_here(driver) {
@@ -485,7 +485,7 @@ impl<'a> Request<'a> {
                 false
             }
         };
-        lacks_local_key && keys.personal == Answer::No
+        lacks_local_key && keys.personal != Answer::Yes
     }
 
     /// Whether the driver that is there works, or perhaps: missing the MOK screen would lose it.

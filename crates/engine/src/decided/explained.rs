@@ -60,7 +60,11 @@ impl<'a> Explained<'_, 'a, '_> {
         let needs_driver = self.needs_driver.as_ref();
         let needs_driver = needs_driver.and_then(|needs| self.kernel_needs_driver(needs));
         all.extend(needs_driver.map(|w| (Place::LeftOut, w)));
-        all.extend(self.entry_later().map(|w| (Place::Games, w)));
+        let entry_later = self.entry_later();
+        if entry_later.is_none() && self.waits_for_a_driver() {
+            all.push((Place::Card, Warning::NvidiaFreeDriver));
+        }
+        all.extend(entry_later.map(|w| (Place::Games, w)));
         all.extend(self.refused_driver().map(|w| (Place::Driver, w)));
         all.extend(
             self.superseded_kernels()
@@ -182,6 +186,14 @@ impl<'a> Explained<'_, 'a, '_> {
         let entry = |driver| self.follower.entries.get(Step::InstallDriver(driver));
         let is_there = |driver| self.follower.analysis.state_for_decision(entry(driver)).1;
         DRIVERS.into_iter().any(is_there)
+    }
+
+    /// The first driver only comes once the local key is gone, and nothing else says it.
+    fn waits_for_a_driver(&self) -> bool {
+        let mut later = self.decision.later.iter();
+        let waits = later.any(|step| matches!(step, Step::InstallDriver(_)));
+        let is_there = self.follower.facts.driver != InstalledDriver::None || self.has_any_driver();
+        waits && self.next.is_none() && !is_there && !self.is_repair()
     }
 
     /// What the plan has of these drivers.

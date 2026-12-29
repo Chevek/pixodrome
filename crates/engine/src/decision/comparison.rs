@@ -5,6 +5,8 @@
 //! `PIXODROME_COMPARE=all cargo test --locked --release -p pixodrome-engine --lib comparison --
 //! --nocapture` goes through all of them, and counts each cause.
 
+mod shown;
+
 use super::proof::computers::Doubts;
 use super::simulated::{CATALOGUE, analysis, every_computer};
 use super::*;
@@ -607,6 +609,8 @@ struct Found {
     different: usize,
     causes: BTreeMap<Cause, usize>,
     unexplained: BTreeMap<String, (usize, String)>,
+    /// What the former plan told and the present one does not, and what takes its place.
+    instead: BTreeMap<shown::Instead, usize>,
 }
 
 impl Found {
@@ -615,6 +619,9 @@ impl Found {
         self.different += other.different;
         for (cause, count) in other.causes {
             *self.causes.entry(cause).or_default() += count;
+        }
+        for (instead, count) in other.instead {
+            *self.instead.entry(instead).or_default() += count;
         }
         for (difference, (count, example)) in other.unexplained {
             let entry = self.unexplained.entry(difference);
@@ -629,6 +636,9 @@ fn compare(facts: &Facts, entries: &Entries, found: &mut Found) {
     for request in REQUESTS {
         let choices = request.choices(&facts);
         let plan = former_plan(&CATALOGUE, &analysis, &choices);
+        if let Ok(former) = &plan {
+            shown::compare(former, &facts, request, &analysis, found);
+        }
         let followed = Wish::new(entries, &facts, &choices).and_then(|wish| follow(&facts, &wish));
         let said_by_plan = plan.as_ref().ok().map(|plan| said_by_plan(plan, entries));
         let said = followed
@@ -724,11 +734,16 @@ fn every_difference_with_the_former_plan_has_a_cause() {
     for (cause, count) in &found.causes {
         println!("{count:8} {cause:?}");
     }
+    for (instead, count) in &found.instead {
+        println!("{count:8} {instead:?}");
+    }
     for (difference, (count, example)) in &found.unexplained {
         println!("{count:8} UNEXPLAINED {difference}\n{example}");
     }
     assert!(found.unexplained.is_empty(), "see the list above");
     assert_eq!(found.causes.len(), Cause::RepairFirst as usize + 1);
+    let instead = shown::Instead::ModuleIsMissing as usize + 1;
+    assert_eq!(found.instead.len(), instead);
 }
 
 /// One computer in so many: a prime number, so that each value of each fact comes with those of the
