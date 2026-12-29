@@ -2058,12 +2058,12 @@ fn a_driver_without_its_module_is_repaired_and_not_replaced() {
                 .secure_boot(secure_boot, secure_boot.then_some(&list))
                 .command(&packages, 0, "")
         };
-        // The repair signs it with the local key, which only the user asks for. Nothing tells that
-        // this driver does not work: its repair waits for this key.
+        // The repair signs it with the local key. Nothing tells that this driver does not work: its
+        // repair waits for this key, which is perhaps the unknown one. Nobody has to ask for it again.
         let key = "secure-boot-mok";
         for (secure_boot, added, keys, waiting) in [
             (false, &[][..], &[][..], &[][..]),
-            (true, &[], &[], &[]),
+            (true, &[], &[key], &[driver.as_str(), cuda.as_str()]),
             (
                 true,
                 &[driver.as_str()],
@@ -4362,7 +4362,15 @@ fn violations(
                 || other.lift() == Some(id) && !lifted(other, catalogue, simulated).is_empty()
         };
         if one.only_on_request() && !(one.is_cachyos() && simulated.applied.contains(id)) {
-            let kept = id == MOK && simulated.done.contains(MOK)
+            // The user chose the driver that is there, and that this key completes. An unknown one is
+            // already enrolled, or perhaps: only root knows whether it is the one of this computer.
+            let is_completed = |one: &Entry| {
+                one.id.starts_with("nvidia-driver") && simulated.applied.contains(&one.id)
+            };
+            let completes = simulated.facts["unknown-mok"] != Some(false)
+                && simulated.facts["personal-key"] != Some(true)
+                && after_key.iter().any(|one| is_completed(one));
+            let kept = id == MOK && (simulated.done.contains(MOK) || completes)
                 || id == FEDORA && !refused_kernels.is_empty();
             let asked =
                 kept || added(id) || !choices.added.is_empty() && planned.iter().any(|o| needs(o));

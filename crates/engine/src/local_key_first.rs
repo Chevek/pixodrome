@@ -1,15 +1,9 @@
 //! The local key first: what works is only replaced by what this key signs once Secure Boot has it,
 //! and a CachyOS kernel only comes then, already signed. The user may miss the MOK screen, and would
-//! then have neither. The first pass asks for the key, the next one does what waited. The plan and
-//! the root helper follow the same rule, but each asks in its own way whether the key is still to
-//! enrol: root never trusts the copy of its certificate that the plan reads.
+//! then have neither. The first pass asks for the key, the next one does what waited: this is what the
+//! plan says of it. `decision.rs` decides it, and `review.rs` checks it once more for the root helper.
 
-use crate::driver_module::is_driver;
-use crate::former_key::is_signed_by_former_key;
-use crate::resolution::NVIDIA_DRIVERS;
-use crate::states::Presence;
-use crate::suitability::may_have_its_hardware;
-use crate::{Analysis, Catalogue, Leftover, Modification};
+use crate::Modification;
 
 /// What asks to enrol the local key. Where this has nothing to do, Secure Boot accepts this key.
 pub const LOCAL_KEY_REQUEST: &str = "secure-boot-mok";
@@ -31,50 +25,4 @@ impl<'a> NextPass<'a> {
     pub(crate) fn keeps(&self, id: &str) -> bool {
         self.kept.contains(&id)
     }
-}
-
-/// Whether a modification or a leftover is on the machine, by the states of the plan or by
-/// the checks that the root helper runs again.
-pub(crate) struct OnMachine<'f> {
-    pub(crate) modification: &'f dyn Fn(&Modification) -> Presence,
-    pub(crate) leftover: &'f dyn Fn(&Leftover) -> Presence,
-    /// Whether Secure Boot refuses the driver in use, for certain and whatever kernel starts. Not
-    /// if its key only waits for the MOK screen, nor without an answer.
-    pub(crate) refuses_driver: &'f dyn Fn() -> bool,
-}
-
-/// The rule: what this computer keeps instead of this modification as long as the local key is
-/// to enrol. `None` if it does not have to wait. A doubt keeps what is perhaps there. Nothing for a
-/// kernel and what makes it start by default, which wait all the same: the kernel of Fedora starts.
-/// Unless the personal key of an older Pixodrome signed the one that is there, which goes on starting.
-pub(crate) fn kept_instead_of<'a>(
-    modification: &Modification,
-    catalogue: &'a Catalogue,
-    analysis: &Analysis,
-    found: &OnMachine,
-) -> Option<Vec<&'a str>> {
-    if modification.signed_by.as_deref() != Some(LOCAL_KEY_REQUEST) {
-        return None;
-    }
-    let may_be_there = |presence| !matches!(presence, Presence::Absent);
-    // It replaces nothing: it is already there, or no other one is.
-    if matches!((found.modification)(modification), Presence::Found) {
-        return None;
-    }
-    if !is_driver(modification) {
-        return (!is_signed_by_former_key(modification, analysis)).then(Vec::new);
-    }
-    let drivers = catalogue.modifications.iter().filter(|m| {
-        is_driver(m)
-            && m.id != modification.id
-            && may_have_its_hardware(m, analysis)
-            && may_be_there((found.modification)(m))
-    });
-    let leftovers = catalogue.leftovers.iter().filter(|l| {
-        l.choice.as_deref() == Some(NVIDIA_DRIVERS) && may_be_there((found.leftover)(l))
-    });
-    let ids = drivers.map(|m| &m.id).chain(leftovers.map(|l| &l.id));
-    let kept: Vec<_> = ids.map(String::as_str).collect();
-    // One that Secure Boot refuses does nothing already: missing the MOK screen loses nothing.
-    (!kept.is_empty() && !(found.refuses_driver)()).then_some(kept)
 }

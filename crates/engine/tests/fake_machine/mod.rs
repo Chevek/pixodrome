@@ -10,7 +10,8 @@ use std::time::Duration;
 use pixodrome_engine::{
     CommandOutput, DRIVER_ELSEWHERE_CHECK, DRIVER_LOCAL_KEY_CHECK, DRIVER_MODULE_CHECK,
     DRIVER_SIGNATURE_CHECK, EXPECTED_RESTART, FEDORA_SIGNATURE_CHECK, FORMER_KEY_KERNELS_CHECK,
-    FORMER_LOCAL_KEY, KEPT_KERNEL_CHECK, KERNEL_IN_USE_CHECK, LOCAL_KEY, Machine, NO_LOCAL_KEY,
+    FORMER_LOCAL_KEY, KEPT_KERNEL_CHECK, KERNEL_IN_USE_CHECK, LOCAL_KEY, MOK_KERNELS_CHECK,
+    Machine, NO_LOCAL_KEY, OTHER_KERNELS_CHECK,
 };
 
 /// Where the hook of the EAC entry says which startup options prevent it.
@@ -65,8 +66,14 @@ impl FakeMachine {
             .command(FEDORA_SIGNATURE_CHECK, 0, "")
             // Only asked next to the personal key of an older Pixodrome.
             .command(FORMER_KEY_KERNELS_CHECK, 1, "")
+            // Only asked next to an unknown MOK key.
+            .command(MOK_KERNELS_CHECK, 1, "")
+            // No choice of the user was kept.
+            .env("XDG_STATE_HOME", None)
+            .env("HOME", None)
             // That of Fedora. Only asked in Setup Mode.
             .command(KERNEL_IN_USE_CHECK, 0, "")
+            .command(OTHER_KERNELS_CHECK, 0, "")
             .command(&format!("{SIGNED_DRIVER} older-kernel open"), 0, "")
             .command(&format!("{SIGNED_DRIVER} older-kernel lts"), 0, "")
             .env("XDG_CURRENT_DESKTOP", Some(desktop))

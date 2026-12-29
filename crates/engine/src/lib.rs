@@ -58,7 +58,9 @@ pub use catalogue::{
     ActionKind, Catalogue, CatalogueError, Disposition, Leftover, Mode, Modification, OwnAction,
     Place, Rule, Step, TakesEffect, Violation, load_catalogue,
 };
-pub use default_kernel::{FOLLOW_DEFAULT_KERNEL, SHOW_DEFAULT_ENTRY};
+pub use default_kernel::{
+    FOLLOW_DEFAULT_KERNEL, SHOW_DEFAULT_ENTRY, asks_for_fedora, with_fedora_kept,
+};
 pub use detections::{
     Answer, Brand, Detection, FORMER_LOCAL_KEY, LOCAL_KEY, LocalKey, NO_LOCAL_KEY, known_local_key,
 };
@@ -73,7 +75,7 @@ pub use eac::{
 pub use expected_restart::{EXPECTED_RESTART, ExpectedRestart, MokRequest, MokScreen};
 pub use former_key::{
     DRIVER_LOCAL_KEY_CHECK, FORMER_KEY_KERNELS_CHECK, FORMER_PERSONAL_KEY, FormerKeyStep,
-    REBUILD_DRIVER_LOCALLY, REBUILD_OTHER_MODULES,
+    MOK_KERNELS_CHECK, REBUILD_DRIVER_LOCALLY, REBUILD_OTHER_MODULES,
 };
 pub use kept_kernel::{
     FEDORA_SIGNATURE_CHECK, KEPT_KERNEL_CHECK, KeptKernel, OLDER_KERNEL_ROOM, OlderKernelRoom,
@@ -94,6 +96,6 @@ pub use secure_boot::{
     KernelRefusal, REMOVE_REFUSED_KERNELS, RefusedKernels, SecureBoot, SecureBootEffect,
     SecureBootState, refused_kernels,
 };
-pub use setup_mode::KERNEL_IN_USE_CHECK;
+pub use setup_mode::{KERNEL_IN_USE_CHECK, OTHER_KERNELS_CHECK};
 pub use states::{RunCheck, State, UndeterminedReason};
 pub use unknown_code::UnknownCode;

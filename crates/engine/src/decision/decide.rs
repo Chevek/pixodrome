@@ -60,6 +60,9 @@ enum UnknownKey {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum KernelVerdict {
     Usable,
+    /// They start, but another MOK key than the one of today signed them: no key signs their next
+    /// version. What is in place stays, and nothing new relies on them.
+    Working,
     Refused(KernelRefusal),
     Unknown,
 }
@@ -150,7 +153,7 @@ impl<'a> Request<'a> {
             DriverWish::Unchanged => None,
         });
         let wants_games = self.wants_games || self.wants_entry;
-        if wants_games && wished.is_some_and(is_built_here) {
+        if wants_games && wished.is_some_and(Driver::is_built_here) {
             return Err(Contradiction::PerformanceWithProtectedGames);
         }
         if self.wants_cachyos && is_protected(wished) {
@@ -208,7 +211,7 @@ impl<'a> Request<'a> {
         }
         let has_built_driver = match self.facts.driver {
             InstalledDriver::None => false,
-            InstalledDriver::Ours { driver, .. } => is_built_here(driver),
+            InstalledDriver::Ours { driver, .. } => driver.is_built_here(),
             InstalledDriver::RpmFusion { .. } | InstalledDriver::Unknown => true,
         };
         if has_built_driver && !drops_key {
@@ -254,7 +257,7 @@ impl<'a> Request<'a> {
             Drivers::None => return Err(Obstacle::NoSuchCard),
             Drivers::Unknown => return Err(Obstacle::CardUnknown),
             Drivers::Of(first, second) => {
-                let series = series(driver);
+                let series = driver.series();
                 if first != series && second != Some(series) {
                     return Err(Obstacle::NoSuchCard);
                 }
@@ -263,7 +266,7 @@ impl<'a> Request<'a> {
         if self.signatures == Signatures::Unknown {
             return Err(Obstacle::FirmwareUnknown);
         }
-        if is_built_here(driver) {
+        if driver.is_built_here() {
             return Ok(());
         }
         self.can_play()
@@ -290,7 +293,7 @@ impl<'a> Request<'a> {
             Some(DriverWish::Unchanged) if self.wants_games => {
                 let is_enough = match self.facts.driver {
                     InstalledDriver::None => !self.needs_driver_for_games(),
-                    InstalledDriver::Ours { driver, .. } => !is_built_here(driver),
+                    InstalledDriver::Ours { driver, .. } => !driver.is_built_here(),
                     InstalledDriver::RpmFusion { .. } | InstalledDriver::Unknown => false,
                 };
                 return if is_enough {
@@ -329,7 +332,7 @@ impl<'a> Request<'a> {
             Drivers::None | Drivers::Unknown => {
                 let is_none_built_here = match self.facts.driver {
                     InstalledDriver::None => true,
-                    InstalledDriver::Ours { driver, .. } => !is_built_here(driver),
+                    InstalledDriver::Ours { driver, .. } => !driver.is_built_here(),
                     InstalledDriver::RpmFusion { .. } | InstalledDriver::Unknown => false,
                 };
                 return if is_none_built_here && !self.needs_driver_for_games() {
@@ -342,7 +345,7 @@ impl<'a> Request<'a> {
             }
         };
         // With two cards, the one that has a driver.
-        let driver = Driver::Protected(installed.map_or(first, series));
+        let driver = Driver::Protected(installed.map_or(first, Driver::series));
         self.can_install(driver)?;
         Ok(Some(driver))
     }
@@ -470,22 +473,25 @@ impl<'a> Request<'a> {
         self.installed_driver() == Some(driver) && is_accepted && self.has_personal_key()
     }
 
-    /// Whether Secure Boot is not known to have any key that could have signed this driver.
+    /// Whether Secure Boot is known to have no key that could have signed this driver.
     fn lacks_every_key(&self, driver: Driver) -> bool {
         let keys = &self.facts.keys;
-        if !is_built_here(driver) {
+        if !driver.is_built_here() {
             return match keys.universal_blue {
                 UniversalBlueKey::Absent | UniversalBlueKey::Requested => true,
                 UniversalBlueKey::Enrolled | UniversalBlueKey::Unknown => false,
             };
         }
         let lacks_local_key = match keys.local {
-            LocalKey::Absent | LocalKey::Requested | LocalKey::Replaced => true,
-            LocalKey::Enrolled | LocalKey::Leaving | LocalKey::Unverified | LocalKey::Unknown => {
-                false
-            }
+            LocalKey::Absent | LocalKey::Requested => true,
+            // Also with the one of before, which could have signed it.
+            LocalKey::Enrolled
+            | LocalKey::Replaced
+            | LocalKey::Leaving
+            | LocalKey::Unverified
+            | LocalKey::Unknown => false,
         };
-        lacks_local_key && keys.personal != Answer::Yes
+        lacks_local_key && keys.personal == Answer::No
     }
 
     /// Whether the driver that is there works, or perhaps: missing the MOK screen would lose it.
@@ -516,6 +522,30 @@ impl<'a> Request<'a> {
         }
     }
 
+    /// The key that `akmods` had before also signed the driver that is there. Another one did not.
+    fn verdict_of_other_mok_key(&self, leaves: bool, has_modules: bool) -> KernelVerdict {
+        match (self.facts.keys.local, self.facts.keys.other) {
+            _ if leaves => KernelVerdict::Refused(KernelRefusal::LosesKey),
+            (LocalKey::Leaving, Answer::No) => KernelVerdict::Refused(KernelRefusal::LosesKey),
+            (LocalKey::Absent, Answer::No) => KernelVerdict::Refused(KernelRefusal::NotSigned),
+            (LocalKey::Absent | LocalKey::Leaving, Answer::Yes | Answer::Undetermined)
+                if has_modules =>
+            {
+                KernelVerdict::Refused(KernelRefusal::RefusesDriver)
+            }
+            (
+                LocalKey::Absent
+                | LocalKey::Requested
+                | LocalKey::Enrolled
+                | LocalKey::Replaced
+                | LocalKey::Leaving
+                | LocalKey::Unverified
+                | LocalKey::Unknown,
+                _,
+            ) => KernelVerdict::Working,
+        }
+    }
+
     /// `leaves`: the next start removes the local key.
     fn verdict(&self, signed: Signed, leaves: bool) -> KernelVerdict {
         match self.signatures {
@@ -536,6 +566,7 @@ impl<'a> Request<'a> {
                 | LocalKey::Unverified
                 | LocalKey::Unknown => KernelVerdict::Refused(KernelRefusal::NotSigned),
             },
+            Signed::OtherMokKey => self.verdict_of_other_mok_key(leaves, has_modules),
             Signed::No if leaves || self.facts.keys.local == LocalKey::Leaving => {
                 KernelVerdict::Refused(KernelRefusal::LosesKey)
             }
@@ -566,19 +597,6 @@ impl<'a> Request<'a> {
     }
 }
 
-fn series(driver: Driver) -> Series {
-    match driver {
-        Driver::Protected(series) | Driver::Performance(series) => series,
-    }
-}
-
-fn is_built_here(driver: Driver) -> bool {
-    match driver {
-        Driver::Protected(_) => false,
-        Driver::Performance(_) => true,
-    }
-}
-
 fn is_protected(driver: Option<Driver>) -> bool {
-    driver.is_some_and(|driver| !is_built_here(driver))
+    driver.is_some_and(|driver| !driver.is_built_here())
 }

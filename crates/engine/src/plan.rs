@@ -116,7 +116,8 @@ pub enum Warning {
         /// Its commands fail until then, without changing anything.
         kernel_choice: Option<String>,
     },
-    /// The local key comes first, in this plan: until the user confirms it on the MOK screen,
+    /// The key comes first, in this plan, the local one or that of Universal Blue: until the user
+    /// confirms it on the MOK screen,
     /// Secure Boot would refuse what it signs. So `waiting` replaces nothing yet, and `kept`
     /// stays on this computer, or perhaps was not there. A new analysis then retains
     /// `waiting`, with the same choices.
@@ -364,6 +365,9 @@ pub enum NotReadyReason {
     /// In Setup Mode: Secure Boot would refuse the kernel in use, or perhaps. The computer has to start
     /// on the one of Fedora first, that this modification makes the default one.
     KernelInUse,
+    /// In Setup Mode: Secure Boot would refuse a kernel that another program installed, or perhaps, and
+    /// this one may start by default. This modification puts the one of Fedora in its place.
+    OtherKernel,
     /// In Setup Mode: a kernel would be refused, and the startup menu may start it whatever this
     /// modification does. See [`Warning::DefaultKernelIgnored`].
     DefaultKernelIgnored,
@@ -457,7 +461,7 @@ pub enum ExcludedReason {
     NotSelected,
     /// Applied on demand, and nothing retained needs it.
     NotRequired,
-    /// It would be retained, but this local key, which this plan asks to enrol, is not confirmed
+    /// It would be retained, but this key, the local one or that of Universal Blue, which this plan asks to enrol, is not confirmed
     /// yet, and it is a CachyOS kernel, or would replace something that works: see
     /// [`Warning::LocalKeyFirst`]. Or it depends on what waits so. This is its only reason.
     AwaitingLocalKey {

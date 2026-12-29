@@ -8,12 +8,13 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::decision::{self, Driver, Entries, Facts, Found, LocalKey, Unfit, UniversalBlueKey};
-use crate::driver_module::{DriverSignature, MissingModule, repair};
-use crate::local_key_first::{LOCAL_KEY_REQUEST, OnMachine, kept_instead_of};
-use crate::resolution::alternatives;
+use crate::driver_module::{DriverSignature, MissingModule, is_driver, repair};
+use crate::former_key::is_signed_by_former_key;
+use crate::local_key_first::LOCAL_KEY_REQUEST;
+use crate::resolution::{NVIDIA_DRIVERS, alternatives};
 use crate::role::LeftoverRole;
 use crate::states::{LIMIT, Presence, interpret};
-use crate::suitability::{exclude_each_other, lift_of, unsuited_reasons};
+use crate::suitability::{exclude_each_other, lift_of, may_have_its_hardware, unsuited_reasons};
 use crate::{
     Analysis, Answer, Catalogue, Desktop, Detection, ExcludedReason, Leftover, Modification,
     OwnAction, RunCheck, State, Step, UndeterminedReason,
@@ -391,29 +392,52 @@ impl<'a> Review<'a> {
         }
     }
 
-    /// Whether it would replace a driver before the local key, which the list asks for, is
-    /// enrolled.
+    /// Whether what this key signs would come before the local key, which the list asks for, is
+    /// enrolled: a kernel, unless the personal key of an older Pixodrome signed the one that is there,
+    /// or a driver in place of another one. A doubt keeps what is perhaps there. Judged by the decision
+    /// too (`decision/check.rs`): neither relies on the other, nor on the copy of the certificate.
     fn comes_too_early(&self, modification: &Modification) -> bool {
-        if !self.ids.contains(&LOCAL_KEY_REQUEST) || self.is_applied(LOCAL_KEY_REQUEST) {
+        if modification.signed_by.as_deref() != Some(LOCAL_KEY_REQUEST)
+            || !self.ids.contains(&LOCAL_KEY_REQUEST)
+            || self.is_applied(LOCAL_KEY_REQUEST)
+            // It replaces nothing: it is already there.
+            || self.presence(modification) == Presence::Found
+        {
             return false;
         }
-        let found = OnMachine {
-            modification: &|m| {
-                let state = self.state(m).unwrap_or(State::ToDo);
-                let in_place = m.check_in_place.as_deref().filter(|_| state == State::ToDo);
-                match in_place.map(|script| interpret((self.run)(script, LIMIT), false)) {
-                    Some(State::Done) => Presence::Found,
-                    _ => state.into(),
-                }
-            },
-            leftover: &|leftover| leftover.verify(self.run).into(),
-            // Found out here, whatever the interface says.
-            refuses_driver: &|| {
-                let signature = DriverSignature::find(self.catalogue, self.analysis, self.run);
-                signature == DriverSignature::Refused
-            },
+        if !is_driver(modification) {
+            return !is_signed_by_former_key(modification, self.analysis);
+        }
+        let has_another = self.catalogue.modifications.iter().any(|m| {
+            is_driver(m)
+                && m.id != modification.id
+                && may_have_its_hardware(m, self.analysis)
+                && self.presence(m) != Presence::Absent
+        });
+        let has_leftover = || {
+            let mut leftovers = self.catalogue.leftovers.iter();
+            leftovers.any(|l| {
+                l.choice.as_deref() == Some(NVIDIA_DRIVERS)
+                    && Presence::from(l.verify(self.run)) != Presence::Absent
+            })
         };
-        kept_instead_of(modification, self.catalogue, self.analysis, &found).is_some()
+        // One that Secure Boot refuses does nothing already: missing the MOK screen loses nothing.
+        // Found out here, whatever the interface says.
+        let is_refused = || {
+            let signature = DriverSignature::find(self.catalogue, self.analysis, self.run);
+            signature == DriverSignature::Refused
+        };
+        (has_another || has_leftover()) && !is_refused()
+    }
+
+    fn presence(&self, modification: &Modification) -> Presence {
+        let state = self.state(modification).unwrap_or(State::ToDo);
+        let in_place = modification.check_in_place.as_deref();
+        let in_place = in_place.filter(|_| state == State::ToDo);
+        match in_place.map(|script| interpret((self.run)(script, LIMIT), false)) {
+            Some(State::Done) => Presence::Found,
+            _ => state.into(),
+        }
     }
 
     /// What its check says now, to root if it needs root.

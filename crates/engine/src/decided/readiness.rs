@@ -2,7 +2,7 @@
 //! what this computer already is counts, never what the plan does, as it may fail, or its restart may
 //! show something else. This names what is not ready. See docs/adr/0008.
 
-use super::explained::{DRIVERS, Explained, is_built_here, key_of};
+use super::explained::{DRIVERS, Explained, key_of};
 use crate::decision::{
     Card, Firmware, InstalledCachyos, InstalledDriver, KernelRefusal, LocalKey, Module, Note,
     Signed, Step, UniversalBlueKey,
@@ -67,11 +67,21 @@ impl Explained<'_, '_, '_> {
         let is_accepted = match facts.cachyos {
             InstalledCachyos::None => true,
             InstalledCachyos::Ours { signed, .. } | InstalledCachyos::Other { signed } => {
-                signed == Signed::LocalKey && facts.keys.local == LocalKey::Enrolled
+                match signed {
+                    Signed::LocalKey => facts.keys.local == LocalKey::Enrolled,
+                    Signed::OtherMokKey => match facts.keys.local {
+                        LocalKey::Enrolled | LocalKey::Replaced => true,
+                        LocalKey::Absent | LocalKey::Requested => facts.keys.other == Answer::Yes,
+                        LocalKey::Leaving | LocalKey::Unverified | LocalKey::Unknown => false,
+                    },
+                    Signed::No | Signed::PersonalKey | Signed::Unknown => false,
+                }
             }
             InstalledCachyos::Unknown => false,
         };
-        if is_accepted {
+        // Only root knows which kernel starts by default.
+        let may_start_another = facts.accepts_other_kernels != Answer::Yes;
+        if is_accepted && !may_start_another {
             return Vec::new();
         }
         let has_fedora =
@@ -82,6 +92,9 @@ impl Explained<'_, '_, '_> {
             return Vec::from_iter(
                 (!is_followed).then(|| self.entry(Step::FedoraByDefault, ignored)),
             );
+        }
+        if is_accepted {
+            return vec![self.entry(Step::FedoraByDefault, NotReadyReason::OtherKernel)];
         }
         if self.runs(Step::SignCachyos) {
             return vec![self.entry(Step::SignCachyos, NotReadyReason::RestartFirst)];
@@ -156,7 +169,7 @@ impl Explained<'_, '_, '_> {
         if awaited.contains(&follower.id(key)) {
             return None;
         }
-        let lacks_key = if is_built_here(driver) {
+        let lacks_key = if driver.is_built_here() {
             match facts.keys.local {
                 LocalKey::Absent | LocalKey::Requested | LocalKey::Replaced | LocalKey::Leaving => {
                     true

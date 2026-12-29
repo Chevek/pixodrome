@@ -8,7 +8,7 @@ mod readiness;
 
 use crate::decision::{
     Contradiction, Decision, Driver, Entries, Facts, Followed, InstalledCachyos, InstalledDriver,
-    LocalKey, Note, Obstacle, Part, Series, Signed, Startup, Step, Wish, follow,
+    LocalKey, Note, Obstacle, Part, Series, Signed, Step, Wish, follow,
 };
 use crate::driver_module::{is_driver, repair as repair_of_driver};
 use crate::local_key_first::NextPass;
@@ -202,24 +202,50 @@ impl<'a, 'i> Follower<'a, 'i> {
         let mut wish = Wish::new(self.entries, &self.facts, &choices)?;
         wish.has_no_kernel_to_sign = self.has_no_kernel_to_sign();
         let followed = follow(&self.facts, &wish)?;
-        // The driver that stays as it is has something to run, which the user asks for: it needs the
-        // key that will sign it.
-        let is_to_finish = followed.decision.stays_as_is.is_some_and(|driver| {
-            let entry = self.entries.get(Step::InstallDriver(driver));
-            asked.iter().any(|asked| asked.entry.id == entry.id)
-                && suits(entry, self.analysis)
-                && self.analysis.state(entry).to_run()
-        });
-        if wish.local_key || !is_to_finish {
+        if wish.local_key {
             return Ok(followed);
         }
+        // The driver that stays as it is has something to run: it needs the key that will sign it.
+        let is_to_finish = |followed: &Followed| {
+            followed.decision.stays_as_is.is_some_and(|driver| {
+                let entry = self.entries.get(Step::InstallDriver(driver));
+                suits(entry, self.analysis) && self.analysis.state(entry).to_run()
+            })
+        };
+        let is_asked = followed.decision.stays_as_is.is_some_and(|driver| {
+            let entry = self.entries.get(Step::InstallDriver(driver));
+            asked.iter().any(|asked| asked.entry.id == entry.id)
+        });
         let with_key = Wish {
             local_key: true,
             ..wish
         };
-        let with_key = follow(&self.facts, &with_key)?;
+        let with_key = if is_asked && is_to_finish(&followed) {
+            follow(&self.facts, &with_key)?
+        } else if self.may_have_its_key() {
+            // The user chose this driver before, with what it needs.
+            match follow(&self.facts, &with_key) {
+                Ok(with_key) if is_to_finish(&with_key) => with_key,
+                Ok(_) | Err(_) => return Ok(followed),
+            }
+        } else {
+            return Ok(followed);
+        };
         let is_possible = with_key.left_out.len() == followed.left_out.len();
         Ok(if is_possible { with_key } else { followed })
+    }
+
+    /// Whether an unknown key is enrolled, or perhaps: it is the local one, or was, or signed this
+    /// driver. It already keeps the protected games out, and root asks for nothing if it finds that it is
+    /// the one of today. Next to the personal key, a warning says what to ask for, one step at a time.
+    fn may_have_its_key(&self) -> bool {
+        let keys = &self.facts.keys;
+        let is_perhaps_there = match keys.local {
+            LocalKey::Unverified | LocalKey::Replaced | LocalKey::Unknown => true,
+            LocalKey::Absent => keys.other != Answer::No,
+            LocalKey::Requested | LocalKey::Enrolled | LocalKey::Leaving => false,
+        };
+        is_perhaps_there && keys.personal != Answer::Yes
     }
 
     fn has_no_kernel_to_sign(&self) -> bool {
@@ -303,7 +329,7 @@ impl<'a, 'i> Follower<'a, 'i> {
             | Contradiction::NotPossibleHere(_) => {
                 // The driver that would come if the user did not refuse it.
                 let without = self.follow_with(&[asked], &[]).ok();
-                let driver = without.and_then(|f| driver_of(f.decision.goal));
+                let driver = without.and_then(|f| f.decision.goal.driver());
                 driver.map_or_else(
                     || asked.entry.id.clone(),
                     |d| self.id(Step::InstallDriver(d)),
@@ -386,13 +412,7 @@ impl<'a, 'i> Follower<'a, 'i> {
         } else {
             wanted.clone()
         };
-        let refused_kernels = decision.notes.iter().find_map(|note| match note {
-            Note::KernelRefused(refusal) => Some(RefusedKernels {
-                kernels: installed_kernels(self.catalogue, self.analysis),
-                cause: (*refusal).into(),
-            }),
-            _ => None,
-        });
+        let refused_kernels = self.refused_kernels(decision);
         let postponed = self.postponed(&followed, &next);
         let order = self.in_order(&ready, &steps);
         let needs_driver = self.kernel_needs_driver(&followed);
@@ -636,7 +656,7 @@ impl<'a, 'i> Follower<'a, 'i> {
         }
         let all: Vec<_> = self.asked.iter().collect();
         let followed = self.follow_with(&all, &[]).ok();
-        let driver = followed.and_then(|f| driver_of(f.decision.goal));
+        let driver = followed.and_then(|f| f.decision.goal.driver());
         let driver = driver.map(|driver| self.entries.get(Step::InstallDriver(driver)));
         driver.into_iter().collect()
     }
@@ -767,13 +787,24 @@ impl<'a, 'i> Follower<'a, 'i> {
         with.into_iter().chain(leftovers).collect()
     }
 
+    /// Those that are there, all refused for the same reason.
+    fn refused_kernels(&self, decision: &Decision) -> Option<RefusedKernels> {
+        decision.notes.iter().find_map(|note| match note {
+            Note::KernelRefused(refusal) => Some(RefusedKernels {
+                kernels: installed_kernels(self.catalogue, self.analysis),
+                cause: (*refusal).into(),
+            }),
+            _ => None,
+        })
+    }
+
     /// The kernel that is asked for next to the driver "Protected Games", which stays.
     fn kernel_needs_driver(&self, followed: &Followed) -> Option<NeedsDriver<'a>> {
         let is_it = |(part, reason): &&(Part, Contradiction)| {
             *part == Part::Kernel && *reason == Contradiction::CachyosNeedsPerformance
         };
         followed.left_out.iter().find(is_it)?;
-        let series = match driver_of(followed.decision.goal)? {
+        let series = match followed.decision.goal.driver()? {
             Driver::Protected(series) | Driver::Performance(series) => series,
         };
         Some(NeedsDriver {
@@ -839,11 +870,4 @@ fn is_of(entry: &Modification, part: Part) -> bool {
 
 fn is_install_of_driver(step: &Step) -> bool {
     matches!(step, Step::InstallDriver(_))
-}
-
-fn driver_of(goal: Startup) -> Option<Driver> {
-    match goal {
-        Startup::Fedora { driver } => driver,
-        Startup::Cachyos { performance } => performance.map(Driver::Performance),
-    }
 }

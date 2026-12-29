@@ -1,6 +1,6 @@
 //! What an entry of the catalogue does for the kernel, the NVIDIA driver and the key. The decision
 //! (`decision.rs`) only knows steps: the field `role` says which entry carries out each one, so that
-//! no identifier is written in the code. What a role implies for the rest of the engine is here too:
+//! the decision names no identifier. A few other modules still name the entry that they look for. What a role implies for the rest of the engine is here too:
 //! the key that signs what it brings, and what it undoes.
 
 use serde::{Deserialize, Serialize};

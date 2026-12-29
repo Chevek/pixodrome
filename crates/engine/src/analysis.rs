@@ -10,9 +10,11 @@ use crate::detections::{
 };
 use crate::driver_module::{DriverSignature, MissingModule};
 use crate::eac::blocking_options;
-use crate::former_key::{former_key_signs_kernels, is_driver_signed_locally};
+use crate::former_key::{
+    former_key_signs_kernels, is_driver_signed_locally, mok_keys_sign_kernels,
+};
 use crate::kept_kernel::{KeptKernel, accepts_fedora, kept_kernel};
-use crate::setup_mode::accepts_kernel_in_use;
+use crate::setup_mode::{accepts_kernel_in_use, accepts_other_kernels};
 use crate::states::{
     OlderKernel, Presence, RunCheck, Signer, States, check_states, check_states_as_root,
 };
@@ -48,6 +50,8 @@ pub struct Analysis {
     /// Whether the personal key of an older Pixodrome signed all the CachyOS kernels that are there.
     /// Found out on the spot, never from what the interface says: root follows it too.
     pub(crate) former_key_signs_kernels: Answer,
+    /// Whether MOK keys that stay signed every CachyOS kernel that is there.
+    pub(crate) mok_keys_sign_kernels: Answer,
     /// Without it, the driver of the NVIDIA card does nothing.
     pub(crate) missing_module: Option<MissingModule>,
     pub(crate) kept_kernel: Option<KeptKernel>,
@@ -60,6 +64,8 @@ pub struct Analysis {
     /// Only asked in Setup Mode: whether the kernel in use would start with the factory keys.
     /// Never on a guess.
     pub(crate) accepts_kernel_in_use: bool,
+    /// The same for the kernels of other programs. Yes where nobody asked.
+    pub(crate) accepts_other_kernels: Answer,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
@@ -129,6 +135,7 @@ impl Analysis {
         self.driver_signature = DriverSignature::find(catalogue, self, run);
         self.is_driver_signed_locally = is_driver_signed_locally(self, run);
         self.accepts_kernel_in_use = accepts_kernel_in_use(self, run);
+        self.accepts_other_kernels = accepts_other_kernels(self, run);
     }
 
     /// The same machine, once its NVIDIA driver works.
@@ -223,6 +230,7 @@ pub fn analyse_for(
     };
     let detections = detect(machine);
     let former_key_signs_kernels = former_key_signs_kernels(machine, &detections);
+    let mok_keys_sign_kernels = mok_keys_sign_kernels(machine, &detections);
     Ok(Analysis {
         fedora,
         desktop,
@@ -230,6 +238,7 @@ pub fn analyse_for(
         lacks_secure_boot: lacks_secure_boot(machine),
         detections,
         former_key_signs_kernels,
+        mok_keys_sign_kernels,
         local_key: detect_local_key(machine),
         other_unknown_key: detect_other_unknown_key(machine),
         expected_restart: ExpectedRestart::read(machine),
@@ -241,6 +250,7 @@ pub fn analyse_for(
         driver_signature: DriverSignature::Unknown,
         is_driver_signed_locally: false,
         accepts_kernel_in_use: false,
+        accepts_other_kernels: Answer::Yes,
     })
 }
 

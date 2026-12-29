@@ -147,7 +147,7 @@ fn kernel_to_prepare<'a>(
         true => installed_kernels(catalogue, analysis),
         // A doubt is enough to want the kernel of Fedora by default first.
         false => match facts_of(catalogue, analysis).and_then(|facts| kernel_once_on(&facts)) {
-            None | Some(KernelVerdict::Usable) => Vec::new(),
+            None | Some(KernelVerdict::Usable | KernelVerdict::Working) => Vec::new(),
             Some(KernelVerdict::Refused(_) | KernelVerdict::Unknown) => {
                 installed_kernels(catalogue, analysis)
             }

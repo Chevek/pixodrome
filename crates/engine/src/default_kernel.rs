@@ -2,7 +2,7 @@
 //! plan tells it before anything is installed, and only the user corrects it.
 
 use crate::driver_module::is_driver;
-use crate::{Analysis, Answer, Catalogue, Detection, Modification, Role, Warning};
+use crate::{Analysis, Answer, Catalogue, Choices, Detection, Modification, Role, Warning};
 
 /// What the user can run so that the startup menu starts the default kernel. The last value
 /// of this file counts: nothing in it is lost.
@@ -36,4 +36,37 @@ pub(crate) fn warning(
         driver,
         kernel_choice,
     })
+}
+
+/// Whether these choices put the kernel of Fedora by default.
+pub fn asks_for_fedora(catalogue: &Catalogue, choices: &Choices) -> bool {
+    names(catalogue, &choices.added, |m| {
+        m.role == Some(Role::FedoraByDefault)
+    })
+}
+
+/// These choices, with that of the kernel of Fedora, which the user made before. The kernel of CachyOS
+/// undoes it: asked for now, or by default since then.
+pub fn with_fedora_kept(catalogue: &Catalogue, analysis: &Analysis, choices: Choices) -> Choices {
+    let is_fedora = |m: &Modification| m.role == Some(Role::FedoraByDefault);
+    let is_cachyos = |m: &Modification| m.role == Some(Role::CachyosByDefault);
+    let default = catalogue.with_role(Role::CachyosByDefault);
+    let is_undone = default.is_some_and(|m| analysis.is_applied(m))
+        || names(catalogue, &choices.refused, is_fedora)
+        || names(catalogue, &choices.added, |m| {
+            is_cachyos(m) || m.is_cachyos_kernel()
+        });
+    let mut choices = choices;
+    if let Some(fedora) = catalogue.with_role(Role::FedoraByDefault)
+        && !is_undone
+        && !choices.added.contains(&fedora.id)
+    {
+        choices.added.push(fedora.id.clone());
+    }
+    choices
+}
+
+fn names(catalogue: &Catalogue, ids: &[String], is: impl Fn(&Modification) -> bool) -> bool {
+    let mut modifications = catalogue.modifications.iter();
+    modifications.any(|m| is(m) && ids.contains(&m.id))
 }

@@ -2,7 +2,7 @@
 //! catalogue says whether an update is left to run.
 
 use super::steps::Steps;
-use super::{KernelVerdict, UnknownKey, is_built_here, is_protected};
+use super::{KernelVerdict, UnknownKey, is_protected};
 use crate::decision::{
     Driver, EacEntry, GamesWish, InstalledCachyos, KernelWish, LocalKey, Module, Signed, Startup,
     Step, UniversalBlueKey,
@@ -29,7 +29,7 @@ impl Steps<'_> {
             Step::EnrolUniversalBlueKey,
         );
         let relies_on_local_key = self.request.wish.local_key
-            || self.driver.is_some_and(is_built_here)
+            || self.driver.is_some_and(Driver::is_built_here)
             || self.wanted_kernel.is_some()
             || kernel.is_some();
         keep(
@@ -57,7 +57,7 @@ impl Steps<'_> {
             Startup::Fedora { .. } => false,
         };
         let mut steps = self.now.iter().chain(&self.later);
-        let brings_kernel = steps.any(|step| matches!(step, Step::InstallCachyos(_)));
+        let brings_kernel = steps.any(|step| step.installs_cachyos());
         keep(
             starts_cachyos && (kernel.is_some() || brings_kernel),
             Step::CachyosByDefault,
@@ -104,7 +104,7 @@ impl Steps<'_> {
     /// key comes, and will sign it anew.
     pub(super) fn keeps_driver_as_is(&self) -> bool {
         self.driver.is_some_and(|driver| {
-            is_built_here(driver)
+            driver.is_built_here()
                 && self.is_driver_there(driver)
                 && !self.keeps_driver()
                 && self.request.installed_module() != Some(Module::Refused)
@@ -121,7 +121,9 @@ impl Steps<'_> {
                 return None;
             }
         };
-        let is_usable = self.verdict() == Some(KernelVerdict::Usable)
+        let is_usable = [KernelVerdict::Usable, KernelVerdict::Working]
+            .map(Some)
+            .contains(&self.verdict())
             || self.now.contains(&Step::EnrolLocalKey) && !self.drops_local_key;
         let is_kept = is_usable
             && self.request.variant() == Ok(variant)

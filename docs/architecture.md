@@ -50,13 +50,14 @@ Le point d'entrée pour chaque question.
 | Retrait de paquet bloqué | `crates/application/src/transaction.rs`, `check.rs`, `control.rs`, `packaging/pixodrome.actions` |
 | Mise à jour préalable | `crates/application/src/update.rs` et `update/` ; écran : `crates/cli/src/update.rs`, `requirement.rs`, `scheduled.rs` |
 | Redémarrage, reprise, rappel dans le terminal | `crates/application/src/desktop_restart.rs`, `saved_choices.rs` ; écran : `crates/cli/src/resume.rs` ; `packaging/pixodrome.sh` ; tests : `tests/reminder.sh`, `crates/cli/tests/resume.rs` |
+| Choix du noyau Fedora par défaut, retenu d'un passage à l'autre | `crates/application/src/kernel_choice.rs`, `crates/engine/src/default_kernel.rs` |
 | Noyau ou pilote laissé de côté par la mise à jour | `system/pixodrome-module-build`, `crates/application/src/update/held.rs` ; écran : `crates/cli/src/held_back.rs` |
 | Clé locale : la reconnaître sans root, publier son certificat | `crates/engine/src/detections/local_key.rs`, `system/pixodrome-local-key` ; tests, `tests/local-key.sh` et `crates/application/tests/local_key.rs` |
 | Signature des noyaux CachyOS par la clé locale | `system/96-pixodrome-sign.install`, qui interroge `system/pixodrome-signatures` ; `kernel-cachyos-local-signing` dans `modifications.toml` ; tests, `tests/signing.sh` ; `documentations/noyaux.md` |
 | Une clé d'abord, pour un pilote à remplacer ou un noyau CachyOS : ce qui attend le passage suivant | décidé avec le reste (ligne suivante) ; avertissement, `crates/engine/src/decided/explained.rs` ; bilan, `NextPass` dans `crates/application/src/next_steps.rs` ; tests, `crates/engine/tests/local_key_first.rs` et `crates/cli/tests/local_key_first.rs` |
 | Décision sur le noyau, le pilote et la clé : le but et les étapes d'un côté, que le plan suit ; de l'autre, le contrôle d'une liste, que l'assistant root applique avec `review.rs` | `crates/engine/src/decision.rs` (types), `decision/decide.rs` et `decision/check.rs`, qui ne partagent aucune règle ; à lire d'abord, `decision/examples.rs`. Du plan à la décision et retour, avec les raisons et les deux passages : `crates/engine/src/decided.rs` ; ce qui est déjà là et reste, `decision/decide/kept.rs`. Règles vérifiées sur tous les ordinateurs, `decision/proof.rs` ; listes de chaque décision et de chaque plan passées au contrôle complet de root, `decision/acceptance.rs`. Faits tirés de l'analyse, `decision/facts.rs` ; choix de l'utilisateur, `decision/wish.rs` ; entrée du catalogue pour chaque étape, son `role` (`role.rs`, `decision/entries.rs`). Les avertissements sur ces sujets, un par cause, tirés des notes de la décision : `decided/explained.rs`. Aucun danger oublié, aucune cause dite deux fois : `decision/told.rs`. Ce fichier et `acceptance.rs` prennent un ordinateur sur 211 ; tous avec `PIXODROME_COMPUTERS=all` |
 | Revenir aux jeux protégés, sans la clé locale | `crates/engine/src/local_key_removal.rs` ; textes du plan, `decided/explained.rs` ; `akmods-key-removal` dans `modifications.toml`, `system/pixodrome-local-key-removal` ; tests, `crates/engine/tests/local_key_removal.rs`, `crates/cli/tests/local_key_removal.rs` et `tests/mok.sh` ; `documentations/secure-boot.md` |
-| Ancienne clé personnelle, montrée comme un reste : ce qu'elle a signé, l'étape suivante | `crates/engine/src/former_key.rs`, qui interroge `system/pixodrome-signatures cachyos` ; la reconnaître, `system/pixodrome-personal-key` ; phrase, `former_personal_key` dans `crates/cli/src/text.rs` ; tests, `crates/engine/tests/former_personal_key.rs` et `crates/cli/tests/former_personal_key.rs` ; `documentations/secure-boot.md` |
+| Ancienne clé personnelle, montrée comme un reste : ce qu'elle a signé, l'étape suivante | `crates/engine/src/former_key.rs`, qui interroge `system/pixodrome-signatures cachyos` ; l'étape, `former_personal_key` dans `crates/engine/src/decided/explained.rs` ; la reconnaître, `system/pixodrome-personal-key` ; phrase, `former_personal_key` dans `crates/cli/src/text.rs` ; tests, `crates/engine/tests/former_personal_key.rs` et `crates/cli/tests/former_personal_key.rs` ; `documentations/secure-boot.md` |
 | Code de l'écran MOK | `crates/application/src/mok.rs`, `system/pixodrome-mok` ; à l'écran, `write_mok_screen` dans `crates/cli/src/apply.rs` ; tests, `tests/mok.sh` et `crates/application/tests/mok_code.rs` ; `documentations/secure-boot.md` |
 | Journal | `crates/application/src/log.rs`, `log_file.rs` |
 | Phrases du plan et du bilan | `crates/cli/src/text.rs`, `apply.rs` ; étapes dans le firmware : `firmware.rs` |
@@ -68,6 +69,7 @@ Le point d'entrée pour chaque question.
 | `/run/pixodrome.lock` | une seule application à la fois | assistant root |
 | `/run/pixodrome-restart.json` | un redémarrage est attendu | assistant root |
 | `/run/pixodrome-next-kernel` | noyau choisi par Pixodrome, que le prochain démarrage lancera : d'ici là, DNF ne retire aucun ancien noyau | `system/pixodrome-default-kernel` |
+| `/run/pixodrome-signing.lock` | une seule signature de noyau à la fois. Réservé à root : un verrou sur `/boot`, que tous peuvent lire, retiendrait la signature | `system/96-pixodrome-sign.install` |
 | `/var/log/pixodrome/` | un journal par application, et ceux de la compilation du module NVIDIA | assistant root |
 | `/var/lib/pixodrome/update.json` | dernière mise à jour armée | assistant root |
 | `/var/lib/pixodrome/held-back` | noyau ou pilote laissé de côté par cette mise à jour | `system/pixodrome-module-build` |
@@ -84,7 +86,7 @@ Le point d'entrée pour chaque question.
 | `/var/lib/pixodrome/no-local-key` | vide : `akmods` n'a pas de clé à lui | `system/pixodrome-local-key` |
 | `/var/lib/pixodrome/eac-boot-entry` | l'entrée EAC est en place | `system/97-pixodrome-eac.install` |
 | `/var/lib/pixodrome/eac-boot-entry-blocked` | pourquoi l'entrée EAC manque | `system/97-pixodrome-eac.install` |
-| `~/.local/state/pixodrome/` | choix à reprendre (`resume.json`), copies des journaux | session de l'utilisateur |
+| `~/.local/state/pixodrome/` | choix à reprendre (`resume.json`), noyau Fedora choisi par défaut (`fedora-kernel`), copies des journaux | session de l'utilisateur |
 
 Installés par le RPM : les scripts de `system/` et les deux programmes root dans `/usr/libexec/pixodrome/`, le catalogue et les clés dans `/usr/share/pixodrome/`.
 

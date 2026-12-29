@@ -22,7 +22,7 @@ Ailleurs :
 | Ancienne clé personnelle reconnue, en shell | `system/pixodrome-personal-key` | `tests/personal-key.sh` |
 | Étapes dans le firmware | `crates/cli/src/firmware.rs` | `crates/cli/tests/secure_boot.rs` |
 | Changer d'état : ce qui vient avant | `crates/engine/src/precautions.rs`, `crates/cli/src/change.rs` | `crates/engine/tests/real_catalogue.rs`, `crates/cli/tests/secure_boot.rs` |
-| Setup Mode : quand restaurer les clés d'usine | `crates/engine/src/setup_mode.rs` | `crates/engine/tests/setup_mode.rs`, `crates/engine/tests/real_catalogue.rs`, `crates/cli/tests/secure_boot.rs` |
+| Setup Mode : quand restaurer les clés d'usine | `crates/engine/src/decided/readiness.rs`, `crates/engine/src/setup_mode.rs` | `crates/engine/tests/setup_mode.rs`, `crates/engine/tests/real_catalogue.rs`, `crates/cli/tests/secure_boot.rs` |
 | Ancienne clé personnelle : ce qu'elle a signé, marche à suivre | `crates/engine/src/former_key.rs`, `system/pixodrome-signatures cachyos`, `system/pixodrome-akmods-key`, `system/pixodrome-driver-key` | `crates/engine/tests/former_personal_key.rs`, `crates/cli/tests/former_personal_key.rs`, `tests/driver-key.sh`, `tests/mok.sh` |
 | Demandes MOK, code | `system/pixodrome-mok`, `crates/application/src/mok.rs` | `tests/mok.sh`, `tests/containers/apply.sh` |
 
@@ -104,7 +104,7 @@ Testé sur ordinateur simulé, AMD, Intel et NVIDIA, en texte et en JSON, écran
 | un autre pilote est en place, ou l'état d'un autre est indéterminé | deux |
 | aucun pilote, ou seulement celui d'une carte retirée | un |
 | la clé du nouveau pilote est déjà enrôlée, ou Secure Boot est inactif | un |
-| « Performance » est déjà en place, et sa mise à jour ou la fin de son installation attend la clé locale | deux : son nouveau module serait signé par une clé que Secure Boot n'a pas encore. Ce pilote reste tel quel d'ici là |
+| « Performance » est déjà en place, et sa mise à jour ou la fin de son installation attend la clé locale | deux : son nouveau module serait signé par une clé que Secure Boot n'a pas encore. Ce pilote reste tel quel d'ici là. Avec une clé inconnue ou une ancienne clé d'`akmods`, le plan retient de lui-même la clé locale pour cela : sans copie, l'assistant root dit si elle est déjà acceptée, et le second passage suit sans écran MOK |
 | « Protected Games » est déjà en place, même à mettre à jour | un : la même clé signe le nouveau |
 | le module du pilote en place manque : le remplacer est la réparation | un |
 | Secure Boot refuse à coup sûr le pilote en place, avec tous les noyaux installés (`pixodrome-signatures module`, puis `driver`, rendent 1) | un : la clé et le nouveau pilote ensemble |
@@ -196,7 +196,8 @@ Secure Boot est inactif, mais à réactiver. Tout démarre encore, même ce que 
 1. la clé locale a signé tous les noyaux CachyOS de `/boot`, ou celui de Fedora est par défaut et le menu de démarrage en tient compte ;
 2. Secure Boot accepterait le pilote NVIDIA en place, s'il y en a un ;
 3. rien de ce dont le démarrage a besoin n'attend un redémarrage ou l'écran MOK ;
-4. Secure Boot accepterait le noyau en cours (`pixodrome-signatures kernel`), donc l'ordinateur vient de démarrer sur un noyau accepté.
+4. Secure Boot accepterait le noyau en cours (`pixodrome-signatures kernel`), donc l'ordinateur vient de démarrer sur un noyau accepté ;
+5. aucun noyau d'un autre programme ne serait refusé (`pixodrome-signatures others`), ou celui de Fedora est par défaut, comme au point 1. Sans root, rien ne dit lequel démarre : celui de Fedora en cours ne suffit pas (29/12/2026).
 
 Une réponse inconnue compte comme un non. Quand une application vient de changer quelque chose, seul le redémarrage normal est proposé : le passage suivant juge.
 

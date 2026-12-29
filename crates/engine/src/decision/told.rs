@@ -4,13 +4,14 @@
 
 use super::proof::computers::{is_setup, next_start, possibilities, secure, starts};
 use super::requests::REQUESTS;
-use super::simulated::{CATALOGUE, analysis, on_each_computer};
+use super::simulated::{CATALOGUE, analysis, machine, on_each_computer};
 use super::{
     Card, DefaultKernel, Driver, EacEntry, Entries, Facts, Firmware, InstalledCachyos,
     InstalledDriver, Keys, LocalKey, Module, OlderKernel, Processor, Series, Step,
     UniversalBlueKey,
 };
-use crate::{Answer, ExcludedReason, Plan, Warning, compute_plan};
+use crate::suitability::suits;
+use crate::{Answer, Choices, ExcludedReason, Plan, Warning, analyse, compute_plan};
 
 #[test]
 fn the_plan_tells_each_danger_once() {
@@ -54,6 +55,53 @@ fn the_plan_tells_each_danger_once() {
     };
     on_each_computer(prove);
     prove(0, &ALL_GOES_WITH_AN_UNKNOWN_CARD);
+}
+
+/// "Performance" is there, but lacks a part, or has an update: the plan completes it, now or once its
+/// key is accepted, or says what the user can do. Nobody has to ask for it again.
+#[test]
+fn a_driver_that_is_not_whole_is_never_left_without_a_way() {
+    let entries = Entries::new(&CATALOGUE).unwrap();
+    on_each_computer(|_, facts| {
+        let InstalledDriver::Ours {
+            driver: driver @ Driver::Performance(_),
+            module,
+        } = facts.driver
+        else {
+            return;
+        };
+        let entry = entries.get(Step::InstallDriver(driver));
+        let machine = machine(facts)
+            .command(entry.check.as_deref().unwrap(), 1, "")
+            .command(entry.check_in_place.as_deref().unwrap(), 0, "");
+        let mut analysis = analyse(&machine).unwrap();
+        analysis.check_states(&machine, &CATALOGUE);
+        // The restart comes first, or the user wants the key to leave. Without its module, only a repair
+        // comes, which `the_plan_tells_each_danger_once` looks at.
+        let is_later = facts.awaits_restart || module == Module::Missing;
+        // Nothing enrolled can have signed it, as far as anyone can tell: no key is asked for on that.
+        let keys = &facts.keys;
+        let has_no_key = keys.local == LocalKey::Absent && keys.other == Answer::No;
+        if is_later || has_no_key || !suits(entry, &analysis) {
+            return;
+        }
+        let plan = compute_plan(&CATALOGUE, &analysis, &Choices::default()).unwrap();
+        let is_told = plan.warnings.iter().any(|warning| {
+            if let Warning::LocalKeyFirst { waiting: ids, .. }
+            | Warning::FormerPersonalKey { signed: ids, .. } = warning
+            {
+                ids.contains(&entry.id)
+            } else if let Warning::NvidiaKeyMissing { driver, .. } = warning {
+                *driver == entry.id
+            } else if let Warning::NotReadyForSecureBoot { modifications, .. } = warning {
+                modifications.iter().any(|other| other.id == entry.id)
+            } else {
+                false
+            }
+        });
+        let comes = plan.ids_to_run().contains(&&entry.id[..]);
+        assert!(comes || is_told, "{facts:?}\n{:#?}", plan.warnings);
+    });
 }
 
 /// A reason that says to ask for what the user has just asked for.
@@ -203,8 +251,17 @@ fn untold(facts: &Facts, plan: &Plan, entries: &Entries) -> Option<&'static str>
         )
     };
     let lacks_driver = |facts: &Facts| has_kernel(facts) && is_protected(facts);
-    let tells =
-        |w: &Warning| is_missing(w) || tells_kernel_refused(w) || tells_kernel_without_driver(w);
+    // It already is so, and the driver that this kernel takes comes in the next pass.
+    let is_coming = |w: &Warning| {
+        let Warning::LocalKeyFirst { waiting, .. } = w else {
+            return false;
+        };
+        let mut steps = waiting.iter().filter_map(|id| entries.step(id));
+        steps.any(|step| step.driver().is_some())
+    };
+    let tells = |w: &Warning| {
+        is_missing(w) || tells_kernel_refused(w) || tells_kernel_without_driver(w) || is_coming(w)
+    };
     if next_starts().iter().all(lacks_driver) && !is_told(&tells) {
         return Some("the kernel has no driver");
     }
@@ -268,6 +325,7 @@ const ALL_GOES_WITH_AN_UNKNOWN_CARD: Facts = Facts {
         module: Module::Accepted,
     },
     cachyos: InstalledCachyos::None,
+    accepts_other_kernels: Answer::Yes,
     default_kernel: DefaultKernel::Fedora,
     older_kernel: OlderKernel::NotPossible,
     eac_entry: EacEntry::Possible,

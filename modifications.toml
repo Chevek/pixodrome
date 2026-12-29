@@ -357,8 +357,6 @@ printf '%s\n' "$code" | /usr/libexec/pixodrome/pixodrome-mok --enroll /usr/share
 # d'autres noms, sans conflit déclaré (voir documentations/nvidia.md).
 # nvidia-modprobe est retiré et installé par son nom : rien n'exige sa version, et celui de
 # l'image 580 resterait.
-# prefers : une fois ce pilote en place, la clé inconnue est sans doute celle
-# d'akmods, qui signe déjà le module. La garder évite d'en demander une autre (docs/adr/0006).
 [[modification]]
 id = "nvidia-driver"
 role = "performance-driver"
@@ -699,7 +697,7 @@ removes = ["lact-libadwaita"]
 # Un noyau déjà installé reste retenu, avec ses réglages.
 # Le noyau Fedora reste installé : secours, et seul accepté par EAC v2.
 # Avec Secure Boot actif, la clé locale vient d'abord : le noyau n'arrive qu'une fois la clé
-# enrôlée, déjà signé (crates/engine/src/local_key_first.rs). En Setup Mode aussi : Secure Boot doit
+# enrôlée, déjà signé (docs/adr/0011). En Setup Mode aussi : Secure Boot doit
 # être réactivé.
 # Le pilote NVIDIA 580 ne se compile pas pour le noyau CachyOS courant (7.4.0) : ses cartes
 # n'ont que la version LTS. Si l'autre est déjà installé, il le reste.
@@ -728,6 +726,7 @@ rpm -q kernel-cachyos-lto
 # de Fedora ne sait pas compiler un module pour ce noyau, et ne le dit pas
 # (documentations/recherche-akmods-cachyos.md).
 commands = '''
+/usr/libexec/pixodrome/pixodrome-default-kernel install # from now on, a kernel that Secure Boot refuses does not start by default
 /usr/libexec/pixodrome/96-pixodrome-sign.install install # with a key of this computer that Secure Boot trusts: this kernel comes signed
 dnf copr enable -y bieszczaders/kernel-cachyos-lto
 dnf install -y kernel-cachyos-lto kernel-cachyos-lto-devel-matched
@@ -753,6 +752,7 @@ check = '''
 rpm -q kernel-cachyos
 '''
 commands = '''
+/usr/libexec/pixodrome/pixodrome-default-kernel install # from now on, a kernel that Secure Boot refuses does not start by default
 /usr/libexec/pixodrome/96-pixodrome-sign.install install # with a key of this computer that Secure Boot trusts: this kernel comes signed
 dnf copr enable -y bieszczaders/kernel-cachyos
 dnf install -y kernel-cachyos kernel-cachyos-devel-matched
@@ -778,6 +778,7 @@ check = '''
 rpm -q kernel-cachyos-lts
 '''
 commands = '''
+/usr/libexec/pixodrome/pixodrome-default-kernel install # from now on, a kernel that Secure Boot refuses does not start by default
 /usr/libexec/pixodrome/96-pixodrome-sign.install install # with a key of this computer that Secure Boot trusts: this kernel comes signed
 dnf copr enable -y bieszczaders/kernel-cachyos
 dnf install -y kernel-cachyos-lts kernel-cachyos-lts-devel-matched
@@ -812,9 +813,11 @@ command -v sbsign || exit 10
 for script in 96-pixodrome-sign.install pixodrome-signatures; do
     cmp -s /usr/libexec/pixodrome/$script /etc/kernel/install.d/$script || exit 10
 done
+/usr/libexec/pixodrome/pixodrome-default-kernel check || exit 10
 '''
 check_reports_updates = true
 commands = '''
+/usr/libexec/pixodrome/pixodrome-default-kernel install # from now on, a kernel that could not be signed does not start by default
 /usr/libexec/pixodrome/96-pixodrome-sign.install install
 /usr/libexec/pixodrome/96-pixodrome-sign.install refresh
 if test -e /etc/dnf/libdnf5-plugins/actions.d/cachy-default.actions; then choice=cachyos; else choice=driver; fi
@@ -914,7 +917,7 @@ requires = ["kernel-fedora-default"]
 requires_if_nvidia = ["nvidia-signed", "nvidia-signed-580xx"]
 conflicts = ["secure-boot-mok", "kernel-cachyos-local-signing"]
 guided = true
-title = "Remove the Secure Boot Key of akmods (MOK)"
+title = "Remove the Secure Boot Key of This Computer (MOK)"
 notice = """
 At the next start, a blue screen in English, the MOK screen, asks you to confirm with a code: Pixodrome \
 creates it, shows it as soon as it needs it, and again at the end. Write it down or take a photo of it. If another \
@@ -1673,7 +1676,7 @@ exit 1
 '''
 
 # Seulement signalée : rien n'est converti d'office. La marche à suivre dépend de ce qu'elle signe
-# encore, et vient du moteur (crates/engine/src/former_key.rs). Sans la clé privée, rien à
+# encore, et vient du moteur (crates/engine/src/decided/explained.rs). Sans la clé privée, rien à
 # signaler, même si la vérification ne peut pas répondre.
 [[leftover]]
 id = "former-personal-key"

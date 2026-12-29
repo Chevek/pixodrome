@@ -475,8 +475,13 @@ fn not_ready(modifications: &[NotReady], refused: Option<&RefusedKernels>) -> St
                  restart first, and choose the kernel of Fedora in the startup menu. If another \
                  one starts by default, --add {id} changes that"
             ),
+            NotReadyReason::OtherKernel => format!(
+                ". Secure Boot would refuse a kernel that another program installed, or Pixodrome \
+                 could not find out, and this kernel may start by default: apply {id} too, with \
+                 --add {id}"
+            ),
             NotReadyReason::DefaultKernelIgnored => format!(
-                ". Secure Boot would refuse a CachyOS kernel of this computer, and the startup \
+                ". Secure Boot would refuse a kernel of this computer, and the startup \
                  menu may start it in spite of {id}: see the warning about this menu"
             ),
         });
@@ -804,7 +809,7 @@ pub fn warning(warning: &Warning) -> String {
         Warning::EacEntryLater { id, after, .. } => format!(
             "{id}, the startup entry for the games that need Easy Anti-Cheat v2, does not come yet: \
              these games refuse the unknown MOK key of this computer. {after} asks to remove the \
-             key of akmods, which only the next start does, once you confirm it on the MOK screen. \
+             key made on this computer, which only the next start does, once you confirm it on the MOK screen. \
              After that start, run Pixodrome again: if no unknown key is left, it can add this \
              entry"
         ),

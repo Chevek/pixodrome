@@ -40,6 +40,8 @@ La plupart des étapes n'apparaissent que si elles sont utiles. Sans rien de par
 | 2. Choix retenus | `apply --resume` | leur date, ce qui est fait, reste, attend encore une clé, est nouveau ou a disparu depuis, et les choix devenus impossibles avec leur raison | `resume.rs`, `write_changes` |
 | 2. Choix retenus | `apply` avec d'autres choix | une note : ils existent et ne servent pas ici | `resume.rs`, `write_unused` |
 
+Le choix du noyau Fedora par défaut tient d'un plan au suivant, sans être redemandé ni annoncé (`kernel_choice.rs`).
+
 ## Le plan
 
 Dans cet ordre (`text.rs`, `write_plan`) :
