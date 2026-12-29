@@ -1,3 +1,5 @@
+//! What the former plan kept for the next pass, until the MOK screen confirms the key.
+
 use crate::driver_module::DriverSignature;
 use crate::local_key_first::{LOCAL_KEY_REQUEST, NextPass, OnMachine, kept_instead_of};
 use crate::resolution::{Resolution, Selection};

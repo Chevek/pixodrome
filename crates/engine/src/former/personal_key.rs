@@ -1,3 +1,5 @@
+//! What the former plan told of the personal key of an older Pixodrome.
+
 use super::verdict::{has_local_key, is_leaving, kernels_without_local_signature};
 use crate::driver_module::is_driver;
 use crate::former_key::{FORMER_PERSONAL_KEY, FormerKeyStep, REBUILD_DRIVER_LOCALLY};

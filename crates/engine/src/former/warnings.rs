@@ -1,3 +1,5 @@
+//! The former warnings about the kernel, the driver and the key.
+
 use super::EAC_ENTRY;
 use crate::driver_module::is_driver;
 use crate::local_key_first::NextPass;

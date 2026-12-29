@@ -1,3 +1,5 @@
+//! When the former plan told to restore the factory keys.
+
 use super::verdict::{KernelVerdict, LOCAL_SIGNING, kernel_verdict, signature_verdict};
 use crate::driver_module::{DriverSignature, is_driver, may_have_card};
 use crate::former_key::FORMER_PERSONAL_KEY;

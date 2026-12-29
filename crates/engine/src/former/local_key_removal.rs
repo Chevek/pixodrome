@@ -1,3 +1,5 @@
+//! How the former plan brought the protected games back, without the local key.
+
 use super::EAC_ENTRY;
 use super::verdict::is_leaving;
 use crate::local_key_first::LOCAL_KEY_REQUEST;

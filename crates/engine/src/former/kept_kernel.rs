@@ -1,3 +1,5 @@
+//! When the former plan told of an older kernel of Fedora.
+
 use crate::driver_module::is_driver;
 use crate::resolution::{Resolution, Selection};
 use crate::{OlderKernelPossible, Warning, WayOut};

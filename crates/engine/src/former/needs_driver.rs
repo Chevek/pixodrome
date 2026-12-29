@@ -1,3 +1,5 @@
+//! The CachyOS kernel that the former plan left out next to the driver "Protected Games".
+
 use crate::decided::LeftOut;
 use crate::resolution::{Resolution, Selection};
 use crate::suitability::{exclude_each_other, same_group};
