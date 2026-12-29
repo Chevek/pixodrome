@@ -200,6 +200,7 @@ replace_by_signed() {
     restart_on_signed_kernel
     # The key stays as long as the kernel of Fedora is not the default one for sure: this startup
     # menu ignores that choice.
+    inside "echo GRUB_DEFAULT=0 > /etc/default/grub" || fail "no startup menu"
     commands="$(ask commands $removal)"
     if as_pixodrome $removal "$commands"; then fail "the key is deleted before the default kernel"; fi
     expect "no deletion of a key is requested yet" "refute grep -e --delete /root/requests"
@@ -210,7 +211,9 @@ replace_by_signed() {
     # The request for the new key is not asked for twice.
     as_pixodrome $removal "$commands" || fail "the commands of $removal failed"
     expect "then the deletion of the key of akmods" "[[ \$(tail -n +2 /root/requests) == '--delete /etc/pki/akmods/certs/public_key.der' ]]"
-    expect_plan warnings "eac-entry-later"
+    # In Setup Mode, Secure Boot is still to turn on.
+    if [[ $source == rpmfusion ]]; then expect_plan warnings "eac-entry-later turn-secure-boot-back-on"
+    else expect_plan warnings "eac-entry-later"; fi
     ! ask state eac-boot-entry > /dev/null 2>&1 || fail "the EAC entry comes before the restart"
     inside 'rm /root/enrolled/akmods.der; sed -i /^--delete/d /root/requests; show-keys' || fail "the key cannot be forgotten"
     choices=()
