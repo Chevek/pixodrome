@@ -169,6 +169,40 @@ for state in 0 1; do
     in_setup_mode "unless this key goes at the next start" 1 kernel "$cachyos"
     rm "$variables/MokDel-$shim"; kernel_signed_by "$cachyos"
 done
+# All the kernels of CachyOS that are there, for the keys of the firmware alone, and whether Secure
+# Boot is on or not: what the personal key of an older Pixodrome signed.
+all_cachyos() { expect "every kernel of CachyOS: $1" "$2" cachyos; }
+lts=6.18.70-1.cachylts1.fc45.x86_64
+for state in 0 1; do
+    firmware $state; trust "$mok" fedora-ca other; trust "$db" local
+    kernel_signed_by "$cachyos" local; kernel_signed_by "$lts" other local
+    kernel_signed_by "$fedora"; kernel_signed_by 7.3.9-1-cachyos-eac
+    all_cachyos "both, SecureBoot=$state" 0
+    kernel_signed_by "$lts" other
+    all_cachyos "only the MOK list has the key of one, SecureBoot=$state" 1
+    rm "$PIXODROME_ROOT/boot/vmlinuz-$lts"
+    all_cachyos "the only one, SecureBoot=$state" 0
+    trust "$db" other
+    all_cachyos "this key left the firmware, SecureBoot=$state" 1
+    rm "$variables/$db"
+    all_cachyos "the firmware has no key, SecureBoot=$state" 1
+done
+trust "$db" local
+if [[ $EUID -ne 0 ]]; then
+    chmod 000 "$PIXODROME_ROOT/boot/vmlinuz-$cachyos"
+    all_cachyos "unreadable" 126
+    kernel_signed_by "$lts"
+    all_cachyos "unreadable, and another one is refused" 1
+    chmod 644 "$PIXODROME_ROOT/boot/vmlinuz-$cachyos"; rm "$PIXODROME_ROOT/boot/vmlinuz-$lts"
+fi
+: > "$variables/$db"
+all_cachyos "the keys of the firmware cannot be read" 126
+trust "$db" local; firmware 0 1
+all_cachyos "in Setup Mode, the factory keys erase this key" 1
+firmware 1; rm "$PIXODROME_ROOT/boot/vmlinuz-$cachyos"
+all_cachyos "there is none" 1
+rm "$variables/$db"; kernel_signed_by "$fedora" fedora-signer; firmware 0 1
+
 : > "$variables/$mok"
 in_setup_mode "the list of shim cannot be read" 126 kernel "$fedora"
 firmware 0; : > "$variables/SetupMode-$vendor"

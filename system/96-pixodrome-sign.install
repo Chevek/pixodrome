@@ -11,9 +11,8 @@
 #   96-pixodrome-sign.install install          as root: if the local key is enrolled, from now on
 #                                              signs each new kernel, even without Pixodrome
 #
-# With the local key, the one of akmods, if it is really the one that is enrolled as a MOK key.
-# Otherwise with the personal key, if an older Pixodrome made one. A signature that another key
-# made stays.
+# With the local key, the one of akmods, if it is really the one that is enrolled as a MOK key. A
+# signature that another key made stays.
 #
 # The kernel in /boot is only replaced by a file next to it, once this one is known to be whole:
 # on a full disk, sbsign leaves a cut file and does not tell. The secret part of a key is only
@@ -32,40 +31,36 @@ new="$boot/.pixodrome-signing"
 is_to_sign() { [[ $1 == *cachy* && $1 != *cachyos-eac* ]]; }
 size() { stat -L -c %s "$1"; }
 
-# The key that signs, in $name, $key, $certificate and $form. If there is none, why the local key
-# cannot, in $why.
-pick_key() {
-    name=local form=DER
-    key="$root/etc/pki/akmods/private/private_key.priv" certificate="$root/etc/pki/akmods/certs/public_key.der"
+# Whether the local key can sign. If not, why, in $why.
+key="$root/etc/pki/akmods/private/private_key.priv" certificate="$root/etc/pki/akmods/certs/public_key.der"
+is_ready() {
+    # This name is that of the personal key of an older Pixodrome, which is not a MOK key.
     if [[ ! -e $certificate || "$(readlink "$certificate")" == pixodrome-db.der ]]; then why="akmods has none of its own"
     elif ! as PEM > /dev/null; then why="its certificate cannot be read"
     elif [[ ! -r $key ]]; then why="its secret part cannot be read"
     elif why="$("$signatures" enrolled <(as DER) 2>&1)"; then return 0
     else why="${why#pixodrome-signatures: }"; fi
-    [[ -f $root/var/lib/sbctl/keys/db/db.key ]] || return 1
-    name=personal form=PEM key="$root/var/lib/sbctl/keys/db/db.key" certificate="$root/var/lib/sbctl/keys/db/db.pem"
+    return 1
 }
 # The certificate in this form, and nothing else that its file would have.
-as() { openssl x509 -inform "$form" -in "$certificate" -outform "$1" 2> /dev/null; }
+as() { openssl x509 -inform DER -in "$certificate" -outform "$1" 2> /dev/null; }
 
 # sbverify computes the signature again, but it crashes on a file that is not whole.
 is_signed() {
     "$signatures" signed "$1" <(as DER) 2> /dev/null && sbverify --cert <(as PEM) "$1" > /dev/null 2>&1
 }
 
-complain() { echo "pixodrome: the kernel $version is not signed with the $name key: $why" >&2; }
+complain() { echo "pixodrome: the kernel $version is not signed with the local key: $why" >&2; }
 
 # Signs this kernel in the file next to it, and only then takes its place.
 sign() {
     local version="$1" kernel="$boot/vmlinuz-$1" source="$root/lib/modules/$1/vmlinuz"
-    local name key certificate form why="" from said tool lock
+    local why="" from said tool lock
     [[ -f $kernel ]] || return 0
-    publish_personal_key
-    name=local
     for tool in openssl sbsign sbverify; do
         command -v "$tool" > /dev/null || { why="$tool is missing"; complain; return 1; }
     done
-    pick_key || { complain; return 1; }
+    is_ready || { complain; return 1; }
     ! is_signed "$kernel" || return 0
 
     # The one of its package: the copy in /boot may be cut, and a good signature would hide it.
@@ -85,20 +80,11 @@ sign() {
     # On the disk before it takes the place of the other: the computer may stop at any time.
     elif why="$({ sync "$new" && mv -f "$new" "$kernel"; } 2>&1)"; then
         sync --file-system "$boot"
-        echo "pixodrome: the kernel $version is signed with the $name key"
+        echo "pixodrome: the kernel $version is signed with the local key"
         return 0
     fi
     complain
     return 1
-}
-
-# Without root, the plan checks the signatures of the personal key with this copy of its
-# certificate, and of nothing else: the private key stays with root.
-publish_personal_key() {
-    local keys="$root/var/lib/sbctl/keys/db" public="$root/var/lib/pixodrome"
-    [[ -f $keys/db.key ]] || return 0
-    install -d -m 755 "$public"
-    install -m 644 "$keys/db.pem" "$public/personal-key.pem"
 }
 
 # What a signature left if the computer stopped in the middle, unless another one goes on.
@@ -127,7 +113,7 @@ case "$command" in
         [[ -e $root/etc/pki/akmods/certs/public_key.der ]] || exit 0
         # Without it, the key cannot be recognised, and the kernel would come unsigned.
         command -v openssl > /dev/null || dnf install -y openssl || exit
-        pick_key && [[ $name == local ]] || exit 0
+        is_ready || exit 0
         dnf install -y sbsigntools openssl && mkdir -p "$hooks" && install -m 755 "$0" "$signatures" "$hooks/"
         ;;
     # For a command of kernel-install that this version does not know.

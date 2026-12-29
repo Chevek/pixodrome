@@ -153,35 +153,21 @@ rm "$hooks"/* "$PIXODROME_ROOT/dnf"; trust "$mok" fedora
 expect "without an enrolled key, nothing is installed" '"$hook" install && [[ -z $(ls "$hooks") && ! -e $PIXODROME_ROOT/dnf ]]'
 trust "$mok" fedora local
 
-# The personal key, that an older Pixodrome put in the firmware.
+# The personal key, that an older Pixodrome put in the firmware, signs nothing any more.
 mkdir -p "$sbctl"
-personal() {
-    openssl x509 -inform DER -in "$keys/$1.der" -out "$PIXODROME_ROOT/pem"
-    install -m 400 "$keys/$1.key" "$sbctl/db.key"; install -m 400 "$PIXODROME_ROOT/pem" "$sbctl/db.pem"
-}
-personal personal; trust "$db" personal
-add "$fedora"
-expect "nothing is published for a Fedora kernel" '[[ ! -e $public ]]'
+openssl x509 -inform DER -in "$keys/personal.der" -out "$sbctl/db.pem"
+install -m 400 "$keys/personal.key" "$sbctl/db.key"; trust "$db" personal
 kernel "$lto"; add "$lto"
-expect "with both keys, a new kernel has one signature" 'is "$lto" local'
+expect "a new kernel only has the signature of the local key" 'is "$lto" local'
 kernel "$lto" personal; add "$lto"
 expect "a kernel that the personal key signed keeps this signature" 'is "$lto" local personal'
-add "$lto"
-expect "and has no other one" 'is "$lto" local personal'
 trust "$mok" fedora
-kernel "$lto"; add "$lto"
-expect "the local key is not enrolled: the personal key signs" 'is "$lto" personal && is_alone && says "with the personal key"'
-add "$lto"
-expect "once" 'is "$lto" personal && [[ ! -s $said ]]'
-kernel "$lto"; touch "$PIXODROME_ROOT/full"; add "$lto"; rm "$PIXODROME_ROOT/full"
-expect "full /boot, with the personal key" 'is "$lto" && is_alone && says "is not signed with the personal key"'
-trust "$mok" fedora personal; kernel "$lto"
+refused "the local key is not enrolled" "this key is not enrolled"
+kernel "$lto" personal; add "$lto"
+expect "what the personal key signed stays as it is" 'is "$lto" personal && is_alone'
 cp "$keys/personal.der" "$akmods/certs/pixodrome-db.der"; ln -sf pixodrome-db.der "$akmods/certs/public_key.der"
-add "$lto"
-expect "akmods signs with the personal key: it is not the local one" 'is "$lto" personal && says "with the personal key"'
-expect "everyone can read the certificate" '[[ $(stat -c %a "$public" "$public/personal-key.pem" | xargs) == "755 644" ]] && cmp "$sbctl/db.pem" "$public/personal-key.pem"'
-personal new; use local; trust "$mok" fedora local; kernel "$lto" local
-add "$lto"
-expect "the certificate follows a new key, even if the kernel needs no signature" 'cmp "$sbctl/db.pem" "$public/personal-key.pem" && is "$lto" local'
+trust "$mok" fedora personal
+refused "akmods signs with the personal key: it is not the local one" "akmods has none of its own"
+expect "nothing is published" '[[ ! -e $public ]]'
 
-expect "no secret leaves its place" '[[ $(stat -c %a "$sbctl/db.key" "$akmods/private/local.priv" | xargs) == "400 640" ]] && ! grep -rl "PRIVATE KEY" "$public" "$boot"'
+expect "no secret leaves its place" '[[ $(stat -c %a "$sbctl/db.key" "$akmods/private/local.priv" | xargs) == "400 640" ]] && ! grep -rl "PRIVATE KEY" "$boot"'
