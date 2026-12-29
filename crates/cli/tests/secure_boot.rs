@@ -11,8 +11,9 @@ use harness::run_apply;
 use pixodrome_application::session::Restart;
 use pixodrome_cli::Exit;
 use pixodrome_engine::{
-    Catalogue, DRIVER_SIGNATURE_CHECK, FORMER_KEY_KERNELS_CHECK, FORMER_LOCAL_KEY,
-    INSTALLED_CATALOGUE, LOCAL_KEY, Modification, load_catalogue,
+    Answer, Catalogue, DRIVER_ELSEWHERE_CHECK, DRIVER_SIGNATURE_CHECK, Detection,
+    FORMER_KEY_KERNELS_CHECK, FORMER_LOCAL_KEY, INSTALLED_CATALOGUE, LOCAL_KEY, Modification,
+    analyse, load_catalogue,
 };
 
 /// The kernels and the drivers of the real catalogue, in short.
@@ -1073,18 +1074,27 @@ const DRIVER_KEY: &str = "/usr/libexec/pixodrome/pixodrome-driver-key check";
 const EAC: &str = "eac-boot-entry";
 const REMOVAL: &str = "akmods-key-removal";
 const FEDORA: &str = "kernel-fedora-default";
+const MOK: &str = "secure-boot-mok";
 const UBLUE: &str = "universal-blue-key";
 
 /// A computer in Setup Mode whose NVIDIA driver came from RPM Fusion, with the key of
 /// akmods.
 fn with_the_key_of_akmods(card: (&str, &str)) -> (Catalogue, FakeComputer) {
     let machine = in_setup_mode(card).setup_mode(Some(&unknown_mok()));
-    with_the_driver(machine, RPM_FUSION)
+    with_the_driver(with_a_refused_driver(machine), RPM_FUSION)
 }
 
 /// This machine with this NVIDIA driver, a modification or a leftover. The rest of the real
 /// catalogue is done, except the kernels. Each modification succeeds, and each driver
 /// replaces the other one.
+/// Secure Boot refuses the driver that is there, whatever kernel starts: nothing works that has to
+/// wait until the key of the next one is confirmed.
+fn with_a_refused_driver(machine: FakeMachine) -> FakeMachine {
+    machine
+        .command(DRIVER_SIGNATURE_CHECK, 1, "")
+        .command(DRIVER_ELSEWHERE_CHECK, 1, "")
+}
+
 fn with_the_driver(mut machine: FakeMachine, driver: &str) -> (Catalogue, FakeComputer) {
     let catalogue = load_catalogue(REAL_CATALOGUE).unwrap();
     let ours = |m: &Modification| {
@@ -1099,6 +1109,9 @@ fn with_the_driver(mut machine: FakeMachine, driver: &str) -> (Catalogue, FakeCo
             machine = machine.command(request.trim(), 0, "");
         }
     }
+    // Root compares the unknown key: it is the local one.
+    let has_key = analyse(&machine).unwrap().detection(Detection::UnknownMok) == Answer::Yes;
+    machine = machine.command(&check_of(&catalogue, MOK), i32::from(!has_key), "");
     let present = check_of(&catalogue, driver);
     let mut computer = FakeComputer::new(machine.command(&present, 0, ""))
         .listing_mok_requests("[key 1]", "[key 2]");
@@ -1142,11 +1155,15 @@ fn confirm_on_the_mok_screen(catalogue: &Catalogue, computer: &FakeComputer) {
     let content = [&[6, 0, 0, 0], &list[..]].concat();
     computer.machine.change_file(LIST, Ok(&content));
     for m in &catalogue.modifications {
-        if m.id == UBLUE {
-            let check = m.check.as_ref().unwrap().trim();
-            computer.machine.change_command(check, 0, "");
+        for (id, code) in [(UBLUE, 0), (MOK, 1)] {
+            if m.id == id {
+                let check = m.check.as_ref().unwrap().trim();
+                computer.machine.change_command(check, code, "");
+            }
         }
     }
+    let accepted = DRIVER_SIGNATURE_CHECK;
+    computer.machine.change_command(accepted, 0, "");
 }
 
 #[test]
@@ -1306,11 +1323,8 @@ fn a_driver_that_the_plan_replaces_is_not_said_to_stay() {
 #[test]
 fn a_driver_with_another_key_only_holds_the_firmware_back_while_it_is_there() {
     let computer = || {
-        let machine =
-            in_setup_mode(NVIDIA)
-                .command(DRIVER_KEY, 1, "")
-                .command(DRIVER_SIGNATURE_CHECK, 1, "");
-        with_the_driver(machine, TERRA)
+        let machine = in_setup_mode(NVIDIA).command(DRIVER_KEY, 1, "");
+        with_the_driver(with_a_refused_driver(machine), TERRA)
     };
     let (catalogue, replaced) = computer();
     let choice = ["--add", PROTECTED];
@@ -1349,7 +1363,7 @@ fn with_secure_boot_on_too_the_first_of_two_passes_announces_the_second() {
     ] {
         for old in [RPM_FUSION, TERRA] {
             let machine = with_secure_boot(card).secure_boot(true, Some(&unknown_mok()));
-            let (catalogue, computer) = with_the_driver(machine, old);
+            let (catalogue, computer) = with_the_driver(with_a_refused_driver(machine), old);
             let (exit, output) = apply(&computer, &["--add", driver], "\ny\ny\nn\n");
             assert_eq!(exit, Exit::Success, "{output}");
             assert_eq!(
@@ -1383,7 +1397,10 @@ fn with_secure_boot_on_too_the_first_of_two_passes_announces_the_second() {
 #[test]
 fn with_secure_boot_on_the_entry_is_only_announced_if_it_would_come() {
     let list = unknown_mok();
-    let on = || with_secure_boot(NVIDIA).secure_boot(true, Some(&list));
+    let on = || {
+        let machine = with_secure_boot(NVIDIA).secure_boot(true, Some(&list));
+        with_a_refused_driver(machine)
+    };
     let off = in_setup_mode(NVIDIA).secure_boot(false, Some(&list));
     let add = ["--add", PROTECTED];
     let without_entry = ["--add", PROTECTED, "--refuse", EAC];
@@ -1392,7 +1409,7 @@ fn with_secure_boot_on_the_entry_is_only_announced_if_it_would_come() {
         (on(), &without_entry),
         (on().dir("/sys/class/tpm", &[]), &add),
         (on().dir("/sys/class/iommu", &[]), &add),
-        (with_secure_boot(NVIDIA), &add),
+        (with_a_refused_driver(with_secure_boot(NVIDIA)), &add),
         (off, &add),
     ] {
         let (_, computer) = with_the_driver(machine, TERRA);

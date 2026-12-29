@@ -35,7 +35,7 @@ mod catalogue;
     expect(
         dead_code,
         unused_imports,
-        reason = "compared with the present rules before it replaces them"
+        reason = "the plan does not follow it yet: only the root helper does"
     )
 )]
 mod decision;

@@ -8,6 +8,8 @@ Ailleurs : les champs du catalogue sont expliqués en tête de `modifications.to
 
 **Ne jamais répondre « absent » quand on n'a pas pu lire.** Sans sa base, `rpm -q` échoue comme pour un paquet absent, et `rpm -qa` réussit sans rien dire. `flatpak info` échoue de même si le dépôt Flatpak est illisible. Chaque reste cherché avec RPM commence donc par `rpm -q rpm || exit 126`, car ce paquet est toujours installé, ou rend 126 si `rpm -qa` ne liste rien. Vérifié le 24/12/2026 en conteneur, Fedora 44 et 45 (`tests/containers/leftovers.sh`, cas `no_answer`). L'erreur de Flatpak n'est constatée que sur un PC, avec un dépôt factice illisible.
 
+**Écrire la vérification d'une entrée qui a un `role` pour deux lecteurs.** Le plan la lance avec les droits de l'utilisateur, l'assistant root avec les siens, juste avant d'accepter la liste. Elle ne doit donc rien écrire hors d'un dossier temporaire, ni dépendre de la session ou du dossier personnel. Lancée en root, elle ne peut pas être faussée par un programme de l'utilisateur.
+
 **Ne pas se contenter d'un indice.** Ces cas passaient à tort pour « déjà fait » :
 
 - `countme=false` et `max_parallel_downloads=1`, car seul le nom du réglage était cherché ;

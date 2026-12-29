@@ -4,6 +4,8 @@ Les commandes s'exécutent en root, alors que l'interface tourne avec les droits
 
 Un identifiant valide ne suffit pas : l'assistant refait les détections et refuse une liste incohérente, c'est-à-dire une modification qui ne convient pas à la machine, une incompatibilité, un prérequis absent ou un mauvais ordre. Sinon, une interface compromise ou boguée pourrait installer le mauvais pilote.
 
+Ce qui touche au noyau, au pilote et aux clés est jugé une seconde fois, par des règles qui ne partagent rien avec celles du plan (`crates/engine/src/decision/check.rs`), sur des faits que root relève lui-même. Ces vérifications-là tournent toutes en root, même celles qui n'en ont pas besoin : un programme de l'utilisateur pourrait changer la réponse d'une vérification qui tourne avec ses droits, et faire croire qu'un pilote est refusé. Elles ne font que lire. Ce qui reste inconnu refuse ce qui serait dangereux ; une liste partielle mais sans danger est acceptée (ticket nº 157, 29/12/2026).
+
 `pkexec` le lance pour une seule application, donc avec un seul mot de passe. Il envoie sa progression en JSON, une ligne par événement.
 
 Il tire lui-même le code MOK et l'envoie à l'interface, qui l'affiche : il ne reçoit ainsi toujours que des identifiants. Ce code n'est jamais écrit dans le journal.

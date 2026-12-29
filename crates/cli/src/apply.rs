@@ -1060,8 +1060,19 @@ fn objection(objection: &Objection) -> String {
             format!("{id} may not suit this computer, Pixodrome could not determine: {names}")
         }
         Objection::AwaitingLocalKey { id } => format!(
-            "{id} would come before Secure Boot accepts the key that signs it, which the same list \
-             asks for: the computer could then have no driver that works, or no kernel that starts"
+            "{id} would come before Secure Boot accepts the key that signs it, which waits for the \
+             MOK screen: the computer could then have no driver that works, or no kernel that starts"
+        ),
+        Objection::AwaitingUniversalBlueKey { id } => format!(
+            "{id} would replace the driver of this computer before Secure Boot accepts the key \
+             that signs it, which waits for the MOK screen: there could then be no driver that works"
+        ),
+        Objection::IncompatibleWithComputer { id, with } => format!(
+            "{id} cannot be with {with}, which this computer has, or which its next start asks for"
+        ),
+        Objection::PerhapsIncompatibleWithComputer { id, with } => format!(
+            "{id} cannot be with {with}, and Pixodrome could not determine whether this computer \
+             has it"
         ),
         Objection::Incompatible { ids: [one, other] } => {
             format!("{one} and {other} cannot be together")

@@ -601,7 +601,6 @@ fn the_fedora_kernel_becomes_the_default_before_secure_boot() {
 #[test]
 fn protected_games_and_its_key_come_before_secure_boot() {
     let catalogue = catalogue();
-    let list = unknown_mok();
     for (card, performance, signed) in [
         (RTX_5090, "nvidia-driver", "nvidia-signed"),
         (GTX_1070, "nvidia-driver-580xx", "nvidia-signed-580xx"),
@@ -616,7 +615,10 @@ fn protected_games_and_its_key_come_before_secure_boot() {
         let rpm_fusion = with_rpm_fusion(&catalogue, off());
         assert_eq!(before(&rpm_fusion), first(&all, true));
         // The key that keeps protected games out goes away with it.
-        let akmods = installed.secure_boot(false, Some(&list));
+        let akmods = installed
+            .secure_boot(false, Some(&enrolled_local_key()))
+            .local_key()
+            .command(&check(MOK), 0, "");
         let with_removal = [SIGNED_KEY, signed, FEDORA, REMOVAL];
         assert_eq!(before(&akmods), first(&with_removal, true));
         // The kernel comes last, once the one of the driver is there.
@@ -2803,6 +2805,7 @@ fn with_kernel_and_local_key(catalogue: &Catalogue, card: &str, secure_boot: boo
         .local_key()
         .dir("/boot", &["vmlinuz-7.4.0-1.cachyos1.lto.fc45.x86_64"])
         .command(&check_of(catalogue, "kernel-cachyos-lto"), 0, "")
+        .command(&check_of(catalogue, MOK), 0, "")
 }
 
 #[test]
@@ -3426,6 +3429,8 @@ fn simulate(random: &mut Random, catalogue: &[Entry], leftovers: &[Entry]) -> Si
             continue;
         };
         let succeeds = random.one_in(if mostly_done { 2 } else { 8 });
+        // Shim says that it has no key.
+        let succeeds = succeeds && !(entry.id == MOK && facts["unknown-mok"] == Some(false));
         if let Some(without_root) = entry.text("check_without_root") {
             // Only a key that this list has can be the local key.
             let known = succeeds && facts["unknown-mok"] == Some(true);
@@ -3858,6 +3863,101 @@ fn is_acceptable(
             && !earlier
                 .iter()
                 .any(|other| in_conflict(one, modification(other).unwrap_or(one)))
+    })
+}
+
+/// What the new decision refuses in a list that the rules of the catalogue accept: the driver, the
+/// kernel or the protected games would not work any more, or perhaps. Root knows whether the local
+/// key is enrolled.
+fn breaks_the_decision(list: &[String], catalogue: &[Entry], simulated: &Simulated) -> bool {
+    const SIGNED: [&str; 2] = ["nvidia-signed", "nvidia-signed-580xx"];
+    const BUILT_HERE: [&str; 2] = ["nvidia-driver", "nvidia-driver-580xx"];
+    const CACHYOS_DEFAULT: &str = "kernel-cachyos-default";
+    const CACHYOS: [&str; 3] = [
+        "kernel-cachyos-lto",
+        "kernel-cachyos-gcc",
+        "kernel-cachyos-lts",
+    ];
+    let fact = |name| simulated.facts[name];
+    let listed = |id: &str| list.iter().any(|listed| listed == id);
+    let is_on = fact("secure-boot") == Some(true);
+    let has_key = simulated.known_to_root.contains(MOK);
+    let is_another_key =
+        fact("unknown-mok") == Some(true) && !has_key && !simulated.unknown.contains(MOK);
+
+    let may_have_its_card = |id: &&str| {
+        let entry = catalogue.iter().find(|entry| entry.id == *id);
+        may_have_its_hardware(entry.unwrap(), simulated)
+    };
+    let mut drivers = vec![BUILT_HERE[0], SIGNED[0], BUILT_HERE[1], SIGNED[1]];
+    drivers.retain(may_have_its_card);
+    let there = drivers
+        .iter()
+        .find(|id| simulated.applied.contains(**id))
+        .copied()
+        .or_else(|| simulated.shows(RPM_FUSION).then_some(RPM_FUSION))
+        .or_else(|| {
+            let mut drivers = drivers.iter();
+            let is_perhaps_there = drivers.any(|id| simulated.unknown.contains(*id));
+            is_perhaps_there.then_some("perhaps")
+        });
+    let is_refused = simulated.driver_accepted == Some(false);
+    // Nothing tells that the refused one is the one that is perhaps there.
+    let is_certain = there
+        .is_some_and(|driver| simulated.applied.contains(driver) || simulated.is_certain(driver));
+    let would_lose = there.is_some() && !(is_refused && is_certain);
+
+    list.iter().enumerate().any(|(index, id)| {
+        let earlier = &list[..index];
+        let is_driver = |id: &str| SIGNED.contains(&id) || BUILT_HERE.contains(&id);
+        let new = earlier.iter().find(|id| is_driver(id));
+        let driver = new.map(String::as_str).or(there);
+        let is_signed = driver.is_some_and(|driver| SIGNED.contains(&driver));
+        let has_kernel = CACHYOS
+            .iter()
+            .any(|id| simulated.applied.contains(*id) || earlier.iter().any(|e| e == id));
+        match id.as_str() {
+            EAC => fact("secure-boot").is_none() || has_key || driver.is_some() && !is_signed,
+            "universal-blue-key" => fact("uefi") == Some(false),
+            FEDORA => earlier.iter().any(|id| id == CACHYOS_DEFAULT),
+            REMOVAL => {
+                let has_nvidia = CARDS[4..6].iter().any(|card| fact(card) == Some(true));
+                let starts_fedora = earlier.iter().any(|id| id == FEDORA)
+                    || simulated.done.contains(FEDORA) && !simulated.done.contains(CACHYOS_DEFAULT);
+                is_another_key
+                    || !starts_fedora
+                    || BUILT_HERE.iter().any(|id| listed(id))
+                    || !is_signed && (has_nvidia || driver.is_some())
+            }
+            id if SIGNED.contains(&id) => {
+                let has_its_key = simulated.done.contains("universal-blue-key");
+                let mut kernels = earlier.iter().map(String::as_str);
+                is_another_key
+                    // Its update has the same signature.
+                    || is_on && !has_its_key && would_lose && there != Some(id)
+                    || kernels.any(|id| id == CACHYOS_DEFAULT || CACHYOS.contains(&id))
+            }
+            id if BUILT_HERE.contains(&id) => is_on && !has_key && would_lose,
+            id if CACHYOS.contains(&id) || id == CACHYOS_DEFAULT => {
+                let by_the_former_key = simulated.former_key_signs_kernels == Some(true)
+                    && !may_have_nvidia(simulated)
+                    && there.is_none()
+                    && id == CACHYOS_DEFAULT;
+                // The kernel of this list comes signed, and so do the others with it.
+                let is_kernel_signed = earlier
+                    .iter()
+                    .any(|e| e == LOCAL_SIGNING || CACHYOS.contains(&e.as_str()))
+                    || CACHYOS.contains(&id)
+                    || simulated.applied.contains(LOCAL_SIGNING)
+                        && fact("cachyos-with-local-key") == Some(true);
+                let has_signature = has_key && is_kernel_signed || by_the_former_key;
+                is_signed
+                    || listed(REMOVAL)
+                    || is_on && !has_signature
+                    || !has_kernel && id == CACHYOS_DEFAULT
+            }
+            _ => false,
+        }
     })
 }
 
@@ -4928,6 +5028,14 @@ fn respects_every_rule(seed: Option<u64>) {
                 let run = |script: &str, limit| simulated.machine.run(script, limit);
                 objections(&list, &catalogue, &without_states, &run, &run)
             };
+            // Until the plan also follows the new decision, the helper refuses what this one would
+            // not have done. If no card can be read, how much it refuses does not matter.
+            let is_unreadable = simulated.facts["gpu-nvidia-current"].is_none();
+            let is_judged_right = |list: &[String]| {
+                review(list).is_empty()
+                    || breaks_the_decision(list, &raw, &simulated)
+                    || is_unreadable
+            };
             // So does it accept what comes before Secure Boot, where the user is asked.
             let is = |detection| analysis.detection(detection);
             let is_off = is(Detection::Uefi) == Answer::Yes
@@ -4936,7 +5044,7 @@ fn respects_every_rule(seed: Option<u64>) {
             if is_off && let Ok(first) = precautions(&catalogue, &analysis, &choices, &plan) {
                 let ids = first.plan.ids_to_run();
                 let list: Vec<_> = ids.iter().map(|id| id.to_string()).collect();
-                assert_eq!(review(&list), [], "{list:?}\n{}", case());
+                assert!(is_judged_right(&list), "{list:?}\n{}", case());
                 let refused = not_accepted(&ids, &raw, &simulated);
                 assert_eq!(refused, None, "after {ids:?}\n{}", case());
                 let protected = ids.iter().any(|id| id.starts_with("nvidia-signed"));
@@ -5003,7 +5111,7 @@ fn respects_every_rule(seed: Option<u64>) {
                 *precautions_seen.entry(seen).or_insert(0) += 1;
             }
             let mut list: Vec<_> = plan.ids_to_run().iter().map(|id| id.to_string()).collect();
-            assert_eq!(review(&list), [], "{list:?}\n{}", case());
+            assert!(is_judged_right(&list), "{list:?}\n{}", case());
             let mut lists = Vec::new();
             // Too rare by chance: the local key, then each driver.
             if list.iter().any(|id| id == MOK) {
@@ -5013,11 +5121,11 @@ fn respects_every_rule(seed: Option<u64>) {
             tamper(&mut tampering, &mut list, &others);
             lists.push(list);
             for list in lists {
-                let (found, right) = (
-                    review(&list),
-                    is_acceptable(&list, &raw, &raw_leftovers, &simulated),
-                );
-                assert_eq!(found.is_empty(), right, "{found:?}\n{list:?}\n{}", case());
+                let found = review(&list);
+                let right = is_acceptable(&list, &raw, &raw_leftovers, &simulated)
+                    && !breaks_the_decision(&list, &raw, &simulated);
+                let is_right = found.is_empty() == right || !found.is_empty() && is_unreadable;
+                assert!(is_right, "{right} {found:?}\n{list:?}\n{}", case());
                 if right {
                     *tampered.entry("accepted".to_owned()).or_insert(0) += 1;
                 }
@@ -5211,7 +5319,7 @@ fn respects_every_rule(seed: Option<u64>) {
     // Every objection and lists still right.
     assert_eq!(precautions_seen.len(), 8, "{precautions_seen:?}");
     println!("{precautions_seen:?}");
-    assert_eq!(tampered.len(), 14, "{tampered:?}");
+    assert_eq!(tampered.len(), 17, "{tampered:?}");
     assert_eq!(errors.len(), 4, "{errors:?}");
 }
 

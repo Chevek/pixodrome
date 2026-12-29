@@ -229,10 +229,11 @@ fn without_an_nvidia_card_the_protected_games_come_back_in_two_passes() {
     }
 }
 
+/// Its key comes first, in an application of its own: the driver that is there works.
 #[test]
 fn with_an_nvidia_card_the_signed_driver_comes_before_the_removal() {
     for (card, [performance, signed]) in NVIDIA {
-        let mut case = case(card, &[performance], &enrolled_local_key());
+        let mut case = case(card, &[performance, UBLUE], &enrolled_local_key());
         let (_, output) = case.apply(&[], "\nn\nn\n");
         let way = format!("You can go back to them, with --add {signed}. It asks to remove");
         assert!(output.contains(&way), "{output}");
@@ -240,7 +241,7 @@ fn with_an_nvidia_card_the_signed_driver_comes_before_the_removal() {
 
         let (exit, output) = case.apply(&["--add", signed], "\ny\ny\n\ny\n");
         assert_eq!(exit, Exit::Success, "{output}");
-        let first = [UBLUE, signed, FEDORA, REMOVAL];
+        let first = [signed, FEDORA, REMOVAL];
         assert_eq!(case.executed(), first, "{output}");
         assert!(!case.has(performance) && case.has(signed));
 
@@ -248,11 +249,11 @@ fn with_an_nvidia_card_the_signed_driver_comes_before_the_removal() {
         let (_, output) = case.apply(&[], "\nn\nn\n");
         assert_eq!(case.executed(), first, "{output}");
 
-        // Both requests are lost, and both are made again.
+        // The request is lost, and made again.
         case.miss_the_mok_screen();
         let (exit, output) = case.apply(&["--add", signed], "\ny\ny\n\ny\n");
         assert_eq!(exit, Exit::Success, "{output}");
-        let again = [&first[..], &[UBLUE, REMOVAL]].concat();
+        let again = [&first[..], &[REMOVAL]].concat();
         assert_eq!(case.executed(), again, "{output}");
         case.assert_codes(2);
 
@@ -268,7 +269,7 @@ fn with_an_nvidia_card_the_signed_driver_comes_before_the_removal() {
 fn from_performance_and_a_cachyos_kernel_the_protected_games_come_back_too() {
     let kernels = ["kernel-cachyos-gcc", "kernel-cachyos-lts"];
     for ((card, [performance, signed]), kernel) in NVIDIA.into_iter().zip(kernels) {
-        let there = [performance, kernel, LOCAL_SIGNING, CACHYOS_DEFAULT];
+        let there = [performance, UBLUE, kernel, LOCAL_SIGNING, CACHYOS_DEFAULT];
         let mut case = case(card, &there, &enrolled_local_key());
         let (_, output) = case.apply(&[], "\nn\nn\n");
         let way = format!("You can go back to them, with --add {signed}. It asks to remove");
@@ -277,7 +278,7 @@ fn from_performance_and_a_cachyos_kernel_the_protected_games_come_back_too() {
 
         let (exit, output) = case.apply(&["--add", signed], "\ny\ny\n\ny\n");
         assert_eq!(exit, Exit::Success, "{output}");
-        let first = [UBLUE, signed, FEDORA, REMOVAL];
+        let first = [signed, FEDORA, REMOVAL];
         assert_eq!(case.executed(), first, "{output}");
         let refused = format!("{kernel} stays installed, but Secure Boot refuses to start it once");
         assert!(output.contains(&refused), "{output}");
@@ -308,8 +309,8 @@ fn the_key_is_not_removed_if_what_comes_first_fails() {
     assert_eq!(exit, Exit::Incomplete, "{output}");
     assert_eq!(amd.executed(), [FEDORA], "{output}");
     for (card, [performance, signed]) in NVIDIA {
-        for failing in [UBLUE, signed, FEDORA] {
-            let case = case(card, &[performance], &enrolled_local_key());
+        for failing in [signed, FEDORA] {
+            let case = case(card, &[performance, UBLUE], &enrolled_local_key());
             let case = fails(case, failing);
             let (exit, output) = case.apply(&["--add", signed], "\ny\ny\n\ny\n");
             assert_eq!(exit, Exit::Incomplete, "{output}");

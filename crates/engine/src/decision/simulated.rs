@@ -14,7 +14,7 @@ use super::{
 };
 use crate::role::LeftoverRole;
 use crate::{
-    Analysis, Answer, Catalogue, CommandOutput, DRIVER_ELSEWHERE_CHECK, DRIVER_MODULE_CHECK,
+    Analysis, Answer, Catalogue, DRIVER_ELSEWHERE_CHECK, DRIVER_MODULE_CHECK,
     DRIVER_MODULE_KERNELS, DRIVER_SIGNATURE_CHECK, EXPECTED_RESTART, ExpectedRestart,
     FEDORA_SIGNATURE_CHECK, FORMER_KEY_KERNELS_CHECK, FORMER_LOCAL_KEY, FORMER_PERSONAL_KEY,
     KEPT_KERNEL_CHECK, KERNEL_IN_USE_CHECK, LOCAL_KEY, Machine, analyse, load_catalogue,
@@ -396,16 +396,12 @@ fn root_finds_out_by_itself_which_key_is_enrolled() {
         ..ORDINARY
     };
     let machine = machine(&facts);
+    let key_check = entries.get(Step::EnrolLocalKey).check.as_deref().unwrap();
     let as_root = |code| {
+        machine.change_command(key_check, code, "");
         let mut analysis = analyse(&machine).unwrap();
-        let answer = |_: &str, _| {
-            Ok(CommandOutput {
-                code: Some(code),
-                ..CommandOutput::default()
-            })
-        };
         let run = |script: &str, limit| machine.run(script, limit);
-        analysis.check_decision_states(&CATALOGUE, &run, &answer);
+        analysis.check_decision_states(&CATALOGUE, &run);
         Facts::new(&entries, &analysis)
     };
     assert_eq!(as_root(0), facts);
