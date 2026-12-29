@@ -112,7 +112,50 @@ case_cachyos_local_key() {
     expect_plan "state $default" "done"
     expect_plan "state $signing" "done"
     expect_plan "retained eac-boot-entry kernel-fedora-default" ""
-    expect_plan warnings ""
+    expect_plan warnings protected-games-on-request
+    back_to_the_protected_games
+}
+
+# From there, back to the entry for Easy Anti-Cheat: the kernel of Fedora by default, then the
+# local key goes, and it alone. The CachyOS kernel stays, and is refused.
+# shellcheck disable=SC2016
+back_to_the_protected_games() {
+    local removal=akmods-key-removal fedora=kernel-fedora-default former=/var/lib/pixodrome/former-local-key.der commands
+    choices=(--add $removal)
+    expect_plan "retained $fedora $removal" "$fedora $removal"
+    expect_plan warnings "refused-kernels eac-entry-later"
+    commands="$(ask commands $removal)" || fail "no plan"
+    if as_pixodrome $removal "$commands"; then fail "the key goes while the CachyOS kernel is the default one"; fi
+    expect "nothing is asked for" "[[ ! -s /root/requests ]]"
+
+    # akmods makes another key, and another program had its own enrolled.
+    expect "akmods has another key" 'cp /etc/pki/akmods/certs/public_key.der /root/former.der
+        locale() { echo US; }; export -f locale; kmodgenca -a -f; refute cmp /etc/pki/akmods/certs/public_key.der /root/former.der
+        /usr/libexec/pixodrome/pixodrome-local-key publish; cmp /root/former.der '$former
+    expect "another program too" 'openssl req -new -x509 -newkey rsa:2048 -nodes -subj /CN=other -keyout /dev/null \
+        -outform DER -out /root/enrolled/other.der; show-keys'
+    expect_plan warnings "refused-kernels other-unknown-key"
+    apply $removal
+    expect_default "before the key goes" "$last"
+    expect "only the former local key goes" "[[ \$(< /root/requests) == '--delete $former' ]]"
+    inside "rm /root/enrolled/other.der; show-keys" || fail "the other key stays"
+
+    choices=()
+    expect_plan "retained secure-boot-mok $signing $default eac-boot-entry" ""
+    expect_plan warnings "refused-kernels eac-entry-later"
+    expect "the MOK screen is missed" "rm /root/requests; show-keys"
+    expect_default "it starts all the same" "$last"
+    choices=(--add $removal)
+    apply $removal
+    expect "the request is made again" "[[ \$(< /root/requests) == '--delete $former' ]]"
+
+    expect "it is confirmed" "rm /root/requests /root/enrolled/akmods.der; show-keys"
+    choices=()
+    expect_plan "retained $kernel $signing $default eac-boot-entry" "$kernel eac-boot-entry"
+    expect_plan warnings refused-kernels
+    expect_signature "Secure Boot refuses the CachyOS kernel" 1 kernel "$newer.x86_64"
+    apply eac-boot-entry
+    expect "the entry has the kernel of Fedora" "grep -x 'version $last.x86_64' /boot/loader/entries/*-pixodrome-eac.conf"
 }
 
 # The COPR of the LTO kernel replaces the akmods of Fedora by its own. The key must be created

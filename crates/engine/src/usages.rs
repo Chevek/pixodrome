@@ -9,7 +9,7 @@ use crate::secure_boot::{
     KernelVerdict, driver_for_secure_boot, kernel_verdict, kernels_not_accepted, way_back_to_fedora,
 };
 use crate::suitability::may_have_its_hardware;
-use crate::{Answer, Detection, Modification, State, Usage, Warning};
+use crate::{Answer, Detection, LocalKey, Modification, State, Usage, Warning};
 
 /// What the games that need Easy Anti-Cheat v2 take on this computer.
 pub(crate) struct ToPlay<'a> {
@@ -105,7 +105,8 @@ impl<'a> Resolution<'a, '_> {
         let to_play = self.to_play_protected_games(selection)?;
         let after = &to_play.first?.id;
         let expected = self.analysis.expected_restart.as_ref();
-        let is_asked = expected.is_some_and(|expected| expected.modifications.contains(after));
+        let is_asked = expected.is_some_and(|expected| expected.modifications.contains(after))
+            || self.analysis.local_key() == LocalKey::Leaving;
         (is_asked || selection.contains(after)).then(|| Warning::EacEntryLater {
             id: EAC_ENTRY.into(),
             after: after.clone(),

@@ -44,6 +44,7 @@ revoke() {
     kept="$(grep -v -- "^$1 " "$requests" || true)"
     echo -n "${kept:+$kept$'\n'}" > "$requests"
     : > "$state/${1#--}-code"
+    ! command -v show-keys > /dev/null || show-keys
 }
 request() {
     local first second

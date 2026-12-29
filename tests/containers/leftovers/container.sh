@@ -87,7 +87,7 @@ install_pixodrome() {
     local file
     podman exec "$container" mkdir -p /usr/libexec/pixodrome /usr/share/pixodrome /root/enrolled
     podman cp "$here/system/keys" "$container:/usr/share/pixodrome/keys"
-    for file in pixodrome-{nvidia-signed,mok,akmods-key,local-key,personal-key,driver-kernel,fedora-kernel,driver-module,module-build,dnf-plan,default-kernel,kept-kernel,signatures,nouveau} 96-pixodrome-sign.install \
+    for file in pixodrome-{nvidia-signed,mok,akmods-key,local-key,local-key-removal,personal-key,driver-kernel,fedora-kernel,driver-module,module-build,dnf-plan,default-kernel,kept-kernel,signatures,nouveau} 96-pixodrome-sign.install \
         96-pixodrome-nvidia-titles.install 97-pixodrome-eac.install 98-pixodrome-{driver,fedora}-default.install; do
         podman cp "$here/system/$file" "$container:/usr/libexec/pixodrome/"
     done
@@ -167,27 +167,22 @@ certificates() {
         number $((size + 44)); number 0; number $((size + 16)); head -c 16 /dev/zero; cat "$key"
     done
 }
-{
-    certificates /root/fedora-ca.der /root/enrolled/*
-    [[ ! -e /root/unknown-key ]] || cat /root/unknown-key
-} > "MokListRT-$shim"
-mapfile -t requested < <(sed -n "s/^--import //p" /root/requests 2> /dev/null)
-if [[ ${#requested[@]} -gt 0 ]]; then certificates "${requested[@]}" > "MokNew-$shim"; else rm -f "MokNew-$shim"; fi
+certificates /root/fedora-ca.der /root/enrolled/* > "MokListRT-$shim"
+# What the next start will ask, that only root can read.
+umask 077
+for request in "import MokNew" "delete MokDel"; do
+    read -r option variable <<< "$request"
+    mapfile -t requested < <(sed -n "s/^--$option //p" /root/requests 2> /dev/null)
+    if [[ ${#requested[@]} -gt 0 ]]; then certificates "${requested[@]}" > "$variable-$shim"; else rm -f "$variable-$shim"; fi
+done
 END
         chmod +x /usr/local/bin/show-keys' || fail "the keys cannot be shown"
 }
 
-# Secure Boot is on, the key of akmods is enrolled, and the firmware lists the
-# fingerprint of an unknown key.
+# Secure Boot is on, and the key of akmods is enrolled.
 show_unknown_key() {
-    # shellcheck disable=SC2016
-    inside 'cp /etc/pki/akmods/certs/public_key.der /root/enrolled/akmods.der
-        {
-            printf "\x26\x16\xc4\xc1\x4c\x50\x92\x40\xac\xa9\x41\xf9\x36\x93\x43\x28"
-            printf "\x4c\0\0\0\0\0\0\0\x30\0\0\0"
-            head -c 16 /dev/zero; head -c 32 /dev/zero | tr "\0" "\7"
-        } > /root/unknown-key' || fail "the unknown key cannot be shown"
     show_firmware 1
+    enrol_local_key
 }
 
 # The user confirmed the key of akmods on the MOK screen: shim lists its certificate.
@@ -323,7 +318,8 @@ elif kind == "to-run":
         needed.add(id := left.pop())
         left += retained[id]["requires"]
         # One of several is enough: those that are retained.
-        left += [other for other in retained[id].get("requires_if_secure_boot", []) if other in retained]
+        for field in ("requires_if_secure_boot", "requires_if_nvidia"):
+            left += [other for other in retained[id].get(field, []) if other in retained]
     print(*(id for id, entry in retained.items() if id in needed and entry["to_run"]))
 elif kind == "later":
     print(*(w["after"] for w in plan["warnings"] if w["code"] == "eac-entry-later"))

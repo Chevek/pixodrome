@@ -412,6 +412,15 @@ fn before_the_restart_nothing_needs_the_key_that_leaves() {
     }
 }
 
+/// The note of the root helper is lost, or something else asked for this removal.
+#[test]
+fn the_request_that_waits_is_enough_to_announce_the_entry() {
+    let catalogue = catalogue();
+    let machine = machine(RADEON).local_key_to_delete(false);
+    let plan = plan(&catalogue, &machine, &[]);
+    assert_eq!(told(&plan), [entry_later(&[REMOVAL])]);
+}
+
 /// The key is gone: the entry comes, and this kernel, which is still there, asks for no key.
 #[test]
 fn once_the_key_is_gone_the_entry_comes() {
