@@ -98,18 +98,15 @@ pub enum Warning {
     /// Earlier applications wait for a restart, which has not happened. Whether it
     /// is safe also depends on the drivers being built, which the plan does not know.
     RestartExpected(ExpectedRestart),
-    /// The startup menu always starts the same entry, whatever the default kernel is. Before
-    /// the warnings that speak of this kernel: until the user corrects it, what they say of
-    /// it has no effect. To say in the report too. At least one of the two is there.
+    /// The startup menu always starts the same entry, whatever the default kernel is, or may do
+    /// so. Before the warnings that speak of this kernel: until the user corrects it, what they
+    /// say of it has no effect. To say in the report too. At least one of the two is there.
     DefaultKernelIgnored {
+        /// If not, the setting cannot be read: not to affirm.
+        is_known: bool,
         /// Installed all the same, but the kernel that starts may lack its module.
         driver: Option<String>,
         /// Its commands fail until then, without changing anything.
-        kernel_choice: Option<String>,
-    },
-    /// Whether the startup menu ignores the default kernel is unknown. The same fields.
-    DefaultKernelUnknown {
-        driver: Option<String>,
         kernel_choice: Option<String>,
     },
     /// This key can only be enrolled while the firmware is in Setup Mode, and
@@ -237,6 +234,10 @@ pub enum Warning {
         planned_key: Option<String>,
         /// What else the user can do.
         ways: Vec<WayOut>,
+        /// For a driver built on this computer: what to run if Secure Boot still refuses it once
+        /// it accepts the key of this computer. Another key signed it then, or none, and only root
+        /// can tell before. `None` if [`WayOut::RebuildDriver`] already says it.
+        rebuild_once_accepted: Option<&'static str>,
     },
     /// It is applied and cannot be with these retained modifications. It stays
     /// on the system: nothing can be undone yet.

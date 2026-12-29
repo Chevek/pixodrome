@@ -300,6 +300,7 @@ update_signed() {
 restart_with() {
     inside "rm -f /run/pixodrome-next-kernel; sed -i 's/echo .*; else/echo $1; else/' /usr/bin/uname; [[ \$(uname -r) == $1 ]]" ||
         fail "the kernel $1 cannot be shown as the running one"
+    echo "$1" > "$work/osrelease"
 }
 
 # The only one with the module of the signed driver.

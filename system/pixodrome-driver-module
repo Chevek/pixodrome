@@ -20,6 +20,12 @@
 #   pixodrome-driver-module expected             without root: whether this computer has an
 #                                                NVIDIA card and its driver. 10: no driver,
 #                                                11: no card, another code: unknown
+#   pixodrome-driver-module failures             without root: the kernels for which the installed
+#                                                version could not be built, as Pixodrome noted
+#                                                it, or akmods by itself
+#   pixodrome-driver-module rebuildable KERNEL   without root: whether akmods can very probably
+#                                                build the installed version for it: it has the
+#                                                module of another version, and nothing failed since
 #   pixodrome-driver-module build KERNEL         as root: builds it now if it is missing.
 #                                                Fails if it is still missing afterwards
 #   pixodrome-driver-module at-startup KERNEL    as root: if it is missing, has akmods build
@@ -75,6 +81,23 @@ has_module() {
     fi
     version="$(modinfo -k "$1" -F version nvidia 2> /dev/null)" || return 1
     [[ -n $version ]] && grep -qFx -- "$version" <<< "$versions"
+}
+
+failures() {
+    local version log
+    driver_versions | sort -u | while read -r version; do
+        awk -v driver="$version" '$2 == driver { print $1 }' "$root/var/lib/pixodrome/driver-not-built" 2> /dev/null || true
+        for log in "$root"/var/cache/akmods/nvidia*/"$version"-*-for-*.failed.log; do
+            log="${log##*-for-}"
+            [[ $log == "*.failed.log" ]] || echo "${log%.failed.log}"
+        done
+    done
+}
+
+# Without akmods, nothing would ever build it.
+is_rebuildable() {
+    command -v akmods > /dev/null && ! is_signed_driver && ! has_module "$1" &&
+        modinfo -k "$1" -F version nvidia > /dev/null 2>&1 && ! grep -qxF -- "$1" <<< "$(failures)"
 }
 
 die() { echo "pixodrome-driver-module: $*" >&2; exit 1; }
@@ -153,7 +176,9 @@ case "${1:-}" in
     order) order "${2:-}" ;;
     origin) origin ;;
     expected) expected ;;
+    failures) failures ;;
+    rebuildable) is_rebuildable "${2:?a kernel}" ;;
     build) build "${2:?a kernel}" ;;
     at-startup) at_startup "${2:?a kernel}" ;;
-    *) die "usage: check [KERNEL], kernels, order [SERIES], origin, expected, build KERNEL, at-startup KERNEL" ;;
+    *) die "usage: check [KERNEL], kernels, order [SERIES], origin, expected, failures, rebuildable KERNEL, build KERNEL, at-startup KERNEL" ;;
 esac

@@ -198,6 +198,12 @@ pub struct Report {
 }
 
 impl Report {
+    /// Whether the commands of this step were started.
+    pub(crate) fn was_run(&self, id: &str) -> bool {
+        let mut steps = self.steps.iter();
+        steps.any(|step| step.id == id && step.outcome.was_run())
+    }
+
     /// Whether nothing is left to do, apart from what waits for the restart.
     pub fn is_complete(&self) -> bool {
         self.confirms_every_step() && self.driver_build.is_none()

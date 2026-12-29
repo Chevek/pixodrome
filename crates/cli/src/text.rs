@@ -15,9 +15,9 @@ use crate::style::{Style, Styles};
 use pixodrome_engine::{
     ActionKind, Analysis, Answer, ChoiceError, Desktop, Detection, Excluded, ExcludedReason,
     FedoraDefault, KernelRefusal, LeftInPlaceReason, LeftoverOutcome, Mode, Modification, NotReady,
-    NotReadyReason, Plan, PlannedLeftover, REMOVE_REFUSED_KERNELS, REMOVE_SUPERSEDED_KERNEL,
-    Refusal, RefusedKernels, Retained, RetainedReason, SUPPORTED_FEDORA, State, UndeterminedReason,
-    Usage, Warning, WayOut,
+    NotReadyReason, Plan, PlannedLeftover, REBUILD_DRIVER, REMOVE_REFUSED_KERNELS,
+    REMOVE_SUPERSEDED_KERNEL, Refusal, RefusedKernels, Retained, RetainedReason, SUPPORTED_FEDORA,
+    State, UndeterminedReason, Usage, Warning, WayOut,
 };
 
 /// What the user reads the plan for.
@@ -433,7 +433,7 @@ fn not_ready(modifications: &[NotReady], at_next_start: bool) -> String {
             NotReadyReason::OtherKey => format!(
                 ". {id} was built on this computer with another key: once nothing is left to \
                  apply, build it again with your personal key, which takes a few minutes, with \
-                 sudo /usr/libexec/pixodrome/pixodrome-driver-key rebuild"
+                 {REBUILD_DRIVER}"
             ),
             NotReadyReason::MissingKey => format!(
                 ". {id} is installed, but the firmware does not have its key, and this plan \
@@ -579,7 +579,19 @@ fn refused_kernels(refused: &RefusedKernels, fedora: FedoraDefault, ways: &[WayO
 }
 
 /// The driver of the NVIDIA card is there, and Secure Boot keeps it from loading.
-fn refused_driver(driver: &str, planned_key: Option<&str>, ways: &[WayOut]) -> String {
+fn refused_driver(
+    driver: &str,
+    planned_key: Option<&str>,
+    ways: &[WayOut],
+    rebuild_once_accepted: Option<&str>,
+) -> String {
+    let rebuilds = |way: &WayOut| matches!(way, WayOut::RebuildDriver { .. });
+    let is_built_here = rebuild_once_accepted.is_some() || ways.iter().any(rebuilds);
+    let its_key = if is_built_here {
+        "the key of this computer, which signs the drivers built here"
+    } else {
+        "its key"
+    };
     let mut text = format!(
         "Secure Boot is on, and refuses the NVIDIA driver {driver}, which is installed: no key \
          that it accepts signs it. The graphics card cannot use this driver, and \
@@ -587,7 +599,7 @@ fn refused_driver(driver: &str, planned_key: Option<&str>, ways: &[WayOut]) -> S
     );
     if let Some(key) = planned_key {
         text.push_str(&format!(
-            "This plan asks Secure Boot to accept its key, with {key}: confirm it on the MOK \
+            "This plan asks Secure Boot to accept {its_key}, with {key}: confirm it on the MOK \
              screen, a blue screen, at the next start. "
         ));
     }
@@ -602,19 +614,26 @@ fn refused_driver(driver: &str, planned_key: Option<&str>, ways: &[WayOut]) -> S
             WayOut::StayOnFedora | WayOut::SignKernels { .. } => continue,
             WayOut::ProtectedGames { add } => protected_games(add),
             WayOut::SignDriver { add, setup_mode } => format!(
-                "keep this driver, and have Secure Boot accept its key, with {}. It takes {}",
+                "keep this driver, and have Secure Boot accept {its_key}, with {}. It takes {}",
                 additions(add),
                 signing_step(*setup_mode)
             ),
             WayOut::RebuildDriver { command } => format!(
-                "build this driver again with the present key of this computer, if Secure Boot \
-                 already accepts this key: {command}. It takes a few minutes, then restart"
+                "build this driver again with the key of this computer, once Secure Boot accepts \
+                 this key: {command}. It takes a few minutes, then restart"
             ),
             WayOut::TurnSecureBootOff => TURN_SECURE_BOOT_OFF.into(),
         };
         text.push_str(&format!("\n   - {way};"));
     }
     text.pop();
+    if let Some(command) = rebuild_once_accepted {
+        text.push_str(&format!(
+            ".\n   If Secure Boot accepts the key of this computer and still refuses this driver, \
+             another key signed it, or none: build it again with {command}. It takes a few \
+             minutes, then restart"
+        ));
+    }
     text
 }
 
@@ -741,13 +760,17 @@ pub fn warning(warning: &Warning) -> String {
             text
         }
         Warning::DefaultKernelIgnored {
+            is_known,
             driver,
             kernel_choice,
-        } => default_kernel::ignored(driver.as_deref(), kernel_choice.as_deref()),
-        Warning::DefaultKernelUnknown {
-            driver,
-            kernel_choice,
-        } => default_kernel::unknown(driver.as_deref(), kernel_choice.as_deref()),
+        } => {
+            let say = if *is_known {
+                default_kernel::ignored
+            } else {
+                default_kernel::unknown
+            };
+            say(driver.as_deref(), kernel_choice.as_deref())
+        }
         Warning::SetupModeNeeded { key, dependents } => {
             let with = with_dependents(dependents);
             format!(
@@ -887,8 +910,9 @@ pub fn warning(warning: &Warning) -> String {
             driver,
             planned_key,
             ways,
+            rebuild_once_accepted,
             ..
-        } => refused_driver(driver, planned_key.as_deref(), ways),
+        } => refused_driver(driver, planned_key.as_deref(), ways, *rebuild_once_accepted),
         Warning::AppliedIncompatible { applied, with } => format!(
             "{applied} is already applied and incompatible with {}, retained below. {NO_UNDO}",
             with.join(", ")

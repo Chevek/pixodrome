@@ -571,6 +571,7 @@ fn warning(warning: &Warning) -> Value {
             json!({ "code": "risky-setup-mode-avoided", "key": key, "dependents": dependents })
         }
         Warning::DefaultKernelIgnored {
+            is_known: true,
             driver,
             kernel_choice,
         } => json!({
@@ -579,7 +580,8 @@ fn warning(warning: &Warning) -> Value {
             "kernel_choice": kernel_choice,
             "command": FOLLOW_DEFAULT_KERNEL,
         }),
-        Warning::DefaultKernelUnknown {
+        Warning::DefaultKernelIgnored {
+            is_known: false,
             driver,
             kernel_choice,
         } => json!({
@@ -690,12 +692,14 @@ fn warning(warning: &Warning) -> Value {
             keys,
             planned_key,
             ways,
+            rebuild_once_accepted,
         } => json!({
             "code": "nvidia-key-missing",
             "driver": driver,
             "keys": keys,
             "planned_key": planned_key,
             "ways": ways,
+            "rebuild_once_accepted": rebuild_once_accepted,
         }),
         Warning::AppliedIncompatible { applied, with } => {
             json!({ "code": "applied-incompatible", "applied": applied, "with": with })

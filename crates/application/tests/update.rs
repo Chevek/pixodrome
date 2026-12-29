@@ -135,8 +135,8 @@ fn failures_have_their_code() {
         json!({ "event": "update-report", "outcome": {
             "code": "failed",
             "reason": { "code": "unexpected-removal", "packages": ["kernel-core"] },
-            "messages": ["Action sent error message: Pixodrome [a-random-token] blocks removals \
-                          that are not declared: kernel-core"],
+            "messages": ["Action sent error message: Pixodrome [a-random-token] blocks these \
+                          removals, not declared or of a kernel that must stay: kernel-core"],
         }})
     );
     assert_eq!(

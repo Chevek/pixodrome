@@ -3148,9 +3148,19 @@ fn a_driver_that_secure_boot_refuses_gives_one_warning_with_the_ways_out() {
                     driver: named,
                     planned_key,
                     ways,
+                    rebuild_once_accepted,
                     ..
                 } => {
                     assert_eq!(named, driver);
+                    // Nothing says without root which key signed it, or whether one did: the key
+                    // of today may not be enough. Said once.
+                    let signs = |way: &WayOut| matches!(way, WayOut::SignDriver { .. });
+                    let rebuilds = |way: &WayOut| matches!(way, WayOut::RebuildDriver { .. });
+                    let asks = planned_key.is_some() || ways.iter().any(signs);
+                    assert_eq!(
+                        rebuild_once_accepted,
+                        (asks && !ways.iter().any(rebuilds)).then_some(REBUILD_DRIVER)
+                    );
                     Some((planned_key, ways))
                 }
                 Warning::NotReadyForSecureBoot { modifications, .. } => {
@@ -3220,21 +3230,41 @@ fn a_driver_that_secure_boot_refuses_gives_one_warning_with_the_ways_out() {
 #[test]
 fn a_leftover_driver_that_secure_boot_refuses_is_told_too() {
     let catalogue = catalogue();
-    let machine = with_rpm_fusion(&catalogue, machine(RTX_5090, V3_FLAGS, true));
-    let machine = machine.command(DRIVER_SIGNATURE_CHECK, 1, "");
-    let plan = plan_with(&catalogue, &machine, &[], &[]);
-    let expected = Warning::NvidiaKeyMissing {
-        driver: RPM_FUSION.into(),
-        keys: vec![],
-        planned_key: None,
-        ways: vec![
-            WayOut::ProtectedGames {
-                add: vec!["nvidia-signed".into()],
-            },
-            WayOut::TurnSecureBootOff,
-        ],
+    let mok = "secure-boot-mok";
+    let told = |machine: FakeMachine, added: &[&str]| {
+        let machine = with_rpm_fusion(&catalogue, machine).command(DRIVER_SIGNATURE_CHECK, 1, "");
+        let plan = plan_with(&catalogue, &machine, added, &[]);
+        let mut warnings = plan.warnings.into_iter();
+        warnings.find(|warning| matches!(warning, Warning::NvidiaKeyMissing { .. }))
     };
-    assert!(plan.warnings.contains(&expected), "{:?}", plan.warnings);
+    let expected = |planned: bool, ways: &[WayOut], rebuild: bool| {
+        Some(Warning::NvidiaKeyMissing {
+            driver: RPM_FUSION.into(),
+            keys: vec!["secure-boot-key".into(), mok.into()],
+            planned_key: planned.then(|| mok.into()),
+            ways: [ways, &[WayOut::TurnSecureBootOff]].concat(),
+            rebuild_once_accepted: rebuild.then_some(REBUILD_DRIVER),
+        })
+    };
+    let protected_games = WayOut::ProtectedGames {
+        add: vec!["nvidia-signed".into()],
+    };
+    // The same akmods builds it, and signs it with the same key.
+    let accept = WayOut::SignDriver {
+        add: vec![mok.into()],
+        setup_mode: false,
+    };
+    let rebuild = WayOut::RebuildDriver {
+        command: REBUILD_DRIVER,
+    };
+    let computer = || machine(RTX_5090, V3_FLAGS, true);
+    let ways = [protected_games.clone(), accept.clone()];
+    assert_eq!(told(computer(), &[]), expected(false, &ways, true));
+    assert_eq!(told(computer(), &[mok]), expected(true, &[], true));
+    // Perhaps this key, and then it did not sign this driver.
+    let unknown = computer().secure_boot(true, Some(&unknown_mok()));
+    let ways = [protected_games, accept, rebuild];
+    assert_eq!(told(unknown, &[]), expected(false, &ways, false));
 }
 
 /// A kernel of CachyOS refuses the driver, whatever signed it, and this is already told.
@@ -3290,6 +3320,8 @@ fn asks_for_the_missing_key_of_the_signed_driver_and_nothing_else() {
             keys: vec![SIGNED_KEY.into()],
             planned_key: planned.then(|| SIGNED_KEY.into()),
             ways: [ways, &[WayOut::TurnSecureBootOff]].concat(),
+            // Its key is known: nothing is built here.
+            rebuild_once_accepted: None,
         };
         let accept = WayOut::SignDriver {
             add: vec![signed.into()],
@@ -5158,7 +5190,11 @@ fn violations(
                 keys,
                 planned_key,
                 ways,
+                rebuild_once_accepted,
             } => {
+                let built_here = !driver.starts_with("nvidia-signed");
+                let rebuilt = rebuild_once_accepted.is_some();
+                check(built_here || !rebuilt, driver, "built nowhere here");
                 let no_key = keys.iter().all(|key| !simulated.applied.contains(key));
                 let certain = match simulated.driver_accepted {
                     Some(accepted) => !accepted,

@@ -100,6 +100,52 @@ built $new
 starts "once it has it" $new
 is "nothing is left to build either" "$(units)" ""
 
+# An update brings another version of the driver and a new kernel at once: no module works any
+# more. The kernel that is kept, for which akmods could build the driver, stays, and gets its
+# module again. The new one is tried too.
+next_driver() { driver "$1" "$2"; with_package "akmod-$1" "$2"; }
+akmods_failed() { mkdir -p "$PIXODROME_ROOT/var/cache/akmods/nvidia"; touch "$PIXODROME_ROOT/var/cache/akmods/nvidia/$2-1-for-$1.failed.log"; }
+noted() { cat "$PIXODROME_ROOT/var/lib/pixodrome/waiting-kernel" 2> /dev/null || true; }
+for choice in none "$hooks/98-pixodrome-fedora-default.install"; do
+    computer $old
+    [[ $choice == none ]] || touch "$choice"
+    next_driver nvidia-driver-580xx 580.196.11; module $old 580.196.11
+    comes $new; akmods_failed $new 580.196.11
+    next_driver nvidia-driver-580xx 580.200.01
+    comes $newest
+    starts "a new driver and a new kernel, choice ${choice##*/}: the kernel that is kept" $old
+    is "both are built at the next start" "$(units | xargs -n 1 | grep -vF $new | xargs)" "akmods@$old.service akmods@$newest.service"
+    is "the new one waits" "$(noted)" "$newest $old"
+    akmods_failed $newest 580.200.01; built $old 580.200.01
+    starts "the driver only builds for the kernel that is kept" $old
+    is "the new one still waits" "$(noted)" "$newest $old"
+    built $newest 580.200.01
+    starts "until the driver builds for it" $newest
+    is "no kernel is kept any more" "$(noted)" ""
+done
+# The same when the LTS kernel of CachyOS has the driver.
+computer $lts; next_driver nvidia-driver-580xx 580.196.11; module $lts 580.196.11
+next_driver nvidia-driver-580xx 580.200.01; comes $newest
+starts "a new driver and a new kernel of another kind" $lts
+
+# An ordinary computer: the last kernel takes its place as soon as it can.
+computer $old; module $old 620.85.02
+next_driver nvidia-driver 630.10.01; comes $new
+starts "a new driver and a new kernel: the last one that had the driver" $old
+built $new 630.10.01
+starts "the new kernel, once it has its module" $new
+is "nothing waits any more" "$(noted)" ""
+computer $old $new; module $old 620.85.02; module $new 620.85.02
+next_driver nvidia-driver 630.10.01; comes $newest
+starts "of two that had the driver, the last one" $new
+akmods_failed $new 630.10.01; akmods_failed $newest 630.10.01; akmods_failed $old 630.10.01
+comes 7.4.1-300.fc45.x86_64
+starts "none can be built any more: the last kernel" 7.4.1-300.fc45.x86_64
+computer $old; module $old 620.85.02; rm "$PIXODROME_ROOT/bin/akmods"
+next_driver nvidia-driver 630.10.01; comes $new
+starts "nothing builds modules here: the last kernel" $new
+fake akmods 'exit 0'
+
 # Other kernels, without any choice.
 computer $new; module $new 620.85.02
 comes $cachyos

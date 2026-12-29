@@ -36,8 +36,8 @@ pub struct NextSteps<'a> {
     /// The kernels that this application installed without a signature: to say that
     /// Secure Boot would refuse them, as [`Warning::UnsignedKernels`] does.
     pub unsigned_kernels: Option<Warning>,
-    /// [`Warning::DefaultKernelIgnored`] or [`Warning::DefaultKernelUnknown`], if this
-    /// application ran what it is about: the kernel that starts may not be the one chosen.
+    /// [`Warning::DefaultKernelIgnored`], if this application ran what it is about: the kernel
+    /// that starts may not be the one chosen.
     pub default_kernel: Option<&'a Warning>,
     /// [`Warning::KernelKept`], if this application ran the driver and an older kernel of
     /// Fedora is now kept for it.
@@ -151,18 +151,12 @@ impl<'a> NextSteps<'a> {
             }
             _ => None,
         });
-        let was_run = |id: &Option<String>| {
-            let mut steps = report.steps.iter();
-            steps.any(|step| Some(&step.id) == id.as_ref() && step.outcome.was_run())
-        };
+        let was_run = |id: &Option<String>| id.as_ref().is_some_and(|id| report.was_run(id));
         let default_kernel = plan.warnings.iter().find(|warning| match warning {
             Warning::DefaultKernelIgnored {
                 driver,
                 kernel_choice,
-            }
-            | Warning::DefaultKernelUnknown {
-                driver,
-                kernel_choice,
+                ..
             } => was_run(driver) || was_run(kernel_choice),
             _ => false,
         });
