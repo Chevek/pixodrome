@@ -34,14 +34,15 @@ cache="${PIXODROME_TEST_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/pixodrome-tests}"
 # made again there. Nor has this computer with PIXODROME_NO_SHORTCUTS=1.
 has_shortcuts() { [[ -z ${GITHUB_ACTIONS:-}${PIXODROME_NO_SHORTCUTS:-} ]]; }
 
-# The options of podman for them, as an array, faster: what ccache has made.
+# The options of podman for them, as an array, faster: what ccache and depmod have made.
 # shellcheck disable=SC2034  # for the scripts that start the containers
 find_shortcuts() {
     faster=()
     has_shortcuts || return 0
     # For root and akmods of each container.
-    mkdir -p "$cache/compiled"/ccache
-    chmod 777 "$cache/compiled"/ccache
+    mkdir -p "$cache/compiled"/{ccache,depmod}
+    chmod 777 "$cache/compiled"/{ccache,depmod}
+    find "$cache/compiled/depmod" -mindepth 1 -maxdepth 1 -mtime +14 -exec rm -rf {} +
     faster=(--volume "$cache/compiled:/var/cache/compiled:z")
 }
 
