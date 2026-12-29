@@ -57,6 +57,28 @@ impl<'a> Selection<'a> {
         self
     }
 
+    /// With these, which the decision about the kernel, the driver and the key brings.
+    pub(crate) fn with_entries(mut self, entries: &[&'a Modification]) -> Self {
+        self.0.extend(entries.iter().map(|entry| Selected {
+            modification: entry,
+            choice: None,
+        }));
+        self
+    }
+
+    /// The same, with the choice that brought each of these entries. The others keep theirs.
+    pub(crate) fn with_choices(
+        mut self,
+        choice: impl Fn(&Modification) -> Option<&'a str>,
+    ) -> Self {
+        for selected in &mut self.0 {
+            if selected.modification.role.is_some() {
+                selected.choice = choice(selected.modification);
+            }
+        }
+        self
+    }
+
     pub(crate) fn modifications(&self) -> impl Iterator<Item = &'a Modification> {
         self.0.iter().map(|selected| selected.modification)
     }
@@ -92,6 +114,9 @@ pub(crate) struct Resolution<'a, 'i> {
     pub(crate) essentials: Selection<'a>,
     /// All that this machine could receive, one way or another.
     possible: Selection<'a>,
+    /// What has a role in the decision about the kernel, the driver and the key is already settled:
+    /// these rules neither add any nor replace it.
+    follows_decision: bool,
 }
 
 impl<'a, 'i> Resolution<'a, 'i> {
@@ -106,6 +131,7 @@ impl<'a, 'i> Resolution<'a, 'i> {
             choices,
             essentials: Selection::default(),
             possible: Selection::default(),
+            follows_decision: false,
         };
         let suits = |m: &Modification| suits(m, analysis);
         resolution.essentials = resolution.grow(Selection::default(), |m, selection| {
@@ -123,6 +149,22 @@ impl<'a, 'i> Resolution<'a, 'i> {
         });
         resolution.possible = possible;
         resolution
+    }
+
+    /// For the modifications around the decision.
+    pub(crate) fn around_decision(
+        catalogue: &'a Catalogue,
+        analysis: &'i Analysis,
+        choices: &'i Choices,
+    ) -> Self {
+        Self {
+            follows_decision: true,
+            ..Self::new(catalogue, analysis, choices)
+        }
+    }
+
+    fn is_settled(&self, modification: &Modification) -> bool {
+        self.follows_decision && modification.role.is_some()
     }
 
     pub(crate) fn lift_of(&self, modification: &Modification) -> Option<&'a Modification> {
@@ -156,7 +198,13 @@ impl<'a, 'i> Resolution<'a, 'i> {
         selection: &Selection<'a>,
     ) -> impl Iterator<Item = &'a Modification> + use<'a> {
         let ordered = self.grow(Selection::default(), |m, _| selection.contains(&m.id));
-        ordered.0.into_iter().map(|selected| selected.modification)
+        // The decision needs less than the catalogue: a key that is there, but refused, for example.
+        let others = selection
+            .modifications()
+            .filter(|m| !ordered.contains(&m.id));
+        let others = Vec::from_iter(others);
+        let ordered = ordered.0.into_iter().map(|selected| selected.modification);
+        ordered.chain(others)
     }
 
     /// Those of the selection that are not done, and that cannot come without these: these
@@ -192,9 +240,17 @@ impl<'a, 'i> Resolution<'a, 'i> {
     /// The essentials, the possible additions of the user and all they need.
     /// What is applied on demand only comes with what needs it.
     pub(crate) fn follow_choices(&self) -> Result<Selection<'a>, ChoiceError> {
-        let mut selection = self.essentials.clone();
+        self.follow_choices_from(self.essentials.clone())
+    }
+
+    /// The same, with what is already selected.
+    pub(crate) fn follow_choices_from(
+        &self,
+        mut selection: Selection<'a>,
+    ) -> Result<Selection<'a>, ChoiceError> {
         for id in &self.choices.added {
-            if let Some(modification) = self.possible(id).filter(|m| !m.on_demand) {
+            let possible = self.possible(id).filter(|m| !m.on_demand);
+            if let Some(modification) = possible.filter(|m| !self.is_settled(m)) {
                 self.select_for_choice(&mut selection, modification, &modification.id)?;
             }
         }
@@ -316,7 +372,10 @@ impl<'a, 'i> Resolution<'a, 'i> {
         mut selection: Selection<'a>,
     ) -> (Selection<'a>, Vec<&'a Modification>) {
         let modifications = &self.catalogue.modifications;
-        let on_their_own = || modifications.iter().filter(|m| !m.on_demand);
+        let on_their_own = || {
+            let modifications = modifications.iter();
+            modifications.filter(|m| !m.on_demand && !self.is_settled(m))
+        };
         let mut settled = Vec::new();
         let mut given_up = Vec::new();
         for group in on_their_own().filter_map(|m| m.choice.as_ref()) {
@@ -379,7 +438,8 @@ impl<'a, 'i> Resolution<'a, 'i> {
         modification: &'a Modification,
         refused: &[String],
     ) -> Option<Selection<'a>> {
-        if !suits(modification, self.analysis)
+        if self.is_settled(modification)
+            || !suits(modification, self.analysis)
             || refused.contains(&modification.id)
             || !self.undone_before_restart(modification).is_empty()
             || self
@@ -576,7 +636,10 @@ impl<'a, 'i> Resolution<'a, 'i> {
         warnings.extend(self.eac_entry_later(selection));
         warnings.extend(self.protected_games_on_request(selection));
         warnings.extend(self.other_unknown_key(selection));
-        warnings.extend(self.in_setup_mode().then(|| self.factory_keys(selection)));
+        warnings.extend(
+            self.in_setup_mode()
+                .then(|| self.factory_keys(selection, next_pass)),
+        );
         warnings.extend(self.former_key(selection));
         warnings.extend(self.unsigned_kernels(selection));
         warnings.extend(self.superseded_kernels(selection));

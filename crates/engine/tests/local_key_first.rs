@@ -751,7 +751,8 @@ fn next_to_an_nvidia_card_a_signed_kernel_waits_for_the_local_key_to_start_by_de
         let machine = nvidia(&catalogue, card, &["terra", driver, kernel]);
         let machine = with_former_key(machine, 0);
         let plan = plan(&catalogue, &machine, &[KEY]);
-        assert_eq!(waiting(&plan), Some((vec![DEFAULT.into()], vec![])));
+        let later = vec![LOCAL_SIGNING.into(), DEFAULT.into()];
+        assert_eq!(waiting(&plan), Some((later, vec![])));
         assert_eq!(kernels_to_run(&plan), [KEY, FEDORA]);
         assert_eq!(refusals(&catalogue, &machine, &plan.ids_to_run()), []);
         let id = DEFAULT.into();
@@ -767,9 +768,10 @@ fn next_to_an_nvidia_card_a_signed_kernel_waits_for_the_local_key_to_start_by_de
 #[test]
 fn a_kernel_that_the_former_key_signed_does_not_wait_for_the_local_key() {
     let catalogue = catalogue();
-    let after_key = Some((vec![DEFAULT.into()], vec![]));
+    let later = |ids: &[&str]| Some((ids.iter().map(|id| id.to_string()).collect(), vec![]));
+    let after_key = later(&[LOCAL_SIGNING, DEFAULT]);
     for (code, waits, expected) in [
-        (0, None, &[KEY, DEFAULT][..]),
+        (0, later(&[LOCAL_SIGNING]), &[KEY, DEFAULT][..]),
         (1, after_key.clone(), &[KEY, FEDORA]),
         (126, after_key, &[KEY]),
     ] {
@@ -832,7 +834,8 @@ fn a_kernel_next_to_performance_is_signed_once_the_key_is_confirmed() {
         let with = |other| nvidia(&catalogue, card, &[driver, cuda, kernel, other]);
         let machine = with(DEFAULT).command(DRIVER_SIGNATURE_CHECK, 1, "");
         let told = plan(&catalogue, &machine, &[]);
-        assert_eq!(all_to_run(&told), [FEDORA, EAC]);
+        // The protected games refuse this driver.
+        assert_eq!(all_to_run(&told), [FEDORA]);
         let sign = WayOut::SignKernels {
             add: vec![KEY.into()],
         };
@@ -914,4 +917,107 @@ fn turning_secure_boot_on_keeps_what_the_local_key_signed() {
             assert!(ids.contains(&id.into()), "{id}: {ids:?}");
         }
     }
+}
+
+// ─────────────────────────── To the protected games ───────────────────────────
+
+/// A driver that works is not replaced before the key of the next one is confirmed: the MOK screen
+/// can be missed. One that Secure Boot refuses for certain has nothing to lose.
+#[test]
+fn a_driver_that_works_waits_for_the_key_of_the_protected_games() {
+    let catalogue = catalogue();
+    for (card, [driver, signed, _]) in SERIES {
+        for kept in [driver, RPM_FUSION] {
+            let there = || nvidia(&catalogue, card, &["terra", kept]);
+            let first = plan(&catalogue, &there(), &[signed]);
+            assert_eq!(to_run(&first), [SIGNED_KEY], "{kept}");
+            let told = Warning::LocalKeyFirst {
+                key: SIGNED_KEY.into(),
+                waiting: vec![signed.into(), EAC.into()],
+                kept: vec![kept.into()],
+            };
+            assert!(first.warnings.contains(&told), "{:?}", first.warnings);
+            let mut excluded = first.excluded.iter();
+            let excluded = excluded.find(|e| e.modification.id == signed).unwrap();
+            let key = SIGNED_KEY.into();
+            assert_eq!(excluded.reason, ExcludedReason::AwaitingLocalKey { key });
+
+            let confirmed = there().command(&check(&catalogue, SIGNED_KEY), 0, "");
+            let second = plan(&catalogue, &confirmed, &[signed]);
+            assert_eq!(all_to_run(&second), [signed, EAC], "{kept}");
+            assert_eq!(waiting(&second), None);
+
+            let refused = there().command(DRIVER_SIGNATURE_CHECK, 1, "");
+            let only = plan(&catalogue, &refused, &[signed]);
+            assert_eq!(all_to_run(&only), [SIGNED_KEY, signed, EAC], "{kept}");
+            assert_eq!(waiting(&only), None);
+        }
+    }
+}
+
+/// Whether it was signed or not: its new module is, by the local key alone, once it is accepted. So
+/// its update comes with the next pass, and nothing asks for the key by itself.
+#[test]
+fn the_update_of_performance_waits_for_the_local_key() {
+    let catalogue = catalogue();
+    for (card, [driver, _, _]) in SERIES {
+        let modification = catalogue.modifications.iter().find(|m| m.id == driver);
+        let in_place = modification.unwrap().check_in_place.clone().unwrap();
+        let machine = nvidia(&catalogue, card, &["terra", driver])
+            .command(&check(&catalogue, driver), 1, "")
+            .command(&in_place, 0, "")
+            .command(DRIVER_SIGNATURE_CHECK, 126, "");
+        let alone = plan(&catalogue, &machine, &[]);
+        assert!(!to_run(&alone).contains(&KEY.into()));
+        assert!(!to_run(&alone).contains(&driver.into()));
+
+        let with_key = plan(&catalogue, &machine, &[KEY]);
+        let ids = to_run(&with_key);
+        assert!(ids.contains(&KEY.into()) && !ids.contains(&driver.into()));
+        let (later, kept) = waiting(&with_key).unwrap();
+        assert!(later.contains(&driver.into()), "{later:?}");
+        assert_eq!(kept, [driver]);
+        let found = refusals(&catalogue, &machine, &with_key.ids_to_run());
+        assert_eq!(found, []);
+
+        let confirmed = confirmed(&catalogue, machine);
+        let second = plan(&catalogue, &confirmed, &[]);
+        assert!(to_run(&second).contains(&driver.into()));
+        let found = refusals(&catalogue, &confirmed, &second.ids_to_run());
+        assert_eq!(found, []);
+    }
+}
+
+/// It only needs the driver that is there, which works, and which the plan leaves as it is.
+#[test]
+fn cuda_next_to_performance_does_not_ask_for_a_key() {
+    let catalogue = catalogue();
+    for (card, [driver, _, cuda]) in SERIES {
+        // The personal key signs it.
+        let machine = with_former_key(nvidia(&catalogue, card, &["terra", driver]), 1);
+        let machine = machine.command(DRIVER_SIGNATURE_CHECK, 0, "");
+        let plan = plan(&catalogue, &machine, &[cuda]);
+        let ids = to_run(&plan);
+        assert!(!ids.contains(&KEY.into()), "{ids:?}");
+        assert!(ids.contains(&cuda.into()), "{ids:?}");
+    }
+}
+
+/// The error names what the user typed, not the drivers that it brings.
+#[test]
+fn two_choices_that_bring_two_drivers_are_named_as_the_user_typed_them() {
+    let catalogue = catalogue();
+    let cards = [RTX_5090, GTX_1070].map(|card| ("0x10de", card, "0x030000"));
+    let machine = nvidia(&catalogue, RTX_5090, &["terra"]).pci(&cards);
+    let mut analysis = analyse(&machine).unwrap();
+    analysis.check_states(&machine, &catalogue);
+    let choices = Choices {
+        added: vec!["cuda".into(), "cuda-580xx".into()],
+        refused: Vec::new(),
+    };
+    let error = compute_plan(&catalogue, &analysis, &choices).unwrap_err();
+    let ChoiceError::Incompatible { choices, .. } = &error else {
+        panic!("{error:?}");
+    };
+    assert_eq!(choices, &["cuda", "cuda-580xx"]);
 }

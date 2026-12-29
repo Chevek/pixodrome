@@ -15,10 +15,10 @@ use crate::style::{Style, Styles};
 use pixodrome_engine::{
     ActionKind, Analysis, Answer, ChoiceError, Desktop, Detection, Excluded, ExcludedReason,
     FedoraDefault, FormerKeyStep, KernelRefusal, LIST_ENROLLED_KEYS, LOCAL_KEY_REMOVAL,
-    LeftInPlaceReason, LeftoverOutcome, Mode, Modification, NotReady, NotReadyReason, Plan,
-    PlannedLeftover, REBUILD_DRIVER, REBUILD_OTHER_MODULES, REMOVE_REFUSED_KERNELS,
-    REMOVE_SUPERSEDED_KERNEL, Refusal, RefusedKernels, Retained, RetainedReason, SUPPORTED_FEDORA,
-    State, UndeterminedReason, Warning, WayOut,
+    LOCAL_KEY_REQUEST, LeftInPlaceReason, LeftoverOutcome, Mode, Modification, NotReady,
+    NotReadyReason, Plan, PlannedLeftover, REBUILD_DRIVER, REBUILD_OTHER_MODULES,
+    REMOVE_REFUSED_KERNELS, REMOVE_SUPERSEDED_KERNEL, Refusal, RefusedKernels, Retained,
+    RetainedReason, SUPPORTED_FEDORA, State, UndeterminedReason, Warning, WayOut,
 };
 
 /// What the user reads the plan for.
@@ -111,9 +111,11 @@ pub fn write_plan(
     let is_later =
         |excluded: &&Excluded| matches!(excluded.reason, ExcludedReason::AwaitingLocalKey { .. });
     let (later, excluded): (Vec<_>, Vec<_>) = plan.excluded.iter().partition(is_later);
-    if !later.is_empty() {
+    let awaited = later.first().map(|excluded| &excluded.reason);
+    if let Some(ExcludedReason::AwaitingLocalKey { key }) = awaited {
         let title = format!(
-            "To come later, once Secure Boot accepts the key made on this computer ({}):",
+            "To come later, once Secure Boot accepts {} ({}):",
+            key_of(key),
             later.len()
         );
         writeln!(output, "\n{}", heading(&title))?;
@@ -780,13 +782,14 @@ pub fn warning(warning: &Warning) -> String {
                 format!("Secure Boot would refuse the new driver, so nothing replaces {kept}")
             };
             format!(
-                "{} {} to come later, once Secure Boot accepts the key made on this computer. \
+                "{} {} to come later, once Secure Boot accepts {}. \
                  {key} asks for this key, which you confirm on a blue screen at the next start. \
                  Until then, {until_then}, even if you miss that screen. After that start, run \
                  pixodrome-cli apply again with the same options. If Secure Boot already accepts \
                  this key, no blue screen comes: run it again at once",
                 waiting.join(", "),
-                are(waiting)
+                are(waiting),
+                key_of(key)
             )
         }
         Warning::FormerPersonalKey {
@@ -815,10 +818,10 @@ pub fn warning(warning: &Warning) -> String {
             }
         ),
         Warning::OtherUnknownKey { id } => format!(
-            "{id}, the startup entry for the games that need Easy Anti-Cheat v2, stays out: besides \
-             the key made on this computer, Secure Boot accepts another unknown MOK key, and these \
-             games refuse it too. Pixodrome never removes it: another program or you added it, and \
-             may need it. To see the keys: {LIST_ENROLLED_KEYS}"
+            "{id}, the startup entry for the games that need Easy Anti-Cheat v2, stays out: \
+             Secure Boot accepts an unknown MOK key that is not the one made on this computer, and \
+             these games refuse it. Pixodrome never removes it: another program or you added it, \
+             and may need it. To see the keys: {LIST_ENROLLED_KEYS}"
         ),
         Warning::TurnSecureBootBackOn { erases } => restore_factory_keys(erases.as_deref()),
         Warning::NotReadyForSecureBoot { modifications } => not_ready(modifications),
@@ -1091,6 +1094,15 @@ fn retained_reason(reason: &RetainedReason) -> String {
             format!("needed by {}", modifications.join(", "))
         }
         RetainedReason::RequiredBy { choice } => format!("needed by {choice}, which you added"),
+    }
+}
+
+/// The key that a modification asks Secure Boot to accept, in words.
+pub fn key_of(modification: &str) -> &'static str {
+    if modification == LOCAL_KEY_REQUEST {
+        "the key made on this computer"
+    } else {
+        "the key of Universal Blue"
     }
 }
 

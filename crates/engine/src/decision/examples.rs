@@ -26,6 +26,8 @@ const NOTHING: Wish = Wish {
     kernel: None,
     protected_games: None,
     local_key: false,
+    names_cachyos_default: false,
+    has_no_kernel_to_sign: false,
     refused: Refused::NOTHING,
 };
 const CACHYOS: Wish = Wish {

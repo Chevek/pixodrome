@@ -42,6 +42,12 @@ impl Wish {
         let (added, refused) = (steps(&choices.added), steps(&choices.refused));
         let asks = |step| added.contains(&step);
         let is_kernel = |steps: &[Step]| steps.iter().copied().any(is_install_of_cachyos);
+        let refused_kernel = refused.iter().copied().find(|s| is_install_of_cachyos(*s));
+        if let Some(kernel) = refused_kernel
+            && asks(Step::CachyosByDefault)
+        {
+            return Err(Contradiction::NeedsRefused(kernel));
+        }
         let kernel = match (
             is_kernel(&added),
             asks(Step::CachyosByDefault),
@@ -51,7 +57,7 @@ impl Wish {
             (true, false, true) => Some(KernelWish::CachyosNextToFedora),
             (true, _, false) | (false, true, false) => Some(KernelWish::Cachyos),
             (false, false, true) => Some(KernelWish::Fedora),
-            (false, false, false) => is_kernel(&refused).then_some(KernelWish::NoCachyos),
+            (false, false, false) => refused_kernel.map(|_| KernelWish::NoCachyos),
         };
         let protected_games = if asks(Step::RemoveLocalKey) && has_key_to_remove(facts) {
             Some(GamesWish::Play)
@@ -67,7 +73,12 @@ impl Wish {
             kernel,
             protected_games,
             local_key: asks(Step::EnrolLocalKey),
-            refused: Refused::new(&refused),
+            names_cachyos_default: asks(Step::CachyosByDefault),
+            has_no_kernel_to_sign: false,
+            refused: Refused {
+                cachyos: refused_kernel.is_some() && !is_kernel(&added),
+                ..Refused::new(&refused)
+            },
         };
         let install = |driver| Self {
             driver: Some(DriverWish::Install(driver)),
@@ -85,25 +96,41 @@ impl Wish {
         wish.driver = first
             .or(named.first())
             .map(|driver| DriverWish::Install(*driver));
+        wish.refused.installed_driver = match facts.driver {
+            InstalledDriver::Ours { driver, .. } => refused.contains(&Step::InstallDriver(driver)),
+            InstalledDriver::None
+            | InstalledDriver::RpmFusion { .. }
+            | InstalledDriver::Unknown => false,
+        };
         // To refuse one never brings another: it only counts if this one would come, or is there.
         let refused: Vec<_> = refused.iter().filter_map(driver_of).collect();
         let comes_with = |wish: &Self| {
             let followed = follow(facts, wish).ok()?;
             driver_of_goal(followed.decision.goal)
         };
-        let to_play = Self {
-            protected_games: Some(GamesWish::Play),
+        let is_named = first.is_some();
+        let without = Self {
+            driver: None,
             ..wish
         };
+        let to_play = Self {
+            protected_games: Some(GamesWish::Play),
+            ..without
+        };
         // Where none comes by itself, one could still come for the protected games.
-        let by_itself = comes_with(&wish).filter(|_| facts.driver == InstalledDriver::None);
+        let by_itself = comes_with(&without).filter(|_| facts.driver == InstalledDriver::None);
         let is_refused = |driver: Option<Driver>| driver.is_some_and(|d| refused.contains(&d));
-        if wish.driver.is_none()
+        if !is_named
             && !refused.is_empty()
-            && (is_refused(comes_with(&wish))
+            && (is_refused(comes_with(&without))
                 || by_itself.is_none() && is_refused(comes_with(&to_play)))
         {
-            wish.driver = Some(DriverWish::Unchanged);
+            // One that is not for here still has its reason to be told.
+            wish.refused.other_driver = wish.driver.is_some();
+            wish.driver = wish.driver.or(Some(DriverWish::Unchanged));
+            if wish.protected_games == Some(GamesWish::Play) {
+                return Err(Contradiction::ProtectedGamesNeedTheirDriver);
+            }
         }
         Ok(wish)
     }
@@ -119,6 +146,11 @@ impl Refused {
             signing: has(Step::SignCachyos),
             fedora_by_default: has(Step::FedoraByDefault),
             cachyos_by_default: has(Step::CachyosByDefault),
+            // It depends on what is asked for.
+            cachyos: false,
+            // Known with the computer.
+            installed_driver: false,
+            other_driver: false,
         }
     }
 }
@@ -255,6 +287,7 @@ impl Part {
             },
             Self::Kernel => Wish {
                 kernel: wish.kernel,
+                names_cachyos_default: wish.names_cachyos_default,
                 ..alone
             },
         }
@@ -264,9 +297,13 @@ impl Part {
         let mut others = *wish;
         match self {
             Self::LocalKey => others.local_key = false,
-            Self::Driver => others.driver = None,
+            Self::Driver => {
+                let is_refused = wish.refused.other_driver;
+                others.driver = is_refused.then_some(DriverWish::Unchanged);
+            }
             Self::ProtectedGames => others.protected_games = None,
             Self::Kernel => {
+                others.names_cachyos_default = false;
                 others.kernel = wish.kernel.and_then(|kernel| match kernel {
                     // The one of Fedora can still start by default.
                     KernelWish::CachyosNextToFedora => Some(KernelWish::Fedora),

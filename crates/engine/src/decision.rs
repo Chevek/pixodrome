@@ -1,7 +1,7 @@
 //! Which kernel, which NVIDIA driver and which key: the whole decision, from what is known of the
-//! computer and from what the user asks for. The root helper judges every list with [`check`], in
-//! `review.rs`. The plan does not use [`decide`] yet: it still follows the rules of the catalogue, and
-//! `decision/comparison.rs` says where they differ, and why. See docs/adr/0011.
+//! computer and from what the user asks for. The plan follows [`decide`], in `decided.rs`, and the root
+//! helper judges every list with [`check`], in `review.rs`. `decision/comparison.rs` says where the
+//! rules of before, which still give the warnings, differ, and why. See docs/adr/0011.
 //!
 //! Two pure functions, which share only the types of this file:
 //!
@@ -265,6 +265,12 @@ pub(crate) struct Wish {
     pub(crate) protected_games: Option<GamesWish>,
     /// The local key, also for what is already there.
     pub(crate) local_key: bool,
+    /// The user names the place by default of the CachyOS kernel, and not only this kernel: it comes
+    /// even if the one of Fedora has just taken it and waits for the restart.
+    pub(crate) names_cachyos_default: bool,
+    /// Not a wish: the CachyOS kernels that are there have no file in /boot. Nothing can sign them,
+    /// and none can start by default. The root helper only sees that they are not signed.
+    pub(crate) has_no_kernel_to_sign: bool,
     pub(crate) refused: Refused,
 }
 
@@ -279,6 +285,29 @@ pub(crate) struct Refused {
     pub(crate) signing: bool,
     pub(crate) fedora_by_default: bool,
     pub(crate) cachyos_by_default: bool,
+    /// The CachyOS kernel that is there, whatever starts by default.
+    pub(crate) cachyos: bool,
+    /// The driver that is there: it is neither updated nor repaired.
+    pub(crate) installed_driver: bool,
+    /// The one that would come if the user had not named another one, which is not for here.
+    pub(crate) other_driver: bool,
+}
+
+impl Refused {
+    /// Whether this step is refused by its name. Not the drivers, nor the entry of the protected
+    /// games.
+    fn has(&self, step: Step) -> bool {
+        match step {
+            Step::EnrolUniversalBlueKey => self.universal_blue_key,
+            Step::EnrolLocalKey => self.local_key,
+            Step::RemoveLocalKey => self.local_key_removal,
+            Step::FedoraByDefault => self.fedora_by_default,
+            Step::SignCachyos => self.signing,
+            Step::CachyosByDefault => self.cachyos_by_default,
+            Step::InstallCachyos(_) => self.cachyos,
+            Step::InstallDriver(_) | Step::AddEacEntry => false,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -320,6 +349,9 @@ impl Refused {
         signing: false,
         fedora_by_default: false,
         cachyos_by_default: false,
+        cachyos: false,
+        installed_driver: false,
+        other_driver: false,
     };
 }
 
@@ -366,6 +398,9 @@ pub(crate) struct Decision {
     /// What is already there and that this goal is made of. Its entry may still have an update, or
     /// be incomplete: only its state tells.
     pub(crate) kept: Vec<Step>,
+    /// The driver that is there, but whose key is perhaps not enrolled: it stays as it is, and its
+    /// commands never run. One that is surely refused is in neither list.
+    pub(crate) stays_as_is: Option<Driver>,
     /// One cause, one note.
     pub(crate) notes: Vec<Note>,
 }
@@ -424,6 +459,17 @@ pub(crate) enum KernelRefusal {
     RefusesDriver,
     /// One of these: next to an NVIDIA card, a doubt is enough.
     Unknown,
+}
+
+impl From<KernelRefusal> for crate::KernelRefusal {
+    fn from(refusal: KernelRefusal) -> Self {
+        match refusal {
+            KernelRefusal::NotSigned => Self::NotSigned,
+            KernelRefusal::LosesKey => Self::LosesKey,
+            KernelRefusal::RefusesDriver => Self::RefusesDriver,
+            KernelRefusal::Unknown => Self::Undetermined,
+        }
+    }
 }
 
 /// Why what is asked for has no decision.

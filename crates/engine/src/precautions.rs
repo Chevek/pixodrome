@@ -2,7 +2,9 @@
 //! starts and shows something. The changes are ordinary modifications: the root helper
 //! receives their identifiers, as for any plan.
 
+use crate::decided::Passes;
 use crate::former_key::is_signed_by_former_key;
+use crate::plan::compute_plan_in;
 use crate::resolution::alternatives;
 use crate::secure_boot::{
     driver_for_secure_boot, has_local_key, installed_kernels, kernels_not_accepted,
@@ -11,8 +13,7 @@ use crate::secure_boot::{
 use crate::states::{Presence, Signer};
 use crate::suitability::{lift_of, may_have_its_hardware, suits};
 use crate::{
-    Analysis, Catalogue, Choices, Leftover, Modification, Plan, State, Warning, compute_plan,
-    default_kernel,
+    Analysis, Catalogue, Choices, Leftover, Modification, Plan, State, Warning, default_kernel,
 };
 
 #[derive(Debug)]
@@ -66,11 +67,12 @@ pub fn precautions<'a>(
         refused: choices.refused.clone(),
     };
     let unavailable = |m: &&Modification| Obstacle::Unavailable { id: m.id.clone() };
-    let mut plan = compute_plan(catalogue, analysis, &choices).map_err(|_| {
-        let refused = wanted.iter().find(|m| choices.refused.contains(&m.id));
-        let first = refused.or(wanted.first()).map(unavailable);
-        first.unwrap_or(Obstacle::NotReady { ids: Vec::new() })
-    })?;
+    let mut plan =
+        compute_plan_in(Passes::AllAtOnce, catalogue, analysis, &choices).map_err(|_| {
+            let refused = wanted.iter().find(|m| choices.refused.contains(&m.id));
+            let first = refused.or(wanted.first()).map(unavailable);
+            first.unwrap_or(Obstacle::NotReady { ids: Vec::new() })
+        })?;
     let is_retained = |id: &String| plan.retained.iter().any(|r| r.modification.id == *id);
     if let Some(missing) = wanted.iter().find(|m| !is_retained(&m.id)) {
         return Err(unavailable(missing));

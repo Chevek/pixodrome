@@ -30,14 +30,7 @@ extern crate self as pixodrome_engine;
 mod analysis;
 mod cachyos;
 mod catalogue;
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        unused_imports,
-        reason = "the plan does not follow it yet: only the root helper does"
-    )
-)]
+mod decided;
 mod decision;
 mod default_kernel;
 mod detections;
@@ -88,6 +81,7 @@ pub use kept_kernel::{
     FEDORA_SIGNATURE_CHECK, KEPT_KERNEL_CHECK, KeptKernel, OLDER_KERNEL_ROOM, OlderKernelRoom,
     kept_kernel,
 };
+pub use local_key_first::LOCAL_KEY_REQUEST;
 pub use local_key_removal::{LIST_ENROLLED_KEYS, LOCAL_KEY_REMOVAL};
 pub use machine::{CommandOutput, Machine, System};
 pub use plan::{

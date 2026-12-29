@@ -12,7 +12,7 @@ use crate::suitability::may_have_its_hardware;
 use crate::{Analysis, Catalogue, Leftover, Modification, Warning};
 
 /// What asks to enrol the local key. Where this has nothing to do, Secure Boot accepts this key.
-pub(crate) const LOCAL_KEY_REQUEST: &str = "secure-boot-mok";
+pub const LOCAL_KEY_REQUEST: &str = "secure-boot-mok";
 
 /// What a plan leaves for the pass that comes after the MOK screen.
 pub(crate) struct NextPass<'a> {

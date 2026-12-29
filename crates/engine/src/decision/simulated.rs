@@ -365,21 +365,7 @@ fn with_expected_restart(machine: FakeMachine, facts: &Facts, entries: &Entries)
 fn the_conversion_finds_every_computer() {
     let entries = Entries::new(&CATALOGUE).unwrap();
     for facts in every_computer(Doubts::Some).step_by(199) {
-        let mut found = Facts::new(&entries, &analysis(&facts));
-        // Where no driver can come for sure, none is looked for: the one that is there is a doubt,
-        // or the one of another program if its module is known to be missing.
-        let is_open = facts.firmware == Firmware::Unknown
-            || matches!(facts.card, Card::Unlisted | Card::Unknown);
-        let is_doubt = matches!(
-            found.driver,
-            InstalledDriver::Unknown
-                | InstalledDriver::RpmFusion {
-                    module: Module::Missing
-                }
-        );
-        if is_open && is_doubt {
-            found.driver = facts.driver;
-        }
+        let found = Facts::new(&entries, &analysis(&facts));
         assert_eq!(found, facts);
     }
 }

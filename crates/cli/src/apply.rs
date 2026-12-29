@@ -22,7 +22,8 @@ use crate::resume;
 use crate::scheduled::{is_unchanged, waiting, warn_of_loss};
 use crate::style::{Style, Styles};
 use crate::text::{
-    additions, are, desktop, detection_names, not_known, not_yet, undetermined_reason, warning,
+    additions, are, desktop, detection_names, key_of, not_known, not_yet, undetermined_reason,
+    warning,
 };
 use crate::update::{Before, come_first};
 use crate::{Exit, Session};
@@ -632,8 +633,9 @@ fn next_pass(next: &NextPass) -> String {
              even if you miss that screen"
         ),
         NextPassStart::Now => format!(
-            "Secure Boot accepts the key made on this computer. Run this command again now, with \
-             the same options, to apply {waiting}. No restart is needed for that"
+            "Secure Boot accepts {}. Run this command again now, with the same options, to apply \
+             {waiting}. No restart is needed for that",
+            key_of(key)
         ),
         NextPassStart::OnceKeyIsAskedFor => format!(
             "{waiting} {are} still to come: {key} has to be done first. Until then, {stays}. Run \

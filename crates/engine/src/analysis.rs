@@ -16,7 +16,6 @@ use crate::setup_mode::accepts_kernel_in_use;
 use crate::states::{
     OlderKernel, Presence, RunCheck, Signer, States, check_states, check_states_as_root,
 };
-use crate::suitability::is_relevant;
 use crate::{
     Answer, Brand, Catalogue, ContraryOption, Detection, ExpectedRestart, Leftover, LocalKey,
     Machine, Modification, State,
@@ -134,11 +133,7 @@ impl Analysis {
     /// only. All the checks run as root: the user could change what a program of the user answers.
     /// It comes after [`analyse_for`], and only looks at what the plan looks at.
     pub(crate) fn check_decision_states(&mut self, catalogue: &Catalogue, run_as_root: &RunCheck) {
-        let modifications = catalogue.modifications.iter();
-        let modifications =
-            modifications.filter(|m| m.role.is_some() && is_relevant(m, catalogue, self));
-        let leftovers = catalogue.leftovers.iter().filter(|l| l.role.is_some());
-        self.states = check_states_as_root(modifications, leftovers, run_as_root);
+        self.states = check_states_as_root(catalogue, self, run_as_root);
         self.check_kernels(catalogue, run_as_root);
     }
 
@@ -160,6 +155,11 @@ impl Analysis {
 
     pub(crate) fn state(&self, modification: &Modification) -> State {
         self.states.get(&modification.id)
+    }
+
+    /// The same, as the decision knows it, with whether the machine has it.
+    pub(crate) fn state_for_decision(&self, modification: &Modification) -> (State, bool) {
+        self.states.for_decision(&modification.id)
     }
 
     /// Whether the machine has it. Incomplete, it is still to do, but nothing takes its

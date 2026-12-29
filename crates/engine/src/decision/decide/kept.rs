@@ -4,8 +4,8 @@
 use super::steps::Steps;
 use super::{UnknownKey, Verdict, is_built_here, is_protected};
 use crate::decision::{
-    Driver, EacEntry, GamesWish, InstalledCachyos, KernelWish, LocalKey, Signed, Startup, Step,
-    UniversalBlueKey,
+    Driver, EacEntry, GamesWish, InstalledCachyos, KernelWish, LocalKey, Module, Signed, Startup,
+    Step, UniversalBlueKey,
 };
 
 impl Steps<'_> {
@@ -15,7 +15,8 @@ impl Steps<'_> {
         let kernel = self.kept_kernel();
         let mut kept = Vec::new();
         let mut keep = |is_so: bool, step: Step| {
-            if is_so && !self.now.contains(&step) {
+            let is_refused = self.request.wish.refused.has(step);
+            if is_so && !is_refused && !self.now.contains(&step) {
                 kept.push(step);
             }
         };
@@ -23,6 +24,7 @@ impl Steps<'_> {
         keep(
             self.is_checked()
                 && is_protected(self.driver)
+                && self.is_free_for_games()
                 && keys.universal_blue == UniversalBlueKey::Enrolled,
             Step::EnrolUniversalBlueKey,
         );
@@ -54,9 +56,10 @@ impl Steps<'_> {
             Startup::Cachyos { .. } => self.is_cachyos_by_default() && !self.gives_way(),
             Startup::Fedora { .. } => false,
         };
-        let is_wanted = !self.request.wish.refused.cachyos_by_default;
+        let mut steps = self.now.iter().chain(&self.later);
+        let brings_kernel = steps.any(|step| matches!(step, Step::InstallCachyos(_)));
         keep(
-            starts_cachyos && kernel.is_some() && is_wanted,
+            starts_cachyos && (kernel.is_some() || brings_kernel),
             Step::CachyosByDefault,
         );
         keep(self.keeps_entry(), Step::AddEacEntry);
@@ -68,22 +71,45 @@ impl Steps<'_> {
         let Some(driver) = self.driver else {
             return false;
         };
-        if self.request.installed_driver() != Some(driver) {
+        if !self.is_driver_there(driver) {
             return false;
         }
         let keys = &self.request.facts.keys;
         match driver {
+            Driver::Protected(_) if !self.is_free_for_games() => false,
             _ if !self.is_checked() => true,
             Driver::Protected(_) => {
                 keys.universal_blue == UniversalBlueKey::Enrolled
                     || self.now.contains(&Step::EnrolUniversalBlueKey)
             }
+            // Its update signs it anew: the one that works waits for the key.
             Driver::Performance(_) => {
                 keys.local == LocalKey::Enrolled
                     || self.now.contains(&Step::EnrolLocalKey)
-                    || self.request.is_signed_by_personal_key(driver)
+                        && keys.local != LocalKey::Leaving
+                        && self.request.installed_module() == Some(Module::Refused)
             }
         }
+    }
+
+    /// It works, or is to complete. Without its module, nothing of it is left to do but its repair, if
+    /// this pass has one. The signed one is whole all the same: only its own kernel has its module.
+    fn is_driver_there(&self, driver: Driver) -> bool {
+        self.request.installed_driver() == Some(driver)
+            && (is_protected(Some(driver)) || !self.is_repair())
+            && !self.request.wish.refused.installed_driver
+    }
+
+    /// The same driver, but perhaps with this key, or with another one that Secure Boot has. Or this
+    /// key comes, and will sign it anew.
+    pub(super) fn keeps_driver_as_is(&self) -> bool {
+        self.driver.is_some_and(|driver| {
+            is_built_here(driver)
+                && self.is_driver_there(driver)
+                && !self.keeps_driver()
+                && self.request.installed_module() != Some(Module::Refused)
+                && (self.relies_on_local_key || !self.request.lacks_every_key(driver))
+        })
     }
 
     /// The one for this computer, unless it is of no use there: refused, or next to the driver that
@@ -108,7 +134,6 @@ impl Steps<'_> {
         self.request.signed() == Some(Signed::LocalKey)
             && self.has_local_key()
             && !self.drops_local_key
-            && !self.request.wish.refused.signing
     }
 
     fn is_kernel_refused(&self) -> bool {

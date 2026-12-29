@@ -1,19 +1,23 @@
 //! The complete control of the root helper, on the real catalogue and on what root finds by itself:
 //! it accepts the list of every decision, and refuses every short list that would break something.
 
+use super::comparison::REQUESTS;
 use super::proof::computers::{Doubts, possibilities};
 use super::proof::{all_lists, all_wishes, keeps_working, may_be_together};
 use super::simulated::{CATALOGUE, FakeMachine, analysis, every_computer, machine};
-use super::{Entries, Facts, LocalKey, Series, Step, decide};
-use crate::{Analysis, Machine, Objection, analyse, objections};
+use super::{Driver, Entries, Facts, InstalledDriver, LocalKey, Module, Series, Step, decide};
+use crate::{Analysis, Machine, Objection, analyse, compute_plan, objections};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// One computer in so many is enough to see each value of each fact next to those of the others.
+/// `PIXODROME_COMPARE=all` goes through all of them, as in `comparison.rs`.
 const ONE_IN: usize = 211;
 
 fn on_each_computer(prove: impl Fn(&Facts) + Sync) {
     let all = every_computer(Doubts::None).chain(every_computer(Doubts::Some));
-    let all: Vec<_> = all.step_by(ONE_IN).collect();
+    let is_complete = std::env::var("PIXODROME_COMPARE").is_ok_and(|asked| asked == "all");
+    let one_in = if is_complete { 1 } else { ONE_IN };
+    let all: Vec<_> = all.step_by(one_in).collect();
     let cores = std::thread::available_parallelism().map_or(1, usize::from);
     let next = AtomicUsize::new(0);
     std::thread::scope(|scope| {
@@ -70,6 +74,20 @@ fn judge(machine: &FakeMachine, ids: &[String]) -> Vec<Objection> {
     objections(&ids, &CATALOGUE, &analysis, &run, &run)
 }
 
+/// Whether the commands of this list stop if the unknown key is not the local one: they remove it,
+/// or ask for the key of a driver that nothing but this removal leads to.
+fn needs_the_local_key(entries: &Entries, facts: &Facts, ids: &[String]) -> bool {
+    let is_signed = matches!(
+        facts.driver,
+        InstalledDriver::Ours {
+            driver: Driver::Protected(_),
+            ..
+        }
+    );
+    let has = |step| ids.contains(&entries.get(step).id);
+    has(Step::RemoveLocalKey) || has(Step::EnrolUniversalBlueKey) && !is_signed
+}
+
 /// Whatever root learns that the interface did not know. One thing makes a difference: the unknown
 /// key is not the local one, so that nothing can remove it. No list of an interface can know it.
 #[test]
@@ -96,7 +114,7 @@ fn the_root_helper_accepts_the_list_of_every_decision() {
             for steps in &decisions {
                 let ids = identifiers(&entries, &analysis, steps);
                 let refused = judge(&machine, &ids);
-                let is_right = if is_another_key && steps.contains(&Step::RemoveLocalKey) {
+                let is_right = if is_another_key && needs_the_local_key(&entries, facts, &ids) {
                     !refused.is_empty()
                 } else {
                     refused.is_empty()
@@ -108,6 +126,75 @@ fn the_root_helper_accepts_the_list_of_every_decision() {
     });
     let lists = lists.into_inner();
     assert!(lists > 10_000, "{lists}");
+}
+
+/// The driver that is there has something left to run: an update, or the rest of its installation.
+fn with_unfinished_driver(machine: FakeMachine, entries: &Entries, facts: &Facts) -> FakeMachine {
+    let InstalledDriver::Ours { driver, .. } = facts.driver else {
+        return machine;
+    };
+    let entry = entries.get(Step::InstallDriver(driver));
+    let check = entry.check.as_deref().unwrap();
+    match driver {
+        Driver::Protected(_) => machine.command(check, 10, ""),
+        Driver::Performance(_) => {
+            let in_place = entry.check_in_place.as_deref().unwrap();
+            machine.command(check, 1, "").command(in_place, 0, "")
+        }
+    }
+}
+
+/// The plan itself, also when the driver that is there has an update. Only the unknown key makes a
+/// difference, as above: root then keeps for everyone what it found.
+#[test]
+fn the_root_helper_accepts_every_plan() {
+    let entries = Entries::new(&CATALOGUE).unwrap();
+    let lists = AtomicUsize::new(0);
+    let prove = |facts: &Facts, is_unfinished: bool| {
+        let finish = |machine, facts| {
+            if is_unfinished {
+                with_unfinished_driver(machine, &entries, facts)
+            } else {
+                machine
+            }
+        };
+        let seen = finish(machine(facts), facts);
+        let mut analysis = analyse(&seen).unwrap();
+        analysis.check_states(&seen, &CATALOGUE);
+        let mut plans: Vec<Vec<String>> = Vec::new();
+        for request in REQUESTS {
+            let choices = request.choices(facts);
+            let Ok(plan) = compute_plan(&CATALOGUE, &analysis, &choices) else {
+                continue;
+            };
+            let ids = plan.ids_to_run().into_iter().map(Into::into).collect();
+            if !plans.contains(&ids) {
+                plans.push(ids);
+            }
+        }
+        for found in possibilities(facts).iter().chain([facts]) {
+            let is_another_key =
+                facts.keys.local == LocalKey::Unverified && found.keys.local == LocalKey::Absent;
+            let machine = finish(for_root(&entries, found), found);
+            for ids in &plans {
+                let refused = judge(&machine, ids);
+                let is_right = refused.is_empty()
+                    != (is_another_key && needs_the_local_key(&entries, facts, ids));
+                assert!(is_right, "{refused:?}\n{ids:?}\n{facts:?}\n{found:?}");
+                lists.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+    };
+    on_each_computer(|facts| {
+        prove(facts, false);
+        let is_ours = |module| module != Module::Missing;
+        if matches!(facts.driver, InstalledDriver::Ours { module, .. } if is_ours(module)) {
+            prove(facts, true);
+        }
+    });
+    let lists = lists.into_inner();
+    println!("{lists} lists");
+    assert!(lists > 5_000, "{lists}");
 }
 
 /// By the rules of the proof, which know nothing of those of the helper.

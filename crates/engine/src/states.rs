@@ -10,7 +10,8 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use crate::suitability::is_relevant;
+use crate::driver_module::is_driver;
+use crate::suitability::{is_relevant, may_have_its_hardware};
 use crate::{Analysis, Catalogue, CommandOutput, Leftover, Machine, Modification, UnknownCode};
 
 /// Enough for a check that asks a registry over a slow network.
@@ -76,6 +77,9 @@ pub(crate) struct States {
     incomplete: BTreeSet<String>,
     /// For those that the machine does not have and declare a `check_older_kernel`.
     older_kernels: BTreeMap<String, OlderKernel>,
+    /// The drivers that cannot come here for sure, with whether the machine has them: only for the
+    /// decision, which has to know which one is there.
+    drivers_apart: BTreeMap<String, (State, bool)>,
 }
 
 /// A modification brings a kernel older than those of the machine, or perhaps.
@@ -163,6 +167,30 @@ impl States {
         state.unwrap_or(State::Undetermined {
             reason: UndeterminedReason::NotChecked,
         })
+    }
+
+    /// As the decision knows it, with whether the machine has it.
+    pub(crate) fn for_decision(&self, id: &str) -> (State, bool) {
+        let apart = self.drivers_apart.get(id).cloned();
+        apart.unwrap_or_else(|| (self.get(id), self.is_applied(id)))
+    }
+
+    fn set_apart(mut self, is_apart: impl Fn(&str) -> bool) -> Self {
+        let ids: Vec<_> = self
+            .answers
+            .keys()
+            .filter(|id| is_apart(id))
+            .cloned()
+            .collect();
+        for id in ids {
+            let known = (self.get(&id), self.is_applied(&id));
+            self.answers.remove(&id);
+            self.incomplete.remove(&id);
+            self.signers.remove(&id);
+            self.older_kernels.remove(&id);
+            self.drivers_apart.insert(id, known);
+        }
+        self
     }
 
     pub(crate) fn signer(&self, id: &str) -> Option<Signer> {
@@ -284,7 +312,7 @@ pub(crate) fn check_states(
     let relevant = catalogue
         .modifications
         .iter()
-        .filter(|modification| is_relevant(modification, catalogue, analysis))
+        .filter(|m| is_relevant(m, catalogue, analysis) || is_apart(m, catalogue, analysis))
         .map(Check::from);
     let leftovers = catalogue.leftovers.iter().map(Check::from);
     let queue = Mutex::new(relevant.chain(leftovers));
@@ -302,19 +330,43 @@ pub(crate) fn check_states(
             .flat_map(|worker| worker.join().unwrap_or_else(|panic| resume_unwind(panic)))
             .collect()
     });
-    States::from_iter(results)
+    States::from_iter(results).set_apart(|id| is_one_apart(id, catalogue, analysis))
 }
 
-/// The same for these entries only, in turn, for the root helper: root also answers the checks that
-/// need it, and what it left for everyone is never read.
-pub(crate) fn check_states_as_root<'a>(
-    modifications: impl Iterator<Item = &'a Modification>,
-    leftovers: impl Iterator<Item = &'a Leftover>,
+/// The decision about the driver has to know which one is there, also where none can come for sure:
+/// the card is in no list, for example.
+pub(crate) fn is_apart(
+    modification: &Modification,
+    catalogue: &Catalogue,
+    analysis: &Analysis,
+) -> bool {
+    modification.role.is_some()
+        && is_driver(modification)
+        && may_have_its_hardware(modification, analysis)
+        && !is_relevant(modification, catalogue, analysis)
+}
+
+fn is_one_apart(id: &str, catalogue: &Catalogue, analysis: &Analysis) -> bool {
+    let mut modifications = catalogue.modifications.iter();
+    modifications.any(|m| m.id == id && is_apart(m, catalogue, analysis))
+}
+
+/// The same for the entries of the decision only, in turn, for the root helper: root also answers the
+/// checks that need it, and what it left for everyone is never read.
+pub(crate) fn check_states_as_root(
+    catalogue: &Catalogue,
+    analysis: &Analysis,
     run: &RunCheck,
 ) -> States {
+    let modifications = catalogue.modifications.iter().filter(|m| {
+        let is_looked_for = is_relevant(m, catalogue, analysis) || is_apart(m, catalogue, analysis);
+        m.role.is_some() && is_looked_for
+    });
+    let leftovers = catalogue.leftovers.iter().filter(|l| l.role.is_some());
     let checks = modifications.map(Check::from);
     let checks = checks.chain(leftovers.map(Check::from));
-    checks.map(|check| check.look(run, true)).collect()
+    let states: States = checks.map(|check| check.look(run, true)).collect();
+    states.set_apart(|id| is_one_apart(id, catalogue, analysis))
 }
 
 impl FromIterator<Checked> for States {
