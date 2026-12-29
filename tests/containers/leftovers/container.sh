@@ -30,7 +30,7 @@ make_base() {
         mkdir -p /usr/libexec/pixodrome' || fail "the base cannot be made"
     if has_shortcuts; then
         podman cp "$here/tests/containers/shortcuts.sh" "$container:/root/"
-        inside /root/shortcuts.sh || fail "the base cannot be made"
+        inside '/root/shortcuts.sh; install -d -m 1777 /var/cache/inspected' || fail "the base cannot be made"
     fi
     podman commit --quiet "$container" "$base" >> "$work/log" 2>&1 || fail "the base cannot be kept"
 }
@@ -108,7 +108,13 @@ if [[ -e /root/old-image ]]; then
     printf "%s\n" sha256:old "$KERNEL_VERSION" "{\"nvidia_akmod_evr\":\"3:100-1\"}"
     exit
 fi
-[[ " $* " == *" copy "* ]] || exec /usr/bin/skopeo.real "$@"
+if [[ " $* " != *" copy "* ]]; then
+    # Every plan asks the same: once for each container, if /var/cache/inspected is there.
+    answer="/var/cache/inspected/$(sha256sum <<< "$*" | cut -d " " -f 1)"
+    [[ -d ${answer%/*} ]] || exec /usr/bin/skopeo.real "$@"
+    if [[ ! -e $answer ]]; then /usr/bin/skopeo.real "$@" > "$answer.$$" || exit; mv "$answer.$$" "$answer"; fi
+    exec cat "$answer"
+fi
 source="${*: -2:1}" target="${*: -1}"
 kept="/var/cache/images/${source##*:}"
 exec 7> "$kept.lock"
