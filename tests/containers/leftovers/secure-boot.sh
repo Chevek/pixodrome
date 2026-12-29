@@ -136,7 +136,8 @@ case_former_personal_key() {
     apply "$kernel"
     apply $default
     expect_default "signed with the personal key" "$newer"
-    prepare "$(rpmfusion free); dnf install -y akmod-v4l2loopback; akmods --force --kernels '$last.x86_64'"
+    # The one of Terra does not bring help2man, without which it cannot be built (29/12/2026).
+    prepare "$(rpmfusion free); dnf install -y --disablerepo=terra akmod-v4l2loopback; akmods --force --kernels '$last.x86_64'"
     expect_module_key "akmods builds a module" "$personal"
     choices=()
     expect_plan "leftover $leftover" left-in-place
