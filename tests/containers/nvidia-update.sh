@@ -316,7 +316,8 @@ try() {
         [[ $(readlink /system-update) == /usr/lib/sysimage/libdnf5/offline ]]
         ls -A "$work"; [[ $(ls -A "$work") == headers ]]
         [[ $(ls /lib/modules) == "$(kernels)" ]]
-        [[ -z $(find /var/tmp /tmp -maxdepth 1 -name "pixodrome-module.*" -o -maxdepth 1 -name "akmods*") ]]
+        # A build that was stopped leaves its files in /tmp here: without rights, it has no /tmp of its own.
+        [[ -z $(find /var/tmp -maxdepth 1 -name "pixodrome-module.*" -o -maxdepth 1 -name "akmods*") ]]
         find /var/lib/dnf/offline /usr/lib/sysimage/libdnf5/offline -name "kmod-nvidia*.rpm" | tee /root/modules
         mkdir /root/kept; cd /root/kept
         while read -r package; do (set +o pipefail; rpm2cpio "$package" | cpio -idm --quiet); done < /root/modules
