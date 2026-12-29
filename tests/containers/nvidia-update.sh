@@ -382,9 +382,11 @@ clean() {
 
 # The container, from an image. systemd takes over once everything is installed.
 start_container() {
+    local capabilities=SYS_PTRACE
+    # There, systemd puts a directory of the disk in place of /tmp.
+    [[ $name != 580xx-fedora ]] || capabilities+=,SYS_ADMIN
     uname -r > "$work/osrelease"
-    # SYS_ADMIN: systemd puts a directory of the disk in place of /tmp.
-    podman run --detach --volume "$work/journal:/var/log/journal:Z" --systemd=always --cap-add=SYS_PTRACE,SYS_ADMIN \
+    podman run --detach --volume "$work/journal:/var/log/journal:Z" --systemd=always --cap-add="$capabilities" \
         --volume "$work/osrelease:/proc/sys/kernel/osrelease:ro,z" \
         --label "pixodrome-run=$$" --volume "$run/cpuinfo:/proc/cpuinfo:ro,z" \
         --tmpfs /sys/bus/pci/devices:rw,notmpcopyup --name "$container" "$1" \
@@ -446,6 +448,11 @@ run_task() {
     older="$(podman exec "$container" cat /root/older-version)"
     show_running_kernel
     install_pixodrome
+    # With this right, systemd also tries to isolate logind, which a container does not allow.
+    [[ $name != 580xx-fedora ]] || prepare 'mkdir -p /etc/systemd/system/systemd-logind.service.d
+        printf "%s\n" "[Service]" PrivateTmp=no PrivateDevices=no ReadWritePaths= \
+            Protect{System,Home,KernelModules,KernelLogs,Clock,Hostname,ControlGroups}=no \
+            > /etc/systemd/system/systemd-logind.service.d/90-container.conf'
     wait_for_inotify || fail "systemd cannot start"
     prepare 'touch /ready; for _ in {1..600}; do [[ $(< /proc/1/comm) != systemd ]] || exit 0; sleep 0.1; done; exit 1'
     prepare 'for _ in {1..300}; do ! busctl status org.freedesktop.login1 || break; sleep 0.2; done'
