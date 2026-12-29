@@ -234,6 +234,8 @@ Essayé en conteneur le 24/12/2026, faux `mokutil`, puis en machine virtuelle av
 
 `pixodrome-driver-key check` compare ce numéro avec ceux de `mokutil --db` et `--list-enrolled`, pour chaque noyau installé. `rebuild` recompile ce qui est refusé. Le plan prévient seulement : l'utilisateur lance `rebuild` une fois le reste appliqué. Non essayé avec la série 580, ni le chargement du module ensuite.
 
+`check-local` et `rebuild-local` font de même avec la clé locale seule, avant de [quitter la clé personnelle](secure-boot.md#une-ancienne-clé-personnelle--quitter-cette-clé). `rebuild-local` refuse tant que cette clé n'est pas enrôlée : le pilote en place serait perdu.
+
 ### Secure Boot refuse le pilote en place
 
 Le plan donne un seul avertissement, `nvidia-key-missing`, avec les solutions ([`docs/plan-json.md`](../docs/plan-json.md#pilote-nvidia-refusé)). `pixodrome-signatures module` le décide pour le noyau en cours, sans root : la clé d'`akmods` est réservée à root, et sa [copie](secure-boot.md#la-clé-locale) dit seulement si la clé d'aujourd'hui est enrôlée, pas si elle a signé ce module. Sans réponse, il faut que toutes les clés du pilote soient connues et absentes, et qu'aucune clé acceptée ne l'ait signé (`pixodrome-driver-key check`).

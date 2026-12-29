@@ -151,7 +151,7 @@ case_former_personal_key() {
     expect_plan "state $default" "done"
     keep_what_is_signed
     for try in first second; do
-        choices=(--add $key)
+        choices=(--add "$key")
         expect_plan "to-run $key" "$key"
         expect_plan former-key "confirm-local-key $kernel"
         apply $key
@@ -211,7 +211,7 @@ case_former_personal_key_driver() {
     use_installed_kernel
     kernel="$(podman exec "$container" uname -r)"
     show_firmware 0 1
-    choices=(--add secure-boot-key --add $driver)
+    choices=(--add secure-boot-key --add "$driver")
     apply_needs secure-boot-key
     fake_sbctl
     apply secure-boot-key
@@ -222,7 +222,7 @@ case_former_personal_key_driver() {
     expect_signature "Secure Boot accepts it" 0 module "$kernel"
     choices=()
     expect_plan former-key "ask-for-local-key $driver"
-    choices=(--add $key)
+    choices=(--add "$key")
     apply $key
     expect "it is not built again before the MOK screen" "refute $script rebuild-local"
     expect_driver_key "the driver is still the one of before" "$personal"
