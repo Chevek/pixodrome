@@ -5,7 +5,7 @@
 
 use super::{CATALOGUE, Found, Message, Request, messages};
 use crate::decided::Passes;
-use crate::decision::{Entries, Facts, InstalledDriver, LocalKey};
+use crate::decision::{Card, DefaultKernel, Entries, Facts, InstalledDriver, LocalKey, Step};
 use crate::driver_module::is_driver;
 use crate::local_key_removal::LOCAL_KEY_REMOVAL;
 use crate::plan::{Settled, settle, tell};
@@ -44,8 +44,11 @@ pub(super) enum Instead {
     DriverComesLater,
     /// The key stays until the next pass, or this plan does not remove it: these kernels start.
     KeyStays,
-    /// The former plan would run something that the present one does not need.
+    /// The former plan would run something that the present one does not need. Or a signature, of no
+    /// use to the kernel of Fedora, which starts by default.
     NothingToRun,
+    /// The former plan said that all is ready next to a card that it did not know.
+    CardIsUnknown,
     /// The former plan told of the free driver, but another one is there, or perhaps.
     DriverIsPerhapsThere,
     /// The former plan did not know what the decision has looked for: no driver is there.
@@ -186,11 +189,15 @@ fn instead(
                 .then_some(Instead::DriverIsPerhapsThere)
                 .or(comes.then_some(Instead::DriverComesLater))
         }
+        Message::FactoryKeys => {
+            let is_unknown = matches!(facts.card, Card::Unlisted | Card::Unknown);
+            is_unknown.then_some(Instead::CardIsUnknown)
+        }
         Message::NotReady => {
             let is_none = facts.driver == InstalledDriver::None;
             is_none
                 .then_some(Instead::DriversAreLookedFor)
-                .or(runs_nothing(former, settled).then_some(Instead::NothingToRun))
+                .or(runs_nothing(former, settled, facts).then_some(Instead::NothingToRun))
         }
         Message::KernelRefused(cause) => warnings()
             .find_map(|w| match w {
@@ -261,10 +268,14 @@ fn instead(
 }
 
 /// Whether the factory keys only waited for the restart of what this plan does not have.
-fn runs_nothing(former: &Plan, settled: &Settled) -> bool {
+fn runs_nothing(former: &Plan, settled: &Settled, facts: &Facts) -> bool {
+    let starts_fedora = facts.default_kernel == DefaultKernel::Fedora;
+    let entries = Entries::new(&CATALOGUE).unwrap();
+    let signature = &entries.get(Step::SignCachyos).id;
     former.warnings.iter().any(|w| match w {
         Warning::NotReadyForSecureBoot { modifications, .. } => modifications.iter().all(|one| {
-            one.reason == NotReadyReason::RestartFirst && !settled.selection.contains(&one.id)
+            one.reason == NotReadyReason::RestartFirst
+                && (!settled.selection.contains(&one.id) || starts_fedora && one.id == *signature)
         }),
         _ => false,
     })

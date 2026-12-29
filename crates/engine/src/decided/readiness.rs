@@ -4,8 +4,8 @@
 
 use super::explained::{DRIVERS, Explained, is_built_here, key_of};
 use crate::decision::{
-    Firmware, InstalledCachyos, InstalledDriver, KernelRefusal, LocalKey, Module, Note, Signed,
-    Step, UniversalBlueKey,
+    Card, Firmware, InstalledCachyos, InstalledDriver, KernelRefusal, LocalKey, Module, Note,
+    Signed, Step, UniversalBlueKey,
 };
 use crate::driver_module::is_driver;
 use crate::suitability::may_have_its_hardware;
@@ -34,6 +34,18 @@ impl Explained<'_, '_, '_> {
             | Firmware::On
             | Firmware::Unknown => Answer::Yes,
         };
+        // Next to a card that is unknown, nothing tells whether the driver that is there is the right one.
+        let is_card_unknown = match self.follower.facts.card {
+            Card::Unlisted | Card::Unknown => true,
+            Card::NotNvidia | Card::TooOld | Card::Nvidia(_) | Card::TwoSeries => false,
+        };
+        if not_ready.is_empty()
+            && is_card_unknown
+            && let Some((id, _)) = self.installed_driver()
+        {
+            let reason = NotReadyReason::Undetermined;
+            not_ready.push(NotReady { id, reason });
+        }
         // It has just started: with its signature, so would the next start.
         if not_ready.is_empty() && accepts_kernel_in_use != Answer::Yes {
             not_ready.push(self.entry(Step::FedoraByDefault, NotReadyReason::KernelInUse));

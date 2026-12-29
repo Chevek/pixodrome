@@ -706,6 +706,7 @@ fn every_difference_with_the_former_plan_has_a_cause() {
         .step_by(step)
         .zip(processors.into_iter().cycle())
         .map(|(facts, processor)| Facts { processor, ..facts })
+        .chain([ALL_GOES_WITH_AN_UNKNOWN_CARD])
         .collect();
 
     let entries = Entries::new(&CATALOGUE).unwrap();
@@ -746,6 +747,31 @@ fn every_difference_with_the_former_plan_has_a_cause() {
     let instead = shown::Instead::ModuleIsMissing as usize + 1;
     assert_eq!(found.instead.len(), instead);
 }
+
+/// Too rare for the sample: in Setup Mode, only the card keeps the factory keys away.
+const ALL_GOES_WITH_AN_UNKNOWN_CARD: Facts = Facts {
+    processor: Processor::V3,
+    card: Card::Unknown,
+    firmware: Firmware::SetupMode {
+        accepts_kernel_in_use: Answer::Yes,
+    },
+    keys: Keys {
+        local: LocalKey::Absent,
+        other: Answer::No,
+        universal_blue: UniversalBlueKey::Enrolled,
+        personal: Answer::No,
+    },
+    driver: InstalledDriver::Ours {
+        driver: Driver::Protected(Series::Current),
+        module: Module::Accepted,
+    },
+    cachyos: InstalledCachyos::None,
+    default_kernel: DefaultKernel::Fedora,
+    older_kernel: OlderKernel::NotPossible,
+    eac_entry: EacEntry::Possible,
+    menu_follows_default: Answer::Yes,
+    awaits_restart: false,
+};
 
 /// One computer in so many: a prime number, so that each value of each fact comes with those of the
 /// others.
