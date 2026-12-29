@@ -131,11 +131,11 @@ replace_by_signed() {
     ! ask state "$signed" > /dev/null 2>&1 || fail "$signed is retained by itself"
     choices=(--add "$signed")
     if [[ $source == rpmfusion ]]; then
-        # The way of the Setup Mode, in two passes: this usage adds the driver alone first.
-        choices=()
+        # In Setup Mode, in two passes: the driver alone first.
         show_firmware 0 1
-        expect_plan "usage protected-games" "$signed"
-        choices=(--add "$signed")
+        # Its signature is read. No kernel is in /boot in these containers.
+        # shellcheck disable=SC2016
+        inside 'kernel="$(uname -r)"; cp "/lib/modules/$kernel/vmlinuz" "/boot/vmlinuz-$kernel"' || fail "no kernel in /boot"
         expect_plan "leftover nvidia-rpmfusion" "replaced by $signed"
         expect_plan "retained universal-blue-key eac-boot-entry" universal-blue-key
     fi
@@ -212,13 +212,12 @@ replace_by_signed() {
     as_pixodrome $removal "$commands" || fail "the commands of $removal failed"
     expect "then the deletion of the key of akmods" "[[ \$(tail -n +2 /root/requests) == '--delete /etc/pki/akmods/certs/public_key.der' ]]"
     # In Setup Mode, Secure Boot is still to turn on.
-    if [[ $source == rpmfusion ]]; then expect_plan warnings "eac-entry-later turn-secure-boot-back-on"
+    if [[ $source == rpmfusion ]]; then expect_plan warnings "eac-entry-later not-ready-for-secure-boot"
     else expect_plan warnings "eac-entry-later"; fi
     ! ask state eac-boot-entry > /dev/null 2>&1 || fail "the EAC entry comes before the restart"
     inside 'rm /root/enrolled/akmods.der; sed -i /^--delete/d /root/requests; show-keys' || fail "the key cannot be forgotten"
     choices=()
     expect_plan "retained $signed eac-boot-entry $removal" "$signed eac-boot-entry"
-    [[ $source != rpmfusion ]] || expect_plan "usage protected-games" "eac-boot-entry $signed"
 
     # The image was built again with the same versions: its real labels say so.
     packages > "$work/before"

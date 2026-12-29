@@ -399,11 +399,11 @@ Machine : `45-gnome-secure-boot`.
    - aucune question sur l'usage. Le plan annonce que Secure Boot refusera ce noyau, retient `kernel-fedora-default`, et dit de ne pas encore restaurer les clés d'usine.
    - Bilan sans échec. Seul le redémarrage normal est proposé.
 3. Après ce redémarrage, sur le noyau Fedora, `pixodrome-cli apply` :
-   - « Nothing to apply », puis les clés d'usine à restaurer. Ne pas le faire encore.
+   - « Nothing to apply », puis les clés d'usine à restaurer. Facultatif : remettre PK et démarrer, Fedora démarre seule ; puis revenir en Setup Mode.
 4. `pixodrome-cli apply --add secure-boot-mok`, redémarrer, confirmer la clé à l'écran MOK, puis `pixodrome-cli apply` :
    - la clé est enrôlée en Setup Mode. Le noyau CachyOS est signé, et revient par défaut.
    - À chaque passage, les clés d'usine ne sont pas encore conseillées.
 5. Redémarrer normalement, puis `pixodrome-cli apply` :
    - `uname -r` contient `cachyos`, et l'ordinateur est prêt : les clés d'usine sont à restaurer.
-6. Remettre PK, cocher « Attempt Secure Boot », démarrer sans rien toucher :
+6. Remettre PK, vérifier que « Attempt Secure Boot » est coché, démarrer sans rien toucher :
    - « SecureBoot enabled », et le noyau CachyOS signé démarre seul.
