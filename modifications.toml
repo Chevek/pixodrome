@@ -728,6 +728,7 @@ rpm -q kernel-cachyos-lto
 # de Fedora ne sait pas compiler un module pour ce noyau, et ne le dit pas
 # (documentations/recherche-akmods-cachyos.md).
 commands = '''
+/usr/libexec/pixodrome/pixodrome-default-kernel install # from now on, a kernel that Secure Boot refuses does not start by default
 /usr/libexec/pixodrome/96-pixodrome-sign.install install # with a key of this computer that Secure Boot trusts: this kernel comes signed
 dnf copr enable -y bieszczaders/kernel-cachyos-lto
 dnf install -y kernel-cachyos-lto kernel-cachyos-lto-devel-matched
@@ -753,6 +754,7 @@ check = '''
 rpm -q kernel-cachyos
 '''
 commands = '''
+/usr/libexec/pixodrome/pixodrome-default-kernel install # from now on, a kernel that Secure Boot refuses does not start by default
 /usr/libexec/pixodrome/96-pixodrome-sign.install install # with a key of this computer that Secure Boot trusts: this kernel comes signed
 dnf copr enable -y bieszczaders/kernel-cachyos
 dnf install -y kernel-cachyos kernel-cachyos-devel-matched
@@ -778,6 +780,7 @@ check = '''
 rpm -q kernel-cachyos-lts
 '''
 commands = '''
+/usr/libexec/pixodrome/pixodrome-default-kernel install # from now on, a kernel that Secure Boot refuses does not start by default
 /usr/libexec/pixodrome/96-pixodrome-sign.install install # with a key of this computer that Secure Boot trusts: this kernel comes signed
 dnf copr enable -y bieszczaders/kernel-cachyos
 dnf install -y kernel-cachyos-lts kernel-cachyos-lts-devel-matched
@@ -812,9 +815,11 @@ command -v sbsign || exit 10
 for script in 96-pixodrome-sign.install pixodrome-signatures; do
     cmp -s /usr/libexec/pixodrome/$script /etc/kernel/install.d/$script || exit 10
 done
+/usr/libexec/pixodrome/pixodrome-default-kernel check || exit 10
 '''
 check_reports_updates = true
 commands = '''
+/usr/libexec/pixodrome/pixodrome-default-kernel install # from now on, a kernel that could not be signed does not start by default
 /usr/libexec/pixodrome/96-pixodrome-sign.install install
 /usr/libexec/pixodrome/96-pixodrome-sign.install refresh
 if test -e /etc/dnf/libdnf5-plugins/actions.d/cachy-default.actions; then choice=cachyos; else choice=driver; fi

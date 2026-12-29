@@ -17,8 +17,9 @@
 #                                                that Pixodrome installs. Follows the choice of
 #                                                the user, fedora or cachyos. Without any, the
 #                                                last kernel installed, as Fedora does, once it
-#                                                counts. Never fails, and does nothing without
-#                                                this driver
+#                                                counts. Without this driver, does nothing, unless
+#                                                Secure Boot refuses the default kernel: another
+#                                                one takes its place. Never fails
 #   pixodrome-default-kernel fedora|cachyos refresh            as the user asks: builds the
 #                                                              missing module of the newest, or
 #                                                              the one that Secure Boot refuses,
@@ -217,8 +218,12 @@ case "$choice" in
         choice=driver
         [[ $command == add || $command == remove ]] || { echo "usage: pixodrome-default-kernel driver add|remove [KERNEL]" >&2; exit 2; }
         # The driver of RPM Fusion has other names: Pixodrome changes nothing to it.
-        [[ -n $driver &&
-            -n $(rpm -qa --nosignature --qf '%{version}\n' nvidia-driver 'nvidia-driver-[0-9]*xx' < /dev/null) ]] || exit 0
+        # Without its own, Fedora decides alone, unless Secure Boot refuses what it has just chosen.
+        if [[ -z $driver ||
+            -z $(rpm -qa --nosignature --qf '%{version}\n' nvidia-driver 'nvidia-driver-[0-9]*xx' < /dev/null) ]]; then
+            driver="" present="$(default_kernel)" && is_there "$present" || exit 0
+            ! accepts kernel "$present" || exit 0
+        fi
         if [[ -e $hooks/98-pixodrome-fedora-default.install ]]; then choice=fedora
         elif [[ -e $actions/cachy-default.actions ]]; then choice=cachyos; fi
         ;;

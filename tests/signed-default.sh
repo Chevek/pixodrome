@@ -180,6 +180,29 @@ echo "/boot/vmlinuz-$cachyos" > "$default"
 is "Fedora: on request" "$(result fedora refresh)" succeeds
 starts "Fedora: the same" $new
 
+# Without any choice, whatever the card: the CachyOS kernels bring this rule before them.
+# Here, Pixodrome installed no driver.
+second=7.4.1-3.cachyos1.fc45.x86_64
+for case in "0x1002" "0x10de" "0x10de akmod-nvidia 620.85.02"; do
+    read -r maker package <<< "$case"
+    computer fedora-ca local; card "$maker"; driver "$package"
+    comes() { arrives "$@"; "$hooks/98-pixodrome-driver-default.install" add "$1" 2> "$said"; }
+    comes $old fedora; comes $cachyos
+    starts "$case: a kernel of CachyOS that could not be signed" $old
+    says "Secure Boot refuses the kernel $cachyos"
+    comes $cachyos local
+    starts "$case: once it is signed" $cachyos
+    comes $second
+    starts "$case: its next version, not signed either" $cachyos
+    comes $new fedora
+    starts "$case: the last kernel of Fedora, as without Pixodrome" $new
+    firmware 0; comes $second
+    starts "$case: nothing is refused with Secure Boot off" $second
+    firmware 1; comes $second
+    trust "$mok" fedora-ca; echo "/boot/vmlinuz-$cachyos" > "$default"; "$hooks/98-pixodrome-driver-default.install" remove $second 2> "$said"
+    starts "$case: the key is gone" $new
+done
+driver
 # On request, with a driver that is refused: the kernel starts, and that is what the user asks.
 computer fedora-ca
 arrives $old fedora; module $old 620.85.02 local
