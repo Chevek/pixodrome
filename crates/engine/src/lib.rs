@@ -26,6 +26,15 @@ pub const INSTALLED_CATALOGUE: &str = "/usr/share/pixodrome/modifications.toml";
 mod analysis;
 mod cachyos;
 mod catalogue;
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        unused_imports,
+        reason = "compared with the present rules before it replaces them"
+    )
+)]
+mod decision;
 mod default_kernel;
 mod detections;
 mod driver_module;

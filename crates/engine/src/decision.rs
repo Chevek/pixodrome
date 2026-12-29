@@ -1,0 +1,416 @@
+//! Which kernel, which NVIDIA driver and which key: the whole decision, from what is known of the
+//! computer and from what the user asks for. Not used yet: the engine still decides with the rules
+//! of the catalogue, and both are to be compared first. See docs/adr/0011.
+//!
+//! Two pure functions, which share only the types of this file:
+//!
+//! - [`decide`] gives the goal, the steps to take now, those that wait for the next start, and why.
+//!   To know what another answer or another firmware would change, call it again with that.
+//! - [`check`] is for the root helper, which receives a list of steps and not what was asked: it
+//!   judges any list, even a partial one, on the facts that root finds out by itself.
+//!
+//! What is unknown is a value of its own, never a "no". No `match` has a case for all the rest,
+//! so that a new kernel, series or state does not compile until each rule has an answer for it:
+//! for the same reason, neither function uses `matches!` on these types. Start with
+//! `decision/examples.rs`; `decision/proof.rs` goes through every computer and every request.
+#![deny(clippy::wildcard_enum_match_arm)]
+
+mod check;
+mod decide;
+#[cfg(test)]
+mod examples;
+#[cfg(test)]
+mod proof;
+
+pub(crate) use check::check;
+pub(crate) use decide::decide;
+
+use crate::Answer;
+
+/// The generation of driver that an NVIDIA card takes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Series {
+    Current,
+    Legacy580,
+}
+
+/// A driver of the catalogue for NVIDIA cards.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Driver {
+    /// Signed by Universal Blue, for one kernel of Fedora.
+    Protected(Series),
+    /// Built on this computer, and signed by the local key.
+    Performance(Series),
+}
+
+/// What is known of the computer, each thing converted once.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Facts {
+    pub(crate) processor: Processor,
+    pub(crate) card: Card,
+    pub(crate) firmware: Firmware,
+    pub(crate) keys: Keys,
+    pub(crate) driver: InstalledDriver,
+    pub(crate) cachyos: InstalledCachyos,
+    pub(crate) default_kernel: DefaultKernel,
+    pub(crate) older_kernel: OlderKernel,
+    pub(crate) eac_entry: EacEntry,
+    /// Whether the startup menu starts the default kernel.
+    pub(crate) menu_follows_default: Answer,
+    /// An earlier application waits for the next start.
+    pub(crate) awaits_restart: bool,
+}
+
+/// By level of x86-64.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Processor {
+    /// No CachyOS kernel of the catalogue starts on it.
+    BelowV2,
+    V2,
+    V3,
+    Unknown,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Card {
+    /// AMD or Intel only.
+    NotNvidia,
+    /// NVIDIA, too old for every driver of the catalogue.
+    TooOld,
+    Nvidia(Series),
+    /// Two NVIDIA cards, one of each series.
+    TwoSeries,
+    /// NVIDIA, but in no list: probably a recent one.
+    Unlisted,
+    Unknown,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Firmware {
+    /// Without UEFI.
+    Bios,
+    /// UEFI, but it does not have Secure Boot: nobody can turn it on.
+    NoSecureBoot,
+    Off,
+    On,
+    /// Off, until the user restores the factory keys: they erase what else is in "db".
+    SetupMode {
+        /// Whether Secure Boot would start the kernel in use.
+        accepts_kernel_in_use: Answer,
+    },
+    Unknown,
+}
+
+/// The keys that Secure Boot accepts besides those of the factory and of Fedora.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Keys {
+    pub(crate) local: LocalKey,
+    /// An unknown MOK key that is not the local one, which Pixodrome never removes.
+    pub(crate) other: Answer,
+    /// The one of the driver "Protected Games", which Easy Anti-Cheat knows.
+    pub(crate) universal_blue: UniversalBlueKey,
+    /// The one of an older Pixodrome, in "db". Nothing new is signed with it.
+    pub(crate) personal: Answer,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum UniversalBlueKey {
+    Absent,
+    /// The next start asks for it on the MOK screen.
+    Requested,
+    Enrolled,
+    Unknown,
+}
+
+/// The key of `akmods`, which signs what is built on this computer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LocalKey {
+    /// Shim does not have it. Also without Secure Boot in the firmware, where nothing has one.
+    Absent,
+    /// Only in "db" of the firmware: a CachyOS kernel refuses the modules that it signed.
+    OnlyInDb,
+    /// The next start asks for it on the MOK screen.
+    Requested,
+    Enrolled,
+    /// Shim has the one of before, and `akmods` now signs with another one, which is not enrolled.
+    Replaced,
+    /// Shim has it, but the next start asks to remove it: nothing is to rely on it.
+    Leaving,
+    /// An unknown MOK key is enrolled, perhaps this one: only root can compare them.
+    Unverified,
+    /// The list of shim cannot be read.
+    Unknown,
+}
+
+/// The NVIDIA driver that is there, for a card that is still there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum InstalledDriver {
+    /// The free driver of Fedora displays.
+    None,
+    Ours {
+        driver: Driver,
+        module: Module,
+    },
+    /// From RPM Fusion: another program installed it, and `akmods` signs it too.
+    RpmFusion {
+        module: Module,
+    },
+    /// There is perhaps one.
+    Unknown,
+}
+
+/// What becomes of the module of a driver with Secure Boot on: also what would, where it is off.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Module {
+    Accepted,
+    /// By the kernel in use, but another one accepts it, or perhaps.
+    RefusedByThisKernel,
+    /// By every installed kernel, for certain.
+    Refused,
+    /// The next start decides: its key waits for the MOK screen, or this driver has just come.
+    NotYetUsed,
+    /// The kernel in use does not have it, whatever Secure Boot says: only what repairs the driver
+    /// may be applied.
+    Missing,
+    Unknown,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum InstalledCachyos {
+    None,
+    Ours {
+        variant: Variant,
+        signed: Signed,
+    },
+    /// Another program installed it: it is never given the default place.
+    Other {
+        signed: Signed,
+    },
+    /// There is perhaps one.
+    Unknown,
+}
+
+/// What signed all the CachyOS kernels that are there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Signed {
+    /// Nothing that Secure Boot accepts, or not all of them.
+    No,
+    /// The one with which `akmods` signs today.
+    LocalKey,
+    /// The one of an older Pixodrome.
+    PersonalKey,
+    Unknown,
+}
+
+/// The variant is never asked for: it follows from the processor and the card.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Variant {
+    Lto,
+    Gcc,
+    Lts,
+}
+
+/// Which kernel a rule of Pixodrome keeps by default.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DefaultKernel {
+    Fedora,
+    /// The same, but only since this start, for something that waits for the next one.
+    FedoraSinceThisStart,
+    Cachyos,
+    /// No rule, or no answer: perhaps the last one that was installed.
+    Unknown,
+}
+
+/// A kernel of Fedora older than the last one, for a driver that is not built for the last one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum OlderKernel {
+    Kept,
+    /// One can come with the driver "Performance": only the build tells whether it is needed.
+    Possible,
+    /// Secure Boot would refuse it, or nothing tells.
+    NotPossible,
+}
+
+/// The startup entry of the protected games.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum EacEntry {
+    Installed,
+    /// This computer has what it takes: a TPM 2.0 and an IOMMU.
+    Possible,
+    NotPossible,
+    /// Nothing tells whether it has what it takes.
+    Unknown,
+}
+
+/// What the user asks for. Nothing: [`Wish::default`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) struct Wish {
+    pub(crate) driver: Option<DriverWish>,
+    pub(crate) kernel: Option<KernelWish>,
+    /// To play them, with all that it takes, or never to have their entry.
+    pub(crate) protected_games: Option<bool>,
+    /// The local key, also for what is already there.
+    pub(crate) local_key: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DriverWish {
+    Install(Driver),
+    /// None comes, and one that is there stays.
+    Unchanged,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum KernelWish {
+    /// The one for this computer, by default.
+    Cachyos,
+    /// By default, whatever is installed.
+    Fedora,
+    /// None comes nor takes the default place, and one that is there stays.
+    NoCachyos,
+}
+
+/// What this computer is to start by default. Without a driver: the free one, or one that
+/// Pixodrome did not install and leaves there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Startup {
+    Fedora {
+        driver: Option<Driver>,
+    },
+    /// No place for "Protected Games", which is only for a kernel of Fedora: the pair cannot be
+    /// written.
+    Cachyos {
+        performance: Option<Series>,
+    },
+}
+
+/// Each one is an entry of the catalogue, which has its commands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Step {
+    /// Without Secure Boot, the driver "Protected Games" asks for it by itself.
+    EnrolUniversalBlueKey,
+    /// On the MOK screen of the next start. Asks for nothing if root finds that it is enrolled.
+    EnrolLocalKey,
+    InstallDriver(Driver),
+    FedoraByDefault,
+    /// Signs those that are there with the local key.
+    SignCachyos,
+    /// It arrives signed if the local key is enrolled.
+    InstallCachyos(Variant),
+    CachyosByDefault,
+    /// Also on the MOK screen of the next start.
+    RemoveLocalKey,
+    AddEacEntry,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Decision {
+    pub(crate) goal: Startup,
+    /// In the order of application. Empty: nothing is left to do now.
+    pub(crate) now: Vec<Step>,
+    /// All that the same request still does after, in order, if the MOK screen is confirmed.
+    pub(crate) later: Vec<Step>,
+    /// One cause, one note.
+    pub(crate) notes: Vec<Note>,
+}
+
+/// What the user has to know, besides the steps.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Note {
+    /// The startup menu ignores the default kernel, or perhaps, and this decision relies on it.
+    DefaultKernelIgnored {
+        is_known: bool,
+    },
+    /// Only what repairs the driver comes now.
+    DriverModuleMissing,
+    /// What is in [`Decision::later`] waits for the MOK screen: what works stays until then.
+    KeyFirst,
+    /// The key that is asked for, or enrolled, keeps the protected games out. The user can ask for
+    /// them.
+    ProtectedGamesLost,
+    /// Another unknown key keeps them out, and stays.
+    OtherUnknownKey,
+    CardTooOld,
+    CardUnlisted,
+    CardUnknown,
+    TwoSeries,
+    FirmwareUnknown,
+    /// Nothing comes by itself, because of a key that is there: the user chooses.
+    ChooseDriver,
+    /// One that Pixodrome did not install, or perhaps, stays.
+    DriverKept,
+    /// Secure Boot refuses the driver that is there.
+    DriverRefused,
+    KernelRefused(KernelRefusal),
+    /// A CachyOS kernel is there, and nothing tells whether Secure Boot accepts it.
+    KernelUnknown,
+    /// It stays next to the driver "Protected Games", which does not work with it.
+    KernelWithoutDriver,
+    /// Secure Boot is off, and would refuse it: Pixodrome has to come first to turn it on.
+    KernelNotSigned,
+    /// Another variant is there, and stays.
+    KernelSuperseded(Variant),
+    OlderKernelPossible,
+    OlderKernelKept,
+    /// The personal key of an older Pixodrome is there: what it signed goes on working.
+    FormerPersonalKey,
+    /// In Setup Mode, all is ready: the factory keys can come back.
+    RestoreFactoryKeys,
+    /// In Setup Mode, they must not yet.
+    NotReadyForFactoryKeys,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum KernelRefusal {
+    NotSigned,
+    /// The key that signed it leaves.
+    LosesKey,
+    /// It starts, but refuses the driver of the NVIDIA card: only the personal key signed it.
+    RefusesDriver,
+    /// One of these: next to an NVIDIA card, a doubt is enough.
+    Unknown,
+}
+
+/// Why what is asked for has no decision.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Contradiction {
+    CachyosWithProtectedDriver,
+    /// "Protected Games" is there, and is not replaced unless both are asked for.
+    CachyosNeedsPerformance,
+    LocalKeyWithProtectedGames,
+    PerformanceWithProtectedGames,
+    /// They need a driver that this request keeps out.
+    ProtectedGamesNeedTheirDriver,
+    NotPossibleHere(Obstacle),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Obstacle {
+    /// No card takes this driver.
+    NoSuchCard,
+    CardUnknown,
+    NoUefi,
+    FirmwareUnknown,
+    ProcessorTooOld,
+    ProcessorUnknown,
+    /// Secure Boot is off, or nothing of this computer is ever built here.
+    NothingToSign,
+    KeysUnknown,
+    OtherUnknownKey,
+}
+
+/// Why a list of steps cannot be applied.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Refusal {
+    Twice(Step),
+    /// They cannot be together, in this list or with what is there.
+    Incompatible(Step),
+    /// Not for this computer, or nothing tells.
+    NotForThisComputer(Step),
+    /// Something has to be there, or to come before it.
+    TooEarly(Step),
+    /// The key is only asked for: what works, or perhaps, would be lost if it is not confirmed.
+    AwaitingKey(Step),
+    /// The driver lacks its module, and this does not repair it.
+    RepairFirst(Step),
+}
