@@ -8,7 +8,7 @@ use std::io::ErrorKind;
 use fake_computer::fake_machine::FakeMachine;
 use fake_computer::{Build, Execution, FakeComputer};
 use pixodrome_application::session::Helper;
-use pixodrome_engine::INSTALLED_CATALOGUE;
+use pixodrome_engine::{INSTALLED_CATALOGUE, KEPT_KERNEL_CHECK};
 use serde_json::{Value, json};
 
 const CATALOGUE: &str = r#"
@@ -510,4 +510,53 @@ fn the_report_waits_for_the_driver_built_in_the_background() {
         assert_eq!(*waiting, json!({ "event": "waiting-for-build" }));
         assert_eq!(report["driver_build"], found);
     }
+}
+
+#[test]
+fn the_report_names_the_kernel_kept_for_the_driver() {
+    const DRIVERS: &str = r#"
+format = 1
+
+[[modification]]
+id = "driver"
+mode = "auto"
+choice = "nvidia"
+title = "Driver"
+windows = "Driver"
+summary = "Installs a driver."
+check = "check driver"
+commands = "install driver"
+
+[[modification]]
+id = "fonts"
+mode = "auto"
+title = "Fonts"
+windows = "Fonts"
+summary = "Installs fonts."
+check = "check fonts"
+commands = "install fonts"
+"#;
+    let machine = FakeMachine::fedora("45", "GNOME")
+        .file(INSTALLED_CATALOGUE, DRIVERS)
+        .command("check driver", 1, "")
+        .command("check fonts", 1, "")
+        .printing_command(
+            KEPT_KERNEL_CHECK,
+            "7.2.15-300.fc45.x86_64 7.4.0-300.fc45.x86_64 580.196.11\n",
+        );
+    let install = |check| Execution::succeeds().changing(check, 0);
+    let computer = FakeComputer::new(machine)
+        .when_run("install driver", install("check driver"))
+        .when_run("install fonts", install("check fonts"));
+    let report = |ids: &[&str]| events(&computer, ids).pop().unwrap();
+    // Another change says nothing of it.
+    assert_eq!(report(&["fonts"]).get("kept_kernel"), None);
+    assert_eq!(
+        report(&["driver"])["kept_kernel"],
+        json!({
+            "kernel": "7.2.15-300.fc45.x86_64",
+            "newest": "7.4.0-300.fc45.x86_64",
+            "driver_version": "580.196.11",
+        })
+    );
 }

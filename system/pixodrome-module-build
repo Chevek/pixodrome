@@ -21,9 +21,12 @@
 #                                        KERNEL" for each one that is there. Nothing if neither
 #                                        the driver nor a kernel changes
 #   pixodrome-module-build build KERNEL  as root: builds one
-#   pixodrome-module-build fetch current|580xx   as root, in place of "prepare": gets what builds
-#                                        the newest driver of Terra of this series, not installed
-#                                        yet. Prints its version
+#   pixodrome-module-build fetch current|580xx|installed   as root, in place of "prepare": gets
+#                                        what builds the newest driver of Terra of this series, not
+#                                        installed yet, or the one that is. Prints its version
+#   pixodrome-module-build headers KERNEL   as root: then gets the headers of this kernel of
+#                                        Fedora, which may not be installed
+#   pixodrome-module-build drop KERNEL   as root: removes them if this kernel did not come
 #   pixodrome-module-build built KERNEL  the file of this module
 #   pixodrome-module-build stop          as root: ends the build in progress, compilers included
 #   pixodrome-module-build arguments     as root: what "dnf do" needs to install them, one word
@@ -47,7 +50,9 @@
 #
 # Without a new driver, the newest kernel of Fedora also gets its module if it lacks it: it is
 # the one to start when the usual one fails. It is tried once for each version of the driver:
-# pixodrome-driver-kernel notes the failures in the same file.
+# pixodrome-driver-kernel notes the failures in the same file. But as long as an older kernel of
+# Fedora is kept because of it (pixodrome-default-kernel), each update tries it again, unless a
+# newer one has just failed: once it has its module, it takes its place back.
 set -euo pipefail
 export LC_ALL=C.UTF-8
 
@@ -58,6 +63,8 @@ work="$root/var/lib/pixodrome/module"
 held="$root/var/lib/pixodrome/held-back"
 logs="$root/var/log/pixodrome"
 failures="$root/var/lib/pixodrome/driver-not-built"
+# "WAITS KEPT", as pixodrome-default-kernel writes it.
+waiting="$root/var/lib/pixodrome/waiting-kernel"
 unit=pixodrome-module.service
 driver_module="${0%/*}/pixodrome-driver-module"
 of_fedora='^[0-9]+(\.[0-9]+)+-[0-9]+\.fc[0-9]+\.x86_64$'
@@ -113,15 +120,27 @@ staying() {
     done
 }
 
-# With the version of its driver, as pixodrome-driver-kernel writes it.
-attempt() { echo "$1 $(rpm -qa --nosignature --qf '%{version}\n' "nvidia-driver$suffix" < /dev/null | xargs)"; }
+# With the version of its driver, the new one if there is one, as pixodrome-driver-kernel writes it.
+attempt() {
+    local version="${new_driver#"akmod-nvidia$suffix-"}"
+    [[ -n $version ]] || version="$(rpm -qa --nosignature --qf '%{version}\n' "nvidia-driver$suffix" < /dev/null | xargs)-"
+    echo "$1 ${version%-*}"
+}
+has_failed() { [[ -e $failures ]] && grep -qxF -- "$(attempt "$1")" "$failures"; }
+
+# Whether an older kernel of Fedora is the default one in place of this one, the newest.
+is_awaited() {
+    local kept=""
+    [[ ! -e $waiting ]] || read -r _ kept < "$waiting" || true
+    [[ $kept =~ $of_fedora && $kept != "$1" ]] && ! grep -qs '^kernel ' "$work/held"
+}
 
 # The newest kernel of Fedora that stays, if it lacks its module and none comes.
 backup() {
     local kernel status=0
     for kernel in "${new[@]}"; do [[ ! $kernel =~ $of_fedora ]] || return 0; done
     kernel="$(staying | grep -E "$of_fedora" | sort -rV | head -n 1)" || return 0
-    if [[ -e $failures ]] && grep -qxF -- "$(attempt "$kernel")" "$failures"; then return; fi
+    if has_failed "$kernel" && ! is_awaited "$kernel"; then return; fi
     "$driver_module" check "$kernel" || status=$?
     [[ $status != 1 ]] || echo "$kernel"
 }
@@ -233,7 +252,7 @@ hold_back() {
     # It loses nothing, and must not hold back the driver for ever.
     else
         echo "$kernel" >> "$work/without"
-        if [[ -z $new_driver ]]; then attempt "$kernel" >> "$failures"; chmod 644 "$failures"; fi
+        if ! has_failed "$kernel"; then attempt "$kernel" >> "$failures"; chmod 644 "$failures"; fi
     fi
 }
 
@@ -394,13 +413,24 @@ get_source() {
 fetch() {
     local packages=(akmods) kernel headers
     from=(--repo=terra-nvidia)
-    case "$1" in current) suffix="" ;; 580xx) suffix=-580xx ;; *) die "unknown series: $1" ;; esac
+    case "$1" in
+        current) suffix="" ;;
+        580xx) suffix=-580xx ;;
+        installed) has_driver || die "the NVIDIA driver of Terra is not installed" ;;
+        *) die "unknown series: $1" ;;
+    esac
     systemctl stop "$unit" 2> /dev/null || true
     remove_links
     mkdir -p "$root/var/lib/pixodrome"
     install -d -m 711 "$work"
     empty_work
     echo "$suffix" > "$work/series"
+    if [[ $1 == installed ]]; then
+        get_source "$(readlink -f "$root/usr/src/akmods/nvidia$suffix-kmod.latest")" >&2
+        "${0%/*}/pixodrome-akmods-key" >&2
+        rpm -qa --nosignature --qf '%{version}\n' "nvidia-driver$suffix" < /dev/null
+        return
+    fi
     # Without any headers, akmods would bring those of the debug kernel.
     kernel="$(uname -r)"
     if [[ ! -e $sources/$kernel ]] && headers="$(headers_of "$kernel" 2> /dev/null)" &&
@@ -418,6 +448,23 @@ fetch() {
     "${0%/*}/pixodrome-akmods-key" >&2
     new_driver="${new_driver#"akmod-nvidia$suffix-"}"
     echo "${new_driver%-*}"
+}
+
+get_headers() {
+    local package="kernel-devel-$1" answer options
+    ! rpm -q "$package" > /dev/null || return 0
+    answer="$("${0%/*}/pixodrome-fedora-kernel" options "$1")"
+    mapfile -t options <<< "$answer"
+    echo "$package $1" >> "$work/headers"
+    if dnf install -y "${repositories[@]}" "${options[@]}" "$package"; then return; fi
+    drop_headers "$1"
+    die "the headers of the kernel $1 could not be downloaded"
+}
+drop_headers() {
+    local others=()
+    [[ -e $work/headers ]] || return 0
+    mapfile -t others < <(awk -v kernel="$1" '$2 != kernel { print $2 }' "$work/headers")
+    remove_headers "${others[@]}"
 }
 
 # The headers stay noted: they must leave if the next start does not install their kernel.
@@ -517,7 +564,9 @@ case "${1:-}" in
         ;;
     arguments) arguments ;;
     only-held) only_held ;;
-    fetch) fetch "${2:?current or 580xx}" ;;
+    fetch) fetch "${2:?current, 580xx or installed}" ;;
+    headers) get_headers "${2:?a kernel}" ;;
+    drop) drop_headers "${2:?a kernel}" ;;
     built)
         suffix="$(cat "$work/series" 2> /dev/null)" || has_driver
         built "${2:?a kernel}"
@@ -529,5 +578,5 @@ case "${1:-}" in
         remove_headers
         rm -rf "${work:?}"
         ;;
-    *) die "usage: needed, space, prepare, kernels, build KERNEL, fetch current|580xx, built KERNEL, stop, arguments, only-held, copied, clean" ;;
+    *) die "usage: needed, space, prepare, kernels, build KERNEL, fetch current|580xx|installed, headers KERNEL, drop KERNEL, built KERNEL, stop, arguments, only-held, copied, clean" ;;
 esac

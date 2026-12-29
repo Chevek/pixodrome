@@ -44,19 +44,20 @@ expect "without the service of nouveau, the titles and the default kernel" 10 ch
 follow() {
     ln -sf /usr/bin/install "$PIXODROME_ROOT/bin/"; fake systemctl 'exit 0'
     PATH="$PIXODROME_ROOT/bin" "$here/system/pixodrome-nouveau" install; rm "$PIXODROME_ROOT/bin/install"
+    "$here/system/pixodrome-default-kernel" install
     mkdir -p "$hooks" "$actions"
-    cp "$here"/system/{96-pixodrome-nvidia-titles.install,pixodrome-d{river-module,efault-kernel}} "$hooks/"
+    cp "$here"/system/{96-pixodrome-nvidia-titles.install,pixodrome-driver-module} "$hooks/"
     printf '%s\n' "# The startup menu names the kernels without the NVIDIA driver signed by Universal Blue" \
         "post_transaction:kmod-nvidia:in::/etc/kernel/install.d/96-pixodrome-nvidia-titles.install refresh" \
         "post_transaction:kmod-nvidia:out::/etc/kernel/install.d/96-pixodrome-nvidia-titles.install refresh" \
-        "# and none of them becomes the default one" \
-        "post_transaction:kernel*:in::/etc/kernel/install.d/pixodrome-default-kernel signed add" \
         > "$actions/pixodrome-nvidia-titles.actions"
 }
 follow; echo "# older" >> "$hooks/pixodrome-driver-module"
 expect "with an older helper" 10 check open
 follow; rm "$PIXODROME_ROOT/etc/pixodrome/pixodrome-nouveau"
 expect "without the service of nouveau" 10 check open
+follow; rm "$hooks/98-pixodrome-driver-default.install"
+expect "without the rule of the default kernel" 10 check open
 follow
 expect "up to date" 0 check open
 # After a change of graphics card, the other series does not suit it.

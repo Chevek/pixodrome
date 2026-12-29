@@ -1,0 +1,8 @@
+#!/usr/bin/bash
+# kernel-install plugin: with an NVIDIA driver that Pixodrome installed, a new kernel does not
+# become the default one before it has the module of this driver, whatever installs it. Fedora
+# takes the last one installed, in 95-set-boot-entry.install: this file comes after.
+set -eu
+
+[[ ${1:-} == add || ${1:-} == remove ]] || exit 0
+exec "${0%/*}/pixodrome-default-kernel" driver "$1" "${2:-}"

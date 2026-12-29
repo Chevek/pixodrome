@@ -1,0 +1,80 @@
+#!/usr/bin/bash
+# Finds a kernel of Fedora that is not installed, for the NVIDIA driver of Terra: the newest
+# one, or an older one from the official archive of Fedora, when the driver cannot be built for
+# the newer ones. pixodrome-driver-kernel chooses, builds and installs.
+#
+#   pixodrome-fedora-kernel latest            without root: the newest one in the usual repositories
+#   pixodrome-fedora-kernel archived KERNEL   as root: at most two from the archive, the newest
+#                                             first: the last version of each of the branches
+#                                             before that of KERNEL (for 7.4: 7.3, then 7.2)
+#   pixodrome-fedora-kernel options KERNEL    without root: what DNF needs to take this one and
+#                                             to remove no other, one word on each line
+#   pixodrome-fedora-kernel packages KERNEL   without root: its packages, with its headers
+#
+# The archive is the repository updates-archive. Its package opens it for the whole system: a file
+# closes it before this package comes, as other packages must never go back. Only these options
+# open it, for one command and one kernel. If it was already there, the setting of the user stays.
+set -euo pipefail
+
+archive=updates-archive
+# Read before the settings that "dnf config-manager" writes: the user can still open it.
+closed="${PIXODROME_ROOT:-}/etc/dnf/repos.override.d/50-pixodrome-archive.repo"
+of_fedora='^[0-9]+(\.[0-9]+)+-[0-9]+\.fc[0-9]+\.x86_64$'
+die() { echo "pixodrome-fedora-kernel: $*" >&2; exit 1; }
+
+# "enabled", "disabled", or nothing if this repository is unknown.
+archive_state() { dnf -q repo list --all < /dev/null | awk -v id=$archive '$1 == id { print $NF }'; }
+
+opened=("--setopt=$archive.enabled=1" "--setopt=$archive.skip_if_unavailable=0" "--setopt=$archive.gpgcheck=1")
+
+# The kernels that DNF finds with these arguments.
+versions() { dnf -q repoquery --qf '%{version}-%{release}.%{arch}\n' "$@" < /dev/null; }
+
+latest() {
+    versions --latest-limit=1 kernel-core | grep -E "$of_fedora" | sort -V | tail -n 1 ||
+        die "the repositories of Fedora give no kernel"
+}
+
+archived() {
+    local all found
+    if [[ -z $(archive_state) ]]; then
+        # DNF takes no setting for a repository that it does not know yet, except from a file.
+        { printf '%s\n' "# Pixodrome only opens the archive of Fedora for one kernel at a time." "[$archive]" enabled=0 |
+            install -D -m 644 /dev/stdin "$closed" && dnf install -y fedora-repos-archive; } >&2 ||
+            die "the archive of the older kernels of Fedora could not be added"
+    fi
+    all="$(versions --repo=$archive "${opened[@]}" kernel-core)" ||
+        die "the archive of the older kernels of Fedora does not answer. Try again later"
+    found="$( (grep -E "$of_fedora" || true) <<< "$all" | sort -rV | awk -F. -v newest="$1" '
+        BEGIN { split(newest, n, ".") }
+        $1 + 0 > n[1] + 0 || ($1 + 0 == n[1] + 0 && $2 + 0 >= n[2] + 0) || ($1 "." $2) in seen { next }
+        { seen[$1 "." $2]; if (++count <= 2) print }')"
+    [[ -n $found ]] || die "the archive of Fedora has no older kernel than those of the branch of $1"
+    echo "$found"
+}
+
+options() {
+    local state names
+    # The usual limit would remove another kernel, or this one.
+    echo --setopt=installonly_limit=0
+    state="$(archive_state)"
+    [[ -n $state ]] || return 0
+    [[ $state == enabled || -z $(versions "kernel-core-$1") ]] || return 0
+    printf '%s\n' "${opened[@]}"
+    names="$(printf ",%s-$1" kernel kernel-{core,modules,modules-core,modules-extra,devel})"
+    echo "--setopt=$archive.includepkgs=${names#,}"
+}
+
+packages() {
+    # Without kernel-modules, a kernel lacks most drivers, nouveau among them.
+    printf "%s-$1\n" kernel kernel-{core,modules,modules-core,devel}
+    [[ -z $(rpm -qa --nosignature --qf '%{version}\n' kernel-modules-extra < /dev/null) ]] || echo "kernel-modules-extra-$1"
+}
+
+case "${1:-}" in
+    latest) latest ;;
+    archived) archived "${2:?a kernel}" ;;
+    options) options "${2:?a kernel}" ;;
+    packages) packages "${2:?a kernel}" ;;
+    *) die "usage: latest, archived KERNEL, options KERNEL, packages KERNEL" ;;
+esac

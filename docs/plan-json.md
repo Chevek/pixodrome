@@ -246,6 +246,8 @@ Les tableaux suivent l'ordre de la liste, à garder à l'affichage. *Information
 |---|---|---|
 | `driver-module-missing` | `kernels`, `repair`, `drivers` | **Toujours en premier.** Le pilote NVIDIA est installé, mais le noyau en cours n'a pas son module. Voir [Module NVIDIA manquant](#module-nvidia-manquant) |
 | `restart-expected` | `modifications`, `unfinished`, `mok_screen` | Des applications précédentes attendent un redémarrage. Voir le détail ci-dessous |
+| `default-kernel-ignored` | `driver`, `kernel_choice`, `command` | Le menu de démarrage démarre toujours la même ligne : `GRUB_DEFAULT` n'est pas `saved` dans `/etc/default/grub`. Ce que les autres avertissements disent du noyau par défaut est sans effet tant que l'utilisateur ne l'a pas corrigé. Voir le détail ci-dessous |
+| `default-kernel-unknown` | `driver`, `kernel_choice`, `check_command`, `command` | Ce fichier est illisible : le menu ignore peut-être le noyau par défaut. Ne pas l'affirmer |
 
 `restart-expected` :
 
@@ -253,6 +255,13 @@ Les tableaux suivent l'ordre de la liste, à garder à l'affichage. *Information
 - `unfinished` : celles dont le démarrage a besoin et qui n'ont pas abouti. Si la liste n'est pas vide, déconseiller de redémarrer et dire d'appliquer de nouveau.
 - `mok_screen` : ce qui attend l'écran MOK, avec les champs du [bilan](evenements-json.md#le-code-mok), ou `null`. Le code n'est plus connu.
 - Ne pas proposer le redémarrage d'après ce seul code : `NextSteps` vérifie aussi les pilotes en cours de compilation.
+
+`default-kernel-ignored` et `default-kernel-unknown` :
+
+- Donnés dès que le plan retient un pilote NVIDIA (`driver`) ou un choix de noyau par défaut (`kernel_choice`), même déjà faits. L'un des deux peut valoir `null`, jamais les deux.
+- `driver` s'installe quand même, mais le noyau qui démarre n'a peut-être pas son module. `kernel_choice` échoue sans rien changer tant que ce n'est pas corrigé.
+- `command` : à montrer entière, à lancer par l'utilisateur, de préférence avant d'appliquer. Pixodrome ne change pas ce fichier lui-même. `check_command` montre la valeur qu'il n'a pas pu lire : la dernière ligne doit être `GRUB_DEFAULT=saved`.
+- **À répéter dans le bilan** (`NextSteps::default_kernel`), et avant d'activer Secure Boot (`Precautions`).
 
 ### Secure Boot et clés
 
@@ -316,6 +325,21 @@ Les trois dernières ne viennent qu'avec `turn-secure-boot-back-on` ou `secure-b
 
 `eac-entry-blocked` : `id` est retenue quand même, car l'option a pu partir depuis. L'appliquer refait le constat, et échoue si l'option est toujours là. Chaque élément de `options` a `option`, `from_tuned` et `times`, décrits dans [Options contraires](eac-json.md#options-contraires). **Ne pas conseiller de retirer l'option** : dire ce que cela permettrait et le risque, comme `blocking_option` dans `crates/cli/src/eac.rs`.
 
+### Ancien noyau de Fedora
+
+Un seul des deux, au plus. Juste avant ceux de la carte NVIDIA.
+
+| Code | Champs | Sens et conduite |
+|---|---|---|
+| `older-kernel-possible` | `driver`, `download`, `needed`, `protected_games` | *Information.* Ce plan lance `driver`, « Performance ». S'il ne se compile pour aucun noyau récent, un noyau plus ancien vient de l'archive de Fedora. Dire « peut-être » : seule la compilation le dira. À montrer avant l'accord, avec les tailles |
+| `kernel-kept` | `kernel`, `newest`, `driver_version`, `protected_games` | `kernel` est un [noyau gardé](../GLOSSARY.md) : le pilote `driver_version` ne s'est pas compilé pour `newest`, le dernier noyau de Fedora essayé ici, installé ou non. Dire que `kernel` ne reçoit plus de correctifs de sécurité. Donné aussi avant le redémarrage qui le démarre |
+
+- `download` : ce que cet ancien noyau peut faire télécharger en plus. `needed` : la place libre qu'il peut falloir dans `/` et dans `/boot`. En octets, et des maximums ([mesures](../documentations/nvidia.md#taille-du-noyau-repris)). Si `/boot` n'est pas une partition à part, les deux s'ajoutent.
+- `protected_games` : ce qu'il faut ajouter aux choix pour prendre plutôt « Protected Games », dont le noyau est encore suivi, à la place de tout autre pilote NVIDIA ajouté. Liste vide : impossible sur cet ordinateur, ne pas en parler.
+- Un noyau qui attend seulement qu'`akmods` compile son module ne donne aucun avertissement, ni une réponse inconnue.
+- Aucun des deux si le plan retient « Protected Games ».
+- Avec Secure Boot : `older-kernel-possible` ne vient que s'il accepte les noyaux de Fedora, et `kernel-kept` que s'il accepte ce noyau et son pilote, ou si la clé du pilote attend l'écran MOK. Un pilote compilé mais refusé n'est pas une compilation ratée : c'est `nvidia-key-missing`, seul.
+
 ### Carte NVIDIA
 
 | Code | Champs | Sens et conduite |
@@ -323,7 +347,7 @@ Les trois dernières ne viennent qu'avec `turn-secure-boot-back-on` ou `secure-b
 | `nvidia-too-old` | aucun | Une carte est trop ancienne pour tous les pilotes du catalogue. Elle garde son pilote actuel |
 | `nvidia-two-series` | aucun | Deux cartes, de la série actuelle et de la série 580. Un seul pilote est possible : l'autre carte n'en reçoit pas |
 | `nvidia-free-driver` | aucun | Le plan n'a pas de pilote NVIDIA, et aucun n'est connu sur l'ordinateur. Sauf pilote installé par l'utilisateur, la carte utilise `nouveau`, le pilote libre de Fedora |
-| `nvidia-key-missing` | `driver`, `keys` | Ce pilote est appliqué, mais Secure Boot est actif et aucune de ces clés n'est enrôlée, alors qu'une seule suffit. La carte ne peut pas s'en servir : ajouter `driver`, qui amène la clé. Jamais donné si une réponse manque |
+| `nvidia-key-missing` | `driver`, `keys`, `planned_key`, `ways`, `rebuild_once_accepted` | Secure Boot est actif et refuse le pilote NVIDIA en place : la carte ne peut pas s'en servir. Voir [Pilote NVIDIA refusé](#pilote-nvidia-refusé). Jamais donné si une réponse manque |
 
 ### Ce qui est déjà là, et reste
 
@@ -393,6 +417,20 @@ L'assistant ne refuse pas `--update-system` pour cette raison : si la réparatio
 | `sign-kernels` (`add`, `risky`) | signer le noyau CachyOS avec la clé personnelle, par le Setup Mode ; il redevient alors le noyau par défaut. `risky` : effacer les clés de cet ordinateur est risqué, et `add` contient donc aussi la clé |
 | `turn-secure-boot-off` | désactiver de nouveau Secure Boot, pour retrouver l'état précédent |
 
+## Pilote NVIDIA refusé
+
+`nvidia-key-missing` nomme `driver`, une modification ou le reste `nvidia-rpmfusion`. Il n'est donné qu'une fois : `not-ready-for-secure-boot` ne répète pas ce pilote avec `other-key`.
+
+- `keys` : les clés que Pixodrome sait faire accepter pour ce pilote. Une seule suffit. Pour un reste, ce sont celles de « Performance » : le même `akmods` compile et signe les deux.
+- `planned_key` : celle que ce plan demande déjà, ou `null`. Dire de la confirmer à l'écran MOK du prochain démarrage.
+- `ways` : les autres solutions, dans l'ordre d'affichage, avec les codes de [Noyau refusé](#noyau-refusé) : `protected-games`, `sign-driver` (parfois deux fois : par une clé MOK, puis par le Setup Mode), `turn-secure-boot-off`, et :
+
+| Code | Sens |
+|---|---|
+| `rebuild-driver` (`command`) | la clé d'un autre jour a signé ce pilote, et une clé de cet ordinateur est enrôlée : le compiler de nouveau avec elle, une fois qu'elle est acceptée. Pixodrome n'exécute pas `command` |
+
+- `rebuild_once_accepted` : la commande à donner si Secure Boot, une fois la clé de cet ordinateur acceptée, refuse encore le pilote. Sans root, le plan ne sait pas quelle clé l'a signé : ce peut être celle d'aujourd'hui, une plus ancienne, une inconnue, ou aucune. Ne donc jamais écrire que demander la clé suffit. `null` si `ways` a déjà `rebuild-driver`, si aucune clé n'est proposée, ou pour « Protected Games », que rien ne compile ici.
+
 ## Usage en Setup Mode
 
 `usage-to-choose` vient en Setup Mode, tant qu'aucune clé personnelle n'est enrôlée et que les choix ne suivent aucun usage. Le plan ne retient alors ni cette clé, ni ce qui en dépend (`key-on-request`), ni un nouveau pilote NVIDIA (`not-selected` pour « Protected Games »). Un pilote déjà appliqué reste.
@@ -459,7 +497,7 @@ Absent du JSON : une interface en Rust pose elle-même la question « garder ou 
 
 | Réponse | Conduite |
 |---|---|
-| `Precautions` | appliquer d'abord son `plan`, comme tout autre, s'il a quelque chose à exécuter. Puis montrer les étapes, et proposer le redémarrage dans les réglages du firmware |
+| `Precautions` | montrer d'abord les avertissements de son `plan` sur le noyau par défaut, même s'il n'a rien à exécuter. Puis appliquer ce `plan`, comme tout autre, s'il a quelque chose à exécuter. Puis montrer les étapes, et proposer le redémarrage dans les réglages du firmware |
 | `Precautions`, `restart_first` à `true` | un redémarrage normal vient avant, pour l'écran MOK par exemple : ne pas proposer le firmware, dire de relancer Pixodrome ensuite |
 | `Obstacle::NotReady` (`ids`) | ceci n'est pas prêt. Liste vide : Pixodrome ne sait pas préparer cet ordinateur |
 | `Obstacle::Undetermined` (`ids`) | impossible de savoir si ceci est sur l'ordinateur |
@@ -548,6 +586,7 @@ Les suivants ont aussi `modification` : son `id`, `#N` si elle n'en a pas, ou `n
 | `btrfs` | le système de fichiers racine est Btrfs |
 | `unknown-mok` | au moins une clé MOK enrôlée n'est pas une clé reconnue |
 | `nvidia-with-secure-boot` | carte NVIDIA, avec Secure Boot actif ou à réactiver |
+| `default-kernel-followed` | le menu de démarrage démarre le noyau par défaut : `GRUB_DEFAULT` vaut `saved` dans `/etc/default/grub`. `no` si ce fichier n'existe pas |
 
 ## Données personnelles
 

@@ -251,29 +251,29 @@ replace_driver() {
 
 # Has the startup menu name the kernels that do not have this driver, and keeps one that has it
 # as the default one, now and after each update: Fedora takes the last kernel installed. Without
-# it, the driver works all the same.
+# it, the driver works all the same. The rule of the default kernel is that of every driver: it
+# stays when another one comes.
 hooks="${PIXODROME_ROOT:-}/etc/kernel/install.d"
 titles=96-pixodrome-nvidia-titles.install
-helpers=("$titles" pixodrome-driver-module pixodrome-default-kernel)
+helpers=("$titles" pixodrome-driver-module)
+default_kernel="${0%/*}/pixodrome-default-kernel"
 actions="${PIXODROME_ROOT:-}/etc/dnf/libdnf5-plugins/actions.d/pixodrome-nvidia-titles.actions"
 rules() {
     local command="/etc/kernel/install.d/$titles refresh"
     printf '%s\n' "# The startup menu names the kernels without the NVIDIA driver signed by Universal Blue" \
-        "post_transaction:kmod-nvidia:in::$command" "post_transaction:kmod-nvidia:out::$command" \
-        "# and none of them becomes the default one" \
-        "post_transaction:kernel*:in::/etc/kernel/install.d/pixodrome-default-kernel signed add"
+        "post_transaction:kmod-nvidia:in::$command" "post_transaction:kmod-nvidia:out::$command"
 }
 follow_titles() {
     # The other ones run pixodrome-driver-module, next to them.
     mkdir -p "$hooks" "${actions%/*}" && install -m 755 "${helpers[@]/#/${0%/*}/}" "$hooks/" &&
-        rules > "$actions" && "$hooks/$titles" refresh ||
+        rules > "$actions" && "$default_kernel" install && "$hooks/$titles" refresh ||
         echo "pixodrome-nvidia-signed: the startup menu will not say which kernels lack the NVIDIA driver, and may start one of them by default" >&2
 }
 # Whether an older version of Pixodrome installed this driver: what goes with it has to follow.
 is_followed() {
     local name
     for name in "${helpers[@]}"; do cmp -s "${0%/*}/$name" "$hooks/$name" || return 1; done
-    rules | cmp -s - "$actions" && "${0%/*}/pixodrome-nouveau" check
+    rules | cmp -s - "$actions" && "$default_kernel" check && "${0%/*}/pixodrome-nouveau" check
 }
 
 # To call once the state file is gone. Other modifications use the other scripts.
@@ -317,7 +317,7 @@ deploy() {
     printf "series=%s\ndigest=%s\nkernel=%s\nlocked='%s'\n" "$series" "$digest" "$kernel" \
         "${kernel_packages[*]} ${names[*]}" > "$state"
     follow_titles
-    "${0%/*}/pixodrome-default-kernel" set "$kernel"
+    "$default_kernel" set "$kernel"
     refresh_eac_entry
 }
 

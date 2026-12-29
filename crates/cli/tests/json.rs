@@ -150,6 +150,7 @@ fn gives_the_whole_plan() {
                 "btrfs": "undetermined",
                 "unknown-mok": "undetermined",
                 "nvidia-with-secure-boot": "undetermined",
+                "default-kernel-followed": "yes",
             },
             "secure_boot": {
                 "state": "undetermined",
@@ -772,8 +773,8 @@ replaced_on_request_by = ["driver"]
 
     let uncertain = plan_json(&["--add", "signed"], &machine).1;
     assert_eq!(
-        uncertain["warnings"],
-        json!([{ "code": "unsupported-replacement", "leftover": "foreign", "by": "signed" }])
+        uncertain["warnings"][1],
+        json!({ "code": "unsupported-replacement", "leftover": "foreign", "by": "signed" })
     );
     let leftover = &uncertain["leftovers"][0];
     assert_eq!(
@@ -852,6 +853,12 @@ fn gives_what_lifts_the_exclusion_of_an_unknown_key() {
         "code": "nvidia-key-missing",
         "driver": "nvidia-signed",
         "keys": ["universal-blue-key"],
+        "planned_key": null,
+        "ways": [
+            { "code": "sign-driver", "add": ["nvidia-signed"], "setup_mode": false },
+            { "code": "turn-secure-boot-off" },
+        ],
+        "rebuild_once_accepted": null,
     });
     let kept = json!({ "code": "applied-kept", "id": "nvidia-signed" });
     assert_eq!(plan["warnings"], json!([missing, kept]));
@@ -1666,7 +1673,7 @@ fn gives_the_ways_out_of_a_refused_kernel_as_codes() {
         .secure_boot(true, None)
         .pci(&[("0x10de", "0x2b85", "0x030000")])
         .command("rpm -q kernel-cachyos", 0, "")
-        .command("rpm -q akmod-nvidia nvidia-driver && /usr/libexec/pixodrome/pixodrome-driver-kernel check && /usr/libexec/pixodrome/pixodrome-nouveau check", 0, "");
+        .command("rpm -q akmod-nvidia nvidia-driver && /usr/libexec/pixodrome/pixodrome-driver-kernel check && /usr/libexec/pixodrome/pixodrome-nouveau check && /usr/libexec/pixodrome/pixodrome-default-kernel check", 0, "");
     let plan = plan_json(&[], &nvidia).1;
     let ways = json!([
         { "code": "protected-games", "add": ["nvidia-signed"] },

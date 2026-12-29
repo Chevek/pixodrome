@@ -25,8 +25,10 @@ Sans version, un script essaie les deux. `leftovers.sh` et `nvidia-update.sh` pr
 | Pilote NVIDIA de Terra, remplacement de celui de RPM Fusion | `nvidia_rpmfusion`, `nvidia_rpmfusion_580xx` |
 | Pilote signé, sa mise à jour | `signed_terra`, `signed_terra_580xx`, `signed_rpmfusion`, `signed_update` |
 | Changement de série NVIDIA | `series_terra`, `series_signed` |
-| Noyau par défaut, noyau du pilote, noyau LTS | `default_kernel`, `default_kernel_nvidia`, `driver_kernel`, `lts_580xx` |
-| Noyau refusé par Secure Boot, signature, entrée EAC | `refused_kernel`, `boot_states`, `eac_options` |
+| Noyau par défaut, noyau du pilote, noyau LTS | `default_kernel`, `default_kernel_nvidia`, `driver_default`, `driver_default_580xx`, `driver_kernel`, `lts_580xx` |
+| Noyau repris dans l'archive de Fedora, noyau gardé | `kept_kernel_580xx`, `no_kernel_580xx` |
+| Noyau gardé pendant les mises à jour, par DNF seul ou par Pixodrome | `kept_kernel_dnf_580xx`, `kept_kernel_updates_580xx`, `kept_kernel_new_driver_580xx` |
+| Noyau refusé par Secure Boot, signature, entrée EAC | `refused_kernel`, `signed_default`, `driver_kernel`, `boot_states`, `eac_options` |
 | Clé personnelle, clé d'`akmods` | `secure_boot_key`, `akmods_cachyos` |
 | Autres paquets et réglages | `lact`, `kernel_headers`, `intel_drivers`, `cachyos_settings`, `flathub` |
 | Vérification qui ne peut pas répondre | `no_answer` |
@@ -46,6 +48,7 @@ Lancer Fedora 44 et 45 côte à côte. Pendant un travail à plusieurs branches,
 - Le nombre de conteneurs et de compilateurs suit la mémoire et le disque libres. Plusieurs lancements peuvent se croiser. `--jobs N` et `--compilers N` le fixent, pour `leftovers.sh` et `nvidia-update.sh`.
 - Aucun essai ne démarre son conteneur s'il reste moins de 8 Go de mémoire disponibles, ou un tiers du total si c'est moins. Le script l'écrit (« waiting: ») et abandonne après 45 minutes. La construction du RPM (`packaging/build-rpm.sh`), que plusieurs lancent d'abord, ne regarde pas la mémoire.
 - Les conteneurs avec systemd (`apply`, `stop`, `update`, `gnome-extensions`, `nvidia-update`) attendent d'eux-mêmes si `fs.inotify.max_user_instances` (128 par défaut, pour tout l'utilisateur) est presque épuisé. Ce réglage appartient au mainteneur. Épuisé, il donne « Failed to connect to system scope bus: Connection refused » : ce n'est alors ni la charge ni le code.
+- Un conteneur a le noyau de l'ordinateur qui le lance. Simuler `uname` ne suffit pas : le contrôle des transactions lit `/proc/sys/kernel/osrelease`, et refuse de retirer un noyau ou des en-têtes de cette version. `leftovers.sh` et `nvidia-update.sh` remplacent donc aussi ce fichier (`show_running_kernel`). `update.sh` se sert du vrai noyau exprès.
 - `nvidia-update.sh` garde l'ordinateur de départ en image locale jusqu'au lendemain ; `--remake` le refait.
 - `leftovers.sh` garde ses téléchargements deux semaines au plus dans `~/.cache/pixodrome-tests`. Ce dossier peut être supprimé quand rien ne tourne.
 - Sous 3 % de disque libre (constaté le 28/12/2026), ostree refuse d'écrire : `update.sh` échoue alors à son étape Flatpak.

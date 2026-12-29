@@ -93,7 +93,7 @@ Pour la mise à jour préalable, `UpdateEnding` est `Finished`, avec `update-rep
 | `log-incomplete` | aucun | un journal ne peut plus être écrit, le disque est peut-être plein : la suite y manquera. L'application continue. `session::apply` le donne aussi pour la copie de l'utilisateur |
 | `waiting-for-build` | aucun | tout est fini, mais un pilote se compile encore en arrière-plan : le bilan attend sa fin, 20 minutes au plus. Dire de ne pas redémarrer |
 | `session-step-started` | `id` | **donné par `session::apply`, jamais par l'assistant** : voir [Commandes de session](#commandes-de-session) |
-| `report` | `steps`, `driver_build`, `mok_screen` | le bilan |
+| `report` | `steps`, `driver_build`, `kept_kernel`, `mok_screen` | le bilan |
 
 Champs de `report` :
 
@@ -101,6 +101,7 @@ Champs de `report` :
 |---|---|
 | `steps` | `id` et `outcome` de chaque étape, dans l'ordre de la liste |
 | `driver_build` | absent si tout va bien. `unfinished` : la compilation d'un pilote n'a pas fini à temps, ou rien ne permet de le savoir. `failed` : elle a échoué, ou une plus ancienne. Dans les deux cas, **ne pas proposer de redémarrer** |
+| `kept_kernel` | absent, sauf si cette application a lancé « Performance » et qu'un [noyau gardé](../GLOSSARY.md) est maintenant celui par défaut. `kernel`, `newest`, `driver_version` : comme dans l'avertissement [`kernel-kept`](plan-json.md#ancien-noyau-de-fedora) |
 | `mok_screen` | absent s'il n'y a pas eu de `mok-code`. Voir [Le code MOK](#le-code-mok) |
 
 ### Ce que DNF va changer
@@ -178,7 +179,7 @@ Les codes de `reason`, dans `failed`, pour une étape comme pour la mise à jour
 | `command-failed` (`exit_code`) | une commande s'est terminée avec ce code. `null` si un signal l'a tuée |
 | `command-not-run` | commandes impossibles à lancer, ou code MOK impossible à tirer. `messages` est alors vide |
 | `still-to-do` | étape : commandes réussies, mais la vérification répond « à faire » ou « mise à jour disponible », ou le reste est toujours là. **Mise à jour préalable** : ce dont le module NVIDIA a besoin n'a pas pu être établi |
-| `unexpected-removal` (`packages`) | DNF aurait retiré ces paquets, que la modification ne déclare pas. Transaction bloquée, mais les précédentes de la même modification ont pu être faites |
+| `unexpected-removal` (`packages`) | DNF aurait retiré ces paquets, que la modification ne déclare pas, ou qui sont ceux du noyau en cours ou par défaut. Transaction bloquée, mais les précédentes de la même modification ont pu être faites |
 | `transactions-not-controlled` | le contrôle des transactions ne fonctionne plus, commandes non lancées |
 | `uncontrolled-transaction` | DNF a modifié des paquets pendant les commandes, sans passer par le contrôle. Un `dnf` lancé en même temps par l'utilisateur donne le même résultat ; celui d'un service (logithèque, `akmods`) est ignoré, sauf s'il retire un paquet ou le remplace par un autre d'un nom différent |
 | `not-armed` | mise à jour préalable seulement : le prochain démarrage n'installerait pas cette mise à jour. Aussi quand un autre outil, comme Discover, a programmé la sienne entre-temps, même avant la question : celle-ci reste en place |
@@ -348,6 +349,8 @@ Les phrases et les étapes de l'écran sont dans `crates/cli/src/apply.rs`, fonc
 | `firmware` | l'avertissement du plan sur Secure Boot, à rappeler |
 | `eac_entry_later` | l'avertissement du même nom, avec Secure Boot actif : dire de relancer Pixodrome après le redémarrage |
 | `unsigned_kernels` | l'avertissement `unsigned-kernels`, avec les seuls noyaux installés : le bilan doit le répéter |
+| `default_kernel` | l'avertissement `default-kernel-ignored` ou `default-kernel-unknown`, si cette application a lancé le pilote ou le choix qu'il nomme : le bilan doit le répéter, car un autre noyau peut démarrer |
+| `kept_kernel` | l'avertissement `kernel-kept`, fait du `kept_kernel` du bilan et du `protected_games` du plan : dire quel noyau est gardé, sans attendre l'analyse suivante |
 | `expected` | des applications précédentes attendent déjà un redémarrage |
 | `earlier_mok_screen` | des demandes attendent l'écran MOK avec le code d'une application précédente. Voir [Redémarrage refusé](#redémarrage-refusé) |
 | `gives_new_mok_code` | voir [Le code MOK](#le-code-mok) |

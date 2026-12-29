@@ -36,6 +36,10 @@ Le point d'entrée pour chaque question.
 | « Déjà fait », « à faire », « indéterminé » | `crates/engine/src/states.rs` |
 | Pourquoi une modification est retenue ou écartée | `crates/engine/src/resolution.rs`, `suitability.rs` ; codes : `plan.rs` |
 | Secure Boot dans le plan | `crates/engine/src/secure_boot.rs`, `precautions.rs`, `refused_kernels.rs`, `usages.rs` |
+| Noyau ou pilote NVIDIA que Secure Boot refuse | `system/pixodrome-signatures`, appelé par `system/pixodrome-default-kernel` et `crates/engine/src/driver_module.rs` ; avertissements : `crates/engine/src/refused_kernels.rs` |
+| Noyau pour lequel le pilote NVIDIA est compilé, archive de Fedora | `system/pixodrome-driver-kernel`, `system/pixodrome-fedora-kernel` ; `documentations/nvidia.md` |
+| Ancien noyau de Fedora annoncé, puis gardé | `system/pixodrome-kept-kernel`, `crates/engine/src/kept_kernel.rs` ; phrases : `crates/cli/src/kept_kernel.rs` ; tailles et mesures : `documentations/nvidia.md` |
+| Menu de démarrage qui ignore le noyau par défaut | `crates/engine/src/detections/startup_menu.rs`, `crates/engine/src/default_kernel.rs` ; phrases : `crates/cli/src/default_kernel.rs` ; à l'application, `system/pixodrome-default-kernel` |
 | Contrôle EAC | `crates/engine/src/eac.rs`, `eac/signatures.rs` ; phrases : `crates/cli/src/eac.rs` ; mêmes règles dans `system/97-pixodrome-eac.install` |
 | Déroulement d'une application, échec, arrêt | `crates/application/src/apply.rs`, `rules.rs`, `stop.rs` |
 | Assistant root : entrée, refus, verrou | `crates/application/src/helper.rs`, `request.rs`, `executor.rs` |
@@ -53,12 +57,15 @@ Le point d'entrée pour chaque question.
 |---|---|---|
 | `/run/pixodrome.lock` | une seule application à la fois | assistant root |
 | `/run/pixodrome-restart.json` | un redémarrage est attendu | assistant root |
+| `/run/pixodrome-next-kernel` | noyau choisi par Pixodrome, que le prochain démarrage lancera : d'ici là, DNF ne retire aucun ancien noyau | `system/pixodrome-default-kernel` |
 | `/var/log/pixodrome/` | un journal par application, et ceux de la compilation du module NVIDIA | assistant root |
 | `/var/lib/pixodrome/update.json` | dernière mise à jour armée | assistant root |
 | `/var/lib/pixodrome/held-back` | noyau ou pilote laissé de côté par cette mise à jour | `system/pixodrome-module-build` |
 | `/var/lib/pixodrome/module` | dossier de travail où le module NVIDIA est compilé | `system/pixodrome-module-build` |
 | `/var/lib/pixodrome/driver-not-built` | noyaux pour lesquels ce pilote ne se compile pas | `system/pixodrome-module-build`, `system/pixodrome-driver-kernel` |
 | `/var/lib/pixodrome/driver-kernel` | noyau mis par défaut à la place de celui en cours, faute de module | `system/pixodrome-driver-kernel` |
+| `/var/lib/pixodrome/waiting-kernel` | noyau qui attend son module NVIDIA, et celui qui démarre par défaut en attendant | `system/pixodrome-default-kernel` |
+| `/etc/dnf/repos.override.d/50-pixodrome-archive.repo` | ferme l'archive de Fedora avant qu'elle arrive | `system/pixodrome-fedora-kernel` |
 | `/var/lib/pixodrome/nvidia-signed` | le pilote signé par Universal Blue, et son noyau | `system/pixodrome-nvidia-signed` |
 | `/var/lib/pixodrome/personal-key.pem` | partie publique de la clé personnelle | catalogue, `system/96-pixodrome-sign.install` |
 | `/var/lib/pixodrome/eac-boot-entry` | l'entrée EAC est en place | `system/97-pixodrome-eac.install` |

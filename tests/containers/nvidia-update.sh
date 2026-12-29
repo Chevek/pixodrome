@@ -22,7 +22,7 @@
 # current one too: their headers are broken on purpose, since a real incompatibility ends
 # one day. There is no card here, only its line in the list of the devices: nothing says
 # that the modules load. The older driver is made of empty packages, except for its module,
-# which is a real one. The kernel in use is a fake answer of uname.
+# which is a real one. The kernel in use is a fake answer of uname and of /proc.
 #
 # Never try this outside a container: it arms an update for the next start.
 # shellcheck disable=SC2016  # expanded in the container
@@ -35,7 +35,6 @@ all_versions=(44 45)
 # On 27/12/2026, the 580 series did not build for the newest kernel of CachyOS: only for its
 # LTS one.
 all_cases=(current-fedora 580xx-fedora current-cachyos 580xx-cachyos-lts current-held)
-nvidia=https://download.nvidia.com/XFree86
 
 ok() { echo "ok   Fedora $version, $name: $1"; }
 fail() {
@@ -97,12 +96,6 @@ log_into_gnome() {
     done
     false
 }
-# An empty package of the older driver.
-empty() {
-    printf '%s\n' "Name: $1" "Version: $older" "Release: 1.fc$fedora" "Epoch: 3" "Summary: Test" "License: MIT" "${@:2}" \
-        '%description' Test '%files' > /root/one.spec
-    rpmbuild -bb --quiet --define '_rpmdir /root/older' /root/one.spec
-}
 END
 }
 
@@ -147,40 +140,22 @@ make_computer() {
             dnf install -y kernel-cachyos-lts{,-core,-modules,-devel,-devel-matched}-"$version"
             kernels | grep cachylts > /etc/fake/running' ;;
     esac
-    # The recipe of Terra, for an older source.
-    prepare "older=$older source=$source"'
-        fedora="$(rpm -E %fedora)"
-        mkdir -p /root/new; cd /root/new
-        dnf download --arch x86_64 "akmod-nvidia'"$suffix"'"
-        (set +o pipefail; rpm2cpio ./*.rpm | cpio -idm --quiet)
-        rpm -i usr/src/akmods/*.src.rpm; cd /root; rm -r /root/new
-        specs=(/root/rpmbuild/SPECS/*.spec)
-        sed -i "s/^Version:.*/Version: $older/; s/^Release:.*/Release: 1.fc$fedora/" "${specs[0]}"
-        curl --fail --silent --show-error --location --output-dir /root/rpmbuild/SOURCES --remote-name "$source"
-        rpmbuild -bs --quiet --define "_srcrpmdir /root/older" "${specs[0]}"
-        rpmbuild -bb --quiet --nodeps --define "_rpmdir /root/older" "${specs[0]}"
-        driver=nvidia-driver'"$suffix"' common=nvidia'"$suffix"'-kmod-common kmod=nvidia'"$suffix"'-kmod
-        empty $driver "Requires: $common = 3:$older"
-        empty $common "BuildArch: noarch" "Requires: $kmod = 3:$older" "Requires: $driver = 3:$older" \
-            "Requires: nvidia-modprobe'"$suffix"'"
-        # Its other packages: without them, DNF would mix both series.
-        empty $driver-libs; empty $driver-cuda-libs; empty nvidia-modprobe'"$suffix"'
-        case $driver in
-            *-580xx) for part in cfg gpucomp ml; do empty libnvidia-$part-580xx; done ;;
-            *) empty nvidia-driver-common; empty nvidia-driver-selinux ;;
-        esac
-        kmodgenca -a
-        # Terra does not publish that one, which is empty.
-        rm /root/older/*/kmod-nvidia*.rpm
-        dnf install -y --setopt=tsflags=noscripts /root/older/*/*.rpm
-        rpm -q akmod-nvidia'"$suffix"'-$older $driver-$older
-        mv /root/older /root/older-packages; rm -r /root/rpmbuild
+    podman cp "$here/tests/containers/older-driver.sh" "$container:/root/"
+    prepare "/root/older-driver.sh $series"
+    prepare 'kmodgenca -a
+        dnf install -y --setopt=tsflags=noscripts /root/older-packages/*/*.rpm
+        older="$(< /root/older-version)"
+        rpm -q akmod-nvidia'"$suffix"'-"$older" nvidia-driver'"$suffix"'-"$older"
         for kernel in $(kernels); do
             akmods --kernels "$kernel"
             [[ $(modinfo -k "$kernel" -F version nvidia) == "$older" ]]
         done
         dnf clean packages'
 }
+
+# The control of the transactions does not ask uname, but this file, that only the host can write
+# here: with the kernel of this machine in it, the same version in the container could not leave.
+show_running_kernel() { podman exec "$container" cat /etc/fake/running > "$work/osrelease" || fail "no kernel in use"; }
 
 # In a computer just made, or in one that was kept.
 install_pixodrome() {
@@ -243,6 +218,7 @@ leaves_nothing() {
 # Starts the updates, then the computer without them. $1 prints the kernel in use then.
 restart() {
     prepare "$1 > /root/next; cat /root/next | tee /etc/fake/running; [[ -s /etc/fake/running ]]"
+    show_running_kernel
     podman stop --time 10 "$container" >> "$work/log" 2>&1
     podman start "$container" >> "$work/log" 2>&1 || fail "the container does not start again"
     for _ in {1..900}; do
@@ -402,7 +378,9 @@ clean() {
 
 # The container, from an image. systemd takes over once everything is installed.
 start_container() {
+    uname -r > "$work/osrelease"
     podman run --detach --volume "$work/journal:/var/log/journal:Z" --systemd=always --cap-add=SYS_PTRACE \
+        --volume "$work/osrelease:/proc/sys/kernel/osrelease:ro,z" \
         --label "pixodrome-run=$$" --volume "$run/cpuinfo:/proc/cpuinfo:ro,z" \
         --tmpfs /sys/bus/pci/devices:rw,notmpcopyup --name "$container" "$1" \
         bash -c 'until [[ -e /ready ]]; do sleep 0.1; done; exec /sbin/init' >> "$work/log" 2>&1 ||
@@ -417,7 +395,8 @@ start_computer() {
     if [[ -n ${GITHUB_ACTIONS:-} ]]; then start_container "$image:$version"; make_computer; return; fi
     recipe="$(
         declare -f library make_computer inside prepare start_container
-        echo "$version $flavour $suffix $older $source $(date +%F)"
+        echo "$version $flavour $suffix $(date +%F)"
+        cat "$here/tests/containers/older-driver.sh"
         podman image inspect --format '{{.Id}}' "$image:$version"
     )"
     kept="localhost/pixodrome-nvidia-computer:$version-$flavour$suffix-$(sha256sum <<< "$recipe" | cut -c 1-16)"
@@ -450,12 +429,8 @@ run_task() {
     version="${1% *}" name="${1#* }" SECONDS=0
     flavour="${name#*-}"
     [[ $name != current-held ]] || flavour=fedora
-    suffix="" older=620.73.04
-    source="$nvidia/NVIDIA-kernel-module-source/NVIDIA-kernel-module-source-$older.tar.xz"
-    if [[ $name == 580xx-* ]]; then
-        suffix=-580xx older=580.196.07
-        source="$nvidia/Linux-x86_64/$older/NVIDIA-Linux-x86_64-$older.run"
-    fi
+    suffix="" series=current
+    if [[ $name == 580xx-* ]]; then suffix=-580xx series=580xx; fi
     work="$run/$version-$name" container="pixodrome-nvidia-$$-$version-$name"
     mkdir -p "$work/journal"
     start_label
@@ -463,6 +438,8 @@ run_task() {
     trap 'exit 130' INT TERM
     library > "$work/lib.sh"
     start_computer
+    older="$(podman exec "$container" cat /root/older-version)"
+    show_running_kernel
     install_pixodrome
     wait_for_inotify || fail "systemd cannot start"
     prepare 'touch /ready; for _ in {1..600}; do [[ $(< /proc/1/comm) != systemd ]] || exit 0; sleep 0.1; done; exit 1'

@@ -36,7 +36,9 @@ start() {
     # --init: something must reap akmods, or it would seem to run for ever.
     # Neither the graphics cards, the firmware, the TPM nor the IOMMU of this machine can be
     # seen: the results must not depend on it.
+    uname -r > "$work/osrelease"
     podman run --detach --rm --init --name "$container" --label "pixodrome-run=$$" \
+        --volume "$work/osrelease:/proc/sys/kernel/osrelease:ro,z" \
         --volume "$run/cpuinfo:/proc/cpuinfo:ro,z" --volume "$cache/images:/var/cache/images:z" \
         --volume "$work/packages:/var/cache/libdnf5:z" \
         --security-opt unmask=/sys/firmware --tmpfs /sys/firmware:rw,notmpcopyup \
@@ -48,6 +50,8 @@ start() {
     podman cp "$here/packaging/pixodrome.actions" "$container:/etc/dnf/libdnf5-plugins/actions.d/"
     inside 'mkdir /sys/class/tpm/tpm0 /sys/class/iommu/ivhd0
         echo 2 > /sys/class/tpm/tpm0/tpm_version_major' || fail "the TPM and the IOMMU cannot be shown"
+    # As the installer of Fedora writes it: the startup menu follows the default kernel.
+    inside 'mkdir -p /etc/default; echo GRUB_DEFAULT=saved > /etc/default/grub' || fail "no startup menu"
     show_card "$1"
 }
 
@@ -82,8 +86,8 @@ install_pixodrome() {
     local file
     podman exec "$container" mkdir -p /usr/libexec/pixodrome /usr/share/pixodrome /root/enrolled
     podman cp "$here/system/keys" "$container:/usr/share/pixodrome/keys"
-    for file in pixodrome-{nvidia-signed,mok,akmods-key,personal-key,driver-kernel,driver-module,module-build,dnf-plan,default-kernel,nouveau} 96-pixodrome-sign.install \
-        96-pixodrome-nvidia-titles.install 97-pixodrome-eac.install 98-pixodrome-fedora-default.install; do
+    for file in pixodrome-{nvidia-signed,mok,akmods-key,personal-key,driver-kernel,fedora-kernel,driver-module,module-build,dnf-plan,default-kernel,kept-kernel,signatures,nouveau} 96-pixodrome-sign.install \
+        96-pixodrome-nvidia-titles.install 97-pixodrome-eac.install 98-pixodrome-{driver,fedora}-default.install; do
         podman cp "$here/system/$file" "$container:/usr/libexec/pixodrome/"
     done
     # shellcheck disable=SC2016
@@ -115,6 +119,7 @@ END
         printf "#!/usr/bin/bash\n%s\n" "if [[ \$1 == --default-kernel ]]; then cut -d= -f2 /root/default-kernel; else echo \"\$*\" > /root/default-kernel; fi" > /usr/bin/grubby
         chmod +x /usr/bin/{skopeo,grubby}' || fail "Pixodrome cannot be installed"
     podman cp "$here/tests/fake-mokutil" "$container:/usr/bin/mokutil"
+    install_show_keys
     # The build of a module in a service of its own: here, only its user and its directory.
     # shellcheck disable=SC2016
     inside 'cat > /usr/bin/systemd-run <<"END"
@@ -135,23 +140,53 @@ show_firmware() {
     inside 'cd "$(mkdir -p /sys/firmware/efi/{efivars,mok-variables} && echo /sys/firmware/efi/efivars)"
         global=8be4df61-93ca-11d2-aa0d-00e098032b8c
         printf "\6\0\0\0\\$1" > "SecureBoot-$global"
-        printf "\6\0\0\0\\$2" > "SetupMode-$global"' "$1" "${2:-0}" || fail "the firmware cannot be shown"
+        printf "\6\0\0\0\\$2" > "SetupMode-$global"
+        show-keys' "$1" "${2:-0}" || fail "the firmware cannot be shown"
+}
+
+# The lists of shim, as the real ones: the key of Fedora, which shim adds by itself, those that
+# the fake mokutil enrolled, then those that it asks for. To run again once a test changes them.
+install_show_keys() {
+    podman cp "$here/tests/containers/leftovers/fedora-secure-boot-ca.der" "$container:/root/fedora-ca.der"
+    # shellcheck disable=SC2016
+    inside 'cat > /usr/local/bin/show-keys <<"END"
+#!/usr/bin/bash
+shim=605dab50-e046-4300-abb6-3dd810dd8b23
+cd /sys/firmware/efi/efivars 2> /dev/null || exit 0
+# Four bytes, the lowest first.
+number() { local hex; hex="$(printf %08x "$1")"; printf "\x${hex:6:2}\x${hex:4:2}\x${hex:2:2}\x${hex:0:2}"; }
+certificates() {
+    local key size
+    printf "\7\0\0\0"
+    for key; do
+        # Some tests enrol a file that is no certificate.
+        [[ -e $key && $(od -An -t x1 -N 2 "$key" | tr -d " ") == 3082 ]] || continue
+        size="$(stat -c %s "$key")"
+        printf "\xa1\x59\xc0\xa5\xe4\x94\xa7\x4a\x87\xb5\xab\x15\x5c\x2b\xf0\x72"
+        number $((size + 44)); number 0; number $((size + 16)); head -c 16 /dev/zero; cat "$key"
+    done
+}
+{
+    certificates /root/fedora-ca.der /root/enrolled/*
+    [[ ! -e /root/unknown-key ]] || cat /root/unknown-key
+} > "MokListRT-$shim"
+mapfile -t requested < <(sed -n "s/^--import //p" /root/requests 2> /dev/null)
+if [[ ${#requested[@]} -gt 0 ]]; then certificates "${requested[@]}" > "MokNew-$shim"; else rm -f "MokNew-$shim"; fi
+END
+        chmod +x /usr/local/bin/show-keys' || fail "the keys cannot be shown"
 }
 
 # Secure Boot is on, the key of akmods is enrolled, and the firmware lists the
 # fingerprint of an unknown key.
 show_unknown_key() {
-    show_firmware 1
     # shellcheck disable=SC2016
-    inside 'cd /sys/firmware/efi/efivars
-        cp /etc/pki/akmods/certs/public_key.der /root/enrolled/akmods.der
-        shim=605dab50-e046-4300-abb6-3dd810dd8b23
+    inside 'cp /etc/pki/akmods/certs/public_key.der /root/enrolled/akmods.der
         {
-            printf "\6\0\0\0"
             printf "\x26\x16\xc4\xc1\x4c\x50\x92\x40\xac\xa9\x41\xf9\x36\x93\x43\x28"
             printf "\x4c\0\0\0\0\0\0\0\x30\0\0\0"
             head -c 16 /dev/zero; head -c 32 /dev/zero | tr "\0" "\7"
-        } > "MokListRT-$shim"' || fail "the firmware cannot be shown"
+        } > /root/unknown-key' || fail "the unknown key cannot be shown"
+    show_firmware 1
 }
 
 # Installs a kernel, and shows it as the running one instead of the one of the
@@ -167,11 +202,22 @@ use_installed_kernel() {
     show_running_kernel "$(podman exec "$container" ls /usr/src/kernels)"
 }
 show_running_kernel() {
+    # What the control of the transactions reads, and that only the host can write here.
+    echo "$1" > "$work/osrelease"
     # shellcheck disable=SC2016
     inside 'kernel="$1"
         cp /usr/bin/uname /usr/bin/uname.real
         printf "#!/usr/bin/bash\nif [[ \$* == -r ]]; then echo %s; else exec /usr/bin/uname.real \"\$@\"; fi\n" "$kernel" > /tmp/uname
-        printf "#!/usr/bin/bash\n[[ \$1 != -k || ! -e /lib/modules/\$2/nvidia-signer ]] || exec cat /lib/modules/\$2/nvidia-signer\n" > /tmp/modinfo
+        # A module that is only the name of its signer has the key of Universal Blue.
+        cat > /tmp/modinfo <<"END"
+#!/usr/bin/bash
+if [[ $1 == -k && -e /lib/modules/$2/nvidia-signer ]]; then
+    if [[ $4 == sig_key ]]; then
+        openssl x509 -inform DER -in /usr/share/pixodrome/keys/ublue-secure-boot.der -noout -serial | cut -d= -f2; exit
+    fi
+    exec cat "/lib/modules/$2/nvidia-signer"
+fi
+END
         printf "exec -a modinfo /usr/bin/kmod -k %s \"\$@\"\n" "$kernel" >> /tmp/modinfo
         install -m 755 /tmp/uname /usr/bin/uname
         install -m 755 /tmp/modinfo /usr/local/bin/modinfo' "$1" || fail "the kernel cannot be shown as the running one"
@@ -374,7 +420,7 @@ run_again() {
     ok "the commands of $1 succeed again"
 }
 
-expect() { if inside "$2"; then ok "$1"; else fail "not true: $1"; fi; }
+expect() { if inside "$2" "${@:3}"; then ok "$1"; else fail "not true: $1"; fi; }
 expect_installed() { expect "$1 is installed" "rpm -q $1"; }
 
 # The packages that are gone since the preparation: these ones and no other.

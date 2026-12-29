@@ -10,10 +10,11 @@ use crate::Failure;
 
 use pixodrome_engine::{
     ActionKind, Analysis, Answer, CatalogueError, ChoiceError, ContraryOption, Detection, EacCheck,
-    EacCondition, EacState, EacSubject, Excluded, ExcludedReason, ExpectedRestart, FaultyModule,
-    LeftInPlaceReason, Leftover, LeftoverOutcome, Modification, ModuleSignature, NotReadyReason,
-    Place, Plan, PlannedLeftover, REMOVE_REFUSED_KERNELS, REMOVE_SUPERSEDED_KERNEL, Refusal,
-    RefusedKernels, Retained, RetainedReason, Rule, SUPPORTED_FEDORA, SecureBoot, State,
+    EacCondition, EacState, EacSubject, Excluded, ExcludedReason, ExpectedRestart,
+    FOLLOW_DEFAULT_KERNEL, FaultyModule, KeptKernel, LeftInPlaceReason, Leftover, LeftoverOutcome,
+    Modification, ModuleSignature, NotReadyReason, OLDER_KERNEL_ROOM, Place, Plan, PlannedLeftover,
+    REMOVE_REFUSED_KERNELS, REMOVE_SUPERSEDED_KERNEL, Refusal, RefusedKernels, Retained,
+    RetainedReason, Rule, SHOW_DEFAULT_ENTRY, SUPPORTED_FEDORA, SecureBoot, State,
     UndeterminedReason, Violation, Warning,
 };
 use serde_json::{Map, Value, json};
@@ -569,6 +570,27 @@ fn warning(warning: &Warning) -> Value {
         Warning::RiskySetupModeAvoided { key, dependents } => {
             json!({ "code": "risky-setup-mode-avoided", "key": key, "dependents": dependents })
         }
+        Warning::DefaultKernelIgnored {
+            is_known: true,
+            driver,
+            kernel_choice,
+        } => json!({
+            "code": "default-kernel-ignored",
+            "driver": driver,
+            "kernel_choice": kernel_choice,
+            "command": FOLLOW_DEFAULT_KERNEL,
+        }),
+        Warning::DefaultKernelIgnored {
+            is_known: false,
+            driver,
+            kernel_choice,
+        } => json!({
+            "code": "default-kernel-unknown",
+            "driver": driver,
+            "kernel_choice": kernel_choice,
+            "check_command": SHOW_DEFAULT_ENTRY,
+            "command": FOLLOW_DEFAULT_KERNEL,
+        }),
         Warning::RiskySetupMode { key } => json!({ "code": "risky-setup-mode", "key": key }),
         Warning::UsageToChoose { usages } => {
             json!({ "code": "usage-to-choose", "usages": usages })
@@ -637,12 +659,48 @@ fn warning(warning: &Warning) -> Value {
             current,
         } => json!({ "code": "older-kernel", "id": id, "kernel": kernel, "current": current }),
         Warning::UnknownKernel { id } => json!({ "code": "unknown-kernel", "id": id }),
+        Warning::OlderKernelPossible {
+            driver,
+            protected_games,
+        } => json!({
+            "code": "older-kernel-possible",
+            "driver": driver,
+            "download": OLDER_KERNEL_ROOM.download,
+            "needed": { "/": OLDER_KERNEL_ROOM.root, "/boot": OLDER_KERNEL_ROOM.boot },
+            "protected_games": protected_games,
+        }),
+        Warning::KernelKept {
+            kept:
+                KeptKernel {
+                    kernel,
+                    newest,
+                    driver_version,
+                },
+            protected_games,
+        } => json!({
+            "code": "kernel-kept",
+            "kernel": kernel,
+            "newest": newest,
+            "driver_version": driver_version,
+            "protected_games": protected_games,
+        }),
         Warning::NvidiaTooOld => json!({ "code": "nvidia-too-old" }),
         Warning::NvidiaTwoSeries => json!({ "code": "nvidia-two-series" }),
         Warning::NvidiaFreeDriver => json!({ "code": "nvidia-free-driver" }),
-        Warning::NvidiaKeyMissing { driver, keys } => {
-            json!({ "code": "nvidia-key-missing", "driver": driver, "keys": keys })
-        }
+        Warning::NvidiaKeyMissing {
+            driver,
+            keys,
+            planned_key,
+            ways,
+            rebuild_once_accepted,
+        } => json!({
+            "code": "nvidia-key-missing",
+            "driver": driver,
+            "keys": keys,
+            "planned_key": planned_key,
+            "ways": ways,
+            "rebuild_once_accepted": rebuild_once_accepted,
+        }),
         Warning::AppliedIncompatible { applied, with } => {
             json!({ "code": "applied-incompatible", "applied": applied, "with": with })
         }

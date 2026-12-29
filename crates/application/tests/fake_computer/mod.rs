@@ -188,6 +188,7 @@ pub struct Execution {
     breaks_control: Option<Control>,
     prints_mok_code: bool,
     changes: Vec<(String, i32)>,
+    answers: Vec<(String, String)>,
     stopped_meanwhile: bool,
     /// The number of failures still to come, and what they print.
     first_failures: Option<(AtomicU32, String)>,
@@ -302,6 +303,9 @@ impl Execution {
         for (check, code) in &self.changes {
             machine.change_command(check, *code, "");
         }
+        for (check, answer) in &self.answers {
+            machine.change_output(check, answer);
+        }
         match self.result {
             None => Ok(Some(0)),
             Some(Ok(code)) => Ok(code),
@@ -312,6 +316,12 @@ impl Execution {
     /// The interface asks to stop, or is killed, while they run.
     pub fn stopped_meanwhile(mut self) -> Self {
         self.stopped_meanwhile = true;
+        self
+    }
+
+    /// From then on, this check succeeds and prints this.
+    pub fn making_say(mut self, check: &str, answer: &str) -> Self {
+        self.answers.push((check.into(), answer.into()));
         self
     }
 
@@ -581,6 +591,7 @@ impl FakeComputer {
         });
         let kernels = Kernels {
             running: "7.0-1.x86_64",
+            default: None,
             installed: &installed,
             limit: 3,
             requires: &|_| Vec::new(),

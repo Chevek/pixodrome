@@ -5,7 +5,10 @@ use std::io;
 use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 
-use pixodrome_engine::{CommandOutput, DRIVER_MODULE_CHECK, EXPECTED_RESTART, Machine};
+use pixodrome_engine::{
+    CommandOutput, DRIVER_MODULE_CHECK, DRIVER_SIGNATURE_CHECK, EXPECTED_RESTART,
+    FEDORA_SIGNATURE_CHECK, KEPT_KERNEL_CHECK, Machine,
+};
 
 /// Where the hook of the EAC entry says which startup options prevent it.
 pub const EAC_ENTRY_BLOCKED: &str = "/var/lib/pixodrome/eac-boot-entry-blocked";
@@ -39,7 +42,11 @@ impl FakeMachine {
             .unreadable("/run/ostree-booted", io::ErrorKind::NotFound)
             .unreadable(EXPECTED_RESTART, io::ErrorKind::NotFound)
             .unreadable(EAC_ENTRY_BLOCKED, io::ErrorKind::NotFound)
+            .file("/etc/default/grub", "GRUB_DEFAULT=saved\n")
             .command(DRIVER_MODULE_CHECK, 0, "")
+            .command(KEPT_KERNEL_CHECK, 0, "")
+            .command(DRIVER_SIGNATURE_CHECK, 126, "")
+            .command(FEDORA_SIGNATURE_CHECK, 0, "")
             .command(&format!("{SIGNED_DRIVER} older-kernel open"), 0, "")
             .command(&format!("{SIGNED_DRIVER} older-kernel lts"), 0, "")
             .env("XDG_CURRENT_DESKTOP", Some(desktop))

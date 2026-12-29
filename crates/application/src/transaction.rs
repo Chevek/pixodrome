@@ -169,13 +169,12 @@ impl InstallOnly {
 }
 
 /// Which packages a transaction may remove, or replace by one of another name, apart from
-/// the old kernels.
+/// the old kernels. Never the running kernel, nor the default one.
 #[derive(Debug, Clone, Copy)]
 pub enum Removals<'a> {
     /// Those that the catalogue declares: any other is blocked.
     Declared(&'a [String]),
-    /// Any but the running kernel, as the user confirms them before they are done. Only for
-    /// the preliminary update.
+    /// Any, as the user confirms them before they are done. Only for the preliminary update.
     ToConfirm,
 }
 
@@ -184,6 +183,8 @@ pub struct Kernels<'a> {
     pub installed: &'a [InstallOnly],
     /// As `uname -r` gives it.
     pub running: &'a str,
+    /// The one that the next start takes, in the same form. `None` if nothing tells it.
+    pub default: Option<&'a str>,
     /// How many versions DNF keeps, 0 for all.
     pub limit: usize,
     /// What an installed package requires, one line each.
@@ -232,7 +233,7 @@ pub fn removes_a_package(changes: &BTreeSet<Change>) -> bool {
 }
 
 impl Record {
-    /// Judges a transaction. Only these removals are accepted, apart from the two
+    /// Judges a transaction. Only these removals are accepted, apart from the
     /// exceptions of docs/adr/0007. `token` makes the refusal recognisable.
     pub fn judge(
         packages: &[PlannedPackage],
@@ -280,12 +281,16 @@ impl Record {
                 Action::Remove => RemovalCause::Removed,
             };
             match removals {
+                _ if is_needed_kernel(package, kernels) => {
+                    unexpected.insert(package.name.clone());
+                }
                 _ if cause == RemovalCause::OldKernel => {}
                 Removals::Declared(declared) if is_declared(&package.name, declared) => {}
-                Removals::ToConfirm if !is_running_kernel(package, kernels) => {
+                Removals::Declared(_) if are_useless_headers(package, packages, kernels) => {}
+                Removals::ToConfirm => {
                     to_confirm.insert(package.name.clone());
                 }
-                Removals::Declared(_) | Removals::ToConfirm => {
+                Removals::Declared(_) => {
                     unexpected.insert(package.name.clone());
                 }
             }
@@ -295,8 +300,12 @@ impl Record {
         transaction.unexpected = unexpected.into_iter().collect();
         transaction.to_confirm = to_confirm.into_iter().collect();
         let names = transaction.unexpected.join(", ");
-        let refusal = (!names.is_empty())
-            .then(|| format!("Pixodrome [{token}] blocks removals that are not declared: {names}"));
+        let refusal = (!names.is_empty()).then(|| {
+            format!(
+                "Pixodrome [{token}] blocks these removals, not declared or of a kernel that must \
+                 stay: {names}"
+            )
+        });
         let changes = packages.iter().map(|package| Change {
             action: package.action,
             nevra: package.full_nevra.clone(),
@@ -335,7 +344,8 @@ fn replaced_version(update: &PlannedPackage, packages: &[PlannedPackage]) -> Opt
 
 /// DNF does not say why it removes a kernel. It is an old one if a newer version
 /// comes in its place, and if as many stay as DNF keeps. Never the newest one
-/// installed, nor the running one: any other removal of a kernel must be declared.
+/// installed, nor the running one, nor the default one: any other removal of a kernel must be
+/// declared, and those two never leave.
 fn is_old_kernel(package: &PlannedPackage, all: &[PlannedPackage], kernels: &Kernels) -> bool {
     if package.action != Action::Remove || kernels.limit == 0 || !is_install_only(package, kernels)
     {
@@ -347,7 +357,7 @@ fn is_old_kernel(package: &PlannedPackage, all: &[PlannedPackage], kernels: &Ker
             && k.evr()
                 .is_some_and(|evr| compare_evr(evr, &package.evr).is_gt())
     };
-    if is_running_kernel(package, kernels) || !kernels.installed.iter().any(is_newer) {
+    if is_needed_kernel(package, kernels) || !kernels.installed.iter().any(is_newer) {
         return false;
     }
     let count = |matches: fn(&PlannedPackage) -> bool| {
@@ -366,10 +376,12 @@ fn is_install_only(package: &PlannedPackage, kernels: &Kernels) -> bool {
     installed.any(|installed| installed.full_nevra == package.full_nevra)
 }
 
-/// Whether this is a package of the kernel in use.
-fn is_running_kernel(package: &PlannedPackage, kernels: &Kernels) -> bool {
+/// Whether this is a package of the kernel in use, or of the one of the next start.
+fn is_needed_kernel(package: &PlannedPackage, kernels: &Kernels) -> bool {
     let (_, version) = split_epoch(&package.evr);
-    is_install_only(package, kernels) && kernels.running == format!("{version}.{}", package.arch)
+    let version = format!("{version}.{}", package.arch);
+    is_install_only(package, kernels)
+        && (kernels.running == version || kernels.default == Some(&version))
 }
 
 /// Whether this is one of these old kernels, its headers, or a module built for one of them.
@@ -400,6 +412,34 @@ fn is_headers_of(package: &PlannedPackage, kernel: &PlannedPackage) -> bool {
     let flavour = package.name.strip_suffix("-devel");
     flavour.is_some_and(|name| kernel.name.strip_suffix("-core") == Some(name))
         && (&package.evr, &package.arch) == (&kernel.evr, &kernel.arch)
+}
+
+/// Whether these are the headers of a kernel that is not there and does not come. They came
+/// alone, to build the NVIDIA driver for it, and it could not be built.
+fn are_useless_headers(
+    package: &PlannedPackage,
+    all: &[PlannedPackage],
+    kernels: &Kernels,
+) -> bool {
+    let Some(flavour) = package.name.strip_suffix("-devel") else {
+        return false;
+    };
+    let core = format!("{flavour}-core");
+    let version = split_epoch(&package.evr);
+    let is_there = kernels.installed.iter().any(|kernel| {
+        (&kernel.name, &kernel.arch) == (&core, &package.arch)
+            && kernel.evr().is_none_or(|evr| split_epoch(evr) == version)
+    });
+    let comes = all.iter().any(|other| {
+        other.is_coming()
+            && (&other.name, &other.arch) == (&core, &package.arch)
+            && split_epoch(&other.evr) == version
+    });
+    package.action == Action::Remove
+        && is_install_only(package, kernels)
+        && !is_needed_kernel(package, kernels)
+        && !is_there
+        && !comes
 }
 
 /// Without an epoch, it is 0.

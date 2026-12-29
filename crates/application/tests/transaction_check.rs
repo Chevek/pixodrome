@@ -147,6 +147,82 @@ fn the_headers_of_an_old_kernel_leave_with_it() {
     }
 }
 
+/// A kernel of the archive of Fedora comes, for the NVIDIA driver: DNF keeps all the others.
+/// If the driver cannot be built for it, only its headers came, and they leave.
+#[test]
+fn an_older_kernel_takes_no_other_package_away() {
+    let judged = |packages: &[_], limit| {
+        let installed = [
+            ("kernel-core", "7.4.1-1"),
+            ("kernel-devel", "7.4.1-1"),
+            ("kernel-core", "7.4.2-1"),
+            ("kernel-devel", "7.4.2-1"),
+            ("kernel-devel", "7.3.9-1"),
+            ("kernel-other-devel", "7.4.1-1"),
+        ];
+        let (_, _, record) = run("older-kernel", replies(packages, &installed, limit));
+        record.unwrap().transaction
+    };
+    let older = ("I", "kernel-core", "7.3.9-1");
+    let transaction = judged(&[older, ("I", "kernel", "7.3.9-1")], "0");
+    assert_eq!(transaction.unexpected, [""; 0]);
+    assert_eq!(transaction.installed.len(), 2);
+    for other in ["7.4.1-1", "7.4.2-1"] {
+        let transaction = judged(&[older, ("E", "kernel-core", other)], "0");
+        assert_eq!(transaction.unexpected, ["kernel-core"], "{other}");
+    }
+
+    let headers = ("E", "kernel-devel", "7.3.9-1");
+    let transaction = judged(&[headers], "3");
+    assert_eq!(transaction.unexpected, [""; 0]);
+    assert_eq!(transaction.removed[0].cause, RemovalCause::Removed);
+    // Those of a kernel that is there or that comes, and what is not the headers of a kernel.
+    for refused in [
+        &[("E", "kernel-devel", "7.4.1-1")][..],
+        &[headers, older],
+        &[headers, ("E", "kernel-core", "7.4.1-1")],
+        &[("E", "kernel-devel", "7.2.1-1")],
+        &[("E", "kernel-headers", "7.3.9-1")],
+        &[("E", "tool-devel", "7.3.9-1")],
+    ] {
+        assert_eq!(judged(refused, "3").unexpected.len(), 1, "{refused:?}");
+    }
+}
+
+/// `make install` or another tool may have brought the running kernel without a package.
+#[test]
+fn the_headers_of_the_running_kernel_never_leave_without_being_declared() {
+    let evr = "7.3.9-300.fc45";
+    let nevra = format!("kernel-devel-0:{evr}.x86_64");
+    let headers = PlannedPackage {
+        action: Action::Remove,
+        name: "kernel-devel".into(),
+        arch: "x86_64".into(),
+        evr: evr.into(),
+        full_nevra: nevra.clone(),
+    };
+    let installed = [InstallOnly {
+        name: "kernel-devel".into(),
+        arch: "x86_64".into(),
+        full_nevra: nevra,
+    }];
+    let accepts = |running: &str| {
+        let kernels = Kernels {
+            installed: &installed,
+            running,
+            default: None,
+            limit: 3,
+            requires: &|_| Vec::new(),
+        };
+        let packages = std::slice::from_ref(&headers);
+        Record::judge(packages, &kernels, Removals::Declared(&[]), "token")
+            .refusal
+            .is_none()
+    };
+    assert!(accepts("7.4.2-300.fc45.x86_64"));
+    assert!(!accepts("7.3.9-300.fc45.x86_64"));
+}
+
 #[test]
 fn neither_the_running_kernel_nor_the_newest_one_is_an_old_one() {
     let nevra = |evr: &str| format!("kernel-core-0:{evr}.x86_64");
@@ -172,6 +248,7 @@ fn neither_the_running_kernel_nor_the_newest_one_is_an_old_one() {
         let kernels = Kernels {
             installed: &installed,
             running,
+            default: None,
             limit: 3,
             requires: &|_| Vec::new(),
         };
@@ -182,6 +259,75 @@ fn neither_the_running_kernel_nor_the_newest_one_is_an_old_one() {
     assert_eq!(old, [true, true, false]);
     let old = versions.map(|evr| is_old(evr, "7.9-300.fc45.x86_64"));
     assert_eq!(old, [false, true, false]);
+}
+
+/// Before the restart that starts it, the kernel kept for the NVIDIA driver is the oldest one,
+/// and DNF would remove it first.
+#[test]
+fn the_default_kernel_never_leaves_even_if_another_one_runs() {
+    let package = |action, name: &str, evr: &str| PlannedPackage {
+        action,
+        name: name.into(),
+        arch: "x86_64".into(),
+        evr: evr.into(),
+        full_nevra: format!("{name}-0:{evr}.x86_64"),
+    };
+    let names = ["kernel-core", "kernel-devel"];
+    let installed = names.map(|name| {
+        ["7.2.15-1", "7.3.3-1", "7.3.4-1"].map(|evr| InstallOnly {
+            name: name.into(),
+            arch: "x86_64".into(),
+            full_nevra: format!("{name}-0:{evr}.x86_64"),
+        })
+    });
+    let installed = installed.concat();
+    let declared = ["kernel*".to_owned()];
+    let judge = |leaving: &[(&str, &str)], default, removals| {
+        let kernels = Kernels {
+            installed: &installed,
+            running: "7.3.4-1.x86_64",
+            default,
+            limit: 3,
+            requires: &|_| Vec::new(),
+        };
+        let mut packages = names
+            .map(|name| package(Action::Install, name, "7.3.6-1"))
+            .to_vec();
+        packages.extend(
+            leaving
+                .iter()
+                .map(|(name, evr)| package(Action::Remove, name, evr)),
+        );
+        Record::judge(&packages, &kernels, removals, "token").transaction
+    };
+    let (kept, other) = (Some("7.2.15-1.x86_64"), Some("7.3.4-1.x86_64"));
+    let whole = [("kernel-core", "7.2.15-1"), ("kernel-devel", "7.2.15-1")];
+    for removals in [
+        Removals::Declared(&[]),
+        Removals::Declared(&declared),
+        Removals::ToConfirm,
+    ] {
+        assert_eq!(judge(&whole, kept, removals).unexpected, names);
+        assert_eq!(
+            judge(&whole[..1], kept, removals).unexpected,
+            ["kernel-core"]
+        );
+        assert_eq!(
+            judge(&whole[1..], kept, removals).unexpected,
+            ["kernel-devel"]
+        );
+        // Once another one starts by default, it is an old kernel like any other.
+        let transaction = judge(&whole, other, removals);
+        assert_eq!(transaction.unexpected, [""; 0]);
+        assert!(
+            transaction
+                .removed
+                .iter()
+                .all(|one| one.cause == RemovalCause::OldKernel)
+        );
+        let next = [("kernel-core", "7.3.3-1"), ("kernel-devel", "7.3.3-1")];
+        assert_eq!(judge(&next, kept, removals).unexpected, [""; 0]);
+    }
 }
 
 #[test]
@@ -258,6 +404,7 @@ fn only_the_running_kernel_is_blocked_when_the_user_confirms_the_removals() {
         let kernels = Kernels {
             installed: &installed,
             running: &format!("{running}.{arch}"),
+            default: None,
             limit: 3,
             requires: &|_| Vec::new(),
         };

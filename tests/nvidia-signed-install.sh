@@ -145,7 +145,7 @@ expect "the titles of the startup menu follow the kernels" \
 expect "and the packages of the module" \
     '[[ $(grep -c "^post_transaction:kmod-nvidia:\(in\|out\)::/etc/kernel/install.d/96-pixodrome-nvidia-titles.install refresh$" "$actions") == 2 ]]'
 expect "and a new kernel does not become the default one without it" \
-    'grep -qx "post_transaction:kernel\*:in::/etc/kernel/install.d/pixodrome-default-kernel signed add" "$actions"'
+    '"$here/system/pixodrome-default-kernel" check'
 entry="$root/boot/loader/entries/0123-7.3.11-300.fc45.x86_64.conf"
 mkdir -p "${entry%/*}"
 printf 'title Fedora Linux\nversion 7.3.11-300.fc45.x86_64\n' > "$entry"
@@ -284,6 +284,7 @@ rm "$hooks/97-pixodrome-eac.install"
 expect "leaving: only the locks of the user stay" '[[ $(locked) == "$(sorted bash nvidia-gpu-firmware)" && ! -e $state ]]'
 expect "leaving: the titles are the usual ones, and nothing changes them any more" \
     '[[ $(title) == "Fedora Linux" && ! -e $actions && ! -e $hooks/96-pixodrome-nvidia-titles.install ]]'
+expect "leaving: the rule of the default kernel stays for the other driver" '"$here/system/pixodrome-default-kernel" check'
 run 0 packages
 expect "no package is named without the driver" '[[ ! -s $root/output ]]'
 cp "$locks" "$root/locks-before"

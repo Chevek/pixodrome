@@ -2,6 +2,8 @@
 
 Ce qui reste à faire, et ce que le mainteneur a déjà décidé pour chaque étape. À lire avant toute spec et toute nouvelle étape. Ce qui existe est décrit ailleurs : [carte du code](architecture.md), [ADR](adr/), `documentations/`.
 
+**En cours : la simplification des noyaux, des pilotes et des clés**, spécifiée dans le [ticket nº 135](https://github.com/Chevek/pixodrome/issues/135). Sa première partie doit sortir avant la mi-janvier 2027.
+
 **Prochaine étape à spécifier : la 4, le moteur ouvert aux autres bureaux.** Rien ne la bloque : les étapes 1 à 3 sont faites.
 
 ## Tenir ce document à jour
@@ -33,7 +35,14 @@ La TUI a besoin de l'étape 4 pour servir hors de GNOME et de KDE, et de l'étap
 
 - **Application des modifications** : la spec ([nº 23](https://github.com/Chevek/pixodrome/issues/23)) est fermée depuis le 28/12/2026, par décision du mainteneur, sans attendre l'application complète sur son PC AMD. Cet essai reste à faire, avec son accord ce jour-là.
 - **Essais sur du vrai matériel** : EAC v2 après une mise à jour du noyau, toute carte NVIDIA, et le reste, dans `documentations/reste-a-verifier.md`.
-- **`akmods` de CachyOS** : deux défauts signalés, encore ouverts le 28/12/2026. Une fois le [nº 136](https://github.com/CachyOS/copr-linux-cachyos/issues/136) corrigé chez eux, voir si `system/pixodrome-akmods-key` sert encore. Le [nº 137](https://github.com/CachyOS/copr-linux-cachyos/issues/137) ne demande rien à Pixodrome. Preuves : `documentations/recherche-akmods-cachyos.md`.
+- **`akmods` de CachyOS** : deux défauts signalés ([nº 136](https://github.com/CachyOS/copr-linux-cachyos/issues/136) et [nº 137](https://github.com/CachyOS/copr-linux-cachyos/issues/137)), fermés le 28/12/2026 avec un renvoi vers `1Naim/akmods`, la copie de l'`akmods` de Fedora dont CachyOS se sert. Fedora les a déjà corrigés : une [PR](https://github.com/1Naim/akmods/pull/1) y demande de rattraper Fedora. Une fois le nº 136 corrigé dans le paquet de CachyOS, voir si `system/pixodrome-akmods-key` sert encore. Le nº 137 ne demande rien à Pixodrome. Preuves : `documentations/recherche-akmods-cachyos.md`.
+
+## Noyaux, pilotes et clés plus simples
+
+Spec : [ticket nº 135](https://github.com/Chevek/pixodrome/issues/135). Décisions du mainteneur :
+
+- **28/12/2026** : reprendre d'anciens noyaux dans l'archive de Fedora, s'ils sont signés ; ne plus cocher CachyOS d'office ; une seule clé MOK pour tout signer. Le détail et ce qui est perdu sont dans la spec.
+- **29/12/2026, noyau gardé** : jusqu'au redémarrage, DNF ne retire aucun ancien noyau, même en dehors de Pixodrome. Sans cela, un `dnf upgrade` fait avant de redémarrer retire le noyau gardé, et l'ordinateur perd son pilote (essayé en conteneur). Coût accepté : quelques noyaux de plus dans `/boot` pendant ce temps.
 
 ## 4. Moteur ouvert aux autres bureaux, à la console et à SSH
 

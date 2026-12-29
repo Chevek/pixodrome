@@ -4,7 +4,7 @@
 use std::collections::VecDeque;
 use std::time::Duration;
 
-use pixodrome_engine::{Catalogue, Machine, Modification, RunCheck, State, Step};
+use pixodrome_engine::{Catalogue, Machine, Modification, RunCheck, State, Step, kept_kernel};
 
 use crate::control::{Control, Problem};
 use crate::mok::MokCode;
@@ -107,11 +107,19 @@ pub fn apply(
     }
     // Even after a failure: the interface may propose to restart.
     let driver_build = background::wait(machine, &mut || listener(&Event::WaitingForBuild));
-    let report = Report {
+    let mut report = Report {
+        kept_kernel: None,
         steps: reports,
         driver_build,
         mok_screen: mok_code.screen(machine),
     };
+    let brings_kernel = steps.iter().any(|step| {
+        matches!(step, Step::Modification(m) if m.may_bring_older_kernel())
+            && report.was_run(step.id())
+    });
+    if brings_kernel {
+        report.kept_kernel = kept_kernel(machine);
+    }
     listener(&Event::Report(report.clone()));
     report
 }

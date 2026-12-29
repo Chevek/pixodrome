@@ -25,10 +25,12 @@ pub const INSTALLED_CATALOGUE: &str = "/usr/share/pixodrome/modifications.toml";
 
 mod analysis;
 mod catalogue;
+mod default_kernel;
 mod detections;
 mod driver_module;
 mod eac;
 mod expected_restart;
+mod kept_kernel;
 mod machine;
 mod plan;
 mod precautions;
@@ -46,13 +48,20 @@ pub use catalogue::{
     ActionKind, Catalogue, CatalogueError, Disposition, Leftover, Mode, Modification, OwnAction,
     Place, Rule, Step, TakesEffect, Violation, load_catalogue,
 };
+pub use default_kernel::{FOLLOW_DEFAULT_KERNEL, SHOW_DEFAULT_ENTRY};
 pub use detections::{Answer, Brand, Detection};
-pub use driver_module::{DRIVER_MODULE_CHECK, DRIVER_MODULE_KERNELS};
+pub use driver_module::{
+    DRIVER_MODULE_CHECK, DRIVER_MODULE_KERNELS, DRIVER_SIGNATURE_CHECK, REBUILD_DRIVER,
+};
 pub use eac::{
     ContraryOption, EacCheck, EacCondition, EacState, EacSubject, FaultyModule, ModuleSignature,
     Startup, check_eac,
 };
 pub use expected_restart::{EXPECTED_RESTART, ExpectedRestart, MokRequest, MokScreen};
+pub use kept_kernel::{
+    FEDORA_SIGNATURE_CHECK, KEPT_KERNEL_CHECK, KeptKernel, OLDER_KERNEL_ROOM, OlderKernelRoom,
+    kept_kernel,
+};
 pub use machine::{CommandOutput, Machine, System};
 pub use plan::{
     ChoiceError, Choices, Excluded, ExcludedReason, FedoraDefault, LeftInPlaceReason,
