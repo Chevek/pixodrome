@@ -1387,6 +1387,7 @@ fn gives_what_the_entry_for_the_protected_games_waits_for() {
             "waiting": [protected, "kernel-fedora-default", "akmods-key-removal"],
             "kept": [performance],
             "refused_driver": null,
+            "starts_on": null,
         });
         assert_eq!(first["warnings"], json!([key_first]));
         let nvidia = nvidia.command(UNIVERSAL_BLUE_KEY_CHECK, 0, "");

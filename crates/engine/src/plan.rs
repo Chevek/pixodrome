@@ -130,6 +130,9 @@ pub enum Warning {
         /// The driver that is there, if Secure Boot refuses it until this key is confirmed. In place
         /// of [`Warning::NvidiaKeyMissing`].
         refused_driver: Option<String>,
+        /// What starts by default after this pass, even if the MOK screen is missed. `None` if
+        /// nothing tells: not to affirm.
+        starts_on: Option<StartingKernel>,
     },
     /// The EAC entry `id` cannot come yet, because of an unknown MOK key.
     /// `after`, in this plan or in an earlier application, asks to remove the one of akmods:
@@ -301,6 +304,14 @@ pub struct OlderKernelPossible {
     /// What to add to the choices for the driver that comes with its own kernel. Empty if it is not
     /// possible here.
     pub protected_games: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum StartingKernel {
+    Fedora,
+    /// One that is already there, and that Secure Boot accepts.
+    Cachyos,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]

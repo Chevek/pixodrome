@@ -12,7 +12,8 @@ use harness::{run_apply, run_command};
 use pixodrome_application::session::Restart;
 use pixodrome_cli::Exit;
 use pixodrome_engine::{
-    Catalogue, DRIVER_SIGNATURE_CHECK, INSTALLED_CATALOGUE, Modification, load_catalogue,
+    Catalogue, DRIVER_SIGNATURE_CHECK, FORMER_KEY_KERNELS_CHECK, INSTALLED_CATALOGUE, Modification,
+    load_catalogue,
 };
 use serde_json::{Value, json};
 
@@ -166,6 +167,39 @@ impl Case {
         machine.change_file(pixodrome_engine::LOCAL_KEY, Ok(LOCAL_CERTIFICATE));
         machine.change_command(LOCAL_KEY_CHECK, 0, "");
         machine.change_command(&check_of(&self.catalogue, KEY), 0, "");
+    }
+}
+
+/// An older Pixodrome signed the CachyOS kernel that is there with a personal key, which Secure Boot
+/// accepts: this kernel goes on starting. Unless another one may start by default: nothing is said.
+#[test]
+fn a_kernel_that_the_former_key_signs_goes_on_starting() {
+    const CACHYOS: &str = "the computer starts with the CachyOS kernel that is installed and that \
+                           Secure Boot already accepts";
+    const FEDORA: &str = "the computer starts with the kernel of Fedora";
+    const REFUSED: &str = "Secure Boot would refuse a CachyOS kernel that only this key signs";
+    for (default, plan_says, report_says) in [
+        (0, CACHYOS.into(), CACHYOS),
+        (1, format!("{REFUSED}, so it waits"), "nothing else changes"),
+    ] {
+        let mut case = case_without_driver(OTHER_CARDS[0], None);
+        let machine = std::mem::take(&mut case.computer.machine);
+        let check = |id| check_of(&case.catalogue, id);
+        case.computer.machine = machine
+            .personal_key()
+            .dir("/boot", &["vmlinuz-7.4.0-1.cachyos1.lto.fc45.x86_64"])
+            .command(&check("former-personal-key"), 0, "")
+            .command(&check(LTO), 0, "")
+            .command(&check(DEFAULT), default, "")
+            .command(FORMER_KEY_KERNELS_CHECK, 0, "");
+        let (exit, output) = case.apply(&["--add", KEY, "--refuse", DEFAULT], "\ny\ny\n\ny\n");
+        assert_eq!(exit, Exit::Success, "{output}");
+        let (plan, end) = output.split_once("Apply 1 change").expect(&output);
+        let told = format!("Until then, {plan_says}, even if you miss that screen.");
+        assert!(plan.contains(&told), "{plan}");
+        let told = format!("Until then, {report_says}, even if you miss that screen.");
+        assert!(end.contains(&told), "{end}");
+        assert!(!output.contains(FEDORA), "{output}");
     }
 }
 
@@ -388,6 +422,7 @@ fn the_json_tells_what_waits_for_the_local_key_and_what_stays() {
         "waiting": ["nvidia-driver", "cuda"],
         "kept": ["nvidia-signed"],
         "refused_driver": null,
+        "starts_on": "fedora",
     });
     let warnings = plan["warnings"].as_array().unwrap();
     assert!(warnings.contains(&warning), "{warnings:?}");
@@ -414,8 +449,8 @@ fn the_cachyos_kernel_only_comes_once_the_local_key_is_confirmed() {
             "\nInformation: {LTO}, {DEFAULT} are to come later, once Secure Boot accepts the key \
              made on this computer. {KEY} asks for this key, which you confirm on a blue screen at \
              the next start. Until then, Secure Boot would refuse a CachyOS kernel that only this \
-             key signs, so the computer starts with one that it already accepts, such as the one of \
-             Fedora, even if you miss that screen. After that start, run pixodrome-cli apply again with the same options. If \
+             key signs, so the computer starts with the kernel of Fedora, even if you miss that \
+             screen. After that start, run pixodrome-cli apply again with the same options. If \
              Secure Boot already accepts this key, no blue screen comes: run it again at once.\n"
         );
         assert!(plan.contains(&told), "{plan}");
@@ -428,8 +463,8 @@ fn the_cachyos_kernel_only_comes_once_the_local_key_is_confirmed() {
         let next = format!(
             "\nRemaining step: restart, and confirm the key on the blue screen. Then run this \
              command again with the same options: only then does Pixodrome apply {LTO}, {DEFAULT}. \
-             Until then, the computer starts with a kernel that Secure Boot already accepts, such as \
-             the one of Fedora, even if you miss that screen.\n"
+             Until then, the computer starts with the kernel of Fedora, even if you miss that \
+             screen.\n"
         );
         assert!(end.contains(&next), "{end}");
         assert_eq!(case.computer.restarts(), [Restart::Normal]);
@@ -531,6 +566,7 @@ fn the_json_tells_the_two_passes_of_the_kernel() {
         "waiting": [LTO, DEFAULT],
         "kept": [],
         "refused_driver": null,
+        "starts_on": "fedora",
     });
     assert_eq!(first["warnings"], json!([warning]));
     let awaiting = json!({ "code": "awaiting-local-key", "key": KEY });
@@ -573,8 +609,7 @@ fn the_cachyos_kernel_brings_performance_and_comes_after_the_local_key() {
         assert_eq!(case.executed(), [KEY, driver, cuda], "{output}");
         for told in [
             &format!("{kernel}, {DEFAULT} are to come later"),
-            "the computer starts with a kernel that Secure Boot already accepts, such as the one of Fedora, \
-             even if you miss that screen",
+            "the computer starts with the kernel of Fedora, even if you miss that screen",
         ] {
             assert!(output.contains(told), "{told}\n{output}");
         }
