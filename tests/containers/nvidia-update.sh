@@ -20,7 +20,8 @@
 # A case is a series of the driver, then the kernels: fedora alone, or with cachyos or
 # cachyos-lts. In current-held, the module does not build, for the new kernel, then for the
 # current one too: their headers are broken on purpose, since a real incompatibility ends
-# one day. There is no card here, only its line in the list of the devices: nothing says
+# one day. In 580xx-fedora, /tmp is as small as on a computer with 6 GB of memory: the module is
+# built on the disk. There is no card here, only its line in the list of the devices: nothing says
 # that the modules load. The older driver is made of empty packages, except for its module,
 # which is a real one. The kernel in use is a fake answer of uname and of /proc.
 #
@@ -196,13 +197,14 @@ END
 # Refused or stopped: the computer stays as it was. In one case, as a build takes
 # a while.
 leaves_nothing() {
-    # Not enough space for the build, where only it needs so much.
-    prepare 'printf "%s\n" "#!/usr/bin/bash" "[[ \"\${*: -1}\" != /tmp ]] || { echo Avail; echo 1048576 tmpfs /tmp; exit; }" \
+    # Not enough space for the build, neither in /tmp nor on the disk, where only it needs so much.
+    prepare 'printf "%s\n" "#!/usr/bin/bash" \
+        "case \"\${*: -1}\" in /tmp | /var/tmp) echo Avail; if [[ \"\$*\" == *target* ]]; then echo 1048576 full /var/tmp; else echo 1048576; fi; exit ;; esac" \
         "exec /usr/bin/df-real \"\$@\"" > /root/df; chmod +x /root/df
         mv /usr/bin/df /usr/bin/df-real; cp /root/df /usr/bin/df'
     apply 7 y
-    shown "Not enough space on /tmp: 900.0 MiB needed, 1.0 MiB free, 899.0 MiB missing."
-    ok "says that /tmp is too small"
+    shown "Not enough space on /var/tmp: 900.0 MiB needed, 1.0 MiB free, 899.0 MiB missing."
+    ok "says that /tmp and the disk are too small"
     prepare 'mv /usr/bin/df-real /usr/bin/df'
 
     # A user who leaves in the middle of a build.
@@ -304,6 +306,7 @@ try() {
         ls /var/cache/akmods/nvidia*/ > /root/built-before'
     if [[ $name == current-held ]]; then hold_back; return; fi
     [[ $name != current-fedora ]] || leaves_nothing
+    [[ $name != 580xx-fedora ]] || prepare 'mount -o remount,size=2850m /tmp; df -m /tmp'
     apply 7 $'y\ny\nn'
     shown "Building the NVIDIA driver. This can take several minutes. Do not turn off this computer."
     shown "Restarting."
@@ -313,6 +316,7 @@ try() {
         [[ $(readlink /system-update) == /usr/lib/sysimage/libdnf5/offline ]]
         ls -A "$work"; [[ $(ls -A "$work") == headers ]]
         [[ $(ls /lib/modules) == "$(kernels)" ]]
+        [[ -z $(find /var/tmp /tmp -maxdepth 1 -name "pixodrome-module.*" -o -maxdepth 1 -name "akmods*") ]]
         find /var/lib/dnf/offline /usr/lib/sysimage/libdnf5/offline -name "kmod-nvidia*.rpm" | tee /root/modules
         mkdir /root/kept; cd /root/kept
         while read -r package; do (set +o pipefail; rpm2cpio "$package" | cpio -idm --quiet); done < /root/modules
@@ -379,7 +383,8 @@ clean() {
 # The container, from an image. systemd takes over once everything is installed.
 start_container() {
     uname -r > "$work/osrelease"
-    podman run --detach --volume "$work/journal:/var/log/journal:Z" --systemd=always --cap-add=SYS_PTRACE \
+    # SYS_ADMIN: systemd puts a directory of the disk in place of /tmp.
+    podman run --detach --volume "$work/journal:/var/log/journal:Z" --systemd=always --cap-add=SYS_PTRACE,SYS_ADMIN \
         --volume "$work/osrelease:/proc/sys/kernel/osrelease:ro,z" \
         --label "pixodrome-run=$$" --volume "$run/cpuinfo:/proc/cpuinfo:ro,z" \
         --tmpfs /sys/bus/pci/devices:rw,notmpcopyup --name "$container" "$1" \

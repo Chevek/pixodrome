@@ -98,7 +98,7 @@ La recherche a 5 minutes au plus ; au-delà, l'état est « inconnu ».
 `pixodrome-update-needs` calcule tout avant l'accord, sans root et sans télécharger de paquet :
 
 - DNF n'affiche que des totaux arrondis. La somme des `downloadsize` de `dnf repoquery` est exacte : elle égale la taille des fichiers téléchargés ensuite, sur 170 paquets (Fedora 44) et 85 (Fedora 45) [conteneur].
-- La place est comptée dans `/var/lib` (téléchargement), `/usr`, `/boot`, et `/tmp` si un module est à compiler. S'il en manque, rien n'est téléchargé.
+- La place est comptée dans `/var/lib` (téléchargement), `/usr`, `/boot`, et dans `/tmp` si un module est à compiler, ou dans `/var/tmp` si `/tmp` est trop petit. S'il en manque, rien n'est téléchargé.
 - **DNF ne regarde pas `/boot`**, où `kernel-install` copie le noyau et crée l'initramfs. Estimation : le plus gros noyau présent, plus un dixième. La place d'un ancien noyau retiré est comptée comme libre, car le nouveau n'arrive qu'à la toute fin (`%posttrans`) [code].
 - Taille impossible à calculer : le dire et continuer.
 - Connexion limitée (`Metered` de NetworkManager, « oui » ou « sans doute ») : second accord. Batterie (`OnBattery` d'UPower) : conseil de brancher le PC, sans bloquer. Sans réponse : rien.
@@ -165,7 +165,7 @@ Seulement avec le pilote de Terra et une carte NVIDIA. Sans cela, `akmods` ne co
 2. Les en-têtes s'installent en ligne, **comme paquet** : la recette refuse des en-têtes sans paquet. `installonly_limit=0`, sinon DNF retirerait aussitôt ceux du plus ancien noyau.
 3. La source d'un nouveau pilote vient de `dnf download`, qui ne dit rien d'une signature inconnue. `rpmkeys --checksig` accepte aussi un paquet non signé : il faut lire « signatures OK ».
 4. `akmodsbuild`, sous l'utilisateur `akmods`, un noyau à la fois. `akmods` lui-même refuse un noyau pas encore installé. Un lien `build` provisoire désigne les en-têtes.
-5. La compilation tourne dans un service temporaire, avec `PrivateTmp` : l'arrêter tue tous les compilateurs et vide `/tmp` [VM T].
+5. La compilation tourne dans un service temporaire, avec `PrivateTmp` : l'arrêter tue tous les compilateurs et vide `/tmp` [VM T]. Si `/tmp` est trop petit, un dossier de `/var/tmp`, supprimé à la fin, en prend la place (`BindPaths`) [conteneur].
 6. `dnf do --offline --action=install MODULES --action=upgrade '*'` : une seule transaction. DNF garde sa propre copie des modules, et ceux de Pixodrome sont supprimés.
 
 Au démarrage suivant, `akmods` trouve les modules et ne recompile rien : 477 ms [VM T].
@@ -178,12 +178,12 @@ Au démarrage suivant, `akmods` trouve les modules et ne recompile rien : 477 ms
 | un noyau qui reste et qui a son module aujourd'hui, avec un nouveau pilote | le nouveau pilote. Le nouveau noyau est réessayé avec l'ancien pilote |
 | un noyau qui n'avait déjà pas de module | rien : il reste sans module |
 
-- L'échec se lit au code d'`akmodsbuild` et à l'absence du module. `akmods` et `akmods.service` réussissent toujours, même en échec.
+- L'échec se lit au code d'`akmodsbuild`, à l'absence du module, ou à un module [coupé faute de place](nvidia.md#où-le-module-est-il-compilé-et-est-il-entier). Dans ce dernier cas, il n'est pas noté dans `driver-not-built`. `akmods` et `akmods.service` réussissent toujours, même en échec.
 - Les paquets sont exclus **par nom** : avec une version, DNF prendrait la version précédente, encore présente dans le COPR de CachyOS.
 - Rien n'est verrouillé : chaque mise à jour préalable réessaie tout. L'exigence se lève tant que DNF ne propose que les paquets de `held-back`, à ces versions exactes.
 - Des en-têtes introuvables pour un noyau qui reste, et qui a son module, mettent aussi le nouveau pilote en attente (`no-headers`).
 
-Place demandée : 900 Mio dans `/tmp`, ou 3 000 Mio pour la série 580. Mesures : `recherche-mises-a-jour.md`.
+Place demandée : 900 Mio, ou 3 000 Mio pour la série 580, dans `/tmp` ou sur le disque (`system/pixodrome-build-place`). Mesures : `recherche-mises-a-jour.md`.
 
 ## Savoir si la mise à jour a réussi
 

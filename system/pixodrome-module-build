@@ -496,11 +496,9 @@ remove_traces() {
     rmdir --ignore-fail-on-non-empty "${directory:?}"
 }
 
-# Whether the modules of this package are whole, before anything installs it. rpm ignores the errors of
-# strip, which only its messages tell. This one keeps them in English.
+# Whether the modules of this package are whole, before anything installs it.
 is_whole() {
     local files
-    if grep -q 'No space left on device' "$work/build/build.log" 2> /dev/null; then return 1; fi
     mkdir "$work/build/package"
     # cpio may end before rpm2cpio.
     (set +o pipefail; cd "$work/build/package"; rpm2cpio "$1" | cpio -idm --quiet) || return 1

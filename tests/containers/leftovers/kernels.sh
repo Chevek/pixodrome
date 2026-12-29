@@ -373,6 +373,65 @@ case_kept_kernel_580xx() {
     expect_plan warnings ""
 }
 
+# The driver of the series 580 on a computer with 6 GB of memory, whose /tmp is just too small: what
+# signs the module would cut it short, and akmods would say that all went well. Then such a module,
+# really cut short by a full disk, that is refused and built again.
+# shellcheck disable=SC2016
+case_small_tmp_580xx() {
+    local driver=nvidia-driver-580xx kernel=kernel-cachyos-lts first last old newer commands
+    # With what it takes to put a directory in place of /tmp.
+    start_with_kernel "$OLD_CARD" --tmpfs /tmp:rw,mode=1777,size=2850m --cap-add=SYS_ADMIN
+    choices=(--add "$driver")
+    apply_needs $driver
+    commands="$(terra_commands -580xx)"
+    as_pixodrome "$driver" "$commands" || fail "the commands of $driver failed"
+    expect_whole "with a small /tmp"
+    expect_plan "state $driver" "done"
+    expect "nothing of the build stays" '[[ -z $(find /tmp /var/tmp -maxdepth 1 -name "akmods*") ]]'
+
+    # While the largest module is signed, everything but 40 MiB is taken.
+    inside 'mount -o remount,size=4g /tmp
+        cd "/usr/src/kernels/$(uname -r)/scripts"; mv sign-file sign-file.real
+        cat > sign-file <<"END"
+#!/usr/bin/bash
+if [[ ${*: -1} != */nvidia.ko ]]; then exec "$0.real" "$@"; fi
+fallocate -l $(($(df --output=avail -B1 /tmp | tail -n 1) - 40 * 1024 * 1024)) /tmp/akmods-filler
+"$0.real" "$@"; code=$?
+rm /tmp/akmods-filler
+exit $code
+END
+        chmod +x sign-file' || fail "nothing can fill /tmp"
+    inside "/usr/libexec/pixodrome/pixodrome-module-build fetch installed" || fail "no source"
+    expect "a module cut short before its installation is refused" "code=0
+        /usr/libexec/pixodrome/pixodrome-module-build build $last.x86_64 > /root/build || code=\$?
+        cat /root/build; [[ \$code == 28 ]]; grep 'is cut short' /root/build
+        refute ls /var/lib/pixodrome/module/kmod-*.rpm; /usr/libexec/pixodrome/pixodrome-module-build copied"
+    expect_whole "it changes nothing"
+    expect "akmods installs it, and says that all went well" \
+        "akmods --force --rebuild --kernels $last.x86_64; ls /var/cache/akmods/nvidia-580xx/; refute ls /var/cache/akmods/nvidia-580xx/*.failed.log
+        xz -dc /lib/modules/$last.x86_64/extra/nvidia-580xx/nvidia.ko.xz > /root/nvidia.ko; readelf -SW /root/nvidia.ko 2>&1 | grep 'past end of file'"
+    expect "akmods does not build it again" "akmods --kernels $last.x86_64; refute /usr/libexec/pixodrome/pixodrome-driver-module check $last.x86_64"
+    expect_plan "state $driver" to-do
+    : > "$work/log"
+    if as_pixodrome "$driver" "$commands"; then fail "a module cut short once more is a success"; fi
+    grep -q "is cut short, probably as the disk was full" "$work/log" || fail "the reason is not said"
+    ok "nor is it accepted once more"
+    inside 'cd "/usr/src/kernels/$(uname -r)/scripts"; mv sign-file.real sign-file'
+    as_pixodrome "$driver" "$commands" || fail "the commands of $driver do not repair the module"
+    expect_whole "the next try builds it again"
+    expect_plan "state $driver" "done"
+}
+# As another tool reads the modules.
+# shellcheck disable=SC2016
+expect_whole() {
+    expect "$1: the modules are whole" 'count=0
+        for module in /lib/modules/"$(uname -r)"/extra/nvidia-580xx/*.ko.xz; do
+            xz -dc "$module" > /root/module.ko; readelf -SW /root/module.ko > /root/sections 2>&1
+            refute grep -i "error\|warning" /root/sections; grep -c "\.symtab" /root/sections; modinfo "$module" > /dev/null; ((++count))
+        done; ((count == 5))'
+    expect_module "$last"
+}
+
 # The same when it replaces a driver that works: nothing changes as long as no kernel suits, or
 # without an answer of the archive. Then the kernel comes with the driver. The user has opened
 # the archive: it stays open.
@@ -392,7 +451,7 @@ case_no_kernel_580xx() {
     break_headers none
     fails_without_change "nor for the older ones tried from its archive"
     ok "$driver builds for no kernel: the old driver and its kernel stay"
-    inside 'printf "#!/usr/bin/bash\necho Avail; echo 20971520\n" > /usr/local/bin/df; chmod +x /usr/local/bin/df' || fail "no full /boot"
+    inside 'printf "#!/usr/bin/bash\nif [[ \${*: -1} == */tmp ]]; then exec /usr/bin/df \"\$@\"; fi; echo Avail; echo 20971520\n" > /usr/local/bin/df; chmod +x /usr/local/bin/df' || fail "no full /boot"
     fails_without_change "/boot has 20 MiB left, and one more kernel takes about"
     ok "no room in /boot: the old driver and its kernel stay, and nothing is downloaded"
     inside "rm /usr/local/bin/df"
@@ -418,7 +477,7 @@ END
 
 # The newest kernel of Fedora, in use, without any driver. DNF knows the archive only here.
 start_with_kernel() {
-    start "$1"
+    start "$@"
     install_pixodrome
     show_firmware 0
     prepare_default_kernel

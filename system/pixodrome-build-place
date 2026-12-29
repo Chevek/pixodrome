@@ -1,8 +1,8 @@
 #!/usr/bin/bash
 # The only place that knows how much space the build of the NVIDIA module takes, and where it is
 # done: in /tmp, where akmods and akmodsbuild always write, or on the disk if /tmp is too small,
-# as it often is in memory. When /tmp is full, strip leaves a module that is cut short, and akmods
-# says that all went well.
+# as it often is in memory. When /tmp is full, what signs the module cuts it short without a word,
+# and akmods says that all went well.
 #
 #   pixodrome-build-place find SERIES             without root: prints "BYTES DIRECTORY", what it
 #                                                 takes and where. 28: too little space there and

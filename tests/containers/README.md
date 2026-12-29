@@ -27,6 +27,7 @@ Sans version, un script essaie les deux. `leftovers.sh` et `nvidia-update.sh` pr
 | Pilote signé, sa mise à jour | `signed_terra`, `signed_terra_580xx`, `signed_rpmfusion`, `signed_update` |
 | Changement de série NVIDIA | `series_terra`, `series_signed` |
 | Noyau par défaut, noyau du pilote, noyau LTS | `default_kernel`, `default_kernel_nvidia`, `driver_default`, `driver_default_580xx`, `driver_kernel`, `lts_580xx` |
+| Compilation du pilote avec un `/tmp` trop petit, module coupé | `small_tmp_580xx` |
 | Noyau repris dans l'archive de Fedora, noyau gardé | `kept_kernel_580xx`, `no_kernel_580xx` |
 | Noyau gardé pendant les mises à jour, par DNF seul ou par Pixodrome | `kept_kernel_dnf_580xx`, `kept_kernel_updates_580xx`, `kept_kernel_new_driver_580xx` |
 | Noyau refusé par Secure Boot, signature, entrée EAC | `refused_kernel`, `signed_default`, `local_signing`, `driver_kernel`, `boot_states`, `eac_options` |
@@ -38,7 +39,7 @@ Sans version, un script essaie les deux. `leftovers.sh` et `nvidia-update.sh` pr
 
 | Module NVIDIA compilé d'avance | Cas de `nvidia-update.sh` |
 |---|---|
-| Série actuelle, série 580, avec les noyaux de Fedora | `current-fedora`, `580xx-fedora` |
+| Série actuelle, série 580, avec les noyaux de Fedora ; `/tmp` trop petit pour la seconde | `current-fedora`, `580xx-fedora` |
 | Les mêmes, avec un noyau CachyOS | `current-cachyos`, `580xx-cachyos-lts` |
 | Module qui ne se compile pas, noyau retenu | `current-held` |
 
