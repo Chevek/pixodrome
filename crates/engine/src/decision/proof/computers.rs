@@ -34,7 +34,7 @@ pub(in crate::decision) const SETUP_MODE: Firmware = Firmware::SetupMode {
 
 /// Whether the tables below also hold what is unknown.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Doubts {
+pub(in crate::decision) enum Doubts {
     None,
     Some,
 }
@@ -42,7 +42,6 @@ pub(super) enum Doubts {
 pub(super) fn all_keys(doubts: Doubts) -> Vec<Keys> {
     let mut locals = vec![
         LocalKey::Absent,
-        LocalKey::OnlyInDb,
         LocalKey::Requested,
         LocalKey::Enrolled,
         LocalKey::Replaced,
@@ -179,14 +178,13 @@ pub(super) fn exists(facts: &Facts) -> bool {
         Module::Accepted | Module::RefusedByThisKernel => {
             in_shim(keys.local)
                 || is_doubtful(keys.local)
-                || !is_setup(facts)
-                    && (keys.local == LocalKey::OnlyInDb || keys.personal != Answer::No)
+                || !is_setup(facts) && keys.personal != Answer::No
         }
     }
 }
 
 /// Something waits for the next start, or for its MOK screen.
-pub(super) fn awaits_restart(facts: &Facts) -> bool {
+pub(in crate::decision) fn awaits_restart(facts: &Facts) -> bool {
     facts.awaits_restart
         || matches!(facts.keys.local, LocalKey::Requested | LocalKey::Leaving)
         || facts.keys.universal_blue == UniversalBlueKey::Requested
@@ -207,7 +205,7 @@ fn is_doubtful(key: LocalKey) -> bool {
     matches!(key, LocalKey::Unverified | LocalKey::Unknown)
 }
 
-pub(super) fn is_setup(facts: &Facts) -> bool {
+pub(in crate::decision) fn is_setup(facts: &Facts) -> bool {
     matches!(facts.firmware, Firmware::SetupMode { .. })
 }
 
@@ -256,7 +254,7 @@ pub(super) fn possibilities(facts: &Facts) -> Vec<Facts> {
     if facts.keys.local == LocalKey::Unknown {
         split(
             &mut all,
-            &[LocalKey::Absent, LocalKey::Enrolled, LocalKey::OnlyInDb],
+            &[LocalKey::Absent, LocalKey::Enrolled],
             |facts, value| facts.keys.local = value,
         );
     }
@@ -357,22 +355,12 @@ pub(super) fn apply(facts: &Facts, steps: &[Step]) -> Facts {
                 }
             }
             Step::EnrolLocalKey => {
-                // "mokutil" refuses what "db" has: the same key gets another certificate.
-                if facts.keys.local == LocalKey::OnlyInDb
-                    && let Some(signed) = signed_mut(&mut facts)
-                    && *signed == Signed::LocalKey
-                {
-                    // Its former certificate becomes like the personal key: "db" still has it.
-                    *signed = Signed::PersonalKey;
-                    facts.keys.personal = Answer::Yes;
-                }
                 let is_new = !in_shim(facts.keys.local);
                 await_key(&mut facts, true, is_new);
                 // Root finds that it is there, or cancels its removal.
                 facts.keys.local = match facts.keys.local {
                     LocalKey::Enrolled | LocalKey::Leaving => LocalKey::Enrolled,
                     LocalKey::Absent
-                    | LocalKey::OnlyInDb
                     | LocalKey::Requested
                     | LocalKey::Replaced
                     | LocalKey::Unverified
@@ -430,7 +418,6 @@ pub(super) fn next_start(facts: &Facts, steps: &[Step], is_confirmed: bool) -> F
         next.keys.local = facts.keys.local;
         next.keys.other = facts.keys.other;
         next.keys.personal = facts.keys.personal;
-        next.cachyos = apply_to_kernels(facts, steps);
     }
     if facts.keys.universal_blue == UniversalBlueKey::Unknown && !is_confirmed {
         next.keys.universal_blue = UniversalBlueKey::Unknown;
@@ -458,16 +445,6 @@ fn await_key(facts: &mut Facts, is_local: bool, is_new: bool) {
     }
 }
 
-/// These steps, except what a new certificate changes.
-fn apply_to_kernels(facts: &Facts, steps: &[Step]) -> InstalledCachyos {
-    let steps: Vec<Step> = steps
-        .iter()
-        .copied()
-        .filter(|step| *step != Step::EnrolLocalKey)
-        .collect();
-    apply(facts, &steps).cachyos
-}
-
 fn restart(facts: &Facts, is_confirmed: bool) -> Facts {
     let mut next = *facts;
     next.awaits_restart = false;
@@ -493,9 +470,6 @@ pub(super) fn secure(facts: &Facts) -> Facts {
     let mut next = *facts;
     if is_setup(facts) {
         next.keys.personal = Answer::No;
-        if next.keys.local == LocalKey::OnlyInDb {
-            next.keys.local = LocalKey::Absent;
-        }
     }
     next.firmware = Firmware::On;
     settle_module(&mut next);
@@ -525,7 +499,7 @@ fn settle_module(facts: &mut Facts) {
         keys.universal_blue == UniversalBlueKey::Enrolled
             || keys.universal_blue == UniversalBlueKey::Unknown && *module == Module::Accepted
     } else {
-        let by_firmware = keys.local == LocalKey::OnlyInDb || keys.personal == Answer::Yes;
+        let by_firmware = keys.personal == Answer::Yes;
         match *module {
             // Signed earlier, by any of these keys.
             Module::Accepted | Module::RefusedByThisKernel => {
@@ -534,7 +508,7 @@ fn settle_module(facts: &mut Facts) {
             Module::Refused => false,
             // Signed by the local key of today.
             Module::NotYetUsed | Module::Missing | Module::Unknown => {
-                keys.local == LocalKey::Enrolled || keys.local == LocalKey::OnlyInDb && !is_setup
+                keys.local == LocalKey::Enrolled
             }
         }
     };
@@ -565,9 +539,7 @@ pub(super) fn starts(facts: &Facts) -> bool {
         InstalledCachyos::Ours { signed, .. } | InstalledCachyos::Other { signed } => {
             match signed {
                 Signed::No | Signed::Unknown => false,
-                Signed::LocalKey => {
-                    matches!(keys.local, LocalKey::Enrolled | LocalKey::OnlyInDb)
-                }
+                Signed::LocalKey => keys.local == LocalKey::Enrolled,
                 Signed::PersonalKey => keys.personal == Answer::Yes,
             }
         }

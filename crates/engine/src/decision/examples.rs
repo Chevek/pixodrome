@@ -2,9 +2,9 @@
 
 use super::proof::computers::{ORDINARY, SETUP_MODE};
 use super::{
-    Card, Contradiction, DefaultKernel, Driver, DriverWish, Facts, Firmware, InstalledCachyos,
-    InstalledDriver, KernelWish, Keys, LocalKey, Module, Note, Obstacle, Refusal, Series, Signed,
-    Startup, Step, UniversalBlueKey, Variant, Wish, check, decide,
+    Card, Contradiction, DefaultKernel, Driver, DriverWish, EacEntry, Facts, Firmware, GamesWish,
+    InstalledCachyos, InstalledDriver, KernelWish, Keys, LocalKey, Module, Note, Obstacle, Refusal,
+    Series, Signed, Startup, Step, UniversalBlueKey, Variant, Wish, check, decide,
 };
 use crate::Answer;
 use Series::{Current, Legacy580};
@@ -32,7 +32,12 @@ const CACHYOS: Wish = Wish {
     ..NOTHING
 };
 const GAMES: Wish = Wish {
-    protected_games: Some(true),
+    protected_games: Some(GamesWish::Play),
+    ..NOTHING
+};
+
+const ENTRY: Wish = Wish {
+    protected_games: Some(GamesWish::Entry),
     ..NOTHING
 };
 
@@ -209,6 +214,54 @@ fn the_local_key_leaves_for_the_protected_games() {
 }
 
 #[test]
+fn asking_for_the_entry_alone_removes_and_replaces_nothing() {
+    let off = Facts {
+        firmware: Firmware::Off,
+        ..NVIDIA
+    };
+    assert_leads_to(
+        &off,
+        &ENTRY,
+        fedora(PROTECTED),
+        &[InstallDriver(PROTECTED), AddEacEntry],
+        &[],
+    );
+    let not_here = |facts, obstacle| {
+        assert_eq!(
+            decide(&facts, &ENTRY),
+            Err(Contradiction::NotPossibleHere(obstacle))
+        );
+    };
+    let built_here = Facts {
+        driver: with_driver(PERFORMANCE, Module::Unknown),
+        ..off
+    };
+    not_here(built_here, Obstacle::DriverBuiltHere);
+    not_here(with_key(ORDINARY, LocalKey::Enrolled), Obstacle::LocalKey);
+    let without_tpm = Facts {
+        eac_entry: EacEntry::NotPossible,
+        ..ORDINARY
+    };
+    not_here(without_tpm, Obstacle::NoTpmOrIommu);
+}
+
+#[test]
+fn a_cachyos_kernel_can_come_next_to_the_one_of_fedora() {
+    let wish = Wish {
+        kernel: Some(KernelWish::CachyosNextToFedora),
+        ..NOTHING
+    };
+    let off = Facts {
+        firmware: Firmware::Off,
+        ..ORDINARY
+    };
+    let on_fedora = Startup::Fedora { driver: None };
+    let kernel = InstallCachyos(Variant::Lto);
+    assert_leads_to(&off, &wish, on_fedora, &[kernel, AddEacEntry], &[]);
+    assert_leads_to(&ORDINARY, &wish, on_fedora, &[EnrolLocalKey], &[kernel]);
+}
+
+#[test]
 fn a_kernel_that_secure_boot_refuses_leaves_its_place_until_it_is_signed() {
     let facts = Facts {
         cachyos: InstalledCachyos::Ours {
@@ -232,6 +285,52 @@ fn a_kernel_that_secure_boot_refuses_leaves_its_place_until_it_is_signed() {
         &[EnrolLocalKey, FedoraByDefault],
         &[SignCachyos, CachyosByDefault],
     );
+}
+
+/// The user may have lost the code of the MOK screen: the same request gives another one.
+#[test]
+fn a_key_that_is_asked_for_is_asked_again_until_the_restart() {
+    let restarts = Facts {
+        awaits_restart: true,
+        ..NVIDIA
+    };
+    let facts = with_key(restarts, LocalKey::Requested);
+    let key = Wish {
+        local_key: true,
+        ..NOTHING
+    };
+    assert!(decide(&facts, &key).unwrap().now.contains(&EnrolLocalKey));
+    // Never without being asked.
+    let by_itself = decide(&facts, &NOTHING).unwrap();
+    assert!(!by_itself.now.contains(&EnrolLocalKey));
+
+    let facts = Facts {
+        driver: with_driver(PROTECTED, Module::NotYetUsed),
+        keys: Keys {
+            universal_blue: UniversalBlueKey::Requested,
+            ..NVIDIA.keys
+        },
+        ..restarts
+    };
+    let now = decide(&facts, &NOTHING).unwrap().now;
+    assert!(now.contains(&EnrolUniversalBlueKey));
+}
+
+/// The kernel of Fedora always starts: it does not wait for the module.
+#[test]
+fn a_refused_kernel_leaves_its_place_even_before_the_driver_is_repaired() {
+    let facts = Facts {
+        driver: with_driver(PERFORMANCE, Module::Missing),
+        cachyos: InstalledCachyos::Ours {
+            variant: Variant::Gcc,
+            signed: Signed::No,
+        },
+        default_kernel: DefaultKernel::Cachyos,
+        ..NVIDIA
+    };
+    let decision = decide(&facts, &NOTHING).unwrap();
+    assert_eq!(decision.now, [FedoraByDefault]);
+    assert!(decision.notes.contains(&Note::DriverModuleMissing));
 }
 
 #[test]

@@ -3,9 +3,9 @@
 use super::{Drivers, Request, Signatures, UnknownKey, Verdict, is_built_here, is_protected};
 use crate::Answer;
 use crate::decision::{
-    Card, Decision, DefaultKernel, Driver, DriverWish, EacEntry, Firmware, InstalledCachyos,
-    InstalledDriver, KernelWish, LocalKey, Module, Note, OlderKernel, Signed, Startup, Step,
-    UniversalBlueKey, Variant,
+    Card, Decision, DefaultKernel, Driver, DriverWish, EacEntry, Facts, Firmware, GamesWish,
+    InstalledCachyos, InstalledDriver, KernelRefusal, KernelWish, Keys, LocalKey, Module, Note,
+    OlderKernel, Series, Signed, Startup, Step, UniversalBlueKey, Variant, Wish, decide,
 };
 
 /// The steps towards a goal that is possible.
@@ -51,12 +51,17 @@ impl<'a> Steps<'a> {
 
     pub(super) fn decision(mut self) -> Decision {
         let is_requested = self.request.facts.keys.local == LocalKey::Requested;
-        if self.relies_on_local_key && !is_requested {
+        // Asked for again before the restart, it gets a new code: the user may have lost the first.
+        if self.relies_on_local_key && (!is_requested || self.asks_for_local_key()) {
             self.now.push(Step::EnrolLocalKey);
         }
         self.install_driver();
         self.remove_local_key();
         let goal = self.choose_kernel();
+        // What the key that the user asks for now does to the kernel that is there.
+        let is_awaited = |step: &Step| [Step::SignCachyos, Step::CachyosByDefault].contains(step);
+        let asks_for_key = self.relies_on_local_key && self.asks_for_local_key();
+        self.waits_for_key |= asks_for_key && self.later.iter().any(is_awaited);
         self.add_eac_entry();
         if self.is_repair() {
             self.repair_first();
@@ -93,6 +98,10 @@ impl<'a> Steps<'a> {
         if self.request.facts.keys.local == LocalKey::Requested {
             return !self.drops_local_key;
         }
+        self.asks_for_local_key()
+    }
+
+    fn asks_for_local_key(&self) -> bool {
         let for_driver = match self.request.wish.driver {
             Some(DriverWish::Install(driver)) => {
                 is_built_here(driver) && !self.request.is_signed_by_personal_key(driver)
@@ -143,13 +152,20 @@ impl<'a> Steps<'a> {
                     UnknownKey::Other | UnknownKey::Unknown => false,
                 };
                 let is_free_to_come = is_known_alone || self.drops_local_key;
-                let can_come = is_free_to_come && self.request.can_install(driver).is_ok();
-                let comes = !is_there || self.is_repair() && can_come;
+                // One that the user refuses stays, but nothing is asked for it.
+                let is_refused = self.request.wish.driver == Some(DriverWish::Unchanged);
+                let can_come =
+                    is_free_to_come && !is_refused && self.request.can_install(driver).is_ok();
+                // Its commands bring no other kernel than its own: a module that lacks here is not
+                // repaired by them.
+                let comes = !is_there;
                 let asks = match key {
-                    UniversalBlueKey::Enrolled | UniversalBlueKey::Requested => false,
-                    UniversalBlueKey::Absent => comes || can_come || self.drops_local_key,
-                    // The one that is there perhaps has it.
-                    UniversalBlueKey::Unknown => comes || self.drops_local_key,
+                    UniversalBlueKey::Enrolled => false,
+                    // Until the restart, with a new code: the user may have lost the first. In doubt
+                    // too: root finds out, and does nothing if it is there.
+                    UniversalBlueKey::Absent
+                    | UniversalBlueKey::Requested
+                    | UniversalBlueKey::Unknown => comes || can_come || self.drops_local_key,
                 };
                 if lacks_key && asks {
                     self.now.push(Step::EnrolUniversalBlueKey);
@@ -184,11 +200,10 @@ impl<'a> Steps<'a> {
         }
         let is_there = match self.request.facts.keys.local {
             LocalKey::Enrolled | LocalKey::Replaced | LocalKey::Unverified => true,
-            // It already goes.
-            LocalKey::Leaving => return,
-            LocalKey::Absent | LocalKey::OnlyInDb | LocalKey::Requested | LocalKey::Unknown => {
-                false
-            }
+            // It already goes: this only gives a new code, unless something else has to come first.
+            LocalKey::Leaving if self.later.iter().any(is_driver) => return,
+            LocalKey::Leaving => true,
+            LocalKey::Absent | LocalKey::Requested | LocalKey::Unknown => false,
         };
         let is_ready = is_there && !self.later.iter().any(is_driver);
         // The driver "Protected Games" chooses its kernel when it comes: only the same pass has to
@@ -231,11 +246,10 @@ impl<'a> Steps<'a> {
         let local_key = self.request.facts.keys.local;
         let will_have_key =
             self.has_local_key() || self.relies_on_local_key || local_key == LocalKey::Requested;
-        // A key that is only in "db" is enrolled with another certificate: it signs again.
         let is_unsigned = self
             .request
             .signed()
-            .is_some_and(|signed| signed != Signed::LocalKey || local_key == LocalKey::OnlyInDb);
+            .is_some_and(|signed| signed != Signed::LocalKey);
         let comes_unsigned = self
             .wanted_kernel
             .is_some_and(|variant| self.has_to_install(variant))
@@ -246,8 +260,10 @@ impl<'a> Steps<'a> {
             && will_have_key
             && !self.drops_local_key
             && self.request.signatures != Signatures::Unknown;
-        if is_to_sign {
-            self.add(Step::SignCachyos, self.has_local_key());
+        if is_to_sign && self.has_local_key() {
+            self.now.push(Step::SignCachyos);
+        } else if is_to_sign {
+            self.later.push(Step::SignCachyos);
         }
         is_to_sign
     }
@@ -256,7 +272,7 @@ impl<'a> Steps<'a> {
     fn choose_kernel(&mut self) -> Startup {
         let is_to_sign = self.sign_cachyos();
         let verdict = self.verdict();
-        let is_asked = self.request.wish.kernel == Some(KernelWish::Fedora);
+        let is_asked = self.wants_fedora();
         // Whatever is asked for, one that is refused does not start by default.
         if (is_asked || verdict.is_some_and(is_refused))
             && !self.is_fedora_by_default()
@@ -276,10 +292,10 @@ impl<'a> Steps<'a> {
             },
             None => Startup::Cachyos { performance: None },
         };
-        if is_asked {
-            return on_fedora;
-        }
         let is_usable = verdict == Some(Verdict::Usable);
+        // What this start has just prepared is not undone before the next one.
+        let is_prepared = self.drops_local_key
+            || self.request.facts.default_kernel == DefaultKernel::FedoraSinceThisStart;
         if let Some(variant) = self.wanted_kernel {
             let comes = self.has_to_install(variant);
             let is_ready = if comes {
@@ -290,14 +306,17 @@ impl<'a> Steps<'a> {
             if comes {
                 self.add(Step::InstallCachyos(variant), is_ready);
             }
-            self.make_cachyos_default(is_ready);
+            if is_asked {
+                return on_fedora;
+            }
+            self.make_cachyos_default(is_ready && !is_prepared);
             return on_cachyos;
+        }
+        if is_asked {
+            return on_fedora;
         }
         let will_be_usable = is_usable || is_to_sign || self.relies_on_local_key;
         if will_be_usable && self.takes_its_place_by_itself() {
-            // What this start has just prepared is not undone before the next one.
-            let is_prepared = self.drops_local_key
-                || self.request.facts.default_kernel == DefaultKernel::FedoraSinceThisStart;
             self.make_cachyos_default(is_usable && !is_prepared);
             return on_cachyos;
         }
@@ -308,10 +327,19 @@ impl<'a> Steps<'a> {
         }
     }
 
-    /// The kernel of Pixodrome that is there, if all is known of this computer.
+    /// By default, whatever else is installed.
+    fn wants_fedora(&self) -> bool {
+        self.request.wish.kernel.is_some_and(|kernel| match kernel {
+            KernelWish::Fedora | KernelWish::CachyosNextToFedora => true,
+            KernelWish::Cachyos | KernelWish::NoCachyos => false,
+        })
+    }
+
+    /// The kernel of Pixodrome that is there, if it is the one for this computer, whose card and
+    /// firmware are known.
     fn takes_its_place_by_itself(&self) -> bool {
         let is_ours = match self.request.facts.cachyos {
-            InstalledCachyos::Ours { .. } => true,
+            InstalledCachyos::Ours { variant, .. } => self.request.variant() == Ok(variant),
             InstalledCachyos::None | InstalledCachyos::Other { .. } | InstalledCachyos::Unknown => {
                 false
             }
@@ -354,7 +382,7 @@ impl<'a> Steps<'a> {
         if !is_possible
             || !has_its_driver
             || self.relies_on_local_key
-            || self.request.wish.protected_games == Some(false)
+            || self.request.wish.protected_games == Some(GamesWish::NoEntry)
             || self.request.has_uefi().is_err()
         {
             return;
@@ -385,9 +413,12 @@ impl<'a> Steps<'a> {
             | Step::RemoveLocalKey
             | Step::AddEacEntry => None,
         });
-        let is_fedora_needed = is_protected(repair)
-            || self.verdict().is_some_and(is_refused)
-            || self.request.wish.kernel == Some(KernelWish::Fedora);
+        // The local key only leaves with the repair.
+        let is_kernel_refused = self.request.signed().is_some_and(|signed| {
+            let leaves = is_protected(repair) && self.removes_key_now();
+            is_refused(self.request.verdict(signed, leaves))
+        });
+        let is_fedora_needed = is_protected(repair) || is_kernel_refused;
         let is_needed = |step: &Step| match step {
             Step::InstallDriver(_) => true,
             Step::EnrolLocalKey => repair.is_some_and(is_built_here),
@@ -403,10 +434,10 @@ impl<'a> Steps<'a> {
         let (now, others): (Vec<_>, Vec<_>) = self.now.drain(..).partition(is_needed);
         self.now = now;
         self.later.extend(others);
+        self.waits_for_key = false;
         // Nothing here repairs it: the user has to choose first.
         if repair.is_none() {
             self.later.clear();
-            self.waits_for_key = false;
         }
     }
 
@@ -434,17 +465,8 @@ impl<'a> Steps<'a> {
             },
         );
         tell(self.waits_for_key, Note::KeyFirst);
-        let has_former_key = facts.keys.local == LocalKey::Replaced;
-        let has_key = self.has_local_key() || has_former_key;
-        tell(
-            self.relies_on_local_key || self.is_checked() && has_key && !self.drops_local_key,
-            Note::ProtectedGamesLost,
-        );
-        let is_other_key_told = self.is_checked() || self.drops_local_key;
-        tell(
-            facts.keys.other == Answer::Yes && is_other_key_told,
-            Note::OtherUnknownKey,
-        );
+        tell(self.can_play_on_request(), Note::ProtectedGamesOnRequest);
+        tell(self.is_other_key_in_the_way(), Note::OtherUnknownKey);
         match facts.card {
             Card::NotNvidia | Card::Nvidia(_) => {}
             Card::TooOld => tell(true, Note::CardTooOld),
@@ -462,24 +484,26 @@ impl<'a> Steps<'a> {
                     Drivers::Of(..) => true,
                     Drivers::None | Drivers::Unknown => false,
                 };
-                let is_open = self.driver.is_none() && request.wish.driver.is_none();
                 tell(
-                    has_driver && is_open && self.is_checked(),
+                    has_driver
+                        && self.driver.is_none()
+                        && request.signatures != Signatures::Unknown,
                     Note::ChooseDriver,
                 );
             }
-            InstalledDriver::RpmFusion { .. } | InstalledDriver::Unknown => {
+            InstalledDriver::RpmFusion { .. } => {
                 tell(!steps().any(is_driver), Note::DriverKept);
+            }
+            InstalledDriver::Unknown => {
+                let is_doubt = request.is_card_known() && !steps().any(is_driver);
+                tell(is_doubt, Note::DriverKept);
             }
             InstalledDriver::Ours { .. } => {}
         }
-        let is_driver_refused = request
-            .installed_module()
-            .is_some_and(|module| match module {
-                Module::Refused | Module::RefusedByThisKernel => true,
-                Module::Accepted | Module::NotYetUsed | Module::Missing | Module::Unknown => false,
-            });
-        tell(is_driver_refused && self.is_checked(), Note::DriverRefused);
+        tell(
+            self.is_checked() && self.is_driver_refused(),
+            Note::DriverRefused,
+        );
         self.kernel_notes(&mut tell);
         match facts.older_kernel {
             OlderKernel::Kept => tell(!is_protected(self.driver), Note::OlderKernelKept),
@@ -512,6 +536,98 @@ impl<'a> Steps<'a> {
         notes
     }
 
+    fn is_driver_refused(&self) -> bool {
+        let request = self.request;
+        let ours = request.installed_driver();
+        request
+            .installed_module()
+            .is_some_and(|module| match module {
+                Module::Refused => true,
+                // The firmware takes its signature: when the kernel that refuses it is told, this is
+                // the same cause. Only that of a driver built here is looked for.
+                Module::RefusedByThisKernel => {
+                    let is_told = match self.verdict() {
+                        Some(Verdict::Refused(refusal)) => match refusal {
+                            KernelRefusal::NotSigned => false,
+                            KernelRefusal::LosesKey
+                            | KernelRefusal::RefusesDriver
+                            | KernelRefusal::Unknown => true,
+                        },
+                        Some(Verdict::Usable | Verdict::Unknown) | None => false,
+                    };
+                    !ours.is_some_and(is_built_here) || !is_told
+                }
+                // The kernel does not say, but nothing that could have signed it is there.
+                Module::Unknown => ours.is_some_and(|driver| request.lacks_every_key(driver)),
+                Module::Accepted | Module::NotYetUsed | Module::Missing => false,
+            })
+    }
+
+    /// Whether the local key, which is there, is all that keeps the protected games out: the user can
+    /// ask for them.
+    fn can_play_on_request(&self) -> bool {
+        let facts = self.request.facts;
+        let is_there = match facts.keys.local {
+            LocalKey::Enrolled | LocalKey::Replaced => true,
+            LocalKey::Absent
+            | LocalKey::Requested
+            | LocalKey::Leaving
+            | LocalKey::Unverified
+            | LocalKey::Unknown => false,
+        };
+        is_there
+            && self.is_checked()
+            && facts.keys.other == Answer::No
+            && !self.drops_local_key
+            && self.request.wish.driver != Some(DriverWish::Unchanged)
+            && self.request.wish.protected_games != Some(GamesWish::NoEntry)
+            && self.has_what_the_entry_takes()
+            && decide(facts, &self.wish_to_play()).is_ok()
+    }
+
+    /// Whether another unknown key keeps the entry of the protected games out, whatever becomes of
+    /// the local one.
+    fn is_other_key_in_the_way(&self) -> bool {
+        let request = self.request;
+        let facts = request.facts;
+        if facts.keys.other != Answer::Yes {
+            return false;
+        }
+        let without_keys = || Facts {
+            keys: Keys {
+                local: LocalKey::Absent,
+                other: Answer::No,
+                ..facts.keys
+            },
+            ..*facts
+        };
+        match facts.keys.local {
+            LocalKey::Leaving => true,
+            LocalKey::Absent | LocalKey::Requested | LocalKey::Unknown => request.wants_games,
+            LocalKey::Enrolled | LocalKey::Replaced | LocalKey::Unverified => {
+                let is_next = self.is_checked()
+                    && request.wish.protected_games != Some(GamesWish::NoEntry)
+                    && self.has_what_the_entry_takes()
+                    && decide(&without_keys(), &self.wish_to_play()).is_ok();
+                self.drops_local_key || request.wants_games || is_next
+            }
+        }
+    }
+
+    fn wish_to_play(&self) -> Wish {
+        Wish {
+            protected_games: Some(GamesWish::Play),
+            ..*self.request.wish
+        }
+    }
+
+    fn has_what_the_entry_takes(&self) -> bool {
+        match self.request.facts.eac_entry {
+            EacEntry::Installed | EacEntry::Possible => true,
+            EacEntry::NotPossible | EacEntry::Unknown => false,
+        }
+    }
+
     fn kernel_notes(&self, tell: &mut impl FnMut(bool, Note)) {
         let request = self.request;
         let installs = self.now.iter().any(|step| match step {
@@ -539,13 +655,24 @@ impl<'a> Steps<'a> {
                 return;
             }
             InstalledCachyos::Ours { variant, .. } => {
-                let is_other = self.wanted_kernel.is_some_and(|wanted| wanted != variant);
-                tell(is_other, Note::KernelSuperseded(variant));
+                // The driver of the series 580 is not built for the other ones.
+                let is_other = self.now.contains(&Step::InstallCachyos(Variant::Lts))
+                    && variant != Variant::Lts;
+                let has_580 = match request.facts.card {
+                    Card::Nvidia(Series::Legacy580) | Card::TwoSeries => true,
+                    Card::NotNvidia
+                    | Card::TooOld
+                    | Card::Nvidia(Series::Current)
+                    | Card::Unlisted
+                    | Card::Unknown => false,
+                };
+                tell(is_other && has_580, Note::KernelSuperseded(variant));
             }
             InstalledCachyos::Other { .. } => {}
         }
         match self.verdict() {
-            Some(Verdict::Refused(refusal)) => tell(true, Note::KernelRefused(refusal)),
+            // It does not start at all.
+            Some(Verdict::Refused(refusal)) => return tell(true, Note::KernelRefused(refusal)),
             Some(Verdict::Unknown) => tell(self.is_checked(), Note::KernelUnknown),
             Some(Verdict::Usable) | None => {}
         }
@@ -556,11 +683,9 @@ impl<'a> Steps<'a> {
     /// what this decision would do.
     fn is_ready(&self) -> bool {
         let facts = self.request.facts;
-        let is_only_entry = self.now.iter().all(|step| *step == Step::AddEacEntry);
         let awaits_screen = match facts.keys.local {
             LocalKey::Requested | LocalKey::Leaving => true,
             LocalKey::Absent
-            | LocalKey::OnlyInDb
             | LocalKey::Enrolled
             | LocalKey::Replaced
             | LocalKey::Unverified
@@ -568,6 +693,18 @@ impl<'a> Steps<'a> {
         };
         let starts_fedora = facts.default_kernel == DefaultKernel::Fedora
             && facts.menu_follows_default == Answer::Yes;
+        let is_nothing_left = self.now.iter().all(|step| match step {
+            Step::AddEacEntry => true,
+            // Of no use to the kernel that starts.
+            Step::SignCachyos => starts_fedora,
+            Step::EnrolUniversalBlueKey
+            | Step::EnrolLocalKey
+            | Step::InstallDriver(_)
+            | Step::FedoraByDefault
+            | Step::InstallCachyos(_)
+            | Step::CachyosByDefault
+            | Step::RemoveLocalKey => false,
+        });
         let is_kernel_ready = starts_fedora
             || match facts.cachyos {
                 InstalledCachyos::None => true,
@@ -579,11 +716,12 @@ impl<'a> Steps<'a> {
         let is_driver_ready = match facts.driver {
             InstalledDriver::None => true,
             InstalledDriver::Unknown => false,
+            // Without a known card, another driver was perhaps not looked for.
             InstalledDriver::Ours { module, .. } | InstalledDriver::RpmFusion { module } => {
-                module == Module::Accepted
+                module == Module::Accepted && self.request.is_card_known()
             }
         };
-        is_only_entry
+        is_nothing_left
             && !facts.awaits_restart
             && !awaits_screen
             && is_kernel_ready

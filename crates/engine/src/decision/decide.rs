@@ -4,9 +4,9 @@
 mod steps;
 
 use super::{
-    Card, Contradiction, Decision, Driver, DriverWish, Facts, Firmware, InstalledCachyos,
-    InstalledDriver, KernelRefusal, KernelWish, LocalKey, Module, Obstacle, Processor, Series,
-    Signed, Variant, Wish,
+    Card, Contradiction, Decision, Driver, DriverWish, EacEntry, Facts, Firmware, GamesWish,
+    InstalledCachyos, InstalledDriver, KernelRefusal, KernelWish, LocalKey, Module, Obstacle,
+    Processor, Series, Signed, UniversalBlueKey, Variant, Wish,
 };
 use crate::Answer;
 use Contradiction::NotPossibleHere;
@@ -72,7 +72,10 @@ struct Request<'a> {
     unknown_key: UnknownKey,
     /// The local key can be removed, or what may be this key.
     has_removable_key: bool,
+    /// To play the protected games, with all that it takes.
     wants_games: bool,
+    /// Their entry alone.
+    wants_entry: bool,
     wants_cachyos: bool,
 }
 
@@ -85,7 +88,7 @@ impl<'a> Request<'a> {
             Answer::Undetermined => UnknownKey::Unknown,
         };
         let (unknown_key, has_removable_key) = match keys.local {
-            LocalKey::Absent | LocalKey::OnlyInDb => (besides(UnknownKey::None), false),
+            LocalKey::Absent => (besides(UnknownKey::None), false),
             LocalKey::Requested => (besides(UnknownKey::Coming), false),
             LocalKey::Enrolled | LocalKey::Replaced | LocalKey::Leaving => {
                 (besides(UnknownKey::Local), true)
@@ -111,8 +114,12 @@ impl<'a> Request<'a> {
             },
             unknown_key,
             has_removable_key,
-            wants_games: wish.protected_games == Some(true),
-            wants_cachyos: wish.kernel == Some(KernelWish::Cachyos),
+            wants_games: wish.protected_games == Some(GamesWish::Play),
+            wants_entry: wish.protected_games == Some(GamesWish::Entry),
+            wants_cachyos: wish.kernel.is_some_and(|kernel| match kernel {
+                KernelWish::Cachyos | KernelWish::CachyosNextToFedora => true,
+                KernelWish::Fedora | KernelWish::NoCachyos => false,
+            }),
         }
     }
 
@@ -122,7 +129,8 @@ impl<'a> Request<'a> {
             DriverWish::Install(driver) => Some(driver),
             DriverWish::Unchanged => None,
         });
-        if self.wants_games && wished.is_some_and(is_built_here) {
+        let wants_games = self.wants_games || self.wants_entry;
+        if wants_games && wished.is_some_and(is_built_here) {
             return Err(Contradiction::PerformanceWithProtectedGames);
         }
         if self.wants_cachyos && is_protected(wished) {
@@ -130,14 +138,18 @@ impl<'a> Request<'a> {
         }
         if self.wish.local_key {
             self.can_rely_on_local_key().map_err(NotPossibleHere)?;
-            if self.wants_games {
+            if wants_games {
                 return Err(Contradiction::LocalKeyWithProtectedGames);
             }
         }
-        if self.wants_games {
+        if self.wants_games && !self.only_drops_key() {
             self.can_play().map_err(NotPossibleHere)?;
         }
-        if self.wants_cachyos && self.wants_games {
+        if self.wants_entry {
+            self.can_have_entry(is_protected(wished))
+                .map_err(NotPossibleHere)?;
+        }
+        if self.wants_cachyos && wants_games {
             let has_key = self.unknown_key != UnknownKey::None;
             if has_key || self.signatures == Signatures::Checked {
                 return Err(Contradiction::LocalKeyWithProtectedGames);
@@ -159,6 +171,38 @@ impl<'a> Request<'a> {
                 Err(Obstacle::ProcessorUnknown)
             }
         }
+    }
+
+    /// `drops_key`: the driver that the user asks for brings the removal of the local key.
+    fn can_have_entry(&self, drops_key: bool) -> Result<(), Obstacle> {
+        self.can_play()?;
+        match self.facts.eac_entry {
+            EacEntry::Installed | EacEntry::Possible => {}
+            EacEntry::NotPossible => return Err(Obstacle::NoTpmOrIommu),
+            EacEntry::Unknown => return Err(Obstacle::TpmOrIommuUnknown),
+        }
+        let is_leaving = self.facts.keys.local == LocalKey::Leaving;
+        if self.unknown_key != UnknownKey::None && !drops_key && !is_leaving {
+            return Err(Obstacle::LocalKey);
+        }
+        let has_built_driver = match self.facts.driver {
+            InstalledDriver::None => false,
+            InstalledDriver::Ours { driver, .. } => is_built_here(driver),
+            InstalledDriver::RpmFusion { .. } | InstalledDriver::Unknown => true,
+        };
+        if has_built_driver && !drops_key {
+            return Err(Obstacle::DriverBuiltHere);
+        }
+        Ok(())
+    }
+
+    /// Another unknown key stays, so the games do not start, and a note says it: without an NVIDIA
+    /// card, the local key goes all the same.
+    fn only_drops_key(&self) -> bool {
+        self.unknown_key == UnknownKey::Other
+            && self.facts.keys.local != LocalKey::Unverified
+            && !self.may_have_nvidia_card()
+            && self.has_uefi().is_ok()
     }
 
     fn can_play(&self) -> Result<(), Obstacle> {
@@ -219,16 +263,7 @@ impl<'a> Request<'a> {
         let installed = self.installed_driver();
         match self.wish.driver {
             Some(DriverWish::Install(driver)) => {
-                let is_there =
-                    installed == Some(driver) && self.installed_module() != Some(Module::Missing);
-                let is_possible = if is_there && is_built_here(driver) {
-                    Ok(())
-                } else if is_there {
-                    self.can_play()
-                } else {
-                    self.can_install(driver)
-                };
-                is_possible.map_err(NotPossibleHere)?;
+                self.can_install(driver).map_err(NotPossibleHere)?;
                 return Ok(Some(driver));
             }
             Some(DriverWish::Unchanged) if self.wants_games => {
@@ -258,7 +293,7 @@ impl<'a> Request<'a> {
     }
 
     fn has_local_key_against_games(&self) -> bool {
-        self.has_removable_key || self.unknown_key == UnknownKey::Coming
+        self.has_removable_key || self.facts.keys.local == LocalKey::Requested
     }
 
     /// The local key only leaves next to the driver that does without it.
@@ -296,11 +331,16 @@ impl<'a> Request<'a> {
         let Drivers::Of(first, _) = self.drivers else {
             return None;
         };
+        // Neither driver goes with both.
+        if self.wants_entry && self.wants_cachyos {
+            return None;
+        }
         // They bring the local key, which signs this driver too.
         if self.wants_cachyos || self.wish.local_key {
             return Some(Driver::Performance(first));
         }
         match (self.signatures, self.unknown_key) {
+            (Signatures::NotChecked, _) if self.wants_entry => Some(Driver::Protected(first)),
             (Signatures::NotChecked, _) => Some(Driver::Performance(first)),
             (Signatures::Checked, UnknownKey::None) => Some(Driver::Protected(first)),
             (Signatures::Checked, UnknownKey::Local)
@@ -389,6 +429,24 @@ impl<'a> Request<'a> {
         self.installed_driver() == Some(driver) && is_accepted && self.has_personal_key()
     }
 
+    /// Whether Secure Boot is known to have no key that could have signed this driver.
+    fn lacks_every_key(&self, driver: Driver) -> bool {
+        let keys = &self.facts.keys;
+        if !is_built_here(driver) {
+            return match keys.universal_blue {
+                UniversalBlueKey::Absent | UniversalBlueKey::Requested => true,
+                UniversalBlueKey::Enrolled | UniversalBlueKey::Unknown => false,
+            };
+        }
+        let lacks_local_key = match keys.local {
+            LocalKey::Absent | LocalKey::Requested | LocalKey::Replaced => true,
+            LocalKey::Enrolled | LocalKey::Leaving | LocalKey::Unverified | LocalKey::Unknown => {
+                false
+            }
+        };
+        lacks_local_key && keys.personal == Answer::No
+    }
+
     /// Whether the driver that is there works, or perhaps: missing the MOK screen would lose it.
     fn has_driver_to_lose(&self) -> bool {
         let module = match self.facts.driver {
@@ -432,17 +490,23 @@ impl<'a> Request<'a> {
                 LocalKey::Enrolled => Verdict::Usable,
                 LocalKey::Leaving => Verdict::Refused(KernelRefusal::LosesKey),
                 LocalKey::Absent
-                | LocalKey::OnlyInDb
                 | LocalKey::Requested
                 | LocalKey::Replaced
                 | LocalKey::Unverified
                 | LocalKey::Unknown => Verdict::Refused(KernelRefusal::NotSigned),
             },
+            Signed::No if leaves || self.facts.keys.local == LocalKey::Leaving => {
+                Verdict::Refused(KernelRefusal::LosesKey)
+            }
             Signed::No => Verdict::Refused(KernelRefusal::NotSigned),
-            Signed::PersonalKey if !self.has_personal_key() => {
+            Signed::PersonalKey
+                if self.facts.keys.personal == Answer::No || self.in_setup_mode() =>
+            {
                 Verdict::Refused(KernelRefusal::NotSigned)
             }
             Signed::PersonalKey if has_modules => Verdict::Refused(KernelRefusal::RefusesDriver),
+            // Perhaps the firmware no longer has it.
+            Signed::PersonalKey if !self.has_personal_key() => Verdict::Unknown,
             Signed::PersonalKey => Verdict::Usable,
             Signed::Unknown if has_modules || self.in_setup_mode() => {
                 Verdict::Refused(KernelRefusal::Unknown)

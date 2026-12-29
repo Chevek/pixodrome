@@ -125,10 +125,9 @@ pub(crate) enum UniversalBlueKey {
 /// The key of `akmods`, which signs what is built on this computer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LocalKey {
-    /// Shim does not have it. Also without Secure Boot in the firmware, where nothing has one.
+    /// Shim does not have it: one that is only in "db" of the firmware does not count, as a CachyOS
+    /// kernel refuses the modules that it signed. Also without Secure Boot in the firmware, where nothing has one.
     Absent,
-    /// Only in "db" of the firmware: a CachyOS kernel refuses the modules that it signed.
-    OnlyInDb,
     /// The next start asks for it on the MOK screen.
     Requested,
     Enrolled,
@@ -247,8 +246,7 @@ pub(crate) enum EacEntry {
 pub(crate) struct Wish {
     pub(crate) driver: Option<DriverWish>,
     pub(crate) kernel: Option<KernelWish>,
-    /// To play them, with all that it takes, or never to have their entry.
-    pub(crate) protected_games: Option<bool>,
+    pub(crate) protected_games: Option<GamesWish>,
     /// The local key, also for what is already there.
     pub(crate) local_key: bool,
 }
@@ -261,9 +259,22 @@ pub(crate) enum DriverWish {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum GamesWish {
+    /// All that it takes: their driver in place of another one, and the local key goes.
+    Play,
+    /// Only their startup entry. It comes by itself where it can: to ask for it only changes which
+    /// driver comes to a card without any.
+    Entry,
+    /// Never their entry.
+    NoEntry,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum KernelWish {
     /// The one for this computer, by default.
     Cachyos,
+    /// The same, in the startup menu: the one of Fedora starts by default.
+    CachyosNextToFedora,
     /// By default, whatever is installed.
     Fedora,
     /// None comes nor takes the default place, and one that is there stays.
@@ -325,17 +336,16 @@ pub(crate) enum Note {
     DriverModuleMissing,
     /// What is in [`Decision::later`] waits for the MOK screen: what works stays until then.
     KeyFirst,
-    /// The key that is asked for, or enrolled, keeps the protected games out. The user can ask for
-    /// them.
-    ProtectedGamesLost,
-    /// Another unknown key keeps them out, and stays.
+    /// The local key keeps the protected games out, and nothing else does. The user can ask for them.
+    ProtectedGamesOnRequest,
+    /// Another unknown key keeps them out, whatever becomes of the local one.
     OtherUnknownKey,
     CardTooOld,
     CardUnlisted,
     CardUnknown,
     TwoSeries,
     FirmwareUnknown,
-    /// Nothing comes by itself, because of a key that is there: the user chooses.
+    /// The card has the free driver of Fedora, and nothing comes by itself: the user chooses.
     ChooseDriver,
     /// One that Pixodrome did not install, or perhaps, stays.
     DriverKept,
@@ -348,7 +358,7 @@ pub(crate) enum Note {
     KernelWithoutDriver,
     /// Secure Boot is off, and would refuse it: Pixodrome has to come first to turn it on.
     KernelNotSigned,
-    /// Another variant is there, and stays.
+    /// This variant is there and stays, without the driver of the series 580.
     KernelSuperseded(Variant),
     OlderKernelPossible,
     OlderKernelKept,
@@ -363,7 +373,7 @@ pub(crate) enum Note {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum KernelRefusal {
     NotSigned,
-    /// The key that signed it leaves.
+    /// The only key that Pixodrome could sign it with leaves.
     LosesKey,
     /// It starts, but refuses the driver of the NVIDIA card: only the personal key signed it.
     RefusesDriver,
@@ -379,6 +389,8 @@ pub(crate) enum Contradiction {
     CachyosNeedsPerformance,
     LocalKeyWithProtectedGames,
     PerformanceWithProtectedGames,
+    TwoDrivers,
+    TwoDefaultKernels,
     /// They need a driver that this request keeps out.
     ProtectedGamesNeedTheirDriver,
     NotPossibleHere(Obstacle),
@@ -397,6 +409,14 @@ pub(crate) enum Obstacle {
     NothingToSign,
     KeysUnknown,
     OtherUnknownKey,
+    /// The local key keeps the entry of the protected games out. It leaves if the user asks to play
+    /// them.
+    LocalKey,
+    /// This entry does not start the driver that is there, or perhaps, which this computer built.
+    DriverBuiltHere,
+    /// It needs a TPM 2.0 and an IOMMU.
+    NoTpmOrIommu,
+    TpmOrIommuUnknown,
 }
 
 /// Why a list of steps cannot be applied.

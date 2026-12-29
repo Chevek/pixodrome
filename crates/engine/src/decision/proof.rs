@@ -4,9 +4,10 @@
 pub(super) mod computers;
 
 use super::{
-    Card, Decision, DefaultKernel, Driver, DriverWish, EacEntry, Facts, Firmware, InstalledCachyos,
-    InstalledDriver, KernelWish, LocalKey, Module, Note, OlderKernel, Processor, Series, Signed,
-    Startup, Step, UniversalBlueKey, Variant, Wish, check, decide,
+    Card, Decision, DefaultKernel, Driver, DriverWish, EacEntry, Facts, Firmware, GamesWish,
+    InstalledCachyos, InstalledDriver, KernelRefusal, KernelWish, LocalKey, Module, Note,
+    OlderKernel, Processor, Series, Signed, Startup, Step, UniversalBlueKey, Variant, Wish, check,
+    decide,
 };
 use crate::Answer;
 use computers::{
@@ -31,13 +32,14 @@ fn all_wishes(series: &[Series]) -> Vec<Wish> {
     let kernels = [
         None,
         Some(KernelWish::Cachyos),
+        Some(KernelWish::CachyosNextToFedora),
         Some(KernelWish::Fedora),
         Some(KernelWish::NoCachyos),
     ];
     let mut all = Vec::new();
     for &driver in &drivers {
         for kernel in kernels {
-            for protected_games in [None, Some(true)] {
+            for protected_games in [None, Some(GamesWish::Play), Some(GamesWish::Entry)] {
                 for local_key in [false, true] {
                     all.push(Wish {
                         driver,
@@ -87,6 +89,28 @@ fn all_computers(
         }
     }
     all
+}
+
+/// The computers of all the tests below.
+pub(super) fn every_computer(doubts: Doubts) -> Vec<Facts> {
+    let firmwares = [
+        Firmware::On,
+        SETUP_MODE,
+        Firmware::Off,
+        Firmware::Bios,
+        Firmware::NoSecureBoot,
+        Firmware::Unknown,
+    ];
+    let cards = [
+        Card::NotNvidia,
+        Card::TooOld,
+        CURRENT,
+        LEGACY,
+        Card::TwoSeries,
+        Card::Unlisted,
+        Card::Unknown,
+    ];
+    all_computers(Processor::V3, &cards, &firmwares, doubts)
 }
 
 /// Goes through every request on each computer, on several cores, and gives the number of
@@ -260,7 +284,10 @@ fn follows_rules(facts: &Facts, wish: &Wish, decision: &Decision) -> Result<(), 
 
     // What the user does not ask for.
     let asks_for_key = wish.local_key
-        || wish.kernel == Some(KernelWish::Cachyos)
+        || matches!(
+            wish.kernel,
+            Some(KernelWish::Cachyos | KernelWish::CachyosNextToFedora)
+        )
         || matches!(
             wish.driver,
             Some(DriverWish::Install(Driver::Performance(_)))
@@ -275,8 +302,8 @@ fn follows_rules(facts: &Facts, wish: &Wish, decision: &Decision) -> Result<(), 
             None
         }
     });
-    let asks_for_driver =
-        matches!(wish.driver, Some(DriverWish::Install(_))) || wish.protected_games == Some(true);
+    let asks_for_driver = matches!(wish.driver, Some(DriverWish::Install(_)))
+        || wish.protected_games == Some(GamesWish::Play);
     if let Some(driver) = new_driver
         && !asks_for_driver
     {
@@ -304,8 +331,15 @@ fn follows_rules(facts: &Facts, wish: &Wish, decision: &Decision) -> Result<(), 
             return Err("Secure Boot would refuse the driver that comes");
         }
     }
+    // Only by the kernel in use: the same cause is perhaps told of this kernel.
+    let is_told_of_kernel = decision.notes.iter().any(
+        |note| matches!(note, Note::KernelRefused(refusal) if *refusal != KernelRefusal::NotSigned),
+    );
     let is_refused = match facts.driver {
-        InstalledDriver::Ours { module, .. } | InstalledDriver::RpmFusion { module } => {
+        InstalledDriver::Ours { module, .. } => {
+            module == Module::Refused || module == Module::RefusedByThisKernel && !is_told_of_kernel
+        }
+        InstalledDriver::RpmFusion { module } => {
             matches!(module, Module::Refused | Module::RefusedByThisKernel)
         }
         InstalledDriver::None | InstalledDriver::Unknown => false,
@@ -351,12 +385,20 @@ fn is_careful(
     Ok(())
 }
 
-/// Until the next start, the same request does not do again what it has done.
+/// Until the next start, the same request does not do again what it has done, but for what the MOK
+/// screen confirms: each request gives a new code to who lost the first.
 fn waits_for_restart(facts: &Facts, wish: &Wish, decision: &Decision) -> Result<(), &'static str> {
     let Ok(again) = decide(&apply(facts, &decision.now), wish) else {
         return Err("the request becomes impossible before the restart");
     };
-    if again.now.iter().any(|step| decision.now.contains(step)) {
+    let gives_code = |step: &Step| {
+        matches!(
+            step,
+            Step::EnrolUniversalBlueKey | Step::EnrolLocalKey | Step::RemoveLocalKey
+        )
+    };
+    let mut others = again.now.iter().filter(|step| !gives_code(step));
+    if others.any(|step| decision.now.contains(step)) {
         return Err("something is asked for twice");
     }
     if again.goal != decision.goal {
@@ -391,6 +433,12 @@ fn is_reached(facts: &Facts, wish: &Wish, last: &Decision) -> Result<(), &'stati
     let is_kernel_right = match wish.kernel {
         Some(KernelWish::Cachyos) => starts_cachyos,
         Some(KernelWish::Fedora) => !starts_cachyos && !has_cachyos_first,
+        Some(KernelWish::CachyosNextToFedora) => {
+            !starts_cachyos
+                && !has_cachyos_first
+                && matches!(facts.cachyos, InstalledCachyos::Ours { variant: there, .. }
+                    if there == variant(facts.processor, facts.card))
+        }
         Some(KernelWish::NoCachyos) | None => true,
     };
     let is_driver_right = match wish.driver {
@@ -400,10 +448,13 @@ fn is_reached(facts: &Facts, wish: &Wish, last: &Decision) -> Result<(), &'stati
     if !is_kernel_right || !is_driver_right {
         return Err("the user does not get what was asked for");
     }
-    let is_free_of_keys =
-        facts.keys.local == LocalKey::Absent || facts.keys.local == LocalKey::OnlyInDb;
-    if wish.protected_games == Some(true)
-        && !(is_free_of_keys && facts.eac_entry == EacEntry::Installed)
+    let is_free_of_keys = facts.keys.local == LocalKey::Absent;
+    if matches!(
+        wish.protected_games,
+        Some(GamesWish::Play | GamesWish::Entry)
+    ) && !(is_free_of_keys && facts.eac_entry == EacEntry::Installed)
+        // Another key stays, and this is told.
+        && !(is_free_of_keys && facts.keys.other == Answer::Yes)
     {
         return Err("the protected games do not start");
     }
@@ -578,7 +629,15 @@ fn the_other_facts_only_change_their_part() {
                     decision.later.retain(|step| *step != Step::AddEacEntry);
                     decision
                 });
-                if found != expected {
+                // Asked for by itself, it is a request that this computer cannot follow.
+                let is_refused = wish.protected_games == Some(GamesWish::Entry)
+                    && eac_entry != EacEntry::Installed;
+                let is_theirs = |note: &Note| {
+                    matches!(note, Note::ProtectedGamesOnRequest | Note::OtherUnknownKey)
+                };
+                let found = without(is_theirs, found);
+                let expected = without(is_theirs, expected);
+                if found != expected && !(is_refused && found.is_err()) {
                     tell(
                         "the entry of the protected games changes something else",
                         wish,
@@ -586,10 +645,10 @@ fn the_other_facts_only_change_their_part() {
                 }
                 if wish.protected_games.is_none() {
                     let refuses = Wish {
-                        protected_games: Some(false),
+                        protected_games: Some(GamesWish::NoEntry),
                         ..*wish
                     };
-                    if decide(facts, &refuses) != expected {
+                    if without(is_theirs, decide(facts, &refuses)) != expected {
                         tell("refusing this entry changes something else", wish);
                     }
                 }
@@ -798,7 +857,7 @@ fn may_be_together(facts: &Facts, list: &[Step]) -> Result<(), &'static str> {
             ..
         } | InstalledDriver::RpmFusion { .. }
     );
-    let has_local_key = !matches!(after.keys.local, LocalKey::Absent | LocalKey::OnlyInDb);
+    let has_local_key = after.keys.local != LocalKey::Absent;
     if has(Step::AddEacEntry) && (has_local_key || has_built) {
         return Err("the entry of the protected games comes next to the local key");
     }
