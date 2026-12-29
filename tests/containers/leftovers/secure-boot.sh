@@ -151,7 +151,7 @@ back_to_the_protected_games() {
 
     expect "it is confirmed" "rm /root/requests /root/enrolled/akmods.der; show-keys"
     choices=()
-    expect_plan "retained $kernel $signing $default eac-boot-entry" "$kernel eac-boot-entry"
+    expect_plan "retained secure-boot-mok $signing $default eac-boot-entry" eac-boot-entry
     expect_plan warnings refused-kernels
     expect_signature "Secure Boot refuses the CachyOS kernel" 1 kernel "$newer.x86_64"
     apply eac-boot-entry

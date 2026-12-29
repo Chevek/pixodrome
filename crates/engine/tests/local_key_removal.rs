@@ -256,6 +256,7 @@ fn told(plan: &Plan) -> Vec<Warning> {
                 | Warning::ProtectedGamesOnRequest { .. }
                 | Warning::OtherUnknownKey { .. }
                 | Warning::RefusedKernels { .. }
+                | Warning::AppliedIncompatible { .. }
         )
     });
     warnings
@@ -329,7 +330,12 @@ fn the_way_back_is_not_told_where_it_leads_nowhere() {
     let list = enrolled_local_key();
     for (case, machine) in [
         ("no TPM", amd().dir("/sys/class/tpm", &[])),
-        ("no key", amd().secure_boot(true, None)),
+        (
+            "no key",
+            amd()
+                .secure_boot(true, None)
+                .command(LOCAL_KEY_CHECK, 1, ""),
+        ),
         ("off", amd().secure_boot(false, Some(&list))),
         // Perhaps this one: the next action of root tells.
         (

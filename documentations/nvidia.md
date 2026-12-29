@@ -208,17 +208,18 @@ Avec Secure Boot actif, une clé MOK inconnue et le pilote de RPM Fusion, le pla
 
 ### Passer à « Protected Games » avec une clé MOK inconnue
 
-Ce pilote entraîne `akmods-key-removal`, après lui (ADR 0006). Sa commande :
+Ce pilote entraîne `akmods-key-removal`, après lui et après le noyau de Fedora par défaut (ADR 0006 ; ordre commun à toutes les cartes : [`secure-boot.md`](secure-boot.md#revenir-aux-jeux-protégés)). Sa commande :
 
 - vérifie que le pilote signé est en place ; sinon, la clé d'`akmods` sert encore ;
-- ne vise que `/etc/pki/akmods/certs/public_key.der`, et échoue si ce fichier manque ou si `mokutil --test-key` ne le dit pas « already enrolled » ;
+- vérifie que le noyau de Fedora est celui par défaut. Avec `GRUB_DEFAULT` différent de `saved`, `kernel-fedora-default` échoue et la clé reste : le message dit quoi faire ;
+- ne vise que la clé d'`akmods` enrôlée, celle d'aujourd'hui ou l'ancienne dont `pixodrome-local-key` garde le certificat, et échoue si `mokutil --test-key` ne la dit pas « already enrolled » ;
 - demande l'enrôlement avant la suppression, si le premier manque.
 
-`pixodrome-nvidia-signed check-mok` fait ces vérifications avant toute demande et tout téléchargement. Il lit les clés avec `mokutil --export`, et ne bloque rien s'il ne peut pas les lire. Une clé inconnue arrête tout si celle d'`akmods` n'est pas enrôlée. Il en va de même si une seconde clé inconnue est enrôlée à côté d'elle : Pixodrome ne peut pas la supprimer, et EAC refuserait encore. Il compare pour cela chaque clé exportée au fichier de celle d'`akmods`, tous deux en DER.
+`pixodrome-nvidia-signed check-mok` fait ces vérifications avant toute demande et tout téléchargement. Il lit les clés avec `mokutil --export`, et ne bloque rien s'il ne peut pas les lire. Une clé inconnue arrête tout si celle d'`akmods` n'est pas enrôlée. Il en va de même si une seconde clé inconnue est enrôlée à côté d'elle : Pixodrome ne peut pas la supprimer, et EAC refuserait encore. Il compare pour cela chaque clé exportée au certificat de celle d'`akmods` et à celui de l'ancienne, en DER. Quand ces certificats sont connus, le plan écarte déjà ce pilote (`other-unknown-key`).
 
 Limites :
 
-- si la clé personnelle est déjà en place, `public_key.der` la désigne : la commande échoue, et une ancienne clé d'`akmods` enrôlée est à supprimer à la main ;
+- si la clé personnelle est déjà en place, `public_key.der` la désigne : elle n'est pas visée. Une ancienne clé d'`akmods` enrôlée part si son certificat est dans `former-local-key.der` ; sinon, elle est à supprimer à la main ;
 - si seule la suppression est confirmée, ou aucune des deux, le plan avertit que la clé d'Universal Blue manque et propose de la redemander ;
 - les autres modules compilés sur la machine ne se chargent plus avec Secure Boot.
 
