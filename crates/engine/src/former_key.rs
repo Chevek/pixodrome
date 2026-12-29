@@ -87,5 +87,5 @@ pub(crate) fn is_signed_by_former_key(modification: &Modification, analysis: &An
     }
     analysis.former_key_signs_kernels == Answer::Yes
         && !may_have_nvidia_card(analysis)
-        && (!modification.unsigned_kernel || is_there())
+        && (!modification.is_cachyos_kernel() || is_there())
 }

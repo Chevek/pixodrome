@@ -6,12 +6,12 @@ use crate::decided::Passes;
 use crate::decision::{Entries, Facts, KernelVerdict, LocalKey, kernel_once_on};
 use crate::plan::{check_choices, settle, tell};
 use crate::resolution::alternatives;
-use crate::secure_boot::{driver_for_secure_boot, installed_kernels, way_back_to_fedora};
+use crate::secure_boot::{driver_for_secure_boot, installed_kernels};
 use crate::states::{Presence, Signer};
 use crate::suitability::{lift_of, may_have_its_hardware, suits};
 use crate::{
-    Analysis, Answer, Catalogue, Choices, Leftover, Modification, Plan, State, Warning, cachyos,
-    default_kernel,
+    Analysis, Answer, Catalogue, Choices, Leftover, Modification, Plan, Role, State, Warning,
+    cachyos, default_kernel,
 };
 
 #[derive(Debug)]
@@ -105,7 +105,9 @@ pub fn precautions<'a>(
     let retained = || plan.retained.iter().map(|retained| retained.modification);
     let mut restart_first = retained().any(|m| m.mok_request.is_some());
     if let Some(expected) = &mut expected {
-        let is_undone = |id: &String| retained().any(|m| m.undoes.contains(id));
+        let modification = |id: &String| catalogue.modifications.iter().find(|m| m.id == *id);
+        let is_undone =
+            |id: &String| modification(id).is_some_and(|other| retained().any(|m| m.undoes(other)));
         expected.unfinished.retain(|id| !is_undone(id));
         let mut ids = expected.unfinished.clone();
         ids.retain(|id| !retained().any(|m| m.id == *id));
@@ -113,7 +115,7 @@ pub fn precautions<'a>(
             return Err(Obstacle::Unfinished { ids });
         }
         // The default kernel alone can wait for the start with Secure Boot.
-        let default = way_back_to_fedora(catalogue).map(|m| &m.id);
+        let default = catalogue.with_role(Role::FedoraByDefault).map(|m| &m.id);
         restart_first |= expected.mok_screen.is_some()
             || expected.modifications.iter().any(|id| Some(id) != default);
     }
@@ -134,9 +136,12 @@ fn kernel_to_prepare<'a>(
     analysis: &Analysis,
     driver: Option<&Modification>,
 ) -> Result<Option<&'a Modification>, Obstacle> {
-    let kernels = catalogue.modifications.iter().filter(|m| m.unsigned_kernel);
+    let kernels = catalogue
+        .modifications
+        .iter()
+        .filter(|m| m.is_cachyos_kernel());
     undetermined(kernels, analysis)?;
-    let leftovers = catalogue.leftovers.iter().filter(|l| l.unsigned_kernel);
+    let leftovers = catalogue.leftovers.iter().filter(|l| l.is_cachyos_kernel());
     first_present(leftovers, analysis)?;
     let ids = match driver.is_some_and(Modification::is_driver_for_secure_boot) {
         true => installed_kernels(catalogue, analysis),
@@ -151,7 +156,7 @@ fn kernel_to_prepare<'a>(
     if ids.is_empty() {
         return Ok(None);
     }
-    let default = way_back_to_fedora(catalogue);
+    let default = catalogue.with_role(Role::FedoraByDefault);
     default.map(Some).ok_or(Obstacle::NotReady { ids })
 }
 

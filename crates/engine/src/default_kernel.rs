@@ -2,8 +2,7 @@
 //! plan tells it before anything is installed, and only the user corrects it.
 
 use crate::driver_module::is_driver;
-use crate::secure_boot::way_back_to_fedora;
-use crate::{Analysis, Answer, Catalogue, Detection, Modification, Warning};
+use crate::{Analysis, Answer, Catalogue, Detection, Modification, Role, Warning};
 
 /// What the user can run so that the startup menu starts the default kernel. The last value
 /// of this file counts: nothing in it is lost.
@@ -21,10 +20,8 @@ pub(crate) fn warning(
     is_concerned: impl Fn(&Modification) -> bool,
 ) -> Option<Warning> {
     let answer = analysis.detection(Detection::DefaultKernelFollowed);
-    let fedora = way_back_to_fedora(catalogue);
-    // The choice of Fedora, and the one that it undoes.
-    let is_kernel_choice =
-        |m: &Modification| fedora.is_some_and(|f| f.id == m.id || f.undoes.contains(&m.id));
+    let choices = [Role::FedoraByDefault, Role::CachyosByDefault].map(Some);
+    let is_kernel_choice = |m: &Modification| choices.contains(&m.role);
     let first = |is_of_kind: &dyn Fn(&Modification) -> bool| {
         let mut modifications = catalogue.modifications.iter();
         let found = modifications.find(|m| is_of_kind(m) && is_concerned(m));

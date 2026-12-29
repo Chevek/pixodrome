@@ -29,6 +29,13 @@ commands = "apply {id}"
 
 /// The commands of each one succeed, unless the test says otherwise.
 fn computer(modifications: &[(&str, &str, &str)]) -> FakeComputer {
+    computer_with_roles(modifications, &[])
+}
+
+fn computer_with_roles(
+    modifications: &[(&str, &str, &str)],
+    roles: &[(&str, &str)],
+) -> FakeComputer {
     let mut catalogue = String::from("format = 1\n");
     for (id, mode, fields) in modifications {
         catalogue += &modification(id, mode, fields);
@@ -52,9 +59,12 @@ action = "remove"
 summary = "Removes the older tool."
 commands = "apply older-tool"
 "#;
-    let machine = FakeMachine::fedora("45", "GNOME")
-        .secure_boot(true, None)
-        .file(INSTALLED_CATALOGUE, &catalogue)
+    let machine = FakeMachine::fedora("45", "GNOME").secure_boot(true, None);
+    let machine = match roles {
+        [] => machine.file(INSTALLED_CATALOGUE, &catalogue),
+        roles => machine.with_roles(&catalogue, roles),
+    };
+    let machine = machine
         .command("check old-tool", 0, "")
         .command("check older-tool", 0, "")
         .command("check already-there", 0, "");
@@ -233,22 +243,24 @@ fn without_any_alternative_what_needs_one_is_skipped() {
 
 #[test]
 fn a_failed_key_for_secure_boot_skips_the_driver_that_needs_it() {
-    let key = r#"requires_if_secure_boot = ["local-key", "other-key"]"#;
-    let mut computer = computer(&[
-        ("local-key", "auto", ""),
-        ("other-key", "auto", "check_needs_root = true"),
-        ("driver", "auto", key),
-    ])
-    .when_run("apply local-key", Execution::fails(1))
-    .checked_as_root("check other-key");
-    computer.machine = std::mem::take(&mut computer.machine).command("check other-key", 1, "");
+    let entries = [("key", "auto", ""), ("driver", "auto", "")];
+    let roles = [
+        ("key", "enrol-universal-blue-key"),
+        ("driver", "protected-driver"),
+    ];
+    let mut computer =
+        computer_with_roles(&entries, &roles).when_run("apply key", Execution::fails(1));
+    computer.machine = std::mem::take(&mut computer.machine)
+        .pci(&[("0x10de", "0x2b85", "0x030000")])
+        .command("check key", 1, "")
+        .command("check driver", 1, "");
 
-    let report = apply(&computer, &["local-key", "driver"]);
-    let expected = ["local-key: failed", "driver: skipped, local-key"];
+    let report = apply(&computer, &["key", "driver"]);
+    let expected = ["key: failed", "driver: skipped, key"];
     assert_eq!(summary(&report), expected);
 
     // Without a key in the list, the machine already has one.
-    computer.machine = std::mem::take(&mut computer.machine).command("check local-key", 0, "");
+    computer.machine = std::mem::take(&mut computer.machine).command("check key", 0, "");
     let report = apply(&computer, &["driver"]);
     assert_eq!(summary(&report), ["driver: applied"]);
 }

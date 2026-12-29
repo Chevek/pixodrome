@@ -1,7 +1,7 @@
 //! Which kernel, which NVIDIA driver and which key: the whole decision, from what is known of the
 //! computer and from what the user asks for. The plan follows [`decide`], in `decided.rs`, and the root
-//! helper judges every list with [`check`], in `review.rs`. `decision/comparison.rs` says where the
-//! rules of before, which still give the warnings, differ, and why. See docs/adr/0011.
+//! helper judges every list with [`check`], in `review.rs`. Nothing else decides of them. See
+//! docs/adr/0011.
 //!
 //! Two pure functions, which share only the types of this file:
 //!
@@ -23,8 +23,6 @@
 #[cfg(test)]
 mod acceptance;
 mod check;
-#[cfg(test)]
-mod comparison;
 mod decide;
 mod entries;
 #[cfg(test)]
@@ -33,7 +31,11 @@ mod facts;
 #[cfg(test)]
 mod proof;
 #[cfg(test)]
+mod requests;
+#[cfg(test)]
 mod simulated;
+#[cfg(test)]
+mod told;
 mod wish;
 
 pub(crate) use check::check;

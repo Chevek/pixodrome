@@ -27,7 +27,6 @@ impl FakeMachine {
                 role if role.ends_with("driver") => {
                     "choice = \"nvidia\"\nwhen = [\"gpu-nvidia-current\"]"
                 }
-                role if role.starts_with("install-cachyos") => "unsigned_kernel = true",
                 _ => "",
             };
             text.push_str(&format!(

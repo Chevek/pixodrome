@@ -6,7 +6,10 @@ use crate::suitability::{suits, unsuited_reasons};
 use crate::{Analysis, Catalogue, Choices, ExcludedReason, Modification};
 
 fn variants(catalogue: &Catalogue) -> impl Iterator<Item = &Modification> {
-    catalogue.modifications.iter().filter(|m| m.unsigned_kernel)
+    catalogue
+        .modifications
+        .iter()
+        .filter(|m| m.is_cachyos_kernel())
 }
 
 /// The variant of this computer. Secure Boot may rule it out, but never brings another one.
@@ -52,7 +55,7 @@ pub(crate) fn follow_hardware(
 
 /// Whether it is an installed kernel: it stays, with its settings, without being asked for.
 pub(crate) fn is_installed(modification: &Modification, analysis: &Analysis) -> bool {
-    modification.unsigned_kernel && analysis.is_applied(modification)
+    modification.is_cachyos_kernel() && analysis.is_applied(modification)
 }
 
 /// Whether it is a variant for other computers, that this one does not have: the plan does not
@@ -62,7 +65,7 @@ pub(crate) fn is_for_others(
     catalogue: &Catalogue,
     analysis: &Analysis,
 ) -> bool {
-    modification.unsigned_kernel
+    modification.is_cachyos_kernel()
         && !analysis.is_applied(modification)
         && variant(catalogue, analysis).is_some_and(|variant| variant.id != modification.id)
 }

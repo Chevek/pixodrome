@@ -1,6 +1,7 @@
 //! What an entry of the catalogue does for the kernel, the NVIDIA driver and the key. The decision
 //! (`decision.rs`) only knows steps: the field `role` says which entry carries out each one, so that
-//! no identifier is written in the code.
+//! no identifier is written in the code. What a role implies for the rest of the engine is here too:
+//! the key that signs what it brings, and what it undoes.
 
 use serde::{Deserialize, Serialize};
 
@@ -46,6 +47,67 @@ impl Role {
         Self::RemoveLocalKey,
         Self::AddEacEntry,
     ];
+
+    pub(crate) fn is_cachyos_kernel(self) -> bool {
+        match self {
+            Self::InstallCachyosLto | Self::InstallCachyosGcc | Self::InstallCachyosLts => true,
+            Self::EnrolUniversalBlueKey
+            | Self::EnrolLocalKey
+            | Self::PerformanceDriver
+            | Self::PerformanceDriver580
+            | Self::ProtectedDriver
+            | Self::ProtectedDriver580
+            | Self::FedoraByDefault
+            | Self::SignCachyos
+            | Self::CachyosByDefault
+            | Self::RemoveLocalKey
+            | Self::AddEacEntry => false,
+        }
+    }
+
+    pub(crate) fn is_protected_driver(self) -> bool {
+        self.signed_by() == Some(Self::EnrolUniversalBlueKey)
+    }
+
+    /// The step that enrols the key of what this one brings, or without which it would have no
+    /// effect.
+    pub(crate) fn signed_by(self) -> Option<Self> {
+        match self {
+            Self::ProtectedDriver | Self::ProtectedDriver580 => Some(Self::EnrolUniversalBlueKey),
+            Self::PerformanceDriver
+            | Self::PerformanceDriver580
+            | Self::InstallCachyosLto
+            | Self::InstallCachyosGcc
+            | Self::InstallCachyosLts
+            | Self::CachyosByDefault => Some(Self::EnrolLocalKey),
+            Self::EnrolUniversalBlueKey
+            | Self::EnrolLocalKey
+            | Self::FedoraByDefault
+            | Self::SignCachyos
+            | Self::RemoveLocalKey
+            | Self::AddEacEntry => None,
+        }
+    }
+
+    /// The steps that the commands of this one undo.
+    pub(crate) fn undoes(self) -> &'static [Self] {
+        match self {
+            Self::FedoraByDefault => &[Self::CachyosByDefault],
+            Self::CachyosByDefault => &[Self::FedoraByDefault],
+            Self::RemoveLocalKey => &[Self::EnrolLocalKey, Self::SignCachyos],
+            Self::EnrolUniversalBlueKey
+            | Self::EnrolLocalKey
+            | Self::PerformanceDriver
+            | Self::PerformanceDriver580
+            | Self::ProtectedDriver
+            | Self::ProtectedDriver580
+            | Self::InstallCachyosLto
+            | Self::InstallCachyosGcc
+            | Self::InstallCachyosLts
+            | Self::SignCachyos
+            | Self::AddEacEntry => &[],
+        }
+    }
 }
 
 /// What a leftover of the catalogue is for the decision.

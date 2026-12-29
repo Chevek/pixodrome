@@ -53,11 +53,7 @@ pub(crate) fn kept_instead_of<'a>(
     analysis: &Analysis,
     found: &OnMachine,
 ) -> Option<Vec<&'a str>> {
-    let is_signed_by_it = modification
-        .requires_if_secure_boot
-        .iter()
-        .any(|key| key == LOCAL_KEY_REQUEST);
-    if !is_signed_by_it {
+    if modification.signed_by.as_deref() != Some(LOCAL_KEY_REQUEST) {
         return None;
     }
     let may_be_there = |presence| !matches!(presence, Presence::Absent);

@@ -752,7 +752,9 @@ fn a_cachyos_kernel_that_no_modification_shows_counts_for_secure_boot() {
         let repair = RetainedReason::RefusedKernels(not_signed(&[OTHER_CACHYOS]));
         assert_eq!(*retained_reason(&plan, FEDORA), repair);
         let mut excluded = plan.excluded.iter();
-        let kernel = excluded.find(|e| e.modification.unsigned_kernel).unwrap();
+        let kernel = excluded
+            .find(|e| e.modification.is_cachyos_kernel())
+            .unwrap();
         assert_eq!(kernel.state, Some(State::ToDo));
         let perhaps = with(machine(card, V3_FLAGS, true), 126);
         assert_eq!(refusal(&plan_with(&catalogue, &perhaps, &[], &[])), None);
@@ -2843,7 +2845,7 @@ fn a_failed_alternative_says_enough_about_what_needs_it() {
         Detection::PersonalKey,
     ];
     for (index, modification) in catalogue.modifications.iter().enumerate() {
-        let keys = &modification.requires_if_secure_boot;
+        let keys = modification.signed_by.as_slice();
         for id in modification.requires_any.iter().chain(keys) {
             assert!(place(id).unwrap() < index, "{id}, {}", modification.id);
         }
@@ -3217,6 +3219,57 @@ impl Entry {
         self.text("role").is_some()
     }
 
+    // What the roles imply, said once more: this model shares no rule with the engine that it judges.
+
+    fn is_cachyos(&self) -> bool {
+        self.text("role")
+            .is_some_and(|role| role.starts_with("install-cachyos-"))
+    }
+
+    fn is_for_protected_games(&self) -> bool {
+        matches!(
+            self.text("role"),
+            Some("protected-driver" | "protected-driver-580xx")
+        )
+    }
+
+    /// What Pixodrome proposes alone before the user turns Secure Boot on.
+    fn comes_before_secure_boot(&self) -> bool {
+        self.is_for_protected_games() || self.id == FEDORA
+    }
+
+    /// With Secure Boot, one of them comes first.
+    fn keys(&self) -> Vec<&'static str> {
+        match self.text("role") {
+            Some("protected-driver" | "protected-driver-580xx") => vec![SIGNED_KEY],
+            Some("performance-driver" | "performance-driver-580xx" | "cachyos-by-default") => {
+                vec![MOK]
+            }
+            _ if self.is_cachyos() => vec![MOK],
+            _ => Vec::new(),
+        }
+    }
+
+    /// The modification that ends what rules this one out, if the user adds this one.
+    fn lift(&self) -> Option<&'static str> {
+        self.is_for_protected_games().then_some(REMOVAL)
+    }
+
+    /// Those that its commands undo.
+    fn undoes(&self) -> &'static [&'static str] {
+        match &self.id[..] {
+            FEDORA => &[CACHYOS_DEFAULT],
+            CACHYOS_DEFAULT => &[FEDORA],
+            REMOVAL => &[MOK, LOCAL_SIGNING],
+            _ => &[],
+        }
+    }
+
+    fn needs(&self, id: &str) -> bool {
+        let fields = ["requires", "requires_any", "requires_if_nvidia"];
+        self.keys().contains(&id) || fields.iter().any(|field| self.list(field).contains(&id))
+    }
+
     /// Optional, and not to retain unless the user asks for it.
     fn only_on_request(&self) -> bool {
         self.text("mode") == Some("optional")
@@ -3312,7 +3365,7 @@ impl Simulated {
         let mut kernels = plan.retained.iter().map(|r| r.modification);
         if self.facts["cachyos-with-local-key"] == Some(true)
             && self.facts["secure-boot"] == Some(true)
-            && kernels.any(|m| m.unsigned_kernel && self.applied.contains(&m.id))
+            && kernels.any(|m| m.is_cachyos_kernel() && self.applied.contains(&m.id))
         {
             return true;
         }
@@ -3340,10 +3393,7 @@ impl Simulated {
     /// Whether root has to refuse it in the pass that asks for the local key: a kernel, or a driver
     /// if one that works would leave.
     fn waits_for_the_local_key(&self, one: &Entry, catalogue: &[Entry]) -> bool {
-        if !one.list("requires_if_secure_boot").contains(&MOK)
-            || self.applied.contains(&one.id)
-            || self.done.contains(MOK)
-        {
+        if !one.keys().contains(&MOK) || self.applied.contains(&one.id) || self.done.contains(MOK) {
             return false;
         }
         if one.text("choice") != Some("nvidia") {
@@ -3627,7 +3677,7 @@ fn simulate(random: &mut Random, catalogue: &[Entry], leftovers: &[Entry]) -> Si
     }
     // The files of the kernels that are there: only the local key looks for them.
     let applied = &done | &outdated;
-    let mut kernels = catalogue.iter().filter(|e| e.flag("unsigned_kernel"));
+    let mut kernels = catalogue.iter().filter(|e| e.is_cachyos());
     let other_kernel = ("other-cachyos-kernel".to_owned(), None);
     let has_cachyos =
         kernels.any(|e| applied.contains(&e.id)) || shown_leftovers.contains(&other_kernel);
@@ -3727,7 +3777,7 @@ fn about_this_computer(
     catalogue: &[Entry],
     simulated: &Simulated,
 ) -> Choices {
-    let kernels = catalogue.iter().filter(|e| e.flag("unsigned_kernel"));
+    let kernels = catalogue.iter().filter(|e| e.is_cachyos());
     let kernels: Vec<_> = kernels.map(|e| e.id.clone()).collect();
     for id in choices.added.iter_mut().filter(|id| kernels.contains(id)) {
         *id = variant(simulated);
@@ -3743,13 +3793,13 @@ fn suits(entry: &Entry, simulated: &Simulated) -> bool {
     let desktops = entry.list("desktops");
     let is = |name: &&str, value| simulated.facts[name] == Some(value);
     let when_any = entry.list("when_any");
-    let depends_on_secure_boot = !entry.list("requires_if_secure_boot").is_empty();
+    let depends_on_secure_boot = !entry.keys().is_empty();
     (desktops.is_empty() || desktops.contains(&simulated.desktop))
         && entry.list("when").iter().all(|name| is(name, true))
         && entry.list("when_none").iter().all(|name| is(name, false))
         && (when_any.is_empty() || when_any.iter().any(|name| is(name, true)))
         && !(depends_on_secure_boot && simulated.facts["secure-boot"].is_none())
-        && !(entry.flag("unsigned_kernel") && !knows_the_nvidia_cards(simulated))
+        && !(entry.is_cachyos() && !knows_the_nvidia_cards(simulated))
 }
 
 const LOCAL_SIGNING: &str = "kernel-cachyos-local-signing";
@@ -3801,7 +3851,7 @@ fn is_signed_by_the_former_key(entry: &Entry, simulated: &Simulated, by_root: bo
     }
     simulated.former_key_signs_kernels == Some(true)
         && !may_have_nvidia(simulated)
-        && (is_there || !entry.flag("unsigned_kernel"))
+        && (is_there || !entry.is_cachyos())
 }
 
 /// The prerequisites: one of each of these lists is needed.
@@ -3815,7 +3865,7 @@ fn prerequisites<'e>(entry: &'e Entry, simulated: &Simulated, by_root: bool) -> 
     if simulated.facts["secure-boot"] == Some(true)
         && !is_signed_by_the_former_key(entry, simulated, by_root)
     {
-        lists.push(entry.list("requires_if_secure_boot"));
+        lists.push(entry.keys());
     }
     if may_have_nvidia(simulated) {
         lists.push(entry.list("requires_if_nvidia"));
@@ -3827,7 +3877,7 @@ fn prerequisites<'e>(entry: &'e Entry, simulated: &Simulated, by_root: bool) -> 
 /// The detections in the way that the modification which lifts them ends. Empty
 /// if anything else is in the way, or if nothing lifts them.
 fn lifted(entry: &Entry, catalogue: &[Entry], simulated: &Simulated) -> Vec<String> {
-    let lift = entry.text("ruled_out_unless");
+    let lift = entry.lift();
     let Some(lift) = lift.and_then(|id| catalogue.iter().find(|entry| entry.id == id)) else {
         return Vec::new();
     };
@@ -3917,7 +3967,7 @@ fn is_acceptable(
         };
         // The modification that lifts an exclusion comes after this one.
         let lift = one
-            .text("ruled_out_unless")
+            .lift()
             .filter(|_| !lifted(one, catalogue, simulated).is_empty());
         let lift_comes = |lift| listed(lift).is_some() || simulated.applied.contains(lift);
         let needed = prerequisites(one, simulated, true);
@@ -4037,24 +4087,12 @@ fn breaks_the_decision(list: &[String], catalogue: &[Entry], simulated: &Simulat
     })
 }
 
-const NEEDS: [&str; 4] = [
-    "requires",
-    "requires_any",
-    "requires_if_secure_boot",
-    "requires_if_nvidia",
-];
-
 /// Whether the user added it, or something retained that needs it.
 fn is_asked(one: &Entry, retained: &[&Entry], choices: &Choices) -> bool {
-    let needs = |other: &Entry| {
-        NEEDS
-            .iter()
-            .any(|field| other.list(field).contains(&one.id.as_str()))
-    };
     choices.added.contains(&one.id)
         || retained
             .iter()
-            .any(|other| needs(other) && is_asked(other, retained, choices))
+            .any(|other| other.needs(&one.id) && is_asked(other, retained, choices))
 }
 
 /// What is wrong with a plan. An empty list is the only good answer.
@@ -4120,7 +4158,7 @@ fn violations(
         let id = one.id.as_str();
         let waits = !is_retained(id);
         let replaced = simulated.drivers_besides(one, catalogue);
-        let keys = one.list("requires_if_secure_boot");
+        let keys = one.keys();
         let is_driver = one.text("choice") == Some("nvidia");
         let its_key_is_not_there = simulated.facts["secure-boot"] == Some(true)
             && !keys.is_empty()
@@ -4151,7 +4189,7 @@ fn violations(
         .iter()
         .filter(|one| {
             let is_signature = one.id == LOCAL_SIGNING && first_key == Some(MOK);
-            let keys = one.list("requires_if_secure_boot");
+            let keys = one.keys();
             is_signature || first_key.is_some_and(|key| keys.contains(&key))
         })
         .collect();
@@ -4216,7 +4254,7 @@ fn violations(
     let signed = are_signed(will_be_done, simulated);
     let mut refused_kernels: Vec<_> = catalogue
         .iter()
-        .filter(|one| one.flag("unsigned_kernel") && simulated.applied.contains(&one.id))
+        .filter(|one| one.is_cachyos() && simulated.applied.contains(&one.id))
         .map(|one| one.id.clone())
         .collect();
     if simulated.is_certain(OTHER_CACHYOS) {
@@ -4309,7 +4347,7 @@ fn violations(
         }
         // What rules it out is only lifted on request, and by what comes with it.
         let lifts = !lifted(one, catalogue, simulated).is_empty();
-        let lift = one.text("ruled_out_unless");
+        let lift = one.lift();
         let follows = lift.is_some_and(|lift| place(lift).is_some_and(|place| place > index));
         check(
             suits(one, simulated) || lifts && is_asked(one, &retained, choices) && follows,
@@ -4320,12 +4358,10 @@ fn violations(
 
         // What the user must ask for, directly or not, never comes by itself.
         let needs = |other: &Entry| {
-            NEEDS.iter().any(|field| other.list(field).contains(&id))
-                || other.text("ruled_out_unless") == Some(id)
-                    && !lifted(other, catalogue, simulated).is_empty()
+            other.needs(id)
+                || other.lift() == Some(id) && !lifted(other, catalogue, simulated).is_empty()
         };
-        if one.only_on_request() && !(one.flag("unsigned_kernel") && simulated.applied.contains(id))
-        {
+        if one.only_on_request() && !(one.is_cachyos() && simulated.applied.contains(id)) {
             let kept = id == MOK && simulated.done.contains(MOK)
                 || id == FEDORA && !refused_kernels.is_empty();
             let asked =
@@ -4347,9 +4383,7 @@ fn violations(
         let shown = plan.excluded.iter().filter(|e| e.modification.id == id);
         let shown = shown.count() + usize::from(is_retained(id));
         let silent = one.flag("on_demand") && !added(id) && !refused(id)
-            || one.flag("unsigned_kernel")
-                && !simulated.applied.contains(id)
-                && variant(simulated) != id;
+            || one.is_cachyos() && !simulated.applied.contains(id) && variant(simulated) != id;
         check(shown == 1 || silent && shown == 0, id, "not shown once");
     }
 
@@ -4393,16 +4427,16 @@ fn violations(
                 lifted_by,
             } => {
                 let lift = one
-                    .text("ruled_out_unless")
+                    .lift()
                     .filter(|lift| !refused(lift) && !lifted(one, catalogue, simulated).is_empty());
                 answered(detections, &["when_none"], Some(true)) && lifted_by.as_deref() == lift
             }
             ExcludedReason::Undetermined { detections } => {
-                let on_secure_boot = !one.list("requires_if_secure_boot").is_empty() || id == EAC;
+                let on_secure_boot = !one.keys().is_empty() || id == EAC;
                 detections.iter().all(|detection| {
                     let cards = [Detection::GpuNvidiaCurrent, Detection::GpuNvidia580xx];
                     answered(&[*detection], &["when", "when_any", "when_none"], None)
-                        || (one.flag("unsigned_kernel") || id == REMOVAL)
+                        || (one.is_cachyos() || id == REMOVAL)
                             && cards.contains(detection)
                             && simulated.facts[name_of(*detection).as_str()].is_none()
                         || on_secure_boot
@@ -4420,7 +4454,7 @@ fn violations(
                     && excluded.other_reasons.is_empty()
             }
             ExcludedReason::KeyOnRequest { key } => {
-                let is_kernel = one.flag("unsigned_kernel");
+                let is_kernel = one.is_cachyos();
                 // The other key for the driver is of no use without Secure Boot, and a kernel only
                 // takes the key that can be enrolled now.
                 let only_this = |list: &Vec<&str>| {
@@ -4446,10 +4480,8 @@ fn violations(
             ExcludedReason::Refused => refused(id),
             ExcludedReason::NotSelected => {
                 // The enrolled key only came with the kernel that is there: the user chooses the driver.
-                let has_kernel = retained.iter().any(|one| one.flag("unsigned_kernel"));
-                let has_its_key = one.list("requires_if_secure_boot").contains(&MOK)
-                    && is_retained(MOK)
-                    && has_kernel;
+                let has_kernel = retained.iter().any(|one| one.is_cachyos());
+                let has_its_key = one.keys().contains(&MOK) && is_retained(MOK) && has_kernel;
                 // A driver that is there, or perhaps, is only replaced on request.
                 let is_driver = one.text("choice") == Some("nvidia")
                     && (is_there_or_perhaps(id)
@@ -4457,7 +4489,7 @@ fn violations(
                 // Neither goes with both.
                 let is_kernel = |id: &String| {
                     let one = catalogue.iter().find(|one| one.id == *id);
-                    one.is_some_and(|one| one.flag("unsigned_kernel"))
+                    one.is_some_and(|one| one.is_cachyos())
                 };
                 let goes_with_none = one.text("choice") == Some("nvidia")
                     && added(EAC)
@@ -4515,7 +4547,7 @@ fn violations(
                     is_there_or_perhaps(&other.id)
                         && other.text("choice") == Some("nvidia")
                         && (in_conflict(one, other)
-                            || is_for_games && !other.flag("before_secure_boot"))
+                            || is_for_games && !other.comes_before_secure_boot())
                 };
                 !with.is_empty()
                     && with
@@ -4524,13 +4556,13 @@ fn violations(
             }
             ExcludedReason::MissingPrerequisites { missing } => {
                 let mut requires = one.list("requires");
-                let lift = one.text("ruled_out_unless").filter(|lift| refused(lift));
+                let lift = one.lift().filter(|lift| refused(lift));
                 requires.extend(lift.filter(|_| !lifted(one, catalogue, simulated).is_empty()));
                 let absent = |id: &String| requires.contains(&id.as_str()) && !is_retained(id);
                 // Nothing tells whether the driver for the protected games is there.
                 let is_unsure = |id: &String| {
                     is_for_games
-                        && entry(id).flag("before_secure_boot")
+                        && entry(id).comes_before_secure_boot()
                         && is_there_or_perhaps(id)
                         && !is_retained(id)
                 };
@@ -4610,7 +4642,7 @@ fn violations(
             |one: &Entry| suits(one, simulated) || !lifted(one, catalogue, simulated).is_empty();
         // So is a kernel that Secure Boot would refuse.
         let relevant = can_come(one)
-            || one.flag("unsigned_kernel")
+            || one.is_cachyos()
             || catalogue
                 .iter()
                 .any(|other| other.id != one.id && in_conflict(one, other) && can_come(other));
@@ -4624,7 +4656,7 @@ fn violations(
             let needs_the_unsuited = [
                 one.list("requires"),
                 one.list("requires_any"),
-                one.list("requires_if_secure_boot"),
+                one.keys(),
                 one.list("requires_if_nvidia"),
             ]
             .concat()
@@ -4662,10 +4694,7 @@ fn violations(
                 }
                 _ => false,
             };
-            let key_is_refused = one
-                .list("requires_if_secure_boot")
-                .iter()
-                .any(|key| refused(key));
+            let key_is_refused = one.keys().iter().any(|key| refused(key));
             // Without this key, it signs nothing that would start.
             let key_leaves = id == LOCAL_SIGNING
                 && planned.iter().any(|one| one.id == REMOVAL)
@@ -4708,32 +4737,13 @@ fn violations(
             })
             .flatten()
             .collect();
-        // Except if the commands of one of them end what is applied, or replace it.
-        if rivals.iter().any(|r| r.list("undoes").contains(&id)) {
+        // Except if the commands of one of them end what is applied.
+        if rivals.iter().any(|r| r.undoes().contains(&id)) {
             rivals.clear();
         }
-        let to_run = plan.ids_to_run();
-        let mut replacing = rivals.iter().filter(|rival| {
-            rival.list("replaces").contains(&id) && to_run.contains(&rival.id.as_str())
-        });
-        let replaced: Vec<_> = plan
-            .warnings
-            .iter()
-            .filter_map(|warning| match warning {
-                Warning::AppliedReplaced { applied, by } if applied == id => Some(by),
-                _ => None,
-            })
-            .collect();
-        let expected = replacing.next().map(|rival| &rival.id);
         // Of the kernel, the driver and the key, one explanation is enough: see below.
-        let expected_warning = expected.filter(|_| !one.has_role());
         rivals.retain(|rival| !one.has_role() || !rival.has_role());
-        check(
-            replaced == Vec::from_iter(expected_warning),
-            id,
-            "replacement not reported",
-        );
-        if expected.is_some() || !after_key.is_empty() && kept.iter().any(|kept| kept == id) {
+        if !after_key.is_empty() && kept.iter().any(|kept| kept == id) {
             rivals.clear();
         }
         let as_expected =
@@ -4745,11 +4755,11 @@ fn violations(
     let protected = catalogue.iter().any(|one| {
         let is_selected = planned.iter().any(|other| other.id == one.id);
         one.text("choice") == Some("nvidia")
-            && one.flag("before_secure_boot")
+            && one.comes_before_secure_boot()
             && may_have_its_hardware(one, simulated)
             && is_selected
     });
-    for kernel in catalogue.iter().filter(|one| one.flag("unsigned_kernel")) {
+    for kernel in catalogue.iter().filter(|one| one.is_cachyos()) {
         let is_told = plan.warnings.iter().any(|warning| {
             let kernels = match warning {
                 Warning::DriverModuleMissing { .. } => return true,
@@ -4822,7 +4832,7 @@ fn violations(
                 let planned = planned_key.as_ref();
                 let signs = |key: &String| {
                     let new = replaced_by.iter().map(|by| entry(by));
-                    let mut keys = new.flat_map(|by| by.list("requires_if_secure_boot"));
+                    let mut keys = new.flat_map(|by| by.keys());
                     keys.any(|signs| signs == key)
                 };
                 let planned = planned
@@ -4856,7 +4866,7 @@ fn violations(
         let asked = is_asked(one, &retained, choices);
         // The driver for the protected games is known to be there, or replaces the other one.
         let mut drivers = catalogue.iter().filter(|driver| {
-            driver.flag("before_secure_boot")
+            driver.comes_before_secure_boot()
                 && may_have_its_hardware(driver, simulated)
                 && (planned.iter().any(|one| one.id == driver.id) || is_applied(driver))
         });
@@ -4908,8 +4918,7 @@ fn violations(
             .filter(|one| simulated.applied.contains(&one.id))
             .peekable();
         // It stays on the system without its key, which nobody asked for.
-        let lacks_its_key =
-            |one: &Entry| one.list("requires_if_secure_boot").contains(&MOK) && !applied;
+        let lacks_its_key = |one: &Entry| one.keys().contains(&MOK) && !applied;
         let replaced = retained
             .iter()
             .any(|one| one.text("choice").is_some() && !is_applied(one));
@@ -4957,7 +4966,7 @@ fn refused_kernel_by_default(
         || simulated.former_key_signs_kernels == Some(true) && !may_have_nvidia(simulated);
     let starts_fedora = will_be(FEDORA) && !ids.contains(&"kernel-cachyos-default");
     if !starts_fedora {
-        let mut kernels = catalogue.iter().filter(|e| e.flag("unsigned_kernel"));
+        let mut kernels = catalogue.iter().filter(|e| e.is_cachyos());
         let refused = kernels.find(|kernel| {
             let id = kernel.id.as_str();
             let is_there = ids.contains(&id) || simulated.applied.contains(id);
@@ -4976,7 +4985,7 @@ fn refused_kernel_by_default(
 fn refused_driver(ids: &[&str], catalogue: &[Entry], simulated: &Simulated) -> Option<String> {
     let will_be = |id: &str| ids.contains(&id) || simulated.done.contains(id);
     let has_its_key = |driver: &Entry| {
-        let keys = driver.list("requires_if_secure_boot");
+        let keys = driver.keys();
         keys.into_iter().any(will_be)
     };
     let mut drivers = catalogue
@@ -5089,7 +5098,7 @@ fn is_told(
     let kept = there.map(|e| e.id.clone());
     let kept = kept.or(simulated.shows(RPM_FUSION).then(|| RPM_FUSION.into()));
     let expected = match (driver, kept) {
-        (Some(driver), _) if driver.flag("before_secure_boot") => ProtectedGames,
+        (Some(driver), _) if driver.comes_before_secure_boot() => ProtectedGames,
         (Some(_), _) => PerformanceDriver,
         (None, Some(id)) => DriverKept { id },
         (None, None) => NoDriver,
@@ -5112,7 +5121,7 @@ fn is_told(
         _ => false,
     };
 
-    let has_kernel = |ids: &[String]| ids.iter().any(|id| entry(id).flag("unsigned_kernel"));
+    let has_kernel = |ids: &[String]| ids.iter().any(|id| entry(id).is_cachyos());
     let signs = |plan: &Plan| {
         let is_retained = |id: &str| plan.retained.iter().any(|r| r.modification.id == id);
         let will_be = |id: &str| is_retained(id) || simulated.done.contains(id);
@@ -5122,7 +5131,7 @@ fn is_told(
     // A driver that is there may be in its way: the plan then promises nothing.
     let would_come = asked.is_some_and(|asked| {
         let mut retained = asked.retained.iter().map(|r| entry(&r.modification.id));
-        let kernel = retained.find(|one| one.flag("unsigned_kernel"));
+        let kernel = retained.find(|one| one.is_cachyos());
         kernel.is_some()
     });
     is_right
@@ -5155,11 +5164,11 @@ fn is_justified(error: &ChoiceError, choices: &Choices, catalogue: &[Entry]) -> 
             // This place needs a kernel that the driver excludes.
             let mut both = [left.as_str(), right.as_str()].into_iter();
             let is_place = both.clone().any(|id| id == CACHYOS_DEFAULT)
-                && both.any(|id| entry(id).flag("before_secure_boot"));
+                && both.any(|id| entry(id).comes_before_secure_boot());
             // This kernel needs the key that goes.
             let mut both = [left.as_str(), right.as_str()].into_iter();
             let is_key = both.clone().any(|id| [REMOVAL, EAC].contains(&id))
-                && both.any(|id| entry(id).flag("unsigned_kernel"));
+                && both.any(|id| entry(id).is_cachyos());
             let conflict = in_conflict(entry(left), entry(right)) || is_place || is_key;
             added.contains(one) && added.contains(other) && conflict
         }

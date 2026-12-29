@@ -833,7 +833,7 @@ fn is_of(entry: &Modification, part: Part) -> bool {
         Part::ProtectedGames => [Role::AddEacEntry, Role::RemoveLocalKey]
             .map(Some)
             .contains(&role),
-        Part::Kernel => entry.unsigned_kernel || role == Some(Role::CachyosByDefault),
+        Part::Kernel => entry.is_cachyos_kernel() || role == Some(Role::CachyosByDefault),
     }
 }
 

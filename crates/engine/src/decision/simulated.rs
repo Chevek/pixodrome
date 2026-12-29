@@ -1,6 +1,6 @@
 //! The simulated computer that these facts describe: what the checks of the catalogue answer there,
-//! and what its files hold. The way back from `facts.rs`, for its tests and for the comparison with
-//! the present rules.
+//! and what its files hold. The way back from `facts.rs`, for its tests and for those of the plan and of
+//! the root helper.
 
 #[path = "../../tests/fake_machine/mod.rs"]
 mod fake_machine;
@@ -23,6 +23,7 @@ pub(super) use fake_machine::FakeMachine;
 use fake_machine::{LOCAL_CERTIFICATE, LOCAL_KEY_CHECK, enrolled_local_key, unknown_mok};
 use std::io::ErrorKind;
 use std::sync::LazyLock;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// The one of Pixodrome.
 pub(super) static CATALOGUE: LazyLock<Catalogue> =
@@ -45,6 +46,32 @@ pub(super) fn every_computer(doubts: Doubts) -> impl Iterator<Item = Facts> {
         ..facts
     });
     completed.filter(can_be_found)
+}
+
+/// One computer in so many is enough to see each value of each fact next to those of the others: a
+/// prime number. `PIXODROME_COMPUTERS=all` goes through all of them.
+const ONE_IN: usize = 211;
+
+pub(super) fn on_each_computer(prove: impl Fn(usize, &Facts) + Sync) {
+    let all = every_computer(Doubts::None).chain(every_computer(Doubts::Some));
+    let is_complete = std::env::var("PIXODROME_COMPUTERS").is_ok_and(|asked| asked == "all");
+    let one_in = if is_complete { 1 } else { ONE_IN };
+    let all: Vec<_> = all.step_by(one_in).collect();
+    let cores = std::thread::available_parallelism().map_or(1, usize::from);
+    let next = AtomicUsize::new(0);
+    std::thread::scope(|scope| {
+        for _ in 0..cores {
+            scope.spawn(|| {
+                loop {
+                    let index = next.fetch_add(1, Ordering::Relaxed);
+                    let Some(facts) = all.get(index) else {
+                        break;
+                    };
+                    prove(index, facts);
+                }
+            });
+        }
+    });
 }
 
 fn can_be_found(facts: &Facts) -> bool {

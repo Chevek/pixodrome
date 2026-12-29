@@ -37,8 +37,6 @@ mod detections;
 mod driver_module;
 mod eac;
 mod expected_restart;
-#[cfg(test)]
-mod former;
 mod former_key;
 mod kept_kernel;
 mod local_key_first;

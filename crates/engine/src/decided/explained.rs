@@ -257,7 +257,7 @@ impl<'a> Explained<'_, 'a, '_> {
         let entries = follower.catalogue.modifications.iter();
         let unknown = entries.filter(|m| {
             let state = follower.analysis.state(m);
-            m.unsigned_kernel && !state.is_applied() && state != State::ToDo
+            m.is_cachyos_kernel() && !state.is_applied() && state != State::ToDo
         });
         kernels.extend(unknown.map(|m| m.id.clone()));
         let leftover = follower.entries.leftover(LeftoverRole::OtherCachyos);
@@ -386,7 +386,7 @@ impl<'a> Explained<'_, 'a, '_> {
         let is_told =
             self.refused().is_some() && !in_setup_mode && self.way_with_driver().is_some();
         // Installed, it may be retained without being asked for.
-        if is_told || self.ready.modifications().any(|m| m.unsigned_kernel) {
+        if is_told || self.ready.modifications().any(|m| m.is_cachyos_kernel()) {
             return None;
         }
         let is_without = self.decision.notes.contains(&Note::KernelWithoutDriver);

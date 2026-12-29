@@ -1,21 +1,21 @@
 //! Whether a modification suits the machine: its desktop and its detections.
 
-use crate::{Analysis, Answer, Catalogue, Detection, ExcludedReason, Modification};
+use crate::{Analysis, Answer, Catalogue, Detection, ExcludedReason, Modification, Role};
 
 pub(crate) fn suits(modification: &Modification, analysis: &Analysis) -> bool {
     unsuited_reasons(modification, analysis).is_empty()
 }
 
-/// The modification that ends all that rules this one out on this machine, if
-/// nothing else makes it unsuited. The user can then add this one. Nothing ends an unknown MOK
-/// key that is not the one of this computer.
+/// The removal of the local key, for a driver "Protected Games" that only this key rules out on this
+/// machine: the user can then add this driver, and the removal comes after it. Nothing ends an
+/// unknown MOK key that is not the one of this computer.
 pub(crate) fn lift_of<'a>(
     modification: &Modification,
     catalogue: &'a Catalogue,
     analysis: &Analysis,
 ) -> Option<&'a Modification> {
-    let id = modification.ruled_out_unless.as_ref()?;
-    let lift = catalogue.modifications.iter().find(|m| m.id == *id)?;
+    let lift = (modification.is_driver_for_secure_boot())
+        .then(|| catalogue.with_role(Role::RemoveLocalKey))??;
     let reasons = unsuited_reasons(modification, analysis);
     let [ExcludedReason::RuledOut { detections, .. }] = &reasons[..] else {
         return None;
@@ -39,7 +39,7 @@ pub(crate) fn is_relevant(
     let can_come = |m| suits(m, analysis) || lift_of(m, catalogue, analysis).is_some();
     let mut others = catalogue.modifications.iter();
     can_come(modification)
-        || modification.unsigned_kernel
+        || modification.is_cachyos_kernel()
         || others.any(|other| exclude_each_other(modification, other) && can_come(other))
 }
 
@@ -109,11 +109,11 @@ pub(crate) fn unsuited_reasons(
         open.extend(having(when_any, Answer::Undetermined));
     }
     open.extend(having(&modification.when_none, Answer::Undetermined));
-    if !modification.requires_if_secure_boot.is_empty() {
+    if modification.signed_by.is_some() {
         open.extend(having(&[Detection::SecureBoot], Answer::Undetermined));
     }
     // The card decides which CachyOS kernel comes, with which driver: no variant on a guess.
-    if modification.unsigned_kernel {
+    if modification.is_cachyos_kernel() {
         let cards = [Detection::GpuNvidiaCurrent, Detection::GpuNvidia580xx];
         open.extend(having(&cards, Answer::Undetermined));
     }

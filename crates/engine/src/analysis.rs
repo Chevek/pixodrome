@@ -105,22 +105,6 @@ impl Analysis {
         other
     }
 
-    /// The same machine, once its unknown MOK keys are gone. For [`crate::former`].
-    #[cfg(test)]
-    pub(crate) fn without_unknown_mok(&self) -> Self {
-        let mut other = self.clone();
-        for detection in [
-            Detection::UnknownMok,
-            Detection::RemovableMok,
-            Detection::CachyosWithLocalKey,
-        ] {
-            other.detections.record(detection, Answer::No);
-        }
-        other.local_key = LocalKey::Absent;
-        other.other_unknown_key = Answer::No;
-        other
-    }
-
     /// Checks the state of the modifications that suit this machine, and looks
     /// for the leftovers. Comes after [`analyse`], so that an unsupported
     /// machine is refused before the catalogue is read.

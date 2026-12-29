@@ -187,7 +187,7 @@ impl<'a, 'i> Prospect<'a, 'i> {
 
     fn kernels(&self) -> impl Iterator<Item = &'a Modification> {
         let modifications = self.resolution.catalogue.modifications.iter();
-        modifications.filter(|m| m.unsigned_kernel)
+        modifications.filter(|m| m.is_cachyos_kernel())
     }
 
     /// What comes if the user asks for this kernel too. Nothing if it does not come.
@@ -341,10 +341,10 @@ pub fn refused_kernels(catalogue: &Catalogue, analysis: &Analysis) -> Option<Ref
 /// The CachyOS kernels of this machine: modifications, then leftovers.
 pub(crate) fn installed_kernels(catalogue: &Catalogue, analysis: &Analysis) -> Vec<String> {
     let modifications = catalogue.modifications.iter();
-    let applied = modifications.filter(|m| m.unsigned_kernel && analysis.state(m).is_applied());
+    let applied = modifications.filter(|m| m.is_cachyos_kernel() && analysis.state(m).is_applied());
     let leftovers = catalogue.leftovers.iter();
-    let found =
-        leftovers.filter(|l| l.unsigned_kernel && matches!(analysis.presence(l), Presence::Found));
+    let found = leftovers
+        .filter(|l| l.is_cachyos_kernel() && matches!(analysis.presence(l), Presence::Found));
     let kernels = applied.map(|m| &m.id).chain(found.map(|l| &l.id));
     kernels.cloned().collect()
 }
@@ -353,12 +353,6 @@ pub(crate) fn installed_kernels(catalogue: &Catalogue, analysis: &Analysis) -> V
 pub(crate) fn may_have_nvidia_card(analysis: &Analysis) -> bool {
     let mut cards = [Detection::GpuNvidiaCurrent, Detection::GpuNvidia580xx].into_iter();
     cards.any(|card| analysis.detection(card) != Answer::No)
-}
-
-/// What makes the kernel of Fedora the default one again.
-pub(crate) fn way_back_to_fedora(catalogue: &Catalogue) -> Option<&Modification> {
-    let mut modifications = catalogue.modifications.iter();
-    modifications.find(|m| m.is_way_back_to_fedora())
 }
 
 /// The driver that Secure Boot accepts: the one for the same card as this one, if there

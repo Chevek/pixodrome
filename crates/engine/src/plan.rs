@@ -8,7 +8,7 @@ use crate::decided::{self, LeftOut, Passes};
 use crate::decision::Entries;
 use crate::former_key::FormerKeyStep;
 use crate::local_key_first::NextPass;
-use crate::resolution::{Resolution, Selection, Takeover, is_preferred};
+use crate::resolution::{Resolution, Selection, Takeover};
 use crate::role::Role;
 use crate::states::Presence;
 use crate::suitability::is_relevant;
@@ -271,9 +271,6 @@ pub enum Warning {
         /// Those that are there, as in [`Warning::KernelWithoutDriver`], which this replaces.
         installed: Vec<String>,
     },
-    /// It is applied, and the commands of this retained modification of its group are to
-    /// run: they replace it, if they succeed.
-    AppliedReplaced { applied: String, by: String },
     /// It is applied, in a group of exclusive choices, but the plan cannot
     /// retain it. It stays on the system, and only the user can replace it.
     AppliedKept { id: String },
@@ -1031,9 +1028,12 @@ fn preselection_reason(modification: &Modification, analysis: &Analysis) -> Reta
         if analysis.state(modification).is_applied() {
             return RetainedReason::AlreadyApplied;
         }
-        if is_preferred(modification, analysis) {
+        let secure_boot = Detection::SecureBoot;
+        if modification.is_driver_for_secure_boot()
+            && analysis.detection(secure_boot) == Answer::Yes
+        {
             return RetainedReason::PreferredWith {
-                detections: modification.default_when.clone(),
+                detections: vec![secure_boot],
             };
         }
         if modification.mode == Mode::Optional && !modification.default {

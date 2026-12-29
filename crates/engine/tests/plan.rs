@@ -149,14 +149,6 @@ fn excludes_what_depends_on_an_undetermined_detection() {
             vec![Detection::GpuAmd, Detection::GpuNvidiaCurrent],
         ),
         ("when_none = [\"unknown-mok\"]", vec![Detection::UnknownMok]),
-        (
-            "requires_if_secure_boot = [\"key\"]",
-            vec![Detection::SecureBoot],
-        ),
-        (
-            "when = [\"secure-boot\"]\nrequires_if_secure_boot = [\"key\"]",
-            vec![Detection::SecureBoot],
-        ),
     ] {
         let source = catalogue(&[
             ("key", "optional", "default = false"),
