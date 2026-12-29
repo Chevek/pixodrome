@@ -44,6 +44,7 @@ Spec : [ticket nº 135](https://github.com/Chevek/pixodrome/issues/135). Décisi
 - **28/12/2026** : reprendre d'anciens noyaux dans l'archive de Fedora, s'ils sont signés ; ne plus cocher CachyOS d'office ; une seule clé MOK pour tout signer. Le détail et ce qui est perdu sont dans la spec.
 - **29/12/2026, noyau gardé** : jusqu'au redémarrage, DNF ne retire aucun ancien noyau, même en dehors de Pixodrome. Sans cela, un `dnf upgrade` fait avant de redémarrer retire le noyau gardé, et l'ordinateur perd son pilote (essayé en conteneur). Coût accepté : quelques noyaux de plus dans `/boot` pendant ce temps.
 - **29/12/2026, pilote NVIDIA en place que Secure Boot refuse à coup sûr** : Pixodrome le remplace et demande la clé locale en un seul passage. Il ne marche déjà pas : rien n'est perdu si l'écran MOK est manqué. Un pilote qui marche, ou dont l'état est inconnu, garde les deux passages.
+- **29/12/2026, passer d'un pilote qui marche à « Protected Games »** : deux passages, la clé d'Universal Blue d'abord, le pilote ensuite. Le pilote en place marche encore si l'écran MOK est manqué. Coût accepté : un redémarrage de plus qu'avant.
 
 ## 4. Moteur ouvert aux autres bureaux, à la console et à SSH
 
