@@ -5,7 +5,7 @@ mod fake_machine;
 
 use std::io::ErrorKind::PermissionDenied;
 
-use fake_machine::FakeMachine;
+use fake_machine::{FakeMachine, unknown_mok};
 use pixodrome_engine::{
     Answer, Catalogue, ChoiceError, Choices, Detection, ExcludedReason, Obstacle, Plan,
     RetainedReason, State, Warning, analyse, compute_plan, load_catalogue, precautions,
@@ -433,6 +433,21 @@ fn next_to_protected_games_the_kernel_asks_for_performance() {
         let replaced = Warning::AppliedReplaced { applied, by };
         assert_eq!(told(&[kernel, performance]), [replaced]);
     }
+}
+
+/// The key that rules this driver out leaves the installed kernel in the plan: what needs this
+/// kernel can come, and asking for it changes nothing else.
+#[test]
+fn an_installed_kernel_that_stays_brings_what_needs_it() {
+    let catalogue = catalogue();
+    let there = [GCC, "nvidia-signed"];
+    let machine = having(&catalogue, machine(&[RTX_5090], V3), &there)
+        .secure_boot(false, Some(&unknown_mok()));
+    let without = plan(&catalogue, &machine, &[]);
+    assert_eq!(among(&without, &[GCC, "ksm"]), [GCC]);
+    let with = plan(&catalogue, &machine, &["ksm"]);
+    assert_eq!(among(&with, &[GCC, "ksm"]), [GCC, "ksm"]);
+    assert_eq!(with.warnings, without.warnings);
 }
 
 /// The personal key is only for what it signs: asked for alone, it brings nothing.
