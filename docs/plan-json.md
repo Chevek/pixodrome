@@ -499,7 +499,7 @@ L'assistant ne refuse pas `--update-system` pour cette raison : si la réparatio
 | `performance-driver` | les deux | le plan a le pilote NVIDIA « Performance » |
 | `driver-kept` (`id`) | les deux | le plan n'a pas de pilote NVIDIA, et laisse celui-ci, modification ou reste, présent ou peut-être présent |
 | `no-driver` | les deux | le plan n'a pas de pilote NVIDIA, et aucun n'est connu sur l'ordinateur |
-| `refused-kernels-installed` (`kernels`, `cause`) | `on` | ces noyaux sont installés, et ne conviennent pas avec Secure Boot. `cause` : voir [Noyau refusé](#noyau-refusé). L'avertissement `refused-kernels`, lui, ne vient que si Secure Boot est actif |
+| `refused-kernels-installed` (`kernels`, `cause`) | `on` | ces noyaux sont installés, et ne conviennent pas avec Secure Boot. Absent si le plan les signe : `cachyos-signed` suffit alors. `cause` : voir [Noyau refusé](#noyau-refusé). L'avertissement `refused-kernels`, lui, ne vient que si Secure Boot est actif |
 
 `secure_boot.local_key` : la clé locale, celle d'`akmods`, est-elle dans la liste de `shim` ?
 

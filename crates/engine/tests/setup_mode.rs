@@ -269,6 +269,40 @@ fn the_local_key_is_asked_for_and_confirmed_before_the_factory_keys() {
     assert_eq!(after.warnings.iter().find(about_kernels), None);
 }
 
+/// The key is confirmed, and this plan signs the kernel that is there: what is said of Secure Boot
+/// is what it comes to, once. Without this signature, the kernel is refused, and only that is said.
+#[test]
+fn a_kernel_that_this_plan_signs_is_not_also_told_as_refused() {
+    let catalogue = catalogue();
+    let on = |plan: &Plan| {
+        let effects = plan.secure_boot.iter().flat_map(|part| &part.on);
+        let about_kernels = effects.filter(|effect| {
+            matches!(
+                effect,
+                SecureBootEffect::CachyosSigned | SecureBootEffect::RefusedKernelsInstalled(_)
+            )
+        });
+        about_kernels.cloned().collect::<Vec<_>>()
+    };
+    let refused = SecureBootEffect::RefusedKernelsInstalled(RefusedKernels {
+        kernels: vec![LTO.into()],
+        cause: KernelRefusal::NotSigned,
+    });
+    let in_setup_mode = || confirmed(&catalogue, RADEON, &[LTO, FEDORA]);
+    let key = enrolled_local_key();
+    for machine in [
+        in_setup_mode(),
+        in_setup_mode().secure_boot(true, Some(&key)).local_key(),
+        in_setup_mode().secure_boot(false, Some(&key)).local_key(),
+    ] {
+        let signs = plan(&catalogue, &machine, &[]);
+        assert!(to_run(&signs).contains(&LOCAL_SIGNING.into()));
+        assert_eq!(on(&signs), [SecureBootEffect::CachyosSigned]);
+        let leaves = plan_without(&catalogue, &machine, &[], &[LOCAL_SIGNING]);
+        assert_eq!(on(&leaves), std::slice::from_ref(&refused));
+    }
+}
+
 /// What signs the kernels does not say so to the plan if it fails: until the kernels have their
 /// signature, nothing says to restore the factory keys.
 #[test]

@@ -81,7 +81,8 @@ pub enum SecureBootEffect {
     DriverKept { id: String },
     /// The plan has none, and none is known to be there.
     NoDriver,
-    /// These kernels are on this machine, and refused, whether Secure Boot is on or not.
+    /// These kernels are on this machine, and refused, whether Secure Boot is on or not, unless the
+    /// plan signs them.
     /// [`Warning::RefusedKernels`](crate::Warning::RefusedKernels) is for when it is.
     RefusedKernelsInstalled(RefusedKernels),
 }
@@ -117,8 +118,14 @@ impl SecureBoot {
             let needs_driver = needs_driver.ok().flatten();
             needs_driver.map_or_else(|| choices.clone(), |needs| needs.others)
         };
+        let mut refused = refused_kernels(catalogue, analysis);
         if let Some(with) = Prospect::new(catalogue, &if_on, &followed(&if_on)) {
-            on.extend(with.kernel_if_on());
+            let kernel = with.kernel_if_on();
+            // The plan signs those that are refused now.
+            if kernel == Some(CachyosSigned) {
+                refused = None;
+            }
+            on.extend(kernel);
             on.extend(if state == SecureBootState::Off {
                 driver_once_turned_on(catalogue, analysis, choices, &with)
             } else {
@@ -129,7 +136,7 @@ impl SecureBoot {
             off.extend(without.kernel_if_off());
             off.extend(without.driver());
         }
-        on.extend(refused_kernels(catalogue, analysis).map(RefusedKernelsInstalled));
+        on.extend(refused.map(RefusedKernelsInstalled));
         if state == SecureBootState::Unsupported {
             on.clear();
         }
@@ -339,11 +346,9 @@ pub(crate) enum KernelVerdict {
     Undetermined,
 }
 
-/// Those that are known to be refused as the machine is now, if Secure Boot is on.
-pub(crate) fn refused_kernels(
-    catalogue: &Catalogue,
-    analysis: &Analysis,
-) -> Option<RefusedKernels> {
+/// Those that are known to be refused as the machine is now, if Secure Boot is on, whatever the
+/// plan does.
+pub fn refused_kernels(catalogue: &Catalogue, analysis: &Analysis) -> Option<RefusedKernels> {
     refused_kernels_after(catalogue, analysis, |m| analysis.state(m) == State::Done)
 }
 

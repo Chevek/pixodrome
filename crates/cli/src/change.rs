@@ -8,7 +8,7 @@ use pixodrome_application::session::Restart;
 use pixodrome_application::{Awaited, background};
 use pixodrome_engine::{
     Analysis, Answer, Catalogue, Choices, Detection, KernelRefusal, Obstacle, Precautions,
-    SecureBootEffect, SecureBootState, Warning, precautions,
+    SecureBootState, Warning, precautions, refused_kernels,
 };
 
 use crate::apply::{
@@ -94,7 +94,7 @@ pub fn prepare(
         show_steps(situation, inputs, Turn::Off, None, session, output)?;
         return Ok(Exit::NothingApplied);
     }
-    write_refused_kernels(situation, output)?;
+    write_refused_kernels(situation, inputs, output)?;
     let before = precautions(
         inputs.catalogue,
         inputs.analysis,
@@ -243,34 +243,36 @@ fn show_steps(
     propose_restart(situation, &[Restart::FirmwareSettings], session, output)
 }
 
-fn write_refused_kernels(situation: &Situation, output: &mut dyn Write) -> io::Result<()> {
-    let part = situation.plan.secure_boot.iter();
-    for effect in part.flat_map(|part| &part.on) {
-        if let SecureBootEffect::RefusedKernelsInstalled(refused) = effect {
-            let kernels = refused.kernels.join(", ");
-            let warning = match refused.cause {
-                KernelRefusal::NotSigned => format!(
-                    "Warning: Secure Boot would not let this start: {kernels}. No key of this \
-                     computer signs it. It stays installed."
-                ),
-                KernelRefusal::LosesKey => format!(
-                    "Warning: Secure Boot would not let this start, once the key of this computer is \
-                     removed: {kernels}. It stays installed."
-                ),
-                KernelRefusal::RefusesDriver => format!(
-                    "Warning: with Secure Boot, this refuses the NVIDIA driver: {kernels}. It stays \
-                     installed."
-                ),
-                KernelRefusal::Undetermined => format!(
-                    "Warning: this cannot be used with Secure Boot and the NVIDIA driver: {kernels}. \
-                     It stays installed."
-                ),
-            };
-            let warning = situation.styles.paint_label(Style::Warning, &warning);
-            writeln!(output, "\n{warning}")?;
-        }
-    }
-    Ok(())
+/// As they are now: this plan, which could sign them, is not applied.
+fn write_refused_kernels(
+    situation: &Situation,
+    inputs: &Inputs,
+    output: &mut dyn Write,
+) -> io::Result<()> {
+    let Some(refused) = refused_kernels(inputs.catalogue, inputs.analysis) else {
+        return Ok(());
+    };
+    let kernels = refused.kernels.join(", ");
+    let warning = match refused.cause {
+        KernelRefusal::NotSigned => format!(
+            "Warning: Secure Boot would not let this start: {kernels}. No key of this \
+             computer signs it. It stays installed."
+        ),
+        KernelRefusal::LosesKey => format!(
+            "Warning: Secure Boot would not let this start, once the key of this computer is \
+             removed: {kernels}. It stays installed."
+        ),
+        KernelRefusal::RefusesDriver => format!(
+            "Warning: with Secure Boot, this refuses the NVIDIA driver: {kernels}. It stays \
+             installed."
+        ),
+        KernelRefusal::Undetermined => format!(
+            "Warning: this cannot be used with Secure Boot and the NVIDIA driver: {kernels}. \
+             It stays installed."
+        ),
+    };
+    let warning = situation.styles.paint_label(Style::Warning, &warning);
+    writeln!(output, "\n{warning}")
 }
 
 fn write_not_on(situation: &Situation, output: &mut dyn Write, why: &str) -> io::Result<()> {

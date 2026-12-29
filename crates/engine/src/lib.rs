@@ -83,7 +83,7 @@ pub use precautions::{Obstacle, Precautions, precautions};
 pub use review::{Objection, objections};
 pub use secure_boot::{
     KernelRefusal, REMOVE_REFUSED_KERNELS, RefusedKernels, SecureBoot, SecureBootEffect,
-    SecureBootState,
+    SecureBootState, refused_kernels,
 };
 pub use setup_mode::KERNEL_IN_USE_CHECK;
 pub use states::{RunCheck, State, UndeterminedReason};
