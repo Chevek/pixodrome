@@ -15,7 +15,7 @@ pub const EAC_ENTRY_BLOCKED: &str = "/var/lib/pixodrome/eac-boot-entry-blocked";
 
 /// Whether the local key is enrolled, by the copy of its certificate.
 pub const LOCAL_KEY_CHECK: &str =
-    "/usr/libexec/pixodrome/pixodrome-mok --trusted /var/lib/pixodrome/local-key.der";
+    "/usr/libexec/pixodrome/pixodrome-signatures enrolled /var/lib/pixodrome/local-key.der";
 
 const SIGNED_DRIVER: &str = "/usr/libexec/pixodrome/pixodrome-nvidia-signed";
 

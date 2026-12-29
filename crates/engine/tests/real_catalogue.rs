@@ -3118,7 +3118,7 @@ fn the_local_key_that_is_enrolled_is_used_again() {
         assert!(list.contains(&driver) && !list.contains(&mok), "{list:?}");
         // The root helper finds it too, but not if akmods made another key since.
         const ROOT_CHECK: &str =
-            "/usr/libexec/pixodrome/pixodrome-mok --trusted /etc/pki/akmods/certs/public_key.der";
+            "/usr/libexec/pixodrome/pixodrome-signatures enrolled /etc/pki/akmods/certs/public_key.der";
         let refused = |machine: &FakeMachine| {
             let run = |script: &str, limit| machine.run(script, limit);
             objections(&list, &catalogue, &analyse(machine).unwrap(), &run, &run)

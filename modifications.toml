@@ -324,37 +324,40 @@ mode = "optional"
 default = false
 category = "security"
 when = ["secure-boot"]
-when_any = ["gpu-nvidia-current", "gpu-nvidia-580xx"]
+# Pour ce qu'elle signe : le pilote « Performance », et le noyau CachyOS, qui exige ce processeur.
+when_any = ["gpu-nvidia-current", "gpu-nvidia-580xx", "cpu-x86-64-v2"]
 conflicts = ["secure-boot-key", "nvidia-signed", "nvidia-signed-580xx", "akmods-key-removal", "eac-boot-entry"]
 guided = true
-title = "Secure Boot Key for NVIDIA without Setup Mode (MOK)"
+title = "Secure Boot Key of This Computer (MOK)"
 notice = "Games that use Easy Anti-Cheat v2 refuse to start while this key is enrolled. At the next start, a blue screen in English, the MOK screen, asks for a code: Pixodrome creates it, shows it as soon as it needs it, and again at the end. Write it down or take a photo of it. If another program already asked for something on that screen, its request is cancelled: ask that program for it again."
 windows = "Driver signature enforcement"
-summary = "Creates a key to sign the drivers built on this computer, and asks Secure Boot to trust it at the next start, in place of any earlier request."
+summary = "Creates a key on this computer, to sign the NVIDIA driver built here or the CachyOS kernel, and asks Secure Boot to trust it at the next start, in place of any earlier request. Of no use without one of them."
 takes_effect = "restart"
 needed_to_start = true
 source = "https://rpmfusion.org/Howto/Secure%20Boot"
 # Le dossier des certificats d'akmods est réservé à root et au groupe akmods. Une clé
-# qui attend d'être supprimée reste à faire, voir universal-blue-key.
+# qui attend d'être supprimée reste à faire, voir universal-blue-key. Une clé qui n'est que dans
+# la base « db » du firmware aussi : le noyau CachyOS et ce qui le signe ne connaissent que la
+# liste de shim.
 check = '''
-/usr/libexec/pixodrome/pixodrome-mok --trusted /etc/pki/akmods/certs/public_key.der
+/usr/libexec/pixodrome/pixodrome-signatures enrolled /etc/pki/akmods/certs/public_key.der
 '''
 check_needs_root = true
 # La copie que root laisse du certificat, à l'enrôlement et avant chaque action : voir
 # system/pixodrome-local-key. Une clé enrôlée hors de Pixodrome n'en a pas encore.
 check_without_root = '''
-/usr/libexec/pixodrome/pixodrome-mok --trusted /var/lib/pixodrome/local-key.der
+/usr/libexec/pixodrome/pixodrome-signatures enrolled /var/lib/pixodrome/local-key.der
 '''
 check_pending = '''
 mokutil --test-key /etc/pki/akmods/certs/public_key.der | grep -q 'already in the enrollment request'
 '''
 mok_request = '''
-! mokutil --test-key /etc/pki/akmods/certs/public_key.der | grep -qE 'already (enrolled|in db)'
+! { mokutil --test-key /etc/pki/akmods/certs/public_key.der | grep -q 'already enrolled' || /usr/libexec/pixodrome/pixodrome-signatures enrolled /etc/pki/akmods/certs/public_key.der; }
 '''
 commands = '''
 read -r code || true # given by Pixodrome, which shows it to you: the MOK screen asks for it
 dnf install -y kmodtool akmods mokutil openssl
-/usr/libexec/pixodrome/pixodrome-akmods-key
+/usr/libexec/pixodrome/pixodrome-akmods-key mok
 /usr/libexec/pixodrome/pixodrome-local-key publish # its certificate only, for everyone
 printf '%s\n' "$code" | /usr/libexec/pixodrome/pixodrome-mok --enroll /etc/pki/akmods/certs/public_key.der
 '''
