@@ -4992,6 +4992,8 @@ fn is_acceptable(
             && needed.iter().all(|candidates| candidates.iter().any(ready))
             && !earlier.contains(id)
             && (listed(MOK).is_none()
+                // Root compares the key itself, where the plan may not know it.
+                || simulated.known_to_root.contains(MOK)
                 || simulated.kept_until_the_local_key(one, catalogue).is_none())
             && !earlier
                 .iter()
@@ -6200,19 +6202,28 @@ fn respects_every_rule_on_many_machines() {
             }
             let mut list: Vec<_> = plan.ids_to_run().iter().map(|id| id.to_string()).collect();
             assert_eq!(review(&list), [], "{list:?}\n{}", case());
-            tamper(&mut tampering, &mut list, &others);
-            let (found, right) = (
-                review(&list),
-                is_acceptable(&list, &raw, &raw_leftovers, &simulated),
-            );
-            assert_eq!(found.is_empty(), right, "{found:?}\n{list:?}\n{}", case());
-            if right {
-                *tampered.entry("accepted".to_owned()).or_insert(0) += 1;
+            let mut lists = Vec::new();
+            // Too rare by chance: the local key, then each driver.
+            if list.iter().any(|id| id == MOK) {
+                let drivers = raw.iter().filter(|e| e.text("choice") == Some("nvidia"));
+                lists.extend(drivers.map(|e| [&list[..], std::slice::from_ref(&e.id)].concat()));
             }
-            for objection in found {
-                let code = format!("{objection:?}");
-                let code = code.split(' ').next().unwrap().to_owned();
-                *tampered.entry(code).or_insert(0) += 1;
+            tamper(&mut tampering, &mut list, &others);
+            lists.push(list);
+            for list in lists {
+                let (found, right) = (
+                    review(&list),
+                    is_acceptable(&list, &raw, &raw_leftovers, &simulated),
+                );
+                assert_eq!(found.is_empty(), right, "{found:?}\n{list:?}\n{}", case());
+                if right {
+                    *tampered.entry("accepted".to_owned()).or_insert(0) += 1;
+                }
+                for objection in found {
+                    let code = format!("{objection:?}");
+                    let code = code.split(' ').next().unwrap().to_owned();
+                    *tampered.entry(code).or_insert(0) += 1;
+                }
             }
             assert_eq!(plan.leftovers.len(), simulated.leftovers.len());
             for (planned, (id, undetermined)) in plan.leftovers.iter().zip(&simulated.leftovers) {

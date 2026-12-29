@@ -106,6 +106,13 @@ impl NeedsDriver {
         let mut others = resolution.choices.clone();
         let (left_out, added) = others.added.into_iter().partition(is_left_out);
         others.added = added;
+        // Installed, it perhaps stays next to this driver without being asked for: what needs
+        // it can then come.
+        let unasked = Resolution::new(resolution.catalogue, resolution.analysis, &others);
+        let (stays, _) = unasked.preselect(unasked.follow_choices()?);
+        if stays.contains(&kernel.id) {
+            return Ok(None);
+        }
         Ok(Some(Self {
             warning: Warning::KernelNeedsDriver {
                 kernel: kernel.id.clone(),
