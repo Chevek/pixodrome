@@ -1621,8 +1621,8 @@ fn a_kernel_for_a_card_that_is_gone_is_signed_with_the_others() {
     assert_eq!(refusal(&plan), Some((FedoraDefault::ToRun, &ways[..])));
 }
 
-/// Next to an NVIDIA card, a signed CachyOS kernel starts, but refuses the driver. It is
-/// announced for that, and not as if nothing signed it.
+/// Next to an NVIDIA card, a CachyOS kernel that the personal key signed starts, but refuses the
+/// driver. It is announced for that, and not as if nothing signed it.
 #[test]
 fn a_signed_kernel_next_to_an_nvidia_card_refuses_its_driver() {
     let catalogue = catalogue();
@@ -3447,7 +3447,7 @@ fn a_leftover_driver_that_secure_boot_refuses_is_told_too() {
     assert_eq!(told(replaced, &[]), expected(false, &ways, true));
 }
 
-/// A kernel of CachyOS refuses the driver, whatever signed it, and this is already told.
+/// A kernel of CachyOS that the personal key signed refuses the driver, and this is already told.
 #[test]
 fn a_kernel_that_refuses_the_driver_is_the_only_warning() {
     let catalogue = catalogue();
