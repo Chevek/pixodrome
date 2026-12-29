@@ -687,6 +687,9 @@ impl<'a, 'i> Resolution<'a, 'i> {
         let told = refused_driver.as_ref().map(|(driver, _)| *driver);
         warnings.extend(self.not_ready_for_secure_boot(selection, reminder.as_ref(), told));
         warnings.extend(reminder);
+        let former_key = self.former_key(selection);
+        let tells_former_key = former_key.is_some();
+        warnings.extend(former_key);
         warnings.extend(self.unsigned_kernels(selection));
         warnings.extend(self.superseded_kernels(selection));
         let blocked_by = &self.analysis.eac_entry_blocked_by;
@@ -746,6 +749,11 @@ impl<'a, 'i> Resolution<'a, 'i> {
                 warnings.push(Warning::AppliedReplaced { applied, by });
             } else if next_pass.is_some_and(|next| next.keeps(id)) {
                 // `Warning::LocalKeyFirst` says that it stays for now.
+            } else if left_out.needs_setup_mode
+                && tells_former_key
+                && selection.contains(LOCAL_KEY_REQUEST)
+            {
+                // `Warning::FormerPersonalKey` says what becomes of it.
             } else if !with.is_empty() {
                 let applied = id.clone();
                 warnings.push(Warning::AppliedIncompatible { applied, with });
@@ -1009,7 +1017,7 @@ impl<'a, 'i> Resolution<'a, 'i> {
     }
 
     /// Whether nothing tells if it is on the machine.
-    fn is_unknown(&self, modification: &Modification) -> bool {
+    pub(crate) fn is_unknown(&self, modification: &Modification) -> bool {
         let state = self.analysis.state(modification);
         !state.is_applied() && state != State::ToDo
     }

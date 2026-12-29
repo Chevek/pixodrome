@@ -6,9 +6,9 @@ use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 
 use pixodrome_engine::{
-    CommandOutput, DRIVER_ELSEWHERE_CHECK, DRIVER_MODULE_CHECK, DRIVER_SIGNATURE_CHECK,
-    EXPECTED_RESTART, FEDORA_SIGNATURE_CHECK, FORMER_LOCAL_KEY, KEPT_KERNEL_CHECK, LOCAL_KEY,
-    Machine,
+    CommandOutput, DRIVER_ELSEWHERE_CHECK, DRIVER_LOCAL_KEY_CHECK, DRIVER_MODULE_CHECK,
+    DRIVER_SIGNATURE_CHECK, EXPECTED_RESTART, FEDORA_SIGNATURE_CHECK, FORMER_LOCAL_KEY,
+    KEPT_KERNEL_CHECK, LOCAL_KEY, Machine,
 };
 
 /// Where the hook of the EAC entry says which startup options prevent it.
@@ -56,6 +56,7 @@ impl FakeMachine {
             .command(DRIVER_MODULE_CHECK, 0, "")
             .command(KEPT_KERNEL_CHECK, 0, "")
             .command(DRIVER_SIGNATURE_CHECK, 126, "")
+            .command(DRIVER_LOCAL_KEY_CHECK, 126, "")
             // Asked once the kernel in use refuses it.
             .command(DRIVER_ELSEWHERE_CHECK, 1, "")
             .command(FEDORA_SIGNATURE_CHECK, 0, "")

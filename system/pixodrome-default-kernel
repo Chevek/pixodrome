@@ -20,7 +20,9 @@
 #                                                counts. Never fails, and does nothing without
 #                                                this driver
 #   pixodrome-default-kernel fedora|cachyos refresh            as the user asks: builds the
-#                                                              missing module of the newest,
+#                                                              missing module of the newest, or
+#                                                              the one that Secure Boot refuses,
+#                                                              if its key is accepted today,
 #                                                              and fails if no kernel of this
 #                                                              kind can be the default one
 #   pixodrome-default-kernel fedora|cachyos add|remove [KERNEL]   after an update: never fails
@@ -290,12 +292,21 @@ if [[ -z $newest ]]; then
     fi
 fi
 
+# Another key signed the module that is there: the personal key of an older Pixodrome, for example,
+# which the kernels of CachyOS do not take for a module. Only if the new one is accepted.
+build_newest() {
+    if "$driver_module" check "$newest" && "$signatures" built "$newest" 2> /dev/null; then
+        "$driver_module" rebuild "$newest"
+    else
+        "$driver_module" build "$newest"
+    fi
+}
 if [[ $command != refresh ]]; then
     [[ -z $newest ]] || "$driver_module" at-startup "$newest" ||
         echo "pixodrome: akmods will not build the NVIDIA driver at startup for the kernel $newest" >&2
     if [[ -z $usable$other ]]; then look_for_rebuildable; fi
     [[ -z $rebuildable ]] || "$driver_module" at-startup "$rebuildable" || true
-elif [[ -n $newest && $usable != "$newest" && -z $is_signed ]] && "$driver_module" build "$newest"; then
+elif [[ -n $newest && $usable != "$newest" && -z $is_signed ]] && build_newest; then
     status=0
     has_module "$newest" || status=$?
     case $status in 0) usable="$newest" ;; 10) requested="$newest" ;; *) has_refused_module=1 ;; esac

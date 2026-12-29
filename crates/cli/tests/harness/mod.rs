@@ -9,7 +9,8 @@ use fake_computer::FakeComputer;
 use pixodrome_cli::{Exit, Session, Terminal, run};
 
 /// The exit code, the standard output and the error output, with these answers to the
-/// questions, in a terminal if there is one.
+/// questions, in a terminal if there is one. Some tests only read the plan.
+#[allow(dead_code)]
 pub fn run_apply(
     terminal: Option<Terminal>,
     computer: &FakeComputer,

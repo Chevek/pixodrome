@@ -131,6 +131,37 @@ for case in "nvidia-driver 620.85.02 $cachyos" "nvidia-driver-580xx 580.196.11 $
     starts "$package: the kernel of Fedora, which takes this key" $old
     says "only take a key confirmed on the MOK screen"
 done
+
+# The personal key of an older Pixodrome signed the driver, then the local key came: the kernel of
+# CachyOS refuses this driver, that akmods can build and sign again.
+create_key personal
+# shellcheck disable=SC2016
+fake akmods 'echo "$*" >> "$PIXODROME_ROOT/akmods-calls"
+[[ " $* " != *" --rebuild "* ]] || echo "620.85.02 $(< "$PIXODROME_ROOT/akmods-key")" > "$PIXODROME_ROOT/lib/modules/${*: -1}/nvidia"'
+calls() { cat "$PIXODROME_ROOT/akmods-calls" 2> /dev/null || echo none; rm -f "$PIXODROME_ROOT/akmods-calls"; }
+former() {
+    computer fedora-ca "$@"; trust "$db" personal
+    arrives $old fedora; module $old 620.85.02 personal
+    arrives $cachyos local; module $cachyos 620.85.02 personal
+    mkdir -p "$PIXODROME_ROOT/var/lib/pixodrome"; cp "$PIXODROME_ROOT/keys/local.der" "$PIXODROME_ROOT/var/lib/pixodrome/local-key.der"
+    echo "/boot/vmlinuz-$old" > "$default"; echo local > "$PIXODROME_ROOT/akmods-key"; calls > /dev/null
+}
+former local; follows cachyos
+starts "an update does not build it again" $old
+is "akmods does nothing then" "$(calls)" none
+is "on request, the driver of the personal key is built again" "$(result cachyos refresh)" succeeds
+starts "the kernel of CachyOS, which accepts it now" $cachyos
+is "for this kernel only" "$(calls)" "--force --rebuild --kernels $cachyos"
+is "once accepted, it is not built again" "$(result cachyos refresh; calls)" "succeeds
+none"
+former; is "the local key is not enrolled" "$(result cachyos refresh)" fails
+starts "the kernel of Fedora, which takes the personal key" $old
+is "a build would lose the driver: there is none" "$(calls)" none
+former local; echo other > "$PIXODROME_ROOT/akmods-key"
+is "the new build is refused too" "$(result cachyos refresh)" fails
+starts "the kernel of Fedora" $old
+fake akmods 'exit 0'
+
 computer fedora-ca; trust "$db" local; card 0x1002; touch "$actions/cachy-default.actions"
 arrives $cachyos local; arrives $new fedora; echo "/boot/vmlinuz-$cachyos" > "$default"
 

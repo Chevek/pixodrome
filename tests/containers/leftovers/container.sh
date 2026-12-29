@@ -325,6 +325,14 @@ elif kind == "to-run":
         # One of several is enough: those that are retained.
         left += [other for other in retained[id].get("requires_if_secure_boot", []) if other in retained]
     print(*(id for id, entry in retained.items() if id in needed and entry["to_run"]))
+elif kind == "former-key":
+    # What comes next to do without the personal key, then what it signed.
+    print(*(word for w in plan["warnings"] if w["code"] == "former-personal-key" for word in [w["next"]["code"], *w["signed"]]))
+elif kind == "former-modules":
+    # Already root here.
+    print(*(w["rebuild_modules_command"].replace("sudo ", "") for w in plan["warnings"] if w["code"] == "former-personal-key"))
+elif kind == "former-driver":
+    print(*(w["next"]["command"].removeprefix("sudo ") for w in plan["warnings"] if w["code"] == "former-personal-key"))
 elif kind == "later":
     print(*(w["after"] for w in plan["warnings"] if w["code"] == "eac-entry-later"))
 elif kind == "applied":

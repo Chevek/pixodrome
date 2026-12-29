@@ -12,10 +12,11 @@ use pixodrome_engine::NotReadyReason::{Incompatible, OtherKey, ToDo};
 use pixodrome_engine::{
     ActionKind, Analysis, Answer, Catalogue, ChoiceError, Choices, DRIVER_MODULE_CHECK,
     DRIVER_MODULE_KERNELS, DRIVER_SIGNATURE_CHECK, Detection, EXPECTED_RESTART, ExcludedReason,
-    FORMER_LOCAL_KEY, FedoraDefault, KernelRefusal, LOCAL_KEY, LeftInPlaceReason, LeftoverOutcome,
-    Machine, NotReady, NotReadyReason, Objection, Obstacle, Plan, REBUILD_DRIVER, RefusedKernels,
-    RetainedReason, SecureBootEffect, SecureBootState, State, UndeterminedReason, Usage, Warning,
-    WayOut, analyse, compute_plan, load_catalogue, objections, precautions,
+    FORMER_LOCAL_KEY, FORMER_PERSONAL_KEY, FedoraDefault, KernelRefusal, LOCAL_KEY,
+    LeftInPlaceReason, LeftoverOutcome, Machine, NotReady, NotReadyReason, Objection, Obstacle,
+    Plan, REBUILD_DRIVER, RefusedKernels, RetainedReason, SecureBootEffect, SecureBootState, State,
+    UndeterminedReason, Usage, Warning, WayOut, analyse, compute_plan, load_catalogue, objections,
+    precautions,
 };
 
 const V2_FLAGS: &str = "cx16 lahf_lm pni popcnt sse4_1 sse4_2 ssse3";
@@ -4465,7 +4466,14 @@ impl Simulated {
             return None;
         }
         if one.text("choice") != Some("nvidia") {
-            return Some(Vec::new());
+            // The personal key signs the kernel that is there.
+            let is_signed = !one.flag("unsigned_kernel")
+                && one
+                    .list("requires_if_secure_boot")
+                    .contains(&"kernel-cachyos-signing")
+                && self.applied.contains("kernel-cachyos-signing")
+                && self.facts["personal-key"] == Some(true);
+            return (!is_signed).then(Vec::new);
         }
         let drivers = catalogue.iter().filter(|other| {
             other.text("choice") == Some("nvidia")
@@ -4704,7 +4712,16 @@ fn simulate(random: &mut Random, catalogue: &[Entry], leftovers: &[Entry]) -> Si
     let mut replaced_on_request_by = BTreeMap::new();
     for leftover in leftovers {
         let check = leftover.text("check").unwrap().trim();
-        let reason = match random.below(6) {
+        // It is there with the personal key, not by chance.
+        let drawn = match leftover.id == FORMER_PERSONAL_KEY {
+            true => match facts["personal-key"] {
+                Some(true) => 0,
+                Some(false) => 2,
+                None => 1,
+            },
+            false => random.below(6),
+        };
+        let reason = match drawn {
             0 => {
                 machine = machine.command(check.trim(), 0, "");
                 None
@@ -5675,7 +5692,14 @@ fn violations(
             id,
             "replacement not reported",
         );
-        if expected.is_some() || !after_key.is_empty() && kept.iter().any(|kept| kept == id) {
+        // The leftover that stands for the personal key says what becomes of it.
+        let is_former_key = id == "secure-boot-key"
+            && simulated.is_certain(FORMER_PERSONAL_KEY)
+            && is_retained(MOK);
+        if expected.is_some()
+            || !after_key.is_empty() && kept.iter().any(|kept| kept == id)
+            || is_former_key
+        {
             rivals.clear();
         }
         let as_expected =
@@ -6549,6 +6573,7 @@ fn reports_the_leftovers_and_nothing_on_a_new_machine() {
             ("lact-libadwaita", &replaced("lact")),
             ("mesa-freeworld", &replaced("amd-codecs")),
             (OTHER_CACHYOS, &reported),
+            (FORMER_PERSONAL_KEY, &reported),
             ("kernel-cachyos-headers", &own(ActionKind::Replace, &[])),
             ("intel-media-driver", &without_intel),
             ("libva-intel-driver", &without_intel),

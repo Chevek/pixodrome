@@ -14,10 +14,11 @@ use crate::style::{Style, Styles};
 
 use pixodrome_engine::{
     ActionKind, Analysis, Answer, ChoiceError, Desktop, Detection, Excluded, ExcludedReason,
-    FedoraDefault, KernelRefusal, LeftInPlaceReason, LeftoverOutcome, Mode, Modification, NotReady,
-    NotReadyReason, Plan, PlannedLeftover, REBUILD_DRIVER, REMOVE_REFUSED_KERNELS,
-    REMOVE_SUPERSEDED_KERNEL, Refusal, RefusedKernels, Retained, RetainedReason, SUPPORTED_FEDORA,
-    State, UndeterminedReason, Usage, Warning, WayOut,
+    FedoraDefault, FormerKeyStep, KernelRefusal, LeftInPlaceReason, LeftoverOutcome, Mode,
+    Modification, NotReady, NotReadyReason, Plan, PlannedLeftover, REBUILD_DRIVER,
+    REBUILD_OTHER_MODULES, REMOVE_REFUSED_KERNELS, REMOVE_SUPERSEDED_KERNEL, Refusal,
+    RefusedKernels, Retained, RetainedReason, SUPPORTED_FEDORA, State, UndeterminedReason, Usage,
+    Warning, WayOut,
 };
 
 /// What the user reads the plan for.
@@ -70,6 +71,7 @@ pub fn write_plan(
         let label = match warning {
             Warning::UsageToChoose { .. }
             | Warning::LocalKeyFirst { .. }
+            | Warning::FormerPersonalKey { .. }
             | Warning::EacEntryLater { .. }
             | Warning::AppliedReplaced { .. }
             | Warning::SupersededKernel { .. }
@@ -841,6 +843,11 @@ pub fn warning(warning: &Warning) -> String {
                 are(waiting)
             )
         }
+        Warning::FormerPersonalKey {
+            leftover,
+            signed,
+            next,
+        } => former_personal_key(leftover, signed, next),
         Warning::UsageToChoose { usages } => usage_to_choose(usages),
         Warning::EacEntryLater {
             id,
@@ -1012,6 +1019,73 @@ pub fn warning(warning: &Warning) -> String {
 }
 
 /// The verb for these.
+fn former_personal_key(leftover: &str, signed: &[String], next: &FormerKeyStep) -> String {
+    let mut text = format!(
+        "the firmware has a personal key that Pixodrome made on this computer ({leftover}). A \
+         single key, confirmed on the MOK screen, now replaces it. Nothing is urgent, and \
+         Pixodrome converts nothing by itself"
+    );
+    let signed = signed.join(", ");
+    let can_go = *next == FormerKeyStep::RestoreFactoryKeys;
+    if !signed.is_empty() && !can_go {
+        text.push_str(&format!(
+            ". What this personal key signed goes on starting as long as it is there. Do not \
+             restore the factory keys in the firmware settings yet: that would erase it, and \
+             Secure Boot would then refuse {signed}"
+        ));
+    }
+    let step = match next {
+        FormerKeyStep::TurnSecureBootOn => {
+            "To do without this personal key, Secure Boot has to be on first: turn it on in the \
+             firmware settings (systemctl reboot --firmware-setup), without restoring the factory \
+             keys. Then run pixodrome-cli apply again: it shows what comes next"
+                .into()
+        }
+        FormerKeyStep::AskForLocalKey { add } => format!(
+            "To do without it, run pixodrome-cli apply again with these options added: {}. You \
+             confirm the new key on a blue screen at the next start. Until then, nothing changes. \
+             After that start, run it again: it shows what comes next. The games that need Easy \
+             Anti-Cheat v2, like Fortnite, refuse the new key",
+            add.iter()
+                .map(|id| format!("--add {id}"))
+                .collect::<Vec<_>>()
+                .join(" ")
+        ),
+        FormerKeyStep::ConfirmLocalKey => {
+            "The new key is asked for: confirm it on the blue screen at the next start, then run \
+             pixodrome-cli apply again, which shows what comes next. If you miss that screen, \
+             nothing is lost: ask for the key again"
+                .into()
+        }
+        FormerKeyStep::SignKernels => {
+            "Secure Boot accepts the new key, and kernel-cachyos-local-signing signs the CachyOS \
+             kernels with it, unless you refuse it. Then run pixodrome-cli again: it shows what \
+             comes next"
+                .into()
+        }
+        FormerKeyStep::RebuildDriver { command } => format!(
+            "Secure Boot accepts the new key. To build the NVIDIA driver again and sign it with \
+             this key: {command}. Then run pixodrome-cli again: it shows what comes next"
+        ),
+        FormerKeyStep::RestoreFactoryKeys => format!(
+            "Nothing that Pixodrome knows needs this personal key any more. You can leave it, or \
+             restore the factory keys in the firmware settings (systemctl reboot \
+             --firmware-setup), which erases it. Have your BitLocker and LUKS recovery keys at hand \
+             for this. If akmods builds other modules here, such as v4l2loopback or VirtualBox, the \
+             new key has to sign them first: ask for it with --add secure-boot-mok if this is not \
+             done, confirm it at the next start, then run, in bash: {REBUILD_OTHER_MODULES}"
+        ),
+    };
+    text.push_str(&format!(". {step}"));
+    if !signed.is_empty() && can_go {
+        text.push_str(&format!(
+            ". Without this personal key, Secure Boot refuses {signed}, which already cannot be used \
+             with the NVIDIA driver"
+        ));
+    }
+    text
+}
+
 pub fn are(ids: &[String]) -> &'static str {
     match ids {
         [_] => "is",
