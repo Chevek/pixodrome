@@ -231,6 +231,8 @@ impl<'a, 'i> Prospect<'a, 'i> {
             let with = self
                 .resolution
                 .with_additions(std::slice::from_ref(&kernel.id))?;
+            // What waits for the Setup Mode signs nothing yet.
+            let with = with.without(&self.resolution.awaiting_setup_mode(&with));
             with.contains(&kernel.id).then_some(with)
         });
         let selection = once_asked.as_ref().unwrap_or(&self.ready);

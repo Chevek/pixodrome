@@ -455,6 +455,14 @@ fn says_of_the_driver_and_of_the_kernel_what_the_plan_does() {
     assert_eq!(on, [CachyosOnRequest]);
     assert_eq!(off, []);
 
+    // What the personal key would sign waits for the Setup Mode: nothing is signed yet.
+    let there = with_kernel_and_local_key(&catalogue, RADEON_RX_7900, true);
+    let [on, _] = said(&there, &[], &[]);
+    assert_eq!(on[0], CachyosSigned);
+    let [on, _] = said(&there, &[SIGNING], &[LOCAL_SIGNING]);
+    let refused = RefusedKernelsInstalled(not_signed(&["kernel-cachyos-lto"]));
+    assert_eq!(on, [CachyosOnRequest, refused]);
+
     // In Setup Mode, Secure Boot comes back with the factory keys, unless the user asks for
     // the personal key. Nothing but the Fedora kernel for this card.
     let setup_mode = || nvidia(false).setup_mode(None);
