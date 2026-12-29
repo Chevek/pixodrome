@@ -86,7 +86,7 @@ Clé déjà enrôlée, ou clé personnelle en place : un seul passage. L'assista
 
 Avec cette clé, les jeux protégés ne démarrent pas. Le plan le dit avant la confirmation, écarte `eac-boot-entry`, et refuse une demande qui voudrait les deux.
 
-Testé sur ordinateur simulé, AMD et Intel, en texte et en JSON, écran confirmé et écran manqué. En conteneur Fedora 44 : vrais paquets, vraies signatures, vrai `grubby`, faux `mokutil` et firmware simulé (cas `cachyos_local_key`, 29/12/2026). Aucun démarrage, aucun vrai écran MOK.
+Testé sur ordinateur simulé, AMD et Intel, en texte et en JSON, écran confirmé et écran manqué. En conteneurs Fedora 44 et 45 : vrais paquets, vraies signatures, vrai `grubby`, faux `mokutil` et firmware simulé (cas `cachyos_local_key`, 29/12/2026). Aucun démarrage, aucun vrai écran MOK.
 
 **Le pilote.** Si le pilote avait déjà été remplacé par un autre que cette clé signe, Secure Boot refuserait le nouveau, et l'ancien ne serait plus là. Avec Secure Boot actif, « Performance » vient donc en deux passages quand un autre pilote NVIDIA est en place :
 
@@ -109,7 +109,7 @@ Un pilote que Secure Boot refuse ne marche déjà pas : un écran MOK manqué ne
 
 Le plan et l'assistant root suivent la même règle. L'assistant refuse une liste qui ferait les deux à la fois, et demande à root si la clé est déjà acceptée, sans croire la copie. Une clé qui n'est que dans « db » ne compte pas : voir plus haut.
 
-Testé sur machine simulée, série actuelle et série 580, depuis « Protected Games » et depuis RPM Fusion, écran manqué compris (28/12/2026). En conteneurs Fedora 44 et 45, avec un faux `mokutil`, depuis le vrai pilote de RPM Fusion des deux séries : la demande de clé ne change pas ce pilote, et il est remplacé une fois la clé dans la liste de `shim` (cas `nvidia_rpmfusion` et `nvidia_rpmfusion_580xx`, 28/12/2026). Pas encore essayé avec un vrai écran MOK, ni avec une vraie carte.
+Testé sur machine simulée, série actuelle et série 580, depuis « Protected Games » et depuis RPM Fusion, écran manqué compris (28/12/2026). En conteneurs Fedora 44 et 45, avec un faux `mokutil`, depuis le vrai pilote de RPM Fusion des deux séries : la demande de clé ne change pas ce pilote, et il est remplacé une fois la clé dans la liste de `shim` (cas `nvidia_rpmfusion` et `nvidia_rpmfusion_580xx`, 28/12/2026). Le passage unique, quand Secure Boot refuse le pilote en place, est testé sur machine simulée seulement : le 29/12/2026, le dépôt de Terra ne répondait pas correctement pendant l'essai en conteneur. Pas encore essayé avec un vrai écran MOK, ni avec une vraie carte.
 
 ## Comment la clé personnelle est-elle enrôlée ?
 
