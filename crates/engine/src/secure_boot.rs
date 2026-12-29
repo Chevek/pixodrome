@@ -4,6 +4,7 @@
 use serde::Serialize;
 
 use crate::cachyos::{NeedsDriver, driver_in_the_way};
+use crate::local_key_first::LOCAL_KEY_REQUEST;
 use crate::precautions::driver_to_prepare;
 use crate::resolution::{NVIDIA_DRIVERS, Resolution, Selection};
 use crate::states::Presence;
@@ -56,7 +57,7 @@ pub enum SecureBootEffect {
     EacV2Impossible,
     /// Some games for Windows need it, like Battlefield 6.
     WindowsGamesPossible,
-    /// The CachyOS kernel only comes on request, with a step in the firmware.
+    /// The CachyOS kernel only comes on request, with a key to confirm at the next start.
     CachyosOnRequest,
     /// The personal key signs the CachyOS kernel: it is in the firmware, or the Setup
     /// Mode lets it in. Or the local key signs the one that is installed.
@@ -217,10 +218,11 @@ impl<'a, 'i> Prospect<'a, 'i> {
             ..
         } = self.resolution;
         // Once the key is enrolled, the kernel that the user asks for comes signed.
-        let has_key = catalogue
+        let has_personal_key = catalogue
             .modifications
             .iter()
             .any(|m| m.needs_setup_mode && analysis.state(m) == State::Done);
+        let has_key = has_personal_key || has_local_key(catalogue, analysis);
         let once_asked = kernel.filter(|_| has_key).and_then(|kernel| {
             let with = self
                 .resolution
@@ -389,8 +391,7 @@ fn installed_kernels(catalogue: &Catalogue, analysis: &Analysis) -> Vec<String> 
 const LOCAL_SIGNING: &str = "kernel-cachyos-local-signing";
 
 /// Whether the CachyOS kernels can be used with Secure Boot once this is done. What signs one
-/// of them with the personal key signs them all, but the one for Easy Anti-Cheat. An NVIDIA
-/// card that no list knows, probably a recent one, counts too.
+/// of them with the personal key signs them all, but the one for Easy Anti-Cheat.
 pub(crate) fn kernel_verdict(
     catalogue: &Catalogue,
     analysis: &Analysis,
@@ -429,9 +430,11 @@ pub(crate) fn kernel_verdict(
     // To update, it has signed those that are there, and each kernel of the catalogue brings it.
     let is_signed_locally = analysis.detection(Detection::CachyosWithLocalKey) == Answer::Yes
         && local_signing.is_some_and(|m| is_done(m) || analysis.state(m).is_applied());
-    let is_signed = is_signed || is_signed_locally;
-    let mut cards = [Detection::GpuNvidiaCurrent, Detection::GpuNvidia580xx].into_iter();
-    let refuses_driver = cards.any(|card| analysis.detection(card) != Answer::No);
+    // Without any yet, the one that comes is signed as it arrives.
+    let comes_signed =
+        has_local_key(catalogue, analysis) && installed_kernels(catalogue, analysis).is_empty();
+    let is_signed = is_signed || is_signed_locally || comes_signed;
+    let refuses_driver = may_have_nvidia_card(analysis);
     match (is_signed, refuses_driver) {
         (true, true) => KernelVerdict::Refused(KernelRefusal::RefusesDriver),
         (true, false) => KernelVerdict::Usable,
@@ -439,6 +442,21 @@ pub(crate) fn kernel_verdict(
         (false, false) if is_unanswered => KernelVerdict::Undetermined,
         (false, _) => KernelVerdict::Refused(KernelRefusal::NotSigned),
     }
+}
+
+/// Whether the local key is enrolled, and stays so.
+fn has_local_key(catalogue: &Catalogue, analysis: &Analysis) -> bool {
+    let mut modifications = catalogue.modifications.iter();
+    let request = modifications.find(|m| m.id == LOCAL_KEY_REQUEST);
+    // To do all the same: the next start removes it.
+    analysis.local_key() == LocalKey::Enrolled
+        && request.is_some_and(|m| analysis.state(m) != State::ToDo)
+}
+
+/// A card that no list knows, probably a recent one, counts too.
+pub(crate) fn may_have_nvidia_card(analysis: &Analysis) -> bool {
+    let mut cards = [Detection::GpuNvidiaCurrent, Detection::GpuNvidia580xx].into_iter();
+    cards.any(|card| analysis.detection(card) != Answer::No)
 }
 
 /// Whether it is for one of the kernels of the catalogue.

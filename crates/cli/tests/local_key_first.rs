@@ -1,6 +1,6 @@
 //! A driver that works is only replaced once the local key, which signs the new one, is
-//! enrolled: the whole way, in two passes, with the real catalogue and the real root helper, on
-//! a simulated computer.
+//! enrolled, and a CachyOS kernel only comes then: the whole way, in two passes, with the real
+//! catalogue and the real root helper, on a simulated computer.
 
 mod harness;
 
@@ -20,6 +20,11 @@ const REAL_CATALOGUE: &str = include_str!("../../../modifications.toml");
 const KEY: &str = "secure-boot-mok";
 const UBLUE: &str = "universal-blue-key";
 const RPM_FUSION: &str = "nvidia-rpmfusion";
+const LTO: &str = "kernel-cachyos-lto";
+const DEFAULT: &str = "kernel-cachyos-default";
+const EAC: &str = "eac-boot-entry";
+/// Cards that need no driver from elsewhere: AMD and Intel.
+const OTHER_CARDS: [(&str, &str); 2] = [("0x1002", "0x744c"), ("0x8086", "0xe20b")];
 
 /// A card of each series, with "Performance", "Protected Games" and CUDA.
 const SERIES: [(&str, [&str; 3]); 2] = [
@@ -53,6 +58,25 @@ fn check_of(catalogue: &Catalogue, id: &str) -> String {
 /// With Secure Boot on, this card, this driver and this list of shim. The rest of the real
 /// catalogue is done, except what concerns the drivers and the kernels. All succeeds.
 fn case(card: &str, there: &str, mok_list: Option<&[u8]>) -> Case {
+    case_with(("0x10de", card), Some(there), mok_list)
+}
+
+/// The same without any driver to replace, for the CachyOS kernel: with the processor, the TPM and
+/// the IOMMU that it and the protected games want.
+fn case_without_driver(card: (&str, &str), mok_list: Option<&[u8]>) -> Case {
+    let mut case = case_with(card, None, mok_list);
+    let flags = "cx16 lahf_lm pni popcnt sse4_1 sse4_2 ssse3 abm avx avx2 bmi1 bmi2 f16c fma \
+                 movbe xsave";
+    let machine = std::mem::take(&mut case.computer.machine);
+    case.computer.machine = machine
+        .file("/proc/cpuinfo", &format!("flags : {flags}\n"))
+        .dir("/sys/class/tpm", &["tpm0"])
+        .file("/sys/class/tpm/tpm0/tpm_version_major", "2\n")
+        .dir("/sys/class/iommu", &["ivhd0"]);
+    case
+}
+
+fn case_with(card: (&str, &str), there: Option<&str>, mok_list: Option<&[u8]>) -> Case {
     let catalogue = load_catalogue(REAL_CATALOGUE).unwrap();
     let is_open = |m: &Modification| {
         m.needs_setup_mode
@@ -64,7 +88,7 @@ fn case(card: &str, there: &str, mok_list: Option<&[u8]>) -> Case {
     let mut machine = FakeMachine::fedora("45", "GNOME")
         .file(INSTALLED_CATALOGUE, REAL_CATALOGUE)
         .file("/proc/cpuinfo", "flags : cx16\n")
-        .pci(&[("0x10de", card, "0x030000")])
+        .pci(&[(card.0, card.1, "0x030000")])
         .secure_boot(true, mok_list)
         .other_commands(1);
     for m in catalogue.modifications.iter().filter(|m| !is_open(m)) {
@@ -73,10 +97,11 @@ fn case(card: &str, there: &str, mok_list: Option<&[u8]>) -> Case {
         }
     }
     let key = find(&catalogue, KEY);
-    machine = machine
-        .command(key.mok_request.as_ref().unwrap(), 0, "")
-        .command(&check_of(&catalogue, there), 0, "");
-    if there.starts_with("nvidia-signed") {
+    machine = machine.command(key.mok_request.as_ref().unwrap(), 0, "");
+    if let Some(there) = there {
+        machine = machine.command(&check_of(&catalogue, there), 0, "");
+    }
+    if there.is_some_and(|there| there.starts_with("nvidia-signed")) {
         machine = machine.command(&check_of(&catalogue, UBLUE), 0, "");
     }
     // Its commands also leave the certificate for everyone, to compare with the list of shim.
@@ -89,7 +114,7 @@ fn case(card: &str, there: &str, mok_list: Option<&[u8]>) -> Case {
     for m in catalogue.modifications.iter().filter(|m| m.id != KEY) {
         let Some(check) = &m.check else { continue };
         let mut done = Execution::succeeds().changing(check, 0);
-        if m.choice.as_deref() == Some("nvidia") {
+        if let Some(there) = there.filter(|_| m.choice.as_deref() == Some("nvidia")) {
             done = done.changing(&check_of(&catalogue, there), 1);
         }
         computer = computer.when_run(&m.commands, done);
@@ -257,7 +282,7 @@ fn a_request_that_fails_leaves_the_driver_and_does_not_forbid_to_restart() {
     assert!(case.has("nvidia-signed"));
     let next = format!(
         "\nRemaining step: nvidia-driver, cuda are still to come: {KEY} has to be done first. \
-         Nothing replaces nvidia-signed until then. Run this command again with the same options.\n"
+         Until then, nothing replaces nvidia-signed. Run this command again with the same options.\n"
     );
     assert!(output.contains(&next), "{output}");
     assert!(!output.contains("Better not restart yet"), "{output}");
@@ -330,4 +355,127 @@ fn the_json_tells_what_waits_for_the_local_key_and_what_stays() {
     let driver = excluded.find(|e| e["id"] == "nvidia-driver").unwrap();
     let reason = json!({ "code": "awaiting-local-key", "key": KEY });
     assert_eq!(driver["reason"], reason);
+}
+
+/// Neither the kernel nor what makes it start by default comes before its key, so whatever happens
+/// at the MOK screen, the computer starts with the kernel of Fedora.
+#[test]
+fn the_cachyos_kernel_only_comes_once_the_local_key_is_confirmed() {
+    for card in OTHER_CARDS {
+        let case = case_without_driver(card, Some(&OTHER_KEY()));
+        let options = ["--add", LTO];
+
+        // The first pass explains both, before the agreement, and only asks for the key.
+        let (exit, output) = case.apply(&options, "\ny\ny\n\ny\n");
+        assert_eq!(exit, Exit::Success, "{output}");
+        assert_eq!(case.executed(), [KEY], "{output}");
+        let (plan, end) = output.split_once("Apply 1 change").expect(&output);
+        let told = format!(
+            "\nInformation: {LTO}, {DEFAULT} are to come later, once Secure Boot accepts the key \
+             made on this computer. {KEY} asks for this key, which you confirm on a blue screen at \
+             the next start. Until then, Secure Boot would refuse the CachyOS kernel, so it is not \
+             installed, and the computer starts with the kernel of Fedora, even if you miss that \
+             screen. After that start, run pixodrome-cli apply again with the same options. If \
+             Secure Boot already accepts this key, no blue screen comes: run it again at once.\n"
+        );
+        assert!(plan.contains(&told), "{plan}");
+        for text in [
+            "Games that use Easy Anti-Cheat v2 refuse to start while this key is enrolled",
+            "With Secure Boot, this kernel protects itself less than the one of Fedora",
+        ] {
+            assert!(plan.contains(text), "{text}\n{plan}");
+        }
+        let next = format!(
+            "\nRemaining step: restart, and confirm the key on the blue screen. Then run this \
+             command again with the same options: only then does Pixodrome apply {LTO}, {DEFAULT}. \
+             Until then, the computer starts with the kernel of Fedora, even if you miss that \
+             screen.\n"
+        );
+        assert!(end.contains(&next), "{end}");
+        assert_eq!(case.computer.restarts(), [Restart::Normal]);
+
+        // The screen is missed: the key is asked for again, with another code.
+        case.miss_the_mok_screen();
+        let (exit, output) = case.apply(&["--resume"], "\ny\ny\n\ny\n");
+        assert_eq!(exit, Exit::Success, "{output}");
+        let changes =
+            format!("- Still to do: {KEY}.\n- To come later, see below: {LTO}, {DEFAULT}.\n\n");
+        assert!(output.contains(&changes), "{output}");
+        assert_eq!(case.executed(), [KEY, KEY], "{output}");
+        let codes = case.computer.mok_codes();
+        let [first, second] = &codes[..] else {
+            panic!("{codes:?}");
+        };
+        assert_ne!(first, second);
+        assert!(output.contains(second.as_ref().unwrap()), "{output}");
+        assert!(!case.has(LTO));
+
+        // Once it is confirmed, the kernel comes, and the entry for the protected games does not.
+        case.confirm_on_the_mok_screen();
+        let (exit, output) = case.apply(&["--resume"], "\ny\n\nn\n");
+        assert_eq!(exit, Exit::Success, "{output}");
+        let changes = format!("- Done now: {KEY}.\n- Still to do: {LTO}, {DEFAULT}.\n");
+        assert!(output.contains(&changes), "{output}");
+        assert_eq!(case.executed(), [KEY, KEY, LTO, DEFAULT], "{output}");
+        assert!(!output.contains("to come later"), "{output}");
+    }
+}
+
+#[test]
+fn an_enrolled_key_brings_the_kernel_in_one_pass() {
+    for card in OTHER_CARDS {
+        let case = case_without_driver(card, None);
+        case.confirm_on_the_mok_screen();
+        let (exit, output) = case.apply(&["--add", LTO], "\ny\n\nn\n");
+        assert_eq!(exit, Exit::Success, "{output}");
+        assert_eq!(case.executed(), [LTO, DEFAULT], "{output}");
+        assert!(!output.contains("to come later"), "{output}");
+    }
+}
+
+#[test]
+fn the_json_tells_the_two_passes_of_the_kernel() {
+    let case = case_without_driver(OTHER_CARDS[0], None);
+    let plan = |options: &[&str]| {
+        let arguments = [&["plan", "--json"], options].concat();
+        let (exit, output, _) = run_command(None, &case.computer, &arguments, "");
+        (exit, serde_json::from_str::<Value>(&output).unwrap())
+    };
+    let reason = |plan: &Value, id: &str| {
+        let mut excluded = plan["excluded"].as_array().unwrap().iter();
+        excluded.find(|e| e["id"] == id).unwrap()["reason"].clone()
+    };
+    let (_, before) = plan(&[]);
+    let on_request = json!({ "code": "key-on-request", "key": KEY, "setup_mode": false });
+    assert_eq!(reason(&before, LTO), on_request);
+
+    let (_, first) = plan(&["--add", LTO]);
+    let warning = json!({
+        "code": "local-key-first",
+        "key": KEY,
+        "waiting": [LTO, DEFAULT],
+        "kept": [],
+    });
+    assert_eq!(first["warnings"], json!([warning]));
+    let awaiting = json!({ "code": "awaiting-local-key", "key": KEY });
+    assert_eq!(reason(&first, LTO), awaiting);
+    assert_eq!(reason(&first, DEFAULT), awaiting);
+    let incompatible = json!({ "code": "incompatible", "with": [KEY] });
+    assert_eq!(reason(&first, EAC), incompatible);
+
+    // The protected games and this kernel cannot be together.
+    let (exit, refused) = plan(&["--add", LTO, "--add", EAC]);
+    assert_eq!(exit, Exit::IncompatibleChoices);
+    let error = json!({ "code": "incompatible", "choices": [EAC, LTO], "conflict": [EAC, KEY] });
+    assert_eq!(refused["errors"], json!([error]));
+    let arguments = ["plan", "--add", LTO, "--add", EAC];
+    let (_, output, errors) = run_command(None, &case.computer, &arguments, "");
+    let told = format!(
+        "{EAC} and {KEY} (needed by {LTO}) are incompatible: the games that use Easy Anti-Cheat \
+         v2 refuse to start while this key is enrolled"
+    );
+    assert!([output, errors].concat().contains(&told));
+    // Nor may the settings of the firmware get round that.
+    let (exit, _) = plan(&["--add", LTO, "--refuse", KEY]);
+    assert_eq!(exit, Exit::IncompatibleChoices);
 }

@@ -629,9 +629,10 @@ fn explains_a_refused_kernel_and_the_two_ways_on_amd_and_intel() {
                  also after updates: see kernel-fedora-default below. Without a kernel of Fedora to start, it \
                  changes nothing, and tells what to do. What you can do, as you prefer:
    - stay on the kernel of Fedora: there is nothing else to do;
-   - use the CachyOS kernel with Secure Boot, signed with a key of your own, with --add kernel-cachyos-lto. It \
-takes a step in the firmware settings, the Setup Mode, which Pixodrome explains. Once signed, this kernel is the \
-default one again;",
+   - use the CachyOS kernel with Secure Boot, signed with a key made on this computer, with --add \
+secure-boot-mok. It takes a code to type at the next start, which Pixodrome gives. After that start, run Pixodrome \
+again: it signs this kernel, which is then the default one again. Games that use Easy Anti-Cheat v2 refuse to start \
+while this key is enrolled;",
                 OFF,
                 "
    This plan does not uninstall kernel-cachyos-lto. To remove the CachyOS kernels yourself, once the kernel of \
@@ -644,10 +645,9 @@ Fedora is in use: sudo dnf remove 'kernel-cachyos*-core' 'kernel-cachyos*-devel'
     let refused = about_the_kernel(amd(), &["--refuse", "kernel-fedora-default"]);
     let menu = "This plan does not change the default kernel: you may have to choose in this menu at each start.";
     assert!(refused.contains(menu), "{refused}");
+    // No key of the firmware is erased: nothing differs on a Dell.
     let dell = about_the_kernel(amd().made_by("Dell Inc.", "Dell Inc.", 3, ""), &[]);
-    let risk = "with --add secure-boot-key --add kernel-cachyos-lto. It takes a step in the firmware settings, the \
-                Setup Mode, which Pixodrome explains. This erases keys of the firmware, a risk on this computer";
-    assert!(dell.contains(risk), "{dell}");
+    assert_eq!(dell, about_the_kernel(amd(), &[]));
 }
 
 #[test]

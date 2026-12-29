@@ -381,7 +381,16 @@ pub fn choice_error(error: &ChoiceError) -> String {
                     format!("{id} (needed by {choice})")
                 }
             };
-            format!("{} and {} are incompatible", side(0), side(1))
+            // What the user asked for is a use of the computer, not a key.
+            let why = if ["eac-boot-entry", "secure-boot-mok"]
+                .iter()
+                .all(|id| conflict.iter().any(|conflict| conflict == id))
+            {
+                ": the games that use Easy Anti-Cheat v2 refuse to start while this key is enrolled"
+            } else {
+                ""
+            };
+            format!("{} and {} are incompatible{why}", side(0), side(1))
         }
     }
 }
@@ -533,20 +542,14 @@ fn refused_kernels(refused: &RefusedKernels, fedora: FedoraDefault, ways: &[WayO
                 "stay on the kernel of Fedora: there is nothing else to do".into()
             }
             WayOut::ProtectedGames { add } => protected_games(add),
-            WayOut::SignKernels { add, risky } => {
-                let risk = if *risky {
-                    ". This erases keys of the firmware, a risk on this computer made by Dell: \
-                     Pixodrome explains it once you have added this"
-                } else {
-                    ""
-                };
-                format!(
-                    "use the CachyOS kernel with Secure Boot, signed with a key of your own, with \
-                     {}. It takes a step in the firmware settings, the Setup Mode, which \
-                     Pixodrome explains{risk}. Once signed, this kernel is the default one again",
-                    additions(add)
-                )
-            }
+            WayOut::SignKernels { add } => format!(
+                "use the CachyOS kernel with Secure Boot, signed with a key made on this computer, \
+                 with {}. It takes {}. After that start, run Pixodrome again: it signs this \
+                 kernel, which is then the default one again. Games that use Easy Anti-Cheat v2 \
+                 refuse to start while this key is enrolled",
+                additions(add),
+                signing_step(false)
+            ),
             WayOut::SignDriver { add, setup_mode } => {
                 let step = signing_step(*setup_mode);
                 let still = match refused.cause {
@@ -798,16 +801,25 @@ pub fn warning(warning: &Warning) -> String {
              {SETUP_MODE_RISK}. Look for your model on the support site of Dell first. \
              pixodrome-cli apply shows how Dell repairs both: note it before you restart"
         ),
-        Warning::LocalKeyFirst { key, waiting, kept } => format!(
-            "{} {} to come later, once Secure Boot accepts the key made on this computer. {key} \
-             asks for this key, which you confirm on a blue screen at the next start. Until then, \
-             Secure Boot would refuse the new driver, so nothing replaces {}, even if you miss \
-             that screen. After that start, run pixodrome-cli apply again with the same options. \
-             If Secure Boot already accepts this key, no blue screen comes: run it again at once",
-            waiting.join(", "),
-            are(waiting),
-            kept.join(", ")
-        ),
+        Warning::LocalKeyFirst { key, waiting, kept } => {
+            let until_then = if kept.is_empty() {
+                "Secure Boot would refuse the CachyOS kernel, so it is not installed, and the \
+                 computer starts with the kernel of Fedora"
+                    .into()
+            } else {
+                let kept = kept.join(", ");
+                format!("Secure Boot would refuse the new driver, so nothing replaces {kept}")
+            };
+            format!(
+                "{} {} to come later, once Secure Boot accepts the key made on this computer. \
+                 {key} asks for this key, which you confirm on a blue screen at the next start. \
+                 Until then, {until_then}, even if you miss that screen. After that start, run \
+                 pixodrome-cli apply again with the same options. If Secure Boot already accepts \
+                 this key, no blue screen comes: run it again at once",
+                waiting.join(", "),
+                are(waiting)
+            )
+        }
         Warning::UsageToChoose { usages } => usage_to_choose(usages),
         Warning::EacEntryLater {
             id,
@@ -1073,9 +1085,19 @@ fn excluded_reason(reason: &ExcludedReason) -> String {
         ExcludedReason::AwaitingLocalKey { key } => {
             format!("Secure Boot has to accept the key of {key} first, see the information above")
         }
-        ExcludedReason::KeyOnRequest { key } => format!(
+        ExcludedReason::KeyOnRequest {
+            key,
+            setup_mode: true,
+        } => format!(
             "with Secure Boot, it needs {key}, which the firmware only accepts in Setup Mode. It \
              only comes if you add it"
+        ),
+        ExcludedReason::KeyOnRequest {
+            key,
+            setup_mode: false,
+        } => format!(
+            "with Secure Boot, it needs {key}, which you confirm on a blue screen at the next \
+             start. It only comes if you add it, in two passes: the key, then this"
         ),
         ExcludedReason::UndoesBeforeRestart { undone } => format!(
             "it would undo {}, just applied, before the restart that it waits for. Until then, it \

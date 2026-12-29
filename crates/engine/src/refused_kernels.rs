@@ -3,10 +3,10 @@
 //! can be done. The same for a driver of the NVIDIA card that it refuses. See docs/adr/0008.
 
 use crate::driver_module::DriverSignature;
-use crate::local_key_first::NextPass;
+use crate::local_key_first::{LOCAL_KEY_REQUEST, NextPass};
 use crate::resolution::{NVIDIA_DRIVERS, Resolution, Selection};
 use crate::secure_boot::{
-    KernelVerdict, RefusedKernels, driver_for_secure_boot, kernel_verdict, refused_kernels_after,
+    RefusedKernels, driver_for_secure_boot, may_have_nvidia_card, refused_kernels_after,
     way_back_to_fedora,
 };
 use crate::states::Signer;
@@ -57,7 +57,7 @@ impl<'a> Resolution<'a, '_> {
             Some(repair) if selection.contains(&repair.id) => FedoraDefault::ToRun,
             _ => FedoraDefault::LeftOut,
         };
-        let ways = self.ways_out(&refused.kernels, selection);
+        let ways = self.ways_out(selection);
         Some(Warning::RefusedKernels {
             refused,
             fedora_default,
@@ -66,7 +66,7 @@ impl<'a> Resolution<'a, '_> {
     }
 
     /// The driver for the NVIDIA card comes first: it decides what is displayed.
-    fn ways_out(&self, kernels: &[String], selection: &Selection<'a>) -> Vec<WayOut> {
+    fn ways_out(&self, selection: &Selection<'a>) -> Vec<WayOut> {
         let is_driver = |m: &&Modification| m.choice.as_deref() == Some(NVIDIA_DRIVERS);
         let mut modifications = self.catalogue.modifications.iter();
         let applied = modifications.find(|m| is_driver(m) && self.is_in_place(m));
@@ -97,7 +97,7 @@ impl<'a> Resolution<'a, '_> {
         } else {
             ways.extend(applied.and_then(|driver| self.driver_signing_way(driver)));
         }
-        ways.extend(self.signing_way(kernels));
+        ways.extend(self.signing_way(selection));
         ways.push(WayOut::TurnSecureBootOff);
         ways
     }
@@ -229,28 +229,24 @@ impl<'a> Resolution<'a, '_> {
         })
     }
 
-    /// To sign those of these kernels that can be, through the Setup Mode.
-    fn signing_way(&self, kernels: &[String]) -> Option<WayOut> {
-        let modifications = self.catalogue.modifications.iter();
-        let key = modifications.clone().find(|m| m.needs_setup_mode)?;
-        if self.analysis.state(key) == State::Done {
+    /// To have them signed with the local key, once it is enrolled. Of no use next to an NVIDIA
+    /// card, whose driver they refuse.
+    fn signing_way(&self, selection: &Selection<'a>) -> Option<WayOut> {
+        let key = self.possible(LOCAL_KEY_REQUEST)?;
+        let mut keys = self.catalogue.modifications.iter();
+        let has_personal_key =
+            keys.any(|m| m.needs_setup_mode && self.analysis.state(m) == State::Done);
+        if selection.contains(&key.id)
+            || has_personal_key
+            || self.analysis.state(key) == State::Done
+            || may_have_nvidia_card(self.analysis)
+        {
             return None;
         }
-        let mut add: Vec<_> = kernels.to_vec();
-        add.retain(|kernel| self.possible(kernel).is_some());
-        if add.is_empty() {
-            // A leftover is signed with the kernels of the catalogue.
-            let mut kernels = self.catalogue.modifications.iter();
-            let kernel = kernels.find(|m| m.unsigned_kernel && self.possible(&m.id).is_some());
-            add.extend(kernel.map(|kernel| kernel.id.clone()));
-        }
-        let risky = self.analysis.is_setup_mode_risky();
-        if risky {
-            add.insert(0, key.id.clone());
-        }
+        let add = vec![key.id.clone()];
         let with = self.with_additions(&add)?;
-        let verdict = kernel_verdict(self.catalogue, self.analysis, |m| with.contains(&m.id));
-        (verdict == KernelVerdict::Usable).then_some(WayOut::SignKernels { add, risky })
+        with.contains(&key.id)
+            .then_some(WayOut::SignKernels { add })
     }
 
     /// What the plan would come to if the user added these too: nothing if that is

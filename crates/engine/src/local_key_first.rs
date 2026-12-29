@@ -1,10 +1,8 @@
-//! The local key first: what works is only replaced by what this key signs once Secure Boot has it.
-//! The user may miss the MOK screen, and would then have neither. The first pass asks for
-//! the key, the next one does what waited. The plan and the root helper follow the same rule,
+//! The local key first: what works is only replaced by what this key signs once Secure Boot has it,
+//! and a CachyOS kernel only comes then, already signed. The user may miss the MOK screen, and would
+//! then have neither. The first pass asks for the key, the next one does what waited. The plan and the root helper follow the same rule,
 //! but each asks in its own way whether the key is still to enrol: root never trusts the copy of
 //! its certificate that the plan reads.
-//!
-//! For something else than a driver, only [`kept_instead_of`] changes.
 
 use crate::driver_module::{DriverSignature, is_driver};
 use crate::resolution::{NVIDIA_DRIVERS, Resolution, Selection};
@@ -20,7 +18,7 @@ pub(crate) struct NextPass<'a> {
     pub(crate) key: &'a Modification,
     /// In the order of application, with what needs them.
     pub(crate) waiting: Vec<&'a Modification>,
-    /// What stays until then, or perhaps: modifications and leftovers.
+    /// What stays until then, or perhaps: modifications and leftovers. Empty for a kernel.
     pub(crate) kept: Vec<&'a str>,
 }
 
@@ -90,7 +88,8 @@ pub(crate) struct OnMachine<'f> {
 }
 
 /// The rule: what this computer keeps instead of this modification as long as the local key is
-/// to enrol. `None` if it does not have to wait. A doubt keeps what is perhaps there.
+/// to enrol. `None` if it does not have to wait. A doubt keeps what is perhaps there. Nothing for a
+/// kernel and what makes it start by default, which wait all the same: the kernel of Fedora starts.
 pub(crate) fn kept_instead_of<'a>(
     modification: &Modification,
     catalogue: &'a Catalogue,
@@ -101,13 +100,16 @@ pub(crate) fn kept_instead_of<'a>(
         .requires_if_secure_boot
         .iter()
         .any(|key| key == LOCAL_KEY_REQUEST);
-    if !is_signed_by_it || !is_driver(modification) {
+    if !is_signed_by_it {
         return None;
     }
     let may_be_there = |presence| !matches!(presence, Presence::Absent);
     // It replaces nothing: it is already there, or no other one is.
     if matches!((found.modification)(modification), Presence::Found) {
         return None;
+    }
+    if !is_driver(modification) {
+        return Some(Vec::new());
     }
     let drivers = catalogue.modifications.iter().filter(|m| {
         is_driver(m)

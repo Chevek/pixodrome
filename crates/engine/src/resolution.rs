@@ -3,7 +3,7 @@
 
 use crate::cachyos;
 use crate::eac::EAC_ENTRY;
-use crate::local_key_first::NextPass;
+use crate::local_key_first::{LOCAL_KEY_REQUEST, NextPass};
 use crate::secure_boot::{
     KernelRefusal, KernelVerdict, RefusedKernels, kernel_verdict, signs_kernels, way_back_to_fedora,
 };
@@ -291,14 +291,11 @@ impl<'a, 'i> Resolution<'a, 'i> {
         &self,
         selection: &Selection<'a>,
     ) -> Option<(Vec<&'a Modification>, &'a str)> {
-        let (candidates, choice) = selection.0.iter().find_map(|selected| {
+        let (dependent, candidates, choice) = selection.0.iter().find_map(|selected| {
             let unmet = unmet_alternatives(selected.modification, self.analysis, selection)?;
-            Some((unmet, selected.choice?))
+            Some((selected.modification, unmet, selected.choice?))
         })?;
-        let mut candidates: Vec<_> = candidates
-            .iter()
-            .filter_map(|id| self.possible(id))
-            .collect();
+        let mut candidates = self.possible_among(candidates, dependent);
         // One that would be retained anyway spares the user an addition.
         let (anyway, _) = self.preselect(selection.clone());
         candidates.sort_by_key(|candidate| {
@@ -311,6 +308,27 @@ impl<'a, 'i> Resolution<'a, 'i> {
             (!added, risky, !applied, !preferred, !anyway)
         });
         Some((candidates, choice))
+    }
+
+    /// Those of these alternative prerequisites that are possible. A CachyOS kernel only takes the
+    /// key that this computer can enrol now, if there is one: the personal key in Setup Mode, or
+    /// else the local key. Nobody goes to the settings of the firmware by default, because of a
+    /// conflict for example.
+    fn possible_among(&self, ids: &[String], dependent: &Modification) -> Vec<&'a Modification> {
+        let mut possible: Vec<_> = ids.iter().filter_map(|id| self.possible(id)).collect();
+        let in_setup_mode = self.are_detected(&[Detection::SetupMode]);
+        let is_out_of_reach = |key: &Modification| {
+            let may_be_there = key.needs_setup_mode
+                && !self.is_key_on_request(key)
+                && self.analysis.state(key) != State::ToDo;
+            key.needs_setup_mode != in_setup_mode
+                && !may_be_there
+                && !self.choices.added.contains(&key.id)
+        };
+        if dependent.unsigned_kernel && !possible.iter().all(|key| is_out_of_reach(key)) {
+            possible.retain(|key| !is_out_of_reach(key));
+        }
+        possible
     }
 
     /// A prerequisite still to add, or what lifts an exclusion, and the choice
@@ -1131,13 +1149,15 @@ impl<'a, 'i> Resolution<'a, 'i> {
         let unmet = self.unmet_prerequisites(modification, &available);
         reasons.extend(unmet.into_iter().map(|reason| match on_request {
             true => reason,
-            false => self.with_its_key(reason),
+            false => self.with_its_key(reason, modification),
         }));
-        // To know before asking for it: this key takes a step in the firmware.
+        // To know before asking for it: this key takes a restart, or a step in the firmware.
         if modification.unsigned_kernel && reasons == [ExcludedReason::NotSelected] {
             let available = |id: &str| self.is_available(id, selection, false);
             let unmet = self.unmet_prerequisites(modification, &available);
-            let key = unmet.into_iter().map(|reason| self.with_its_key(reason));
+            let key = unmet
+                .into_iter()
+                .map(|reason| self.with_its_key(reason, modification));
             let key = key.filter(|r| matches!(r, ExcludedReason::KeyOnRequest { .. }));
             reasons.splice(..0, key);
         }
@@ -1225,21 +1245,23 @@ impl<'a, 'i> Resolution<'a, 'i> {
     }
 
     /// Says so if all that is missing is a key that only comes on request.
-    fn with_its_key(&self, unmet: ExcludedReason) -> ExcludedReason {
+    fn with_its_key(&self, unmet: ExcludedReason, dependent: &Modification) -> ExcludedReason {
         let (ExcludedReason::MissingPrerequisites { missing: ids }
         | ExcludedReason::NoAlternativePrerequisite { candidates: ids }) = &unmet
         else {
             return unmet;
         };
-        let mut possible = ids.iter().filter_map(|id| self.possible(id));
-        match (possible.next(), possible.next()) {
-            (Some(key), None)
-                if self.is_key_on_request(key) && !self.choices.refused.contains(&key.id) =>
-            {
-                ExcludedReason::KeyOnRequest {
-                    key: key.id.clone(),
-                }
-            }
+        let is_on_request = |key: &Modification| {
+            let is_local = dependent.unsigned_kernel
+                && key.id == LOCAL_KEY_REQUEST
+                && self.analysis.state(key) != State::Done;
+            (is_local || self.is_key_on_request(key)) && !self.choices.refused.contains(&key.id)
+        };
+        match self.possible_among(ids, dependent)[..] {
+            [key] if is_on_request(key) => ExcludedReason::KeyOnRequest {
+                key: key.id.clone(),
+                setup_mode: key.needs_setup_mode,
+            },
             _ => unmet,
         }
     }

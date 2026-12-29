@@ -1504,36 +1504,39 @@ fn explains_the_risk_of_the_setup_mode_on_a_dell() {
                  movbe xsave";
     let machine = FakeMachine::fedora("45", "GNOME")
         .file(INSTALLED, include_str!("../../../modifications.toml"))
-        .pci(&[("0x1002", "0x744c", "0x030000")])
+        .pci(&[("0x10de", "0x2b85", "0x030000")])
         .file("/proc/cpuinfo", &format!("flags : {flags}\n"))
         .other_commands(1)
         .secure_boot(true, None)
         .made_by("Dell Inc.", "Dell Inc.", 3, "");
-    let (_, output, _) = command(&["plan", "--add", "kernel-cachyos-lto"], &machine);
+    let (_, output, _) = command(
+        &[
+            "plan",
+            "--add",
+            "nvidia-driver",
+            "--refuse",
+            "secure-boot-mok",
+        ],
+        &machine,
+    );
     let (before, left_out) = output.split_once("\nWould not be applied").unwrap();
     for text in [
-        "\nWarning: secure-boot-key is left out, with what needs it: kernel-cachyos-lto, ",
+        "\nWarning: secure-boot-key is left out, with what needs it: nvidia-driver, ",
         "black screen",
         "--add secure-boot-key",
     ] {
         assert!(before.contains(text), "{text}\n{output}");
     }
     assert!(!before.contains("--firmware-setup"), "{output}");
-    let (_, kernel) = left_out.split_once("kernel-cachyos-lto, optional").unwrap();
+    let (_, driver) = left_out.split_once("nvidia-driver, optional").unwrap();
     let why = "   Why not: enrolling secure-boot-key could keep this Dell computer from starting";
     assert!(
-        kernel.split_once("\n\n").unwrap().0.contains(why),
-        "{kernel}"
+        driver.split_once("\n\n").unwrap().0.contains(why),
+        "{driver}"
     );
 
     let (_, output, _) = command(
-        &[
-            "plan",
-            "--add",
-            "secure-boot-key",
-            "--add",
-            "kernel-cachyos-lto",
-        ],
+        &["plan", "--add", "secure-boot-key", "--add", "nvidia-driver"],
         &machine,
     );
     let (_, risk) = output
@@ -1559,11 +1562,12 @@ fn explains_the_steps_of_the_setup_mode() {
     // Nothing invites to these steps before a request.
     let (_, output, _) = command(&["plan"], &machine().secure_boot(true, None));
     assert!(!output.contains("erasing its platform key"), "{output}");
-    let why = "Why not: with Secure Boot, it needs secure-boot-key, which the firmware only accepts \
-               in Setup Mode. It only comes if you add it";
+    let why = "Why not: with Secure Boot, it needs secure-boot-mok, which you confirm on a blue screen \
+               at the next start. It only comes if you add it, in two passes: the key, then this";
     assert!(output.contains(why), "{output}");
 
-    let added = ["plan", "--add", "kernel-cachyos-lto"];
+    let key = ["--add", "secure-boot-key"];
+    let added = [&["plan", "--add", "kernel-cachyos-lto"], &key[..]].concat();
     let (exit, output, _) = command(&added, &machine().secure_boot(true, None));
     assert_eq!(exit, Exit::Success);
     // What the user asked for is not among what is left out.
@@ -1733,8 +1737,8 @@ Secure Boot is on.
    - This computer checks what starts.
    - Games that need Easy Anti-Cheat v2, like Fortnite, can start under Linux.
    - Some games for Windows need it too, like Battlefield 6.
-   - The kernel is the one of Fedora. The CachyOS kernel only comes in addition, if you ask for it, with a step \
-in the firmware settings.
+   - The kernel is the one of Fedora. The CachyOS kernel only comes in addition, if you ask for it, once you \
+have confirmed a key made on this computer, on a blue screen at the next start.
    If you turn it off:
    - This computer no longer checks what starts: that removes a protection.
    - Games that need Easy Anti-Cheat v2, like Fortnite, do not start under Linux.
