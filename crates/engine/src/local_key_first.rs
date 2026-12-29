@@ -82,8 +82,8 @@ impl From<&NextPass<'_>> for Warning {
 pub(crate) struct OnMachine<'f> {
     pub(crate) modification: &'f dyn Fn(&Modification) -> Presence,
     pub(crate) leftover: &'f dyn Fn(&Leftover) -> Presence,
-    /// Whether Secure Boot refuses the driver in use, for certain. Not if its key only waits for
-    /// the MOK screen, nor without an answer.
+    /// Whether Secure Boot refuses the driver in use, for certain and whatever kernel starts. Not
+    /// if its key only waits for the MOK screen, nor without an answer.
     pub(crate) refuses_driver: &'f dyn Fn() -> bool,
 }
 

@@ -110,6 +110,11 @@ pub(crate) fn unsuited_reasons(
     {
         open.extend(having(&Detection::SIGNATURES, Answer::Undetermined));
     }
+    // The card decides which CachyOS kernel comes, with which driver: no variant on a guess.
+    if modification.unsigned_kernel {
+        let cards = [Detection::GpuNvidiaCurrent, Detection::GpuNvidia580xx];
+        open.extend(having(&cards, Answer::Undetermined));
+    }
     let mut detections = Vec::new();
     for detection in open {
         if !detections.contains(&detection) {

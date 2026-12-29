@@ -62,7 +62,8 @@ pub enum SecureBootEffect {
     /// The personal key signs the CachyOS kernel: it is in the firmware, or the Setup
     /// Mode lets it in. Or the local key signs the one that is installed.
     CachyosSigned,
-    /// No CachyOS kernel is possible, because of the NVIDIA card.
+    /// No CachyOS kernel is possible as long as Secure Boot is not on, because of the NVIDIA card:
+    /// the local key, which signs its driver, can only be enrolled then.
     CachyosImpossible,
     /// The plan has the CachyOS kernel, or would if the user asked for it, without a step in
     /// the firmware.
@@ -326,8 +327,8 @@ pub struct RefusedKernels {
 pub enum KernelRefusal {
     /// No key that the firmware accepts is known to have signed them: they do not start.
     NotSigned,
-    /// The personal key signs them, so they start, but they refuse the driver of the NVIDIA
-    /// card. See `documentations/noyaux.md`.
+    /// Only the personal key signs them, so they start, but they refuse the driver of the NVIDIA
+    /// card: they only take the keys of shim for it. See `documentations/noyaux.md`.
     RefusesDriver,
     /// One or the other: the card is NVIDIA, or perhaps, and nothing tells whether the personal key signed them.
     Undetermined,
@@ -377,7 +378,7 @@ pub(crate) fn refused_kernels_after(
 }
 
 /// The CachyOS kernels of this machine: modifications, then leftovers.
-fn installed_kernels(catalogue: &Catalogue, analysis: &Analysis) -> Vec<String> {
+pub(crate) fn installed_kernels(catalogue: &Catalogue, analysis: &Analysis) -> Vec<String> {
     let modifications = catalogue.modifications.iter();
     let applied = modifications.filter(|m| m.unsigned_kernel && analysis.state(m).is_applied());
     let leftovers = catalogue.leftovers.iter();
@@ -433,7 +434,10 @@ pub(crate) fn kernel_verdict(
     // Without any yet, the one that comes is signed as it arrives.
     let comes_signed =
         has_local_key(catalogue, analysis) && installed_kernels(catalogue, analysis).is_empty();
-    let is_signed = is_signed || is_signed_locally || comes_signed;
+    // The same key then signs the driver, and shim has it.
+    if is_signed_locally || comes_signed {
+        return KernelVerdict::Usable;
+    }
     let refuses_driver = may_have_nvidia_card(analysis);
     match (is_signed, refuses_driver) {
         (true, true) => KernelVerdict::Refused(KernelRefusal::RefusesDriver),
@@ -445,7 +449,7 @@ pub(crate) fn kernel_verdict(
 }
 
 /// Whether the local key is enrolled, and stays so.
-fn has_local_key(catalogue: &Catalogue, analysis: &Analysis) -> bool {
+pub(crate) fn has_local_key(catalogue: &Catalogue, analysis: &Analysis) -> bool {
     let mut modifications = catalogue.modifications.iter();
     let request = modifications.find(|m| m.id == LOCAL_KEY_REQUEST);
     // To do all the same: the next start removes it.

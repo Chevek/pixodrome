@@ -89,6 +89,61 @@ expect "a signature that modinfo cannot read" 126 module "$fedora"
 no_module "$fedora"
 expect "no module: nothing is refused" 0 module "$fedora"
 
+# A module that is not built yet: the key of akmods, or the copy of its certificate, that everyone
+# reads.
+certs="$PIXODROME_ROOT/etc/pki/akmods/certs" copy="$PIXODROME_ROOT/var/lib/pixodrome/local-key.der"
+mkdir -p "$certs" "${copy%/*}"
+expect "no key of this computer" 1 built "$cachyos"
+cp "$keys/local.der" "$certs/public_key.der"
+expect "a key of the firmware: a kernel of Fedora would take it" 0 built "$fedora"
+expect "a key of the firmware: one of CachyOS would not" 1 built "$cachyos"
+grep -qF "only take a key confirmed on the MOK screen" "$PIXODROME_ROOT/reason" || { cat "$PIXODROME_ROOT/reason"; exit 1; }
+rm "$variables/$db"
+expect "a key that nothing trusts" 1 built "$fedora"
+trust "MokNew-$shim" local
+for kernel in "$fedora" "$cachyos"; do expect "a key that waits for the MOK screen: $kernel" 10 built "$kernel"; done
+rm "$variables/MokNew-$shim"; trust "$mok" fedora-ca local
+for kernel in "$fedora" "$cachyos"; do expect "the local key is enrolled: $kernel" 0 built "$kernel"; done
+trust "MokDel-$shim" local
+expect "it goes at the next start" 1 built "$cachyos"
+rm "$variables/MokDel-$shim"
+mv "$certs/public_key.der" "$copy"
+expect "only the copy can be read" 0 built "$cachyos"
+if [[ $EUID -ne 0 ]]; then
+    chmod 000 "$certs"
+    expect "the copy, without root" 0 built "$cachyos"
+    rm "$copy"
+    expect "without root nor a copy: no answer" 126 built "$cachyos"
+    chmod 755 "$certs"
+fi
+rm -rf "$copy" "$certs"
+firmware 0
+expect "Secure Boot off: no key is needed" 0 built "$cachyos"
+firmware 1
+
+# The driver, wherever it is: one kernel that starts and loads its module is enough.
+card 0x10de; driver nvidia-driver 620.85.02
+driver_is() { expect "the driver: $1" "$2" driver; }
+kernel_signed_by "$fedora" fedora-signer; kernel_signed_by "$cachyos" local
+trust "$mok" fedora-ca; trust "$db" local
+module "$cachyos" 620.85.02 local; no_module "$fedora"
+driver_is "the only kernel that has it refuses a key of the firmware" 1
+module "$fedora" 620.85.02 local
+driver_is "a kernel of Fedora takes this key" 0
+kernel_signed_by "$fedora"
+driver_is "but it does not start" 1
+kernel_signed_by "$fedora" fedora-signer; module "$fedora" 610.1 local
+driver_is "its module is that of another version" 1
+module "$fedora" 620.85.02 unreadable
+driver_is "nothing tells who signed it" 126
+module "$fedora" 620.85.02 other; trust "MokNew-$shim" other
+driver_is "its key is only requested" 10
+rm "$variables/MokNew-$shim" "$variables/$db"; trust "$mok" fedora-ca local
+driver_is "the local key is enrolled: a kernel of CachyOS takes it" 0
+no_module "$cachyos"; no_module "$fedora"
+driver_is "no kernel has it" 1
+trust "$mok" fedora-ca; trust "$db" local
+
 # What cannot be read is never a refusal.
 kernel_signed_by "$fedora" local; module "$fedora" 620.85.02 other
 for name in "$db" "$mok" "SetupMode-$vendor" "SecureBoot-$vendor"; do
