@@ -7,7 +7,7 @@ use std::io::ErrorKind;
 use fake_machine::FakeMachine;
 use pixodrome_engine::{
     Answer, Brand, Choices, Detection, ExcludedReason, FORMER_LOCAL_KEY, LOCAL_KEY, LocalKey,
-    analyse, compute_plan, load_catalogue,
+    NO_LOCAL_KEY, analyse, compute_plan, known_local_key, load_catalogue,
 };
 
 fn answer(machine: &FakeMachine, detection: Detection) -> Answer {
@@ -416,6 +416,29 @@ fn recognises_the_local_key_by_the_copy_of_its_certificate() {
     ] {
         assert_eq!(local_key_with(list, copies), expected, "{case}");
     }
+}
+
+/// Root found no key of `akmods`: the unknown one is another key, which Pixodrome never removes.
+#[test]
+fn an_unknown_key_is_another_one_where_akmods_has_none() {
+    let list = enrolled(X509, &local_key());
+    let machine = with_variables(&[("MokListRT", SHIM, 6, &list)]);
+    let of = |machine: &FakeMachine| {
+        let (local, other) = known_local_key(machine);
+        (local, other, answer(machine, Detection::RemovableMok))
+    };
+    let perhaps = (LocalKey::Unverified, Answer::Undetermined, Answer::Yes);
+    assert_eq!(of(&machine), perhaps);
+    let looked = || machine.copy().bytes(NO_LOCAL_KEY, b"");
+    let another = (LocalKey::Absent, Answer::Yes, Answer::No);
+    assert_eq!(of(&looked()), another);
+    // A copy that cannot be read says the contrary.
+    let hidden = looked().unreadable(LOCAL_KEY, ErrorKind::PermissionDenied);
+    assert_eq!(of(&hidden), perhaps);
+    // akmods made one since then, and lost it: the copy of the former one still counts.
+    let former = looked().bytes(FORMER_LOCAL_KEY, &local_key());
+    let replaced = (LocalKey::Replaced, Answer::No, Answer::Yes);
+    assert_eq!(of(&former), replaced);
 }
 
 /// The CachyOS kernel does not accept the modules that such a key signed.

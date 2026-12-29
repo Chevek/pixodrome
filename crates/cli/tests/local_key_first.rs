@@ -434,6 +434,41 @@ fn an_enrolled_key_brings_the_kernel_in_one_pass() {
     }
 }
 
+/// `akmods` made another key, which only root can see before the first action: nothing has started
+/// when it finds out, and the next plan, with the same choices, asks for the new key first.
+#[test]
+fn a_key_made_again_is_known_from_the_next_plan() {
+    for card in OTHER_CARDS {
+        let mut case = case_without_driver(card, Some(&OTHER_KEY()));
+        case.confirm_on_the_mok_screen();
+        let machine = &case.computer.machine;
+        machine.change_command(&check_of(&case.catalogue, KEY), 1, "");
+        let mut newer = LOCAL_CERTIFICATE.to_vec();
+        newer[0] ^= 1;
+        let former = Some(LOCAL_CERTIFICATE);
+        case.computer = case
+            .computer
+            .with_local_key(&newer, former, LOCAL_KEY_CHECK, 1);
+
+        let options = ["--add", LTO];
+        let (exit, plan, errors) = run_apply(None, &case.computer, &options, "\ny\n\nn\n");
+        assert_eq!(exit, Exit::NothingApplied, "{plan}");
+        assert!(!plan.contains("to come later"), "{plan}");
+        assert_eq!(case.executed(), [""; 0]);
+        let again = "Nothing was changed. Pixodrome has just checked whether the unknown key that \
+                     Secure Boot accepts is the one made on this computer, which only the \
+                     administrator can do: run the same command again, and its new plan takes the \
+                     answer into account.\n";
+        assert!(errors.ends_with(again), "{errors}");
+
+        let (exit, output) = case.apply(&options, "\ny\ny\n\ny\n");
+        assert_eq!(exit, Exit::Success, "{output}");
+        assert_eq!(case.executed(), [KEY], "{output}");
+        let later = format!("Information: {LTO}, {DEFAULT} are to come later");
+        assert!(output.contains(&later), "{output}");
+    }
+}
+
 #[test]
 fn the_json_tells_the_two_passes_of_the_kernel() {
     let case = case_without_driver(OTHER_CARDS[0], None);

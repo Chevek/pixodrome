@@ -53,14 +53,14 @@ En Setup Mode, le noyau considère Secure Boot comme inactif. L'analyse, elle, l
 
 ### La clé locale
 
-`/etc/pki/akmods/certs` est réservé à root et à `akmods`. `pixodrome-local-key publish` en laisse le certificat dans `/var/lib/pixodrome`, lisible par tous : `local-key.der`, ce avec quoi `akmods` signe maintenant, et `former-local-key.der`, ce avec quoi il signait avant, tant que cette clé est enrôlée ou attend l'écran MOK. `openssl` réécrit le certificat : une clé secrète mise là par erreur n'est pas copiée. Quand `akmods` signe avec une ancienne clé personnelle, elle n'est pas publiée comme clé locale.
+`/etc/pki/akmods/certs` est réservé à root et à `akmods`. `pixodrome-local-key publish` en laisse le certificat dans `/var/lib/pixodrome`, lisible par tous : `local-key.der`, ce avec quoi `akmods` signe maintenant, et `former-local-key.der`, ce avec quoi il signait avant, tant que cette clé est enrôlée ou attend l'écran MOK. `openssl` réécrit le certificat : une clé secrète mise là par erreur n'est pas copiée. Quand `akmods` signe avec une ancienne clé personnelle, elle n'est pas publiée comme clé locale. S'il n'y a aucune clé locale, un fichier vide le dit : `no-local-key`. Il disparaît dès qu'il y en a une, et rien n'est affirmé d'un certificat illisible.
 
-Il est lancé par `secure-boot-mok`, et par l'assistant root avant de juger chaque demande, mise à jour préalable comprise.
+Il est lancé par `secure-boot-mok`, et par l'assistant root avant de juger chaque demande, mise à jour préalable comprise. Le plan ne peut donc pas encore savoir ce que root découvre à cet instant : une clé inconnue qui n'est pas la clé locale, ou une clé qu'`akmods` a recréée. L'assistant refuse alors la liste avant de commencer, et dit de relancer Pixodrome (`run-again`) : le plan suivant le sait, même sans aucun choix. Testé sur machine simulée (29/12/2026).
 
 | L'analyse trouve | `secure_boot.local_key` | Effet |
 |---|---|---|
 | la copie dans la liste de `shim` | `enrolled` | `secure-boot-mok` est déjà faite. « Performance » et le noyau CachyOS l'utilisent. Elle [signe les noyaux CachyOS](noyaux.md#comment-le-noyau-cachyos-est-il-signé-) |
-| une clé inconnue, sans copie | `unverified` | « peut-être celle d'`akmods` » ; `secure-boot-mok` reste `needs-root` |
+| une clé inconnue, sans copie ni `no-local-key` | `unverified` | « peut-être celle d'`akmods` » ; `secure-boot-mok` reste `needs-root` |
 | l'ancienne copie, et la nouvelle absente ou non enrôlée | `replaced` | la clé du moment est à enrôler. Un pilote signé par l'ancienne marche encore |
 | l'une des deux copies dans la liste, et une suppression en attente (`MokDel`) | `leaving` | rien n'est plus signé avec elle, ni demandé pour elle. Sans root, `MokDel` est illisible : toute suppression compte, jusqu'au redémarrage |
 | rien de tout cela | `absent` | l'inconnue, s'il y en a une, est une autre clé |
@@ -77,7 +77,7 @@ Si le firmware n'a pas de place pour la liste de `shim`, seul root lit la copie 
 
 ### La clé locale d'abord
 
-Un écran MOK manqué perd la demande. Ce que la clé signe ne doit donc pas être nécessaire au prochain démarrage. La règle vaut pour deux choses, avec Secure Boot actif : un pilote NVIDIA à remplacer, et le noyau CachyOS.
+Un écran MOK manqué perd la demande. Ce que la clé signe ne doit donc pas être nécessaire au prochain démarrage. La règle vaut pour deux choses, avec Secure Boot actif ou à réactiver : un pilote NVIDIA à remplacer, et le noyau CachyOS.
 
 **Le noyau CachyOS** vient toujours en deux passages si la clé n'est pas enrôlée :
 
@@ -97,12 +97,15 @@ Testé sur ordinateur simulé, AMD, Intel et NVIDIA, en texte et en JSON, écran
 1. tout le plan sauf « Performance » et ce qui en dépend : la clé est demandée, le pilote en place ne change pas. Redémarrer et confirmer la clé ;
 2. relancer Pixodrome avec les mêmes choix, ou `apply --resume` : le pilote est remplacé. Si l'écran a été manqué, c'est encore le premier passage.
 
+**Vers « Protected Games », la même règle** (décision du mainteneur, 29/12/2026) : la clé d'Universal Blue d'abord, seule. Le pilote signé, le noyau de Fedora par défaut et la suppression de la clé locale viennent au second passage. L'entrée EAC vient aussitôt s'il n'y avait pas de clé à supprimer, et sinon à un troisième. Testé sur machine simulée, et en conteneurs Fedora 44 et 45 avec de vrais pilotes et un faux `mokutil` (cas `signed_terra`, `signed_terra_580xx` et `signed_rpmfusion`, 29/12/2026).
+
 | Cas | Passages |
 |---|---|
 | un autre pilote est en place, ou l'état d'un autre est indéterminé | deux |
 | aucun pilote, ou seulement celui d'une carte retirée | un |
-| `secure-boot-mok` est déjà faite, ou Secure Boot est inactif | un |
-| « Performance » est déjà en place, même incomplète | un |
+| la clé du nouveau pilote est déjà enrôlée, ou Secure Boot est inactif | un |
+| « Performance » est déjà en place, et sa mise à jour ou la fin de son installation attend la clé locale | deux : son nouveau module serait signé par une clé que Secure Boot n'a pas encore. Ce pilote reste tel quel d'ici là |
+| « Protected Games » est déjà en place, même à mettre à jour | un : la même clé signe le nouveau |
 | le module du pilote en place manque : le remplacer est la réparation | un |
 | Secure Boot refuse à coup sûr le pilote en place, avec tous les noyaux installés (`pixodrome-signatures module`, puis `driver`, rendent 1) | un : la clé et le nouveau pilote ensemble |
 | seul le noyau en cours le refuse, comme CachyOS avec une clé de « db » | deux |
@@ -123,13 +126,13 @@ La clé locale n'est pas un choix définitif. Dès qu'elle est enrôlée, avec S
 L'ordre est fixe, pour que l'ordinateur démarre à chaque étape :
 
 1. le noyau de Fedora par défaut ;
-2. avec une carte NVIDIA, « Protected Games » et la clé d'Universal Blue ;
+2. avec une carte NVIDIA, la clé d'Universal Blue, puis « Protected Games », en deux passages si un pilote marche ([règle](#la-clé-locale-dabord)) ;
 3. la demande de suppression (`akmods-key-removal`), à confirmer à l'écran MOK. Une étape qui échoue avant elle l'annule ;
 4. au passage suivant, sans clé inconnue : l'entrée EAC.
 
 L'assistant root refuse toute liste dans un autre ordre. `pixodrome-local-key-removal ask` regarde encore lui-même, en root : le noyau de Fedora est vraiment celui par défaut (`pixodrome-default-kernel fedora is-default`, donc aussi `GRUB_DEFAULT=saved`), et le pilote NVIDIA n'est pas un pilote que cette clé signe. Sinon, il ne demande rien.
 
-**Quelle clé part** : celle d'`akmods` qui est enrôlée, celle d'aujourd'hui ou l'ancienne (`former-local-key.der`), jamais une autre. Une autre clé inconnue reste, et l'entrée EAC reste écartée : le plan le dit (`other-unknown-key`). Avec une carte NVIDIA, « Protected Games » est alors écarté aussi (ADR 0006).
+**Quelle clé part** : celle d'`akmods` qui est enrôlée, celle d'aujourd'hui ou l'ancienne (`former-local-key.der`), jamais une autre. Une autre clé inconnue reste, qu'il y ait ou non une clé locale, et l'entrée EAC reste écartée : le plan le dit (`other-unknown-key`). Avec une carte NVIDIA, « Protected Games » est alors écarté aussi (ADR 0006).
 
 Avec deux cartes NVIDIA de séries différentes, refuser l'un des deux pilotes signés n'amène jamais l'autre : la suppression est alors impossible, sauf si l'utilisateur ajoute lui-même cet autre pilote.
 
@@ -327,11 +330,11 @@ Vérifié en machine virtuelle Fedora 44 et 45, sans carte NVIDIA : les deux sen
 
 Avec NVIDIA et une clé MOK inconnue, l'entrée EAC ne vient qu'une fois cette clé partie, donc après l'écran MOK.
 
-**Secure Boot actif** : ajouter « Protected Games », redémarrer, confirmer les deux demandes, relancer Pixodrome, qui retient l'entrée EAC. Le plan l'annonce, sans parler du firmware. Rien n'est annoncé si l'entrée ne viendrait pas de toute façon : TPM 2.0 ou IOMMU absents, entrée refusée. Testé sur machine simulée (27/12/2026).
+**Secure Boot actif** : ajouter « Protected Games ». Si un pilote marche, la clé d'Universal Blue vient d'abord, seule : redémarrer, la confirmer, relancer. Puis redémarrer, confirmer la suppression, relancer Pixodrome, qui retient l'entrée EAC. Le plan l'annonce, sans parler du firmware. Rien n'est annoncé si l'entrée ne viendrait pas de toute façon : TPM 2.0 ou IOMMU absents, entrée refusée. Testé sur machine simulée (29/12/2026), écrans manqués compris.
 
-**En Setup Mode**, les deux mêmes passages, puis les clés d'usine : la présence de la clé inconnue n'empêche pas d'être prêt, mais les demandes à l'écran MOK, si. Pour un code perdu avant le redémarrage, relancer avec l'option `--add` que le texte nomme.
+**En Setup Mode**, les mêmes passages, puis les clés d'usine : la présence de la clé inconnue n'empêche pas d'être prêt, mais les demandes à l'écran MOK, si. Pour un code perdu avant le redémarrage, relancer avec l'option `--add` que le texte nomme.
 
-Les demandes MOK marchent aussi quand Secure Boot est inactif : shim ouvre l'écran dès qu'une demande existe (`check_mok_request`, shim 16.1, lu le 27/12/2026). La clé MOK est gardée à part de celles du firmware, et reste après le retour aux clés d'usine. Vérifié le 27/12/2026 en machine virtuelle Fedora 45, avec une fausse carte et une vraie clé d'`akmods` (essai N), jusqu'au module `nvidia` accepté par le noyau. En conteneurs Fedora 44 et 45, avec un faux `mokutil` (cas `signed_rpmfusion`) : le pilote de RPM Fusion est vraiment remplacé, les deux demandes sont faites dans l'ordre, et une clé inconnue arrête tout avant le téléchargement si celle d'`akmods` n'est pas enrôlée, ou s'il en reste une autre à côté d'elle ([`nvidia.md`](nvidia.md#passer-à--protected-games--avec-une-clé-mok-inconnue)).
+Les demandes MOK marchent aussi quand Secure Boot est inactif : shim ouvre l'écran dès qu'une demande existe (`check_mok_request`, shim 16.1, lu le 27/12/2026). La clé MOK est gardée à part de celles du firmware, et reste après le retour aux clés d'usine. Vérifié le 27/12/2026 en machine virtuelle Fedora 45, avec une fausse carte et une vraie clé d'`akmods` (essai N), jusqu'au module `nvidia` accepté par le noyau. En conteneurs Fedora 44 et 45, avec un faux `mokutil` (cas `signed_rpmfusion`) : le pilote de RPM Fusion est vraiment remplacé, chaque demande est faite à son passage, et une clé inconnue arrête tout avant le téléchargement si celle d'`akmods` n'est pas enrôlée, ou s'il en reste une autre à côté d'elle ([`nvidia.md`](nvidia.md#passer-à--protected-games--avec-une-clé-mok-inconnue)).
 
 ## Que voit l'utilisateur à l'écran MOK ?
 

@@ -8,6 +8,8 @@
 #   /var/lib/pixodrome/local-key.der           what akmods signs with now, enrolled or not
 #   /var/lib/pixodrome/former-local-key.der    what it signed with before, as long as this one
 #                                              is enrolled: it can still be named, to remove it
+#   /var/lib/pixodrome/no-local-key            empty: akmods has no key of its own, so an unknown
+#                                              MOK key is another one
 #
 # Whether they are enrolled is for the reader to compare with the list of shim: see
 # crates/engine/src/detections/local_key.rs.
@@ -18,7 +20,7 @@ shopt -s nullglob
 root="${PIXODROME_ROOT:-}"
 key="$root/etc/pki/akmods/certs/public_key.der"
 public="$root/var/lib/pixodrome"
-copy="$public/local-key.der" former="$public/former-local-key.der" new="$public/local-key.der.new"
+copy="$public/local-key.der" former="$public/former-local-key.der" none="$public/no-local-key" new="$public/local-key.der.new"
 
 hexadecimal() { od -An -v -t x1 | tr -d ' \n'; }
 
@@ -51,6 +53,13 @@ if [[ -e $copy ]] && ! certificate | cmp -s - "$copy"; then
     else
         rm -f "$copy"
     fi
+fi
+if has_local_key; then
+    rm -f "$none"
+elif [[ ! -e $none ]]; then
+    install -d -m 755 "$public"
+    : > "$none"
+    chmod 644 "$none"
 fi
 if has_local_key && [[ ! -e $copy ]]; then
     trap 'rm -f "$new"' EXIT

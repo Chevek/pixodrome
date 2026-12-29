@@ -8,7 +8,7 @@ use std::time::Duration;
 use pixodrome_engine::{
     CommandOutput, DRIVER_ELSEWHERE_CHECK, DRIVER_LOCAL_KEY_CHECK, DRIVER_MODULE_CHECK,
     DRIVER_SIGNATURE_CHECK, EXPECTED_RESTART, FEDORA_SIGNATURE_CHECK, FORMER_KEY_KERNELS_CHECK,
-    FORMER_LOCAL_KEY, KEPT_KERNEL_CHECK, KERNEL_IN_USE_CHECK, LOCAL_KEY, Machine,
+    FORMER_LOCAL_KEY, KEPT_KERNEL_CHECK, KERNEL_IN_USE_CHECK, LOCAL_KEY, Machine, NO_LOCAL_KEY,
 };
 
 /// Where the hook of the EAC entry says which startup options prevent it.
@@ -49,6 +49,7 @@ impl FakeMachine {
             .unreadable(EAC_ENTRY_BLOCKED, io::ErrorKind::NotFound)
             .unreadable(LOCAL_KEY, io::ErrorKind::NotFound)
             .unreadable(FORMER_LOCAL_KEY, io::ErrorKind::NotFound)
+            .unreadable(NO_LOCAL_KEY, io::ErrorKind::NotFound)
             .command(LOCAL_KEY_CHECK, 126, "")
             .file("/etc/default/grub", "GRUB_DEFAULT=saved\n")
             // Without its kernels: only a CachyOS one matters here, for the local key.

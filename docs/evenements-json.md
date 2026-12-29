@@ -135,6 +135,7 @@ Les codes de `reasons`, dans `refused`. L'assistant s'arrête à la première ca
 | `other-update-scheduled` | les deux | une mise à jour est déjà programmée pour le prochain démarrage, et DNF l'annulerait. Dire de redémarrer d'abord. Une application est refusée quelle que soit cette mise à jour, même la nôtre, sauf pour réparer le pilote NVIDIA. Une mise à jour préalable ne l'est pas pour celles que DNF garde (GNOME Software, la nôtre) : elle les remplace |
 | `transactions-not-controlled` | les deux | le contrôle des transactions ne bloque pas un retrait imprévu : greffon `libdnf5-plugin-actions` absent, désactivé ou sans réponse ([ADR 0007](adr/0007-transactions-controlees-sans-confirmation.md)) |
 | `log-not-writable` | les deux | le journal ne peut pas être créé |
+| `run-again` | application | toujours en dernier, après ce qui ne va pas dans la liste : root vient de laisser à tous ce qu'il est seul à pouvoir lire de la clé locale, et le plan de cette liste ne le savait pas. Dire de relancer Pixodrome avec les mêmes choix : le nouveau plan en tient compte |
 
 Ce qui ne va pas dans la liste. `unknown` et `duplicate` cachent les autres.
 
@@ -351,7 +352,7 @@ Les phrases et les étapes de l'écran sont dans `crates/cli/src/apply.rs`, fonc
 | `not_ready` | l'avertissement `not-ready-for-secure-boot`. Dire quoi faire pour chaque élément |
 | `firmware` | l'avertissement du plan sur Secure Boot, à rappeler. `turn-secure-boot-back-on` avec `after_restart` non vide : dire de redémarrer normalement, puis de relancer Pixodrome, et de **ne pas** restaurer les clés d'usine avant |
 | `eac_entry_later` | l'avertissement du même nom : dire de relancer Pixodrome après le redémarrage |
-| `next_pass` | ce qui attend la clé locale, selon l'avertissement `local-key-first`. `start` dit quand relancer avec les mêmes choix : `AfterMokScreen`, après le redémarrage et l'écran MOK ; `Now`, tout de suite, car Secure Boot accepte déjà la clé ; `OnceKeyIsAskedFor`, la demande n'a pas abouti et elle est à refaire. Cet échec n'est pas dans `unfinished` : ni le pilote en place ni le noyau de Fedora n'ont besoin de cette clé |
+| `next_pass` | ce qui attend une clé, la clé locale ou celle d'Universal Blue (`key`), selon l'avertissement `local-key-first`. `start` dit quand relancer avec les mêmes choix : `AfterMokScreen`, après le redémarrage et l'écran MOK ; `Now`, tout de suite, car Secure Boot accepte déjà la clé ; `OnceKeyIsAskedFor`, la demande n'a pas abouti et elle est à refaire. Cet échec n'est pas dans `unfinished` : ni le pilote en place ni le noyau de Fedora n'ont besoin de cette clé |
 | `unsigned_kernels` | l'avertissement `unsigned-kernels`, avec les seuls noyaux installés : le bilan doit le répéter |
 | `default_kernel` | l'avertissement `default-kernel-ignored` ou `default-kernel-unknown`, si cette application a lancé le pilote ou le choix qu'il nomme : le bilan doit le répéter, car un autre noyau peut démarrer |
 | `kept_kernel` | l'avertissement `kernel-kept`, fait du `kept_kernel` du bilan et du `protected_games` du plan : dire quel noyau est gardé, sans attendre l'analyse suivante |

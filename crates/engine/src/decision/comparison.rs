@@ -1,5 +1,5 @@
 //! The decision next to the rules that the plan still follows, on the simulated computers of the
-//! proof. Each difference has a cause, below: either the present plan breaks a rule of the
+//! proof. Each difference has a cause, below: either the former plan breaks a rule of the
 //! specification, or both say the same with other words. Until the former rules leave the engine.
 //!
 //! `PIXODROME_COMPARE=all cargo test --locked --release -p pixodrome-engine --lib comparison --
@@ -8,14 +8,14 @@
 use super::proof::computers::Doubts;
 use super::simulated::{CATALOGUE, analysis, every_computer};
 use super::*;
-use crate::{Analysis, Choices, LeftoverOutcome, LeftoverRole, Plan, Warning, compute_plan};
+use crate::{Analysis, Choices, LeftoverOutcome, LeftoverRole, Plan, Warning, plan::former_plan};
 use std::collections::BTreeMap;
 use std::fmt::Debug;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// What the user adds and refuses. The names of the drivers and of the kernel are those of
 /// [`choices`].
-const REQUESTS: [Request; 17] = [
+pub(super) const REQUESTS: [Request; 17] = [
     Request::adds(&[]),
     Request::adds(&["performance"]),
     Request::adds(&["protected"]),
@@ -36,7 +36,7 @@ const REQUESTS: [Request; 17] = [
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Request {
+pub(super) struct Request {
     added: &'static [&'static str],
     refused: &'static [&'static str],
 }
@@ -60,7 +60,7 @@ impl Request {
         self.added.contains(&name)
     }
 
-    fn choices(&self, facts: &Facts) -> Choices {
+    pub(super) fn choices(&self, facts: &Facts) -> Choices {
         let is_legacy = facts.card == Card::Nvidia(Series::Legacy580);
         let ids = |names: &[&str]| {
             let id = |name: &&str| match *name {
@@ -118,7 +118,7 @@ struct Said {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Difference {
-    /// The present plan has it, the decision does not.
+    /// The former plan has it, the decision does not.
     LessStep(Step),
     MoreStep(Step),
     LessMessage(Message),
@@ -128,7 +128,7 @@ enum Difference {
     OnlyDecisionRefuses(Contradiction),
 }
 
-/// Why they differ. The first ones are faults of the present plan.
+/// Why they differ. The first ones are faults of the former plan.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Cause {
     /// A driver that works is not replaced before the key of the next one is confirmed: the MOK
@@ -171,9 +171,9 @@ enum Cause {
     /// One explanation for one cause: a refused kernel does not start at all, so whether it has a
     /// driver is not told.
     OneExplanation,
-    /// The plan goes on as if a driver that it could not look for were not there. In doubt, the
-    /// decision counts it: the local key stays, a kernel that would refuse it gives way, and the
-    /// factory keys do not come back.
+    /// The plan goes on as if a driver that it did not look for, or without an answer, were not
+    /// there. The decision looks for it, and counts it in doubt: the local key stays, a kernel that
+    /// would refuse it gives way, and the factory keys do not come back.
     DriverInDoubt,
     /// Nothing tells whether the former key signed the driver, or whether the firmware still has it.
     /// The plan says that this driver is refused, and trusts a kernel that this key signed. The
@@ -370,8 +370,10 @@ impl Situation<'_> {
             {
                 Cause::DriverInDoubt
             }
-            LessMessage(Message::FactoryKeys) | MoreMessage(Message::NotReady)
-                if matches!(self.facts.card, Card::Unlisted | Card::Unknown) =>
+            LessMessage(Message::FactoryKeys | Message::NotReady)
+            | MoreMessage(Message::NotReady | Message::FactoryKeys | Message::DriverRefused)
+                if matches!(self.facts.card, Card::Unlisted | Card::Unknown)
+                    || self.facts.firmware == Firmware::Unknown =>
             {
                 Cause::DriverInDoubt
             }
@@ -558,6 +560,7 @@ fn said_by_decision(followed: &Followed, entries: &Entries, analysis: &Analysis)
         | Contradiction::CachyosWithProtectedDriver
         | Contradiction::PerformanceWithProtectedGames
         | Contradiction::ProtectedGamesNeedTheirDriver
+        | Contradiction::NeedsRefused(_)
         | Contradiction::TwoDrivers
         | Contradiction::TwoDefaultKernels => None,
     }));
@@ -579,12 +582,7 @@ fn message(note: &Note) -> Option<Message> {
         Note::ChooseDriver => Message::ChooseDriver,
         Note::DriverKept => Message::DriverKept,
         Note::DriverRefused => Message::DriverRefused,
-        Note::KernelRefused(refusal) => Message::KernelRefused(match refusal {
-            KernelRefusal::NotSigned => crate::KernelRefusal::NotSigned,
-            KernelRefusal::LosesKey => crate::KernelRefusal::LosesKey,
-            KernelRefusal::RefusesDriver => crate::KernelRefusal::RefusesDriver,
-            KernelRefusal::Unknown => crate::KernelRefusal::Undetermined,
-        }),
+        Note::KernelRefused(refusal) => Message::KernelRefused((*refusal).into()),
         Note::KernelWithoutDriver => Message::KernelWithoutDriver,
         Note::KernelNotSigned => Message::KernelNotSigned,
         Note::KernelSuperseded(_) => Message::KernelSuperseded,
@@ -627,7 +625,7 @@ fn compare(facts: &Facts, entries: &Entries, found: &mut Found) {
     let facts = Facts::new(entries, &analysis);
     for request in REQUESTS {
         let choices = request.choices(&facts);
-        let plan = compute_plan(&CATALOGUE, &analysis, &choices);
+        let plan = former_plan(&CATALOGUE, &analysis, &choices);
         let followed = Wish::new(entries, &facts, &choices).and_then(|wish| follow(&facts, &wish));
         let said_by_plan = plan.as_ref().ok().map(|plan| said_by_plan(plan, entries));
         let said = followed
@@ -678,7 +676,7 @@ fn compare(facts: &Facts, entries: &Entries, found: &mut Found) {
 
 /// Each difference has one of the causes above, and each cause is still of use.
 #[test]
-fn every_difference_with_the_present_plan_has_a_cause() {
+fn every_difference_with_the_former_plan_has_a_cause() {
     let is_whole = std::env::var("PIXODROME_COMPARE").is_ok_and(|value| value == "all");
     let step = if is_whole { 1 } else { SAMPLE };
     let all = every_computer(Doubts::None).chain(every_computer(Doubts::Some));

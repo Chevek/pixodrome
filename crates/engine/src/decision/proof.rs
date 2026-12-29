@@ -6,8 +6,8 @@ pub(super) mod computers;
 use super::{
     Card, Decision, DefaultKernel, Driver, DriverWish, EacEntry, Facts, Firmware, GamesWish,
     InstalledCachyos, InstalledDriver, KernelRefusal, KernelWish, LocalKey, Module, Note,
-    OlderKernel, Processor, Series, Signed, Startup, Step, UniversalBlueKey, Variant, Wish, check,
-    decide,
+    OlderKernel, Processor, Refused, Series, Signed, Startup, Step, UniversalBlueKey, Variant,
+    Wish, check, decide,
 };
 use crate::Answer;
 use computers::{
@@ -46,6 +46,7 @@ pub(super) fn all_wishes(series: &[Series]) -> Vec<Wish> {
                         kernel,
                         protected_games,
                         local_key,
+                        ..Wish::default()
                     });
                 }
             }
@@ -239,7 +240,7 @@ fn follows_rules(facts: &Facts, wish: &Wish, decision: &Decision) -> Result<(), 
     let is_checked = facts.firmware == Firmware::On || is_setup(facts);
 
     // A kernel that Secure Boot refuses, for certain.
-    if is_checked {
+    if is_checked && !wish.refused.fedora_by_default {
         for is_confirmed in [true, false] {
             let next = next_start(facts, now, is_confirmed);
             let is_known =
@@ -264,6 +265,7 @@ fn follows_rules(facts: &Facts, wish: &Wish, decision: &Decision) -> Result<(), 
                 matches!(step, Step::InstallDriver(driver)
                     if !matches!(facts.driver, InstalledDriver::Ours { driver: there, .. } if there == *driver))
             })
+        || steps().any(|step| wish.refused.has(*step))
     {
         return Err("what the user refuses comes");
     }
@@ -426,12 +428,14 @@ fn is_reached(facts: &Facts, wish: &Wish, last: &Decision) -> Result<(), &'stati
         return Err("the driver is not the one of the goal");
     }
     let has_cachyos_first = facts.default_kernel == DefaultKernel::Cachyos;
-    let is_told = last.notes.contains(&Note::KernelWithoutDriver);
+    let is_told = last.notes.contains(&Note::KernelWithoutDriver) || wish.refused.fedora_by_default;
     if starts_cachyos != has_cachyos_first && !is_told {
         return Err("the default kernel is not the one of the goal");
     }
     let is_kernel_right = match wish.kernel {
-        Some(KernelWish::Cachyos) => starts_cachyos,
+        Some(KernelWish::Cachyos) => {
+            starts_cachyos || wish.refused.cachyos_by_default || wish.refused.signing
+        }
         Some(KernelWish::Fedora) => !starts_cachyos && !has_cachyos_first,
         Some(KernelWish::CachyosNextToFedora) => {
             !starts_cachyos
@@ -494,6 +498,50 @@ fn ends(facts: &Facts, wish: &Wish, first: &Decision) -> Result<(), &'static str
         }
         next = Some(following);
     }
+}
+
+/// What the user refuses by its name does not come, and the rest still follows every rule.
+#[test]
+fn every_decision_follows_the_rules_without_what_is_refused() {
+    let nothing = Refused::NOTHING;
+    #[rustfmt::skip]
+    let refusals = [
+        Refused { universal_blue_key: true, ..nothing },
+        Refused { local_key: true, ..nothing },
+        Refused { local_key_removal: true, ..nothing },
+        Refused { signing: true, ..nothing },
+        Refused { fedora_by_default: true, ..nothing },
+        Refused { cachyos_by_default: true, ..nothing },
+        Refused { installed_driver: true, ..nothing },
+    ];
+    let cards = [Card::NotNvidia, CURRENT];
+    let computers = all_computers(Processor::V3, &cards, &FIRMWARES, Doubts::None);
+    let wishes: Vec<_> = refusals
+        .into_iter()
+        .flat_map(|refused| {
+            let wishes = all_wishes(&[Series::Current]).into_iter();
+            wishes.map(move |wish| Wish { refused, ..wish })
+        })
+        .collect();
+    let count = prove_all(&computers, &wishes);
+    println!(
+        "Refusals: {} computers, {count} situations",
+        computers.len()
+    );
+}
+
+#[test]
+fn the_place_by_default_can_be_asked_for_before_the_restart() {
+    let cards = [Card::NotNvidia, CURRENT];
+    let mut computers = all_computers(Processor::V3, &cards, &FIRMWARES, Doubts::None);
+    computers.retain(|facts| facts.default_kernel == DefaultKernel::FedoraSinceThisStart);
+    let mut wishes = all_wishes(&[Series::Current]);
+    wishes.retain(|wish| wish.kernel == Some(KernelWish::Cachyos));
+    for wish in &mut wishes {
+        wish.names_cachyos_default = true;
+    }
+    let count = prove_all(&computers, &wishes);
+    println!("By name: {} computers, {count} situations", computers.len());
 }
 
 const FIRMWARES: [Firmware; 3] = [Firmware::On, SETUP_MODE, Firmware::Off];
@@ -609,6 +657,7 @@ fn the_other_facts_only_change_their_part() {
             let without = |is_theirs: fn(&Note) -> bool, decision: Result<Decision, _>| {
                 decision.map(|mut decision| {
                     decision.notes.retain(|note| !is_theirs(note));
+                    decision.kept.retain(|step| *step != Step::AddEacEntry);
                     decision
                 })
             };

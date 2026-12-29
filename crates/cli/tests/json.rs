@@ -1371,6 +1371,8 @@ fn gives_what_comes_before_the_factory_keys_in_setup_mode() {
     assert_eq!(not_ready["remove_command"], REMOVE_CACHYOS);
 }
 
+const UNIVERSAL_BLUE_KEY_CHECK: &str = "/usr/libexec/pixodrome/pixodrome-mok --trusted /usr/share/pixodrome/keys/ublue-secure-boot.der";
+
 #[test]
 fn gives_what_the_entry_for_the_protected_games_waits_for() {
     let list = fake_machine::unknown_mok();
@@ -1390,6 +1392,16 @@ fn gives_what_the_entry_for_the_protected_games_waits_for() {
             .dir("/sys/class/iommu", &["ivhd0"])
             .secure_boot(true, Some(&list))
             .command(&check, 0, "");
+        // The driver that is there works: the key of the signed one comes first.
+        let first = plan_json(&["--add", protected], &nvidia).1;
+        let key_first = json!({
+            "code": "local-key-first",
+            "key": "universal-blue-key",
+            "waiting": [protected, "kernel-fedora-default", "akmods-key-removal"],
+            "kept": [performance],
+        });
+        assert_eq!(first["warnings"], json!([key_first]));
+        let nvidia = nvidia.command(UNIVERSAL_BLUE_KEY_CHECK, 0, "");
         let plan = plan_json(&["--add", protected], &nvidia).1;
         let later = json!({
             "code": "eac-entry-later",

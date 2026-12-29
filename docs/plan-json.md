@@ -50,7 +50,7 @@ Une ligne de commande mal écrite donne le code 2 et un texte sur la sortie d'er
 | `secure_boot` | ce que Secure Boot permet et empêche ici, **à montrer avant les avertissements**. `null` sans UEFI, ou si sa présence est inconnue. Voir [Secure Boot](#secure-boot) |
 | `warnings` | à montrer avant le reste du plan. Liste souvent vide. Voir [Avertissements](#avertissements) |
 | `retained` | modifications retenues, **dans l'ordre d'application**, celles qui sont déjà faites comprises |
-| `excluded` | modifications écartées, ou en attente de la clé locale, dans l'ordre du catalogue |
+| `excluded` | modifications écartées, ou en attente d'une clé, dans l'ordre du catalogue |
 | `leftovers` | restes trouvés, ou dont la présence est indéterminée, dans l'ordre du catalogue. Un reste absent n'y est pas |
 | `detections` | chaque détection vaut `yes`, `no` ou `undetermined`. Voir [Détections](#détections) |
 | `brand` | dit quels menus du firmware montrer : `asus-desktop`, `asus-laptop`, `msi-desktop`, `gigabyte-desktop`, `thinkpad`, `framework-laptop`. `null` si la marque est inconnue, ou ses menus non documentés : montrer alors la consigne générale, comme pour un code inconnu. Les chemins sont dans [secure-boot.md](../documentations/secure-boot.md) |
@@ -171,7 +171,7 @@ Mêmes codes dans `reason`, dans `other_reasons`, et dans la raison `replacement
 
 | Code | Sens |
 |---|---|
-| `awaiting-local-key` (`key`) | c'est un noyau CachyOS, ou elle remplacerait un pilote en place, avant que cette clé locale, demandée par ce plan, soit confirmée. Ou elle dépend d'une telle modification. Voir l'avertissement `local-key-first`. La montrer à part. Toujours seule raison |
+| `awaiting-local-key` (`key`) | c'est un noyau CachyOS, ou elle remplacerait un pilote en place, avant que la clé `key`, demandée par ce plan, soit confirmée : la clé locale (`secure-boot-mok`) ou celle d'Universal Blue (`universal-blue-key`). Ou elle dépend d'une telle modification. Voir l'avertissement `local-key-first`. La montrer à part. Toujours seule raison |
 | `key-on-request` (`key`) | elle a besoin de cette clé, la clé locale, qui n'est pas enrôlée, et Secure Boot est actif ou à réactiver. L'utilisateur la confirme à l'écran MOK, en deux passages. Rien ne la retient d'office ([ADR 0008](adr/0008-cachyos-sur-demande-avec-secure-boot.md)) : la proposer comme un choix, sans la conseiller |
 | `driver-module-missing` | elle serait retenue, mais le pilote NVIDIA doit d'abord être réparé. Toujours seule raison |
 | `undoes-before-restart` (`undone`) | elle annulerait ces modifications, qui viennent d'être appliquées et attendent le redémarrage. Jusque-là, elle ne vient que si l'utilisateur l'ajoute |
@@ -271,10 +271,10 @@ Les tableaux suivent l'ordre de la liste, à garder à l'affichage. *Information
 | Code | Champs | Sens et conduite |
 |---|---|---|
 | `refused-kernels` | `kernels`, `cause`, `fedora_default`, `ways`, `remove_command` | Secure Boot est actif, ou à réactiver en Setup Mode, et ces noyaux installés ne conviennent pas avec lui, même après ce plan. Voir [Noyau refusé](#noyau-refusé) |
-| `local-key-first` | `key`, `waiting`, `kept` | *Information.* La clé locale d'abord : `waiting` ne vient qu'au passage suivant, et rien ne remplace `kept` d'ici là. Voir le détail ci-dessous |
+| `local-key-first` | `key`, `waiting`, `kept` | *Information.* La clé d'abord, la clé locale ou celle d'Universal Blue selon `key` : `waiting` ne vient qu'au passage suivant, et rien ne remplace `kept` d'ici là. Voir le détail ci-dessous |
 | `eac-entry-later` | `id`, `after`, `add` | *Information.* L'entrée EAC ne peut pas encore venir, à cause d'une clé MOK inconnue. Voir le détail ci-dessous |
 | `protected-games-on-request` | `add` | *Information.* La clé locale est enrôlée, et les jeux à EAC v2 la refusent. Dire que l'on peut y revenir avec `add`, et que rien ne change sans demande. Voir [Revenir aux jeux protégés](../documentations/secure-boot.md#revenir-aux-jeux-protégés) |
-| `other-unknown-key` | `id`, `check_command` | *Information.* À côté de la clé locale, une autre clé MOK inconnue est enrôlée. Pixodrome ne la supprime jamais : l'entrée EAC `id` reste écartée. Montrer `check_command`, qui liste les clés |
+| `other-unknown-key` | `id`, `check_command` | *Information.* Une clé MOK inconnue est enrôlée, et ce n'est pas la clé locale, qu'il y en ait une ou non. Pixodrome ne la supprime jamais : l'entrée EAC `id` reste écartée. Montrer `check_command`, qui liste les clés |
 | `not-ready-for-secure-boot` | `modifications`, `remove_command` | Setup Mode, et `modifications` ne convient pas encore avec Secure Boot. Voir le détail ci-dessous |
 
 Puis, en Setup Mode et si l'ordinateur est prêt. Le bilan doit le rappeler : `NextSteps` le donne dans `firmware`.
@@ -289,11 +289,11 @@ Puis, à part :
 |---|---|---|
 | `former-personal-key` | `leftover`, `signed`, `next`, `rebuild_modules_command` | *Information.* Le firmware a une ancienne clé personnelle, montrée comme le reste `leftover`. Jamais en Setup Mode, où `turn-secure-boot-back-on` la nomme. Voir le détail ci-dessous |
 
-`local-key-first`, quand un noyau CachyOS, ou un pilote qui en remplacerait un autre, attend la clé locale qui le signe ([pourquoi](../documentations/secure-boot.md#la-clé-locale-dabord)) :
+`local-key-first`, quand un noyau CachyOS, ou un pilote qui en remplacerait un autre, attend la clé qui le signe ([pourquoi](../documentations/secure-boot.md#la-clé-locale-dabord)) :
 
-- `key` : la modification qui demande d'enrôler la clé. Elle est dans ce plan, avec tout ce qui n'attend pas.
+- `key` : la modification qui demande d'enrôler la clé. `universal-blue-key` vers « Protected Games », `secure-boot-mok` sinon : nommer la bonne clé. Elle est dans ce plan, avec tout ce qui n'attend pas.
 - `waiting` : ce qui attend, dans l'ordre d'application, avec ce qui en dépend. Dans `excluded`, chacune a `awaiting-local-key`.
-- `kept` : les modifications et les restes que rien ne remplace d'ici là. Un état indéterminé y compte : ne pas affirmer que le pilote est là, ni qu'il marche. Vide si seul un noyau CachyOS attend : dire alors que l'ordinateur démarre avec le noyau de Fedora.
+- `kept` : les modifications et les restes que rien ne remplace d'ici là. Un état indéterminé y compte : ne pas affirmer que le pilote est là, ni qu'il marche. Un pilote qui est aussi dans `waiting` attend sa propre mise à jour. Vide si seul un noyau CachyOS attend : dire alors que l'ordinateur démarre avec le noyau de Fedora.
 - Dire de redémarrer, de confirmer la clé à l'écran MOK, puis de relancer Pixodrome avec les mêmes choix. Dire aussi qu'un écran manqué ne change rien : le pilote en place reste, et le noyau de Fedora démarre.
 - Le bilan le rappelle : `NextSteps` le donne dans `next_pass`, avec le moment du passage suivant.
 
@@ -504,7 +504,7 @@ L'assistant ne refuse pas `--update-system` pour cette raison : si la réparatio
 |---|---|
 | `absent` | non. Une clé MOK inconnue, s'il y en a une, en est une autre |
 | `enrolled` | oui : Pixodrome la réutilise, sans nouvel écran MOK |
-| `unverified` | une clé MOK inconnue est là, peut-être celle-ci. Le dire ainsi. La première action de l'assistant root les compare |
+| `unverified` | une clé MOK inconnue est là, peut-être celle-ci. Le dire ainsi. La première action de l'assistant root les compare, ou constate qu'il n'y a pas de clé locale |
 | `replaced` | une ancienne clé d'`akmods` est enrôlée, mais il ne signe plus avec elle. Le dire |
 | `leaving` | elle y est encore, elle ou l'ancienne, mais le prochain démarrage demande de la supprimer. Le dire : Pixodrome ne signe plus rien avec elle. Sans root, toute suppression en attente compte, car rien ne dit laquelle |
 | `undetermined` | la liste est illisible. Ne rien supposer |

@@ -2,6 +2,7 @@
 //! this computer follows from the processor and the NVIDIA card, never from what was asked: the
 //! name of any variant asks for the one of this computer. See docs/adr/0008.
 
+use crate::decided::LeftOut;
 use crate::resolution::{Resolution, Selection};
 use crate::suitability::{exclude_each_other, same_group, suits, unsuited_reasons};
 use crate::{Analysis, Catalogue, ChoiceError, Choices, ExcludedReason, Modification, Warning};
@@ -124,8 +125,15 @@ impl NeedsDriver {
         }))
     }
 
-    /// Why the plan does not follow this choice.
-    pub(crate) fn reason(&self, modification: &Modification) -> Option<ExcludedReason> {
+    /// Why the plan does not follow these choices.
+    pub(crate) fn reasons(&self, catalogue: &Catalogue) -> Vec<LeftOut> {
+        let modifications = catalogue.modifications.iter();
+        modifications
+            .filter_map(|m| Some((m.id.clone(), vec![self.reason(m)?])))
+            .collect()
+    }
+
+    fn reason(&self, modification: &Modification) -> Option<ExcludedReason> {
         let Warning::KernelNeedsDriver { applied, .. } = &self.warning else {
             return None;
         };

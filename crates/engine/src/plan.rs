@@ -4,10 +4,13 @@
 use serde::Serialize;
 
 use crate::cachyos::{self, NeedsDriver};
+use crate::decided::{self, LeftOut, Passes};
+use crate::decision::Entries;
 use crate::driver_module::{is_driver, repair as repair_of_driver};
 use crate::former_key::FormerKeyStep;
 use crate::local_key_first::NextPass;
 use crate::resolution::{Resolution, Selection, Takeover, is_preferred};
+use crate::role::Role;
 use crate::states::Presence;
 use crate::suitability::is_relevant;
 use crate::{
@@ -569,6 +572,31 @@ pub enum LeftInPlaceReason {
     UndeterminedDetections { detections: Vec<Detection> },
 }
 
+/// What the plan is made of, before each modification has its reason.
+pub(crate) struct Settled<'a> {
+    /// All that comes, also in the next pass.
+    pub(crate) selection: Selection<'a>,
+    /// What would come if the user added nothing.
+    pub(crate) without_additions: Selection<'a>,
+    pub(crate) next_pass: Option<NextPass<'a>>,
+    /// What comes now, also what waits for the driver to work.
+    pub(crate) wanted: Selection<'a>,
+    pub(crate) ready: Selection<'a>,
+    /// Those of `ready`, in the order of application.
+    pub(crate) order: Vec<&'a Modification>,
+    /// The first of each group that a refusal leaves empty.
+    pub(crate) given_up: Vec<&'a Modification>,
+    pub(crate) refused_kernels: Option<RefusedKernels>,
+    /// What only comes because of them.
+    pub(crate) repair: Option<&'a Modification>,
+    /// Those that this computer can follow.
+    pub(crate) choices: Choices,
+    /// The others, and what needs them.
+    pub(crate) left_out: Vec<LeftOut>,
+    /// [`Warning::KernelNeedsDriver`].
+    pub(crate) kernel_needs_driver: Option<Warning>,
+}
+
 /// Pure: the same inputs always give the same plan, without any access to the
 /// system. The plan can thus follow each choice without a new analysis.
 pub fn compute_plan<'a>(
@@ -576,8 +604,56 @@ pub fn compute_plan<'a>(
     analysis: &Analysis,
     choices: &Choices,
 ) -> Result<Plan<'a>, ChoiceError> {
+    compute_plan_in(Passes::AsNeeded, catalogue, analysis, choices)
+}
+
+pub(crate) fn compute_plan_in<'a>(
+    passes: Passes,
+    catalogue: &'a Catalogue,
+    analysis: &Analysis,
+    choices: &Choices,
+) -> Result<Plan<'a>, ChoiceError> {
     let choices = &cachyos::follow_hardware(choices, catalogue, analysis);
     check_choices(catalogue, choices)?;
+    let settled = settle(passes, catalogue, analysis, choices)?;
+    // What it changes once the driver works.
+    let secure_boot = SecureBoot::new(catalogue, &analysis.with_its_driver(), choices);
+    Ok(tell(catalogue, analysis, settled, secure_boot))
+}
+
+/// What comes, now and after the next restart.
+pub(crate) fn settle<'a>(
+    passes: Passes,
+    catalogue: &'a Catalogue,
+    analysis: &Analysis,
+    choices: &Choices,
+) -> Result<Settled<'a>, ChoiceError> {
+    match Entries::new(catalogue) {
+        Some(entries) => decided::settle(&entries, catalogue, analysis, choices, passes),
+        // Nothing about the kernel, the driver and the key.
+        None => settle_by_rules(catalogue, analysis, choices),
+    }
+}
+
+/// The plan before the decision, for `decision/comparison.rs`.
+#[cfg(test)]
+pub(crate) fn former_plan<'a>(
+    catalogue: &'a Catalogue,
+    analysis: &Analysis,
+    choices: &Choices,
+) -> Result<Plan<'a>, ChoiceError> {
+    let choices = &cachyos::follow_hardware(choices, catalogue, analysis);
+    check_choices(catalogue, choices)?;
+    let settled = settle_by_rules(catalogue, analysis, choices)?;
+    Ok(tell(catalogue, analysis, settled, None))
+}
+
+/// By the rules of the catalogue alone.
+fn settle_by_rules<'a>(
+    catalogue: &'a Catalogue,
+    analysis: &Analysis,
+    choices: &Choices,
+) -> Result<Settled<'a>, ChoiceError> {
     let resolution = Resolution::new(catalogue, analysis, choices);
     let needs_driver = NeedsDriver::find(&resolution)?;
     let choices = needs_driver.as_ref().map_or(choices, |needs| &needs.others);
@@ -592,13 +668,12 @@ pub fn compute_plan<'a>(
     };
     let refused_kernels = resolution.kernels_left_refused(&ready);
     let repair = resolution.repair(refused_kernels.as_ref(), &ready);
-    let (selection, ready) = match repair {
+    let (selection, wanted) = match repair {
         Some(repair) => (selection.with(repair), ready.with(repair)),
         None => (selection, ready),
     };
 
     // Until the driver works, only what repairs it.
-    let wanted = ready;
     let to_run = |m: &Modification| wanted.contains(&m.id) && analysis.state(m).to_run();
     let ready = match &analysis.missing_module {
         Some(_) => {
@@ -607,11 +682,83 @@ pub fn compute_plan<'a>(
         }
         None => wanted.clone(),
     };
+    let order = resolution.in_order(&selection);
+    Ok(Settled {
+        order: order.filter(|m| ready.contains(&m.id)).collect(),
+        without_additions,
+        next_pass,
+        given_up,
+        refused_kernels,
+        repair,
+        choices: choices.clone(),
+        left_out: needs_driver
+            .as_ref()
+            .map_or_else(Vec::new, |needs| needs.reasons(catalogue)),
+        kernel_needs_driver: needs_driver.map(|needs| needs.warning),
+        selection,
+        wanted,
+        ready,
+    })
+}
 
+/// These reasons, and what the plan retains, or finds there, and that cannot be with this
+/// modification. `repair` only takes a place that the kernel lost: leaving it out changes nothing.
+fn with_rivals(
+    mut reasons: Vec<ExcludedReason>,
+    others: Vec<ExcludedReason>,
+    repair: Option<&Modification>,
+) -> Vec<ExcludedReason> {
+    let is_leftover = |r: &ExcludedReason| matches!(r, ExcludedReason::LeftoverIncompatible { .. });
+    if !reasons.iter().any(is_leftover) {
+        reasons.extend(others.iter().find(|r| is_leftover(r)).cloned());
+    }
+    let rivals = others.into_iter().find_map(|reason| match reason {
+        ExcludedReason::Incompatible { mut with } => {
+            with.retain(|id| repair.is_none_or(|repair| repair.id != *id));
+            (!with.is_empty()).then_some(with)
+        }
+        _ => None,
+    });
+    let named = reasons.iter_mut().find_map(|reason| match reason {
+        ExcludedReason::Incompatible { with } => Some(with),
+        _ => None,
+    });
+    match (named, rivals) {
+        (Some(named), Some(mut rivals)) => {
+            rivals.retain(|id| !named.contains(id));
+            named.extend(rivals);
+        }
+        (None, Some(with)) => reasons.push(ExcludedReason::Incompatible { with }),
+        (_, None) => {}
+    }
+    reasons
+}
+
+/// Each modification with its reason, then what the user has to know.
+fn tell<'a>(
+    catalogue: &'a Catalogue,
+    analysis: &Analysis,
+    settled: Settled<'a>,
+    secure_boot: Option<SecureBoot>,
+) -> Plan<'a> {
+    let Settled {
+        selection,
+        without_additions,
+        next_pass,
+        wanted,
+        ready,
+        order,
+        given_up,
+        refused_kernels,
+        repair,
+        choices,
+        left_out,
+        kernel_needs_driver,
+    } = settled;
+    let resolution = Resolution::new(catalogue, analysis, &choices);
     let is_retained = |m: &Modification| ready.contains(&m.id);
-    let retained: Vec<_> = resolution
-        .in_order(&selection)
-        .filter(|modification| is_retained(modification))
+    let retained: Vec<_> = order
+        .into_iter()
         .map(|modification| Retained {
             modification,
             reason: match selection.choice_behind(&modification.id) {
@@ -646,14 +793,19 @@ pub fn compute_plan<'a>(
         .filter(|modification| !is_retained(modification))
         .filter(|modification| !cachyos::is_for_others(modification, catalogue, analysis))
         .filter_map(|modification| {
+            let left_out = left_out.iter().find(|(id, _)| *id == modification.id);
             let reasons = if let Some(next) = next_pass.as_ref().filter(|n| n.has(modification)) {
                 let key = next.key.id.clone();
                 vec![ExcludedReason::AwaitingLocalKey { key }]
             } else if wanted.contains(&modification.id) {
                 vec![ExcludedReason::DriverModuleMissing]
-            } else if let Some(reason) = needs_driver.as_ref().and_then(|n| n.reason(modification))
-            {
-                vec![reason]
+            } else if let Some((_, reasons)) = left_out {
+                let others =
+                    resolution.excluded_reasons(modification, &selection, &ready, &given_up);
+                let is_removal = |m: &Modification| m.role == Some(Role::RemoveLocalKey);
+                let gives_way =
+                    kernel_needs_driver.is_some() && !ready.modifications().any(is_removal);
+                with_rivals(reasons.clone(), others, repair.filter(|_| gives_way))
             } else {
                 resolution.excluded_reasons(modification, &selection, &ready, &given_up)
             };
@@ -670,9 +822,8 @@ pub fn compute_plan<'a>(
     let leftovers = planned_leftovers(&resolution, &ready, &excluded);
     let mut warnings = resolution.warnings(&ready, next_pass.as_ref(), refused_kernels);
     // Installed, it may be retained without being asked for.
-    let is_left_out = |_: &&NeedsDriver| !ready.modifications().any(|m| m.unsigned_kernel);
-    let needs_driver = needs_driver.as_ref().filter(is_left_out);
-    warnings.extend(needs_driver.map(|needs| needs.warning.clone()));
+    let has_kernel = ready.modifications().any(|m| m.unsigned_kernel);
+    warnings.extend(kernel_needs_driver.filter(|_| !has_kernel));
     warnings.extend(leftovers.iter().filter_map(|planned| {
         let LeftoverOutcome::Uncertain { by, .. } = &planned.outcome else {
             return None;
@@ -695,14 +846,13 @@ pub fn compute_plan<'a>(
         };
         warnings.insert(0, missing);
     }
-    Ok(Plan {
-        // What it changes once the driver works.
-        secure_boot: SecureBoot::new(catalogue, &analysis.with_its_driver(), choices),
+    Plan {
+        secure_boot,
         warnings,
         retained,
         excluded,
         leftovers,
-    })
+    }
 }
 
 /// In the order of the catalogue, without those that are absent.
