@@ -436,7 +436,7 @@ pub(crate) enum Startup {
 /// Each one is an entry of the catalogue, which has its commands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Step {
-    /// Without Secure Boot, the driver "Protected Games" asks for it by itself.
+    /// Where Secure Boot is off, the driver "Protected Games" asks for it by itself.
     EnrolUniversalBlueKey,
     /// On the MOK screen of the next start. Asks for nothing if root finds that it is enrolled.
     EnrolLocalKey,

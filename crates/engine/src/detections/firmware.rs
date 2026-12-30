@@ -69,8 +69,8 @@ pub(super) fn is_uefi(machine: &dyn Machine) -> Option<bool> {
 
 /// A firmware that knows Secure Boot has both variables, on or off.
 fn knows_secure_boot(variables: &Variables) -> bool {
-    let is_about_it = |name: &String| [SECURE_BOOT, SETUP_MODE].contains(&name.as_str());
-    variables.names.iter().any(is_about_it)
+    let is_about_secure_boot = |name: &String| [SECURE_BOOT, SETUP_MODE].contains(&name.as_str());
+    variables.names.iter().any(is_about_secure_boot)
 }
 
 /// The variables of the firmware that the kernel exposes.

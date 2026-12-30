@@ -450,7 +450,7 @@ with_terra_driver() {
     install_pixodrome
     prepare "dnf install -y akmods; kmodgenca --auto; $commands"
     inside "timeout 900 bash -c 'while pgrep -x akmods; do sleep 1; done'" || fail "akmods does not end"
-    # The signed driver needs UEFI.
+    # The signed driver needs a firmware that has Secure Boot.
     show_firmware 0
 }
 

@@ -36,7 +36,7 @@ Vérifié le 24/12/2026 sur un PC AMD, Fedora 45, puis en machine virtuelle Fedo
 |---|---|
 | UEFI | `/sys/firmware/efi` |
 | Secure Boot | `SecureBoot`, `SetupMode` et `MokSBStateRT` dans `/sys/firmware/efi/efivars`, avec la règle du noyau (`efi_get_secureboot`) |
-| Firmware sans Secure Boot | ni `SecureBoot` ni `SetupMode` dans ce dossier, qui contient d'autres variables. `mokutil --sb-state` répond alors « This system doesn't support Secure Boot » (machine virtuelle Fedora 44, 27/12/2026), et refuse toute demande de clé (30/12/2026). Pixodrome le traite donc comme un BIOS ancien (`secure-boot-available` : `no`) |
+| Firmware sans Secure Boot | ni `SecureBoot` ni `SetupMode` dans ce dossier, qui contient d'autres variables. `mokutil --sb-state` répond alors « This system doesn't support Secure Boot » (machine virtuelle Fedora 44, 27/12/2026), et refuse toute demande de clé (même machine, 30/12/2026). Pixodrome le traite donc comme un BIOS ancien (`secure-boot-available` : `no`) |
 | Setup Mode | `SetupMode` : 1 pour oui. Absente avec `SecureBoot` : non. Absente seule : indéterminé |
 | Clé personnelle | voir [« Comment l'ancienne clé personnelle est-elle reconnue ? »](#comment-lancienne-clé-personnelle-est-elle-reconnue-) |
 | Clés MOK | `MokListRT`, `MokListRT1`… dans le même dossier : shim découpe une liste trop longue, toutes sont lues. La copie de `/sys/firmware/efi/mok-variables` est réservée à root |

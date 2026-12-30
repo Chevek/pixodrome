@@ -618,7 +618,7 @@ Nombre de résultats différents selon la carte, toutes situations comprises :
 | `ananicy-cpp` | priorités automatiques des programmes | avec un noyau CachyOS | — |
 | `sched-ext` | autres façons de partager le processeur | avec un noyau CachyOS et un processeur v3 | — |
 | `ksm` | mise en commun de la mémoire identique | sur demande, avec un noyau CachyOS | — |
-| `eac-boot-entry` | entrée du menu de démarrage conforme à Easy Anti-Cheat v2 | d'office avec UEFI, TPM 2.0 et IOMMU | clé MOK inconnue, clé locale comprise ; « Performance » ou pilote de RPM Fusion |
+| `eac-boot-entry` | entrée du menu de démarrage conforme à Easy Anti-Cheat v2 | d'office avec un firmware qui a Secure Boot, TPM 2.0 et IOMMU | clé MOK inconnue, clé locale comprise ; « Performance » ou pilote de RPM Fusion |
 | `ntsync` | synchronisation des jeux Windows par le noyau | toujours | rien |
 
 ### Les champs du catalogue

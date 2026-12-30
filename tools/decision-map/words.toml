@@ -535,7 +535,7 @@ comes = "sur demande, avec un noyau CachyOS"
 blocked = "—"
 [modification.eac-boot-entry]
 text = "entrée du menu de démarrage conforme à Easy Anti-Cheat v2"
-comes = "d'office avec UEFI, TPM 2.0 et IOMMU"
+comes = "d'office avec un firmware qui a Secure Boot, TPM 2.0 et IOMMU"
 blocked = "clé MOK inconnue, clé locale comprise ; « Performance » ou pilote de RPM Fusion"
 [modification.ntsync]
 text = "synchronisation des jeux Windows par le noyau"

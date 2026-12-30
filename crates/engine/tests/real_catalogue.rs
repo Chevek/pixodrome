@@ -3512,7 +3512,7 @@ fn simulate(random: &mut Random, catalogue: &[Entry], leftovers: &[Entry]) -> Si
     facts.extend([("cpu-x86-64-v2", v2)]);
 
     let firmware = random.below(12);
-    let lacks_it = firmware == 11;
+    let lacks_secure_boot = firmware == 11;
     let (uefi, secure_boot, setup_mode, unknown) = match firmware {
         // A BIOS machine, then one whose firmware variables are hidden.
         0 => (false, Some(false), Some(false), Some(false)),
@@ -3524,8 +3524,8 @@ fn simulate(random: &mut Random, catalogue: &[Entry], leftovers: &[Entry]) -> Si
         11 => (true, Some(false), Some(false), Some(false)),
         number => (true, Some(number % 2 == 0), Some(false), Some(number > 8)),
     };
-    let available = secure_boot.map(|_| uefi && !lacks_it);
-    if lacks_it {
+    let available = secure_boot.map(|_| uefi && !lacks_secure_boot);
+    if lacks_secure_boot {
         machine = machine
             .without_secure_boot()
             .unreadable_dir("/sys/firmware/efi/mok-variables", ErrorKind::NotFound);
