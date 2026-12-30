@@ -82,6 +82,7 @@ pub fn write_plan(
             | Warning::ProtectedGamesOnRequest { .. }
             | Warning::OtherUnknownKey { .. }
             | Warning::SupersededKernel { .. }
+            | Warning::KernelWithoutDriver { .. }
             | Warning::OlderKernelPossible { .. } => "Information",
             _ => "Warning",
         };

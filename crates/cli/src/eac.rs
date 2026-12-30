@@ -235,13 +235,14 @@ fn correction(analysis: &Analysis, check: &EacCheck, subject: &EacSubject) -> St
                  then says when to restore the factory keys in the firmware settings and to turn \
                  Secure Boot on. Not before: this computer could no longer start."
             }
-            // Pixodrome does not ask about it until the computer has restarted.
+            // Pixodrome does not ask about it until the computer has restarted, except to resume
+            // what failed before Secure Boot is turned on.
             Some(SecureBootState::On | SecureBootState::Off)
                 if analysis.expected_restart.is_some() =>
             {
-                "A restart is still expected, and Pixodrome does not change Secure Boot before it: \
-                 run pixodrome-cli apply, which proposes it as soon as it is safe. After it, run \
-                 this check again."
+                "A restart is still expected: run pixodrome-cli apply, which proposes it as soon as \
+                 it is safe. If it first asks about Secure Boot, answer c: it shows what must come \
+                 before. After the restart, run this check again."
             }
             Some(SecureBootState::On | SecureBootState::Off) => {
                 "Run pixodrome-cli apply and answer c when it asks about Secure Boot: Pixodrome \

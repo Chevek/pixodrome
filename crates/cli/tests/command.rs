@@ -1634,6 +1634,23 @@ fn in_setup_mode_the_entry_for_the_protected_games_comes_before_the_factory_keys
     );
 }
 
+#[test]
+fn a_kernel_that_stays_without_its_driver_is_an_information() {
+    let machine = modern_machine()
+        .pci(&[("0x10de", "0x2b85", "0x030000")])
+        .secure_boot(false, None)
+        .command("rpm -q kernel-cachyos", 0, "")
+        .command(
+            "/usr/libexec/pixodrome/pixodrome-nvidia-signed check open",
+            0,
+            "",
+        );
+    let (_, output, _) = command(&["plan"], &machine);
+    let told =
+        "\nInformation: kernel-cachyos-gcc stays installed, but the NVIDIA driver nvidia-signed ";
+    assert!(output.contains(told), "{output}");
+}
+
 /// An AMD card, a recent processor and all that Easy Anti-Cheat v2 needs.
 fn modern_machine() -> FakeMachine {
     let flags = "cx16 lahf_lm pni popcnt sse4_1 sse4_2 ssse3 abm avx avx2 bmi1 bmi2 f16c fma \
