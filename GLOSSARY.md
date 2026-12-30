@@ -338,6 +338,11 @@ _Avoid_: vérification, test de compatibilité
 
 ### Les interfaces
 
+**Parcours**:
+Tout ce qu'une interface montre et demande, de l'ouverture de Pixodrome au retour après le redémarrage. Il est le même pour toutes, mais son ordre n'est imposé qu'à partir de « Appliquer ».
+_En anglais_: flow
+_Avoid_: assistant, workflow, scénario
+
 **TUI**:
 Interface de Pixodrome en plein écran dans un terminal, avec les mêmes possibilités que celles de GNOME et de KDE. Prévue, pas encore écrite. La commande `pixodrome-cli`, qui répond sans écran interactif, n'en est pas une.
 _En anglais_: TUI
