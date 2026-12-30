@@ -18,7 +18,7 @@ use pixodrome_engine::{
     LOCAL_KEY_REQUEST, LeftInPlaceReason, LeftoverOutcome, Mode, Modification, NotReady,
     NotReadyReason, Plan, PlannedLeftover, REBUILD_DRIVER, REBUILD_OTHER_MODULES,
     REMOVE_REFUSED_KERNELS, REMOVE_SUPERSEDED_KERNEL, Refusal, RefusedKernels, Retained,
-    RetainedReason, SUPPORTED_FEDORA, State, UndeterminedReason, Warning, WayOut,
+    RetainedReason, SUPPORTED_FEDORA, StartingKernel, State, UndeterminedReason, Warning, WayOut,
 };
 
 /// What the user reads the plan for.
@@ -726,6 +726,17 @@ pub const FACTORY_KEYS: &str = "This choice may be called \"Restore Factory Keys
      Keys\", \"Install Default Secure Boot Keys\", \"Enroll all Factory Default keys\" or \"Restore \
      Secure Boot to Factory Settings\"";
 
+/// What the computer starts with while a key waits for the MOK screen. Nothing if this is not known.
+pub fn starts_with(kernel: Option<StartingKernel>) -> Option<&'static str> {
+    Some(match kernel? {
+        StartingKernel::Fedora => "the computer starts with the kernel of Fedora",
+        StartingKernel::Cachyos => {
+            "the computer starts with the CachyOS kernel that is installed and that Secure Boot \
+             already accepts"
+        }
+    })
+}
+
 pub fn warning(warning: &Warning) -> String {
     const NO_UNDO: &str = "Pixodrome cannot undo a modification yet: it stays on the system";
     match warning {
@@ -775,11 +786,17 @@ pub fn warning(warning: &Warning) -> String {
             waiting,
             kept,
             refused_driver,
+            starts_on,
         } => {
             let until_then = if kept.is_empty() {
-                "Secure Boot would refuse the CachyOS kernel, so it is not installed, and the \
-                 computer starts with the kernel of Fedora"
-                    .into()
+                let refused = "Secure Boot would refuse a CachyOS kernel that only this key signs";
+                match starts_with(*starts_on) {
+                    Some(start) if *starts_on == Some(StartingKernel::Fedora) => {
+                        format!("{refused}, so {start}")
+                    }
+                    Some(start) => start.into(),
+                    None => format!("{refused}, so it waits"),
+                }
             } else {
                 let kept = kept.join(", ");
                 format!("Secure Boot would refuse the new driver, so nothing replaces {kept}")

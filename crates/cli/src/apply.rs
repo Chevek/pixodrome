@@ -24,8 +24,8 @@ use crate::resume;
 use crate::scheduled::{is_unchanged, waiting, warn_of_loss};
 use crate::style::{Style, Styles};
 use crate::text::{
-    additions, are, desktop, detection_names, key_of, not_known, not_yet, undetermined_reason,
-    warning,
+    additions, are, desktop, detection_names, key_of, not_known, not_yet, starts_with,
+    undetermined_reason, warning,
 };
 use crate::update::{Before, come_first};
 use crate::{Exit, Session};
@@ -629,11 +629,14 @@ fn next_pass(next: &NextPass) -> String {
         key,
         waiting,
         kept,
+        starts_on,
         start,
     } = next;
     let (are, waiting) = (are(waiting), waiting.join(", "));
     let stays = if kept.is_empty() {
-        "the computer starts with the kernel of Fedora".into()
+        starts_with(*starts_on)
+            .unwrap_or("nothing else changes")
+            .into()
     } else {
         format!("nothing replaces {}", kept.join(", "))
     };

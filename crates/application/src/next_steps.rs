@@ -2,8 +2,8 @@
 //! shows it after the report.
 
 use pixodrome_engine::{
-    ExpectedRestart, Machine, MokScreen, OlderKernelPossible, Plan, State, TakesEffect,
-    UndeterminedReason, Warning,
+    ExpectedRestart, Machine, MokScreen, OlderKernelPossible, Plan, StartingKernel, State,
+    TakesEffect, UndeterminedReason, Warning,
 };
 
 use crate::session::Restart;
@@ -63,6 +63,8 @@ pub struct NextPass<'a> {
     pub key: &'a str,
     pub waiting: &'a [String],
     pub kept: &'a [String],
+    /// What the computer starts until then, or `None`: not to affirm.
+    pub starts_on: Option<StartingKernel>,
     pub start: NextPassStart,
 }
 
@@ -81,7 +83,11 @@ impl<'a> NextPass<'a> {
     fn new(plan: &'a Plan, report: &Report) -> Option<Self> {
         plan.warnings.iter().find_map(|warning| {
             let Warning::LocalKeyFirst {
-                key, waiting, kept, ..
+                key,
+                waiting,
+                kept,
+                starts_on,
+                ..
             } = warning
             else {
                 return None;
@@ -96,6 +102,7 @@ impl<'a> NextPass<'a> {
                 key,
                 waiting,
                 kept,
+                starts_on: *starts_on,
                 start,
             })
         })

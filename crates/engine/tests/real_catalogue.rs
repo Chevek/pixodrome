@@ -16,9 +16,9 @@ use pixodrome_engine::{
     FORMER_KEY_KERNELS_CHECK, FORMER_LOCAL_KEY, FORMER_PERSONAL_KEY, FedoraDefault,
     KERNEL_IN_USE_CHECK, KernelRefusal, LOCAL_KEY, LeftInPlaceReason, LeftoverOutcome,
     LeftoverRole, Machine, Objection, Obstacle, OlderKernelPossible, Plan, REBUILD_DRIVER,
-    RefusedKernels, RetainedReason, Role, SecureBootEffect, SecureBootState, State, TakesEffect,
-    UndeterminedReason, Warning, WayOut, analyse, compute_plan, load_catalogue, objections,
-    precautions,
+    RefusedKernels, RetainedReason, Role, SecureBootEffect, SecureBootState, StartingKernel, State,
+    TakesEffect, UndeterminedReason, Warning, WayOut, analyse, compute_plan, load_catalogue,
+    objections, precautions,
 };
 
 const V2_FLAGS: &str = "cx16 lahf_lm pni popcnt sse4_1 sse4_2 ssse3";
@@ -1453,6 +1453,7 @@ fn asking_for_the_kernel_takes_the_firmware_of_no_maker() {
         waiting: CACHYOS.map(String::from).into(),
         kept: vec![],
         refused_driver: None,
+        starts_on: Some(StartingKernel::Fedora),
     };
     let amd = machine(RADEON_RX_7900, V3_FLAGS, true);
     let plan = plan_with(&catalogue, &amd, &["kernel-cachyos-lto"], &[]);
@@ -1708,6 +1709,7 @@ fn never_changes_an_applied_driver_by_itself() {
         waiting: vec!["nvidia-signed".into(), "eac-boot-entry".into()],
         kept: vec![applied()],
         refused_driver: Some(applied()),
+        starts_on: Some(StartingKernel::Fedora),
     };
     assert_eq!(with(driver, 0, true, &["nvidia-signed"], &[]).2, [first]);
     let both = ["nvidia-driver", "nvidia-signed"];
@@ -2438,6 +2440,7 @@ fn protected_games_replaces_the_driver_of_rpm_fusion() {
                     waiting: vec![signed.into(), "eac-boot-entry".into()],
                     kept: vec![kept_first],
                     refused_driver: None,
+                    starts_on: Some(StartingKernel::Fedora),
                 };
                 assert_eq!(first.warnings[0], later);
             }

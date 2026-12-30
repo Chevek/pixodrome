@@ -585,12 +585,14 @@ pub fn warning(warning: &Warning) -> Value {
             waiting,
             kept,
             refused_driver,
+            starts_on,
         } => json!({
             "code": "local-key-first",
             "key": key,
             "waiting": waiting,
             "kept": kept,
             "refused_driver": refused_driver,
+            "starts_on": starts_on,
         }),
         Warning::FormerPersonalKey {
             leftover,
