@@ -122,7 +122,7 @@ beginning_commands() {
     done
 }
 of_the_release="--setopt=updates.excludepkgs=kernel*"
-# shellcheck disable=SC2016
+# shellcheck disable=SC2016,SC2028  # for the container
 first_commands() {
     case $1 in
         tools) echo 'dnf install -y skopeo mokutil grubby' ;;
