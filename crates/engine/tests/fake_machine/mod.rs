@@ -11,7 +11,7 @@ use pixodrome_engine::{
     CommandOutput, DRIVER_ELSEWHERE_CHECK, DRIVER_LOCAL_KEY_CHECK, DRIVER_MODULE_CHECK,
     DRIVER_SIGNATURE_CHECK, EXPECTED_RESTART, FEDORA_SIGNATURE_CHECK, FORMER_KEY_KERNELS_CHECK,
     FORMER_LOCAL_KEY, KEPT_KERNEL_CHECK, KERNEL_IN_USE_CHECK, LOCAL_KEY, MOK_KERNELS_CHECK,
-    Machine, NO_LOCAL_KEY, OTHER_KERNELS_CHECK,
+    Machine, NO_LOCAL_KEY, OTHER_KERNELS_CHECK, UNFINISHED_DRIVER_CHECK,
 };
 
 /// Where the hook of the EAC entry says which startup options prevent it.
@@ -59,6 +59,7 @@ impl FakeMachine {
             .dir("/boot", &[])
             .command(DRIVER_MODULE_CHECK, 0, "")
             .command(KEPT_KERNEL_CHECK, 0, "")
+            .command(UNFINISHED_DRIVER_CHECK, 0, "")
             .command(DRIVER_SIGNATURE_CHECK, 126, "")
             .command(DRIVER_LOCAL_KEY_CHECK, 126, "")
             // Asked once the kernel in use refuses it.

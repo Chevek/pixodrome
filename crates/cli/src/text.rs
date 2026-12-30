@@ -11,6 +11,7 @@ use crate::eac::blocking_option;
 use crate::kept_kernel;
 use crate::secure_boot::write_secure_boot;
 use crate::style::{Style, Styles};
+use crate::unfinished_driver;
 
 use pixodrome_engine::{
     ActionKind, Analysis, Answer, ChoiceError, Desktop, Detection, Excluded, ExcludedReason,
@@ -745,11 +746,13 @@ pub fn warning(warning: &Warning) -> String {
             repair,
             drivers,
             older_kernel,
+            unfinished,
         } => driver_module::explanation(
             kernels.as_deref(),
             repair.as_deref(),
             drivers,
             older_kernel.as_ref(),
+            unfinished.as_ref(),
         ),
         Warning::RestartExpected(expected) => {
             let mut text = format!(
@@ -908,6 +911,9 @@ pub fn warning(warning: &Warning) -> String {
             kept,
             protected_games,
         } => kept_kernel::kept(kept, protected_games),
+        Warning::DriverUnfinished { unfinished, repair } => {
+            unfinished_driver::explanation(unfinished, repair.as_deref())
+        }
         Warning::NvidiaTooOld => {
             "the NVIDIA graphics card of this computer is too old for every driver that \
              Pixodrome can install. It keeps its present driver"

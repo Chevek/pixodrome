@@ -51,6 +51,7 @@ mod secure_boot;
 mod setup_mode;
 mod states;
 mod suitability;
+mod unfinished_driver;
 mod unknown_code;
 
 pub use analysis::{Analysis, Desktop, Refusal, SUPPORTED_FEDORA, analyse, analyse_for};
@@ -99,4 +100,5 @@ pub use secure_boot::{
 };
 pub use setup_mode::{KERNEL_IN_USE_CHECK, OTHER_KERNELS_CHECK};
 pub use states::{RunCheck, State, UndeterminedReason};
+pub use unfinished_driver::{OutOfSpace, UNFINISHED_DRIVER_CHECK, UnfinishedDriver};
 pub use unknown_code::UnknownCode;

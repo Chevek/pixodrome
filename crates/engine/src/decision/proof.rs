@@ -712,9 +712,19 @@ fn the_other_facts_only_change_their_part() {
                     }
                 }
             }
-            for older_kernel in [OlderKernel::Kept, OlderKernel::Possible] {
-                let is_theirs =
-                    |note: &Note| matches!(note, Note::OlderKernelKept | Note::OlderKernelPossible);
+            for older_kernel in [
+                OlderKernel::Kept,
+                OlderKernel::Possible,
+                OlderKernel::LastUnfinished,
+            ] {
+                let is_theirs = |note: &Note| {
+                    matches!(
+                        note,
+                        Note::OlderKernelKept
+                            | Note::OlderKernelPossible
+                            | Note::LastKernelUnfinished
+                    )
+                };
                 let found = decide(
                     &Facts {
                         older_kernel,

@@ -21,6 +21,7 @@ mod scheduled;
 mod secure_boot;
 mod style;
 mod text;
+mod unfinished_driver;
 mod update;
 mod update_conditions;
 mod wrap;
