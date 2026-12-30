@@ -99,6 +99,8 @@ Aujourd'hui, le catalogue n'a pas encore cette catégorie. `steam` y est déjà 
 - Avant la montée : dès qu'une nouvelle version est sortie, Pixodrome le dit à l'ouverture, avec ce qui est prêt ou non (dépôts, paquets installés, pilote). S'il manque quelque chose, il conseille d'attendre et de n'accepter aucun retrait de paquet. Sans réseau, il dit qu'il ne sait pas.
 - Seule la version suivante est vérifiée. Le saut de deux versions n'est ni essayé ni bloqué : Pixodrome conseille de passer par la version intermédiaire.
 - Notifications : une seule pour une nouvelle version, quand tout est prêt ; à 30 jours de la fin de vie, puis chaque semaine ; chaque semaine tant que le noyau reste celui de l'ancienne version.
+- Fin de vie : avertissement dans le plan dès 30 jours avant la date écrite sur l'ordinateur, puis plus aucune action à partir du 31ᵉ jour après elle, réparation du pilote et mise à jour préalable comprises.
+- `akmods` et `kernel-devel-matched`, qui faisaient refuser la montée, partent quand « Protected Games » remplace « Performance ».
 - **Lot 1, avant l'étape 4** : spécifié, [ticket nº 170](https://github.com/Chevek/pixodrome/issues/170). **Lot 2, avec cette étape 6** : vérification avant la montée et notifications, à finir avant la sortie de Fedora 46, visée le 20/04/2027.
 
 ## 7. Interfaces
