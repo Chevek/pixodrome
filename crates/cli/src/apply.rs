@@ -18,6 +18,7 @@ use pixodrome_engine::{
 };
 
 use crate::driver_module::{is_missing, write_nothing_allowed, write_rest};
+use crate::end_of_life;
 use crate::flatpaks::Flatpaks;
 use crate::restart::{self, Notes};
 use crate::resume;
@@ -1050,6 +1051,9 @@ pub fn refusal(reason: &RefusalReason) -> String {
         }
         RefusalReason::VersionTooRecent { found, supported } => {
             version_too_recent(found, supported)
+        }
+        RefusalReason::PastEndOfLife { fedora, end, today } => {
+            end_of_life::past(*fedora, *end, *today)
         }
         RefusalReason::UnsupportedDesktop => {
             "it found no GNOME or KDE Plasma session opened for you by the login screen".into()

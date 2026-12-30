@@ -10,7 +10,7 @@ use crate::Failure;
 
 use pixodrome_engine::{
     ActionKind, Analysis, Answer, CatalogueError, ChoiceError, ContraryOption, Detection, EacCheck,
-    EacCondition, EacState, EacSubject, Excluded, ExcludedReason, ExpectedRestart,
+    EacCondition, EacState, EacSubject, EndOfLife, Excluded, ExcludedReason, ExpectedRestart,
     FOLLOW_DEFAULT_KERNEL, FaultyModule, KeptKernel, LIST_ENROLLED_KEYS, LeftInPlaceReason,
     Leftover, LeftoverOutcome, Modification, ModuleSignature, NotReadyReason, OLDER_KERNEL_ROOM,
     OlderKernelPossible, OutOfSpace, Place, Plan, PlannedLeftover, REBUILD_OTHER_MODULES,
@@ -232,6 +232,12 @@ fn refusal(refusal: &Refusal) -> Value {
             "code": "version-too-recent",
             "found": found,
             "supported": SUPPORTED_FEDORA,
+        }),
+        Refusal::PastEndOfLife { fedora, end, today } => json!({
+            "code": "past-end-of-life",
+            "fedora": fedora,
+            "end": end,
+            "today": today,
         }),
         Refusal::UnsupportedDesktop { found: None } => json!({ "code": "no-desktop" }),
         Refusal::UnsupportedDesktop { found: Some(found) } => {
@@ -585,6 +591,18 @@ pub fn warning(warning: &Warning) -> Value {
             "modifications": modifications,
             "unfinished": unfinished,
             "mok_screen": mok_screen,
+        }),
+        Warning::EndOfLife(EndOfLife {
+            fedora,
+            end,
+            has_ended,
+            last_day,
+        }) => json!({
+            "code": "end-of-life",
+            "fedora": fedora,
+            "end": end,
+            "ended": has_ended,
+            "last_day": last_day,
         }),
         Warning::DefaultKernelIgnored {
             is_known: true,

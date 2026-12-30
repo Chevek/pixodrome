@@ -352,6 +352,9 @@ fn takes_no_parameter_and_has_the_refusals_of_an_application() {
         );
         assert_eq!(refused(&other, &[ARGUMENT]), code);
     }
+    let mut past = computer();
+    past.machine = std::mem::take(&mut past.machine).end_of_life_in(-31);
+    assert_eq!(refused(&past, &[ARGUMENT]), "past-end-of-life");
     let unlogged = computer().without_root_log();
     assert_eq!(refused(&unlogged, &[ARGUMENT]), "log-not-writable");
 }

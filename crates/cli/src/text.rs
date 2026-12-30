@@ -8,6 +8,7 @@ use crate::commands::{Display, Steps};
 use crate::default_kernel;
 use crate::driver_module;
 use crate::eac::blocking_option;
+use crate::end_of_life;
 use crate::kept_kernel;
 use crate::secure_boot::write_secure_boot;
 use crate::style::{Style, Styles};
@@ -364,6 +365,7 @@ pub fn refusal(refusal: &Refusal) -> String {
             "the version of this Fedora cannot be read: Pixodrome needs Fedora {}",
             supported_fedora()
         ),
+        Refusal::PastEndOfLife { fedora, end, today } => end_of_life::past(*fedora, *end, *today),
         Refusal::UnsupportedDesktop { found: Some(found) } => {
             format!("the {found:?} desktop is not supported: Pixodrome needs GNOME or KDE Plasma")
         }
@@ -792,6 +794,7 @@ pub fn warning(warning: &Warning) -> String {
             }
             text
         }
+        Warning::EndOfLife(end_of_life) => end_of_life::warning(end_of_life),
         Warning::DefaultKernelIgnored {
             is_known,
             driver,

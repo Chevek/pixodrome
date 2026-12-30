@@ -44,6 +44,9 @@ pub(crate) fn analyse_session(
                 found,
                 supported: SUPPORTED_FEDORA.to_vec(),
             },
+            Refusal::PastEndOfLife { fedora, end, today } => {
+                RefusalReason::PastEndOfLife { fedora, end, today }
+            }
             Refusal::NotFedora { .. }
             | Refusal::FedoraAtomic
             | Refusal::VersionTooOld { .. }

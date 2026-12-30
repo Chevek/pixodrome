@@ -173,6 +173,20 @@ fn the_plan_says_it_first_and_names_the_kernel_to_start() {
     assert!(output.contains(why), "{output}");
 }
 
+/// The modifications that wait name it as the first one.
+#[test]
+fn the_restart_then_the_end_of_life_come_after_it() {
+    let machine = machine(OLD)
+        .file(EXPECTED_RESTART, r#"{"modifications":["fonts"]}"#)
+        .end_of_life_in(0);
+    let (_, output, _) = run_command(None, &computer(machine), &["plan"], "");
+    let place = |text: &str| output.find(text).expect(&output);
+    let module = place("\nWarning: the NVIDIA driver is installed, but");
+    let restart = place("\nWarning: a restart is still expected");
+    let end_of_life = place("\nWarning: Fedora 45 reached its end of life");
+    assert!(module < restart && restart < end_of_life, "{output}");
+}
+
 #[test]
 fn says_that_no_kernel_has_the_module_or_that_it_is_unknown() {
     let (_, output, _) = run_command(None, &computer(machine("")), &["plan"], "");

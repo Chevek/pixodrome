@@ -5,7 +5,11 @@ mod fake_machine;
 use std::io::ErrorKind;
 
 use fake_machine::FakeMachine;
-use pixodrome_engine::{Desktop, Refusal, analyse};
+use pixodrome_engine::{Date, Desktop, Refusal, analyse};
+
+fn date(text: &str) -> Date {
+    text.to_owned().try_into().unwrap()
+}
 
 #[test]
 fn recognises_the_supported_versions_and_desktops() {
@@ -72,6 +76,91 @@ fn a_fedora_that_is_too_recent_is_refused_before_its_desktop() {
     assert_eq!(
         analyse(&FakeMachine::fedora("46", "XFCE")).unwrap_err(),
         Refusal::VersionTooRecent { found }
+    );
+}
+
+/// Its date may be a little early, so nothing is refused at once.
+#[test]
+fn refuses_a_fedora_from_the_31st_day_after_its_end_of_life() {
+    let fedora = |days| FakeMachine::fedora("44", "GNOME").end_of_life_in(days);
+    for days in [31, 30, 0, -30] {
+        assert!(analyse(&fedora(days)).is_ok(), "{days}");
+    }
+    for (days, today) in [(-31, "2027-06-19"), (-400, "2028-06-22")] {
+        assert_eq!(
+            analyse(&fedora(days)).unwrap_err(),
+            Refusal::PastEndOfLife {
+                fedora: 44,
+                end: date("2027-05-19"),
+                today: date(today),
+            }
+        );
+    }
+}
+
+/// The clock is described nowhere: asking for it would fail.
+#[test]
+fn a_date_that_it_cannot_read_holds_nothing_back() {
+    for line in [
+        "",
+        "SUPPORT_END=",
+        "SUPPORT_END=soon",
+        "SUPPORT_END=2020-13-01",
+        "SUPPORT_END=2021-02-29",
+        "SUPPORT_END=2020-1-1",
+        "SUPPORT_END=2020-01-001",
+        "SUPPORT_END=20200101",
+        "SUPPORT_END=2020-+1-01",
+        "SUPPORT_END=2020-01-01T00",
+    ] {
+        let os_release = format!("ID=fedora\nVERSION_ID=44\n{line}\n");
+        let machine = FakeMachine::fedora("44", "GNOME").file("/etc/os-release", &os_release);
+        assert!(analyse(&machine).is_ok(), "{line}");
+    }
+}
+
+#[test]
+fn reads_each_day_that_exists() {
+    // From `date -u -d DAY +%s`, and `date -u -d 'DAY + 31 days' +%F`.
+    for (end, seconds, today) in [
+        ("2027-12-08", 1_828_224_000, "2028-01-08"),
+        ("\"2028-01-30\"", 1_832_803_200, "2028-03-01"),
+        ("2028-02-29", 1_835_395_200, "2028-03-31"),
+        ("2000-02-29", 951_782_400, "2000-03-31"),
+    ] {
+        let os_release = format!("ID=fedora\nVERSION_ID=45\nSUPPORT_END={end}\n");
+        let machine = |seconds| {
+            FakeMachine::fedora("45", "KDE")
+                .file("/etc/os-release", &os_release)
+                .at(seconds)
+        };
+        let refused_from = seconds + 31 * 86_400;
+        assert!(analyse(&machine(refused_from - 1)).is_ok(), "{end}");
+        assert_eq!(
+            analyse(&machine(refused_from)).unwrap_err(),
+            Refusal::PastEndOfLife {
+                fedora: 45,
+                end: date(end.trim_matches('"')),
+                today: date(today),
+            }
+        );
+    }
+}
+
+/// One refusal at a time, and the version comes first. Then the end of life, before the desktop.
+#[test]
+fn an_unsupported_version_is_refused_before_its_end_of_life() {
+    let refusal = |version, desktop| {
+        analyse(&FakeMachine::fedora(version, desktop).end_of_life_in(-31)).unwrap_err()
+    };
+    let found = "43".into();
+    assert_eq!(refusal("43", "GNOME"), Refusal::VersionTooOld { found });
+    let found = "46".into();
+    assert_eq!(refusal("46", "GNOME"), Refusal::VersionTooRecent { found });
+    let past = refusal("45", "XFCE");
+    assert!(
+        matches!(past, Refusal::PastEndOfLife { fedora: 45, .. }),
+        "{past:?}"
     );
 }
 

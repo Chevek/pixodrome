@@ -250,8 +250,16 @@ Les tableaux suivent l'ordre de la liste, à garder à l'affichage. *Information
 |---|---|---|
 | `driver-module-missing` | `kernels`, `repair`, `drivers` | **Toujours en premier.** Le pilote NVIDIA est installé, mais le noyau en cours n'a pas son module. Voir [Module NVIDIA manquant](#module-nvidia-manquant) |
 | `restart-expected` | `modifications`, `unfinished`, `mok_screen` | Des applications précédentes attendent un redémarrage. Voir le détail ci-dessous |
+| `end-of-life` | `fedora`, `end`, `ended`, `last_day` | La fin de vie de cette version de Fedora est proche, ou passée : conseiller la montée de version. Voir le détail ci-dessous |
 | `default-kernel-ignored` | `driver`, `kernel_choice`, `command` | Le menu de démarrage démarre toujours la même ligne : `GRUB_DEFAULT` n'est pas `saved` dans `/etc/default/grub`. Ce que les autres avertissements disent du noyau par défaut est sans effet tant que l'utilisateur ne l'a pas corrigé. Voir le détail ci-dessous |
 | `default-kernel-unknown` | `driver`, `kernel_choice`, `check_command`, `command` | Ce fichier est illisible : le menu ignore peut-être le noyau par défaut. Ne pas l'affirmer |
+
+`end-of-life` vient du 30ᵉ jour avant la date au 30ᵉ jour après, les deux compris. Rien d'autre ne change dans le plan :
+
+- `fedora` est un nombre, `44`. `end` est la date, `"2027-05-19"`, écrite sur l'ordinateur (`SUPPORT_END` de `/etc/os-release`) : c'est le **premier jour sans correctif**.
+- `ended` vaut `true` dès ce jour-là. La date peut être en avance de deux semaines sur l'annonce de Fedora : dire « peut ne plus recevoir de correctifs », sans l'affirmer.
+- `last_day` est le dernier jour où Pixodrome agit. Le lendemain, la machine est refusée : [`past-end-of-life`](#machine-non-prise-en-charge).
+- Les jours sont comptés en UTC. Date absente ou illisible : ni avertissement ni refus.
 
 `restart-expected` :
 
@@ -568,6 +576,7 @@ Avec un `Obstacle`, dire de ne pas activer Secure Boot, et ne proposer aucun red
 | `not-fedora` | `found` ou `null`, `supported` | ce système n'est pas Fedora. `supported` : versions prises en charge, `[44, 45]` |
 | `unsupported-version` | `found` ou `null`, `supported` | cette version de Fedora est trop ancienne si `found` est un nombre, `"43"` par exemple : conseiller de mettre Fedora à jour. Sinon elle est illisible : ne conseiller ni de mettre Fedora à jour, ni Pixodrome |
 | `version-too-recent` | `found`, `supported` | cette version de Fedora, `"46"` par exemple, est plus récente que toutes les versions acceptées : conseiller de mettre Pixodrome à jour, et dire que même le dernier ne l'accepte peut-être pas encore |
+| `past-end-of-life` | `fedora`, `end`, `today` | cette version de Fedora, `44`, est finie depuis plus de 30 jours : `end` est la date de l'avertissement [`end-of-life`](#avant-tout). Conseiller la montée de version. Montrer aussi `today`, la date du jour lue sur l'ordinateur, et conseiller de vérifier l'horloge. Ne vient que pour une version acceptée |
 | `fedora-atomic` | aucun | Fedora Atomic : DNF ne peut pas y changer le système |
 | `unsupported-desktop` | `found`, liste | ni GNOME ni KDE. Liste vide si le bureau trouvé est inconnu |
 | `no-desktop` | aucun | aucun bureau : une console ou SSH, par exemple |

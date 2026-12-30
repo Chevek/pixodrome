@@ -225,6 +225,26 @@ fn another_version_of_fedora_than_the_supported_ones() {
     }
 }
 
+/// The repair of the driver is refused too: only a release upgrade answers this.
+#[test]
+fn a_fedora_long_past_its_end_of_life() {
+    let past = json!([{
+        "code": "past-end-of-life",
+        "fedora": 44,
+        "end": "2027-05-19",
+        "today": "2027-06-19",
+    }]);
+    let without_module = FakeMachine::fedora("44", "GNOME")
+        .file(INSTALLED_CATALOGUE, CATALOGUE)
+        .pci(&[NVIDIA])
+        .command(DRIVER_MODULE_CHECK, 1, "")
+        .end_of_life_in(-31);
+    let computer = FakeComputer::new(without_module);
+    for ids in [&["extension"][..], &["terra", "current"]] {
+        assert_eq!(refused(&computer, ids), past, "{ids:?}");
+    }
+}
+
 /// With the real catalogue. A modified interface runs with the rights of the user, so root asks by
 /// itself what decides: which driver, which kernel, which keys.
 #[test]
@@ -264,6 +284,12 @@ fn every_reason_is_read_as_it_was_written() {
     for reason in [
         json!({ "code": "no-session-user" }),
         json!({ "code": "version-too-recent", "found": "46", "supported": [44, 45] }),
+        json!({
+            "code": "past-end-of-life",
+            "fedora": 44,
+            "end": "2027-05-19",
+            "today": "2027-06-19",
+        }),
         json!({ "code": "unknown", "id": "terra" }),
         json!({ "code": "awaiting-local-key", "id": "nvidia-driver" }),
         json!({ "code": "awaiting-universal-blue-key", "id": "nvidia-signed" }),

@@ -10,6 +10,7 @@ use crate::detections::{
 };
 use crate::driver_module::{DriverSignature, MissingModule};
 use crate::eac::blocking_options;
+use crate::end_of_life::{EndOfLife, SUPPORT_END, end_of_life};
 use crate::former_key::{
     former_key_signs_kernels, is_driver_signed_locally, mok_keys_sign_kernels,
 };
@@ -20,7 +21,7 @@ use crate::states::{
 };
 use crate::unfinished_driver::{UnfinishedDriver, unfinished_driver};
 use crate::{
-    Answer, Brand, Catalogue, ContraryOption, Detection, ExpectedRestart, Leftover, LocalKey,
+    Answer, Brand, Catalogue, ContraryOption, Date, Detection, ExpectedRestart, Leftover, LocalKey,
     Machine, Modification, State,
 };
 
@@ -45,6 +46,8 @@ pub struct Analysis {
     other_unknown_key: Answer,
     /// By earlier applications.
     pub expected_restart: Option<ExpectedRestart>,
+    /// Only from the day when the user has to know it.
+    pub(crate) end_of_life: Option<EndOfLife>,
     /// The startup options that prevented the EAC entry. They may have changed since.
     pub(crate) eac_entry_blocked_by: Vec<ContraryOption>,
     states: States,
@@ -197,6 +200,13 @@ pub enum Refusal {
     UnknownVersion {
         found: Option<String>,
     },
+    /// Its end of life is long past: only a release upgrade answers this.
+    PastEndOfLife {
+        fedora: u32,
+        end: Date,
+        /// By the clock of this computer, which may be wrong.
+        today: Date,
+    },
     UnsupportedDesktop {
         found: Option<String>,
     },
@@ -232,6 +242,7 @@ pub fn analyse_for(
         Err(_) => return Err(unreadable(OSTREE_BOOTED)),
     }
     let fedora = supported_version(os_release_field(&os_release, "VERSION_ID"))?;
+    let end_of_life = end_of_life(fedora, os_release_field(&os_release, SUPPORT_END), machine)?;
     let announced = desktop().filter(|value| !value.is_empty());
     let Some(desktop) = announced.as_deref().and_then(recognise_desktop) else {
         return Err(Refusal::UnsupportedDesktop { found: announced });
@@ -250,6 +261,7 @@ pub fn analyse_for(
         local_key: detect_local_key(machine),
         other_unknown_key: detect_other_unknown_key(machine),
         expected_restart: ExpectedRestart::read(machine),
+        end_of_life,
         eac_entry_blocked_by: blocking_options(machine),
         states: States::default(),
         missing_module: None,
