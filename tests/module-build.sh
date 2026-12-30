@@ -63,9 +63,7 @@ else rm file; mkdir -p usr/src/akmods; echo new > usr/src/akmods/new.src.rpm; fi
 export free_tmp=9000 free_disk=9000
 fake df 'echo Avail; case "${*: -1}" in /tmp) free=$free_tmp ;; *) free=$free_disk ;; esac; echo $((free * 1024 * 1024))'
 fake chown 'true'
-# As the one of the akmods of CachyOS, which refuses a language without a country.
-fake locale 'true'
-fake kmodgenca '[[ $(locale country_ab2) == ?? ]] || exit 7; echo key >> "$PIXODROME_ROOT/calls"'
+fake kmodgenca 'echo key >> "$PIXODROME_ROOT/calls"'
 fake systemctl 'true'
 # akmodsbuild: a kernel without its link, or that is broken, gets nothing.
 fake systemd-run 'case " $* " in *" --property=PrivateTmp=yes "*) ;; *) place=" on the disk"

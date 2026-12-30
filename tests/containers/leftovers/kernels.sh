@@ -906,7 +906,7 @@ case_local_signing() {
 
     # Each reason not to sign (in the list of shim, the key of Fedora comes before this one): the installation succeeds, and the kernel is not the default one.
     refuses_to_sign "akmods made another key" "this key is not enrolled as a MOK key" \
-        'cp -a /etc/pki/akmods /root/akmods.kept; locale() { echo US; }; export -f locale; kmodgenca -a -f' \
+        'cp -a /etc/pki/akmods /root/akmods.kept; kmodgenca -a -f' \
         'rm -r /etc/pki/akmods; mv /root/akmods.kept /etc/pki/akmods'
     refuses_to_sign "its removal is requested" "the next start may remove this key" \
         "{ head -c 4 $list; tail -c +\$((\$(stat -c %s /root/fedora-ca.der) + 49)) $list; } > ${list/MokListRT/MokDel}" "rm ${list/MokListRT/MokDel}" "$last" # nor does it count for the older one

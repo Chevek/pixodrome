@@ -6,11 +6,6 @@
 # With "mok", never the personal key, which an older Pixodrome put in the firmware and gave to
 # akmods: it gets one of its own. The links of akmods only change once the new pair is there, and
 # the former one stays. What it signed stays accepted as long as the firmware has it.
-#
-# kmodgenca writes in it the country that "locale" gives. The language of the root helper,
-# C.UTF-8, has none: the kmodgenca of Fedora then takes US, but the one that the COPR
-# kernel-cachyos-lto brings fails (documentations/recherche-akmods-cachyos.md). Both are
-# scripts of bash: this function answers them in place of the real tool.
 set -euo pipefail
 
 certs="${PIXODROME_ROOT:-}/etc/pki/akmods/certs" private="${PIXODROME_ROOT:-}/etc/pki/akmods/private/private_key.priv"
@@ -43,8 +38,5 @@ elif [[ -e $public ]]; then
     fi
     exit 0
 fi
-# shellcheck disable=SC2329 # called by kmodgenca
-locale() { echo US; }
-export -f locale
 # openssl writes a dot or a plus for each number that it tries: not shown.
 kmodgenca -a "${force[@]}" 2>&1 | sed -E '/^[-.+*]+$/d'

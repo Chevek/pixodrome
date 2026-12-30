@@ -1071,7 +1071,7 @@ fn kernels_unknown(kernels: &[String], fedora: FedoraDefault) -> String {
 
 fn former_personal_key(leftover: &str, signed: &[String], next: &FormerKeyStep) -> String {
     let mut text = format!(
-        "the firmware has a personal key that Pixodrome made on this computer ({leftover}). A \
+        "the firmware has a personal key, made on this computer ({leftover}). A \
          single key, confirmed on the MOK screen, now replaces it. Nothing is urgent, and \
          Pixodrome converts nothing by itself"
     );
