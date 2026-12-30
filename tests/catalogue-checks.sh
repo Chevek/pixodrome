@@ -269,6 +269,14 @@ expect "Mesa from Terra" amd-codecs yes
 fake rpm 'case "$*" in *--qf*) echo Terra; echo "RPM Fusion" ;; esac'
 expect "Vulkan driver from elsewhere" amd-codecs no
 
+# The package of Fedora has the same name, but only brings unrar-free.
+fake rpm 'case "$*" in *--requires*) echo "unrar-free(x86-64) = 0.3.3-3.fc45" ;; esac'
+expect "unrar of Fedora" archive-formats no
+fake rpm 'case "$*" in *--requires*) echo "libc.so.6()(64bit)" ;; esac'
+expect "unrar of Terra or of RPM Fusion" archive-formats yes
+fake rpm 'exit 1'
+expect "no unrar" archive-formats no
+
 # The signature of the CachyOS kernels: "signed by KEY" in place of a real one.
 signing=kernel-cachyos-local-signing
 hooks="$root/etc/kernel/install.d" public="$root/var/lib/pixodrome"

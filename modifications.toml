@@ -1362,6 +1362,9 @@ commands = '''
 dnf install -y btrfs-assistant
 '''
 
+# L'unrar de Fedora, qui n'apporte qu'unrar-free, n'ouvre pas une archive avec mot de passe.
+# Celui de RPM Fusion est le vrai, comme celui de Terra. Priorité 99, celle de Fedora : avec
+# les 150 de Terra, DNF ignore ses mises à jour, que GNOME Software propose quand même.
 [[modification]]
 id = "archive-formats"
 mode = "optional"
@@ -1372,12 +1375,14 @@ title = "More Archive Formats (7z, RAR)"
 windows = "7-Zip, WinRAR"
 summary = "Installs the tools that open 7z and RAR archives, after adding the software source that provides the one for RAR."
 check = '''
-rpm -q 7zip unrar
+rpm -q 7zip unrar && ! rpm -q --requires unrar | grep -q '^unrar-free'
 '''
 commands = '''
 dnf install -y terra-release-extras
-dnf config-manager setopt terra-extras.includepkgs=unrar
-dnf install -y 7zip unrar
+dnf config-manager setopt terra-extras.includepkgs=unrar terra-extras.priority=99
+dnf install -y 7zip
+dnf install -y --from-repo=terra-extras unrar
+dnf upgrade -y --from-repo=terra-extras unrar # install keeps the one of Fedora if it is there
 '''
 
 [[modification]]

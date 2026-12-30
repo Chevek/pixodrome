@@ -43,7 +43,7 @@ here="$(cd "$(dirname "$0")/../.." && pwd)"
 # shellcheck source=tests/containers/common.sh
 . "$here/tests/containers/common.sh"
 all_versions=(44 45)
-all_cases=(no_answer lact mesa_freeworld kernel_headers intel_drivers codecs_new codecs_rpmfusion codecs_mesa
+all_cases=(no_answer lact archive_formats mesa_freeworld kernel_headers intel_drivers codecs_new codecs_rpmfusion codecs_mesa
     nvidia_rpmfusion nvidia_rpmfusion_580xx
     signed_rpmfusion signed_terra signed_terra_580xx
     signed_update series_terra series_signed

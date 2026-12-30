@@ -48,6 +48,32 @@ case_lact() {
     expect_plan "state lact" "done"
 }
 
+# The unrar of Fedora has the same name but does not open an archive with a password. That
+# of RPM Fusion is the real one, in an older version: it shows that updates come from Terra.
+case_archive_formats() {
+    local from_terra="[[ \$(rpm -q --qf '%{vendor}' unrar) == Terra ]]"
+    start "$AMD"
+    expect_plan "state archive-formats" to-do
+    apply archive-formats
+    expect_installed 7zip
+    expect "a new unrar comes from Terra" "$from_terra"
+    expect_plan "state archive-formats" "done"
+
+    prepare "dnf remove -y unrar
+        dnf install -y --from-repo=fedora unrar"
+    expect_plan "state archive-formats" to-do
+    apply archive-formats
+    expect "the unrar of Fedora is replaced" "$from_terra"
+    expect_plan "state archive-formats" "done"
+
+    prepare "dnf remove -y unrar
+        $(rpmfusion nonfree)
+        dnf install -y --from-repo=rpmfusion-nonfree unrar
+        dnf config-manager setopt rpmfusion-nonfree.enabled=0 rpmfusion-nonfree-updates.enabled=0"
+    expect_plan "state archive-formats" "done"
+    expect "a plain update takes the one of Terra" "dnf upgrade -y unrar && $from_terra"
+}
+
 # No repository has the real package any more: this one has its name, its version
 # and what it provides, but none of its files.
 case_kernel_headers() {
