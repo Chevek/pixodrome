@@ -449,6 +449,23 @@ def failed_on_github(number, cwd):
     return run("gh", "pr", "checks", *number, "--json", "name,bucket", "--jq", names, cwd=cwd)
 
 
+CLOSES = re.compile(r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?[ \t]+#(\d+)", re.IGNORECASE)
+
+
+def closed_untriaged(number, head, cwd):
+    """The tickets that this merge would close although the maintainer has not triaged them. GitHub
+    also reads "not fixed: #180" as "fixed: #180", in the pull request and in each commit."""
+    listed = "[.closingIssuesReferences[].number | tostring] | join(\" \")"
+    closed = set(run("gh", "pr", "view", *number, "--json", "closingIssuesReferences", "--jq", listed, cwd=cwd).split())
+    closed |= set(CLOSES.findall(run("git", "log", "--format=%B", f"origin/main..{head}", cwd=cwd)))
+    if not closed:
+        return []
+    untriaged = run(
+        "gh", "issue", "list", "--label", "needs-triage", "--limit", "500", "--json", "number", "--jq", ".[].number", cwd=cwd
+    )
+    return sorted(closed & set(untriaged.split()), key=int)
+
+
 def merge(words, cwd):
     rest, _ = split_repository(words[1:])
     by_api = next((found for w in rest if (found := re.search(r"/pulls/(\d+)/merge$", w))), None)
@@ -475,6 +492,12 @@ def merge(words, cwd):
         refuse(
             f"GitHub ended with a failure: {failed}. Read it (gh run view --log-failed), tell the maintainer, and "
             "correct it on the branch. If the cause is outside of the project, gh run rerun --failed."
+        )
+    if closed := closed_untriaged(number, head, cwd):
+        refuse(
+            f"This merge would close tickets that still have needs-triage: {', '.join('#' + n for n in closed)}. If it "
+            'corrects them, remove the label. If not, no "fixed", "closed" or "resolved" just before their number, even '
+            'after "not", in the pull request or a commit: write "Still open: #N".'
         )
 
 

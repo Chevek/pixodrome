@@ -12,6 +12,11 @@
 #   machine.sh screenshot MACHINE FILE.png
 #   machine.sh type MACHINE TEXT            types it in the window; $'\n' is Enter
 #   machine.sh key MACHINE KEY...           presses keys: ret, tab, ctrl-c, alt-f2...
+#   machine.sh click MACHINE X Y            presses the left button there, as in a screenshot
+#   machine.sh wait MACHINE                 until its login screen, after start or a restart
+#   machine.sh login MACHINE                waits for it, then opens the session of the user
+#   machine.sh terminal MACHINE COMMAND     in a terminal of the open session: shows here what
+#                                           it writes, and ends with its code
 #   machine.sh reset MACHINE                forgets all that was done in it
 #   machine.sh list
 #   machine.sh delete                       deletes all the machines
@@ -307,11 +312,12 @@ start() {
         qemu+=(-chardev "socket,id=tpm,path=$files/tpm/socket"
             -tpmdev emulator,id=tpm0,chardev=tpm -device tpm-crb,tpmdev=tpm0)
     fi
-    rm -f "$files/monitor"
+    rm -f "$files/monitor" "$files/qmp"
     setsid "${qemu[@]}" "${display[@]}" -device virtio-vga,xres=1280,yres=800 \
         -device qemu-xhci -device usb-tablet \
         -nic "user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:$port-:22" \
-        -monitor "unix:$files/monitor,server=on,wait=off" > "$files/log" 2>&1 < /dev/null &
+        -monitor "unix:$files/monitor,server=on,wait=off" \
+        -qmp "unix:$files/qmp,server=on,wait=off" > "$files/log" 2>&1 < /dev/null &
     sleep 2
     if ! is_running; then
         # The TPM would wait for QEMU without end.
@@ -385,6 +391,126 @@ key() {
     [[ $# -gt 0 ]] || usage
     is_running || die "$machine is not running"
     monitor "${@/#/sendkey }" > /dev/null
+}
+
+# On the tablet of the machine: nothing is needed in it, and the login screen answers too.
+click() {
+    parse "${1:-}"
+    [[ $# -eq 3 && $2 =~ ^[0-9]+$ && $3 =~ ^[0-9]+$ ]] || usage
+    is_running || die "$machine is not running"
+    # Its first line gives the size of the screen.
+    monitor "screendump $files/screen.ppm" > /dev/null
+    python3 -I - "$files/qmp" "$files/screen.ppm" "$2" "$3" <<'END' || die "nothing was pressed"
+import json, socket, sys, time
+path, screen, *place = sys.argv[1:]
+size = [int(n) for n in open(screen, "rb").read(64).split()[1:3]]
+place = [int(n) for n in place]
+if any(at >= length for at, length in zip(place, size)):
+    sys.exit(f"outside of the screen, which has {size[0]} x {size[1]} points")
+s = socket.socket(socket.AF_UNIX)
+s.settimeout(10)
+s.connect(path)
+lines = s.makefile()
+lines.readline()  # its greeting
+def ask(command, **arguments):
+    s.sendall(json.dumps({"execute": command, "arguments": arguments}).encode() + b"\n")
+    while "return" not in (answer := json.loads(lines.readline())):  # events may come first
+        if "error" in answer:
+            sys.exit(f"QEMU: {answer['error']['desc']}")
+def move(*to):
+    ask("input-send-event", events=[
+        {"type": "abs", "data": {"axis": axis, "value": round(at * 32767 / (length - 1))}}
+        for axis, at, length in zip("xy", to, size)])
+    time.sleep(0.2)
+def button(down):
+    ask("input-send-event", events=[{"type": "btn", "data": {"button": "left", "down": down}}])
+    time.sleep(0.1)
+ask("qmp_capabilities")
+move(max(place[0] - 3, 0), place[1])  # some windows only see a pointer that moves
+move(*place)
+button(True)
+button(False)
+END
+    rm -f "$files/screen.ppm"
+}
+
+# Asks this in the machine every 2 s, for this number of seconds.
+wait_for() {
+    local end=$((SECONDS + $1)) user="$2"
+    shift 2
+    until timeout 10 "$0" ssh "$user$machine" "$@" > /dev/null 2>&1; do
+        ((SECONDS < end)) || return 1
+        sleep 2
+    done
+}
+has_session() { wait_for "$1" "" 'systemctl --user show-environment | grep -q ^WAYLAND_DISPLAY='; }
+
+wait_login() {
+    parse "${1:-}"
+    is_running || die "$machine is not running"
+    # shellcheck disable=SC2016  # for the machine
+    wait_for 300 root@ '[[ $(systemctl is-system-running) != stopping ]] && systemctl is-active display-manager' ||
+        die "no login screen after 5 minutes: look at a screenshot"
+}
+
+login() {
+    wait_login "$@"
+    ! has_session 0 || { echo "the session is already open"; return; }
+    for _ in 1 2 3; do
+        sleep 4 # the screen comes a little after its service
+        # Chooses the only user under GNOME, wakes the screen under KDE.
+        if [[ $desktop == gnome ]]; then key "$machine" ret; else key "$machine" shift; fi
+        sleep 2
+        type_text "$machine" "$password"$'\n'
+        if has_session 20; then
+            # What the desktop opens by itself would take the keys meant for a window: the welcome
+            # of KDE in a new machine, and the overview of GNOME each time.
+            wait_for 60 "" systemctl --user is-active graphical-session.target || true
+            if [[ $desktop == kde ]]; then sleep 8; else sleep 4; key "$machine" esc esc; fi
+            return
+        fi
+        key "$machine" esc
+    done
+    die "the session does not open: look at a screenshot"
+}
+
+# Never by SSH alone: Pixodrome would not see the same desktop, nor pkexec show its window.
+# What it asks is answered by "type", from elsewhere: this waits for its end.
+terminal() {
+    parse "${1:-}"
+    [[ ${2:-} && $# -eq 2 ]] || usage
+    has_session 0 || die "no session is open: machine.sh login $machine"
+    remote test 'rm -rf ~/.trial; mkdir ~/.trial; cat > ~/.trial/command' <<< "$2"
+    remote test 'cat > ~/.trial/run.py' <<'END'
+# Keeps what the command writes, without taking its terminal away.
+import os, pty, shutil
+os.chdir(os.path.expanduser("~"))
+with open(".trial/pid", "w") as pid:
+    pid.write(str(os.getpid()))
+columns, lines = shutil.get_terminal_size()
+with open(".trial/output", "wb", 0) as output:
+    def read(source):
+        data = os.read(source, 4096)
+        output.write(data)
+        return data
+    status = pty.spawn(["bash", "-c", f"stty cols {columns} rows {lines}; exec bash ~/.trial/command"], read)
+with open(".trial/code.new", "w") as code:
+    code.write(str(os.waitstatus_to_exitcode(status)))
+os.rename(".trial/code.new", ".trial/code")
+END
+    remote test bash -s "$desktop" <<'END'
+run='python3 -I ~/.trial/run.py; exec bash'
+if [[ $1 == gnome ]]; then window=(ptyxis --new-window --maximize -- bash -c "$run"); else window=(konsole -e bash -c "$run"); fi
+systemd-run --user --quiet --collect "${window[@]}"
+for _ in {1..100}; do [[ ! -e ~/.trial/output ]] || break; sleep 0.2; done
+[[ -e ~/.trial/output ]] || { echo "the terminal does not open" >&2; exit 1; }
+tail -n +1 -f ~/.trial/output & tail=$!
+while kill -0 "$(< ~/.trial/pid)" 2> /dev/null; do sleep 0.5; done
+sleep 1.5
+kill $tail
+[[ -e ~/.trial/code ]] || { echo "the terminal was closed before the end" >&2; exit 1; }
+exit "$(< ~/.trial/code)"
+END
 }
 
 # The machine has the keyboard of this computer, see kickstart.
@@ -480,6 +606,7 @@ case $action in
     install) install_fedora "$@" ;;
     ssh) connect "$@" ;;
     type) type_text "$@" ;;
-    update | start | pixodrome | card | screenshot | key | reset | list | delete) "$action" "$@" ;;
+    wait) wait_login "$@" ;;
+    update | start | pixodrome | card | screenshot | key | click | login | terminal | reset | list | delete) "$action" "$@" ;;
     *) usage ;;
 esac

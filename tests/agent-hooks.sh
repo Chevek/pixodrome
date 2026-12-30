@@ -25,11 +25,15 @@ mkdir "$work/bin"
 cat > "$work/bin/gh" <<E
 #!/usr/bin/bash
 case "\$*" in
+    "pr view"*closingIssuesReferences*) jq -r "\${@: -1}" "$work/closes.json" ;;
     "pr view"*) echo $commit ;;
+    "issue list --label needs-triage "*) printf '%s\n' 180 181 ;;
     "pr checks 3 "*) jq -r "\${@: -1}" "$work/checks.json" ;;
 esac
 E
 echo '[{"name": "Fedora 44", "bucket": "pass"}, {"name": "Fedora 45", "bucket": "pending"}]' > "$work/checks.json"
+closes() { echo "{\"closingIssuesReferences\": [$*]}" > "$work/closes.json"; }
+closes
 chmod +x "$work/bin/gh"
 
 background=""
@@ -199,6 +203,24 @@ refused "gh pr merge 3 --merge --match-head-commit $commit"
 refused "gh api -X PUT repos/Chevek/pixodrome/pulls/3/merge"
 echo '[{"name": "Fedora 44", "bucket": "cancel"}, {"name": "Fedora 45", "bucket": "pass"}]' > "$work/checks.json"
 accepted "gh pr merge 3 --merge"
+# What GitHub would close with it: "not fixed: #180" once closed a ticket that nobody had triaged.
+closes '{"number": 170}, {"number": 180}'
+refused "gh pr merge 3 --merge"
+refused "gh api -X PUT repos/Chevek/pixodrome/pulls/3/merge"
+closes '{"number": 170}, {"number": 18}'
+accepted "gh pr merge 3 --merge"
+closes
+git -C "$repository" switch -q -c closing
+for message in "Found and not fixed: #181" "Still open: #181"; do
+    git -C "$repository" -c user.name=test -c user.email=test@example.org commit -q --allow-empty -m "$message"
+    head="$(git -C "$repository" rev-parse HEAD)"
+    case $message in
+        Found*) refused "gh pr merge 3 --merge --match-head-commit $head" ;;
+        *) accepted "gh pr merge 3 --merge --match-head-commit $head" ;;
+    esac
+    git -C "$repository" reset -q --hard main
+done
+git -C "$repository" switch -q main
 # main has moved: the result of the merge was never checked.
 other="$work/other"
 git clone -q "$work/origin" "$other"
