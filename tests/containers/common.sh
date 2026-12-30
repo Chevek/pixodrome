@@ -3,9 +3,11 @@
 # the room for systemd. To source, not to run.
 
 # How many containers run at once, and how many compilers in each: at_once and compilers,
-# unless they are already set. A container is counted for 2 GB of memory, as a compiler takes
-# about 150 MB and a transaction of DNF 1 GB, and for 6 GB of disk. The first argument is the
-# directory of what is downloaded, if there is one.
+# unless they are already set. A container is counted for 1.5 GB of memory: a compiler takes
+# about 150 MB and a transaction of DNF 1 GB, but most of the time a case has less than 0.5 GB
+# (30/12/2026). It is counted for 6 GB of disk. The first argument is the
+# directory of what is downloaded, if there is one; the second one, how many cases there are: a few of
+# them have more compilers each.
 #
 # Together they may ask for 2.5 times the processors: most of the time, a container downloads,
 # installs or waits for one process. With 1.5 times, a module took three times longer to
@@ -17,9 +19,10 @@ set_bounds() {
     storage="$(podman info --format '{{.Store.GraphRoot}}')"
     disk="$(smallest "$(free_disk "$storage")" "$(free_disk "${1:-$storage}")")"
     if [[ -z ${at_once:-} ]]; then
-        at_once="$(smallest $((processors / 5)) $((memory / 2)) $((disk / 6)))"
+        at_once="$(smallest $((processors / 4)) $((memory * 2 / 3)) $((disk / 6)))"
         # A small computer still gains from two: one downloads while the other compiles.
         if ((at_once < 2)); then at_once=$((memory >= 4 && disk >= 12 ? 2 : 1)); fi
+        at_once="$(smallest "$at_once" "${2:-$at_once}")"
     fi
     if [[ -z ${compilers:-} ]]; then
         compilers="$(smallest "$processors" $((processors * 5 / 2 / at_once)) $((memory * 5 / at_once)))"

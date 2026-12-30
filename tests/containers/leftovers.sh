@@ -304,7 +304,7 @@ main() {
     mkdir "$run"
     trap clean_run EXIT
     remove_old_computers
-    set_bounds "$cache"
+    set_bounds "$cache" "${#tasks[@]}"
     few_processors "$compilers" > "$run/cpuinfo"
     echo "     ${#tasks[@]} cases, $at_once at the same time with $compilers compilers each"
 
