@@ -65,6 +65,14 @@ image() {
 # proves nothing: another driver may have come since, or the kernel may be gone.
 has_signed_module() { [[ $(modinfo -k "$1" -F signer nvidia) == "ublue kernel" ]]; }
 
+# Sets what the state file holds, once it is sure that its driver is still there.
+read_installed() {
+    [[ -f $state ]] || die "the signed driver is not installed"
+    # shellcheck disable=SC1090
+    . "$state"
+    has_signed_module "$kernel" || die "the kernel $kernel no longer has the signed driver"
+}
+
 # The digest of the latest image and two of its labels, one on each line: nothing is
 # downloaded. Exit 11 when the registry cannot be reached, 12 when the answer is unknown for
 # any other reason: no skopeo, no such image, access denied. skopeo only tells them apart
@@ -284,7 +292,7 @@ follow_titles() {
 # What built the module of the driver of Terra: this one does not need it, and DNF would refuse the next
 # version of Fedora. akmods needs kernel-devel-matched, which needs the kernel of its own version, that
 # is locked here. Writes what can leave, nothing as long as akmods serves another module.
-useless_packages() {
+unneeded_module_builders() {
     local packages
     rpm -q kernel-devel-matched > /dev/null || return 0
     for packages in kernel-devel-matched "kernel-devel-matched akmods"; do
@@ -292,9 +300,9 @@ useless_packages() {
         if rpm -e --test $packages 2> /dev/null; then echo "$packages"; return; fi
     done
 }
-remove_useless() {
+remove_module_builders() {
     local packages
-    read -ra packages <<< "$(useless_packages)"
+    read -ra packages <<< "$(unneeded_module_builders)"
     [[ ${#packages[@]} -eq 0 ]] || dnf remove -y --setopt=clean_requirements_on_remove=False "${packages[@]}" ||
         echo "pixodrome-nvidia-signed: DNF may refuse the next version of Fedora as long as these packages are there: ${packages[*]}" >&2
 }
@@ -305,7 +313,7 @@ is_followed() {
     local name
     for name in "${helpers[@]}"; do cmp -s "${0%/*}/$name" "$hooks/$name" || return 1; done
     rules | cmp -s - "$actions" && "$default_kernel" check && "${0%/*}/pixodrome-nouveau" check &&
-        [[ -z $(useless_packages) ]]
+        [[ -z $(unneeded_module_builders) ]]
 }
 
 # To call once the state file is gone. Other modifications use the other scripts.
@@ -349,7 +357,7 @@ deploy() {
     printf "series=%s\ndigest=%s\nkernel=%s\nlocked='%s'\n" "$series" "$digest" "$kernel" \
         "${kernel_packages[*]} ${names[*]}" > "$state"
     follow_titles
-    remove_useless
+    remove_module_builders
     "$default_kernel" set "$kernel"
     refresh_eac_entry
 }
@@ -369,7 +377,7 @@ case "${1:-}" in
         # Already there: these commands run again to finish something else, or for an update.
         if [[ ${series:-} == "$2" ]] && has_signed_module "$kernel"; then
             follow_titles
-            remove_useless
+            remove_module_builders
             status=0
             compare "$digest" "$2" "$kernel" || status=$?
             [[ $status != 0 ]] || { echo "up to date"; exit 0; }
@@ -383,15 +391,12 @@ case "${1:-}" in
         deploy "$2" "$latest"
         ;;
     check | update)
-        [[ -f $state ]] || die "the signed driver is not installed"
-        # shellcheck disable=SC1090
-        . "$state"
-        has_signed_module "$kernel" || die "the kernel $kernel no longer has the signed driver"
+        read_installed
         [[ $1 == update || ${2:-$series} == "$series" ]] || die "the signed driver is installed for the series $series"
         if ! is_followed; then
             [[ $1 == update ]] || { echo "update available: what an older version of Pixodrome installed or left with it"; exit 10; }
             follow_titles
-            remove_useless
+            remove_module_builders
         fi
         status=0
         compare "$digest" "$series" "$kernel" || status=$?
@@ -404,10 +409,7 @@ case "${1:-}" in
         deploy "$series" "$latest"
         ;;
     kernel | check-image)
-        [[ -f $state ]] || die "the signed driver is not installed"
-        # shellcheck disable=SC1090
-        . "$state"
-        has_signed_module "$kernel" || die "the kernel $kernel no longer has the signed driver"
+        read_installed
         if [[ $1 == kernel ]]; then echo "$kernel"; else compare "$digest" "$series" "$kernel"; fi
         ;;
     older-kernel)
