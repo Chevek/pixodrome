@@ -387,6 +387,7 @@ Vérifié le 24/12/2026 en machine virtuelle : Fedora 45, noyau 7.2.11-300.fc45,
 - **Code perdu** : refaire la demande ne suffit pas. Il faut `--revoke-import` et `--revoke-delete`, qui réussissent même sans rien à annuler, puis refaire les demandes. Vérifié jusqu'à l'écran MOK : l'ancien code y est refusé. Ces commandes annulent aussi les demandes d'autres programmes.
 - **`--timeout -1` se lance après la demande** et ne vaut que pour un démarrage : la variable a disparu ensuite. S'il échoue, la demande reste valable.
 - **Les demandes en attente ne se lisent qu'en root** : `MokNew` et `MokDel` sont en mode 0600. Sans root, `--test-key` répond « is not enrolled » pour une clé demandée, et `--list-new` ou `--list-delete` ne listent rien, avec le code 0 et sans le dire. Constaté le 26/12/2026 (essai I) pour `MokNew`, déduit de la source (`update_request`, `src/mokutil.c`) pour `MokDel`.
+- **Essayer le vrai `mokutil` sans firmware** : `EFIVARFS_PATH=/DOSSIER/`, avec la barre finale, et dans ce dossier des fichiers `NOM-GUID` comme ceux d'`efivars` (0.7.2, 28/12/2026).
 - **Avant le redémarrage, rien ne peut dire « enrôlée »**. `check_pending` lit donc la demande après les commandes, toujours en root, et le bilan dit « demandée », jamais « appliquée ». Un `mokutil` qui réussit sans rien enregistrer est un échec.
 
 ### Le code tiré par Pixodrome

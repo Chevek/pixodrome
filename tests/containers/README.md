@@ -82,6 +82,10 @@ Les essais évitent de refaire ce qui donnerait le même résultat. Aucune étap
 - Un cas qui compte les compilateurs en cours doit d'abord arrêter `ccache` (exemple dans `leaves_nothing`, `nvidia-update.sh`).
 - Les raccourcis sont dans `shortcuts.sh`, `common.sh` (`find_shortcuts`, `prepare_image`), `skopeo-once.sh`, `leftovers.sh`, `leftovers/container.sh` (`find_beginning`) et `packaging/build-rpm.sh`.
 
+**Essayé et écarté** (30/12/2026) : changer le nombre de conteneurs pendant l'essai, plus compliqué et risqué pour la mémoire ; partager les paquets entre les ordinateurs de `nvidia-update.sh`, 30 secondes gagnées au plus par ordinateur et par jour. Avec 16 cas sur 32 processeurs, 8 conteneurs à la fois et 10 compilateurs chacun finissent en 447 secondes, contre 582 pour 6 et 13.
+
+**Mesurer un gain** : comparer la durée réelle, à charge égale. La somme des durées des cas monte quand plus de cas tournent ensemble, même si tout finit plus tôt.
+
 ## Un essai de la nuit a échoué
 
 1. Trouver le lancement, puis ses erreurs :
@@ -93,7 +97,7 @@ Les essais évitent de refaire ce qui donnerait le même résultat. Aucune étap
 
    Chaque tâche porte le nom du script, la version de Fedora et le cas ou la part. `FAIL` nomme la vérification manquée ; les dernières lignes de `leftovers.sh` et de `nvidia-update.sh` nomment les cas échoués.
 2. Relancer ici ce cas seulement, par exemple `tests/containers/leftovers.sh 45 codecs_new`. `base` n'est pas un cas : la préparation de l'image a échoué, et aucun cas de cette version n'a été essayé. Relancer alors un cas court, comme `no_answer`.
-3. Il réussit : c'était sans doute un miroir en retard ou injoignable. Le journal montre alors une erreur de téléchargement ou une dépendance introuvable de DNF, avant toute vérification. Relancer la tâche : `gh run rerun ID --failed`.
+3. Il réussit : c'était sans doute un miroir en retard ou injoignable. Le journal montre alors une erreur de téléchargement ou une dépendance introuvable de DNF, avant toute vérification. Relancer la tâche : `gh run rerun ID --failed`. Avec Terra, « checksum doesn't match » vient de miroirs en désaccord pendant une mise à jour du dépôt, parfois plusieurs heures (29/12/2026). Son adresse directe peut marcher alors que DNF échoue encore.
 4. Il échoue de nouveau : comparer avec le dernier lancement réussi. Si aucun changement du dépôt ne l'explique, un paquet a changé dehors : regarder sa version avec `dnf repoquery`.
 
 ## Ajouter un cas à `leftovers.sh`
@@ -104,8 +108,17 @@ Les essais évitent de refaire ce qui donnerait le même résultat. Aucune étap
 
 Après un changement du dépôt local pendant l'essai, `dnf5daemon-server` garde ses anciennes listes, même après `dnf clean all` : l'arrêter, puis supprimer aussi `/var/cache/dnf5daemon-server` (exemple dans `update.sh`). Un dépôt local volontairement cassé fait aussi échouer ce service : l'écarter avant.
 
+Pièges d'un cas sur Secure Boot :
+
+- après tout changement dans `/root/enrolled` ou `/root/requests`, lancer `show-keys` : sinon les scripts voient encore les anciennes clés ;
+- une fausse suppression (`MokDel`) ne nomme que la clé voulue. Avec la liste entière, celle de Fedora part aussi, et aucun noyau ne convient ;
+- `/sys/firmware/efi/efivars` se lit avec `cat`, pas avec `cp` ;
+- le conteneur n'a pas dans `/boot` le noyau en cours. En Setup Mode, sa signature est lue : y copier d'abord son `vmlinuz`.
+
 Une commande qui retire ou remplace un paquet le déclare dans `removes`, d'après ce que `leftovers.sh` affiche.
 
 ## Paquet RPM local
 
 `packaging/build-rpm.sh [DOSSIER]` le construit avec les versions de `Cargo.lock`, dans un conteneur Fedora 44, et le met dans `target/rpm/`. Il contient aussi les changements non validés dans git. Une image avec les outils reste sur la machine (`localhost/pixodrome-rpm-builder:44`). Pour ajouter un fichier au paquet : `packaging/pixodrome.spec` ; ceux de `system/` et `system/keys/` y entrent seuls.
+
+Un `target/` par copie du dépôt : si deux copies le partagent, cargo peut juger à jour un programme compilé depuis l'autre, et l'essai porte sur le mauvais code (vu le 30/12/2026).

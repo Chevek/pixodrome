@@ -6,7 +6,7 @@ Pour l'agent qui coordonne. Il donne à chaque sous-agent son ticket, la branche
 
 - Une branche d'intégration `spec-N`, et une branche `spec-N-ticket-M` par ticket, chacune dans son worktree.
 - Seul le coordinateur pousse, ouvre une PR, change les tickets et tient `docs/feuille-de-route.md` à jour.
-- Avant de lancer des travaux lourds ensemble, compter leur mémoire : 6 Go par machine virtuelle, 2 Go par conteneur. Quelqu'un se sert de l'ordinateur.
+- Avant de lancer des travaux lourds ensemble, compter leur mémoire : 6 Go par machine virtuelle, 1,5 Go par conteneur. Quelqu'un se sert de l'ordinateur.
 - Notes partagées hors du dépôt, dans `~/.cache/pixodrome-notes/spec-N/`, un fichier court par ticket. Après la fusion, porter dans la documentation ce qui n'est que là, puis supprimer le dossier.
 
 ## Quand lancer les essais longs
@@ -35,12 +35,15 @@ Conteneurs et machines virtuelles, toujours sur cet ordinateur. Attendre les con
 
 - Personne ne répond pendant le travail : décider d'après la spec et les ADR, et noter la décision dans le rapport.
 - Corriger dans la même branche la documentation que le ticket rend fausse.
+- Un texte de l'interface a changé : chercher l'ancien dans tout le dépôt, car un essai de `tests/containers/` peut l'attendre.
+- Essais de moins de 10 minutes : au premier plan, ensemble dans une même commande. Un agent a attendu deux heures un essai en arrière-plan déjà fini.
 - Essais longs : la ligne « Ticket » de « Quand lancer les essais longs », sur le code final ; `tests/containers/README.md` aide à choisir le cas. Après une fusion de `spec-N`, nommer dans le rapport ce qui n'a pas été relancé.
 
 ### Sécurité
 
 - Suivre « Sécurité de cet ordinateur » et « Ce que les autres voient » d'`AGENTS.md`.
 - Arrêter et supprimer seulement ce qu'on a créé : processus par leur numéro, conteneurs, images, machines.
+- Un script d'essai qui vise `/boot`, `/etc`, `/usr` ou une clé s'écrit dans un fichier, puis se lance dans un conteneur ou une fausse racine. Collé dans le shell, un heredoc mal fermé a envoyé ses lignes vers `/boot` de cet ordinateur (refusées).
 - Fichiers temporaires dans un sous-dossier `ticket-M`, car le dossier temporaire est partagé.
 
 ### Rapport

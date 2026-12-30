@@ -38,6 +38,7 @@ tests/vm/machine.sh ssh root@45-kde-off mokutil --sb-state
 - Ne rien taper dans la fenêtre pendant qu'un agent la pilote. `Ctrl+Alt+G` rend la souris et le clavier à l'ordinateur.
 - Écran plus grand, à taper dans la session : `kscreen-doctor output.1.mode.1920x1080@60` (KDE), `gdctl set -LpM Virtual-1 -m 1920x1080@60.000` (GNOME).
 - `machine.sh` ne sait pas cliquer : tout faire au clavier. Sous GNOME, taper deux fois Échap après l'ouverture d'une fenêtre, sinon la vue d'ensemble reçoit les touches.
+- Après une réponse `y` au redémarrage sous GNOME, ne rien taper pendant une minute : Échap ou Entrée l'annulent.
 - GNOME verrouille l'écran après cinq minutes : `gsettings set org.gnome.desktop.session idle-delay 0`.
 
 ## Le firmware virtuel
@@ -73,6 +74,7 @@ tests/vm/machine.sh ssh root@45-kde-off mokutil --sb-state
 | Des mises à jour à volonté | Un dépôt local dans la machine, avec de petits paquets dont on publie une version plus récente |
 | Une mise à jour qui échoue au redémarrage | Dans ce dépôt, un paquet dont `%pre` échoue tant que `/fails` existe ; `touch /fails` |
 | Un ancien pilote NVIDIA de Terra, ou un noyau pour lequel il ne se compile pas | Comme `tests/containers/nvidia-update.sh`, cas `current-fedora` et `current-held` |
+| Un ancien Pixodrome, pour essayer le passage au nouveau | `dnf downgrade ./ANCIEN.rpm` ; `rpm -U` le refuse, car il n'est pas signé |
 | Une application courte et sans danger | Remplacer `/usr/share/pixodrome/modifications.toml` par une seule modification, avec `takes_effect = "restart"` |
 | Refaire chercher les mises à jour avant 24 heures | Déplacer `/var/lib/pixodrome/update.json` |
 | Connexion limitée | `nmcli connection modify NOM connection.metered yes` |
