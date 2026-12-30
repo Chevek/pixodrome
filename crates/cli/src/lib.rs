@@ -58,8 +58,8 @@ and to restart, which installs them. Without your agreement to restart, they are
 cancelled.
 Before that, on a computer with Secure Boot, it asks whether to keep it as it
 is: only you can change it, and Pixodrome shows how instead of applying.
-With the firmware in Setup Mode, it asks before the plan what you want to do:
-play protected games, use CachyOS, or choose nothing.
+With the firmware in Setup Mode, it does not ask: it prepares this computer,
+then says when to restore the factory keys and to turn Secure Boot on.
 Before a restart, if something remains, it offers to remember your choices.
 
   --add ID          add this modification, with all it needs
@@ -72,8 +72,8 @@ Only for plan:
   --catalogue FILE  read this catalogue instead of the installed one
 
 Only for apply:
-  --yes             do not ask for confirmation, keep Secure Boot as it is, and
-                    choose nothing in Setup Mode; the password is still asked.
+  --yes             do not ask for confirmation, and keep Secure Boot as it is;
+                    the password is still asked.
                     If system updates must come first, or if this is not known,
                     nothing is done and the exit code is 10
   --resume          take the choices saved before a restart, show what has
