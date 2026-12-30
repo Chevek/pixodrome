@@ -25,7 +25,7 @@ use crate::scheduled::{is_unchanged, waiting, warn_of_loss};
 use crate::style::{Style, Styles};
 use crate::text::{
     additions, are, desktop, detection_names, key_of, not_known, not_yet, starts_with,
-    undetermined_reason, warning,
+    undetermined_reason, version_too_recent, warning,
 };
 use crate::update::{Before, come_first};
 use crate::{Exit, Session};
@@ -1047,6 +1047,9 @@ pub fn refusal(reason: &RefusalReason) -> String {
         }
         RefusalReason::UnsupportedMachine => {
             "this computer is not a supported Fedora, or cannot be identified".into()
+        }
+        RefusalReason::VersionTooRecent { found, supported } => {
+            version_too_recent(found, supported)
         }
         RefusalReason::UnsupportedDesktop => {
             "it found no GNOME or KDE Plasma session opened for you by the login screen".into()

@@ -662,7 +662,24 @@ fn explains_each_refusal_with_the_exit_code_of_unsupported_machines() {
         ),
         (
             FakeMachine::fedora("43", "GNOME"),
-            "Fedora \"43\" is not supported: Pixodrome needs Fedora 44 or 45",
+            "No plan for this computer: Fedora 43 is too old: Pixodrome needs Fedora 44 or 45. \
+             Upgrade Fedora to one of these versions, then run this command again.\n",
+        ),
+        (
+            FakeMachine::fedora("46", "GNOME"),
+            "No plan for this computer: Fedora 46 is too recent for this version of Pixodrome, \
+             made for Fedora 44 or 45. Update Pixodrome, then run this command again. Even the \
+             latest Pixodrome may not support Fedora 46 yet: if so, wait for its next version.\n",
+        ),
+        (
+            FakeMachine::fedora("rawhide", "GNOME"),
+            "No plan for this computer: Fedora \"rawhide\" is not a version that Pixodrome knows: \
+             it needs Fedora 44 or 45.\n",
+        ),
+        (
+            fedora().file("/etc/os-release", "ID=fedora\n"),
+            "No plan for this computer: the version of this Fedora cannot be read: Pixodrome needs \
+             Fedora 44 or 45.\n",
         ),
         (
             FakeMachine::fedora("45", "XFCE"),
@@ -670,10 +687,12 @@ fn explains_each_refusal_with_the_exit_code_of_unsupported_machines() {
         ),
     ] {
         // The catalogue is not even read: the fake machine would panic.
-        let (exit, output, errors) = command(&["plan"], &machine);
-        assert_eq!(exit, Exit::UnsupportedMachine);
-        assert_eq!(output, "");
-        assert!(errors.contains(explanation), "{errors}");
+        for command_name in ["plan", "apply"] {
+            let (exit, output, errors) = command(&[command_name], &machine);
+            assert_eq!(exit, Exit::UnsupportedMachine);
+            assert_eq!(output, "");
+            assert!(errors.contains(explanation), "{errors}");
+        }
     }
 }
 

@@ -165,7 +165,7 @@ Un nouveau code : sa variante, avant `Other`, puis sa phrase dans `crates/cli/sr
 
 Une version est retirée à sa fin de vie officielle (décision du mainteneur, 28/12/2026) : Fedora 44, prévue le 02/06/2027 au [calendrier](https://fedorapeople.org/groups/schedule/f-44/f-44-key-tasks.html), date qui suit la sortie de Fedora 46 et peut bouger. Une version est ajoutée quand les essais y ont réussi et que les dépôts sont prêts ; le reste des décisions du 30/12/2026, pas encore codées, est dans la [feuille de route](feuille-de-route.md), étape 6.
 
-- **Code :** `SUPPORTED_FEDORA` dans `crates/engine/src/analysis.rs`. `crates/engine/tests/analysis.rs` attend le refus de la version suivante, et `crates/cli/tests/` cite les versions acceptées.
+- **Code :** `SUPPORTED_FEDORA` dans `crates/engine/src/analysis.rs`. `crates/engine/tests/analysis.rs`, `crates/application/tests/` et `crates/cli/tests/` attendent le refus de la version suivante (`version-too-recent`) et de la précédente, et citent les versions acceptées.
 - **Essais :** les versions de `tests/containers/*.sh`, `tests/containers-common.sh`, `tests/vm/machine.sh`, `tests/vm-machine.sh` et `.github/workflows/`.
 - **RPM :** `packaging/build-rpm.sh` construit sur la plus ancienne version acceptée.
 - **À vérifier dehors :** chaque paquet et chaque dépôt du catalogue avec `dnf repoquery` (Terra, RPM Fusion, les COPR), les images `akmods-nvidia-*:main-VERSION` d'Universal Blue, la clé de Fedora qui signe le noyau (`fedora_key` dans `system/pixodrome-nvidia-signed`, et `crates/engine/src/detections/mok.rs`).

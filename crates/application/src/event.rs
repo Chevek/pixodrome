@@ -162,6 +162,11 @@ pub enum RefusalReason {
     LockUnavailable,
     /// Not a supported Fedora, or it cannot be identified.
     UnsupportedMachine,
+    /// This Fedora is more recent than all the versions that this helper supports.
+    VersionTooRecent {
+        found: String,
+        supported: Vec<u32>,
+    },
     /// The display manager named no supported desktop for the session of the user.
     UnsupportedDesktop,
     EmptyList,

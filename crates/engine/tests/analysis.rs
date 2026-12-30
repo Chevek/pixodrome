@@ -34,16 +34,45 @@ fn refuses_fedora_atomic() {
     assert_eq!(analyse(&machine).unwrap_err(), Refusal::FedoraAtomic);
 }
 
+/// Each one asks something else of the user: another Fedora, or another Pixodrome.
 #[test]
-fn refuses_another_version_of_fedora() {
-    for version in ["43", "46", "rawhide"] {
+fn tells_a_fedora_that_is_too_old_from_one_that_is_too_recent() {
+    let refusal = |version| analyse(&FakeMachine::fedora(version, "GNOME")).unwrap_err();
+    for version in ["9", "43"] {
+        let found = version.into();
+        assert_eq!(refusal(version), Refusal::VersionTooOld { found });
+    }
+    for version in ["46", "\"46\"", "100"] {
+        let found = version.trim_matches('"').into();
+        assert_eq!(refusal(version), Refusal::VersionTooRecent { found });
+    }
+}
+
+#[test]
+fn does_not_guess_from_a_version_that_it_cannot_read() {
+    for version in ["rawhide", "46.1", "+46", "-1", "", "99999999999"] {
         assert_eq!(
             analyse(&FakeMachine::fedora(version, "GNOME")).unwrap_err(),
-            Refusal::UnsupportedVersion {
+            Refusal::UnknownVersion {
                 found: Some(version.into())
             }
         );
     }
+    let machine = FakeMachine::fedora("45", "GNOME").file("/etc/os-release", "ID=fedora\n");
+    assert_eq!(
+        analyse(&machine).unwrap_err(),
+        Refusal::UnknownVersion { found: None }
+    );
+}
+
+/// The user is told to update Pixodrome, not to open another desktop.
+#[test]
+fn a_fedora_that_is_too_recent_is_refused_before_its_desktop() {
+    let found = "46".into();
+    assert_eq!(
+        analyse(&FakeMachine::fedora("46", "XFCE")).unwrap_err(),
+        Refusal::VersionTooRecent { found }
+    );
 }
 
 #[test]

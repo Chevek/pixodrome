@@ -218,9 +218,19 @@ fn refusal(refusal: &Refusal) -> Value {
             "supported": SUPPORTED_FEDORA,
         }),
         Refusal::FedoraAtomic => json!({ "code": "fedora-atomic" }),
-        Refusal::UnsupportedVersion { found } => json!({
+        Refusal::VersionTooOld { found } => json!({
+            "code": "unsupported-version",
+            "found": found,
+            "supported": SUPPORTED_FEDORA,
+        }),
+        Refusal::UnknownVersion { found } => json!({
             "code": "unsupported-version",
             "found": found.as_deref().and_then(plain),
+            "supported": SUPPORTED_FEDORA,
+        }),
+        Refusal::VersionTooRecent { found } => json!({
+            "code": "version-too-recent",
+            "found": found,
             "supported": SUPPORTED_FEDORA,
         }),
         Refusal::UnsupportedDesktop { found: None } => json!({ "code": "no-desktop" }),

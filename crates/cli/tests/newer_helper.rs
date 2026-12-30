@@ -117,26 +117,43 @@ fn an_unknown_reason_of_an_undetermined_result_is_shown() {
 
 #[test]
 fn an_unknown_refusal_is_not_an_interruption() {
-    for (known, newer) in [
-        ("already-running", "on-battery"),
+    for (known, newer, code) in [
+        ("already-running", "on-battery", "on-battery"),
         // The code is known, but not what it holds.
         (
             r#"{"code":"already-running"}"#,
             r#"{"code":"not-detected","id":"kernel","detections":["gpu-new"]}"#,
+            "not-detected",
+        ),
+        // Nothing of it is known, as with `version-too-recent` for the interfaces from before it.
+        (
+            r#"{"code":"already-running"}"#,
+            r#"{"code":"version-withdrawn","found":"46","supported":[44,45]}"#,
+            "version-withdrawn",
         ),
     ] {
         let computer = computer().already_applying().writing_instead(known, newer);
         let (exit, output, errors) = apply(&computer);
         assert_eq!(exit, Exit::NothingApplied, "{output}");
         assert!(!errors.contains(INTERRUPTED), "{errors}");
-        let code = if newer == "on-battery" {
-            newer
-        } else {
-            "not-detected"
-        };
         let refused = format!("refused this list: for a reason {NOT_KNOWN} ({code}). Nothing");
         assert!(errors.contains(&refused), "{errors}");
     }
+}
+
+/// The code is known, and the versions are those of the helper, not of this interface.
+#[test]
+fn a_version_that_is_too_recent_for_the_helper_too_is_explained() {
+    let computer = computer().already_applying().writing_instead(
+        r#"{"code":"already-running"}"#,
+        r#"{"code":"version-too-recent","found":"48","supported":[46,47]}"#,
+    );
+    let (exit, _, errors) = apply(&computer);
+    assert_eq!(exit, Exit::NothingApplied);
+    let refused = "refused this list: Fedora 48 is too recent for this version of Pixodrome, made \
+                   for Fedora 46 or 47. Update Pixodrome, ";
+    assert!(errors.contains(refused), "{errors}");
+    assert_eq!(computer.executed(), [""; 0]);
 }
 
 #[test]

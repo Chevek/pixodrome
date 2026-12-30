@@ -185,7 +185,16 @@ pub enum Refusal {
         found: Option<String>,
     },
     FedoraAtomic,
-    UnsupportedVersion {
+    /// Older than the supported versions: Fedora is what the user has to update.
+    VersionTooOld {
+        found: String,
+    },
+    /// More recent than all of them: Pixodrome is, and the latest one may not support it yet.
+    VersionTooRecent {
+        found: String,
+    },
+    /// Not a number, or none.
+    UnknownVersion {
         found: Option<String>,
     },
     UnsupportedDesktop {
@@ -222,11 +231,7 @@ pub fn analyse_for(
         Err(error) if error.kind() == ErrorKind::NotFound => {}
         Err(_) => return Err(unreadable(OSTREE_BOOTED)),
     }
-    let version = os_release_field(&os_release, "VERSION_ID");
-    let supported = |number: &u32| version.as_deref() == Some(number.to_string().as_str());
-    let Some(fedora) = SUPPORTED_FEDORA.into_iter().find(supported) else {
-        return Err(Refusal::UnsupportedVersion { found: version });
-    };
+    let fedora = supported_version(os_release_field(&os_release, "VERSION_ID"))?;
     let announced = desktop().filter(|value| !value.is_empty());
     let Some(desktop) = announced.as_deref().and_then(recognise_desktop) else {
         return Err(Refusal::UnsupportedDesktop { found: announced });
@@ -255,6 +260,24 @@ pub fn analyse_for(
         is_driver_signed_locally: false,
         accepts_kernel_in_use: false,
         accepts_other_kernels: Answer::Yes,
+    })
+}
+
+fn supported_version(found: Option<String>) -> Result<u32, Refusal> {
+    // `parse` alone accepts a sign.
+    let is_number = |text: &&str| text.bytes().all(|byte| byte.is_ascii_digit());
+    let number = found.as_deref().filter(is_number);
+    let Some(number) = number.and_then(|text| text.parse().ok()) else {
+        return Err(Refusal::UnknownVersion { found });
+    };
+    if SUPPORTED_FEDORA.contains(&number) {
+        return Ok(number);
+    }
+    let found = number.to_string();
+    Err(if SUPPORTED_FEDORA.iter().all(|known| number > *known) {
+        Refusal::VersionTooRecent { found }
+    } else {
+        Refusal::VersionTooOld { found }
     })
 }
 

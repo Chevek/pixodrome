@@ -36,7 +36,7 @@ La plupart des étapes n'apparaissent que si elles sont utiles. Sans rien de par
 
 | Étape | Quand | Ce qui est montré ou demandé | Code |
 |---|---|---|---|
-| 1. Refus | pas Fedora, version ou bureau non accepté | la raison, puis fin | `text.rs`, `refusal` |
+| 1. Refus | pas Fedora, version ou bureau non accepté | la raison, puis fin. Version trop ancienne : mettre Fedora à jour. Trop récente : mettre Pixodrome à jour, et peut-être attendre. Illisible : ni l'un ni l'autre | `text.rs`, `refusal` |
 | 2. Choix retenus | `apply --resume` | leur date, ce qui est fait, reste, attend encore une clé, est nouveau ou a disparu depuis, et les choix devenus impossibles avec leur raison | `resume.rs`, `write_changes` |
 | 2. Choix retenus | `apply` avec d'autres choix | une note : ils existent et ne servent pas ici | `resume.rs`, `write_unused` |
 

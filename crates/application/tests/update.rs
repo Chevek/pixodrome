@@ -344,6 +344,14 @@ fn takes_no_parameter_and_has_the_refusals_of_an_application() {
     assert_eq!(refused(&busy, &[ARGUMENT]), "already-running");
     let elsewhere = computer().logged_into(None);
     assert_eq!(refused(&elsewhere, &[ARGUMENT]), "unsupported-desktop");
+    for (version, code) in [("43", "unsupported-machine"), ("46", "version-too-recent")] {
+        let mut other = computer();
+        other.machine = std::mem::take(&mut other.machine).file(
+            "/etc/os-release",
+            &format!("ID=fedora\nVERSION_ID={version}\n"),
+        );
+        assert_eq!(refused(&other, &[ARGUMENT]), code);
+    }
     let unlogged = computer().without_root_log();
     assert_eq!(refused(&unlogged, &[ARGUMENT]), "log-not-writable");
 }

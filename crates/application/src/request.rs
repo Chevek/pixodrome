@@ -1,6 +1,8 @@
 //! What the helper accepts to apply.
 
-use pixodrome_engine::{Analysis, Catalogue, Machine, Refusal, Step, analyse_for, objections};
+use pixodrome_engine::{
+    Analysis, Catalogue, Machine, Refusal, SUPPORTED_FEDORA, Step, analyse_for, objections,
+};
 
 use crate::{Executor, RefusalReason, User};
 
@@ -38,7 +40,15 @@ pub(crate) fn analyse_session(
     analyse_for(machine, || user.desktop(machine)).map_err(|refusal| {
         vec![match refusal {
             Refusal::UnsupportedDesktop { .. } => RefusalReason::UnsupportedDesktop,
-            _ => RefusalReason::UnsupportedMachine,
+            Refusal::VersionTooRecent { found } => RefusalReason::VersionTooRecent {
+                found,
+                supported: SUPPORTED_FEDORA.to_vec(),
+            },
+            Refusal::NotFedora { .. }
+            | Refusal::FedoraAtomic
+            | Refusal::VersionTooOld { .. }
+            | Refusal::UnknownVersion { .. }
+            | Refusal::Unreadable { .. } => RefusalReason::UnsupportedMachine,
         }]
     })
 }
