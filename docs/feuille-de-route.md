@@ -2,7 +2,7 @@
 
 Ce qui reste à faire, et ce que le mainteneur a déjà décidé pour chaque étape. À lire avant toute spec et toute nouvelle étape. Ce qui existe est décrit ailleurs : [carte du code](architecture.md), [ADR](adr/), `documentations/`.
 
-**Prochaine spec : le lot 1 de la montée de version de Fedora** (décrit à l'étape 6), puis l'étape 4, le moteur ouvert aux autres bureaux. Rien ne les bloque : les étapes 1 à 3 sont faites.
+**En cours : le lot 1 de la montée de version de Fedora**, [ticket nº 170](https://github.com/Chevek/pixodrome/issues/170). **Prochaine étape à spécifier : la 4, le moteur ouvert aux autres bureaux.** Rien ne la bloque : les étapes 1 à 3 sont faites.
 
 ## Tenir ce document à jour
 
@@ -90,20 +90,16 @@ Aujourd'hui, le catalogue n'a pas encore cette catégorie. `steam` y est déjà 
 - Vérification quotidienne et notification, pour les noyaux et pilotes que le bureau ne voit pas. Condition de la première version publique.
 - Prévenir quand Universal Blue a plus de 7 jours de retard sur le noyau de Fedora.
 
-**Montée de version de Fedora** (preuves : [`recherche-montee-de-version.md`](../documentations/recherche-montee-de-version.md) ; à spécifier). Décisions du mainteneur, 30/12/2026 :
+**Montée de version de Fedora** (preuves : [`recherche-montee-de-version.md`](../documentations/recherche-montee-de-version.md) ; lot 2 à spécifier). Décisions du mainteneur, 30/12/2026 :
 
 - Le bureau ou DNF fait la montée, jamais Pixodrome. Pixodrome vérifie avant si l'ordinateur et les dépôts sont prêts, et remet en état après. Il ne bloque pas les outils du bureau.
 - La notification quotidienne s'étend à la montée et à la fin de vie, chez tous les utilisateurs, et plus seulement avec un noyau verrouillé.
 - Une nouvelle version est acceptée quand nos essais y ont réussi et que les dépôts sont prêts. Les essais commencent à sa bêta : le 16/03/2027 pour Fedora 46, d'après le calendrier.
-- Sur une version trop récente, rien ne s'applique, même pour réparer le pilote. Un message propre à ce cas dit de mettre Pixodrome à jour.
-- Fin de vie : prévenir 30 jours avant la date de `SUPPORT_END`, dans `/etc/os-release`, puis ne plus rien appliquer 30 jours après elle. Ce délai existe parce que la date peut être en avance : le 19/05/2027 pour Fedora 44, au lieu du 02/06/2027.
-- Après la montée, avec « Protected Games » : un avertissement clair dit que le noyau est encore celui de l'ancienne version et ne reçoit plus de correctifs, dans le plan et dans la notification.
+- Noyau resté sur l'ancienne version, avec « Protected Games » : la notification le dit aussi, en plus du plan.
 - Avant la montée : dès qu'une nouvelle version est sortie, Pixodrome le dit à l'ouverture, avec ce qui est prêt ou non (dépôts, paquets installés, pilote). S'il manque quelque chose, il conseille d'attendre et de n'accepter aucun retrait de paquet. Sans réseau, il dit qu'il ne sait pas.
 - Seule la version suivante est vérifiée. Le saut de deux versions n'est ni essayé ni bloqué : Pixodrome conseille de passer par la version intermédiaire.
 - Notifications : une seule pour une nouvelle version, quand tout est prêt ; à 30 jours de la fin de vie, puis chaque semaine ; chaque semaine tant que le noyau reste celui de l'ancienne version.
-- `kernel-devel-matched`, qui fait refuser la montée par DNF avec « Protected Games » : essayer d'abord en conteneur s'il reste vraiment après « Performance ». Si oui, le retirer au changement de pilote.
-- Essais : les trois montées de la recherche deviennent des essais de la nuit, en conteneur ; à chaque nouvelle version, une montée par GNOME Software et une par Discover, en machine virtuelle, avec un vrai redémarrage.
-- **Lot 1, avant l'étape 4** : messages de version trop récente et de fin de vie, avertissement du noyau resté sur l'ancienne version, `kernel-devel-matched`, essais. **Lot 2, avec cette étape 6** : vérification avant la montée et notifications, à finir avant la sortie de Fedora 46, visée le 20/04/2027.
+- **Lot 1, avant l'étape 4** : spécifié, [ticket nº 170](https://github.com/Chevek/pixodrome/issues/170). **Lot 2, avec cette étape 6** : vérification avant la montée et notifications, à finir avant la sortie de Fedora 46, visée le 20/04/2027.
 
 ## 7. Interfaces
 
