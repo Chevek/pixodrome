@@ -76,7 +76,7 @@ impl<'a> Machine<'a> {
             facts,
             steps,
             secure_boot: match facts.firmware {
-                Firmware::Bios | Firmware::NoSecureBoot | Firmware::Off => Some(false),
+                Firmware::NoSecureBoot | Firmware::Off => Some(false),
                 // The factory keys come back.
                 Firmware::On | Firmware::SetupMode { .. } => Some(true),
                 Firmware::Unknown => None,
@@ -121,8 +121,8 @@ impl<'a> Machine<'a> {
         };
         match step {
             Step::EnrolUniversalBlueKey => {
-                if self.facts.firmware == Firmware::Bios {
-                    return unfit(Unfit::Without(Detection::Uefi));
+                if self.facts.firmware == Firmware::NoSecureBoot {
+                    return unfit(Unfit::Without(Detection::SecureBootAvailable));
                 }
                 // Its commands stop next to a key that nothing can remove, unless the driver that
                 // it signs is already there.
@@ -196,8 +196,8 @@ impl<'a> Machine<'a> {
         // Whether what signs it is accepted now, or only asked for.
         let (is_accepted, is_asked, key) = match driver {
             Driver::Protected(_) => {
-                if self.facts.firmware == Firmware::Bios {
-                    return unfit(Unfit::Without(Detection::Uefi));
+                if self.facts.firmware == Firmware::NoSecureBoot {
+                    return unfit(Unfit::Without(Detection::SecureBootAvailable));
                 }
                 self.accept_unknown_keys(step)?;
                 if let Some(kernel) = self.cachyos_before(step) {
@@ -331,8 +331,8 @@ impl<'a> Machine<'a> {
 
     fn accept_removal(&self, step: Step) -> Result<(), Refusal> {
         let unfit = |why| Err(Refusal::NotForThisComputer(step, why));
-        if self.facts.firmware == Firmware::Bios {
-            return unfit(Unfit::Without(Detection::Uefi));
+        if self.facts.firmware == Firmware::NoSecureBoot {
+            return unfit(Unfit::Without(Detection::SecureBootAvailable));
         }
         match self.facts.keys.local {
             LocalKey::Enrolled | LocalKey::Replaced | LocalKey::Leaving | LocalKey::Unverified => {}
@@ -368,8 +368,8 @@ impl<'a> Machine<'a> {
 
     fn accept_entry(&self, step: Step) -> Result<(), Refusal> {
         let unfit = |why| Err(Refusal::NotForThisComputer(step, why));
-        if self.facts.firmware == Firmware::Bios {
-            return unfit(Unfit::Without(Detection::Uefi));
+        if self.facts.firmware == Firmware::NoSecureBoot {
+            return unfit(Unfit::Without(Detection::SecureBootAvailable));
         }
         match self.facts.eac_entry {
             EacEntry::Installed | EacEntry::Possible => {}

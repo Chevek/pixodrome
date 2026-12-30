@@ -153,7 +153,11 @@ pub(crate) fn state_of_secure_boot(analysis: &Analysis) -> Option<SecureBootStat
         ) {
             (Answer::Yes, _) => SecureBootState::SetupMode,
             (_, Answer::Yes) => SecureBootState::On,
-            (Answer::No, Answer::No) if analysis.lacks_secure_boot => SecureBootState::Unsupported,
+            (Answer::No, Answer::No)
+                if analysis.detection(Detection::SecureBootAvailable) == Answer::No =>
+            {
+                SecureBootState::Unsupported
+            }
             (Answer::No, Answer::No) => SecureBootState::Off,
             _ => SecureBootState::Undetermined,
         },

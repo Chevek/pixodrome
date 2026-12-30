@@ -41,7 +41,7 @@ pub(super) fn every_computer(doubts: Doubts) -> impl Iterator<Item = Facts> {
     let completed = all.map(|facts| Facts {
         awaits_restart: expects_restart(&facts),
         older_kernel: match facts.firmware {
-            Firmware::Bios | Firmware::NoSecureBoot | Firmware::Off => OlderKernel::Possible,
+            Firmware::NoSecureBoot | Firmware::Off => OlderKernel::Possible,
             Firmware::On | Firmware::SetupMode { .. } | Firmware::Unknown => facts.older_kernel,
         },
         ..facts
@@ -82,7 +82,7 @@ fn can_be_found(facts: &Facts) -> bool {
     let is_other_known = keys.other != Answer::Undetermined;
     let are_keys_readable = match facts.firmware {
         // Nothing lists these keys there.
-        Firmware::Bios | Firmware::NoSecureBoot => {
+        Firmware::NoSecureBoot => {
             keys.local == LocalKey::Absent
                 && keys.other == Answer::No
                 && keys.personal == Answer::No
@@ -117,7 +117,7 @@ fn can_be_found(facts: &Facts) -> bool {
         && !(is_setup(facts) && keys.personal != Answer::No)
         // Only asked where Secure Boot checks what starts.
         && (is_checked || matches!(module, Module::Missing | Module::Unknown))
-        && !(facts.firmware == Firmware::Bios && is_protected)
+        && !(facts.firmware == Firmware::NoSecureBoot && is_protected)
         && (has_shim || keys.local != LocalKey::Enrolled)
         && match signed {
             None => true,
@@ -322,7 +322,6 @@ fn with_firmware(machine: FakeMachine, facts: &Facts) -> FakeMachine {
     }
     let list = (!list.is_empty()).then_some(&list[..]);
     let mut machine = match facts.firmware {
-        Firmware::Bios => return machine.dir("/sys/firmware/efi", &[]),
         Firmware::NoSecureBoot => {
             return machine
                 .without_secure_boot()

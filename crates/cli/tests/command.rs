@@ -159,6 +159,7 @@ Detected on this computer:
    x86-64-v2 processor or newer: yes
    x86-64-v2 processor without v3: no
    UEFI firmware: yes
+   firmware that has Secure Boot: undetermined
    Secure Boot: undetermined
    firmware in Setup Mode: undetermined
    personal Secure Boot key in the firmware: undetermined

@@ -584,6 +584,7 @@ fn a_machine_without_uefi_has_neither_secure_boot_nor_enrolled_keys() {
         FakeMachine::fedora("44", "KDE").unreadable_dir("/sys/firmware/efi", ErrorKind::NotFound);
     for detection in [
         Detection::Uefi,
+        Detection::SecureBootAvailable,
         Detection::SecureBoot,
         Detection::SetupMode,
         Detection::PersonalKey,
@@ -612,7 +613,13 @@ fn why_not(machine: FakeMachine, id: &str) -> Option<ExcludedReason> {
 
 #[test]
 fn says_what_the_eac_entry_lacks() {
-    let with_key = |key: &[u8]| with_variables(&[("MokListRT", SHIM, 6, &enrolled(X509, key))]);
+    let with_key = |key: &[u8]| {
+        with_variables(&[
+            ("SecureBoot", GLOBAL, 6, &[0]),
+            ("SetupMode", GLOBAL, 6, &[0]),
+            ("MokListRT", SHIM, 6, &enrolled(X509, key)),
+        ])
+    };
     let ready = |key: &[u8]| {
         with_key(key)
             .dir("/sys/class/tpm", &["tpm0"])
@@ -626,6 +633,12 @@ fn says_what_the_eac_entry_lacks() {
     };
 
     assert_eq!(why_not(ready(FEDORA_KEY)), None);
+    // As without UEFI: nobody can turn on what this firmware does not have.
+    let available = &[Detection::SecureBootAvailable];
+    let without_secure_boot = ready(FEDORA_KEY).without_secure_boot();
+    assert_eq!(why_not(without_secure_boot), lacking(available));
+    let without_uefi = ready(FEDORA_KEY).dir("/sys/firmware/efi", &[]);
+    assert_eq!(why_not(without_uefi), lacking(available));
     let no_tpm = || ready(FEDORA_KEY).dir("/sys/class/tpm", &[]);
     assert_eq!(why_not(no_tpm()), lacking(&[Detection::Tpm2]));
     let no_iommu = |machine: FakeMachine| {

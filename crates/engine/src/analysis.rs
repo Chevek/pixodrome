@@ -6,7 +6,7 @@ use std::io::ErrorKind;
 use serde::{Deserialize, Serialize};
 
 use crate::detections::{
-    Detections, detect, detect_brand, detect_local_key, detect_other_unknown_key, lacks_secure_boot,
+    Detections, detect, detect_brand, detect_local_key, detect_other_unknown_key,
 };
 use crate::driver_module::{DriverSignature, MissingModule};
 use crate::eac::blocking_options;
@@ -40,8 +40,6 @@ pub struct Analysis {
     pub fedora: u32,
     pub desktop: Desktop,
     brand: Option<Brand>,
-    /// This firmware is UEFI, but does not know Secure Boot.
-    pub(crate) lacks_secure_boot: bool,
     detections: Detections,
     local_key: LocalKey,
     other_unknown_key: Answer,
@@ -258,7 +256,6 @@ pub fn analyse_for(
         fedora,
         desktop,
         brand: detect_brand(machine),
-        lacks_secure_boot: lacks_secure_boot(machine),
         detections,
         former_key_signs_kernels,
         mok_keys_sign_kernels,

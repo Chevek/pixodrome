@@ -1461,6 +1461,7 @@ fn detection(detection: Detection) -> &'static str {
         Detection::CpuV2 => "x86-64-v2 processor or newer",
         Detection::CpuV2Only => "x86-64-v2 processor without v3",
         Detection::Uefi => "UEFI firmware",
+        Detection::SecureBootAvailable => "firmware that has Secure Boot",
         Detection::SecureBoot => "Secure Boot",
         Detection::SetupMode => "firmware in Setup Mode",
         Detection::PersonalKey => "personal Secure Boot key in the firmware",

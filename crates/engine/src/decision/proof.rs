@@ -106,7 +106,6 @@ pub(super) fn every_computer(doubts: Doubts) -> Vec<Facts> {
         Firmware::On,
         SETUP_MODE,
         Firmware::Off,
-        Firmware::Bios,
         Firmware::NoSecureBoot,
         Firmware::Unknown,
     ];
@@ -588,7 +587,7 @@ fn every_decision_follows_the_rules_with_another_card() {
 #[test]
 fn every_decision_follows_the_rules_without_secure_boot() {
     let cards = [Card::NotNvidia, CURRENT, Card::Unknown];
-    let firmwares = [Firmware::Bios, Firmware::NoSecureBoot, Firmware::Unknown];
+    let firmwares = [Firmware::NoSecureBoot, Firmware::Unknown];
     let computers = all_computers(Processor::V3, &cards, &firmwares, Doubts::None);
     prove_computers("Other firmwares", &computers, &[Series::Current]);
 }

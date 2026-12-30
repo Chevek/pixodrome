@@ -126,7 +126,7 @@ impl<'a> Request<'a> {
             wish,
             signatures: match facts.firmware {
                 Firmware::On | Firmware::SetupMode { .. } => Signatures::Checked,
-                Firmware::Bios | Firmware::NoSecureBoot | Firmware::Off => Signatures::NotChecked,
+                Firmware::NoSecureBoot | Firmware::Off => Signatures::NotChecked,
                 Firmware::Unknown => Signatures::Unknown,
             },
             drivers: match facts.card {
@@ -226,11 +226,11 @@ impl<'a> Request<'a> {
         self.unknown_key == UnknownKey::Other
             && self.facts.keys.local != LocalKey::Unverified
             && !self.may_have_nvidia_card()
-            && self.has_uefi().is_ok()
+            && self.can_have_secure_boot().is_ok()
     }
 
     fn can_play(&self) -> Result<(), Obstacle> {
-        self.has_uefi()?;
+        self.can_have_secure_boot()?;
         self.has_no_other_key()
     }
 
@@ -242,13 +242,11 @@ impl<'a> Request<'a> {
         }
     }
 
-    fn has_uefi(&self) -> Result<(), Obstacle> {
+    fn can_have_secure_boot(&self) -> Result<(), Obstacle> {
         match self.facts.firmware {
-            Firmware::Bios => Err(Obstacle::NoUefi),
+            Firmware::NoSecureBoot => Err(Obstacle::NoSecureBoot),
             Firmware::Unknown => Err(Obstacle::FirmwareUnknown),
-            Firmware::NoSecureBoot | Firmware::Off | Firmware::On | Firmware::SetupMode { .. } => {
-                Ok(())
-            }
+            Firmware::Off | Firmware::On | Firmware::SetupMode { .. } => Ok(()),
         }
     }
 

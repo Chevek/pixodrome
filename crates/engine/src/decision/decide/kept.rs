@@ -149,6 +149,6 @@ impl Steps<'_> {
             && self.has_driver_for_games()
             && !self.relies_on_local_key
             && self.request.wish.protected_games != Some(GamesWish::NoEntry)
-            && self.request.has_uefi().is_ok()
+            && self.request.can_have_secure_boot().is_ok()
     }
 }

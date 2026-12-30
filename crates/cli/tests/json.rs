@@ -147,6 +147,7 @@ fn gives_the_whole_plan() {
                 "cpu-x86-64-v2": "undetermined",
                 "cpu-x86-64-v2-only": "undetermined",
                 "uefi": "yes",
+                "secure-boot-available": "undetermined",
                 "secure-boot": "undetermined",
                 "setup-mode": "undetermined",
                 "personal-key": "undetermined",

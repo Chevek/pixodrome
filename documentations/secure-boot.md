@@ -36,7 +36,7 @@ Vérifié le 24/12/2026 sur un PC AMD, Fedora 45, puis en machine virtuelle Fedo
 |---|---|
 | UEFI | `/sys/firmware/efi` |
 | Secure Boot | `SecureBoot`, `SetupMode` et `MokSBStateRT` dans `/sys/firmware/efi/efivars`, avec la règle du noyau (`efi_get_secureboot`) |
-| Firmware sans Secure Boot | ni `SecureBoot` ni `SetupMode` dans ce dossier, qui contient d'autres variables. `mokutil --sb-state` répond alors « This system doesn't support Secure Boot » (machine virtuelle Fedora 44, 27/12/2026) |
+| Firmware sans Secure Boot | ni `SecureBoot` ni `SetupMode` dans ce dossier, qui contient d'autres variables. `mokutil --sb-state` répond alors « This system doesn't support Secure Boot » (machine virtuelle Fedora 44, 27/12/2026), et refuse toute demande de clé (30/12/2026). Pixodrome le traite donc comme un BIOS ancien (`secure-boot-available` : `no`) |
 | Setup Mode | `SetupMode` : 1 pour oui. Absente avec `SecureBoot` : non. Absente seule : indéterminé |
 | Clé personnelle | voir [« Comment l'ancienne clé personnelle est-elle reconnue ? »](#comment-lancienne-clé-personnelle-est-elle-reconnue-) |
 | Clés MOK | `MokListRT`, `MokListRT1`… dans le même dossier : shim découpe une liste trop longue, toutes sont lues. La copie de `/sys/firmware/efi/mok-variables` est réservée à root |
@@ -401,7 +401,7 @@ L'assistant root tire six lettres et les donne sur l'entrée des commandes, qui 
 3. vérifie dans `mokutil` que la demande est enregistrée ;
 4. supprime le compte à rebours.
 
-**Code perdu** : relancer la même commande avant de redémarrer. Une demande en attente compte comme « à faire », donc elle est refaite avec un nouveau code. Même remède si l'interface s'est fermée avant de montrer le code. Exception : sans Secure Boot, le pilote signé demande lui-même sa clé, et rien n'est à refaire une fois qu'il est là. Choisir alors « Continue boot » : le pilote se charge sans la clé, et le plan la propose une fois Secure Boot actif.
+**Code perdu** : relancer la même commande avant de redémarrer. Une demande en attente compte comme « à faire », donc elle est refaite avec un nouveau code. Même remède si l'interface s'est fermée avant de montrer le code. Exception : Secure Boot inactif, le pilote signé demande lui-même sa clé, et rien n'est à refaire une fois qu'il est là. Choisir alors « Continue boot » : le pilote se charge sans la clé, et le plan la propose une fois Secure Boot actif.
 
 Essayé le 25/12/2026 en conteneurs Fedora 44 et 45 (`tests/containers/apply.sh`), avec le RPM, le vrai assistant, `pkexec` et un faux `mokutil` : le code montré est celui que `mokutil` reçoit, un nouveau à chaque application, absent des journaux, des arguments et de l'environnement de tous les processus. Avec le vrai `mokutil` et l'écran MOK : essais I et N.
 

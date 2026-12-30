@@ -101,8 +101,8 @@ impl Source<'_> {
             self.is(Detection::SecureBoot),
             self.is(Detection::SetupMode),
         );
-        match self.is(Detection::Uefi) {
-            Answer::No => return Firmware::Bios,
+        match self.is(Detection::SecureBootAvailable) {
+            Answer::No => return Firmware::NoSecureBoot,
             Answer::Undetermined => return Firmware::Unknown,
             Answer::Yes => {}
         }
@@ -113,7 +113,6 @@ impl Source<'_> {
                 accepts_kernel_in_use: self.analysis.accepts_kernel_in_use.into(),
             },
             (Answer::No, Answer::Yes) => Firmware::On,
-            (Answer::No, Answer::No) if self.analysis.lacks_secure_boot => Firmware::NoSecureBoot,
             (Answer::No, Answer::No) => Firmware::Off,
             (Answer::Undetermined, _) | (_, Answer::Undetermined) => Firmware::Unknown,
         }
