@@ -285,6 +285,7 @@ fn the_plan_in_json_has_its_codes() {
             "needed": { "/": 2_u64 << 30, "/boot": 400 << 20 },
             "protected_games": ["games"],
         },
+        "unfinished": null,
     });
     assert_eq!(plan["warnings"][0], missing);
 }

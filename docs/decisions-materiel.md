@@ -2,7 +2,7 @@
 
 Ce que Pixodrome décide selon la carte graphique, le noyau et l'état de Secure Boot, ce qui se passe ensuite, et le sens de chaque paramètre. À lire pour comprendre ces décisions, ou avant d'en changer une.
 
-**Ce fichier est produit par `tools/decision-map.py` : ne pas le modifier à la main.** Les réponses viennent du vrai moteur, interrogé sur 45 096 situations simulées : 9 351 ordinateurs, et ce que l'utilisateur demande. Les mots viennent de `tools/decision-map/words.toml`, le texte de `tools/decision-map/document.md.in`.
+**Ce fichier est produit par `tools/decision-map.py` : ne pas le modifier à la main.** Les réponses viennent du vrai moteur, interrogé sur 47 652 situations simulées : 9 855 ordinateurs, et ce que l'utilisateur demande. Les mots viennent de `tools/decision-map/words.toml`, le texte de `tools/decision-map/document.md.in`.
 
 | Besoin | Commande |
 |---|---|
@@ -10,7 +10,7 @@ Ce que Pixodrome décide selon la carte graphique, le noyau et l'état de Secure
 | Explorer un ordinateur précis, dans un navigateur | `tools/decision-map.py --page DOSSIER`, puis ouvrir `index.html` (demande Graphviz) |
 | Voir ce qu'une décision changerait, avant de la coder | copier `modifications.toml`, changer la copie, puis `tools/decision-map.py --compare COPIE` |
 
-`tools/check.sh` échoue si un seul des 37 066 plans simulés change, même sans effet sur un dessin (empreinte : `7cde158b0425`), ou si un nom du code n'a pas de définition. Il ne vérifie pas le sens des phrases écrites à la main : les relire alors. Pourquoi ces choix, et ce qui a été écarté : [`recherche-decisions-materiel.md`](../documentations/recherche-decisions-materiel.md).
+`tools/check.sh` échoue si un seul des 39 220 plans simulés change, même sans effet sur un dessin (empreinte : `f11eff8d2d21`), ou si un nom du code n'a pas de définition. Il ne vérifie pas le sens des phrases écrites à la main : les relire alors. Pourquoi ces choix, et ce qui a été écarté : [`recherche-decisions-materiel.md`](../documentations/recherche-decisions-materiel.md).
 
 ## L'idée en une minute
 
@@ -329,6 +329,7 @@ flowchart TD
   works -->|"nouveau noyau ou nouveau pilote"| stale
   stale -->|"compilé en arrière-plan ou au démarrage"| works
   stale -->|"échec, et aucun autre noyau n'a le module"| nouveau
+  stale -->|"inachevé faute de place, et un autre noyau a le module : relancer Pixodrome"| start
   none -->|"redémarrage"| nouveau
   nouveau -->|"relancer Pixodrome : réparation"| start
 ```
@@ -492,7 +493,7 @@ flowchart TD
 | --- | --- | --- | --- |
 | Décisions possibles pour un ordinateur neuf, sans demande | 21 | 8 | 8 |
 | Combinaisons d'avertissements, mêmes situations que ce jour-là | 230 | 106 | 99 |
-| Combinaisons d'avertissements, avec les situations ajoutées depuis | — | — | 154 |
+| Combinaisons d'avertissements, avec les situations ajoutées depuis | — | — | 180 |
 
 - **Décision** : les pilotes, clés, noyaux et entrée EAC à appliquer. Une ancienne clé personnelle ne compte pas : elle n'est pas sur un ordinateur neuf.
 - **Les mêmes situations que ce jour-là** : sans la clé locale reconnue, le noyau gardé, ni CachyOS et « Performance » demandés ensemble. Celles qui ne changeaient aucun nombre, comme la marque de l'ordinateur, ne sont plus simulées. La troisième ligne les ajoute : elle n'a pas de mesure d'avant à laquelle se comparer.
@@ -504,8 +505,8 @@ Nombre de résultats différents selon la carte, toutes situations comprises :
 | --- | --- | --- |
 | AMD | 20 | 19 |
 | Intel depuis 2020 (Tiger Lake, Arc) | 20 | 19 |
-| NVIDIA série 580 (GTX 750 à 10) | 60 | 101 |
-| NVIDIA actuelle (GTX 16, RTX) | 64 | 101 |
+| NVIDIA série 580 (GTX 750 à 10) | 60 | 114 |
+| NVIDIA actuelle (GTX 16, RTX) | 64 | 114 |
 
 ## Tous les paramètres
 
@@ -742,6 +743,7 @@ Champs et conduite à tenir : [`plan-json.md`](plan-json.md).
 | `unknown-kernel` | impossible de savoir quel noyau « Protected Games » apporte |
 | `older-kernel-possible` | un noyau Fedora plus ancien sera peut-être téléchargé, si « Performance » ne se compile pas pour les récents ; sa taille maximale |
 | `kernel-kept` | un noyau plus ancien est gardé, pourquoi, et qu'il ne reçoit plus de correctifs de sécurité |
+| `driver-unfinished` | le module NVIDIA du dernier noyau est inachevé, pourquoi si c'est prouvé, quel noyau démarre en attendant, et ce qui le répare |
 | `nvidia-too-old` | carte trop ancienne : nouveau reste |
 | `nvidia-two-series` | deux cartes NVIDIA de séries différentes : une seule aura son pilote |
 | `nvidia-free-driver` | la carte NVIDIA reste sur nouveau, le pilote libre |
@@ -786,6 +788,7 @@ Champs et conduite à tenir : [`plan-json.md`](plan-json.md).
 | `98-pixodrome-driver-default.install` | avec un pilote NVIDIA de Pixodrome, fait attendre un nouveau noyau tant qu'il n'a pas son module ; avec toutes les cartes, retire la place par défaut à un noyau que Secure Boot refuse | chaque installation ou retrait de noyau |
 | `pixodrome-signatures` | dit si Secure Boot accepte un noyau et son module NVIDIA, et si une clé est enrôlée | le moteur, le catalogue, et les scripts qui choisissent un noyau ou signent |
 | `pixodrome-kept-kernel` | dit quel noyau est gardé, et pourquoi | le moteur |
+| `pixodrome-unfinished-driver` | dit pour quel noyau `akmods` seul a laissé le module inachevé, et ce qui prouve qu'il manquait de place | le moteur, `pixodrome-driver-kernel`, `pixodrome-driver-module`, `pixodrome-kept-kernel` |
 | `pixodrome-fedora-kernel` | trouve un noyau Fedora qui n'est pas installé, au besoin dans l'archive | `pixodrome-driver-kernel`, `pixodrome-module-build` |
 | `pixodrome-build-place` | dit où compiler le module, et la place qu'il faut | `pixodrome-driver-kernel`, `pixodrome-driver-module`, `pixodrome-module-build` |
 | `pixodrome-local-key` | laisse à tous une copie du certificat de la clé locale, jamais de sa partie secrète | l'assistant root, le catalogue |

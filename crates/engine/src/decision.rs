@@ -253,6 +253,8 @@ pub(crate) enum OlderKernel {
     Possible,
     /// Secure Boot would refuse it, or nothing tells.
     NotPossible,
+    /// None is needed: the last kernel only ran out of space for its driver, which is built again.
+    LastUnfinished,
 }
 
 /// The startup entry of the protected games.
@@ -504,6 +506,8 @@ pub(crate) enum Note {
     KernelNotSigned,
     OlderKernelPossible,
     OlderKernelKept,
+    /// The last kernel waits for its driver, that ran out of space.
+    LastKernelUnfinished,
     /// The personal key of an older Pixodrome is there: what it signed goes on working.
     FormerPersonalKey,
     /// In Setup Mode, all is ready: the factory keys can come back.

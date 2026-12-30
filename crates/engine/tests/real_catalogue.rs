@@ -1597,6 +1597,7 @@ fn without_its_module_only_an_nvidia_driver_and_what_it_needs_are_left() {
                 repair: Some(driver.into()),
                 drivers: vec![],
                 older_kernel: older_kernel(driver),
+                unfinished: None,
             };
             assert_eq!(plan.warnings[0], missing);
             review(&plan);
@@ -1653,6 +1654,7 @@ fn after_a_change_of_card_the_repair_is_the_driver_of_the_new_one() {
                 repair: Some(by.into()),
                 drivers: vec![],
                 older_kernel: older_kernel(by),
+                unfinished: None,
             };
             assert_eq!(plan.warnings[0], missing);
             let retained = by.into();

@@ -130,6 +130,7 @@ fn twice(warnings: &[Warning]) -> Option<&'static str> {
             w,
             Warning::NvidiaKeyMissing { .. }
                 | Warning::DriverModuleMissing { .. }
+                | Warning::DriverUnfinished { .. }
                 | Warning::LocalKeyFirst {
                     refused_driver: Some(_),
                     ..

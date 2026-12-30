@@ -18,6 +18,7 @@ use crate::setup_mode::{accepts_kernel_in_use, accepts_other_kernels};
 use crate::states::{
     OlderKernel, Presence, RunCheck, Signer, States, check_states, check_states_as_root,
 };
+use crate::unfinished_driver::{UnfinishedDriver, unfinished_driver};
 use crate::{
     Answer, Brand, Catalogue, ContraryOption, Detection, ExpectedRestart, Leftover, LocalKey,
     Machine, Modification, State,
@@ -55,6 +56,7 @@ pub struct Analysis {
     /// Without it, the driver of the NVIDIA card does nothing.
     pub(crate) missing_module: Option<MissingModule>,
     pub(crate) kept_kernel: Option<KeptKernel>,
+    pub(crate) unfinished_driver: Option<UnfinishedDriver>,
     /// Whether Secure Boot lets another kernel of Fedora come for this driver.
     pub(crate) accepts_fedora: bool,
     /// What Secure Boot does with this driver.
@@ -117,6 +119,7 @@ impl Analysis {
     pub fn check_states(&mut self, machine: &dyn Machine, catalogue: &Catalogue) {
         self.states = check_states(machine, catalogue, self);
         self.kept_kernel = kept_kernel(machine);
+        self.unfinished_driver = unfinished_driver(machine);
         self.check_kernels(catalogue, &|script, limit| machine.run(script, limit));
     }
 
@@ -246,6 +249,7 @@ pub fn analyse_for(
         states: States::default(),
         missing_module: None,
         kept_kernel: None,
+        unfinished_driver: None,
         accepts_fedora: false,
         driver_signature: DriverSignature::Unknown,
         is_driver_signed_locally: false,

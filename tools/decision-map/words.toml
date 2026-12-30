@@ -122,6 +122,7 @@ help = "En plus de celui de Fedora, qui reste toujours."
 [axis.kernel.values]
 fedora = "Fedora seul"
 kept = "un noyau Fedora gardé, plus ancien"
+unfinished = "un noyau plus récent attend, son module NVIDIA est inachevé"
 cachyos = "CachyOS, celui du catalogue"
 other-cachyos = "autre variante de CachyOS"
 
@@ -657,6 +658,7 @@ older-kernel = "« Protected Games » apporte un noyau plus ancien"
 unknown-kernel = "impossible de savoir quel noyau « Protected Games » apporte"
 older-kernel-possible = "un noyau Fedora plus ancien sera peut-être téléchargé, si « Performance » ne se compile pas pour les récents ; sa taille maximale"
 kernel-kept = "un noyau plus ancien est gardé, pourquoi, et qu'il ne reçoit plus de correctifs de sécurité"
+driver-unfinished = "le module NVIDIA du dernier noyau est inachevé, pourquoi si c'est prouvé, quel noyau démarre en attendant, et ce qui le répare"
 nvidia-too-old = "carte trop ancienne : nouveau reste"
 nvidia-two-series = "deux cartes NVIDIA de séries différentes : une seule aura son pilote"
 nvidia-free-driver = "la carte NVIDIA reste sur nouveau, le pilote libre"
@@ -730,6 +732,9 @@ caller = "le moteur, le catalogue, et les scripts qui choisissent un noyau ou si
 [script."pixodrome-kept-kernel"]
 text = "dit quel noyau est gardé, et pourquoi"
 caller = "le moteur"
+[script."pixodrome-unfinished-driver"]
+text = "dit pour quel noyau `akmods` seul a laissé le module inachevé, et ce qui prouve qu'il manquait de place"
+caller = "le moteur, `pixodrome-driver-kernel`, `pixodrome-driver-module`, `pixodrome-kept-kernel`"
 [script."pixodrome-fedora-kernel"]
 text = "trouve un noyau Fedora qui n'est pas installé, au besoin dans l'archive"
 caller = "`pixodrome-driver-kernel`, `pixodrome-module-build`"
@@ -752,7 +757,7 @@ caller = "le catalogue"
 [[life]]
 name = "performance"
 title = "« Performance » : de l'installation à chaque mise à jour"
-scripts = ["pixodrome-driver-kernel", "pixodrome-module-build", "pixodrome-driver-module", "pixodrome-default-kernel", "pixodrome-mok", "pixodrome-nouveau"]
+scripts = ["pixodrome-driver-kernel", "pixodrome-module-build", "pixodrome-driver-module", "pixodrome-unfinished-driver", "pixodrome-default-kernel", "pixodrome-mok", "pixodrome-nouveau"]
 steps = [
   ["start", "key", "Secure Boot actif sans la clé locale, et un autre pilote marche"],
   ["key", "start", "clé confirmée : relancer Pixodrome"],
@@ -771,6 +776,7 @@ steps = [
   ["works", "stale", "nouveau noyau ou nouveau pilote"],
   ["stale", "works", "compilé en arrière-plan ou au démarrage"],
   ["stale", "nouveau", "échec, et aucun autre noyau n'a le module"],
+  ["stale", "start", "inachevé faute de place, et un autre noyau a le module : relancer Pixodrome"],
   ["none", "nouveau", "redémarrage"],
   ["nouveau", "start", "relancer Pixodrome : réparation"],
 ]

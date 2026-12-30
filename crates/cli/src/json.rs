@@ -13,10 +13,10 @@ use pixodrome_engine::{
     EacCondition, EacState, EacSubject, Excluded, ExcludedReason, ExpectedRestart,
     FOLLOW_DEFAULT_KERNEL, FaultyModule, KeptKernel, LIST_ENROLLED_KEYS, LeftInPlaceReason,
     Leftover, LeftoverOutcome, Modification, ModuleSignature, NotReadyReason, OLDER_KERNEL_ROOM,
-    OlderKernelPossible, Place, Plan, PlannedLeftover, REBUILD_OTHER_MODULES,
+    OlderKernelPossible, OutOfSpace, Place, Plan, PlannedLeftover, REBUILD_OTHER_MODULES,
     REMOVE_REFUSED_KERNELS, REMOVE_SUPERSEDED_KERNEL, Refusal, RefusedKernels, Retained,
     RetainedReason, Rule, SHOW_DEFAULT_ENTRY, SUPPORTED_FEDORA, SecureBoot, State,
-    UndeterminedReason, Violation, Warning,
+    UndeterminedReason, UnfinishedDriver, Violation, Warning,
 };
 use serde_json::{Map, Value, json};
 
@@ -535,6 +535,21 @@ fn left_in_place_reason(reason: &LeftInPlaceReason, check: &str) -> Value {
     }
 }
 
+/// The module that `akmods` alone left unfinished, in the two warnings that speak of it.
+fn unfinished(unfinished: &UnfinishedDriver) -> Value {
+    json!({
+        "kernel": unfinished.kernel,
+        "state": if unfinished.is_cut_short { "cut-short" } else { "not-built" },
+        "cause": unfinished.cause.map(|cause| match cause {
+            OutOfSpace::TmpTooSmall { size } => json!({ "code": "tmp-too-small", "size": size }),
+            OutOfSpace::TmpFull => json!({ "code": "tmp-full" }),
+            OutOfSpace::DiskFull => json!({ "code": "disk-full" }),
+        }),
+        "needed": unfinished.needed,
+        "free_on_disk": unfinished.free_on_disk,
+    })
+}
+
 pub fn warning(warning: &Warning) -> Value {
     match warning {
         Warning::DriverModuleMissing {
@@ -542,12 +557,14 @@ pub fn warning(warning: &Warning) -> Value {
             repair,
             drivers,
             older_kernel,
+            unfinished,
         } => json!({
             "code": "driver-module-missing",
             "kernels": kernels,
             "repair": repair,
             "drivers": drivers,
             "older_kernel": older_kernel.as_ref().map(self::older_kernel),
+            "unfinished": unfinished.as_ref().map(self::unfinished),
         }),
         Warning::RestartExpected(ExpectedRestart {
             modifications,
@@ -697,6 +714,19 @@ pub fn warning(warning: &Warning) -> Value {
             "driver_version": driver_version,
             "protected_games": protected_games,
         }),
+        Warning::DriverUnfinished { unfinished, repair } => {
+            let mut warning = json!({
+                "code": "driver-unfinished",
+                "starts": unfinished.starts,
+                "repair": repair,
+            });
+            if let (Some(all), Value::Object(more)) =
+                (warning.as_object_mut(), self::unfinished(unfinished))
+            {
+                all.extend(more);
+            }
+            warning
+        }
         Warning::NvidiaTooOld => json!({ "code": "nvidia-too-old" }),
         Warning::NvidiaTwoSeries => json!({ "code": "nvidia-two-series" }),
         Warning::NvidiaFreeDriver => json!({ "code": "nvidia-free-driver" }),

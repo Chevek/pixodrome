@@ -113,6 +113,7 @@ impl<'a> Explained<'_, 'a, '_> {
             Note::KernelWithoutDriver => (Place::OtherKernels, self.kernel_without_driver()?),
             Note::OlderKernelPossible => (Place::Fedora, self.older_kernel_possible()?),
             Note::OlderKernelKept => (Place::Fedora, self.older_kernel_kept()?),
+            Note::LastKernelUnfinished => (Place::Fedora, self.unfinished_driver()?),
             Note::CardTooOld => (Place::Card, Warning::NvidiaTooOld),
             // Of use when a driver comes: only one can.
             Note::TwoSeries if !self.brings_driver() => return None,
@@ -217,20 +218,38 @@ impl<'a> Explained<'_, 'a, '_> {
 
     fn missing_module(&self) -> Option<Warning> {
         let missing = self.follower.analysis.missing_module.as_ref()?;
-        let to_run = |driver: &Driver| self.runs(Step::InstallDriver(*driver));
-        let repair = DRIVERS.iter().find(|driver| to_run(driver));
+        let repair = self.repair();
         let comes = |driver: &&Driver| {
             let step = Step::InstallDriver(**driver);
             let followed = self.follower.once_asked_again(step);
             followed.is_some_and(|f| f.decision.now.contains(&step))
         };
         let others = DRIVERS.iter().filter(|_| repair.is_none()).filter(comes);
+        let drivers = others.map(|d| self.id(Step::InstallDriver(*d))).collect();
+        let unfinished = self.follower.analysis.unfinished_driver.clone();
         Some(Warning::DriverModuleMissing {
             kernels: missing.kernels.clone(),
-            repair: repair.map(|driver| self.id(Step::InstallDriver(*driver))),
-            drivers: others.map(|d| self.id(Step::InstallDriver(*d))).collect(),
+            repair,
+            drivers,
             older_kernel: self.older_kernel(),
+            unfinished: unfinished.filter(|u| u.starts.is_none()),
         })
+    }
+
+    /// The kernel in use has its driver.
+    fn unfinished_driver(&self) -> Option<Warning> {
+        let unfinished = self.follower.analysis.unfinished_driver.clone();
+        Some(Warning::DriverUnfinished {
+            unfinished: unfinished.filter(|u| u.starts.is_some())?,
+            repair: self.repair(),
+        })
+    }
+
+    /// The driver that this plan runs.
+    fn repair(&self) -> Option<String> {
+        let to_run = |driver: &&Driver| self.runs(Step::InstallDriver(**driver));
+        let driver = DRIVERS.iter().find(to_run)?;
+        Some(self.id(Step::InstallDriver(*driver)))
     }
 
     /// Nothing if none of the two is in this pass.
