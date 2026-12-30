@@ -956,20 +956,24 @@ fn a_startup_with_some_of_the_options_can_be_the_eac_entry() {
     assert!(output.contains(add), "{output}");
 }
 
-/// `apply` asks about Secure Boot neither before an expected restart nor on a guess.
+/// `apply` never asks about Secure Boot on a guess, and before an expected restart only to resume
+/// what failed before it is turned on.
 #[test]
 fn only_says_to_answer_a_question_that_apply_asks() {
-    let restart = r#"{"modifications":["codecs"],"unfinished":[]}"#;
-    let machine = ready().secure_boot(false, None);
-    let (_, output) = eac(&machine.file(pixodrome_engine::EXPECTED_RESTART, restart));
-    assert!(
-        output.contains(
-            "outside Setup Mode: not met\n   A restart is still expected, and Pixodrome does not \
-             change Secure Boot before it: run pixodrome-cli apply, which proposes it as soon as \
-             it is safe. After it, run this check again.\n"
-        ),
-        "{output}"
-    );
+    for unfinished in ["", r#""kernel-fedora-default""#] {
+        let restart = format!(r#"{{"modifications":["codecs"],"unfinished":[{unfinished}]}}"#);
+        let machine = ready().secure_boot(false, None);
+        let (_, output) = eac(&machine.file(pixodrome_engine::EXPECTED_RESTART, &restart));
+        assert!(
+            output.contains(
+                "outside Setup Mode: not met\n   A restart is still expected: run pixodrome-cli \
+                 apply, which proposes it as soon as it is safe. If it first asks about Secure \
+                 Boot, answer c: it shows what must come before. After the restart, run this check \
+                 again.\n"
+            ),
+            "{output}"
+        );
+    }
 
     let setup_mode = format!("{EFIVARS}/SetupMode-8be4df61-93ca-11d2-aa0d-00e098032b8c");
     let machine = ready().secure_boot(false, None);
