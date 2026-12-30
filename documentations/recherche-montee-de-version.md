@@ -147,7 +147,7 @@ Terra ne garantit rien pour une version pas encore sortie ([règle](https://docs
 **Essai C** : pilote signé, série `open`, noyau 7.3.11 de Fedora 44. La montée réussit [essai] :
 
 - le noyau, le module signé et le pilote **restent ceux de Fedora 44**, et ce noyau reste par défaut. Aucun noyau de Fedora 45 n'est installé ;
-- ensuite, `dnf check-upgrade` n'annonce **aucun noyau** : les verrous cachent ceux de Fedora 45. L'utilisateur ne sait pas qu'il reste sur l'ancien ;
+- ensuite, `dnf check-upgrade` n'annonce **aucun noyau** : les verrous cachent ceux de Fedora 45. DNF ne dit donc pas à l'utilisateur qu'il reste sur l'ancien. Le plan de Pixodrome le dit ([`nvidia.md`](nvidia.md#et-après-une-montée-de-version-de-fedora-)) ;
 - relancer `system/pixodrome-nvidia-signed install open` sous Fedora 45 suffit : noyau et pilote de Fedora 45, module signé, verrous et noyau par défaut à jour. L'ancien noyau reste installé, mais sans module ;
 - Pixodrome annonce cette mise à jour : installé par les commandes du catalogue, le pilote est « fait » avant la montée et « mise à jour disponible » après [essai]. Relancer les commandes du catalogue suffit donc, et l'entrée d'Easy Anti-Cheat prend le nouveau noyau [essai]. Cela suppose que l'image de Fedora 45 a un noyau plus récent ;
 - pour Fedora 46, l'image n'existe pas encore : la comparaison serait impossible, et l'ancien noyau resterait [déduit].
@@ -182,7 +182,7 @@ Terra ne garantit rien pour une version pas encore sortie ([règle](https://docs
 
 `tests/containers/release-upgrade.sh` refait chaque nuit l'essai A, celui où tous les dépôts tiers manquent, et les essais B, C et D (cas `performance`, `protected_games` et `driver_change`). Vérifié le 30/12/2026, de Fedora 44 à 45 : rien n'est retiré dans le premier, et les mêmes 7 paquets dans le second ; Pixodrome propose alors de nouveau Terra, les codecs et Mesa, et les remet. Fedora remplace de lui-même cinq petites bibliothèques par d'autres paquets.
 
-Les essais B et C y passent par les commandes du catalogue et le vrai `grubby`, et vont jusqu'au remplacement du noyau verrouillé. Vérifié le 30/12/2026, de Fedora 44 à 45, noyaux 7.3.11 et pilote 620.85.02 : aucun paquet retiré, réglages des dépôts gardés. Terra et Universal Blue injoignables y sont aussi simulés, et ne passent pas pour un échec. Si Terra a une autre version du pilote pour la nouvelle Fedora, l'essai attend que la compilation soit prévue pour l'ancien noyau aussi : ce cas ne s'est pas présenté.
+Les essais B et C y passent par les commandes du catalogue et le vrai `grubby`, et vont jusqu'au remplacement du noyau verrouillé. Vérifié le 30/12/2026, de Fedora 44 à 45, noyaux 7.3.11 et pilote 620.85.02 : aucun paquet retiré, réglages des dépôts gardés. Terra et Universal Blue injoignables y sont aussi simulés, et ne passent pas pour un échec. Le plan prévient que le noyau verrouillé est resté sur Fedora 44, même quand Universal Blue ne répond pas, puis ne le dit plus une fois ce noyau remplacé ; il n'en dit rien avec « Performance ». Si Terra a une autre version du pilote pour la nouvelle Fedora, l'essai attend que la compilation soit prévue pour l'ancien noyau aussi : ce cas ne s'est pas présenté.
 
 Terra a `skip_if_unavailable` : s'il ne répond pas, DNF l'ignore, puis refuse la montée comme si Terra n'avait pas la version. Pour distinguer les deux, demander d'abord les listes : `dnf makecache --releasever=45 --refresh '--setopt=*.skip_if_unavailable=False'`.
 

@@ -11,12 +11,12 @@ use crate::Failure;
 use pixodrome_engine::{
     ActionKind, Analysis, Answer, CatalogueError, ChoiceError, ContraryOption, Detection, EacCheck,
     EacCondition, EacState, EacSubject, EndOfLife, Excluded, ExcludedReason, ExpectedRestart,
-    FOLLOW_DEFAULT_KERNEL, FaultyModule, KeptKernel, LIST_ENROLLED_KEYS, LeftInPlaceReason,
-    Leftover, LeftoverOutcome, Modification, ModuleSignature, NotReadyReason, OLDER_KERNEL_ROOM,
-    OlderKernelPossible, OutOfSpace, Place, Plan, PlannedLeftover, REBUILD_OTHER_MODULES,
-    REMOVE_REFUSED_KERNELS, REMOVE_SUPERSEDED_KERNEL, Refusal, RefusedKernels, Retained,
-    RetainedReason, Rule, SHOW_DEFAULT_ENTRY, SUPPORTED_FEDORA, SecureBoot, State,
-    UndeterminedReason, UnfinishedDriver, Violation, Warning,
+    FOLLOW_DEFAULT_KERNEL, FaultyModule, FormerFedoraKernel, KeptKernel, LIST_ENROLLED_KEYS,
+    LeftInPlaceReason, Leftover, LeftoverOutcome, Modification, ModuleSignature, NotReadyReason,
+    OLDER_KERNEL_ROOM, OlderKernelPossible, OutOfSpace, Place, Plan, PlannedLeftover,
+    REBUILD_OTHER_MODULES, REMOVE_REFUSED_KERNELS, REMOVE_SUPERSEDED_KERNEL, Refusal,
+    RefusedKernels, Retained, RetainedReason, Rule, SHOW_DEFAULT_ENTRY, SUPPORTED_FEDORA,
+    SecureBoot, State, UndeterminedReason, UnfinishedDriver, Violation, Warning,
 };
 use serde_json::{Map, Value, json};
 
@@ -603,6 +603,23 @@ pub fn warning(warning: &Warning) -> Value {
             "end": end,
             "ended": has_ended,
             "last_day": last_day,
+        }),
+        Warning::KernelOfFormerFedora {
+            left:
+                FormerFedoraKernel {
+                    kernel,
+                    kernel_fedora,
+                    fedora,
+                    is_available,
+                },
+            is_replaced,
+        } => json!({
+            "code": "kernel-of-former-fedora",
+            "kernel": kernel,
+            "kernel_fedora": kernel_fedora,
+            "fedora": fedora,
+            "available": is_available,
+            "replaced": is_replaced,
         }),
         Warning::DefaultKernelIgnored {
             is_known: true,

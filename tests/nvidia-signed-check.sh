@@ -79,6 +79,20 @@ done
 signer 'ublue kernel'
 expect "update: up to date" 0 update
 
+# Its kernel alone, for the plan: without the network, and whatever else is to be updated.
+says_kernel() {
+    local found
+    found="$(PATH="$PIXODROME_ROOT/bin" "$here/system/pixodrome-nvidia-signed" kernel 2> /dev/null)" || true
+    if [[ $found == "$2" ]]; then echo "ok   $1"; else echo "FAIL $1: expected '$2', got '$found'"; exit 1; fi
+}
+skopeo_fails 1 'the network is not needed'
+says_kernel "its kernel" "$kernel"
+signer 'fedora_1234'
+says_kernel "no kernel once another driver took its place" ""
+signer 'ublue kernel'; rm "$state"
+says_kernel "no kernel without this driver" ""
+installed sha256:new; image sha256:new "$kernel" "$driver"
+
 installed sha256:old
 expect "the same versions, built again" 0 check open
 expect "update: the same versions, built again" 0 update
@@ -94,6 +108,13 @@ for older in "7.3.8-300.fc45.x86_64 $driver" "$kernel 3:610.99.01-1.fc45" "7.3.8
     expect "older image: $older" 0 check open
     expect "update: older image: $older" 0 update
 done
+# What goes with the driver is not looked at: only the image says whether the kernel is replaced.
+echo "# older" >> "$hooks/pixodrome-driver-module"
+expect "an older helper, and an older image" 10 check open
+expect "check-image: nothing newer in it" 0 check-image
+image sha256:new 7.3.10-300.fc45.x86_64 "$driver"
+expect "check-image: a newer kernel" 10 check-image
+follow
 # The updates of the kernel matter most.
 image sha256:new 7.3.10-300.fc45.x86_64 3:610.99.01-1.fc45
 expect "newer kernel with an older driver" 10 check open
@@ -122,6 +143,7 @@ for cause in \
 done
 skopeo_fails 2 'reading manifest main-45 in ghcr.io/ublue-os/akmods-nvidia-open: manifest unknown'
 expect "image not found" 12 check open
+expect "check-image: image not found" 12 check-image
 skopeo_fails 1 'Requesting bearer token: received unexpected HTTP status: 403 Forbidden'
 expect "access denied" 12 check open
 expect "update: access denied" 12 update

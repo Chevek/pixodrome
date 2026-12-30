@@ -39,6 +39,7 @@ mod driver_module;
 mod eac;
 mod end_of_life;
 mod expected_restart;
+mod former_fedora_kernel;
 mod former_key;
 mod kept_kernel;
 mod local_key_first;
@@ -78,6 +79,9 @@ pub use eac::{
 };
 pub use end_of_life::EndOfLife;
 pub use expected_restart::{EXPECTED_RESTART, ExpectedRestart, MokRequest, MokScreen};
+pub use former_fedora_kernel::{
+    FormerFedoraKernel, SIGNED_DRIVER_IMAGE_CHECK, SIGNED_DRIVER_KERNEL,
+};
 pub use former_key::{
     DRIVER_LOCAL_KEY_CHECK, FORMER_KEY_KERNELS_CHECK, FORMER_PERSONAL_KEY, FormerKeyStep,
     MOK_KERNELS_CHECK, REBUILD_DRIVER_LOCALLY, REBUILD_OTHER_MODULES,

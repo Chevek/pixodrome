@@ -9,6 +9,7 @@ use crate::default_kernel;
 use crate::driver_module;
 use crate::eac::blocking_option;
 use crate::end_of_life;
+use crate::former_fedora_kernel;
 use crate::kept_kernel;
 use crate::secure_boot::write_secure_boot;
 use crate::style::{Style, Styles};
@@ -795,6 +796,9 @@ pub fn warning(warning: &Warning) -> String {
             text
         }
         Warning::EndOfLife(end_of_life) => end_of_life::warning(end_of_life),
+        Warning::KernelOfFormerFedora { left, is_replaced } => {
+            former_fedora_kernel::warning(left, *is_replaced)
+        }
         Warning::DefaultKernelIgnored {
             is_known,
             driver,

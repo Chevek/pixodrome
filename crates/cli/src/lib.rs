@@ -12,6 +12,7 @@ mod end_of_life;
 mod firmware;
 mod firmware_updates;
 mod flatpaks;
+mod former_fedora_kernel;
 mod held_back;
 mod json;
 mod kept_kernel;

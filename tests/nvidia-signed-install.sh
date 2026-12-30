@@ -168,7 +168,7 @@ expect "the kernel of the image comes second" 'transactions | tail -1 | grep "/k
 # What built the module of the driver of Terra would keep the next version of Fedora out: these headers
 # need the kernel of their version, that is locked. It leaves once the new driver is there.
 builder=(akmods-0.6.2-14.fc45.noarch kernel-devel-matched-7.3.9-300.fc45.x86_64 kernel-devel-7.3.9-300.fc45.x86_64)
-left() { sed -n 's/^remove -y --no-autoremove //p' "$root/dnf.log"; }
+left() { sed -n 's/^remove -y --setopt=clean_requirements_on_remove=False //p' "$root/dnf.log"; }
 installed akmod-nvidia-620.85.02-1.fc45.x86_64 "${builder[@]}" "${others[@]}"
 run 0 install open
 expect "akmods and its headers leave after the driver" \
