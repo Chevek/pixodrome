@@ -15,6 +15,11 @@ Concerne tout texte que l'utilisateur lit : les phrases de `crates/cli/src/` (su
 - **Un message changé l'est aussi là où il est cité** : chercher l'ancien texte dans `documentations/`, `docs/` et `tests/`.
 - **La mise en forme de `pixodrome-cli`** (couleurs, largeur, symboles) suit `documentations/interface-tui.md`.
 
+## Tests rapides
+
+- **Un test de `tools/check.sh` donne le même résultat sur un ordinateur lent, chargé, avec peu de mémoire et sans `podman`** : il fixe lui-même l'heure, la mémoire, les signaux et les outils dont il dépend.
+  Exemple : un journal d'essai daté d'une seconde trop tôt passait ici et échouait sur GitHub ; le test lui donne maintenant sa date.
+
 ## Documentation
 
 - **Un changement qui déplace un rôle, ou qui ajoute un fichier, un état ou une étape, corrige dans la même PR `docs/architecture.md` et le document de son sujet.** `tests/documentation.sh` trouve un lien ou un chemin mort, jamais une phrase devenue fausse : c'est à la relecture de la chercher.

@@ -194,7 +194,7 @@ Une version est retirée à sa fin de vie officielle (décision du mainteneur, 2
 Les règles des agents ont leur propre filet :
 
 - `.claude/hooks/judge-command.py` juge chaque commande de Claude Code avant son lancement ; ses cas sont dans `tests/agent-hooks.sh`.
-- `tools/check.sh` note dans `.git/checked-trees` le contenu qui a réussi ; ce hook ne laisse fusionner que lui, une fois réuni à `main`.
+- `tools/check.sh` note dans `.git/checked-trees` le contenu qui a réussi ; ce hook ne laisse fusionner que lui, une fois réuni à `main`, et si aucun contrôle GitHub déjà terminé de la PR n'a échoué.
 - `tools/private-details.py` cherche ce qui décrit l'ordinateur du mainteneur dans les fichiers, les commits, les tickets et les PR.
 
 `tests/documentation.sh` ne juge pas le sens : « Où chercher » et « Ce qui change ensemble » se corrigent dans la PR qui déplace un rôle.

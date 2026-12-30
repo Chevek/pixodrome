@@ -3182,11 +3182,15 @@ impl Random {
         Self((mixed ^ (mixed >> 31)).max(1))
     }
 
-    fn below(&mut self, limit: usize) -> usize {
+    fn next(&mut self) -> u64 {
         self.0 ^= self.0 << 13;
         self.0 ^= self.0 >> 7;
         self.0 ^= self.0 << 17;
-        (self.0 >> 32) as usize % limit
+        self.0
+    }
+
+    fn below(&mut self, limit: usize) -> usize {
+        (self.next() >> 32) as usize % limit
     }
 
     fn pick<'t, T>(&mut self, from: &'t [T]) -> &'t T {
@@ -5196,7 +5200,7 @@ const SEEDS: &str = "PIXODROME_SEEDS";
 #[test]
 fn respects_every_rule_on_many_machines() {
     let Ok(asked) = std::env::var(SEEDS) else {
-        return respects_every_rule(None);
+        return respects_every_rule(None, processors());
     };
     let (first, last) = asked.split_once('-').unwrap_or((&asked, &asked));
     let number = |text: &str| -> u64 { text.parse().expect("a number, or two like 1-200") };
@@ -5204,14 +5208,14 @@ fn respects_every_rule_on_many_machines() {
     let next = AtomicU64::new(first);
     let failed = Mutex::new(BTreeSet::new());
     std::thread::scope(|scope| {
-        for _ in 0..std::thread::available_parallelism().map_or(1, |n| n.get()) {
+        for _ in 0..processors() {
             scope.spawn(|| {
                 loop {
                     let seed = next.fetch_add(1, Ordering::Relaxed);
                     if seed > last {
                         break;
                     }
-                    if std::panic::catch_unwind(|| respects_every_rule(Some(seed))).is_err() {
+                    if std::panic::catch_unwind(|| respects_every_rule(Some(seed), 1)).is_err() {
                         eprintln!("This was the seed {seed}\n");
                         failed.lock().unwrap().insert(seed);
                     }
@@ -5228,30 +5232,179 @@ fn respects_every_rule_on_many_machines() {
     );
 }
 
-fn respects_every_rule(seed: Option<u64>) {
-    const MACHINES: usize = 1_500;
-    const CHOICES: usize = 12;
+fn processors() -> usize {
+    std::thread::available_parallelism().map_or(1, |n| n.get())
+}
+
+const MACHINES: usize = 1_500;
+const CHOICES: usize = 12;
+
+/// What the machines showed, to know that they are varied enough.
+#[derive(Default)]
+struct Seen<'c> {
+    retained: BTreeSet<String>,
+    excluded: BTreeSet<String>,
+    replaced: BTreeSet<String>,
+    perhaps_replaced: BTreeSet<String>,
+    lifting: BTreeSet<(&'c str, &'static str)>,
+    after_key: BTreeSet<String>,
+    own_outcomes: BTreeSet<(String, &'static str)>,
+    later_seen: BTreeSet<Option<bool>>,
+    plans: usize,
+    errors: BTreeMap<String, usize>,
+    precautions_seen: BTreeMap<&'static str, usize>,
+    tampered: BTreeMap<String, usize>,
+}
+
+impl Seen<'_> {
+    fn add(&mut self, other: Self) {
+        fn count<K: Ord>(all: &mut BTreeMap<K, usize>, more: BTreeMap<K, usize>) {
+            for (key, times) in more {
+                *all.entry(key).or_insert(0) += times;
+            }
+        }
+        self.retained.extend(other.retained);
+        self.excluded.extend(other.excluded);
+        self.replaced.extend(other.replaced);
+        self.perhaps_replaced.extend(other.perhaps_replaced);
+        self.lifting.extend(other.lifting);
+        self.after_key.extend(other.after_key);
+        self.own_outcomes.extend(other.own_outcomes);
+        self.later_seen.extend(other.later_seen);
+        self.plans += other.plans;
+        count(&mut self.errors, other.errors);
+        count(&mut self.precautions_seen, other.precautions_seen);
+        count(&mut self.tampered, other.tampered);
+    }
+}
+
+/// Shares the machines between this number of threads: the same ones, whatever the number.
+fn respects_every_rule(seed: Option<u64>, threads: usize) {
     let (catalogue, raw) = (catalogue(), raw_catalogue("modification"));
     let raw_leftovers = raw_catalogue("leftover");
+    let mut seen = Seen::default();
+    std::thread::scope(|scope| {
+        let (catalogue, raw, raw_leftovers) = (&catalogue, &raw[..], &raw_leftovers[..]);
+        let share = |rest| {
+            move || try_machines(catalogue, raw, raw_leftovers, seed, |n| n % threads == rest)
+        };
+        let shares: Vec<_> = (0..threads).map(|rest| scope.spawn(share(rest))).collect();
+        for share in shares {
+            seen.add(share.join().expect("a machine breaks a rule: see above"));
+        }
+    });
+    let Seen {
+        retained,
+        excluded,
+        replaced,
+        perhaps_replaced,
+        lifting,
+        after_key,
+        own_outcomes,
+        later_seen,
+        plans,
+        errors,
+        precautions_seen,
+        tampered,
+    } = seen;
+
+    // Other draws may miss a rare case, without breaking any rule.
+    if seed.is_some() {
+        return;
+    }
+    // The machines and the choices are varied enough to mean something.
+    let all: BTreeSet<_> = raw.iter().map(|entry| entry.id.clone()).collect();
+    assert_eq!(retained, all, "never retained");
+    let refusable = raw.iter().filter(|e| e.text("mode") != Some("essential"));
+    let refusable: BTreeSet<_> = refusable.map(|entry| entry.id.clone()).collect();
+    assert_eq!(excluded, refusable, "never excluded");
+    let replaceable = raw_leftovers.iter().filter(|l| {
+        l.text("replaced_by").is_some() || !l.list("replaced_on_request_by").is_empty()
+    });
+    let replaceable: BTreeSet<_> = replaceable.map(|entry| entry.id.clone()).collect();
+    assert_eq!(replaced, replaceable, "never replaced");
+    assert_eq!(perhaps_replaced, replaceable, "never perhaps replaced");
+    // The drivers of each series, the kernels with what goes with them, and what comes after the
+    // driver "Protected Games".
+    let drivers = NVIDIA.iter().chain(&["cuda", "cuda-580xx"]);
+    let kernels = [
+        "kernel-cachyos-gcc",
+        "kernel-cachyos-lts",
+        "ksm",
+        LOCAL_SIGNING,
+    ];
+    let kernels = CACHYOS.iter().chain(&kernels);
+    let others = &[FEDORA, REMOVAL, EAC];
+    let expected = drivers.chain(kernels).chain(others);
+    let expected = expected.map(|id| id.to_string());
+    assert_eq!(after_key, expected.collect(), "never after a key");
+    // The removal with each signed driver, and the refusals that forbid both.
+    let signed = ["nvidia-signed", "nvidia-signed-580xx"];
+    let expected = signed
+        .iter()
+        .flat_map(|id| ["retained", "refused"].map(|end| (*id, end)));
+    let expected = expected.chain([("none", "retained")]);
+    assert_eq!(lifting, expected.collect(), "never lifted or never refused");
+    for leftover in raw_leftovers
+        .iter()
+        .filter(|l| l.text("commands").is_some())
+    {
+        let depends = !leftover.list("when_none").is_empty();
+        let kinds = ["run", "refused", "ruled out", "undetermined"];
+        for kind in &kinds[..if depends { 4 } else { 2 }] {
+            let seen = own_outcomes.contains(&(leftover.id.clone(), *kind));
+            assert!(seen, "{} never {kind}", leftover.id);
+        }
+    }
+    assert!(plans > MACHINES * CHOICES / 2, "only {plans} plans");
+    assert_eq!(later_seen.len(), 2);
+    // Every objection and lists still right.
+    assert_eq!(precautions_seen.len(), 8, "{precautions_seen:?}");
+    println!("{precautions_seen:?}");
+    assert_eq!(tampered.len(), 17, "{tampered:?}");
+    assert_eq!(errors.len(), 4, "{errors:?}");
+}
+
+/// Draws every machine, and tries those whose number is of this share.
+fn try_machines<'c>(
+    catalogue: &'c Catalogue,
+    raw: &'c [Entry],
+    raw_leftovers: &'c [Entry],
+    seed: Option<u64>,
+    is_mine: impl Fn(usize) -> bool,
+) -> Seen<'c> {
     let mut random = Random::new(0x5049_4286_4dfb_4f4d, seed);
-    let mut retained = BTreeSet::new();
-    let mut excluded = BTreeSet::new();
-    let mut replaced = BTreeSet::new();
-    let mut perhaps_replaced = BTreeSet::new();
-    let mut lifting = BTreeSet::new();
-    let mut after_key = BTreeSet::new();
-    let mut own_outcomes = BTreeSet::new();
-    let (mut plans, mut errors) = (0, BTreeMap::new());
     // Apart, so that the machines and the choices stay the same.
-    let mut tampering = Random::new(0x4845_4c50_4552, seed);
-    let others: Vec<_> = raw.iter().chain(&raw_leftovers).collect();
-    let mut precautions_seen = BTreeMap::new();
-    let mut tampered = BTreeMap::new();
-    let mut later_seen = BTreeSet::new();
+    let mut tamperings = Random::new(0x4845_4c50_4552, seed);
+    let others: Vec<_> = raw.iter().chain(raw_leftovers).collect();
+    let mut seen = Seen::default();
+    let Seen {
+        retained,
+        excluded,
+        replaced,
+        perhaps_replaced,
+        lifting,
+        after_key,
+        own_outcomes,
+        later_seen,
+        plans,
+        errors,
+        precautions_seen,
+        tampered,
+    } = &mut seen;
 
     for number in 0..MACHINES {
-        let simulated = simulate(&mut random, &raw, &raw_leftovers);
-        let analysis = analysis(&simulated.machine, &catalogue);
+        let simulated = simulate(&mut random, raw, raw_leftovers);
+        let drawn: [Choices; CHOICES] = std::array::from_fn(|turn| match turn {
+            0 => Choices::default(),
+            _ => choose(&mut random, raw, raw_leftovers),
+        });
+        // Its own draws: how many it needs depends on its plans.
+        let mut tampering = Random::new(0x4845_4c50_4552, Some(tamperings.next()));
+        if !is_mine(number) {
+            continue;
+        }
+        let analysis = analysis(&simulated.machine, catalogue);
         // The root helper checks the states itself.
         let without_states = analyse(&simulated.machine).unwrap();
         for detection in Detection::ALL {
@@ -5280,24 +5433,16 @@ fn respects_every_rule(seed: Option<u64>) {
                     Some(true) => machine.personal_key(),
                     _ => machine,
                 };
-                self::analysis(&machine, &catalogue)
+                self::analysis(&machine, catalogue)
             });
-        for turn in 0..CHOICES {
-            let choices = match turn {
-                0 => Choices::default(),
-                _ => choose(&mut random, &raw, &raw_leftovers),
-            };
+        for choices in drawn {
             let case = || format!("machine {number}: {:?}\n{choices:?}", simulated.facts);
-            let plan = compute_plan(&catalogue, &analysis, &choices);
-            let choices = about_this_computer(choices.clone(), &raw, &simulated);
+            let plan = compute_plan(catalogue, &analysis, &choices);
+            let choices = about_this_computer(choices.clone(), raw, &simulated);
             let plan = match plan {
                 Ok(plan) => plan,
                 Err(error) => {
-                    assert!(
-                        is_justified(&error, &choices, &raw),
-                        "{error:?}\n{}",
-                        case()
-                    );
+                    assert!(is_justified(&error, &choices, raw), "{error:?}\n{}", case());
                     if let ChoiceError::PrerequisiteRefused {
                         choice,
                         prerequisite,
@@ -5305,7 +5450,7 @@ fn respects_every_rule(seed: Option<u64>) {
                         && prerequisite == REMOVAL
                     {
                         let choice = raw.iter().find(|entry| entry.id == *choice).unwrap();
-                        assert!(!lifted(choice, &raw, &simulated).is_empty(), "{}", case());
+                        assert!(!lifted(choice, raw, &simulated).is_empty(), "{}", case());
                         lifting.insert((choice.id.as_str(), "refused"));
                     }
                     let kind = format!("{error:?}");
@@ -5319,7 +5464,7 @@ fn respects_every_rule(seed: Option<u64>) {
                 added: choices.added.clone(),
                 refused: Vec::new(),
             };
-            if let Ok(before) = compute_plan(&catalogue, &analysis, &without_refusals) {
+            if let Ok(before) = compute_plan(catalogue, &analysis, &without_refusals) {
                 let exclusive = |plan: &Plan| -> Vec<_> {
                     let retained = plan.retained.iter().map(|r| r.modification.id.clone());
                     let mut planned = Vec::from_iter(retained);
@@ -5335,7 +5480,7 @@ fn respects_every_rule(seed: Option<u64>) {
                 let brought = after.iter().any(|id| !before.contains(id) && is_new(id));
                 assert!(!brought, "{before:?} then {after:?}\n{}", case());
             }
-            let wrong = violations(&plan, &raw, &simulated, &choices);
+            let wrong = violations(&plan, raw, &simulated, &choices);
             let to_run = plan.ids_to_run();
             let there = (
                 &simulated.applied,
@@ -5371,7 +5516,7 @@ fn respects_every_rule(seed: Option<u64>) {
             let review = |list: &[String]| {
                 let list: Vec<_> = list.iter().map(String::as_str).collect();
                 let run = |script: &str, limit| simulated.machine.run(script, limit);
-                objections(&list, &catalogue, &without_states, &run, &run)
+                objections(&list, catalogue, &without_states, &run, &run)
             };
             // Only root can see that the unknown key is not the local one: nothing removes it then,
             // nor asks for the key of a driver that its removal leads to.
@@ -5380,7 +5525,7 @@ fn respects_every_rule(seed: Option<u64>) {
                 && !simulated.unknown.contains(MOK);
             let accepts = |list: &[String]| {
                 let refused = review(list);
-                if is_another_key && breaks_the_decision(list, &raw, &simulated) {
+                if is_another_key && breaks_the_decision(list, raw, &simulated) {
                     assert!(!refused.is_empty(), "{list:?}\n{}", case());
                 } else {
                     assert_eq!(refused, [], "{list:?}\n{}", case());
@@ -5393,11 +5538,11 @@ fn respects_every_rule(seed: Option<u64>) {
             let is_off = is(Detection::Uefi) == Answer::Yes
                 && is(Detection::SecureBoot) == Answer::No
                 && is(Detection::SetupMode) == Answer::No;
-            if is_off && let Ok(first) = precautions(&catalogue, &analysis, &choices, &plan) {
+            if is_off && let Ok(first) = precautions(catalogue, &analysis, &choices, &plan) {
                 let ids = first.plan.ids_to_run();
                 let list: Vec<_> = ids.iter().map(|id| id.to_string()).collect();
                 accepts(&list);
-                let refused = not_accepted(&ids, &raw, &simulated);
+                let refused = not_accepted(&ids, raw, &simulated);
                 assert_eq!(refused, None, "after {ids:?}\n{}", case());
                 let protected = ids.iter().any(|id| id.starts_with("nvidia-signed"));
                 if protected {
@@ -5425,9 +5570,9 @@ fn respects_every_rule(seed: Option<u64>) {
                 let mut asking = choices.clone();
                 asking.added.push(variant(&simulated));
                 let told = |is_on, plan, analysis| {
-                    let asked = compute_plan(&catalogue, analysis, &asking).ok();
+                    let asked = compute_plan(catalogue, analysis, &asking).ok();
                     let (side, asked) = (side(is_on), asked.as_ref());
-                    is_told(side, is_on, plan, asked, &raw, &simulated)
+                    is_told(side, is_on, plan, asked, raw, &simulated)
                 };
                 assert!(
                     told(is_on, &plan, &analysis),
@@ -5438,7 +5583,7 @@ fn respects_every_rule(seed: Option<u64>) {
                 // Turning it on through Pixodrome may change the driver first, or be
                 // refused: only what stays is compared.
                 let stays = is_on
-                    || precautions(&catalogue, &analysis, &Choices::default(), &plan).is_ok_and(
+                    || precautions(catalogue, &analysis, &Choices::default(), &plan).is_ok_and(
                         |first| {
                             let ids = first.plan.ids_to_run();
                             !ids.iter().any(|id| id.starts_with("nvidia-signed"))
@@ -5446,7 +5591,7 @@ fn respects_every_rule(seed: Option<u64>) {
                     );
                 if let Some(other) = &toggled
                     && stays
-                    && let Ok(plan) = compute_plan(&catalogue, other, &choices)
+                    && let Ok(plan) = compute_plan(catalogue, other, &choices)
                 {
                     assert!(told(!is_on, &plan, other), "{:?}\n{}", side(!is_on), case());
                     *precautions_seen.entry("other state").or_insert(0) += 1;
@@ -5465,8 +5610,9 @@ fn respects_every_rule(seed: Option<u64>) {
             let mut list: Vec<_> = plan.ids_to_run().iter().map(|id| id.to_string()).collect();
             accepts(&list);
             let mut lists = Vec::new();
-            // Too rare by chance: the local key, then each driver.
-            if list.iter().any(|id| id == MOK) {
+            // Too rare by chance: the local key, then each driver; or a driver alone, whose key
+            // Secure Boot may not have.
+            if list.iter().any(|id| id == MOK) || simulated.facts["secure-boot"] == Some(true) {
                 let drivers = raw.iter().filter(|e| e.text("choice") == Some("nvidia"));
                 lists.extend(drivers.map(|e| [&list[..], std::slice::from_ref(&e.id)].concat()));
             }
@@ -5474,8 +5620,8 @@ fn respects_every_rule(seed: Option<u64>) {
             lists.push(list);
             for list in lists {
                 let found = review(&list);
-                let right = is_acceptable(&list, &raw, &raw_leftovers, &simulated)
-                    && !breaks_the_decision(&list, &raw, &simulated);
+                let right = is_acceptable(&list, raw, raw_leftovers, &simulated)
+                    && !breaks_the_decision(&list, raw, &simulated);
                 let is_right = found.is_empty() == right || !found.is_empty() && is_unreadable;
                 assert!(is_right, "{right} {found:?}\n{list:?}\n{}", case());
                 if right {
@@ -5492,7 +5638,7 @@ fn respects_every_rule(seed: Option<u64>) {
                 assert_eq!(planned.leftover.id, *id, "{}", case());
                 let drivers = raw.iter().filter(|e| e.text("choice") == Some("nvidia"));
                 let suited = drivers.filter(|driver| {
-                    suits(driver, &simulated) || !lifted(driver, &raw, &simulated).is_empty()
+                    suits(driver, &simulated) || !lifted(driver, raw, &simulated).is_empty()
                 });
                 let suited: Vec<_> = suited.map(|driver| driver.id.clone()).collect();
                 let entry = raw_leftovers.iter().find(|entry| entry.id == *id).unwrap();
@@ -5618,68 +5764,13 @@ fn respects_every_rule(seed: Option<u64>) {
                 lifting.insert((driver, "retained"));
                 assert_eq!(simulated.facts["unknown-mok"], Some(true), "{}", case());
             }
-            plans += 1;
+            *plans += 1;
             after_key.extend(after_the_local_key(&plan));
             retained.extend(plan.retained.iter().map(|r| r.modification.id.clone()));
             excluded.extend(plan.excluded.iter().map(|e| e.modification.id.clone()));
         }
     }
-
-    // Other draws may miss a rare case, without breaking any rule.
-    if seed.is_some() {
-        return;
-    }
-    // The machines and the choices are varied enough to mean something.
-    let all: BTreeSet<_> = raw.iter().map(|entry| entry.id.clone()).collect();
-    assert_eq!(retained, all, "never retained");
-    let refusable = raw.iter().filter(|e| e.text("mode") != Some("essential"));
-    let refusable: BTreeSet<_> = refusable.map(|entry| entry.id.clone()).collect();
-    assert_eq!(excluded, refusable, "never excluded");
-    let replaceable = raw_leftovers.iter().filter(|l| {
-        l.text("replaced_by").is_some() || !l.list("replaced_on_request_by").is_empty()
-    });
-    let replaceable: BTreeSet<_> = replaceable.map(|entry| entry.id.clone()).collect();
-    assert_eq!(replaced, replaceable, "never replaced");
-    assert_eq!(perhaps_replaced, replaceable, "never perhaps replaced");
-    // The drivers of each series, the kernels with what goes with them, and what comes after the
-    // driver "Protected Games".
-    let drivers = NVIDIA.iter().chain(&["cuda", "cuda-580xx"]);
-    let kernels = [
-        "kernel-cachyos-gcc",
-        "kernel-cachyos-lts",
-        "ksm",
-        LOCAL_SIGNING,
-    ];
-    let kernels = CACHYOS.iter().chain(&kernels);
-    let others = &[FEDORA, REMOVAL, EAC];
-    let expected = drivers.chain(kernels).chain(others);
-    let expected = expected.map(|id| id.to_string());
-    assert_eq!(after_key, expected.collect(), "never after a key");
-    // The removal with each signed driver, and the refusals that forbid both.
-    let signed = ["nvidia-signed", "nvidia-signed-580xx"];
-    let expected = signed
-        .iter()
-        .flat_map(|id| ["retained", "refused"].map(|end| (*id, end)));
-    let expected = expected.chain([("none", "retained")]);
-    assert_eq!(lifting, expected.collect(), "never lifted or never refused");
-    for leftover in raw_leftovers
-        .iter()
-        .filter(|l| l.text("commands").is_some())
-    {
-        let depends = !leftover.list("when_none").is_empty();
-        let kinds = ["run", "refused", "ruled out", "undetermined"];
-        for kind in &kinds[..if depends { 4 } else { 2 }] {
-            let seen = own_outcomes.contains(&(leftover.id.clone(), *kind));
-            assert!(seen, "{} never {kind}", leftover.id);
-        }
-    }
-    assert!(plans > MACHINES * CHOICES / 2, "only {plans} plans");
-    assert_eq!(later_seen.len(), 2);
-    // Every objection and lists still right.
-    assert_eq!(precautions_seen.len(), 8, "{precautions_seen:?}");
-    println!("{precautions_seen:?}");
-    assert_eq!(tampered.len(), 17, "{tampered:?}");
-    assert_eq!(errors.len(), 4, "{errors:?}");
+    seen
 }
 
 #[test]
