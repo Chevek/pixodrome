@@ -3,10 +3,12 @@
 //! of its own if it must stay responsive.
 
 use std::io::{self, BufRead, BufReader};
+use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use pixodrome_engine::Machine;
+use rustix::process::Signal;
 
 pub use crate::desktop_restart::{NotRestarted, Restart, Restarter, SessionRestarter, restart};
 use crate::in_session::{InSession, Told};
@@ -41,9 +43,20 @@ impl Helper for Pkexec {
     }
 
     fn run(&self, ids: &[String], on_line: &mut dyn FnMut(&str)) -> io::Result<Option<i32>> {
-        let mut child = Command::new("/usr/bin/pkexec")
-            .arg(HELPER)
-            .args(ids)
+        self.follow(
+            Command::new("/usr/bin/pkexec").arg(HELPER).args(ids),
+            on_line,
+        )
+    }
+}
+
+impl Pkexec {
+    fn follow(
+        &self,
+        command: &mut Command,
+        on_line: &mut dyn FnMut(&str),
+    ) -> io::Result<Option<i32>> {
+        let mut child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()?;
@@ -57,8 +70,13 @@ impl Helper for Pkexec {
             })
         });
         // Also asks a helper that can no longer be read to stop.
-        self.stop.forget();
+        self.stop.request();
         let status = child.wait()?;
+        // Ctrl+C at the password ends pkexec, and comes to this process too, perhaps later:
+        // with nothing left to stop, it would end it before it says that nothing was changed.
+        if status.signal() != Some(Signal::INT.as_raw()) {
+            self.stop.forget();
+        }
         read.map(|()| status.code())
     }
 }
@@ -201,6 +219,33 @@ impl Receiver<'_> {
     fn tell_if(&mut self, failed: bool) {
         if failed {
             (self.on_event)(&Event::LogIncomplete);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Whether a Ctrl+C that comes after the end of this command still finds something to stop.
+    fn still_stops_after(script: &str) -> bool {
+        let pkexec = Pkexec::default();
+        // What runs in the background, as in tools/check.sh, starts with this signal ignored.
+        let mut command = Command::new("/usr/bin/env");
+        command.args(["--default-signal=INT", "/usr/bin/bash", "-c", script]);
+        pkexec.follow(&mut command, &mut |_| {}).unwrap();
+        pkexec.stop.request()
+    }
+
+    #[test]
+    fn the_ctrl_c_that_ended_pkexec_does_not_end_the_interface_before_it_says_so() {
+        assert!(still_stops_after("kill -INT $$"));
+    }
+
+    #[test]
+    fn once_the_helper_has_ended_by_itself_nothing_is_left_to_stop() {
+        for script in ["exit 0", "exit 126", "kill -KILL $$"] {
+            assert!(!still_stops_after(script), "{script}");
         }
     }
 }

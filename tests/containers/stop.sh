@@ -72,18 +72,27 @@ if child == 0:
     # Wide enough for the lines not to be cut: their text is searched.
     termios.tcsetwinsize(0, (40, 200))
     os.execvp(command[0], command)
-output = b""
+output, kept = b"", None
 
 def give_up(missing):
     print(output.decode(errors="replace"))
     sys.exit(f"terminal.py: {missing}, see what was shown above")
 
+# With its other side kept open, the terminal does not tell that the command has ended.
+def has_ended():
+    return kept is not None and os.waitid(os.P_PID, child, os.WEXITED | os.WNOHANG | os.WNOWAIT)
+
 def read_until(done, seconds, missing):
     global output
     limit = time.monotonic() + seconds
     while not done():
-        if not select.select([terminal], [], [], max(0, limit - time.monotonic()))[0]:
-            give_up(f"{missing} after {seconds} s")
+        ended = has_ended()
+        if not select.select([terminal], [], [], 0.1)[0]:
+            if ended:
+                give_up(f"the command has ended before ({ended.si_status}): {missing}")
+            if time.monotonic() > limit:
+                give_up(f"{missing} after {seconds} s")
+            continue
         try:
             output += os.read(terminal, 4096)
         except OSError:  # the other side is closed
@@ -99,7 +108,7 @@ if action == "ctrl-c-at-the-password":
     time.sleep(0.5)
     assert not termios.tcgetattr(kept)[3] & termios.ECHO
     os.write(terminal, b"\x03")
-    read_until(lambda: b"Nothing was changed.\r\n" in output, 30, "Ctrl+C does not end the command")
+    read_until(lambda: b"Nothing was changed.\r\n" in output, 30, "Ctrl+C is not followed by what was changed")
 else:
     limit = time.monotonic() + 30
     while not os.path.exists("/root/begun"):
