@@ -36,7 +36,7 @@ La plupart des étapes n'apparaissent que si elles sont utiles. Sans rien de par
 
 | Étape | Quand | Ce qui est montré ou demandé | Code |
 |---|---|---|---|
-| 1. Refus | pas Fedora, version ou bureau non accepté | la raison, puis fin | `text.rs`, `refusal` |
+| 1. Refus | pas Fedora, version ou bureau non accepté, ou version finie depuis plus de 30 jours | la raison, puis fin. Version trop ancienne : mettre Fedora à jour. Trop récente : mettre Pixodrome à jour, et peut-être attendre. Illisible : ni l'un ni l'autre. Finie : passer à une version suivante, avec la date de fin de vie, la date du jour lue et le conseil de vérifier l'horloge | `text.rs`, `refusal` ; `end_of_life.rs` |
 | 2. Choix retenus | `apply --resume` | leur date, ce qui est fait, reste, attend encore une clé, est nouveau ou a disparu depuis, et les choix devenus impossibles avec leur raison | `resume.rs`, `write_changes` |
 | 2. Choix retenus | `apply` avec d'autres choix | une note : ils existent et ne servent pas ici | `resume.rs`, `write_unused` |
 
@@ -49,7 +49,7 @@ Dans cet ordre (`text.rs`, `write_plan`) :
 1. Fedora et le bureau ; la phrase « rien ne change avant votre accord ».
 2. Secure Boot : son état, ce que chaque état permet, sans conseil (`secure_boot.rs`).
 3. Ce qui est détecté, « indéterminé » compris.
-4. Les avertissements, celui du module NVIDIA manquant toujours en premier. Si le menu de démarrage ignore le noyau par défaut, ou si on ne peut pas le savoir (`default_kernel.rs`), le dire avant tout ce qui parle de ce noyau, avec la commande qui le corrige. Avec « Performance » à appliquer, l'ancien noyau de Fedora qui viendra peut-être, avec sa taille (pas tant que ce pilote attend la clé locale) ; puis, dans les plans suivants, le noyau gardé (`kept_kernel.rs`), ou le module NVIDIA inachevé du dernier noyau, sa cause seulement si elle est prouvée, et sa réparation (`unfinished_driver.rs`).
+4. Les avertissements, celui du module NVIDIA manquant toujours en premier, puis le redémarrage attendu, puis la fin de vie de Fedora, comme un avertissement et non une information : sa date, si elle est passée, et le dernier jour où Pixodrome agit (`end_of_life.rs`). Si le menu de démarrage ignore le noyau par défaut, ou si on ne peut pas le savoir (`default_kernel.rs`), le dire avant tout ce qui parle de ce noyau, avec la commande qui le corrige. Avec « Performance » à appliquer, l'ancien noyau de Fedora qui viendra peut-être, avec sa taille (pas tant que ce pilote attend la clé locale) ; puis, dans les plans suivants, le noyau gardé (`kept_kernel.rs`), ou le module NVIDIA inachevé du dernier noyau, sa cause seulement si elle est prouvée, et sa réparation (`unfinished_driver.rs`).
 5. Déjà fait. Puis ce qui serait appliqué, numéroté dans l'ordre.
 6. Ce qui viendra plus tard, une fois la clé locale, ou celle d'Universal Blue, acceptée par Secure Boot.
 7. Ce qui est écarté, avec toutes les raisons.

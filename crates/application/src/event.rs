@@ -1,7 +1,7 @@
 //! What the root helper tells the interface, and the report at the end: every code of
 //! `docs/evenements-json.md`.
 
-use pixodrome_engine::{KeptKernel, Objection, UndeterminedReason, UnknownCode};
+use pixodrome_engine::{Date, KeptKernel, Objection, UndeterminedReason, UnknownCode};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -162,6 +162,18 @@ pub enum RefusalReason {
     LockUnavailable,
     /// Not a supported Fedora, or it cannot be identified.
     UnsupportedMachine,
+    /// This Fedora is more recent than all the versions that this helper supports.
+    VersionTooRecent {
+        found: String,
+        supported: Vec<u32>,
+    },
+    /// The end of life of this Fedora is long past: only a release upgrade answers this.
+    PastEndOfLife {
+        fedora: u32,
+        end: Date,
+        /// By the clock of this computer, which may be wrong.
+        today: Date,
+    },
     /// The display manager named no supported desktop for the session of the user.
     UnsupportedDesktop,
     EmptyList,

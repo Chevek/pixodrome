@@ -30,12 +30,14 @@ extern crate self as pixodrome_engine;
 mod analysis;
 mod cachyos;
 mod catalogue;
+mod date;
 mod decided;
 mod decision;
 mod default_kernel;
 mod detections;
 mod driver_module;
 mod eac;
+mod end_of_life;
 mod expected_restart;
 mod former_key;
 mod kept_kernel;
@@ -59,6 +61,7 @@ pub use catalogue::{
     ActionKind, Catalogue, CatalogueError, Disposition, Leftover, Mode, Modification, OwnAction,
     Place, Rule, Step, TakesEffect, Violation, load_catalogue,
 };
+pub use date::Date;
 pub use default_kernel::{
     FOLLOW_DEFAULT_KERNEL, SHOW_DEFAULT_ENTRY, asks_for_fedora, with_fedora_kept,
 };
@@ -73,6 +76,7 @@ pub use eac::{
     ContraryOption, EacCheck, EacCondition, EacState, EacSubject, FaultyModule, ModuleSignature,
     Startup, check_eac,
 };
+pub use end_of_life::EndOfLife;
 pub use expected_restart::{EXPECTED_RESTART, ExpectedRestart, MokRequest, MokScreen};
 pub use former_key::{
     DRIVER_LOCAL_KEY_CHECK, FORMER_KEY_KERNELS_CHECK, FORMER_PERSONAL_KEY, FormerKeyStep,

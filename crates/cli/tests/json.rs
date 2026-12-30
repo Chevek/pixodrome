@@ -277,6 +277,18 @@ fn gives_the_refusal_of_an_unsupported_machine() {
             json!({ "code": "unsupported-version", "found": "43", "supported": [44, 45] }),
         ),
         (
+            FakeMachine::fedora("46", "GNOME"),
+            json!({ "code": "version-too-recent", "found": "46", "supported": [44, 45] }),
+        ),
+        (
+            FakeMachine::fedora("rawhide", "GNOME"),
+            json!({ "code": "unsupported-version", "found": "rawhide", "supported": [44, 45] }),
+        ),
+        (
+            fedora().file("/etc/os-release", "ID=fedora\n"),
+            json!({ "code": "unsupported-version", "found": null, "supported": [44, 45] }),
+        ),
+        (
             FakeMachine::fedora("45", "Budgie:GNOME"),
             json!({ "code": "unsupported-desktop", "found": ["Budgie", "GNOME"] }),
         ),

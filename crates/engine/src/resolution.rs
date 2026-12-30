@@ -544,9 +544,11 @@ impl<'a, 'i> Resolution<'a, 'i> {
         // Nothing else may be applied until this driver works.
         let is_module = |w: &Warning| matches!(w, Warning::DriverModuleMissing { .. });
         let place = usize::from(explained.first().is_some_and(is_module));
-        if let Some(expected) = self.restart_expected(next_pass) {
-            explained.insert(place, expected);
-        }
+        let first = [
+            self.restart_expected(next_pass),
+            self.analysis.end_of_life.map(Warning::EndOfLife),
+        ];
+        explained.splice(place..place, first.into_iter().flatten());
         explained.extend(self.what_stays(selection, next_pass, |m| m.role.is_some()));
         explained
     }

@@ -14,8 +14,8 @@ use crate::states::Presence;
 use crate::suitability::is_relevant;
 use crate::{
     ActionKind, Analysis, Answer, Catalogue, ContraryOption, Desktop, Detection, Disposition,
-    ExpectedRestart, KeptKernel, Leftover, Mode, Modification, OwnAction, RefusedKernels,
-    SecureBoot, State, UndeterminedReason, UnfinishedDriver,
+    EndOfLife, ExpectedRestart, KeptKernel, Leftover, Mode, Modification, OwnAction,
+    RefusedKernels, SecureBoot, State, UndeterminedReason, UnfinishedDriver,
 };
 
 /// What the user decided, by identifier.
@@ -107,6 +107,9 @@ pub enum Warning {
     /// Earlier applications wait for a restart, which has not happened. Whether it
     /// is safe also depends on the drivers being built, which the plan does not know.
     RestartExpected(ExpectedRestart),
+    /// This Fedora soon gets no more fixes, or already gets none. After `last_day`, the machine is
+    /// refused.
+    EndOfLife(EndOfLife),
     /// The startup menu always starts the same entry, whatever the default kernel is, or may do
     /// so. Before the warnings that speak of this kernel: until the user corrects it, what they
     /// say of it has no effect. To say in the report too. At least one of the two is there.

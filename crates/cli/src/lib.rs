@@ -8,6 +8,7 @@ mod commands;
 mod default_kernel;
 mod driver_module;
 mod eac;
+mod end_of_life;
 mod firmware;
 mod firmware_updates;
 mod flatpaks;
