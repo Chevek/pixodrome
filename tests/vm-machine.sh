@@ -25,20 +25,36 @@ touch "$PIXODROME_VM_FIRMWARE"/OVMF_{CODE,VARS}_4M{,.secboot}.qcow2
 # It answers on its monitor until it is stopped, or fails at once if QEMU_FAILS is there.
 cat > "$work/bin/qemu-system-x86_64" <<'END'
 #!/usr/bin/python3 -I
-import os, socket, sys
+import json, os, socket, sys, threading
 calls = os.environ["CALLS"]
 open(f"{calls}/qemu", "w").write("\n".join(sys.argv[1:]))
 if os.path.exists(f"{calls}/QEMU_FAILS"):
     sys.exit("no KVM here")
 open(f"{calls}/qemu.pid", "w").write(str(os.getpid()))
-path = next(a for a in sys.argv if a.startswith("unix:")).removeprefix("unix:").split(",")[0]
-server = socket.socket(socket.AF_UNIX)
-server.bind(path)
-server.listen()
+def listen(option):
+    path = sys.argv[sys.argv.index(option) + 1].removeprefix("unix:").split(",")[0]
+    server = socket.socket(socket.AF_UNIX)
+    server.bind(path)
+    server.listen()
+    return server
+# Its other control, for the pointer: notes the events that it receives.
+def pointer(server):
+    while True:
+        client = server.accept()[0]
+        client.sendall(b'{"QMP": {}}\r\n')
+        for line in client.makefile():
+            events = json.loads(line)["arguments"].get("events", [])
+            with open(f"{calls}/pointer", "a") as noted:
+                noted.writelines(f"{e['data'].get('axis', 'down')} {e['data'].get('value', e['data'].get('down'))}\n" for e in events)
+            client.sendall(b'{"event": "OTHER"}\r\n{"return": {}}\r\n')
+threading.Thread(target=pointer, args=[listen("-qmp")], daemon=True).start()
+server = listen("-monitor")
 while True:
     client = server.accept()[0]
     client.sendall(b"(qemu) ")
-    if client.recv(4096):
+    if asked := client.recv(4096).decode().split():
+        if asked[0] == "screendump":
+            open(asked[1], "wb").write(b"P6\n1280 800\n255\n")
         client.sendall(b"VM status: running\r\n(qemu) ")
 END
 # It keeps its state as the real one does, and stays until it is stopped.
@@ -93,6 +109,10 @@ stop
 machine start $name --hidden --no-iommu > /dev/null
 expect "--no-iommu leaves only the IOMMU out" "$(asked '^tpm-crb') $(asked iommu)" "yes no"
 expect "the machine keeps its TPM" "$(< "$files/tpm/tpm2-00.permall")" "$identity"
+machine click $name 1279 0
+expect "a click lands where the screenshot shows it" "$(tail -n 4 "$CALLS/pointer" | paste -sd ' ')" "x 32767 y 0 down True down False"
+rm "$CALLS/pointer"
+expect "a click outside of the screen is refused" "$(machine click $name 1280 0 | grep -c '1280 x 800') $([[ -e $CALLS/pointer ]] && echo pressed)" "1 "
 stop
 
 machine reset $name > /dev/null

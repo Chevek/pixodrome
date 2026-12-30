@@ -25,36 +25,24 @@ tests/vm/machine.sh pixodrome 45-gnome-secure-boot    # une fois démarrée : in
 
 ## Piloter la session
 
-Utilisateur `test`, mot de passe `pixodrome`. Lancer Pixodrome dans **un terminal de la session**, jamais par SSH : il n'y verrait pas le même bureau, et `pkexec` n'y montrerait pas sa fenêtre. SSH sert à préparer la machine et à lire son état.
+Utilisateur `test`, mot de passe `pixodrome`. Lancer Pixodrome dans **un terminal de la session**, avec `terminal`, jamais par `ssh` : il n'y verrait pas le même bureau, et `pkexec` n'y montrerait pas sa fenêtre. `ssh` sert à préparer la machine et à lire son état.
 
 ```bash
-tests/vm/machine.sh type 45-kde-off $'pixodrome\n'      # le mot de passe, puis Entrée
-tests/vm/machine.sh key 45-kde-off ctrl-alt-t           # un terminal, sous KDE
-tests/vm/machine.sh screenshot 45-kde-off écran.png
-tests/vm/machine.sh ssh root@45-kde-off mokutil --sb-state
+m=45-kde-off
+tests/vm/machine.sh login $m                                  # après start ou un redémarrage : attend, puis ouvre la session
+tests/vm/machine.sh terminal $m 'pixodrome-cli apply'         # montre ici ce qu'il écrit, et finit avec son code
+tests/vm/machine.sh type $m $'pixodrome\n'                    # pendant ce temps : une réponse, ou le mot de passe, puis Entrée
+tests/vm/machine.sh screenshot $m écran.png
+tests/vm/machine.sh click $m 640 387                          # aux coordonnées de la capture
 ```
 
+- `terminal` attend la fin de la commande : pour lui répondre par `type`, le lancer en arrière-plan, et regarder une capture avant de taper, car une autre fenêtre peut avoir pris le clavier. Sa fenêtre reste ouverte. Un redémarrage de la machine le coupe : ce qui était écrit reste dans `~/.trial/output`.
+- `wait` attend l'écran de connexion sans ouvrir la session.
 - `key` nomme des **places** d'un clavier américain : sur un clavier français, `ctrl-q` donne Ctrl+A. `type` trouve seul les touches de chaque caractère.
 - Ne rien taper dans la fenêtre pendant qu'un agent la pilote. `Ctrl+Alt+G` rend la souris et le clavier à l'ordinateur.
 - Écran plus grand, à taper dans la session : `kscreen-doctor output.1.mode.1920x1080@60` (KDE), `gdctl set -LpM Virtual-1 -m 1920x1080@60.000` (GNOME).
-- `machine.sh` ne sait pas cliquer : tout faire au clavier, ou cliquer depuis la machine, avec `python3-evdev` (là dès que Pixodrome a installé Input Remapper), en root, aux coordonnées de la capture (vérifié le 30/12/2026, Fedora 44) :
-
-  ```bash
-  tests/vm/machine.sh ssh root@44-kde-off python3 - 640 387 <<'END'
-  import sys, time
-  from evdev import AbsInfo, UInput, ecodes as e
-  x, y = map(int, sys.argv[1:])
-  pointer = UInput({e.EV_KEY: [e.BTN_LEFT], e.EV_ABS: [
-      (e.ABS_X, AbsInfo(0, 0, 1279, 0, 0, 0)), (e.ABS_Y, AbsInfo(0, 0, 799, 0, 0, 0))]})
-  time.sleep(1.5)  # the desktop must see it first
-  for kind, code, value in [(e.EV_ABS, e.ABS_X, x - 3), (e.EV_ABS, e.ABS_Y, y), (e.EV_ABS, e.ABS_X, x),
-                            (e.EV_KEY, e.BTN_LEFT, 1), (e.EV_KEY, e.BTN_LEFT, 0)]:
-      pointer.write(kind, code, value); pointer.syn(); time.sleep(0.2)
-  END
-  ```
-
-  Ne pas cliquer par l'accessibilité (AT-SPI) : GNOME Software 50.4 s'est arrêté net.
-- Sous GNOME, taper deux fois Échap après l'ouverture d'une fenêtre, sinon la vue d'ensemble reçoit les touches.
+- Ne pas cliquer par l'accessibilité (AT-SPI) : GNOME Software 50.4 s'est arrêté net.
+- Sous GNOME, la vue d'ensemble s'affiche à l'ouverture de la session et reçoit les touches. `login` la ferme ; si vous ouvrez la session autrement, taper deux fois Échap.
 - Après une réponse `y` au redémarrage sous GNOME, ne rien taper pendant une minute : Échap ou Entrée l'annulent.
 - GNOME verrouille l'écran après cinq minutes : `gsettings set org.gnome.desktop.session idle-delay 0`.
 
